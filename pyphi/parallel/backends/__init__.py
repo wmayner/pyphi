@@ -1,3 +1,4 @@
+# pyright: strict
 # parallel/backends/__init__.py
 """Backend implementations for parallel computation."""
 

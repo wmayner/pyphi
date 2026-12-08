@@ -1,3 +1,4 @@
+# pyright: strict
 # numerics.py
 """Tolerant scalar comparison of φ, Φ, and α values.
 

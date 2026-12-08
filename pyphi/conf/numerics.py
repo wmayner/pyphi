@@ -1,3 +1,4 @@
+# pyright: strict
 """Numerics layer of the PyPhi config.
 
 Holds knobs that govern numerical comparison (precision).
@@ -33,7 +34,8 @@ class NumericsConfig:
         # NumPy integers are accepted wherever Python ones are.
         if isinstance(self.precision, np.integer):
             object.__setattr__(self, "precision", self.precision.item())
-        if not isinstance(self.precision, int) or isinstance(self.precision, bool):
+        # Checks the value given at runtime, which may not be an ``int``.
+        if not isinstance(self.precision, int) or isinstance(self.precision, bool):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise ValueError(
                 f"precision must be int; got {type(self.precision).__name__}"
             )

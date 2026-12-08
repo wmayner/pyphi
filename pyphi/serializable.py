@@ -1,3 +1,4 @@
+# pyright: strict
 """The ``Serializable`` mixin.
 
 Adds ``save``/``load`` convenience to user-facing result types. These methods

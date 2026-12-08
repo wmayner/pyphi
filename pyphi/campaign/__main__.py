@@ -1,3 +1,4 @@
+# pyright: strict
 """Command-line entry point: ``python -m pyphi.campaign run TASK_FILE``."""
 
 from __future__ import annotations

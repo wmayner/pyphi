@@ -521,7 +521,7 @@ class LandscapeSection(Displayable, Serializable):
     skipped: list[float]
 
     # A DataFrame and lists are mutable, so a section has no hash.
-    __hash__ = None  # type: ignore[assignment]
+    __hash__ = None  # pyright: ignore[reportAssignmentType]
 
     def __eq__(self, other: object) -> bool:
         # ``==`` on DataFrames is elementwise, so compare ``df`` with
@@ -762,7 +762,7 @@ class Perturbation(Displayable, Serializable):
     sias: tuple[Any, Any, Any]
 
     # The margin dictionaries are mutable, so a perturbation has no hash.
-    __hash__ = None  # type: ignore[assignment]
+    __hash__ = None  # pyright: ignore[reportAssignmentType]
 
     def __eq__(self, other: object) -> bool:
         # An undefined margin derivative is NaN; equal results hold NaN in
@@ -1003,5 +1003,5 @@ def perturb(
         margins=margins,
         margin_derivatives=margin_derivatives,
         same_regime=len(identities) == 1,
-        sias=sias,  # type: ignore[arg-type]
+        sias=sias,
     )

@@ -14,6 +14,7 @@ from collections.abc import Iterable
 from dataclasses import FrozenInstanceError
 from dataclasses import dataclass
 from functools import total_ordering
+from typing import TYPE_CHECKING
 from typing import Any
 
 import pandas as pd
@@ -34,6 +35,9 @@ from . import cmp
 from .frozen import set_fields
 from .pandas import ToDictMixin
 from .pandas import ToPandasMixin
+
+if TYPE_CHECKING:
+    from .partitions import _PartitionBase
 
 
 @total_ordering
@@ -320,24 +324,24 @@ distinction_phi_normalizations = DistinctionPhiNormalizationRegistry()
 
 
 @distinction_phi_normalizations.register("NONE")
-def _(partition: object) -> int:  # noqa: ARG001
+def _(partition: _PartitionBase | None) -> int:  # noqa: ARG001
     return 1
 
 
 @distinction_phi_normalizations.register("NUM_CONNECTIONS_CUT")
-def _(partition: object) -> int | float | None:
+def _(partition: _PartitionBase | None) -> int | float | None:
     # A null/unconstrained analysis carries no partition; there is nothing to
     # normalize against, so normalization is undefined (None).
     if partition is None:
         return None
-    num = partition.num_connections_cut()  # type: ignore[attr-defined]
+    num = partition.num_connections_cut()
     # A partition that severs no connections has no normalization scale.
     return 1 / num if num else 1
 
 
-def normalization_factor(partition: object) -> int | float | None:
+def normalization_factor(partition: _PartitionBase | None) -> int | float | None:
     key = config.formalism.iit.distinction_phi_normalization
-    func = distinction_phi_normalizations[key]  # type: ignore[index]
+    func = distinction_phi_normalizations[key]
     return func(partition)
 
 

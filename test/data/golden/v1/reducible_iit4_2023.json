@@ -1,12 +1,44 @@
 {
   "fixture_name": "reducible_iit4_2023",
   "schema_version": 1,
-  "generated_from_commit": "eb1ab31c71b7d88b35984061208b92e175cea954",
+  "generated_from_commit": "250f7951cee34bf8a0c382c18bfa2ad81016a05a",
   "description": "Disjunction-conjunction 4-node substrate. Reducible \u2014 phi collapses to 0; regression target for the reducibility short-circuit. IIT 4.0 (Albantakis et al. 2023) + GID.",
   "config_overrides": {
-    "iit.version": "IIT_4_0_2023",
-    "mechanism_phi_measure": "GENERALIZED_INTRINSIC_DIFFERENCE",
-    "system_partition_scheme": "DIRECTED_SET_PARTITION",
+    "iit": {
+      "version": "IIT_4_0_2023",
+      "mechanism_phi_measure": "GENERALIZED_INTRINSIC_DIFFERENCE",
+      "system_phi_measure": "GENERALIZED_INTRINSIC_DIFFERENCE",
+      "specification_measure": "GENERALIZED_INTRINSIC_DIFFERENCE",
+      "ces_measure": "SUM_SMALL_PHI",
+      "mechanism_partition_scheme": "JOINT_PARTITION_ALL",
+      "system_partition_scheme": "DIRECTED_SET_PARTITION",
+      "system_partition_include_total": false,
+      "distinction_phi_normalization": "NUM_CONNECTIONS_CUT",
+      "background_conditioning": "CAUSAL_MARGINALIZATION",
+      "relation_computation": "ANALYTICAL",
+      "assume_partitions_cannot_create_new_concepts": false,
+      "shortcircuit_sia": true,
+      "shortcircuit_distinctions": true,
+      "single_micro_nodes_with_selfloops_have_phi": true,
+      "state_tie_resolution": "PHI",
+      "mip_tie_resolution": [
+        "NORMALIZED_PHI",
+        "NEGATIVE_PHI"
+      ],
+      "purview_tie_resolution": "PHI",
+      "sia_tie_resolution": [
+        "NORMALIZED_PHI",
+        "SIGNED_NORMALIZED_PHI",
+        "NEGATIVE_PHI",
+        "PARTITION_LEX"
+      ]
+    },
+    "actual_causation": {
+      "version": "AC_2019",
+      "alpha_measure": "PMI",
+      "mechanism_partition_scheme": "JOINT_PARTITION_ALL",
+      "partitioned_repertoire_scheme": "PRODUCT"
+    },
     "progress_bars": false,
     "parallel": false
   },
@@ -3085,6 +3117,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3119,6 +3153,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3153,6 +3189,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3187,6 +3225,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3221,6 +3261,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3255,6 +3297,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3289,6 +3333,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3323,6 +3369,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.20751874963942188,
+      "normalized_phi": 0.20751874963942188,
+      "signed_normalized_phi": 0.20751874963942188,
       "partition": [
         [
           [],
@@ -3355,6 +3403,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3401,6 +3451,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3447,6 +3499,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3493,6 +3547,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3539,6 +3595,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3585,6 +3643,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.20751874963942188,
+      "normalized_phi": 0.10375937481971094,
+      "signed_normalized_phi": 0.10375937481971094,
       "partition": [
         [
           [],
@@ -3619,6 +3679,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3665,6 +3727,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3711,6 +3775,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3757,6 +3823,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.20751874963942188,
+      "normalized_phi": 0.10375937481971094,
+      "signed_normalized_phi": 0.10375937481971094,
       "partition": [
         [
           [],
@@ -3791,6 +3859,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3837,6 +3907,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.20751874963942188,
+      "normalized_phi": 0.10375937481971094,
+      "signed_normalized_phi": 0.10375937481971094,
       "partition": [
         [
           [],
@@ -3872,6 +3944,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -3944,6 +4018,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -4016,6 +4092,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -4088,6 +4166,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.20751874963942188,
+      "normalized_phi": 0.06917291654647395,
+      "signed_normalized_phi": 0.06917291654647395,
       "partition": [
         [
           [],
@@ -4125,6 +4205,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -4197,6 +4279,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.20751874963942188,
+      "normalized_phi": 0.06917291654647395,
+      "signed_normalized_phi": 0.06917291654647395,
       "partition": [
         [
           [],
@@ -4234,6 +4318,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -4306,6 +4392,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.20751874963942188,
+      "normalized_phi": 0.06917291654647395,
+      "signed_normalized_phi": 0.06917291654647395,
       "partition": [
         [
           [],
@@ -4344,6 +4432,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -4474,6 +4564,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.20751874963942188,
+      "normalized_phi": 0.05187968740985547,
+      "signed_normalized_phi": 0.05187968740985547,
       "partition": [
         [
           [],
@@ -4511,6 +4603,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -4545,6 +4639,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -4579,6 +4675,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -4613,6 +4711,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -4647,6 +4747,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -4681,6 +4783,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -4715,6 +4819,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -4749,6 +4855,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.20751874963942188,
+      "normalized_phi": 0.20751874963942188,
+      "signed_normalized_phi": 0.20751874963942188,
       "partition": [
         [
           [],
@@ -4781,6 +4889,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -4827,6 +4937,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -4873,6 +4985,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -4919,6 +5033,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -4965,6 +5081,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -5011,6 +5129,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.20751874963942188,
+      "normalized_phi": 0.10375937481971094,
+      "signed_normalized_phi": 0.10375937481971094,
       "partition": [
         [
           [],
@@ -5045,6 +5165,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -5091,6 +5213,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -5137,6 +5261,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -5183,6 +5309,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.20751874963942188,
+      "normalized_phi": 0.10375937481971094,
+      "signed_normalized_phi": 0.10375937481971094,
       "partition": [
         [
           [],
@@ -5217,6 +5345,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -5263,6 +5393,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.20751874963942188,
+      "normalized_phi": 0.10375937481971094,
+      "signed_normalized_phi": 0.10375937481971094,
       "partition": [
         [
           [],
@@ -5298,6 +5430,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -5370,6 +5504,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -5442,6 +5578,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -5514,6 +5652,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.20751874963942188,
+      "normalized_phi": 0.06917291654647395,
+      "signed_normalized_phi": 0.06917291654647395,
       "partition": [
         [
           [],
@@ -5551,6 +5691,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -5623,6 +5765,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.20751874963942188,
+      "normalized_phi": 0.06917291654647395,
+      "signed_normalized_phi": 0.06917291654647395,
       "partition": [
         [
           [],
@@ -5660,6 +5804,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -5732,6 +5878,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.20751874963942188,
+      "normalized_phi": 0.06917291654647395,
+      "signed_normalized_phi": 0.06917291654647395,
       "partition": [
         [
           [],
@@ -5770,6 +5918,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -5900,6 +6050,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.20751874963942188,
+      "normalized_phi": 0.05187968740985547,
+      "signed_normalized_phi": 0.05187968740985547,
       "partition": [
         [
           [],
@@ -5937,6 +6089,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -5971,6 +6125,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6005,6 +6161,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6039,6 +6197,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6073,6 +6233,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6107,6 +6269,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6141,6 +6305,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6175,6 +6341,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.75,
+      "normalized_phi": 0.75,
+      "signed_normalized_phi": 0.75,
       "partition": [
         [
           [],
@@ -6207,6 +6375,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6253,6 +6423,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6299,6 +6471,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6345,6 +6519,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6391,6 +6567,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6437,6 +6615,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.75,
+      "normalized_phi": 0.375,
+      "signed_normalized_phi": 0.375,
       "partition": [
         [
           [],
@@ -6471,6 +6651,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6517,6 +6699,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6563,6 +6747,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6609,6 +6795,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.75,
+      "normalized_phi": 0.375,
+      "signed_normalized_phi": 0.375,
       "partition": [
         [
           [],
@@ -6643,6 +6831,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6689,6 +6879,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.75,
+      "normalized_phi": 0.375,
+      "signed_normalized_phi": 0.375,
       "partition": [
         [
           [],
@@ -6724,6 +6916,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6796,6 +6990,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6868,6 +7064,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -6940,6 +7138,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.75,
+      "normalized_phi": 0.25,
+      "signed_normalized_phi": 0.25,
       "partition": [
         [
           [],
@@ -6977,6 +7177,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -7049,6 +7251,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.75,
+      "normalized_phi": 0.25,
+      "signed_normalized_phi": 0.25,
       "partition": [
         [
           [],
@@ -7086,6 +7290,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -7158,6 +7364,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.75,
+      "normalized_phi": 0.25,
+      "signed_normalized_phi": 0.25,
       "partition": [
         [
           [],
@@ -7196,6 +7404,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -7326,6 +7536,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.75,
+      "normalized_phi": 0.1875,
+      "signed_normalized_phi": 0.1875,
       "partition": [
         [
           [],
@@ -7363,6 +7575,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.2766916661858958,
+      "normalized_phi": 0.2766916661858958,
+      "signed_normalized_phi": 0.2766916661858958,
       "partition": [
         [
           [],
@@ -7394,6 +7608,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -7428,6 +7644,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.2766916661858958,
+      "normalized_phi": 0.2766916661858958,
+      "signed_normalized_phi": 0.2766916661858958,
       "partition": [
         [
           [],
@@ -7459,6 +7677,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -7493,6 +7713,8 @@
       ],
       "direction": "CAUSE",
       "phi": 1.0,
+      "normalized_phi": 1.0,
+      "signed_normalized_phi": 1.0,
       "partition": [
         [
           [],
@@ -7524,6 +7746,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -7558,6 +7782,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -7592,6 +7818,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -7627,6 +7855,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.1383458330929479,
+      "normalized_phi": 0.06917291654647395,
+      "signed_normalized_phi": 0.06917291654647395,
       "partition": [
         [
           [],
@@ -7669,6 +7899,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -7715,6 +7947,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.9433583328525624,
+      "normalized_phi": 0.4716791664262812,
+      "signed_normalized_phi": 0.4716791664262812,
       "partition": [
         [
           [],
@@ -7749,6 +7983,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -7795,6 +8031,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.1383458330929479,
+      "normalized_phi": 0.06917291654647395,
+      "signed_normalized_phi": 0.06917291654647395,
       "partition": [
         [
           [],
@@ -7833,6 +8071,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -7879,6 +8119,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.9433583328525624,
+      "normalized_phi": 0.4716791664262812,
+      "signed_normalized_phi": 0.4716791664262812,
       "partition": [
         [
           [],
@@ -7913,6 +8155,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -7959,6 +8203,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.1383458330929479,
+      "normalized_phi": 0.06917291654647395,
+      "signed_normalized_phi": 0.06917291654647395,
       "partition": [
         [
           [],
@@ -7997,6 +8243,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -8043,6 +8291,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.5,
+      "normalized_phi": 0.25,
+      "signed_normalized_phi": 0.25,
       "partition": [
         [
           [],
@@ -8081,6 +8331,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -8128,6 +8380,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.4716791664262812,
+      "normalized_phi": 0.1572263888087604,
+      "signed_normalized_phi": 0.1572263888087604,
       "partition": [
         [
           [],
@@ -8175,6 +8429,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -8247,6 +8503,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.06917291654647395,
+      "normalized_phi": 0.023057638848824648,
+      "signed_normalized_phi": 0.023057638848824648,
       "partition": [
         [
           [],
@@ -8309,6 +8567,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -8381,6 +8641,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.4716791664262812,
+      "normalized_phi": 0.1572263888087604,
+      "signed_normalized_phi": 0.1572263888087604,
       "partition": [
         [
           [],
@@ -8423,6 +8685,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -8495,6 +8759,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.4716791664262812,
+      "normalized_phi": 0.1572263888087604,
+      "signed_normalized_phi": 0.1572263888087604,
       "partition": [
         [
           [],
@@ -8537,6 +8803,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -8610,6 +8878,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.2358395832131406,
+      "normalized_phi": 0.05895989580328515,
+      "signed_normalized_phi": 0.05895989580328515,
       "partition": [
         [
           [],
@@ -8680,6 +8950,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -8808,6 +9080,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -8844,6 +9118,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -8880,6 +9156,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -8916,6 +9194,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -8952,6 +9232,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -8988,6 +9270,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9024,6 +9308,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9060,6 +9346,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9099,6 +9387,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9147,6 +9437,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9195,6 +9487,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9243,6 +9537,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9291,6 +9587,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9339,6 +9637,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9380,6 +9680,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9428,6 +9730,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9476,6 +9780,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9524,6 +9830,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9565,6 +9873,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9613,6 +9923,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9655,6 +9967,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9729,6 +10043,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9803,6 +10119,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9877,6 +10195,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9921,6 +10241,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -9995,6 +10317,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10039,6 +10363,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10113,6 +10439,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10158,6 +10486,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10290,6 +10620,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10334,6 +10666,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10370,6 +10704,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10406,6 +10742,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10442,6 +10780,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10478,6 +10818,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10514,6 +10856,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10550,6 +10894,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10586,6 +10932,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.41503749927884376,
+      "normalized_phi": 0.41503749927884376,
+      "signed_normalized_phi": 0.41503749927884376,
       "partition": [
         [
           [],
@@ -10625,6 +10973,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10673,6 +11023,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10721,6 +11073,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10769,6 +11123,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10817,6 +11173,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10865,6 +11223,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.41503749927884376,
+      "normalized_phi": 0.1383458330929479,
+      "signed_normalized_phi": 0.1383458330929479,
       "partition": [
         [
           [],
@@ -10907,6 +11267,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -10955,6 +11317,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -11003,6 +11367,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -11051,6 +11417,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.41503749927884376,
+      "normalized_phi": 0.1383458330929479,
+      "signed_normalized_phi": 0.1383458330929479,
       "partition": [
         [
           [],
@@ -11093,6 +11461,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -11141,6 +11511,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.41503749927884376,
+      "normalized_phi": 0.1383458330929479,
+      "signed_normalized_phi": 0.1383458330929479,
       "partition": [
         [
           [],
@@ -11184,6 +11556,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -11258,6 +11632,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -11332,6 +11708,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -11406,6 +11784,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.41503749927884376,
+      "normalized_phi": 0.08300749985576876,
+      "signed_normalized_phi": 0.08300749985576876,
       "partition": [
         [
           [],
@@ -11451,6 +11831,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -11525,6 +11907,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.41503749927884376,
+      "normalized_phi": 0.08300749985576876,
+      "signed_normalized_phi": 0.08300749985576876,
       "partition": [
         [
           [],
@@ -11570,6 +11954,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -11644,6 +12030,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.41503749927884376,
+      "normalized_phi": 0.08300749985576876,
+      "signed_normalized_phi": 0.08300749985576876,
       "partition": [
         [
           [],
@@ -11690,6 +12078,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -11822,6 +12212,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.41503749927884376,
+      "normalized_phi": 0.0592910713255491,
+      "signed_normalized_phi": 0.0592910713255491,
       "partition": [
         [
           [],
@@ -11867,6 +12259,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -11905,6 +12299,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -11941,6 +12337,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -11979,6 +12377,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12015,6 +12415,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12053,6 +12455,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12089,6 +12493,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12125,6 +12531,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12164,6 +12572,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12213,6 +12623,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12261,6 +12673,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12302,6 +12716,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12350,6 +12766,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12395,6 +12813,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12436,6 +12856,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12477,6 +12899,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12525,6 +12949,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12570,6 +12996,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12611,6 +13039,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12656,6 +13086,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12698,6 +13130,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12752,6 +13186,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12826,6 +13262,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12895,6 +13333,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12939,6 +13379,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -12988,6 +13430,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13032,6 +13476,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13081,6 +13527,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13126,6 +13574,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13203,6 +13653,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13247,6 +13699,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13283,6 +13737,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13319,6 +13775,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13355,6 +13813,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13391,6 +13851,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13427,6 +13889,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13463,6 +13927,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13499,6 +13965,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.41503749927884376,
+      "normalized_phi": 0.41503749927884376,
+      "signed_normalized_phi": 0.41503749927884376,
       "partition": [
         [
           [],
@@ -13538,6 +14006,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13586,6 +14056,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13634,6 +14106,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13682,6 +14156,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13730,6 +14206,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13778,6 +14256,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.41503749927884376,
+      "normalized_phi": 0.1383458330929479,
+      "signed_normalized_phi": 0.1383458330929479,
       "partition": [
         [
           [],
@@ -13820,6 +14300,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13868,6 +14350,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13916,6 +14400,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -13964,6 +14450,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.41503749927884376,
+      "normalized_phi": 0.1383458330929479,
+      "signed_normalized_phi": 0.1383458330929479,
       "partition": [
         [
           [],
@@ -14006,6 +14494,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -14054,6 +14544,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.41503749927884376,
+      "normalized_phi": 0.1383458330929479,
+      "signed_normalized_phi": 0.1383458330929479,
       "partition": [
         [
           [],
@@ -14097,6 +14589,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -14171,6 +14665,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -14245,6 +14741,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -14319,6 +14817,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.41503749927884376,
+      "normalized_phi": 0.08300749985576876,
+      "signed_normalized_phi": 0.08300749985576876,
       "partition": [
         [
           [],
@@ -14364,6 +14864,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -14438,6 +14940,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.41503749927884376,
+      "normalized_phi": 0.08300749985576876,
+      "signed_normalized_phi": 0.08300749985576876,
       "partition": [
         [
           [],
@@ -14483,6 +14987,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -14557,6 +15063,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.41503749927884376,
+      "normalized_phi": 0.08300749985576876,
+      "signed_normalized_phi": 0.08300749985576876,
       "partition": [
         [
           [],
@@ -14603,6 +15111,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -14735,6 +15245,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.41503749927884376,
+      "normalized_phi": 0.0592910713255491,
+      "signed_normalized_phi": 0.0592910713255491,
       "partition": [
         [
           [],
@@ -14780,6 +15292,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -14818,6 +15332,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -14854,6 +15370,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -14892,6 +15410,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -14928,6 +15448,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -14966,6 +15488,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15002,6 +15526,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15038,6 +15564,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15077,6 +15605,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15126,6 +15656,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15174,6 +15706,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15215,6 +15749,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15263,6 +15799,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15308,6 +15846,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15349,6 +15889,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15390,6 +15932,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15438,6 +15982,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15483,6 +16029,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15524,6 +16072,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15569,6 +16119,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15611,6 +16163,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15665,6 +16219,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15739,6 +16295,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15808,6 +16366,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15852,6 +16412,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15901,6 +16463,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15945,6 +16509,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -15994,6 +16560,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16039,6 +16607,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16116,6 +16686,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16160,6 +16732,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16198,6 +16772,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16234,6 +16810,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16272,6 +16850,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16308,6 +16888,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16346,6 +16928,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16382,6 +16966,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16418,6 +17004,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16457,6 +17045,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16506,6 +17096,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16554,6 +17146,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16595,6 +17189,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16643,6 +17239,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16688,6 +17286,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16729,6 +17329,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16770,6 +17372,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16818,6 +17422,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16863,6 +17469,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16904,6 +17512,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16949,6 +17559,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -16991,6 +17603,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17045,6 +17659,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17119,6 +17735,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17188,6 +17806,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17232,6 +17852,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17281,6 +17903,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17325,6 +17949,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17374,6 +18000,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17419,6 +18047,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17496,6 +18126,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17541,6 +18173,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17579,6 +18213,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17617,6 +18253,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17655,6 +18293,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17693,6 +18333,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17731,6 +18373,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17769,6 +18413,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17807,6 +18453,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17848,6 +18496,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17898,6 +18548,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17948,6 +18600,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -17998,6 +18652,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18048,6 +18704,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18098,6 +18756,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18141,6 +18801,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18191,6 +18853,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18241,6 +18905,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18291,6 +18957,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18334,6 +19002,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18384,6 +19054,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18428,6 +19100,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18504,6 +19178,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18580,6 +19256,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18656,6 +19334,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18702,6 +19382,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18778,6 +19460,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18824,6 +19508,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18900,6 +19586,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -18947,6 +19635,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19081,6 +19771,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19127,6 +19819,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19167,6 +19861,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19205,6 +19901,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19245,6 +19943,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19283,6 +19983,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19323,6 +20025,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19361,6 +20065,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19399,6 +20105,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19440,6 +20148,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19491,6 +20201,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19541,6 +20253,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19584,6 +20298,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19634,6 +20350,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19681,6 +20399,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19724,6 +20444,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19767,6 +20489,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19817,6 +20541,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19864,6 +20590,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19907,6 +20635,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19954,6 +20684,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -19998,6 +20730,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20054,6 +20788,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20130,6 +20866,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20201,6 +20939,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20247,6 +20987,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20298,6 +21040,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20344,6 +21088,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20395,6 +21141,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20442,6 +21190,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20521,6 +21271,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20567,6 +21319,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20607,6 +21361,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20645,6 +21401,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20685,6 +21443,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20723,6 +21483,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20763,6 +21525,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20801,6 +21565,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20839,6 +21605,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20880,6 +21648,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20931,6 +21701,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -20981,6 +21753,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21024,6 +21798,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21074,6 +21850,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21121,6 +21899,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21164,6 +21944,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21207,6 +21989,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21257,6 +22041,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21304,6 +22090,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21347,6 +22135,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21394,6 +22184,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21438,6 +22230,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21494,6 +22288,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21570,6 +22366,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21641,6 +22439,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21687,6 +22487,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21738,6 +22540,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21784,6 +22588,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21835,6 +22641,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21882,6 +22690,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -21961,6 +22771,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22007,6 +22819,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22047,6 +22861,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22085,6 +22901,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22125,6 +22943,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22163,6 +22983,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22203,6 +23025,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22241,6 +23065,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22279,6 +23105,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22320,6 +23148,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22371,6 +23201,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22421,6 +23253,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22464,6 +23298,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22514,6 +23350,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22561,6 +23399,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22604,6 +23444,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22647,6 +23489,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22697,6 +23541,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22744,6 +23590,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22787,6 +23635,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22834,6 +23684,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22878,6 +23730,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -22934,6 +23788,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23010,6 +23866,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23081,6 +23939,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23127,6 +23987,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23178,6 +24040,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23224,6 +24088,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23275,6 +24141,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23322,6 +24190,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23401,6 +24271,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23448,6 +24320,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23490,6 +24364,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23530,6 +24406,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23572,6 +24450,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23612,6 +24492,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23654,6 +24536,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23694,6 +24578,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23734,6 +24620,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23777,6 +24665,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23830,6 +24720,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23882,6 +24774,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23927,6 +24821,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -23979,6 +24875,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24028,6 +24926,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24073,6 +24973,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24118,6 +25020,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24170,6 +25074,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24219,6 +25125,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24264,6 +25172,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24313,6 +25223,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24359,6 +25271,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24417,6 +25331,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24495,6 +25411,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24568,6 +25486,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24616,6 +25536,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24669,6 +25591,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24717,6 +25641,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24770,6 +25696,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24819,6 +25747,8 @@
       ],
       "direction": "CAUSE",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24900,6 +25830,8 @@
       ],
       "direction": "EFFECT",
       "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
       "partition": [
         [
           [],
@@ -24940,6 +25872,8 @@
   "sia": {
     "phi": 0.0,
     "signed_phi": 0.0,
+    "normalized_phi": 0.0,
+    "signed_normalized_phi": 0.0,
     "partition": [
       [
         "@null"

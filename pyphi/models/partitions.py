@@ -56,6 +56,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Self
+from typing import overload
 
 import numpy as np
 from numpy.typing import NDArray
@@ -464,7 +465,8 @@ class NullCut(Displayable, _PartitionBase):
 
     @cmp.sametype
     def __eq__(self, other: object) -> bool:
-        return self.indices == other.indices  # type: ignore[attr-defined]
+        # ``cmp.sametype`` guarantees that ``other`` has this class.
+        return self.indices == other.indices  # pyright: ignore[reportAttributeAccessIssue]
 
     def __hash__(self) -> int:
         return hash(self.indices)
@@ -543,9 +545,10 @@ class DirectedBipartition(Displayable, _PartitionBase):
     @cmp.sametype
     def __eq__(self, other: object) -> bool:
         return (
-            self.direction == other.direction  # type: ignore[attr-defined]
-            and self.from_nodes == other.from_nodes  # type: ignore[attr-defined]
-            and self.to_nodes == other.to_nodes  # type: ignore[attr-defined]
+            # ``cmp.sametype`` guarantees that ``other`` has this class.
+            self.direction == other.direction  # pyright: ignore[reportAttributeAccessIssue]
+            and self.from_nodes == other.from_nodes  # pyright: ignore[reportAttributeAccessIssue]
+            and self.to_nodes == other.to_nodes  # pyright: ignore[reportAttributeAccessIssue]
         )
 
     def __hash__(self) -> int:
@@ -553,9 +556,6 @@ class DirectedBipartition(Displayable, _PartitionBase):
 
     def __len__(self) -> int:
         return 2
-
-    def format(self, node_labels: NodeLabels | None = None) -> str:
-        return fmt.fmt_part(self, node_labels=node_labels)
 
     def _concise(self) -> str:
         return fmt.fmt_partition_arrow(self, direction=self.direction)
@@ -627,7 +627,8 @@ class DirectedJointPartition(Displayable, _PartitionBase):
 
     @cmp.sametype
     def __eq__(self, other: object) -> bool:
-        return self.partition == other.partition and self.direction == other.direction  # type: ignore[attr-defined]
+        # ``cmp.sametype`` guarantees that ``other`` has this class.
+        return self.partition == other.partition and self.direction == other.direction  # pyright: ignore[reportAttributeAccessIssue]
 
     def __hash__(self) -> int:
         return hash((self.direction, self.partition))
@@ -770,10 +771,11 @@ class EdgeCut(Displayable, _PartitionBase):
     @cmp.sametype
     def __eq__(self, other: object) -> bool:
         return (
-            self.node_indices == other.node_indices  # type: ignore[attr-defined]
+            # ``cmp.sametype`` guarantees that ``other`` has this class.
+            self.node_indices == other.node_indices  # pyright: ignore[reportAttributeAccessIssue]
             and np.array_equal(
                 self._cut_matrix,
-                other._cut_matrix,  # type: ignore[attr-defined]
+                other._cut_matrix,  # pyright: ignore[reportAttributeAccessIssue]
             )
         )
 
@@ -1001,7 +1003,11 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
     def __bool__(self) -> bool:
         return len(self) > 0
 
-    def __getitem__(self, index: int) -> Part:  # type: ignore[override]
+    @overload
+    def __getitem__(self, index: int) -> Part: ...
+    @overload
+    def __getitem__(self, index: slice) -> tuple[Part, ...]: ...
+    def __getitem__(self, index: int | slice) -> Part | tuple[Part, ...]:
         return self.parts[index]
 
     def __eq__(self, other: object) -> bool:

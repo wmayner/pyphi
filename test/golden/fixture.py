@@ -72,6 +72,9 @@ class GoldenFixture:
     cost. Run ``pytest --slow`` before merging or regenerating goldens.
     """
 
+    capture_ties: bool = False
+    """Record each tied mechanism state and its co-optimal partitions."""
+
     # ============== Compute ==============
 
     def config_context(self) -> AbstractContextManager:

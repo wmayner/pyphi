@@ -307,7 +307,7 @@ def _mechanism_state_pins(
     formalism; empty for formalisms whose MIP is a plain minimum."""
     from pyphi.formalism.base import FORMALISM_REGISTRY
 
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]  # pyright: ignore[reportAttributeAccessIssue]
+    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
     if not getattr(formalism, "has_state_pins", False):
         return ()
     from pyphi.formalism.iit4 import mechanism_state_pins
@@ -406,7 +406,7 @@ def _run_ces_shard(task: Any, substrates: dict) -> tuple[list[CellOutput], bool]
             system = System.from_indices(
                 substrates[task.substrate_label], task.state, subset=task.subset
             )
-            scheme = config.formalism.iit.mechanism_partition_scheme  # pyright: ignore[reportAttributeAccessIssue]
+            scheme = config.formalism.iit.mechanism_partition_scheme
             if spec.payload_kind == "mechanisms":
                 for mechanism in spec.mechanisms:
                     cause_axis = task.scope.purview_axis(Direction.CAUSE, mechanism)
@@ -494,7 +494,7 @@ def sia_stride_entries(
     """
     from pyphi.formalism.base import FORMALISM_REGISTRY
 
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]  # pyright: ignore[reportAttributeAccessIssue]
+    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
     if not getattr(formalism, "has_state_pins", False) or not parts:
         sia = system.sia()
         if getattr(sia, "reasons", None):
@@ -556,7 +556,7 @@ def _run_sia_shard(task: Any, substrates: dict) -> tuple[list[CellOutput], bool]
             system = System.from_indices(
                 substrates[task.substrate_label], task.state, subset=task.subset
             )
-            scheme = config.formalism.iit.system_partition_scheme  # pyright: ignore[reportAttributeAccessIssue]
+            scheme = config.formalism.iit.system_partition_scheme
             i, k = task.stride
             parts, indices = _shards.enumerate_system_partition_stride(
                 system, scheme, i, k

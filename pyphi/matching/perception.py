@@ -90,7 +90,8 @@ class Perception:
         relations = self.ces.relations
         if isinstance(relations, AnalyticalRelations):
             return relations.materialize()
-        return relations  # type: ignore[return-value]  # Base Relations may be AnalyticalRelations, materialized above
+        # Declared as the base ``Relations``; an analytical set is materialized above.
+        return relations  # pyright: ignore[reportReturnType]
 
     def distinction_perception(self, distinction) -> float:
         """Perception value of a distinction, t(x, m) · φ_d (Eq. 8)."""

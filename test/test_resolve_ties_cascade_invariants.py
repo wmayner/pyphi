@@ -321,13 +321,11 @@ class TestStateTieStressDeterminism:
                 f"  iteration phi={r.phi}"
             )
 
-    def test_and_xor_sequential_equals_parallel_default(self):
-        """At default thresholds AND-XOR collapses to sequential under
-        ``parallel=True``; this guards against any future regression
-        where the two paths diverge on a small substrate."""
+    def test_and_xor_sequential_equals_parallel(self, forced_dispatch):
+        """A tied specified cause survives the process-dispatched search."""
         with config.override(parallel=False):
             seq = _and_xor_system().sia()
-        with config.override(parallel=True):
+        with forced_dispatch():
             par = _and_xor_system().sia()
         assert seq == par
         assert seq.phi == par.phi

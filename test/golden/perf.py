@@ -15,7 +15,9 @@ from __future__ import annotations
 import cProfile
 import pstats
 from collections.abc import Callable
+from pathlib import Path
 
+import pyphi
 from pyphi import System
 
 from .compute import _compute_mechanism_mips
@@ -69,6 +71,8 @@ FRAMES: list[tuple[str, str]] = [
 def count_calls(
     thunk: Callable[[], object],
     frames: list[tuple[str, str]],
+    *,
+    include_total: bool = False,
 ) -> dict[str, int]:
     """Run ``thunk`` under cProfile; return total call counts for ``frames``."""
     profiler = cProfile.Profile()
@@ -77,12 +81,17 @@ def count_calls(
     profiler.disable()
     stats = pstats.Stats(profiler)
     counts = {f"{sub}:{func}": 0 for sub, func in frames}
+    package_dir = Path(pyphi.__file__).resolve().parent.as_posix() + "/"
+    if include_total:
+        counts["pyphi_total"] = 0
     # stats.stats maps (filename, lineno, funcname) -> (cc, nc, tt, ct, callers).
     # Frame substrings use forward slashes (e.g. ``conf/``); normalize the
     # profiled filename so matching is platform-independent (Windows paths use
     # backslashes).
     for (filename, _lineno, funcname), (_cc, nc, *_rest) in stats.stats.items():  # type: ignore[attr-defined]
         normalized = filename.replace("\\", "/")
+        if include_total and normalized.startswith(package_dir):
+            counts["pyphi_total"] += nc
         for sub, func in frames:
             if func == funcname and sub in normalized:
                 counts[f"{sub}:{func}"] += nc

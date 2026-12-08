@@ -179,7 +179,8 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         return _sia_node_indices(self.sia) or ()
 
     @property
-    def phi(self) -> Any:  # type: ignore[override]
+    # ``OrderableByPhi`` declares ``phi`` as an attribute; here a property.
+    def phi(self) -> Any:  # pyright: ignore[reportIncompatibleVariableOverride]
         """The system integrated information φₛ of this complex.
 
         For a complex computed under IIT 3.0 (see

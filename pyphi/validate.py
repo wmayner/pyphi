@@ -17,6 +17,9 @@ from .direction import Direction
 
 if TYPE_CHECKING:
     from pyphi.core.tpm.factored import FactoredTPM
+    from pyphi.models.partitions import _PartitionBase
+    from pyphi.substrate import Substrate
+    from pyphi.system import System
 
 # pylint: disable=redefined-outer-name
 
@@ -128,24 +131,24 @@ def node_labels(node_labels: Sequence[str], node_indices: Sequence[int]) -> None
         raise ValueError(f"Labels {node_labels} must be unique.")
 
 
-def substrate(n: object) -> bool:
+def substrate(n: Substrate) -> bool:
     """Validate a :class:`~pyphi.substrate.Substrate`.
 
     Checks the FactoredTPM and connectivity matrix.
     """
     from pyphi.core.tpm.factored import FactoredTPM
 
-    factored = n.factored_tpm  # type: ignore[attr-defined]
+    factored = n.factored_tpm
     if not isinstance(factored, FactoredTPM):
         raise ValueError("substrate.factored_tpm must be a FactoredTPM")
-    connectivity_matrix(n.cm)  # type: ignore[attr-defined]
-    if n.cm.shape[0] != n.size:  # type: ignore[attr-defined]
+    connectivity_matrix(n.cm)
+    if n.cm.shape[0] != n.size:
         raise ValueError(
             "Connectivity matrix must be NxN, where N is the "
             "number of nodes in the substrate."
         )
     if config.infrastructure.validate_connectivity:
-        connectivity(n.cm, factored)  # type: ignore[attr-defined]
+        connectivity(n.cm, factored)
     return True
 
 
@@ -190,9 +193,9 @@ def state_length(state: Sequence[int], size: int) -> bool:
             "a state is a sequence with one entry per unit of the substrate, "
             f"such as {(1,) + (0,) * (size - 1)}; got {state!r}"
         )
-    if len(state) != size:  # type: ignore[arg-type]
+    if len(state) != size:
         raise ValueError(
-            f"state {tuple(state)} has {len(state)} entries but the substrate "  # type: ignore[arg-type]
+            f"state {tuple(state)} has {len(state)} entries but the substrate "
             f"has {size} units; a state has one entry per unit of the "
             "substrate, including the background units outside the candidate "
             "system"
@@ -310,7 +313,7 @@ def _state_in_image(tpm: Any, state: Sequence[int]) -> bool:
     return True
 
 
-def state_reachable(system: object) -> None:
+def state_reachable(system: System) -> None:
     """Raise :class:`~pyphi.exceptions.StateUnreachableForwardsError` if the
     state is unreachable.
 
@@ -332,23 +335,23 @@ def state_reachable(system: object) -> None:
     because it makes reachable states unreachable (S2 Text, "Background
     Conditions").
     """
-    substrate = system.substrate  # type: ignore[attr-defined]
+    substrate = system.substrate
     tpm = getattr(substrate, "factored_tpm", None)
     if tpm is None:
         tpm = substrate.joint_tpm()
-    if not _state_in_image(tpm, system.state):  # type: ignore[attr-defined]
-        raise exceptions.StateUnreachableForwardsError(system.state)  # type: ignore[attr-defined]
+    if not _state_in_image(tpm, system.state):
+        raise exceptions.StateUnreachableForwardsError(system.state)
 
     # Subsystem-level: only when the background's past is held at its
     # current state.
     if (
-        system._resolved_background_conditioning() == "CONDITION_CURRENT_STATE"  # type: ignore[attr-defined]
+        system._resolved_background_conditioning() == "CONDITION_CURRENT_STATE"
         and not _proper_state_in_image_of_conditioned_tpm(system)
     ):
-        raise exceptions.StateUnreachableForwardsError(system.state)  # type: ignore[attr-defined]
+        raise exceptions.StateUnreachableForwardsError(system.state)
 
 
-def _proper_state_in_image_of_conditioned_tpm(system: object) -> bool:
+def _proper_state_in_image_of_conditioned_tpm(system: System) -> bool:
     """Whether the subsystem's ``proper_state`` is in the image of the
     background-conditioned effect dynamics.
 
@@ -360,26 +363,26 @@ def _proper_state_in_image_of_conditioned_tpm(system: object) -> bool:
     of ``proper_state`` for that input. Works for any per-unit alphabet
     size.
     """
-    proper = system.proper_effect_marginal  # type: ignore[attr-defined]
-    proper_state = system.proper_state  # type: ignore[attr-defined]
+    proper = system.proper_effect_marginal
+    proper_state = system.proper_state
     return _state_in_image(proper, proper_state)
 
 
-def system_partition(partition: object, node_indices: Sequence[int]) -> None:
+def system_partition(partition: _PartitionBase, node_indices: Sequence[int]) -> None:
     """Check that the partition covers only the given nodes."""
-    if set(partition.indices) != set(node_indices):  # type: ignore[attr-defined]
+    if set(partition.indices) != set(node_indices):
         raise ValueError(
             f"{partition} nodes are not equal to system nodes {node_indices}"
         )
 
 
-def system(s: object) -> bool:
+def system(s: System) -> bool:
     """Validate a :class:`~pyphi.system.System`.
 
     Checks its state and partition.
     """
-    node_states(s.state, s.substrate.factored_tpm.alphabet_sizes)  # type: ignore[attr-defined]
-    system_partition(s.partition, s.partition_indices)  # type: ignore[attr-defined]
+    node_states(s.state, s.substrate.factored_tpm.alphabet_sizes)
+    system_partition(s.partition, s.partition_indices)
     if config.infrastructure.validate_system_states:
         state_reachable(s)
     return True

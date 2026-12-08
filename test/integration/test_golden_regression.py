@@ -10,7 +10,7 @@ Regenerate fixtures after intentional formula changes::
 
 Regenerate just one::
 
-    uv run pytest test/test_golden_regression.py --regenerate-golden -k <name>
+    uv run pytest test/integration/test_golden_regression.py --regenerate-golden -k <name>
 """
 
 from __future__ import annotations
@@ -261,6 +261,24 @@ def _load_fixture(name: str) -> dict:
     from pathlib import Path
 
     return json.loads(Path(f"test/data/golden/v1/{name}.json").read_text())
+
+
+def test_fast_goldens_exercise_ties_and_nontrivial_system_normalization():
+    fast = {fixture.name for fixture in ALL_FIXTURES if not fixture.slow}
+    assert {"nor_nand_ties_iit4_2023", "logistic3_k8_iit4_2026"} <= fast
+    tied = _load_fixture("nor_nand_ties_iit4_2023")
+    assert tied["sia"]["system_state"]["cause"] == [[0, 1], [1, 0]]
+    assert tied["sia"]["selected_state"]["cause"] == [0, 1]
+    assert tied["sia"]["phi"] == 1.0
+    state_sets = [mip["state_ties"] for mip in tied["mechanism_mips"]]
+    assert any(len(states) > 1 for states in state_sets)
+    assert any(len(s["partition_ties"]) > 1 for states in state_sets for s in states)
+
+    # The Eq. 23 requirement binds on this fixture and its MIP cuts two
+    # connections. Multiplying and dividing by the normalization must differ.
+    sia = _load_fixture("logistic3_k8_iit4_2026")["sia"]
+    assert sia["normalized_phi"] > 0
+    assert sia["normalized_phi"] == pytest.approx(sia["phi"] / 2)
 
 
 def test_basic_iit3_emd_sia_phi_matches_canonical_reference() -> None:

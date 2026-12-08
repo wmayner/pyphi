@@ -6,16 +6,28 @@ on:
   pull_request:
     branches: [main]
 
+# A newer push to a pull request supersedes the run in progress. Runs on
+# `main` are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+# Third-party actions are pinned to a full commit SHA; the trailing comment
+# names the release the SHA belongs to.
+
 jobs:
   lint:
     runs-on: ubuntu-latest
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
@@ -27,7 +39,7 @@ jobs:
         run: uv sync --python 3.13 --group dev --all-extras
 
       - name: Run pre-commit hooks
-        uses: pre-commit/action@v3.0.1
+        uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
         env:
           SKIP: pyright
 

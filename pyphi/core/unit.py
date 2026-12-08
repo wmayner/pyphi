@@ -1,3 +1,4 @@
+# pyright: strict
 """Unit value type — atomic node in a substrate."""
 
 from __future__ import annotations

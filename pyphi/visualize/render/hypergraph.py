@@ -11,6 +11,9 @@ from itertools import combinations
 import plotly.graph_objects as go
 
 from pyphi.visualize.projection import CESProjection
+from pyphi.visualize.render.common import check_choice
+from pyphi.visualize.render.common import normalize_degrees
+from pyphi.visualize.render.common import normalize_show
 from pyphi.visualize.render.common import rescale
 from pyphi.visualize.render.embedding import _DIRECTION_WEIGHT
 from pyphi.visualize.render.embedding import _MECHANISM_WEIGHT
@@ -18,6 +21,10 @@ from pyphi.visualize.render.embedding import _PURVIEW_WEIGHT
 from pyphi.visualize.theme import Theme
 
 Point = tuple[float, float, float]
+
+ENDPOINT_PLACEMENTS = ("mechanism_anchored", "polygon")
+EMBEDDING_METHODS = ("mds", "pca")
+LAYOUTS = ("barycentric", "sorted", "embedding")
 
 
 @dataclass(frozen=True)
@@ -42,6 +49,10 @@ class HypergraphGeometry:
     embed_mechanism_weight: float = _MECHANISM_WEIGHT
     embed_direction_weight: float = _DIRECTION_WEIGHT
     embed_planar: bool = False
+
+    def __post_init__(self) -> None:
+        check_choice("endpoint_placement", self.endpoint_placement, ENDPOINT_PLACEMENTS)
+        check_choice("embedding_method", self.embedding_method, EMBEDDING_METHODS)
 
 
 # Endpoints sharing a purview are nudged toward their mechanism; vectors shorter
@@ -244,8 +255,7 @@ def _endpoint_positions(
     while ``"polygon"`` spreads them on a small regular polygon of radius
     ``purview_jitter``. Both keep the shell point's z.
     """
-    if geometry.endpoint_placement not in ("mechanism_anchored", "polygon"):
-        raise ValueError(f"unknown endpoint_placement {geometry.endpoint_placement!r}")
+    check_choice("endpoint_placement", geometry.endpoint_placement, ENDPOINT_PLACEMENTS)
     if base is None:
         base = _shell_positions((e.purview for e in projection.endpoints), geometry)
     if mechanism_pos is None and geometry.endpoint_placement == "mechanism_anchored":
@@ -297,8 +307,7 @@ def _positions_3d(
     by drawn elements sit at nearby angles, then orders each mechanism
     ring by the mean angle of its distinction's purviews.
     """
-    if layout not in ("barycentric", "sorted", "embedding"):
-        raise ValueError(f"unknown layout {layout!r}")
+    check_choice("layout", layout, LAYOUTS)
     if layout == "embedding":
         from pyphi.visualize.render.embedding import embedding_positions
 
@@ -684,6 +693,15 @@ def _higher_face_trace(
     return [hub_trace, spoke_trace]
 
 
+def check_star_min_degree(star_min_degree) -> None:
+    """Raise unless ``star_min_degree`` is 2, 3, 4 or None (the default)."""
+    if star_min_degree is not None and star_min_degree not in (2, 3, 4):
+        raise ValueError(
+            f"star_min_degree must be 2, 3, or 4 (got {star_min_degree!r}); "
+            "the geometric forms only cover degree-2 lines and degree-3 meshes"
+        )
+
+
 def render_hypergraph(
     projection: CESProjection,
     theme: Theme,
@@ -693,8 +711,9 @@ def render_hypergraph(
     only_distinctions: set[int] | None = None,
     layout: str = "barycentric",
     show_colorbars: bool = True,
-    degrees: tuple[int, ...] | None = None,
+    degrees: tuple[int, ...] | int | None = None,
     star_min_degree: int = 2,
+    incident_faces: bool = False,
 ) -> go.Figure:
     """Draw the cause-effect structure as a 3-D hypergraph.
 
@@ -710,15 +729,19 @@ def render_hypergraph(
     with different subsets align; this is what lets
     :func:`~pyphi.visualize.highlight_phi_fold` overlay a highlighted subset on
     the dimmed full structure.
+
+    With ``only_distinctions``, a relation face is drawn when every one of its
+    relata belongs to one of those distinctions; with ``incident_faces`` set,
+    when at least one does. The second is the set of faces of the relations
+    incident to the subset, which is what a Φ-fold consists of.
+
+    A projection that carries fewer relations than its structure has (the
+    ``max_relations`` limit of :func:`~pyphi.visualize.project_ces`) is
+    titled with the number drawn and the total.
     """
-    unknown = set(show) - set(_ELEMENTS)
-    if unknown:
-        raise ValueError(f"unknown show element(s) {sorted(unknown)!r}")
-    if star_min_degree not in (2, 3, 4):
-        raise ValueError(
-            f"star_min_degree must be 2, 3, or 4 (got {star_min_degree!r}); "
-            "the geometric forms only cover degree-2 lines and degree-3 meshes"
-        )
+    show = normalize_show(show, _ELEMENTS)
+    degrees = normalize_degrees(degrees)
+    check_star_min_degree(star_min_degree)
     if geometry is None:
         geometry = HypergraphGeometry()
     endpoint_pos, mechanism_pos = _positions_3d(projection, geometry, layout=layout)
@@ -729,10 +752,11 @@ def render_hypergraph(
     )
     endpoints = [e for e in projection.endpoints if e.distinction_id in included]
     nodes = [n for n in projection.nodes if n.id in included]
+    keep = any if incident_faces else all
     faces = [
         f
         for f in projection.faces
-        if all(projection.endpoints[i].distinction_id in included for i in f.endpoints)
+        if keep(projection.endpoints[i].distinction_id in included for i in f.endpoints)
     ]
     if degrees is not None:
         faces = [f for f in faces if f.degree in degrees]
@@ -845,4 +869,12 @@ def render_hypergraph(
         font={"family": theme.font_family},
         showlegend=False,
     )
+    total = projection.num_relations
+    if total is not None and len(projection.edges) < total:
+        figure.update_layout(
+            title={
+                "text": (f"strongest {len(projection.edges):,} of {total:,} relations"),
+                "font": {"size": theme.text_size},
+            }
+        )
     return figure

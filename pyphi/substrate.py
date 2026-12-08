@@ -211,10 +211,10 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                     "alphabet must be an integer >= 2, or one such integer per "
                     f"unit; got {alphabet!r}"
                 )
-            state_space = (  # type: ignore[assignment]
+            state_space = (
                 tuple(tuple(range(k)) for k in sizes)
                 if per_unit
-                else tuple(range(alphabet))  # type: ignore[arg-type]
+                else tuple(range(alphabet))
             )
 
         if isinstance(tpm, FactoredTPM):
@@ -267,7 +267,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             key = "_tpm" if "_tpm" in tpm else "tpm"
             data: Any = tpm[key]
         elif hasattr(tpm, "to_array"):
-            data = tpm.to_array()  # type: ignore[attr-defined]
+            # Guarded by the ``hasattr(tpm, 'to_array')`` check above.
+            data = tpm.to_array()  # pyright: ignore[reportAttributeAccessIssue]
         else:
             data = tpm
 

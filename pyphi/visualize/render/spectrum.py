@@ -33,13 +33,14 @@ def render_relation_spectrum(
                 "colorscale": theme.face_colorscale,
             },
             hovertemplate=(
-                "degree %{x}<br>Σφ = %{y:.4g}<br>count = %{customdata[0]}<extra></extra>"
+                "degree %{x}<br>Σφ_r = %{y:.4g}<br>"
+                "count = %{customdata[0]}<extra></extra>"
             ),
         )
     )
     figure.update_layout(
         xaxis={"title": "relation degree", "dtick": 1},
-        yaxis={"title": "Σφ"},
+        yaxis={"title": "Σφ_r"},
         paper_bgcolor=theme.background,
         font={"family": theme.font_family},
         showlegend=False,

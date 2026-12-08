@@ -162,16 +162,9 @@ def test_sia_single_micro_nodes_without_selfloops_dont_have_phi(s_single):
 
 
 @config.override(parallel=False)
-def test_sia_standard_example_sequential(s, s_expected_sia):
-    assert s.sia() == s_expected_sia
-
-
-def test_sia_standard_example_parallel(s, s_expected_sia):
-    assert s.sia() == s_expected_sia
-
-
-def test_sia_standard_example_complete_parallel(s_complete, s_expected_sia):
-    assert s_complete.sia() == s_expected_sia
+@pytest.mark.parametrize("system_fixture", ["s", "s_complete"])
+def test_sia_standard_example_sequential(system_fixture, request, s_expected_sia):
+    assert request.getfixturevalue(system_fixture).sia() == s_expected_sia
 
 
 # s_noised ======================================================
@@ -182,11 +175,6 @@ def test_sia_noised_example_sequential(s_noised, s_noised_expected_sia):
     assert s_noised.sia() == s_noised_expected_sia
 
 
-def test_sia_noised_example_parallel(s_noised, s_noised_expected_sia):
-    actual = s_noised.sia()
-    assert actual == s_noised_expected_sia
-
-
 # micro_s ======================================================
 
 
@@ -195,21 +183,11 @@ def test_sia_micro_sequential(micro_s, micro_s_expected_sia):
     assert micro_s.sia() == micro_s_expected_sia
 
 
-def test_sia_micro_parallel(micro_s, micro_s_expected_sia):
-    assert micro_s.sia() == micro_s_expected_sia
-
-
 # big_subsys_all_complete ======================================================
 
 
 @config.override(parallel=False)
 def test_sia_big_subsys_all_complete_sequential(
-    big_subsys_all_complete, big_subsys_all_complete_expected_sia
-):
-    assert big_subsys_all_complete.sia() == big_subsys_all_complete_expected_sia
-
-
-def test_sia_big_subsys_all_complete_parallel(
     big_subsys_all_complete, big_subsys_all_complete_expected_sia
 ):
     assert big_subsys_all_complete.sia() == big_subsys_all_complete_expected_sia
@@ -225,12 +203,6 @@ def test_sia_big_substrate_0_thru_3_sequential(
     assert big_subsys_0_thru_3.sia() == big_subsys_0_thru_3_expected_sia
 
 
-def test_sia_big_substrate_0_thru_3_parallel(
-    big_subsys_0_thru_3, big_subsys_0_thru_3_expected_sia
-):
-    assert big_subsys_0_thru_3.sia() == big_subsys_0_thru_3_expected_sia
-
-
 # basic_iit3_s ======================================================
 # IIT 3.0 full-object golden for the canonical 3-node basic substrate
 # (Φ = 2.3125). Small enough to run in the fast lane, so the IIT 3.0 SIA
@@ -241,13 +213,6 @@ def test_sia_big_substrate_0_thru_3_parallel(
 @config.override(parallel=False)
 def test_sia_basic_iit3_sequential(s, basic_iit3_s_expected_sia):
     """Basic substrate full-object SIA, sequential (IIT 3.0)."""
-    with IIT_3_CONFIG:
-        live = s.sia()
-    assert live == basic_iit3_s_expected_sia
-
-
-def test_sia_basic_iit3_parallel(s, basic_iit3_s_expected_sia):
-    """Basic substrate full-object SIA, parallel (IIT 3.0)."""
     with IIT_3_CONFIG:
         live = s.sia()
     assert live == basic_iit3_s_expected_sia
@@ -270,13 +235,6 @@ def _live_sia_matches_tied_fixture(live, expected):
 @config.override(parallel=False)
 def test_sia_xor_iit3_sequential(xor_iit3_s, xor_iit3_s_expected_sia):
     """XOR substrate tied-MIP computation, sequential (IIT 3.0)."""
-    with IIT_3_CONFIG:
-        live = xor_iit3_s.sia()
-    assert _live_sia_matches_tied_fixture(live, xor_iit3_s_expected_sia)
-
-
-def test_sia_xor_iit3_parallel(xor_iit3_s, xor_iit3_s_expected_sia):
-    """XOR substrate tied-MIP computation, parallel (IIT 3.0)."""
     with IIT_3_CONFIG:
         live = xor_iit3_s.sia()
     assert _live_sia_matches_tied_fixture(live, xor_iit3_s_expected_sia)
@@ -312,10 +270,6 @@ def test_sia_rule152_s_parallel(rule152_s, rule152_s_expected_sia):
 
 @config.override(parallel=False)
 def test_sia_macro_sequential(macro_s, macro_s_expected_sia):
-    assert macro_s.sia() == macro_s_expected_sia
-
-
-def test_sia_macro_parallel(macro_s, macro_s_expected_sia):
     assert macro_s.sia() == macro_s_expected_sia
 
 
@@ -367,13 +321,16 @@ def test_ces_concepts_share_the_same_system(parallel, s):
 """
 
 
-def test_parallel_and_sequential_ces_are_equal(s, micro_s, macro_s):
+def test_parallel_and_sequential_ces_are_equal(s, micro_s, macro_s, forced_dispatch):
     with config.override(**presets.iit3, parallel=False):
         c = iit3.ces(s).distinctions
         c_micro = iit3.ces(micro_s).distinctions
         c_macro = iit3.ces(macro_s).distinctions
 
-    with config.override(**presets.iit3, parallel=True):
+    with (
+        config.override(**presets.iit3),
+        forced_dispatch("parallel_distinction_evaluation"),
+    ):
         assert set(c) == set(iit3.ces(s).distinctions)
         assert set(c_micro) == set(iit3.ces(micro_s).distinctions)
         assert set(c_macro) == set(iit3.ces(macro_s).distinctions)

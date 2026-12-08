@@ -123,8 +123,9 @@ def cache(typed: bool = False):
                 store.clear()
                 hits = misses = 0
 
-        wrapper.cache_info = cache_info  # type: ignore[attr-defined]
-        wrapper.cache_clear = cache_clear  # type: ignore[attr-defined]
+        # Cache controls are attached to the wrapper function, as functools does.
+        wrapper.cache_info = cache_info  # pyright: ignore[reportFunctionMemberAccess]
+        wrapper.cache_clear = cache_clear  # pyright: ignore[reportFunctionMemberAccess]
 
         # Register a CachePolicy adapter under '<module>.<qualname>'.
         from .policy import _DictCacheAdapter

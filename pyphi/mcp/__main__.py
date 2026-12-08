@@ -1,3 +1,4 @@
+# pyright: strict
 """Run the PyPhi MCP server with ``python -m pyphi.mcp``."""
 
 import sys

@@ -1,3 +1,4 @@
+# pyright: strict
 """Phi formalisms — strategies for computing integrated information.
 
 A *formalism* is a version of IIT expressed as a strategy object: it bundles

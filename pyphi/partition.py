@@ -933,7 +933,7 @@ def all_edge_cuts(
 
 # Single-edge cuts need not disconnect the system, so SIA searches must
 # filter these schemes' output to disconnecting cuts (IIT 4.0 Eqs. 14-16).
-all_edge_cuts.may_yield_non_disconnecting_cuts = True  # pyright: ignore[reportFunctionMemberAccess, reportAttributeAccessIssue]
+all_edge_cuts.may_yield_non_disconnecting_cuts = True  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def num_edge_cuts(n: int) -> int:
@@ -952,7 +952,7 @@ def bidirectional_edge_cuts(
         yield EdgeCut(node_indices, cut_matrix, node_labels=node_labels)
 
 
-bidirectional_edge_cuts.may_yield_non_disconnecting_cuts = True  # pyright: ignore[reportFunctionMemberAccess, reportAttributeAccessIssue]
+bidirectional_edge_cuts.may_yield_non_disconnecting_cuts = True  # pyright: ignore[reportAttributeAccessIssue]
 
 
 def _directed_set_partitions(

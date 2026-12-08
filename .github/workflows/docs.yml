@@ -8,6 +8,7 @@ on:
       - "pyphi/**"
       - "pyproject.toml"
       - "uv.lock"
+      - "scripts/prune_autosummary.py"
       - ".github/workflows/docs.yml"
   pull_request:
     branches: [main]
@@ -16,21 +17,28 @@ on:
       - "pyphi/**"
       - "pyproject.toml"
       - "uv.lock"
+      - "scripts/prune_autosummary.py"
       - ".github/workflows/docs.yml"
 
+# One run per branch or pull request. A newer push to a pull request cancels
+# the run it supersedes; pushes to main each finish, so every commit on main
+# has a docs result.
 concurrency:
   group: docs-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
@@ -43,3 +51,22 @@ jobs:
 
       - name: Build documentation (warnings are errors, cells execute)
         run: uv run --group docs --all-extras sphinx-build -W --keep-going -b html docs docs/_build/html
+
+      # `just docs` runs scripts/prune_autosummary.py before every local build
+      # to delete stubs of names that no longer exist. The stubs are generated
+      # and gitignored, so a fresh checkout has none to prune; what can be
+      # checked here is the opposite error. Every stub a clean build has just
+      # written names something that exists, so the script must remove none.
+      # If it removes one, its test for "still exists" is wrong, and local
+      # builds would regenerate that page on every run.
+      - name: Check that the stub pruner keeps every freshly generated stub
+        env:
+          PYPHI_WELCOME_OFF: "1"
+          PYPHI_AGENT_NOTE_OFF: "1"
+        run: |
+          removed="$(uv run --group docs --all-extras python scripts/prune_autosummary.py)"
+          if [ -n "$removed" ]; then
+            echo "::error::scripts/prune_autosummary.py deleted stubs that this build had just generated"
+            echo "$removed"
+            exit 1
+          fi

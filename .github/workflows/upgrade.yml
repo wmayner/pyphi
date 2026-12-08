@@ -1,0 +1,50 @@
+name: upgrade
+
+# Weekly run of the fast tier against the newest release of every dependency.
+# The other test jobs install the versions pinned in uv.lock, so they never
+# see a dependency release newer than the lock file; a new user's
+# `pip install pyphi` does. This job re-resolves everything to its newest
+# allowed version (in the runner only; uv.lock in the repository is not
+# changed) so that upstream breakage shows up here before users report it.
+
+on:
+  schedule:
+    - cron: "0 5 * * 1"  # Mondays, 05:00 UTC
+  workflow_dispatch: {}  # manual trigger for verification
+
+permissions:
+  contents: read
+
+# Third-party actions are pinned to a full commit SHA; the trailing comment
+# names the release the SHA belongs to.
+
+jobs:
+  newest-dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.13", "3.14"]
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false  # the point is to fetch what is newest today
+
+      - name: Set up Python ${{ matrix.python-version }}
+        run: uv python install ${{ matrix.python-version }}
+
+      - name: Install the newest allowed version of every dependency
+        run: |
+          uv sync --upgrade --python ${{ matrix.python-version }} --group dev --all-extras
+          uv pip list
+
+      - name: Show what moved relative to the committed lock file
+        run: git diff --stat -- uv.lock
+
+      - name: Run tests
+        run: uv run --all-extras pytest --tb=short -v

@@ -1,3 +1,4 @@
+# pyright: strict
 """Frozen snapshot of the three config layers, attached to result objects.
 
 A :class:`ConfigSnapshot` mirrors the live ``pyphi.config`` shape but is

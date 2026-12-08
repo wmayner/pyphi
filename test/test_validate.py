@@ -153,20 +153,12 @@ def test_validate_state_subsystem_unreachable_kary():
     System(sub, (1, 0), subset=(1,), background_conditioning=FIXED)
 
 
-@pytest.mark.skip(
-    reason="StateUnreachableBackwardsError not raised by current state_reachable; "
-    "backward-reachability check pending implementation"
-)
-def test_validate_state_no_error_2():
-    tpm = np.ones([16, 4])
-    net = Substrate(tpm)
-    # Globally impossible state.
+def test_unreachable_substrate_state_with_reachable_subset():
+    net = Substrate(np.ones([16, 4]))
+    # The first two nodes can both be ON, but every predecessor produces
+    # (1, 1, 1, 1). Reachability is checked on the full substrate first.
     state = (1, 1, 0, 0)
-    # But locally possible for first two nodes.
-    # The forward reachability check should pass, but backward TPM computation
-    # fails due to zero normalization. We expect StateUnreachableBackwardsError,
-    # NOT StateUnreachableForwardsError.
-    with pytest.raises(exceptions.StateUnreachableBackwardsError):
+    with pytest.raises(exceptions.StateUnreachableForwardsError):
         System(net, state, subset=(0, 1))
 
 

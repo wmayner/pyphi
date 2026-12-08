@@ -170,7 +170,9 @@ def embedding_positions(
     elif method == "mds":
         coords = mds_embed(_mice_distance(projection, *weights), n_components)
     else:
-        raise ValueError(f"unknown embedding_method {method!r}")
+        raise ValueError(
+            f"unknown embedding_method {method!r}; expected one of 'mds', 'pca'"
+        )
     if n_components == 2:
         coords = np.hstack([coords, np.zeros((len(coords), 1))])
     coords = _normalize_cloud(coords, geometry.max_radius)

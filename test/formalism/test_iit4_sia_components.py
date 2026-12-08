@@ -15,8 +15,6 @@ Expected values are extracted from the same JSON fixtures used by golden
 tests, ensuring consistency.
 """
 
-from typing import ClassVar
-
 import pytest
 
 from pyphi import config
@@ -147,8 +145,6 @@ class TestPhiValues:
         Note: Full SIA comparison has ties in partitions, so golden test
         only checks phi value. This test does the same.
 
-        This is marked @veryslow because cellular automaton substrates
-        are computationally very expensive.
         """
         result = rule152_s.sia()
         expected_phi = EXPECTED_PHI_VALUES["rule152_s"]
@@ -357,7 +353,9 @@ class TestSequentialParallelConsistency:
         "system_fixture",
         ["s", "micro_s", "macro_s", "s_noised"],
     )
-    def test_sia_sequential_equals_parallel_phi(self, system_fixture, request):
+    def test_sia_sequential_equals_parallel_phi(
+        self, system_fixture, request, forced_dispatch
+    ):
         """Verify sequential and parallel SIA have same phi value.
 
         This is a quick check that parallelization doesn't change phi.
@@ -374,7 +372,7 @@ class TestSequentialParallelConsistency:
             seq_result = system.sia()
 
         # Parallel computation
-        with config.override(parallel=True):
+        with forced_dispatch():
             par_result = system.sia()
 
         # Phi values must match exactly
@@ -402,11 +400,6 @@ class TestEq23IntrinsicInformationCap:
     Partition evaluation uses GID only (Eqs. 19-20); i_diff and i_spec are
     applied as the ii(s) cap separately.
     """
-
-    II_CONFIG: ClassVar[dict[str, str]] = {
-        "system_phi_measure": "INTRINSIC_INFORMATION",
-        "specification_measure": "INTRINSIC_SPECIFICATION",
-    }
 
     @staticmethod
     def _noisy_copy_system(p, state):
@@ -442,7 +435,9 @@ class TestEq23IntrinsicInformationCap:
         from pyphi.formalism.iit4 import system_intrinsic_specification
 
         system = self._noisy_copy_system(0.8, (1, 1))
-        with config.override(**self.II_CONFIG):
+        with config.override(
+            **presets.iit4_2026, specification_measure="INTRINSIC_SPECIFICATION"
+        ):
             sys_state = system_intrinsic_specification(
                 system,
                 specification_measure=resolve_mechanism_measure(
@@ -487,7 +482,9 @@ class TestEq23IntrinsicInformationCap:
         from pyphi.formalism.iit4 import sia
 
         system = self._noisy_copy_system(0.8, (1, 1))
-        with config.override(**self.II_CONFIG):
+        with config.override(
+            **presets.iit4_2026, specification_measure="INTRINSIC_SPECIFICATION"
+        ):
             result = sia(
                 system,
                 system_measure=resolve_system_measure(
@@ -541,11 +538,6 @@ class TestPaperExamples:
     the tradeoff between differentiation and specification."
     """
 
-    II_CONFIG: ClassVar[dict[str, str]] = {
-        "system_phi_measure": "INTRINSIC_INFORMATION",
-        "specification_measure": "INTRINSIC_SPECIFICATION",
-    }
-
     @staticmethod
     def _monad_system(p):
         """Single-node system that stays in current state with probability p."""
@@ -575,7 +567,9 @@ class TestPaperExamples:
         i_spec_expected = p * np.log2(2 * p)
         ii_expected = min(i_diff_expected, i_spec_expected)
 
-        with config.override(**self.II_CONFIG):
+        with config.override(
+            **presets.iit4_2026, specification_measure="INTRINSIC_SPECIFICATION"
+        ):
             sys_state = system_intrinsic_specification(
                 system,
                 specification_measure=resolve_mechanism_measure(
@@ -608,7 +602,9 @@ class TestPaperExamples:
 
         system = self._monad_system(p)
 
-        with config.override(**self.II_CONFIG):
+        with config.override(
+            **presets.iit4_2026, specification_measure="INTRINSIC_SPECIFICATION"
+        ):
             sys_state = system_intrinsic_specification(
                 system,
                 specification_measure=resolve_mechanism_measure(

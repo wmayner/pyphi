@@ -1,0 +1,1644 @@
+{
+  "fixture_name": "nor_nand_ties_iit4_2023",
+  "schema_version": 1,
+  "generated_from_commit": "250f7951cee34bf8a0c382c18bfa2ad81016a05a",
+  "description": "NOR/NAND in state (0, 1). The two tied cause states have different system phi. Exhaust the mechanism partitions to retain all co-optimal zero-phi cuts.",
+  "config_overrides": {
+    "iit": {
+      "version": "IIT_4_0_2023",
+      "mechanism_phi_measure": "GENERALIZED_INTRINSIC_DIFFERENCE",
+      "system_phi_measure": "GENERALIZED_INTRINSIC_DIFFERENCE",
+      "specification_measure": "GENERALIZED_INTRINSIC_DIFFERENCE",
+      "ces_measure": "SUM_SMALL_PHI",
+      "mechanism_partition_scheme": "JOINT_PARTITION_ALL",
+      "system_partition_scheme": "DIRECTED_SET_PARTITION",
+      "system_partition_include_total": false,
+      "distinction_phi_normalization": "NUM_CONNECTIONS_CUT",
+      "background_conditioning": "CAUSAL_MARGINALIZATION",
+      "relation_computation": "ANALYTICAL",
+      "assume_partitions_cannot_create_new_concepts": false,
+      "shortcircuit_sia": true,
+      "shortcircuit_distinctions": true,
+      "single_micro_nodes_with_selfloops_have_phi": true,
+      "state_tie_resolution": "PHI",
+      "mip_tie_resolution": [
+        "NORMALIZED_PHI",
+        "NEGATIVE_PHI"
+      ],
+      "purview_tie_resolution": "PHI",
+      "sia_tie_resolution": [
+        "NORMALIZED_PHI",
+        "SIGNED_NORMALIZED_PHI",
+        "NEGATIVE_PHI",
+        "PARTITION_LEX"
+      ]
+    },
+    "actual_causation": {
+      "version": "AC_2019",
+      "alpha_measure": "PMI",
+      "mechanism_partition_scheme": "JOINT_PARTITION_ALL",
+      "partitioned_repertoire_scheme": "PRODUCT"
+    },
+    "progress_bars": false,
+    "parallel": false,
+    "shortcircuit_sia": false
+  },
+  "state": [
+    0,
+    1
+  ],
+  "node_indices": null,
+  "substrate_hash": {
+    "tpm_shape": [
+      2,
+      2,
+      2,
+      2
+    ],
+    "tpm_sha1": "e428e5a015fc1d58",
+    "cm_shape": [
+      2,
+      2
+    ],
+    "cm_sha1": "06696db32a99e512"
+  },
+  "repertoires": [
+    {
+      "mechanism": [],
+      "purview": [],
+      "cause_repertoire": "@npz:a0",
+      "effect_repertoire": "@npz:a1"
+    },
+    {
+      "mechanism": [],
+      "purview": [
+        0
+      ],
+      "cause_repertoire": "@npz:a2",
+      "effect_repertoire": "@npz:a3"
+    },
+    {
+      "mechanism": [],
+      "purview": [
+        1
+      ],
+      "cause_repertoire": "@npz:a4",
+      "effect_repertoire": "@npz:a5"
+    },
+    {
+      "mechanism": [],
+      "purview": [
+        0,
+        1
+      ],
+      "cause_repertoire": "@npz:a6",
+      "effect_repertoire": "@npz:a7"
+    },
+    {
+      "mechanism": [
+        0
+      ],
+      "purview": [],
+      "cause_repertoire": "@npz:a8",
+      "effect_repertoire": "@npz:a9"
+    },
+    {
+      "mechanism": [
+        0
+      ],
+      "purview": [
+        0
+      ],
+      "cause_repertoire": "@npz:a10",
+      "effect_repertoire": "@npz:a11"
+    },
+    {
+      "mechanism": [
+        0
+      ],
+      "purview": [
+        1
+      ],
+      "cause_repertoire": "@npz:a12",
+      "effect_repertoire": "@npz:a13"
+    },
+    {
+      "mechanism": [
+        0
+      ],
+      "purview": [
+        0,
+        1
+      ],
+      "cause_repertoire": "@npz:a14",
+      "effect_repertoire": "@npz:a15"
+    },
+    {
+      "mechanism": [
+        1
+      ],
+      "purview": [],
+      "cause_repertoire": "@npz:a16",
+      "effect_repertoire": "@npz:a17"
+    },
+    {
+      "mechanism": [
+        1
+      ],
+      "purview": [
+        0
+      ],
+      "cause_repertoire": "@npz:a18",
+      "effect_repertoire": "@npz:a19"
+    },
+    {
+      "mechanism": [
+        1
+      ],
+      "purview": [
+        1
+      ],
+      "cause_repertoire": "@npz:a20",
+      "effect_repertoire": "@npz:a21"
+    },
+    {
+      "mechanism": [
+        1
+      ],
+      "purview": [
+        0,
+        1
+      ],
+      "cause_repertoire": "@npz:a22",
+      "effect_repertoire": "@npz:a23"
+    },
+    {
+      "mechanism": [
+        0,
+        1
+      ],
+      "purview": [],
+      "cause_repertoire": "@npz:a24",
+      "effect_repertoire": "@npz:a25"
+    },
+    {
+      "mechanism": [
+        0,
+        1
+      ],
+      "purview": [
+        0
+      ],
+      "cause_repertoire": "@npz:a26",
+      "effect_repertoire": "@npz:a27"
+    },
+    {
+      "mechanism": [
+        0,
+        1
+      ],
+      "purview": [
+        1
+      ],
+      "cause_repertoire": "@npz:a28",
+      "effect_repertoire": "@npz:a29"
+    },
+    {
+      "mechanism": [
+        0,
+        1
+      ],
+      "purview": [
+        0,
+        1
+      ],
+      "cause_repertoire": "@npz:a30",
+      "effect_repertoire": "@npz:a31"
+    }
+  ],
+  "mechanism_mips": [
+    {
+      "mechanism": [
+        0
+      ],
+      "purview": [
+        0
+      ],
+      "direction": "CAUSE",
+      "phi": 0.2766916661858958,
+      "normalized_phi": 0.2766916661858958,
+      "signed_normalized_phi": 0.2766916661858958,
+      "partition": [
+        [
+          [],
+          [
+            0
+          ]
+        ],
+        [
+          [
+            0
+          ],
+          []
+        ]
+      ],
+      "specified_states": [
+        [
+          1
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            1
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                [
+                  0
+                ]
+              ],
+              [
+                [
+                  0
+                ],
+                []
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a32",
+      "partitioned_repertoire": "@npz:a33"
+    },
+    {
+      "mechanism": [
+        0
+      ],
+      "purview": [
+        0
+      ],
+      "direction": "EFFECT",
+      "phi": 0.5,
+      "normalized_phi": 0.5,
+      "signed_normalized_phi": 0.5,
+      "partition": [
+        [
+          [],
+          [
+            0
+          ]
+        ],
+        [
+          [
+            0
+          ],
+          []
+        ]
+      ],
+      "specified_states": [
+        [
+          1
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            1
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                [
+                  0
+                ]
+              ],
+              [
+                [
+                  0
+                ],
+                []
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a34",
+      "partitioned_repertoire": "@npz:a35"
+    },
+    {
+      "mechanism": [
+        0
+      ],
+      "purview": [
+        1
+      ],
+      "direction": "CAUSE",
+      "phi": 0.2766916661858958,
+      "normalized_phi": 0.2766916661858958,
+      "signed_normalized_phi": 0.2766916661858958,
+      "partition": [
+        [
+          [],
+          [
+            1
+          ]
+        ],
+        [
+          [
+            0
+          ],
+          []
+        ]
+      ],
+      "specified_states": [
+        [
+          1
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            1
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                [
+                  1
+                ]
+              ],
+              [
+                [
+                  0
+                ],
+                []
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a36",
+      "partitioned_repertoire": "@npz:a37"
+    },
+    {
+      "mechanism": [
+        0
+      ],
+      "purview": [
+        1
+      ],
+      "direction": "EFFECT",
+      "phi": 0.41503749927884376,
+      "normalized_phi": 0.41503749927884376,
+      "signed_normalized_phi": 0.41503749927884376,
+      "partition": [
+        [
+          [],
+          [
+            1
+          ]
+        ],
+        [
+          [
+            0
+          ],
+          []
+        ]
+      ],
+      "specified_states": [
+        [
+          1
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            1
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                [
+                  1
+                ]
+              ],
+              [
+                [
+                  0
+                ],
+                []
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a38",
+      "partitioned_repertoire": "@npz:a39"
+    },
+    {
+      "mechanism": [
+        0
+      ],
+      "purview": [
+        0,
+        1
+      ],
+      "direction": "CAUSE",
+      "phi": 0.1383458330929479,
+      "normalized_phi": 0.06917291654647395,
+      "signed_normalized_phi": 0.06917291654647395,
+      "partition": [
+        [
+          [],
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          [
+            0
+          ],
+          []
+        ]
+      ],
+      "specified_states": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            0,
+            1
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                [
+                  0,
+                  1
+                ]
+              ],
+              [
+                [
+                  0
+                ],
+                []
+              ]
+            ]
+          ]
+        },
+        {
+          "state": [
+            1,
+            0
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                [
+                  0,
+                  1
+                ]
+              ],
+              [
+                [
+                  0
+                ],
+                []
+              ]
+            ]
+          ]
+        },
+        {
+          "state": [
+            1,
+            1
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                [
+                  0,
+                  1
+                ]
+              ],
+              [
+                [
+                  0
+                ],
+                []
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a40",
+      "partitioned_repertoire": "@npz:a41"
+    },
+    {
+      "mechanism": [
+        0
+      ],
+      "purview": [
+        0,
+        1
+      ],
+      "direction": "EFFECT",
+      "phi": 0.7075187496394219,
+      "normalized_phi": 0.3537593748197109,
+      "signed_normalized_phi": 0.3537593748197109,
+      "partition": [
+        [
+          [],
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          [
+            0
+          ],
+          []
+        ]
+      ],
+      "specified_states": [
+        [
+          1,
+          1
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            1,
+            1
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                [
+                  0,
+                  1
+                ]
+              ],
+              [
+                [
+                  0
+                ],
+                []
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a42",
+      "partitioned_repertoire": "@npz:a43"
+    },
+    {
+      "mechanism": [
+        1
+      ],
+      "purview": [
+        0
+      ],
+      "direction": "CAUSE",
+      "phi": 0.2766916661858958,
+      "normalized_phi": 0.2766916661858958,
+      "signed_normalized_phi": 0.2766916661858958,
+      "partition": [
+        [
+          [],
+          [
+            0
+          ]
+        ],
+        [
+          [
+            1
+          ],
+          []
+        ]
+      ],
+      "specified_states": [
+        [
+          0
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            0
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                [
+                  0
+                ]
+              ],
+              [
+                [
+                  1
+                ],
+                []
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a44",
+      "partitioned_repertoire": "@npz:a45"
+    },
+    {
+      "mechanism": [
+        1
+      ],
+      "purview": [
+        0
+      ],
+      "direction": "EFFECT",
+      "phi": 0.41503749927884376,
+      "normalized_phi": 0.41503749927884376,
+      "signed_normalized_phi": 0.41503749927884376,
+      "partition": [
+        [
+          [],
+          [
+            0
+          ]
+        ],
+        [
+          [
+            1
+          ],
+          []
+        ]
+      ],
+      "specified_states": [
+        [
+          0
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            0
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                [
+                  0
+                ]
+              ],
+              [
+                [
+                  1
+                ],
+                []
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a46",
+      "partitioned_repertoire": "@npz:a47"
+    },
+    {
+      "mechanism": [
+        1
+      ],
+      "purview": [
+        1
+      ],
+      "direction": "CAUSE",
+      "phi": 0.2766916661858958,
+      "normalized_phi": 0.2766916661858958,
+      "signed_normalized_phi": 0.2766916661858958,
+      "partition": [
+        [
+          [],
+          [
+            1
+          ]
+        ],
+        [
+          [
+            1
+          ],
+          []
+        ]
+      ],
+      "specified_states": [
+        [
+          0
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            0
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                [
+                  1
+                ]
+              ],
+              [
+                [
+                  1
+                ],
+                []
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a48",
+      "partitioned_repertoire": "@npz:a49"
+    },
+    {
+      "mechanism": [
+        1
+      ],
+      "purview": [
+        1
+      ],
+      "direction": "EFFECT",
+      "phi": 0.5,
+      "normalized_phi": 0.5,
+      "signed_normalized_phi": 0.5,
+      "partition": [
+        [
+          [],
+          [
+            1
+          ]
+        ],
+        [
+          [
+            1
+          ],
+          []
+        ]
+      ],
+      "specified_states": [
+        [
+          0
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            0
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                [
+                  1
+                ]
+              ],
+              [
+                [
+                  1
+                ],
+                []
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a50",
+      "partitioned_repertoire": "@npz:a51"
+    },
+    {
+      "mechanism": [
+        1
+      ],
+      "purview": [
+        0,
+        1
+      ],
+      "direction": "CAUSE",
+      "phi": 0.1383458330929479,
+      "normalized_phi": 0.06917291654647395,
+      "signed_normalized_phi": 0.06917291654647395,
+      "partition": [
+        [
+          [],
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          [
+            1
+          ],
+          []
+        ]
+      ],
+      "specified_states": [
+        [
+          0,
+          0
+        ],
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            0,
+            0
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                [
+                  0,
+                  1
+                ]
+              ],
+              [
+                [
+                  1
+                ],
+                []
+              ]
+            ]
+          ]
+        },
+        {
+          "state": [
+            0,
+            1
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                [
+                  0,
+                  1
+                ]
+              ],
+              [
+                [
+                  1
+                ],
+                []
+              ]
+            ]
+          ]
+        },
+        {
+          "state": [
+            1,
+            0
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                [
+                  0,
+                  1
+                ]
+              ],
+              [
+                [
+                  1
+                ],
+                []
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a52",
+      "partitioned_repertoire": "@npz:a53"
+    },
+    {
+      "mechanism": [
+        1
+      ],
+      "purview": [
+        0,
+        1
+      ],
+      "direction": "EFFECT",
+      "phi": 0.7075187496394219,
+      "normalized_phi": 0.3537593748197109,
+      "signed_normalized_phi": 0.3537593748197109,
+      "partition": [
+        [
+          [],
+          [
+            0,
+            1
+          ]
+        ],
+        [
+          [
+            1
+          ],
+          []
+        ]
+      ],
+      "specified_states": [
+        [
+          0,
+          0
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            0,
+            0
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                [
+                  0,
+                  1
+                ]
+              ],
+              [
+                [
+                  1
+                ],
+                []
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a54",
+      "partitioned_repertoire": "@npz:a55"
+    },
+    {
+      "mechanism": [
+        0,
+        1
+      ],
+      "purview": [
+        0
+      ],
+      "direction": "CAUSE",
+      "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": -0.042481250360578114,
+      "partition": [
+        [
+          [],
+          [
+            0
+          ]
+        ],
+        [
+          [
+            0,
+            1
+          ],
+          []
+        ]
+      ],
+      "specified_states": [
+        [
+          0
+        ],
+        [
+          1
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            0
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                []
+              ],
+              [
+                [
+                  0
+                ],
+                []
+              ],
+              [
+                [
+                  1
+                ],
+                [
+                  0
+                ]
+              ]
+            ],
+            [
+              [
+                [],
+                [
+                  0
+                ]
+              ],
+              [
+                [
+                  0,
+                  1
+                ],
+                []
+              ]
+            ]
+          ]
+        },
+        {
+          "state": [
+            1
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                []
+              ],
+              [
+                [
+                  0
+                ],
+                [
+                  0
+                ]
+              ],
+              [
+                [
+                  1
+                ],
+                []
+              ]
+            ],
+            [
+              [
+                [],
+                [
+                  0
+                ]
+              ],
+              [
+                [
+                  0,
+                  1
+                ],
+                []
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a56",
+      "partitioned_repertoire": "@npz:a57"
+    },
+    {
+      "mechanism": [
+        0,
+        1
+      ],
+      "purview": [
+        0
+      ],
+      "direction": "EFFECT",
+      "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
+      "partition": [
+        [
+          [],
+          []
+        ],
+        [
+          [
+            0
+          ],
+          []
+        ],
+        [
+          [
+            1
+          ],
+          [
+            0
+          ]
+        ]
+      ],
+      "specified_states": [
+        [
+          0
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            0
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                []
+              ],
+              [
+                [
+                  0
+                ],
+                []
+              ],
+              [
+                [
+                  1
+                ],
+                [
+                  0
+                ]
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a58",
+      "partitioned_repertoire": "@npz:a59"
+    },
+    {
+      "mechanism": [
+        0,
+        1
+      ],
+      "purview": [
+        1
+      ],
+      "direction": "CAUSE",
+      "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": -0.042481250360578114,
+      "partition": [
+        [
+          [],
+          [
+            1
+          ]
+        ],
+        [
+          [
+            0,
+            1
+          ],
+          []
+        ]
+      ],
+      "specified_states": [
+        [
+          0
+        ],
+        [
+          1
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            0
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                []
+              ],
+              [
+                [
+                  0
+                ],
+                []
+              ],
+              [
+                [
+                  1
+                ],
+                [
+                  1
+                ]
+              ]
+            ],
+            [
+              [
+                [],
+                [
+                  1
+                ]
+              ],
+              [
+                [
+                  0,
+                  1
+                ],
+                []
+              ]
+            ]
+          ]
+        },
+        {
+          "state": [
+            1
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                []
+              ],
+              [
+                [
+                  0
+                ],
+                [
+                  1
+                ]
+              ],
+              [
+                [
+                  1
+                ],
+                []
+              ]
+            ],
+            [
+              [
+                [],
+                [
+                  1
+                ]
+              ],
+              [
+                [
+                  0,
+                  1
+                ],
+                []
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a60",
+      "partitioned_repertoire": "@npz:a61"
+    },
+    {
+      "mechanism": [
+        0,
+        1
+      ],
+      "purview": [
+        1
+      ],
+      "direction": "EFFECT",
+      "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
+      "partition": [
+        [
+          [],
+          []
+        ],
+        [
+          [
+            0
+          ],
+          [
+            1
+          ]
+        ],
+        [
+          [
+            1
+          ],
+          []
+        ]
+      ],
+      "specified_states": [
+        [
+          1
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            1
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                []
+              ],
+              [
+                [
+                  0
+                ],
+                [
+                  1
+                ]
+              ],
+              [
+                [
+                  1
+                ],
+                []
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a62",
+      "partitioned_repertoire": "@npz:a63"
+    },
+    {
+      "mechanism": [
+        0,
+        1
+      ],
+      "purview": [
+        0,
+        1
+      ],
+      "direction": "CAUSE",
+      "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
+      "partition": [
+        [
+          [],
+          []
+        ],
+        [
+          [
+            0
+          ],
+          [
+            0
+          ]
+        ],
+        [
+          [
+            1
+          ],
+          [
+            1
+          ]
+        ]
+      ],
+      "specified_states": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            0,
+            1
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                []
+              ],
+              [
+                [
+                  0
+                ],
+                [
+                  1
+                ]
+              ],
+              [
+                [
+                  1
+                ],
+                [
+                  0
+                ]
+              ]
+            ]
+          ]
+        },
+        {
+          "state": [
+            1,
+            0
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                []
+              ],
+              [
+                [
+                  0
+                ],
+                [
+                  0
+                ]
+              ],
+              [
+                [
+                  1
+                ],
+                [
+                  1
+                ]
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a64",
+      "partitioned_repertoire": "@npz:a65"
+    },
+    {
+      "mechanism": [
+        0,
+        1
+      ],
+      "purview": [
+        0,
+        1
+      ],
+      "direction": "EFFECT",
+      "phi": 0.0,
+      "normalized_phi": 0.0,
+      "signed_normalized_phi": 0.0,
+      "partition": [
+        [
+          [],
+          []
+        ],
+        [
+          [
+            0
+          ],
+          [
+            1
+          ]
+        ],
+        [
+          [
+            1
+          ],
+          [
+            0
+          ]
+        ]
+      ],
+      "specified_states": [
+        [
+          0,
+          1
+        ]
+      ],
+      "state_ties": [
+        {
+          "state": [
+            0,
+            1
+          ],
+          "partition_ties": [
+            [
+              [
+                [],
+                []
+              ],
+              [
+                [
+                  0
+                ],
+                [
+                  1
+                ]
+              ],
+              [
+                [
+                  1
+                ],
+                [
+                  0
+                ]
+              ]
+            ]
+          ]
+        }
+      ],
+      "repertoire": "@npz:a66",
+      "partitioned_repertoire": "@npz:a67"
+    }
+  ],
+  "sia": {
+    "phi": 1.0,
+    "signed_phi": 1.0,
+    "normalized_phi": 0.5,
+    "signed_normalized_phi": 0.5,
+    "partition": [
+      [
+        0,
+        1
+      ],
+      [
+        1,
+        0
+      ]
+    ],
+    "system_state": {
+      "cause": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          0
+        ]
+      ],
+      "effect": [
+        [
+          0,
+          1
+        ]
+      ]
+    },
+    "selected_state": {
+      "cause": [
+        0,
+        1
+      ],
+      "effect": [
+        0,
+        1
+      ]
+    }
+  },
+  "phi_structure": {
+    "big_phi": 0.0,
+    "distinctions": [],
+    "num_distinctions": 0,
+    "num_relations": 0,
+    "sum_phi_relations": 0.0
+  }
+}

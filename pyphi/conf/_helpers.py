@@ -63,7 +63,8 @@ def read_only[T: type](cls: T) -> T:
 
         raise layer_write_error(self, name, value)
 
-    cls.__setattr__ = __setattr__  # type: ignore[method-assign,assignment]
+    # Replaces the class's ``__setattr__`` so that every write raises.
+    cls.__setattr__ = __setattr__  # pyright: ignore[reportAttributeAccessIssue]
     return cls
 
 

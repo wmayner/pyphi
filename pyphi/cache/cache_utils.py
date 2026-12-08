@@ -345,7 +345,8 @@ class _HashedSeq(list):
         self[:] = tup
         self.hashvalue = hash(tup)
 
-    def __hash__(self):  # type: ignore[override]
+    # ``list`` declares ``__hash__ = None``; this subclass is hashable.
+    def __hash__(self):  # pyright: ignore[reportIncompatibleVariableOverride]
         return self.hashvalue
 
 

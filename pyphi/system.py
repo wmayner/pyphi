@@ -201,8 +201,9 @@ class System(Displayable, ToPandasMixin, Serializable):
     state: tuple[Any, ...]
     _: KW_ONLY
     subset: InitVar[Iterable[int | str] | None] = None
-    partition: DirectedBipartition = field(default=None)  # type: ignore[assignment]
-    external_indices: tuple[int, ...] = field(default=None)  # type: ignore[assignment]
+    # ``None`` defaults are replaced in ``__post_init__``.
+    partition: DirectedBipartition = field(default=None)  # pyright: ignore[reportAssignmentType]
+    external_indices: tuple[int, ...] = field(default=None)  # pyright: ignore[reportAssignmentType]
     background_conditioning: str | None = field(default=None)
     background_state: tuple[Any, ...] | None = field(default=None)
     node_indices: NodeIndices = field(init=False)
@@ -1533,9 +1534,7 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         formalism_name = _config.formalism.iit.version
         if formalism_name == "IIT_3_0":
-            from pyphi.formalism.iit3 import (
-                _compute_distinctions as _distinctions,  # pyright: ignore[reportPrivateUsage]
-            )
+            from pyphi.formalism.iit3 import _compute_distinctions as _distinctions
             from pyphi.models.distinctions import ResolvedDistinctions
 
             distinctions = _distinctions(self)
@@ -1914,4 +1913,4 @@ def _init(self: System, *args: Any, **kwargs: Any) -> None:
     _dataclass_init(self, *args, **kwargs)
 
 
-System.__init__ = _init  # pyright: ignore[reportAttributeAccessIssue]
+System.__init__ = _init

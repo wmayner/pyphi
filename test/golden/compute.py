@@ -71,7 +71,9 @@ def compute_all_layers(
         structured["repertoires"] = _compute_repertoires(system, stash)
 
     if "mechanism_mips" not in fixture.skip_layers:
-        structured["mechanism_mips"] = _compute_mechanism_mips(system, stash)
+        structured["mechanism_mips"] = _compute_mechanism_mips(
+            system, stash, capture_ties=fixture.capture_ties
+        )
 
     if "sia" not in fixture.skip_layers:
         # Detect IIT version from the nested iit config override (if present),
@@ -82,7 +84,9 @@ def compute_all_layers(
         else:
             formalism_name = fixture.config_overrides.get("FORMALISM", "IIT_4_0_2023")
             iit_version = 3.0 if formalism_name == "IIT_3_0" else 4.0
-        structured["sia"] = _compute_sia(system, stash, iit_version)
+        structured["sia"] = _compute_sia(
+            system, stash, iit_version, capture_ties=fixture.capture_ties
+        )
 
     if "phi_structure" not in fixture.skip_layers:
         structured["phi_structure"] = _compute_ces(system, stash)
@@ -121,7 +125,9 @@ def _compute_repertoires(system: System, stash: Any) -> list[dict[str, Any]]:
 # ============== Layer 2: Mechanism MIPs ==============
 
 
-def _compute_mechanism_mips(system: System, stash: Any) -> list[dict[str, Any]]:
+def _compute_mechanism_mips(
+    system: System, stash: Any, *, capture_ties: bool = False
+) -> list[dict[str, Any]]:
     """For every (mechanism, purview), capture the MIP analysis."""
     nodes = system.node_indices
     out: list[dict[str, Any]] = []
@@ -147,6 +153,8 @@ def _compute_mechanism_mips(system: System, stash: Any) -> list[dict[str, Any]]:
                     "purview": canonical_purview(purview),
                     "direction": direction.name,
                     "phi": float(mip.phi) if mip.phi is not None else None,
+                    "normalized_phi": mip.normalized_phi,
+                    "signed_normalized_phi": mip.signed_normalized_phi,
                     "partition": canonical_partition(mip.partition),
                 }
 
@@ -157,6 +165,22 @@ def _compute_mechanism_mips(system: System, stash: Any) -> list[dict[str, Any]]:
                         for ria in mip.ties
                         if hasattr(ria, "specified_state")
                         and ria.specified_state is not None
+                    )
+
+                if capture_ties:
+                    entry["state_ties"] = sorted(
+                        [
+                            {
+                                "state": list(tie.specified_state.state),
+                                "partition_ties": sorted(
+                                    canonical_partition(p.partition)
+                                    for p in tie.partition_ties
+                                ),
+                            }
+                            for tie in mip.state_ties
+                            if tie.specified_state is not None
+                        ],
+                        key=lambda tie: tie["state"],
                     )
 
                 # Repertoires (some IIT 3.0 paths leave these unset)
@@ -178,7 +202,9 @@ def _compute_mechanism_mips(system: System, stash: Any) -> list[dict[str, Any]]:
 # ============== Layer 3: SIA ==============
 
 
-def _compute_sia(system: System, stash: Any, iit_version: float) -> dict[str, Any]:
+def _compute_sia(
+    system: System, stash: Any, iit_version: float, *, capture_ties: bool = False
+) -> dict[str, Any]:
     """Capture the system-level irreducibility analysis.
 
     Dispatches on IIT version because ``System.sia()`` is hardcoded to call
@@ -210,6 +236,10 @@ def _compute_sia(system: System, stash: Any, iit_version: float) -> dict[str, An
     if hasattr(sia, "signed_phi") and sia.signed_phi is not None:
         out["signed_phi"] = float(sia.signed_phi)
 
+    if iit_version != 3.0:
+        out["normalized_phi"] = float(sia.normalized_phi)
+        out["signed_normalized_phi"] = float(sia.signed_normalized_phi)
+
     # IIT 3.0 SIA cut capture is skipped: the IIT 3.0 SIA selects a MIP via
     # ``map_reduce(reduce_func=min, ...)`` over ``OrderableByPhi`` analyses,
     # and ``min()`` breaks ties by first-occurrence. When multiple cuts hit
@@ -239,6 +269,10 @@ def _compute_sia(system: System, stash: Any, iit_version: float) -> dict[str, An
                 ss_dict[direction] = canonical_state_set(s.state for s in spec.ties)
         if ss_dict:
             out["system_state"] = ss_dict
+        if capture_ties:
+            out["selected_state"] = {
+                direction: list(getattr(ss, direction).state) for direction in ss_dict
+            }
 
     if (
         hasattr(sia, "partitioned_distinctions")

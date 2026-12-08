@@ -1,3 +1,4 @@
+# pyright: strict
 """Kernel TPM types."""
 
 from .base import TPM as TPM

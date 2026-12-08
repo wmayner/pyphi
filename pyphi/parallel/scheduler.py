@@ -79,7 +79,7 @@ class Scheduler(Protocol):
         fn: Callable[..., R],
         items: Iterable[Any],
         *more_items: Iterable[Any],
-        reducer: Callable[[Iterable[R]], T] = list,  # type: ignore[assignment]
+        reducer: Callable[[Iterable[R]], T] = list,
         config_snapshot: Any | None = None,
         chunking: ChunkingPolicy | None = None,
         progress: ProgressPolicy | None = None,

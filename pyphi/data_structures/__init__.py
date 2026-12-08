@@ -1,3 +1,4 @@
+# pyright: strict
 # data_structures/__init__.py
 """Provides implementations of various data structures."""
 

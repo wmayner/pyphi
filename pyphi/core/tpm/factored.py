@@ -1522,7 +1522,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
             )
         return xr.Dataset(data_vars)
 
-    def __reduce__(self) -> tuple:  # type: ignore[override]
+    def __reduce__(self) -> tuple:
         return (
             _factored_tpm_from_compact,
             (
@@ -1536,11 +1536,11 @@ class FactoredTPM(Displayable, ToPandasMixin):
 
 
 def _factored_tpm_from_compact(
-    tables: tuple,  # type: ignore[type-arg]
-    parents: tuple,  # type: ignore[type-arg]
-    state_space: tuple,  # type: ignore[type-arg]
+    tables: tuple,
+    parents: tuple,
+    state_space: tuple,
     backend: str,
-    node_labels: tuple | None = None,  # type: ignore[type-arg]
+    node_labels: tuple | None = None,
 ) -> FactoredTPM:
     """Rebuild a pickled :class:`FactoredTPM` from its tables over parents."""
     out = FactoredTPM.from_factors(
@@ -1551,15 +1551,15 @@ def _factored_tpm_from_compact(
 
 
 def _factored_tpm_from_pickle(
-    factors: tuple,  # type: ignore[type-arg]
-    state_space: tuple,  # type: ignore[type-arg]
-    backend: str,
-    node_labels: tuple | None = None,  # type: ignore[type-arg]
+    factors: tuple,
+    state_space: tuple,
+    backend: Literal["ndarray", "xarray"],
+    node_labels: tuple | None = None,
 ) -> FactoredTPM:
     """Rebuild a :class:`FactoredTPM` pickled in the full-rank layout."""
     return FactoredTPM(
         factors=factors,
         state_space=state_space,
-        backend=backend,  # type: ignore[arg-type]
+        backend=backend,
         node_labels=node_labels,
     )

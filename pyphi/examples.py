@@ -1879,12 +1879,27 @@ def marshall_2023_fig3_substrate(moderate="forward"):
     with ``k = 2`` (A-F) and ``k = 0.2`` (G, H), ``l = 1``. Every column
     sums to 1. Condenses into the complexes {F}, {A, B, C, D, E}, {G, H}
     (Fig 3C) under the paper's convention of conditioning the background on
-    its current state. The paper does not say which unit supplies the
-    moderate input: ``moderate="next"`` (the default) takes it from the next
-    unit in the loop, which gives the published cluster φₛ of 0.12, and
-    ``moderate="back"`` takes it from the unit two steps back, which gives
-    0.10.
+    its current state.
+
+    Parameters
+    ----------
+    moderate : {"forward", "back"}, optional
+        Which cluster unit supplies each unit's moderate input, which the
+        paper does not say. ``"forward"`` (the default) takes it from the
+        next unit in the loop, which gives the published cluster φₛ of 0.12.
+        ``"back"`` takes it from the unit two steps back, which gives 0.10.
+
+    Raises
+    ------
+    ValueError
+        If ``moderate`` is neither ``"forward"`` nor ``"back"``.
     """
+    if moderate not in ("forward", "back"):
+        raise ValueError(
+            f"moderate must be 'forward' or 'back', not {moderate!r}: "
+            "'forward' takes each unit's moderate input from the next unit in "
+            "the loop, 'back' from the unit two steps back"
+        )
     n = 8
     w = np.zeros((n, n))
     cluster = range(5)

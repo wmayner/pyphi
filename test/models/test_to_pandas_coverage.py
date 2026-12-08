@@ -200,8 +200,10 @@ def test_every_displayable_has_to_pandas():
     for cls in all_subclasses(Displayable):
         if not cls.__module__.startswith("pyphi"):
             continue  # ignore test-only Displayable fixtures
-        has_export = issubclass(cls, ToPandasMixin) or any(
-            hook in base.__dict__ for base in cls.__mro__ for hook in hooks
+        has_export = callable(getattr(cls, "to_pandas", None)) and any(
+            getattr(cls, hook, None) is not getattr(ToPandasMixin, hook)
+            and callable(getattr(cls, hook, None))
+            for hook in hooks
         )
         if not has_export:
             missing.append(f"{cls.__module__}.{cls.__name__}")

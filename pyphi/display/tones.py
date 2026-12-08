@@ -1,3 +1,4 @@
+# pyright: strict
 """Semantic display tones (cause / effect) for direction-aware coloring."""
 
 _TONES = frozenset({"cause", "effect"})

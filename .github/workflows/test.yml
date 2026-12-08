@@ -6,6 +6,18 @@ on:
   pull_request:
     branches: [main]
 
+# A newer push to a pull request supersedes the run in progress. Runs on
+# `main` are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+# Third-party actions are pinned to a full commit SHA; the trailing comment
+# names the release the SHA belongs to.
+
 jobs:
   test:
     runs-on: ${{ matrix.os }}
@@ -17,10 +29,10 @@ jobs:
 
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
@@ -28,6 +40,8 @@ jobs:
       - name: Set up Python ${{ matrix.python-version }}
         run: uv python install ${{ matrix.python-version }}
 
+      # The dev group includes IPython and the notebook packages, so the tests
+      # that need them run here instead of skipping themselves.
       - name: Install dependencies
         run: uv sync --python ${{ matrix.python-version }} --group dev --all-extras
 
@@ -43,7 +57,7 @@ jobs:
 
       - name: Upload coverage to Codecov
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
           files: ./coverage.xml
@@ -53,10 +67,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
@@ -70,14 +84,47 @@ jobs:
       - name: Run tests
         run: uv run pytest test/core/test_factored_tpm.py -v
 
+  # Every direct dependency at the lowest version pyproject.toml allows, so the
+  # declared floors stay true. Packages that PyPhi does not depend on directly
+  # resolve to their newest versions, as they would for a user who pins only
+  # PyPhi's own dependencies. The test tools are installed afterwards at
+  # current versions: only PyPhi's floors are under test.
+  test-lowest-direct:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # the build derives the version from tags
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: "pyproject.toml"
+
+      - name: Set up Python 3.13
+        run: uv python install 3.13
+
+      - name: Install PyPhi with its direct dependencies at their floors
+        run: |
+          uv venv --python 3.13 .venv-lowest
+          uv pip install --python .venv-lowest --resolution lowest-direct \
+            -e ".[cluster,visualize,emd,xarray,parquet,mcp]"
+          uv pip install --python .venv-lowest pytest hypothesis
+          uv pip list --python .venv-lowest
+
+      - name: Run tests
+        run: .venv-lowest/bin/python -m pytest --tb=short
+
   test-free-threaded:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
           cache-dependency-glob: "uv.lock"
@@ -92,7 +139,7 @@ jobs:
         run: |
           uv venv --python 3.14t .venv-ft
           uv pip install --python .venv-ft \
-            -e ".[visualize,caching,emd,xarray,parquet]" pytest hypothesis
+            -e ".[visualize,emd,xarray,parquet]" pytest hypothesis
 
       - name: Assert the GIL stays disabled after import
         run: |
@@ -102,25 +149,6 @@ jobs:
       - name: Run tests with the GIL disabled
         run: PYTHON_GIL=0 .venv-ft/bin/python -m pytest --tb=short
 
-  docs-build:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-          cache-dependency-glob: "uv.lock"
-
-      - name: Set up Python 3.13
-        run: uv python install 3.13
-
-      - name: Build the docs (executes every code cell; warnings are errors)
-        run: >
-          uv run --all-extras --group docs
-          sphinx-build -j auto -W --keep-going -b html docs docs/_build/html
-        env:
-          PYPHI_WELCOME_OFF: "1"
-          PYPHI_AGENT_NOTE_OFF: "1"
+  # The documentation is built by docs.yml, serially, as Read the Docs builds
+  # it; a second, parallel build here would lose sphinx-tippy's hover data
+  # (see the `docs` recipe in the justfile).

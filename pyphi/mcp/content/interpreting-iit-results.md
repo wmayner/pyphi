@@ -35,6 +35,10 @@ How to read an analysis result and explain it in plain language.
 - Under the default analytical backend, relation counts and Σφ_r are
   closed-form; individual relations are not enumerated, so `inspect` cannot
   list them. Say so rather than inventing them.
+- `summary.log2_sum_phi_relations` appears only when Σφ_r is too large for a
+  float. `sum_phi_relations` and `big_phi` then read `"inf"`, and this key is
+  log₂ Σφ_r (in Python: `ces.relations.log2_sum_phi()`). Report the logarithm;
+  Φ is not infinite.
 - `card` — a ready-made human-readable summary.
 
 ## What `compute="distinctions"` gives back
@@ -74,8 +78,11 @@ Read `summary.congruence` first:
    the system is closest to falling apart into independent parts. Name it.
 3. **Describe the structure concretely.** Use `inspect(result_ref, "ces.distinctions[0]")`
    to read a distinction: which mechanism, which cause and effect purviews,
-   which states, what φ_d. Relations bind distinctions that specify the same
-   units in the same state.
+   which states, what φ_d. In Python, a cause–effect structure also looks a
+   distinction up by its mechanism: `ces["A", "B"]` is the distinction of
+   mechanism AB, and a mechanism that specifies no distinction raises
+   `KeyError`. Relations bind distinctions that specify the same units in the
+   same state.
 4. **Name the caveats.** If the substrate is small and deterministic, mention
    that ties may make the structure non-unique (see gotchas). If the result
    was computed under an earlier version of IIT, say so.

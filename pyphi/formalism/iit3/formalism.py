@@ -124,7 +124,7 @@ class IIT3Formalism:
             )
         if state is not None:
             raise ValueError("passing `state` is not supported with IIT 3.0")
-        return _find_mip_single_state(  # pyright: ignore[reportPrivateUsage]
+        return _find_mip_single_state(
             system,
             None,
             direction,

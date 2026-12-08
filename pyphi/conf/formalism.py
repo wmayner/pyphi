@@ -212,7 +212,7 @@ class IITConfig:
     strategies applied in order. The default ``("NORMALIZED_PHI",
     "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")`` keeps the
     partitions with the smallest normalized φ, then those with the smallest
-    normalized φ before the positive-part clamp |·|⁺, then the largest raw
+    normalized φ before the positive-part clamp ``|·|⁺``, then the largest raw
     φ, then the first in lexicographic order, so one minimum partition is
     always selected; a ``partition_margin`` of zero on the result records
     that it was tied. ``"SIGNED_NORMALIZED_PHI"`` separates only partitions

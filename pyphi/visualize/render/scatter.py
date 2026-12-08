@@ -15,6 +15,8 @@ import plotly.graph_objects as go
 
 from pyphi.visualize.projection import CESProjection
 from pyphi.visualize.render.common import CHANNEL_TITLES
+from pyphi.visualize.render.common import check_choice
+from pyphi.visualize.render.common import purview_labels
 from pyphi.visualize.render.common import rescale
 from pyphi.visualize.render.common import spread_coincident
 from pyphi.visualize.render.embedding import pca_embed
@@ -63,7 +65,14 @@ def _role(node) -> str:
 
 
 def _connected(projection: CESProjection) -> set[int]:
-    """Ids of distinctions related to at least one other distinction."""
+    """Ids of distinctions related to at least one other distinction.
+
+    Read from the projection's ``related``, which covers every relation of
+    the structure. A projection assembled by hand without it is read from
+    its ``edges``, which are then taken to be every relation.
+    """
+    if projection.related is not None:
+        return set(projection.related)
     connected: set[int] = set()
     for e in projection.edges:
         relata = set(e.relata)
@@ -84,12 +93,12 @@ def render_scatter(
     Marker size encodes ``size_by``; color encodes the relational-role
     category (``color_by="role"``) or a numeric channel; circles mark
     distinctions related to at least one other distinction, open diamonds
-    those that only self-relate.
+    those that have no relation with another distinction. Sizes and symbols
+    are computed over every relation of the structure, whatever number of
+    relations the projection carries as edges.
     """
-    if size_by is not None and size_by not in CHANNEL_TITLES:
-        raise ValueError(f"unknown size_by {size_by!r}")
-    if color_by != "role" and color_by not in CHANNEL_TITLES:
-        raise ValueError(f"unknown color_by {color_by!r}")
+    check_choice("size_by", size_by, (None, *CHANNEL_TITLES))
+    check_choice("color_by", color_by, ("role", *CHANNEL_TITLES))
     nodes = projection.nodes
     coords = _pca_coords(projection)
     connected = _connected(projection)
@@ -117,10 +126,13 @@ def render_scatter(
         (
             f"<b>{n.label}</b> ({role})"
             f"<br>mechanism {units(n.mechanism)} = {n.mechanism_state}"
-            f"<br>cause {units(n.cause_purview)} · effect {units(n.effect_purview)}"
-            f"<br>φ = {n.phi:.4g} · Σφ_R = {n.sum_phi_relations:.4g}"
+            f"<br>cause {cause} · effect {effect}"
+            f"<br>φ = {n.phi:.4g} · Σφ_r = {n.sum_phi_relations:.4g}"
         )
-        for n, role in zip(nodes, roles, strict=True)
+        for n, role, (cause, effect) in (
+            (n, role, purview_labels(projection, n))
+            for n, role in zip(nodes, roles, strict=True)
+        )
     ]
     trace = go.Scatter(
         x=[coords[n.id][0] for n in nodes],

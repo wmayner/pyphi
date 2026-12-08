@@ -43,8 +43,10 @@ build_substrate(tpm=[[...], ...], node_labels=["A", "B", "C"])
 Without `node_labels`, the nodes are labeled `n0`, `n1`, `n2`, ….
 
 Pass a **connectivity matrix** only if you are sure of the wiring
-(`cm[i][j] = 1` means node i is an input to node j) — a wrong one gives a wrong
-Φ. Omitting it is always correct, just slower.
+(`cm[i][j] = 1` means node i is an input to node j). Extra connections are
+harmless; a matrix that omits a connection the TPM implies raises a
+`ValueError` naming the missing connections. Omitting the matrix is always
+correct, just slower.
 
 ## Multi-valued units
 

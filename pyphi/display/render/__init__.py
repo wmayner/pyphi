@@ -1,3 +1,4 @@
+# pyright: strict
 """Display backends and the backend registry."""
 
 from pyphi.display.description import Description

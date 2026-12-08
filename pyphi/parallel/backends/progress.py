@@ -1,3 +1,4 @@
+# pyright: strict
 # parallel/backends/progress.py
 """Progress tracking for parallel computation."""
 
@@ -52,6 +53,6 @@ class LocalProgressBar:
         """Context manager entry."""
         return self
 
-    def __exit__(self, *args) -> None:
+    def __exit__(self, *args: object) -> None:
         """Context manager exit."""
         self.close()

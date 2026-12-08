@@ -1,3 +1,4 @@
+# pyright: strict
 """Exact, compact serialization of numpy arrays as ``.npy`` bytes.
 
 The ``.npy`` format records dtype, shape, byte order, and Fortran/C order, so an

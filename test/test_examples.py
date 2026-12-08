@@ -146,3 +146,90 @@ def test_differentiation_macro_tpm_epsilon_zero_limit():
     eps = 0.01
     macro = examples.differentiation_macro_tpm(p, eps)
     assert macro[0][0] == pytest.approx(p * p + 2 * p * eps / 3)
+
+
+# --- marshall_2023_fig3_substrate: which unit supplies the moderate input ---
+
+
+def _p_on_given_one_unit_on(substrate, unit, source):
+    """Probability that ``unit`` turns on when ``source`` alone is on."""
+    state = tuple(int(index == source) for index in range(substrate.size))
+    return float(substrate.factored_tpm.factor(unit)[state][1])
+
+
+def test_marshall_2023_fig3_default_is_the_forward_variant():
+    default = examples.marshall_2023_fig3_substrate()
+    assert default == examples.marshall_2023_fig3_substrate("forward")
+    assert default == examples.marshall_2023_fig3_substrate(moderate="forward")
+    assert default != examples.marshall_2023_fig3_substrate("back")
+
+
+@pytest.mark.parametrize(
+    ("moderate", "offset"), [("forward", 1), ("back", -2)], ids=["forward", "back"]
+)
+def test_marshall_2023_fig3_moderate_input_comes_from_the_named_unit(moderate, offset):
+    """Among a cluster unit's inputs from the cluster, the strong one (0.45)
+    is the previous unit in the loop, the moderate one (0.225) is the unit
+    ``moderate`` names, and the other two are weak (0.1)."""
+    substrate = examples.marshall_2023_fig3_substrate(moderate)
+    for unit in range(5):
+        others = [source for source in range(5) if source != unit]
+        by_strength = sorted(
+            others,
+            key=lambda source: _p_on_given_one_unit_on(substrate, unit, source),
+        )
+        weak, moderate_source, strong = by_strength[:2], by_strength[2], by_strength[3]
+        assert strong == (unit - 1) % 5
+        assert moderate_source == (unit + offset) % 5
+        assert _p_on_given_one_unit_on(substrate, unit, weak[0]) == pytest.approx(
+            _p_on_given_one_unit_on(substrate, unit, weak[1])
+        )
+        assert _p_on_given_one_unit_on(
+            substrate, unit, moderate_source
+        ) > _p_on_given_one_unit_on(substrate, unit, weak[1])
+
+
+@pytest.mark.parametrize("moderate", ["next", "forwards", "Forward", "", None, 1])
+def test_marshall_2023_fig3_rejects_an_unknown_variant(moderate):
+    """Any other value used to select the ``"back"`` variant without a word,
+    including ``"next"``, which the documentation named as the default."""
+    with pytest.raises(ValueError, match="moderate must be 'forward' or 'back'"):
+        examples.marshall_2023_fig3_substrate(moderate)
+
+
+def test_marshall_2023_fig3_documents_its_own_default():
+    import inspect
+
+    signature = inspect.signature(examples.marshall_2023_fig3_substrate)
+    assert signature.parameters["moderate"].default == "forward"
+    doc = examples.marshall_2023_fig3_substrate.__doc__
+    assert '"next"' not in doc
+    assert '``"forward"`` (the default)' in doc
+
+
+@pytest.mark.parametrize(
+    ("moderate", "expected"),
+    [("forward", 0.12), ("back", 0.10)],
+    ids=["forward", "back"],
+)
+def test_marshall_2023_fig3_cluster_phi_of_each_variant(moderate, expected):
+    """φₛ of the cluster {A, B, C, D, E}, to the two decimals the paper
+    prints (Marshall et al. 2023, Fig 3C gives 0.12), under the paper's
+    formalism: IIT 4.0 (2023) with the background conditioned on its current
+    state (Section 2.1)."""
+    from dataclasses import replace
+
+    from pyphi import config
+    from pyphi.conf import presets
+
+    with config.override(
+        **{key: value for key, value in presets.iit4_2023.items() if key != "iit"},
+        iit=replace(
+            presets.iit4_2023["iit"], background_conditioning="CONDITION_CURRENT_STATE"
+        ),
+        validate_system_states=False,
+        progress_bars=False,
+    ):
+        substrate = examples.marshall_2023_fig3_substrate(moderate)
+        cluster = System(substrate, (0,) * 8, subset=(0, 1, 2, 3, 4))
+        assert round(float(cluster.sia().phi), 2) == expected

@@ -161,7 +161,8 @@ class Distinction(
 
     # TODO use cached_property
     @property
-    def phi(self) -> float:  # type: ignore[override]
+    # ``OrderableByPhi`` declares ``phi`` as an attribute; here a property.
+    def phi(self) -> float:  # pyright: ignore[reportIncompatibleVariableOverride]
         """float: The size of the distinction.
 
         This is the minimum of the φ values of the distinction's MIC and MIE.
@@ -254,7 +255,8 @@ class Distinction(
     @cached_property
     def both_purview_unit_sets(self):
         return [
-            set(self.mice(direction).purview_units)  # type: ignore[union-attr]
+            # ``mice`` returns ``None`` only for an invalid direction.
+            set(self.mice(direction).purview_units)  # pyright: ignore[reportOptionalMemberAccess]
             for direction in Direction.both()
         ]
 
@@ -288,7 +290,7 @@ class Distinction(
     @cached_property
     def mechanism_label(self):
         """tuple[str]: The labels of the mechanism nodes."""
-        return self.node_labels.label_string(self.mechanism, self.mechanism_state)  # type: ignore[arg-type]
+        return self.node_labels.label_string(self.mechanism, self.mechanism_state)
 
     def purview(self, direction):
         """Return the purview in the given direction."""
@@ -366,7 +368,8 @@ class Distinction(
 
     def is_congruent(self, system_state):
         return all(
-            self.mice(direction).is_congruent(system_state[direction])  # type: ignore[union-attr]
+            # ``mice`` returns ``None`` only for an invalid direction.
+            self.mice(direction).is_congruent(system_state[direction])  # pyright: ignore[reportOptionalMemberAccess]
             for direction in Direction.both()
         )
 
@@ -380,10 +383,10 @@ class Distinction(
         """
         return np.array_equal(
             self.cause_repertoire,  # pyright: ignore[reportArgumentType]
-            other.cause_repertoire,  # type: ignore[arg-type]
+            other.cause_repertoire,
         ) and np.array_equal(
             self.effect_repertoire,  # pyright: ignore[reportArgumentType]
-            other.effect_repertoire,  # type: ignore[arg-type]
+            other.effect_repertoire,
         )
 
     def emd_eq(self, other):

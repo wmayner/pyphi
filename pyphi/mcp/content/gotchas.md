@@ -68,16 +68,20 @@ states is the **product** of the per-node alphabet sizes, not 2ⁿ. Two
 consequences worth stating: **more states does not mean more Φ** — adding
 causally irrelevant states can lower it — and **binarizing a multi-valued model
 generally does not preserve its causal structure**, so a Boolean approximation
-of a k-ary network can have a very different Φ. The earth mover's distance is
-unavailable for k-ary systems; use the intrinsic-difference family.
+of a k-ary network can have a very different Φ. Both the earth mover's
+distance (IIT 3.0) and the intrinsic-difference measures (IIT 4.0) are defined
+for multi-valued units.
 
-## 7. A wrong connectivity matrix gives a wrong Φ
+## 7. The connectivity matrix must include every real connection
 
-The connectivity matrix is an optimization: absent edges let PyPhi rule out
-influence and skip work. But an *incorrect* connectivity matrix produces an
-incorrect result, not merely a slower one. When unsure of the wiring, omit the
-connectivity matrix entirely — PyPhi then assumes full connectivity, which is
-always correct (just slower).
+The connectivity matrix is an optimization: absent connections let PyPhi rule
+out influence and skip work. A matrix with extra connections is harmless. A
+matrix that omits a real connection is an error: by default PyPhi checks the
+matrix against the TPM and raises a `ValueError` naming the missing
+connections. If that check is turned off (`validate_connectivity=False`), the
+omitted dependency is silently marginalized out and φ is wrong. When unsure of
+the wiring, omit the matrix; PyPhi then assumes full connectivity, which is
+always correct and only slower.
 
 ## 8. The TPM must be interventional
 
@@ -110,14 +114,21 @@ a *pair* of states.
 
 ## 10. Cost grows very fast
 
-The computation is exponential in the number of units (roughly O(n⁵·3ⁿ)), and
-the number of *possible relations* grows doubly-exponentially (2^(2^N−1)−1).
-The practical ceiling for an exact analysis of the full cause-effect structure
-is about 10–12 units, depending on the substrate topology and the machine specs,
-and a full cause–effect structure is far more expensive than system integrated
-information alone. A concrete Φ-structure can be megabytes. For relation totals,
-the analytical backend (the default) does not enumerate relations; for
-individual relations, cap the degree. The `analyze` tool refuses large full/CES
+The computation is exponential in the number of units: Mayner et al. (2018)
+give O(n·53ⁿ) for the IIT 3.0 algorithm. The number of *possible relations*
+grows doubly-exponentially (2^(2^N−1)−1). The exact IIT 4.0 kernels are fast at
+small sizes — on one core, φₛ of a 10-unit system and the full cause–effect
+structure of a 6-unit system each take seconds to tens of seconds — but each
+added unit still multiplies the work. The practical ceiling for an exact
+analysis of the full cause-effect structure is about 10–12 units, depending on
+the substrate topology and the machine specs, and a full cause–effect structure
+is far more expensive than system integrated information alone. A concrete
+Φ-structure can be megabytes. For relation totals, the analytical backend (the
+default) does not enumerate relations; for individual relations, cap the
+degree. Σφ_r itself outgrows floating point once about a thousand distinctions
+share a unit in one state: `relations.sum_phi()` and `big_phi` are then `inf`,
+and `relations.log2_sum_phi()` gives log₂ Σφ_r (the `analyze` summary reports
+it as `log2_sum_phi_relations`). The `analyze` tool refuses large full/CES
 requests unless `confirm_large=True`.
 
 ## 11. Actual causation answers a different question

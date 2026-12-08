@@ -878,7 +878,7 @@ def _integration_value_for_state(
         direction,
         system.node_indices,
         system.node_indices,
-        partition,  # pyright: ignore[reportArgumentType] - DirectedBipartition passed to JointBipartition param in IIT 4.0
+        partition,
         partitioned_repertoire=partitioned_repertoire,
         mechanism_measure=repertoire_distance,
         state=specified,
@@ -915,7 +915,7 @@ def integration_value(
         cut_system,
         partition,
         specified,
-        system_measure,  # pyright: ignore[reportArgumentType]
+        system_measure,
     )
 
 
@@ -938,8 +938,8 @@ def intrinsic_differentiation_value(
     unpartitioned_repertoire = repertoire.forward_repertoire(
         system,
         direction,
-        mechanism,  # pyright: ignore[reportArgumentType]
-        purview,  # pyright: ignore[reportArgumentType]
+        mechanism,
+        purview,
     )
     if direction == Direction.CAUSE:
         # Eq. 11: Bayes-normalize the cause likelihoods into p←_c(s̄ | s).
@@ -2066,7 +2066,7 @@ def congruent_distinctions(
         distinctions are congruent is not determined here. Their number and
         Σφ_d are upper bounds on the cause-effect structure's.
     """
-    distinctions = iit3._compute_distinctions(system, **kwargs)  # type: ignore[arg-type]
+    distinctions = iit3._compute_distinctions(system, **kwargs)
     system_state = system_intrinsic_specification(
         system, specification_measure=specification_measure
     )
@@ -2125,7 +2125,7 @@ def ces(
         # CES building dispatches find_mice through the active formalism;
         # the iit3 helper is reused because the outer mechanism x purview
         # iteration is the same in both formalisms.
-        distinctions = iit3._compute_distinctions(system, **ces_kwargs)  # type: ignore[arg-type]
+        distinctions = iit3._compute_distinctions(system, **ces_kwargs)
     # Resolve tied specified states against a SIA system_state. When the
     # SIA is null (degenerate substrate, e.g., not strongly connected)
     # we still want a usable bag of distinctions for diagnostics, so

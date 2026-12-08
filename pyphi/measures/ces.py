@@ -57,7 +57,7 @@ class CESMeasureRegistry(Registry):
         super().__init__()
         self._asymmetric: list[str] = []
 
-    def register(  # type: ignore[override]  # Intentionally extends base signature with asymmetric parameter
+    def register(
         self, name: str, asymmetric: bool = False
     ) -> Callable[[Callable[..., float]], Callable[..., float]]:
         """Decorator for registering a CES measure with PyPhi.
@@ -74,7 +74,7 @@ class CESMeasureRegistry(Registry):
         def register_func(func: Callable[..., float]) -> Callable[..., float]:
             if asymmetric:
                 self._asymmetric.append(name)
-            self.store[name] = func  # type: ignore[assignment]  # Registry[T] specialized to float
+            self.store[name] = func
             return func
 
         return register_func
@@ -331,7 +331,7 @@ def emd(C1: Distinctions, C2: Distinctions, system: System | None = None) -> flo
         dist = _emd_simple(C1, C2, system)
     else:
         dist = _emd(concepts_only_in_C1, concepts_only_in_C2, system)
-    return round(dist, config.numerics.precision)  # type: ignore[arg-type]
+    return round(dist, config.numerics.precision)
 
 
 @measures.register("SUM_SMALL_PHI", asymmetric=True)
@@ -424,8 +424,8 @@ def ces_distance(
     ``"SUM_SMALL_PHI"`` it is the summed φ that the partition removes, and
     is negative for a partition that increases the sum.
     """
-    measure_name: str = config.formalism.iit.ces_measure if measure is None else measure  # type: ignore[assignment]
+    measure_name: str = config.formalism.iit.ces_measure if measure is None else measure
     dist: float = measures[measure_name](
         _distinctions_of(C1), _distinctions_of(C2), system=system
     )
-    return round(dist, config.numerics.precision)  # type: ignore[arg-type]
+    return round(dist, config.numerics.precision)

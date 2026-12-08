@@ -481,6 +481,7 @@ def test_build_substrate_kary_alphabet_list():
     assert srv._get_substrate(out["handle"]).num_states == 9
 
 
+@pytest.mark.skipif(not HAS_VIZ, reason="the matrix is built by pyphi.visualize")
 def test_state_by_state_binary_output_unchanged(basic_handle):
     from pyphi import convert
 
@@ -492,6 +493,7 @@ def test_state_by_state_binary_output_unchanged(basic_handle):
     assert np.allclose(srv._state_by_state(substrate), expected)
 
 
+@pytest.mark.skipif(not HAS_VIZ, reason="the matrix is built by pyphi.visualize")
 def test_state_by_state_kary():
     out = srv.build_substrate(_kary_joint_tpm_lists(), alphabet=[3, 3])
     substrate = srv._get_substrate(out["handle"])

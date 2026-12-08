@@ -303,7 +303,8 @@ class InfrastructureConfig:
                 continue  # already normalized (the common case: snapshots)
             if level_defaults is None:
                 level_defaults = {
-                    f.name: f.default_factory()  # type: ignore[misc]
+                    # The parallel-level fields are declared with a ``default_factory``.
+                    f.name: f.default_factory()  # pyright: ignore[reportCallIssue]
                     for f in fields(self)
                     if f.name in _PARALLEL_LEVEL_FIELDS
                 }

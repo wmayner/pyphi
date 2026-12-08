@@ -602,27 +602,26 @@ extending B1's bound-certificate assertions.
 - **Loaded SIA `config` as a `ConfigSnapshot` (A16). DONE 2026-12-08.** Serialized results
   round-trip their recorded `config` as a `ConfigSnapshot` (pinned across 28 round-trip cases
   over 14 result types).
-- **MCP registry eviction (A26).** The MCP server's result/substrate registries grow without
-  bound over a session; eviction invalidates handles an agent still holds, so it needs a
-  policy (bounded LRU with an expiry-error contract, or an explicit clear tool).
-- **`max_relations` demanded by edge-free views (A33).** `project_ces` materializes
-  strongest-K relation edges even for the lattice and spectrum views that draw none; fixing it
-  means lazy edges or view-dependent projection on a public function.
-- **`nice_true_ces` (O1).** Dead public function in the restored `pyphi.actual` with a fragile
-  index-pairing over separate cause/effect lists; deprecate-or-fix decision.
+- **MCP registry eviction (A26). DONE 2026-12-08.** Bounded LRU registries (default 64
+  results, 128 substrates; `PYPHI_MCP_MAX_RESULTS` / `PYPHI_MCP_MAX_SUBSTRATES`) with handle
+  deduplication (`reused: true`), explicit recomputation hints on eviction, and new
+  `list_results` / `forget` tools (`pyphi/mcp/registry.py`).
+- **`max_relations` demanded by edge-free views (A33). DONE 2026-12-08.** `CESProjection.faces`
+  and `.edges` are computed lazily on first read, `Relation._faces` uses DFS intersection
+  pruning (`11.68 s -> 0.08 s` on Figure 7), and `matrix`/`scatter` compute exact closed-form
+  pair sums independent of `max_relations`.
+- **`nice_true_ces` (O1). DONE 2026-12-08.** Deleted unused `nice_true_ces` from
+  `pyphi/actual.py`.
 - **xarray storage backend (O3).** Requested only by tests; the backend benchmark chose
   ndarray. Removal drops a public `FactoredTPM` constructor option and the `xarray` extra;
   ship decision.
 - **`is_nonpositive` (O9).** Dead in-library but public and named in the MCP migration table,
   and not the tolerance-complement of `is_positive` (values in (0, ε] satisfy neither).
   Redefine-or-remove decision.
-- **AC dead pluggability (A8/O4).** `ActualCausationConfig.background_scheme` and
-  `alpha_aggregation` are resolved into callables but never threaded into compute; each
-  registry holds one value and validation forbids others, so they cannot change behavior.
-  Thread-or-delete belongs with the deferred AC-4.0 formalism build.
-- **Formalism `partition_scheme` ClassVar (D15 follow-up).** Declared on the formalism
-  protocol and set by the IIT 3.0/4.0 formalisms but read by nothing; delete it or consume it
-  from the constraints layer.
+- **AC dead pluggability (A8/O4). DONE 2026-12-08.** Deleted unused
+  `ActualCausationConfig.background_scheme`, `alpha_aggregation`, and their dead registries.
+- **Formalism `partition_scheme` ClassVar (D15 follow-up). DONE 2026-12-08.** Deleted unused
+  `PhiFormalism.partition_scheme`.
 
 *Capabilities (small builds):*
 

@@ -348,7 +348,7 @@ class DistributionMeasureRegistry(Registry):
 
     desc = "distribution-to-distribution distance functions"
 
-    def register(  # type: ignore[override]
+    def register(
         self,
         name: str,
         asymmetric: bool = False,
@@ -376,9 +376,10 @@ class DistributionMeasureRegistry(Registry):
                     f"required params must be exactly (p, q); got "
                     f"{list(inspect.signature(func).parameters)}."
                 )
-            func.name = name  # type: ignore[attr-defined]
-            func.asymmetric = asymmetric  # type: ignore[attr-defined]
-            func.supports_alphabet = supports_alphabet  # type: ignore[attr-defined]
+            # Measure metadata is stored as attributes on the function object.
+            func.name = name  # pyright: ignore[reportFunctionMemberAccess]
+            func.asymmetric = asymmetric  # pyright: ignore[reportFunctionMemberAccess]
+            func.supports_alphabet = supports_alphabet  # pyright: ignore[reportFunctionMemberAccess]
             self.store[name] = func
             return func
 
@@ -396,7 +397,7 @@ class StateAwareMeasureRegistry(Registry):
 
     desc = "pointwise state-aware measures"
 
-    def register(  # type: ignore[override]
+    def register(
         self,
         name: str,
         supports_alphabet: Callable[[tuple[int, ...]], bool] = _any_alphabet,
@@ -420,8 +421,9 @@ class StateAwareMeasureRegistry(Registry):
                     f"required params must be exactly (p, state); got "
                     f"{list(inspect.signature(func).parameters)}."
                 )
-            func.name = name  # type: ignore[attr-defined]
-            func.supports_alphabet = supports_alphabet  # type: ignore[attr-defined]
+            # Measure metadata is stored as attributes on the function object.
+            func.name = name  # pyright: ignore[reportFunctionMemberAccess]
+            func.supports_alphabet = supports_alphabet  # pyright: ignore[reportFunctionMemberAccess]
             self.store[name] = func
             return func
 
@@ -440,7 +442,7 @@ class CompositeMeasureRegistry(Registry):
 
     desc = "composite measures"
 
-    def register(  # type: ignore[override]
+    def register(
         self,
         name: str,
         asymmetric: bool = False,
@@ -478,13 +480,14 @@ class CompositeMeasureRegistry(Registry):
                     f"'partitioned', and 'selectivity'; got "
                     f"{list(inspect.signature(func).parameters)}."
                 )
-            func.name = name  # type: ignore[attr-defined]
-            func.asymmetric = asymmetric  # type: ignore[attr-defined]
-            func.applies_intrinsic_information_requirement = (  # type: ignore[attr-defined]
+            # Measure metadata is stored as attributes on the function object.
+            func.name = name  # pyright: ignore[reportFunctionMemberAccess]
+            func.asymmetric = asymmetric  # pyright: ignore[reportFunctionMemberAccess]
+            func.applies_intrinsic_information_requirement = (  # pyright: ignore[reportFunctionMemberAccess]
                 applies_intrinsic_information_requirement
             )
-            func.partition_measure = partition_measure  # type: ignore[attr-defined]
-            func.supports_alphabet = supports_alphabet  # type: ignore[attr-defined]
+            func.partition_measure = partition_measure  # pyright: ignore[reportFunctionMemberAccess]
+            func.supports_alphabet = supports_alphabet  # pyright: ignore[reportFunctionMemberAccess]
             self.store[name] = func
             return func
 
@@ -502,7 +505,7 @@ class StatefulDistributionMeasureRegistry(Registry):
 
     desc = "two-distribution state-aware measures"
 
-    def register(  # type: ignore[override]
+    def register(
         self,
         name: str,
         asymmetric: bool = False,
@@ -530,9 +533,10 @@ class StatefulDistributionMeasureRegistry(Registry):
                     f"{name!r}: required params must be exactly (p, q, state); "
                     f"got {list(inspect.signature(func).parameters)}."
                 )
-            func.name = name  # type: ignore[attr-defined]
-            func.asymmetric = asymmetric  # type: ignore[attr-defined]
-            func.supports_alphabet = supports_alphabet  # type: ignore[attr-defined]
+            # Measure metadata is stored as attributes on the function object.
+            func.name = name  # pyright: ignore[reportFunctionMemberAccess]
+            func.asymmetric = asymmetric  # pyright: ignore[reportFunctionMemberAccess]
+            func.supports_alphabet = supports_alphabet  # pyright: ignore[reportFunctionMemberAccess]
             self.store[name] = func
             return func
 
@@ -593,7 +597,8 @@ class ActualCausationMeasureRegistry(Registry):
         def register_func(func: Callable[..., float]) -> Callable[..., float]:
             if asymmetric:
                 self._asymmetric.append(name)
-            func.supports_alphabet = supports_alphabet  # type: ignore[attr-defined]
+            # Measure metadata is stored as attributes on the function object.
+            func.supports_alphabet = supports_alphabet  # pyright: ignore[reportFunctionMemberAccess]
             self.store[name] = func
             return func
 
@@ -627,10 +632,11 @@ _hamming_matrices = utils.load_data(
 )
 
 
-# TODO extend to nonbinary nodes
 def _hamming_matrix(N: int) -> np.ndarray:
     """Return a matrix of Hamming distances for the possible states of ``N``
     binary nodes.
+
+    For units with more than two states, see :func:`_kary_hamming_matrix`.
 
     Parameters
     ----------
@@ -1015,6 +1021,11 @@ def approximate_specified_state(
         should only be used in cases where running :func:`specified_state`
         becomes unfeasible.
 
+    .. note::
+        The derivation below assumes binary units; units with more than two
+        states are not supported. When a node's states tie, the first is
+        taken.
+
     This algorithm runs in linear time as a function of purview size, as opposed
     to the exponential (on average) exhaustive exact search. Single-node
     (i.e. marginal) repertoires are considered one by one, and their state is
@@ -1130,9 +1141,8 @@ def approximate_specified_state(
             is_selective[fixed_node, :] * is_informative[fixed_node, :]
         )[0]
 
-        # TODO: state ties.
-        # If P[ON] == P[OFF] == Q[ON] == Q[OFF] then |specified_state| > 1.
-        # Arbitrarily pick the first state.
+        # Tied states: if P[ON] == P[OFF] == Q[ON] == Q[OFF] then
+        # |specified_state| > 1, and the first state is taken.
         specified_state = specified_state[0]
 
         specified_states[fixed_node] = specified_state
@@ -1166,7 +1176,8 @@ def approximate_specified_state(
 
         nonfixed_node = nonfixed_nodes[index]
 
-        # TODO: nonbinary states.
+        # Binary units only: the alternative to a node's informative state is
+        # its complement.
         # If discriminant < tmp_inform, select the state that gives p < q.
         # Exact comparison is intended: this is a documented approximation, so a
         # sub-precision tie degrades an explicit guess, not an exact result.
@@ -1865,7 +1876,8 @@ StatefulDistributionMeasure or CompositeMeasure
                 f"{getattr(func, 'name', repr(func))!r} requires a 'state' "
                 f"keyword argument, but none was provided."
             ) from exc
-        distance = func(r1, r2, state)  # type: ignore[call-arg]
+        # Narrowed at runtime to the stateful ``(p, q, state)`` signature.
+        distance = func(r1, r2, state)  # pyright: ignore[reportCallIssue]
     elif satisfies_distribution_measure(func):
         # (p, q) — may accept an optional ``direction`` parameter (e.g. EMD)
         # and/or additional keyword arguments. Pass only those that appear
@@ -1877,7 +1889,7 @@ StatefulDistributionMeasure or CompositeMeasure
         }
         if "direction" in sig_params:
             call_kwargs["direction"] = direction
-        distance = func(r1, r2, **call_kwargs)  # type: ignore[call-arg]
+        distance = func(r1, r2, **call_kwargs)
     else:
         observed_params = list(inspect.signature(func).parameters)
         raise TypeError(
@@ -1887,4 +1899,4 @@ StatefulDistributionMeasure or CompositeMeasure
             f"that takes two repertoires (DistributionMeasure or "
             f"StatefulDistributionMeasure)."
         )
-    return round(distance, config.numerics.precision)  # type: ignore[arg-type]
+    return round(distance, config.numerics.precision)

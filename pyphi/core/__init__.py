@@ -1,3 +1,4 @@
+# pyright: strict
 """Lower-level value types and primitives shared across PyPhi.
 
 User-facing classes :class:`pyphi.Substrate` and :class:`pyphi.System` live at

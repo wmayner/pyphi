@@ -16,26 +16,55 @@ type cannot enter the cache without a hash-quality check coming with it.
 from __future__ import annotations
 
 import enum
+import inspect
 import itertools
+import sys
 from collections.abc import Callable
 from collections.abc import Mapping
 from collections.abc import Sequence
+from functools import lru_cache
+from types import FunctionType
 
+import numpy as np
 import pytest
 
+from pyphi import Substrate
 from pyphi import actual
 from pyphi import examples
 from pyphi.cache import registry as cache_registry
+from pyphi.cache.cache_utils import ByteBoundedStore
 from pyphi.cache.cache_utils import _HashedSeq
 from pyphi.cache.content import ContentCache
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.data_structures import FrozenMap
 from pyphi.direction import Direction
+from pyphi.labels import NodeLabels
+from pyphi.macro.tpm import macro_tpms
+from pyphi.relations import Relation
+from pyphi.relations import RelationFace
 from pyphi.system import System
 
 # Types whose hash is Python's own and needs no check here.
-TRUSTED = (bytes, str, int, float, bool, type(None), tuple, frozenset, enum.Enum)
+TRUSTED = (
+    bytes,
+    str,
+    int,
+    float,
+    bool,
+    type(None),
+    tuple,
+    frozenset,
+    enum.Enum,
+    FunctionType,
+    np.dtype,
+)
+
+
+def _relations():
+    with config.override(**presets.iit4_2023, relation_computation="CONCRETE"):
+        return tuple(System(examples.xor_substrate(), (1, 1, 0)).ces().relations)
+
 
 # Every PyPhi-defined type that reaches a cache key, mapped to a generator of
 # a population of distinct instances. Adding a key type means adding an entry;
@@ -45,7 +74,17 @@ KEY_TYPES: dict[type, Callable[[], Sequence[object]]] = {
         FrozenMap(dict(enumerate(state)))
         for state in itertools.product((0, 1), repeat=8)
     ],
+    NodeLabels: lambda: [
+        NodeLabels(labels, indices)
+        for labels in itertools.permutations("ABCD")
+        for indices in ((0, 1, 2, 3), (3, 2, 1, 0))
+    ],
+    Relation: _relations,
+    RelationFace: lambda: [face for relation in _relations() for face in relation.faces],
     Direction: lambda: list(Direction),
+    Substrate: lambda: [
+        Substrate(np.array([[p], [1 - p]])) for p in np.linspace(0, 0.49, 64)
+    ],
     # The key wrapper built by the module-level ``@cache()`` decorator
     # (``_make_key``); its hash is the hash of the argument tuple, so it is
     # only as good as its components — which the backing-dict sweep below
@@ -58,11 +97,21 @@ KEY_TYPES: dict[type, Callable[[], Sequence[object]]] = {
 def test_hash_separates_distinct_keys(key_type):
     population = KEY_TYPES[key_type]()
     distinct_values = len(set(population))
+    assert distinct_values > 1
     distinct_hashes = len(set(map(hash, population)))
     assert distinct_hashes == distinct_values, (
         f"{key_type.__name__} maps {distinct_values} distinct keys onto "
         f"{distinct_hashes} hashes; cache operations on it are quadratic"
     )
+
+
+def _trusted(t):
+    return any(issubclass(t, base) and t.__hash__ is base.__hash__ for base in TRUSTED)
+
+
+def test_overridden_hash_is_not_trusted():
+    assert not _trusted(Relation)
+    assert not _trusted(RelationFace)
 
 
 def _key_component_types(key: object, into: set[type]) -> None:
@@ -117,7 +166,16 @@ def _actual_causation() -> None:
     actual.account(examples.prevention_transition())
 
 
+def _macro_construction():
+    from test.macro.test_macro_goldens import CG_UNITS
+    from test.macro.test_macro_tpm import CG_TPM
+
+    with config.override(**presets.iit4_2023):
+        macro_tpms(Substrate(CG_TPM), CG_UNITS, ((0, 0, 0, 0),))
+
+
 WORKLOADS = {
+    "macro_construction": _macro_construction,
     "iit4_structure": _iit4_structure,
     "iit3_structure": _iit3_structure,
     "actual_causation": _actual_causation,
@@ -133,9 +191,7 @@ def test_registry_covers_every_observed_key_type(name):
     instances, or to ``TRUSTED`` if its hash is Python's own.
     """
     observed = _observed_key_types(WORKLOADS[name])
-    undeclared = {
-        t for t in observed if not issubclass(t, TRUSTED) and t not in KEY_TYPES
-    }
+    undeclared = {t for t in observed if t not in KEY_TYPES and not _trusted(t)}
     assert not undeclared, (
         "cache-key types with no declared hash-quality check: "
         f"{sorted(t.__module__ + '.' + t.__name__ for t in undeclared)}"
@@ -163,36 +219,97 @@ def _registered_cache_backings() -> dict[str, dict]:
     }
 
 
-def test_every_key_in_every_registered_cache_is_declared():
-    """No key may sit in any dict-backed cache without a hash-quality check.
+# Capture production registrations during collection. Tests of the registry
+# and memoization decorators may register synthetic caches under any name.
+_PRODUCTION_CACHES = frozenset(_registered_cache_backings())
 
-    The instrumented-workload test above only sees ``ContentCache`` keys; the
-    module-level ``@cache()`` caches (``pyphi.partition``,
-    ``pyphi.distribution``) key on ``_make_key`` output instead. This sweep
-    runs the workloads, then inspects the actual keys resident in every
-    registered backing dict, descending into containers (including
-    ``_HashedSeq``, a list subclass).
-    """
+
+def test_every_key_in_every_registered_cache_is_declared(monkeypatch):
+    """Inspect key components at admission, before eviction or finalization."""
+    from pyphi.partition import directed_tripartition_indices
+
+    cache_registry.clear_all()
+    existing = _registered_cache_backings()
+    observed = set()
+    populated = set()
+    admit = ByteBoundedStore.admit
+
+    def record(store, key, value):
+        _key_component_types(key, observed)
+        populated.add(id(store.data))
+        return admit(store, key, value)
+
+    monkeypatch.setattr(ByteBoundedStore, "admit", record)
     for run in WORKLOADS.values():
         run()
+    directed_tripartition_indices(3)
+    examples.basic_substrate().potential_purviews(Direction.CAUSE, (0,))
     backings = _registered_cache_backings()
-    observed: set[type] = set()
-    populated = []
-    for name, backing in backings.items():
-        keys = list(backing)
-        if keys:
-            populated.append(name)
-        for key in keys:
-            _key_component_types(key, observed)
-    # Non-vacuity: the workloads must actually populate module-level caches.
-    assert any(
-        name.startswith(("pyphi.partition.", "pyphi.distribution."))
-        for name in populated
-    ), f"no module-level @cache() cache was populated; saw {sorted(backings)}"
-    undeclared = {
-        t for t in observed if not issubclass(t, TRUSTED) and t not in KEY_TYPES
+    required = _PRODUCTION_CACHES | (backings.keys() - existing.keys())
+    missing = {name for name in required if id(backings.get(name)) not in populated}
+    assert not missing, f"no admissions observed for {sorted(missing)}"
+    assert not (
+        undeclared := {t for t in observed if t not in KEY_TYPES and not _trusted(t)}
+    ), undeclared
+
+
+def _functools_workload():
+    from pyphi.automorphism import substrate_canonical_form
+    from pyphi.cache.disk import _warn_bypass
+    from pyphi.formalism.iit4 import _separable_mip
+    from pyphi.landscape import _upgrade_part_id
+    from pyphi.measures.distribution import intrinsic_differentiation
+    from pyphi.measures.protocols import satisfies_state_aware_measure
+
+    for run in WORKLOADS.values():
+        run()
+    substrate = examples.basic_substrate()
+    substrate_canonical_form(substrate)
+    _upgrade_part_id("[[0], [1]]|[(0, 1)]", (0, 1), substrate.node_labels)
+    _separable_mip.last_partition(2, 2)
+    _separable_mip._k_partition_index(2, 2)
+    satisfies_state_aware_measure(intrinsic_differentiation)
+    _warn_bypass("hash-quality probe")
+
+
+def test_functools_cache_key_types():
+    """Inspect arguments on misses of every loaded, keyed PyPhi functools cache."""
+    # The analyses import modules lazily. Discover their caches after warm-up.
+    _functools_workload()
+    wrapper_type = type(lru_cache()(lambda: None))
+    functions = {
+        wrapper
+        for name, module in sys.modules.copy().items()
+        if name.startswith("pyphi.") and module is not None
+        for wrapper in vars(module).values()
+        if isinstance(wrapper, wrapper_type)
+        and wrapper.__module__.startswith("pyphi.")
+        and inspect.signature(wrapper).parameters
     }
-    assert not undeclared, (
-        "cache-key types with no declared hash-quality check: "
-        f"{sorted(t.__module__ + '.' + t.__name__ for t in undeclared)}"
-    )
+    codes = {fn.__wrapped__.__code__ for fn in functions}
+    for fn in functions:
+        fn.cache_clear()
+
+    observed = set()
+    called = set()
+
+    def record(frame, event, arg):
+        if event == "call" and frame.f_code in codes:
+            called.add(frame.f_code)
+            for value in frame.f_locals.values():
+                _key_component_types(value, observed)
+
+    previous = sys.getprofile()
+    try:
+        sys.setprofile(record)
+        _functools_workload()
+    finally:
+        sys.setprofile(previous)
+    assert functions
+    missing = {
+        fn.__qualname__ for fn in functions if fn.__wrapped__.__code__ not in called
+    }
+    assert not missing, f"no cache misses observed for {sorted(missing)}"
+    assert not (
+        undeclared := {t for t in observed if t not in KEY_TYPES and not _trusted(t)}
+    ), undeclared

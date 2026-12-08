@@ -296,7 +296,7 @@ def plan_sia_shards(
     assert total is not None
     total_units = total * SYSTEM_PARTITION_UNITS
     k = max(1, min(math.ceil(total_units / units_per_job), total))
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]  # pyright: ignore[reportAttributeAccessIssue]
+    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
     if not getattr(formalism, "has_state_pins", False):
         k = 1
     return [

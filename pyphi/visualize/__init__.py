@@ -13,6 +13,7 @@ except ImportError as exc:
     ) from exc
 
 import dataclasses
+from typing import Any
 
 from . import ising
 from .connectivity import plot_graph
@@ -22,9 +23,51 @@ from .distribution import plot_distribution
 from .distribution import plot_repertoires
 from .dynamics import plot_dynamics
 from .projection import project_ces
+from .render.common import CHANNEL_TITLES
+from .render.common import check_choice
+from .render.common import normalize_degrees
+from .render.common import normalize_show
+from .render.hypergraph import _ELEMENTS as ELEMENTS
+from .render.hypergraph import LAYOUTS
 from .render.hypergraph import HypergraphGeometry
+from .render.hypergraph import check_star_min_degree
 from .theme import DEFAULT_THEME
 from .theme import Theme
+
+_VIEWS = ("lattice", "hypergraph", "scatter", "matrix", "spectrum")
+
+
+def _as_structure(obj, function):
+    """The cause-effect structure ``function`` was asked to draw.
+
+    A structure (anything carrying ``distinctions`` and ``relations``) is
+    returned as it is, and a full analysis gives its ``ces``.
+
+    Raises
+    ------
+    TypeError
+        For anything else, naming the object that was passed and what to
+        pass in its place.
+    """
+    distinctions = getattr(obj, "distinctions", None)
+    if (
+        distinctions is not None
+        and not callable(distinctions)
+        and hasattr(obj, "relations")
+    ):
+        return obj
+    try:
+        ces = getattr(obj, "ces", None)
+    except Exception:  # an analysis computed without its structure
+        ces = None
+    if ces is not None and not callable(ces) and hasattr(ces, "distinctions"):
+        return ces
+    raise TypeError(
+        f"{function} draws a cause-effect structure, not a "
+        f"{type(obj).__name__}; pass the structure itself (analysis.ces, or "
+        "system.ces())"
+    )
+
 
 __all__ = [
     "DEFAULT_THEME",
@@ -65,8 +108,9 @@ def plot_ces(
 
     Parameters
     ----------
-    ces_ : CauseEffectStructure
-        The cause-effect structure to plot (distinctions and relations).
+    ces_ : CauseEffectStructure or Analysis
+        The cause-effect structure to plot (distinctions and relations). A
+        full analysis is accepted in its place and its ``ces`` is plotted.
     view : str, optional
         Which rendering of the structure to produce.
 
@@ -85,7 +129,8 @@ def plot_ces(
             role.
         ``"matrix"``
             A distinctions-by-distinctions heatmap of shared relation φ, with
-            self-relation strength on the diagonal.
+            self-relation strength on the diagonal. Every relation of the
+            structure is counted, in closed form.
         ``"spectrum"``
             A 2-D bar panel of relation count and sum of φ per relation degree,
             summarizing the high-degree structure.
@@ -126,8 +171,11 @@ def plot_ces(
     geometry : HypergraphGeometry, optional
         Layout knobs for the hypergraph view.
     show : tuple of str, optional
-        Element classes the hypergraph view draws. Defaults to all of them.
-    degrees : tuple of int, optional
+        Element classes the hypergraph view draws, from ``"purviews"``,
+        ``"mechanisms"``, ``"cause_effect_links"``,
+        ``"mechanism_purview_links"``, ``"two_faces"``, ``"three_faces"`` and
+        ``"higher_faces"``. Defaults to all of them.
+    degrees : int or tuple of int, optional
         Restrict the hypergraph view to relation faces of these degrees.
         Defaults to all degrees present.
     star_min_degree : int, optional
@@ -137,25 +185,53 @@ def plot_ces(
         default) draws every face as a star; ``4`` keeps degree-2 lines and
         degree-3 triangles.
     max_relations : int, optional
-        Render only the strongest ``max_relations`` relations by φ_r. If None,
-        every relation is rendered when the set is enumerable; analytically
+        Draw only the strongest ``max_relations`` relations by φ_r as relation
+        faces in the hypergraph view, which says so in its title. If None,
+        every relation is drawn when the set is enumerable; analytically
         computed relations (not enumerable) default to the strongest 1000.
-        Node sizes and the spectrum view remain exact regardless.
+        Only the hypergraph view draws individual relations. Marker sizes
+        and symbols, the matrix and the spectrum are totals over every
+        relation of the structure and do not depend on this limit.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        The figure.
 
     Raises
     ------
     TypeError
-        If ``ces_`` is not relation-closed (e.g. a :class:`PhiFold`); use
+        If ``ces_`` is neither a cause-effect structure nor a full analysis;
+        if it is not relation-closed (e.g. a :class:`PhiFold`; use
         :func:`highlight_phi_fold` to render a fold against its parent
-        structure.
+        structure); or if ``show``, ``degrees``, ``geometry`` or
+        ``max_relations`` has the wrong type.
     ValueError
-        If ``view`` is not one of the recognized view names.
+        If ``view``, ``layout``, ``order``, ``rank``, ``size_by``,
+        ``color_by``, ``star_min_degree`` or an element of ``show`` is not
+        one of the values listed above, or ``max_relations`` is negative.
+        The arguments are checked whichever view is drawn.
     """
+    ces_ = _as_structure(ces_, "plot_ces")
     if not getattr(ces_, "relation_closed", True):
         raise TypeError(
             "cannot plot a view that is not relation-closed (e.g. a PhiFold); "
             "use highlight_phi_fold(fold) to render a fold against its parent "
             "structure"
+        )
+    check_choice("view", view, _VIEWS)
+    check_choice("layout", layout, LAYOUTS)
+    check_choice("order", order, ("mechanism", "purview_union"))
+    check_choice("rank", rank, ("chain", "size"))
+    check_choice("size_by", size_by, (None, *CHANNEL_TITLES))
+    check_choice("color_by", color_by, (None, *CHANNEL_TITLES, "role"))
+    if show is not None:
+        show = normalize_show(show, ELEMENTS)
+    degrees = normalize_degrees(degrees)
+    check_star_min_degree(star_min_degree)
+    if geometry is not None and not isinstance(geometry, HypergraphGeometry):
+        raise TypeError(
+            f"geometry must be a HypergraphGeometry, not {type(geometry).__name__}"
         )
     projection = project_ces(ces_, node_labels=node_labels, max_relations=max_relations)
     if view == "lattice":
@@ -202,7 +278,7 @@ def plot_ces(
         from .render.spectrum import render_relation_spectrum
 
         return render_relation_spectrum(projection, theme, fig=fig)
-    raise ValueError(f"unknown view {view!r}")
+    raise AssertionError(f"unhandled view {view!r}")
 
 
 def highlight_phi_fold(
@@ -214,9 +290,18 @@ def highlight_phi_fold(
     fig=None,
     geometry=None,
     show=None,
+    layout="barycentric",
+    degrees=None,
+    star_min_degree=None,
     max_relations=None,
 ):
-    """Plot a cause-effect structure dimmed, highlighting a phi-fold.
+    """Plot a cause-effect structure dimmed, highlighting a Φ-fold.
+
+    The whole structure is drawn in grey in the hypergraph view, and over it,
+    in the theme's colors, the fold: its distinctions and the faces of every
+    relation that contains at least one of them. Those relations reach
+    distinctions outside the fold, so a highlighted face may end on a
+    purview that stays grey.
 
     Call with a single :class:`PhiFold` to highlight it against its own
     ``parent``, or with ``(ces_, phi_fold)`` to highlight any object with a
@@ -230,7 +315,9 @@ def highlight_phi_fold(
     phi_fold : object, optional
         An object with a ``distinctions`` attribute giving the distinctions to
         highlight; they are matched to the structure's by mechanism. Omit when
-        ``ces_`` is a fold.
+        ``ces_`` is a fold. For a relation-closed object (an
+        :class:`InducedSubstructure`), only the faces whose relata all belong
+        to it are highlighted, since those are its relations.
     theme : Theme, optional
         Visual theme for the highlighted fold; the dimmed background style is
         derived from it.
@@ -242,9 +329,25 @@ def highlight_phi_fold(
         Layout knobs.
     show : tuple of str, optional
         Element classes to draw.
+    layout : str, optional
+        ``"barycentric"``, ``"sorted"`` or ``"embedding"``, as in the
+        hypergraph view of :func:`plot_ces`.
+    degrees : int or tuple of int, optional
+        Restrict both passes to relation faces of these degrees.
+    star_min_degree : int, optional
+        The lowest relation-face degree drawn as a star expansion, as in
+        :func:`plot_ces`.
     max_relations : int, optional
-        Render only the strongest ``max_relations`` relations by φ_r; defaults
-        to the strongest 1000 for analytically-computed relations.
+        Draw only the strongest ``max_relations`` relations of the structure
+        by φ_r; defaults to the strongest 1000 for analytically-computed
+        relations. The fold's relations are highlighted among those drawn,
+        so a fold whose relations are all weaker than the limit admits shows
+        no highlighted face; raise the limit to see them.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        The figure.
 
     Raises
     ------
@@ -263,6 +366,7 @@ def highlight_phi_fold(
             )
         phi_fold = ces_
         ces_ = phi_fold.parent
+    ces_ = _as_structure(ces_, "highlight_phi_fold")
 
     projection = project_ces(ces_, node_labels=node_labels, max_relations=max_relations)
     dimmed = dataclasses.replace(
@@ -277,16 +381,27 @@ def highlight_phi_fold(
         relation_alpha_range=(0.0, theme.relation_alpha_range[1] * 0.3),
         spoke_color="rgba(170, 170, 170, 0.15)",
     )
-    kwargs = {}
+    kwargs: dict[str, Any] = {"layout": layout}
     if geometry is not None:
         kwargs["geometry"] = geometry
     if show is not None:
         kwargs["show"] = show
+    if degrees is not None:
+        kwargs["degrees"] = degrees
+    if star_min_degree is not None:
+        kwargs["star_min_degree"] = star_min_degree
     figure = render_hypergraph(
         projection, dimmed, fig=fig, show_colorbars=False, **kwargs
     )
     fold_mechanisms = {tuple(d.mechanism) for d in phi_fold.distinctions}
     fold_ids = {n.id for n in projection.nodes if n.mechanism in fold_mechanisms}
     return render_hypergraph(
-        projection, theme, fig=figure, only_distinctions=fold_ids, **kwargs
+        projection,
+        theme,
+        fig=figure,
+        only_distinctions=fold_ids,
+        # A fold's relations are those incident to its distinctions; a
+        # relation-closed object's are those contained in it.
+        incident_faces=not getattr(phi_fold, "relation_closed", False),
+        **kwargs,
     )

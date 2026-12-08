@@ -1,3 +1,4 @@
+# pyright: strict
 """Causal marginalization — named operations against IIT 4.0 Eq. 3 / Eq. 4."""
 
 from __future__ import annotations

@@ -20,7 +20,7 @@ viz.plot_ces(analysis.ces, view="lattice")
 ```
 
 `analysis.ces` is a `CauseEffectStructure`. `system.ces()` returns the same
-thing.
+thing. `plot_ces` also takes the analysis itself and draws its structure.
 
 ## The five views
 
@@ -47,21 +47,25 @@ relations. It does not. The rule:
 
 - The default `relation_computation` is `"ANALYTICAL"`: `ces.relations` is a
   closed-form summary that cannot be listed. `plot_ces(ces)` works with no
-  extra arguments — it draws the strongest 1000 relations by φ_r (via
-  `relations.strongest(k)`); pass `max_relations=N` to choose the cap.
+  extra arguments. The `"hypergraph"` view, the one view that draws
+  individual relations, draws the strongest 1000 by φ_r (via
+  `relations.strongest(k)`); pass `max_relations=N` to choose the limit.
 - Under `relation_computation="CONCRETE"` the relation set is enumerable and
-  `plot_ces(ces)` draws every relation unless `max_relations` caps it.
+  the `"hypergraph"` view draws every relation unless `max_relations` limits
+  it.
 
 ```python
 ces = system.ces()
-viz.plot_ces(ces, view="lattice")                    # renders the strongest 1000
-viz.plot_ces(ces, view="lattice", max_relations=8)    # renders only the strongest 8
+viz.plot_ces(ces, view="hypergraph")                    # draws the strongest 1000 relations
+viz.plot_ces(ces, view="hypergraph", max_relations=8)    # draws only the strongest 8
 ```
 
-`max_relations` caps only how many relation *edges* are drawn. Marker sizes and
-the spectrum view stay exact regardless of the cap — they read closed-form
-totals, not the drawn edges. Through the tool:
-`plot(result_ref, kind="ces", max_relations=8)`.
+`max_relations` limits only the relations the `"hypergraph"` view draws, and
+that view's title says how many of the relations it shows. The other four
+views are exact whatever the limit: marker sizes, the `"matrix"` cells, the
+`"scatter"` markers and the `"spectrum"` bars read closed-form totals over
+every relation, not the drawn ones. Through the tool:
+`plot(result_ref, kind="ces", view="hypergraph", max_relations=8)`.
 
 ## Plotting a structure you built yourself
 
@@ -100,7 +104,9 @@ is misleading. Keep cause-effect-structure plots as HTML. In a notebook,
 `plot_graph`, `plot_tpm`, `plot_distribution`, `plot_repertoires`,
 `plot_dynamics`, the Ising helpers) use Matplotlib. Each returns its figure and
 axes, `fig, ax = viz.plot_tpm(...)`, and the figure saves the usual way,
-`fig.savefig("figure.png")`.
+`fig.savefig("figure.png")`. `plot_tpm(substrate)` draws a substrate's
+state-by-state matrix, with units of any number of states, and refuses a
+state space of more than 4,096 states unless `max_states` says otherwise.
 
 ## The full surface
 

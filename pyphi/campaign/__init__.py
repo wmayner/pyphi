@@ -18,6 +18,7 @@ import math
 import re
 import stat
 import warnings
+from collections.abc import Iterable
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC
@@ -645,6 +646,50 @@ def _write_campaign_scaffold(
     )
 
 
+def _split_computable_cells(
+    cells: list, substrate_map: dict, *, skip_uncomputable: bool
+) -> tuple[list, list]:
+    """Split cells into those whose system can be built and those whose state
+    is unreachable.
+
+    An unreachable state raises unless ``skip_uncomputable`` is set.
+    """
+    from pyphi.system import System
+
+    computable: list = []
+    skipped: list = []
+    for cell in cells:
+        label, formalism_, subset, state = cell
+        with config.override(**_formalism_preset(formalism_), progress_bars=False):
+            try:
+                System.from_indices(substrate_map[label], tuple(state), subset=subset)
+            except _UNREACHABLE:
+                if not skip_uncomputable:
+                    raise
+                skipped.append(cell)
+                continue
+        computable.append(cell)
+    return computable, skipped
+
+
+def _check_shard_feasibility(
+    groups: Iterable[dict], infeasible_threshold: float, strict: bool
+) -> None:
+    """Warn, or raise under ``strict``, for each planned shard whose estimate
+    exceeds ``infeasible_threshold``."""
+    for data in groups:
+        for spec in data["ces_specs"] + data["sia_specs"]:
+            if spec.units > infeasible_threshold:
+                message = (
+                    f"shard {spec!r} estimate {spec.units:.3g} exceeds "
+                    f"infeasible_threshold {infeasible_threshold:.3g}"
+                )
+                if strict:
+                    raise ValueError(message)
+                # Attributed to the caller of ``prepare_ces``.
+                warnings.warn(message, PyPhiWarning, stacklevel=3)
+
+
 def prepare_ces(
     substrates: Any,
     *,
@@ -779,21 +824,11 @@ def prepare_ces(
         raise ValueError("the given axes enumerate no cells")
     # As in the sweep: cells enumerated via "all" skip dynamically
     # unreachable states; explicit cells fail loud.
-    skip_uncomputable = _enumerates(states) or _enumerates(subsets)
-    computable: list = []
-    skipped_cells: list = []
-    for cell in cells:
-        label, formalism_, subset, state = cell
-        with config.override(**_formalism_preset(formalism_), progress_bars=False):
-            try:
-                System.from_indices(substrate_map[label], tuple(state), subset=subset)
-            except _UNREACHABLE:
-                if not skip_uncomputable:
-                    raise
-                skipped_cells.append(cell)
-                continue
-        computable.append(cell)
-    cells = computable
+    cells, skipped_cells = _split_computable_cells(
+        cells,
+        substrate_map,
+        skip_uncomputable=_enumerates(states) or _enumerates(subsets),
+    )
     if not cells:
         raise ValueError("every enumerated cell has an unreachable state")
     if sia is not None and len(cells) > 1:
@@ -823,7 +858,7 @@ def prepare_ces(
             )
             # A precomputed analysis of another system would be used at
             # collection; reject it before anything is written.
-            system._check_precomputed(sia=sia)  # pyright: ignore[reportPrivateUsage]
+            system._check_precomputed(sia=sia)
             resolved = resolve_scope(scope, system.node_labels)
             group_workloads = (
                 workloads
@@ -861,16 +896,7 @@ def prepare_ces(
                 ),
             }
 
-    for data in group_data.values():
-        for spec in data["ces_specs"] + data["sia_specs"]:
-            if spec.units > infeasible_threshold:
-                message = (
-                    f"shard {spec!r} estimate {spec.units:.3g} exceeds "
-                    f"infeasible_threshold {infeasible_threshold:.3g}"
-                )
-                if strict:
-                    raise ValueError(message)
-                warnings.warn(message, PyPhiWarning, stacklevel=2)
+    _check_shard_feasibility(group_data.values(), infeasible_threshold, strict)
 
     directory.mkdir(parents=True)
     (directory / "outputs").mkdir()
@@ -1067,7 +1093,7 @@ def _normalize_resolution_states(resolution_state: Any, cells: list) -> dict | N
     if resolution_state is None:
         return None
     for label, formalism_, subset, state in cells:
-        if (formalism_ or config.formalism.iit.version) == "IIT_3_0":  # pyright: ignore[reportAttributeAccessIssue]
+        if (formalism_ or config.formalism.iit.version) == "IIT_3_0":
             raise ValueError(
                 "resolution_state has no meaning under IIT 3.0, whose "
                 "cause-effect structures have no congruence to resolve; cell "
@@ -1468,7 +1494,7 @@ def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any)
     Under IIT 3.0 there is no congruence to resolve: the structure holds
     every distinction and no relations, with a null analysis.
     """
-    if config.formalism.iit.version == "IIT_3_0":  # pyright: ignore[reportAttributeAccessIssue]
+    if config.formalism.iit.version == "IIT_3_0":
         from pyphi.formalism.iit3 import ces as iit3_ces
         from pyphi.models import _null_sia
 
@@ -1495,7 +1521,7 @@ def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any)
         resolution_state = system_intrinsic_specification(
             system,
             specification_measure=resolve_mechanism_measure(
-                config.formalism.iit.specification_measure  # pyright: ignore[reportAttributeAccessIssue]
+                config.formalism.iit.specification_measure
             ),
         )
     resolved = distinctions.resolve_congruence(resolution_state)
@@ -1541,6 +1567,32 @@ def _build_scope_report(
     )
 
 
+def _load_verified_task(directory: Path, manifest: dict, row: dict) -> Any:
+    """Load one task file, checking its digest against the manifest's."""
+    task_id = row["task_id"]
+    task_path = directory / "tasks" / f"task-{task_id:04d}.json.gz"
+    if "task_digests" in manifest:
+        label = str(manifest["cells"][row["cell"]][0])
+        inputs = {label: manifest["substrate_digests"][label]}
+        if _execution_digest(task_path, inputs) != manifest["task_digests"][task_id]:
+            raise RuntimeError(f"task file digest mismatch for task {task_id}")
+    return serialize.load(task_path)
+
+
+def _check_entry_schemes(output: Any, row: dict, expected_schemes: dict) -> None:
+    """Raise if an entry ran under a partition scheme other than the one the
+    manifest records for its kind of task."""
+    for entry in output.entries:
+        if entry.aux is not None and "scheme" in entry.aux:
+            expected = expected_schemes[row["kind"]]
+            if entry.aux["scheme"] != expected:
+                raise RuntimeError(
+                    f"task {row['task_id']} ran under partition scheme "
+                    f"{entry.aux['scheme']!r} but the manifest "
+                    f"records {expected!r}; re-run the task"
+                )
+
+
 def _merge_cell(
     directory: Path,
     manifest: dict,
@@ -1571,27 +1623,13 @@ def _merge_cell(
     }
     for row in rows:
         task_id = row["task_id"]
-        task_path = directory / "tasks" / f"task-{task_id:04d}.json.gz"
-        if "task_digests" in manifest:
-            label = str(manifest["cells"][row["cell"]][0])
-            inputs = {label: manifest["substrate_digests"][label]}
-            if _execution_digest(task_path, inputs) != manifest["task_digests"][task_id]:
-                raise RuntimeError(f"task file digest mismatch for task {task_id}")
-        task = serialize.load(task_path)
+        task = _load_verified_task(directory, manifest, row)
         if task_id in incomplete:
             missing_groups.add(_group_name(task))
             continue
         output = serialize.load(directory / "outputs" / f"task-{task_id:04d}.json.gz")
         _validate_output(output, task_id, manifest)
-        for entry in output.entries:
-            if entry.aux is not None and "scheme" in entry.aux:
-                expected = expected_schemes[row["kind"]]
-                if entry.aux["scheme"] != expected:
-                    raise RuntimeError(
-                        f"task {task_id} ran under partition scheme "
-                        f"{entry.aux['scheme']!r} but the manifest "
-                        f"records {expected!r}; re-run the task"
-                    )
+        _check_entry_schemes(output, row, expected_schemes)
         if row["kind"] == "sia_shard":
             # One entry per (cause, effect) specified-state pair when the
             # cell's states tie; a single entry otherwise.

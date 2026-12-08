@@ -440,7 +440,7 @@ def resolve_ac_partition_tie[V: _AcRIALike](
     The minimum information partition of an actual-causation link is the
     partition that minimizes the signed difference between the cause or
     effect information without the partition and with it (Albantakis et al.
-    2019, Section 2.4, the definition that precedes Eqs. 15 and 16).
+    2019 [1]_, Section 2.4, the definition that precedes Eqs. 15 and 16).
     The cascade walks Integration (``argmin`` of the signed ``alpha``) and
     falls through to a PyPhi-specific Determinism level (the
     lexicographically smallest partition), so partitions tied at α resolve
@@ -932,7 +932,7 @@ def iit3_sias[T](
 
     The minimum information partition of an IIT 3.0 system is the partition
     whose Φ is smallest in absolute value. The partitions that tie at the
-    smallest |Φ| (up to ``config.numerics.precision``) are then resolved by
+    smallest ``|Φ|`` (up to ``config.numerics.precision``) are then resolved by
     the ``sia_tie_resolution`` configuration option, as in :func:`sias`.
 
     Parameters
@@ -940,7 +940,7 @@ def iit3_sias[T](
     analyses : Iterable
         The analyses of the candidate partitions; each exposes ``phi``.
     strategy : str or list of str, optional
-        The strategy applied among the partitions of smallest |Φ|. Defaults
+        The strategy applied among the partitions of smallest ``|Φ|``. Defaults
         to ``config.formalism.iit.sia_tie_resolution``.
     **kwargs
         Passed to :func:`resolve` (``default``).
@@ -948,7 +948,7 @@ def iit3_sias[T](
     Yields
     ------
     object
-        Each analysis of smallest |Φ| that is extremal under ``strategy``.
+        Each analysis of smallest ``|Φ|`` that is extremal under ``strategy``.
 
     Notes
     -----
@@ -975,6 +975,7 @@ def iit3_sias[T](
     """
     survivors = list(analyses)
     if len(survivors) > 1:
-        magnitudes = [abs(float(analysis.phi)) for analysis in survivors]  # type: ignore[attr-defined]
+        # The analyses are generic; every system analysis carries ``phi``.
+        magnitudes = [abs(float(analysis.phi)) for analysis in survivors]  # pyright: ignore[reportAttributeAccessIssue]
         survivors = list(_tied_with_extremum(survivors, magnitudes, min(magnitudes)))
     return sias(survivors, strategy, **kwargs)

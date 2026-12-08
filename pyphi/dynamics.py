@@ -83,7 +83,7 @@ def mean_dynamics(
     data = np.array(
         [
             [
-                simulate(tpm, initial_state=initial_state, **kwargs)  # pyright: ignore[reportArgumentType]
+                simulate(tpm, initial_state=initial_state, **kwargs)
                 for initial_state in initial_states
             ]
             for _ in range(repetitions)
@@ -163,12 +163,12 @@ def simulate(
     rng = _generator(rng, seed)
 
     if isinstance(tpm, pd.DataFrame):
-        N = len(tpm.index[0])  # pyright: ignore[reportIndexIssue, reportAttributeAccessIssue]
+        N = len(tpm.index[0])
         step = _state_by_state_stepper(tpm, rng)
         if initial_state is None:
             # Sample from the TPM's own state labels so every unit is drawn
             # over its full alphabet, not just {0, 1}.
-            labels = tpm.index  # pyright: ignore[reportAttributeAccessIssue]
+            labels = tpm.index
             initial_state = tuple(labels[int(rng.integers(len(labels)))])
     else:
         arr = np.asarray(tpm, dtype=float)

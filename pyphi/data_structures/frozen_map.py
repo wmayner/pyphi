@@ -22,7 +22,8 @@ class FrozenMap(typing.Mapping[K, V]):
 
     def __init__(self, *args: typing.Any, **kwargs: typing.Any) -> None:
         # Type ignore needed because dict(*args, **kwargs) can create various key types
-        self._dict: dict[K, V] = dict(*args, **kwargs)  # type: ignore[assignment]
+        # ``dict(*args, **kwargs)`` is inferred as ``dict[str, Any]``.
+        self._dict: dict[K, V] = dict(*args, **kwargs)  # pyright: ignore[reportAttributeAccessIssue]
         self._hash: int | None = None
 
     def __getitem__(self, key: K) -> V:

@@ -97,7 +97,7 @@ def num_subsets_larger_than_one_element(n: int) -> int:
             = 2^n    - (n choose 1)             - |{ø}|
             = 2^n    - n                        - 1
     """
-    return 2**n - n - 1  # type: ignore[no-any-return]
+    return 2**n - n - 1
 
 
 def saturating_pow2(exponents: Any) -> np.ndarray:

@@ -94,8 +94,8 @@ class TestIIT3SIASnapshot:
             f"got {r.config.formalism.iit.version!r}."
         )
 
-    def test_iit3_sia_records_parent_iit3_version_parallel(self, cs):
-        with IIT_3_CONFIG, config.override(parallel=True):
+    def test_iit3_sia_records_parent_iit3_version_parallel(self, cs, forced_dispatch):
+        with IIT_3_CONFIG, forced_dispatch():
             r = iit3.sia(cs)
         assert r.config.formalism.iit.version == "IIT_3_0", (
             "Parallel IIT 3.0 SIA must record parent's iit.version. "

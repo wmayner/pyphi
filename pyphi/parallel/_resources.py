@@ -1,3 +1,4 @@
+# pyright: strict
 """CPU limits and environment settings shared by parallel workers."""
 
 import os
@@ -64,7 +65,7 @@ def _cgroup_cpu_limit(
                 for i in range(1, len(parts) + 1)
             )
 
-    limits = []
+    limits: list[int] = []
     for group in v2 | v1:
         try:
             if group in v2:

@@ -207,7 +207,7 @@ def __getattr__(name: str) -> Any:
     if name == "__version__":
         from importlib.metadata import version
 
-        return version("pyphi")  # type: ignore[return-value]
+        return version("pyphi")
     message = f"module {__name__!r} has no attribute {name!r}"
     if name in _RENAMED:
         from .constants import MIGRATION_GUIDE_URL

@@ -1,0 +1,4 @@
+- Fixed `plot_ces` `matrix` and `scatter` views to use exact closed-form relation pair sums independent of `max_relations`.
+- Fixed `highlight_phi_fold`, k-ary `plot_dynamics`, `plot_tpm` (`Substrate`/`FactoredTPM`/k-ary/size guard), `plot_repertoires` (cause y-axis label, `Analysis` support, IIT 3.0 error), and `plot_ces` argument validation.
+- Hardened the MCP server: restricted `inspect` attribute traversal, capped `repr` size, guarded `plot(kind="tpm")` above 4,096 states, shared a single `plotly.min.js` per process with `atexit` temp-folder cleanup, serialized saturated `sum_phi_relations`/`big_phi` with `log2_sum_phi_relations`, and made `pyphi-mcp install`/`uninstall` atomic and safe against user-text loss or unbalanced markers.
+- Fixed `marshall_2023_fig3_substrate` default documentation and variant validation.

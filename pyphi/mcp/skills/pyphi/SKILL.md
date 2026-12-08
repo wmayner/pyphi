@@ -81,8 +81,8 @@ on and the rest off. Reversing this produces a well-formed, wrong answer.
 ## Estimate before running
 
 Analyses are superexponential in substrate size. `pyphi.estimate_analysis`
-counts the work in seconds, without computing any φ — call it before any run
-over more than a handful of units.
+takes a few seconds to count the work, without computing any φ — call it
+before any run over more than a handful of units.
 
 ```python
 print(pyphi.estimate_analysis(substrate))

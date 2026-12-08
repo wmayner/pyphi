@@ -15,7 +15,6 @@ from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
 from functools import cached_property
-from itertools import product
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import NoReturn
@@ -44,7 +43,7 @@ from .registry import Registry
 from .serializable import Serializable
 
 if TYPE_CHECKING:
-    from .formalism.iit4 import Distinction  # type: ignore[attr-defined]
+    from .models.distinction import Distinction
 
 
 def _restore_relation_face(cls, contents, phi):
@@ -70,9 +69,9 @@ class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
         from pyphi.measures.distribution import DistanceResult
 
         if isinstance(phi, DistanceResult):
-            self.phi = phi  # type: ignore[misc]  # frozenset is immutable but we set this in __new__
+            self.phi = phi
         else:
-            self.phi = float(phi)  # type: ignore[misc]  # frozenset is immutable but we set this in __new__
+            self.phi = float(phi)
         return self
 
     # Orderable.__eq__ raises NotImplementedError; keep frozenset's set
@@ -220,24 +219,58 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
         }
 
     def _faces(self):
-        """Yield faces of the relation."""
+        """Yield faces of the relation.
+
+        A face takes from every relatum its cause, its effect, or both, such
+        that all the causes and effects taken specify at least one unit in a
+        common state.
+
+        Notes
+        -----
+        The choices are searched depth-first, one relatum at a time, carrying
+        the units that every cause and effect taken so far specifies in a
+        common state. Taking a further cause or effect can only remove units
+        from that set, so a partial choice whose set is already empty has no
+        face among its completions and is abandoned. The faces are those of
+        the exhaustive search over all ``3**len(self)`` choices, in the same
+        order; the cost is proportional to the number of partial choices
+        with a nonempty overlap, not to ``3**len(self)``.
+        """
         # Exclude single-relatum faces for self-relations as a special case
         if self.is_self_relation:
             direction_set = [Direction.BIDIRECTIONAL]
         else:
             direction_set = Direction.all()
 
-        distinctions = list(self)
-        for directions in product(direction_set, repeat=len(self)):
-            mice = []
-            for direction, distinction in zip(directions, distinctions, strict=False):
+        # Per relatum, each choice of direction as the causes/effects it
+        # contributes and the units they all specify in a common state.
+        choices = []
+        for distinction in self:
+            options = []
+            for direction in direction_set:
                 if direction is Direction.BIDIRECTIONAL:
-                    mice.extend([distinction.cause, distinction.effect])
+                    mice = (distinction.cause, distinction.effect)
                 else:
-                    mice.append(distinction.mice(direction))
-            face = RelationFace(mice, phi=self.phi)
-            if face:
-                yield face
+                    mice = (distinction.mice(direction),)
+                units = frozenset.intersection(
+                    *(frozenset(relatum.purview_units) for relatum in mice)
+                )
+                options.append((mice, units))
+            choices.append(options)
+
+        # An explicit stack keeps the search independent of the recursion
+        # limit; pushing each relatum's choices in reverse pops them in
+        # ``direction_set`` order, the order of ``itertools.product``.
+        stack: list[tuple[int, tuple, frozenset | None]] = [(0, (), None)]
+        while stack:
+            index, mice, overlap = stack.pop()
+            if index == len(choices):
+                yield RelationFace(mice, phi=self.phi)
+                continue
+            for chosen, units in reversed(choices[index]):
+                remaining = units if overlap is None else overlap & units
+                if remaining:
+                    stack.append((index + 1, mice + chosen, remaining))
 
     @cached_property
     def faces(self):
@@ -266,7 +299,7 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
         )
 
     @cached_property
-    def phi(self) -> float:  # type: ignore[override]  # Overrides OrderableByPhi.phi with cached_property
+    def phi(self) -> float:  # pyright: ignore[reportIncompatibleVariableOverride]  # Overrides OrderableByPhi.phi with cached_property
         return float(
             len(self.purview) * min(self.distinction_phi_per_unique_purview_unit())
         )
@@ -362,7 +395,7 @@ def all_relations(distinctions, min_degree=2, max_degree=None, **kwargs):
         combinations,
         desc="Evaluating relations",
         size_func=_relation_size_func([d.purview_union for d in distinctions]),
-        **pkwargs,  # type: ignore[arg-type]  # parallel_kwargs contains map_reduce params
+        **pkwargs,
     )
     if result is not None:
         yield from result
@@ -583,12 +616,12 @@ def relations_table(relations: Relations) -> Table | None:
     materialized, so a huge relation set is not fully realized to display.
     """
     try:
-        iter(relations)  # type: ignore[arg-type]
+        iter(relations)  # pyright: ignore[reportArgumentType, reportCallIssue]  # any object is accepted; the TypeError is caught below
     except TypeError:
         return None
     return capped_table(
         ("Relata (mechanisms)", "φ_r", "Degree"),
-        relations,  # type: ignore[arg-type]  # iterability guarded above
+        relations,  # pyright: ignore[reportArgumentType]  # iterability guarded above
         lambda r: (", ".join(r.labeled_mechanisms), r.phi, len(r)),
         total=relations.num_relations(),
     )
@@ -606,13 +639,13 @@ class Relations(Displayable, ToPandasMixin, Serializable):
     def _to_pandas(self):
         rows = [
             r._pandas_record()
-            for r in self  # type: ignore[attr-defined]  # iterable in subclasses
+            for r in self  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
         ]
         return records_to_frame(rows, columns=["relata", "phi", "degree", "purview"])
 
     def sum_phi(self):
         if self._sum_phi_cached is None:
-            self._sum_phi_cached = self._sum_phi()  # type: ignore[attr-defined]  # Defined in subclass
+            self._sum_phi_cached = self._sum_phi()  # pyright: ignore[reportAttributeAccessIssue]  # Defined in subclass
         return self._sum_phi_cached
 
     def sum_phi_scaled(self) -> tuple[float, int]:
@@ -656,29 +689,29 @@ class Relations(Displayable, ToPandasMixin, Serializable):
 
     def _sum_phi_scaled(self) -> tuple[float, int]:
         total = combinatorics.ScaledSum()
-        total.add([float(relation.phi) for relation in self])  # type: ignore[attr-defined]  # iterable in subclasses
+        total.add([float(relation.phi) for relation in self])  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
         return total.result()
 
     def _sum_phi_moment_scaled(self, k: int) -> tuple[float, int]:
         total = combinatorics.ScaledSum()
-        total.add([float(relation.phi) ** k for relation in self])  # type: ignore[attr-defined]  # iterable in subclasses
+        total.add([float(relation.phi) ** k for relation in self])  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
         return total.result()
 
     def apportioned_sum_phi(self):
         if self._apportioned_sum_phi_cached is None:
-            self._apportioned_sum_phi_cached = self._apportioned_sum_phi()  # type: ignore[attr-defined]  # Defined in subclass
+            self._apportioned_sum_phi_cached = self._apportioned_sum_phi()  # pyright: ignore[reportAttributeAccessIssue]  # Defined in subclass
         return self._apportioned_sum_phi_cached
 
     def num_relations(self):
         if self._num_relations_cached is None:
-            self._num_relations_cached = self._num_relations()  # type: ignore[attr-defined]  # Defined in subclass
+            self._num_relations_cached = self._num_relations()  # pyright: ignore[reportAttributeAccessIssue]  # Defined in subclass
         return self._num_relations_cached
 
     def sum_phi_moment(self, k: int = 2) -> float:
         """Return Σφ_r^k over all relations, including self-relations."""
         if k < 1:
             raise ValueError(f"moment order must be a positive integer: {k}")
-        return math.fsum(float(relation.phi) ** k for relation in self)  # type: ignore[attr-defined]  # iterable in subclasses
+        return math.fsum(float(relation.phi) ** k for relation in self)  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
 
     def phi_mean_std(self) -> tuple[float, float]:
         """Return the population mean and standard deviation of φ_r.
@@ -706,13 +739,13 @@ class Relations(Displayable, ToPandasMixin, Serializable):
 
         Degree 1 counts the self-relations.
         """
-        return sum(1 for relation in self if len(relation) == degree)  # type: ignore[attr-defined]  # iterable in subclasses
+        return sum(1 for relation in self if len(relation) == degree)  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
 
     def sum_phi_of_degree(self, degree: int) -> float:
         """Return Σφ_r over relations with exactly ``degree`` relata."""
         return math.fsum(
             float(relation.phi)
-            for relation in self  # type: ignore[attr-defined]  # iterable in subclasses
+            for relation in self  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
             if len(relation) == degree
         )
 
@@ -724,7 +757,7 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         """
         counts: Counter[int] = Counter()
         sums: defaultdict[int, list[float]] = defaultdict(list)
-        for relation in self:  # type: ignore[attr-defined]  # iterable in subclasses
+        for relation in self:  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
             counts[len(relation)] += 1
             sums[len(relation)].append(float(relation.phi))
         return {
@@ -749,7 +782,7 @@ class Relations(Displayable, ToPandasMixin, Serializable):
             )
         position = {tuple(d.mechanism): i for i, d in enumerate(distinctions)}
         sums = [0.0] * len(position)
-        for relation in self:  # type: ignore[attr-defined]  # iterable in subclasses
+        for relation in self:  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
             phi = float(relation.phi)
             for mechanism in relation.mechanisms:
                 index = position.get(tuple(mechanism))
@@ -761,7 +794,7 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         """Return the maximum φ_r over all relations, or ``0.0`` if empty."""
         # numerics: exact — the reported maximum, not a tolerant selection.
         return max(
-            (float(relation.phi) for relation in self),  # type: ignore[attr-defined]  # iterable in subclasses
+            (float(relation.phi) for relation in self),  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
             default=0.0,
         )
 
@@ -783,12 +816,12 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         """Return ``{φ_r: count}`` keyed by the exact float values of φ_r."""
         return Counter(
             float(relation.phi)
-            for relation in self  # type: ignore[attr-defined]  # iterable in subclasses
+            for relation in self  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
         )
 
     def num_faces(self) -> int:
         """Return the total number of faces across all relations."""
-        return sum(relation.num_faces for relation in self)  # type: ignore[attr-defined]  # iterable in subclasses
+        return sum(relation.num_faces for relation in self)  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
 
     def binding_matrix(self) -> pd.DataFrame:
         """Return the atom-pair binding matrix of the relational structure.
@@ -803,7 +836,7 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         """
         weights: defaultdict[tuple, float] = defaultdict(float)
         atoms = set()
-        for relation in self:  # type: ignore[attr-defined]  # iterable in subclasses
+        for relation in self:  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
             if relation.is_self_relation:
                 continue
             purview = sorted(relation.purview)
@@ -842,7 +875,7 @@ class Relations(Displayable, ToPandasMixin, Serializable):
             return
         # Descending sort for a stream; the min_phi threshold below is tolerant.
         # numerics: exact — total order for streaming, not a tolerant selection.
-        candidates = sorted(self, key=lambda r: float(r.phi), reverse=True)  # type: ignore[attr-defined]  # iterable in subclasses
+        candidates = sorted(self, key=lambda r: float(r.phi), reverse=True)  # pyright: ignore[reportArgumentType, reportAttributeAccessIssue, reportCallIssue]  # iterable in subclasses
         yielded = 0
         for relation in candidates:
             if min_phi is not None:
@@ -867,7 +900,7 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         """
         return ConcreteRelations(
             relation
-            for relation in self  # type: ignore[attr-defined]  # iterable in subclasses
+            for relation in self  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
             if _passes(relation, max_degree, min_phi)
         )
 
@@ -880,7 +913,7 @@ class Relations(Displayable, ToPandasMixin, Serializable):
         group Z(n) — the participating distinctions whose purview-union
         contains the atom — is itself a member of the set.
         """
-        members = frozenset(self)  # type: ignore[call-overload]  # iterable in subclasses
+        members = frozenset(self)  # pyright: ignore[reportArgumentType]  # iterable in subclasses
         distinctions = {d for relation in members for d in relation}
         atoms = frozenset(
             atom
@@ -1941,7 +1974,7 @@ def relations(
     consistent structure.
     """
     return relation_computations[
-        fallback(relation_computation, config.formalism.iit.relation_computation)  # type: ignore[index]  # config.Option descriptor
+        fallback(relation_computation, config.formalism.iit.relation_computation)
     ](distinctions, **kwargs)
 
 

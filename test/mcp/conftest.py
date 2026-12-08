@@ -32,3 +32,22 @@ def no_agent_commands(monkeypatch):
         pytest.fail(f"a test ran a real agent command: {' '.join(command)}")
 
     monkeypatch.setattr(agents, "_execute", refuse)
+
+
+@pytest.fixture(autouse=True)
+def fresh_server_state(tmp_path_factory, monkeypatch):
+    """Start every test with empty registries and its own plot folder.
+
+    The server holds substrates, results and its plot folder in module
+    state. Left alone, a test would see the handles of the tests before it,
+    and the plots of a test run would land in the real temporary directory.
+    """
+    import tempfile
+
+    pytest.importorskip("mcp")
+    from pyphi.mcp import server
+
+    server._substrates.reset()
+    server._results.reset()
+    monkeypatch.setattr(server, "_plot_directories", {})
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path_factory.mktemp("plots")))

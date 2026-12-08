@@ -1,3 +1,4 @@
+# pyright: strict
 # metrics/__init__.py
 """Distance functions."""
 

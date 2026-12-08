@@ -69,7 +69,7 @@ def sametype(func: Callable[[T, T], bool]) -> Callable[[T, object], bool | Any]:
     def wrapper(self: T, other: object) -> bool | Any:  # pylint: disable=missing-docstring
         if type(other) is not type(self):
             return NotImplemented
-        return func(self, other)  # type: ignore[arg-type]
+        return func(self, other)
 
     return wrapper
 
@@ -233,7 +233,8 @@ def numpy_aware_eq(a: Any, b: Any) -> bool:  # noqa: PLR0911
         and not isinstance(a, str)
         and not isinstance(b, str)
     ):
-        if len(a) != len(b):  # type: ignore[arg-type]
+        # Operands here are sized collections; an unsized iterable raises.
+        if len(a) != len(b):  # pyright: ignore[reportArgumentType]
             return False
         return all(numpy_aware_eq(x, y) for x, y in zip(a, b, strict=False))
     if isinstance(a, (float, np.floating)) or isinstance(b, (float, np.floating)):

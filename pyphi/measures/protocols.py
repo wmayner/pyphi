@@ -1,3 +1,4 @@
+# pyright: strict
 """Protocol types for measure callables.
 
 Four Protocol classes capture the shape diversity in pyphi's measure

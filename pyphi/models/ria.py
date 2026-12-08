@@ -96,7 +96,8 @@ def _repertoire_table(
             label += " *"
         cells: list[Any] = [label, float(r[state])]
         if paired:
-            cells.append(float(p[state]))  # type: ignore[index]
+            # ``paired`` is true only when ``p`` is not None.
+            cells.append(float(p[state]))  # pyright: ignore[reportOptionalSubscript]
         rows.append(tuple(cells))
     return Table(headers=headers, rows=tuple(rows), grid=True)
 
@@ -159,7 +160,7 @@ class RepertoireIrreducibilityAnalysis(
             signed_phi = phi
         clamped_phi = utils.positive_part(signed_phi)
         if isinstance(phi, DistanceResult):
-            self._phi = type(phi)(clamped_phi, **phi._public_aux_data())  # type: ignore[assignment]
+            self._phi = type(phi)(clamped_phi, **phi._public_aux_data())
         else:
             self._phi = float(clamped_phi)
         if isinstance(signed_phi, DistanceResult):
@@ -215,7 +216,8 @@ class RepertoireIrreducibilityAnalysis(
         self._node_labels = node_labels
 
     @property
-    def phi(self) -> float:  # type: ignore[override]
+    # ``OrderableByPhi`` declares ``phi`` as an attribute; here a property.
+    def phi(self) -> float:  # pyright: ignore[reportIncompatibleVariableOverride]
         """float: Canonical φ value (``|·|+`` clamped).
 
         This is ``positive_part(signed_phi)`` — the integrated information
@@ -263,7 +265,8 @@ class RepertoireIrreducibilityAnalysis(
         assert self.node_labels is not None
         return self.node_labels.label_string(
             self.mechanism,
-            self.mechanism_state,  # type: ignore[arg-type]
+            # ``mechanism_state`` is optional; a label needs it set.
+            self.mechanism_state,  # pyright: ignore[reportArgumentType]
         )
 
     @property

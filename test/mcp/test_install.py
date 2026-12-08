@@ -5,7 +5,9 @@ These exercise :mod:`pyphi.mcp.install`, which does not import the optional
 """
 
 import json
+import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -126,9 +128,10 @@ class TestClaudeImport:
 
     def test_import_written_where_claude_md_is_absent(self, tmp_path):
         _install(tmp_path)
-        assert (tmp_path / mod.CLAUDE_FILE).read_text(
-            encoding="utf-8"
-        ).strip() == mod.CLAUDE_IMPORT
+        # The import, and under it the marker that says the installer wrote it.
+        assert (tmp_path / mod.CLAUDE_FILE).read_text(encoding="utf-8") == (
+            f"{mod.CLAUDE_IMPORT}\n{mod.CLAUDE_IMPORT_MARKER}\n"
+        )
 
     def test_import_prepended_to_an_existing_file(self, tmp_path):
         path = tmp_path / mod.CLAUDE_FILE
@@ -307,3 +310,463 @@ class TestReporting:
         out = capsys.readouterr().out
         assert "IIT Expert" not in out
         assert "the pyphi skill from" in out
+
+
+USER_AGENTS = "# Mine\n\nBuild with make.\n"
+
+
+def _snapshot(directory):
+    """Every file under ``directory`` with its bytes."""
+    return {
+        str(path.relative_to(directory)): path.read_bytes()
+        for path in sorted(directory.rglob("*"))
+        if path.is_file()
+    }
+
+
+def _run(*argv):
+    return mod.run(mod.build_parser().parse_args(list(argv)))
+
+
+class TestOnlyWhatWasAddedIsRemoved:
+    """``uninstall`` removes the import the installer wrote and no other."""
+
+    def test_an_import_the_user_wrote_survives_the_round_trip(self, tmp_path):
+        claude = tmp_path / mod.CLAUDE_FILE
+        agents = tmp_path / mod.INSTRUCTIONS_FILE
+        mine = f"# My project\n\n{mod.CLAUDE_IMPORT}\n\nUse plan mode.\n"
+        claude.write_text(mine, encoding="utf-8")
+        agents.write_text(USER_AGENTS, encoding="utf-8")
+        installed = _install(tmp_path)
+        assert not any(mod.CLAUDE_IMPORT in line for line in installed)
+        assert claude.read_text(encoding="utf-8") == mine
+        removed = mod.uninstall(tmp_path)
+        assert claude.read_text(encoding="utf-8") == mine
+        assert agents.read_text(encoding="utf-8") == USER_AGENTS
+        assert not any(line.startswith("removed `@AGENTS.md`") for line in removed)
+        assert removed[-1] == (
+            f"left `@AGENTS.md` in {claude}: the line carries no PyPhi marker, "
+            "so it may be yours. Delete it by hand if it is not."
+        )
+
+    @pytest.mark.parametrize(
+        "mine",
+        [
+            "## Mine\n\nUse plan mode.\n",
+            "\n\n## Mine, after blank lines\n",
+            "no newline at the end",
+            "   \n",
+            "",
+        ],
+    )
+    def test_a_file_that_was_there_comes_back_byte_identical(self, tmp_path, mine):
+        claude = tmp_path / mod.CLAUDE_FILE
+        claude.write_text(mine, encoding="utf-8")
+        _install(tmp_path)
+        text = claude.read_text(encoding="utf-8")
+        assert text == f"{mod.CLAUDE_IMPORT}\n{mod.CLAUDE_IMPORT_MARKER}\n\n{mine}"
+        mod.uninstall(tmp_path)
+        assert claude.read_text(encoding="utf-8") == mine
+
+    def test_a_file_the_installer_created_is_deleted(self, tmp_path):
+        _install(tmp_path)
+        assert mod.uninstall(tmp_path)[-1] == (
+            f"removed `@AGENTS.md` from {tmp_path / mod.CLAUDE_FILE}"
+        )
+        assert not (tmp_path / mod.CLAUDE_FILE).exists()
+
+    def test_the_marked_import_is_found_after_the_user_moves_it(self, tmp_path):
+        claude = tmp_path / mod.CLAUDE_FILE
+        _install(tmp_path)
+        claude.write_text(
+            f"# Mine\n\n{mod.CLAUDE_IMPORT}\n{mod.CLAUDE_IMPORT_MARKER}\n\nUse plan mode.\n",
+            encoding="utf-8",
+        )
+        mod.uninstall(tmp_path)
+        assert claude.read_text(encoding="utf-8") == "# Mine\n\n\nUse plan mode.\n"
+
+    def test_a_marker_without_its_import_removes_the_marker_alone(self, tmp_path):
+        claude = tmp_path / mod.CLAUDE_FILE
+        _install(tmp_path)
+        claude.write_text(
+            f"# Mine\n{mod.CLAUDE_IMPORT_MARKER}\nUse plan mode.\n", encoding="utf-8"
+        )
+        mod.uninstall(tmp_path)
+        assert claude.read_text(encoding="utf-8") == "# Mine\nUse plan mode.\n"
+
+    def test_the_users_second_import_is_kept(self, tmp_path):
+        """Two import lines, one marked: only the marked one goes."""
+        claude = tmp_path / mod.CLAUDE_FILE
+        _install(tmp_path)
+        text = claude.read_text(encoding="utf-8")
+        claude.write_text(f"{text}\n# Mine\n{mod.CLAUDE_IMPORT}\n", encoding="utf-8")
+        assert not mod.has_unmarked_import(tmp_path / "absent.md")
+        assert mod.has_unmarked_import(claude)
+        mod.uninstall(tmp_path)
+        assert claude.read_text(encoding="utf-8") == f"# Mine\n{mod.CLAUDE_IMPORT}\n"
+
+    def test_an_unmarked_import_from_an_earlier_pyphi_is_left_and_reported(
+        self, tmp_path
+    ):
+        """An earlier PyPhi wrote the import with no marker. Whether a bare
+        import is that or the user's own cannot be told, so it stays."""
+        _install(tmp_path)
+        claude = tmp_path / mod.CLAUDE_FILE
+        claude.write_text(f"{mod.CLAUDE_IMPORT}\n", encoding="utf-8")
+        removed = mod.uninstall(tmp_path)
+        assert claude.read_text(encoding="utf-8") == f"{mod.CLAUDE_IMPORT}\n"
+        assert removed[-1].startswith(f"left `@AGENTS.md` in {claude}")
+
+    def test_nothing_is_said_about_an_import_where_nothing_was_installed(self, tmp_path):
+        (tmp_path / mod.CLAUDE_FILE).write_text(
+            f"{mod.CLAUDE_IMPORT}\n", encoding="utf-8"
+        )
+        assert mod.uninstall(tmp_path) == []
+
+
+class TestDamagedBlock:
+    """A block with a lost delimiter is not guessed at."""
+
+    def _damaged(self, tmp_path):
+        """An installed block whose end marker was deleted, followed by a
+        section the user wrote."""
+        path = tmp_path / mod.INSTRUCTIONS_FILE
+        path.write_text(USER_AGENTS, encoding="utf-8")
+        _install(tmp_path)
+        text = path.read_text(encoding="utf-8").replace(mod.BLOCK_END, "")
+        text += "\n## My section\n\nWritten after the block.\n"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_install_refuses_and_changes_nothing(self, tmp_path):
+        path = self._damaged(tmp_path)
+        (tmp_path / ".mcp.json").unlink()
+        before = _snapshot(tmp_path)
+        for _ in range(3):
+            with pytest.raises(ValueError) as excinfo:
+                _install(tmp_path)
+        assert _snapshot(tmp_path) == before
+        assert not (tmp_path / ".mcp.json").exists()
+        message = str(excinfo.value)
+        assert message.startswith(f"{path} holds a damaged PyPhi block: 1 begin marker")
+        assert "0 end markers" in message
+        assert "Nothing was changed" in message
+        assert "## My section" in path.read_text(encoding="utf-8")
+
+    def test_uninstall_refuses_and_changes_nothing(self, tmp_path):
+        path = self._damaged(tmp_path)
+        before = _snapshot(tmp_path)
+        with pytest.raises(ValueError, match="damaged PyPhi block"):
+            mod.uninstall(tmp_path)
+        assert _snapshot(tmp_path) == before
+        assert (tmp_path / ".mcp.json").exists()
+        assert "Written after the block." in path.read_text(encoding="utf-8")
+
+    def test_the_command_line_reports_it_and_exits_nonzero(self, tmp_path, capsys):
+        path = self._damaged(tmp_path)
+        for command in ("install", "uninstall"):
+            assert _run(command, "--directory", str(tmp_path)) == 1
+            assert f"{path} holds a damaged PyPhi block" in capsys.readouterr().out
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            f"{mod.BLOCK_BEGIN}\nbody\n",
+            f"body\n{mod.BLOCK_END}\n",
+            f"{mod.BLOCK_END}\nbody\n{mod.BLOCK_BEGIN}\n",
+            f"{mod.BLOCK_BEGIN}\na\n{mod.BLOCK_BEGIN}\nb\n{mod.BLOCK_END}\n",
+            f"{mod.BLOCK_BEGIN}\na\n{mod.BLOCK_END}\nmine\n{mod.BLOCK_END}\n",
+            "<!-- pyphi:begin — managed\nbody\n<!-- pyphi:end -->\n",
+        ],
+    )
+    def test_every_unbalanced_arrangement_is_refused(self, tmp_path, text):
+        path = tmp_path / mod.INSTRUCTIONS_FILE
+        path.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match="damaged PyPhi block"):
+            mod.write_block(path)
+        with pytest.raises(ValueError, match="damaged PyPhi block"):
+            mod.remove_block(path)
+        assert path.read_text(encoding="utf-8") == text
+
+    def test_a_reworded_marker_still_delimits_the_block(self, tmp_path):
+        path = tmp_path / mod.INSTRUCTIONS_FILE
+        path.write_text(
+            "before\n<!--pyphi:begin (do not edit)-->\nold body\n"
+            "<!--   pyphi:end   -->\nafter\n",
+            encoding="utf-8",
+        )
+        assert mod.write_block(path) is True
+        text = path.read_text(encoding="utf-8")
+        assert text == f"before\n{mod.block()}\nafter\n"
+        assert mod.remove_block(path) is True
+        assert path.read_text(encoding="utf-8") == "before\n\nafter\n"
+
+
+class TestConfigurationFiles:
+    def test_a_failed_write_leaves_the_file_whole(self, tmp_path, monkeypatch):
+        """The text goes to a temporary file that then replaces the original,
+        so a write that fails partway cannot truncate the configuration."""
+        path = tmp_path / ".mcp.json"
+        original = json.dumps({"mcpServers": {"other": {"command": "foo"}}})
+        path.write_text(original, encoding="utf-8")
+        replaced = []
+
+        def fail(self, target):
+            replaced.append((self, Path(target)))
+            raise OSError("disk full")
+
+        monkeypatch.setattr(Path, "replace", fail)
+        with pytest.raises(OSError, match="disk full"):
+            mod.write_registration(path, mod.registration())
+        assert path.read_text(encoding="utf-8") == original
+        assert [p.name for p in tmp_path.iterdir()] == [".mcp.json"]
+        # The replacement came from a temporary file in the same directory.
+        ((temporary, target),) = replaced
+        assert target == path
+        assert temporary.parent == tmp_path
+        assert temporary.name.startswith("..mcp.json.")
+
+    def test_no_temporary_file_is_left_behind(self, tmp_path):
+        _install(tmp_path)
+        mod.uninstall(tmp_path)
+        _install(tmp_path)
+        assert sorted(p.name for p in tmp_path.iterdir()) == [
+            ".mcp.json",
+            mod.INSTRUCTIONS_FILE,
+            mod.CLAUDE_FILE,
+        ]
+
+    def test_non_ascii_text_and_indentation_are_kept(self, tmp_path):
+        path = tmp_path / ".mcp.json"
+        path.write_text(
+            '{\n    "mcpServers": {\n        "café": {"command": "é"}\n    }\n}\n',
+            encoding="utf-8",
+        )
+        _install(tmp_path)
+        text = path.read_text(encoding="utf-8")
+        assert '"café"' in text and "\\u00e9" not in text
+        assert '\n    "mcpServers": {\n        "café": {' in text
+        mod.uninstall(tmp_path)
+        text = path.read_text(encoding="utf-8")
+        assert json.loads(text) == {"mcpServers": {"café": {"command": "é"}}}
+        assert "\\u00e9" not in text
+        assert text.startswith('{\n    "mcpServers"')
+
+    def test_tab_indentation_is_kept(self, tmp_path):
+        path = tmp_path / ".mcp.json"
+        path.write_text('{\n\t"keep": 1\n}\n', encoding="utf-8")
+        _install(tmp_path)
+        assert path.read_text(encoding="utf-8").startswith('{\n\t"keep": 1,\n\t"mcp')
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX permissions and links")
+    def test_permissions_and_a_symbolic_link_are_kept(self, tmp_path):
+        real = tmp_path / "dotfiles" / "mcp.json"
+        real.parent.mkdir()
+        real.write_text("{}", encoding="utf-8")
+        real.chmod(0o600)
+        link = tmp_path / ".mcp.json"
+        link.symlink_to(real)
+        _install(tmp_path)
+        assert link.is_symlink()
+        assert "pyphi" in json.loads(real.read_text(encoding="utf-8"))["mcpServers"]
+        assert real.stat().st_mode & 0o777 == 0o600
+        assert [p.name for p in real.parent.iterdir()] == ["mcp.json"]
+
+    @pytest.mark.parametrize(
+        ("text", "message"),
+        [
+            ('{"mcpServers": {', "is not valid JSON (Expecting"),
+            ("[1, 2]", "holds a JSON array where the client's configuration"),
+            ('"text"', "holds a JSON string where"),
+            (
+                '{"mcpServers": ["a"]}',
+                "the `mcpServers` entry of {path} is a JSON array where an object",
+            ),
+        ],
+    )
+    def test_an_unreadable_configuration_is_named_and_nothing_is_written(
+        self, tmp_path, capsys, text, message
+    ):
+        path = tmp_path / ".mcp.json"
+        path.write_text(text, encoding="utf-8")
+        for command in (["install", "--no-skills"], ["uninstall"]):
+            assert _run(*command, "--directory", str(tmp_path)) == 1
+            out = capsys.readouterr().out
+            assert str(path) in out
+            assert message.format(path=path) in out
+            assert "Nothing was changed" in out
+            assert "Traceback" not in out
+        assert path.read_text(encoding="utf-8") == text
+        assert [p.name for p in tmp_path.iterdir()] == [".mcp.json"]
+
+
+class TestWhereThingsAreWritten:
+    def test_a_directory_that_does_not_exist_is_not_created(self, tmp_path, capsys):
+        missing = tmp_path / "projcet" / "nested"
+        with pytest.raises(ValueError, match="is not an existing directory"):
+            _install(missing)
+        for command in (["install", "--no-skills"], ["uninstall"]):
+            assert _run(*command, "--directory", str(missing)) == 1
+            assert f"{missing} is not an existing directory" in capsys.readouterr().out
+        assert list(tmp_path.iterdir()) == []
+
+    @pytest.mark.parametrize(
+        "options",
+        [{"scope": "user"}, {"client": "claude-desktop"}],
+        ids=["user-scope", "claude-desktop"],
+    )
+    def test_a_registration_for_every_session_writes_no_project_files(
+        self, tmp_path, isolated_home, options
+    ):
+        project = tmp_path / "project"
+        project.mkdir()
+        actions = _install(project, **options)
+        assert list(project.iterdir()) == []
+        config = (
+            mod.config_path(project, **{"scope": "project", **options})
+            if ("client" in options)
+            else mod.config_path(project, "user", "claude-code")
+        )
+        assert isolated_home in config.parents
+        assert "pyphi" in json.loads(config.read_text(encoding="utf-8"))["mcpServers"]
+        assert actions[0] == f"registered the pyphi server in {config}"
+        assert actions[1].startswith("wrote no instruction block")
+        assert not any("so Claude Code reads it" in line for line in actions)
+        assert _install(project, **options) == [
+            f"already up to date: {config} registers this server"
+        ]
+        assert mod.uninstall(project, **options) == [
+            f"removed the pyphi server from {config}"
+        ]
+        assert list(project.iterdir()) == []
+
+    def test_a_user_scoped_uninstall_leaves_a_projects_block(self, tmp_path):
+        _install(tmp_path)
+        before = _snapshot(tmp_path)
+        actions = mod.uninstall(tmp_path, scope="user")
+        assert _snapshot(tmp_path) == before
+        assert len(actions) == 1
+        assert actions[0].startswith(
+            f"left the PyPhi block in {tmp_path / mod.INSTRUCTIONS_FILE}"
+        )
+
+    def test_print_shows_no_block_for_a_user_scoped_registration(self, tmp_path, capsys):
+        assert (
+            _run(
+                "install",
+                "--print",
+                "--scope",
+                "user",
+                "--no-skills",
+                "--no-iit-expert",
+                "--directory",
+                str(tmp_path),
+            )
+            == 0
+        )
+        out = capsys.readouterr().out
+        assert '"pyphi"' in out
+        assert mod.BLOCK_BEGIN not in out
+        assert mod.CLAUDE_FILE not in out
+
+
+class TestReportingWhatChanged:
+    def test_a_second_install_says_it_changed_nothing(self, tmp_path, capsys):
+        first = _install(tmp_path)
+        assert len(first) == 3
+        before = _snapshot(tmp_path)
+        assert _install(tmp_path) == [
+            f"already up to date: {tmp_path / '.mcp.json'} registers this server "
+            f"and {tmp_path / mod.INSTRUCTIONS_FILE} holds the current PyPhi block"
+        ]
+        assert _snapshot(tmp_path) == before
+        assert _run("install", "--directory", str(tmp_path), "--no-skills") == 0
+        out = capsys.readouterr().out
+        assert out.startswith("already up to date: ")
+        assert "wrote the PyPhi block" not in out
+
+    def test_a_partial_change_names_what_changed_and_what_did_not(self, tmp_path):
+        _install(tmp_path)
+        (tmp_path / ".mcp.json").unlink()
+        assert _install(tmp_path) == [
+            f"registered the pyphi server in {tmp_path / '.mcp.json'}",
+            f"{tmp_path / mod.INSTRUCTIONS_FILE} already holds the current PyPhi block",
+        ]
+
+    def test_write_block_reports_whether_it_wrote(self, tmp_path):
+        path = tmp_path / mod.INSTRUCTIONS_FILE
+        assert mod.write_block(path) is True
+        assert mod.write_block(path) is False
+
+    def test_the_block_says_what_the_estimate_costs(self):
+        assert "takes a few seconds to count the work" in mod.BLOCK_BODY
+        assert "counts the work in seconds" not in mod.BLOCK_BODY
+
+
+class TestAgentsWithoutTheServer:
+    """The installer registers the server with Claude Code or Claude Desktop.
+    Another agent given the skill is told so, with the command to register."""
+
+    def test_codex_and_cursor_are_named(self, tmp_path, capsys, isolated_home):
+        assert (
+            _run(
+                "install",
+                "--agent",
+                "codex",
+                "--agent",
+                "cursor",
+                "--skills",
+                "--no-iit-expert",
+                "--directory",
+                str(tmp_path),
+            )
+            == 0
+        )
+        out = capsys.readouterr().out
+        assert (isolated_home / ".codex" / "skills" / "pyphi").is_dir()
+        note = next(line for line in out.splitlines() if line.startswith("note: "))
+        assert note.startswith(
+            "note: Codex and Cursor got the PyPhi skill but no server registration"
+        )
+        assert note.endswith(f"{sys.executable} -m pyphi.mcp")
+
+    def test_claude_code_alone_needs_no_note(self, tmp_path, capsys):
+        assert (
+            _run(
+                "install",
+                "--agent",
+                "claude-code",
+                "--skills",
+                "--no-iit-expert",
+                "--directory",
+                str(tmp_path),
+            )
+            == 0
+        )
+        assert "note: " not in capsys.readouterr().out
+
+    def test_no_note_where_no_skill_was_written(self, tmp_path, capsys):
+        assert (
+            _run(
+                "install",
+                "--agent",
+                "codex",
+                "--no-skills",
+                "--no-iit-expert",
+                "--directory",
+                str(tmp_path),
+            )
+            == 0
+        )
+        assert "note: " not in capsys.readouterr().out
+        assert mod.unregistered_agents(["codex"], [], "claude-code") == []
+
+    def test_claude_desktop_does_not_cover_claude_code(self):
+        """A Claude Desktop registration leaves Claude Code without the server."""
+        from pyphi.mcp import agents
+
+        target = agents.chosen(["claude-code"], [])[0]
+        agents.deliver(target)
+        (note,) = mod.unregistered_agents(["claude-code"], [], "claude-desktop")
+        assert note.startswith("note: Claude Code got the PyPhi skill")
+        assert mod.unregistered_agents(["claude-code"], [], "claude-code") == []

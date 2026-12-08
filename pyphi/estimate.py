@@ -118,14 +118,16 @@ def _as_alphabet(alphabet: int | Sequence[int] | None, n_units: int) -> tuple[in
     if alphabet is None:
         return (2,) * n_units
     try:
-        uniform = operator.index(alphabet)  # type: ignore[arg-type]
+        # A sequence raises TypeError here and is handled below.
+        uniform = operator.index(alphabet)  # pyright: ignore[reportArgumentType]
     except TypeError:
         uniform = None
     if uniform is not None:
         sizes = (uniform,) * n_units
     else:
         try:
-            sizes = tuple(operator.index(size) for size in alphabet)  # type: ignore[union-attr]
+            # An integer was handled above; a non-iterable raises TypeError.
+            sizes = tuple(operator.index(size) for size in alphabet)  # pyright: ignore[reportGeneralTypeIssues]
         except TypeError:
             raise TypeError(
                 "alphabet must be an integer or a sequence of integers, got "
@@ -829,7 +831,7 @@ class PhiPosterior(Displayable, Serializable):
     config: ConfigSnapshot | None = None
 
     # The sample array is mutable, so a posterior has no hash.
-    __hash__ = None  # type: ignore[assignment]
+    __hash__ = None  # pyright: ignore[reportAssignmentType]
 
     def __eq__(self, other: object) -> bool:
         # Two posteriors are equal when they hold the same draws from the same

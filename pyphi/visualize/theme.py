@@ -1,3 +1,4 @@
+# pyright: strict
 """Visual theme for the visualize renderers."""
 
 from __future__ import annotations

@@ -1,3 +1,4 @@
+# pyright: strict
 """Per-node-marginal array operations.
 
 Marginalization and conditioning over a single unit's conditional

@@ -245,13 +245,15 @@ def test_analyze_grains_false_means_no_search():
     assert isinstance(a, pyphi.Analysis)
 
 
-def test_analyze_parallel_and_progress_do_not_change_the_result():
+def test_analyze_parallel_and_progress_do_not_change_the_result(forced_dispatch):
     s = examples.iit4_2023_fig1a_substrate()
     with config.override(**pyphi.iit4_2026):
-        expected = pyphi.analyze(s, (0, 1, 1), compute="sia", progress=False)
-        for parallel in (True, False):
+        expected = pyphi.analyze(
+            s, (0, 1, 1), compute="sia", parallel=False, progress=False
+        )
+        with forced_dispatch(via_argument=True):
             sia = pyphi.analyze(
-                s, (0, 1, 1), compute="sia", parallel=parallel, progress=False
+                s, (0, 1, 1), compute="sia", parallel=True, progress=False
             )
             assert sia.phi == expected.phi
 

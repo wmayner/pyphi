@@ -202,7 +202,7 @@ def test_no_sia_mode_carries_no_phi_s(tmp_path):
 def test_version_guard_refuses_mismatched_outputs(tmp_path):
     directory = _campaign(tmp_path, "IIT_4_0_2026")
     manifest = json.loads((directory / "manifest.json").read_text())
-    manifest["pyphi_version"] = "0.0.0"
+    manifest["pyphi_version"] = "0.0.0.invalid.test"
     (directory / "manifest.json").write_text(json.dumps(manifest))
     with pytest.raises(RuntimeError, match="prepared under"):
         collect(directory)

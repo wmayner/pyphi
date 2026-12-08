@@ -1,3 +1,4 @@
+# pyright: strict
 """Unified object display: declarative descriptions rendered by pluggable backends."""
 
 from pyphi.display.description import Description

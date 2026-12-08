@@ -5,6 +5,7 @@
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
+from typing import overload
 
 import numpy as np
 
@@ -99,7 +100,11 @@ class NodeLabels(Sequence[str]):
     def __contains__(self, x: object) -> bool:
         return x in self.labels
 
-    def __getitem__(self, x: int | slice) -> str | tuple[str, ...]:  # type: ignore[override]
+    @overload
+    def __getitem__(self, x: int) -> str: ...
+    @overload
+    def __getitem__(self, x: slice) -> tuple[str, ...]: ...
+    def __getitem__(self, x: int | slice) -> str | tuple[str, ...]:
         return self.labels[x]
 
     def __repr__(self) -> str:

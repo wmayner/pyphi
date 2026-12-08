@@ -16,3 +16,138 @@ def test_reproducible_work_loads():
     assert text.startswith("# ")
     assert "save_json" in text
     assert "default_rng" in text
+
+
+def test_gotchas_do_not_rule_out_the_earth_movers_distance_for_kary_units():
+    """IIT 3.0, whose measure is the earth mover's distance, runs on units
+    with more than two states (see the analysis test below)."""
+    text = content.load("gotchas")
+    assert "unavailable for k-ary" not in text
+    assert (
+        "Both the earth mover's\ndistance (IIT 3.0) and the intrinsic-difference "
+        "measures (IIT 4.0) are defined\nfor multi-valued units."
+    ) in text
+
+
+def test_an_iit3_analysis_of_a_three_state_unit_runs():
+    """The statement the gotchas make, run: the p53-Mdm2 example has a
+    three-state unit, and IIT 3.0 analyzes it with the earth mover's
+    distance."""
+    import pytest
+
+    pytest.importorskip("ot")
+    import pyphi
+    from pyphi import examples
+
+    substrate = examples.gomez_p53_mdm2_substrate()
+    assert max(substrate.factored_tpm.alphabet_sizes) == 3
+    with pyphi.config.override(progress_bars=False):
+        analysis = pyphi.analyze(substrate, (0, 0, 1), formalism="IIT_3_0")
+    assert analysis.sia.config.formalism.iit.mechanism_phi_measure == "EMD"
+    assert float(analysis.phi) == pytest.approx(0.333333, abs=1e-6)
+    assert len(analysis.ces.distinctions) == 3
+
+
+def test_gotchas_describe_what_a_connectivity_matrix_can_get_wrong():
+    text = content.load("gotchas")
+    assert "A wrong connectivity matrix gives a wrong Φ" not in text
+    assert "## 7. The connectivity matrix must include every real connection" in text
+    assert "A matrix with extra connections is harmless." in text
+    assert "`validate_connectivity=False`" in text
+    building = content.load("building-systems")
+    assert "a wrong one gives a wrong" not in building
+    assert "raises a\n`ValueError` naming the missing connections" in building
+
+
+def test_a_connectivity_matrix_behaves_as_the_gotchas_say():
+    """Extra connections change nothing; a missing connection is an error
+    that names it, under the default configuration."""
+    import numpy as np
+    import pytest
+
+    import pyphi
+    from pyphi import examples
+
+    base = examples.basic_substrate()
+    tpm = base.factored_tpm
+    cm = np.array(base.cm)
+    assert cm.sum() < cm.size
+    assert pyphi.config.infrastructure.validate_connectivity is True
+    full = pyphi.Substrate(tpm, cm=np.ones_like(cm), node_labels=base.node_labels)
+    state = (1, 0, 0)
+    with pyphi.config.override(progress_bars=False, **pyphi.iit4_2026):
+        exact = pyphi.analyze(base, state, compute="sia")
+        padded = pyphi.analyze(full, state, compute="sia")
+    assert float(padded.phi) == pytest.approx(float(exact.phi), abs=1e-12)
+    missing = cm.copy()
+    source, target = np.argwhere(cm == 1)[0]
+    missing[source, target] = 0
+    with pytest.raises(ValueError, match=f"{source} -> {target}") as excinfo:
+        pyphi.Substrate(tpm, cm=missing, node_labels=base.node_labels)
+    assert "under-specified" in str(excinfo.value)
+
+
+def test_gotchas_state_the_complexity_as_the_2018_paper_prints_it():
+    text = content.load("gotchas")
+    assert "O(n·53ⁿ)" in text
+    assert "O(n⁵·3ⁿ)" not in text
+    assert "Mayner et al. (2018)" in text
+
+
+def test_gotchas_say_what_to_read_when_the_relation_sum_overflows():
+    text = content.load("gotchas")
+    assert "`relations.log2_sum_phi()`" in text
+    assert "`log2_sum_phi_relations`" in text
+    interpreting = content.load("interpreting-results")
+    assert "`summary.log2_sum_phi_relations`" in interpreting
+    assert '`ces["A", "B"]`' in interpreting
+
+
+def test_a_structure_is_indexed_by_mechanism_labels_as_documented():
+    import pytest
+
+    import pyphi
+    from pyphi import examples
+
+    with pyphi.config.override(progress_bars=False, **pyphi.iit4_2023):
+        ces = pyphi.analyze(examples.basic_substrate(), (1, 1, 0)).ces
+    assert tuple(ces["A", "B"].mechanism) == (0, 1)
+    with pytest.raises(KeyError, match="specifies no distinction"):
+        ces["B", "C"]
+
+
+def test_documentation_topic_counts_the_files_it_lists():
+    text = content.load("documentation")
+    assert "three files" not in text
+    listed = [line for line in text.splitlines() if line.startswith("- `")]
+    assert len(listed) == 5
+    assert "five kinds of file" in text.replace("\n", " ")
+
+
+def test_the_estimate_is_not_said_to_count_in_seconds():
+    from importlib import resources
+
+    skill = (resources.files("pyphi.mcp") / "skills" / "pyphi" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    for text in (skill, content.load("primer"), content.load("gotchas")):
+        assert "counts the work in seconds" not in text
+    assert "takes a few seconds to count the work" in skill
+
+
+def test_visualization_topic_says_which_view_the_relation_limit_applies_to():
+    text = content.load("visualization")
+    assert "caps only how many relation *edges* are drawn" not in text
+    assert 'limits only the relations the `"hypergraph"` view draws' in text
+    assert 'view="lattice", max_relations=8' not in text
+
+
+def test_primer_lists_every_tool_the_server_registers():
+    import pytest
+
+    pytest.importorskip("mcp")
+    from pyphi.mcp import server
+
+    primer = content.load("primer")
+    for tool in server.mcp._tool_manager.list_tools():
+        assert f"`{tool.name}" in primer, tool.name

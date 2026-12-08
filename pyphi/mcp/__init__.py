@@ -1,3 +1,4 @@
+# pyright: strict
 """Model Context Protocol server exposing PyPhi to AI agents.
 
 The server lets an agent build substrates, run IIT analyses, inspect the

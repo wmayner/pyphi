@@ -6,7 +6,6 @@ import re
 from pathlib import Path
 
 import pytest
-import yaml
 
 import pyphi
 
@@ -25,17 +24,11 @@ except ImportError:
     collect_ignore.append("pyphi/mcp")
 
 
-IIT_3_CONFIG = "pyphi_config_3.0.yml"
-
 # Run slow tests separately with command-line option, filter tests
 # ================================================================
 
 
 def pytest_addoption(parser):
-    parser.addoption(
-        "--filter", action="store", help="only run tests with the given mark"
-    )
-    parser.addoption("--outdated", action="store_true", help="run outdated tests")
     parser.addoption("--slow", action="store_true", help="run slow tests")
     parser.addoption("--veryslow", action="store_true", help="run very slow tests")
 
@@ -54,31 +47,14 @@ def pytest_configure(config):
 
 
 def pytest_runtest_setup(item):
-    filt = item.config.getoption("--filter")
-    if filt:
-        if filt not in item.keywords:
-            pytest.skip(f"only running tests with the '{filt}' mark")
-    else:
-        if "outdated" in item.keywords and not item.config.getoption("--outdated"):
-            pytest.skip("need --outdated option to run")
-        if "slow" in item.keywords and not item.config.getoption("--slow"):
-            pytest.skip("need --slow option to run")
-        if "veryslow" in item.keywords and not item.config.getoption("--veryslow"):
-            pytest.skip("need --veryslow option to run")
+    if "slow" in item.keywords and not item.config.getoption("--slow"):
+        pytest.skip("need --slow option to run")
+    if "veryslow" in item.keywords and not item.config.getoption("--veryslow"):
+        pytest.skip("need --veryslow option to run")
 
 
 # PyPhi configuration management
 # ================================================================
-
-
-@pytest.fixture(scope="function")
-def restore_config_afterwards():
-    """Reset PyPhi configuration after a test.
-
-    Useful for doctests that can't be decorated with `config.override`.
-    """
-    with pyphi.config.override():
-        yield
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -123,15 +99,6 @@ def _restore_config_after_test():
         pyphi.config.install_snapshot(snapshot)
 
 
-@pytest.fixture(scope="function")
-def use_iit_3_config():
-    """Use the IIT-3 configuration for all tests."""
-    with open(IIT_3_CONFIG) as f:
-        iit3_config = yaml.load(f, Loader=yaml.SafeLoader)
-    with pyphi.config.override(**iit3_config):
-        yield
-
-
 # Cache management and fixtures
 # ================================================================
 
@@ -151,18 +118,3 @@ def flushcache(request):  # noqa: ARG001
     (5x suite slowdown observed during P9 bisect).
     """
     log.info("Flushing caches... (no-op)")
-
-
-# Parallel (local backend)
-# ================================================================
-
-
-@pytest.fixture(scope="module")
-def parallel_context():
-    """Set up parallel computation context.
-
-    With the local backend, no special initialization is needed.
-    This fixture is kept for API compatibility with existing tests.
-    """
-    # Local backend uses ProcessPoolExecutor which doesn't require init
-    yield None

@@ -31,7 +31,8 @@ reference.
 ## The tools
 
 - `list_examples()` / `load_example(name)` — the standard networks from the IIT
-  literature. Start here.
+  literature. Start here. `load_example` also returns the state the example
+  is defined in, where it has one.
 - `build_substrate(tpm, cm?, node_labels?, alphabet?)` — build your own from a
   transition probability matrix.
 - `describe_substrate(handle)` — inspect a substrate: units, connectivity, its
@@ -50,11 +51,15 @@ reference.
   persistently set the server's parallelization configuration.
 - `inspect(result_ref, path?)` — with no path, the result's summary and the
   paths that can be inspected; with a path, that part of the result.
+- `list_results()` / `forget(refs?, all_results?)` — what the server holds, and
+  dropping it. The server keeps its most recently used results and substrates
+  and drops the oldest; asking for a dropped handle gives the call that
+  recreates it, and repeating a call returns the handle it gave before.
 - `plot(target, kind)` — render PyPhi's built-in visualizations (needs
   `pip install pyphi[visualize]`): `kind="ces"` the Φ-structure,
   `"repertoires"` the cause/effect repertoires, `"connectivity"` the causal
   graph, `"tpm"` the transition probability matrix. Each figure is written to a
-  file under the system's temporary directory. For a particular view of the
+  temporary file that is removed when the server exits. For a particular view of the
   Φ-structure, an analytically-computed structure, or plotting one you built
   yourself, read `get_iit_reference("visualization")`.
 - `prepare_campaign`, `prepare_ces_campaign`, `campaign_status`,

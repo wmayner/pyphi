@@ -1,3 +1,4 @@
+# pyright: strict
 """Matrix-grid builders for TPM and substrate display, plus the xarray export.
 
 The grid :class:`~pyphi.display.Table` builders here are shared: a TPM renders

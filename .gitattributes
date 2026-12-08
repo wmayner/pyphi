@@ -1,0 +1,4 @@
+# Lets a build from a `git archive` export (such as GitHub's source tarballs)
+# report the right version: git fills in the placeholders in this file on
+# export, and the build backend (hatch-vcs, through setuptools-scm) reads them.
+.git_archival.txt  export-subst

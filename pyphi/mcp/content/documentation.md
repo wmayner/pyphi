@@ -3,8 +3,8 @@
 The reference topics on this server are condensed. The full documentation site
 is at https://pyphi.readthedocs.io/en/stable/ (replace `stable` with `latest`
 for the development version, or with a tag such as `v2.0.0`). It publishes
-three files for programmatic reading; all paths below are relative to that
-site root.
+five kinds of file for programmatic reading; all paths below are relative to
+that site root.
 
 - `llms.txt` lists every narrative page with a one-line summary and a link to
   its markdown source. Fetch it first to find the page you need.

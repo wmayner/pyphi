@@ -176,13 +176,13 @@ def test_embedding_layout_deterministic(xor_projection):
         assert a == b
 
 
-def test_embedding_method_validation(xor_projection):
+def test_embedding_method_validation():
+    """An unknown method is rejected when the geometry is built, whichever
+    layout it is later used with."""
     from pyphi.visualize.render.hypergraph import HypergraphGeometry
-    from pyphi.visualize.render.hypergraph import _positions_3d
 
-    geo = HypergraphGeometry(embedding_method="bogus")
-    with pytest.raises(ValueError, match="embedding_method"):
-        _positions_3d(xor_projection, geo, layout="embedding")
+    with pytest.raises(ValueError, match=r"embedding_method 'bogus'.*'mds', 'pca'"):
+        HypergraphGeometry(embedding_method="bogus")
 
 
 def test_plot_ces_embedding_layout_runs():
@@ -719,3 +719,204 @@ def test_highlight_phi_fold_two_argument_still_works():
     fold = ces.fold([ces.distinctions[0]])
     figure = highlight_phi_fold(ces, fold)
     assert figure is not None
+
+
+# --- Φ-fold highlighting, argument checks, and the truncation title -------
+
+
+def _fold_fixture(name, seed):
+    import pyphi
+    from pyphi import examples
+    from test.conftest import IIT_4_CONFIG
+
+    with IIT_4_CONFIG, pyphi.config.override(progress_bars=False):
+        ces = examples.EXAMPLES["system"][name]().ces()
+    return ces, ces.fold(seed)
+
+
+def _hub_count(traces):
+    """Relation faces drawn as stars: one hub marker per face."""
+    return sum(len(t.x) for t in traces if getattr(t, "mode", None) == "markers")
+
+
+@pytest.mark.parametrize(
+    ("name", "seed"), [("xor", [(0, 1)]), ("iit4_2023_fig1a", [(0,)])]
+)
+def test_highlight_phi_fold_highlights_the_folds_relations(name, seed):
+    """A Φ-fold is its seed distinctions and every relation containing one
+    of them. Those relations reach distinctions outside the fold, so a face
+    belongs to the fold when at least one of its relata does."""
+    from pyphi.visualize import highlight_phi_fold
+    from pyphi.visualize.projection import project_ces
+
+    ces, fold = _fold_fixture(name, seed)
+    projection = project_ces(ces)
+    seeds = {
+        node.id
+        for node in projection.nodes
+        if node.mechanism in {tuple(d.mechanism) for d in fold.distinctions}
+    }
+    incident = [
+        face
+        for face in projection.faces
+        if any(projection.endpoints[i].distinction_id in seeds for i in face.endpoints)
+    ]
+    contained = [
+        face
+        for face in projection.faces
+        if all(projection.endpoints[i].distinction_id in seeds for i in face.endpoints)
+    ]
+    # The fixture separates the two readings: far more faces are incident to
+    # the fold than lie inside its single distinction.
+    assert len(contained) <= 1 < len(incident) < len(projection.faces)
+    # Those faces are exactly the faces of the fold's own relations.
+    fold_faces = sum(r.num_faces for r in fold.relations.materialize())
+    assert fold_faces == len(incident)
+
+    fig = highlight_phi_fold(fold)
+    background, overlay = fig.data[:6], fig.data[6:]
+    assert _hub_count(background) == len(projection.faces)
+    assert _hub_count(overlay) == len(incident)
+
+
+def test_highlight_of_a_relation_closed_view_keeps_to_its_own_relations():
+    """An induced substructure holds only the relations among its own
+    distinctions, so only the faces inside it are highlighted."""
+    from pyphi.visualize import highlight_phi_fold
+    from pyphi.visualize.projection import project_ces
+
+    ces, _ = _fold_fixture("xor", [(0, 1)])
+    induced = ces.induce(list(ces.distinctions)[:2])
+    fig = highlight_phi_fold(ces, induced)
+    own_faces = len(project_ces(induced).faces)
+    assert 0 < own_faces < len(project_ces(ces).faces)
+    assert _hub_count(fig.data[6:]) == own_faces
+
+
+def test_highlight_phi_fold_takes_the_hypergraph_arguments():
+    import plotly.graph_objects as go
+
+    from pyphi.visualize import highlight_phi_fold
+
+    _, fold = _fold_fixture("xor", [(0, 1)])
+    for kwargs in (
+        {"layout": "sorted"},
+        {"layout": "embedding"},
+        {"degrees": 2},
+        {"degrees": (2, 3)},
+        {"star_min_degree": 4},
+    ):
+        assert isinstance(highlight_phi_fold(fold, **kwargs), go.Figure)
+    # ``degrees`` restricts both passes.
+    fig = highlight_phi_fold(fold, degrees=2)
+    assert 0 < _hub_count(fig.data[6:]) < _hub_count(highlight_phi_fold(fold).data[6:])
+    with pytest.raises(ValueError, match="unknown layout 'bogus'"):
+        highlight_phi_fold(fold, layout="bogus")
+
+
+def test_hypergraph_title_says_when_relations_are_left_out():
+    from pyphi.visualize import plot_ces
+
+    ces, _ = _fold_fixture("xor", [(0, 1)])
+    assert ces.relations.num_relations() == 15
+    capped = plot_ces(ces, view="hypergraph", max_relations=3)
+    assert capped.layout.title.text == "strongest 3 of 15 relations"
+    # Every relation drawn: nothing to say.
+    assert plot_ces(ces, view="hypergraph").layout.title.text is None
+    assert plot_ces(ces, view="hypergraph", max_relations=15).layout.title.text is None
+
+
+def test_show_must_be_a_tuple_of_element_names(xor_projection):
+    with pytest.raises(TypeError, match=r"pass \('purviews',\)"):
+        _render(xor_projection, show="purviews")
+    with pytest.raises(TypeError, match="tuple of element names"):
+        _render(xor_projection, show=3)
+    with pytest.raises(ValueError, match=r"unknown show element\(s\) \['bogus'\]"):
+        _render(xor_projection, show=("purviews", "bogus"))
+    assert len(_render(xor_projection, show=("purviews",)).data) == 1
+    assert len(_render(xor_projection, show=["purviews", "mechanisms"]).data) == 2
+
+
+def test_degrees_accepts_a_single_integer(xor_projection):
+    one = _render(xor_projection, degrees=2)
+    same = _render(xor_projection, degrees=(2,))
+    assert _hub_count(one.data) == _hub_count(same.data) == 25
+    with pytest.raises(TypeError, match="degrees must be an integer"):
+        _render(xor_projection, degrees="2")
+    with pytest.raises(TypeError, match="degrees must be an integer"):
+        _render(xor_projection, degrees=(2, "3"))
+
+
+def test_geometry_rejects_unknown_choices_when_built():
+    from pyphi.visualize.render.hypergraph import HypergraphGeometry
+
+    with pytest.raises(ValueError, match="endpoint_placement 'bogus'"):
+        HypergraphGeometry(endpoint_placement="bogus")
+    with pytest.raises(ValueError, match="embedding_method 'bogus'"):
+        HypergraphGeometry(embedding_method="bogus")
+
+
+# --- plot_ces checks its arguments whichever view is drawn ----------------
+
+
+@pytest.mark.parametrize(
+    "view", ["lattice", "hypergraph", "scatter", "matrix", "spectrum"]
+)
+@pytest.mark.parametrize(
+    ("kwargs", "error", "match"),
+    [
+        ({"layout": "bogus"}, ValueError, "unknown layout 'bogus'"),
+        ({"order": "bogus"}, ValueError, "unknown order 'bogus'"),
+        ({"rank": "bogus"}, ValueError, "unknown rank 'bogus'"),
+        ({"size_by": "bogus"}, ValueError, "unknown size_by 'bogus'"),
+        ({"color_by": "bogus"}, ValueError, "unknown color_by 'bogus'"),
+        ({"max_relations": -1}, ValueError, "max_relations must be 0 or more"),
+        ({"max_relations": 2.5}, TypeError, "max_relations must be an integer"),
+        ({"show": "purviews"}, TypeError, "tuple of element names"),
+        ({"show": ("bogus",)}, ValueError, "unknown show element"),
+        ({"degrees": "2"}, TypeError, "degrees must be an integer"),
+        ({"star_min_degree": 7}, ValueError, "star_min_degree must be 2, 3, or 4"),
+        ({"geometry": {"max_radius": 2}}, TypeError, "geometry must be a Hyper"),
+    ],
+)
+def test_plot_ces_rejects_a_bad_argument_in_every_view(view, kwargs, error, match):
+    """An argument a view does not read is still checked, so a typo is
+    reported and not silently dropped."""
+    from pyphi import examples
+    from pyphi.visualize import plot_ces
+
+    ces = examples.xor_system().ces()
+    with pytest.raises(error, match=match):
+        plot_ces(ces, view=view, **kwargs)
+
+
+def test_plot_ces_names_the_views():
+    from pyphi import examples
+    from pyphi.visualize import plot_ces
+
+    ces = examples.xor_system().ces()
+    with pytest.raises(ValueError) as excinfo:
+        plot_ces(ces, view="barycentric")
+    message = str(excinfo.value)
+    assert message.startswith("unknown view 'barycentric'")
+    for view in ("lattice", "hypergraph", "scatter", "matrix", "spectrum"):
+        assert repr(view) in message
+
+
+def test_plot_ces_accepts_an_analysis_and_explains_other_objects():
+    import plotly.graph_objects as go
+
+    import pyphi
+    from pyphi import examples
+    from pyphi.visualize import highlight_phi_fold
+    from pyphi.visualize import plot_ces
+
+    with pyphi.config.override(progress_bars=False):
+        analysis = pyphi.analyze(examples.xor_substrate(), (0, 0, 0))
+    assert isinstance(plot_ces(analysis), go.Figure)
+    fold = analysis.ces.fold([analysis.ces.distinctions[0]])
+    assert isinstance(highlight_phi_fold(analysis, fold), go.Figure)
+    for wrong in (examples.xor_system(), examples.xor_substrate(), analysis.sia, 3):
+        with pytest.raises(TypeError, match=r"analysis\.ces, or system\.ces\(\)") as e:
+            plot_ces(wrong)
+        assert type(wrong).__name__ in str(e.value)

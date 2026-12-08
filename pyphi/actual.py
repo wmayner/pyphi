@@ -176,7 +176,8 @@ class TransitionSystem(Serializable):
     cause_indices: tuple[int, ...]
     effect_indices: tuple[int, ...]
     direction: Direction
-    partition: DirectedBipartition = field(default=None)  # type: ignore[assignment]
+    # ``None`` is replaced by the null cut in ``__post_init__``.
+    partition: DirectedBipartition = field(default=None)  # pyright: ignore[reportAssignmentType]
     noise_background: bool = False
 
     def __post_init__(self) -> None:
@@ -493,7 +494,8 @@ class Transition(Serializable):
     cause_indices: tuple[int, ...]
     effect_indices: tuple[int, ...]
     _: KW_ONLY
-    partition: DirectedBipartition = field(default=None)  # type: ignore[assignment]
+    # ``None`` is replaced by the null cut in ``__post_init__``.
+    partition: DirectedBipartition = field(default=None)  # pyright: ignore[reportAssignmentType]
     noise_background: bool = False
 
     def __post_init__(self) -> None:

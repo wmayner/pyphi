@@ -29,8 +29,8 @@ get a fixture under each of iit4_2023 and iit4_2026 — even where SIA phi
 collapses to 0 under both, the fixture still pins the per-mechanism MIPs and
 CauseEffectStructure shape, which can discriminate at lower layers.
 
-Excluded from the initial set: tied-state cases that are flaky on develop
-(see ``test_sia_big_subsys_all_complete_*``); these need P5/P6 work first.
+The NOR/NAND substrate has two equally specified past states that differ in
+system integration and has co-optimal mechanism partitions.
 """
 
 from __future__ import annotations
@@ -46,6 +46,13 @@ from pyphi.conf import presets
 from test.example_substrates import noisy_or_background_substrate
 
 from .fixture import GoldenFixture
+
+
+def _nor_nand_substrate() -> Substrate:
+    # Little-endian rows 00, 10, 01, 11. Both middle rows produce (0, 1).
+    return Substrate(
+        np.array([[1, 1], [0, 1], [0, 1], [0, 0]]), node_labels=("NOR", "NAND")
+    )
 
 
 def _multivalued_k3_tiny() -> Substrate:
@@ -212,6 +219,19 @@ def _make_fixtures() -> list[GoldenFixture]:
     fixtures: list[GoldenFixture] = []
 
     # ============== Targeted extra fixtures ==============
+
+    fixtures.append(
+        GoldenFixture(
+            name="nor_nand_ties_iit4_2023",
+            description="NOR/NAND in state (0, 1). The two tied cause states "
+            "have different system phi. Exhaust the mechanism partitions to "
+            "retain all co-optimal zero-phi cuts.",
+            config_overrides={**IIT_4_2023_CONFIG, "shortcircuit_sia": False},
+            substrate_factory=_nor_nand_substrate,
+            state=(0, 1),
+            capture_ties=True,
+        )
+    )
 
     # System as strict subset of the substrate. Different code path:
     # system.cause_repertoire / effect_repertoire return substrate-shaped

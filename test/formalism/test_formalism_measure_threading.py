@@ -13,6 +13,7 @@ import pytest
 
 from pyphi import Substrate
 from pyphi import System
+from pyphi.conf import presets
 from pyphi.formalism.iit4.formalism import IIT4_2023Formalism
 from pyphi.formalism.iit4.formalism import IIT4_2026Formalism
 from pyphi.measures.distribution import composite_measures
@@ -73,7 +74,7 @@ def test_2026_omitted_metric_uses_config(noisy_copy_system):
     spec_metric = composite_measures["INTRINSIC_SPECIFICATION"]
 
     with config.override(
-        system_phi_measure="INTRINSIC_INFORMATION",
+        **presets.iit4_2026,
         specification_measure="INTRINSIC_SPECIFICATION",
     ):
         result = formalism.evaluate_system(

@@ -32,10 +32,8 @@ from pyphi.measures.protocols import StateAwareMeasure
 from pyphi.measures.protocols import StatefulDistributionMeasure
 from pyphi.parallel import map_reduce
 
-from . import (
-    _alphabet_sizes_unless_binary,  # pyright: ignore[reportPrivateUsage, reportUnknownVariableType]
-)
-from . import _mechanism_mip  # pyright: ignore[reportPrivateUsage]
+from . import _alphabet_sizes_unless_binary  # pyright: ignore[reportPrivateUsage]
+from . import _mechanism_mip
 from . import ces as _ces  # pyright: ignore[reportUnknownVariableType]
 from . import sia as _sia  # pyright: ignore[reportUnknownVariableType]
 
@@ -100,7 +98,7 @@ def _evaluate_partition_iit4(
     else:
         partitioned_pr = partitioned_repertoire
 
-    phi: Any = mechanism_measure(  # pyright: ignore[reportUnknownVariableType]
+    phi: Any = mechanism_measure(
         forward_repertoire=forward_pr,
         partitioned_forward_repertoire=partitioned_pr,
         selectivity_repertoire=selectivity,
@@ -116,7 +114,7 @@ def _evaluate_partition_iit4(
     )
 
     return RepertoireIrreducibilityAnalysis(
-        phi=phi,  # pyright: ignore[reportUnknownArgumentType]
+        phi=phi,
         direction=direction,
         mechanism=mechanism,
         purview=purview,
@@ -461,7 +459,7 @@ def _find_mip_iit4(
         **state_parallel_kwargs,
     )
 
-    ties = tuple(resolve_ties.states(mips))  # type: ignore[arg-type]
+    ties = tuple(resolve_ties.states(mips))
     for tie in ties:
         tie.set_state_ties(ties)
     return ties[0]

@@ -1,3 +1,4 @@
+# pyright: strict
 """Declarative, backend-independent description of how to display a result.
 
 A result type's ``_describe()`` returns a ``Description``; a renderer turns it

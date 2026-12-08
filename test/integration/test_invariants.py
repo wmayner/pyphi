@@ -107,7 +107,7 @@ class TestParallelConsistency:
         "system_fixture",
         ["s", "micro_s", "macro_s", "s_noised"],
     )
-    def test_sequential_equals_parallel(self, system_fixture, request):
+    def test_sequential_equals_parallel(self, system_fixture, request, forced_dispatch):
         """Sequential and parallel must produce identical results.
 
         This tests the fundamental requirement that parallelization
@@ -126,7 +126,7 @@ class TestParallelConsistency:
             seq_result = system.sia()
 
         # Compute with parallel mode
-        with config.override(parallel=True):
+        with forced_dispatch():
             par_result = system.sia()
 
         # Results must be exactly equal
@@ -474,14 +474,17 @@ def test_sia_is_deterministic_across_runs_sequential(big_subsys_all_complete):
     assert s1 == s2
 
 
-@config.override(parallel=True)
-def test_sia_is_deterministic_across_runs_parallel(big_subsys_all_complete):
+def test_sia_is_deterministic_across_runs_parallel(
+    big_subsys_all_complete, forced_dispatch
+):
     """Two consecutive ``.sia()`` calls return equal SIAs in parallel mode.
 
     The parallel dispatch path delivers map_reduce results in worker-completion
     order; deterministic SIA selection requires the strategy chain to fully
     canonicalize across runs.
     """
-    s1 = big_subsys_all_complete.sia()
-    s2 = big_subsys_all_complete.sia()
+    with forced_dispatch():
+        s1 = big_subsys_all_complete.sia()
+    with forced_dispatch():
+        s2 = big_subsys_all_complete.sia()
     assert s1 == s2

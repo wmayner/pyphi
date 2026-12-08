@@ -1,3 +1,4 @@
+# pyright: strict
 """Access to the bundled IIT reference documents.
 
 The Markdown files under ``pyphi/mcp/content/`` are the single source of the

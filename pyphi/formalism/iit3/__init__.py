@@ -170,7 +170,8 @@ def _compute_distinctions(
         total = 2 ** len(system.node_indices) - 1
     else:
         with contextlib.suppress(TypeError):
-            total = len(mechanisms)  # type: ignore[arg-type]  # mechanisms may be generator
+            # ``mechanisms`` may be a generator; the TypeError is suppressed.
+            total = len(mechanisms)  # pyright: ignore[reportArgumentType]
 
     def compute_concept(*args, **kwargs):
         return concept(system, *args, **kwargs, progress=False)
@@ -182,7 +183,7 @@ def _compute_distinctions(
     concepts = map_reduce(
         compute_concept,
         mechanisms,
-        map_kwargs={  # type: ignore[arg-type]  # None values allowed in map_kwargs
+        map_kwargs={
             "purviews": purviews,
             "cause_purviews": cause_purviews,
             "effect_purviews": effect_purviews,
@@ -194,7 +195,7 @@ def _compute_distinctions(
         # Larger mechanisms span larger cause/effect repertoires; a cheap
         # directional proxy for per-mechanism cost.
         size_func=lambda mechanism: 2 ** len(mechanism),
-        **parallel_kwargs,  # type: ignore[arg-type]  # parallel_kwargs contains map_reduce params
+        **parallel_kwargs,
     )
     # ``find_mice`` may return tied specified states under the active
     # formalism (IIT 4.0 in particular), so the conservative answer is
@@ -267,7 +268,7 @@ def conceptual_info(system: System, **kwargs: Any) -> float:
     ci = ces_distance(
         _compute_distinctions(system, **kwargs), ResolvedDistinctions(()), system=system
     )
-    return round(ci, config.numerics.precision)  # type: ignore[arg-type]  # config.Option descriptor
+    return round(ci, config.numerics.precision)
 
 
 def evaluate_partition(
@@ -358,7 +359,6 @@ def sia_partitions(
         If the configured system partition scheme is not compatible with IIT
         3.0.
     """
-    # TODO(4.0 consolidate 3.0 and 4.0 cuts)
     scheme = config.formalism.iit.system_partition_scheme
     from pyphi.formalism.iit3.formalism import IIT3Formalism
 
@@ -368,7 +368,7 @@ def sia_partitions(
             "IIT 3.0 calculations must use one of the following system "
             f"partition schemes: {sorted(valid)}; got {scheme}"
         )
-    return system_partition_types[config.formalism.iit.system_partition_scheme](  # type: ignore[index]  # config.Option descriptor
+    return system_partition_types[config.formalism.iit.system_partition_scheme](
         nodes, node_labels=node_labels
     )
 

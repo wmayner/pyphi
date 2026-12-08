@@ -1,3 +1,5 @@
+from contextlib import contextmanager
+
 import numpy as np
 import pytest
 
@@ -57,6 +59,64 @@ IIT_3_CONFIG = config.override(**presets.iit3)
 # test to the 2023/GID formalism explicitly, independent of the ambient default.
 IIT_4_CONFIG = config.override(**presets.iit4_2023)
 
+
+@contextmanager
+def _forced_dispatch(level="parallel_partition_evaluation", *, via_argument=False):
+    """Run the partition or distinction sweep on two local worker processes."""
+    from joblib.externals.loky import ProcessPoolExecutor
+
+    from pyphi.formalism.iit4 import _kernels
+
+    tasks = 0
+    submit = ProcessPoolExecutor.submit
+
+    def counted_submit(executor, *args, **kwargs):
+        nonlocal tasks
+        result = submit(executor, *args, **kwargs)
+        tasks += 1
+        return result
+
+    options = {
+        **getattr(config.infrastructure, level),
+        "parallel": not via_argument,
+        "chunksize": 1,
+        "sequential_threshold": 1,
+    }
+    # Table kernels evaluate all partitions in one process. Exercise the
+    # general partition search that actually has a worker dispatch path.
+    with (
+        pytest.MonkeyPatch.context() as patch,
+        _kernels.disabled(),
+        config.override(
+            parallel=not via_argument,
+            parallel_backend="local",
+            parallel_workers=2,
+            **{level: options},
+        ),
+    ):
+        patch.setattr(ProcessPoolExecutor, "submit", counted_submit)
+        yield
+    assert tasks > 0, f"{level} submitted no work"
+
+
+@pytest.fixture
+def forced_dispatch():
+    return _forced_dispatch
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    # The MCP entry point itself must turn parallelism on and restore the
+    # ambient setting. Observe its submissions for the duration of this case.
+    if (
+        item.nodeid
+        == "test/mcp/test_server.py::test_analyze_parallel_matches_sequential"
+    ):
+        with _forced_dispatch("parallel_distinction_evaluation", via_argument=True):
+            return (yield)
+    return (yield)
+
+
 # Pytest configuration
 # =============================================================================
 
@@ -80,7 +140,6 @@ def pytest_configure(config):
 
     Markers:
     - golden: Golden reference test comparing full structure against JSON fixture
-    - robust: Robust component-level test with intermediate checks
     - slow: Tier-2 test (skipped by default; opt in with the root conftest's
       ``--slow`` flag). Used by the golden suite to gate IIT 4.0 (2026) and
       large-substrate fixtures.
@@ -89,10 +148,6 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers",
         "golden: Golden reference test comparing full structure against JSON fixture",
-    )
-    config.addinivalue_line(
-        "markers",
-        "robust: Robust component-level test with intermediate checks",
     )
     config.addinivalue_line(
         "markers",
@@ -218,11 +273,6 @@ def xor_iit3_s_expected_sia():
 
 
 @pytest.fixture()
-def noised():
-    return example_substrates.noised()
-
-
-@pytest.fixture()
 def s_noised():
     return example_substrates.s_noised()
 
@@ -239,32 +289,8 @@ def s_noised_expected_sia():
     return expected
 
 
-# Simple substrate and systems
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-
-@pytest.fixture()
-def simple():
-    return example_substrates.simple()
-
-
-@pytest.fixture()
-def simple_subsys_all_off():
-    return example_substrates.simple_subsys_all_off()
-
-
-@pytest.fixture()
-def simple_subsys_all_a_just_on():
-    return example_substrates.simple_subsys_all_a_just_on()
-
-
 # Big substrate and systems
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-
-@pytest.fixture()
-def big():
-    return example_substrates.big()
 
 
 @pytest.fixture()
@@ -331,23 +357,8 @@ def big_subsys_all_complete_expected_sia():
     return expected
 
 
-@pytest.fixture()
-def rule152_s_complete():
-    return example_substrates.rule152_s_complete()
-
-
-@pytest.fixture()
-def eights_complete():
-    return example_substrates.eights_complete()
-
-
 # Macro/Micro substrates
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-
-@pytest.fixture()
-def macro():
-    return example_substrates.macro()
 
 
 @pytest.fixture()
@@ -363,11 +374,6 @@ def macro_s_expected_sia():
 
 
 @pytest.fixture()
-def micro():
-    return example_substrates.micro()
-
-
-@pytest.fixture()
 def micro_s():
     return example_substrates.micro_s()
 
@@ -377,11 +383,6 @@ def micro_s_expected_sia():
     with open("./test/data/sia/micro_s.json") as f:
         expected = serialize.load(f)
     return expected
-
-
-@pytest.fixture()
-def micro_s_all_off():
-    return example_substrates.micro_s_all_off()
 
 
 # Actual causation fixtures

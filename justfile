@@ -57,17 +57,22 @@ perf-pins:
 changelog-draft:
     uv run towncrier build --version 2.0.0 --draft
 
+# The two recipes below are the manual fallback; a pushed version tag publishes
+# through CI. They use `uvx twine`, the current twine, as CI does: the build
+# backend is not pinned, and a twine older than the metadata version it writes
+# rejects the distributions.
+
 # Build and upload to PyPI
 dist: clean-dist
     uv build
-    uv run twine check dist/*
-    uv run twine upload dist/*
+    uvx twine check --strict dist/*
+    uvx twine upload dist/*
 
 # Build and upload to Test PyPI
 test-dist: clean-dist
     uv build
-    uv run twine check dist/*
-    uv run twine upload --repository-url https://test.pypi.org/legacy/ dist/*
+    uvx twine check --strict dist/*
+    uvx twine upload --repository-url https://test.pypi.org/legacy/ dist/*
 
 # Clean build artifacts
 clean:

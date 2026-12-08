@@ -643,7 +643,8 @@ class AcSystemIrreducibilityAnalysis(
         provenance=None,
         reasons=None,
     ):
-        self.alpha = alpha  # type: ignore[assignment]
+        # Declared ``float``; ``None`` is accepted at construction.
+        self.alpha = alpha  # pyright: ignore[reportAttributeAccessIssue]
         self.direction = direction
         self.account = account
         self.partitioned_account = partitioned_account

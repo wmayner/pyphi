@@ -1,3 +1,4 @@
+# pyright: strict
 """Pure index-partition helpers for parallel chunking.
 
 No PyPhi imports: these decide how item indices are grouped into chunks,
@@ -56,7 +57,7 @@ def iter_chunks(
     chunksize: int,
     num_workers: int,
     size_func: Callable[[Any], float] | None = None,
-) -> Iterator[tuple]:
+) -> Iterator[tuple[list[Any], ...]]:
     """Yield chunk tuples for parallel dispatch.
 
     Each yielded tuple holds one list per input sequence, index-aligned

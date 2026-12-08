@@ -1,3 +1,4 @@
+# pyright: strict
 # registry.py
 """Provides a ``Registry`` class for storing user-provided functions."""
 

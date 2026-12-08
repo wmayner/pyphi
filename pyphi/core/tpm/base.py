@@ -1,3 +1,4 @@
+# pyright: strict
 """TPM Protocol — structural contract every transition probability matrix satisfies."""
 
 from __future__ import annotations

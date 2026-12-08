@@ -98,14 +98,15 @@ class IIT3SystemIrreducibilityAnalysis(
         runner_up=None,
     ):
         if phi is None:
-            self.phi = phi  # type: ignore[assignment]
+            # Declared ``float``; ``None`` is accepted at construction.
+            self.phi = phi  # pyright: ignore[reportAttributeAccessIssue]
         else:
             from pyphi.measures.distribution import DistanceResult
 
             if isinstance(phi, DistanceResult):
-                self.phi = phi  # type: ignore[assignment]
+                self.phi = phi
             else:
-                self.phi = float(phi)  # type: ignore[assignment]
+                self.phi = float(phi)
         self.distinctions = distinctions
         self.partitioned_distinctions = partitioned_distinctions
         self.partition = partition

@@ -1,0 +1,2 @@
+- Bounded LRU substrate and result registries in the MCP server (configurable via `PYPHI_MCP_MAX_RESULTS` and `PYPHI_MCP_MAX_SUBSTRATES`) with handle reuse, eviction recovery hints, and new `list_results` and `forget` tools.
+- Made `CESProjection.faces` and `.edges` lazy on first access and replaced brute-force Cartesian product in `Relation._faces` with DFS intersection pruning (speeding up Figure 7 `plot_ces` views from ~11.8 s to 0.03–0.65 s).

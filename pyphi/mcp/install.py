@@ -14,9 +14,14 @@ Nothing here imports the optional ``mcp`` dependency.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
+import os
 import platform
+import re
+import shlex
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +34,14 @@ INSTRUCTIONS_FILE = "AGENTS.md"
 #: The file Claude Code reads, and the line that points it at the block.
 CLAUDE_FILE = "CLAUDE.md"
 CLAUDE_IMPORT = f"@{INSTRUCTIONS_FILE}"
+
+#: Written under the import line the installer adds. ``uninstall`` removes an
+#: import only where this marker says the installer wrote it, so an import the
+#: user wrote themselves is never taken away.
+CLAUDE_IMPORT_MARKER = (
+    "<!-- pyphi:import — the line above was added by `pyphi-mcp install`; "
+    "`pyphi-mcp uninstall` removes both -->"
+)
 
 BLOCK_BEGIN = (
     "<!-- pyphi:begin — managed by `pyphi-mcp install`; edits inside are overwritten -->"
@@ -49,8 +62,8 @@ system integrated information — whether the system exists as one whole.
 States are little-endian: the first node is the least-significant bit.
 
 Analyses are superexponential in substrate size. `pyphi.estimate_analysis`
-counts the work in seconds, without computing any φ; call it before any run
-over more than a handful of units.
+takes a few seconds to count the work, without computing any φ; call it before
+any run over more than a handful of units.
 
 These three are the ones that go wrong unaided; the rest of the reference is
 `get_iit_reference("theory")` and `("equations")` where the MCP server is
@@ -146,13 +159,119 @@ def config_path(directory: Path, scope: str, client: str) -> Path:
     raise ValueError(f"client must be 'claude-code' or 'claude-desktop', not {client!r}")
 
 
-def _read_json(path: Path) -> dict[str, Any]:
+def _write_text(path: Path, text: str) -> None:
+    """Replace the contents of ``path`` with ``text`` in one step.
+
+    The text goes to a temporary file beside ``path``, which then takes its
+    place, so an interrupted run leaves the earlier contents whole and never
+    a truncated file. A symbolic link is followed, so the file it points to is
+    the one replaced, and an existing file keeps its permissions.
+    """
+    target = Path(os.path.realpath(path))
+    target.parent.mkdir(parents=True, exist_ok=True)
+    handle, name = tempfile.mkstemp(
+        dir=target.parent, prefix=f".{target.name}.", suffix=".tmp"
+    )
+    temporary = Path(name)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        if target.exists():
+            temporary.chmod(target.stat().st_mode & 0o7777)
+        else:
+            mask = os.umask(0)
+            os.umask(mask)
+            temporary.chmod(0o666 & ~mask)
+        # Path.replace is os.replace: atomic where both are on one file system.
+        temporary.replace(target)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            temporary.unlink()
+        raise
+
+
+def _read_config(path: Path) -> tuple[dict[str, Any], str]:
+    """Read a client's JSON configuration.
+
+    Returns
+    -------
+    tuple
+        The configuration, and the text it was read from. A missing or empty
+        file is an empty configuration.
+
+    Raises
+    ------
+    ValueError
+        If the file is not valid JSON, or holds something other than an
+        object. The message names the file.
+    """
     if not path.exists():
-        return {}
-    text = path.read_text(encoding="utf-8").strip()
-    if not text:
-        return {}
-    return json.loads(text)
+        return {}, ""
+    text = path.read_text(encoding="utf-8")
+    if not text.strip():
+        return {}, text
+    try:
+        config = json.loads(text)
+    except json.JSONDecodeError as error:
+        raise ValueError(
+            f"{path} is not valid JSON ({error.msg}, line {error.lineno} "
+            f"column {error.colno}). Nothing was changed; repair the file and "
+            "run the command again."
+        ) from None
+    if not isinstance(config, dict):
+        raise ValueError(
+            f"{path} holds a JSON {_json_kind(config)} where the client's "
+            "configuration is an object. Nothing was changed."
+        )
+    return config, text
+
+
+def _json_kind(value: Any) -> str:
+    """What JSON calls the type of ``value``."""
+    if isinstance(value, dict):
+        return "object"
+    if isinstance(value, list):
+        return "array"
+    if isinstance(value, str):
+        return "string"
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    return "number"
+
+
+def _servers(config: dict[str, Any], path: Path) -> dict[str, Any]:
+    """The ``mcpServers`` object of a configuration, empty if it has none.
+
+    Raises
+    ------
+    ValueError
+        If ``mcpServers`` is present and not an object.
+    """
+    servers = config.get("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise ValueError(
+            f"the `mcpServers` entry of {path} is a JSON {_json_kind(servers)} "
+            "where an object mapping server names to launch commands is "
+            "expected. Nothing was changed."
+        )
+    return servers
+
+
+def _dump(config: dict[str, Any], original: str) -> str:
+    """Serialize a configuration in the indentation of the text it came from.
+
+    Non-ASCII characters are written as themselves.
+    """
+    indent: int | str = 2
+    for line in original.splitlines():
+        body = line.lstrip(" \t")
+        if body and len(body) < len(line):
+            lead = line[: len(line) - len(body)]
+            indent = lead if "\t" in lead else len(lead)
+            break
+    return json.dumps(config, indent=indent, ensure_ascii=False) + "\n"
 
 
 def write_registration(path: Path, entry: dict[str, Any], force: bool = False) -> bool:
@@ -168,9 +287,11 @@ def write_registration(path: Path, entry: dict[str, Any], force: bool = False) -
     ------
     FileExistsError
         If a different ``pyphi`` entry exists and ``force`` is not set.
+    ValueError
+        If the file cannot be read as a client configuration.
     """
-    config = _read_json(path)
-    servers = config.setdefault("mcpServers", {})
+    config, text = _read_config(path)
+    servers = _servers(config, path)
     existing = servers.get("pyphi")
     if existing == entry:
         return False
@@ -182,8 +303,8 @@ def write_registration(path: Path, entry: dict[str, Any], force: bool = False) -
             "Pass --force to replace it."
         )
     servers["pyphi"] = entry
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+    config["mcpServers"] = servers
+    _write_text(path, _dump(config, text))
     return True
 
 
@@ -192,11 +313,16 @@ def remove_registration(path: Path) -> bool:
 
     Other servers, and every other key, are left as they were. Returns whether
     anything was removed.
+
+    Raises
+    ------
+    ValueError
+        If the file cannot be read as a client configuration.
     """
     if not path.exists():
         return False
-    config = _read_json(path)
-    servers = config.get("mcpServers", {})
+    config, text = _read_config(path)
+    servers = _servers(config, path)
     if "pyphi" not in servers:
         return False
     del servers["pyphi"]
@@ -205,36 +331,84 @@ def remove_registration(path: Path) -> bool:
     if not config:
         path.unlink()
     else:
-        path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        _write_text(path, _dump(config, text))
     return True
 
 
-def _split_on_block(text: str) -> tuple[str, str] | None:
-    """Return the text before and after the managed block, or None if absent."""
-    start = text.find(BLOCK_BEGIN)
-    if start == -1:
-        return None
-    end = text.find(BLOCK_END, start)
-    if end == -1:
-        return None
-    return text[:start], text[end + len(BLOCK_END) :]
+#: The two delimiters of the managed block, however their wording was edited.
+_BEGIN_MARKER = re.compile(r"<!--\s*pyphi:begin\b.*?-->")
+_END_MARKER = re.compile(r"<!--\s*pyphi:end\b.*?-->")
+_IMPORT_MARKER = re.compile(r"<!--\s*pyphi:import\b.*?-->")
 
 
-def write_block(path: Path) -> None:
+def _read(path: Path) -> str:
+    return path.read_text(encoding="utf-8") if path.exists() else ""
+
+
+def _locate_block(text: str, path: Path) -> tuple[int, int] | None:
+    """Find the managed block in the text of ``path``.
+
+    Returns
+    -------
+    tuple of int or None
+        The offsets at which the block starts and ends, delimiters included,
+        or None if the text holds no block.
+
+    Raises
+    ------
+    ValueError
+        If the text holds the remains of a block: a delimiter without its
+        partner, more than one of either, or the two in the wrong order.
+        Where a block ends cannot then be known, and replacing or removing
+        the text between two guessed delimiters could delete text the user
+        wrote.
+    """
+    begins, ends = text.count("pyphi:begin"), text.count("pyphi:end")
+    if begins == 0 and ends == 0:
+        return None
+    begin = _BEGIN_MARKER.search(text)
+    end = _END_MARKER.search(text, begin.end()) if begin is not None else None
+    if begins != 1 or ends != 1 or begin is None or end is None:
+        raise ValueError(
+            f"{path} holds a damaged PyPhi block: {begins} begin marker"
+            f"{'' if begins == 1 else 's'} (`<!-- pyphi:begin … -->`) and "
+            f"{ends} end marker{'' if ends == 1 else 's'} (`{BLOCK_END}`), "
+            "where an intact block has one of each, the begin marker first. "
+            "Nothing was changed, because the end of the block is unknown "
+            "and replacing or removing it could delete text of yours. "
+            "Restore the missing marker, or delete what is left of the block "
+            "by hand, and run the command again."
+        )
+    return begin.start(), end.end()
+
+
+def write_block(path: Path) -> bool:
     """Write the instruction block to ``path``, replacing an earlier one.
 
     Content outside the delimiters is preserved exactly, so a later install
     refreshes the block without touching anything the user wrote around it.
+
+    Returns
+    -------
+    bool
+        Whether the file was written. ``False`` means it already held the
+        current block.
+
+    Raises
+    ------
+    ValueError
+        If the file holds a damaged block (see :func:`_locate_block`).
     """
-    text = path.read_text(encoding="utf-8") if path.exists() else ""
-    split = _split_on_block(text)
-    if split is None:
+    text = _read(path)
+    span = _locate_block(text, path)
+    if span is None:
         body = f"{text.rstrip()}\n\n{block()}\n" if text.strip() else f"{block()}\n"
     else:
-        before, after = split
-        body = f"{before}{block()}{after}"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(body, encoding="utf-8")
+        body = f"{text[: span[0]]}{block()}{text[span[1] :]}"
+    if body == text:
+        return False
+    _write_text(path, body)
+    return True
 
 
 def remove_block(path: Path) -> bool:
@@ -242,16 +416,21 @@ def remove_block(path: Path) -> bool:
 
     Deletes the file if nothing but the block was in it. Returns whether
     anything was removed.
+
+    Raises
+    ------
+    ValueError
+        If the file holds a damaged block (see :func:`_locate_block`).
     """
     if not path.exists():
         return False
-    split = _split_on_block(path.read_text(encoding="utf-8"))
-    if split is None:
+    text = _read(path)
+    span = _locate_block(text, path)
+    if span is None:
         return False
-    before, after = split
-    remainder = f"{before}{after}"
+    remainder = f"{text[: span[0]]}{text[span[1] :]}"
     if remainder.strip():
-        path.write_text(remainder.strip() + "\n", encoding="utf-8")
+        _write_text(path, remainder.strip() + "\n")
     else:
         path.unlink()
     return True
@@ -262,8 +441,11 @@ def needs_claude_import(path: Path) -> bool:
     if path.is_symlink():
         # Already bridged, by the other documented mechanism.
         return False
-    text = path.read_text(encoding="utf-8") if path.exists() else ""
-    return not any(line.strip() == CLAUDE_IMPORT for line in text.splitlines())
+    return not any(line.strip() == CLAUDE_IMPORT for line in _read(path).splitlines())
+
+
+#: What the installer puts at the top of ``CLAUDE.md``.
+_ADDED_IMPORT = f"{CLAUDE_IMPORT}\n{CLAUDE_IMPORT_MARKER}\n"
 
 
 def ensure_claude_import(path: Path) -> bool:
@@ -274,34 +456,94 @@ def ensure_claude_import(path: Path) -> bool:
     Administrator privileges or Developer Mode on Windows. Returns whether the
     file was written.
 
+    Notes
+    -----
+    A file that already imports ``AGENTS.md`` is left as it is. Where the
+    import is added, :data:`CLAUDE_IMPORT_MARKER` goes on the line under it,
+    which is how :func:`remove_claude_import` knows the line is not the
+    user's own.
+
     References
     ----------
     https://code.claude.com/docs/en/memory
     """
     if not needs_claude_import(path):
         return False
-    text = path.read_text(encoding="utf-8") if path.exists() else ""
-    body = (
-        f"{CLAUDE_IMPORT}\n\n{text.lstrip()}" if text.strip() else f"{CLAUDE_IMPORT}\n"
-    )
-    path.write_text(body, encoding="utf-8")
+    body = f"{_ADDED_IMPORT}\n{_read(path)}" if path.exists() else _ADDED_IMPORT
+    _write_text(path, body)
     return True
 
 
 def remove_claude_import(path: Path) -> bool:
-    """Drop the ``@AGENTS.md`` import, and the file if that was all it held."""
+    """Drop the ``@AGENTS.md`` import that :func:`ensure_claude_import` added.
+
+    Only an import that carries :data:`CLAUDE_IMPORT_MARKER` is removed, with
+    the marker. An import without one was written by the user, or by a PyPhi
+    that did not mark its own, and is left in place. The file is deleted if
+    the installer created it and nothing else has been added since.
+
+    Returns
+    -------
+    bool
+        Whether anything was removed.
+    """
     if not path.exists() or path.is_symlink():
         return False
-    lines = path.read_text(encoding="utf-8").splitlines()
-    kept = [line for line in lines if line.strip() != CLAUDE_IMPORT]
-    if len(kept) == len(lines):
-        return False
-    remainder = "\n".join(kept).strip()
-    if remainder:
-        path.write_text(remainder + "\n", encoding="utf-8")
-    else:
+    text = _read(path)
+    if text == _ADDED_IMPORT:
         path.unlink()
-    return True
+        return True
+    if text.startswith(f"{_ADDED_IMPORT}\n"):
+        # As written in front of a file that was already there: what follows
+        # the separating blank line is that file, unchanged.
+        _write_text(path, text[len(_ADDED_IMPORT) + 1 :])
+        return True
+    # The lines were moved or reworded. Remove the marker line, and the import
+    # if it is still directly above it.
+    lines = text.splitlines(keepends=True)
+    for index, line in enumerate(lines):
+        if _IMPORT_MARKER.fullmatch(line.strip()):
+            above = index > 0 and lines[index - 1].strip() == CLAUDE_IMPORT
+            kept = lines[: index - 1 if above else index] + lines[index + 1 :]
+            if "".join(kept).strip():
+                _write_text(path, "".join(kept))
+            else:
+                path.unlink()
+            return True
+    return False
+
+
+def has_unmarked_import(path: Path) -> bool:
+    """Whether ``path`` imports ``AGENTS.md`` on a line the installer does not
+    claim, which ``uninstall`` therefore leaves in place."""
+    if not path.exists() or path.is_symlink():
+        return False
+    lines = _read(path).splitlines()
+    return any(
+        line.strip() == CLAUDE_IMPORT
+        and not (
+            index + 1 < len(lines) and _IMPORT_MARKER.fullmatch(lines[index + 1].strip())
+        )
+        for index, line in enumerate(lines)
+    )
+
+
+def writes_project_files(scope: str, client: str) -> bool:
+    """Whether a registration comes with files in the project directory.
+
+    Only a project-scoped Claude Code registration does. A user-scoped one,
+    and Claude Desktop's, apply to every session and belong to no project, so
+    they write no instruction block.
+    """
+    return scope == "project" and client == "claude-code"
+
+
+def _require_directory(directory: Path) -> None:
+    if not directory.is_dir():
+        raise ValueError(
+            f"{directory} is not an existing directory. Nothing was changed; "
+            "create it first, or check --directory for a typing error."
+        )
 
 
 def install(
@@ -317,40 +559,156 @@ def install(
     Returns
     -------
     list of str
-        One line per action taken, for reporting.
+        One line per action taken, for reporting. A single line beginning
+        ``already up to date`` when nothing needed to change.
+
+    Raises
+    ------
+    FileExistsError
+        If the client already registers a different ``pyphi`` server and
+        ``force`` is not set.
+    ValueError
+        If ``directory`` does not exist, the client's configuration cannot
+        be read, or the instruction file holds a damaged block.
+
+    Notes
+    -----
+    Everything that can be refused is checked before anything is written, so
+    a refusal leaves every file as it was. The instruction block and the
+    Claude Code import are written only for a project-scoped Claude Code
+    registration (see :func:`writes_project_files`).
     """
     directory = Path(directory)
-    actions = []
+    project = writes_project_files(scope, client)
     path = config_path(directory, scope, client)
-    if write_registration(path, registration(spec), force=force):
+    entry = registration(spec)
+    instructions = directory / INSTRUCTIONS_FILE
+    claude = directory / CLAUDE_FILE
+    if project:
+        _require_directory(directory)
+        _locate_block(_read(instructions), instructions)
+    _servers(_read_config(path)[0], path)
+
+    actions = []
+    changed = write_registration(path, entry, force=force)
+    if changed:
         actions.append(f"registered the pyphi server in {path}")
     else:
         actions.append(f"{path} already registers this server")
+    if not project:
+        if not changed:
+            return [f"already up to date: {path} registers this server"]
+        actions.append(
+            "wrote no instruction block: this registration applies to every "
+            "session, not to one project. Run `pyphi-mcp install` inside a "
+            "project to write the PyPhi block to its "
+            f"{INSTRUCTIONS_FILE}."
+        )
+        return actions
 
-    instructions = directory / INSTRUCTIONS_FILE
-    write_block(instructions)
-    actions.append(f"wrote the PyPhi block to {instructions}")
-
-    claude = directory / CLAUDE_FILE
+    if write_block(instructions):
+        changed = True
+        actions.append(f"wrote the PyPhi block to {instructions}")
+    else:
+        actions.append(f"{instructions} already holds the current PyPhi block")
     if ensure_claude_import(claude):
+        changed = True
         actions.append(f"added `{CLAUDE_IMPORT}` to {claude} so Claude Code reads it")
+    if not changed:
+        return [
+            f"already up to date: {path} registers this server and "
+            f"{instructions} holds the current PyPhi block"
+        ]
     return actions
 
 
 def uninstall(
     directory: Path, *, scope: str = "project", client: str = "claude-code"
 ) -> list[str]:
-    """Undo :func:`install`, leaving everything it did not write untouched."""
+    """Undo :func:`install`, leaving everything it did not write untouched.
+
+    Returns
+    -------
+    list of str
+        One line per action taken, empty when there was nothing to remove.
+
+    Raises
+    ------
+    ValueError
+        If ``directory`` does not exist, the client's configuration cannot
+        be read, or the instruction file holds a damaged block. Nothing is
+        changed in any of these cases.
+    """
     directory = Path(directory)
-    actions = []
+    project = writes_project_files(scope, client)
     path = config_path(directory, scope, client)
+    instructions = directory / INSTRUCTIONS_FILE
+    claude = directory / CLAUDE_FILE
+    if project:
+        _require_directory(directory)
+        _locate_block(_read(instructions), instructions)
+    _servers(_read_config(path)[0], path)
+
+    actions = []
     if remove_registration(path):
         actions.append(f"removed the pyphi server from {path}")
-    if remove_block(directory / INSTRUCTIONS_FILE):
-        actions.append(f"removed the PyPhi block from {directory / INSTRUCTIONS_FILE}")
-    if remove_claude_import(directory / CLAUDE_FILE):
-        actions.append(f"removed `{CLAUDE_IMPORT}` from {directory / CLAUDE_FILE}")
+    if not project:
+        if "pyphi:begin" in _read(instructions):
+            actions.append(
+                f"left the PyPhi block in {instructions}: it belongs to a "
+                "project-scoped install. Run `pyphi-mcp uninstall` there "
+                "without --scope or --client to remove it."
+            )
+        return actions
+    if remove_block(instructions):
+        actions.append(f"removed the PyPhi block from {instructions}")
+    if remove_claude_import(claude):
+        actions.append(f"removed `{CLAUDE_IMPORT}` from {claude}")
+    elif actions and has_unmarked_import(claude):
+        actions.append(
+            f"left `{CLAUDE_IMPORT}` in {claude}: the line carries no PyPhi "
+            "marker, so it may be yours. Delete it by hand if it is not."
+        )
     return actions
+
+
+def unregistered_agents(
+    names: list[str], paths: list[Path], client: str, spec: str | None = None
+) -> list[str]:
+    """Say which agents hold the PyPhi skill without the server it drives.
+
+    The installer registers the server with Claude Code or Claude Desktop
+    only. Another agent that was given the skill is told to use tools its
+    client has not been told how to start.
+
+    Returns
+    -------
+    list of str
+        One note naming those agents and the launch command to register
+        with them, or nothing where there is no such agent.
+    """
+    registered = "claude-code" if client == "claude-code" else None
+    holding = [
+        target.display
+        for target in agents.resolve(names, paths)
+        if target.name in agents.AGENTS
+        and target.name != registered
+        and any(
+            (target.path / skill / agents.SENTINEL).is_file()
+            for skill in agents.skill_names()
+        )
+    ]
+    if not holding:
+        return []
+    entry = registration(spec)
+    command = shlex.join([entry["command"], *entry["args"]])
+    return [
+        f"note: {' and '.join(holding)} got the PyPhi skill but no server "
+        "registration; this command registers the server with Claude Code "
+        "and Claude Desktop only. Until the server is added to that agent's "
+        "own MCP configuration, the tools the skill describes are not "
+        f"available there. The launch command to register is: {command}"
+    ]
 
 
 def _add_common(parser: argparse.ArgumentParser) -> None:
@@ -369,7 +727,10 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
         "--directory",
         type=Path,
         default=Path.cwd(),
-        help="the project directory (default: the working directory)",
+        help=(
+            "the project directory, which must exist (default: the working "
+            "directory); unused with --scope user and --client claude-desktop"
+        ),
     )
     parser.add_argument(
         "--agent",
@@ -469,12 +830,13 @@ def run(args: argparse.Namespace) -> int:
             if args.print_only:
                 config = {"mcpServers": {"pyphi": registration(args.spec)}}
                 print(f"{config_path(args.directory, args.scope, args.client)}:")
-                print(json.dumps(config, indent=2))
-                print(f"\n{args.directory / INSTRUCTIONS_FILE}:")
-                print(block())
-                claude = args.directory / CLAUDE_FILE
-                if needs_claude_import(claude):
-                    print(f"\n{claude}: the line `{CLAUDE_IMPORT}`, for Claude Code")
+                print(json.dumps(config, indent=2, ensure_ascii=False))
+                if writes_project_files(args.scope, args.client):
+                    print(f"\n{args.directory / INSTRUCTIONS_FILE}:")
+                    print(block())
+                    claude = args.directory / CLAUDE_FILE
+                    if needs_claude_import(claude):
+                        print(f"\n{claude}: the line `{CLAUDE_IMPORT}`, for Claude Code")
                 lines = []
                 if args.skills is not False:
                     lines += agents.describe(names=args.agent, paths=args.agent_path)
@@ -497,6 +859,9 @@ def run(args: argparse.Namespace) -> int:
             )
             actions += agents.plugin_step(
                 plugin=args.iit_expert, names=args.agent, paths=args.agent_path
+            )
+            actions += unregistered_agents(
+                args.agent, args.agent_path, args.client, args.spec
             )
         else:
             actions = uninstall(args.directory, scope=args.scope, client=args.client)

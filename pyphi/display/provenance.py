@@ -1,3 +1,4 @@
+# pyright: strict
 """Render a Provenance record as a display Section."""
 
 from __future__ import annotations

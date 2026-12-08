@@ -179,13 +179,14 @@ class MacroSystem(System):
             raise exceptions.StateUnreachableForwardsError(self.state)
 
     @property
-    def cause_marginal(self) -> FactoredTPM:  # type: ignore[override]
+    # A macro system's cause TPM is one FactoredTPM, not ``CauseMarginals``.
+    def cause_marginal(self) -> FactoredTPM:  # pyright: ignore[reportIncompatibleMethodOverride]
         """The construction's cause TPM (Eqs. 26-40, cause weighting)."""
         assert self.macro_cause_marginal is not None
         return self.macro_cause_marginal
 
     @property
-    def proper_cause_marginal(self) -> FactoredTPM:  # type: ignore[override]
+    def proper_cause_marginal(self) -> FactoredTPM:
         """Identical to :attr:`cause_marginal`: there is no macro background."""
         return self.cause_marginal
 
@@ -219,7 +220,7 @@ class MacroSystem(System):
         )
 
     @cached_property
-    def _fingerprint(self) -> bytes:  # type: ignore[override]
+    def _fingerprint(self) -> bytes:
         """blake2b-256 digest of the macro system's kernel inputs.
 
         The inherited :attr:`System._fingerprint` is unsound for a macro

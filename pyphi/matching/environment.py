@@ -1,3 +1,4 @@
+# pyright: strict
 """Environment generators for matching.
 
 A generator is a *world distribution*: a mapping from sensory-interface states
@@ -15,6 +16,7 @@ from __future__ import annotations
 
 import itertools
 from collections import defaultdict
+from collections.abc import Iterable
 
 import numpy as np
 
@@ -77,7 +79,7 @@ def noise(n: int, p: float) -> Distribution:
     return _normalize(dist)
 
 
-def _shared_n(distributions) -> int:
+def _shared_n(distributions: Iterable[Distribution]) -> int:
     sizes = {len(next(iter(d))) for d in distributions}
     if len(sizes) != 1:
         raise ValueError(f"all distributions must share the same n; got {sizes}")

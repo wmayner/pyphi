@@ -1,3 +1,4 @@
+# pyright: strict
 # utils.py
 """Package-wide utilities."""
 
@@ -109,7 +110,7 @@ def np_hash(a: np.ndarray | None) -> int:
     # Fortran)
     a = np.ascontiguousarray(a)
     # Compute the digest and return a decimal int
-    return int(hashlib.sha1(a.view(a.dtype)).hexdigest(), 16)  # pyright: ignore[reportOptionalMemberAccess]
+    return int(hashlib.sha1(a.view(a.dtype)).hexdigest(), 16)
 
 
 class np_hashable:
@@ -265,7 +266,8 @@ def load_data(directory: str, num: int) -> list[np.ndarray]:
 def _try_len(iterable: object) -> int | None:
     """Return ``len(iterable)`` if available, otherwise ``None``."""
     try:
-        return len(iterable)  # type: ignore[arg-type]
+        # Any object is accepted; the TypeError is caught.
+        return len(iterable)  # pyright: ignore[reportArgumentType]
     except TypeError:
         return None
 

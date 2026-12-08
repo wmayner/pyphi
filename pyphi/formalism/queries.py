@@ -78,7 +78,7 @@ def evaluate_partition(
     measure kwargs) through ``**kwargs``; the active formalism's method
     forwards them to its internal helper.
     """
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]  # pyright: ignore[reportAttributeAccessIssue]
+    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
     return formalism.evaluate_mechanism_partition(
         cs,
         direction,
@@ -164,7 +164,7 @@ def _find_mip_single_state(
 
     ties = tuple(
         resolve_ties.partitions(
-            candidates,  # type: ignore[arg-type]
+            candidates,
             default=_null_ria(
                 direction,
                 mechanism,
@@ -248,10 +248,10 @@ def find_mip(
         partitions = list(partitions)
 
     parallel_kwargs = _conf.parallel_kwargs(
-        dict(config.infrastructure.parallel_mechanism_partition_evaluation),  # pyright: ignore[reportAttributeAccessIssue]
+        dict(config.infrastructure.parallel_mechanism_partition_evaluation),
         **kwargs,
     )
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]  # pyright: ignore[reportAttributeAccessIssue]
+    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
     return formalism._find_mechanism_mip(  # pyright: ignore[reportAttributeAccessIssue]
         cs,
         direction,
@@ -370,7 +370,7 @@ def find_mice(
         return find_mip(cs, direction, mechanism, purview)
 
     parallel_kwargs = _conf.parallel_kwargs(
-        dict(config.infrastructure.parallel_purview_evaluation),  # pyright: ignore[reportAttributeAccessIssue]
+        dict(config.infrastructure.parallel_purview_evaluation),
         **kwargs,
     )
     mip_results = map_reduce(
@@ -390,8 +390,8 @@ def find_mice(
     order = {purview: index for index, purview in enumerate(purviews_list)}
     mip_results = sorted(mip_results, key=lambda ria: order[ria.purview])
 
-    all_mice = [mice_class(result) for result in mip_results]  # type: ignore[arg-type]
-    ties = tuple(resolve_ties.purviews(all_mice, default=no_purviews))  # type: ignore[arg-type]
+    all_mice = [mice_class(result) for result in mip_results]
+    ties = tuple(resolve_ties.purviews(all_mice, default=no_purviews))
     for tie in ties:
         tie.set_purview_ties(ties)
     winner = ties[0]
@@ -494,7 +494,7 @@ def distinction(
     effect_purviews = effect_purviews if effect_purviews is not None else purviews
     cause_purviews = _purview_list(cs, cause_purviews)
     effect_purviews = _purview_list(cs, effect_purviews)
-    shortcircuit = config.formalism.iit.shortcircuit_distinctions  # pyright: ignore[reportAttributeAccessIssue]
+    shortcircuit = config.formalism.iit.shortcircuit_distinctions
 
     if shortcircuit and not _ra.potential_purviews(
         cs, Direction.EFFECT, mechanism, effect_purviews
@@ -563,7 +563,7 @@ def sia(cs: System, **kwargs: Any) -> Any:
 
     from pyphi.provenance import stamp_wall_time
 
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]  # pyright: ignore[reportAttributeAccessIssue]
+    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
     start = time.perf_counter()
     result = formalism.evaluate_system(cs, **kwargs)
     return stamp_wall_time(result, time.perf_counter() - start)

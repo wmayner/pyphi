@@ -1,3 +1,4 @@
+# pyright: strict
 """Protocols declaring the cross-formalism surface of analysis results.
 
 These Protocols use ``runtime_checkable`` so ``isinstance()`` works at

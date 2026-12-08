@@ -33,36 +33,56 @@ classifiers = [
     "Topic :: Scientific/Engineering",
     "Typing :: Typed",
 ]
+# The fast test lane passes on Python 3.13 with every package below, and every
+# extra, installed at exactly its floor; the `lowest-direct` CI job
+# (.github/workflows/test.yml) keeps that true. Where a comment gives a reason,
+# older versions are known to fail; the other floors are the oldest versions
+# tested, and older ones may or may not work. joblib 1.4.2 and older crash when
+# a worker starts workers of its own, and tqdm before 4.66.2 calls a `datetime`
+# function that Python 3.12 deprecated.
 dependencies = [
-    "joblib>=0.8.0",
+    "joblib>=1.5.0",
     "more_itertools>=8.13.0",
-    "msgspec>=0.18",
-    "numpy",
-    "pandas>=2.0.0",
-    "psutil>=2.1.1",
-    "pyyaml>=3.13",
+    "msgspec>=0.19",
+    "numpy>=2.1",
+    "pandas>=2.2.3",
+    "psutil>=5.9.4",
+    "pyyaml>=6.0.2",
     "scipy>=1.15",
-    "tqdm>=4.62.0",
+    "tqdm>=4.66.2",
 ]
 
 [project.optional-dependencies]
 # Note: Single-machine parallelization needs no extra dependencies.
 # Distributed execution on a Dask cluster (dask-jobqueue covers HTCondor/Slurm
 # deployments):
-cluster = ["dask[distributed]>=2024.1.0", "dask-jobqueue>=0.8.0"]
-visualize = ["matplotlib", "networkx>=2.6.2", "plotly>=5.8.2", "seaborn"]
+# dask-jobqueue before 0.9.0 imports the `distutils` module that Python 3.12
+# removed.
+cluster = ["dask[distributed]>=2024.1.0", "dask-jobqueue>=0.9.0"]
+# matplotlib before 3.10.7 emits a deprecation warning at import under
+# pyparsing 3.3, and networkx before 3.2 draws edges with a function that
+# NumPy 2.0 removed.
+visualize = [
+    "matplotlib>=3.10.7",
+    "networkx>=3.2.1",
+    "plotly>=5.8.2",
+    "seaborn>=0.13.2",
+]
 # POT (Python Optimal Transport) provides the exact EMD backend (`ot.emd2`).
 # It replaces the now-deprecated `pyemd`; the two agree to machine epsilon on
 # PyPhi's Hamming-ground-metric EMD (binary and k-ary).
-emd = ["pot>=0.9.5"]
-xarray = ["xarray>=2024.1"]
+emd = ["pot>=0.9.6"]
+# xarray 2024.1.0 emits a NumPy deprecation warning at import under NumPy 2.1.
+xarray = ["xarray>=2024.2"]
 # Parquet files: `save_dataframe`, and saving or loading sweep and optimization
 # results, whose tables are stored as parquet.
 parquet = ["pyarrow>=25.0"]
 # Model Context Protocol server exposing PyPhi to AI agents (`pyphi-mcp`).
 # Capped below 2.0, which removes the `mcp.server.fastmcp` module the server
-# is built on.
-mcp = ["mcp>=1.2,<2"]
+# is built on. mcp before 1.22 fails to import with pydantic 2.14, and before
+# 1.30 its import emits a warning under pydantic-settings 2.16. The server
+# imports pydantic directly; the floor is the one mcp 1.30 itself declares.
+mcp = ["mcp>=1.30,<2", "pydantic>=2.11"]
 
 [project.scripts]
 pyphi-mcp = "pyphi.mcp:main"
@@ -77,6 +97,13 @@ dev = [
     # refresh graphify-out/. Standalone tool, not a pyphi import dependency.
     "graphifyy>=0.8.44",
     "hypothesis",
+    # The demo-notebook drift test (test/docs/test_demo_notebook.py) and the
+    # IPython pretty-printer test (test/display/test_display.py) skip
+    # themselves when these four are missing.
+    "ipykernel",
+    "ipython",
+    "nbclient",
+    "nbformat",
     "pre-commit",
     "pyright>=1.1.407",
     "pytest>=9.0.3",
@@ -112,9 +139,9 @@ discussion = "https://groups.google.com/forum/#!forum/pyphi-users"
 source = "vcs"
 
 [tool.hatch.version.raw-options]
-# Builds without git metadata (e.g. asv's commit exports, source tarballs)
-# cannot derive a version from tags; fall back instead of failing the build.
-# Ignored whenever git history is present, so normal builds are unaffected.
+# Last resort for a build with no version information at all. Builds from a
+# git checkout read the tags; builds from a `git archive` export (GitHub's
+# source tarballs) read `.git_archival.txt`, which git fills in on export.
 fallback_version = "0.0.0"
 
 [tool.hatch.build]
@@ -129,11 +156,9 @@ exclude = ["**/CLAUDE.md", "**/AGENTS.md"]
 # LICENSE.md under a local virtualenv).
 include = [
     "/README.md",
-    "/CACHING.rst",
     "/LICENSE.md",
     "/CHANGELOG.md",
     "/pyphi_config.yml",
-    "/redis.conf",
     "/pyphi/**",
 ]
 
@@ -191,7 +216,6 @@ ignore = [
     # Relax some rules for scientific computing
     "PLR0913", # Too many arguments - common in scientific functions
     "PLR0912", # Too many branches - common in complex algorithms
-    "PLR0915", # Too many statements - common in scientific code
     "PLR2004", # Magic value comparisons - common with thresholds
     "PLW1641", # Missing __hash__ - not needed for all Orderable classes
     "RET504",  # Unnecessary variable assignment before return
@@ -206,7 +230,9 @@ ignore = [
 allowed-confusables = ["α", "𝒜", "σ", "×", "−", "∖", "′"]
 
 [tool.ruff.lint.mccabe]
-max-complexity = 88
+# The most complex functions in the package sit at 25; new code may not exceed
+# them.
+max-complexity = 25
 
 [tool.ruff.lint.isort]
 known-first-party = ["pyphi"]
@@ -221,32 +247,18 @@ max-statements = 100
 [tool.ruff.lint.per-file-ignores]
 # Allow certain rules in test files
 "test/**/*.py" = [
-    "ARG001",  # Unused function arguments (fixtures)
-    "E501",    # Line too long (allow generous test data lines)
-    "PLR0913", # Too many arguments (test parametrization)
-    "PLR2004", # Magic values (test data)
-    "S101",    # Use of assert (standard in pytest)
-    "T201",    # Print statements (debugging)
-    "T203",    # Pretty print statements (debugging)
+    "ARG001", # Unused function arguments (fixtures)
+    "E501",   # Line too long (allow generous test data lines)
+    "T201",   # Print statements (debugging)
 ]
 # Allow print statements in main init (welcome message), the install command
-# line, and profiling scripts
+# line, and scripts
 "pyphi/__init__.py" = ["T201"]
 "pyphi/mcp/install.py" = ["T201"]
 "pyphi/mcp/agents.py" = ["T201"]
-"profiling/**/*.py" = ["T201"]
-"benchmarks/**/*.py" = ["T201"]
-"scripts/**/*.py" = ["T201", "E501", "C408"]
-"experiments/**/*.py" = ["T201", "E501"]
-# Allow print and magic values in examples
-"docs/examples/**/*.py" = ["T201", "PLR2004"]
-# Allow explicit re-exports in __init__ files (PEP 484 style)
-"pyphi/**/__init__.py" = ["PLC0414"]
+"scripts/**/*.py" = ["T201"]
 # Allow sentinel object() in cache_utils (standard pattern from functools)
 "pyphi/cache/cache_utils.py" = ["B008"]
-# Allow unused arguments in config callbacks and deferred imports
-"pyphi/_conf_legacy.py" = ["ARG001"]
-"pyphi/deferred/*.py" = ["ARG002"]
 # Allow unused kwargs in substrate generator (interface requirement)
 "pyphi/substrate_generator/unit_functions.py" = ["ARG001"]
 "pyphi/substrate_generator/ising.py" = ["ARG001"]
@@ -254,13 +266,8 @@ max-statements = 100
 "pyphi/substrate_generator/mechanisms.py" = ["ARG001"]
 "pyphi/substrate_generator/mechanism_combinations.py" = ["ARG001"]
 # Allow unused arguments in specific files (interface/callback requirements)
-"pyphi/dynamics.py" = ["ARG001"]
-"pyphi/macro.py" = ["ARG002", "PLW2901"]
-"pyphi/measures/distribution.py" = ["ARG001"]
-"pyphi/models/mechanism.py" = ["ARG001"]
-"pyphi/parallel/__init__.py" = ["ARG001", "PLW0603"]
-"pyphi/relations.py" = ["ARG001", "ARG002"]
-"pyphi/visualize/ces/__init__.py" = ["ARG001"]
+"pyphi/parallel/__init__.py" = ["ARG001"]
+"pyphi/relations.py" = ["ARG002"]
 
 [tool.pytest.ini_options]
 testpaths = ["pyphi", "test"]
@@ -341,15 +348,22 @@ directory = "htmlcov"
 include = ["pyphi"]
 exclude = ["**/__pycache__", "test", "docs", "benchmarks", "experiments", "profiling"]
 pythonVersion = "3.13"
-typeCheckingMode = "standard"                                           # Start at standard, not basic
+# Standard mode for the package as a whole. Modules that already pass strict
+# mode opt in with a `# pyright: strict` first line, so they cannot regress.
+typeCheckingMode = "standard"
 reportMissingImports = false
 reportMissingTypeStubs = false
-reportUnknownMemberType = false                                         # Disable for gradual migration
-reportUnknownArgumentType = false
-reportUnknownVariableType = false
 reportGeneralTypeIssues = true
 reportOptionalMemberAccess = true
 reportOptionalSubscript = true
+# Opt-in rules that the package satisfies. A suppression comment that no longer
+# suppresses anything is an error, so stale ones cannot accumulate; write
+# suppressions as `# pyright: ignore[rule]`, never `# type: ignore`, which
+# pyright reads as suppressing every diagnostic on the line.
+reportUnnecessaryTypeIgnoreComment = true
+reportDeprecated = true
+reportShadowedImports = true
+reportPropertyTypeMismatch = true
 
 [tool.towncrier]
 directory = "changelog.d"

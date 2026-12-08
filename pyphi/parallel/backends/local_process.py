@@ -329,7 +329,7 @@ class LocalMapReduce:
 def _run_worker(fn: Callable[..., Any], snapshot: Any, *args: Any, **kwargs: Any) -> Any:
     token = _in_worker.set(True)
     try:
-        with config._use_snapshot(snapshot):  # pyright: ignore[reportPrivateUsage]
+        with config._use_snapshot(snapshot):
             return fn(*args, **kwargs)
     finally:
         _in_worker.reset(token)

@@ -485,7 +485,7 @@ class CauseEffectStructure(
         members = []
         for item in items:
             if isinstance(item, Distinction):
-                mechanism = tuple(item.mechanism)  # pyright: ignore[reportArgumentType]  # Distinction.mechanism is an index tuple
+                mechanism = tuple(item.mechanism)
             else:
                 try:
                     mechanism = self._mechanism_indices(item)
@@ -725,7 +725,7 @@ class CauseEffectStructure(
             b_rels, AnalyticalRelations
         ):
             a_set = set(a_rels)  # pyright: ignore[reportArgumentType]  # non-analytical relations are iterable
-            b_set = set(b_rels)  # pyright: ignore[reportArgumentType]  # non-analytical relations are iterable
+            b_set = set(b_rels)
             changes.extend(
                 Change("relation_lost", tuple(sorted(r.mechanisms)), a_value=r.phi)
                 for r in a_set - b_set

@@ -45,7 +45,8 @@ def compute_chunksize(
         return explicit_chunksize, iter(items), []
 
     if hasattr(items, "__len__"):
-        total: int = len(items)  # type: ignore[arg-type]
+        # Guarded by the ``hasattr(items, '__len__')`` check above.
+        total: int = len(items)  # pyright: ignore[reportArgumentType]
         if total < sequential_threshold or fn is None:
             return 1, iter(items), []
         if total < sample_size:

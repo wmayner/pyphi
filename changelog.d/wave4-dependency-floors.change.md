@@ -1,0 +1,1 @@
+- Raised minimum versions of PyPhi's core and optional dependencies to floors verified by the test suite on Python 3.13, added `.git_archival.txt` with `export-subst` for source-archive versioning, and removed deleted files from sdist allowlists.

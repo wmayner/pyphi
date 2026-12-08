@@ -9,6 +9,8 @@ import plotly.graph_objects as go
 from pyphi.visualize.projection import CESProjection
 from pyphi.visualize.projection import InclusionOrder
 from pyphi.visualize.render.common import CHANNEL_TITLES
+from pyphi.visualize.render.common import check_choice
+from pyphi.visualize.render.common import purview_labels
 from pyphi.visualize.render.common import rescale
 from pyphi.visualize.theme import Theme
 
@@ -40,10 +42,8 @@ def _positions(
     repeatedly reorders each level by the mean x of each node's cover
     neighbors, reducing edge crossings.
     """
-    if layout not in ("barycentric", "sorted"):
-        raise ValueError(f"unknown layout {layout!r}")
-    if rank not in ("chain", "size"):
-        raise ValueError(f"unknown rank {rank!r}")
+    check_choice("layout", layout, ("barycentric", "sorted"))
+    check_choice("rank", rank, ("chain", "size"))
     levels = inclusion.rank if rank == "chain" else inclusion.size
     by_rank: dict[int, list[int]] = defaultdict(list)
     for node in projection.nodes:
@@ -100,10 +100,8 @@ def render_lattice(
     color_by: str = "phi",
 ) -> go.Figure:
     """Draw an inclusion partial order as a 2-D Hasse diagram."""
-    if size_by is not None and size_by not in CHANNEL_TITLES:
-        raise ValueError(f"unknown size_by {size_by!r}")
-    if color_by not in CHANNEL_TITLES:
-        raise ValueError(f"unknown color_by {color_by!r}")
+    check_choice("size_by", size_by, (None, *CHANNEL_TITLES))
+    check_choice("color_by", color_by, tuple(CHANNEL_TITLES))
     inclusion = projection.inclusion(order)
     pos = _positions(projection, inclusion, layout=layout, rank=rank)
     edge_x: list[float | None] = []
@@ -119,10 +117,12 @@ def render_lattice(
     hover = [
         (
             f"<b>{n.label}</b><br>mechanism {units(n.mechanism)} = {n.mechanism_state}"
-            f"<br>cause {units(n.cause_purview)} · effect {units(n.effect_purview)}"
-            f"<br>φ = {n.phi:.4g} · Σφ_R = {n.sum_phi_relations:.4g}"
+            f"<br>cause {cause} · effect {effect}"
+            f"<br>φ = {n.phi:.4g} · Σφ_r = {n.sum_phi_relations:.4g}"
         )
-        for n in projection.nodes
+        for n, (cause, effect) in (
+            (n, purview_labels(projection, n)) for n in projection.nodes
+        )
     ]
     edge_trace = go.Scatter(
         x=edge_x,

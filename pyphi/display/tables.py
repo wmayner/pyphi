@@ -1,3 +1,4 @@
+# pyright: strict
 """Helpers for building capped collection tables for display."""
 
 from __future__ import annotations

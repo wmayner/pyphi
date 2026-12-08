@@ -1,3 +1,4 @@
+# pyright: strict
 # warnings.py
 """PyPhi warnings."""
 

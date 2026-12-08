@@ -16,7 +16,10 @@ cache-key type whose hash stops separating distinct keys leaves every PyPhi
 count identical while making each cache operation a linear scan. A new
 cache-key type must also be declared in
 `test/data_structures/test_hash_quality.py`, whose companion test instruments
-the cache during real analyses and fails on an undeclared type.
+registered caches at admission during real analyses and checks arguments on
+misses of module-level `functools` caches. A coarse performance gate also
+counts all calls into `pyphi/`, allowing 5% above each baseline, including
+macro search, complexes, and `analyze()`.
 
 Neither gate sees memory. Cache *occupancy* is asserted directly in
 `test/cache/test_transient_repertoires.py`: a full-state sweep must admit a
@@ -43,11 +46,36 @@ partial-pin trap that silently recomputes under a different formalism when the
 default changes. Tests that compute φ at module-fixture setup must pin inside
 the fixture (a function-scoped autouse pin does not wrap module-fixture setup).
 
-Exactly one test — `test_default_formalism_is_iit4_2026` — asserts the shipping
-default; it is intentionally unpinned. To flip the default formalism: change
-the default in `pyphi/conf/formalism.py`, update that assertion plus the two
-default-dependent facade tests (`TestGlobalConfigFacade.test_layered_reads_work`
-in `test/conf/test_config_layers.py` and `test_2023_omitted_metric_uses_default`
-in `test/formalism/test_formalism_measure_threading.py`), and regenerate only
-the `docs/` tutorial examples that demonstrate default behavior (CI doctests in
-`pyphi/` compute no cap-sensitive φ).
+Flipping the default from IIT 4.0 (2026) to IIT 4.0 (2023) changes both
+`IITConfig.version` and `IITConfig.system_phi_measure` in
+`pyphi/conf/formalism.py`. The release audit found 25 affected cases. The 14
+partially pinned cases now use complete presets or were duplicate bounds
+cases removed with their unreachable measure/version combination.
+
+A full-suite flip found 36 cases that still depend on the shipping default.
+Recheck them when changing it.
+
+- In `conf/test_config_layers.py`, five tests read the default directly:
+  `TestIITConfig.test_defaults`, `TestFormalismConfig.test_iit_defaults_visible_through_formalism`,
+  `TestConfigSnapshot.test_construction`, `TestGlobalConfigFacade.test_layered_reads_work`,
+  and `test_default_formalism_is_iit4_2026`.
+- In `conf/test_config_writes.py`, four validation scenarios assume the other
+  fields still carry their 2026 defaults: `test_version_alone_raises_on_item_assignment`,
+  `TestEveryWritePathIsChecked.test_item_write_of_a_measure` and
+  `.test_layer_replacement`, and
+  `TestDocumentedVersionSwitches.test_loading_a_file_that_sets_the_version_alone_raises`.
+- In `conf/test_presets.py`,
+  `TestPresetsKeepComputationStrategy.test_a_replaced_iit_config_equal_to_a_preset_applies_as_given`
+  compares a replacement built from the default with a complete preset.
+- In `formalism/test_formalism_measure_threading.py`,
+  `test_2023_omitted_metric_uses_default` computes φ using the ambient system measure.
+- In `integration/test_a17_indexed_state_roundtrip.py`,
+  `test_all_state_sweep_does_not_double_decode_reversed_alphabet` compares an
+  explicitly 2026 sweep with an expected SIA computed under the ambient default.
+- In `serialize/test_serialize_config.py`,
+  `test_every_config_carrier_loads_a_config_snapshot` requires the ambient
+  version to differ from the serialized version. Twelve carriers use 2023,
+  affecting 24 cases across JSON and MessagePack.
+
+Regenerate tutorial examples that demonstrate default behavior and run the
+suite, including doctests, after changing the default.

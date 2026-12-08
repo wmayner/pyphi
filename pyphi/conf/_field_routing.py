@@ -1,3 +1,4 @@
+# pyright: strict
 """Build-time map from flat field name to owning (layer, sub-namespace) path.
 
 Used by :class:`pyphi.conf._global._GlobalConfig` ``__setattr__`` and
@@ -201,7 +202,8 @@ def version_advice(version: Any = None) -> str:
     The example names the preset for ``version`` when it is a known version
     name, and ``iit4_2023`` otherwise.
     """
-    from pyphi.conf.presets import _ALIASES
+    # The alias table is shared within the ``conf`` package.
+    from pyphi.conf.presets import _ALIASES  # pyright: ignore[reportPrivateUsage]
 
     preset = next(
         (alias for alias, name in _ALIASES.items() if name == version), "iit4_2023"
