@@ -19,8 +19,6 @@ def _resolve_ac_measures(
     *,
     alpha_measure_name: str | None = None,
     partitioned_repertoire_scheme_name: str | None = None,
-    background_scheme_name: str | None = None,
-    alpha_aggregation_name: str | None = None,
 ) -> dict[str, Any]:
     """Resolve AC measure/scheme config into callables, checking compatibility.
 
@@ -28,7 +26,8 @@ def _resolve_ac_measures(
     overrides config; otherwise the live ``config.formalism.actual_causation``
     is read so runtime overrides take effect. The chosen ``alpha_measure``
     name is checked against ``formalism.compatible_measures`` before
-    resolution; the three schemes resolve from their registries by name.
+    resolution. The partitioned-repertoire scheme resolves from its registry
+    by name.
     """
     from pyphi.measures.distribution import resolve_actual_causation_measure
 
@@ -47,22 +46,9 @@ def _resolve_ac_measures(
         if partitioned_repertoire_scheme_name is not None
         else ac.partitioned_repertoire_scheme
     )
-    bg_name = (
-        background_scheme_name
-        if background_scheme_name is not None
-        else ac.background_scheme
-    )
-    agg_name = (
-        alpha_aggregation_name
-        if alpha_aggregation_name is not None
-        else ac.alpha_aggregation
-    )
-
     return {
         "alpha_measure": resolve_actual_causation_measure(alpha_name),
         "partitioned_repertoire_scheme": compute.partitioned_repertoire_schemes[pr_name],
-        "background_scheme": compute.background_strategies[bg_name],
-        "alpha_aggregation": compute.alpha_aggregations[agg_name],
     }
 
 
@@ -73,8 +59,9 @@ class AC2019Formalism:
     The registered AC analog of the IIT formalism objects. Selected when
     ``config.formalism.actual_causation.version == "AC_2019"``. Each method
     resolves the configured ``alpha_measure`` (checked against
-    :attr:`compatible_measures`) and AC schemes via :func:`_resolve_ac_measures`,
-    then delegates to the algorithms in :mod:`.compute`.
+    :attr:`compatible_measures`) and partitioned-repertoire scheme via
+    :func:`_resolve_ac_measures`, then delegates to the algorithms in
+    :mod:`.compute`.
     """
 
     name: ClassVar[str] = "AC_2019"

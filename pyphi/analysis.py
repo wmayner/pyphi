@@ -10,13 +10,17 @@ the whole substrate instead, returning its complexes.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from collections.abc import Mapping
+from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import replace
+from types import MappingProxyType
+from typing import TYPE_CHECKING
 from typing import Any
 
-import pandas as pd
-
 from pyphi import numerics
+from pyphi.conf import fallback
 from pyphi.conf import presets
 from pyphi.conf.formalism import IITConfig
 from pyphi.display import FULL
@@ -26,10 +30,20 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import system_phi_label
 from pyphi.display.numbers import format_value
+from pyphi.labels import _is_sequence
 from pyphi.models.ces import CauseEffectStructure
+from pyphi.models.diff import Change
+from pyphi.models.diff import ResultDiff
+from pyphi.models.explanation import Explanation
+from pyphi.models.explanation import Finding
 from pyphi.relations import NullRelations
 from pyphi.serializable import Serializable
+from pyphi.substrate import Substrate
+from pyphi.substrate import _coerce_state_to_indices
 from pyphi.system import System
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 @dataclass(frozen=True, repr=False)
@@ -87,6 +101,54 @@ class Analysis(Displayable, Serializable):
             :attr:`phi`.
         """
         return float(self.ces.big_phi)
+
+    @property
+    def distinctions(self):
+        """The distinctions of the cause-effect structure."""
+        return self.ces.distinctions
+
+    @property
+    def relations(self):
+        """The relations among the distinctions."""
+        return self.ces.relations
+
+    def explain(self) -> Explanation:
+        """Explain the system result and report its structure's contributions."""
+        system = self.sia.explain()
+        findings = [
+            Finding("sum_phi_d", "Sum of distinction φ", self.distinctions.sum_phi())
+        ]
+        if self.formalism != "IIT_3_0":
+            findings.append(
+                Finding("sum_phi_r", "Sum of relation φ", self.relations.sum_phi())
+            )
+            findings.append(Finding("big_phi", "Structure Φ", self.big_phi))
+        return replace(system, findings=(*system.findings, *findings))
+
+    def diff(self, other: Analysis) -> ResultDiff:
+        """Compare system integration and structural changes from this result to another.
+
+        ``delta_phi`` is the system-level difference. Under IIT 4.0 the
+        ``big_phi`` change records both structure Φ values.
+        """
+        if not isinstance(other, Analysis):
+            raise TypeError(f"expected another Analysis, got {type(other).__name__}")
+        system = self.sia.diff(other.sia)
+        changes = self.ces.diff(other.ces).changes
+        subject = system.subject
+        if self.formalism != "IIT_3_0" and other.formalism != "IIT_3_0":
+            changes = (Change("big_phi", "Φ", self.big_phi, other.big_phi), *changes)
+            subject += f", ΔΦ = {format_value(other.big_phi - self.big_phi)}"
+        note = system.substrate_note
+        if self.system.substrate != other.system.substrate:
+            note = "Different substrates; changes are compared by unit index."
+        return replace(system, subject=subject, changes=changes, substrate_note=note)
+
+    def plot(self, **kwargs: Any) -> Any:
+        """Plot the cause-effect structure with :func:`pyphi.visualize.plot_ces`."""
+        from pyphi.visualize import plot_ces
+
+        return plot_ces(self.ces, **kwargs)
 
     def _describe(self, verbosity: int) -> Description:
         # Reuse the cause-effect structure's flat rich card, which folds in
@@ -168,6 +230,8 @@ class Analysis(Displayable, Serializable):
         ``sum_phi_d`` and ``sum_phi_r``, the same columns as a sweep's rows
         for ``compute="ces"`` or ``compute=None``.
         """
+        import pandas as pd
+
         record = {
             "formalism": self.formalism,
             "subset": tuple(int(i) for i in self.system.node_indices),
@@ -231,7 +295,7 @@ def _run_compute(system: System, compute: Any) -> Any:
 
 def analyze(
     substrate: Any,
-    state: tuple[int, ...],
+    state: tuple[Any, ...],
     *,
     subset: Any = None,
     formalism: str | None = None,
@@ -247,8 +311,9 @@ def analyze(
     ----------
     substrate
         The substrate to analyze.
-    state : tuple[int, ...]
-        The state of the substrate's nodes. When the bounds' maximum micro
+    state : tuple
+        One state label per unit, as in :class:`System`. For positional
+        indices use :meth:`Substrate.state_from_indices`. When the bounds' maximum micro
         grain (``max_update_grain ** max_depth``) exceeds 1, a sequence of
         that many micro states (oldest first) instead — see
         :func:`pyphi.macro.complexes`.
@@ -348,8 +413,167 @@ def analyze(
         if bounds is not None:
             from pyphi.macro.search import complexes as grain_complexes
 
+            # Macro kernels consume positional binary states, including each
+            # observation of a multi-step history.
+            if _is_sequence(state) and not isinstance(state, (bytes, Mapping)):
+                entries = state if isinstance(state, tuple) else tuple(state)
+                if entries and _is_sequence(entries[0]):
+                    state = tuple(
+                        _coerce_state_to_indices(entry, substrate.state_space)
+                        for entry in entries
+                    )
+                elif entries:
+                    state = _coerce_state_to_indices(entries, substrate.state_space)
             return grain_complexes(
                 substrate, state, bounds=bounds, parallel=parallel, progress=progress
             )
         with config.override(**parallel_overrides(parallel)):
             return _run_compute(System(substrate, state, subset=subset), compute)
+
+
+@dataclass(frozen=True, eq=False, repr=False)
+class TrajectoryAnalysis(Displayable):
+    """Time-ordered states and the cached result for each reachable distinct state.
+
+    ``states`` and the keys of ``unique_results`` are positional state indices.
+    ``skipped`` lists distinct unreachable states in order of first visit.
+    """
+
+    states: tuple[tuple[int, ...], ...]
+    unique_results: Mapping[tuple[int, ...], Any]
+    skipped: tuple[tuple[int, ...], ...]
+    _frame: pd.DataFrame
+
+    @property
+    def results(self) -> tuple[Any, ...]:
+        """Cached results in visit order, with None for skipped time steps."""
+        return tuple(self.unique_results.get(state) for state in self.states)
+
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+        steps = len(self.states)
+        unique = len(self.unique_results)
+        rows = (
+            Row("Time steps", steps),
+            Row("Distinct states analyzed", unique),
+            Row("Distinct states skipped", len(self.skipped)),
+        )
+        return Description(
+            title="Trajectory analysis",
+            sections=(Section(rows=rows),),
+            compact=f"TrajectoryAnalysis({steps} steps, {unique} states analyzed)",
+        )
+
+    def to_pandas(self) -> pd.DataFrame:
+        """Return one row per time step, including skipped visits."""
+        return self._frame.copy()
+
+    def summary(self) -> pd.DataFrame:
+        """Descriptive statistics of numeric results, weighting each visit equally."""
+        values = self._frame.drop(columns=["time"]).select_dtypes(include="number")
+        return values.describe() if len(values.columns) else values
+
+
+def analyze_trajectory(
+    substrate: Substrate,
+    states: Iterable[Sequence[Any]],
+    *,
+    subset: Any = None,
+    formalism: Any = None,
+    compute: Any = "sia",
+    unreachable: str = "raise",
+    parallel: bool | None = None,
+    progress: bool | None = None,
+) -> TrajectoryAnalysis:
+    """Analyze each distinct state once and restore trajectory order.
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The substrate shared by every time step.
+    states : iterable of sequences
+        One full state per time step, using the same state labels as System.
+        For simulations returning indices on integer-labelled substrates,
+        pass ``(substrate.state_from_indices(s) for s in path)``.
+    subset : sequence, optional
+        Unit indices or names of the candidate system. Defaults to all units.
+    formalism : optional
+        Selects the IIT preset as in :func:`analyze`.
+    compute : str, callable or None, optional
+        The sweep computation. A callable is evaluated once per distinct state,
+        so each visit to that state shares the same result.
+    unreachable : {"raise", "skip"}, optional
+        Raise on an unreachable state (the explicit-state sweep convention),
+        or keep its time steps with ``reachable=False`` and missing quantities.
+    parallel, progress : bool or None, optional
+        Run distinct states in parallel or display progress, as in a sweep.
+
+    Returns
+    -------
+    TrajectoryAnalysis
+        Cached analyses and a per-step table with a zero-based time column.
+    """
+    import pandas as pd
+
+    from pyphi.conf import config
+    from pyphi.conf._helpers import check_parallel_flag
+    from pyphi.conf._helpers import check_progress_flag
+    from pyphi.sweeps import _extract_row
+    from pyphi.sweeps import _run_cells_parallel
+    from pyphi.sweeps import _run_cells_sequential
+    from pyphi.sweeps import _Skipped
+
+    _check_compute(compute)
+    if unreachable not in ("raise", "skip"):
+        raise ValueError("unreachable must be 'raise' or 'skip'")
+    progress = check_progress_flag(progress)
+    parallel = check_parallel_flag(parallel)
+    formalism = presets.canonical(formalism)
+    units = substrate.node_labels.coerce_to_indices(subset)
+    path = tuple(_coerce_state_to_indices(s, substrate.state_space) for s in states)
+    distinct = dict.fromkeys(path)
+    cells = [(0, units, state) for state in distinct]
+    use_parallel = fallback(parallel, config.infrastructure.parallel)
+    run = _run_cells_parallel if use_parallel else _run_cells_sequential
+    results = (
+        run({0: substrate}, formalism, cells, compute, unreachable == "skip", progress)
+        if cells
+        else []
+    )
+    unique = {}
+    skipped = []
+    records = {}
+    for state, result in zip(distinct, results, strict=True):
+        if isinstance(result, _Skipped):
+            skipped.append(state)
+            records[state] = {}
+        else:
+            unique[state] = result
+            records[state] = _extract_row(result, compute)
+    frame = pd.DataFrame(
+        {
+            "time": range(len(path)),
+            "formalism": formalism or config.formalism.iit.version,
+            "subset": [units] * len(path),
+            "state": list(path),
+            "reachable": [state in unique for state in path],
+        }
+    )
+    quantities = pd.DataFrame([records[state] for state in path], index=frame.index)
+    if not unique:
+        # Keep the requested quantities addressable even when no visit has a value.
+        if compute is None or compute in ("sia", "ces"):
+            quantities["phi"] = float("nan")
+        if compute is None or compute == "ces":
+            quantities["big_phi"] = float("nan")
+        if compute == "distinctions":
+            quantities["n_distinctions"] = float("nan")
+            quantities["sum_phi_d"] = float("nan")
+    return TrajectoryAnalysis(
+        path,
+        MappingProxyType(unique),
+        tuple(skipped),
+        pd.concat(
+            [frame, quantities.drop(columns=list(frame.columns), errors="ignore")],
+            axis=1,
+        ),
+    )

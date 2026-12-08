@@ -121,13 +121,17 @@ def test_null_iit4_sia_round_trips(fmt):
 
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_iit4_sia_preserves_intrinsic_differentiation(fmt):
-    obj = SystemIrreducibilityAnalysis(phi=0.5, partition=NullCut((0, 1)))
-    obj.intrinsic_differentiation = {
-        Direction.CAUSE: serialize.loads(
-            serialize.dumps(obj.phi, format=fmt), format=fmt
-        ),
-        Direction.EFFECT: obj.normalized_phi,
-    }
+    plain = SystemIrreducibilityAnalysis(phi=0.5, partition=NullCut((0, 1)))
+    obj = SystemIrreducibilityAnalysis(
+        phi=0.5,
+        partition=NullCut((0, 1)),
+        intrinsic_differentiation={
+            Direction.CAUSE: serialize.loads(
+                serialize.dumps(plain.phi, format=fmt), format=fmt
+            ),
+            Direction.EFFECT: plain.normalized_phi,
+        },
+    )
     restored = round_trip(obj, fmt)
     assert restored == obj
     assert set(restored.intrinsic_differentiation) == {
@@ -241,8 +245,11 @@ def test_iit3_sia_preserves_config_and_provenance(fmt):
 
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_iit4_sia_preserves_runner_up(fmt):
-    obj = SystemIrreducibilityAnalysis(phi=0.5, partition=NullCut((0, 1)))
-    obj.runner_up = RunnerUp(partition=NullCut((0, 1)), phi=0.75)
+    obj = SystemIrreducibilityAnalysis(
+        phi=0.5,
+        partition=NullCut((0, 1)),
+        runner_up=RunnerUp(partition=NullCut((0, 1)), phi=0.75),
+    )
     restored = round_trip(obj, fmt)
     assert restored.runner_up == obj.runner_up
 

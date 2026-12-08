@@ -1,0 +1,308 @@
+"""Result models are immutable.
+
+Assigning to or deleting an attribute of a partition, a distinction, a state
+specification or a cause-effect structure raises
+``dataclasses.FrozenInstanceError`` (an ``AttributeError``), while copying,
+pickling and ``dataclasses.replace`` keep working.
+"""
+
+import copy
+import dataclasses
+import pickle
+
+import numpy as np
+import pytest
+
+import pyphi
+from pyphi import examples
+from pyphi.direction import Direction
+from pyphi.labels import NodeLabels
+from pyphi.models import partitions as P
+from pyphi.models.frozen import Frozen
+from pyphi.models.frozen import set_fields
+from pyphi.partition import atomic_joint_partition
+from pyphi.partition import complete_joint_partition
+from test.conftest import IIT_4_CONFIG
+
+_CUT = np.array([[0, 1, 1], [0, 0, 0], [0, 0, 0]])
+
+
+def _joint_bipartition():
+    return P.JointBipartition(P.Part((0,), (1,)), P.Part((1,), (0,)))
+
+
+# Each entry: a constructor, and the names of the attributes it stores.
+PARTITIONS = {
+    "NullCut": (lambda: P.NullCut((0, 1, 2)), ("_indices", "node_labels")),
+    "DirectedBipartition": (
+        lambda: P.DirectedBipartition(Direction.CAUSE, (0,), (1, 2)),
+        ("direction", "from_nodes", "to_nodes", "node_labels"),
+    ),
+    "DirectedJointPartition": (
+        lambda: P.DirectedJointPartition(Direction.EFFECT, _joint_bipartition()),
+        ("direction", "partition", "node_labels"),
+    ),
+    "EdgeCut": (
+        lambda: P.EdgeCut((0, 1, 2), _CUT),
+        ("node_indices", "_cut_matrix", "node_labels"),
+    ),
+    "TotalCut": (
+        lambda: P.TotalCut((0, 1)),
+        ("node_indices", "_cut_matrix", "node_labels"),
+    ),
+    "DirectedSetPartition": (
+        lambda: P.DirectedSetPartition((0, 1, 2), _CUT, [[0], [1, 2]]),
+        ("node_indices", "_cut_matrix", "set_partition", "parts", "node_labels"),
+    ),
+    "Part": (lambda: P.Part((0,), (1,)), ("mechanism", "purview", "node_labels")),
+    "JointPartition": (
+        lambda: P.JointPartition(P.Part((0, 1), (2,)), P.Part((2,), (0, 1))),
+        ("parts", "node_labels"),
+    ),
+    "JointBipartition": (_joint_bipartition, ("parts", "node_labels")),
+    "JointTripartition": (
+        lambda: P.JointTripartition(
+            P.Part((0,), (1,)), P.Part((1,), (2,)), P.Part((2,), (0,))
+        ),
+        ("parts", "node_labels"),
+    ),
+    "CompleteJointPartition": (
+        lambda: complete_joint_partition((0, 1), (1, 2)),
+        ("parts", "node_labels"),
+    ),
+    "AtomicJointPartition": (
+        lambda: atomic_joint_partition((0, 1, 2)),
+        ("parts", "node_labels"),
+    ),
+}
+
+
+@pytest.fixture(scope="module")
+def analysis():
+    with IIT_4_CONFIG, pyphi.config.override(progress_bars=False):
+        return pyphi.analyze(examples.basic_substrate(), (0, 0, 0))
+
+
+@pytest.mark.parametrize("name", sorted(PARTITIONS))
+def test_partition_attributes_cannot_be_assigned_or_deleted(name):
+    build, attributes = PARTITIONS[name]
+    partition = build()
+    before = hash(partition)
+    for attribute in attributes:
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(partition, attribute, getattr(partition, attribute))
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            delattr(partition, attribute)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        partition.not_an_attribute = 1
+    assert hash(partition) == before
+    assert partition == build()
+
+
+def test_frozen_error_is_an_attribute_error():
+    # ``FrozenInstanceError`` subclasses ``AttributeError``, so code that
+    # catches either sees the refusal.
+    with pytest.raises(AttributeError):
+        P.NullCut((0, 1)).node_labels = None
+
+
+@pytest.mark.parametrize("name", sorted(PARTITIONS))
+def test_partition_survives_copy_and_pickle(name):
+    build, _ = PARTITIONS[name]
+    partition = build()
+    for duplicate in (
+        copy.copy(partition),
+        copy.deepcopy(partition),
+        pickle.loads(pickle.dumps(partition)),
+    ):
+        assert duplicate == partition
+        assert hash(duplicate) == hash(partition)
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            duplicate.node_labels = None
+
+
+@pytest.mark.parametrize("name", ["EdgeCut", "TotalCut", "DirectedSetPartition"])
+def test_cut_matrix_is_read_only(name):
+    build, _ = PARTITIONS[name]
+    partition = build()
+    for cut in (
+        partition,
+        pickle.loads(pickle.dumps(partition)),
+        copy.deepcopy(partition),
+    ):
+        assert cut._cut_matrix.flags.writeable is False
+        with pytest.raises(ValueError, match="read-only"):
+            cut._cut_matrix[0, 0] = 1
+
+
+def test_edge_cut_does_not_alias_the_matrix_it_was_given():
+    matrix = _CUT.copy()
+    cut = P.EdgeCut((0, 1, 2), matrix)
+    before = hash(cut)
+    matrix[1, 0] = 1
+    assert hash(cut) == before
+    assert cut == P.EdgeCut((0, 1, 2), _CUT)
+    # The caller's array stays writeable.
+    assert matrix.flags.writeable
+
+
+def test_embedded_cut_matrix_is_a_fresh_array():
+    cut = P.EdgeCut((0, 1, 2), _CUT)
+    embedded = cut.cut_matrix(3)
+    embedded[:] = 0
+    assert np.array_equal(cut.cut_matrix(3), _CUT)
+
+
+def test_directed_set_partition_blocks_are_tuples():
+    partition = P.DirectedSetPartition((0, 1, 2), _CUT, [[0], [1, 2]])
+    assert partition.set_partition == ((0,), (1, 2))
+    assert partition.parts == ((0,), (1, 2))
+
+
+def test_joint_partition_lazy_views_still_compute():
+    partition = P.JointPartition(P.Part((0, 1), (2,)), P.Part((2,), (0, 1)))
+    assert partition.mechanism == (0, 1, 2)
+    assert partition.purview == (0, 1, 2)
+    # A second read returns the same stored value.
+    assert partition.mechanism is partition.mechanism
+
+
+def test_distinction_is_frozen(analysis):
+    distinction = analysis.ces.distinctions[0]
+    before = hash(distinction)
+    for attribute in ("mechanism", "cause", "effect"):
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(distinction, attribute, getattr(distinction, attribute))
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            delattr(distinction, attribute)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        distinction.not_an_attribute = 1
+    assert hash(distinction) == before
+
+
+def test_distinction_survives_copy_and_pickle(analysis):
+    distinction = analysis.ces.distinctions[0]
+    for duplicate in (
+        copy.deepcopy(distinction),
+        pickle.loads(pickle.dumps(distinction)),
+    ):
+        assert duplicate == distinction
+        assert hash(duplicate) == hash(distinction)
+        assert duplicate.cause.parent is duplicate
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            duplicate.mechanism = (0,)
+
+
+def test_distinction_derived_values_still_compute(analysis):
+    distinction = analysis.ces.distinctions[0]
+    assert distinction.phi == min(distinction.cause.phi, distinction.effect.phi)
+    assert distinction.to_dict()["mechanism"] == distinction.mechanism
+
+
+def _specification(analysis):
+    return analysis.sia.system_state.cause
+
+
+def test_state_specification_is_frozen(analysis):
+    spec = _specification(analysis)
+    before = hash(spec)
+    for attribute in (
+        "direction",
+        "purview",
+        "state",
+        "intrinsic_specification",
+        "repertoire",
+        "unconstrained_repertoire",
+        "_ties",
+    ):
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(spec, attribute, getattr(spec, attribute))
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            delattr(spec, attribute)
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        spec.not_an_attribute = 1
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        del spec.node_labels
+    assert hash(spec) == before
+
+
+def test_state_specification_labels_are_write_once(analysis):
+    spec = dataclasses.replace(_specification(analysis), _node_labels=None)
+    assert spec.node_labels is None
+    labels = NodeLabels(("A", "B", "C"), (0, 1, 2))
+    spec.node_labels = labels
+    assert spec.node_labels is labels
+    # Attaching the same labels again is a no-op.
+    spec.node_labels = labels
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        spec.node_labels = NodeLabels(("X", "Y", "Z"), (0, 1, 2))
+    assert spec.node_labels is labels
+
+
+def test_state_specification_labels_do_not_affect_value(analysis):
+    spec = _specification(analysis)
+    bare = dataclasses.replace(spec, _node_labels=None)
+    assert bare == spec
+    assert hash(bare) == hash(spec)
+
+
+def test_state_specification_replace_and_copy(analysis):
+    spec = _specification(analysis)
+    flipped = tuple(1 - s for s in spec.state)
+    changed = dataclasses.replace(spec, state=flipped)
+    assert changed.state == flipped
+    assert spec.state != flipped
+    assert changed != spec
+    for duplicate in (copy.deepcopy(spec), pickle.loads(pickle.dumps(spec))):
+        assert duplicate == spec
+        assert hash(duplicate) == hash(spec)
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            duplicate.state = flipped
+
+
+def test_state_specification_coerces_intrinsic_specification_to_float(analysis):
+    spec = dataclasses.replace(_specification(analysis), intrinsic_specification=1)
+    assert isinstance(spec.intrinsic_specification, float)
+
+
+def test_system_state_specification_is_frozen(analysis):
+    system_state = analysis.sia.system_state
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        system_state.cause = system_state.effect
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        del system_state.effect
+
+
+def test_cause_effect_structure_is_frozen(analysis):
+    ces = analysis.ces
+    for attribute in ("sia", "distinctions", "relations"):
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            setattr(ces, attribute, getattr(ces, attribute))
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            delattr(ces, attribute)
+
+
+# Module-level so that they can be pickled.
+class _Point(Frozen):
+    def __init__(self, x, y):
+        set_fields(self, x=x, y=y)
+
+
+class _SlottedPoint(Frozen):
+    __slots__ = ("x", "y")
+
+    def __init__(self, x, y):
+        set_fields(self, x=x, y=y)
+
+
+@pytest.mark.parametrize("cls", [_Point, _SlottedPoint])
+def test_frozen_mixin_and_set_fields(cls):
+    for point in (cls(1, 2),):
+        with pytest.raises(dataclasses.FrozenInstanceError, match="'x'"):
+            point.x = 3
+        with pytest.raises(dataclasses.FrozenInstanceError, match="'y'"):
+            del point.y
+        restored = pickle.loads(pickle.dumps(point))
+        assert (restored.x, restored.y) == (1, 2)
+        duplicate = copy.deepcopy(point)
+        assert (duplicate.x, duplicate.y) == (1, 2)

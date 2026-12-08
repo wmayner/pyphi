@@ -146,10 +146,14 @@ class NodeLabels(Sequence[str]):
             If ``nodes`` is not iterable, or is a string (a label must be
             given inside a tuple, such as ``("A",)``).
         ValueError
-            If ``nodes`` mixes labels with indices, contains booleans,
+            If ``nodes`` contains booleans,
             non-integer numbers, or nested sequences, names an unknown label
             or an out-of-range index, or names a unit more than once.
         """
+        return tuple(sorted(self._ordered_indices(nodes)))
+
+    def _ordered_indices(self, nodes: Iterable[object] | None) -> tuple[int, ...]:
+        """Resolve a sequence of units while preserving its order."""
         if nodes is None:
             return self.node_indices
         if not isinstance(nodes, Iterable) or isinstance(nodes, str):  # pyright: ignore[reportUnnecessaryIsInstance]
@@ -158,60 +162,44 @@ class NodeLabels(Sequence[str]):
                 f"or ('A', 'B'); got {nodes!r}"
             )
 
-        nodes_list = list(nodes)  # Materialize to allow multiple iteration
-        if any(isinstance(node, (bool, np.bool_)) for node in nodes_list):
-            raise ValueError(
-                f"nodes {nodes_list!r} contain booleans; give node indices or "
-                "labels, not a boolean mask"
-            )
-        if all(isinstance(node, str) for node in nodes_list):
-            indices = self.labels2indices(tuple(nodes_list))  # type: ignore[arg-type]
-        elif any(_is_sequence(node) for node in nodes_list):
-            raise ValueError(
-                f"nodes {nodes_list!r} contain a nested sequence; give one flat "
-                "sequence of node indices or labels"
-            )
-        elif any(isinstance(node, (float, np.floating, complex)) for node in nodes_list):
-            raise ValueError(
-                f"nodes {nodes_list!r} contain non-integer numbers; node indices "
-                "must be integers"
-            )
-        elif all(isinstance(node, (int, np.integer)) for node in nodes_list):
-            indices = tuple(int(node) for node in nodes_list)
-            out_of_range = [i for i in indices if not 0 <= i < len(self.node_indices)]
-            if out_of_range:
+        indices: list[int] = []
+        for node in nodes:
+            if isinstance(node, str):
+                if node not in self._l2i:
+                    raise ValueError(
+                        f"unknown node labels {[node]}; "
+                        f"the labels are {list(self.labels)}"
+                    )
+                indices.append(self._l2i[node])
+            elif isinstance(node, (bool, np.bool_)):
+                raise ValueError("give node indices or labels, not a boolean mask")
+            elif isinstance(node, (int, np.integer)):
+                index = node.__index__()
+                if index not in self._i2l:
+                    raise ValueError(
+                        f"node index {index} out of range for units {self.node_indices}"
+                    )
+                indices.append(index)
+            elif _is_sequence(node):
                 raise ValueError(
-                    f"node indices {out_of_range} out of range for "
-                    f"{len(self.node_indices)} nodes"
+                    f"nested sequence {node!r}; give one flat sequence of units"
                 )
-        else:
-            raise ValueError(
-                f"nodes {nodes_list!r} must be all labels or all indices "
-                "(integers), not a mix"
-            )
+            else:
+                raise ValueError(
+                    f"non-integer node index {node!r}; give an integer index or a label"
+                )
         if len(set(indices)) != len(indices):
-            raise ValueError(f"nodes {nodes_list!r} name a unit more than once")
-        return tuple(sorted(set(indices)))
+            raise ValueError(f"nodes {indices!r} name a unit more than once")
+        return tuple(indices)
 
     def coerce_to_labels(
         self,
         nodes: Iterable[int | str | np.integer] | None,
-    ) -> tuple[str | int, ...]:
+    ) -> tuple[str, ...]:
         """Return the node labels for ``nodes``, which may be given either as
         labels or as integer indices.
         """
-        if nodes is None:
-            return self.node_indices
-
-        nodes_list = list(nodes)  # Materialize to allow multiple iteration
-        if all(isinstance(node, (int, np.integer)) for node in nodes_list):
-            labels: Sequence[str | int] = self.indices2labels(
-                tuple(int(n) for n in nodes_list)
-            )
-        else:
-            # Convert any np.integer to int for type compatibility
-            labels = [str(n) if isinstance(n, str) else int(n) for n in nodes_list]
-        return tuple(labels)
+        return self.indices2labels(self._ordered_indices(nodes))
 
     def label_string(
         self,

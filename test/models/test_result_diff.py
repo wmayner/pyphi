@@ -275,3 +275,100 @@ def test_distinction_diff_detects_genuine_mip_change(s):
         db = iit3.concept(s, (0, 1))
     assert da.diff(db).mip_changed
     assert not da.diff(da).mip_changed
+
+
+# The symbol on the Δ row names the quantity that was subtracted
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+
+def _summary_row_labels(diff):
+    """The first cell of each row of the diff's card."""
+    return [
+        line.strip("│ ").split()[0]
+        for line in str(diff).splitlines()
+        if line.startswith("│ ") and line.strip("│ ")
+    ]
+
+
+def test_delta_symbol_defaults_follow_the_level():
+    from pyphi.models.diff import ResultDiff
+
+    system = ResultDiff(subject="s", level="system", delta_phi=0.5, mip_changed=False)
+    mechanism = ResultDiff(
+        subject="m", level="mechanism", delta_phi=0.5, mip_changed=False
+    )
+    assert system.delta_phi_symbol == "Δφ_s"
+    assert mechanism.delta_phi_symbol == "Δφ"
+    labelled = ResultDiff(
+        subject="a",
+        level="system",
+        delta_phi=0.5,
+        mip_changed=False,
+        delta_phi_label="Δα",
+    )
+    assert labelled.delta_phi_symbol == "Δα"
+    assert "Δα" in _summary_row_labels(labelled)
+    assert "Δφ_s" not in _summary_row_labels(labelled)
+
+
+def test_delta_big_phi_row_appears_only_when_set():
+    from pyphi.models.diff import ResultDiff
+
+    without = ResultDiff(subject="s", level="system", delta_phi=0.5, mip_changed=False)
+    assert without.delta_big_phi is None
+    assert "ΔΦ" not in _summary_row_labels(without)
+    assert "delta_big_phi" not in list(without.to_pandas()["category"])
+    with_big_phi = ResultDiff(
+        subject="s",
+        level="system",
+        delta_phi=0.5,
+        mip_changed=False,
+        delta_big_phi=2.0,
+    )
+    assert _summary_row_labels(with_big_phi)[:2] == ["ΔΦ", "Δφ_s"]
+    assert list(with_big_phi.to_pandas()["category"])[:2] == [
+        "delta_big_phi",
+        "delta_phi",
+    ]
+
+
+def test_iit4_sia_diff_is_labelled_system_phi(s):
+    from pyphi.formalism import FORMALISM_REGISTRY
+
+    sia = FORMALISM_REGISTRY["IIT_4_0_2023"].evaluate_system(s)
+    diff = sia.diff(sia)
+    assert diff.delta_phi_symbol == "Δφ_s"
+    assert diff.delta_big_phi is None
+    assert "Δφ_s" in _summary_row_labels(diff)
+
+
+def test_iit3_sia_diff_is_labelled_big_phi():
+    from test.conftest import IIT_3_CONFIG
+
+    with IIT_3_CONFIG, pyphi.config.override(progress_bars=False):
+        a = pyphi.analyze(pyphi.examples.basic_substrate(), (1, 0, 0)).sia
+        b = pyphi.analyze(pyphi.examples.basic_substrate(), (0, 0, 0)).sia
+    diff = a.diff(b)
+    assert diff.delta_phi_symbol == "ΔΦ"
+    assert diff.subject.startswith("ΔΦ = ")
+    labels = _summary_row_labels(diff)
+    assert "ΔΦ" in labels
+    assert "Δφ_s" not in labels
+
+
+def test_actual_causation_diffs_are_labelled_alpha():
+    from pyphi import actual
+
+    substrate = pyphi.examples.basic_substrate()
+    first = actual.Transition(substrate, (1, 0, 0), (0, 0, 1), (0, 1, 2), (0, 1, 2))
+    second = actual.Transition(substrate, (0, 0, 0), (0, 0, 0), (0, 1, 2), (0, 1, 2))
+    with pyphi.config.override(progress_bars=False):
+        sia_diff = actual.sia(first).diff(actual.sia(second))
+        account_diff = actual.account(first).diff(actual.account(second))
+    assert sia_diff.delta_phi_symbol == "Δα"
+    assert "Δα" in _summary_row_labels(sia_diff)
+    assert account_diff.delta_phi_symbol == "ΔΣα"
+    assert "ΔΣα" in _summary_row_labels(account_diff)
+    for diff in (sia_diff, account_diff):
+        assert "Δφ_s" not in _summary_row_labels(diff)
+        assert "Δφ" not in _summary_row_labels(diff)

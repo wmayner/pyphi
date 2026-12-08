@@ -119,16 +119,36 @@ def _tone_style(tone: str | None) -> str:
     return f' style="color:{color}"' if color else ""
 
 
-# Trailing ``_x`` on a symbol denotes a subscript (e.g. ``φ_s`` -> φ-sub-s).
-_SUBSCRIPT_RE = re.compile(r"([^\s_])_([A-Za-z0-9]+)")
+# The symbols that cards write with an underscore subscript: ``φ`` or ``Φ``,
+# optionally summed (``Σ``) or differenced (``Δ``), with one of the subscripts
+# below (``φ_s``, ``Σφ_r``, ``Φ_d``, ``φ_cause``), and the information terms
+# ``i_spec`` and ``i_diff``. Only these, as whole tokens, are rendered as
+# subscripts. Any other underscore is text that a card passes through, such as
+# a node label (``n_1``, ``pre_synaptic``), and is rendered as written.
+_PHI_SUBSCRIPTS = ("cause", "effect", "s", "d", "r", "c", "e")
+_INFORMATION_SUBSCRIPTS = ("spec", "diff")
+_SUBSCRIPT_RE = re.compile(
+    r"(?<!\w)(?:"
+    rf"(?P<phi>[ΣΔ]?[φΦ])_(?P<phi_sub>{'|'.join(_PHI_SUBSCRIPTS)})"
+    rf"|(?P<info>i)_(?P<info_sub>{'|'.join(_INFORMATION_SUBSCRIPTS)})"
+    r")(?!\w)"
+)
+
+
+def _subscript(match: re.Match[str]) -> str:
+    symbol = match["phi"] or match["info"]
+    subscript = match["phi_sub"] or match["info_sub"]
+    return f"{symbol}<sub>{subscript}</sub>"
 
 
 def _sub(text: str) -> str:
     """Render a symbol subscript as HTML ``<sub>`` (e.g. ``φ_s`` -> ``φ<sub>s</sub>``).
 
     Applied to already-escaped label/header text, not to values or grid cells.
+    Only the symbols matched by ``_SUBSCRIPT_RE`` are subscripted; underscores
+    elsewhere in the text are left in place.
     """
-    return _SUBSCRIPT_RE.sub(r"\1<sub>\2</sub>", text)
+    return _SUBSCRIPT_RE.sub(_subscript, text)
 
 
 def _sub_title(text: str) -> str:

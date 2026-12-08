@@ -103,3 +103,100 @@ def test_ces_distance_uses_simple_vs_emd(mock_emd_distance, mock_simple_distance
         ces_distance((lone_concept,), (other_concept,), system=s)
         assert mock_emd_distance.called is True
         assert mock_simple_distance.called is False
+
+
+# ``ces_distance`` argument types and the sign of ``SUM_SMALL_PHI``
+# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+
+@pytest.fixture(scope="module")
+def iit4_structures():
+    """Two IIT 4.0 cause-effect structures with different summed φ."""
+    from pyphi import analyze
+    from pyphi import examples
+    from test.conftest import IIT_4_CONFIG
+
+    substrate = examples.basic_substrate()
+    with IIT_4_CONFIG:
+        a = analyze(substrate, (1, 0, 0), compute="ces")
+        b = analyze(substrate, (0, 0, 0), compute="ces")
+    return a, b
+
+
+def test_sum_small_phi_is_registered_as_asymmetric():
+    from pyphi.measures.ces import measures
+
+    assert measures.asymmetric() == ["SUM_SMALL_PHI"]
+
+
+def test_ces_distance_accepts_cause_effect_structures(iit4_structures):
+    a, b = iit4_structures
+    assert isinstance(a, models.CauseEffectStructure)
+    from_structures = ces_distance(a, b, measure="SUM_SMALL_PHI")
+    from_distinctions = ces_distance(
+        a.distinctions, b.distinctions, measure="SUM_SMALL_PHI"
+    )
+    from_sequences = ces_distance(
+        tuple(a.distinctions), list(b.distinctions), measure="SUM_SMALL_PHI"
+    )
+    mixed = ces_distance(a, b.distinctions, measure="SUM_SMALL_PHI")
+    assert from_structures == from_distinctions == from_sequences == mixed
+
+
+def test_ces_distance_accepts_structure_views(iit4_structures):
+    a, b = iit4_structures
+    fold = a.fold([a.distinctions[0]])
+    assert ces_distance(fold, b, measure="SUM_SMALL_PHI") == ces_distance(
+        fold.distinctions, b.distinctions, measure="SUM_SMALL_PHI"
+    )
+
+
+def test_sum_small_phi_is_the_signed_difference_in_summed_phi(iit4_structures):
+    a, b = iit4_structures
+    sum_a, sum_b = sum(a.distinctions.phis), sum(b.distinctions.phis)
+    # The two structures must differ in summed φ for the sign to be tested.
+    assert sum_b > sum_a > 0
+    forward = ces_distance(a, b, measure="SUM_SMALL_PHI")
+    backward = ces_distance(b, a, measure="SUM_SMALL_PHI")
+    # First argument minus second: negative when the second has more.
+    assert forward == pytest.approx(sum_a - sum_b, abs=1e-12)
+    assert forward < 0 < backward
+    # Antisymmetric, and zero between a structure and itself.
+    assert backward == pytest.approx(-forward, abs=1e-12)
+    assert ces_distance(a, a, measure="SUM_SMALL_PHI") == 0
+
+
+def test_sum_small_phi_against_the_empty_structure_is_the_summed_phi(
+    iit4_structures,
+):
+    a, _ = iit4_structures
+    total = sum(a.distinctions.phis)
+    assert ces_distance(a, (), measure="SUM_SMALL_PHI") == pytest.approx(total)
+    assert ces_distance((), a, measure="SUM_SMALL_PHI") == pytest.approx(-total)
+
+
+def test_ces_distance_default_measure_under_iit4_accepts_structures(
+    iit4_structures,
+):
+    from test.conftest import IIT_4_CONFIG
+
+    a, b = iit4_structures
+    with IIT_4_CONFIG:
+        assert config.formalism.iit.ces_measure == "SUM_SMALL_PHI"
+        assert ces_distance(a, b) == ces_distance(a, b, measure="SUM_SMALL_PHI")
+
+
+@pytest.mark.emd
+@skip_if_no_emd_backend
+def test_emd_is_symmetric_and_accepts_structures(s):
+    """Under IIT 3.0 the EMD between a structure and its partitioned
+    distinctions is a distance: the same in both orders, and non-negative."""
+    with config.override(**presets.iit3):
+        ces = iit3.ces(s)
+        partitioned = ces.sia.partitioned_distinctions
+        forward = ces_distance(ces, partitioned, system=s)
+        backward = ces_distance(partitioned, ces, system=s)
+        assert forward == ces_distance(ces.distinctions, partitioned, system=s)
+        assert forward == pytest.approx(2.3125, rel=1e-6)
+        assert backward == pytest.approx(forward, rel=1e-9)
+        assert ces_distance(ces, ces, system=s) == 0

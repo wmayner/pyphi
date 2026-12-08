@@ -14,6 +14,7 @@ from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from functools import cached_property
+from itertools import product
 from typing import Any
 
 import numpy as np
@@ -59,49 +60,45 @@ from .types import Purview
 _PURVIEW_CACHE = ContentCache("substrate.potential_purviews")
 
 
+class _StateIndices(tuple[int, ...]):
+    """A substrate state already expressed in the TPM's positional indices."""
+
+    __slots__ = ()
+
+
+def _state_index(value: Any, labels: tuple[Any, ...], unit: int) -> int:
+    """Resolve a public state value against one unit's alphabet."""
+    if value in labels:
+        return labels.index(value)
+    if (
+        isinstance(value, (int, np.integer))
+        and 0 <= value < len(labels)
+        and not any(isinstance(label, (int, np.integer)) for label in labels)
+    ):
+        return int(value)
+    raise ValueError(
+        f"state[{unit}] = {value!r} is not in state_space[{unit}]; "
+        f"unit {unit} has state labels {labels!r}"
+    )
+
+
 def _coerce_state_to_indices(
     state: Sequence[Any],
     state_space: tuple[tuple[Any, ...], ...],
-) -> tuple[int, ...]:
-    """Convert a state tuple to integer indices via ``state_space`` lookup.
+) -> _StateIndices:
+    """Resolve user state labels once and preserve explicitly indexed states.
 
-    Each element of ``state`` is either an integer index into the
-    corresponding alphabet or a label present in ``state_space[i]``.
-    Returns a tuple of integer indices in the same order.
-
-    Parameters
-    ----------
-    state : sequence
-        The state to coerce — may mix integer indices and labels.
-    state_space : tuple[tuple, ...]
-        Per-node label tuples from :attr:`Substrate.state_space`.
-
-    Returns
-    -------
-    tuple[int, ...]
-        Integer-indexed state.
-
-    Raises
-    ------
-    TypeError
-        If ``state`` is not a sequence.
-    ValueError
-        If ``len(state) != len(state_space)`` or any element is neither a
-        valid label nor a valid index.
+    An integer-valued alphabet uses its declared labels. For a string
+    alphabet, either a label or its zero-based index identifies a state.
     """
     validate.state_length(state, len(state_space))
-    indices: list[int] = []
-    for i, (s, labels) in enumerate(zip(state, state_space, strict=True)):
-        if s in labels:
-            indices.append(labels.index(s))
-        elif isinstance(s, (int, np.integer)) and 0 <= s < len(labels):
-            indices.append(int(s))
-        else:
-            raise ValueError(
-                f"state[{i}] = {s!r} is not in state_space[{i}] = {labels!r} "
-                f"and is not a valid index for alphabet size {len(labels)}"
-            )
-    return tuple(indices)
+    if isinstance(state, _StateIndices):
+        validate.node_states(state, tuple(map(len, state_space)))
+        return state
+    return _StateIndices(
+        _state_index(value, labels, i)
+        for i, (value, labels) in enumerate(zip(state, state_space, strict=True))
+    )
 
 
 def _has_multivalued_unit(state_space: StateSpace) -> bool:
@@ -141,9 +138,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
       shapes are 2-D state-by-node ``(s, n)``, 2-D state-by-state ``(s, s)``,
       or multidimensional state-by-node ``[2]*n + [n]``.  Row indices follow
       the little-endian convention (see :ref:`little-endian-convention`).
-      Passing a :class:`~pyphi.core.tpm.factored.FactoredTPM` via ``tpm=``
-      raises ``ValueError``; use ``marginals=`` or
-      :meth:`from_factored` instead.
+      An existing :class:`~pyphi.core.tpm.factored.FactoredTPM` can also be
+      passed directly, preserving its state space and unit names.
 
     * **Factored form** (``marginals=``): a sequence of per-node conditional
       arrays, one per node.  Each factor has shape
@@ -151,9 +147,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     Parameters
     ----------
-    tpm : numpy.ndarray
-        The joint transition probability matrix of the substrate (joint form
-        only — see above).
+    tpm : numpy.ndarray or FactoredTPM
+        The transition probabilities as an array or a factored TPM.
     cm : numpy.ndarray, optional
         A square binary adjacency matrix indicating the connections between
         nodes in the substrate. ``cm[i][j] == 1`` means that node ``i`` is
@@ -162,7 +157,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         node (including itself).
     node_labels : tuple[str] or :class:`~pyphi.labels.NodeLabels`, optional
         Human-readable labels for each node in the substrate.
-    marginals : sequence of numpy.ndarray, optional
+    marginals : sequence of numpy.ndarray or FactoredTPM, optional
         Per-node conditional arrays (factored form). Mutually exclusive with
         ``tpm``.
     state_space : optional
@@ -192,11 +187,11 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     def __init__(
         self,
-        tpm: NDArray[np.float64] | dict[str, Any] | None = None,
+        tpm: ArrayLike | dict[str, Any] | FactoredTPM | None = None,
         cm: ArrayLike | None = None,
         node_labels: Sequence[str] | NodeLabels | None = None,
         *,
-        marginals: Sequence[ArrayLike] | None = None,
+        marginals: Sequence[ArrayLike] | FactoredTPM | None = None,
         state_space: StateSpace = None,
         alphabet: int | Sequence[int] | None = None,
     ) -> None:
@@ -206,12 +201,6 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             raise ValueError("Must pass tpm= (joint) or marginals= (factored)")
         if alphabet is not None and state_space is not None:
             raise ValueError("Pass alphabet= or state_space=, not both")
-
-        if tpm is not None and isinstance(tpm, FactoredTPM):
-            raise ValueError(
-                "pass FactoredTPM instances via marginals=... or use "
-                "Substrate.from_factored(...), not tpm="
-            )
 
         # Translate the alphabet= shortcut to an integer state_space.
         if alphabet is not None:
@@ -228,7 +217,15 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                 else tuple(range(alphabet))  # type: ignore[arg-type]
             )
 
-        if marginals is not None:
+        if isinstance(tpm, FactoredTPM):
+            marginals = tpm
+        if isinstance(marginals, FactoredTPM):
+            if state_space is not None:
+                raise ValueError("a FactoredTPM already defines its state_space")
+            if node_labels is None:
+                node_labels = marginals.node_labels
+            self._factored_tpm = marginals
+        elif marginals is not None:
             self._factored_tpm = FactoredTPM(factors=marginals, state_space=state_space)
         else:
             arr = self._coerce_joint_array(tpm, state_space=state_space)
@@ -237,9 +234,17 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         self._cm, self._cm_hash = self._build_cm(cm)
         self._node_indices = tuple(range(self.size))
         self._node_labels = NodeLabels(node_labels, self._node_indices)
-        # Attach display labels to the canonical TPM so its repr shows node names
-        # (the bare TPM otherwise has no knowledge of substrate node names).
-        self._factored_tpm._node_labels = tuple(self._node_labels)
+        labels = tuple(self._node_labels)
+        if isinstance(marginals, FactoredTPM) and labels != marginals.node_labels:
+            # Derive a labelled TPM without changing the caller's display metadata.
+            self._factored_tpm = marginals._derive(
+                [marginals.compact_factor(i) for i in self.node_indices],
+                [marginals.parents(i) for i in self.node_indices],
+                node_labels=labels,
+                keep_labels=False,
+            )
+        elif not isinstance(marginals, FactoredTPM):
+            self._factored_tpm._node_labels = labels
 
         validate.substrate(self)
 
@@ -409,13 +414,20 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         node_labels: Sequence[str] | NodeLabels | None = None,
     ) -> Substrate:
         """Construct a Substrate from an existing FactoredTPM."""
-        s = cls.__new__(cls)
-        s._factored_tpm = factored
-        s._cm, s._cm_hash = s._build_cm(cm)
-        s._node_indices = tuple(range(s.size))
-        s._node_labels = NodeLabels(node_labels, s._node_indices)
-        validate.substrate(s)
-        return s
+        return cls(factored, cm=cm, node_labels=node_labels)
+
+    def state_from_indices(self, indices: Sequence[int]) -> tuple[int, ...]:
+        """Return a validated positional state for System, analyze or a trajectory.
+
+        Use this for index-valued input such as a simulated trajectory when
+        the unit state labels are themselves integers in a different order.
+        """
+        validate.state_length(indices, self.size)
+        if any(not isinstance(i, (int, np.integer)) for i in indices):
+            raise ValueError("state indices must be integers")
+        state = _StateIndices(map(int, indices))
+        validate.node_states(state, self.tpm.alphabet_sizes)
+        return state
 
     @property
     def cm(self) -> ConnectivityMatrix:
@@ -470,7 +482,10 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             # Assume all are connected.
             cm_array = np.ones((self.size, self.size), dtype=int)
         else:
-            cm_array = np.array(cm, dtype=int)
+            array = np.asarray(cm)
+            if array.dtype.kind not in "biuf" or not np.all((array == 0) | (array == 1)):
+                raise ValueError("cm must contain only binary values 0 and 1")
+            cm_array = array.astype(int)
 
         utils.np_immutable(cm_array)
 
@@ -543,6 +558,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         """
         from pyphi.conf import config as _config
 
+        mechanism = self.node_labels.coerce_to_indices(mechanism)
+
         def compute() -> list[Purview]:
             all_purviews = utils.powerset(self._node_indices, max_size=max_order)
             return irreducible_purviews(self.cm, direction, mechanism, all_purviews)
@@ -566,9 +583,9 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     def sia(
         self,
-        state: tuple[int, ...],
+        state: tuple[Any, ...],
         *,
-        subset: NodeIndices | None = None,
+        subset: Iterable[int | str] | None = None,
         formalism: Any = None,
         **options: Any,
     ) -> Any:
@@ -576,7 +593,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         Parameters
         ----------
-        state : tuple[int, ...]
+        state : tuple
             The state of the substrate's units.
         subset : optional
             The units of the candidate system, by index or label. ``None``
@@ -602,9 +619,9 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     def ces(
         self,
-        state: tuple[int, ...],
+        state: tuple[Any, ...],
         *,
-        subset: NodeIndices | None = None,
+        subset: Iterable[int | str] | None = None,
         formalism: Any = None,
         **options: Any,
     ) -> Any:
@@ -612,7 +629,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         Parameters
         ----------
-        state : tuple[int, ...]
+        state : tuple
             The state of the substrate's units.
         subset : optional
             The units of the candidate system, by index or label. ``None``
@@ -638,7 +655,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     def all_sias(
         self,
-        state: tuple[int, ...],
+        state: tuple[Any, ...],
         *,
         candidates: Iterable[Any] | None = None,
         formalism: Any = None,
@@ -661,7 +678,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     def irreducible_sias(
         self,
-        state: tuple[int, ...],
+        state: tuple[Any, ...],
         *,
         candidates: Iterable[Any] | None = None,
         formalism: Any = None,
@@ -684,7 +701,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     def complexes(
         self,
-        state: tuple[int, ...],
+        state: tuple[Any, ...],
         *,
         candidates: Iterable[Any] | None = None,
         formalism: Any = None,
@@ -708,7 +725,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     def maximal_complex(
         self,
-        state: tuple[int, ...],
+        state: tuple[Any, ...],
         *,
         candidates: Iterable[Any] | None = None,
         formalism: Any = None,
@@ -850,7 +867,117 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         return graph.substrate_to_dbn_dict(self)
 
-    def inactivate(self, fixed: Mapping[int | str, int]) -> Substrate:
+    def _fixed_indices(self, fixed: Mapping[int | str, Any]) -> dict[int, int]:
+        indices = self.node_labels._ordered_indices(fixed.keys())
+        return {
+            i: _state_index(state, self.state_space[i], i)
+            for i, state in zip(indices, fixed.values(), strict=True)
+        }
+
+    def intervene(self, clamp: Mapping[int | str, Any]) -> Substrate:
+        """Replace the next-state distribution of each clamped unit by a point mass.
+
+        Keys are unit names or indices. Values follow the state-label
+        convention of System. The other units still respond to their inputs.
+        Starting in a state satisfying the clamp gives the same transitions
+        as applying the clamp at every step of a simulation.
+        """
+        fixed = self._fixed_indices(clamp)
+        tables = [self.tpm.compact_factor(i) for i in self.node_indices]
+        parents = [self.tpm.parents(i) for i in self.node_indices]
+        cm = self.cm.copy()
+        for i, state in fixed.items():
+            delta = np.zeros(len(self.state_space[i]))
+            delta[state] = 1
+            tables[i] = delta
+            parents[i] = ()
+            cm[:, i] = 0
+        return type(self)(self.tpm._derive(tables, parents), cm=cm)
+
+    def lesion(
+        self,
+        edges: Iterable[Any] | None = None,
+        targets: Iterable[int | str] | None = None,
+        *,
+        sources: Iterable[int | str] | None = None,
+    ) -> Substrate:
+        """Sever directed edges by uniformly averaging over their source states.
+
+        Pass an iterable of (source, target) pairs, or two collections of units
+        to sever every edge from the first collection to the second.
+        Units can be specified by name or index.
+
+        Parameters
+        ----------
+        edges : iterable of pairs, optional
+            Directed edges to sever, such as ``[("A", "B"), (2, "C")]``.
+        targets : iterable of units, optional
+            Targets of the connections from every source.
+        sources : iterable of units, optional
+            Sources for the two-collection form. These can also be given as
+            the first positional argument when ``targets`` is supplied.
+
+        Returns
+        -------
+        Substrate
+            A substrate with the affected factors averaged over the removed
+            inputs and the corresponding connectivity entries zeroed.
+        """
+        if sources is not None:
+            if edges is not None or targets is None:
+                raise TypeError("pass either edges or both sources and targets")
+            edges = sources
+        if edges is None:
+            raise TypeError("pass directed edges or both sources and targets")
+        if targets is not None:
+            edges = product(
+                self.node_labels.coerce_to_indices(edges),
+                self.node_labels.coerce_to_indices(targets),
+            )
+        cuts: dict[int, set[int]] = {}
+        cm = self.cm.copy()
+        for edge in edges:
+            if isinstance(edge, str):
+                raise TypeError("each edge must be a (source, target) pair")
+            source, target = edge
+            (i,) = self.node_labels.coerce_to_indices((source,))
+            (j,) = self.node_labels.coerce_to_indices((target,))
+            cuts.setdefault(j, set()).add(i)
+            cm[i, j] = 0
+        tables = [self.tpm.compact_factor(i) for i in self.node_indices]
+        parents = [self.tpm.parents(i) for i in self.node_indices]
+        for target, removed in cuts.items():
+            axes = tuple(axis for axis, p in enumerate(parents[target]) if p in removed)
+            if axes:
+                # Use the parent order of FactoredTPM.marginalize_out so that
+                # severing the same inputs gives the same floating-point mean.
+                table = tables[target]
+                for axis in axes:
+                    table = table.mean(axis=axis, keepdims=True)
+                tables[target] = table.squeeze(axis=axes)
+                parents[target] = tuple(p for p in parents[target] if p not in removed)
+        return type(self)(self.tpm._derive(tables, parents), cm=cm)
+
+    def plot(self, **kwargs: Any) -> Any:
+        """Plot the state-by-state transition matrix in little-endian state order."""
+        from pyphi.core.tpm.factored import _require_dense
+        from pyphi.visualize import plot_tpm
+
+        _require_dense((self.num_states, self.num_states), "state-by-state TPM")
+        states = list(utils.all_states(self.tpm.alphabet_sizes))
+        next_states = np.array(states)
+        matrix = np.empty((len(states), len(states)))
+        for i, state in enumerate(states):
+            row = self.tpm.row(state)
+            matrix[i] = row[self.node_indices, next_states].prod(axis=1)
+        if "states" not in kwargs:
+            kwargs["states"] = [
+                str(tuple(self.state_space[i][value] for i, value in enumerate(state)))
+                for state in states
+            ]
+        return plot_tpm(matrix, **kwargs)
+
+    def inactivate(self, fixed: Mapping[int | str, Any]) -> Substrate:
         """Return a copy with the given units frozen in a state.
 
         Each unit in ``fixed`` (by index or label) is conditioned into every
@@ -871,9 +998,9 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         Parameters
         ----------
-        fixed : Mapping[int or str, int]
-            Units (indices or labels) mapped to the state index each is
-            frozen in.
+        fixed : mapping
+            Units (indices or labels) mapped to their fixed state values,
+            using the same alphabets as System.
 
         Returns
         -------
@@ -884,8 +1011,6 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         ValueError
             If a unit index is out of range or a state is outside the unit's
             alphabet.
-        KeyError
-            If a unit label is unknown.
 
         Examples
         --------
@@ -894,16 +1019,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         >>> lesioned.size
         5
         """
-        frozen: dict[int, int] = {}
-        for unit, state in fixed.items():
-            (index,) = self.node_labels.coerce_to_indices([unit])
-            alphabet = len(self.state_space[index])
-            if not isinstance(state, (int, np.integer)) or not 0 <= state < alphabet:
-                raise ValueError(
-                    f"state {state!r} for unit {unit!r} is not a valid index for "
-                    f"alphabet size {alphabet}"
-                )
-            frozen[index] = int(state)
+        frozen = self._fixed_indices(fixed)
         cm = np.array(self.cm, dtype=int)
         cm[list(frozen), :] = 0
         return type(self).from_factored(
@@ -963,9 +1079,9 @@ def irreducible_purviews(
 
 def reachable_systems(
     substrate: Substrate,
-    state: tuple[int, ...],
+    state: tuple[Any, ...],
     *,
-    subset: NodeIndices | None = None,
+    subset: Iterable[int | str] | None = None,
     **system_options: Any,
 ) -> Any:
     """Generate every system over a subset of units whose state is reachable.
@@ -974,7 +1090,7 @@ def reachable_systems(
     ----------
     substrate : Substrate
         The substrate.
-    state : tuple[int, ...]
+    state : tuple
         The state of the substrate's units.
     subset : optional
         The units whose nonempty subsets are generated, by index or label.
@@ -1001,12 +1117,13 @@ def reachable_systems(
     )
     # Return systems largest to smallest to optimize parallel
     # resource usage.
+    state = _coerce_state_to_indices(state, substrate.state_space)
     for units in utils.powerset(indices, nonempty=True, reverse=True):
         with contextlib.suppress(exceptions.StateUnreachableError):
             yield System(substrate, state, subset=units, **system_options)
 
 
-def systems(substrate: Substrate, state: tuple[int, ...], **kwargs: Any) -> Any:
+def systems(substrate: Substrate, state: tuple[Any, ...], **kwargs: Any) -> Any:
     """Return a generator of all **possible** systems of a substrate.
 
     .. note::
@@ -1017,7 +1134,7 @@ def systems(substrate: Substrate, state: tuple[int, ...], **kwargs: Any) -> Any:
 
 
 def possible_complexes(
-    substrate: Substrate, state: tuple[int, ...], **kwargs: Any
+    substrate: Substrate, state: tuple[Any, ...], **kwargs: Any
 ) -> Any:
     """Return a generator of systems of a substrate that could be a complex.
 
@@ -1069,7 +1186,7 @@ def _resolved_sia() -> tuple[Any, dict[str, Any]]:
 
 
 def _candidate_systems(
-    substrate: Substrate, state: tuple[int, ...], candidates: Iterable[Any]
+    substrate: Substrate, state: tuple[Any, ...], candidates: Iterable[Any]
 ) -> list[Any]:
     """The candidate systems ``candidates`` names, each a subset of units or a
     :class:`~pyphi.system.System` of ``substrate`` in ``state``.
@@ -1115,14 +1232,14 @@ def _candidate_systems(
         systems.append(
             candidate
             if isinstance(candidate, System)
-            else System(substrate, state, subset=units)
+            else System(substrate, coerced, subset=units)
         )
     return systems
 
 
 def all_sias(
     substrate: Substrate,
-    state: tuple[int, ...],
+    state: tuple[Any, ...],
     *,
     candidates: Iterable[Any] | None = None,
     formalism: Any = None,
@@ -1189,7 +1306,7 @@ def all_sias(
 
 def irreducible_sias(
     substrate: Substrate,
-    state: tuple[int, ...],
+    state: tuple[Any, ...],
     *,
     candidates: Iterable[Any] | None = None,
     formalism: Any = None,
@@ -1220,7 +1337,7 @@ def irreducible_sias(
 
 def complexes(
     substrate: Substrate,
-    state: tuple[int, ...],
+    state: tuple[Any, ...],
     *,
     candidates: Iterable[Any] | None = None,
     formalism: Any = None,
@@ -1302,7 +1419,7 @@ def complexes(
 
 def maximal_complex(
     substrate: Substrate,
-    state: tuple[int, ...],
+    state: tuple[Any, ...],
     *,
     candidates: Iterable[Any] | None = None,
     formalism: Any = None,
@@ -1336,7 +1453,7 @@ def maximal_complex(
 
         empty = System(substrate, state, subset=())
         if _config.formalism.iit.version == "IIT_3_0":
-            from pyphi.formalism.iit3 import _null_sia
+            from pyphi.models.sia import _null_sia
 
             null_sia = _null_sia(empty)
         else:

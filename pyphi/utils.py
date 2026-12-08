@@ -113,7 +113,20 @@ def np_hash(a: np.ndarray | None) -> int:
 
 
 class np_hashable:
-    """A hashable wrapper around a NumPy array."""
+    """A hashable wrapper around a NumPy array.
+
+    Two wrappers are equal when their arrays have the same shape and equal
+    values (:func:`numpy.array_equal`), whatever the dtypes.
+
+    Notes
+    -----
+    Equality is by value, so a boolean, an integer and a real floating-point
+    array with the same values are equal, and so are two arrays that differ
+    only in the sign of a zero. The hash of such an array is computed from
+    its values as ``float64`` with ``-0.0`` replaced by ``0.0``, so that
+    equal wrappers of these dtypes have equal hashes. An array of any other
+    dtype is hashed from its bytes as stored.
+    """
 
     # pylint: disable=protected-access
 
@@ -121,7 +134,11 @@ class np_hashable:
         self._array = np_immutable(array.copy())
 
     def __hash__(self) -> int:
-        return np_hash(self._array)
+        array = self._array
+        if array.dtype.kind in "biuf":
+            # Adding 0.0 turns ``-0.0`` into ``0.0``.
+            array = np.add(array, 0.0, dtype=np.float64)
+        return np_hash(array)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, np_hashable):

@@ -132,3 +132,26 @@ def test_relabel_reorders_runner_up_state():
             if len(set(orig_spec.runner_up_state)) > 1:
                 saw_asymmetric = True
     assert saw_asymmetric, "test did not exercise an asymmetric runner-up state"
+
+
+@pytest.mark.parametrize("perm", [(2, 0, 1), (1, 2, 0), (1, 0, 2)])
+def test_relabel_rewrites_the_runner_up_partition(perm):
+    # The runner-up partition is relabeled with the minimum partition: it
+    # severs the image of the connections it severed before.
+    system = examples.basic_system()
+    with pyphi.config.override(progress_bars=False, shortcircuit_sia=False):
+        ces = system.ces()
+        permuted = es.permuted_system(system, perm).ces()
+    assert ces.sia.runner_up is not None
+    mapping = {old: perm.index(old) for old in range(3)}
+    relabeled = ces.relabel(mapping, node_labels=permuted.sia.node_labels)
+    original = ces.sia.runner_up
+    runner_up = relabeled.sia.runner_up
+    assert runner_up.partition.node_indices == (0, 1, 2)
+    assert runner_up.partition.removed_edges() == {
+        (mapping[a], mapping[b]) for a, b in original.partition.removed_edges()
+    }
+    assert runner_up.phi == original.phi
+    assert runner_up.normalized_phi == original.normalized_phi
+    assert runner_up.gap == original.gap
+    assert runner_up.partition.node_labels is permuted.sia.node_labels

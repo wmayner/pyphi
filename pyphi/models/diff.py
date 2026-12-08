@@ -11,10 +11,12 @@ could explain the change. Pairs with :mod:`pyphi.models.explanation`:
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
 from pyphi import numerics
+from pyphi.data_structures import FrozenMap
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -43,18 +45,48 @@ class Change:
     tone: str | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class ResultDiff(Displayable):
     """A typed delta from result ``a`` to result ``b`` (``a.diff(b)``).
 
-    ``subject`` names the delta (*e.g.* ``"ΔΦ_s = +0.10"``); ``level`` is
-    ``"system"`` or ``"mechanism"``; ``delta_phi`` is ``b``'s ordering value
-    minus ``a``'s (φ for IIT, alpha for actual causation); ``mip_changed`` is
-    ``True`` only for a genuine MIP change, not a co-optimal tie-reshuffle;
-    ``binding_direction_changed`` is ``None`` where the concept does not apply;
-    ``changes`` is the element-level delta; ``config_diff`` maps the differing
-    config paths to their ``(a, b)`` values; ``substrate_note`` records a
-    substrate mismatch when the two results come from different substrates.
+    Attributes
+    ----------
+    subject : str
+        The headline delta, *e.g.* ``"Δφ_s = +0.10"``.
+    level : str
+        ``"system"`` or ``"mechanism"``.
+    delta_phi : float
+        ``b``'s value minus ``a``'s, for the quantity the two results are
+        ordered by: system integrated information φₛ for an IIT 4.0 system
+        analysis or cause-effect structure, Φ for an IIT 3.0 one, φ for a
+        mechanism-level result, α for actual causation.
+        :attr:`delta_phi_symbol` names which.
+    mip_changed : bool
+        ``True`` only for a genuine MIP change, not a co-optimal
+        tie-reshuffle.
+    binding_direction_changed : bool or None
+        ``None`` where the concept does not apply.
+    changes : tuple[Change, ...]
+        The element-level delta.
+    config_diff : Mapping[str, tuple] or None
+        The differing config paths, each with its ``(a, b)`` values. Stored
+        as an immutable mapping.
+    substrate_note : str or None
+        Records a substrate mismatch when the two results come from
+        different substrates.
+    delta_big_phi : float or None
+        ``b``'s structure integrated information Φ minus ``a``'s (Albantakis
+        et al. 2023, Eq. 59), for a delta between IIT 4.0 cause-effect
+        structures; ``None`` for every other delta. Distinct from
+        ``delta_phi``, which for those structures is the delta in φₛ.
+    delta_phi_label : str or None
+        The symbol of the delta in ``delta_phi`` (``"Δφ_s"``, ``"ΔΦ"``,
+        ``"Δφ"``, ``"Δα"``). When ``None``, :attr:`delta_phi_symbol` derives
+        it from ``level``.
+
+    Notes
+    -----
+    A delta is hashable when the values it carries are.
     """
 
     subject: str
@@ -63,12 +95,33 @@ class ResultDiff(Displayable):
     mip_changed: bool
     binding_direction_changed: bool | None = None
     changes: tuple[Change, ...] = ()
-    config_diff: dict[str, tuple[Any, Any]] | None = None
+    config_diff: Mapping[str, tuple[Any, Any]] | None = None
     substrate_note: str | None = None
+    delta_big_phi: Any = None
+    delta_phi_label: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.config_diff is not None and not isinstance(self.config_diff, FrozenMap):
+            object.__setattr__(self, "config_diff", FrozenMap(self.config_diff))
+
+    @property
+    def delta_phi_symbol(self) -> str:
+        """The symbol of the quantity whose delta is :attr:`delta_phi`.
+
+        ``delta_phi_label`` when the result that built the delta set it;
+        otherwise ``"Δφ_s"`` for a system-level delta and ``"Δφ"`` for a
+        mechanism-level one.
+        """
+        if self.delta_phi_label is not None:
+            return self.delta_phi_label
+        return "Δφ_s" if self.level == "system" else "Δφ"
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        summary = [
-            Row("Δφ", self.delta_phi),
+        summary = []
+        if self.delta_big_phi is not None:
+            summary.append(Row("ΔΦ", self.delta_big_phi))
+        summary += [
+            Row(self.delta_phi_symbol, self.delta_phi),
             Row("MIP changed", self.mip_changed),
         ]
         if self.binding_direction_changed is not None:
@@ -122,6 +175,16 @@ class ResultDiff(Displayable):
             {"category": "delta_phi", "key": None, "a": None, "b": self.delta_phi},
             {"category": "mip_changed", "key": None, "a": None, "b": self.mip_changed},
         ]
+        if self.delta_big_phi is not None:
+            rows.insert(
+                0,
+                {
+                    "category": "delta_big_phi",
+                    "key": None,
+                    "a": None,
+                    "b": self.delta_big_phi,
+                },
+            )
         rows.extend(
             {"category": c.kind, "key": c.key, "a": c.a_value, "b": c.b_value}
             for c in self.changes

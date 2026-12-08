@@ -11,6 +11,7 @@ of a node (without a state value).
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import FrozenInstanceError
 from dataclasses import dataclass
 from functools import total_ordering
 from typing import Any
@@ -30,6 +31,7 @@ from pyphi.measures.distribution import DistanceResult
 from pyphi.registry import Registry
 
 from . import cmp
+from .frozen import set_fields
 from .pandas import ToDictMixin
 from .pandas import ToPandasMixin
 
@@ -74,10 +76,17 @@ class UnitState(Displayable, ToPandasMixin):
         return Description(title="UnitState", compact=compact)
 
 
-@dataclass(repr=False)
+@dataclass(init=False, eq=False, repr=False)
 class StateSpecification(Displayable, ToDictMixin, ToPandasMixin):
     """The state of a purview that a mechanism or system maximally specifies
     in one direction, together with its intrinsic specification.
+
+    A specification is immutable: assigning to any of its fields raises
+    :class:`dataclasses.FrozenInstanceError`. Two pieces of bookkeeping that
+    take no part in equality or hashing are attached after construction:
+    the tie family (:meth:`set_ties`) and the display labels
+    (:attr:`node_labels`, which can be set once on a specification built
+    without labels).
 
     Attributes
     ----------
@@ -123,28 +132,77 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin):
     # hashing, to_dict, and serialization by the leading-underscore convention.
     _node_labels: Any = None
 
-    def __post_init__(self):
-        if not isinstance(self.intrinsic_specification, DistanceResult):
-            self.intrinsic_specification = float(self.intrinsic_specification)
-        if self.runner_up_intrinsic_specification is not None and not isinstance(
-            self.runner_up_intrinsic_specification, DistanceResult
+    def __init__(
+        self,
+        direction: Direction,
+        purview: tuple[int, ...],
+        state: tuple[int, ...],
+        intrinsic_specification: float | DistanceResult,
+        repertoire: ArrayLike,
+        unconstrained_repertoire: ArrayLike,
+        _ties: tuple[StateSpecification, ...] = (),
+        runner_up_state: tuple[int, ...] | None = None,
+        runner_up_intrinsic_specification: float | DistanceResult | None = None,
+        _node_labels: Any = None,
+    ) -> None:
+        if not isinstance(intrinsic_specification, DistanceResult):
+            intrinsic_specification = float(intrinsic_specification)
+        if runner_up_intrinsic_specification is not None and not isinstance(
+            runner_up_intrinsic_specification, DistanceResult
         ):
-            self.runner_up_intrinsic_specification = float(
-                self.runner_up_intrinsic_specification
-            )
+            runner_up_intrinsic_specification = float(runner_up_intrinsic_specification)
+        set_fields(
+            self,
+            direction=direction,
+            purview=purview,
+            state=state,
+            intrinsic_specification=intrinsic_specification,
+            repertoire=repertoire,
+            unconstrained_repertoire=unconstrained_repertoire,
+            _ties=_ties,
+            runner_up_state=runner_up_state,
+            runner_up_intrinsic_specification=runner_up_intrinsic_specification,
+            _node_labels=_node_labels,
+        )
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "node_labels":
+            # Display labels are attached by the layer that knows them, after
+            # the label-free kernel has built the specification.
+            if self._node_labels is not None and value is not self._node_labels:
+                raise FrozenInstanceError(
+                    "cannot assign to field 'node_labels': this "
+                    "StateSpecification already has node labels"
+                )
+            set_fields(self, _node_labels=value)
+            return
+        raise FrozenInstanceError(
+            f"cannot assign to field {name!r}: StateSpecification is immutable"
+        )
+
+    def __delattr__(self, name: str) -> None:
+        raise FrozenInstanceError(
+            f"cannot delete field {name!r}: StateSpecification is immutable"
+        )
 
     def set_ties(self, ties: Iterable[StateSpecification]) -> None:
-        object.__setattr__(self, "_ties", tuple(ties))
+        """Record the family of states tied with this one (see :attr:`ties`)."""
+        set_fields(self, _ties=tuple(ties))
 
     @property
     def node_labels(self) -> Any:
         """The substrate node labels, if the labeled layer stamped them; else
-        ``None``. Display-only — the kernel builds this value without labels."""
+        ``None``. Display-only — the kernel builds this value without labels.
+
+        Assignable once, on a specification that has no labels yet; a
+        specification that has labels refuses other ones.
+        """
         return self._node_labels
 
     @node_labels.setter
     def node_labels(self, value: Any) -> None:
-        object.__setattr__(self, "_node_labels", value)
+        # Routed through ``__setattr__``, which holds the rule.
+        self.__setattr__("node_labels", value)
 
     @property
     def purview_label(self) -> Any:

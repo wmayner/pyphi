@@ -571,3 +571,104 @@ def test_create_substrate_specs_build_the_numpy_substrate():
     )
     assert create_substrate(specs) == by_hand
     assert create_substrate({2: specs[2], 0: specs[0], 1: specs[1]}) == by_hand
+
+
+@pytest.mark.parametrize("dtype", [bool, int, float])
+def test_binary_cm_preserves_connectivity(dtype):
+    sub = Substrate(np.array([[0.5], [0.5]]), cm=np.array([[1]], dtype=dtype))
+    assert sub.cm.tolist() == [[1]]
+
+
+@pytest.mark.parametrize("value", [0.5, -1, 2, float("nan"), "1"])
+def test_nonbinary_cm_fails_before_conversion(value):
+    with pytest.raises(ValueError, match="binary"):
+        Substrate(np.array([[0.5], [0.5]]), cm=[[value]])
+
+
+@pytest.mark.parametrize(
+    "route",
+    [
+        Substrate,
+        Substrate.from_factored,
+        lambda tpm, **kw: Substrate(marginals=tpm, **kw),
+    ],
+)
+def test_factored_routes_keep_alphabets_and_independent_display_labels(route):
+    original = Substrate(
+        np.array([[0.2], [0.8]]), state_space=("off", "on"), node_labels=("X",)
+    )
+    inherited = route(original.tpm)
+    renamed = route(original.tpm, node_labels=("Y",))
+    assert inherited.state_space == renamed.state_space == (("off", "on"),)
+    assert tuple(inherited.node_labels) == original.tpm.node_labels == ("X",)
+    assert tuple(renamed.node_labels) == renamed.tpm.node_labels == ("Y",)
+    assert list(renamed.tpm.to_pandas().columns) == ["Y"]
+    assert list(original.tpm.to_pandas().columns) == ["X"]
+
+
+def test_lesion_averages_only_specified_inputs_and_clamp_replaces_output():
+    # A binary unit and a ternary unit both depend on both previous states.
+    from pyphi.core.tpm import FactoredTPM
+
+    a = np.array([[0.15, 0.2, 0.35], [0.6, 0.8, 0.9]])
+    b = np.array(
+        [
+            [[0.2, 0.3, 0.5], [0.1, 0.5, 0.4], [0.6, 0.2, 0.2]],
+            [[0.1, 0.7, 0.2], [0.6, 0.3, 0.1], [0.3, 0.3, 0.4]],
+        ]
+    )
+    sub = Substrate(
+        FactoredTPM(
+            [np.stack([1 - a, a], axis=-1), b],
+            state_space=(("off", "on"), (-1, 0, 1)),
+            node_labels=("A", "B"),
+        )
+    )
+    lesion = sub.lesion([("B", 0)])
+    assert lesion == sub.lesion((1,), ("A",))
+    assert lesion == sub.lesion(sources=("B",), targets=(0,))
+    assert lesion.tpm.parents(0) == (0,)
+    np.testing.assert_allclose(
+        lesion.tpm.compact_factor(0), sub.tpm.compact_factor(0).mean(axis=1)
+    )
+    np.testing.assert_array_equal(lesion.tpm.compact_factor(1), b)
+    assert lesion.cm.tolist() == [[1, 1], [0, 1]]
+    both = sub.lesion(("A", 1), ("B",))
+    np.testing.assert_allclose(both.tpm.compact_factor(1), b.mean(axis=(0, 1)))
+    np.testing.assert_array_equal(
+        both.tpm.compact_factor(1), sub.tpm.marginalize_out((0, 1)).compact_factor(1)
+    )
+    clamped = lesion.intervene({"B": -1})
+    assert clamped.tpm.parents(1) == ()
+    assert clamped.cm.tolist() == [[1, 0], [0, 0]]
+    for current in pyphi.utils.all_states((2, 3)):
+        np.testing.assert_array_equal(clamped.tpm.row(current)[1], [1, 0, 0])
+        np.testing.assert_array_equal(
+            clamped.tpm.row(current)[0], lesion.tpm.row(current)[0]
+        )
+    assert sub.cm.tolist() == [[1, 1], [1, 1]]
+    np.testing.assert_array_equal(sub.tpm.compact_factor(1), b)
+    assert clamped.tpm.node_labels == sub.tpm.node_labels
+    assert clamped.state_space == sub.state_space
+    assert clamped.intervene({1: 1}).tpm.compact_factor(1).tolist() == [0, 0, 1]
+
+
+def test_intervention_matches_dynamics_with_a_fixed_clamp():
+    # A copies B and B copies A. Clamping A to "on" changes B on the next step.
+    from pyphi.dynamics import simulate
+
+    sub = Substrate(
+        np.array([[0, 0], [0, 1], [1, 0], [1, 1]]), node_labels="AB", state_space=(1, 2)
+    )
+    clamp = sub.intervene({"A": 2})
+    opts = {"initial_state": (1, 0), "timesteps": 5, "seed": 13}
+    assert simulate(clamp.joint_tpm(), **opts) == simulate(
+        sub.joint_tpm(), clamp={0: 1}, **opts
+    )
+    assert clamp.cm.tolist() == [[0, 1], [0, 1]]
+    with pytest.raises(ValueError, match="state labels"):
+        sub.intervene({0: 0})
+    with pytest.raises(ValueError, match="more than once"):
+        sub.inactivate({0: 1, "A": 2})
+    with pytest.raises(ValueError, match="unknown node"):
+        sub.lesion([("Q", "B")])

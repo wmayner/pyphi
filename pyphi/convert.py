@@ -223,14 +223,6 @@ def to_multidimensional(tpm):
     return tpm.reshape([2] * n_prev + [n_next], order="F").astype(float)
 
 
-def sbs_to_multidimensional(tpm):
-    if not tpm.ndim == 2:
-        raise ValueError("tpm must be 2-dimensional")
-    num_prev_nodes = assume_integer(log2(tpm.shape[0]))
-    num_next_nodes = assume_integer(log2(tpm.shape[1]))
-    return tpm.reshape([2] * num_prev_nodes + [2] * num_next_nodes, order="F")
-
-
 def to_2dimensional(tpm):
     """Reshape a state-by-node TPM to the 2-dimensional form.
 

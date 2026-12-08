@@ -56,7 +56,6 @@ __all__ = [
     "events",
     "extrinsic_events",
     "nexus",
-    "nice_true_ces",
     "sia",
     "transitions",
     "true_ces",
@@ -161,8 +160,8 @@ class TransitionSystem(Serializable):
     The underlying System is pinned to ``background_conditioning =
     "CONDITION_CURRENT_STATE"`` with ``background_state = before_state``,
     so the background units are held at their before-state values in both
-    directions. Actual causation's background rule is
-    ``ActualCausationConfig.background_scheme``, not the IIT-formalism
+    directions. Actual causation has one background rule, which is not
+    configurable and is independent of the IIT-formalism
     ``background_conditioning`` option, so the pin keeps AC results
     identical regardless of that option's value.
 
@@ -430,6 +429,22 @@ class TransitionSystem(Serializable):
         **kw: Any,
     ) -> Any:
         raise NotImplementedError("Use Transition.find_mip / Transition.repertoire.")
+
+    @classmethod
+    def from_indices(cls, *args: Any, **kw: Any) -> Any:
+        raise NotImplementedError(
+            "TransitionSystem is constructed from before_state and after_state."
+        )
+
+    def inactivate(self, *args: Any, **kw: Any) -> Any:
+        raise NotImplementedError(
+            "Inactivate the underlying Substrate before constructing a Transition."
+        )
+
+    def plot(self, *args: Any, **kw: Any) -> Any:
+        raise NotImplementedError(
+            "TransitionSystem has no IIT SIA repertoire plot; use Transition methods."
+        )
 
 
 @dataclass(frozen=True, eq=False)
@@ -1141,41 +1156,6 @@ def causal_nexus(
 # =============================================================================
 # True Causes
 # =============================================================================
-
-
-# TODO: move this to __str__
-def nice_true_ces(tc):
-    """Format a true :class:`~pyphi.models.distinctions.Distinctions`."""
-    cause_list = []
-    next_list = []
-    cause = "<--"
-    effect = "-->"
-    for event in tc:
-        if event.direction == Direction.CAUSE:
-            cause_list.append(
-                [
-                    f"{round(event.alpha, 4):.4f}",
-                    event.mechanism,
-                    cause,
-                    event.purview,
-                ]
-            )
-        elif event.direction == Direction.EFFECT:
-            next_list.append(
-                [
-                    f"{round(event.alpha, 4):.4f}",
-                    event.mechanism,
-                    effect,
-                    event.purview,
-                ]
-            )
-        else:
-            validate.direction(event.direction)
-
-    true_list = [
-        (cause_list[event], next_list[event]) for event in range(len(cause_list))
-    ]
-    return true_list
 
 
 def _actual_causes(substrate, previous_state, current_state, nodes, mechanisms=None):

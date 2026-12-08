@@ -31,11 +31,15 @@ For results computed under an earlier version of IIT (see
 from __future__ import annotations
 
 from collections.abc import Iterable
+from collections.abc import Iterator
 from dataclasses import dataclass
 from dataclasses import field
 from typing import TYPE_CHECKING
 from typing import Any
 
+import numpy as np
+
+from pyphi import numerics
 from pyphi.display import FULL
 from pyphi.display import PROVENANCE
 from pyphi.display import Description
@@ -61,6 +65,56 @@ from .pandas import ToPandasMixin
 if TYPE_CHECKING:
     from pyphi.relations import Relations
 
+    from .distinction import Distinction
+
+
+def _same_relations(a: Relations, b: Relations, seeds: Iterable | None = None) -> bool:
+    """Return whether two relation collections hold the same relations.
+
+    The form in which the relations are stored does not matter: a closed-form
+    :class:`~pyphi.relations.AnalyticalRelations` equals the enumerated
+    :class:`~pyphi.relations.ConcreteRelations` over the same distinctions.
+
+    Parameters
+    ----------
+    a, b : Relations
+        The collections to compare.
+    seeds : Iterable, optional
+        For the relations of a Φ-fold, its seed distinctions: every relation
+        must then bind at least one of them.
+
+    Notes
+    -----
+    A closed-form collection is the complete set of relations among its
+    distinctions (or, for a fold, of those incident to the seeds). An
+    enumerated collection equals it exactly when its relations are drawn
+    from that set and there are as many of them, which is decided here
+    without enumerating the closed-form side: the relata of each enumerated
+    relation belong to the distinctions (and bind a seed), the counts agree,
+    and so do the summed φ, which rules out a member that is not a relation.
+    """
+    from pyphi.relations import AnalyticalRelations
+    from pyphi.relations import ConcreteRelations
+
+    analytical, concrete = (a, b) if isinstance(a, AnalyticalRelations) else (b, a)
+    if (
+        type(a) is type(b)
+        or not isinstance(analytical, AnalyticalRelations)
+        or not isinstance(concrete, ConcreteRelations)
+    ):
+        return a == b
+    if analytical.num_relations() != concrete.num_relations() or not numerics.eq(
+        float(analytical.sum_phi()), float(concrete.sum_phi())
+    ):
+        return False
+    universe = set(analytical.distinctions)
+    seed_set = None if seeds is None else set(seeds)
+    return all(
+        universe.issuperset(relation)
+        and (seed_set is None or not seed_set.isdisjoint(relation))
+        for relation in concrete
+    )
+
 
 @dataclass(frozen=True, eq=False, repr=False)
 class CauseEffectStructure(
@@ -72,6 +126,33 @@ class CauseEffectStructure(
     :attr:`sia`: the system integrated information value via ``ps.sia.phi``,
     the system partition via ``ps.sia.partition``, and the specified system
     state via ``ps.sia.system_state``.
+
+    A structure is also a container of its distinctions. ``len(ces)`` is
+    their number and iterating yields them. Indexing with an integer or a
+    slice is positional (``ces[0]``, ``ces[:2]``); indexing with a mechanism,
+    given as unit labels or unit indices, returns the distinction that
+    mechanism specifies (``ces["A"]``, ``ces["A", "B"]``, ``ces[(0, 1)]``)
+    and raises :class:`KeyError` when it specifies none. A single unit given
+    by index is written as a one-element tuple, ``ces[(0,)]``, since a bare
+    integer is a position. :meth:`get` and ``in`` take a mechanism the same
+    way.
+
+    Notes
+    -----
+    A structure is truthy when it has at least one distinction, whatever its
+    system integrated information: a reducible system (φₛ = 0) still
+    specifies a cause-effect structure. Test ``ces.sia`` for irreducibility.
+
+    Structures are ordered by the system integrated information of
+    :attr:`sia` (φₛ; Φ for a structure computed under IIT 3.0), the quantity
+    by which complexes are selected, and not by the structure integrated
+    information :attr:`big_phi`.
+
+    Two structures are equal when their system analyses, distinctions and
+    relations are equal. The form in which the relations are stored is not
+    part of the value: a structure computed with
+    ``relation_computation="ANALYTICAL"`` equals the same structure computed
+    with ``"CONCRETE"``.
     """
 
     sia: Any  # SystemIrreducibilityAnalysis of the formalism that computed it
@@ -91,10 +172,159 @@ class CauseEffectStructure(
             object.__setattr__(self, "provenance", Provenance.capture())
 
     @property
-    def components(self) -> Iterable[Any]:
+    def components(self) -> Iterator[Any]:
+        """Every component of the structure: each distinction, then each
+        relation.
+
+        Notes
+        -----
+        Relations held in closed form
+        (``relation_computation="ANALYTICAL"``, the default) are enumerated
+        for this, with
+        :meth:`~pyphi.relations.AnalyticalRelations.materialize`. Their
+        number grows exponentially with the number of distinctions, so
+        check ``relations.num_relations()`` before iterating a large
+        structure.
+        """
+        from pyphi.relations import AnalyticalRelations
+
         yield from self.distinctions
-        # Relations is not iterable in base class but subclasses (ConcreteRelations) are
-        yield from list(self.relations)  # pyright: ignore[reportArgumentType]
+        relations: Any = self.relations
+        if isinstance(relations, AnalyticalRelations):
+            relations = relations.materialize()
+        yield from relations
+
+    def _unit_labels(self) -> Any:
+        """The node labels of the structure's units, or ``None``."""
+        labels = getattr(self.sia, "node_labels", None)
+        if labels is None and len(self.distinctions):
+            labels = getattr(self.distinctions[0], "node_labels", None)
+        return labels
+
+    def _mechanism_indices(self, mechanism: Any) -> tuple[int, ...]:
+        """Return a mechanism, given as unit labels or indices, as its sorted
+        index tuple.
+
+        A string is a single unit label. Labels and indices are converted by
+        :meth:`pyphi.labels.NodeLabels.coerce_to_indices`, the conversion
+        every unit argument in the library goes through.
+
+        Raises
+        ------
+        TypeError
+            If ``mechanism`` is not a label or a sequence of units.
+        ValueError
+            If it names an unknown unit, or names a unit by label when the
+            structure has no node labels.
+        """
+        if isinstance(mechanism, str):
+            mechanism = (mechanism,)
+        elif isinstance(mechanism, (int, np.integer)) or not isinstance(
+            mechanism, Iterable
+        ):
+            raise TypeError(
+                f"a mechanism is a unit label or a sequence of unit labels or "
+                f"indices, such as 'A', ('A', 'B') or (0, 1); got {mechanism!r}"
+            )
+        units = tuple(mechanism)
+        labels = self._unit_labels()
+        if labels is not None:
+            return tuple(labels.coerce_to_indices(units))
+        if not all(
+            isinstance(unit, (int, np.integer)) and not isinstance(unit, bool)
+            for unit in units
+        ):
+            raise ValueError(
+                f"this cause-effect structure has no node labels; give the "
+                f"mechanism as unit indices, not {units!r}"
+            )
+        return tuple(sorted(int(unit) for unit in units))
+
+    def _by_mechanism(self) -> dict[tuple[int, ...], Distinction]:
+        return {tuple(d.mechanism): d for d in self.distinctions}
+
+    def __len__(self) -> int:
+        return len(self.distinctions)
+
+    def __iter__(self) -> Iterator[Distinction]:
+        return iter(self.distinctions)
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, (slice, int, np.integer)) and not isinstance(key, bool):
+            return self.distinctions[key]
+        try:
+            mechanism = self._mechanism_indices(key)
+        except ValueError as error:
+            raise KeyError(self._not_a_member(key, error)) from None
+        try:
+            return self._by_mechanism()[mechanism]
+        except KeyError:
+            raise KeyError(self._not_a_member(mechanism)) from None
+
+    def get(self, mechanism: Any, default: Any = None) -> Any:
+        """Return the distinction specified by ``mechanism``, or ``default``.
+
+        Parameters
+        ----------
+        mechanism : str or Sequence[str or int]
+            The mechanism, as unit labels or unit indices.
+        default : Any, optional
+            Returned when the mechanism specifies no distinction in this
+            structure, including when it names no unit of the structure.
+
+        Returns
+        -------
+        Distinction or Any
+            The distinction, or ``default``.
+        """
+        try:
+            return self._by_mechanism().get(self._mechanism_indices(mechanism), default)
+        except ValueError:
+            return default
+
+    def __contains__(self, item: object) -> bool:
+        from .distinction import Distinction
+
+        if isinstance(item, Distinction):
+            return item in self.distinctions
+        try:
+            return self._mechanism_indices(item) in self._by_mechanism()
+        except (TypeError, ValueError):
+            return False
+
+    def _not_a_member(self, mechanism: Any, error: ValueError | None = None) -> str:
+        """The message for a mechanism that has no distinction here.
+
+        ``mechanism`` is a sorted index tuple, or, with ``error``, the
+        argument whose units could not be resolved.
+        """
+        if error is not None:
+            return f"mechanism {mechanism!r} not in this cause-effect structure: {error}"
+        labels = self._unit_labels()
+        shown = str(mechanism)
+        if labels is not None:
+            shown += " (" + ", ".join(labels.coerce_to_labels(mechanism)) + ")"
+        return (
+            f"mechanism {shown} not in this cause-effect structure: it specifies "
+            f"no distinction"
+        )
+
+    def plot(self, **kwargs: Any) -> Any:
+        """Plot this structure with :func:`pyphi.visualize.plot_ces`.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Passed to :func:`pyphi.visualize.plot_ces`.
+
+        Returns
+        -------
+        Any
+            The figure that :func:`pyphi.visualize.plot_ces` returns.
+        """
+        from pyphi.visualize import plot_ces
+
+        return plot_ces(self, **kwargs)
 
     @property
     def relation_closed(self) -> bool:
@@ -110,10 +340,14 @@ class CauseEffectStructure(
         return self.sia.phi
 
     def __hash__(self) -> int:
-        return hash((self.sia, self.distinctions, self.relations))
+        # The relations are a function of the distinctions, and equality does
+        # not depend on the form in which they are stored, so they are left
+        # out of the hash.
+        return hash((self.sia, self.distinctions))
 
     def __bool__(self) -> bool:
-        return bool(self.sia)
+        """Whether the structure has at least one distinction."""
+        return len(self.distinctions) > 0
 
     def __eq__(self, other: object) -> bool:
         # Exact-type equality: a view (InducedSubstructure, PhiFold) is not
@@ -127,7 +361,11 @@ class CauseEffectStructure(
             return False
         if self.distinctions != other.distinctions:
             return False
-        return self.relations == other.relations
+        return _same_relations(
+            self.relations,
+            other.relations,
+            seeds=None if self.relation_closed else self.distinctions,
+        )
 
     def _to_pandas(self):
         return self.distinctions.to_pandas()
@@ -233,23 +471,28 @@ class CauseEffectStructure(
         return self.sum_phi_distinctions + self.sum_phi_relations
 
     def _resolve_members(self, items) -> list:
-        """Resolve an iterable of distinctions or mechanism index-tuples to
-        this structure's own distinction objects, raising ``ValueError`` for
-        mechanisms not in the structure."""
+        """Resolve an iterable of distinctions or mechanisms to this
+        structure's own distinction objects.
+
+        A mechanism is given as unit labels or unit indices (see
+        :meth:`_mechanism_indices`). Raises ``ValueError`` for a mechanism
+        that specifies no distinction in the structure, and for one that
+        names an unknown unit.
+        """
         from .distinction import Distinction
 
-        by_mechanism = {tuple(d.mechanism): d for d in self.distinctions}
+        by_mechanism = self._by_mechanism()
         members = []
         for item in items:
-            mechanism = (
-                tuple(item.mechanism)  # pyright: ignore[reportArgumentType]  # Distinction.mechanism is an index tuple
-                if isinstance(item, Distinction)
-                else tuple(item)
-            )
+            if isinstance(item, Distinction):
+                mechanism = tuple(item.mechanism)  # pyright: ignore[reportArgumentType]  # Distinction.mechanism is an index tuple
+            else:
+                try:
+                    mechanism = self._mechanism_indices(item)
+                except ValueError as error:
+                    raise ValueError(self._not_a_member(item, error)) from None
             if mechanism not in by_mechanism:
-                raise ValueError(
-                    f"mechanism {mechanism} not in this cause-effect structure"
-                )
+                raise ValueError(self._not_a_member(mechanism))
             members.append(by_mechanism[mechanism])
         return members
 
@@ -257,9 +500,10 @@ class CauseEffectStructure(
         """Return the Φ-fold seeded by the given distinctions.
 
         ``distinctions`` is an iterable of :class:`Distinction` objects or
-        mechanism index-tuples drawn from this structure. The fold contains
-        those distinctions and every relation incident to at least one of
-        them.
+        mechanisms drawn from this structure, each mechanism given as unit
+        labels or unit indices (``("A", "B")``, ``"A"`` or ``(0, 1)``). The
+        fold contains those distinctions and every relation incident to at
+        least one of them.
         """
         from pyphi.relations import AnalyticalRelations
         from pyphi.relations import ConcreteRelations
@@ -333,8 +577,10 @@ class CauseEffectStructure(
         them.
 
         ``distinctions`` is an iterable of :class:`Distinction` objects or
-        mechanism index-tuples drawn from this structure. Because a
-        relation's φ depends only on its relata, the induced relation set
+        mechanisms drawn from this structure, each mechanism given as unit
+        labels or unit indices (``("A", "B")``, ``"A"`` or ``(0, 1)``).
+        Because a relation's φ depends only on its relata, the induced
+        relation set
         equals what computing relations over the subset from scratch would
         produce. The result is relation-closed (no dangling relata), so it
         can be displayed, aggregated, and projected as a self-contained
@@ -491,14 +737,45 @@ class CauseEffectStructure(
         return tuple(changes)
 
     def diff(self, other) -> ResultDiff:
-        """Structured delta from this cause-effect structure to ``other``."""
+        """Structured delta from this cause-effect structure to ``other``.
+
+        Under IIT 4.0 a structure has two integrated-information values and
+        the delta reports both under their own names: ``delta_big_phi`` is
+        the change in structure integrated information Φ, which the subject
+        line states, and ``delta_phi`` is the change in system integrated
+        information φₛ. Under IIT 3.0, which has a single system-level Φ,
+        ``delta_phi`` is the change in that Φ and ``delta_big_phi`` is
+        ``None``.
+
+        Raises
+        ------
+        TypeError
+            If ``other`` is not a cause-effect structure, or if one
+            structure was computed under IIT 3.0 and the other under
+            IIT 4.0, whose Φ are different quantities.
+        """
         if not isinstance(other, CauseEffectStructure):
             raise TypeError(
                 f"cannot diff {type(self).__name__} against {type(other).__name__}"
             )
+        mine = system_phi_label(self.config)
+        theirs = system_phi_label(other.config)
+        if mine != theirs:
+            raise TypeError(
+                "cannot diff a cause-effect structure computed under IIT 3.0 "
+                "against one computed under IIT 4.0: their Φ are different "
+                "quantities"
+            )
         common = _diff_common(self.sia, other.sia)
+        if mine == "Φ":
+            # IIT 3.0: Φ is the system-level value on the SIA.
+            delta_big_phi = None
+            headline = common["delta_phi"]
+        else:
+            delta_big_phi = float(other.big_phi) - float(self.big_phi)
+            headline = delta_big_phi
         return ResultDiff(
-            subject=f"ΔΦ = {format_value(common['delta_phi'])}",
+            subject=f"ΔΦ = {format_value(headline)}",
             level="system",
             delta_phi=common["delta_phi"],
             mip_changed=common["mip_changed"],
@@ -507,6 +784,8 @@ class CauseEffectStructure(
                 self.config.diff(other.config) if self.config and other.config else {}
             ),
             substrate_note=common["substrate_note"],
+            delta_big_phi=delta_big_phi,
+            delta_phi_label=f"Δ{mine}",
         )
 
 

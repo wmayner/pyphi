@@ -34,6 +34,11 @@ returns a message for a combination that is wrong, and raises
 nothing is registered under (a misspelt measure, scheme or strategy), which no
 other option can fix.
 
+An option whose value names an entry of a registry is checked here as well,
+not in its dataclass: the registries live in modules that import
+:mod:`pyphi.conf`, and reading them at the time of the write means that an
+entry a user registers after import can be selected.
+
 Notes
 -----
 The intrinsic-information requirement (Eq. 23) is keyed on the system
@@ -67,6 +72,7 @@ unconstrained.
 from __future__ import annotations
 
 import difflib
+import importlib
 from collections.abc import Callable
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -123,17 +129,19 @@ _FORMALISM_UNAVAILABLE = object()
 def _active_formalism(version: str) -> Any:
     """Return the formalism instance for ``version``.
 
-    Returns ``None`` if ``version`` is unregistered, or
-    :data:`_FORMALISM_UNAVAILABLE` if the formalism registry can't be imported
-    yet (the bootstrap window; see :data:`_FORMALISM_UNAVAILABLE`). Imported
-    lazily: ``pyphi.formalism`` depends on ``pyphi.conf``, so a module-level
-    import would be circular.
+    Returns ``None`` if ``version`` is unregistered (which includes a value
+    that is not a string), or :data:`_FORMALISM_UNAVAILABLE` if the formalism
+    registry can't be imported yet (the bootstrap window; see
+    :data:`_FORMALISM_UNAVAILABLE`). Imported lazily: ``pyphi.formalism``
+    depends on ``pyphi.conf``, so a module-level import would be circular.
     """
     try:
         from pyphi.formalism.base import FORMALISM_REGISTRY
     except ImportError:
         return _FORMALISM_UNAVAILABLE
 
+    if not isinstance(version, str):
+        return None
     try:
         return FORMALISM_REGISTRY[version]
     except KeyError:
@@ -326,6 +334,19 @@ def _measure_compatible_with_version(config: Any) -> str | None:
             f"{sorted(FORMALISM_REGISTRY.store)}."
         )
     assert isinstance(compatible, frozenset)
+
+    # A value that is not a string names no measure. It is reported here
+    # because the membership tests below raise ``TypeError`` on an unhashable
+    # value (a list or a mapping, as a configuration file can supply).
+    for field_name in (
+        "mechanism_phi_measure",
+        "system_phi_measure",
+        "specification_measure",
+        "ces_measure",
+    ):
+        value = getattr(iit, field_name)
+        if not isinstance(value, str):
+            _require_registered_measure(field_name, value)
 
     formalism = _active_formalism(version)
     # A formalism may accept a measure for systems but not for mechanisms
@@ -536,6 +557,54 @@ def _tie_resolution_strategies_registered(config: Any) -> str | None:
                 "tie-resolution strategy",
                 component=True,
             )
+    return None
+
+
+# Options whose value names an entry of a registry that no formalism restricts:
+# (dotted option path, module holding the registry, registry attribute, what an
+# entry is called in the error message).
+_REGISTRY_KEYED_OPTIONS: tuple[tuple[str, str, str, str], ...] = (
+    (
+        "formalism.iit.distinction_phi_normalization",
+        "pyphi.models.state_specification",
+        "distinction_phi_normalizations",
+        "distinction φ normalization",
+    ),
+    (
+        "formalism.iit.relation_computation",
+        "pyphi.relations",
+        "relation_computations",
+        "relation computation",
+    ),
+    (
+        "formalism.actual_causation.partitioned_repertoire_scheme",
+        "pyphi.formalism.actual_causation.compute",
+        "partitioned_repertoire_schemes",
+        "partitioned-repertoire scheme",
+    ),
+)
+
+
+@register_constraint("registry_keyed_options_registered")
+def _registry_keyed_options_registered(config: Any) -> str | None:
+    """Each option in :data:`_REGISTRY_KEYED_OPTIONS` must name a registered
+    entry of its registry.
+
+    The registry is read when the option is checked, so an entry registered
+    after import (a normalization or scheme a user adds) is accepted. The
+    modules that hold the registries depend on :mod:`pyphi.conf` and are
+    imported lazily; a check whose module cannot be imported yet (the
+    bootstrap window) is skipped.
+    """
+    for path, module_name, registry_name, kind in _REGISTRY_KEYED_OPTIONS:
+        try:
+            registry = getattr(importlib.import_module(module_name), registry_name)
+        except (ImportError, AttributeError):
+            continue
+        value: Any = config
+        for part in path.split("."):
+            value = getattr(value, part)
+        _require_registered(path, value, set(registry), kind)
     return None
 
 

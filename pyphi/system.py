@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import hashlib
 import itertools
+from collections.abc import Iterable
+from collections.abc import Mapping
+from collections.abc import Sequence
 from dataclasses import KW_ONLY
 from dataclasses import InitVar
 from dataclasses import dataclass
@@ -48,7 +51,6 @@ from .core.tpm.marginalization import cause_marginal as _marginalize_cause
 
 if TYPE_CHECKING:
     from pyphi.types import NodeIndices
-    from pyphi.types import State
 
 
 def _given(**options: Any) -> dict[str, Any]:
@@ -164,6 +166,12 @@ _RENAMED_ATTRIBUTES = {
 class System(Displayable, ToPandasMixin, Serializable):
     """A substrate evaluated in a specific state over a node subset, with partition.
 
+    A state contains one value per substrate unit, in substrate order.
+    Integer state alphabets use their declared labels, including reordered
+    or nonzero-based alphabets. String alphabets accept labels or positional
+    indices. The stored ``state`` contains indices and can be passed directly
+    to another System. Use :meth:`from_indices` for a bare tuple of indices.
+
     The keyword-only ``subset`` argument gives the units of the candidate
     system, by index or label; ``None`` uses every unit of the substrate.
     The resolved units are the ``node_indices`` attribute.
@@ -190,16 +198,16 @@ class System(Displayable, ToPandasMixin, Serializable):
     """
 
     substrate: Substrate
-    state: State
+    state: tuple[Any, ...]
     _: KW_ONLY
-    subset: InitVar[NodeIndices | None] = None
+    subset: InitVar[Iterable[int | str] | None] = None
     partition: DirectedBipartition = field(default=None)  # type: ignore[assignment]
     external_indices: tuple[int, ...] = field(default=None)  # type: ignore[assignment]
     background_conditioning: str | None = field(default=None)
-    background_state: tuple[int, ...] | None = field(default=None)
+    background_state: tuple[Any, ...] | None = field(default=None)
     node_indices: NodeIndices = field(init=False)
 
-    def __post_init__(self, subset: NodeIndices | None) -> None:
+    def __post_init__(self, subset: Iterable[int | str] | None) -> None:
         substrate = self.substrate
         if not isinstance(substrate, Substrate):
             hint = (
@@ -214,7 +222,6 @@ class System(Displayable, ToPandasMixin, Serializable):
         # Coerce label-states to integer indices before value validation.
         coerced = _coerce_state_to_indices(self.state, substrate.state_space)
         object.__setattr__(self, "state", coerced)
-        validate.node_states(self.state, substrate.factored_tpm.alphabet_sizes)
         if subset is None:
             object.__setattr__(self, "node_indices", tuple(range(substrate.size)))
         else:
@@ -271,12 +278,57 @@ class System(Displayable, ToPandasMixin, Serializable):
             coerced_bg = _coerce_state_to_indices(
                 self.background_state, substrate.state_space
             )
-            validate.node_states(coerced_bg, substrate.factored_tpm.alphabet_sizes)
             object.__setattr__(self, "background_state", coerced_bg)
         from pyphi.conf import config as _config
 
         if _config.infrastructure.validate_system_states:
             self._validate_state_reachable()
+
+    @classmethod
+    def from_indices(
+        cls,
+        substrate: Substrate,
+        state: Sequence[int],
+        *,
+        background_state: Sequence[int] | None = None,
+        **kwargs: Any,
+    ) -> System:
+        """Build a system from positional state and background-state indices."""
+        return cls(
+            substrate,
+            substrate.state_from_indices(state),
+            background_state=(
+                None
+                if background_state is None
+                else substrate.state_from_indices(background_state)
+            ),
+            **kwargs,
+        )
+
+    def inactivate(self, fixed: Mapping[int | str, Any]) -> System:
+        """Evaluate this system's state and subset on the inactivated substrate.
+
+        The fixed input values follow :meth:`Substrate.inactivate`. The
+        resulting system undergoes the usual state reachability check.
+        """
+        return replace(self, substrate=self.substrate.inactivate(fixed))
+
+    def plot(self, sia: Any = None, **kwargs: Any) -> Any:
+        """Plot the system's repertoires alongside those under its minimum partition.
+
+        An optional precomputed SIA avoids repeating the partition search.
+        Additional options are passed to :func:`pyphi.visualize.plot_repertoires`.
+        """
+        from pyphi.conf import config
+        from pyphi.visualize import plot_repertoires
+
+        if sia is None:
+            return plot_repertoires(self, self.sia(), **kwargs)
+        self._check_precomputed(sia=sia)
+        if sia.config is not None:
+            with config.override(**sia.config.as_overrides()):
+                return plot_repertoires(self, sia, **kwargs)
+        return plot_repertoires(self, sia, **kwargs)
 
     def _validate_state_reachable(self) -> None:
         """Raise if the state is unreachable under this system's dynamics, and
@@ -887,26 +939,25 @@ class System(Displayable, ToPandasMixin, Serializable):
         from pyphi.core import repertoire_algebra as ra
 
         return ra.expand_repertoire(
-            self, direction, repertoire_array, new_purview=new_purview
+            self,
+            direction,
+            repertoire_array,
+            new_purview=None if new_purview is None else self._coerce_units(new_purview),
         )
 
     def expand_cause_repertoire(
         self, repertoire_array: Any, *, new_purview: Any | None = None
     ) -> Any:
-        from pyphi.core import repertoire_algebra as ra
+        from pyphi.direction import Direction
 
-        return ra.expand_cause_repertoire(
-            self, repertoire_array, new_purview=new_purview
-        )
+        return self.expand_repertoire(Direction.CAUSE, repertoire_array, new_purview)
 
     def expand_effect_repertoire(
         self, repertoire_array: Any, *, new_purview: Any | None = None
     ) -> Any:
-        from pyphi.core import repertoire_algebra as ra
+        from pyphi.direction import Direction
 
-        return ra.expand_effect_repertoire(
-            self, repertoire_array, new_purview=new_purview
-        )
+        return self.expand_repertoire(Direction.EFFECT, repertoire_array, new_purview)
 
     def forward_cause_repertoire(
         self, mechanism: Any, purview: Any, purview_state: Any | None = None
@@ -1203,9 +1254,10 @@ class System(Displayable, ToPandasMixin, Serializable):
             "specification_measure", specification_measure, resolve_mechanism_measure
         )
         if kwargs.get("states") is not None:
-            given = list(purview)
+            if not isinstance(purview, str):
+                purview = tuple(purview)
             kwargs["states"] = [
-                self._coerce_with_states(given, state)[1] for state in kwargs["states"]
+                self._coerce_with_states(purview, state)[1] for state in kwargs["states"]
             ]
         spec = ra.intrinsic_specification(
             self,
@@ -1668,9 +1720,7 @@ class System(Displayable, ToPandasMixin, Serializable):
     def _coerce_with_states(self, nodes: Any, *states: Any) -> tuple[Any, ...]:
         """Sorted node indices for ``nodes``, and each of ``states`` (given in
         the order of ``nodes``, or None) reordered to match them."""
-        if nodes is None:
-            return (self._coerce_units(nodes), *states)  # raises TypeError
-        if not isinstance(nodes, (tuple, list, np.ndarray)):
+        if nodes is not None and not isinstance(nodes, (tuple, list, np.ndarray, str)):
             nodes = tuple(nodes)  # an iterator would be consumed below
         units = self._coerce_units(nodes)
         for state in states:
@@ -1776,7 +1826,7 @@ class System(Displayable, ToPandasMixin, Serializable):
     def phi_max(self, mechanism: Any) -> float:
         from pyphi.formalism import phi_max as _phi_max
 
-        return _phi_max(self, mechanism)
+        return _phi_max(self, self._coerce_units(mechanism))
 
     def distinction(self, mechanism: Any) -> Any:
         from pyphi.formalism import distinction as _distinction
@@ -1799,18 +1849,27 @@ class System(Displayable, ToPandasMixin, Serializable):
         from pyphi.formalism import evaluate_partition as _evaluate_partition
 
         return _evaluate_partition(
-            self, direction, mechanism, purview, partition, **kwargs
+            self,
+            direction,
+            self._coerce_units(mechanism),
+            self._coerce_units(purview),
+            partition,
+            **kwargs,
         )
 
     def potential_purviews(self, direction: Any, mechanism: Any, **kwargs: Any) -> Any:
         from pyphi.core import repertoire_algebra as ra
 
-        return ra.potential_purviews(self, direction, mechanism, **kwargs)
+        if "purviews" in kwargs:
+            kwargs["purviews"] = self._coerce_purviews(kwargs["purviews"])
+        return ra.potential_purviews(
+            self, direction, self._coerce_units(mechanism), **kwargs
+        )
 
     def indices2nodes(self, indices: Any) -> Any:
         from pyphi.core import repertoire_algebra as ra
 
-        return ra.indices2nodes(self, indices)
+        return ra.indices2nodes(self, self.node_labels._ordered_indices(indices))
 
     # ---- cache surface + serialization ----
 

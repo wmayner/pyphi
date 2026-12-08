@@ -58,12 +58,16 @@ def _config_file_error(
     return type(error)(message)
 
 
+_USER_CONFIG_CHANGED: bool = False
+_default_snapshot = config.snapshot()
 try:
     config.load_yaml(PYPHI_USER_CONFIG_PATH)
 except FileNotFoundError:
     pass
 except ConfigurationError as error:
     raise _config_file_error(error) from None
+else:
+    _USER_CONFIG_CHANGED = config.snapshot() != _default_snapshot
 
 
 __all__ = [

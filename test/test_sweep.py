@@ -28,9 +28,9 @@ def test_sweep_over_states_shape_and_parity():
     assert len(result.results) == 6
     # parity: each row's phi == a direct recompute
     with config.override(**presets.iit4_2023):
-        for _, row in result.df.iterrows():
-            direct = System(substrate, row["state"]).sia().phi
-            assert math.isclose(row["phi"], float(direct))
+        for state, phi in zip(result.df.state, result.df.phi, strict=True):
+            direct = System(substrate, state).sia().phi
+            assert math.isclose(phi, float(direct))
 
 
 def test_sweep_explicit_unreachable_state_fails_loud():
@@ -318,7 +318,7 @@ def test_subset_column_holds_resolved_indices(tmp_path):
     result = sweep(
         _fig1a(),
         states=(1, 0, 0),
-        subsets=[("A", "B"), ("B", "A"), (1, 0), (0, 1, 2)],
+        subsets=[("A", "B"), (1, "A"), (1, 0), (0, 1, 2)],
         progress=False,
     )
     # Spellings of one system resolve to one cell.
@@ -368,7 +368,7 @@ def test_subsets_none_is_the_whole_system():
     ("subsets", "match"),
     [
         ([(0, 1), "full"], "valid only as the whole subsets value"),
-        (("A", 1), "not a mix"),
+        (("A", 0), "more than once"),
         ((True, False), "boolean"),
         ([(0, 5)], "out of range"),
     ],

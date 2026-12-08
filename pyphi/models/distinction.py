@@ -26,6 +26,8 @@ from .diff import _diff_common
 from .diff import _mip_changed
 from .explanation import Explanation
 from .explanation import binding_direction_finding
+from .frozen import Frozen
+from .frozen import set_fields
 from .pandas import ToDictFromExplicitAttrsMixin
 from .pandas import ToPandasMixin
 
@@ -39,15 +41,16 @@ _distinction_attributes = [
 ]
 
 
-# TODO: make mechanism a property
-# TODO: make phi a property
 class Distinction(
-    Displayable, cmp.OrderableByPhi, ToDictFromExplicitAttrsMixin, ToPandasMixin
+    Frozen, Displayable, cmp.OrderableByPhi, ToDictFromExplicitAttrsMixin, ToPandasMixin
 ):
     """The maximally irreducible cause and effect specified by a mechanism.
 
     These can be compared with the built-in Python comparison operators (``<``,
     ``>``, etc.). Comparison is by φ value (:meth:`order_by`).
+
+    A distinction is immutable: assigning to ``mechanism``, ``cause`` or
+    ``effect`` raises :class:`dataclasses.FrozenInstanceError`.
 
     Attributes
     ----------
@@ -61,17 +64,20 @@ class Distinction(
         distinction.
     """
 
+    # Declared here because the constructor writes them with ``set_fields``.
+    mechanism: Any
+    cause: Any
+    effect: Any
+
     def __init__(
         self,
         mechanism=None,
         cause=None,
         effect=None,
     ):
-        self.mechanism = mechanism
-        self.cause = cause
-        self.effect = effect
-        # Attach references to this object on the cause and effect
-        # TODO: document this
+        set_fields(self, mechanism=mechanism, cause=cause, effect=effect)
+        # The cause and effect each hold a reference back to the distinction
+        # they belong to.
         assert self.cause is not None
         assert self.effect is not None
         self.cause.parent = self

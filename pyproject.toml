@@ -51,7 +51,6 @@ dependencies = [
 # deployments):
 cluster = ["dask[distributed]>=2024.1.0", "dask-jobqueue>=0.8.0"]
 visualize = ["matplotlib", "networkx>=2.6.2", "plotly>=5.8.2", "seaborn"]
-caching = ["redis>=2.10.5"]
 # POT (Python Optimal Transport) provides the exact EMD backend (`ot.emd2`).
 # It replaces the now-deprecated `pyemd`; the two agree to machine epsilon on
 # PyPhi's Hamming-ground-metric EMD (binary and k-ary).

@@ -371,3 +371,372 @@ class TestRenamedFieldHint:
         RENAMED_FIELDS rather than only pointing at the migration guide."""
         with pytest.raises(ConfigurationError, match="memory_ceiling_bytes"):
             config.maximum_cache_memory_bytes = 0
+
+
+def _import_pyphi_in(directory):
+    """Run ``import pyphi`` in a fresh interpreter whose working directory is
+    ``directory``, with the welcome message and the agent note switched off."""
+    import os
+    import subprocess
+    import sys
+
+    return subprocess.run(
+        [sys.executable, "-c", "import pyphi"],
+        capture_output=True,
+        text=True,
+        cwd=directory,
+        env={**os.environ, "PYPHI_WELCOME_OFF": "1", "PYPHI_AGENT_NOTE_OFF": "1"},
+        timeout=120,
+        check=False,  # the tests assert on the return code
+    )
+
+
+NOTHING_TO_SET = [
+    pytest.param("", id="empty"),
+    pytest.param("\n   \n\n", id="whitespace"),
+    pytest.param("# precision: 6\n", id="comment"),
+    pytest.param("---\n", id="document-start"),
+    pytest.param("---\n# nothing here\n...\n", id="empty-document"),
+]
+
+
+class TestAFileThatSetsNothing:
+    """A config file with no content means that no option is overridden."""
+
+    @pytest.mark.parametrize("text", NOTHING_TO_SET)
+    def test_it_loads_and_changes_nothing(self, tmp_path, text):
+        from pyphi.conf._io import load_yaml
+
+        path = tmp_path / "config.yml"
+        path.write_text(text)
+        before = config.snapshot()
+        config.load_yaml(path)
+        assert config.snapshot() == before
+        assert load_yaml(path) == {}
+
+    @pytest.mark.parametrize("text", ["", "# precision: 6\n"], ids=["empty", "comment"])
+    def test_pyphi_imports_with_it_in_the_working_directory(self, tmp_path, text):
+        (tmp_path / "pyphi_config.yml").write_text(text)
+        result = _import_pyphi_in(tmp_path)
+        assert result.returncode == 0, result.stderr
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            pytest.param("", id="empty"),
+            pytest.param(
+                "formalism:\n  iit: {}\n  actual_causation: {}\n"
+                "infrastructure: {}\nnumerics: {}\n",
+                id="empty-sections",
+            ),
+            pytest.param("numerics:\n  precision: 13\n", id="default-value"),
+        ],
+    )
+    def test_a_file_that_changes_no_option_is_not_checked(
+        self, tmp_path, text, monkeypatch
+    ):
+        # Checking a configuration imports every module that holds a registry
+        # of option values, so it is skipped when the file changed nothing.
+        from pyphi.conf import constraints
+
+        def fail(_config):
+            raise AssertionError("the constraints were checked")
+
+        path = tmp_path / "config.yml"
+        path.write_text(text)
+        before = config.snapshot()
+        assert before.numerics.precision == 13
+        monkeypatch.setattr(constraints, "check_config_constraints", fail)
+        config.load_yaml(path)
+        assert config.snapshot() == before
+
+    def test_a_file_that_changes_an_option_is_checked(self, tmp_path, monkeypatch):
+        from pyphi.conf import constraints
+
+        calls = []
+        check = constraints.check_config_constraints
+
+        def record(checked):
+            calls.append(checked)
+            return check(checked)
+
+        path = tmp_path / "config.yml"
+        path.write_text("numerics:\n  precision: 6\n")
+        monkeypatch.setattr(constraints, "check_config_constraints", record)
+        with config.override():
+            config.load_yaml(path)
+            assert config.numerics.precision == 6
+        assert len(calls) >= 1
+
+    def test_a_file_that_sets_an_unregistered_name_is_rejected(self, tmp_path):
+        path = tmp_path / "config.yml"
+        path.write_text("formalism:\n  iit:\n    system_phi_measure: NOT_A_MEASURE\n")
+        before = config.snapshot()
+        with pytest.raises(ConfigurationError, match="NOT_A_MEASURE"):
+            config.load_yaml(path)
+        assert config.snapshot() == before
+
+
+def _assert_load_fails(path, *fragments) -> str:
+    """Assert that loading ``path`` raises a ``ConfigurationError`` whose
+    message names the file and contains each of ``fragments``, and that the
+    configuration is as it was. Returns the message."""
+    before = config.snapshot()
+    with pytest.raises(ConfigurationError) as raised:
+        config.load_yaml(path)
+    message = str(raised.value)
+    assert str(path) in message
+    assert "PosixPath" not in message
+    for fragment in fragments:
+        assert fragment in message
+    assert config.snapshot() == before
+    return message
+
+
+class TestAFileThatCannotBeApplied:
+    """Every way a config file can be wrong raises ``ConfigurationError``
+    naming the file, and leaves the configuration unchanged."""
+
+    @pytest.mark.parametrize(
+        ("text", "position", "problem"),
+        [
+            ("formalism: [unclosed\n", "(line 2, column 1)", "flow sequence"),
+            ("numerics:\n\tprecision: 6\n", "(line 2, column 1)", "'\\t'"),
+            ("numerics:\n  precision: *missing\n", "(line 2, column 14)", "alias"),
+            ("numerics:\n  precision: 6\n infrastructure:\n", "(line 3, column 2)", ""),
+        ],
+        ids=["unclosed-bracket", "tab-indent", "undefined-alias", "bad-indent"],
+    )
+    def test_a_yaml_syntax_error_names_the_line_and_column(
+        self, tmp_path, text, position, problem
+    ):
+        path = tmp_path / "config.yml"
+        path.write_text(text)
+        _assert_load_fails(path, "is not valid YAML", position, problem)
+
+    def test_a_character_yaml_forbids_is_a_syntax_error(self, tmp_path):
+        path = tmp_path / "config.yml"
+        path.write_text("numerics:\n  precision: \x01\n")
+        message = _assert_load_fails(path, "is not valid YAML", "#x0001")
+        assert "\n" not in message
+
+    def test_a_file_that_is_not_text(self, tmp_path):
+        path = tmp_path / "config.yml"
+        path.write_bytes(b"\xff\xfe\x00n")
+        _assert_load_fails(path, "is not UTF-8 text")
+
+    @pytest.mark.parametrize(
+        ("text", "option", "reason"),
+        [
+            ('numerics:\n  precision: "six"\n', "numerics.precision", "must be int"),
+            (
+                "infrastructure:\n  parallel_workers: many\n",
+                "infrastructure.parallel_workers",
+                "must be int",
+            ),
+            (
+                "formalism:\n  iit:\n    shortcircuit_sia: maybe\n",
+                "formalism.iit.shortcircuit_sia",
+                "must be bool",
+            ),
+        ],
+        ids=["precision", "parallel_workers", "shortcircuit_sia"],
+    )
+    def test_a_value_of_the_wrong_type_names_the_option(
+        self, tmp_path, text, option, reason
+    ):
+        path = tmp_path / "config.yml"
+        path.write_text(text)
+        _assert_load_fails(path, f"sets {option} to an invalid value", reason)
+
+    def test_a_valid_option_before_the_bad_one_is_not_applied(self, tmp_path):
+        path = tmp_path / "config.yml"
+        progress_bars = config.infrastructure.progress_bars
+        path.write_text(
+            f"infrastructure:\n  progress_bars: {str(not progress_bars).lower()}\n"
+            'numerics:\n  precision: "six"\n'
+        )
+        _assert_load_fails(path, "numerics.precision")
+        assert config.infrastructure.progress_bars is progress_bars
+
+    @pytest.mark.parametrize(
+        ("text", "parsed_type"),
+        [
+            ("- formalism\n- numerics\n", "list"),
+            ("precision 6\n", "str"),
+            ("6\n", "int"),
+        ],
+    )
+    def test_a_file_that_is_not_a_mapping(self, tmp_path, text, parsed_type):
+        path = tmp_path / "config.yml"
+        path.write_text(text)
+        _assert_load_fails(path, f"it parses to {parsed_type}")
+
+    @pytest.mark.parametrize(
+        ("text", "section"),
+        [
+            ("numerics:\n  1: 2\n", "'numerics'"),
+            ("formalism:\n  iit:\n    null: 2\n", "'formalism.iit'"),
+            ("formalism:\n  3: {}\n", "'formalism'"),
+        ],
+    )
+    def test_an_option_name_that_is_not_a_string(self, tmp_path, text, section):
+        path = tmp_path / "config.yml"
+        path.write_text(text)
+        _assert_load_fails(path, f"under {section}", "other than a string")
+
+    def test_a_layer_name_that_is_not_a_string(self, tmp_path):
+        path = tmp_path / "config.yml"
+        path.write_text("1: 2\ntrue: 3\n")
+        _assert_load_fails(path, "Unknown top-level YAML key(s)")
+
+    def test_a_path_object_and_a_string_path_give_the_same_message(self, tmp_path):
+        path = tmp_path / "config.yml"
+        path.write_text("formalism: [unclosed\n")
+        assert _assert_load_fails(path) == _assert_load_fails(str(path))
+
+    def test_a_missing_file_is_still_file_not_found(self, tmp_path):
+        with pytest.raises(FileNotFoundError):
+            config.load_yaml(tmp_path / "absent.yml")
+
+    @pytest.mark.parametrize(
+        ("text", "fragments"),
+        [
+            ("formalism: [unclosed\n", ["is not valid YAML", "(line 2, column 1)"]),
+            ('numerics:\n  precision: "six"\n', ["numerics.precision", "must be int"]),
+            ("- formalism\n", ["it parses to list"]),
+        ],
+        ids=["syntax-error", "wrong-type", "not-a-mapping"],
+    )
+    def test_importing_pyphi_reports_it_as_a_configuration_error(
+        self, tmp_path, text, fragments
+    ):
+        (tmp_path / "pyphi_config.yml").write_text(text)
+        result = _import_pyphi_in(tmp_path)
+        assert result.returncode != 0
+        last_line = result.stderr.strip().splitlines()[-1]
+        assert "ConfigurationError" in result.stderr
+        assert str((tmp_path / "pyphi_config.yml").resolve()) in result.stderr
+        for fragment in fragments:
+            assert fragment in result.stderr
+        # The error is the configuration error alone, not a chain that ends
+        # in the parser's or the dataclass's own exception.
+        assert "During handling of the above exception" not in result.stderr
+        assert "yaml." not in last_line
+
+
+class TestRemovedActualCausationOptions:
+    """``background_scheme`` and ``alpha_aggregation`` are not options, and a
+    file that still sets them under ``formalism.actual_causation`` loads."""
+
+    LEGACY = textwrap.dedent("""\
+        formalism:
+          actual_causation:
+            background_scheme: UNIFORM
+            alpha_aggregation: SUBTRACTIVE
+            alpha_measure: WPMI
+        """)
+
+    def test_a_file_that_sets_them_loads_and_applies_the_rest(self, tmp_path):
+        path = tmp_path / "config.yml"
+        path.write_text(self.LEGACY)
+        before = config.snapshot()
+        try:
+            config.load_yaml(path)
+            assert config.formalism.actual_causation.alpha_measure == "WPMI"
+            assert config.snapshot() == before.__class__(
+                formalism=before.formalism.__class__(
+                    iit=before.formalism.iit,
+                    actual_causation=before.formalism.actual_causation.__class__(
+                        alpha_measure="WPMI"
+                    ),
+                ),
+                infrastructure=before.infrastructure,
+                numerics=before.numerics,
+            )
+        finally:
+            config.install_snapshot(before)
+
+    @pytest.mark.parametrize("value", ["UNIFORM", "ANYTHING", 3, [1, 2], None])
+    def test_the_value_is_not_inspected(self, tmp_path, value):
+        import yaml
+
+        path = tmp_path / "config.yml"
+        path.write_text(
+            yaml.safe_dump(
+                {
+                    "formalism": {
+                        "actual_causation": {
+                            "background_scheme": value,
+                            "alpha_aggregation": value,
+                        }
+                    }
+                }
+            )
+        )
+        before = config.snapshot()
+        config.load_yaml(path)
+        assert config.snapshot() == before
+
+    def test_pyphi_imports_with_such_a_file_in_the_working_directory(self, tmp_path):
+        (tmp_path / "pyphi_config.yml").write_text(self.LEGACY)
+        result = _import_pyphi_in(tmp_path)
+        assert result.returncode == 0, result.stderr
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "formalism:\n  iit:\n    background_scheme: UNIFORM\n",
+            "infrastructure:\n  alpha_aggregation: SUBTRACTIVE\n",
+        ],
+    )
+    def test_they_are_dropped_only_where_they_used_to_be(self, tmp_path, text):
+        path = tmp_path / "config.yml"
+        path.write_text(text)
+        before = config.snapshot()
+        with pytest.raises(ConfigurationError, match="removed it"):
+            config.load_yaml(path)
+        assert config.snapshot() == before
+
+    def test_the_removed_names_are_registered_as_removed_and_are_not_fields(self):
+        from dataclasses import fields
+
+        from pyphi.conf import ActualCausationConfig
+        from pyphi.conf._field_routing import FIELD_TO_LAYER
+        from pyphi.conf._field_routing import REMOVED_FIELDS
+        from pyphi.conf.formalism import REMOVED_ACTUAL_CAUSATION_FIELDS
+
+        removed = set(REMOVED_ACTUAL_CAUSATION_FIELDS)
+        assert removed == {"background_scheme", "alpha_aggregation"}
+        assert removed <= set(REMOVED_FIELDS)
+        assert not removed & {field.name for field in fields(ActualCausationConfig)}
+        assert not removed & set(FIELD_TO_LAYER)
+
+    def test_a_written_file_does_not_contain_them(self, tmp_path):
+        import yaml
+
+        path = tmp_path / "config.yml"
+        config.to_yaml(path)
+        written = yaml.safe_load(path.read_text())
+        assert set(written["formalism"]["actual_causation"]) == {
+            "version",
+            "alpha_measure",
+            "mechanism_partition_scheme",
+            "partitioned_repertoire_scheme",
+        }
+        assert not [path for path in config if "background_scheme" in path]
+        assert not [path for path in config if "alpha_aggregation" in path]
+        before = config.snapshot()
+        config.load_yaml(path)
+        assert config.snapshot() == before
+
+    def test_a_saved_configuration_that_names_them_is_rebuilt(self):
+        from dataclasses import asdict
+
+        from pyphi.conf import ConfigSnapshot
+
+        snapshot = config.snapshot()
+        data = asdict(snapshot)
+        data["formalism"]["actual_causation"]["background_scheme"] = "UNIFORM"
+        data["formalism"]["actual_causation"]["alpha_aggregation"] = "SUBTRACTIVE"
+        assert ConfigSnapshot.from_builtins(data) == snapshot

@@ -272,7 +272,7 @@ def test_passing_an_array_where_a_substrate_goes_says_to_build_one():
 
 def test_node_labels_must_be_strings():
     with pytest.raises(ValueError, match="str"):
-        pyphi.Substrate(np.array([[0, 0], [0, 1], [1, 0], [1, 1]]), node_labels=range(2))
+        pyphi.Substrate(np.array([[0, 0], [0, 1], [1, 0], [1, 1]]), node_labels=range(2))  # pyright: ignore[reportArgumentType]
 
 
 def _write(path, data):
@@ -355,7 +355,7 @@ def test_a_malformed_state_says_what_a_state_is(state, error, message):
     ("subset", "error", "message"),
     [
         (0, TypeError, "sequence"),
-        ((0, "B"), ValueError, "all labels or all indices"),
+        ((0, "A"), ValueError, "more than once"),
         ((0, 0, 1), ValueError, "more than once"),
     ],
 )
@@ -368,7 +368,7 @@ def test_a_transition_given_string_states_says_what_a_state_is():
     from pyphi.actual import Transition
 
     with pytest.raises(TypeError, match="state"):
-        Transition(examples.basic_substrate(), "100", "100", (0,), (1,))
+        Transition(examples.basic_substrate(), "100", "100", (0,), (1,))  # pyright: ignore[reportArgumentType]
 
 
 @pytest.mark.parametrize("alphabet", [(3, 2), [3, 2]])
@@ -451,14 +451,22 @@ def test_importing_pot_does_not_show_its_syntax_warnings(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "damage",
+    ("damage", "message"),
     [
-        lambda p: p["config"]["formalism"].__setitem__("iit", [1, 2]),
-        lambda p: p["partition"]["node_indices"].pop(0),
+        (
+            lambda p: p["config"]["formalism"].__setitem__("iit", [1, 2]),
+            "does not match the format",
+        ),
+        (
+            lambda p: p["partition"]["node_indices"].pop(0),
+            r"cut_matrix.*shape \(3, 3\).*shape \(2, 2\)",
+        ),
     ],
     ids=["config section replaced by a list", "partition index removed"],
 )
-def test_loading_a_damaged_payload_raises_value_error_naming_the_path(tmp_path, damage):
+def test_loading_a_damaged_payload_raises_value_error_naming_the_path(
+    tmp_path, damage, message
+):
     path = tmp_path / "sia.json"
     with pyphi.config.override(**pyphi.iit4_2026):
         pyphi.save(
@@ -467,6 +475,6 @@ def test_loading_a_damaged_payload_raises_value_error_naming_the_path(tmp_path, 
     doc = json.loads(path.read_text())
     damage(doc["payload"])
     path.write_text(json.dumps(doc))
-    with pytest.raises(ValueError, match="does not match the format") as raised:
+    with pytest.raises(ValueError, match=message) as raised:
         pyphi.load(path)
     assert str(path) in "".join(raised.value.__notes__)

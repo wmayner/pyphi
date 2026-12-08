@@ -279,7 +279,7 @@ def _display_value(value: Any) -> Any:
     return value.description if isinstance(value, NullResultReason) else value
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, repr=False)
 class Explanation(Displayable):
     """A typed account of why a result came out as it did.
 

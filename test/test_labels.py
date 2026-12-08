@@ -72,9 +72,18 @@ def test_coerce_to_indices_rejects_out_of_range(nl):
         ((True, False), "boolean"),
         ((0.0, 1.0), "non-integer"),
         ([[0, 1]], "nested sequence"),
-        (("A", 1), "not a mix"),
+        (("A", 0), "more than once"),
     ],
 )
 def test_coerce_to_indices_names_what_is_wrong(nl, nodes, match):
     with pytest.raises(ValueError, match=match):
         nl.coerce_to_indices(nodes)
+
+
+def test_mixed_units_resolve_in_sparse_label_frame():
+    labels = NodeLabels(("X", "Y"), (3, 7))
+    assert labels.coerce_to_indices((7, "X")) == (3, 7)
+    assert labels.coerce_to_labels((7, "X")) == ("Y", "X")
+    assert labels.coerce_to_labels(None) == ("X", "Y")
+    with pytest.raises(ValueError, match="out of range"):
+        labels.coerce_to_indices((0,))

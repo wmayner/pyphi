@@ -81,8 +81,18 @@ class TestActualCausationConfig:
         assert cfg.alpha_measure == "PMI"
         assert cfg.mechanism_partition_scheme == "JOINT_PARTITION_ALL"
         assert cfg.partitioned_repertoire_scheme == "PRODUCT"
-        assert cfg.background_scheme == "UNIFORM"
-        assert cfg.alpha_aggregation == "SUBTRACTIVE"
+
+    def test_fields_are_the_choices_that_reach_the_computation(self):
+        """The options are the ones actual causation reads. ``background_scheme``
+        and ``alpha_aggregation`` each had one value and no effect."""
+        from dataclasses import fields
+
+        assert [f.name for f in fields(ActualCausationConfig)] == [
+            "version",
+            "alpha_measure",
+            "mechanism_partition_scheme",
+            "partitioned_repertoire_scheme",
+        ]
 
     def test_is_frozen(self):
         cfg = ActualCausationConfig()
@@ -90,16 +100,43 @@ class TestActualCausationConfig:
             cfg.alpha_measure = "KLD"  # type: ignore[misc]
 
     def test_invalid_partitioned_repertoire_scheme_raises(self):
-        with pytest.raises(ValueError, match="partitioned_repertoire_scheme"):
-            ActualCausationConfig(partitioned_repertoire_scheme="BOGUS")
+        import pyphi
 
-    def test_invalid_background_scheme_raises(self):
-        with pytest.raises(ValueError, match="background_scheme"):
-            ActualCausationConfig(background_scheme="BOGUS")
+        with (
+            pytest.raises(
+                ConfigurationError,
+                match=r"formalism\.actual_causation\.partitioned_repertoire_scheme"
+                r"='BOGUS' is not a registered",
+            ),
+            pyphi.config.override(
+                {"actual_causation.partitioned_repertoire_scheme": "BOGUS"}
+            ),
+        ):
+            pass
 
-    def test_invalid_alpha_aggregation_raises(self):
-        with pytest.raises(ValueError, match="alpha_aggregation"):
-            ActualCausationConfig(alpha_aggregation="BOGUS")
+    @pytest.mark.parametrize("name", ["background_scheme", "alpha_aggregation"])
+    def test_removed_option_is_not_accepted_in_code(self, name):
+        """Outside a saved file, a removed option is an error that says it is
+        gone; it does not suggest a different option with a similar name."""
+        import pyphi
+
+        with pytest.raises(TypeError, match=name):
+            ActualCausationConfig(**{name: "X"})
+        with (
+            pytest.raises(ConfigurationError, match="removed it") as error,
+            pyphi.config.override(**{name: "X"}),
+        ):
+            pass
+        assert "Did you mean" not in str(error.value)
+        with (
+            pytest.raises(ConfigurationError, match="removed it"),
+            pyphi.config.override({f"actual_causation.{name}": "X"}),
+        ):
+            pass
+        with pytest.raises(ConfigurationError, match="removed it"):
+            setattr(pyphi.config.formalism.actual_causation, name, "X")
+        with pytest.raises(AttributeError, match="removed it"):
+            getattr(pyphi.config, name)
 
 
 class TestFormalismConfig:

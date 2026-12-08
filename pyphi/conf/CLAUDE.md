@@ -1,8 +1,69 @@
 # Configuration options reference
 
-The layered configuration mechanism is documented in the root `CLAUDE.md`
-("Configuration System" → "How Configuration Works"). This file is the full
-option-by-option reference, loaded only when working with this directory.
+The option-by-option reference for `pyphi.config`, loaded only when working
+with this directory. The first two sections describe the mechanism; the user
+documentation for it is the `pyphi/conf/__init__.py` module docstring and
+`docs/migration/migration-2.0.md` (the 1.x → 2.0 rename map).
+
+## How configuration works
+
+- **Layers.** `config.formalism` (with the sub-namespaces `iit` and
+  `actual_causation`), `config.infrastructure` and `config.numerics` are frozen
+  dataclasses. An option is read by flat name (`config.precision`), through its
+  layer (`config.numerics.precision`), or by dotted path
+  (`config["numerics.precision"]`, `config["iit.version"]`).
+- **Writes.** `config.precision = 6`, `config["iit.version"] = ...`,
+  `config.override(...)` (context manager or decorator, taking keywords or a
+  dict of dotted paths), and `config.load_yaml(path)`. The layer objects
+  themselves are read-only. `version` and `mechanism_partition_scheme` exist
+  in both formalism sub-namespaces, so they are written by dotted path only.
+- **Checks on every write.** Each layer's `__post_init__` checks types and
+  the options that have a fixed set of values (`background_conditioning`,
+  `parallel_backend`). `constraints.py` checks every option whose value names
+  an entry of a registry, and the combinations of options that must agree; it
+  runs only while `infrastructure.validate_config` is true. A rejected write
+  leaves the configuration unchanged.
+- **Errors.** `ConfigurationError` (a `ValueError`) naming the option's dotted
+  path. A name that nothing is registered under raises its subclass
+  `UnregisteredValueError`, which lists the registered names. A value of the
+  wrong type written in code (`config.precision = "six"`) raises a plain
+  `ValueError` from the layer.
+- **Registries are read at the time of the write**, so an entry registered
+  after import can be selected. The options and their registries:
+  the three φ measures and `ces_measure` (`pyphi.measures`), both partition
+  schemes (`pyphi.partition`), the four tie-resolution options
+  (`pyphi.resolve_ties`), `version` (`pyphi.formalism.base`),
+  `distinction_phi_normalization`
+  (`pyphi.models.state_specification.distinction_phi_normalizations`),
+  `relation_computation` (`pyphi.relations.relation_computations`), and under
+  `actual_causation`: `version`, `alpha_measure`, `mechanism_partition_scheme`
+  and `partitioned_repertoire_scheme`
+  (`pyphi.formalism.actual_causation.compute.partitioned_repertoire_schemes`).
+  The registries live in modules that import `pyphi.conf`, so `constraints.py`
+  imports them inside the check, and skips a check whose registry cannot be
+  imported yet. A new registry-keyed option goes in
+  `constraints._REGISTRY_KEYED_OPTIONS`, not in a hard-coded set on the
+  dataclass, and in the table in
+  `test/conf/test_config_registry_validation.py`.
+
+## Configuration files
+
+- `pyphi_config.yml` in the working directory is applied when `pyphi` is
+  imported. Options are nested under `formalism` (`iit` / `actual_causation`),
+  `infrastructure` and `numerics`.
+- An empty file, or one with only comments, sets nothing. `config.load_yaml`
+  runs the `constraints.py` checks only when the file changed an option, since
+  the checks import every module that holds a registry.
+- Anything wrong with a file raises `ConfigurationError` naming the file: a
+  YAML syntax error (with its line and column), a file that is not a mapping,
+  an unknown or misfiled option, and a value an option rejects (with the
+  option's dotted path). The configuration is left unchanged.
+- `background_scheme` and `alpha_aggregation` under
+  `formalism.actual_causation` are ignored when a file or a saved result names
+  them (`formalism.REMOVED_ACTUAL_CAUSATION_FIELDS`). Neither is an option:
+  each had a single value and did not affect a result. Written through
+  `config` in code (`config.override(background_scheme=...)`), they raise the
+  "PyPhi 2.0 removed it" `ConfigurationError`.
 
 ## Computational Behavior (`config.formalism.iit`)
 
@@ -28,7 +89,8 @@ option-by-option reference, loaded only when working with this directory.
   permits levels whose own per-level `parallel` flag is also on.
 - **`parallel_workers`**: CPU cores to use (default: -1 = all)
 - **`parallel_backend`**: `"local"` (loky process pool), `"thread"`, or
-  `"auto"` (threads on free-threaded runtimes, else processes)
+  `"auto"` (threads on free-threaded runtimes, else processes). `"process"`
+  and `"dask"` are also accepted; any other value is a `ConfigurationError`.
 - **`parallel_*_evaluation`**: Fine-grained per-level dicts with keys
   `parallel` / `chunksize` / `sequential_threshold` / `progress`. A partial
   dict merges over that level's defaults (omitted keys keep their tuned
@@ -79,6 +141,9 @@ option-by-option reference, loaded only when working with this directory.
   (default: `"SUM_SMALL_PHI"`)
 - **`config.formalism.actual_causation.alpha_measure`**: AC alpha measure
   (default: `"PMI"`)
+- **`relation_computation`**: How relations are computed (default
+  `"ANALYTICAL"`; `"CONCRETE"` enumerates them). Any name registered in
+  `pyphi.relations.relation_computations` is accepted.
 
 ## Partitioning (`config.formalism.iit`)
 
@@ -89,12 +154,21 @@ option-by-option reference, loaded only when working with this directory.
   binary units that is the number of severed connections; in general each
   severed connection counts log₂ of the number of states of the unit at its
   earlier end (the source unit of a system partition, the mechanism unit for
-  an effect, the purview unit for a cause). `"NONE"` leaves φ unscaled.
+  an effect, the purview unit for a cause). `"NONE"` leaves φ unscaled. Any
+  name registered in
+  `pyphi.models.state_specification.distinction_phi_normalizations` is
+  accepted.
 - **`config.formalism.actual_causation.mechanism_partition_scheme`**: AC
   partition family (default `"JOINT_PARTITION_ALL"`, the Albantakis et al. 2019
   Eq. 7 / Fig. 3B family). Read independently of the IIT field above;
   `"JOINT_BIPARTITION"` is a deliberate variant that deviates from the published
   α on first-order occurrences.
+- **`config.formalism.actual_causation.partitioned_repertoire_scheme`**: How
+  the repertoire of a partitioned occurrence is formed (default `"PRODUCT"`,
+  the product of the parts' repertoires). Any name registered in
+  `pyphi.formalism.actual_causation.compute.partitioned_repertoire_schemes` is
+  accepted. With `version`, `alpha_measure` and `mechanism_partition_scheme`
+  these are all the actual-causation options.
 
 ## Tie resolution (`config.formalism.iit`)
 

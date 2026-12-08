@@ -10,6 +10,8 @@ import contextvars
 import math
 import threading
 from collections.abc import Callable
+from collections.abc import Iterable
+from itertools import chain
 from typing import Any
 
 import msgspec
@@ -133,6 +135,102 @@ def _dec_optional(struct: Any) -> Any:
     return from_schema(struct) if struct is not None else None
 
 
+def _dec_positions(values: Iterable[Any], size: int, field: str) -> tuple[int, ...]:
+    """Check stored references into a sequence of ``size`` items.
+
+    A document refers to an item of an already decoded sequence by its
+    position. Python accepts a negative position and reads it from the end,
+    so an unchecked reference can resolve to an item other than the one the
+    writer meant, without an error.
+
+    Parameters
+    ----------
+    values : Iterable[Any]
+        The stored positions.
+    size : int
+        The length of the sequence they refer into.
+    field : str
+        The wire field that holds them, for the error message.
+
+    Returns
+    -------
+    tuple[int, ...]
+        The positions, unchanged.
+
+    Raises
+    ------
+    ValueError
+        If a value is not an integer in ``range(size)``, or a position
+        occurs more than once.
+    """
+    positions = tuple(values)
+    for position in positions:
+        if type(position) is not int or not 0 <= position < size:
+            raise ValueError(
+                f"{field} holds {position!r}, which is not a position in a "
+                f"sequence of {size} items"
+            )
+    if len(set(positions)) != len(positions):
+        raise ValueError(f"{field} repeats a position: {list(positions)}")
+    return positions
+
+
+def _dec_cut_indices(values: Any, field: str) -> tuple[int, ...]:
+    """Check the unit indices that label the axes of a stored cut matrix.
+
+    Raises
+    ------
+    ValueError
+        If an index is not a non-negative integer, or occurs more than once.
+    """
+    indices = tuple(values)
+    if any(type(index) is not int or index < 0 for index in indices):
+        raise ValueError(f"{field} holds a value that is not a unit index: {indices}")
+    if len(set(indices)) != len(indices):
+        raise ValueError(f"{field} repeats a unit index: {indices}")
+    return indices
+
+
+def _dec_cut_matrix(data: bytes, n_units: int, field: str) -> np.ndarray:
+    """Decode the severance matrix of a cut over ``n_units`` units.
+
+    Raises
+    ------
+    ValueError
+        If the array is not ``n_units`` by ``n_units``, or has an entry
+        other than 0 and 1.
+    """
+    matrix = arrays.bytes_to_array(data)
+    if matrix.shape != (n_units, n_units):
+        raise ValueError(
+            f"{field} has shape {matrix.shape}; a cut over {n_units} units has "
+            f"shape {(n_units, n_units)}"
+        )
+    if not np.isin(matrix, (0, 1)).all():
+        raise ValueError(f"{field} has an entry other than 0 and 1")
+    return matrix
+
+
+def _dec_set_partition(blocks: Any, n_units: int, field: str) -> list[list[int]]:
+    """Decode the blocks of a set partition of ``range(n_units)``.
+
+    Raises
+    ------
+    ValueError
+        If a block is empty, or the blocks do not hold each position in
+        ``range(n_units)`` exactly once.
+    """
+    decoded = [list(block) for block in blocks]
+    if not all(decoded):
+        raise ValueError(f"{field} has an empty block")
+    covered = _dec_positions(chain.from_iterable(decoded), n_units, field)
+    if len(covered) != n_units:
+        raise ValueError(
+            f"{field} covers {len(covered)} of the {n_units} positions it partitions"
+        )
+    return decoded
+
+
 def _register_direction() -> None:
     _ENCODERS[Direction] = lambda d: schema.DirectionSchema(name=d.name)
     _DECODERS[schema.DirectionSchema] = lambda s: Direction[s.name]
@@ -144,7 +242,26 @@ def _register_distance_result() -> None:
     _ENCODERS[DistanceResult] = lambda r: schema.DistanceResultSchema(
         value=float(r), aux=r._public_aux_data()
     )
-    _DECODERS[schema.DistanceResultSchema] = lambda s: DistanceResult(s.value, **s.aux)
+
+    def decode(s: schema.DistanceResultSchema) -> DistanceResult:
+        # Auxiliary data becomes attributes of the result. The encoder writes
+        # only public names from the instance, so any other key (a private
+        # name, or one that would replace a method or property of the class)
+        # did not come from a saved result.
+        for key in s.aux:
+            if not key.isidentifier() or key.startswith("_"):
+                raise ValueError(
+                    f"aux of a distance result has the key {key!r}, which is "
+                    "not a public attribute name"
+                )
+            if hasattr(DistanceResult, key):
+                raise ValueError(
+                    f"aux of a distance result has the key {key!r}, which "
+                    "names an attribute of the result class"
+                )
+        return DistanceResult(s.value, **s.aux)
+
+    _DECODERS[schema.DistanceResultSchema] = decode
 
 
 def _register_node_labels() -> None:
@@ -348,11 +465,18 @@ def _register_edge_cut() -> None:
         cut_matrix=arrays.array_to_bytes(np.asarray(c._cut_matrix)),
         node_labels=_enc_labels(c.node_labels),
     )
-    _DECODERS[schema.EdgeCutSchema] = lambda s: EdgeCut(
-        tuple(s.node_indices),
-        arrays.bytes_to_array(s.cut_matrix),
-        _dec_labels(s.node_labels),
-    )
+
+    def decode(s: schema.EdgeCutSchema) -> EdgeCut:
+        node_indices = _dec_cut_indices(s.node_indices, "node_indices of an edge cut")
+        return EdgeCut(
+            node_indices,
+            _dec_cut_matrix(
+                s.cut_matrix, len(node_indices), "cut_matrix of an edge cut"
+            ),
+            _dec_labels(s.node_labels),
+        )
+
+    _DECODERS[schema.EdgeCutSchema] = decode
 
 
 def _register_complete_edge_cut() -> None:
@@ -363,7 +487,8 @@ def _register_complete_edge_cut() -> None:
         node_labels=_enc_labels(c.node_labels),
     )
     _DECODERS[schema.TotalCutSchema] = lambda s: TotalCut(
-        tuple(s.node_indices), _dec_labels(s.node_labels)
+        _dec_cut_indices(s.node_indices, "node_indices of a total cut"),
+        _dec_labels(s.node_labels),
     )
 
 
@@ -376,12 +501,22 @@ def _register_directed_set_partition() -> None:
         set_partition=tuple(tuple(part) for part in c.set_partition),
         node_labels=_enc_labels(c.node_labels),
     )
-    _DECODERS[schema.DirectedSetPartitionSchema] = lambda s: DirectedSetPartition(
-        node_indices=tuple(s.node_indices),
-        cut_matrix=arrays.bytes_to_array(s.cut_matrix),
-        set_partition=[list(part) for part in s.set_partition],
-        node_labels=_dec_labels(s.node_labels),
-    )
+
+    def decode(s: schema.DirectedSetPartitionSchema) -> DirectedSetPartition:
+        kind = "a directed set partition"
+        node_indices = _dec_cut_indices(s.node_indices, f"node_indices of {kind}")
+        n_units = len(node_indices)
+        return DirectedSetPartition(
+            node_indices=node_indices,
+            cut_matrix=_dec_cut_matrix(s.cut_matrix, n_units, f"cut_matrix of {kind}"),
+            # The blocks hold positions into ``node_indices``.
+            set_partition=_dec_set_partition(
+                s.set_partition, n_units, f"set_partition of {kind}"
+            ),
+            node_labels=_dec_labels(s.node_labels),
+        )
+
+    _DECODERS[schema.DirectedSetPartitionSchema] = decode
 
 
 def _enc_array(arr: Any) -> Any:
@@ -821,10 +956,32 @@ def _enc_config(config: Any) -> Any:
 
 
 def _dec_config(data: Any) -> Any:
+    """Decode a stored configuration to a ``ConfigSnapshot``.
+
+    Options that a result was saved with and that the configuration no
+    longer has are dropped, so the result still loads.
+    """
     if data is None:
         return None
+    from pyphi.conf.formalism import REMOVED_ACTUAL_CAUSATION_FIELDS
     from pyphi.conf.snapshot import ConfigSnapshot
 
+    formalism = data.get("formalism")
+    actual_causation = formalism.get("actual_causation") if formalism else None
+    if actual_causation and not REMOVED_ACTUAL_CAUSATION_FIELDS.isdisjoint(
+        actual_causation
+    ):
+        data = {
+            **data,
+            "formalism": {
+                **formalism,
+                "actual_causation": {
+                    name: value
+                    for name, value in actual_causation.items()
+                    if name not in REMOVED_ACTUAL_CAUSATION_FIELDS
+                },
+            },
+        }
     # Payloads written by earlier 2.0 builds stored the FrozenMap
     # parallel-evaluation mappings as their repr strings; recover them.
     infra = data.get("infrastructure")
@@ -905,9 +1062,9 @@ def _decode_iit4_sia(struct: Any) -> Any:
     if struct.tie_peers:
         peers = tuple(_decode_iit4_sia(p) for p in struct.tie_peers)
         tied = [instance, *peers]
-        instance._ties = tied
+        instance.set_ties(tied)
         for peer in peers:
-            peer._ties = tied
+            peer.set_ties(tied)
     return instance
 
 
@@ -1010,9 +1167,21 @@ def _decode_relations_ref(
         if distinctions is not None:
             return AnalyticalRelations(distinctions)
         return AnalyticalRelations(ResolvedDistinctions(table))
-    relations = tuple(
-        Relation([table[i] for i in ref.distinction_indices]) for ref in struct.relations
-    )
+    # Each relation names its distinctions by position in ``table``.
+    members_seen: set[frozenset[int]] = set()
+    relations = []
+    for position, ref in enumerate(struct.relations):
+        field = f"relations.relations[{position}].distinction_indices"
+        members = _dec_positions(ref.distinction_indices, len(table), field)
+        if not members:
+            raise ValueError(f"{field} is empty; a relation has at least one relatum")
+        if frozenset(members) in members_seen:
+            raise ValueError(
+                f"{field} repeats an earlier relation among the distinctions at "
+                f"{sorted(members)}"
+            )
+        members_seen.add(frozenset(members))
+        relations.append(Relation([table[i] for i in members]))
     return ConcreteRelations(relations)
 
 
@@ -1125,7 +1294,7 @@ def _register_system() -> None:
             tuple(s.background_state) if s.background_state is not None else None
         ),
     )
-    _DECODERS[schema.SystemSchema] = lambda s: System(
+    _DECODERS[schema.SystemSchema] = lambda s: System.from_indices(
         substrate=from_schema(s.substrate),
         state=tuple(s.state),
         subset=tuple(s.node_indices),

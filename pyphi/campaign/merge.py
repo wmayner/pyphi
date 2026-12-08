@@ -226,23 +226,37 @@ def _merge_sia_partition_candidates(entries: list[tuple[Any, dict]]) -> Any:
         ties = tuple(resolve_ties.sias(candidates))
         winner = ties[0]
         winner_index = next(i for i, c in indexed if c is winner)
-        winner.partition_margin = (
-            _exact_margin(winner_index, scores) if complete else None
+        # A system analysis is immutable; the merge finishes the one it
+        # selected, as the in-process search does.
+        object.__setattr__(
+            winner,
+            "partition_margin",
+            _exact_margin(winner_index, scores) if complete else None,
         )
-        winner.runner_up = (
-            _system_runner_up(winner, entries, candidates, exact=True)
-            if complete
-            else None
+        object.__setattr__(
+            winner,
+            "runner_up",
+            (
+                _system_runner_up(winner, entries, candidates, exact=True)
+                if complete
+                else None
+            ),
         )
     else:
         candidates = _ordered_candidates(entries, "ties")
         ties = tuple(resolve_ties.sias(candidates))
         winner = ties[0]
-        winner.partition_margin = _merged_partition_margin(winner, entries)
-        winner.runner_up = (
-            _system_runner_up(winner, entries, candidates, exact=False)
-            if _complete_sweep(entries)
-            else None
+        object.__setattr__(
+            winner, "partition_margin", _merged_partition_margin(winner, entries)
+        )
+        object.__setattr__(
+            winner,
+            "runner_up",
+            (
+                _system_runner_up(winner, entries, candidates, exact=False)
+                if _complete_sweep(entries)
+                else None
+            ),
         )
     for tie in ties:
         tie.resolve_system_state()

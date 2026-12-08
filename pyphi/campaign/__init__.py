@@ -786,7 +786,7 @@ def prepare_ces(
         label, formalism_, subset, state = cell
         with config.override(**_formalism_preset(formalism_), progress_bars=False):
             try:
-                System(substrate_map[label], tuple(state), subset=subset)
+                System.from_indices(substrate_map[label], tuple(state), subset=subset)
             except _UNREACHABLE:
                 if not skip_uncomputable:
                     raise
@@ -818,7 +818,9 @@ def prepare_ces(
         with config.override(**_formalism_preset(formalism_), progress_bars=False):
             # The plan is state-independent; the group's first cell state
             # stands in for construction (and is validated here).
-            system = System(substrate_map[label], tuple(state), subset=subset)
+            system = System.from_indices(
+                substrate_map[label], tuple(state), subset=subset
+            )
             # A precomputed analysis of another system would be used at
             # collection; reject it before anything is written.
             system._check_precomputed(sia=sia)  # pyright: ignore[reportPrivateUsage]
@@ -1752,7 +1754,7 @@ def _collect_ces(
                 raise RuntimeError(
                     f"manifest config digest mismatch for cell {cell_index}"
                 )
-            system = System(substrate, tuple(state), subset=tuple(subset))
+            system = System.from_indices(substrate, tuple(state), subset=tuple(subset))
             scope = resolve_scope(user_scope, system.node_labels)
             structure, report = _merge_cell(
                 directory,

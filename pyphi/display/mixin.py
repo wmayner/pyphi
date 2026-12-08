@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from pyphi.conf import config
 from pyphi.display.description import Description
 from pyphi.display.render import render
@@ -35,7 +37,35 @@ class Displayable:
     ``_describe(verbosity)`` honors this: it returns a compact-only
     ``Description`` at ``LOW`` (so no heavy sections are built) and gates
     embedded TPM grids behind ``HIGH``.
+
+    Notes
+    -----
+    ``repr`` and ``str`` of a subclass are the same card, including when the
+    subclass is a dataclass declared without ``repr=False``. The
+    :func:`~dataclasses.dataclass` decorator generates a ``__repr__`` that
+    lists the fields unless the class body already defines one, so a
+    subclass that inherits ``__repr__`` from this class has it placed in its
+    own namespace when it is created, before the decorator runs. A subclass
+    that defines ``__repr__`` itself, or inherits it from another class,
+    keeps its own.
+
+    IPython's pretty printer uses the first class in the method resolution
+    order whose namespace holds ``_repr_pretty_`` or ``__repr__``, so
+    ``_repr_pretty_`` is placed in the subclass namespace together with
+    ``__repr__``; otherwise the latter would hide the former.
     """
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        namespace = cls.__dict__
+        if "__repr__" in namespace or cls.__repr__ is not Displayable.__repr__:
+            return
+        cls.__repr__ = Displayable.__repr__
+        if (
+            "_repr_pretty_" not in namespace
+            and cls._repr_pretty_ is Displayable._repr_pretty_
+        ):
+            cls._repr_pretty_ = Displayable._repr_pretty_
 
     def _describe(self, verbosity: int) -> Description:
         raise NotImplementedError

@@ -45,3 +45,22 @@ def test_xarray_backend_not_loaded_at_pyphi_import():
 def test_networkx_not_loaded_at_pyphi_import():
     """``import pyphi`` must not eagerly load networkx (optional, visualize extra)."""
     assert not _check_module_after_import("networkx")
+
+
+def test_default_import_defers_dataframe_statistics_and_plotting_packages(tmp_path):
+    # A user config file triggers registry validation. Check the base import
+    # in an ordinary working directory with no local configuration.
+    code = """
+import sys
+import pyphi
+heavy = {"pandas", "pyarrow", "scipy.stats", "matplotlib", "plotly", "seaborn"}
+assert not (loaded := heavy.intersection(sys.modules)), loaded
+"""
+    subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )

@@ -62,30 +62,7 @@ class PartitionedRepertoireSchemeRegistry(Registry):
     desc = "partitioned-repertoire schemes"
 
 
-class BackgroundStrategyRegistry(Registry):
-    """Registry of background-conditioning strategies for actual causation.
-
-    Strategies consume ``(substrate, before_state, external_indices)`` and
-    return either ``None`` (signaling uniform causal marginalization) or
-    a state-weight callable.
-    """
-
-    desc = "background-conditioning strategies"
-
-
-class AlphaAggregationRegistry(Registry):
-    """Registry of α-aggregation rules for actual causation.
-
-    Aggregators consume ``(rho, rho_partitioned)`` and return α — the
-    integrated information of an actual cause/effect link.
-    """
-
-    desc = "α-aggregation rules"
-
-
 partitioned_repertoire_schemes = PartitionedRepertoireSchemeRegistry()
-background_strategies = BackgroundStrategyRegistry()
-alpha_aggregations = AlphaAggregationRegistry()
 
 
 @partitioned_repertoire_schemes.register("PRODUCT")
@@ -105,20 +82,6 @@ def _partitioned_repertoire_product(
         for part in partition
     ]
     return functools.reduce(np.multiply, repertoires)
-
-
-@background_strategies.register("UNIFORM")
-def _background_uniform(
-    substrate: Any,  # noqa: ARG001
-    before_state: Any,  # noqa: ARG001
-    external_indices: Any,  # noqa: ARG001
-) -> Any:
-    return None
-
-
-@alpha_aggregations.register("SUBTRACTIVE")
-def _alpha_subtractive(rho: float, rho_partitioned: float) -> float:
-    return rho - rho_partitioned
 
 
 def probability_distance(

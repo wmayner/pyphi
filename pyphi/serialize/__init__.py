@@ -20,6 +20,13 @@ from . import convert
 from . import schema
 
 FORMAT_VERSION = 2
+"""The ``format_version`` that :func:`dumps` writes."""
+
+SUPPORTED_FORMAT_VERSIONS = frozenset({1, 2})
+"""The ``format_version`` values that :func:`loads` reads. A version 2
+document may store a binary TPM factor as its on-probability slice alone
+(``factors_trimmed`` on a substrate); a version 1 document stores every factor
+in full. The decoder reads both."""
 
 
 class _Document(msgspec.Struct, frozen=True):
@@ -42,6 +49,11 @@ def _encoder(fmt: str):
 
 _DECODERS = {"json": msgspec.json.decode, "msgpack": msgspec.msgpack.decode}
 
+_TOO_DEEP = (
+    "the document nests objects too deeply to decode within Python's recursion "
+    "limit; it is probably damaged or was not saved by pyphi.save"
+)
+
 
 def _decode(data: bytes, fmt: str) -> _Document:
     if fmt not in _DECODERS:
@@ -50,6 +62,8 @@ def _decode(data: bytes, fmt: str) -> _Document:
         return _DECODERS[fmt](data, type=_Document)
     except msgspec.MsgspecError as error:
         raise ValueError(_unreadable(data, fmt, error)) from error
+    except RecursionError as error:
+        raise ValueError(_TOO_DEEP) from error
 
 
 def _unreadable(data: bytes, fmt: str, error: Exception) -> str:
@@ -102,18 +116,29 @@ def loads(data: bytes, *, format: str = "json", node_labels: Any = None) -> Any:
     ------
     ValueError
         If ``data`` is not a document produced by :func:`dumps` in a format
-        this version reads; the message says what the data appears to be.
+        this version reads, including a ``format_version`` outside
+        :data:`SUPPORTED_FORMAT_VERSIONS`; the message says what the data
+        appears to be.
     """
     doc = _decode(data, format)
-    if doc.format_version > FORMAT_VERSION:
+    if doc.format_version not in SUPPORTED_FORMAT_VERSIONS:
+        readable = ", ".join(str(v) for v in sorted(SUPPORTED_FORMAT_VERSIONS))
+        reason = (
+            "the file was saved by a newer version of PyPhi"
+            if doc.format_version > FORMAT_VERSION
+            else "no version of PyPhi writes that format_version, so the file "
+            "is damaged or was not saved by pyphi.save"
+        )
         raise ValueError(
             f"cannot load format_version {doc.format_version}: this version of "
-            f"PyPhi reads format_version {FORMAT_VERSION} or lower"
+            f"PyPhi reads format_version {readable}; {reason}"
         )
     try:
         return convert.decode_document(
             doc.payload, doc.node_labels, node_labels=node_labels
         )
+    except RecursionError as error:
+        raise ValueError(_TOO_DEEP) from error
     except (KeyError, IndexError, TypeError, AttributeError) as error:
         # A damaged or hand-edited payload fails wherever the decoder first
         # meets the bad field; report it as data that does not match.

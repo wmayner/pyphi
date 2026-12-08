@@ -1,5 +1,11 @@
 # metrics/ces.py
-"""Functions for computing distances between cause-effect structures."""
+"""Measures that compare two cause-effect structures.
+
+A registered measure maps the distinctions of two structures to a number.
+``EMD`` is a distance between the structures; ``SUM_SMALL_PHI`` is the signed
+difference of their summed φ. :func:`ces_distance` evaluates a measure by
+name.
+"""
 
 from __future__ import annotations
 
@@ -18,17 +24,20 @@ from pyphi.types import Repertoire
 from . import distribution
 
 if TYPE_CHECKING:
+    from pyphi.models.ces import CauseEffectStructure
     from pyphi.models.distinction import Distinction
     from pyphi.models.distinctions import Distinctions
     from pyphi.system import System
 
 
 class CESMeasureRegistry(Registry):
-    """Storage for distance functions between cause-effect structures.
+    """Storage for measures that compare two cause-effect structures.
 
     Users can define custom measures. The third positional or keyword
     argument is the :class:`~pyphi.system.System` context; measures that
-    do not need it can accept it as ``system=None`` and ignore it.
+    do not need it can accept it as ``system=None`` and ignore it. A measure
+    whose value changes when the two structures are swapped is registered
+    with ``asymmetric=True`` and is listed by :meth:`asymmetric`.
     ``config.formalism.iit.ces_measure`` accepts only the measures that the
     active IIT version defines (``SUM_SMALL_PHI`` for the IIT 4.0 versions),
     so a registered measure cannot be selected through the configuration.
@@ -58,7 +67,8 @@ class CESMeasureRegistry(Registry):
         name : str
             The name of the measure.
         asymmetric : bool
-            ``True`` if the measure is asymmetric.
+            ``True`` if swapping the two structures changes the value of
+            the measure.
         """
 
         def register_func(func: Callable[..., float]) -> Callable[..., float]:
@@ -324,10 +334,10 @@ def emd(C1: Distinctions, C2: Distinctions, system: System | None = None) -> flo
     return round(dist, config.numerics.precision)  # type: ignore[arg-type]
 
 
-@measures.register("SUM_SMALL_PHI")
+@measures.register("SUM_SMALL_PHI", asymmetric=True)
 def sum_small_phi(
-    C1: Distinctions,
-    C2: Distinctions,
+    C1: Distinctions | Sequence[Distinction],
+    C2: Distinctions | Sequence[Distinction],
     system: System | None = None,  # noqa: ARG001
 ) -> float:
     """Return the difference in summed φ between two structures.
@@ -335,30 +345,56 @@ def sum_small_phi(
     The value is ``sum(C1.phis) - sum(C2.phis)``. This is a signed
     difference of the total small-φ of each
     :class:`~pyphi.models.distinctions.Distinctions`, not a symmetric
-    distance, and may be negative. The ``system`` argument is accepted for
+    distance: it is negative when ``C2`` has the larger sum, and swapping
+    the arguments changes its sign. The ``system`` argument is accepted for
     a uniform measure signature and is ignored.
     """
-    return sum(C1.phis) - sum(C2.phis)
+    return sum(_phis(C1)) - sum(_phis(C2))
+
+
+def _phis(distinctions: Distinctions | Sequence[Distinction]) -> tuple[float, ...]:
+    """The φ of each distinction, in order."""
+    phis = getattr(distinctions, "phis", None)
+    if phis is None:
+        return tuple(distinction.phi for distinction in distinctions)
+    return phis
+
+
+def _distinctions_of(
+    structure: CauseEffectStructure | Distinctions | Sequence[Distinction],
+) -> Distinctions | Sequence[Distinction]:
+    """The distinctions that a CES measure compares.
+
+    A :class:`~pyphi.models.ces.CauseEffectStructure` contributes its
+    ``distinctions``; anything else is taken to be the distinctions
+    themselves.
+    """
+    from pyphi.models.ces import CauseEffectStructure
+
+    if isinstance(structure, CauseEffectStructure):
+        return structure.distinctions
+    return structure
 
 
 def ces_distance(
-    C1: Distinctions,
-    C2: Distinctions,
+    C1: CauseEffectStructure | Distinctions | Sequence[Distinction],
+    C2: CauseEffectStructure | Distinctions | Sequence[Distinction],
     measure: str | None = None,
     *,
     system: System | None = None,
 ) -> float:
-    """Return the distance between two cause-effect structures.
+    """Return the value of a CES measure between two cause-effect structures.
 
     Dispatches to the registered CES measure named by ``measure`` and rounds
-    the result to ``config.numerics.precision``.
+    the result to ``config.numerics.precision``. The measures compare the
+    distinctions of the two structures; relations do not enter.
 
     Parameters
     ----------
-    C1 : Distinctions
-        The first :class:`~pyphi.models.distinctions.Distinctions`.
-    C2 : Distinctions
-        The second :class:`~pyphi.models.distinctions.Distinctions`.
+    C1 : CauseEffectStructure or Distinctions or Sequence[Distinction]
+        The first structure, or its distinctions.
+    C2 : CauseEffectStructure or Distinctions or Sequence[Distinction]
+        The second structure, or its distinctions.
     measure : str, optional
         Which registered CES measure to use. If ``None``, defaults to
         ``config.formalism.iit.ces_measure``.
@@ -370,8 +406,26 @@ def ces_distance(
     Returns
     -------
     float
-        The distance between the two cause-effect structures.
+        The value of the measure, whose meaning depends on the measure.
+        ``"EMD"`` is a distance: it is non-negative, zero for equal
+        structures, and the same whichever structure is given first.
+        ``"SUM_SMALL_PHI"`` is the signed difference
+        ``sum(C1.phis) - sum(C2.phis)``: positive when the first structure
+        has more summed φ, negative when the second does, and of opposite
+        sign when the arguments are swapped.
+
+    Notes
+    -----
+    A measure registered with ``asymmetric=True``, such as
+    ``"SUM_SMALL_PHI"``, is not a distance in the metric sense;
+    ``measures.asymmetric()`` lists these. Under IIT 3.0 the system-level Φ
+    over a partition is this function's value with the unpartitioned
+    structure first and the partitioned structure second, so under
+    ``"SUM_SMALL_PHI"`` it is the summed φ that the partition removes, and
+    is negative for a partition that increases the sum.
     """
     measure_name: str = config.formalism.iit.ces_measure if measure is None else measure  # type: ignore[assignment]
-    dist: float = measures[measure_name](C1, C2, system=system)
+    dist: float = measures[measure_name](
+        _distinctions_of(C1), _distinctions_of(C2), system=system
+    )
     return round(dist, config.numerics.precision)  # type: ignore[arg-type]

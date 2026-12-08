@@ -310,7 +310,7 @@ def _run_cell(
     """
     label, subset, state = cell
     try:
-        system = System(substrates[label], state, subset=subset)
+        system = System.from_indices(substrates[label], state, subset=subset)
         return _run_compute(system, compute)
     except _UNREACHABLE:
         if skip:

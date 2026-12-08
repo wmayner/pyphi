@@ -8,7 +8,6 @@ import math
 from collections.abc import Generator
 from collections.abc import Iterable
 from collections.abc import Sequence
-from itertools import product
 from typing import Any
 
 import numpy as np
@@ -697,58 +696,6 @@ def exact_intersection_counts(sets: Sequence[frozenset]) -> dict[frozenset, int]
         m = sum(1 for s in sets if p <= s)
         exact[p] = (2**m - m - 1) - sum(count for q, count in exact.items() if p < q)
     return {p: count for p, count in exact.items() if count}
-
-
-def sum_of_ratio_of_minima_among_subsets(
-    num_denom_pairs: list[tuple[float, float]],
-) -> float:
-    """Return the sum of the ratio of minima among numerators/denominators.
-
-    Considers all subsets of size > 1 of pairs of numerators and denominators
-    ``(n_i, d_i)`` and computes the sum, over those subsets, of the ratio of
-    the minimum numerator to the minimum denominator, where each minimum is
-    taken within the subset.
-
-    Parameters
-    ----------
-    num_denom_pairs : list[tuple[float, float]]
-        List of ``(numerator, denominator)`` pairs.
-
-    Returns
-    -------
-    float
-        Sum of the ratios of minimum numerator to minimum denominator over all
-        subsets of size > 1.
-    """
-    numerators, denominators = zip(*num_denom_pairs, strict=False)
-    # For each possible pair of values, we count the number of times the pair is
-    # the minimal pair (sorting makes the counting easier)
-    sorted_num_idx = np.argsort(numerators)
-    sorted_denom_idx = np.argsort(denominators)
-    sum_ratio = 0
-    for i, j in product(range(len(num_denom_pairs)), range(len(num_denom_pairs))):
-        # (numerator, denominator) pairs that contain the current candidate
-        # values
-        candiate_elements = {sorted_num_idx[i], sorted_denom_idx[j]}
-        # The set of elements whose numerator >= candidate numerator
-        num_superset = set(sorted_num_idx[i:])
-        # The set of elements whose denominators >= candidate denominator
-        denom_superset = set(sorted_denom_idx[j:])
-
-        superset = num_superset.intersection(denom_superset)
-        if not candiate_elements.issubset(superset):
-            continue
-
-        # Number of subsets of size >1 of the superset that contain the candidate
-        # elements
-        num_occurences = 2 ** len(superset - candiate_elements)
-        if len(candiate_elements) == 1:
-            num_occurences -= 1
-
-        min_num = numerators[sorted_num_idx[i]]
-        min_denom = denominators[sorted_denom_idx[j]]
-        sum_ratio += num_occurences * min_num / min_denom
-    return sum_ratio
 
 
 def only_nonsubsets(sets: Iterable[set]) -> list[set]:

@@ -227,10 +227,13 @@ PUBLIC_SYSTEM_ATTRS: frozenset[str] = frozenset(
         "evaluate_partition",
         # Utilities
         "apply_partition",
+        "from_indices",
+        "inactivate",
         "potential_purviews",
         "indices2nodes",
         "cache_info",
         "clear_caches",
+        "plot",
         "to_networkx",
         # Labeled export (ToPandasMixin)
         "to_pandas",
@@ -331,10 +334,13 @@ class SystemPublicInterface(Protocol):
     evaluate_partition: Callable[..., Any]
     # Utilities
     apply_partition: Callable[..., Any]
+    from_indices: Callable[..., Any]
+    inactivate: Callable[..., Any]
     potential_purviews: Callable[..., Any]
     indices2nodes: Callable[..., Any]
     cache_info: Callable[..., Any]
     clear_caches: Callable[..., Any]
+    plot: Callable[..., Any]
     to_networkx: Callable[..., Any]
     # Labeled export (ToPandasMixin)
     to_pandas: Callable[..., Any]

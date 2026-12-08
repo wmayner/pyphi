@@ -22,8 +22,6 @@ from typing import NoReturn
 
 import pandas as pd
 
-from pyphi._progress import tqdm
-
 from . import combinatorics
 from . import conf
 from . import numerics
@@ -1026,19 +1024,6 @@ class ConcreteRelations(frozenset, Relations):
 
     def _repr_html_(self) -> str:
         return Displayable._repr_html_(self)
-
-    @cached_property
-    def faces_by_degree(self):
-        """Return a dictionary mapping degree to relation faces of that degree."""
-        faces = defaultdict(list)
-        for relation in tqdm(
-            self,
-            desc="Grouping relation faces by degree",
-            leave=False,
-        ):
-            for face in relation.faces:
-                faces[len(face)].append(face)
-        return dict(faces)
 
 
 class RelationSample:

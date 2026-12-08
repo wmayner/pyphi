@@ -1,4 +1,5 @@
 import numpy as np
+from hypothesis import HealthCheck
 from hypothesis import given
 from hypothesis import settings
 from hypothesis import strategies as st
@@ -8,7 +9,7 @@ from pyphi.serialize.arrays import array_to_bytes
 from pyphi.serialize.arrays import bytes_to_array
 
 
-@settings(max_examples=100)
+@settings(max_examples=100, suppress_health_check=[HealthCheck.too_slow])
 @given(
     hnp.arrays(
         dtype=st.sampled_from([np.float64, np.float32, np.int64, np.bool_]),

@@ -454,14 +454,13 @@ making implicit theory objects named, checkable runtime types (B7/B8/B16).
 
 *Interactive & dynamical analysis:*
 
-- **N14 — Intervention / counterfactual API.** *`2.x`.* A perturbation surface (lesion /
-  clamp / knockout / forced intervention on units) plus systematic pre/post phi-structure
-  comparison, reusing the landed `result.diff()`. Makes the interventionist content of the
-  theory interactive; today a lesion is a manual `factored_tpm.condition(...)` construction.
-- **N15 — Dynamics ↔ Φ-structure over trajectories.** *`2.x`.* Connect the `dynamics.py`
-  simulator (currently used only by a plotting helper) to phi-structure computation:
-  Φ-structure as a function of time along a simulated trajectory, and a phase-portrait of Φ
-  over the state space — the dynamical counterpart to the combinatorial state sweep (B12).
+- **N14 — Intervention / counterfactual API.** *Landed (2026-12-08).* `Substrate.intervene(...)`
+  and `Substrate.lesion(...)` provide immutable, chainable perturbations preserving labels and
+  alphabets, composing cleanly with `result.diff()`.
+- **N15 — Dynamics ↔ Φ-structure over trajectories.** *Landed (2026-12-08).*
+  `pyphi.analyze_trajectory` evaluates a time-ordered state trajectory with state deduplication
+  (e.g. 10,000 steps over 2 unique states computes φ twice) and returns a `TrajectoryAnalysis`
+  with `to_pandas()` and full time-indexed results.
 - **N16 — Phenomenal-distance analysis surface.** *`2.x`.* Elevate the existing
   `measures/ces.py` CES-distance from an internal metric to a first-class tool: cluster and
   compare cause-effect structures across states and systems, and expose relational hypergraph
@@ -582,18 +581,17 @@ extending B1's bound-certificate assertions.
   baseless for the fresh in-scope System, but the exit warning has a real referent: the
   returned System escapes with MICE cached under the overridden formalism, so later
   recomputation on it silently mixes formalisms. Needs scope-aware design, not blanket muting.
-- **Eager validation for registry-keyed config strings (A23).** `ces_measure='BOGUS'` and
-  tie-resolution-policy typos are accepted at override time and fail deep in compute. Eager
-  validation must respect the config bootstrap window (registries are not importable during
-  config auto-load) and span several registries.
+- **Eager validation for registry-keyed config strings (A23). DONE 2026-12-08.** Every
+  name-valued config option validates against its registry on override, assignment, and file
+  load (`ConfigurationError`), while skipping registry imports on bare import when no option
+  is changed from defaults.
 - **APMI +inf fill (D6 follow-up). DONE 2026-12-07.** `APMI` is unreachable via any formalism's
   config (so changing it affects no actual-causation values); fixed to return `|log2(p/q)|`,
   `inf` when exactly one probability is zero, and `0.0` when both are (never `1.8e308`).
-- **Label-vs-index precedence for integer alphabets (A17).** With integer state-space labels
-  like (1, 2), `_coerce_state_to_indices` interprets a state value as a label when it matches
-  the alphabet and as an index otherwise — states (0,0) and (1,1) both coerce to indices
-  (0,0). Any fix (raise or warn on ambiguity, or lock in documented precedence) changes
-  accepted inputs for existing k-ary users; policy decision.
+- **Label-vs-index precedence for integer alphabets (A17). DONE 2026-12-08.** Single
+  coercion boundary rejects out-of-alphabet values cleanly and never double-decodes indexed
+  tuples; `System.from_indices` is threaded through `serialize`, `sweep`, and `campaign` so
+  reversed/non-zero integer alphabets like `(1, 0)` and `(1, 2)` round-trip without inversion.
 - **Nested-parallelism guard at the backend (R2). DONE 2026-12-08.** All three parallel backends (`local_process`, `local_thread`, `dask`) enforce `_in_worker` context tracking and force `infrastructure.parallel=False` inside shipped worker config snapshots, preventing nested worker pools uniformly across all drivers.
 - **Mixed-update-grain macro anchor test (T15). DONE 2026-12-07.** Verified the per-unit
   trailing-window offset in `pyphi/macro/tpm.py` against a hand-derived mixed-grain anchor and
@@ -601,10 +599,9 @@ extending B1's bound-certificate assertions.
 
 *API surface decisions:*
 
-- **Loaded SIA `config` as a `ConfigSnapshot` (A16).** Serialization round-trips the recorded
-  config as a plain nested dict, so attribute access breaks after load. This was an explicit
-  scope cut; leaf values are stringified on encode, so faithful reconstruction needs schema
-  design.
+- **Loaded SIA `config` as a `ConfigSnapshot` (A16). DONE 2026-12-08.** Serialized results
+  round-trip their recorded `config` as a `ConfigSnapshot` (pinned across 28 round-trip cases
+  over 14 result types).
 - **MCP registry eviction (A26).** The MCP server's result/substrate registries grow without
   bound over a session; eviction invalidates handles an agent still holds, so it needs a
   policy (bounded LRU with an expiry-error contract, or an explicit clear tool).

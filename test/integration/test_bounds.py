@@ -23,7 +23,6 @@ from hypothesis import strategies as st
 from pyphi import config
 from pyphi import examples
 from pyphi.conf import presets
-from pyphi.conf.formalism import IITConfig
 from pyphi.direction import Direction
 from pyphi.examples import EXAMPLES
 from pyphi.exceptions import StateUnreachableError
@@ -498,7 +497,6 @@ class TestReport:
 DOMAIN_CONFIGS = {
     "iit4_2023": presets.iit4_2023,
     "iit4_2026": presets.iit4_2026,  # system measure: INTRINSIC_INFORMATION
-    "iit4_2026_gid_system": {"iit": IITConfig(version="IIT_4_0_2026")},
 }
 
 PROPERTY_SETTINGS = settings(

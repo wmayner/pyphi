@@ -201,6 +201,17 @@ def _relabel_system_partition(partition, mapping, node_labels=None):
     )
 
 
+def _relabel_runner_up(runner_up, mapping, node_labels=None):
+    """Return a runner-up record with its partition rewritten through
+    ``mapping``. Its φ values and gap are unchanged."""
+    if runner_up is None:
+        return None
+    return dataclasses.replace(
+        runner_up,
+        partition=_relabel_system_partition(runner_up.partition, mapping, node_labels),
+    )
+
+
 def relabel_sia(sia, mapping, node_labels=None):
     from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
 
@@ -231,6 +242,7 @@ def relabel_sia(sia, mapping, node_labels=None):
         current_state=_reorder(sia.current_state, order),
         node_indices=node_indices,
         node_labels=node_labels,
+        runner_up=_relabel_runner_up(sia.runner_up, mapping, node_labels),
     )
 
 

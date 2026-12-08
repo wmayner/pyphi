@@ -48,13 +48,13 @@ def test_substrate_from_factored_factory() -> None:
     assert s.factored_tpm is factored or s.factored_tpm == factored
 
 
-def test_substrate_rejects_factored_via_tpm_keyword() -> None:
-    """FactoredTPM instances must use marginals= or from_factored, not tpm=."""
+def test_substrate_accepts_factored_via_tpm_keyword() -> None:
+    """FactoredTPM instances are accepted directly via ``tpm=``."""
     f0 = np.full((2, 2, 2), 0.5)
     f1 = np.full((2, 2, 2), 0.5)
     factored = FactoredTPM(factors=[f0, f1], state_space=((0, 1), (0, 1)))
-    with pytest.raises(ValueError, match="marginals"):
-        Substrate(tpm=factored)  # type: ignore[arg-type]
+    s = Substrate(tpm=factored)
+    assert s.factored_tpm == factored
 
 
 def test_wrong_shaped_joint_tpm_names_accepted_forms():

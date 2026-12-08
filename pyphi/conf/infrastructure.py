@@ -333,10 +333,15 @@ class InfrastructureConfig:
                 "parallel_workers must not be 0; use a positive number of "
                 "workers, or -1 for every core (-2 for all but one, and so on)"
             )
-        if self.parallel_backend not in _PARALLEL_BACKENDS:
-            raise ValueError(
-                f"parallel_backend={self.parallel_backend!r} is not one of "
-                f"{sorted(_PARALLEL_BACKENDS)}"
+        if (
+            not isinstance(self.parallel_backend, str)
+            or self.parallel_backend not in _PARALLEL_BACKENDS
+        ):
+            from pyphi.conf._field_routing import ConfigurationError
+
+            raise ConfigurationError(
+                f"infrastructure.parallel_backend={self.parallel_backend!r} is "
+                f"not one of {sorted(_PARALLEL_BACKENDS)}."
             )
         _check_int(
             "memory_ceiling_percentage",

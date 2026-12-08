@@ -576,6 +576,7 @@ class Account(Displayable, Sequence, ToPandasMixin, Serializable):
             changes=tuple(changes),
             config_diff={},
             substrate_note=None,
+            delta_phi_label="ΔΣα",
         )
 
 
@@ -784,6 +785,7 @@ class AcSystemIrreducibilityAnalysis(
             mip_changed=common["mip_changed"],
             config_diff=common["config_diff"],
             substrate_note=common["substrate_note"],
+            delta_phi_label="Δα",
         )
 
     def is_orderable_with(self, other: object) -> bool:
@@ -825,8 +827,6 @@ class AcSystemIrreducibilityAnalysis(
             return False
         if self.effect_indices != other.effect_indices:
             return False
-        if self.node_labels != other.node_labels:
-            return False
         return numerics.eq(self.alpha, other.alpha)
 
     def __bool__(self):
@@ -848,7 +848,6 @@ class AcSystemIrreducibilityAnalysis(
                 self.node_indices,
                 self.cause_indices,
                 self.effect_indices,
-                self.node_labels,
             )
         )
 

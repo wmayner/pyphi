@@ -94,61 +94,82 @@ import logging
 import os
 import pkgutil
 import sys
-from types import ModuleType
+from typing import TYPE_CHECKING
+from typing import Any
 
-# Populate the registries. Each built-in measure, partition scheme,
-# tie-resolution strategy, relation computation, distinction normalization,
-# and formalism is registered by a decorator (or an explicit ``.register``
-# call) that runs when its defining module is imported. Importing these
-# modules makes every built-in registrant available. Third-party plugins
-# register when the user imports them.
-import pyphi.measures.ces
-import pyphi.measures.distribution
-import pyphi.models.state_specification  # noqa: F401
-
-from . import formalism
-from . import partition
-from . import relations
-from . import resolve_ties
-
-# Lift main interfaces to the top-level namespace.
-from .actual import Transition
-from .actual import TransitionSystem as TransitionSystem
-from .analysis import Analysis as Analysis
-from .analysis import analyze as analyze
+from .conf import _USER_CONFIG_CHANGED
 from .conf import config
 from .conf import iit3
 from .conf import iit4_2023
 from .conf import iit4_2026
-from .core.tpm import FactoredTPM as FactoredTPM
-from .core.tpm import JointTPM as JointTPM
-from .cost import AnalysisEstimate as AnalysisEstimate
-from .cost import estimate_analysis as estimate_analysis
-from .direction import Direction
-from .estimate import estimate_substrate as estimate_substrate
-from .estimate import phi_posterior as phi_posterior
-from .landscape import LandscapeSection as LandscapeSection
-from .landscape import Perturbation as Perturbation
-from .landscape import landscape_section as landscape_section
-from .landscape import perturb as perturb
-from .landscape import weight_axis as weight_axis
-from .log import enable_logging as enable_logging
-from .optimization import OptimizationResult as OptimizationResult
-from .optimization import optimize as optimize
-from .optimization import weight_axes as weight_axes
-from .serialize import load
-from .serialize import save
-from .substrate import Substrate
-from .sweeps import SweepResult as SweepResult
-from .sweeps import sweep as sweep
-from .system import System
 
-# The conf bootstrap applies ``pyphi_config.yml`` before the formalism
-# registry exists, so cross-field constraints cannot be checked at load time.
-# Re-validate here, now that formalisms are registered, so an invalid YAML
-# config fails at import rather than at compute time.
-if config.infrastructure.validate_config:
-    from .conf import PYPHI_USER_CONFIG_PATH
+if TYPE_CHECKING:
+    from .actual import Transition
+    from .actual import TransitionSystem as TransitionSystem
+    from .analysis import Analysis as Analysis
+    from .analysis import TrajectoryAnalysis as TrajectoryAnalysis
+    from .analysis import analyze as analyze
+    from .analysis import analyze_trajectory as analyze_trajectory
+    from .core.tpm import FactoredTPM as FactoredTPM
+    from .core.tpm import JointTPM as JointTPM
+    from .cost import AnalysisEstimate as AnalysisEstimate
+    from .cost import estimate_analysis as estimate_analysis
+    from .direction import Direction
+    from .estimate import estimate_substrate as estimate_substrate
+    from .estimate import phi_posterior as phi_posterior
+    from .landscape import LandscapeSection as LandscapeSection
+    from .landscape import Perturbation as Perturbation
+    from .landscape import landscape_section as landscape_section
+    from .landscape import perturb as perturb
+    from .landscape import weight_axis as weight_axis
+    from .log import enable_logging as enable_logging
+    from .optimization import OptimizationResult as OptimizationResult
+    from .optimization import optimize as optimize
+    from .optimization import weight_axes as weight_axes
+    from .serialize import load
+    from .serialize import save
+    from .substrate import Substrate
+    from .sweeps import SweepResult as SweepResult
+    from .sweeps import sweep as sweep
+    from .system import System
+
+# Import each public object from its defining module on first use.
+_EXPORT_MODULES = {
+    "Transition": ".actual",
+    "TransitionSystem": ".actual",
+    "Analysis": ".analysis",
+    "TrajectoryAnalysis": ".analysis",
+    "analyze": ".analysis",
+    "analyze_trajectory": ".analysis",
+    "FactoredTPM": ".core.tpm",
+    "JointTPM": ".core.tpm",
+    "AnalysisEstimate": ".cost",
+    "estimate_analysis": ".cost",
+    "Direction": ".direction",
+    "estimate_substrate": ".estimate",
+    "phi_posterior": ".estimate",
+    "LandscapeSection": ".landscape",
+    "Perturbation": ".landscape",
+    "landscape_section": ".landscape",
+    "perturb": ".landscape",
+    "weight_axis": ".landscape",
+    "enable_logging": ".log",
+    "OptimizationResult": ".optimization",
+    "optimize": ".optimization",
+    "weight_axes": ".optimization",
+    "load": ".serialize",
+    "save": ".serialize",
+    "Substrate": ".substrate",
+    "SweepResult": ".sweeps",
+    "sweep": ".sweeps",
+    "System": ".system",
+}
+
+# A local config file can name registered measures and partition schemes.
+# Recheck after conf initialization, when their modules can import config.
+# The built-in defaults (and empty/no-op config files) require no registry
+# lookups on a bare import.
+if _USER_CONFIG_CHANGED and config.infrastructure.validate_config:
     from .conf import ConfigurationError
     from .conf import _config_file_error
     from .conf.constraints import check_config_constraints
@@ -156,8 +177,6 @@ if config.infrastructure.validate_config:
     try:
         check_config_constraints(config)
     except ConfigurationError as error:
-        if not PYPHI_USER_CONFIG_PATH.exists():
-            raise
         raise _config_file_error(error, combination=True) from None
 
 # Silent by default: a library attaches only a NullHandler to its own logger
@@ -169,14 +188,18 @@ logging.getLogger("pyphi").addHandler(logging.NullHandler())
 _SUBMODULE_NAMES = frozenset(name for _, name, _ in pkgutil.iter_modules(__path__))
 
 
-def __getattr__(name: str) -> ModuleType:
-    """Lazily import a public submodule on first attribute access (PEP 562).
+def __getattr__(name: str) -> Any:
+    """Load public objects and submodules on first attribute access (PEP 562).
 
     Keeps ``pyphi.examples``, ``pyphi.macro``, and the like working after a
     bare ``import pyphi`` without importing the whole package eagerly, so
     ``import pyphi`` is fast and is not broken by an unrelated submodule that
     fails to import.
     """
+    if name in _EXPORT_MODULES:
+        value = getattr(importlib.import_module(_EXPORT_MODULES[name], __name__), name)
+        globals()[name] = value
+        return value
     if name in _SUBMODULE_NAMES and not name.startswith("_"):
         module = importlib.import_module(f"{__name__}.{name}")
         globals()[name] = module
@@ -226,8 +249,10 @@ __all__ = [
     "Substrate",
     "SweepResult",
     "System",
+    "TrajectoryAnalysis",
     "Transition",
     "analyze",
+    "analyze_trajectory",
     "config",
     "enable_logging",
     "estimate_analysis",
@@ -250,7 +275,6 @@ __all__ += [
     "analysis",
     "automorphism",
     "campaign",
-    "compositional_state",
     "condensation",
     "conf",
     "connectivity",

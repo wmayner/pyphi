@@ -23,20 +23,6 @@ def test_actual_partitioned_repertoire_schemes_registry():
     assert "FORWARD_PROBABILITY" not in partitioned_repertoire_schemes
 
 
-def test_actual_background_strategies_registry():
-    from pyphi.formalism.actual_causation.compute import background_strategies
-
-    assert "UNIFORM" in background_strategies
-    assert "STATIONARY" not in background_strategies
-
-
-def test_actual_alpha_aggregations_registry():
-    from pyphi.formalism.actual_causation.compute import alpha_aggregations
-
-    assert "SUBTRACTIVE" in alpha_aggregations
-    assert "RATIO" not in alpha_aggregations
-
-
 def test_transition_system_top_level_export():
     import pyphi
 

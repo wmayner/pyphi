@@ -52,6 +52,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
 from itertools import chain
+from itertools import pairwise
+from typing import TYPE_CHECKING
+from typing import Any
 from typing import Self
 
 import numpy as np
@@ -66,11 +69,21 @@ from pyphi.display import Inline
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import Table
-from pyphi.labels import NodeLabels
 from pyphi.models.pandas import ToPandasMixin
 
 from . import cmp
 from . import fmt
+from .frozen import Frozen
+
+if TYPE_CHECKING:
+    # Imported for annotations only: ``pyphi.labels`` imports this package,
+    # so a runtime import here would fail whenever ``pyphi.labels`` is the
+    # first of the two to be imported.
+    from pyphi.labels import NodeLabels
+
+# Constructors of the partition classes write their fields through this,
+# since assignment on an instance is refused (see :class:`Frozen`).
+_set = object.__setattr__
 
 _CUT_MARK = "✕"
 _NO_CUT_MARK = "·"
@@ -172,12 +185,29 @@ def _summed_log2_alphabet(
     return math.fsum(count * math.log2(size) for size, count in sorted(counts.items()))
 
 
-class _PartitionBase(ToPandasMixin):
+def _ascending_order(node_indices: tuple[int, ...]) -> list[int] | None:
+    """Return the positions that sort ``node_indices`` ascending.
+
+    Returns
+    -------
+    list[int] or None
+        ``order`` such that ``[node_indices[k] for k in order]`` is
+        ascending, or ``None`` when ``node_indices`` is already ascending.
+    """
+    if all(a <= b for a, b in pairwise(node_indices)):
+        return None
+    return sorted(range(len(node_indices)), key=node_indices.__getitem__)
+
+
+class _PartitionBase(Frozen, ToPandasMixin):
     """Base class for partitions and edge cuts.
 
     Concrete subclasses implement :meth:`cut_matrix` and the
     :attr:`indices` property. :meth:`apply_cut`, :meth:`cuts_connections`,
     :meth:`splits_mechanism`, and :meth:`all_cut_mechanisms` are derived.
+
+    Partitions are immutable: assigning to an attribute of one raises
+    :class:`dataclasses.FrozenInstanceError`.
     """
 
     node_labels: NodeLabels | None
@@ -403,11 +433,14 @@ class _PartitionBase(ToPandasMixin):
 class NullCut(Displayable, _PartitionBase):
     """The empty edge cut: no connections severed."""
 
+    _indices: tuple[int, ...]
+    node_labels: NodeLabels | None
+
     def __init__(
         self, indices: tuple[int, ...], node_labels: NodeLabels | None = None
     ) -> None:
-        self._indices = indices
-        self.node_labels = node_labels
+        _set(self, "_indices", indices)
+        _set(self, "node_labels", node_labels)
 
     @property
     def is_null(self) -> bool:
@@ -470,10 +503,10 @@ class DirectedBipartition(Displayable, _PartitionBase):
         to_nodes: tuple[int, ...],
         node_labels: NodeLabels | None = None,
     ) -> None:
-        self.direction = direction
-        self.from_nodes = from_nodes
-        self.to_nodes = to_nodes
-        self.node_labels = node_labels
+        _set(self, "direction", direction)
+        _set(self, "from_nodes", from_nodes)
+        _set(self, "to_nodes", to_nodes)
+        _set(self, "node_labels", node_labels)
 
     @property
     def indices(self) -> tuple[int, ...]:
@@ -558,9 +591,9 @@ class DirectedJointPartition(Displayable, _PartitionBase):
         partition: JointPartition,
         node_labels: NodeLabels | None = None,
     ) -> None:
-        self.direction = direction
-        self.partition = partition
-        self.node_labels = node_labels
+        _set(self, "direction", direction)
+        _set(self, "partition", partition)
+        _set(self, "node_labels", node_labels)
 
     @property
     def indices(self) -> tuple[int, ...]:
@@ -614,6 +647,14 @@ class EdgeCut(Displayable, _PartitionBase):
     ``node_indices[j]`` is severed. The full n by n cut matrix is produced
     by embedding ``_cut_matrix`` at the rows/cols corresponding to
     ``node_indices``.
+
+    Notes
+    -----
+    The stored form is canonical: ``node_indices`` is ascending, and the
+    rows and columns of the matrix follow it. A cut given with its indices
+    in another order is reordered on construction, so two descriptions of
+    the same severed connections are equal and hash equally. The stored
+    matrix is a read-only copy of the one given.
     """
 
     node_indices: tuple[int, ...]
@@ -626,9 +667,58 @@ class EdgeCut(Displayable, _PartitionBase):
         cut_matrix: NDArray[np.int_],
         node_labels: NodeLabels | None = None,
     ) -> None:
-        self.node_indices = node_indices
-        self._cut_matrix = cut_matrix
-        self.node_labels = node_labels
+        node_indices = tuple(node_indices)
+        matrix = np.array(cut_matrix)
+        order = _ascending_order(node_indices)
+        if order is not None:
+            node_indices = tuple(node_indices[k] for k in order)
+            matrix = matrix[np.ix_(order, order)]
+        matrix.flags.writeable = False
+        _set(self, "node_indices", node_indices)
+        _set(self, "_cut_matrix", matrix)
+        _set(self, "node_labels", node_labels)
+
+    def __setstate__(self, state: Any) -> None:
+        super().__setstate__(state)
+        # An unpickled array is writeable; restore the read-only flag.
+        self._cut_matrix.flags.writeable = False
+
+    def relabel(
+        self,
+        node_indices: tuple[int, ...],
+        node_labels: NodeLabels | None = None,
+    ) -> EdgeCut:
+        """Return this cut with its nodes renamed.
+
+        Parameters
+        ----------
+        node_indices : tuple[int, ...]
+            The new index of each node, aligned with :attr:`node_indices`:
+            the node at position ``k`` is renamed to ``node_indices[k]``.
+        node_labels : NodeLabels, optional
+            Labels for the renamed nodes. Defaults to this cut's labels.
+
+        Returns
+        -------
+        EdgeCut
+            The cut that severs the same connections between the renamed
+            nodes, in canonical form.
+
+        Raises
+        ------
+        ValueError
+            If ``node_indices`` does not have one entry per node.
+        """
+        return EdgeCut(
+            self._relabeled_indices(node_indices),
+            self._cut_matrix,
+            node_labels=self.node_labels if node_labels is None else node_labels,
+        )
+
+    def _relabeled_indices(self, node_indices: tuple[int, ...]) -> tuple[int, ...]:
+        if len(node_indices) != len(self.node_indices):
+            raise ValueError("New node indices must have same length as the old.")
+        return tuple(node_indices)
 
     def normalization_factor(self, alphabet_sizes: Sequence[int] | None = None) -> float:
         """Return the factor that normalizes φ over this cut.
@@ -733,9 +823,26 @@ class TotalCut(EdgeCut):
     def __init__(
         self, node_indices: tuple[int, ...], node_labels: NodeLabels | None = None
     ) -> None:
-        self.node_indices = node_indices
-        self.node_labels = node_labels
-        self._cut_matrix = np.ones([len(node_indices), len(node_indices)], dtype=int)
+        node_indices = tuple(sorted(node_indices))
+        matrix = np.ones([len(node_indices), len(node_indices)], dtype=int)
+        matrix.flags.writeable = False
+        _set(self, "node_indices", node_indices)
+        _set(self, "node_labels", node_labels)
+        _set(self, "_cut_matrix", matrix)
+
+    def relabel(
+        self,
+        node_indices: tuple[int, ...],
+        node_labels: NodeLabels | None = None,
+    ) -> TotalCut:
+        """Return the total cut over the renamed nodes.
+
+        See :meth:`EdgeCut.relabel`.
+        """
+        return TotalCut(
+            self._relabeled_indices(node_indices),
+            node_labels=self.node_labels if node_labels is None else node_labels,
+        )
 
     def _concise(self) -> str:
         return "Total"
@@ -746,25 +853,41 @@ class DirectedSetPartition(EdgeCut):
 
     Stores both the explicit severance matrix (inherited from
     :class:`EdgeCut`) and the semantic set-partition structure
-    (``set_partition``: which node indices group together; ``parts``:
-    the corresponding actual node indices).
+    (``set_partition``: which positions of ``node_indices`` group together;
+    ``parts``: the corresponding node indices). Both are tuples of tuples.
+
+    Notes
+    -----
+    As for :class:`EdgeCut`, the stored form has ascending ``node_indices``.
+    When the indices are given in another order, the blocks of
+    ``set_partition`` are rewritten to the new positions, each block
+    ascending and the blocks ordered by their smallest member.
     """
 
-    set_partition: list[list[int]]
-    parts: list[list[int]]
+    set_partition: tuple[tuple[int, ...], ...]
+    parts: tuple[tuple[int, ...], ...]
 
     def __init__(
         self,
         node_indices: tuple[int, ...],
         cut_matrix: NDArray[np.int_],
-        set_partition: list[list[int]],
+        set_partition: Iterable[Iterable[int]],
         node_labels: NodeLabels | None = None,
     ) -> None:
-        self.set_partition = set_partition
+        blocks = tuple(tuple(block) for block in set_partition)
+        order = _ascending_order(tuple(node_indices))
+        if order is not None:
+            position = {old: new for new, old in enumerate(order)}
+            blocks = tuple(
+                sorted(tuple(sorted(position[i] for i in block)) for block in blocks)
+            )
         super().__init__(node_indices, cut_matrix, node_labels)
-        self.parts = [
-            [self.node_indices[i] for i in part] for part in self.set_partition
-        ]
+        _set(self, "set_partition", blocks)
+        _set(
+            self,
+            "parts",
+            tuple(tuple(self.node_indices[i] for i in block) for block in blocks),
+        )
 
     @property
     def num_parts(self) -> int:
@@ -774,7 +897,7 @@ class DirectedSetPartition(EdgeCut):
         if self.node_labels is not None:
             parts = map(self.node_labels.coerce_to_labels, self.parts)
         else:
-            parts = map(str, self.parts)  # type: ignore[arg-type]
+            parts = (str(list(part)) for part in self.parts)
         # The blocks alone do not identify a directed partition: the parts'
         # directions decide which connections between them are severed.
         return (
@@ -790,15 +913,16 @@ class DirectedSetPartition(EdgeCut):
         node_indices: tuple[int, ...],
         node_labels: NodeLabels | None = None,
     ) -> DirectedSetPartition:
-        if node_labels is None:
-            node_labels = self.node_labels
-        if not len(node_indices) == len(self.node_indices):
-            raise ValueError("New node indices must have same length as the old.")
+        """Return this partition with its nodes renamed.
+
+        See :meth:`EdgeCut.relabel`. The blocks are carried to the renamed
+        nodes along with the severed connections.
+        """
         return DirectedSetPartition(
-            node_indices,
+            self._relabeled_indices(node_indices),
             self._cut_matrix,
             set_partition=self.set_partition,
-            node_labels=node_labels,
+            node_labels=self.node_labels if node_labels is None else node_labels,
         )
 
 
@@ -866,10 +990,10 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
     _purview: tuple[int, ...] | None
 
     def __init__(self, *parts: Part, node_labels: NodeLabels | None = None) -> None:
-        self.parts = parts
-        self.node_labels = node_labels
-        self._mechanism = None
-        self._purview = None
+        _set(self, "parts", parts)
+        _set(self, "node_labels", node_labels)
+        _set(self, "_mechanism", None)
+        _set(self, "_purview", None)
 
     def __len__(self) -> int:
         return len(self.parts)
@@ -904,8 +1028,12 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
     @property
     def mechanism(self) -> tuple[int, ...]:
         if self._mechanism is None:
-            self._mechanism = tuple(chain.from_iterable(part.mechanism for part in self))
-        return self._mechanism
+            _set(
+                self,
+                "_mechanism",
+                tuple(chain.from_iterable(part.mechanism for part in self)),
+            )
+        return self._mechanism  # pyright: ignore[reportReturnType]  # set above
 
     @property
     def purview(self) -> tuple[int, ...]:
@@ -913,10 +1041,12 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
             # Sort because downstream callers index by sorted purview
             # (e.g., System.partitioned_repertoire pairs state with purview
             # in order); states are positional tuples, not mappings.
-            self._purview = tuple(
-                sorted(chain.from_iterable(part.purview for part in self))
+            _set(
+                self,
+                "_purview",
+                tuple(sorted(chain.from_iterable(part.purview for part in self))),
             )
-        return self._purview
+        return self._purview  # pyright: ignore[reportReturnType]  # set above
 
     @property
     def indices(self) -> tuple[int, ...]:

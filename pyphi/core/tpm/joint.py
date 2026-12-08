@@ -117,7 +117,9 @@ class JointTPM(Displayable, ToPandasMixin):
         return np.array_equal(self._array, other._array)
 
     def __hash__(self) -> int:
-        return np_hash(self._array)
+        # Adding 0.0 turns ``-0.0`` into ``0.0``, which ``__eq__`` treats as
+        # the same value, so that tables that compare equal hash equal.
+        return np_hash(self._array + 0.0)
 
     # ---- display ----
 

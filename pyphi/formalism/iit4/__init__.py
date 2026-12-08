@@ -183,11 +183,20 @@ def _intrinsic_differentiation_eq(a: dict | None, b: dict | None) -> bool:
     return all(numerics.eq(a[k], b[k]) for k in a)
 
 
-@dataclass(repr=False)
+# The search writes the fields of an analysis that it is still assembling
+# through this, since assignment on an instance is refused.
+_set = object.__setattr__
+
+
+@dataclass(frozen=True, repr=False)
 class SystemIrreducibilityAnalysis(
     HasProvenance, Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable
 ):
     """System-level integrated information.
+
+    An analysis is immutable: assigning to or deleting one of its attributes
+    raises :class:`dataclasses.FrozenInstanceError`. Use
+    :func:`dataclasses.replace` to derive a changed copy.
 
     ``phi`` is the non-negative integrated-information value defined by
     Eqs. 19-20 (the ``|·|+`` operator applied to the raw integration).
@@ -247,29 +256,41 @@ class SystemIrreducibilityAnalysis(
         if not _DEFER_PROVENANCE.get():
             _attach_provenance(self)
         # Snapshot the raw signed values *before* clamping.
-        if self.signed_phi is None:
-            self.signed_phi = self.phi
-        if self.signed_normalized_phi is None:
-            self.signed_normalized_phi = self.normalized_phi
+        signed_phi = self.phi if self.signed_phi is None else self.signed_phi
+        signed_normalized_phi = (
+            self.normalized_phi
+            if self.signed_normalized_phi is None
+            else self.signed_normalized_phi
+        )
         # Eqs 19-20: clamp negative integration to zero via ``|·|+``.
-        clamped_phi = utils.positive_part(self.signed_phi)
-        clamped_normalized = utils.positive_part(self.signed_normalized_phi)
+        clamped_phi = utils.positive_part(signed_phi)
+        clamped_normalized = utils.positive_part(signed_normalized_phi)
         if not isinstance(self.phi, DistanceResult):
-            self.phi = float(clamped_phi)
+            _set(self, "phi", float(clamped_phi))
         else:
             # Clamp the numeric component while preserving the
             # DistanceResult's metadata.
-            self.phi = type(self.phi)(clamped_phi, **self.phi._public_aux_data())
-        if not isinstance(self.normalized_phi, DistanceResult):
-            self.normalized_phi = float(clamped_normalized)
-        else:
-            self.normalized_phi = type(self.normalized_phi)(
-                clamped_normalized, **self.normalized_phi._public_aux_data()
+            _set(
+                self,
+                "phi",
+                type(self.phi)(clamped_phi, **self.phi._public_aux_data()),
             )
-        if not isinstance(self.signed_phi, DistanceResult):
-            self.signed_phi = float(self.signed_phi)
-        if not isinstance(self.signed_normalized_phi, DistanceResult):
-            self.signed_normalized_phi = float(self.signed_normalized_phi)
+        if not isinstance(self.normalized_phi, DistanceResult):
+            _set(self, "normalized_phi", float(clamped_normalized))
+        else:
+            _set(
+                self,
+                "normalized_phi",
+                type(self.normalized_phi)(
+                    clamped_normalized, **self.normalized_phi._public_aux_data()
+                ),
+            )
+        if not isinstance(signed_phi, DistanceResult):
+            signed_phi = float(signed_phi)
+        if not isinstance(signed_normalized_phi, DistanceResult):
+            signed_normalized_phi = float(signed_normalized_phi)
+        _set(self, "signed_phi", signed_phi)
+        _set(self, "signed_normalized_phi", signed_normalized_phi)
         # ``intrinsic_differentiation`` stays None when not computed (e.g. on
         # null SIAs), so ``intrinsic_information`` reports None rather than a
         # fabricated zero.
@@ -289,11 +310,11 @@ class SystemIrreducibilityAnalysis(
         try:
             return self._ties
         except AttributeError:
-            self._ties = [self]
+            _set(self, "_ties", [self])
             return self._ties
 
     def set_ties(self, ties):
-        self._ties = ties
+        _set(self, "_ties", ties)
 
     @property
     def state_margins(self) -> dict[Direction, float | None]:
@@ -423,8 +444,10 @@ class SystemIrreducibilityAnalysis(
             new_cause is not self.system_state.cause
             or new_effect is not self.system_state.effect
         ):
-            self.system_state = replace(
-                self.system_state, cause=new_cause, effect=new_effect
+            _set(
+                self,
+                "system_state",
+                replace(self.system_state, cause=new_cause, effect=new_effect),
             )
 
     def __eq__(self, other: object) -> bool:  # noqa: PLR0911
@@ -746,9 +769,9 @@ def _attach_provenance(analysis: SystemIrreducibilityAnalysis) -> None:
     small partition.
     """
     if analysis.config is None:
-        analysis.config = config.snapshot()
+        _set(analysis, "config", config.snapshot())
     if analysis.provenance is None:
-        analysis.provenance = Provenance.capture()
+        _set(analysis, "provenance", Provenance.capture())
 
 
 class NullSystemIrreducibilityAnalysis(SystemIrreducibilityAnalysis):
@@ -1101,10 +1124,10 @@ def _cap_one(
     capped_signed = min(float(sia.signed_phi), ii)
     norm = normalization_factor(sia.partition, alphabet_sizes)
     capped_norm = capped_signed * norm if norm is not None else capped_signed
-    sia.signed_phi = float(capped_signed)
-    sia.phi = float(utils.positive_part(capped_signed))
-    sia.signed_normalized_phi = float(capped_norm)
-    sia.normalized_phi = float(utils.positive_part(capped_norm))
+    _set(sia, "signed_phi", float(capped_signed))
+    _set(sia, "phi", float(utils.positive_part(capped_signed)))
+    _set(sia, "signed_normalized_phi", float(capped_norm))
+    _set(sia, "normalized_phi", float(utils.positive_part(capped_norm)))
     # ``runner_up`` and ``partition_margin`` keep their selection values: the
     # MIP is chosen before the requirement applies.
 
@@ -1783,8 +1806,10 @@ def _restore_tie_metadata(
         and original_effect.ties
     ):
         new_effect = replace(chosen_effect, _ties=original_effect.ties)
-    sia_result.system_state = replace(
-        sia_result.system_state, cause=new_cause, effect=new_effect
+    _set(
+        sia_result,
+        "system_state",
+        replace(sia_result.system_state, cause=new_cause, effect=new_effect),
     )
 
 
@@ -1861,11 +1886,15 @@ def _find_mip_for_fixed_state(
         runner_up_key, key_is_normalized = sia_runner_up_key(
             config.formalism.iit.sia_tie_resolution
         )
-        mip_sia.runner_up = runner_up_from_candidates(
-            candidates,
-            runner_up_key(mip_sia),
-            key=runner_up_key,
-            normalized=key_is_normalized,
+        _set(
+            mip_sia,
+            "runner_up",
+            runner_up_from_candidates(
+                candidates,
+                runner_up_key(mip_sia),
+                key=runner_up_key,
+                normalized=key_is_normalized,
+            ),
         )
     others = [candidate for candidate in candidates if candidate is not mip_sia]
     if others and complete_sweep:
@@ -1875,7 +1904,7 @@ def _find_mip_for_fixed_state(
         gap = min(float(c.normalized_phi) for c in others) - float(
             mip_sia.normalized_phi
         )
-        mip_sia.partition_margin = max(0.0, gap)
+        _set(mip_sia, "partition_margin", max(0.0, gap))
     for tied_mip in ties:
         _attach_provenance(tied_mip)
         tied_mip.resolve_system_state()
@@ -1964,11 +1993,17 @@ def _find_mip_from_tables(
         )
         if selection.runner_up is not None:
             runner_up = evaluate(selection.runner_up)
-            mip_sia.runner_up = RunnerUp(
-                partition=runner_up.partition,
-                phi=runner_up.phi,
-                normalized_phi=runner_up.normalized_phi if key_is_normalized else None,
-                gap=float(runner_up_key(runner_up)) - float(runner_up_key(mip_sia)),
+            _set(
+                mip_sia,
+                "runner_up",
+                RunnerUp(
+                    partition=runner_up.partition,
+                    phi=runner_up.phi,
+                    normalized_phi=(
+                        runner_up.normalized_phi if key_is_normalized else None
+                    ),
+                    gap=float(runner_up_key(runner_up)) - float(runner_up_key(mip_sia)),
+                ),
             )
         if selection.nearest:
             # numerics: exact — reported margin, not a selection.
@@ -1977,7 +2012,7 @@ def _find_mip_from_tables(
                 for partition in selection.nearest
             )
             gap = nearest - float(mip_sia.normalized_phi)
-            mip_sia.partition_margin = max(0.0, gap)
+            _set(mip_sia, "partition_margin", max(0.0, gap))
     for tied_mip in ties:
         _attach_provenance(tied_mip)
         tied_mip.resolve_system_state()

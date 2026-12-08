@@ -341,8 +341,23 @@ class _GlobalConfig:
         name collides between the two sub-namespaces (e.g. ``version``,
         ``mechanism_partition_scheme``) route to the sub-namespace the YAML
         nests them under.
+
+        An empty file sets no options. A value that an option rejects raises
+        :class:`ConfigurationError` naming the file and the option's dotted
+        path, and leaves the configuration unchanged.
         """
         from pyphi.conf._io import load_yaml as _load
+
+        def assign(option_path: str, write: Callable[[], None]) -> None:
+            try:
+                write()
+            except ConfigurationError:
+                raise
+            except (ValueError, TypeError) as exc:
+                raise ConfigurationError(
+                    f"Config file {str(path)!r} sets {option_path} to an "
+                    f"invalid value: {exc}"
+                ) from None
 
         data = _load(path)
         # An empty section (e.g. a bare ``numerics:`` key with nothing
@@ -369,18 +384,28 @@ class _GlobalConfig:
                             f"config field {field_name!r} is nested under "
                             f"{section_name!r} but belongs to {layer!r}"
                         )
-                    self._assign(field_name, value)
+                    assign(
+                        f"{section_name}.{field_name}",
+                        partial(self._assign, field_name, value),
+                    )
             for sub_name in ("iit", "actual_causation"):
                 sub_data = formalism_data.pop(sub_name, {}) or {}
                 for field_name, value in sub_data.items():
-                    self._assign_path(f"{sub_name}.{field_name}", value)
+                    option_path = f"{sub_name}.{field_name}"
+                    assign(
+                        f"formalism.{option_path}",
+                        partial(self._assign_path, option_path, value),
+                    )
             if formalism_data:
                 raise ConfigurationError(
                     f"unrecognized keys under 'formalism': "
                     f"{sorted(formalism_data)}; expected 'iit' and/or "
                     f"'actual_causation' sub-sections"
                 )
-            if self.infrastructure.validate_config:
+            # A file that changes no option leaves a configuration that needs
+            # no further check, and checking would import every module that
+            # holds a registry (see ``constraints.py``).
+            if self.infrastructure.validate_config and self.snapshot() != saved:
                 from pyphi.conf.constraints import check_config_constraints
 
                 try:

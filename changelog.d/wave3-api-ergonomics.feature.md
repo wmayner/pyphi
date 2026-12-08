@@ -1,0 +1,3 @@
+- Added `pyphi.analyze_trajectory` (and `TrajectoryAnalysis`) for state-deduplicated trajectory-Φ computation, plus immutable chainable `Substrate.intervene(...)` and `Substrate.lesion(...)`.
+- Added ergonomic mechanism lookup on `CauseEffectStructure` (`ces["A"]`, `ces["A", "B"]`, `ces[(0, 1)]`), `.distinctions`, `.relations`, `.explain()`, `.diff()`, and `.plot()` on `Analysis`, plus `.plot()` on `CauseEffectStructure`, `Substrate`, and `System`.
+- Unified `Substrate(tpm, ...)` to accept `FactoredTPM` directly, accepted mixed unit labels/indices uniformly across `NodeLabels`, `Substrate`, `System`, and `CauseEffectStructure`, and added `System.from_indices` for already-indexed callers.

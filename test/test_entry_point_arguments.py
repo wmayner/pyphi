@@ -306,7 +306,6 @@ def test_actual_star_exports_its_event_functions():
         "true_events",
         "extrinsic_events",
         "true_ces",
-        "nice_true_ces",
     ]:
         assert name in actual.__all__
 

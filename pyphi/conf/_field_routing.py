@@ -20,6 +20,7 @@ import difflib
 from dataclasses import fields
 from typing import Any
 
+from pyphi.conf.formalism import REMOVED_ACTUAL_CAUSATION_FIELDS
 from pyphi.conf.formalism import ActualCausationConfig
 from pyphi.conf.formalism import FormalismConfig
 from pyphi.conf.formalism import IITConfig
@@ -89,9 +90,14 @@ REMOVED_FIELDS: dict[str, str] = {
     "log_file_level": "call pyphi.enable_logging(level, file)",
     "log_stdout_level": "call pyphi.enable_logging(level, file)",
     "validate_json_version": "",
+    **dict.fromkeys(
+        sorted(REMOVED_ACTUAL_CAUSATION_FIELDS),
+        "it had a single value and did not affect results",
+    ),
 }
 """Former option names, lowercased, that have no replacement option, mapped to
-what to do instead (empty when there is nothing to do)."""
+what to do instead or why the option is gone (empty when there is nothing to
+say)."""
 
 
 def _build_field_map() -> dict[str, tuple[str, str | None]]:

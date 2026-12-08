@@ -7,8 +7,8 @@ nested sub-namespaces:
   (which IIT version, which repertoire measure, which partition scheme,
   tie-resolution policy, etc.).
 - :class:`ActualCausationConfig` for the actual-causation framework
-  (which information measure, which partitioned-repertoire scheme,
-  which background strategy, which alpha aggregation).
+  (which information measure, which partition family, which
+  partitioned-repertoire scheme).
 
 Bundled into the :class:`~pyphi.formalism.base.PhiFormalism` instance via
 composition; the active formalism is rebuilt from the registry factory
@@ -26,15 +26,15 @@ from typing import Any
 from pyphi.conf._helpers import read_only
 from pyphi.conf._helpers import yaml_repr
 
-_VALID_DISTINCTION_PHI_NORMALIZATION = frozenset({"NONE", "NUM_CONNECTIONS_CUT"})
-_VALID_RELATION_COMPUTATION = frozenset({"CONCRETE", "ANALYTICAL"})
 _VALID_BACKGROUND_CONDITIONING = frozenset(
     {"CAUSAL_MARGINALIZATION", "CONDITION_CURRENT_STATE"}
 )
 
-_VALID_PARTITIONED_REPERTOIRE_SCHEMES = frozenset({"PRODUCT"})
-_VALID_BACKGROUND_STRATEGIES = frozenset({"UNIFORM"})
-_VALID_ALPHA_AGGREGATIONS = frozenset({"SUBTRACTIVE"})
+REMOVED_ACTUAL_CAUSATION_FIELDS = frozenset({"background_scheme", "alpha_aggregation"})
+"""Names that are not options of :class:`ActualCausationConfig` but may appear
+under ``formalism.actual_causation`` in a configuration file or in the
+configuration saved with a result. Each named a choice with a single value, so
+dropping the key on load loses nothing."""
 
 
 @read_only
@@ -119,7 +119,9 @@ class IITConfig:
     ``"NONE"`` (the raw value, set by the ``iit3`` preset). The capacity of
     a severed connection is log₂ of the number of states of the unit at its
     earlier end, in bits, so over binary units it is the number of severed
-    connections."""
+    connections. Any name registered in
+    ``pyphi.models.state_specification.distinction_phi_normalizations`` is
+    accepted."""
     background_conditioning: str = "CAUSAL_MARGINALIZATION"
     """How the units outside a candidate system (its background) enter its
     cause repertoires when the system is a proper subset of the substrate:
@@ -138,7 +140,8 @@ class IITConfig:
     ``"CONCRETE"`` (every relation enumerated, which grows exponentially
     with the number of distinctions). Both give the same values, so applying
     a preset, directly or through ``formalism=``, leaves this option as it
-    is. See :mod:`pyphi.relations`."""
+    is. Any name registered in ``pyphi.relations.relation_computations`` is
+    accepted. See :mod:`pyphi.relations`."""
     assume_partitions_cannot_create_new_concepts: bool = False
     """IIT 3.0 only. When ``True``, evaluating a system partition considers
     only the mechanisms that were concepts in the unpartitioned system,
@@ -247,22 +250,15 @@ class IITConfig:
             if not isinstance(value, bool):
                 raise ValueError(f"{name} must be bool; got {type(value).__name__}")
         if (
-            self.distinction_phi_normalization
-            not in _VALID_DISTINCTION_PHI_NORMALIZATION
+            not isinstance(self.background_conditioning, str)
+            or self.background_conditioning not in _VALID_BACKGROUND_CONDITIONING
         ):
-            raise ValueError(
-                f"distinction_phi_normalization={self.distinction_phi_normalization!r} "
-                f"not in {sorted(_VALID_DISTINCTION_PHI_NORMALIZATION)}"
-            )
-        if self.relation_computation not in _VALID_RELATION_COMPUTATION:
-            raise ValueError(
-                f"relation_computation={self.relation_computation!r} "
-                f"not in {sorted(_VALID_RELATION_COMPUTATION)}"
-            )
-        if self.background_conditioning not in _VALID_BACKGROUND_CONDITIONING:
-            raise ValueError(
-                f"background_conditioning={self.background_conditioning!r} "
-                f"not in {sorted(_VALID_BACKGROUND_CONDITIONING)}"
+            from pyphi.conf._field_routing import ConfigurationError
+
+            raise ConfigurationError(
+                f"formalism.iit.background_conditioning="
+                f"{self.background_conditioning!r} is not one of "
+                f"{sorted(_VALID_BACKGROUND_CONDITIONING)}."
             )
 
 
@@ -294,37 +290,11 @@ class ActualCausationConfig:
     IIT option of the same name."""
     partitioned_repertoire_scheme: str = "PRODUCT"
     """How the partitioned repertoire of an occurrence is formed:
-    ``"PRODUCT"`` (the product of the parts' repertoires) is the only
-    registered value."""
-    background_scheme: str = "UNIFORM"
-    """How units outside the transition are treated: ``"UNIFORM"``
-    (marginalized under a uniform distribution) is the only registered
-    value."""
-    alpha_aggregation: str = "SUBTRACTIVE"
-    """How α is obtained from the unpartitioned and partitioned information:
-    ``"SUBTRACTIVE"`` (their difference) is the only registered value."""
+    ``"PRODUCT"`` (default; the product of the parts' repertoires), or any
+    name registered in
+    ``pyphi.formalism.actual_causation.compute.partitioned_repertoire_schemes``."""
 
     __repr__ = yaml_repr
-
-    def __post_init__(self) -> None:
-        if (
-            self.partitioned_repertoire_scheme
-            not in _VALID_PARTITIONED_REPERTOIRE_SCHEMES
-        ):
-            raise ValueError(
-                f"partitioned_repertoire_scheme={self.partitioned_repertoire_scheme!r} "
-                f"not in {sorted(_VALID_PARTITIONED_REPERTOIRE_SCHEMES)}"
-            )
-        if self.background_scheme not in _VALID_BACKGROUND_STRATEGIES:
-            raise ValueError(
-                f"background_scheme={self.background_scheme!r} "
-                f"not in {sorted(_VALID_BACKGROUND_STRATEGIES)}"
-            )
-        if self.alpha_aggregation not in _VALID_ALPHA_AGGREGATIONS:
-            raise ValueError(
-                f"alpha_aggregation={self.alpha_aggregation!r} "
-                f"not in {sorted(_VALID_ALPHA_AGGREGATIONS)}"
-            )
 
 
 @read_only

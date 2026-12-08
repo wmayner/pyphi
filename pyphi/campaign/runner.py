@@ -403,7 +403,7 @@ def _run_ces_shard(task: Any, substrates: dict) -> tuple[list[CellOutput], bool]
     spec = task.spec
     with config.override(**_shard_config(task)):
         try:
-            system = System(
+            system = System.from_indices(
                 substrates[task.substrate_label], task.state, subset=task.subset
             )
             scheme = config.formalism.iit.mechanism_partition_scheme  # pyright: ignore[reportAttributeAccessIssue]
@@ -553,7 +553,7 @@ def _run_sia_shard(task: Any, substrates: dict) -> tuple[list[CellOutput], bool]
 
     with config.override(**_shard_config(task)):
         try:
-            system = System(
+            system = System.from_indices(
                 substrates[task.substrate_label], task.state, subset=task.subset
             )
             scheme = config.formalism.iit.system_partition_scheme  # pyright: ignore[reportAttributeAccessIssue]

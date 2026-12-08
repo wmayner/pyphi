@@ -235,6 +235,7 @@ class IIT3SystemIrreducibilityAnalysis(
             mip_changed=common["mip_changed"],
             config_diff=common["config_diff"],
             substrate_note=common["substrate_note"],
+            delta_phi_label="ΔΦ",
         )
 
     def print(self):
@@ -254,8 +255,8 @@ class IIT3SystemIrreducibilityAnalysis(
             return False
         if self.node_indices != other.node_indices:
             return False
-        if self.node_labels != other.node_labels:
-            return False
+        # Node labels are names for display and take no part in equality,
+        # as for the IIT 4.0 analysis, substrates and partitions.
         if self.current_state != other.current_state:
             return False
         return numerics.eq(self.phi, other.phi)
@@ -281,7 +282,6 @@ class IIT3SystemIrreducibilityAnalysis(
                 self.partitioned_distinctions,
                 self.partition,
                 self.node_indices,
-                self.node_labels,
                 self.current_state,
             )
         )
