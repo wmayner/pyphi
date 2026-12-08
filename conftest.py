@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 
 import logging
+import os
 import re
 from pathlib import Path
 
@@ -88,6 +89,21 @@ def disable_progress_bars():
     work differently, I think because of output redirection.
     """
     with pyphi.config.override(progress_bars=False):
+        yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def cap_test_parallel_workers():
+    """Cap default worker pools during test runs for shared-host safety.
+
+    Tests that explicitly override ``parallel_workers`` (such as
+    ``TestGetNumProcesses``) are unaffected; override this cap via
+    ``PYPHI_TEST_WORKERS``.
+    """
+    env_cap = os.environ.get("PYPHI_TEST_WORKERS")
+    default_cap = min(4, os.cpu_count() or 1)
+    cap = int(env_cap) if env_cap else default_cap
+    with pyphi.config.override(parallel_workers=cap):
         yield
 
 

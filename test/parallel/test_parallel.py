@@ -63,6 +63,7 @@ def shortcircuit_tester(func, list_and_index, ordered=True):
         assert items[idx] in actual
 
 
+@settings(suppress_health_check=[HealthCheck.too_slow])
 @given(
     list_and_index=list_and_index(anything_comparable()),
 )
@@ -70,6 +71,7 @@ def test_shortcircuit(list_and_index):
     shortcircuit_tester(parallel.shortcircuit, list_and_index)
 
 
+@settings(suppress_health_check=[HealthCheck.too_slow])
 @given(st.lists(everything_except(Decimal)))
 def test_get_local(items):
     expected = list(items)
