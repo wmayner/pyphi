@@ -220,3 +220,117 @@ def test_mechanism_order_is_canonicalized():
 def test_marginalization_rejects_duplicate_mechanism(ttpm):
     with pytest.raises(ValueError, match="duplicate"):
         ttpm.conditional_probability((1, 1), (0, 0), (0,))
+
+
+# --- Tied triggered states ---------------------------------------------------
+
+
+def _ttpm_from_rows(rows):
+    """A TriggeredTPM over one sensory unit and two system units.
+
+    ``rows[x]`` is the response distribution to stimulus ``(x,)``, listed in
+    little-endian state order: (0, 0), (1, 0), (0, 1), (1, 1).
+    """
+    from pyphi.labels import NodeLabels
+    from pyphi.matching.triggered_tpm import TriggeredTPM
+
+    array = np.stack([np.reshape(row, (2, 2), order="F") for row in rows])
+    return TriggeredTPM(
+        array,
+        sensory_indices=(0,),
+        system_indices=(1, 2),
+        node_labels=NodeLabels(("X", "A", "B"), (0, 1, 2)),
+    )
+
+
+def test_argmax_states_returns_every_state_tied_within_tolerance():
+    # States (1, 0) and (0, 1) are equally probable up to rounding; the
+    # larger by one unit in the last place is listed second.
+    low = 0.4
+    high = np.nextafter(low, 1.0)
+    ttpm = _ttpm_from_rows(
+        [
+            [1.0 - low - high, low, high, 0.0],
+            [1.0 - low - high, high, low, 0.0],
+        ]
+    )
+    for stimulus in [(0,), (1,)]:
+        assert ttpm.argmax_states(stimulus) == ((1, 0), (0, 1))
+        # The first tied state in little-endian order, for either rounding.
+        assert ttpm.argmax_state(stimulus) == (1, 0)
+
+
+def test_argmax_states_is_a_single_state_without_ties(ttpm):
+    for x in utils.all_states(1):
+        states = ttpm.argmax_states(x)
+        flat = ttpm.row(x).ravel(order="F")
+        if np.sum(np.isclose(flat, flat.max(), rtol=0, atol=1e-9)) == 1:
+            assert states == (ttpm.argmax_state(x),)
+        assert ttpm.argmax_state(x) == states[0]
+
+
+def test_argmax_states_separates_values_beyond_tolerance():
+    ttpm = _ttpm_from_rows([[0.1, 0.4, 0.4 + 1e-9, 0.1 - 1e-9], [0.25] * 4])
+    assert ttpm.argmax_states((0,)) == ((0, 1),)
+    assert ttpm.argmax_states((1,)) == ((0, 0), (1, 0), (0, 1), (1, 1))
+
+
+# --- The sensory interface must hold every input to the system ---------------
+
+
+def _substrate_with_hidden_input(*, hidden_input_used):
+    """Four units: 0 sensory, 1 and 2 system, 3 environment.
+
+    Unit 1 is ON when unit 0 is ON, or (if ``hidden_input_used``) when
+    unit 3 is ON. Unit 2 copies unit 1. Units 0 and 3 stay OFF.
+    """
+    sbn = np.zeros((2, 2, 2, 2, 4))
+    for state in utils.all_states(4):
+        drive = state[0] or (state[3] if hidden_input_used else 0)
+        sbn[(*state, 1)] = float(drive)
+        sbn[(*state, 2)] = float(state[1])
+    return Substrate(sbn)
+
+
+def test_build_rejects_interface_missing_an_input_to_the_system():
+    substrate = _substrate_with_hidden_input(hidden_input_used=True)
+    labels = substrate.node_labels
+    with pytest.raises(ValueError, match="sensory interface") as excinfo:
+        build_triggered_tpm(
+            substrate, sensory_indices=(0,), system_indices=(1, 2), tau=1, tau_clamp=1
+        )
+    assert f"{labels[3]} -> {labels[1]}" in str(excinfo.value)
+    # Listing the unit in the interface is accepted.
+    build_triggered_tpm(
+        substrate, sensory_indices=(0, 3), system_indices=(1, 2), tau=1, tau_clamp=1
+    )
+
+
+def test_build_accepts_environment_units_the_system_does_not_read():
+    # The substrate declares every connection (no cm is given), but the TPM
+    # does not depend on unit 3, and the check follows the TPM.
+    substrate = _substrate_with_hidden_input(hidden_input_used=False)
+    assert substrate.cm[3, 1] == 1
+    ttpm = build_triggered_tpm(
+        substrate, sensory_indices=(0,), system_indices=(1, 2), tau=1, tau_clamp=1
+    )
+    assert ttpm.argmax_state((1,))[0] == 1
+
+
+# --- Unclamped steps ---------------------------------------------------------
+
+
+def test_unclamped_steps_noise_each_system_unit_independently():
+    # Two system units copy one sensory unit. With the interface unclamped,
+    # each unit's input is replaced by its own noise, so the units are
+    # independent: every joint state has probability 1/4. Running the
+    # sensory unit itself as noise would instead make the two copies agree.
+    sbn = np.zeros((2, 2, 2, 3))
+    for state in utils.all_states(3):
+        sbn[(*state, 1)] = float(state[0])
+        sbn[(*state, 2)] = float(state[0])
+    ttpm = build_triggered_tpm(
+        Substrate(sbn), sensory_indices=(0,), system_indices=(1, 2), tau=1, tau_clamp=0
+    )
+    for x in utils.all_states(1):
+        assert np.allclose(ttpm.row(x), 0.25)

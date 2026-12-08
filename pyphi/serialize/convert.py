@@ -1561,6 +1561,14 @@ def _register_phi_posterior() -> None:
         reference_margins=(
             None if p.reference_margins is None else dict(p.reference_margins)
         ),
+        complex_phi_samples=(
+            None
+            if p.complex_phi_samples is None
+            else arrays.array_to_bytes(np.asarray(p.complex_phi_samples))
+        ),
+        reference_complex=_opt_tuple(p.reference_complex),
+        mean_margins=None if p.mean_margins is None else dict(p.mean_margins),
+        config=_enc_config(p.config),
     )
     _DECODERS[schema.PhiPosteriorSchema] = lambda s: PhiPosterior(
         samples=arrays.bytes_to_array(s.samples),
@@ -1576,6 +1584,14 @@ def _register_phi_posterior() -> None:
         reference_margins=(
             None if s.reference_margins is None else dict(s.reference_margins)
         ),
+        complex_phi_samples=(
+            None
+            if s.complex_phi_samples is None
+            else arrays.bytes_to_array(s.complex_phi_samples)
+        ),
+        reference_complex=_opt_tuple(s.reference_complex),
+        mean_margins=None if s.mean_margins is None else dict(s.mean_margins),
+        config=_dec_config(s.config),
     )
 
 

@@ -935,7 +935,8 @@ def directed_account(
 
     Dispatches through the active actual-causation formalism
     (``config.formalism.actual_causation.version``). Takes the options of
-    :func:`account`.
+    :func:`account`. Passing ``Direction.BIDIRECTIONAL`` returns an
+    :class:`~pyphi.models.Account`.
     """
     return _active_ac_formalism().evaluate_account(
         transition,
@@ -969,11 +970,16 @@ def account(
     direction : Direction, optional
         Cause, effect, or both (the default).
     mechanisms : iterable, optional
-        The mechanisms to consider. ``None`` considers every mechanism.
+        The mechanisms to consider, given by index or label. ``None``
+        considers every mechanism.
     purviews : iterable, optional
-        The purviews to consider. ``None`` considers every purview.
+        The purviews to consider, given by index or label. ``None``
+        considers every purview.
     allow_neg : bool, optional
-        Keep causal links with negative α.
+        Include negative α in the purview search and retain nonzero links.
+        Each partition search minimizes signed α and each purview search
+        maximizes it. With PMI, comparing a zero probability to a positive
+        one yields −∞, and the reverse comparison yields +∞.
     parallel : bool or None, optional
         Whether to evaluate the mechanisms in parallel. ``None`` defers to
         ``config.infrastructure.parallel``.
@@ -984,8 +990,7 @@ def account(
     Returns
     -------
     Account or DirectedAccount
-        An :class:`~pyphi.models.Account` for a bidirectional call over every
-        mechanism and purview, otherwise a
+        An :class:`~pyphi.models.Account` for a bidirectional call, or a
         :class:`~pyphi.models.DirectedAccount`.
     """
     return _active_ac_formalism().evaluate_account(

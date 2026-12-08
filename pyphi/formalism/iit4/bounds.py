@@ -6,20 +6,36 @@ Implements the published upper bounds from:
     information. PLOS Computational Biology 20(8): e1012323.
     https://doi.org/10.1371/journal.pcbi.1012323
 
-All bounds assume binary units and a conditionally independent TPM (the
-system is realizable as a product of unit TPMs) and are derived for the
-IIT 4.0 intrinsic-difference family of measures. Each bound function
-returns an :class:`UpperBound` carrying the value together with its
-certificate: ``certified=True`` means the bound is theorem-backed for
-arbitrary systems satisfying its ``assumptions``; ``certified=False``
-means it additionally relies on a scenario assumption or an open
-conjecture, recorded in ``assumptions``.
+together with the ceiling on the intrinsic information ii(s) of Mayner et
+al. (2026) that follows from its definition
+(:func:`intrinsic_information_upper_bound`), and the maximum possible φ
+over a given partition of Marshall et al. (2023), Theorem 1
+(:func:`system_partition_phi_upper_bound`).
+
+Unless a function takes ``alphabet_sizes``, its bound assumes binary
+units. All bounds assume a conditionally independent TPM (the system is
+realizable as a product of unit TPMs) and are derived for the IIT 4.0
+intrinsic-difference family of measures. Each bound function returns an
+:class:`UpperBound` carrying the value together with its certificate:
+``certified=True`` means the bound is theorem-backed for arbitrary systems
+satisfying its ``assumptions``; ``certified=False`` means it additionally
+relies on a scenario assumption or an open conjecture, recorded in
+``assumptions``.
 
 The mechanism-level bounds are ceilings over states and hold at any
 selected mechanism partition, so they are insensitive to the configured
-partition scheme and MIP normalization. The system-level bound
-additionally assumes a system partition scheme that does not sever
-self-connections.
+partition scheme and MIP normalization. The size-based system-level bound
+additionally assumes that the selected system partition does not sever a
+self-connection; the bound for a given partition has no such assumption.
+
+The per-object bounds (:func:`distinction_phi_upper_bound`,
+:func:`partition_phi_upper_bound`, :func:`system_phi_upper_bound`,
+:func:`system_partition_phi_upper_bound`,
+:func:`intrinsic_information_upper_bound`) accept ``alphabet_sizes`` for
+units with any number of states: each severed connection then contributes
+log₂ of the number of states of its source unit in place of one bit, and
+n binary units' worth of states becomes ``Σ log₂ kᵢ``. The bounds on sums
+over a structure are stated for binary units only.
 
 Functions taking only ``n`` are pure combinatorics of the binary
 formalism; the binary-units assumption is the caller's responsibility
@@ -27,15 +43,18 @@ there. :func:`report` validates it when given a
 :class:`~pyphi.substrate.Substrate`.
 
 Relation-level sums grow like ``2**(2**n)``. They are computed as exact
-Python ints where possible; values that are not integral are returned as
-floats and overflow for ``n`` greater than about 10.
+Python ints where possible; a value that is not integral is returned as a
+float, and as ``math.inf`` (a valid ceiling) once it exceeds the float64
+range, from ``n = 10`` for the general bound.
 """
 
 from __future__ import annotations
 
 import math
+import sys
 from collections.abc import Callable
 from collections.abc import Iterable
+from collections.abc import Sequence
 from dataclasses import dataclass
 from fractions import Fraction
 from typing import TYPE_CHECKING
@@ -87,7 +106,21 @@ class UpperBound:
     citation: str
 
     def __float__(self) -> float:
-        return float(self.value)
+        return _float_or_inf(self.value)
+
+
+def _float_or_inf(value: Any) -> float:
+    """Convert an exact bound to ``float``, or ``math.inf`` if it is too
+    large for float64.
+
+    Infinity is a valid, uninformative ceiling; an ``OverflowError`` from
+    the conversion would instead abort the computation the bound is
+    checked against.
+    """
+    try:
+        return float(value)
+    except OverflowError:
+        return math.inf
 
 
 def _require_positive(n: int) -> None:
@@ -203,8 +236,9 @@ def _require_valid_domain() -> None:
         )
 
 
-def _require_valid_system_domain() -> None:
-    """Raise unless the active config is in the confirmed system-level domain."""
+def _require_valid_system_measure_domain() -> None:
+    """Raise unless the active version and system measure are in the
+    confirmed system-level domain."""
     version = config.formalism.iit.version
     measure = config.formalism.iit.system_phi_measure
     if (version, measure) not in SYSTEM_MEASURE_DOMAIN:
@@ -214,6 +248,11 @@ def _require_valid_system_domain() -> None:
             f"confirmed combinations: {sorted(SYSTEM_MEASURE_DOMAIN)}. "
             f"See {CITATION}"
         )
+
+
+def _require_valid_system_domain() -> None:
+    """Raise unless the active config is in the confirmed system-level domain."""
+    _require_valid_system_measure_domain()
     scheme = config.formalism.iit.system_partition_scheme
     if scheme not in SYSTEM_PARTITION_SCHEME_DOMAIN:
         raise ValueError(
@@ -229,45 +268,124 @@ def _require_valid_system_domain() -> None:
 ##############################################################################
 
 
-def distinction_phi_upper_bound(
-    mechanism: Iterable[int], purview: Iterable[int]
-) -> UpperBound:
-    """Upper bound on phi of a mechanism over a candidate purview.
+_TPM_ASSUMPTION = ("conditionally independent TPM",)
 
-    Theorem 1: ``phi(m, Z) <= |M| |Z|``, the number of potential causal
-    connections between the mechanism and the purview. Only the sizes
-    matter.
+
+def _core_assumptions(alphabet_sizes: Sequence[int] | None) -> tuple[str, ...]:
+    """The assumptions of a per-object bound: binary units unless the
+    alphabet sizes are given."""
+    if alphabet_sizes is None:
+        return _CORE_ASSUMPTIONS
+    return ("units with the given alphabet sizes", *_TPM_ASSUMPTION)
+
+
+def _summed_log2(units: Iterable[int], alphabet_sizes: Sequence[int]) -> float:
+    """``Σ log₂ k`` over ``units``, where ``k`` is each unit's alphabet size."""
+    return math.fsum(math.log2(int(alphabet_sizes[unit])) for unit in units)
+
+
+def distinction_phi_upper_bound(
+    mechanism: Iterable[int],
+    purview: Iterable[int],
+    alphabet_sizes: Sequence[int] | None = None,
+    direction: Any = None,
+) -> UpperBound:
+    """Upper bound on φ of a mechanism over a candidate purview.
+
+    Parameters
+    ----------
+    mechanism, purview : Iterable[int]
+        The mechanism and the candidate purview. Over binary units only
+        their sizes matter.
+    alphabet_sizes : Sequence[int], optional
+        The number of states of each unit, indexed by unit index. When
+        omitted, every unit is taken to be binary.
+    direction : Direction, optional
+        With ``alphabet_sizes``, the direction of the distinction. When
+        omitted, the larger of the cause and effect bounds is returned,
+        which holds for either direction.
+
+    Returns
+    -------
+    UpperBound
+        Over binary units, ``φ(m, Z) ≤ |M||Z|``, the number of potential
+        causal connections between the mechanism and the purview
+        (Zaeemzadeh & Tononi 2024, Theorem 1). With ``alphabet_sizes``,
+        each connection counts log₂ of the number of states of its earlier
+        unit: ``|Z| · Σ_{m ∈ M} log₂ k_m`` for effects and
+        ``|M| · Σ_{z ∈ Z} log₂ k_z`` for causes, the maximum possible φ over
+        the partition that severs every connection.
+
+    Raises
+    ------
+    ValueError
+        If the mechanism or the purview is empty, or the configuration is
+        outside the confirmed domain.
     """
     _require_valid_domain()
-    num_mechanism = len(tuple(mechanism))
-    num_purview = len(tuple(purview))
-    if num_mechanism < 1 or num_purview < 1:
+    mechanism = tuple(mechanism)
+    purview = tuple(purview)
+    if len(mechanism) < 1 or len(purview) < 1:
         raise ValueError("mechanism and purview must be nonempty")
+    if alphabet_sizes is None:
+        value: float = len(mechanism) * len(purview)
+    else:
+        from pyphi.direction import Direction
+
+        effect = len(purview) * _summed_log2(mechanism, alphabet_sizes)
+        cause = len(mechanism) * _summed_log2(purview, alphabet_sizes)
+        if direction is None:
+            value = max(cause, effect)
+        else:
+            value = cause if direction == Direction.CAUSE else effect
     return UpperBound(
-        value=num_mechanism * num_purview,
+        value=value,
         certified=True,
-        assumptions=_CORE_ASSUMPTIONS,
+        assumptions=_core_assumptions(alphabet_sizes),
         citation="Theorem 1",
     )
 
 
-def partition_phi_upper_bound(partition: Any) -> UpperBound:
-    """Upper bound on phi of a mechanism-purview pair under a given partition.
-
-    Lemma 2: phi(m, Z given theta) <= N(theta), the number of connections
-    severed by the partition. Holds for any partitioning, valid or not.
+def partition_phi_upper_bound(
+    partition: Any,
+    alphabet_sizes: Sequence[int] | None = None,
+    direction: Any = None,
+) -> UpperBound:
+    """Upper bound on φ of a mechanism-purview pair under a given partition.
 
     Parameters
     ----------
     partition
-        Any partition exposing ``num_connections_cut()``
+        Any partition exposing ``num_connections_cut()`` and
+        ``max_possible_phi()``
         (e.g. :class:`~pyphi.models.partitions.JointPartition`).
+    alphabet_sizes : Sequence[int], optional
+        The number of states of each unit, indexed by unit index. When
+        omitted, every unit is taken to be binary.
+    direction : Direction, optional
+        The direction in which the partition is evaluated; required with
+        ``alphabet_sizes``.
+
+    Returns
+    -------
+    UpperBound
+        Over binary units, ``φ(m, Z, θ) ≤ N(θ)``, the number of connections
+        severed by the partition (Zaeemzadeh & Tononi 2024, Lemma 2), which
+        holds for any partitioning, valid or not. With ``alphabet_sizes``,
+        the partition's
+        :meth:`~pyphi.models.partitions.JointPartition.max_possible_phi`:
+        each severed connection counts log₂ of the number of states of its
+        earlier unit.
     """
     _require_valid_domain()
+    if alphabet_sizes is None:
+        value = partition.num_connections_cut()
+    else:
+        value = partition.max_possible_phi(alphabet_sizes, direction)
     return UpperBound(
-        value=partition.num_connections_cut(),
+        value=value,
         certified=True,
-        assumptions=_CORE_ASSUMPTIONS,
+        assumptions=_core_assumptions(alphabet_sizes),
         citation="Lemma 2",
     )
 
@@ -290,25 +408,246 @@ def relation_phi_upper_bound(relata_phis: Iterable[float]) -> UpperBound:
     )
 
 
-def system_phi_upper_bound(n: int) -> UpperBound:
+def system_phi_upper_bound(
+    n: int, alphabet_sizes: Sequence[int] | None = None
+) -> UpperBound:
     """Upper bound on system integrated information for n units.
 
-    phi_s <= n(n - 1) (Table 2, citing Marshall et al. 2023): system phi
-    is bounded by the number of connections cut by the selected
-    partition, and set partitions sever at most n(n - 1) connections
-    (all between-part connections at the atomic partition;
-    self-connections are never cut).
+    Parameters
+    ----------
+    n : int
+        The number of units of the system.
+    alphabet_sizes : Sequence[int], optional
+        The number of states of each of the system's ``n`` units. When
+        omitted, every unit is taken to be binary.
+
+    Returns
+    -------
+    UpperBound
+        For two or more binary units, ``φₛ ≤ n(n − 1)`` (Zaeemzadeh &
+        Tononi 2024, Table 2, citing Marshall et al. 2023): φₛ is bounded
+        by the number of connections cut by the selected partition, and a
+        partition that severs no self-connection cuts at most ``n(n − 1)``
+        (all connections between units, at the atomic partition). With
+        ``alphabet_sizes`` each of the ``n − 1`` connections leaving a unit
+        counts log₂ of its number of states, giving ``(n − 1) · Σ log₂ kᵢ``.
+
+        A single unit has one partition, the total cut, which severs its
+        self-connection, so the ceiling is the maximum possible φ over
+        that cut: one bit for a binary unit, ``log₂ k`` in general
+        (Marshall et al. 2023, Theorem 1).
+
+    Raises
+    ------
+    ValueError
+        If ``n`` is not positive, ``alphabet_sizes`` does not have ``n``
+        entries, or the configuration is outside the confirmed domain.
+
+    See Also
+    --------
+    system_partition_phi_upper_bound :
+        The tighter ceiling for a given partition, which also covers
+        partitions that sever self-connections.
+    intrinsic_information_upper_bound :
+        The much smaller ceiling that holds under the intrinsic-information
+        requirement (Mayner et al. 2026).
     """
     _require_valid_system_domain()
     _require_positive(n)
+    if alphabet_sizes is not None and len(alphabet_sizes) != n:
+        raise ValueError(
+            f"alphabet_sizes must have one entry per unit; got "
+            f"{len(alphabet_sizes)} entries for n={n}"
+        )
+    if n == 1:
+        return UpperBound(
+            value=(
+                1 if alphabet_sizes is None else _summed_log2(range(n), alphabet_sizes)
+            ),
+            certified=True,
+            assumptions=(
+                *_core_assumptions(alphabet_sizes),
+                "the only partition of a single unit is the total cut",
+            ),
+            citation="Marshall et al. (2023), Theorem 1",
+        )
     return UpperBound(
-        value=n * (n - 1),
+        value=(
+            n * (n - 1)
+            if alphabet_sizes is None
+            else (n - 1) * _summed_log2(range(n), alphabet_sizes)
+        ),
         certified=True,
         assumptions=(
-            *_CORE_ASSUMPTIONS,
+            *_core_assumptions(alphabet_sizes),
             "system partitions do not sever self-connections",
         ),
         citation="Table 2",
+    )
+
+
+def system_partition_phi_upper_bound(
+    partition: Any, alphabet_sizes: Sequence[int] | None = None
+) -> UpperBound:
+    """Upper bound on φₛ over a given system partition.
+
+    Parameters
+    ----------
+    partition
+        A system partition exposing ``max_possible_phi()``
+        (e.g. :class:`~pyphi.models.partitions.DirectedSetPartition` or
+        :class:`~pyphi.models.partitions.TotalCut`).
+    alphabet_sizes : Sequence[int], optional
+        The number of states of each unit, indexed by unit index. When
+        omitted, every unit is taken to be binary.
+
+    Returns
+    -------
+    UpperBound
+        ``φₛ(s, θ) ≤ Σ log₂ k_a`` over the connections a→b that θ severs,
+        where ``k_a`` is the number of states of the source unit: over
+        binary units, the number of severed connections (Marshall et al.
+        2023, Theorem 1).
+
+    Notes
+    -----
+    Unlike :func:`system_phi_upper_bound`, this ceiling makes no assumption
+    about which connections the partition severs, so it holds for the
+    total cut, for edge-cut schemes, and for the single partition of a
+    one-unit system. It holds under both IIT 4.0 formalisms, since the
+    intrinsic-information requirement can only lower φₛ.
+
+    The proof (Marshall et al. 2023, Appendix B) bounds φₛ by the effect
+    side: φₛ ≤ φₑ ≤ log₂ of the ratio of the unpartitioned to the
+    partitioned probability of the effect state, which factorizes over
+    units. For a unit whose inputs X are severed, the partitioned
+    probability is the average of ``|Ω_X|`` non-negative terms, one of
+    which is the unpartitioned probability, so the unit's ratio is at most
+    ``|Ω_X| = Π_{a ∈ X} k_a``.
+    """
+    _require_valid_system_measure_domain()
+    return UpperBound(
+        value=partition.max_possible_phi(alphabet_sizes),
+        certified=True,
+        assumptions=_core_assumptions(alphabet_sizes),
+        citation="Marshall et al. (2023), Theorem 1",
+    )
+
+
+def _solve_intrinsic_information_ceiling(total_bits: float) -> float:
+    """Return g ≥ 0 with ``g · (2**g + 1) = total_bits``, rounded upward.
+
+    Parameters
+    ----------
+    total_bits : float
+        ``N = log₂|Ω_S|``, non-negative.
+
+    Returns
+    -------
+    float
+        The root, which is unique because ``g · (2**g + 1)`` increases
+        strictly from 0 on ``g ≥ 0``. The returned float is not below the
+        exact root.
+
+    Notes
+    -----
+    Bisection on ``[0, N/2]`` (the root is at most ``N/2`` because
+    ``2**g + 1 ≥ 2``) until the bracket is two adjacent floats, keeping the
+    end at which the left-hand side is at least ``N``. Evaluating the
+    left-hand side in floating point has a relative error of a few units
+    in the last place, and the root is no more sensitive than that, so the
+    upper end is raised by four units in the last place to keep the result
+    a ceiling.
+    """
+    if total_bits <= 0:
+        return 0.0
+    lower, upper = 0.0, total_bits / 2
+    while True:
+        middle = lower + (upper - lower) / 2
+        if middle <= lower or middle >= upper:
+            break
+        if middle * (2.0**middle + 1.0) < total_bits:
+            lower = middle
+        else:
+            upper = middle
+    return upper * (1.0 + 4.0 * sys.float_info.epsilon)
+
+
+def intrinsic_information_upper_bound(
+    n: int | None = None, alphabet_sizes: Sequence[int] | None = None
+) -> UpperBound:
+    """Upper bound on the intrinsic information ii(s) of a system, and so
+    on φₛ under the intrinsic-information requirement.
+
+    Exactly one of ``n`` and ``alphabet_sizes`` must be given.
+
+    Parameters
+    ----------
+    n : int, optional
+        The number of units of the system, all binary.
+    alphabet_sizes : Sequence[int], optional
+        The number of states of each of the system's units.
+
+    Returns
+    -------
+    UpperBound
+        ``ii(s) ≤ g(N)``, where ``N = log₂|Ω_S| = Σ log₂ kᵢ`` (``n`` for
+        binary units) and ``g(N)`` is the solution of ``N = g · (2**g + 1)``.
+        Because ``φₛ = min{φ_c, φ_e, ii(s)}`` (Mayner et al. 2026, Eq. 23),
+        the same value bounds φₛ under the ``IIT_4_0_2026`` formalism.
+
+    Raises
+    ------
+    ValueError
+        If neither or both arguments are given, or ``n`` is not positive.
+
+    Notes
+    -----
+    Let s′ be the specified cause state and π = p←_c(s′ | s) its
+    probability given the current state (Mayner et al. 2026, Eq. 11). The
+    intrinsic cause differentiation is −log₂ π (Eq. 6). The intrinsic
+    cause specification is π · log₂(p_c(s | s′) / p_c(s)) (Eq. 9), and by
+    Eqs. 10 and 11 the ratio p_c(s | s′) / p_c(s) equals ``|Ω_S| · π``, so
+    the specification is π · (N + log₂ π). The intrinsic information is
+    the minimum of specification and differentiation over both directions
+    (Eq. 13), hence ``ii(s) ≤ min(π · (N + log₂ π), −log₂ π)``.
+
+    Where the first term is positive it increases with π, and the second
+    decreases, so the right-hand side is largest where they are equal:
+    with ``π = 2**(−g)``, ``2**(−g) · (N − g) = g``, that is
+    ``N = g · (2**g + 1)``.
+
+    The ceiling grows like log₂ N: ``g(N) < log₂ N`` for ``N ≥ 2``, because
+    ``log₂ N · (N + 1) > N`` there. Values: g(1) ≈ 0.4266, g(2) ≈ 0.7468,
+    g(3) = 1, g(4) ≈ 1.208, g(6) ≈ 1.537, g(10) = 2, against 1, 2, 6, 12,
+    30 and 90 for :func:`system_phi_upper_bound`.
+
+    The argument uses the cause side only, so it requires that the cause
+    direction be part of ii(s); an analysis restricted to effects is not
+    covered. It makes no use of the partition, and it holds for a proper
+    subset of a substrate with ``N`` taken over the subset's units, since
+    Eqs. 10 and 11 average over the states of the system only. It holds
+    for each specification measure the formalism accepts: under
+    ``"INTRINSIC_INFORMATION"`` the specified state maximizes the minimum
+    of the two terms above, which the same ceiling bounds.
+    """
+    if (n is None) == (alphabet_sizes is None):
+        raise ValueError("provide exactly one of n or alphabet_sizes")
+    if alphabet_sizes is None:
+        assert n is not None
+        _require_positive(n)
+        total_bits = float(n)
+    else:
+        total_bits = _summed_log2(range(len(alphabet_sizes)), alphabet_sizes)
+    return UpperBound(
+        value=_solve_intrinsic_information_ceiling(total_bits),
+        certified=True,
+        assumptions=(
+            "ii(s) includes the cause direction (Mayner et al. 2026, Eq. 13)",
+            "cause repertoire by Bayes' rule over the system's states "
+            "(Mayner et al. 2026, Eqs. 10-11)",
+        ),
+        citation="Mayner et al. (2026), Eqs. 6, 9-11, 13",
     )
 
 
@@ -432,7 +771,8 @@ def _grouped_subset_min_sum(groups: list[tuple[float, int]]) -> float:
     2**(R - i) - 1 subsets. Equal-ratio groups are summed as geometric
     series: a group of multiplicity m with ``after`` elements above it
     has total weight 2**after (2**m - 1) - m. The computation is exact
-    (arbitrary-precision int) when the ratios are ints.
+    (arbitrary-precision int) when the ratios are ints. With float ratios
+    the result is ``math.inf`` once a term exceeds the float64 range.
 
     Parameters
     ----------
@@ -446,7 +786,12 @@ def _grouped_subset_min_sum(groups: list[tuple[float, int]]) -> float:
     for ratio, multiplicity in groups:
         after = total_count - position - multiplicity
         weight = 2**after * (2**multiplicity - 1) - multiplicity
-        result += ratio * weight
+        try:
+            result += ratio * weight
+        except OverflowError:
+            # A float ratio times a weight beyond the float64 range: the
+            # ratios are non-negative, so the sum is +inf, a valid ceiling.
+            return math.inf
         position += multiplicity
     return result
 
@@ -520,7 +865,7 @@ def sum_phi_relations_upper_bound(n: int, bound: str = "I") -> UpperBound:
             Fraction(sum(k * n * math.comb(n, k) for k in range(1, n + 1)))
             + 2 * n * per_unit_state
         )
-        value = int(exact) if exact.denominator == 1 else float(exact)
+        value = int(exact) if exact.denominator == 1 else _float_or_inf(exact)
         return UpperBound(
             value=value,
             certified=True,
@@ -765,7 +1110,10 @@ def report(n: int | None = None, substrate: Substrate | None = None) -> dict[str
     _require_positive(n)
     _require_valid_domain()
     _require_valid_system_domain()
-    result: dict[str, Any] = {"system_phi": system_phi_upper_bound(n)}
+    result: dict[str, Any] = {
+        "system_phi": system_phi_upper_bound(n),
+        "intrinsic_information": intrinsic_information_upper_bound(n),
+    }
     for bound_id in ("I", "II", "III"):
         result[f"sum_phi_distinctions:{bound_id}"] = sum_phi_distinctions_upper_bound(
             n, bound=bound_id
@@ -861,7 +1209,9 @@ def check_phi_bound(
     there are no false positives.
 
     ``bound`` is a thunk: the domain gate raises ``ValueError`` out of domain,
-    so it is evaluated lazily and caught here.
+    so it is evaluated lazily and caught here. A bound too large for
+    float64 (the relation sums from ten units on) is an infinite ceiling,
+    which no value exceeds, so it never aborts a finished computation.
     """
     if not config.infrastructure.validate_phi_bounds:
         return
@@ -874,8 +1224,11 @@ def check_phi_bound(
         # a partition's severed-connection count) are unavailable — no
         # certified ceiling applies, so skip.
         return
+    except OverflowError:
+        # The ceiling exceeds the float64 range; it cannot be violated.
+        return
     if not certificate.certified:
         return
     tolerance = 10.0**-config.numerics.precision
-    if float(value) > float(certificate.value) + tolerance:
+    if float(value) > _float_or_inf(certificate.value) + tolerance:
         raise BoundViolationError(label, float(value), certificate)

@@ -20,7 +20,12 @@ never consults is not flagged — for example, an IIT 3.0 config leaves
 
 The measure/version constraint reproduces the reactive
 ``check_measure_compatible`` boundary (each formalism's ``compatible_measures``)
-eagerly, so the two cannot diverge from what the compute path enforces.
+eagerly, so the two cannot diverge from what the compute path enforces. A
+formalism that accepts different measures for mechanisms and for systems
+declares ``compatible_mechanism_measures`` and ``compatible_system_measures``,
+and each field is checked against the set for its role: under IIT 4.0,
+``INTRINSIC_INFORMATION`` is a system measure (and a specification measure)
+but not a mechanism measure.
 
 Register a constraint by appending a :class:`ConfigConstraint` to
 :data:`CONFIG_CONSTRAINTS`, or with :func:`register_constraint`. A check
@@ -233,6 +238,71 @@ def _require_registered_measure(field_name: str, value: Any) -> None:
     _require_registered(f"formalism.iit.{field_name}", value, known, "measure")
 
 
+def _phi_measure_violation(
+    field_name: str,
+    measure: str,
+    version: str,
+    accepted: frozenset[str],
+    compatible: frozenset[str],
+) -> str:
+    """Describe a φ measure that the active formalism rejects in one role.
+
+    Parameters
+    ----------
+    field_name : str
+        The offending field, ``"mechanism_phi_measure"`` or
+        ``"system_phi_measure"``.
+    measure : str
+        The configured measure name.
+    version : str
+        The configured ``formalism.iit.version``.
+    accepted : frozenset of str
+        The measures the formalism accepts in the field's role.
+    compatible : frozenset of str
+        Every measure the formalism defines, in any role.
+
+    Returns
+    -------
+    str
+        The violation message. A measure that the formalism defines for the
+        other role is reported as such; any other measure is reported as
+        incompatible with the version.
+
+    Raises
+    ------
+    ConfigurationError
+        If ``measure`` is not a registered measure at all.
+    """
+    if measure in compatible:
+        role = "mechanism" if field_name == "mechanism_phi_measure" else "system"
+        reason = (
+            " It is defined for systems only: its minimum with the "
+            "intrinsic differentiation is the intrinsic-information "
+            "requirement on φₛ (Mayner et al. 2026, Eq. 23), which has no "
+            "counterpart for a mechanism over a purview, and it remains "
+            "valid as formalism.iit.system_phi_measure and "
+            "formalism.iit.specification_measure."
+            if measure == "INTRINSIC_INFORMATION" and role == "mechanism"
+            else ""
+        )
+        return (
+            f"formalism.iit.{field_name}={measure!r} is not a {role} "
+            f"measure under formalism.iit.version={version!r}.{reason} "
+            f"Compatible {role} measures for this version: "
+            f"{sorted(accepted)}. Fix: set formalism.iit.{field_name} to "
+            f"one of those."
+        )
+    _require_registered_measure(field_name, measure)
+    return (
+        f"formalism.iit.{field_name}={measure!r} is not compatible "
+        f"with formalism.iit.version={version!r}. Compatible measures "
+        f"for this version: {sorted(accepted)}. Fix: set "
+        f"formalism.iit.{field_name} to one of those, or change "
+        f"formalism.iit.version to one whose formalism defines "
+        f"{measure!r}."
+    )
+
+
 @register_constraint("measure_compatible_with_version")
 def _measure_compatible_with_version(config: Any) -> str | None:
     """The configured measures must be defined by the active IIT formalism.
@@ -258,24 +328,23 @@ def _measure_compatible_with_version(config: Any) -> str | None:
     assert isinstance(compatible, frozenset)
 
     formalism = _active_formalism(version)
-    fields_to_check = ["mechanism_phi_measure"]
+    # A formalism may accept a measure for systems but not for mechanisms
+    # (or the reverse); without a declaration for the role, every measure
+    # the formalism defines is accepted in it.
+    fields_to_check = [("mechanism_phi_measure", "compatible_mechanism_measures")]
     # Whether ``system_phi_measure`` applies is a fact about the formalism
     # (IIT 3.0 derives system phi from the CES distance and never reads it),
     # so consult its declaration rather than the version-name spelling.
     if getattr(formalism, "uses_system_phi_measure", False):
-        fields_to_check.append("system_phi_measure")
+        fields_to_check.append(("system_phi_measure", "compatible_system_measures"))
 
-    for field_name in fields_to_check:
+    for field_name, role_attribute in fields_to_check:
         measure = getattr(iit, field_name)
-        if measure not in compatible:
-            _require_registered_measure(field_name, measure)
-            return (
-                f"formalism.iit.{field_name}={measure!r} is not compatible "
-                f"with formalism.iit.version={version!r}. Compatible measures "
-                f"for this version: {sorted(compatible)}. Fix: set "
-                f"formalism.iit.{field_name} to one of those, or change "
-                f"formalism.iit.version to one whose formalism defines "
-                f"{measure!r}."
+        declared = getattr(formalism, role_attribute, None)
+        accepted = compatible if declared is None else frozenset(declared)
+        if measure not in accepted:
+            return _phi_measure_violation(
+                field_name, measure, version, accepted, compatible
             )
 
     # ``specification_measure`` drives the specified-state search wherever

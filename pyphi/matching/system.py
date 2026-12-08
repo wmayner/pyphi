@@ -10,6 +10,7 @@ from pyphi import utils
 
 from .triggered_tpm import TriggeredTPM
 from .triggered_tpm import _validate_binary_substrate
+from .triggered_tpm import _validate_sensory_interface
 from .triggered_tpm import _validate_sorted_indices
 from .triggered_tpm import build_triggered_tpm
 
@@ -26,6 +27,14 @@ class PerceptualSystem:
     each stimulus (a state of the sensory interface ∂S). Only binary
     substrates are currently supported.
 
+    The sensory interface is the part of the environment that has an effect
+    on S over one update step, so that the next state of S depends only on
+    its own current state and the current state of ∂S (Mayner, Juel & Tononi
+    2024, section 2.1). Every environment unit with a connection into the
+    system must therefore be listed in ``sensory_indices``. An environment
+    unit without such a connection may be left out; its state has no effect
+    on the system.
+
     The index arguments are keyword-only, as on :func:`build_triggered_tpm`
     and :class:`TriggeredTPM`, so the two tuples cannot be swapped silently.
 
@@ -36,8 +45,18 @@ class PerceptualSystem:
     system_indices : tuple of int
         Indices of the units composing the system S.
     sensory_indices : tuple of int
-        Indices of the sensory interface ∂S. Must be non-empty and disjoint
-        from ``system_indices``; the environment E is the remaining units.
+        Indices of the sensory interface ∂S. Must be non-empty, disjoint
+        from ``system_indices``, and contain every environment unit that the
+        system's TPM depends on; the environment E is the units outside S.
+
+    Raises
+    ------
+    ValueError
+        If the indices are out of range, empty, overlapping or unsorted, if
+        the substrate is not binary, or if an environment unit outside
+        ``sensory_indices`` has a connection into the system. Connections are
+        those the TPM implies, whatever the declared connectivity matrix
+        lists.
     """
 
     substrate: Substrate
@@ -63,6 +82,9 @@ class PerceptualSystem:
         _validate_binary_substrate(self.substrate)
         _validate_sorted_indices("system_indices", self.system_indices)
         _validate_sorted_indices("sensory_indices", self.sensory_indices)
+        _validate_sensory_interface(
+            self.substrate, self.sensory_indices, self.system_indices
+        )
 
     @property
     def environment_indices(self) -> tuple[int, ...]:
@@ -98,6 +120,13 @@ class PerceptualSystem:
         -------
         TriggeredTPM
             One system-state distribution per stimulus.
+
+        Notes
+        -----
+        ``tau_clamp == tau`` is the procedure of the matching paper, which
+        defines no other case. With ``tau_clamp < tau``, each system unit
+        receives independent noise in place of its sensory input during the
+        unclamped steps; see :func:`build_triggered_tpm`.
         """
         self._validate_tau(tau, tau_clamp)
         return build_triggered_tpm(
@@ -113,6 +142,9 @@ class PerceptualSystem:
 
         The response state is the most-probable (argmax) system state for each
         stimulus, the triggered state the Φ-structure computation consumes.
+        When several states are equally probable up to
+        ``config.numerics.precision``, the first in little-endian order is
+        used; :meth:`TriggeredTPM.argmax_states` lists all of them.
         """
         ttpm = self.triggered_tpm(tau=tau, tau_clamp=tau_clamp)
         return {

@@ -9,12 +9,22 @@ step. This is the contract consumed by :func:`pyphi.substrate_generator.build_tp
 ``dynamic_tpm`` of the ``substrate_modeler`` library, in which the present state
 equals the past state.
 
-State-dependent mechanisms (the "endorsement" family — :func:`resonator`,
-:func:`mismatch_corrector`, :func:`stabilized_sigmoid`, :func:`biased_sigmoid`,
-:func:`modulated_sigmoid`) read the unit's own current state, ``state[element]``.
-They therefore require a self-loop (a nonzero ``weights[element, element]``) so
-that the dependency is represented in the connectivity matrix;
-:func:`pyphi.substrate_generator.create_substrate` inserts it automatically.
+State-dependent mechanisms (:data:`STATE_DEPENDENT`: :func:`resonator`,
+:func:`mismatch_corrector`, :func:`mismatch_pattern_detector`,
+:func:`stabilized_sigmoid` and :func:`modulated_sigmoid`) read the unit's own
+current state, ``state[element]``. The unit therefore has a connection to
+itself, which the connectivity matrix must include;
+:func:`pyphi.substrate_generator.create_substrate` adds it automatically.
+
+Weighted mechanisms (:data:`WEIGHTED`) take one weight per input. Given
+``input_weights``, a mechanism uses exactly those, paired with its ``inputs``
+in order, so the sub-mechanisms of a composite unit keep separate weights even
+when they read the same input. :func:`sigmoid`, :func:`resonator` and
+:func:`weighted_mean` fall back to the element's column of the weight matrix
+when ``input_weights`` is not given.
+
+``floor`` and ``ceiling`` do not mean the same thing in every mechanism; each
+docstring states the formula it uses.
 
 ``resonator`` realizes the state-dependent coupling of the matching paper
 (Mayner, Juel & Tononi), whose default ``weight_scale_mapping`` is the coupling
@@ -22,6 +32,7 @@ factor ``g(I_j, s_k)`` of that paper's appendix.
 """
 
 import numpy as np
+from scipy.special import expit
 
 from .utils import map_to_floor_and_ceil
 
@@ -47,7 +58,66 @@ def _ordered_inputs(element, weights, inputs):
 
 
 def _logistic(total_input, determinism, threshold):
-    return 1.0 / (1.0 + np.e ** (-determinism * (total_input - threshold)))
+    """Return ``σ(determinism · (total_input − threshold))``.
+
+    The logistic saturates at exactly 0 and 1 for arguments of large
+    magnitude instead of overflowing.
+    """
+    return float(expit(determinism * (total_input - threshold)))
+
+
+def _check_weight_count(mechanism, n_expected, input_weights, paired_with="inputs"):
+    """Raise unless ``input_weights`` has one weight per paired input."""
+    if len(input_weights) != n_expected:
+        raise ValueError(
+            f"{mechanism} has {n_expected} {paired_with} but "
+            f"{len(input_weights)} input_weights"
+        )
+
+
+def input_weight_count(mechanism, inputs, params):
+    """Return how many ``input_weights`` a weighted mechanism takes.
+
+    Parameters
+    ----------
+    mechanism : str
+        A name in :data:`WEIGHTED`.
+    inputs : Sequence[int]
+        The unit's input indices.
+    params : Mapping
+        The mechanism's parameters; ``modulation`` is read for the modulated
+        mechanisms.
+
+    Returns
+    -------
+    tuple[int, str]
+        The number of weights, and a description of what they are paired
+        with. :func:`modulated_sigmoid` and :func:`stabilized_sigmoid` take
+        one weight per input that is not a modulator; :func:`biased_sigmoid`
+        takes one per input, the last being the bias factor; the others take
+        one per input.
+    """
+    if mechanism in ("modulated_sigmoid", "stabilized_sigmoid"):
+        modulation = params.get("modulation") or {}
+        modulator = tuple(modulation.get("modulator", ()))
+        return (
+            sum(1 for i in inputs if i not in modulator),
+            "inputs that are not modulators",
+        )
+    return len(inputs), "inputs"
+
+
+def _input_weights(mechanism, element, weights, ins, input_weights):
+    """Return the weights of the inputs ``ins``, as a float array.
+
+    ``input_weights``, when given, are the mechanism's own weights, paired
+    with ``ins`` in order. Otherwise the weights are read from the element's
+    column of the weight matrix.
+    """
+    if input_weights is None:
+        return np.array([weights[i, element] for i in ins], dtype=float)
+    _check_weight_count(mechanism, len(ins), input_weights)
+    return np.asarray(input_weights, dtype=float)
 
 
 def sigmoid(
@@ -61,23 +131,27 @@ def sigmoid(
     threshold=0.0,
     ising=True,
     inputs=None,
+    input_weights=None,
     **kwargs,
 ):
     """Logistic activation of the weighted input.
 
     The probability that the unit is ON at the next step is
-    ``σ(determinism · (Σ_i w_i s_i − threshold))``, where the inputs ``s_i``
-    are the unit's current input states (mapped to ±1 when ``ising`` is True)
-    and ``w_i`` their weights. ``determinism`` is the slope ``k`` of the
-    logistic unit in Albantakis et al. (2023, Eq. 60) and Marshall et al.
-    (2023, Eq. 2): larger values make the unit more deterministic. ``floor``
-    and ``ceiling`` clip the output.
+    ``floor + (ceiling − floor) · y`` with
+    ``y = σ(determinism · (Σ_i w_i s_i − threshold))``, where the inputs
+    ``s_i`` are the unit's current input states (mapped to ±1 when ``ising``
+    is True) and ``w_i`` their weights: ``input_weights`` when given, paired
+    with ``inputs`` in order, and otherwise the element's column of the weight
+    matrix. ``determinism`` is the slope ``k`` of the logistic unit in
+    Albantakis et al. (2023, Eq. 60) and Marshall et al. (2023, Eq. 2): larger
+    values make the unit more deterministic, and the logistic saturates at
+    exactly 0 and 1. The output lies in ``[floor, ceiling]``.
     """
     ins = _ordered_inputs(element, weights, inputs)
     s = np.array([state[i] for i in ins], dtype=float)
     if ising:
         s = s * 2 - 1
-    w = np.array([weights[i, element] for i in ins], dtype=float)
+    w = _input_weights("sigmoid", element, weights, ins, input_weights)
     y = _logistic(float(np.sum(s * w)), determinism, threshold)
     return map_to_floor_and_ceil(y, floor, ceiling)
 
@@ -93,22 +167,37 @@ def resonator(
     floor=0.0,
     ceiling=1.0,
     inputs=None,
+    input_weights=None,
     **kwargs,
 ):
-    """State-dependent endorsement: inputs that agree with the unit's own state
-    are excitatory and amplified; disagreeing inputs are inhibitory.
+    """State-dependent endorsement: every input pushes the unit toward the
+    unit's own current state, with a strength that depends on both states.
 
-    Requires a self-loop so ``state[element]`` is part of the connectivity.
+    With ``s = ±1`` the unit's own spin, input ``j`` in state ``I_j``
+    contributes ``s · g(s, I_j) · w_j`` to the argument of the logistic, where
+    ``g`` is ``weight_scale_mapping``, keyed by ``(unit_state, input_state)``,
+    and ``w_j`` is the input's weight (``input_weights`` when given, paired
+    with ``inputs`` in order, and otherwise the element's column of the weight
+    matrix). With positive weights an input never opposes the unit's current
+    state; it supports that state strongly or weakly. Under the default
+    mapping an ON unit is supported with factor 1.5 by an ON input and 0.5 by
+    an OFF input, and an OFF unit with factor 1.0 by an OFF input and 0.75 by
+    an ON input.
+
+    The output is ``floor + (ceiling − floor) · y``, in ``[floor, ceiling]``,
+    where ``y`` is the logistic of the summed contributions.
+
+    The unit reads ``state[element]``, so it has a connection to itself.
     """
     if weight_scale_mapping is None:
         weight_scale_mapping = DEFAULT_WEIGHT_SCALE_MAPPING
     ins = _ordered_inputs(element, weights, inputs)
+    base_weights = _input_weights("resonator", element, weights, ins, input_weights)
     unit_state = state[element]
     w = []
-    for i in ins:
+    for i, base in zip(ins, base_weights, strict=True):
         input_state = state[i]
         scale = weight_scale_mapping[(unit_state, input_state)]
-        base = weights[i, element]
         w.append(base * scale if input_state == unit_state else -base * scale)
     spin = np.array([2 * state[i] - 1 for i in ins], dtype=float)
     y = _logistic(float(np.sum(spin * np.array(w))), determinism, threshold)
@@ -130,9 +219,12 @@ def sor_gate(
     """Selective-OR detector: ON with probability ``ceiling`` iff the input
     pattern is one of ``pattern_selection``, otherwise OFF.
 
-    (``floor`` and ``selectivity`` parameterize the off-diagonal entries of the
-    original per-unit TPM, which the present=past substrate TPM never reads; they
-    are accepted for signature parity.)
+    The probability for an input pattern outside ``pattern_selection`` is
+    exactly 0, whatever ``floor`` is: ``floor`` and ``selectivity``
+    parameterize entries of the original per-unit TPM that the present=past
+    substrate TPM never reads, and are accepted for signature parity only. A
+    detector that is ON with a small nonzero probability off-pattern cannot be
+    built with this mechanism.
     """
     patterns = [tuple(p) for p in pattern_selection]
     ins = _ordered_inputs(element, weights, inputs)
@@ -155,7 +247,13 @@ def mismatch_pattern_detector(
     """Pattern detector that responds strongly to *mismatched* inputs: weakly
     coupled to inputs matching its current state, strongly to unexpected ones.
 
-    Requires a self-loop (reads ``state[element]``).
+    An OFF unit turns ON with probability ``ceiling`` on a pattern and
+    ``0.5 − (0.5 − floor) / selectivity`` otherwise; an ON unit stays ON with
+    probability ``0.5 + (ceiling − 0.5) / selectivity`` on a pattern and
+    ``floor`` otherwise. A ``selectivity`` that is not above 1 is replaced by
+    its reciprocal.
+
+    The unit reads ``state[element]``, so it has a connection to itself.
     """
     if not selectivity > 1:
         selectivity = 1 / selectivity
@@ -238,11 +336,40 @@ def majority(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **
 
 
 def weighted_mean(
-    element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs
+    element,
+    weights,
+    state,
+    *,
+    floor=0.0,
+    ceiling=1.0,
+    inputs=None,
+    input_weights=None,
+    **kwargs,
 ):
-    """Spin-weighted mean of the inputs, using the (normalized) input weights."""
+    """Activation that moves away from 0.5 with the weighted input spins.
+
+    With the ``n`` input weights normalized to sum to 1 and input spins
+    ``σ_i = 2 s_i − 1``, the activation before rescaling is
+
+    ``y = (1/n) Σ_i (1 + w_i σ_i) / 2 = 1/2 + (Σ_i w_i σ_i) / (2n)``,
+
+    and the output is ``floor + (ceiling − floor) · y``. The weights are
+    ``input_weights`` when given, paired with ``inputs`` in order, and
+    otherwise the element's column of the weight matrix. If they sum to zero
+    the output is ``floor``.
+
+    Notes
+    -----
+    Despite the name, ``y`` is not the weighted mean of the input states,
+    ``Σ_i w_i s_i = 1/2 + (Σ_i w_i σ_i) / 2``, which spans ``[0, 1]``: the
+    extra factor ``1/n`` confines ``y`` to
+    ``[1/2 − 1/(2n), 1/2 + 1/(2n)]`` for non-negative weights, and the two
+    agree only for a single input. The formula is that of the
+    ``substrate_modeler`` library. Weights of mixed sign can take ``y``
+    outside ``[0, 1]``.
+    """
     ins = _ordered_inputs(element, weights, inputs)
-    w = np.array([weights[i, element] for i in ins], dtype=float)
+    w = _input_weights("weighted_mean", element, weights, ins, input_weights)
     total = np.sum(w)
     if total == 0:
         return floor
@@ -258,7 +385,12 @@ def mismatch_corrector(
     """Single-input corrector: when the unit and its input match, it relaxes
     toward 0.5 (biased by ``bias``); when they mismatch, it copies the input.
 
-    Requires a self-loop (reads ``state[element]``).
+    ``floor`` and ``ceiling`` apply only on a mismatch: the output is then
+    ``ceiling`` for an ON input and ``floor`` for an OFF input. On a match it
+    is ``0.5 − (2s − 1) · bias / 2`` for unit state ``s``, whatever ``floor``
+    and ``ceiling`` are.
+
+    The unit reads ``state[element]``, so it has a connection to itself.
     """
     ins = _ordered_inputs(element, weights, inputs)
     unit_state = state[element]
@@ -286,13 +418,27 @@ def modulated_sigmoid(
     active modulator inputs, scaled by the unit's own (Ising) state.
 
     ``modulation`` is ``{'modulator': tuple(indices), 'threshold': float,
-    'determinism': float}``. Requires a self-loop (reads ``state[element]``).
+    'determinism': float}``. The inputs that are not modulators drive the
+    sigmoid, and ``input_weights`` holds one weight for each of them, in the
+    order they appear in ``inputs``; the modulators may stand anywhere in
+    ``inputs``.
+
+    The output is ``ceiling · (floor + (1 − floor) · y)``, in
+    ``[ceiling · floor, ceiling]``, where ``y`` is the logistic.
+
+    The unit reads ``state[element]``, so it has a connection to itself.
     """
     modulator = tuple(modulation["modulator"])
     ins = _ordered_inputs(element, weights, inputs)
     true_inputs = [i for i in ins if i not in modulator]
+    _check_weight_count(
+        "modulated_sigmoid",
+        len(true_inputs),
+        input_weights,
+        "inputs that are not modulators",
+    )
     total_input = sum(
-        state[i] * w for i, w in zip(true_inputs, input_weights, strict=False)
+        state[i] * w for i, w in zip(true_inputs, input_weights, strict=True)
     )
     mods_on = sum(state[i] for i in modulator)
     unit_state = state[element] * 2 - 1
@@ -321,18 +467,29 @@ def stabilized_sigmoid(
     strongly the more modulators are active.
 
     ``modulation`` is ``{'modulator': tuple(indices), 'threshold': float,
-    'determinism': float, 'selectivity': float}``. Requires a self-loop.
+    'determinism': float, 'selectivity': float}``. The unit reads
+    ``state[element]``, so it has a connection to itself.
 
     The modulator inputs are exactly ``modulation['modulator']``; the remaining
-    inputs drive the sigmoid. Results differ from the ``substrate_modeler``
-    library for this mechanism, which treated the input and modulator axes in
-    swapped order.
+    inputs drive the sigmoid, and ``input_weights`` holds one weight for each
+    of them, in the order they appear in ``inputs``. Results differ from the
+    ``substrate_modeler`` library for this mechanism, which treated the input
+    and modulator axes in swapped order.
+
+    The output is ``ceiling · (floor + (1 − floor) · y)``, in
+    ``[ceiling · floor, ceiling]``, where ``y`` is the logistic.
     """
     modulator = tuple(modulation["modulator"])
     ins = _ordered_inputs(element, weights, inputs)
     true_inputs = [i for i in ins if i not in modulator]
+    _check_weight_count(
+        "stabilized_sigmoid",
+        len(true_inputs),
+        input_weights,
+        "inputs that are not modulators",
+    )
     total_input = sum(
-        state[i] * w for i, w in zip(true_inputs, input_weights, strict=False)
+        state[i] * w for i, w in zip(true_inputs, input_weights, strict=True)
     )
     mods_on = sum(state[i] for i in modulator)
     if mods_on == 0:
@@ -366,15 +523,20 @@ def biased_sigmoid(
     """Sigmoid biased toward the last input unit's state: when the bias unit is
     OFF the activation is divided by the bias factor; when ON, the inactivation
     is divided by it. The bias unit is the last of ``inputs``; the bias factor
-    is the last of ``input_weights``.
+    is the last of ``input_weights``, which therefore has one entry per input.
+
+    Before the bias is applied the activation is
+    ``ceiling · (floor + (1 − floor) · y)``, in ``[ceiling · floor, ceiling]``,
+    where ``y`` is the logistic of the other inputs.
     """
     ins = _ordered_inputs(element, weights, inputs)
+    _check_weight_count("biased_sigmoid", len(ins), input_weights)
     bias_index = ins[-1]
     true_inputs = ins[:-1]
     true_weights = input_weights[:-1]
     bias_factor = input_weights[-1]
     total_input = sum(
-        state[i] * w for i, w in zip(true_inputs, true_weights, strict=False)
+        state[i] * w for i, w in zip(true_inputs, true_weights, strict=True)
     )
     y = ceiling * (floor + (1 - floor) * _logistic(total_input, determinism, threshold))
     if state[bias_index] == 0:
@@ -382,7 +544,7 @@ def biased_sigmoid(
     return 1 - (1 - y) / bias_factor
 
 
-# Mechanisms that read the unit's own state and therefore need a self-loop.
+# Mechanisms that read the unit's own state, so the unit is connected to itself.
 STATE_DEPENDENT = frozenset(
     {
         "resonator",
@@ -393,8 +555,8 @@ STATE_DEPENDENT = frozenset(
     }
 )
 
-# Mechanisms that weight their inputs (so ``input_weights`` map to real edge
-# weights); the rest are connectivity-only (edges carry a marker weight of 1.0).
+# Mechanisms that weight their inputs and take ``input_weights``; the rest read
+# only which units their inputs are.
 WEIGHTED = frozenset(
     {
         "sigmoid",

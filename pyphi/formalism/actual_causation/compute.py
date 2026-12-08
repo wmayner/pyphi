@@ -13,6 +13,8 @@ from __future__ import annotations
 import functools
 import logging
 from itertools import chain
+from math import inf
+from math import log2
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -27,6 +29,8 @@ from pyphi import validate
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.measures.distribution import actual_causation_measures as measures
+from pyphi.measures.distribution import pointwise_mutual_information
+from pyphi.measures.distribution import weighted_pointwise_mutual_information
 from pyphi.measures.protocols import DistributionMeasure
 from pyphi.models import Account
 from pyphi.models import AcRepertoireIrreducibilityAnalysis
@@ -123,6 +127,7 @@ def probability_distance(
     measure: str | None = None,
     *,
     alpha_measure: DistributionMeasure | None = None,
+    signed: bool = False,
 ) -> float:
     """Compute the distance between two probabilities in actual causation.
 
@@ -147,6 +152,12 @@ def probability_distance(
         Internal callers thread the resolved object through to avoid repeated
         registry lookups; external callers may pass ``measure`` instead. If both
         are ``None``, the active configuration's ``alpha_measure`` is resolved.
+    signed : bool, optional
+        Use the extended-real log ratio for signed PMI and WPMI. Both
+        measures yield zero when both probabilities are zero. For zero
+        unpartitioned probability and positive partitioned probability,
+        PMI yields −∞ and WPMI yields zero by its weighted limit.
+        Positive unpartitioned probability against zero yields +∞.
 
     Returns
     -------
@@ -172,7 +183,20 @@ def probability_distance(
         measure_func = measures[name]
     else:
         measure_func = alpha_measure
-    dist = measure_func(p, q)
+    if signed and measure_func in (
+        pointwise_mutual_information,
+        weighted_pointwise_mutual_information,
+    ):
+        weighted = measure_func is weighted_pointwise_mutual_information
+        if p == 0.0:
+            return -inf if q > 0.0 and not weighted else 0.0
+        if q == 0.0:
+            return inf
+        dist = log2(p) - log2(q)
+        if weighted:
+            dist *= p
+    else:
+        dist = measure_func(p, q)
     return round(dist, config.numerics.precision)
 
 
@@ -229,9 +253,9 @@ def _find_mip(
     Evaluates every mechanism partition, scores each by α (the
     ``alpha_measure`` distance between the unpartitioned and partitioned
     probabilities), and returns the partition of minimum α. The search
-    short-circuits and returns a null analysis on the first partition against
-    which the mechanism is reducible (α is zero, or negative when
-    ``allow_neg`` is false), since the minimum α cannot then fall lower.
+    returns a null analysis on the first nonpositive partition score when
+    ``allow_neg`` is false. Signed analysis considers every partition,
+    including those with a zero score.
 
     Parameters
     ----------
@@ -281,12 +305,9 @@ def _find_mip(
             probability,
             partitioned_probability,
             alpha_measure=alpha_measure,
+            signed=allow_neg,
         )
-        # Reducibility short-circuit: |alpha|=0 (or negative when
-        # disallowed) means the mechanism is reducible against this
-        # partition; no need to keep searching since min |alpha| can't
-        # go lower.
-        if numerics.eq(alpha, 0) or (alpha < 0 and not allow_neg):
+        if not allow_neg and (numerics.eq(alpha, 0) or alpha < 0):
             return _null_ac_ria(
                 transition.mechanism_state(direction),
                 direction,
@@ -320,15 +341,20 @@ def _find_mip(
         # cascade would return None and the purview would be silently
         # dropped from the causal-link search.
         winner = outcome.tied_set[0]
-    # Record only the |α|-cluster around the winning minimum; the cascade's
+    # Record only the α-cluster around the winning minimum; the cascade's
     # tied_set carries every candidate entering the resolving level.
-    abs_alphas = [abs(r.alpha) for r in candidates]
-    alpha_ties = resolve_ties._tied_with_extremum(
-        candidates, abs_alphas, min(abs_alphas)
-    )
+    alphas = [r.alpha for r in candidates]
+    alpha_ties = resolve_ties._tied_with_extremum(candidates, alphas, min(alphas))
     if winner is not None and len(alpha_ties) > 1:
         winner.set_partition_ties(alpha_ties)
     return winner
+
+
+def _keep_alpha(alpha: float, allow_neg: bool) -> bool:
+    """Whether a nonzero α can contribute a causal link."""
+    if allow_neg:
+        return not numerics.eq(alpha, 0)
+    return numerics.is_positive(alpha)
 
 
 def _find_causal_link(
@@ -374,8 +400,9 @@ def _find_causal_link(
     Returns
     -------
     CausalLink
-        The maximally-irreducible actual cause or effect. An empty list is
-        returned when no purview yields a positive α.
+        The link with maximum α among eligible purviews. Zero scores are
+        excluded, and negative scores are eligible when ``allow_neg`` is
+        true. A null link is returned when no purview is eligible.
     """
     purviews = transition.potential_purviews(direction, mechanism, purviews)
 
@@ -403,10 +430,9 @@ def _find_causal_link(
         )
         for purview in purviews
     ]
-    # Filter out None values; if no candidate has alpha > 0, the mechanism
-    # specifies no causal link, reported as a null link (matching the
-    # no-purviews path above rather than a bare empty list).
-    valid_ria = [ria for ria in all_ria if ria is not None and bool(ria)]
+    valid_ria = [
+        ria for ria in all_ria if ria is not None and _keep_alpha(ria.alpha, allow_neg)
+    ]
     if not valid_ria:
         return CausalLink(
             _null_ac_ria(
@@ -461,10 +487,12 @@ def _directed_account(
         ``config.infrastructure.parallel_distinction_evaluation``, for the
         evaluation of the mechanisms.
     """
+    mechanism_indices = transition.mechanism_indices(direction)
     if mechanisms is None:
-        mechanisms = utils.powerset(
-            transition.mechanism_indices(direction), nonempty=True
-        )
+        mechanisms = utils.powerset(mechanism_indices, nonempty=True)
+    else:
+        available = set(mechanism_indices)
+        mechanisms = (m for m in mechanisms if available.issuperset(m))
     parallel_kwargs = conf.parallel_kwargs(
         dict(config.infrastructure.parallel_distinction_evaluation), **kwargs
     )
@@ -484,8 +512,7 @@ def _directed_account(
     )
     links = [link for _, link in sorted(indexed, key=lambda pair: pair[0])]
 
-    # Filter out causal links with zero alpha
-    return DirectedAccount(filter(None, links))
+    return DirectedAccount(link for link in links if _keep_alpha(link.alpha, allow_neg))
 
 
 def _indexed_causal_link(item, *, transition, direction, **kwargs):

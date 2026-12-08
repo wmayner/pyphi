@@ -3,19 +3,39 @@
 Where :mod:`pyphi.landscape` analyzes the φ landscape along one axis, this
 module searches it: :func:`optimize` runs a seeded population method over a
 bounded box of connection weights, looking for a substrate that maximizes an
-IIT quantity — by default the signed normalized system irreducibility φₛ,
-which stays continuous across minimum-information-partition switches and so
-gives a gradient-free search no discontinuities to trip on.
+IIT quantity — by default the signed normalized system integrated information
+φₛ, the normalized value before the positive-part clamp.
 
 :func:`weight_axes` builds the search space for the common case: a map from a
 parameter vector to a :func:`~pyphi.substrate_generator.build_substrate`
 substrate, varying a chosen set of weight-matrix entries.
+
+Notes
+-----
+While the cause or effect integration sets φₛ, signed normalized φₛ is a
+minimum over partitions, so it is continuous where the minimum partition
+switches, at which φₛ itself can jump. It is not continuous where a specified
+cause or effect state switches (every φₛ variant can jump there), nor at a
+partition switch while the intrinsic information ii(s) sets φₛ (the normalized
+value is then ii(s) times the partition's normalization factor). A population
+method needs no continuity, but its progress depends on the objective carrying
+information across the whole box, which the clamped φₛ, flat at zero over
+every reducible candidate, does not.
+
+Where φₛ = 0, the signed values are well defined only when every system
+partition is evaluated: with the early stop of ``shortcircuit_sia=True`` (the
+configuration default) they are the values at the first partition found with
+non-positive integration, which change with the order in which the units are
+listed. :func:`optimize` therefore evaluates candidates with
+``shortcircuit_sia=False`` whenever the quantity is a signed one or a
+callable. See the notes of :mod:`pyphi.landscape`.
 """
 
 from __future__ import annotations
 
 import contextlib
 import math
+import operator
 from collections.abc import Callable
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -25,6 +45,7 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
+from pyphi._progress import tqdm
 from pyphi.conf import config
 from pyphi.conf import fallback
 from pyphi.conf._helpers import check_parallel_flag
@@ -36,13 +57,41 @@ from pyphi.display import Section
 from pyphi.display.numbers import format_value
 from pyphi.landscape import _QUANTITIES
 from pyphi.landscape import _UNREACHABLE
+from pyphi.landscape import _analyze
 from pyphi.landscape import _optional_float
-from pyphi.landscape import _part_id
+from pyphi.landscape import _same
+from pyphi.landscape import _weight_index
 from pyphi.serializable import Serializable
 
 # Rank-based DE selection only needs unreachable to compare worse than any real
 # candidate; a fixed large sentinel (internal minimization convention) suffices.
 _UNREACHABLE_PENALTY = 1e18
+
+# The named quantities that the early stop of ``shortcircuit_sia`` leaves
+# unchanged: the clamped values are 0 at any partition with non-positive
+# integration, whichever one the sweep stops at.
+_CLAMPED_QUANTITIES = frozenset({"phi", "normalized_phi"})
+
+# The columns of a trajectory row that describe the selection behind the
+# objective.
+_SELECTION_COLUMNS = (
+    "partition",
+    "cause_state",
+    "effect_state",
+    "partition_margin",
+    "cause_state_margin",
+    "effect_state_margin",
+)
+
+
+def _evaluates_every_partition(quantity: Any) -> bool:
+    """Whether candidates are analyzed with ``shortcircuit_sia=False``.
+
+    True for the signed quantities, whose values where φₛ = 0 depend on
+    which partition the analysis reports, and for a callable, which can read
+    them or the margins.
+    """
+    return not (isinstance(quantity, str) and quantity in _CLAMPED_QUANTITIES)
 
 
 def weight_axes(
@@ -64,8 +113,8 @@ def weight_axes(
         The base weight matrix; ``weights[i, j]`` is the connection from unit
         ``i`` to unit ``j``. Copied on every call — never mutated.
     indices : Sequence[tuple[int, int]]
-        The ``(i, j)`` entries to vary, in the order the parameter vector
-        indexes them.
+        The ``(i, j)`` entries to vary, each a pair of integers, in the order
+        the parameter vector indexes them.
 
     Returns
     -------
@@ -74,6 +123,16 @@ def weight_axes(
         substrate built from the weight matrix with ``weights[indices[k]] =
         θ[k]``. Additional keyword arguments forward to ``build_substrate`` on
         every call.
+
+    Raises
+    ------
+    ValueError
+        If an entry of ``indices`` is not a pair, or ``weights`` is not a
+        matrix.
+    TypeError
+        If a member of an entry is not an integer.
+    IndexError
+        If an entry lies outside ``weights``.
 
     Notes
     -----
@@ -87,10 +146,11 @@ def weight_axes(
     from pyphi.substrate_generator import _check_unit_function_kwargs
 
     _check_unit_function_kwargs(unit_functions, kwargs)
+    base = np.array(weights, dtype=float)
     return _WeightAxis(
         unit_functions=unit_functions,
-        base=np.array(weights, dtype=float),
-        entries=[(int(i), int(j)) for i, j in indices],
+        base=base,
+        entries=[_weight_index(index, base.shape) for index in indices],
         kwargs=dict(kwargs),
     )
 
@@ -147,17 +207,19 @@ def _eval_one(
     ``theta`` is first-positional and the rest keyword-only so a
     ``functools.partial`` over the fixed arguments is a picklable one-argument
     worker for ``map_reduce``.
-    """
-    from pyphi.analysis import analyze
-    from pyphi.direction import Direction
 
+    The analysis evaluates every system partition unless ``quantity`` names a
+    clamped value (see :func:`_evaluates_every_partition`). The setting is
+    applied here, around the analysis, so it holds in a worker process as it
+    does in the calling one.
+    """
     try:
-        sia: Any = analyze(
+        row, sia = _analyze(
             builder(np.asarray(theta)),
             state,
-            subset=subset,
-            formalism=formalism,
-            compute="sia",
+            subset,
+            formalism,
+            every_partition=_evaluates_every_partition(quantity),
         )
     except _UNREACHABLE:
         return {
@@ -173,23 +235,10 @@ def _eval_one(
         }
     # Selection margins and state specifications exist only on IIT 4.0
     # SIAs; other formalisms' rows carry None/NaN in those columns.
-    system_state = getattr(sia, "system_state", None)
-    cause = system_state.cause if system_state is not None else None
-    effect = system_state.effect if system_state is not None else None
-    margins = getattr(sia, "state_margins", None)
     return {
         "objective": _objective_value(sia, quantity),
         "reachable": True,
-        "partition": _part_id(sia.partition),
-        "cause_state": None if cause is None else tuple(int(x) for x in cause.state),
-        "effect_state": None if effect is None else tuple(int(x) for x in effect.state),
-        "partition_margin": _optional_float(getattr(sia, "partition_margin", None)),
-        "cause_state_margin": _optional_float(
-            margins[Direction.CAUSE] if margins is not None else None
-        ),
-        "effect_state_margin": _optional_float(
-            margins[Direction.EFFECT] if margins is not None else None
-        ),
+        **{column: row[column] for column in _SELECTION_COLUMNS},
         "_sia": sia,
     }
 
@@ -208,7 +257,8 @@ class OptimizationResult(Displayable, Serializable):
         ``builder(best_params)``.
     best_sia : SystemIrreducibilityAnalysis
         The analysis at the best point — its selection identity and margins say
-        how robust the winning substrate is.
+        how robust the winning substrate is. ``None`` when no candidate was
+        reachable.
     trajectory : pd.DataFrame
         One row per evaluation: ``eval``, ``generation``, one column per
         parameter dimension (``p0``, ``p1``, …), ``objective``,
@@ -226,7 +276,9 @@ class OptimizationResult(Displayable, Serializable):
     settings : dict
         Backend and budget: ``backend``, ``popsize``, ``maxiter``, ``tol``.
     config_snapshot : dict
-        PyPhi configuration at run time (``precision``, ``formalism``).
+        The configuration the candidates were analyzed under: ``precision``,
+        ``formalism`` (the version name, whether it was passed as
+        ``formalism=`` or was the active one) and ``shortcircuit_sia``.
     n_evaluations : int
         Total candidate evaluations.
     n_unreachable : int
@@ -256,7 +308,8 @@ class OptimizationResult(Displayable, Serializable):
         return (
             np.array_equal(self.best_params, other.best_params)
             and self.trajectory.equals(other.trajectory)
-            and self.best_objective == other.best_objective
+            # NaN when no candidate was reachable; such results are equal.
+            and _same(self.best_objective, other.best_objective)
             and self.best_substrate == other.best_substrate
             and self.best_sia == other.best_sia
             and self.bounds == other.bounds
@@ -300,13 +353,14 @@ def _eval_batch(
     formalism: str | None,
     quantity: Any,
     parallel: bool,
-    progress: bool,
 ) -> list[dict[str, Any]]:
     """Evaluate a whole population, sequentially or through ``map_reduce``.
 
     The parallel branch mirrors ``pyphi.sweeps._run_cells_parallel``: one level
     of parallelism (``parallel=True`` on the outer ``map_reduce``, inner
     ``parallel=False`` in the worker config snapshot), one candidate per cell.
+    Neither branch draws a progress bar; :func:`optimize` draws one over
+    generations.
     """
     if not parallel or len(thetas) <= 1:
         return [
@@ -345,13 +399,27 @@ def _eval_batch(
             parallel=True,
             ordered=True,
             reduce_func=list,
-            progress=progress,
-            desc="optimize population",
+            progress=False,
             chunksize=1,
         )
     if len(results) != len(thetas):
         raise AssertionError("map_reduce flattened population results")
     return results
+
+
+def _as_integer(name: str, value: Any) -> int:
+    """Return ``value`` as a Python ``int``, or raise naming the argument.
+
+    Accepts anything with ``__index__`` (NumPy integers included) and
+    nothing else: ``None``, a float, a sequence or a random generator would
+    each either leave the run unseeded or fail once the result is built.
+    """
+    try:
+        return operator.index(value)
+    except TypeError:
+        raise TypeError(
+            f"{name} must be an integer (got {type(value).__name__}: {value!r})"
+        ) from None
 
 
 def _check_inputs(
@@ -405,9 +473,9 @@ def optimize(
     Runs a seeded, population-based black-box optimizer
     (:func:`scipy.optimize.differential_evolution`) over a bounded box of
     parameters, evaluating each candidate as one system irreducibility
-    analysis. The default quantity, signed normalized φₛ, is continuous across
-    minimum-information-partition switches, so the gradient-free search sees no
-    discontinuities.
+    analysis. The default quantity, signed normalized φₛ, is negative where
+    the clamped φₛ is flat at zero, so reducible candidates still rank against
+    one another (see Notes for where it is and is not continuous).
 
     Parameters
     ----------
@@ -421,12 +489,14 @@ def optimize(
         search dimension.
     seed : int
         Seeds an isolated ``np.random.default_rng`` driving the optimizer, and
-        is recorded on the result. Required.
+        is recorded on the result. Required; a non-negative integer.
     quantity : str or Callable
         The quantity to optimize: ``"signed_normalized_phi"`` (default),
         ``"phi"``, ``"signed_phi"``, or ``"normalized_phi"`` by name, as in
         :func:`~pyphi.landscape.perturb`, or a callable ``SIA → float`` for
-        any other quantity.
+        any other quantity. Candidates are analyzed with
+        ``shortcircuit_sia=False`` unless the quantity is ``"phi"`` or
+        ``"normalized_phi"`` by name (see Notes).
     goal : str
         ``"maximize"`` (default) or ``"minimize"``.
     x0 : NDArray, optional
@@ -435,7 +505,7 @@ def optimize(
     popsize : int
         Differential-evolution population multiplier.
     maxiter : int
-        Maximum number of generations.
+        Maximum number of generations after the initial population.
     tol : float
         Relative convergence tolerance.
     subset : Sequence[int], optional
@@ -450,7 +520,10 @@ def optimize(
         ``quantity`` to be picklable (:func:`weight_axes` and the named
         quantities are).
     progress : bool, optional
-        Show a progress bar; defaults to ``config.infrastructure.progress_bars``.
+        Show a progress bar that advances once per generation, whether the
+        population is evaluated sequentially or in parallel; defaults to
+        ``config.infrastructure.progress_bars``. Its total is ``maxiter + 1``
+        generations, and it ends early when the search converges.
 
     Returns
     -------
@@ -459,14 +532,44 @@ def optimize(
     Raises
     ------
     ValueError
-        If ``quantity`` is a name that is not one of the four φₛ variants;
-        if ``goal`` is neither ``"maximize"`` nor ``"minimize"``; or if
+        If ``quantity`` is a name that is not one of the four φₛ variants, or
+        one the formalism does not define; if ``goal`` is neither
+        ``"maximize"`` nor ``"minimize"``; if ``seed`` is negative; or if
         ``builder`` cannot build a substrate from ``len(bounds)`` parameters,
-        or ``state`` or ``subset`` does not fit that substrate. These are
-        checked once, at the midpoint of ``bounds``, before the search.
+        or ``state`` or ``subset`` does not fit that substrate. The last three
+        are checked once, at the midpoint of ``bounds``, before the search.
+    TypeError
+        If ``seed``, ``popsize`` or ``maxiter`` is not an integer. These are
+        checked before the search, so a run never completes with a seed it
+        cannot record.
 
     Notes
     -----
+    Signed normalized φₛ is continuous where the minimum partition switches
+    while the cause or effect integration sets φₛ (φₛ itself can jump there).
+    It can jump where a specified cause or effect state switches, as every φₛ
+    variant can, and at a partition switch while the intrinsic information
+    sets φₛ. See the notes of :mod:`pyphi.landscape`.
+
+    Where φₛ = 0, ``signed_phi`` and ``signed_normalized_phi`` depend on which
+    partition the analysis reports. With the early stop of
+    ``shortcircuit_sia=True`` that is the first partition found with
+    non-positive integration, so the values change with the order of the
+    units, and a search that minimizes them follows a different path and
+    returns a different optimum than with every partition evaluated.
+    Candidates are therefore analyzed with ``shortcircuit_sia=False``,
+    whatever the active configuration says, when ``quantity`` is one of the
+    signed names or a callable (which may read the signed values or the
+    margins). Under the default ``sia_tie_resolution``, signed normalized φₛ
+    is then the minimum over all system partitions of the normalized
+    integration before the clamp. With ``quantity="phi"`` or
+    ``"normalized_phi"`` the objective is the same either way, so the active
+    setting is kept (the preset's, when ``formalism`` is given) and a
+    reducible candidate costs less; the ``partition`` logged for such a
+    candidate is then the first one found with non-positive integration and
+    its ``partition_margin`` is ``NaN``. The setting used is recorded in
+    ``config_snapshot``.
+
     The driver reads only the scalar objective to choose a move. It never
     branches on a selection identity (the chosen partition or state), because
     that identity flips between near-tied candidates from one grid point to the
@@ -489,6 +592,14 @@ def optimize(
     formalism = presets.canonical(formalism)
     if goal not in ("maximize", "minimize"):
         raise ValueError(f"goal must be 'maximize' or 'minimize', got {goal!r}")
+    # Coerced before the search: the seed is recorded on the result, and the
+    # budget is saved with it, so neither may be a type that fails afterwards.
+    seed = _as_integer("seed", seed)
+    if seed < 0:
+        raise ValueError(f"seed must be non-negative (got {seed})")
+    popsize = _as_integer("popsize", popsize)
+    maxiter = _as_integer("maxiter", maxiter)
+    tol = float(tol)
 
     box = [(float(lo), float(hi)) for lo, hi in bounds]
     _check_inputs(builder, box, state, subset, formalism)
@@ -499,6 +610,17 @@ def optimize(
     )
     quantity_name = quantity if isinstance(quantity, str) else "<callable>"
 
+    every_partition = _evaluates_every_partition(quantity)
+    # Read inside the formalism's context, where the candidates are analyzed.
+    with presets.use(formalism):
+        config_snapshot = {
+            "precision": config.numerics.precision,
+            "formalism": config.formalism.iit.version,
+            "shortcircuit_sia": (
+                False if every_partition else config.formalism.iit.shortcircuit_sia
+            ),
+        }
+
     rows: list[dict[str, Any]] = []
     # Only the best candidate's SIA is retained; keeping every candidate's
     # full SIA would grow memory linearly with the number of evaluations.
@@ -506,13 +628,16 @@ def optimize(
     best_value = 0.0
     best_sia_seen: Any = None
     generation = 0
+    # scipy evaluates the initial population and then one population per
+    # generation, each in one call of the objective.
+    bar = tqdm(total=maxiter + 1, desc="Optimizing", unit="generation", disable=not show)
 
     def batch_objective(population: NDArray[Any]) -> NDArray[Any]:
         nonlocal generation, best_index, best_value, best_sia_seen
         # scipy hands a (D, S) matrix under vectorized=True.
         thetas = [population[:, i] for i in range(population.shape[1])]
         evaluated = _eval_batch(
-            builder, thetas, state, subset, formalism, quantity, use_parallel, show
+            builder, thetas, state, subset, formalism, quantity, use_parallel
         )
         scores = np.empty(len(evaluated))
         for member, (theta, row) in enumerate(zip(thetas, evaluated, strict=True)):
@@ -546,6 +671,7 @@ def optimize(
             else:
                 scores[member] = _UNREACHABLE_PENALTY
         generation += 1
+        bar.update(1)
         return scores
 
     # scipy replaces an exception raised by the objective with its own
@@ -577,6 +703,8 @@ def optimize(
         if failures:
             raise failures[0] from None
         raise
+    finally:
+        bar.close()
 
     trajectory = pd.DataFrame(rows)
     # Derive the best from the logged evaluations (not `outcome`) so
@@ -604,7 +732,7 @@ def optimize(
         best_sia=best_sia,
         trajectory=trajectory,
         bounds=box,
-        seed=int(seed),
+        seed=seed,
         goal=goal,
         quantity_name=quantity_name,
         settings={
@@ -613,10 +741,7 @@ def optimize(
             "maxiter": maxiter,
             "tol": tol,
         },
-        config_snapshot={
-            "precision": config.numerics.precision,
-            "formalism": formalism,
-        },
+        config_snapshot=config_snapshot,
         n_evaluations=len(trajectory),
         n_unreachable=int(np.count_nonzero(~trajectory["reachable"].to_numpy())),
     )

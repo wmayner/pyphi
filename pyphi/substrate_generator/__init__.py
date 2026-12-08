@@ -25,6 +25,7 @@ from .mechanism_combinations import composite
 from .mechanisms import MECHANISMS
 from .mechanisms import STATE_DEPENDENT
 from .mechanisms import WEIGHTED
+from .mechanisms import input_weight_count
 
 UNIT_FUNCTIONS = {
     "ising": ising.probability,
@@ -54,6 +55,7 @@ __all__ = [
     "build_tpm",
     "composite",
     "create_substrate",
+    "random_substrate",
 ]
 
 
@@ -247,28 +249,17 @@ def _sub_specs(spec: Mapping[str, Any]):
 
 
 def _connectivity_indices(spec: Mapping[str, Any]):
-    """Yield every input index of a node spec (for connectivity markers)."""
+    """Yield every unit a node spec reads: its inputs and its modulators.
+
+    A modulator is a connection whether or not it is also listed among the
+    ``inputs``.
+    """
     for sub in _sub_specs(spec):
         for i in sub["inputs"]:
             yield int(i)
-
-
-def _real_weight_pairs(spec: Mapping[str, Any]):
-    """Yield ``(input_index, weight)`` for the *weighted* sub-mechanisms only.
-
-    Input weights come from ``params['input_weights']``, aligned to ``inputs``
-    in order; further inputs (e.g. modulators) are left as connectivity
-    markers.
-    """
-    for sub in _sub_specs(spec):
-        if sub["mechanism"] not in WEIGHTED:
-            continue
-        params = sub.get("params", {})
-        input_weights = params.get("input_weights")
-        if input_weights is None:
-            continue
-        for i, w in zip(sub["inputs"], input_weights, strict=False):
-            yield int(i), float(w)
+        modulation = sub.get("params", {}).get("modulation") or {}
+        for i in modulation.get("modulator", ()):
+            yield int(i)
 
 
 def _is_state_dependent(spec: Mapping[str, Any]) -> bool:
@@ -308,10 +299,19 @@ def _named_options(func: Any, skip: int) -> set[str] | None:
 
 
 def _check_spec(spec: Mapping[str, Any], where: str) -> None:
-    """Raise ``TypeError`` for a key or parameter that a node spec does not use.
+    """Raise for a node spec that would silently build a different substrate.
 
     A misspelt key or parameter would otherwise be dropped and the parameter
-    left at its default, changing the substrate without warning.
+    left at its default, and ``input_weights`` of the wrong length would be
+    paired with the wrong inputs; both change the substrate without warning.
+
+    Raises
+    ------
+    TypeError
+        If the spec has a key or parameter it does not use.
+    ValueError
+        If a weighted mechanism's ``input_weights`` does not have one weight
+        for each input it is paired with.
     """
     if "composite" in spec:
         _reject_unknown(spec, _COMPOSITE_SPEC_KEYS, where)
@@ -339,7 +339,17 @@ def _check_spec(spec: Mapping[str, Any], where: str) -> None:
         return
     if mechanism in WEIGHTED:
         options.add("input_weights")
-    _reject_unknown(spec.get("params", {}), options, f"{where}'s params")
+    params = spec.get("params", {})
+    _reject_unknown(params, options, f"{where}'s params")
+    input_weights = params.get("input_weights")
+    inputs = spec.get("inputs")
+    if mechanism in WEIGHTED and input_weights is not None and inputs is not None:
+        expected, paired_with = input_weight_count(mechanism, tuple(inputs), params)
+        if len(input_weights) != expected:
+            raise ValueError(
+                f"{where}: {mechanism} has {expected} {paired_with} but "
+                f"{len(input_weights)} input_weights"
+            )
 
 
 def _node_function(spec: Mapping[str, Any]) -> Callable:
@@ -392,16 +402,28 @@ def create_substrate(
         If ``node_params`` is a mapping whose keys are not all integers, a spec
         has a key not listed above, or ``params`` or ``combination_params``
         names an option the mechanism or combination does not take.
+    ValueError
+        If the ``input_weights`` of a weighted mechanism
+        (:data:`~pyphi.substrate_generator.mechanisms.WEIGHTED`) does not have
+        one weight for each input it is paired with: every input, or, for
+        ``modulated_sigmoid`` and ``stabilized_sigmoid``, every input that is
+        not a modulator.
 
     Notes
     -----
-    The connectivity matrix is assembled in two passes: every input edge is
-    first marked with weight 1, then the real edge weights of weighted
-    mechanisms (:data:`~pyphi.substrate_generator.mechanisms.WEIGHTED`) overwrite
-    those markers. State-dependent mechanisms
+    Weights and connectivity are kept apart. Each mechanism, including each
+    sub-mechanism of a composite unit, uses its own ``input_weights``, paired
+    with its own ``inputs`` in order, so two sub-mechanisms that read the same
+    input keep their separate weights. A weighted mechanism given no
+    ``input_weights`` weights every input by 1.
+
+    The connectivity matrix is the union, over a node's (sub-)mechanisms, of
+    the units each one reads: its ``inputs`` and its modulators. An input is a
+    connection whatever its weight, including a weight of 0. State-dependent
+    mechanisms
     (:data:`~pyphi.substrate_generator.mechanisms.STATE_DEPENDENT`) read the
-    unit's own state, so a self-loop is inserted into the connectivity matrix
-    when the spec does not already include one.
+    unit's own state, so the unit is also connected to itself; this does not
+    alter any weight the spec gives for that self-connection.
     """
     if isinstance(node_params, Mapping):
         if not all(isinstance(k, int) for k in node_params):
@@ -416,25 +438,24 @@ def create_substrate(
         _check_spec(spec, f"the spec of node {j}")
 
     n = len(specs)
-    weights = np.zeros((n, n))
+    cm = np.zeros((n, n), dtype=int)
     functions: list[Callable] = []
     for j, spec in enumerate(specs):
-        # Pass 1: connectivity markers for every input edge.
         for i in _connectivity_indices(spec):
-            weights[i, j] = 1.0
-        # Pass 2: real edge weights override markers for weighted mechanisms.
-        for i, w in _real_weight_pairs(spec):
-            weights[i, j] = w
-        # Self-loop so a state-dependent unit's own-state dependence is in the CM.
-        if _is_state_dependent(spec) and weights[j, j] == 0:
-            weights[j, j] = 1.0
+            cm[i, j] = 1
+        # A state-dependent unit reads its own state.
+        if _is_state_dependent(spec):
+            cm[j, j] = 1
         functions.append(_node_function(spec))
 
     if labels is None:
         labels = NodeLabels(string.ascii_uppercase[:n], range(n))
     elif not isinstance(labels, NodeLabels):
         labels = NodeLabels(tuple(labels), range(n))
-    return build_substrate(functions, weights, node_labels=labels)
+    # The matrix handed to the unit functions carries a weight of 1 on every
+    # connection. Only a weighted mechanism without ``input_weights`` reads it.
+    tpm = build_tpm(functions, cm.astype(float))
+    return Substrate(tpm, cm=cm, node_labels=labels)
 
 
 def random_substrate(
@@ -461,8 +482,9 @@ def random_substrate(
         Margin keeping probabilities away from 0 and 1 (deterministic
         entries); ``0.0`` (the default) permits near-deterministic rows.
     cm : numpy.ndarray, optional
-        Connectivity matrix. If ``None``, connectivity is inferred from
-        the sampled TPM (generically fully connected).
+        Connectivity matrix. If ``None``, every unit is taken to be connected
+        to every unit, itself included, which is what an independently
+        sampled TPM implies with probability 1.
 
     Returns
     -------

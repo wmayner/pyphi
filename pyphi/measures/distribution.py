@@ -9,6 +9,8 @@ import warnings
 from collections.abc import Callable
 from collections.abc import Iterable
 from contextlib import ContextDecorator
+from math import frexp
+from math import inf
 from math import log2
 from typing import Any
 
@@ -41,6 +43,45 @@ from pyphi.types import Repertoire
 from pyphi.types import State
 
 _LN_OF_2 = np.log(2)
+
+# The smallest positive normal float64. A quotient below it is subnormal or
+# zero and has lost some or all of its significant bits.
+_SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
+# |log₂| of every normal positive float64 is at most 1024, and at most 1022
+# for the smallest; a logarithm within ±1022 came from a normal quotient.
+_LOG2_NORMAL_BOUND = 1022.0
+
+
+def _log2_ratio_by_exponent(p: Any, q: Any) -> Any:
+    """Return log₂(p / q) elementwise without forming the quotient p / q.
+
+    Each argument is split into a mantissa in ``[0.5, 1)`` and a binary
+    exponent; the result is log₂ of the mantissa quotient, which lies in
+    ``(0.5, 2)``, plus the exact integer difference of the exponents.
+
+    Parameters
+    ----------
+    p, q : float or numpy.ndarray
+        Positive numbers, subnormal values included.
+
+    Returns
+    -------
+    float or numpy.ndarray
+        log₂(p / q), accurate to about one unit in the last place of the
+        result for every pair of positive floats.
+
+    Notes
+    -----
+    ``log2(p / q)`` is exact to the same accuracy whenever the quotient is a
+    normal float, and is the form used in that range. It fails outside it:
+    ``0.5 / 2**-1074`` overflows to ``inf`` although the logarithm is 1073,
+    and a quotient that underflows returns ``-inf`` or the logarithm of a
+    subnormal number that kept only a few significant bits.
+    """
+    mantissa_p, exponent_p = np.frexp(p)
+    mantissa_q, exponent_q = np.frexp(q)
+    return np.log2(mantissa_p / mantissa_q) + (exponent_p - exponent_q)
+
 
 # ---------------------------------------------------------------------------
 # Alphabet-support helpers
@@ -892,8 +933,32 @@ def information_density(p: ArrayLike, q: ArrayLike) -> np.ndarray:
     -------
     np.ndarray
         The information density of ``p`` relative to ``q``.
+
+    Notes
+    -----
+    The density is ``0`` where ``p`` is zero and ``+inf`` where ``p`` is
+    positive and ``q`` is zero. Where both are positive it is finite, also
+    when the quotient ``p / q`` itself leaves the float range: those entries
+    are computed from the binary exponents of ``p`` and ``q``.
     """
-    return rel_entr(p, q) / _LN_OF_2
+    density = rel_entr(p, q) / _LN_OF_2
+    if not np.all(np.isfinite(density)):
+        p_array = np.asarray(p, dtype=float)
+        q_array = np.asarray(q, dtype=float)
+        # Both probabilities positive and finite, so the density is finite:
+        # the quotient formed inside ``rel_entr`` overflowed or underflowed.
+        out_of_range = (
+            ~np.isfinite(density)
+            & (p_array > 0)
+            & (q_array > 0)
+            & np.isfinite(p_array)
+            & np.isfinite(q_array)
+        )
+        if np.any(out_of_range):
+            with np.errstate(divide="ignore", invalid="ignore"):
+                exact = p_array * _log2_ratio_by_exponent(p_array, q_array)
+            density = np.where(out_of_range, exact, density)
+    return density
 
 
 @distribution_measures.register("KLD", asymmetric=True)
@@ -1271,10 +1336,13 @@ def generalized_intrinsic_difference(
 
     where :math:`f` is ``forward_repertoire``, :math:`f^{\text{part}}` is
     ``partitioned_forward_repertoire``, and :math:`s` is
-    ``selectivity_repertoire``. Terms where the ratio is undefined are set to
-    zero (see :func:`pointwise_mutual_information_vector`). This is the
-    default mechanism- and system-level φ measure, and is also registered
-    under the name ``INTRINSIC_SPECIFICATION``.
+    ``selectivity_repertoire``. Terms where :math:`f_i` or
+    :math:`f^{\text{part}}_i` is zero are set to zero, and the logarithm is
+    finite for every pair of positive probabilities, including pairs whose
+    quotient leaves the float range (see
+    :func:`pointwise_mutual_information_vector`). This is the default
+    mechanism- and system-level φ measure, and is also registered under the
+    name ``INTRINSIC_SPECIFICATION``.
 
     Parameters
     ----------
@@ -1464,43 +1532,100 @@ def intrinsic_information(
 
 
 @stateful_distribution_measures.register("APMI", asymmetric=True)
-@np_suppress()
 def absolute_pointwise_mutual_information(
     p: ArrayLike, q: ArrayLike, state: int | tuple[int, ...]
 ) -> float:
-    """Computes the state-specific absolute pointwise mutual information between
-    two distributions.
+    r"""Absolute pointwise mutual information between two distributions at
+    one state.
 
-    This is the same as the MI, but with the absolute value.
+    Returns :math:`\left| \log_2 (p_i / q_i) \right|` evaluated at ``state``:
+    the pointwise mutual information of :func:`pointwise_mutual_information`
+    without its sign.
 
     Parameters
     ----------
-    p : np.ndarray[float]
+    p : np.ndarray
         The first probability distribution.
-    q : np.ndarray[float]
+    q : np.ndarray
         The second probability distribution.
+    state : int or tuple[int, ...]
+        Index into the squeezed pointwise array selecting the value returned.
 
     Returns
     -------
     float
-        The maximum absolute pointwise mutual information.
+        The absolute pointwise mutual information at ``state``. It is
+        ``+inf`` when exactly one of the two probabilities is zero, and ``0``
+        when both are.
+
+    Notes
+    -----
+    Unlike the information density of :func:`information_density`, the
+    logarithm carries no factor of ``p``, so a zero ``p`` against a positive
+    ``q`` is an infinite difference, as is a positive ``p`` against a zero
+    ``q``. The result is never a large finite stand-in for infinity. No
+    formalism preset selects this measure.
     """
-    p = np.asarray(p)
-    q = np.asarray(q)
-    return float(np.abs(np.nan_to_num(np.log2(p / q), nan=0.0)).squeeze()[state])
+    p_i = float(np.asarray(p, dtype=float).squeeze()[state])
+    q_i = float(np.asarray(q, dtype=float).squeeze()[state])
+    if p_i == 0.0 and q_i == 0.0:
+        return 0.0
+    if p_i == 0.0 or q_i == 0.0:
+        return inf
+    return abs(_scalar_log2_ratio(p_i, q_i))
 
 
-@np_suppress()
+def _scalar_log2_ratio(p: float, q: float) -> float:
+    """Return log₂(p / q) for nonzero floats, finite whenever both are
+    positive and finite.
+
+    The quotient form is used while the quotient is a normal float; outside
+    that range the logarithm is assembled from the binary exponents (see
+    :func:`_log2_ratio_by_exponent`).
+    """
+    ratio = p / q
+    if _SMALLEST_NORMAL <= ratio < inf:
+        return log2(ratio)
+    if p > 0.0 and q > 0.0 and p < inf and q < inf:
+        mantissa_p, exponent_p = frexp(p)
+        mantissa_q, exponent_q = frexp(q)
+        return log2(mantissa_p / mantissa_q) + (exponent_p - exponent_q)
+    # A negative or non-finite argument: not a probability.
+    return log2(ratio)
+
+
 def pointwise_mutual_information_vector(p: ArrayLike, q: ArrayLike) -> np.ndarray:
     r"""Elementwise pointwise mutual information :math:`\log_2(p_i / q_i)`.
 
     Entries where the ratio is undefined (:math:`p_i = 0` or
     :math:`q_i = 0`) are set to ``0``, matching
     :func:`pointwise_mutual_information`.
+
+    Notes
+    -----
+    Every pair of positive probabilities gives a finite value. Where the
+    quotient ``p / q`` is a normal float the value is ``log2(p / q)``; where
+    it overflows, underflows or is subnormal the logarithm is assembled from
+    the binary exponents of ``p`` and ``q``, so that an exactly zero
+    probability (set to ``0`` here) and a positive one too small for its
+    quotient to be represented are never confused.
     """
     p = np.asarray(p)
     q = np.asarray(q)
-    return np.nan_to_num(np.log2(p / q), nan=0.0, posinf=0.0, neginf=0.0)
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore", under="ignore"):
+        pmi = np.log2(p / q)
+        # The logarithm of a normal positive quotient lies in [-1022, 1024).
+        # Every entry inside ±1022 is therefore already final, which is the
+        # case for all but extreme inputs and needs no further pass.
+        settled = np.abs(pmi) <= _LOG2_NORMAL_BOUND
+        if np.all(settled):
+            return pmi
+        # Two positive finite probabilities whose quotient overflowed,
+        # underflowed or is subnormal: the logarithm itself is finite.
+        out_of_range = ~settled & (p > 0) & (q > 0) & (p < inf) & (q < inf)
+        if np.any(out_of_range):
+            pmi = np.where(out_of_range, _log2_ratio_by_exponent(p, q), pmi)
+    return np.nan_to_num(pmi, nan=0.0, posinf=0.0, neginf=0.0)
 
 
 @actual_causation_measures.register("PMI", asymmetric=True)
@@ -1525,13 +1650,20 @@ def pointwise_mutual_information(p: float, q: float) -> float:
     -------
     float
         the pointwise mutual information.
+
+    Notes
+    -----
+    Two positive probabilities always give a finite value, including when
+    their quotient leaves the float range (``p = 0.5`` against
+    ``q = 2**-1074`` gives 1073 bits); only an exactly zero probability
+    gives ``0``.
     """
     # Exact comparison is intended: probabilities from the transition plumbing
     # are exactly 0 or bounded away from 0; see
     # test/measures/test_precision_confirmations.py
     if p == 0.0 or q == 0.0:
         return 0.0
-    return log2(p / q)
+    return _scalar_log2_ratio(float(p), float(q))
 
 
 @actual_causation_measures.register("WPMI", asymmetric=True)

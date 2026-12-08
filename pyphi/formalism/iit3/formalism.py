@@ -40,12 +40,18 @@ class IIT3Formalism:
     )
     # IIT 3.0 derives system Φ from the CES distance, so ces_measure defines
     # its answer. EMD is the 2014 paper's measure; SUM_SMALL_PHI is the
-    # small-phi-difference variant used by Gómez et al. (2020) for
-    # multi-valued elements (where EMD is unavailable).
+    # summed-φ difference of Gómez et al. (2020, Section 5.2). Both accept
+    # multi-valued units: the EMD's ground metric is the Hamming distance
+    # between states, the number of units whose states differ.
+    #
+    # SUM_SMALL_PHI is a signed difference and can be negative. The system
+    # MIP is the partition of smallest |Φ| (``resolve_ties.iit3_sias``), the
+    # reported Φ keeps its sign, and a system is irreducible only if its Φ
+    # is positive, so a negative Φ at the MIP means reducible.
     compatible_ces_measures: ClassVar[frozenset[str]] = frozenset(
         {"EMD", "SUM_SMALL_PHI"}
     )
-    # IIT 3.0 MIP searches are plain minima with no specified-state pins.
+    # IIT 3.0 MIP searches are minima with no specified-state pins.
     has_state_pins: ClassVar[bool] = False
     partition_scheme: ClassVar[str | None] = "JOINT_BIPARTITION"
     compatible_system_partition_schemes: ClassVar[frozenset[str] | None] = frozenset(

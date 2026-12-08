@@ -1,5 +1,7 @@
 """Tests for the ``create_substrate`` factory wiring (weights, self-loops, CM)."""
 
+import math
+
 import numpy as np
 import pytest
 
@@ -164,3 +166,249 @@ _COPY = {"mechanism": "copy", "inputs": (0,)}
 def test_create_substrate_rejects_misspelt_keys_and_parameters(spec, message):
     with pytest.raises(TypeError, match=message):
         create_substrate([spec, _COPY])
+
+
+# -- Weights are bound per (sub-)mechanism, apart from connectivity -------------
+
+
+def _logistic(x):
+    return 1.0 / (1.0 + math.exp(-x))
+
+
+def _on(substrate):
+    """State-by-node ON-probabilities, indexed ``[state..., unit]``."""
+    return np.asarray(substrate.tpm.to_joint())[..., 1]
+
+
+def _two_sigmoids(first, second):
+    def sub(weight):
+        return {
+            "mechanism": "sigmoid",
+            "inputs": (0,),
+            "params": {"input_weights": (weight,), "determinism": 3.0},
+        }
+
+    return [
+        _COPY,
+        {"composite": [sub(first), sub(second)], "mechanism_combination": "average"},
+    ]
+
+
+def test_weighted_submechanisms_sharing_an_input_keep_their_own_weights():
+    """Two sigmoids of one composite unit read the same input with weights 0.2
+    and 2.0. Each must use its own weight; the unit is their average."""
+    expected = [
+        (_logistic(3.0 * 0.2 * spin) + _logistic(3.0 * 2.0 * spin)) / 2
+        for spin in (-1, 1)
+    ]
+    # Unit 1's ON-probability depends on unit 0 only.
+    forward = _on(create_substrate(_two_sigmoids(0.2, 2.0)))[:, 0, 1]
+    assert np.allclose(forward, expected, atol=1e-12)
+    # The value under which both sub-mechanisms use the weight written last.
+    clobbered = [_logistic(3.0 * 2.0 * spin) for spin in (-1, 1)]
+    assert not np.allclose(forward, clobbered, atol=1e-3)
+    # "average" is symmetric, so the listing order of the sub-mechanisms
+    # must not matter.
+    backward = _on(create_substrate(_two_sigmoids(2.0, 0.2)))[:, 0, 1]
+    assert np.allclose(forward, backward, atol=1e-12)
+
+
+def test_sigmoid_does_not_read_a_sibling_mechanisms_weights():
+    """A sigmoid and a biased_sigmoid of one composite share their inputs. The
+    sigmoid must use its own weights (0.3, 0.4), not the biased sigmoid's
+    ``input_weights``, whose last entry is a bias factor."""
+    spec = [
+        {"mechanism": "copy", "inputs": (0,)},
+        {"mechanism": "copy", "inputs": (1,)},
+        {
+            "composite": [
+                {
+                    "mechanism": "sigmoid",
+                    "inputs": (0, 1),
+                    "params": {"input_weights": (0.3, 0.4), "determinism": 2.0},
+                },
+                {
+                    "mechanism": "biased_sigmoid",
+                    "inputs": (0, 1),
+                    "params": {"input_weights": (1.0, 5.0), "determinism": 2.0},
+                },
+            ],
+            "mechanism_combination": "selective",
+        },
+    ]
+    native = _on(create_substrate(spec))[..., 0, 2]
+
+    def expected(a, b):
+        sigmoid = _logistic(2.0 * (0.3 * (2 * a - 1) + 0.4 * (2 * b - 1)))
+        y = _logistic(2.0 * (1.0 * a))
+        biased = y / 5.0 if b == 0 else 1 - (1 - y) / 5.0
+        # "selective": the probability farther from 0.5.
+        return max((sigmoid, biased), key=lambda p: abs(p - 0.5))
+
+    for a in (0, 1):
+        for b in (0, 1):
+            assert native[a, b] == pytest.approx(expected(a, b), abs=1e-12)
+
+
+def test_explicit_zero_self_weight_is_not_replaced_by_the_self_connection():
+    """A resonator that lists itself as an input with weight 0.0 keeps that
+    weight. The self-connection of a state-dependent unit is recorded in the
+    connectivity matrix only."""
+    spec = [
+        _COPY,
+        {
+            "mechanism": "resonator",
+            "inputs": (0, 1),
+            "params": {
+                "input_weights": (0.5, 0.0),
+                "determinism": 2.0,
+                "threshold": 0.0,
+            },
+        },
+    ]
+    sub = create_substrate(spec)
+    native = _on(sub)[..., 1]
+    # Input a contributes s · g(b, a) · 0.5 with s the unit's spin; the
+    # self-input contributes nothing.
+    expected = np.array(
+        [
+            [_logistic(2.0 * (2 * b - 1) * 0.5 * WSM[(b, a)]) for b in (0, 1)]
+            for a in (0, 1)
+        ]
+    )
+    assert np.allclose(native, expected, atol=1e-12)
+    with_marker_weight = np.array(
+        [
+            [
+                _logistic(2.0 * (2 * b - 1) * (0.5 * WSM[(b, a)] + 1.0 * WSM[(b, b)]))
+                for b in (0, 1)
+            ]
+            for a in (0, 1)
+        ]
+    )
+    assert not np.allclose(native, with_marker_weight, atol=1e-3)
+    assert np.asarray(sub.cm)[1, 1] == 1
+
+
+@pytest.mark.parametrize("input_weights", [(0.5,), (0.5, 0.25, 9.0)])
+def test_input_weights_of_the_wrong_length_are_rejected(input_weights):
+    spec = [
+        _COPY,
+        {"mechanism": "copy", "inputs": (0,)},
+        {
+            "mechanism": "sigmoid",
+            "inputs": (0, 1),
+            "params": {"input_weights": input_weights},
+        },
+    ]
+    message = rf"node 2: sigmoid has 2 inputs but {len(input_weights)} input_weights"
+    with pytest.raises(ValueError, match=message):
+        create_substrate(spec)
+
+
+def test_wrong_length_input_weights_in_a_composite_name_the_submechanism():
+    spec = [
+        _COPY,
+        {
+            "composite": [
+                {
+                    "mechanism": "resonator",
+                    "inputs": (0, 1),
+                    "params": {
+                        "input_weights": (0.5,),
+                        "determinism": 2.0,
+                        "threshold": 0.0,
+                    },
+                }
+            ]
+        },
+    ]
+    with pytest.raises(ValueError, match=r"node 1's composite\[0\]: resonator has 2"):
+        create_substrate(spec)
+
+
+def test_modulated_sigmoid_weights_pair_with_non_modulator_inputs():
+    modulation = {"modulator": (2,), "threshold": 0.3, "determinism": 1.0}
+
+    def spec(inputs, input_weights):
+        return [
+            {
+                "mechanism": "modulated_sigmoid",
+                "inputs": inputs,
+                "params": {
+                    "input_weights": input_weights,
+                    "modulation": modulation,
+                    "determinism": 2.0,
+                    "threshold": 0.0,
+                },
+            },
+            _COPY,
+            {"mechanism": "copy", "inputs": (1,)},
+        ]
+
+    # Two inputs are not modulators, so two weights are required wherever the
+    # modulator stands in ``inputs``.
+    with pytest.raises(ValueError, match="2 inputs that are not modulators but 3"):
+        create_substrate(spec((2, 0, 1), (0.0, 1.0, 1.0)))
+    last = create_substrate(spec((0, 1, 2), (0.0, 1.0)))
+    first = create_substrate(spec((2, 0, 1), (0.0, 1.0)))
+    # The modulator's connection is kept although the first weight is 0.0.
+    assert np.asarray(first.cm)[:, 0].tolist() == [1, 1, 1]
+    assert np.array_equal(np.asarray(first.cm), np.asarray(last.cm))
+    assert np.allclose(_on(first), _on(last), atol=1e-12)
+
+
+def test_modulator_not_listed_among_inputs_is_a_connection():
+    spec = [
+        {
+            "mechanism": "modulated_sigmoid",
+            "inputs": (1,),
+            "params": {
+                "input_weights": (1.0,),
+                "modulation": {"modulator": (2,), "threshold": 0.3, "determinism": 1.0},
+                "determinism": 2.0,
+                "threshold": 0.0,
+            },
+        },
+        _COPY,
+        {"mechanism": "copy", "inputs": (1,)},
+    ]
+    sub = create_substrate(spec)
+    # Units 1 (input), 2 (modulator) and 0 itself (state-dependent) feed unit 0.
+    assert np.asarray(sub.cm)[:, 0].tolist() == [1, 1, 1]
+
+
+def test_zero_weight_on_an_input_shared_with_an_unweighted_submechanism():
+    """A sigmoid gives input 0 a weight of 0.0 while a copy gate of the same
+    unit reads input 0. The connection must be kept."""
+    spec = [
+        _COPY,
+        {
+            "composite": [
+                {
+                    "mechanism": "sigmoid",
+                    "inputs": (0,),
+                    "params": {"input_weights": (0.0,)},
+                },
+                {"mechanism": "copy", "inputs": (0,)},
+            ],
+            "mechanism_combination": "selective",
+        },
+    ]
+    sub = create_substrate(spec)
+    assert np.asarray(sub.cm)[0, 1] == 1
+    # The sigmoid sits at 0.5, so the copy gate decides.
+    assert _on(sub)[:, 0, 1].tolist() == [0.0, 1.0]
+
+
+def test_weighted_mechanism_without_input_weights_weights_every_input_by_one():
+    def spec(params):
+        return [
+            _COPY,
+            {"mechanism": "copy", "inputs": (0,)},
+            {"mechanism": "sigmoid", "inputs": (0, 1), "params": params},
+        ]
+
+    implicit = create_substrate(spec({"determinism": 2.0}))
+    explicit = create_substrate(spec({"determinism": 2.0, "input_weights": (1.0, 1.0)}))
+    assert np.allclose(_on(implicit), _on(explicit), atol=1e-15)

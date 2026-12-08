@@ -22,6 +22,7 @@ from typing import ClassVar
 from typing import Literal
 from typing import cast
 
+from pyphi.conf import ConfigurationError
 from pyphi.conf import config
 from pyphi.formalism.base import check_measure_compatible
 from pyphi.formalism.base import check_specification_measure_compatible
@@ -31,8 +32,18 @@ from pyphi.measures.protocols import StateAwareMeasure
 from pyphi.measures.protocols import StatefulDistributionMeasure
 from pyphi.parallel import map_reduce
 
+from . import (
+    _alphabet_sizes_unless_binary,  # pyright: ignore[reportPrivateUsage, reportUnknownVariableType]
+)
 from . import ces as _ces  # pyright: ignore[reportUnknownVariableType]
 from . import sia as _sia  # pyright: ignore[reportUnknownVariableType]
+
+# The measures that give φ of a mechanism over a purview under IIT 4.0.
+_MECHANISM_MEASURES: frozenset[str] = frozenset({"GENERALIZED_INTRINSIC_DIFFERENCE"})
+# The measures that give φₛ under IIT 4.0.
+_SYSTEM_MEASURES: frozenset[str] = frozenset(
+    {"GENERALIZED_INTRINSIC_DIFFERENCE", "INTRINSIC_INFORMATION"}
+)
 
 
 def _evaluate_partition_iit4(
@@ -57,6 +68,10 @@ def _evaluate_partition_iit4(
     resolved at the formalism-class boundary; compatibility is the
     caller's responsibility (``IIT4_2023Formalism`` and
     ``IIT4_2026Formalism`` validate before calling this helper).
+
+    Over units that are not all binary, the normalized φ of the returned
+    analysis is φ divided by the partition's maximum possible φ (see
+    :func:`_normalize_by_maximum_possible_phi`).
     """
     from pyphi.core import repertoire_algebra as ra
     from pyphi.models import RepertoireIrreducibilityAnalysis
@@ -90,6 +105,15 @@ def _evaluate_partition_iit4(
         selectivity_repertoire=selectivity,
     )
 
+    alphabet_sizes = _alphabet_sizes_unless_binary(system)
+    signed_normalized_phi = (
+        _signed_normalized_phi_by_maximum_possible_phi(
+            phi, partition, direction, alphabet_sizes
+        )
+        if alphabet_sizes is not None
+        else None
+    )
+
     return RepertoireIrreducibilityAnalysis(
         phi=phi,  # pyright: ignore[reportUnknownArgumentType]
         direction=direction,
@@ -103,7 +127,55 @@ def _evaluate_partition_iit4(
         specified_state=kwargs.get("state"),
         node_labels=system.node_labels,
         selectivity=selectivity,
+        signed_normalized_phi=signed_normalized_phi,
     )
+
+
+def _signed_normalized_phi_by_maximum_possible_phi(
+    signed_phi: Any,
+    partition: Any,
+    direction: Any,
+    alphabet_sizes: tuple[int, ...],
+) -> float | None:
+    """Compute signed normalized φ for a partition over non-binary units.
+
+    Parameters
+    ----------
+    signed_phi : float or DistanceResult
+        The raw (unclamped) φ of the partition.
+    partition : JointPartition or None
+        The mechanism partition being evaluated.
+    direction : Direction
+        ``Direction.CAUSE`` or ``Direction.EFFECT``.
+    alphabet_sizes : tuple[int, ...]
+        The number of states of each unit, indexed by unit index.
+
+    Returns
+    -------
+    float or None
+        ``signed_phi / max_possible_phi``, or ``None`` when the default
+        constructor normalization should be used (``partition is None`` or
+        ``distinction_phi_normalization != "NUM_CONNECTIONS_CUT"``).
+
+    Notes
+    -----
+    The minimum partition is the one with the least φ relative to the
+    maximum φ the partition could have over all TPMs (Albantakis et al.
+    2023, Eq. 43, and Eq. 23 for systems). Over binary units that maximum is
+    the number of connections the partition severs, which is what the
+    analysis divides by when it is built. A severed connection whose earlier
+    unit has k states can carry log₂ k bits, so in general the maximum is the
+    partition's
+    :meth:`~pyphi.models.partitions.JointPartition.max_possible_phi`, the sum
+    of log₂ k over the severed connections: for an effect the earlier unit
+    is the mechanism unit, for a cause the purview unit.
+    """
+    if config.formalism.iit.distinction_phi_normalization != "NUM_CONNECTIONS_CUT":
+        return None
+    if partition is None:
+        return None
+    maximum = partition.max_possible_phi(alphabet_sizes, direction)
+    return float(signed_phi) / maximum if maximum else float(signed_phi)
 
 
 def _check_explicit_specification_measure(
@@ -164,6 +236,55 @@ def _resolve_system_measures(
     return system_measure, specification_measure
 
 
+def _check_mechanism_measure(formalism: Any, name: str) -> None:
+    """Raise ``ConfigurationError`` if ``name`` is a measure that the
+    formalism defines for a system but not for a mechanism.
+
+    Parameters
+    ----------
+    formalism
+        The active IIT 4.0 formalism.
+    name : str
+        The registered name of the mechanism measure.
+
+    Raises
+    ------
+    ConfigurationError
+        If ``name`` is in the formalism's ``compatible_measures`` but not in
+        its ``compatible_mechanism_measures``.
+
+    Notes
+    -----
+    φ of a mechanism over a purview is the difference that a partition makes
+    to the probability of the specified state (Albantakis et al. 2023, Eqs.
+    41 and 44). ``"INTRINSIC_INFORMATION"`` also takes the minimum with the
+    intrinsic differentiation, which defines φₛ of a system (Mayner et al.
+    2026, Eq. 23) and has no counterpart for a mechanism.
+
+    A name outside ``compatible_measures`` is left to
+    :func:`~pyphi.formalism.base.check_measure_compatible`. The check
+    respects the ``validate_config=False`` opt-out, so a deliberately
+    unsupported combination can still be studied.
+    """
+    compatible = formalism.compatible_mechanism_measures
+    if name in compatible or name not in formalism.compatible_measures:
+        return
+    if not config.infrastructure.validate_config:
+        return
+    raise ConfigurationError(
+        f"formalism.iit.mechanism_phi_measure={name!r} is not a mechanism "
+        f"measure under formalism {formalism.name!r}. It is defined for "
+        f"systems only: the minimum with the intrinsic differentiation "
+        f"that it takes is the intrinsic-information requirement on φₛ "
+        f"(Mayner et al. 2026, Eq. 23), which has no counterpart for a "
+        f"mechanism over a purview. Compatible mechanism measures for this "
+        f"formalism: {sorted(compatible)}. Fix: set "
+        f"formalism.iit.mechanism_phi_measure to one of those; {name!r} "
+        f"remains valid as formalism.iit.system_phi_measure and "
+        f"formalism.iit.specification_measure."
+    )
+
+
 def _resolve_mechanism_measure(
     formalism: Any,
     mechanism_measure: CompositeMeasure
@@ -173,16 +294,23 @@ def _resolve_mechanism_measure(
 ) -> CompositeMeasure | StateAwareMeasure | StatefulDistributionMeasure:
     """Resolve the IIT4 mechanism-level measure kwarg from config when omitted.
 
-    ``check_measure_compatible`` guarantees the configured name is in this
-    formalism's ``compatible_measures`` (GID / INTRINSIC_INFORMATION),
-    neither of which is a ``DistributionMeasure`` — the ``cast`` narrows
-    the broader resolver return type to match the mechanism-method kwarg
-    union accepted by IIT 4.0.
+    ``check_measure_compatible`` and :func:`_check_mechanism_measure`
+    guarantee the configured name is in this formalism's
+    ``compatible_mechanism_measures`` (GID), which is not a
+    ``DistributionMeasure`` — the ``cast`` narrows the broader resolver
+    return type to match the mechanism-method kwarg union accepted by
+    IIT 4.0.
+
+    An explicit measure is not checked here, because system partitions are
+    evaluated through the same entry point with the system measure's
+    partition measure; :func:`_resolve_mip_measures` checks the explicit
+    measure of a mechanism MIP search by its registered name.
     """
     from pyphi.measures.distribution import resolve_mechanism_measure
 
     if mechanism_measure is None:
         check_measure_compatible(formalism, config.formalism.iit.mechanism_phi_measure)
+        _check_mechanism_measure(formalism, config.formalism.iit.mechanism_phi_measure)
         mechanism_measure = cast(
             "CompositeMeasure | StateAwareMeasure | StatefulDistributionMeasure",
             resolve_mechanism_measure(config.formalism.iit.mechanism_phi_measure),
@@ -216,6 +344,12 @@ def _resolve_mip_measures(
     """
     from pyphi.measures.distribution import resolve_mechanism_measure
 
+    # Callers such as ``System.find_mip`` resolve the configured mechanism
+    # measure themselves and pass the object, so the configured name is not
+    # seen by ``_resolve_mechanism_measure``; check the object's name.
+    explicit_name = getattr(mechanism_measure, "name", None)
+    if explicit_name is not None:
+        _check_mechanism_measure(formalism, explicit_name)
     mechanism_measure = _resolve_mechanism_measure(formalism, mechanism_measure)
     if specification_measure is None:
         check_specification_measure_compatible(
@@ -302,9 +436,15 @@ class IIT4_2023Formalism:
     name: ClassVar[str] = "IIT_4_0_2023"
     exact: ClassVar[Literal[True]] = True
     uses_system_phi_measure: ClassVar[bool] = True
-    compatible_measures: ClassVar[frozenset[str]] = frozenset(
-        {"GENERALIZED_INTRINSIC_DIFFERENCE", "INTRINSIC_INFORMATION"}
+    # Every measure name the formalism accepts in some role; the two sets
+    # below say in which. ``INTRINSIC_INFORMATION`` is a system measure only:
+    # its minimum with the intrinsic differentiation is the requirement on
+    # φₛ (Mayner et al. 2026, Eq. 23), which is not defined for a mechanism.
+    compatible_measures: ClassVar[frozenset[str]] = (
+        _MECHANISM_MEASURES | _SYSTEM_MEASURES
     )
+    compatible_mechanism_measures: ClassVar[frozenset[str]] = _MECHANISM_MEASURES
+    compatible_system_measures: ClassVar[frozenset[str]] = _SYSTEM_MEASURES
     # IIT 4.0's Φ is the sum of φ over distinctions and relations.
     compatible_ces_measures: ClassVar[frozenset[str]] = frozenset({"SUM_SMALL_PHI"})
     # The mechanism and system MIP searches maximize over specified-state
@@ -483,9 +623,15 @@ class IIT4_2026Formalism:
     name: ClassVar[str] = "IIT_4_0_2026"
     exact: ClassVar[Literal[True]] = True
     uses_system_phi_measure: ClassVar[bool] = True
-    compatible_measures: ClassVar[frozenset[str]] = frozenset(
-        {"INTRINSIC_INFORMATION", "GENERALIZED_INTRINSIC_DIFFERENCE"}
+    # Every measure name the formalism accepts in some role; the two sets
+    # below say in which. ``INTRINSIC_INFORMATION`` is a system measure only:
+    # its minimum with the intrinsic differentiation is the requirement on
+    # φₛ (Mayner et al. 2026, Eq. 23), which is not defined for a mechanism.
+    compatible_measures: ClassVar[frozenset[str]] = (
+        _MECHANISM_MEASURES | _SYSTEM_MEASURES
     )
+    compatible_mechanism_measures: ClassVar[frozenset[str]] = _MECHANISM_MEASURES
+    compatible_system_measures: ClassVar[frozenset[str]] = _SYSTEM_MEASURES
     # IIT 4.0's Φ is the sum of φ over distinctions and relations.
     compatible_ces_measures: ClassVar[frozenset[str]] = frozenset({"SUM_SMALL_PHI"})
     # The mechanism and system MIP searches maximize over specified-state

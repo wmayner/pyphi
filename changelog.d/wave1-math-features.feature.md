@@ -1,0 +1,4 @@
+- Added `sum_phi_scaled()` and `log2_sum_phi()` on all relation backends (backed by exact `combinatorics.ScaledSum`) so structure integrated information Φ stays finite and accurate to < 1 ulp past float64 saturation (e.g. 21-unit structures).
+- Added sharp IIT 4.0 (2026) intrinsic-information upper bound `intrinsic_information_upper_bound(n)` (solving $N = g(2^g + 1)$, strictly tighter than $\log_2 n$) and multi-valued $k$-ary upper-bound functions in `pyphi.formalism.iit4.bounds`.
+- Added `PhiPosterior.p_above(threshold)`, `PhiPosterior.p_unreachable`, `PhiPosterior.reference_complex`, `PhiPosterior.mean_margins`, `PhiPosterior.config`, and graceful `on_unreachable="nan"` handling for unreachable Beta draws in `pyphi.estimate`.
+- Added `MatchingResult.standard_error`, `MatchingResult.differences`, `to_dict()`, and `to_pandas()` in `pyphi.matching`, plus `cause_phi`, `effect_phi`, `intrinsic_information`, and `binding` columns in `LandscapeSection`.

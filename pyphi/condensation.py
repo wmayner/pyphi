@@ -97,35 +97,6 @@ def _config_iit_version() -> str:
     return _config.formalism.iit.version
 
 
-def _phi_tiers(candidates: Sequence[Candidate]):
-    """Yield φₛ tiers of the irreducible candidates in descending order.
-
-    Candidates whose φₛ is not positive at ``config.numerics.precision``
-    are dropped. Tier membership is tolerant: a candidate joins the tier
-    when its φₛ equals the tier head's up to ``config.numerics.precision``.
-    Within a tier, candidates keep their input order, so the caller's
-    dispatch order — not floating-point noise — breaks presentation ties.
-    """
-    from pyphi import numerics as _numerics
-
-    # The sort only orders candidates; tolerant tier membership is decided by
-    # numerics.eq in the loop below.
-    # numerics: exact — ordering only; tier ties resolved by numerics.eq.
-    indexed = sorted(
-        (pair for pair in enumerate(candidates) if _numerics.is_positive(pair[1].phi)),
-        key=lambda pair: -pair[1].phi,
-    )
-    i = 0
-    while i < len(indexed):
-        tier_phi = indexed[i][1].phi
-        j = i + 1
-        while j < len(indexed) and _numerics.eq(indexed[j][1].phi, tier_phi):
-            j += 1
-        tier = sorted(indexed[i:j], key=lambda pair: pair[0])
-        yield [candidate for _, candidate in tier]
-        i = j
-
-
 def _find_overlap_cliques(candidates: list[Candidate]) -> list[list[Candidate]]:
     """Group candidates into connected components by footprint overlap."""
     n = len(candidates)
@@ -236,33 +207,56 @@ def _resolve_phi_tied_group(
     return accepted, failed
 
 
+def _pop_top_tier(
+    remaining: list[tuple[int, Candidate]],
+) -> tuple[list[Candidate], list[tuple[int, Candidate]]]:
+    """Pop the highest-φₛ tier from ``remaining``, preserving input order."""
+    from pyphi import numerics as _numerics
+
+    # numerics: exact — tier-head selection; membership decided by numerics.eq.
+    level = max(c.phi for _, c in remaining)
+    # numerics: exact — ordered by input position; membership is tolerant.
+    tier_pairs = sorted(
+        (pair for pair in remaining if _numerics.eq(pair[1].phi, level)),
+        key=lambda pair: pair[0],
+    )
+    tier_ids = {id(c) for _, c in tier_pairs}
+    rest = [pair for pair in remaining if id(pair[1]) not in tier_ids]
+    return [c for _, c in tier_pairs], rest
+
+
 def exclusion_cascade(candidates: Sequence[Candidate]) -> CondensationOutcome:
     """Condense candidates into complexes by the recursive exclusion cascade.
 
-    ``candidates`` may arrive in any order. Those with φₛ > 0 are grouped
-    into φₛ tiers (descending) with tolerant membership; the rest are
-    reducible and dropped. Within each tier, candidates
-    overlapping an accepted complex are dropped, and the φₛ-tied survivors
-    are resolved recursively (see :func:`_resolve_phi_tied_group`): tied
-    candidates with no overlap conflict are complexes; overlap conflicts
-    escalate to Composition (Φ); Φ-tied *overlapping* candidates fail
-    exclusion — their units stay available to lower-φₛ candidates in later
-    tiers. Within-tier presentation order follows the input order.
+    ``candidates`` may arrive in any order. Those with φₛ > 0 enter the
+    pool; the rest are reducible and dropped. Each step takes the highest-φₛ
+    tier among the *remaining uncovered* candidates (Marshall et al. 2023,
+    Algorithm A1), resolves overlap cliques recursively (see
+    :func:`_resolve_phi_tied_group`), and drops every remaining candidate
+    overlapping an accepted complex before forming the next tier. Thus an
+    already-excluded candidate cannot phantom-anchor a tolerance tier among
+    unrelated uncovered systems. Within-tier presentation order follows the
+    input order.
     """
+    from pyphi import numerics as _numerics
+
+    remaining = [
+        (i, c) for i, c in enumerate(candidates) if _numerics.is_positive(c.phi)
+    ]
     accepted: list[Candidate] = []
     covered: set[int] = set()
     failed: list[tuple[Candidate, ...]] = []
-    for tier in _phi_tiers(candidates):
-        survivors = [c for c in tier if not (c.footprint & covered)]
-        if not survivors:
-            continue
-        tier_accepted, tier_failed = _resolve_phi_tied_group(survivors)
-        position = {id(c): i for i, c in enumerate(survivors)}
+    while remaining:
+        tier, remaining = _pop_top_tier(remaining)
+        tier_accepted, tier_failed = _resolve_phi_tied_group(tier)
+        position = {id(c): i for i, c in enumerate(tier)}
         tier_accepted.sort(key=lambda c: position[id(c)])
         accepted.extend(tier_accepted)
         failed.extend(tier_failed)
-        for complex_candidate in tier_accepted:
-            covered |= complex_candidate.footprint
+        if tier_accepted:
+            for complex_candidate in tier_accepted:
+                covered |= complex_candidate.footprint
+            remaining = [pair for pair in remaining if not (pair[1].footprint & covered)]
     return CondensationOutcome(tuple(accepted), tuple(failed))
 
 
@@ -295,28 +289,15 @@ def gated_exclusion_cascade(
     return one :class:`Candidate` per pending item, in order — only when
     their ceiling reaches the tier currently being resolved at
     ``config.numerics.precision``. A forced candidate whose φₛ is not
-    positive is reducible and dropped. Each tier then resolves exactly as in
-    :func:`exclusion_cascade`. A pending candidate that comes to overlap
-    an accepted complex is a certified exclusion: its ceiling, hence its
-    φₛ, is strictly below that complex's φₛ at precision, so it is never
-    evaluated and is returned in the second element.
+    positive is reducible and dropped. Whenever a complex is accepted, every
+    remaining candidate overlapping its footprint — both pending and already
+    evaluated — is immediately excluded before the next tier is formed,
+    matching :func:`exclusion_cascade` (Marshall et al. 2023, Algorithm A1)
+    identically while never evaluating certified-excluded pending candidates.
+    Skipped pending candidates are returned in the second element.
 
     Within-tier presentation order follows the input order of ``pending``,
-    matching the eager cascade's contract. Ceilings certify skips only:
-    when every ceiling is loose enough to force evaluation, the outcome is
-    identical to the eager cascade on the same input order.
-
-    Notes
-    -----
-    Tier membership is tolerant but not transitive, so the eager cascade's
-    tier boundaries can be anchored by a candidate that is later dropped
-    by coverage. A gated candidate is never evaluated and cannot anchor:
-    when three φₛ values form a sub-tolerance chain whose middle candidate
-    is gated, the two ends share a tier here where the eager cascade
-    splits them. The difference is observable only when those ends also
-    overlap each other, in which case their tie escalates to Composition
-    (the reading the tie supplement prescribes for candidates tied at
-    precision) instead of the higher end excluding the lower by coverage.
+    matching the eager cascade's contract.
 
     Raises
     ------
@@ -369,33 +350,25 @@ def gated_exclusion_cascade(
         if not evaluated:
             # Every candidate was forced and found reducible.
             break
-        # Resolve one tier, exactly as the eager cascade would.
-        # numerics: exact — tier-head selection; membership decided by numerics.eq.
-        level = max(c.phi for _, c in evaluated)
-        # numerics: exact — ordered by input position; membership is tolerant.
-        tier = sorted(
-            (pair for pair in evaluated if _numerics.eq(pair[1].phi, level)),
-            key=lambda pair: pair[0],
-        )
-        tier_ids = {id(c) for _, c in tier}
-        evaluated = [pair for pair in evaluated if id(pair[1]) not in tier_ids]
-        survivors = [c for _, c in tier if not (c.footprint & covered)]
-        if survivors:
-            tier_accepted, tier_failed = _resolve_phi_tied_group(survivors)
-            position = {id(c): i for i, c in enumerate(survivors)}
-            tier_accepted.sort(key=lambda c: position[id(c)])
-            accepted.extend(tier_accepted)
-            failed.extend(tier_failed)
+        # Resolve the top tier among remaining uncovered candidates.
+        tier, evaluated = _pop_top_tier(evaluated)
+        tier_accepted, tier_failed = _resolve_phi_tied_group(tier)
+        position = {id(c): i for i, c in enumerate(tier)}
+        tier_accepted.sort(key=lambda c: position[id(c)])
+        accepted.extend(tier_accepted)
+        failed.extend(tier_failed)
+        if tier_accepted:
             for complex_candidate in tier_accepted:
                 covered |= complex_candidate.footprint
-        # Certified skips: pending candidates overlapping accepted coverage.
-        still: list[PendingCandidate] = []
-        for p in pending_left:
-            if p.footprint & covered:
-                gated.append(p)
-            else:
-                still.append(p)
-        pending_left = still
+            evaluated = [pair for pair in evaluated if not (pair[1].footprint & covered)]
+            # Certified skips: pending candidates overlapping accepted coverage.
+            still: list[PendingCandidate] = []
+            for p in pending_left:
+                if p.footprint & covered:
+                    gated.append(p)
+                else:
+                    still.append(p)
+            pending_left = still
     return CondensationOutcome(tuple(accepted), tuple(failed)), tuple(gated)
 
 
@@ -426,29 +399,38 @@ def iit3_exclusion_cascade(candidates: Sequence[Candidate]) -> CondensationOutco
     """Condense candidates under IIT 3.0: the recursive tier walk with no
     Composition escalation.
 
-    ``candidates`` may arrive in any order. Those with φₛ > 0 are grouped
-    into φₛ tiers (descending) with tolerant membership; the rest are
-    reducible and dropped. Within a tier, candidates
-    overlapping an accepted complex are dropped and survivors group into
-    overlap cliques; a clique with one member is accepted directly, and a
-    multi-member clique is indeterminate (IIT 3.0 has no paper-canonical
-    system-level tie-break) — it fails exclusion and the walk continues.
-    Within-tier presentation order follows the input order.
+    ``candidates`` may arrive in any order. Those with φₛ > 0 enter the
+    pool; the rest are reducible and dropped. Each step takes the highest-φₛ
+    tier among the remaining uncovered candidates, groups them into overlap
+    cliques, accepts single-member cliques, marks multi-member cliques
+    indeterminate (IIT 3.0 has no paper-canonical system-level tie-break),
+    and drops every remaining candidate overlapping an accepted complex
+    before forming the next tier. Within-tier presentation order follows the
+    input order.
     """
+    from pyphi import numerics as _numerics
+
+    remaining = [
+        (i, c) for i, c in enumerate(candidates) if _numerics.is_positive(c.phi)
+    ]
     accepted: list[Candidate] = []
     covered: set[int] = set()
     failed: list[tuple[Candidate, ...]] = []
-    for tier in _phi_tiers(candidates):
-        survivors = [c for c in tier if not (c.footprint & covered)]
-        if not survivors:
-            continue
-        for clique in _find_overlap_cliques(survivors):
+    while remaining:
+        tier, remaining = _pop_top_tier(remaining)
+        tier_accepted: list[Candidate] = []
+        for clique in _find_overlap_cliques(tier):
             winner = _resolve_clique_iit3(clique)
             if winner is None:
                 failed.append(tuple(clique))
                 continue
-            accepted.append(winner)
+            tier_accepted.append(winner)
             covered |= winner.footprint
+        if tier_accepted:
+            position = {id(c): i for i, c in enumerate(tier)}
+            tier_accepted.sort(key=lambda c: position[id(c)])
+            accepted.extend(tier_accepted)
+            remaining = [pair for pair in remaining if not (pair[1].footprint & covered)]
     return CondensationOutcome(tuple(accepted), tuple(failed))
 
 

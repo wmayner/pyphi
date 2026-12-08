@@ -113,7 +113,9 @@ def test_2026_explicit_system_measure_immune_to_config_mechanism_measure(
     ``config.formalism.iit.mechanism_phi_measure`` must not leak into the
     system-level partition evaluation when the caller passed the measure
     explicitly: per-partition ii capping shifts the MIP, which the Eq. 23
-    design forbids.
+    design forbids. ``INTRINSIC_INFORMATION`` is not a mechanism measure
+    under IIT 4.0, so the configuration is installed with validation off,
+    the opt-out for studying an unsupported combination.
     """
     from pyphi import System
     from pyphi.conf import config
@@ -126,11 +128,82 @@ def test_2026_explicit_system_measure_immune_to_config_mechanism_measure(
         noisy_copy_system, system_measure=gid, specification_measure=spec
     )
     fresh = System(noisy_copy_system.substrate, (1, 1))
-    with config.override(mechanism_phi_measure="INTRINSIC_INFORMATION"):
+    with config.override(
+        validate_config=False, mechanism_phi_measure="INTRINSIC_INFORMATION"
+    ):
         overridden = formalism.evaluate_system(
             fresh, system_measure=gid, specification_measure=spec
         )
     assert float(overridden.phi) == pytest.approx(float(baseline.phi))
+
+
+@pytest.mark.parametrize("formalism_class", [IIT4_2023Formalism, IIT4_2026Formalism])
+def test_intrinsic_information_rejected_as_mechanism_measure_at_dispatch(
+    noisy_copy_system, formalism_class
+):
+    """A mechanism MIP search refuses ``INTRINSIC_INFORMATION``.
+
+    The minimum with the intrinsic differentiation that the measure takes is
+    the requirement on φₛ (Mayner et al. 2026, Eq. 23); it is not defined for
+    a mechanism over a purview. The eager configuration check rejects the
+    name when it is set; this is the check at the point of use, for a caller
+    that passes the measure object directly.
+    """
+    from pyphi.conf import ConfigurationError
+    from pyphi.direction import Direction
+
+    formalism = formalism_class()
+    ii = composite_measures["INTRINSIC_INFORMATION"]
+    with pytest.raises(ConfigurationError, match="not a mechanism measure"):
+        formalism._find_mechanism_mip(
+            noisy_copy_system,
+            Direction.EFFECT,
+            (0,),
+            (1,),
+            mechanism_measure=ii,
+        )
+
+
+@pytest.mark.parametrize("formalism_class", [IIT4_2023Formalism, IIT4_2026Formalism])
+def test_configured_intrinsic_information_mechanism_measure_rejected_at_dispatch(
+    noisy_copy_system, formalism_class
+):
+    """A configuration that skipped the eager check (an installed snapshot,
+    which is not checked again) still fails where the mechanism measure is
+    resolved."""
+    from dataclasses import replace
+
+    from pyphi.conf import ConfigurationError
+    from pyphi.conf import config
+    from pyphi.formalism.iit4.formalism import _resolve_mechanism_measure
+
+    formalism = formalism_class()
+    before = config.snapshot()
+    unchecked = replace(
+        before,
+        formalism=replace(
+            before.formalism,
+            iit=replace(
+                before.formalism.iit, mechanism_phi_measure="INTRINSIC_INFORMATION"
+            ),
+        ),
+    )
+    try:
+        config.install_snapshot(unchecked)
+        assert config.formalism.iit.mechanism_phi_measure == "INTRINSIC_INFORMATION"
+        assert config.infrastructure.validate_config
+        with pytest.raises(ConfigurationError, match="not a mechanism measure"):
+            _resolve_mechanism_measure(formalism, None)
+    finally:
+        config.install_snapshot(before)
+
+
+def test_gid_mechanism_measure_still_resolves():
+    from pyphi.formalism.iit4.formalism import _resolve_mechanism_measure
+
+    for formalism in (IIT4_2023Formalism(), IIT4_2026Formalism()):
+        measure = _resolve_mechanism_measure(formalism, None)
+        assert measure.name == "GENERALIZED_INTRINSIC_DIFFERENCE"
 
 
 def test_iit3_module_functions_require_iit3_pin():

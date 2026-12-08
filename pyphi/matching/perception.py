@@ -25,8 +25,10 @@ class Perception:
     A view over a cause-effect structure that computes how much of the
     structure's cause-effect power was triggered by ``stimulus``, without
     modifying the structure. ``ces`` must be the structure triggered by
-    ``stimulus``: its system state must equal the state the stimulus triggers,
-    which ``__post_init__`` checks against ``triggered_tpm``.
+    ``stimulus``: its system state must be a state the stimulus triggers
+    (one of ``triggered_tpm.argmax_states(stimulus)``, which holds several
+    states when the most probable ones are tied), which ``__post_init__``
+    checks against ``triggered_tpm``.
 
     Attributes
     ----------
@@ -49,11 +51,12 @@ class Perception:
             raise ValueError(
                 "ces system nodes do not match the triggered TPM system units"
             )
-        triggered = self.triggered_tpm.argmax_state(self.stimulus)
-        if tuple(sia.current_state) != tuple(triggered):
+        triggered = self.triggered_tpm.argmax_states(self.stimulus)
+        if tuple(sia.current_state) not in triggered:
+            expected = ", ".join(str(tuple(state)) for state in triggered)
             raise ValueError(
                 f"ces system state {tuple(sia.current_state)} is not the state "
-                f"triggered by stimulus {self.stimulus} ({tuple(triggered)})"
+                f"triggered by stimulus {self.stimulus} ({expected})"
             )
 
     @cached_property

@@ -348,23 +348,24 @@ def test_configure_parallel_rejects_zero_workers_and_changes_nothing():
 
 
 def test_configure_parallel_roundtrip():
-    # A no-argument call reads without changing anything.
-    state = srv.configure_parallel()
-    assert state["parallel"] is False
-    assert state["workers"] == -1
+    with pyphi.config.override(parallel_workers=-1):
+        # A no-argument call reads without changing anything.
+        state = srv.configure_parallel()
+        assert state["parallel"] is False
+        assert state["workers"] == -1
 
-    state = srv.configure_parallel(enable=True, levels=["partitions"], workers=2)
-    assert state["parallel"] is True
-    assert state["workers"] == 2
-    assert state["levels"]["partitions"]["parallel"] is True
-    assert state["levels"]["relations"]["parallel"] is False
-    # A subsequent read agrees with what was set.
-    assert srv.configure_parallel() == state
+        state = srv.configure_parallel(enable=True, levels=["partitions"], workers=2)
+        assert state["parallel"] is True
+        assert state["workers"] == 2
+        assert state["levels"]["partitions"]["parallel"] is True
+        assert state["levels"]["relations"]["parallel"] is False
+        # A subsequent read agrees with what was set.
+        assert srv.configure_parallel() == state
 
-    state = srv.configure_parallel(reset=True)
-    assert state["parallel"] is False
-    assert state["workers"] == -1
-    assert all(not level["parallel"] for level in state["levels"].values())
+        state = srv.configure_parallel(reset=True)
+        assert state["parallel"] is False
+        assert state["workers"] == -1
+        assert all(not level["parallel"] for level in state["levels"].values())
 
 
 def test_analyze_parallel_false_overrides_server_config(basic_handle):

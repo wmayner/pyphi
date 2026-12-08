@@ -261,8 +261,15 @@ class IIT3SystemIrreducibilityAnalysis(
         return numerics.eq(self.phi, other.phi)
 
     def __bool__(self):
-        """A SystemIrreducibilityAnalysis is ``True`` if it has Φ > 0."""
-        return not numerics.eq(self.phi, 0)
+        """Return whether Φ > 0 up to ``config.numerics.precision``.
+
+        A Φ that is zero within tolerance or negative is falsy. A negative Φ
+        arises only from a system-level measure that is a signed difference
+        (``ces_measure="SUM_SMALL_PHI"``), where it means that the minimum
+        information partition does not lower the summed φ, so the system is
+        reducible.
+        """
+        return numerics.is_positive(self.phi)
 
     def __hash__(self) -> int:
         # ``distinctions`` is excluded: the compute path backfills it on tie

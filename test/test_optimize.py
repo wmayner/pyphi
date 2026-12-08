@@ -1,5 +1,7 @@
 """Tests for pyphi.optimize: black-box optimization over substrate weights."""
 
+from typing import ClassVar
+
 import numpy as np
 import pandas as pd
 import pytest
@@ -399,3 +401,338 @@ def test_every_trajectory_row_matches_a_direct_analysis(formalism):
         assert row["objective"] == pytest.approx(float(sia.phi), rel=1e-10, abs=1e-10)
     assert result.best_objective == pytest.approx(float(best.phi), rel=1e-10, abs=1e-10)
     assert result.best_objective == df["objective"].max()
+
+
+# --- Signed objectives are evaluated over every partition -------------------
+
+# At A→B = 0.9 the Fig. 1A system is reducible, and the minimum over all 22
+# system partitions of the normalized integration before the clamp is
+# −0.100602930. The early stop reports −0.022078495.
+PLATEAU = np.array([0.9])
+PLATEAU_SIGNED_NORMALIZED_PHI = -0.100602930
+
+
+def _fig1a_axis(indices=((0, 1),)):
+    return weight_axes(
+        [ising.probability] * 3, FIG1A_WEIGHTS, list(indices), temperature=0.25
+    )
+
+
+def _evaluate(quantity, formalism=None):
+    return _eval_one(
+        PLATEAU,
+        builder=_fig1a_axis(),
+        state=STATE,
+        subset=None,
+        formalism=formalism,
+        quantity=quantity,
+    )
+
+
+@pytest.mark.parametrize("formalism", [None, "IIT_4_0_2026", "IIT_4_0_2023"])
+@pytest.mark.parametrize("shortcircuit_sia", [True, False])
+def test_a_signed_objective_ignores_the_ambient_early_stop(formalism, shortcircuit_sia):
+    with pyphi.config.override(**pyphi.iit4_2026, shortcircuit_sia=shortcircuit_sia):
+        row = _evaluate("signed_normalized_phi", formalism)
+    assert row["objective"] == pytest.approx(PLATEAU_SIGNED_NORMALIZED_PHI, abs=1e-9)
+    assert row["partition_margin"] == 0.0
+    assert not row["_sia"].config.formalism.iit.shortcircuit_sia
+
+
+def test_a_callable_objective_is_evaluated_over_every_partition():
+    """A callable may read the signed values, so it gets the same analysis."""
+    with pyphi.config.override(**pyphi.iit4_2026):
+        row = _evaluate(lambda sia: float(sia.signed_normalized_phi))
+    assert row["objective"] == pytest.approx(PLATEAU_SIGNED_NORMALIZED_PHI, abs=1e-9)
+
+
+@pytest.mark.parametrize("quantity", ["phi", "normalized_phi"])
+def test_a_clamped_objective_keeps_the_active_early_stop(quantity):
+    """The clamped values are 0 at whichever partition the sweep stops at,
+    so the early stop is kept; the logged partition then has no margin."""
+    with pyphi.config.override(**pyphi.iit4_2026):
+        stopped = _evaluate(quantity)
+        with pyphi.config.override(shortcircuit_sia=False):
+            full = _evaluate(quantity)
+    assert stopped["objective"] == full["objective"] == 0.0
+    assert np.isnan(stopped["partition_margin"])
+    assert full["partition_margin"] == 0.0
+
+
+def test_minimizing_the_default_quantity_ignores_the_ambient_early_stop():
+    """With the early stop, a search that minimizes the signed value follows
+    another path to another optimum; the run is the same either way."""
+    kwargs = {"seed": 3, "goal": "minimize", "popsize": 4, "maxiter": 3}
+    results = []
+    for shortcircuit_sia in (True, False):
+        with pyphi.config.override(**pyphi.iit4_2026, shortcircuit_sia=shortcircuit_sia):
+            results.append(
+                optimize(_fig1a_axis(), STATE, [(0.3, 1.3)], parallel=False, **kwargs)
+            )
+    stopped, full = results
+    pd.testing.assert_frame_equal(stopped.trajectory, full.trajectory)
+    assert stopped.best_objective == full.best_objective < 0
+    assert stopped.config_snapshot == full.config_snapshot
+    assert stopped.config_snapshot["shortcircuit_sia"] is False
+
+
+def test_parallel_workers_evaluate_every_partition_too():
+    """The setting is applied around each analysis, so a worker process
+    reports the same plateau values as the calling process."""
+    kwargs = {"seed": 3, "goal": "minimize", "popsize": 4, "maxiter": 2}
+    with pyphi.config.override(**pyphi.iit4_2026):
+        sequential = optimize(
+            _fig1a_axis(), STATE, [(0.75, 1.3)], parallel=False, **kwargs
+        )
+        parallel = optimize(_fig1a_axis(), STATE, [(0.75, 1.3)], parallel=True, **kwargs)
+    assert (sequential.trajectory["objective"] < 0).all()
+    pd.testing.assert_frame_equal(parallel.trajectory, sequential.trajectory)
+    # With the early stop a reducible candidate has no partition margin.
+    assert (parallel.trajectory["partition_margin"] == 0.0).all()
+
+
+# --- Arguments are checked and coerced before the search --------------------
+
+
+def _counting(builder):
+    calls = []
+
+    def build(theta):
+        calls.append(np.array(theta))
+        return builder(theta)
+
+    return build, calls
+
+
+@pytest.mark.parametrize(
+    "seed", [None, np.random.default_rng(7), [1, 2], 7.0, "7"], ids=repr
+)
+def test_a_seed_that_cannot_be_recorded_is_rejected_before_the_search(seed):
+    builder, calls = _counting(_fig1a_axis())
+    with pytest.raises(TypeError, match="seed must be an integer"):
+        optimize(builder, STATE, [(0.2, 1.2)], seed=seed, popsize=2, maxiter=1)
+    assert calls == []
+
+
+def test_a_negative_seed_is_rejected_before_the_search():
+    builder, calls = _counting(_fig1a_axis())
+    with pytest.raises(ValueError, match="seed must be non-negative"):
+        optimize(builder, STATE, [(0.2, 1.2)], seed=-1, popsize=2, maxiter=1)
+    assert calls == []
+
+
+@pytest.mark.parametrize("argument", ["popsize", "maxiter"])
+def test_a_budget_that_is_not_an_integer_is_rejected_before_the_search(argument):
+    builder, calls = _counting(_fig1a_axis())
+    kwargs = {"popsize": 2, "maxiter": 1, argument: 2.5}
+    with pytest.raises(TypeError, match=f"{argument} must be an integer"):
+        optimize(builder, STATE, [(0.2, 1.2)], seed=1, **kwargs)
+    assert calls == []
+
+
+@pytest.mark.parametrize("suffix", [".json", ".msgpack"])
+def test_a_result_from_numpy_typed_arguments_saves(tmp_path, suffix):
+    """A loop over ``np.arange`` budgets passes NumPy scalars."""
+    with pyphi.config.override(**pyphi.iit4_2026):
+        plain = optimize(
+            _fig1a_axis(),
+            STATE,
+            [(0.2, 1.2)],
+            seed=5,
+            popsize=4,
+            maxiter=2,
+            tol=0.01,
+            parallel=False,
+        )
+        typed = optimize(
+            _fig1a_axis(),
+            STATE,
+            np.array([[0.2, 1.2]]),
+            seed=np.int64(5),
+            popsize=np.int64(4),
+            maxiter=np.int64(2),
+            tol=np.float64(0.01),
+            parallel=False,
+        )
+    assert {key: type(value) for key, value in typed.settings.items()} == {
+        "backend": str,
+        "popsize": int,
+        "maxiter": int,
+        "tol": float,
+    }
+    assert type(typed.seed) is int
+    assert typed == plain
+    path = tmp_path / f"result{suffix}"
+    typed.save(path)
+    assert OptimizationResult.load(path) == typed
+
+
+def test_weight_axes_reads_each_index_as_one_entry():
+    expected = _fig1a_axis([(0, 1), (1, 0)])
+    built = _fig1a_axis([[0, 1], np.array([1, 0])])
+    theta = np.array([0.55, 0.35])
+    np.testing.assert_array_equal(
+        np.asarray(built(theta).joint_tpm()), np.asarray(expected(theta).joint_tpm())
+    )
+
+
+@pytest.mark.parametrize(
+    ("index", "error"),
+    [((0, 5), IndexError), ((0.7, 1), TypeError), ((0, 1, 2), ValueError)],
+)
+def test_weight_axes_rejects_a_bad_index_at_construction(index, error):
+    """A float index was truncated to an integer; an index outside the
+    matrix failed only at the first call."""
+    with pytest.raises(error):
+        _fig1a_axis([(0, 1), index])
+
+
+# --- What the result records -------------------------------------------------
+
+
+def _unreachable_run(**kwargs):
+    substrate = examples.basic_substrate()  # deterministic; (0, 1, 1) never reached
+    return optimize(
+        lambda _theta: substrate,
+        (0, 1, 1),
+        [(0.0, 1.0)],
+        seed=1,
+        popsize=2,
+        maxiter=1,
+        parallel=False,
+        **kwargs,
+    )
+
+
+def test_config_snapshot_records_what_the_candidates_ran_under():
+    """The formalism and precision are those the analyses used, also when
+    ``formalism=`` applied a preset and when no candidate was reachable."""
+    with pyphi.config.override(**pyphi.iit4_2026):
+        default = _unreachable_run()
+        clamped = _unreachable_run(quantity="phi")
+        iit3 = _unreachable_run(quantity="phi", formalism="IIT_3_0")
+        assert pyphi.config.numerics.precision == 13
+    assert default.best_sia is None
+    assert default.config_snapshot == {
+        "precision": 13,
+        "formalism": "IIT_4_0_2026",
+        "shortcircuit_sia": False,
+    }
+    assert clamped.config_snapshot["shortcircuit_sia"] is True
+    assert iit3.config_snapshot["formalism"] == "IIT_3_0"
+    assert iit3.config_snapshot["precision"] == 6
+
+
+def test_config_snapshot_matches_the_best_analysis():
+    with pyphi.config.override(**pyphi.iit4_2026):
+        result = optimize(
+            _fig1a_axis(),
+            STATE,
+            [(0.2, 1.2)],
+            seed=5,
+            popsize=3,
+            maxiter=1,
+            formalism="IIT_4_0_2023",
+            parallel=False,
+        )
+    ran_under = result.best_sia.config
+    assert result.config_snapshot == {
+        "precision": ran_under.numerics.precision,
+        "formalism": ran_under.formalism.iit.version,
+        "shortcircuit_sia": ran_under.formalism.iit.shortcircuit_sia,
+    }
+    assert result.config_snapshot["formalism"] == "IIT_4_0_2023"
+
+
+@pytest.mark.parametrize("suffix", [".json", ".msgpack"])
+def test_a_result_with_no_reachable_candidate_equals_its_reloaded_copy(tmp_path, suffix):
+    """Its ``best_objective`` is NaN, which must not make it unequal to
+    itself."""
+    result = _unreachable_run()
+    assert np.isnan(result.best_objective)
+    assert result == result  # noqa: PLR0124
+    assert result == _unreachable_run()
+    path = tmp_path / f"result{suffix}"
+    result.save(path)
+    assert OptimizationResult.load(path) == result
+
+
+# --- Progress ----------------------------------------------------------------
+
+
+class _RecordingBar:
+    instances: ClassVar[list] = []
+
+    def __init__(self, *_args, **kwargs):
+        self.kwargs = kwargs
+        self.updates = 0
+        self.closed = False
+        type(self).instances.append(self)
+
+    def update(self, n=1):
+        self.updates += n
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+@pytest.mark.parametrize("progress", [True, False])
+def test_progress_is_one_bar_over_generations(monkeypatch, parallel, progress):
+    """The bar advances once per generation in both modes; the population's
+    own bar, drawn once per generation in parallel mode only, is off."""
+    import pyphi.parallel
+
+    _RecordingBar.instances = []
+    monkeypatch.setattr("pyphi.optimization.tqdm", _RecordingBar)
+    population_progress = []
+    map_reduce = pyphi.parallel.map_reduce
+
+    def recording_map_reduce(*args, **kwargs):
+        population_progress.append(kwargs.get("progress"))
+        return map_reduce(*args, **kwargs)
+
+    monkeypatch.setattr(pyphi.parallel, "map_reduce", recording_map_reduce)
+    maxiter = 2
+    with pyphi.config.override(**pyphi.iit4_2026):
+        result = optimize(
+            _fig1a_axis(),
+            STATE,
+            [(0.2, 1.2)],
+            seed=5,
+            popsize=3,
+            maxiter=maxiter,
+            tol=0.0,
+            parallel=parallel,
+            progress=progress,
+        )
+    (bar,) = _RecordingBar.instances
+    generations = result.trajectory["generation"].nunique()
+    assert generations == maxiter + 1
+    assert bar.kwargs["total"] == maxiter + 1
+    assert bar.kwargs["disable"] is (not progress)
+    assert bar.updates == generations
+    assert bar.closed
+    assert population_progress == ([False] * generations if parallel else [])
+
+
+def test_the_progress_bar_is_closed_when_an_evaluation_fails(monkeypatch):
+    _RecordingBar.instances = []
+    monkeypatch.setattr("pyphi.optimization.tqdm", _RecordingBar)
+
+    def failing(_sia):
+        raise RuntimeError("objective failed")
+
+    with pytest.raises(RuntimeError, match="objective failed"):
+        optimize(
+            _fig1a_axis(),
+            STATE,
+            [(0.2, 1.2)],
+            seed=5,
+            popsize=3,
+            maxiter=1,
+            quantity=failing,
+            parallel=False,
+        )
+    (bar,) = _RecordingBar.instances
+    assert bar.closed

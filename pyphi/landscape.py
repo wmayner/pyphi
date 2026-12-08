@@ -4,26 +4,77 @@ Every quantity PyPhi computes is a function of the substrate's parameters
 (connection weights, TPM entries). This module evaluates those functions
 along one parameter axis: :func:`landscape_section` computes a system
 irreducibility analysis at every point of a 1-D grid and returns a tidy
-table that tracks not only φ but the identity of every discrete selection
-behind it (MIP partition, specified cause and effect states) and the
-selection margins; :func:`perturb` estimates local derivatives at a single
-point by central finite differences.
-
-The φ landscape is piecewise-smooth: within a region where every selection
-picks the same winner (a *selection regime*), φ is a smooth function of the
-parameters, but the reported φₛ can jump where the MIP or a specified state
-switches. The ``regime`` column and :attr:`LandscapeSection.boundaries`
-locate those switches; :attr:`Perturbation.same_regime` flags a derivative
-estimate that straddles one. Because the raw φₛ jumps at MIP switches while
-the normalized value stays continuous, ``signed_phi`` and
-``signed_normalized_phi`` are the better-behaved quantities for numerical
-work — the positive-part clamp makes ``phi`` exactly flat wherever the raw
-integration is negative.
+table that tracks not only φₛ but the identity of every discrete selection
+behind it and the selection margins; :func:`perturb` estimates local
+derivatives at a single point by central finite differences.
 
 A parameter axis is any callable mapping a float to a
 :class:`~pyphi.substrate.Substrate`; :func:`weight_axis` builds one for the
 common case of varying a single connection weight of a
 :func:`~pyphi.substrate_generator.build_substrate` substrate.
+
+Notes
+-----
+**Selection regimes.** Under IIT 4.0, φₛ is the integration over the
+minimum partition of the specified cause and effect states, and that
+integration is the smallest of up to three terms: the cause integration,
+the effect integration and, where the intrinsic-information requirement
+applies, the intrinsic information ii(s). A *selection regime* is a stretch
+of the axis on which the minimum partition, both specified states and the
+term that sets φₛ (the ``binding`` column) all stay the same. Inside one,
+the four φₛ values are smooth in the parameter wherever the substrate's
+transition probabilities are, with one exception: ii(s) is itself a
+minimum, over the intrinsic specification and the intrinsic differentiation
+of each direction, so where it binds a corner can remain inside a regime.
+Where the regime changes:
+
+- At a switch of the binding term alone, the values are continuous and
+  their slope changes (a corner), because φₛ is a minimum over the terms.
+- At a switch of the minimum partition while the cause or effect
+  integration binds, the normalized values (``normalized_phi`` and
+  ``signed_normalized_phi``) are continuous, being a minimum over
+  partitions, and the unnormalized ones (``phi`` and ``signed_phi``) jump
+  when the two partitions have different normalization factors. While the
+  intrinsic information binds it is the reverse: φₛ = ii(s) does not depend
+  on the partition, and the normalized values are ii(s) times the
+  partition's normalization factor.
+- At a switch of a specified state, all four values can jump.
+
+The ``regime`` column and :attr:`LandscapeSection.boundaries` locate the
+changes; :attr:`Perturbation.same_regime` flags a derivative estimate that
+straddles one.
+
+**The signed values.** The positive-part clamp makes ``phi`` and
+``normalized_phi`` exactly flat wherever the integration is negative, and
+``signed_phi`` and ``signed_normalized_phi`` are the values before the
+clamp. Where φₛ = 0 they are well defined only when every system partition
+is evaluated. With the early stop of ``shortcircuit_sia=True`` (the
+configuration default), an analysis reports the first partition it finds
+with non-positive integration, and the signed values are that partition's;
+they change with the order in which the units are listed and jump along an
+axis with no change of specified state. Both functions of this module
+therefore evaluate every point with ``shortcircuit_sia=False``, whatever
+the active configuration says. Under the default ``sia_tie_resolution``,
+``signed_normalized_phi`` is then the minimum over all system partitions
+of the normalized integration before the clamp, which does not depend on
+the order of the units. A point with φₛ = 0 costs a full partition sweep
+as a result, the same as a point with φₛ > 0.
+
+Evaluating every partition also defines ``partition_margin`` where
+φₛ = 0. The margin is measured on the clamped normalized value, on which
+all partitions with non-positive integration tie at zero, so it is 0 and
+``effectively_tied`` is ``True`` wherever two or more partitions have
+non-positive integration.
+
+**IIT 3.0.** An IIT 3.0 analysis has no specified states, margins or
+signed values (those columns hold ``None`` or ``NaN``), so a regime is
+identified by the system partition alone. Φ compares the cause-effect
+structures of the whole and the partitioned system, and each concept's
+purviews are further discrete selections that the table does not record:
+Φ can jump inside one regime, where a concept's purview switches. Φ is
+also rounded to ``config.numerics.precision`` decimal places (6 under the
+``iit3`` preset), which limits the resolution of finite differences (see
+:func:`perturb`).
 """
 
 from __future__ import annotations
@@ -31,7 +82,9 @@ from __future__ import annotations
 import ast
 import functools
 import math
+import operator
 import re
+import warnings
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Sequence
@@ -43,6 +96,7 @@ import pandas as pd
 from numpy.typing import NDArray
 
 from pyphi import exceptions
+from pyphi import numerics
 from pyphi._progress import tqdm
 from pyphi.conf import config
 from pyphi.conf import fallback
@@ -54,6 +108,7 @@ from pyphi.display import system_phi_label
 from pyphi.display.numbers import format_value
 from pyphi.display.tables import capped_table
 from pyphi.serializable import Serializable
+from pyphi.warnings import PyPhiWarning
 
 _UNREACHABLE = (
     exceptions.StateUnreachableForwardsError,
@@ -63,6 +118,76 @@ _UNREACHABLE = (
 _QUANTITIES = frozenset({"phi", "signed_phi", "normalized_phi", "signed_normalized_phi"})
 
 _MARGIN_NAMES = ("partition", "cause_state", "effect_state")
+
+# The columns of a section's table, in order.
+_COLUMNS: tuple[str, ...] = (
+    "theta",
+    "phi",
+    "signed_phi",
+    "normalized_phi",
+    "signed_normalized_phi",
+    "partition",
+    "cause_state",
+    "effect_state",
+    "binding",
+    "cause_phi",
+    "effect_phi",
+    "intrinsic_information",
+    "partition_margin",
+    "cause_state_margin",
+    "effect_state_margin",
+    "effectively_tied",
+    "regime",
+)
+
+# Versions whose analyses round the system value to
+# ``config.numerics.precision`` decimal places
+# (``pyphi.formalism.iit3``).
+_ROUNDED_FORMALISMS = frozenset({"IIT_3_0"})
+
+# A central difference of rounded values is a multiple of
+# ``10**-precision / (2h)``; ``perturb`` warns when that spacing exceeds this
+# fraction of the estimate.
+_DERIVATIVE_RESOLUTION = 0.01
+
+
+def _weight_index(index: Any, shape: tuple[int, ...]) -> tuple[int, int]:
+    """Return the ``(i, j)`` entry that ``index`` names in a weight matrix
+    of ``shape``.
+
+    Raises
+    ------
+    ValueError
+        If ``index`` is not a pair, or ``shape`` is not that of a matrix.
+    TypeError
+        If either member of the pair is not an integer.
+    IndexError
+        If the entry lies outside the matrix.
+    """
+    if len(shape) != 2:
+        raise ValueError(
+            f"weights must be a matrix (weights[i, j] is the connection from "
+            f"unit i to unit j); got an array of shape {shape}"
+        )
+    try:
+        i, j = index
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"a weight index must be a pair (i, j) of integers; got {index!r}"
+        ) from None
+    try:
+        entry = (operator.index(i), operator.index(j))
+    except TypeError:
+        raise TypeError(
+            f"a weight index must be a pair (i, j) of integers; got {index!r}"
+        ) from None
+    for position, size in zip(entry, shape, strict=True):
+        if not -size <= position < size:
+            raise IndexError(
+                f"weight index {entry} is out of bounds for a weight matrix of "
+                f"shape {shape}"
+            )
+    return entry
 
 
 def weight_axis(
@@ -83,14 +208,24 @@ def weight_axis(
         ``i`` to unit ``j``. Copied on every call — the input is never
         mutated.
     index : tuple[int, int]
-        The ``(i, j)`` entry to vary.
+        The ``(i, j)`` entry to vary: a pair of integers, in any sequence
+        type.
 
     Returns
     -------
     Callable[[float], Substrate]
         A builder mapping a parameter value θ to the substrate built from
-        the weight matrix with ``weights[index] = θ``. Additional keyword
+        the weight matrix with ``weights[i, j] = θ``. Additional keyword
         arguments are forwarded to ``build_substrate`` on every call.
+
+    Raises
+    ------
+    ValueError
+        If ``index`` is not a pair, or ``weights`` is not a matrix.
+    TypeError
+        If a member of ``index`` is not an integer.
+    IndexError
+        If ``index`` lies outside ``weights``.
 
     Notes
     -----
@@ -104,10 +239,11 @@ def weight_axis(
 
     _check_unit_function_kwargs(unit_functions, kwargs)
     base = np.array(weights, dtype=float)
+    entry = _weight_index(index, base.shape)
 
     def build(theta: float) -> Any:
         varied = base.copy()
-        varied[index] = theta
+        varied[entry] = theta
         return build_substrate(unit_functions, varied, **kwargs)
 
     return build
@@ -204,28 +340,62 @@ def _optional_float(value: Any) -> float:
     return math.nan if value is None else float(value)
 
 
-def _eval_point(
-    builder: Callable[[float], Any],
-    theta: float,
-    state: tuple[int, ...],
-    subset: Sequence[int] | None,
-    formalism: str | None,
-) -> tuple[dict[str, Any], Any]:
-    """Evaluate one SIA at ``theta`` and extract its row."""
-    from pyphi.analysis import analyze
+def _direction_phi(analysis: Any) -> float:
+    """The integration of one direction over the selected partition, before
+    the positive-part clamp; ``NaN`` when the direction was not evaluated."""
+    if analysis is None:
+        return math.nan
+    signed = getattr(analysis, "signed_phi", None)
+    return float(analysis.phi if signed is None else signed)
 
-    sia: Any = analyze(
-        builder(float(theta)), state, subset=subset, formalism=formalism, compute="sia"
+
+def _binding(sia: Any, terms: dict[str, float]) -> str | None:
+    """Name the term that sets φₛ at the selected partition.
+
+    ``terms`` maps ``"cause"``, ``"effect"`` and ``"intrinsic_information"``
+    to their values. The intrinsic information counts only when the
+    analysis ran under the intrinsic-information requirement. Terms equal
+    to the smallest up to ``config.numerics.precision`` are all named,
+    joined by ``"+"``, so two terms that are equal by symmetry give one
+    stable label instead of alternating with rounding. ``None`` when the
+    analysis evaluated no partition.
+    """
+    applies_requirement = getattr(sia, "_applies_requirement", None)
+    requirement = applies_requirement is not None and applies_requirement()
+    candidates = {
+        name: value
+        for name, value in terms.items()
+        if not math.isnan(value) and (name != "intrinsic_information" or requirement)
+    }
+    if not {"cause", "effect"} <= candidates.keys():
+        return None
+    smallest = min(candidates.values())
+    return "+".join(
+        name for name, value in candidates.items() if numerics.eq(value, smallest)
     )
-    # Selection margins and state specifications exist only on IIT 4.0
-    # SIAs; other formalisms' rows carry None/NaN in those columns.
+
+
+def _row(sia: Any) -> dict[str, Any]:
+    """The table row of one system irreducibility analysis.
+
+    Specified states, margins, signed values and the terms of φₛ exist only
+    on IIT 4.0 analyses; the row of another formalism's analysis holds
+    ``None`` or ``NaN`` in those columns.
+    """
+    from pyphi.direction import Direction
+
     system_state = getattr(sia, "system_state", None)
     cause = system_state.cause if system_state is not None else None
     effect = system_state.effect if system_state is not None else None
     state_margins = getattr(sia, "state_margins", None)
-    from pyphi.direction import Direction
-
-    row = {
+    terms = {
+        "cause": _direction_phi(getattr(sia, "cause", None)),
+        "effect": _direction_phi(getattr(sia, "effect", None)),
+        "intrinsic_information": _optional_float(
+            getattr(sia, "intrinsic_information", None)
+        ),
+    }
+    return {
         "phi": float(sia.phi),
         "signed_phi": _optional_float(getattr(sia, "signed_phi", None)),
         "normalized_phi": _optional_float(getattr(sia, "normalized_phi", None)),
@@ -235,6 +405,10 @@ def _eval_point(
         "partition": _part_id(sia.partition),
         "cause_state": None if cause is None else tuple(int(x) for x in cause.state),
         "effect_state": None if effect is None else tuple(int(x) for x in effect.state),
+        "binding": _binding(sia, terms),
+        "cause_phi": terms["cause"],
+        "effect_phi": terms["effect"],
+        "intrinsic_information": terms["intrinsic_information"],
         "partition_margin": _optional_float(getattr(sia, "partition_margin", None)),
         "cause_state_margin": _optional_float(
             state_margins[Direction.CAUSE] if state_margins is not None else None
@@ -244,11 +418,56 @@ def _eval_point(
         ),
         "effectively_tied": getattr(sia, "effectively_tied", None),
     }
-    return row, sia
+
+
+def _analyze(
+    substrate: Any,
+    state: tuple[int, ...],
+    subset: Sequence[int] | None,
+    formalism: str | None,
+    *,
+    every_partition: bool = True,
+) -> tuple[dict[str, Any], Any]:
+    """Return the table row and the system irreducibility analysis of one
+    candidate system.
+
+    With ``every_partition``, the analysis runs with
+    ``shortcircuit_sia=False``, so the partition, the margins and the signed
+    values of a system with φₛ = 0 are those selected among all partitions.
+    Otherwise the active setting is used, or the preset's when ``formalism``
+    names one.
+    """
+    from pyphi.analysis import analyze
+    from pyphi.conf import presets
+
+    # ``analyze(formalism=...)`` applies the whole preset, which carries its
+    # own ``shortcircuit_sia``; the option is therefore set inside the
+    # preset's context, not around the call.
+    override = {"shortcircuit_sia": False} if every_partition else {}
+    with presets.use(formalism), config.override(**override):
+        sia: Any = analyze(substrate, state, subset=subset, compute="sia")
+        return _row(sia), sia
+
+
+def _eval_point(
+    builder: Callable[[float], Any],
+    theta: float,
+    state: tuple[int, ...],
+    subset: Sequence[int] | None,
+    formalism: str | None,
+) -> tuple[dict[str, Any], Any]:
+    """Evaluate one SIA at ``theta``, over every partition, and extract its
+    row."""
+    return _analyze(builder(float(theta)), state, subset, formalism)
 
 
 def _selection_identity(row: dict[str, Any]) -> tuple[Any, ...]:
-    return (row["partition"], row["cause_state"], row["effect_state"])
+    return (
+        row["partition"],
+        row["cause_state"],
+        row["effect_state"],
+        row["binding"],
+    )
 
 
 @dataclass(frozen=True, eq=False, repr=False)
@@ -259,19 +478,42 @@ class LandscapeSection(Displayable, Serializable):
     ----------
     df : pd.DataFrame
         One row per evaluated grid point, with a default index. Columns:
-        ``theta``, the four φ variants (``phi``, ``signed_phi``, ``normalized_phi``,
-        ``signed_normalized_phi``), the selection identity (``partition``,
-        ``cause_state``, ``effect_state``), the selection margins
-        (``partition_margin``, ``cause_state_margin``,
-        ``effect_state_margin``; ``NaN`` where undefined),
-        ``effectively_tied``, and ``regime`` — an integer that increments
-        whenever the selection identity differs from the previous point.
+
+        - ``theta``;
+        - the four φₛ variants: ``phi``, ``signed_phi``, ``normalized_phi``
+          and ``signed_normalized_phi``;
+        - the selection identity: ``partition``, ``cause_state``,
+          ``effect_state`` and ``binding``, the term that sets φₛ at the
+          selected partition (``"cause"``, ``"effect"`` or
+          ``"intrinsic_information"``; terms equal up to
+          ``config.numerics.precision`` are joined by ``"+"``);
+        - the terms themselves: ``cause_phi`` and ``effect_phi``, the
+          integration of each direction over the selected partition before
+          the positive-part clamp, and ``intrinsic_information``, ii(s),
+          which is a term of φₛ only under the intrinsic-information
+          requirement;
+        - the selection margins: ``partition_margin``,
+          ``cause_state_margin`` and ``effect_state_margin`` (``NaN`` where
+          undefined);
+        - ``effectively_tied``;
+        - ``regime``, an integer that increments whenever the selection
+          identity differs from the previous point.
+
+        A section in which every point was skipped has these columns and no
+        rows.
     sias : list
         The raw :class:`SystemIrreducibilityAnalysis` objects, aligned 1:1
         with the rows of ``df``.
     skipped : list[float]
         Grid points whose state is dynamically unreachable for the
         substrate built there (no defined repertoire, so no analysis).
+
+    Notes
+    -----
+    A change of ``regime`` marks a place where the φₛ values may have a
+    corner or a jump. Under IIT 3.0 the identity is the system partition
+    alone, and Φ can jump inside one regime where a concept's purview
+    switches. See the notes of :mod:`pyphi.landscape`.
     """
 
     df: pd.DataFrame
@@ -283,21 +525,25 @@ class LandscapeSection(Displayable, Serializable):
 
     def __eq__(self, other: object) -> bool:
         # ``==`` on DataFrames is elementwise, so compare ``df`` with
-        # ``equals``.
+        # ``equals``. That also compares column types, which carry no data
+        # in a table without rows and do not survive saving, so two such
+        # tables are equal when their columns are.
         if not isinstance(other, LandscapeSection):
             return NotImplemented
-        return (
-            self.df.equals(other.df)
-            and self.sias == other.sias
-            and self.skipped == other.skipped
-        )
+        if len(self.df) or len(other.df):
+            same_table = self.df.equals(other.df)
+        else:
+            same_table = list(self.df.columns) == list(other.df.columns)
+        return same_table and self.sias == other.sias and self.skipped == other.skipped
 
     def to_pandas(self) -> pd.DataFrame:
         return self.df
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         df = self.df
-        n_regimes = df["regime"].nunique()
+        # A section with no rows that was saved without its columns has no
+        # ``regime`` to count.
+        n_regimes = df["regime"].nunique() if len(df) else 0
         rows = [Row("Points", len(df))]
         if len(df):
             thetas = df["theta"].to_numpy(dtype=float)
@@ -331,6 +577,8 @@ class LandscapeSection(Displayable, Serializable):
         """Brackets ``(theta_left, theta_right)`` between consecutive grid
         points whose selection identity differs — the selection-regime
         boundaries resolved at the grid's spacing."""
+        if not len(self.df):
+            return []
         thetas = self.df["theta"].to_numpy()
         regimes = self.df["regime"].to_numpy()
         return [
@@ -388,7 +636,13 @@ def landscape_section(
     it. A reducible point (null analysis) is a row, not a skip:
     reducibility is a real landscape value.
 
-    Points are evaluated sequentially; each point is one full SIA.
+    Points are evaluated sequentially; each point is one full SIA. Every
+    point is evaluated with ``shortcircuit_sia=False``, whatever the active
+    configuration says, so the partition, the margins and the signed values
+    of a point with φₛ = 0 are those selected among all system partitions
+    and do not depend on the order of the units. With the early stop they
+    would be those of the first partition found with non-positive
+    integration. See the notes of :mod:`pyphi.landscape`.
     """
     # ponytail: sequential-only; if n >= 5 landscapes demand it, follow
     # pyphi/sweeps.py's _run_cells_parallel pattern (module-level cell
@@ -424,10 +678,22 @@ def landscape_section(
         row["regime"] = regime
         previous = identity
 
+    # The column list is given explicitly so a section with no rows has the
+    # same columns as any other.
     df = pd.DataFrame(
-        [{"theta": theta, **row} for theta, row in zip(kept_thetas, rows, strict=True)]
+        [{"theta": theta, **row} for theta, row in zip(kept_thetas, rows, strict=True)],
+        columns=pd.Index(_COLUMNS),
     )
     return LandscapeSection(df=df, sias=sias, skipped=skipped)
+
+
+def _version(sia: Any) -> str | None:
+    """The IIT version an analysis was computed under, from the
+    configuration it records."""
+    try:
+        return sia.config.formalism.iit.version
+    except AttributeError:
+        return None
 
 
 def _same(a: Any, b: Any) -> bool:
@@ -462,7 +728,7 @@ class Perturbation(Displayable, Serializable):
         Central difference ``(f(θ+h) − f(θ−h)) / 2h``.
     left_derivative, right_derivative : float
         One-sided differences. When they disagree materially, the point is
-        near a kink or a selection switch and the central estimate is not
+        near a corner or a selection switch and the central estimate is not
         trustworthy — check :attr:`same_regime`.
     margins : dict[str, float]
         The selection margins at θ, keyed ``"partition"``,
@@ -471,10 +737,14 @@ class Perturbation(Displayable, Serializable):
         Central differences of the margins (``NaN`` where a margin is
         undefined at any of the three points).
     same_regime : bool
-        Whether all three points share one selection identity (same MIP
-        partition and specified states). When ``False``, the central
-        derivative straddles a regime boundary; trust only the one-sided
-        values, and only on their own sides.
+        Whether all three points share one selection identity: the same
+        minimum partition, the same specified states and the same term
+        setting φₛ (the ``binding`` column of a
+        :class:`LandscapeSection`). When ``False``, the central derivative
+        straddles a regime boundary; trust only the one-sided values, and
+        only on their own sides. Under IIT 3.0 the identity is the system
+        partition alone, so ``True`` does not exclude a jump of Φ between
+        the three points (see the notes of :mod:`pyphi.landscape`).
     sias : tuple
         The raw analyses at (θ − h, θ, θ + h).
     """
@@ -567,8 +837,17 @@ class Perturbation(Displayable, Serializable):
         A first-order estimate of how far the parameter can move before
         the corresponding selection changes its winner — the distance at
         which the margin would reach zero if it kept shrinking at its
-        current rate. ``NaN`` where the margin or its derivative is
-        undefined; ``inf`` where the margin is locally flat.
+        current rate.
+
+        Zeros are decided up to ``config.numerics.precision``, because a
+        margin that is zero by symmetry is computed as rounding error, and
+        so is its slope:
+
+        - ``0.0`` where the margin is zero up to the precision (the
+          selection is tied at θ, whatever the slope);
+        - ``inf`` where the margin is positive and its values at θ − h and
+          θ + h are equal up to the precision (the margin is locally flat);
+        - ``NaN`` where the margin or its derivative is undefined.
         """
         distances: dict[str, float] = {}
         for name in _MARGIN_NAMES:
@@ -576,8 +855,11 @@ class Perturbation(Displayable, Serializable):
             slope = self.margin_derivatives[name]
             if math.isnan(margin) or math.isnan(slope):
                 distances[name] = math.nan
-            elif slope == 0.0:
-                distances[name] = 0.0 if margin == 0.0 else math.inf
+            elif numerics.is_zero(margin):
+                distances[name] = 0.0
+            elif numerics.is_zero(slope * 2 * self.h):
+                # ``slope * 2h`` is the difference of the two outer margins.
+                distances[name] = math.inf
             else:
                 distances[name] = abs(margin / slope)
         return distances
@@ -604,14 +886,18 @@ def perturb(
     theta : float
         The evaluation point.
     h : float
-        Finite-difference step. Derivative estimates are stable across
-        several orders of magnitude of ``h`` inside a selection regime;
-        the default sits in the middle of that range.
+        Finite-difference step, positive and finite. Under IIT 4.0,
+        derivative estimates are stable across several orders of magnitude
+        of ``h`` inside a selection regime, and the default sits in the
+        middle of that range. Under IIT 3.0 a step near ``1e-3`` is needed
+        (see Notes).
     quantity : str
         Which quantity to differentiate: ``"phi"``, ``"signed_phi"``
         (default), ``"normalized_phi"``, or ``"signed_normalized_phi"``.
-        The signed variants carry gradient information where the
-        positive-part clamp makes the canonical values exactly flat.
+        Where φₛ = 0 the positive-part clamp makes ``phi`` and
+        ``normalized_phi`` exactly flat; the signed variants are the values
+        before the clamp at the partition selected among all partitions
+        (see Notes). IIT 3.0 defines only ``"phi"``.
     subset : Sequence[int], optional
         Node indices of the candidate system.
     formalism : str, optional
@@ -626,23 +912,77 @@ def perturb(
     Raises
     ------
     ValueError
-        If ``quantity`` is not one of the four φ variants.
+        If ``quantity`` is not one of the four φ variants, or is one the
+        formalism in use does not define; or if ``h`` is not a positive
+        finite number.
     pyphi.exceptions.StateUnreachableError
         If the state is unreachable at any of the three evaluation
         points — a point query fails loud rather than skipping.
+
+    Warns
+    -----
+    PyPhiWarning
+        Under IIT 3.0, if ``h`` is too small for the rounding of Φ to
+        resolve the derivative (see Notes).
+
+    Notes
+    -----
+    All three points are evaluated with ``shortcircuit_sia=False``,
+    whatever the active configuration says. Where φₛ = 0 the signed values
+    and the margins are then those of the partition selected among all
+    system partitions; with the early stop they would be those of the
+    first partition found with non-positive integration, which changes
+    with the order of the units and can give derivatives of opposite sign
+    at one point. See the notes of :mod:`pyphi.landscape`.
+
+    An IIT 3.0 analysis rounds Φ to ``config.numerics.precision`` decimal
+    places (6 under the ``iit3`` preset). A central difference of such
+    values is a multiple of ``10**-precision / (2 * h)``: 0.005 at the
+    default step, and the estimate is exactly 0 once ``h`` is small enough
+    that the three values round alike. A warning is issued when that
+    spacing exceeds 1% of the estimate. A larger step resolves the
+    derivative better but reaches further, so compare the one-sided
+    values: under IIT 3.0, :attr:`Perturbation.same_regime` does not detect
+    a jump at a purview switch, and a large disagreement between them is
+    the only sign of one.
     """
     if quantity not in _QUANTITIES:
         raise ValueError(
             f"unknown quantity {quantity!r}; expected one of: "
             f"{', '.join(sorted(_QUANTITIES))}"
         )
-    points = (theta - h, theta, theta + h)
+    theta, h = float(theta), float(h)
+    if not (math.isfinite(h) and h > 0):
+        raise ValueError(f"h must be a positive finite step; got {h!r}")
+    # The point itself is evaluated first, so a quantity the formalism does
+    # not define is reported after one analysis, not three.
+    center_point = _eval_point(builder, theta, state, subset, formalism)
+    version = _version(center_point[1])
+    if getattr(center_point[1], quantity, None) is None:
+        raise ValueError(
+            f"quantity {quantity!r} is not available under {version}; use quantity='phi'"
+        )
     rows_and_sias = [
-        _eval_point(builder, point, state, subset, formalism) for point in points
+        _eval_point(builder, theta - h, state, subset, formalism),
+        center_point,
+        _eval_point(builder, theta + h, state, subset, formalism),
     ]
     rows = [row for row, _ in rows_and_sias]
     sias = tuple(sia for _, sia in rows_and_sias)
     left, center, right = (row[quantity] for row in rows)
+    derivative = (right - left) / (2 * h)
+    if version in _ROUNDED_FORMALISMS and not left == center == right == 0.0:
+        precision = int(sias[1].config.numerics.precision)
+        spacing = 10.0**-precision / (2 * h)
+        if spacing > _DERIVATIVE_RESOLUTION * abs(derivative):
+            warnings.warn(
+                f"{version} values are rounded to {precision} decimal places, "
+                f"so with h={h:g} the central difference is a multiple of "
+                f"{spacing:g} and the estimate {derivative:g} is not resolved "
+                f"to 1%; use a larger h",
+                PyPhiWarning,
+                stacklevel=2,
+            )
 
     margin_keys = {name: f"{name}_margin" for name in _MARGIN_NAMES}
     margins = {name: rows[1][margin_keys[name]] for name in _MARGIN_NAMES}
@@ -653,11 +993,11 @@ def perturb(
     identities = {_selection_identity(row) for row in rows}
 
     return Perturbation(
-        theta=float(theta),
-        h=float(h),
+        theta=theta,
+        h=h,
         quantity=quantity,
         value=center,
-        derivative=(right - left) / (2 * h),
+        derivative=derivative,
         left_derivative=(center - left) / h,
         right_derivative=(right - center) / h,
         margins=margins,

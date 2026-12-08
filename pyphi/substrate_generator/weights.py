@@ -6,13 +6,64 @@ from itertools import product
 
 import numpy as np
 
+# A sum of weights counts as zero when it is this small relative to the sum of
+# their magnitudes: the weights cancel, and dividing by what is left of the sum
+# would return rounding error scaled up by many orders of magnitude.
+_CANCELLATION_TOLERANCE = 1e-12
+
+
+def _normalize(W, axis):
+    """Divide each line of ``W`` along ``axis`` by its sum."""
+    W = np.asarray(W, dtype=float)
+    total = W.sum(axis=axis, keepdims=True)
+    magnitude = np.abs(W).sum(axis=axis, keepdims=True)
+    cancels = np.abs(total) <= _CANCELLATION_TOLERANCE * magnitude
+    if np.any(cancels & (magnitude > 0)):
+        which = "column" if axis == 0 else "row"
+        indices = np.flatnonzero((cancels & (magnitude > 0)).ravel()).tolist()
+        raise ValueError(
+            f"cannot normalize {which}(s) {indices}: the weights are not all "
+            "zero but sum to zero"
+        )
+    return np.divide(W, total, out=np.zeros_like(W), where=~cancels)
+
 
 def normalize_inputs(W):
-    return np.nan_to_num(W / W.sum(axis=0, keepdims=True), nan=0.0)
+    """Scale each unit's input weights (a column of ``W``) to sum to 1.
+
+    Parameters
+    ----------
+    W : numpy.ndarray
+        Weight matrix; ``W[i, j]`` couples input ``i`` to unit ``j``.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``W`` with every column divided by its sum. A column of zeros (a unit
+        without inputs) stays zero.
+
+    Raises
+    ------
+    ValueError
+        If a column has nonzero weights that sum to zero, for which no
+        normalization exists.
+
+    Notes
+    -----
+    The divisor is the signed sum, so a column whose sum is negative has the
+    sign of every weight reversed.
+    """
+    return _normalize(W, axis=0)
 
 
 def normalize_outputs(W):
-    return np.nan_to_num(W / W.sum(axis=1, keepdims=True), nan=0.0)
+    """Scale each unit's output weights (a row of ``W``) to sum to 1.
+
+    The counterpart of :func:`normalize_inputs` for rows: a row of zeros
+    stays zero, a row of nonzero weights that sum to zero raises
+    ``ValueError``, and a row with a negative sum has its signs reversed.
+    """
+    return _normalize(W, axis=1)
 
 
 def _optionally_normalize_inputs(func):
@@ -43,7 +94,7 @@ def nearest_neighbor(
     else:
         k_limit = size
     if k >= k_limit:
-        raise ValueError(f"k must be <= {k_limit} (n={size}, periodic={periodic})")
+        raise ValueError(f"k must be < {k_limit} (n={size}, periodic={periodic})")
 
     weights = np.ones(k + 1) * weights
     # Self loops
@@ -174,7 +225,7 @@ def compensatory_pareto(
             size,
             alpha=alpha,
             periodic=periodic,
-            normalize=normalize_input_weights,  # pyright: ignore[reportCallIssue] - Added by @_optionally_normalize_inputs decorator
+            normalize_input_weights=normalize_input_weights,  # pyright: ignore[reportCallIssue] - Added by @_optionally_normalize_inputs decorator
         ),
         node_indicator=layer_state,
         self_amount=w_self_potentiation,

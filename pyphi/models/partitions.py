@@ -45,6 +45,8 @@ the partition generators.
 
 from __future__ import annotations
 
+import math
+from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -133,6 +135,41 @@ def _partition_description(partition: _PartitionBase, concise: str) -> Descripti
 def concise_partition(partition: _PartitionBase) -> str:
     """One-line shorthand for a partition (for embedding in other cards)."""
     return partition._concise()
+
+
+def _summed_log2_alphabet(
+    sources: Iterable[tuple[int, int]], alphabet_sizes: Sequence[int]
+) -> int | float:
+    """Return the sum of log₂ k over severed connections, grouped by source.
+
+    Parameters
+    ----------
+    sources : Iterable[tuple[int, int]]
+        Pairs ``(unit, count)``: a source unit and the number of severed
+        connections that leave it.
+    alphabet_sizes : Sequence[int]
+        The number of states of each unit, indexed by unit.
+
+    Returns
+    -------
+    int or float
+        ``Σ count · log₂ k_unit``. An ``int``, the number of connections,
+        when every source unit is binary.
+
+    Notes
+    -----
+    Connections are first counted per alphabet size and the terms are then
+    added in order of alphabet size with :func:`math.fsum`, so the result
+    does not depend on the order of the connections, and a partition whose
+    sources all have ``k`` states gets exactly ``count · log₂ k``.
+    """
+    counts: dict[int, int] = {}
+    for unit, count in sources:
+        size = int(alphabet_sizes[unit])
+        counts[size] = counts.get(size, 0) + int(count)
+    if all(size == 2 for size in counts):
+        return sum(counts.values())
+    return math.fsum(count * math.log2(size) for size, count in sorted(counts.items()))
 
 
 class _PartitionBase(ToPandasMixin):
@@ -267,10 +304,84 @@ class _PartitionBase(ToPandasMixin):
     def num_connections_cut(self) -> int:
         """Number of directed connections severed.
 
-        The count used by the connection-based φ normalization denominators
-        (Albantakis et al. 2023, Eqs. 23 and 43).
+        Over binary units this is the denominator of the φ normalization
+        (Albantakis et al. 2023, Eqs. 23 and 43); see
+        :meth:`max_possible_phi` for units with any number of states.
         """
         return len(self.removed_edges())
+
+    def _severed_sources(
+        self,
+        direction: Direction | None,  # noqa: ARG002
+    ) -> Iterable[tuple[int, int]]:
+        """Pairs ``(unit, count)``: each unit at the earlier end of a severed
+        connection, with the number of severed connections that leave it."""
+        counts: dict[int, int] = {}
+        for source, _ in self.removed_edges():
+            counts[source] = counts.get(source, 0) + 1
+        return counts.items()
+
+    def max_possible_phi(
+        self,
+        alphabet_sizes: Sequence[int] | None = None,
+        direction: Direction | None = None,
+    ) -> int | float:
+        """The maximum possible integrated information over this partition.
+
+        This is the denominator by which φ is normalized when partitions
+        are compared (Albantakis et al. 2023, Eqs. 23 and 43): the largest
+        value φ can take over this partition for any transition probability
+        matrix.
+
+        Parameters
+        ----------
+        alphabet_sizes : Sequence[int], optional
+            The number of states of each unit, indexed by unit index. When
+            omitted, every unit is taken to be binary.
+        direction : Direction, optional
+            The causal direction in which the partition is evaluated.
+            Required, when ``alphabet_sizes`` is given, by partitions of a
+            mechanism-purview pair, whose severed connections run from the
+            mechanism to the purview in the effect direction and from the
+            purview to the mechanism in the cause direction. Partitions
+            that store their connections with a fixed orientation ignore
+            it.
+
+        Returns
+        -------
+        int or float
+            ``Σ log₂ k_a`` over the severed connections a→b, in bits, where
+            ``k_a`` is the number of states of the unit a at the earlier
+            end of the connection. Over binary units this is the number of
+            severed connections, returned as an ``int``.
+
+        Notes
+        -----
+        Marshall et al. (2023), Theorem 1, give the maximum over a
+        directional partition θ of a system as ``Σᵢ |S⁽ⁱ⁾||X⁽ⁱ⁾|``, the
+        number of severed connections. Their proof (Appendix B) first
+        bounds φ by ``Σᵢ Σ_{Sⱼ ∈ S⁽ⁱ⁾} log|Ω_{X⁽ⁱ⁾}|``, where ``Ω_{X⁽ⁱ⁾}``
+        is the set of joint states of the units whose outputs to part
+        ``S⁽ⁱ⁾`` are cut, and then uses ``log₂|Ω_X| = |X|``, which holds
+        only for binary units. For units with any number of states
+        ``log₂|Ω_X| = Σ_{a ∈ X} log₂ k_a``, so each severed connection
+        contributes the log₂ of the number of states of its source unit.
+        The bound is attained by a deterministic unit whose specified state
+        follows from exactly one joint state of its severed inputs.
+
+        The same argument applies to a mechanism and purview, where the
+        unit that is noised by the partition is also the earlier one: the
+        mechanism unit for effects and the purview unit for causes.
+
+        References
+        ----------
+        .. [1] Marshall W, Grasso M, Mayner WGP, Zaeemzadeh A, Barbosa LS,
+           Chastain E, Findlay G, Sasai S, Albantakis L, Tononi G (2023).
+           System integrated information. Entropy 25(2): 334.
+        """
+        if alphabet_sizes is None:
+            return self.num_connections_cut()
+        return _summed_log2_alphabet(self._severed_sources(direction), alphabet_sizes)
 
     def refines(self, other: _PartitionBase) -> bool:
         """Whether this is *finer-or-equal* to ``other``.
@@ -388,6 +499,13 @@ class DirectedBipartition(Displayable, _PartitionBase):
         # relevant_connections sets cm[f, t] = 1 for f in from_nodes,
         # t in to_nodes (see connectivity.relevant_connections).
         return frozenset((f, t) for f in self.from_nodes for t in self.to_nodes)
+
+    def _severed_sources(
+        self,
+        direction: Direction | None,  # noqa: ARG002
+    ) -> Iterable[tuple[int, int]]:
+        targets = len(set(self.to_nodes))
+        return [(source, targets) for source in set(self.from_nodes)]
 
     @cmp.sametype
     def __eq__(self, other: object) -> bool:
@@ -512,9 +630,39 @@ class EdgeCut(Displayable, _PartitionBase):
         self._cut_matrix = cut_matrix
         self.node_labels = node_labels
 
-    def normalization_factor(self) -> float:
-        """Normalization factor: 1 / number of severed connections."""
-        return float(1 / np.sum(self._cut_matrix))
+    def normalization_factor(self, alphabet_sizes: Sequence[int] | None = None) -> float:
+        """Return the factor that normalizes φ over this cut.
+
+        Parameters
+        ----------
+        alphabet_sizes : Sequence[int], optional
+            The number of states of each unit, indexed by unit index. When
+            omitted, every unit is taken to be binary.
+
+        Returns
+        -------
+        float
+            One over :meth:`max_possible_phi`; over binary units, one over
+            the number of severed connections.
+        """
+        if alphabet_sizes is None:
+            return float(1 / np.sum(self._cut_matrix))
+        maximum = self.max_possible_phi(alphabet_sizes)
+        return float(1 / maximum) if maximum else 1.0
+
+    def _severed_sources(
+        self,
+        direction: Direction | None,  # noqa: ARG002
+    ) -> Iterable[tuple[int, int]]:
+        # Row ``i`` of the matrix lists the connections leaving
+        # ``node_indices[i]``.
+        return [
+            (unit, int(count))
+            for unit, count in zip(
+                self.node_indices, self._cut_matrix.sum(axis=1), strict=True
+            )
+            if count
+        ]
 
     @property
     def indices(self) -> tuple[int, ...]:
@@ -574,10 +722,12 @@ class TotalCut(EdgeCut):
     system, and an optional MIP candidate for larger systems (via
     ``system_partition_include_total`` and the edge-cut schemes).
 
-    Normalized by the inherited uniform rule — one over the number of
-    severed connections, all ``n**2`` of them (Marshall et al. 2023,
-    Theorem 1: the normalization is the maximum φ the cut could achieve,
-    one bit per severed connection).
+    Normalized by the inherited rule: one over the maximum φ the cut could
+    achieve (Marshall et al. 2023, Theorem 1), which is log₂ of the number
+    of states of the source unit for each severed connection. All ``n**2``
+    connections are severed, so over binary units the maximum is ``n**2``
+    bits, one bit per connection; in general it is ``n · Σ log₂ k_a`` over
+    the units a (see :meth:`max_possible_phi`).
     """
 
     def __init__(
@@ -790,6 +940,30 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
             outside = purview - set(part.purview)
             edges.update((m, o) for m in part.mechanism for o in outside)
         return frozenset(edges)
+
+    def _severed_sources(self, direction: Direction | None) -> Iterable[tuple[int, int]]:
+        # ``removed_edges`` lists each severed connection as (mechanism unit,
+        # purview unit) whatever the direction. The unit at the earlier end,
+        # whose states are noised, is the mechanism unit for effects and the
+        # purview unit for causes.
+        if direction is None:
+            raise ValueError(
+                "the maximum possible φ over a partition of a mechanism and "
+                "purview depends on the causal direction when alphabet sizes "
+                "are given; pass direction=Direction.CAUSE or Direction.EFFECT"
+            )
+        purview = set(self.purview)
+        counts: dict[int, int] = {}
+        for part in self.parts:
+            outside = purview - set(part.purview)
+            mechanism = set(part.mechanism)
+            if direction == Direction.CAUSE:
+                for unit in outside:
+                    counts[unit] = counts.get(unit, 0) + len(mechanism)
+            else:
+                for unit in mechanism:
+                    counts[unit] = counts.get(unit, 0) + len(outside)
+        return counts.items()
 
 
 class JointBipartition(JointPartition):

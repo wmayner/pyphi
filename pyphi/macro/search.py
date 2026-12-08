@@ -393,8 +393,10 @@ def _strictly_below(x: float, y: float) -> bool:
 def _ii_ceiling(system):
     """``(ceiling, system_state)``: the certified φₛ upper bound.
 
-    The ceiling is the minimum over directions of the specified state's
-    intrinsic specification. It bounds ii(s), and through Eq. 23 also φₛ.
+    The ceiling is the minimum across directions of the maximum
+    intrinsic specification among the retained states in each direction,
+    bounded below by zero.
+    It bounds ii(s), and through Eq. 23 also φₛ.
     The returned state specification is the same object ``sia`` computes
     before its partition sweep, so callers can pass it back to ``sia``
     to avoid recomputation. A missing direction contributes 0.0 (no
@@ -410,9 +412,14 @@ def _ii_ceiling(system):
             _config.formalism.iit.specification_measure
         ),
     )
-    cause = 0.0 if state.cause is None else float(state.cause.intrinsic_specification)
-    effect = 0.0 if state.effect is None else float(state.effect.intrinsic_specification)
-    return min(cause, effect), state
+    ceilings = (
+        # numerics: exact — certified upper bound across tied states, not tie selection.
+        max(float(tie.intrinsic_specification) for tie in (spec, *spec.ties))
+        if spec is not None
+        else 0.0
+        for spec in (state.cause, state.effect)
+    )
+    return max(0.0, min(ceilings)), state
 
 
 def _ceiling_one(system):
@@ -688,7 +695,12 @@ def _is_micro(unit: MacroUnit) -> bool:
 
 
 def _unit_history_requirement(unit: MacroUnit, bounds: SearchBounds) -> int:
-    return max(bounds.max_micro_grain, unit.constituent_micro_grain)
+    if unit.micro_grain > bounds.max_micro_grain:
+        raise ValueError(
+            f"unit micro_grain {unit.micro_grain} exceeds bounds.max_micro_grain "
+            f"{bounds.max_micro_grain}; increase max_update_grain or max_depth"
+        )
+    return bounds.max_micro_grain
 
 
 @dataclass(frozen=True)
@@ -752,12 +764,11 @@ def _derive_units(
 ):
     """The intrinsic-unit recursion (paper p. 9), bounded by ``bounds``.
 
-    Level 0 is the micro units. Each level derives candidate
-    decompositions from the previous level's pool, processed in
-    footprint-size classes (smallest first). Because ``f(U^J, W^J, τ_J)``
-    admits only strict-subset footprints, every candidate in a size
-    class is independent of the others, so the class's φₛ evaluations
-    are batched (and optionally parallelized) before the judgments run
+    Level 0 is the micro units. Each footprint-size class is completed
+    to the maximum depth before the next class begins. This supplies the
+    full pool of strict-subset competitors to each candidate. Within a
+    size class, each level derives candidates from shallower constituents
+    and batches their φₛ evaluations before the judgments run
     sequentially over the warm memo. Under the certified prune the
     batching runs in stages — candidate systems first (their φₛ values
     are the gate incumbents), then competitor ceilings, then only the
@@ -788,18 +799,20 @@ def _derive_units(
             )
         )
     seen: set = set()
+    unit_depth = dict.fromkeys(pool, 0)
     min_size = 1 if bounds.max_update_grain > 1 else 2
-    for _level in range(bounds.max_depth):
-        pool_prev = tuple(pool)
-        emitted_any = False
-        max_size = min(len(indices) - (1 if proper else 0), bounds.max_constituents)
-        for size in range(min_size, max_size + 1):
-            pool_at_class_start = tuple(pool)
+    max_size = min(len(indices) - (1 if proper else 0), bounds.max_constituents)
+    for size in range(min_size, max_size + 1):
+        pool_at_class_start = tuple(pool)
+        for depth in range(1, bounds.max_depth + 1):
+            constituents = tuple(u for u in pool if unit_depth[u] < depth)
             candidates: list[tuple[tuple[int, ...], tuple, tuple[int, ...]]] = []
             for footprint in itertools.combinations(indices, size):
                 for V in _decompositions(
-                    footprint, pool_prev, allow_singleton=bounds.max_update_grain > 1
+                    footprint, constituents, allow_singleton=bounds.max_update_grain > 1
                 ):
+                    if max(unit_depth[u] for u in V) != depth - 1:
+                        continue
                     inherited = set().union(
                         *(set(u.background_apportionment) for u in V)
                     )
@@ -900,9 +913,7 @@ def _derive_units(
                     if verdict.valid:
                         new_units.extend(_variants(V, W, bounds, update_grain))
             pool.extend(new_units)
-            emitted_any = emitted_any or bool(new_units)
-        if not emitted_any:
-            break
+            unit_depth.update(dict.fromkeys(new_units, depth))
     return tuple(pool), tuple(verdicts)
 
 
@@ -1020,6 +1031,11 @@ def competing_systems(
     ``parallel`` and ``progress`` govern the evaluation of candidate
     systems; ``None`` defers to
     ``config.infrastructure.parallel_macro_system_evaluation``.
+
+    Raises
+    ------
+    ValueError
+        If the unit's micro grain exceeds ``bounds.max_micro_grain``.
     """
     parallel_kwargs = _parallel_options(parallel, progress)
     _require_macro_formalism()
@@ -1076,6 +1092,11 @@ def is_intrinsic_unit(
     ``parallel`` and ``progress`` govern the evaluation of candidate
     systems; ``None`` defers to
     ``config.infrastructure.parallel_macro_system_evaluation``.
+
+    Raises
+    ------
+    ValueError
+        If the unit's micro grain exceeds ``bounds.max_micro_grain``.
     """
     parallel_kwargs = _parallel_options(parallel, progress)
     _require_macro_formalism()
@@ -1118,7 +1139,7 @@ class IntrinsicUnitsResult:
     ----------
     units : tuple[MacroUnit, ...]
         All derived intrinsic units, micro units included, in derivation
-        order (footprints smallest-first per level).
+        order (footprint size first, then depth).
     verdicts : tuple[DecompositionVerdict, ...]
         One :class:`DecompositionVerdict` per judged ``(V^J, W^J)``
         candidate and update grain τ_J, micro units included.

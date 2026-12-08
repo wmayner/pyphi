@@ -139,3 +139,143 @@ def test_random_substrate_is_seed_reproducible():
     banded = random_substrate(2, seed=1, epsilon=0.1)
     arr = banded.tpm.to_array()
     assert arr.min() >= 0.1 and arr.max() <= 0.9
+
+
+# -- boolean_function -------------------------------------------------------------
+
+
+def test_boolean_function_default_is_always_off():
+    """With no ON patterns (the default) the element is OFF in every state."""
+    from pyphi.utils import all_states
+
+    for state in all_states(3):
+        assert unit_functions.boolean_function(0, W3, state) is False
+    tpm = build_tpm("boolean", W3)
+    assert tpm.shape == (2, 2, 2, 3)
+    assert not tpm.any()
+
+
+@pytest.mark.parametrize("patterns", [((1, 1),), [[1, 1]], [np.array([1, 1])]])
+def test_boolean_function_accepts_tuple_list_and_array_patterns(patterns):
+    assert unit_functions.boolean_function(0, W3, (0, 1, 1), on_inputs=patterns)
+    assert not unit_functions.boolean_function(0, W3, (0, 1, 0), on_inputs=patterns)
+
+
+def test_boolean_function_pattern_order_starts_at_the_element_and_wraps():
+    """For element 1 with inputs 0 and 2, a pattern is (state[2], state[0])."""
+    assert unit_functions.boolean_function(1, W3, (1, 0, 0), on_inputs=[(0, 1)])
+    assert not unit_functions.boolean_function(1, W3, (1, 0, 0), on_inputs=[(1, 0)])
+    assert unit_functions.boolean_function(1, W3, (0, 0, 1), on_inputs=[(1, 0)])
+
+
+def test_boolean_function_rejects_inconsistent_patterns():
+    with pytest.raises(ValueError, match="same length"):
+        unit_functions.boolean_function(0, W3, (0, 1, 1), on_inputs=[(1, 1), (1,)])
+    with pytest.raises(ValueError, match="must match"):
+        unit_functions.boolean_function(0, W3, (0, 1, 1), on_inputs=[(1, 1, 1)])
+
+
+# -- weights ------------------------------------------------------------------------
+
+
+def test_normalize_inputs_and_outputs():
+    from pyphi.substrate_generator import weights
+
+    W = np.array([[1.0, 3.0], [1.0, 1.0]])
+    assert np.allclose(weights.normalize_inputs(W), [[0.5, 0.75], [0.5, 0.25]])
+    assert np.allclose(weights.normalize_outputs(W), [[0.25, 0.75], [0.5, 0.5]])
+
+
+def test_normalize_keeps_an_all_zero_line_at_zero_without_warning():
+    import warnings
+
+    from pyphi.substrate_generator import weights
+
+    W = np.array([[0.0, 1.0], [0.0, 3.0]])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        normalized = weights.normalize_inputs(W)
+        assert np.array_equal(normalized, [[0.0, 0.25], [0.0, 0.75]])
+        assert np.array_equal(weights.normalize_outputs(W.T), normalized.T)
+
+
+@pytest.mark.parametrize(
+    "column", [[1.0, -1.0], [0.1 + 0.2, -0.3]], ids=["exact", "rounding"]
+)
+def test_normalize_rejects_cancelling_weights(column):
+    """Nonzero weights that sum to zero have no normalization. Dividing by the
+    sum would return ±1.8e308 (or rounding error scaled to about 1e16)."""
+    from pyphi.substrate_generator import weights
+
+    W = np.array([[column[0], 1.0], [column[1], 1.0]])
+    with pytest.raises(ValueError, match=r"column\(s\) \[0\]"):
+        weights.normalize_inputs(W)
+    with pytest.raises(ValueError, match=r"row\(s\) \[0\]"):
+        weights.normalize_outputs(W.T)
+
+
+def test_normalize_negative_sum_reverses_signs():
+    from pyphi.substrate_generator import weights
+
+    normalized = weights.normalize_inputs(np.array([[1.0, 1.0], [-3.0, 1.0]]))
+    assert np.allclose(normalized, [[-0.5, 0.5], [1.5, 0.5]])
+    assert np.all(np.isfinite(normalized))
+
+
+def test_compensatory_pareto_is_callable():
+    from pyphi.substrate_generator import weights
+
+    W = weights.compensatory_pareto(4, 1.0, False, False, 0.1, 0.1, (1, 1, 0, 0))
+    assert W.shape == (4, 4)
+    assert np.all(np.isfinite(W))
+    base = weights.pareto(4, alpha=1.0, periodic=False)
+    expected = weights.compensatory_potentiation(
+        base, node_indicator=(1, 1, 0, 0), self_amount=0.1, lateral_amount=0.1
+    )
+    assert np.allclose(W, expected)
+    # Compensation leaves every unit's total input unchanged.
+    assert np.allclose(W.sum(axis=0), base.sum(axis=0))
+    normalized = weights.compensatory_pareto(4, 1.0, False, True, 0.0, 0.0, (1, 1, 0, 0))
+    assert np.allclose(normalized.sum(axis=0), 1.0)
+
+
+def test_nearest_neighbor_limit_message_matches_the_test():
+    from pyphi.substrate_generator import weights
+
+    assert weights.nearest_neighbor(4, 1.0, k=3).shape == (4, 4)
+    with pytest.raises(ValueError, match=r"k must be < 4 "):
+        weights.nearest_neighbor(4, 1.0, k=4)
+    with pytest.raises(ValueError, match=r"k must be < 3\.0 "):
+        weights.nearest_neighbor(5, 1.0, k=3, periodic=True)
+
+
+# -- utils --------------------------------------------------------------------------
+
+
+def test_inverse_sigmoid_returns_the_inverse_temperature():
+    from pyphi.substrate_generator import utils
+
+    temperature, sum_w, field = 2.0, 1.5, 0.25
+    p = utils.sigmoid(sum_w, temperature=temperature, field=field)
+    assert utils.inverse_sigmoid(p, sum_w, field) == pytest.approx(1 / temperature)
+
+
+def test_ising_sigmoid_saturates_without_warning():
+    import warnings
+
+    from pyphi.substrate_generator import utils
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert utils.sigmoid(-1000.0) == 0.0
+        assert utils.sigmoid(np.float64(-1000.0)) == 0.0
+        assert utils.sigmoid(1000.0) == 1.0
+        assert np.array_equal(utils.sigmoid(np.array([-1e4, 0.0, 1e4])), [0.0, 0.5, 1.0])
+
+
+def test_random_substrate_is_public_and_fully_connected_by_default():
+    import pyphi.substrate_generator as sg
+
+    assert "random_substrate" in sg.__all__
+    substrate = sg.random_substrate(3, seed=0)
+    assert np.array_equal(np.asarray(substrate.cm), np.ones((3, 3), dtype=int))

@@ -11,14 +11,36 @@ combination strategy.
 """
 
 import numpy as np
+from scipy.special import expit
+
+from pyphi import numerics
 
 from .mechanisms import MECHANISMS
 
 
 def selective(probs, **kwargs):
-    """The sub-mechanism probability farthest from 0.5 (the most decisive)."""
+    """The sub-mechanism probability farthest from 0.5 (the most decisive).
+
+    Notes
+    -----
+    Probabilities whose distances from 0.5 are equal up to
+    ``config.numerics.precision`` are tied, and the first listed of the tied
+    sub-mechanisms is returned. A probability ``p`` and its complement
+    ``1 − p`` are the common case: their distances are equal in exact
+    arithmetic and can differ in the last bit in floating point, so without a
+    tolerance the winner would depend on rounding. The order in which the
+    sub-mechanisms are listed therefore matters exactly when two of them are
+    equally decisive in opposite directions, for example a saturated
+    resonator (probability 1) listed with a mismatch corrector that returns 0.
+    """
     probs = np.asarray(probs, dtype=float)
-    return float(probs[np.argmax(np.abs(probs - 0.5))])
+    distances = np.abs(probs - 0.5)
+    farthest = float(distances.max())
+    for p, distance in zip(probs, distances, strict=True):
+        if numerics.eq(float(distance), farthest):
+            return float(p)
+    # Unreachable for finite probabilities; a NaN reaches here.
+    return float(probs[np.argmax(distances)])
 
 
 def average(probs, **kwargs):
@@ -32,8 +54,15 @@ def maximal(probs, **kwargs):
 
 
 def first_necessary(probs, *, steepness=5.0, offset=0.5, **kwargs):
-    """The first (primary) sub-mechanism, boosted toward 1 when the others are
-    inactive — but only if the primary is already above 0.5.
+    """The first (primary) sub-mechanism, boosted toward 1 as the others become
+    active — but only if the primary is already above 0.5.
+
+    With ``a = 1 − Π (1 − p)`` over the other sub-mechanisms (the probability
+    that at least one of them is active), a primary probability ``p₀ > 0.5``
+    becomes ``p₀ + (1 − p₀) · σ(steepness · (a − offset))``: the boost grows
+    with the activity of the others and never takes the result above 1. A
+    primary probability of 0.5 or less is returned unchanged, so the
+    combination is discontinuous at ``p₀ = 0.5``.
 
     ``steepness`` and ``offset`` parameterize the logistic boost; they default
     to 5 and 0.5.
@@ -42,7 +71,7 @@ def first_necessary(probs, *, steepness=5.0, offset=0.5, **kwargs):
     if primary > 0.5:
         non_primary = np.prod([1 - p for p in probs[1:]])
         max_boost = 1 - primary
-        boost = max_boost / (1 + np.e ** (-steepness * (1 - non_primary - offset)))
+        boost = max_boost * expit(steepness * (1 - non_primary - offset))
         return float(primary + boost)
     return float(primary)
 

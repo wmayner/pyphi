@@ -177,17 +177,7 @@ def constituent_system(
     constituents require; only the trailing window is used.
     """
     units = canonical_units(_as_unit(c) for c in constituents)
-    history = tuple(micro_history)
-    if history and not isinstance(history[0], (tuple, list)):
-        history = (history,)
-    history = tuple(tuple(s) for s in history)
-    needed = max(unit.micro_grain for unit in units)
-    if len(history) < needed:
-        raise ValueError(
-            f"micro_history must have at least {needed} entries for "
-            f"these constituents; got {len(history)}"
-        )
-    return MacroSystem.from_micro(substrate, units, history[len(history) - needed :])
+    return MacroSystem.from_micro(substrate, units, micro_history)
 
 
 def unit_integration(
@@ -199,9 +189,16 @@ def unit_integration(
 
     A constituent system whose state is unreachable specifies no cause
     and cannot exist; its integration is zero.
+
+    Raises
+    ------
+    pyphi.exceptions.TransitionUnreachableError
+        If consecutive micro states have zero transition probability.
     """
     try:
         system = constituent_system(substrate, constituents, micro_history)
+    except exceptions.TransitionUnreachableError:
+        raise
     except exceptions.StateUnreachableError:
         return 0.0
     return float(system.sia().phi)

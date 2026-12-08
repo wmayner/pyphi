@@ -164,3 +164,73 @@ class TestAcCascades:
         outcome = resolve_ties.resolve_ac_partition_tie([a, b], context=ctx)
         assert outcome.resolved is b  # lex-smallest partition
         assert set(outcome.tied_set) == {a, b}
+
+
+class TestMixedIntegerAndFloatKeys:
+    """A key that is an exact zero often arrives as the integer ``0`` (a sum
+    over no terms, a clamped value) beside float keys that carry rounding
+    noise. Whether keys tie must not depend on which of them happens to be
+    the extremum, nor on its type."""
+
+    def test_integer_extremum_ties_float_keys_within_tolerance(self):
+        objects = ["a", "b", "c"]
+        keys = [0, NOISE, 0.5]
+        assert resolve_ties._tied_with_extremum(objects, keys, min(keys)) == (
+            "a",
+            "b",
+        )
+
+    def test_float_extremum_ties_integer_keys_within_tolerance(self):
+        objects = ["a", "b", "c"]
+        keys = [-NOISE, 0, 0.5]
+        assert resolve_ties._tied_with_extremum(objects, keys, min(keys)) == (
+            "a",
+            "b",
+        )
+
+    def test_result_does_not_depend_on_order(self):
+        objects = ("a", "b", "c")
+        keys = (0, NOISE, 0.5)
+        for order in itertools.permutations(range(3)):
+            shuffled_objects = [objects[i] for i in order]
+            shuffled_keys = [keys[i] for i in order]
+            tied = resolve_ties._tied_with_extremum(
+                shuffled_objects, shuffled_keys, min(shuffled_keys)
+            )
+            assert set(tied) == {"a", "b"}
+
+    def test_numpy_scalars_follow_the_same_rule(self):
+        import numpy as np
+
+        objects = ["a", "b", "c"]
+        keys = [np.int64(0), np.float64(NOISE), np.float64(0.5)]
+        assert resolve_ties._tied_with_extremum(objects, keys, min(keys)) == (
+            "a",
+            "b",
+        )
+
+    def test_integer_keys_alone_compare_exactly(self):
+        # As floats these two integers are equal within tolerance; as
+        # integers (counts, sizes) they are different keys.
+        objects = ["a", "b"]
+        keys = [10**20, 10**20 + 1]
+        assert resolve_ties._tied_with_extremum(objects, keys, min(keys)) == ("a",)
+
+    def test_non_numeric_keys_compare_exactly(self):
+        objects = ["a", "b", "c"]
+        keys = [b"\x01", b"\x01", b"\x02"]
+        assert resolve_ties._tied_with_extremum(objects, keys, min(keys)) == (
+            "a",
+            "b",
+        )
+        tuple_keys = [(0, 1), (0, 1), (0, 2)]
+        assert resolve_ties._tied_with_extremum(
+            objects, tuple_keys, min(tuple_keys)
+        ) == ("a", "b")
+
+    def test_selection_with_an_integer_zero_phi(self):
+        # End to end through the cascade: an exact integer zero beside a
+        # noise-level float must both survive the phi levels.
+        a, b = _mips((0, 0, 1), (NOISE, NOISE, 2))
+        for candidates in ([a, b], [b, a]):
+            assert set(resolve_ties.partitions(candidates)) == {a, b}

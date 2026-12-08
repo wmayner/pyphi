@@ -104,37 +104,514 @@ def num_subsets_larger_than_one_element(n: int) -> int:
 def saturating_pow2(exponents: Any) -> np.ndarray:
     """Return ``2.0 ** exponents`` in float64, saturating to ``inf``.
 
-    The shared overflow policy for closed-form subset counts, whose ``2^k``
-    growth outruns every fixed-width type: powers are exact for integer
-    exponents through 1023 (every power of two in float64's range is exactly
-    representable) and saturate to ``inf`` beyond — a valid, uninformative
-    ceiling — without raising or warning. Callers must mask values that may
-    not multiply an infinite count (a zero value contributes zero, not
-    ``0 × inf = nan``), and may let an overflowing downstream *sum* saturate
-    the same way, since a total beyond float64 range is exactly ``inf``.
+    Powers are exact for integer exponents through 1023 (every power of two
+    in float64's range is exactly representable) and saturate to ``inf``
+    beyond — a valid, uninformative ceiling — without raising or warning.
+    Callers must mask values that may not multiply an infinite count (a zero
+    value contributes zero, not ``0 × inf = nan``). A count that saturates
+    here makes any product with it infinite even when the product itself is
+    representable; sums of such products are evaluated with
+    :class:`ScaledSum` instead.
     """
     with np.errstate(over="ignore"):
         return 2.0 ** np.asarray(exponents, dtype=float)
 
 
+#: Number of bits a :class:`ScaledSum` keeps below the leading bit of its
+#: largest term before the single final rounding.
+_SCALED_SUM_GUARD_BITS = 256
+
+
+def _round_scaled(total: int, low: int) -> tuple[float, int]:
+    """Return ``total × 2**low`` as ``(mantissa, exponent)``, correctly rounded.
+
+    The integer is reduced to 64 bits with a sticky bit recording whether any
+    discarded bit was set, so that the conversion to float rounds the exact
+    value to nearest, ties to even.
+    """
+    if total == 0:
+        return 0.0, 0
+    magnitude = abs(total)
+    excess = max(magnitude.bit_length() - 64, 0)
+    if excess:
+        sticky = (magnitude & ((1 << excess) - 1)) != 0
+        magnitude = (magnitude >> excess) | sticky
+    mantissa, exponent = math.frexp(float(magnitude))
+    return (mantissa if total > 0 else -mantissa), exponent + excess + low
+
+
+class ScaledSum:
+    """An accumulator for ``Σ value × coefficient × 2**shift``, rounded once.
+
+    Closed-form sums over subsets multiply floats by counts such as
+    ``2**k − 1`` or binomial coefficients, which outgrow float64 long before
+    the sums stop being meaningful. This accumulator keeps every term as an
+    exact integer significand and binary exponent, adds the terms in integer
+    arithmetic, and rounds the total once, returning it as a mantissa and a
+    base-2 exponent of unbounded size.
+
+    Notes
+    -----
+    Terms are aligned to the leading bit of the largest one and bits more
+    than 256 places below it are discarded, so for ``N`` terms that do not
+    cancel (the total is at least a quarter of the largest term in
+    magnitude) the result differs from the correctly rounded exact sum only
+    if the exact sum lies within ``N × 2⁻²⁵³`` (relative) of a rounding
+    boundary. Negative terms are permitted — a coefficient ``2**a − 2**b``
+    is passed as the two terms ``value × 2**a`` and ``−value × 2**b`` — but
+    the guarantee does not cover totals that are much smaller than their
+    largest term.
+
+    Examples
+    --------
+    >>> total = ScaledSum()
+    >>> total.add([0.75], shifts=2000)
+    >>> total.add([-0.75])
+    >>> total.result()
+    (0.75, 2000)
+    >>> total = ScaledSum()
+    >>> total.add([0.5, 0.25], coefficients=[2**70, 3])
+    >>> total.result()
+    (0.5, 70)
+    """
+
+    def __init__(self) -> None:
+        self._values: list[np.ndarray] = []
+        self._shifts: list[Any] = []
+        self._integer_terms: list[tuple[float, int, int]] = []
+
+    def add(
+        self,
+        values: Any,
+        shifts: Any = 0,
+        coefficients: Iterable[int] | None = None,
+    ) -> None:
+        """Add the terms ``values[i] × coefficients[i] × 2**shifts[i]``.
+
+        Parameters
+        ----------
+        values : array_like of float
+            The finite float factor of each term.
+        shifts : int or array_like of int, optional
+            The binary exponent of each term's power-of-two factor: one for
+            all terms, or one per term.
+        coefficients : Iterable[int], optional
+            An integer factor of any size for each term. When omitted every
+            coefficient is 1 and the terms are handled in vectorized form.
+
+        Raises
+        ------
+        ValueError
+            If ``coefficients`` is given and a value is not finite, or the
+            number of coefficients differs from the number of values; no
+            term is added in either case. Without ``coefficients``, values
+            are checked for finiteness in :meth:`result`.
+        """
+        array = np.asarray(values, dtype=float)
+        if array.ndim != 1:
+            array = array.reshape(-1)
+        if array.size == 0:
+            return
+        if coefficients is None:
+            # Validated and expanded once, in ``result``.
+            self._values.append(array)
+            self._shifts.append(shifts)
+            return
+        if not np.isfinite(array).all():
+            raise ValueError("a scaled sum requires finite values")
+        shift_array = np.empty(array.size, dtype=np.int64)
+        shift_array[:] = shifts
+        # Built in full first, so that a length mismatch adds nothing.
+        terms = list(
+            zip(
+                array.tolist(),
+                (int(c) for c in coefficients),
+                shift_array.tolist(),
+                strict=True,
+            )
+        )
+        self._integer_terms.extend(terms)
+
+    def result(self) -> tuple[float, int]:
+        """Return the total as ``(mantissa, exponent)``.
+
+        Returns
+        -------
+        tuple[float, int]
+            ``(m, e)`` with total = ``m × 2**e`` and ``0.5 ≤ |m| < 1``, or
+            ``(0.0, 0)`` when the total is zero.
+
+        Raises
+        ------
+        ValueError
+            If a value is not finite.
+        """
+        top: int | None = None
+        mantissas = exponents = nonzero = None
+        if self._values:
+            values = np.concatenate(self._values)
+            if not np.isfinite(values).all():
+                raise ValueError("a scaled sum requires finite values")
+            exponents = np.empty(values.size, dtype=np.int64)
+            start = 0
+            for block, shifts in zip(self._values, self._shifts, strict=True):
+                exponents[start : start + block.size] = shifts
+                start += block.size
+            mantissas, binary_exponents = np.frexp(values)
+            exponents += binary_exponents
+            nonzero = mantissas != 0.0
+            if nonzero.any():
+                top = int(exponents[nonzero].max())
+        integer_terms = []
+        for value, coefficient, shift in self._integer_terms:
+            if not value or not coefficient:
+                continue
+            mantissa, exponent = math.frexp(value)
+            significand = int(math.ldexp(mantissa, 53)) * coefficient
+            exponent += shift - 53
+            integer_terms.append((significand, exponent))
+            bound = exponent + significand.bit_length()
+            top = bound if top is None else max(top, bound)
+        if top is None:
+            return 0.0, 0
+        low = top - _SCALED_SUM_GUARD_BITS
+        total = 0
+        if mantissas is not None and exponents is not None and nonzero is not None:
+            # A term below 2**low is discarded whole; the rest are truncated
+            # there. Only the retained terms reach the Python-level loop.
+            keep = np.flatnonzero(nonzero & (exponents > low))
+            significands = np.ldexp(mantissas[keep], 53).astype(np.int64).tolist()
+            offsets = (exponents[keep] - (53 + low)).tolist()
+            for significand, offset in zip(significands, offsets, strict=True):
+                if offset >= 0:
+                    total += significand << offset
+                else:
+                    total += significand >> -offset
+        for significand, exponent in integer_terms:
+            offset = exponent - low
+            if offset >= 0:
+                total += significand << offset
+            elif exponent + significand.bit_length() > low:
+                total += significand >> -offset
+        return _round_scaled(total, low)
+
+
+def scaled_to_float(mantissa: float, exponent: int) -> float:
+    """Return ``mantissa × 2**exponent`` as a float.
+
+    A magnitude beyond float64 range saturates to ``±inf`` without raising
+    or warning, the policy for every closed-form subset sum in this module:
+    a total beyond float64 range is reported as ``inf``, and a total within
+    range is reported exactly even when the counts it is built from are not
+    representable.
+    """
+    try:
+        return math.ldexp(mantissa, exponent)
+    except OverflowError:
+        return math.copysign(math.inf, mantissa)
+
+
+def scaled_log2(mantissa: float, exponent: int) -> float:
+    """Return ``log₂(mantissa × 2**exponent)`` for a non-negative scaled value.
+
+    Zero maps to ``-inf``. A value inside float64 range is converted before
+    the logarithm is taken, which keeps full relative accuracy near
+    ``log₂ = 0``; a value outside it is evaluated as
+    ``exponent + log₂(mantissa)``.
+    """
+    if mantissa == 0.0:
+        return -math.inf
+    if -1000 < exponent < 1000:
+        return math.log2(math.ldexp(mantissa, exponent))
+    return exponent + math.log2(mantissa)
+
+
+def _ascending(
+    values: Any, marked: Any = None
+) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None, np.ndarray]:
+    """Sort ``values`` ascending and count, per position, what ranks above it.
+
+    Returns
+    -------
+    tuple
+        ``(ordered, above, is_marked, marked_above, order)``: the sorted
+        values; the number of elements ranked above each position; the
+        marks in sorted order and the number of marked elements ranked
+        strictly above each position (both ``None`` when ``marked`` is
+        ``None``); and the permutation that sorts ``values``. Ties are
+        ranked in input order.
+    """
+    array = np.asarray(values, dtype=float)
+    if array.ndim != 1:
+        array = array.reshape(-1)
+    order = np.argsort(array, kind="stable")
+    above = np.arange(array.size - 1, -1, -1, dtype=np.int64)
+    if marked is None:
+        return array[order], above, None, None, order
+    is_marked = np.asarray(marked, dtype=bool).reshape(-1)[order]
+    marked_above = np.cumsum(is_marked[::-1])[::-1] - is_marked
+    return array[order], above, is_marked, marked_above, order
+
+
+def accumulate_minimum_among_subsets(
+    total: ScaledSum, values: Any, marked: Any = None
+) -> None:
+    """Add to ``total`` the sum of ``min(S)`` over subsets ``S`` with ``|S| > 1``.
+
+    When ``marked`` is given, only the subsets containing at least one
+    marked element are summed.
+
+    Parameters
+    ----------
+    total : ScaledSum
+        The accumulator that receives the terms.
+    values : array_like of float
+        The non-negative values.
+    marked : array_like of bool, optional
+        Flags aligned with ``values``.
+
+    Notes
+    -----
+    Rank the values ascending, ``v₁ ≤ … ≤ vₙ``, and let ``aᵢ = n − i`` be the
+    number of values ranked above position ``i``. A subset has minimum
+    ``vᵢ`` exactly when its lowest-ranked member is ``i``, that is, when it
+    consists of ``i`` and a non-empty set ``U`` drawn from the ``aᵢ`` higher
+    ranks, so the unrestricted sum is ``Σᵢ vᵢ · (2^aᵢ − 1)``. With ``sᵢ`` marked
+    values ranked above ``i``, the subset contains a marked element exactly
+    when ``i`` is marked or ``U`` contains one; ``2^aᵢ − 2^(aᵢ − sᵢ)`` of
+    the sets ``U`` do. The restricted sum is therefore ``Σᵢ vᵢ · cᵢ`` with
+    ``cᵢ = 2^aᵢ − 1`` for a marked ``i`` and
+    ``cᵢ = 2^(aᵢ − sᵢ) · (2^sᵢ − 1)`` otherwise. Every coefficient is
+    non-negative, and a family with no marked element contributes nothing,
+    so the restricted sum is never formed as a difference of two larger
+    sums.
+    """
+    ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
+    if ordered.size < 2:
+        return
+    if is_marked is None or marked_above is None:
+        total.add(ordered[:-1], shifts=above[:-1])
+        total.add(-ordered[:-1])
+        return
+    active = (above > 0) & (is_marked | (marked_above > 0))
+    total.add(ordered[active], shifts=above[active])
+    lower = np.where(is_marked, 0, above - marked_above)
+    total.add(-ordered[active], shifts=lower[active])
+
+
+def accumulate_minimum_of_size_among_subsets(
+    total: ScaledSum, values: Any, size: int, marked: Any = None
+) -> None:
+    """Add to ``total`` the sum of ``min(S)`` over subsets ``S`` with ``|S| == size``.
+
+    When ``marked`` is given, only the subsets containing at least one
+    marked element are summed.
+
+    Parameters
+    ----------
+    total : ScaledSum
+        The accumulator that receives the terms.
+    values : array_like of float
+        The non-negative values.
+    size : int
+        The subset size.
+    marked : array_like of bool, optional
+        Flags aligned with ``values``.
+
+    Notes
+    -----
+    In the notation of :func:`accumulate_minimum_among_subsets`, position
+    ``i`` is the minimum of ``C(aᵢ, size − 1)`` subsets of the given size,
+    of which ``C(aᵢ − sᵢ, size − 1)`` avoid every marked element when ``i``
+    is itself unmarked. The counts are exact integers.
+    """
+    ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
+    if size < 1 or size > ordered.size:
+        return
+    terms = []
+    coefficients = []
+    for position, value in enumerate(ordered.tolist()):
+        count = math.comb(int(above[position]), size - 1)
+        if (
+            is_marked is not None
+            and marked_above is not None
+            and not is_marked[position]
+        ):
+            unmarked_above = int(above[position] - marked_above[position])
+            count -= math.comb(unmarked_above, size - 1)
+        if count and value:
+            terms.append(value)
+            coefficients.append(count)
+    total.add(terms, coefficients=coefficients)
+
+
+def _accumulate_inverse_size_weights(
+    total: ScaledSum, values: np.ndarray, above: np.ndarray, sign: int = 1
+) -> None:
+    """Add ``sign × Σᵢ valuesᵢ · K(aboveᵢ)`` with ``K(a) = Σⱼ C(a, j) / (j + 1)``.
+
+    The sum over ``j`` runs from 1 to ``a`` and equals
+    ``(2^(a+1) − a − 2) / (a + 1)`` by the hockey-stick identity; ``K(0)``
+    is zero. Each value is divided by ``a + 1`` in floating point (one
+    rounding) and the integer numerator is applied exactly.
+    """
+    positive = above > 0
+    if not positive.any():
+        return
+    count = above[positive]
+    weights = sign * values[positive] / (count + 1)
+    total.add(weights, shifts=count + 1)
+    total.add(weights, coefficients=(-(count + 2)).tolist())
+
+
+def accumulate_minimum_over_size_among_subsets(
+    total: ScaledSum, values: Any, marked: Any = None
+) -> None:
+    """Add to ``total`` the sum of ``min(S) / |S|`` over subsets with ``|S| > 1``.
+
+    When ``marked`` is given, only the subsets containing at least one
+    marked element are summed.
+
+    Parameters
+    ----------
+    total : ScaledSum
+        The accumulator that receives the terms.
+    values : array_like of float
+        The non-negative values.
+    marked : array_like of bool, optional
+        Flags aligned with ``values``.
+
+    Notes
+    -----
+    In the notation of :func:`accumulate_minimum_among_subsets`, summing
+    ``1 / |S|`` over the subsets whose minimum is at position ``i`` gives
+    ``K(aᵢ) = (2^(aᵢ+1) − aᵢ − 2) / (aᵢ + 1)``. Restricted to subsets with
+    a marked element, the coefficient is ``K(aᵢ)`` for a marked ``i`` and
+    ``K(aᵢ) − K(aᵢ − sᵢ)`` otherwise, which is non-negative because ``K``
+    is increasing.
+    """
+    ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
+    if ordered.size < 2:
+        return
+    if is_marked is None or marked_above is None:
+        _accumulate_inverse_size_weights(total, ordered, above)
+        return
+    active = is_marked | (marked_above > 0)
+    _accumulate_inverse_size_weights(total, ordered[active], above[active])
+    unmarked = active & ~is_marked
+    _accumulate_inverse_size_weights(
+        total, ordered[unmarked], (above - marked_above)[unmarked], sign=-1
+    )
+
+
+def accumulate_marked_share_of_minimum_among_subsets(
+    total: ScaledSum, values: Any, marked: Any
+) -> None:
+    """Add to ``total`` the sum of ``min(S) · |S ∩ M| / |S|`` over subsets
+    with ``|S| > 1``, where ``M`` is the set of marked elements.
+
+    Parameters
+    ----------
+    total : ScaledSum
+        The accumulator that receives the terms.
+    values : array_like of float
+        The non-negative values.
+    marked : array_like of bool
+        Flags aligned with ``values``.
+
+    Notes
+    -----
+    In the notation of :func:`accumulate_minimum_among_subsets`, a subset
+    made of ``i`` and ``U`` holds ``[i ∈ M] + |U ∩ M|`` marked elements. Summing
+    ``1 / |S|`` over the sets ``U`` gives ``K(aᵢ)`` (see
+    :func:`accumulate_minimum_over_size_among_subsets`), and summing it over
+    the sets ``U`` that contain one given higher-ranked element gives
+    ``L(a) = Σⱼ C(a − 1, j) / (j + 2) = ((a − 1) · 2^a + 1) / (a (a + 1))``,
+    with ``j`` from 0 to ``a − 1``. The coefficient of ``vᵢ`` is therefore
+    ``[i ∈ M] · K(aᵢ) + sᵢ · L(aᵢ)``, every part of which is non-negative.
+    """
+    ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
+    if ordered.size < 2 or is_marked is None or marked_above is None:
+        return
+    _accumulate_inverse_size_weights(total, ordered[is_marked], above[is_marked])
+    shared = marked_above > 0
+    if not shared.any():
+        return
+    count = above[shared]
+    weights = ordered[shared] / (count * (count + 1))
+    multiplicity = marked_above[shared]
+    total.add(weights, shifts=count, coefficients=(multiplicity * (count - 1)).tolist())
+    total.add(weights, coefficients=multiplicity.tolist())
+
+
+def accumulate_minimum_among_subsets_containing(
+    total: ScaledSum, values: Any, index: int, marked: Any = None
+) -> None:
+    """Add to ``total`` the sum of ``min(S)`` over the subsets ``S`` with
+    ``|S| > 1`` that contain element ``index``.
+
+    When ``marked`` is given, only the subsets that also contain at least
+    one marked element are summed.
+
+    Parameters
+    ----------
+    total : ScaledSum
+        The accumulator that receives the terms.
+    values : array_like of float
+        The non-negative values.
+    index : int
+        The position in ``values`` of the element every subset must contain.
+    marked : array_like of bool, optional
+        Flags aligned with ``values``.
+
+    Notes
+    -----
+    In the notation of :func:`accumulate_minimum_among_subsets`, let ``p``
+    be the rank of the required element. A subset containing it has its
+    minimum at ``p`` or at a lower rank ``i``, in which case it consists of
+    ``i``, ``p`` and a set ``U′`` drawn freely from the other ``aᵢ − 1``
+    higher ranks. Without marks the coefficients are ``2^(aᵢ − 1)`` for
+    ``i < p`` and ``2^aₚ − 1`` for ``p``. With marks, and the required
+    element itself unmarked, a subset with an unmarked minimum must draw a
+    marked element from the higher ranks: ``2^(aᵢ − 1) − 2^(aᵢ − 1 − sᵢ)``
+    for ``i < p`` and ``2^aₚ − 2^(aₚ − sₚ)`` for ``p``. All coefficients
+    are non-negative.
+    """
+    ordered, above, is_marked, marked_above, order = _ascending(values, marked)
+    if ordered.size < 2:
+        return
+    position = int(np.flatnonzero(order == index)[0])
+    below = slice(0, position)
+    own = slice(position, position + 1)
+    if is_marked is None or marked_above is None or is_marked[position]:
+        total.add(ordered[below], shifts=above[below] - 1)
+        if above[position] > 0:
+            total.add(ordered[own], shifts=above[own])
+            total.add(-ordered[own])
+        return
+    reaches_mark = is_marked[below] | (marked_above[below] > 0)
+    total.add(ordered[below][reaches_mark], shifts=(above[below] - 1)[reaches_mark])
+    needs_mark = ~is_marked[below] & (marked_above[below] > 0)
+    total.add(
+        -ordered[below][needs_mark],
+        shifts=(above[below] - 1 - marked_above[below])[needs_mark],
+    )
+    if marked_above[position] > 0:
+        total.add(ordered[own], shifts=above[own])
+        total.add(-ordered[own], shifts=(above - marked_above)[own])
+
+
 def sum_of_minimum_among_subsets(values: Sequence[float] | np.ndarray) -> float:
     """Return the sum of the minimum of all subsets with size >1 of the values.
 
-    Totals beyond float64 range saturate to ``inf`` (see
-    :func:`saturating_pow2`).
+    The count that multiplies each value is applied in exact arithmetic
+    before the total is converted to a float (see :class:`ScaledSum`), so a
+    total within float64 range is returned correctly rounded and a total
+    beyond it saturates to ``inf`` (see :func:`scaled_to_float`).
     """
-    # This series counts, from i = 0 to (len(values) - 1), the number of subsets
-    # of values of size >1 such that value i is included in all subsets.
-    # Since each value is fixed to be in all subsets, this formula differs from
-    # `num_subsets_larger_than_one_element`.
-    # Sorting ensures that we're taking the minimum of values for each subset.
-    exponents = np.arange(len(values), 0, -1) - 1
-    sorted_values = np.sort(np.asarray(values, dtype=float))
-    counts = saturating_pow2(exponents) - 1.0
-    with np.errstate(over="ignore", invalid="ignore"):
-        terms = sorted_values * counts
-        terms[sorted_values == 0.0] = 0.0  # a zero value contributes 0, not 0*inf=nan
-        return float(np.sum(terms))
+    total = ScaledSum()
+    accumulate_minimum_among_subsets(total, values)
+    return scaled_to_float(*total.result())
 
 
 def sum_of_minimum_over_size_among_subsets(
@@ -151,21 +628,14 @@ def sum_of_minimum_over_size_among_subsets(
 
     via the hockey-stick identity, so the result is a sorted dot product.
     This is the apportioned (``φ_r / |r|``) analogue of
-    :func:`sum_of_minimum_among_subsets`. Totals beyond float64 range
-    saturate to ``inf`` (see :func:`saturating_pow2`).
+    :func:`sum_of_minimum_among_subsets`. Each value is divided by ``a + 1``
+    before the exact integer numerator is applied, so a total within float64
+    range is returned to within a few units in the last place and a total
+    beyond it saturates to ``inf`` (see :func:`scaled_to_float`).
     """
-    n = len(values)
-    if n < 2:
-        return 0.0
-    sorted_values = np.sort(np.asarray(values, dtype=float))
-    a_plus_one = np.arange(n, 0, -1, dtype=float)
-    # At a = 0 the closed form is (2^1 - 1 - 1) / 1 = 0: a value with no
-    # larger companions is the minimum of no size->1 subset.
-    coefficients = (saturating_pow2(a_plus_one) - 1.0 - a_plus_one) / a_plus_one
-    with np.errstate(over="ignore", invalid="ignore"):
-        terms = sorted_values * coefficients
-        terms[sorted_values == 0.0] = 0.0  # a zero value contributes 0, not 0*inf=nan
-        return float(np.sum(terms))
+    total = ScaledSum()
+    accumulate_minimum_over_size_among_subsets(total, values)
+    return scaled_to_float(*total.result())
 
 
 def sum_of_minimum_of_size_among_subsets(values: Sequence[float], size: int) -> float:
@@ -175,27 +645,15 @@ def sum_of_minimum_of_size_among_subsets(values: Sequence[float], size: int) -> 
     exactly ``C(n − 1 − i, size − 1)`` subsets of size ``size`` (its
     companions must all come from the larger positions), so the result is a
     sorted dot product with binomial coefficients. This is the
-    fixed-degree analogue of :func:`sum_of_minimum_among_subsets`. Counts
-    beyond float64 range saturate the total to ``inf`` (the policy of
-    :func:`saturating_pow2`).
+    fixed-degree analogue of :func:`sum_of_minimum_among_subsets`. The
+    binomial coefficients are exact integers applied before the total is
+    converted to a float, so a total within float64 range is returned
+    correctly rounded and a total beyond it saturates to ``inf`` (see
+    :func:`scaled_to_float`).
     """
-    if size < 1 or size > len(values):
-        return 0.0
-    ordered = sorted(values)
-    n = len(ordered)
-
-    def term(i: int, value: float) -> float:
-        count = math.comb(n - 1 - i, size - 1)
-        try:
-            return value * count
-        except OverflowError:  # count beyond float64 range
-            return math.inf * value if value else 0.0
-
-    terms = [term(i, value) for i, value in enumerate(ordered)]
-    try:
-        return math.fsum(terms)
-    except OverflowError:  # finite terms whose exact total exceeds float64
-        return sum(terms)  # IEEE addition saturates to the signed infinity
+    total = ScaledSum()
+    accumulate_minimum_of_size_among_subsets(total, values, size)
+    return scaled_to_float(*total.result())
 
 
 def intersection_closure(sets: Iterable[frozenset]) -> set[frozenset]:

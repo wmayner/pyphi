@@ -20,6 +20,7 @@ prefix.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from itertools import pairwise
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -423,13 +424,14 @@ def _validate_nested_apportionment(unit: MacroUnit) -> None:
 
 
 def _normalized_history(substrate, micro_history, required: int):
-    """Validate and shape ``micro_history`` (oldest first).
+    """Validate an observed micro history and return its trailing window.
 
     A bare state is accepted when ``required == 1``.
     """
     if isinstance(micro_history, (bytes, Mapping)) or not _is_sequence(micro_history):
         # The message for a state that is not a sequence, as analyze gives.
         validate.state_length(micro_history, substrate.size)  # pyright: ignore[reportArgumentType]
+        raise ValueError("micro_history must be a state or a sequence of states")
     history: tuple[Any, ...] = tuple(micro_history)
     if history and not _is_sequence(history[0]):
         if required != 1:
@@ -438,22 +440,24 @@ def _normalized_history(substrate, micro_history, required: int):
                 "states (oldest first); got a bare state"
             )
         history = (history,)
-    history = tuple(
-        tuple(v.item() if isinstance(v, np.generic) else v for v in s) for s in history
-    )
-    if len(history) != required:
+    if len(history) < required:
         raise ValueError(
-            f"micro_history must have {required} entries (the maximum "
+            f"micro_history must have at least {required} entries (the maximum "
             f"micro grain); got {len(history)}"
         )
     n = substrate.size
-    for state in history:
-        if len(state) != n or any(v not in (0, 1) for v in state):
+    states: list[tuple[int, ...]] = []
+    for entry in history:
+        state = tuple(entry) if _is_sequence(entry) else ()
+        if len(state) != n or any(_is_sequence(v) or v not in (0, 1) for v in state):
             raise ValueError(
                 f"each history entry must be a binary universe state of "
-                f"length {n}; got {state}"
+                f"length {n}; got {entry}"
             )
-    return history
+        states.append(tuple(int(v) for v in state))
+    for before, after in pairwise(states):
+        validate.transition_states(substrate, before, after)
+    return tuple(states[-required:])
 
 
 def _normalize_history(units, substrate, micro_history):
@@ -474,8 +478,8 @@ def macro_tpms(substrate, units, micro_history):
         The system's macro units. Their ``U^J union W^J`` must be
         pairwise disjoint (Eq. 19).
     micro_history : sequence of universe states
-        Universe micro states, oldest first, of length ``max(tau_J)``;
-        the last entry is the current state.
+        Observed universe micro states, oldest first. The construction uses
+        the trailing ``max(tau_J)`` entries.
 
     Returns
     -------
@@ -487,14 +491,27 @@ def macro_tpms(substrate, units, micro_history):
     ------
     ValueError
         If the substrate is not binary, the units are not pairwise
-        disjoint (Eq. 19), or ``micro_history`` does not have exactly
+        disjoint (Eq. 19), or ``micro_history`` has fewer than
         ``max(tau_J)`` entries.
+    pyphi.exceptions.TransitionUnreachableError
+        If consecutive states have zero transition probability.
+
+    Notes
+    -----
+    Units at different grains use separate trailing windows. A unit's
+    cause-side background weights are conditioned on the earliest state
+    in its own window.
     """
-    factored = substrate.factored_tpm
-    n = factored.n_nodes
     units = tuple(units)
     _validate_units(substrate, units)
-    micro_history = _normalize_history(units, substrate, micro_history)
+    history = _normalize_history(units, substrate, micro_history)
+    return _macro_tpms(substrate, units, history)
+
+
+def _macro_tpms(substrate, units, micro_history):
+    """Construct macro TPMs from validated units and history."""
+    factored = substrate.factored_tpm
+    n = factored.n_nodes
     system_indices = _system_micro_indices(units)
     background_indices = tuple(i for i in range(n) if i not in set(system_indices))
     current_state = micro_history[-1]

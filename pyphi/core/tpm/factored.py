@@ -60,6 +60,45 @@ def first_improbable_entry(array: NDArray[Any], tol: float) -> tuple[int, ...] |
     return tuple(int(k) for k in np.argwhere(~valid)[0])
 
 
+def _repair_roundoff(factor: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Return a validated factor with boundary roundoff removed.
+
+    Validation accepts entries up to :func:`probability_tolerance` outside
+    ``[0, 1]``, which is how floating-point roundoff in the caller's
+    arithmetic shows up (``1 - p`` for a ``p`` one unit in the last place
+    above 1 is negative). Such entries are moved onto the boundary, and each
+    row that had one is rescaled to sum to 1, so that a stored factor never
+    carries negative mass. A factor with every entry in ``[0, 1]`` is
+    returned as is, bit for bit.
+
+    Parameters
+    ----------
+    factor : numpy.ndarray
+        A factor whose entries lie in ``[0, 1]`` up to the tolerance; the
+        trailing axis indexes the unit's next state.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``factor`` itself when no entry lies outside ``[0, 1]``; otherwise a
+        read-only repaired copy.
+
+    Notes
+    -----
+    Negative mass is not harmless roundoff downstream: a measure that takes
+    the logarithm of a probability ratio returns ``inf`` or ``nan`` on a
+    negative entry. Rescaling a repaired row cannot push an entry above 1,
+    because its entries are non-negative.
+    """
+    if factor.size == 0 or (factor.min() >= 0.0 and factor.max() <= 1.0):
+        return factor
+    repaired = np.clip(factor, 0.0, 1.0)
+    rows = ((factor < 0.0) | (factor > 1.0)).any(axis=-1)
+    repaired[rows] /= repaired[rows].sum(axis=-1, keepdims=True)
+    repaired.flags.writeable = False
+    return repaired
+
+
 def _own_factor(f: ArrayLike) -> NDArray[np.float64]:
     """Return a read-only float64 array of ``f`` sharing no memory with the
     caller's input.
@@ -124,6 +163,12 @@ class FactoredTPM(Displayable, ToPandasMixin):
 
     Stored factors are read-only and independent of the arrays passed in: a
     hashed value type's contents cannot change after construction.
+
+    Every stored entry is a probability in ``[0, 1]``. An input entry outside
+    that interval by no more than :func:`probability_tolerance` is treated as
+    floating-point roundoff: it is stored as 0 or 1 and its row is rescaled
+    to sum to 1. An entry farther outside raises
+    :class:`~pyphi.exceptions.InvalidTPM`.
     """
 
     __slots__ = ("_backend", "_node_labels", "_state_space")
@@ -143,6 +188,10 @@ class FactoredTPM(Displayable, ToPandasMixin):
         # or hashing — purely for rendering. None falls back to integer indices.
         self._node_labels = tuple(node_labels) if node_labels is not None else None
         _validate(self)
+        # Validation tolerates roundoff just outside [0, 1]; storage does not.
+        repaired = tuple(_repair_roundoff(f) for f in factor_arrays)
+        if any(r is not f for r, f in zip(repaired, factor_arrays, strict=True)):
+            self._backend = _make_default_backend(repaired, alphabet_sizes, backend)
 
     @property
     def state_space(self) -> tuple[tuple[Any, ...], ...]:

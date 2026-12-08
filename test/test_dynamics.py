@@ -1,6 +1,10 @@
 """Value-based tests for pyphi.dynamics."""
 
+import itertools
+
 import numpy as np
+import pandas as pd
+import pytest
 
 from pyphi import convert
 from pyphi import utils
@@ -9,6 +13,7 @@ from pyphi.dynamics import insert_clamp
 from pyphi.dynamics import mean_dynamics
 from pyphi.dynamics import number_of_units
 from pyphi.dynamics import simulate
+from pyphi.exceptions import NonConvergenceError
 
 
 def test_simulate_reproduces_ising_stationary_distribution():
@@ -106,7 +111,9 @@ def test_mean_dynamics_deterministic():
     tpm = np.ones((2, 2, 2))
     rng = np.random.default_rng(0)
     mean = mean_dynamics(tpm, repetitions=2, timesteps=3, rng=rng)
-    # mean has shape (timesteps+1, N); steps 1.. are all ON.
+    # mean has shape (timesteps, N): row 0 is the mean over the initial states,
+    # and every later row is all ON.
+    assert mean.shape == (3, 2)
     assert np.allclose(mean[1:], 1.0)
 
 
@@ -315,3 +322,204 @@ def test_simulate_state_by_state_initial_state_covers_full_alphabet():
     )
     initials = {simulate(tpm, timesteps=1, seed=seed)[0] for seed in range(60)}
     assert (2,) in initials
+
+
+# -- Per-step clamp schedules ---------------------------------------------------
+
+
+def _clamp_schedule():
+    return [{}, {0: 0}, {}, {1: 0}]
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        list,
+        tuple,
+        iter,
+        lambda schedule: (clamp for clamp in schedule),
+        lambda schedule: map(dict, schedule),
+    ],
+    ids=["list", "tuple", "iterator", "generator", "map"],
+)
+def test_simulate_accepts_any_iterable_of_per_step_clamps(make):
+    # All-ones TPM: every unclamped unit turns ON at each step, so the
+    # trajectory is determined by the clamps alone.
+    tpm = np.ones((2, 2, 2))
+    expected = [(0, 0), (0, 1), (1, 1), (1, 0)]
+    path = simulate(tpm, (0, 0), timesteps=None, clamp=make(_clamp_schedule()), seed=0)
+    assert path == expected
+
+
+def test_simulate_first_clamp_applies_to_initial_state():
+    tpm = np.ones((2, 2, 2))
+    assert simulate(tpm, (0, 0), clamp=[{1: 1}, {}], seed=0) == [(0, 1), (1, 1)]
+
+
+def test_simulate_per_step_clamps_set_the_length():
+    # One state per clamp; `timesteps` is not used with a schedule.
+    tpm = np.ones((2, 2, 2))
+    path = simulate(tpm, (0, 0), timesteps=50, clamp=itertools.repeat({}, 3), seed=0)
+    assert path == [(0, 0), (1, 1), (1, 1)]
+
+
+def test_simulate_empty_schedule_and_zero_timesteps_return_no_states():
+    tpm = np.ones((2, 2, 2))
+    assert simulate(tpm, (0, 0), clamp=[], seed=0) == []
+    assert simulate(tpm, (0, 0), timesteps=0, seed=0) == []
+
+
+def test_simulate_timesteps_counts_states_including_the_initial_one():
+    tpm = np.ones((2, 2, 2))
+    assert simulate(tpm, (0, 0), timesteps=1, seed=0) == [(0, 0)]
+    assert len(simulate(tpm, (0, 0), timesteps=5, seed=0)) == 5
+
+
+def test_simulate_rejects_negative_timesteps():
+    with pytest.raises(ValueError, match="non-negative"):
+        simulate(np.ones((2, 2, 2)), (0, 0), timesteps=-3, seed=0)
+
+
+# -- State types ----------------------------------------------------------------
+
+
+def _shift_register_tpm():
+    """State-by-node TPM of the rule A' = B, B' = C, C' = NOT A."""
+    states = list(utils.all_states(3))
+    sbs = np.zeros((8, 8))
+    for i, (a, b, c) in enumerate(states):
+        sbs[i, states.index((b, c, 1 - a))] = 1.0
+    return convert.state_by_state2state_by_node(sbs)
+
+
+@pytest.mark.parametrize(
+    "state",
+    [(0, 1, 1), [0, 1, 1], np.array([0, 1, 1]), np.array([[0, 1, 1]])[0]],
+    ids=["tuple", "list", "ndarray", "row of a 2-D array"],
+)
+def test_state_by_node_form_accepts_any_state_sequence(state):
+    """A list or array state must select one row of the binary state-by-node
+    form, not be read as a NumPy advanced index."""
+    from pyphi.dynamics import most_probable_next_state
+    from pyphi.dynamics import settle
+
+    tpm = _shift_register_tpm()
+    assert most_probable_next_state(tpm, state) == (1, 1, 1)
+    path = simulate(tpm, state, timesteps=3, seed=0)
+    assert path == [(0, 1, 1), (1, 1, 1), (1, 1, 0)]
+    assert all(type(x) is int for s in path for x in s)
+    # The rule has no fixed point; settle must walk the cycle, not crash on
+    # the state's type.
+    with pytest.raises(NonConvergenceError, match="cycle"):
+        settle(tpm, state)
+
+
+# -- State-by-state rows ----------------------------------------------------------
+
+
+def _ternary_frame(rows):
+    labels = pd.Index([(0,), (1,), (2,)])
+    return pd.DataFrame(rows, index=labels, columns=labels)
+
+
+def test_state_by_state_row_total_below_one_never_enters_impossible_state():
+    """A row is sampled in proportion to its entries: the mass missing from a
+    row that sums to 0.5 must not be assigned to the last column."""
+    tpm = _ternary_frame([[0.25, 0.25, 0.0]] * 3)
+    path = simulate(tpm, (0,), timesteps=20_000, seed=0)
+    counts = {state: path.count(state) for state in set(path)}
+    assert (2,) not in counts
+    assert abs(counts[(0,)] / len(path) - 0.5) < 0.02
+
+
+def test_state_by_state_row_total_above_one_reaches_every_positive_state():
+    tpm = _ternary_frame([[1.0, 0.5, 0.5]] * 3)
+    path = simulate(tpm, (0,), timesteps=20_000, seed=0)
+    shares = [path.count((k,)) / len(path) for k in range(3)]
+    assert np.allclose(shares, [0.5, 0.25, 0.25], atol=0.02)
+
+
+class _FixedDraw:
+    """Stand-in generator whose uniform draw is a fixed value."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def random(self):
+        return self.value
+
+
+@pytest.mark.parametrize("draw", [0.999999464, np.nextafter(1.0, 0.0)])
+def test_state_by_state_single_precision_rows_never_sample_zero_probability(draw):
+    """Rows normalized in single precision have a cumulative total slightly
+    below 1. A uniform draw in that gap must land on a state with positive
+    probability, not on the last column."""
+    from pyphi.dynamics import _state_by_state_stepper
+
+    n_states = 4096
+    row = np.random.default_rng(0).random(n_states).astype(np.float32)
+    row[-1] = 0.0
+    row /= row.sum()
+    assert float(np.cumsum(row.astype(float))[-1]) != 1.0
+    columns = pd.Index([(k,) for k in range(n_states)])
+    tpm = pd.DataFrame(row[np.newaxis, :], index=pd.Index([(0,)]), columns=columns)
+    step = _state_by_state_stepper(tpm, _FixedDraw(draw))
+    (nxt,) = step((0,))
+    assert row[nxt] > 0
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [[0.0, 0.0, 0.0]] * 3,
+        [[-0.5, 1.5, 0.0]] * 3,
+        [[np.nan, 1.0, 0.0]] * 3,
+        [[np.inf, 1.0, 0.0]] * 3,
+    ],
+    ids=["all zero", "negative", "nan", "inf"],
+)
+def test_state_by_state_rejects_rows_that_cannot_be_sampled(rows):
+    with pytest.raises(ValueError, match="row of a state-by-state TPM"):
+        simulate(_ternary_frame(rows), (0,), timesteps=5, seed=0)
+
+
+def test_explicit_alphabet_rejects_all_zero_distribution():
+    joint = np.zeros((3, 1, 3))
+    joint[0, 0, 1] = 1.0
+    joint[1, 0, 1] = 1.0  # unit state 2 has an all-zero next-state distribution
+    with pytest.raises(ValueError, match="explicit-alphabet TPM"):
+        simulate(joint, (0,), timesteps=3, seed=0)
+
+
+def test_explicit_alphabet_unnormalized_distribution_sampled_proportionally():
+    joint = np.zeros((3, 1, 3))
+    joint[..., 0, :] = [1.0, 0.5, 0.5]  # total 2
+    path = simulate(joint, (0,), timesteps=20_000, seed=0)
+    shares = [path.count((k,)) / len(path) for k in range(3)]
+    assert np.allclose(shares, [0.5, 0.25, 0.25], atol=0.02)
+
+
+# -- mean_dynamics clamps ---------------------------------------------------------
+
+
+def test_mean_dynamics_accepts_clamp_none():
+    tpm = np.ones((2, 2, 2))
+    without = mean_dynamics(tpm, repetitions=2, timesteps=3, seed=0)
+    with_none = mean_dynamics(tpm, repetitions=2, timesteps=3, seed=0, clamp=None)
+    assert np.array_equal(without, with_none)
+    assert np.allclose(without, [[0.5, 0.5], [1.0, 1.0], [1.0, 1.0]])
+
+
+def test_mean_dynamics_mapping_clamp():
+    mean = mean_dynamics(
+        np.ones((2, 2, 2)), repetitions=2, timesteps=3, seed=0, clamp={0: 0}
+    )
+    assert np.allclose(mean, [[0.0, 0.5], [0.0, 1.0], [0.0, 1.0]])
+
+
+def test_mean_dynamics_rejects_per_step_clamps_and_dataframes():
+    tpm = np.ones((2, 2, 2))
+    with pytest.raises(TypeError, match="per-step schedule"):
+        mean_dynamics(tpm, repetitions=1, timesteps=2, seed=0, clamp=[{}, {}])
+    with pytest.raises(TypeError, match="DataFrame"):
+        mean_dynamics(_ternary_frame([[1.0, 0.0, 0.0]] * 3), repetitions=1, seed=0)

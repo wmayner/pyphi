@@ -48,17 +48,24 @@ def noisy_copy_system():
 
 
 def test_raw_sia_requires_explicit_system_measure(noisy_copy_system):
-    """The cap-regression bug shape now raises TypeError.
+    """The cap-regression bug shape is doubly impossible.
 
-    Setting ``mechanism_phi_measure`` to ``INTRINSIC_INFORMATION`` and
-    calling raw ``sia()`` used to silently miss the Eq. 23 cap. After
-    the refactor, ``sia()`` requires ``system_measure`` as an explicit
-    keyword argument, so the same call now fails loudly.
+    1. Setting ``mechanism_phi_measure="INTRINSIC_INFORMATION"`` is now
+       rejected directly at configuration time with ``ConfigurationError``
+       (``INTRINSIC_INFORMATION`` is a system/specification measure, not a
+       mechanism φ measure).
+    2. Raw module-level ``sia()`` requires ``system_measure`` as an explicit
+       keyword argument and raises ``TypeError`` if omitted.
     """
+    from pyphi.conf import ConfigurationError
+
     with (
+        pytest.raises(ConfigurationError, match="mechanism_phi_measure"),
         config.override(mechanism_phi_measure="INTRINSIC_INFORMATION"),
-        pytest.raises(TypeError, match="system_measure"),
     ):
+        pass
+
+    with pytest.raises(TypeError, match="system_measure"):
         sia(noisy_copy_system)
 
 

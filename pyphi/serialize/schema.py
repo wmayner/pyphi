@@ -602,6 +602,10 @@ class PhiPosteriorSchema(msgspec.Struct, frozen=True, tag="phi_posterior"):
     screen_margin: float | None = None
     screened: bool = False
     reference_margins: dict[str, float | None] | None = None
+    complex_phi_samples: bytes | None = None
+    reference_complex: tuple[int, ...] | None = None
+    mean_margins: dict[str, float | None] | None = None
+    config: dict[str, Any] | None = None
 
 
 # --- Batch-run results --------------------------------------------------------

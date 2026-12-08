@@ -185,13 +185,84 @@ def _map_aligned(indices, aligned, mapping):
     return tuple(i for i, _ in pairs), tuple(s for _, s in pairs)
 
 
-def _distinction_record(distinction, mapping, precision):
+class StructureSignature:
+    """The value of a cause-effect structure under a node-index mapping.
+
+    Two signatures are equal when their discrete records are identical and
+    their φ values, listed in the order the records fix, are pairwise equal
+    up to ``config.numerics.precision`` (:func:`pyphi.numerics.eq`).
+
+    Parameters
+    ----------
+    records : tuple
+        The discrete content of the structure in canonical order: each
+        distinction's mechanism, mechanism state, and cause and effect
+        purviews with their specified states, then each relation's relata
+        mechanisms (or, for relations that cannot be enumerated, their
+        number).
+    phis : tuple[float, ...]
+        The φ values that belong to ``records``, in the same order.
+
+    Notes
+    -----
+    φ values are compared with a tolerance, not rounded to a grid. Rounding
+    to ``precision`` decimal places separates two values that straddle a
+    rounding boundary however close they are (0.12345678901235 − 3e-16 and
+    0.12345678901235 + 3e-16 round to different 13-digit values), so two
+    structures that differ only by floating-point error could compare
+    unequal. Comparing each pair of corresponding values directly has no
+    such boundary.
+
+    The hash covers ``records`` only, so signatures that compare equal hash
+    equal. Tolerance equality is not transitive, so equality of signatures
+    is not either.
+    """
+
+    __slots__ = ("phis", "records")
+
+    def __init__(self, records: tuple, phis: tuple[float, ...]) -> None:
+        self.records = records
+        self.phis = phis
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, StructureSignature):
+            return NotImplemented
+        return (
+            self.records == other.records
+            and len(self.phis) == len(other.phis)
+            and _all_close(self.phis, other.phis)
+        )
+
+    def __hash__(self) -> int:
+        return hash(self.records)
+
+    def __repr__(self) -> str:
+        return f"StructureSignature(records={self.records!r}, phis={self.phis!r})"
+
+
+def _all_close(values1, values2) -> bool:
+    """Whether two equally long sequences are pairwise equal up to
+    ``config.numerics.precision``."""
+    from pyphi import numerics
+
+    return all(numerics.eq(a, b) for a, b in zip(values1, values2, strict=True))
+
+
+def _distinction_record(distinction, mapping):
+    """Return ``(record, phis)`` for one distinction under ``mapping``.
+
+    ``record`` is the discrete content (mapped mechanism, mechanism state,
+    and each direction's purview with its specified state); ``phis`` is the
+    distinction's φ followed by the φ of each direction that has a
+    specified state.
+    """
     from pyphi.direction import Direction
 
     mechanism, mechanism_state = _map_aligned(
         distinction.mechanism, distinction.mechanism_state, mapping
     )
-    record = [mechanism, mechanism_state, round(float(distinction.phi), precision)]
+    record = [mechanism, mechanism_state]
+    phis = [float(distinction.phi)]
     for direction in Direction.both():
         mice = distinction.mice(direction)
         spec = mice.specified_state
@@ -199,8 +270,9 @@ def _distinction_record(distinction, mapping, precision):
             record.append((tuple(sorted(mapping[i] for i in mice.purview)),))
         else:
             purview, state = _map_aligned(spec.purview, spec.state, mapping)
-            record.append((purview, state, round(float(mice.phi), precision)))
-    return tuple(record)
+            record.append((purview, state))
+            phis.append(float(mice.phi))
+    return tuple(record), tuple(phis)
 
 
 def _structure_node_indices(ces):
@@ -212,55 +284,102 @@ def _structure_node_indices(ces):
     return indices
 
 
-def structure_signature(ces, mapping=None):
-    """A canonical, order-independent value key for a cause-effect structure
-    under a node-index mapping.
+def structure_signature(ces, mapping=None) -> StructureSignature:
+    """Return the order-independent value of a cause-effect structure under
+    a node-index mapping.
 
-    Covers each distinction's mechanism, mechanism state, cause/effect
-    purviews with their specified states, and φ values (rounded to
-    :func:`_round_digits` places), plus each relation's relata mechanisms
-    and φ. Repertoires and partitions are not included. When the relation
-    set is not enumerable (analytical), its rounded aggregates stand in for
-    the per-relation records.
+    Parameters
+    ----------
+    ces : CauseEffectStructure
+        The structure.
+    mapping : dict[int, int], optional
+        Maps each node index of the structure to the index it is compared
+        under. Defaults to the identity.
+
+    Returns
+    -------
+    StructureSignature
+        Each distinction's mechanism, mechanism state, cause and effect
+        purviews with their specified states, and φ values, plus each
+        relation's relata mechanisms and φ. Repertoires and partitions are
+        not included. When the relations cannot be enumerated (analytical
+        relations), their number and Σφ_r stand in for the per-relation
+        records.
+
+    Notes
+    -----
+    The order of the records is fixed by their discrete content alone:
+    distinctions by mapped mechanism, relations by their mapped relata.
+    φ breaks the order only between records with identical discrete
+    content, so corresponding φ values of two structures that are equal up
+    to floating-point error occupy the same positions.
     """
-    precision = _round_digits()
     if mapping is None:
         mapping = {i: i for i in _structure_node_indices(ces)}
-    distinction_records = tuple(
-        sorted(_distinction_record(d, mapping, precision) for d in ces.distinctions)
+    distinction_entries = sorted(
+        _distinction_record(d, mapping) for d in ces.distinctions
     )
     try:
-        relation_records = tuple(
-            # Canonicalizes relation records for the structure signature; φ is
-            # rounded to a fixed resolution and ordered, not selected on.
-            # numerics: exact — canonical ordering, not a selection.
-            sorted(
-                (
-                    tuple(
-                        sorted(
-                            tuple(sorted(mapping[i] for i in mechanism))
-                            for mechanism in relation.mechanisms
-                        )
-                    ),
-                    round(float(relation.phi), precision),
-                )
-                for relation in ces.relations
+        # Canonicalizes relation records for the structure signature; φ only
+        # orders relations with identical relata and is not selected on.
+        # numerics: exact — canonical ordering, not a selection.
+        relation_entries = sorted(
+            (
+                tuple(
+                    sorted(
+                        tuple(sorted(mapping[i] for i in mechanism))
+                        for mechanism in relation.mechanisms
+                    )
+                ),
+                (float(relation.phi),),
             )
+            for relation in ces.relations
         )
     except TypeError:  # analytical relations are not enumerable
-        relation_records = (
-            round(float(ces.relations.sum_phi()), precision),
-            ces.relations.num_relations(),
-        )
-    return (distinction_records, relation_records)
+        relation_entries = [
+            (
+                ("analytical", ces.relations.num_relations()),
+                (float(ces.relations.sum_phi()),),
+            )
+        ]
+    records = (
+        tuple(record for record, _ in distinction_entries),
+        tuple(record for record, _ in relation_entries),
+    )
+    phis = tuple(
+        phi
+        for entries in (distinction_entries, relation_entries)
+        for _, entry_phis in entries
+        for phi in entry_phis
+    )
+    return StructureSignature(records, phis)
 
 
 def are_structures_isomorphic(ces1, ces2) -> bool:
     """Whether two cause-effect structures are equal up to a bijection of
-    their node indices, at the resolution of :func:`structure_signature`.
+    their node indices.
 
-    Exact search over index bijections, with cheap invariant pruning first.
-    Factorial in the number of units.
+    Parameters
+    ----------
+    ces1, ces2 : CauseEffectStructure
+        The structures to compare.
+
+    Returns
+    -------
+    bool
+        Whether some bijection of node indices makes the
+        :func:`structure_signature` of ``ces1`` equal to that of ``ces2``:
+        identical discrete content, and φ values equal up to
+        ``config.numerics.precision``.
+
+    Notes
+    -----
+    Exact search over index bijections, factorial in the number of units,
+    after two inexpensive necessary conditions: equal numbers of units and
+    of distinctions, and distinction φ values that agree when both lists
+    are sorted. Two lists of numbers can be matched one-to-one within a
+    tolerance exactly when their sorted orders match within it, so the
+    sorted comparison rejects no isomorphic pair.
     """
     indices1 = _structure_node_indices(ces1)
     indices2 = _structure_node_indices(ces2)
@@ -268,14 +387,13 @@ def are_structures_isomorphic(ces1, ces2) -> bool:
         return False
     if len(ces1.distinctions) != len(ces2.distinctions):
         return False
-    # Builds the rounded-φ isomorphism signature; the two sorted multisets are
-    # compared for equality, not used to select a winner.
-    precision = _round_digits()
-    # numerics: exact — signature multiset, not a selection.
-    phis1 = sorted(round(float(d.phi), precision) for d in ces1.distinctions)
-    # numerics: exact — signature multiset, not a selection.
-    phis2 = sorted(round(float(d.phi), precision) for d in ces2.distinctions)
-    if phis1 != phis2:
+    # The two sorted multisets of distinction φ are compared for equality up
+    # to tolerance, not used to select a winner.
+    # numerics: exact — canonical ordering, not a selection.
+    phis1 = sorted(float(d.phi) for d in ces1.distinctions)
+    # numerics: exact — canonical ordering, not a selection.
+    phis2 = sorted(float(d.phi) for d in ces2.distinctions)
+    if not _all_close(phis1, phis2):
         return False
     target = structure_signature(ces2)
     for permuted in permutations(indices2):

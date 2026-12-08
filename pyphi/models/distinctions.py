@@ -377,7 +377,7 @@ def _congruent_reading_options(
 def _resolve_congruence_jointly(
     distinctions: Sequence, system_state: SystemStateSpecification
 ) -> list:
-    """Select each distinction's reading per the S1 Composition appeal.
+    """Select each distinction's reading by the Composition appeal.
 
     Ties in φ_d (and thus in the cause-effect state of a distinction) "may
     be resolved at the level of the cause-effect structure, by selecting
@@ -388,6 +388,39 @@ def _resolve_congruence_jointly(
     distinctions' congruent (cause, effect) pairs, scored by the
     analytical Σφ_r of the resulting structure (Σφ_d is invariant across
     readings). Residual Φ-ties resolve by the Determinism convention.
+
+    Parameters
+    ----------
+    distinctions : Sequence
+        The distinctions whose readings are to be resolved.
+    system_state : SystemStateSpecification
+        The system's specified cause and effect states, against which
+        congruence is judged.
+
+    Returns
+    -------
+    list
+        One distinction per input distinction that has a congruent reading
+        in both directions, in the order of ``distinctions``.
+
+    Notes
+    -----
+    The selection does not depend on the order in which ``distinctions``
+    is listed. Candidates are formed, scored and keyed with the
+    distinctions sorted by mechanism (by size, then lexicographically), so
+    the same joint reading always has the same score and the same
+    lexicographic key. The tied family is every joint reading whose score
+    is within ``config.numerics.precision`` of the exact maximum
+    (:func:`pyphi.resolve_ties._tied_with_extremum`), and the winner is the
+    member with the smallest key. Anchoring the family on the exact maximum
+    guarantees that the selected structure's Σφ_r is within tolerance of
+    the maximum, which a family anchored on the first score encountered
+    does not.
+
+    Above :data:`_JOINT_READING_BOUND` joint readings the search is a
+    single greedy pass over the distinctions in the same canonical order,
+    with the same rule applied to each distinction's readings in turn; the
+    result is canonical but need not attain the maximum.
     """
     import itertools
     import math
@@ -403,27 +436,40 @@ def _resolve_congruence_jointly(
     if not entries:
         return []
 
-    def build(choice_list: list) -> list:
+    def build(choice_list: list, order: Sequence[int] | None = None) -> list:
+        indices = range(len(entries)) if order is None else order
         return [
-            type(distinction)(
-                mechanism=distinction.mechanism, cause=cause, effect=effect
+            type(entries[i][0])(
+                mechanism=entries[i][0].mechanism,
+                cause=choice_list[i][0],
+                effect=choice_list[i][1],
             )
-            for (distinction, _), (cause, effect) in zip(
-                entries, choice_list, strict=True
-            )
+            for i in indices
         ]
 
     choices = [pairs[0] for _, pairs in entries]
-    variable = [i for i, (_, pairs) in enumerate(entries) if len(pairs) > 1]
+
+    # The canonical order of the distinctions: by mechanism size, then
+    # lexicographically (position breaks a tie between equal mechanisms).
+    def mechanism_key(i: int) -> tuple:
+        mechanism = tuple(entries[i][0].mechanism)
+        return (len(mechanism), mechanism, i)
+
+    canonical = sorted(range(len(entries)), key=mechanism_key)
+    variable = [i for i in canonical if len(entries[i][1]) > 1]
     if not variable:
         return build(choices)
 
-    from pyphi import numerics
     from pyphi.relations import AnalyticalRelations
+    from pyphi.resolve_ties import _tied_with_extremum
 
     def score(choice_list: list) -> float:
-        resolved = ResolvedDistinctions(build(choice_list))
+        resolved = ResolvedDistinctions(build(choice_list, canonical))
         return float(AnalyticalRelations(resolved).sum_phi())
+
+    def pair_key(pair: tuple) -> tuple:
+        cause, effect = pair
+        return (_reading_key(cause), _reading_key(effect))
 
     n_combos = math.prod(len(entries[i][1]) for i in variable)
     if n_combos > _JOINT_READING_BOUND:
@@ -437,38 +483,29 @@ def _resolve_congruence_jointly(
             stacklevel=4,
         )
         for i in variable:
-            best_pair, best_score = None, None
-            for pair in entries[i][1]:
+            pairs = entries[i][1]
+            values = []
+            for pair in pairs:
                 candidate = list(choices)
                 candidate[i] = pair
-                value = score(candidate)
-                # numerics: tolerant — selection among readings.
-                if best_score is None or (
-                    value > best_score and not numerics.eq(value, best_score)
-                ):
-                    best_pair, best_score = pair, value
-            choices[i] = best_pair
+                values.append(score(candidate))
+            # numerics: tolerant — selection among readings.
+            tied_pairs = _tied_with_extremum(pairs, values, max(values))
+            choices[i] = min(tied_pairs, key=pair_key)
         return build(choices)
 
     def combo_key(combo: tuple) -> tuple:
-        return tuple(
-            (_reading_key(cause), _reading_key(effect)) for cause, effect in combo
-        )
+        return tuple(pair_key(pair) for pair in combo)
 
-    best_score = None
-    tied: list[tuple] = []
-    for combo in itertools.product(*(entries[i][1] for i in variable)):
+    combos = list(itertools.product(*(entries[i][1] for i in variable)))
+    scores = []
+    for combo in combos:
         candidate = list(choices)
         for i, pair in zip(variable, combo, strict=True):
             candidate[i] = pair
-        value = score(candidate)
-        # numerics: tolerant — Φ-tier membership is a selection.
-        if best_score is None or (
-            value > best_score and not numerics.eq(value, best_score)
-        ):
-            best_score, tied = value, [combo]
-        elif numerics.eq(value, best_score):
-            tied.append(combo)
+        scores.append(score(candidate))
+    # numerics: tolerant — Φ-tier membership is a selection.
+    tied = _tied_with_extremum(combos, scores, max(scores))
     winner = min(tied, key=combo_key)
     for i, pair in zip(variable, winner, strict=True):
         choices[i] = pair

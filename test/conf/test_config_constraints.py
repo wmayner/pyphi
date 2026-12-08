@@ -181,9 +181,17 @@ class TestNoStateCorruption:
             config.install_snapshot(before)
 
 
+def _mechanism_measures(version: str) -> frozenset[str]:
+    """The measures a version accepts for mechanisms: its declared mechanism
+    set, or every measure it defines when it declares none."""
+    formalism = FORMALISM_REGISTRY[version]
+    declared = getattr(formalism, "compatible_mechanism_measures", None)
+    return frozenset(formalism.compatible_measures if declared is None else declared)
+
+
 class TestEnumerationConsistency:
     """Every (version, mechanism measure) pair is classified consistently with
-    the version's ``compatible_measures`` set."""
+    the version's set of mechanism measures."""
 
     @pytest.mark.parametrize("version", ["IIT_3_0", "IIT_4_0_2023", "IIT_4_0_2026"])
     def test_every_compatible_mechanism_measure_passes(self, version: str) -> None:
@@ -191,7 +199,8 @@ class TestEnumerationConsistency:
         # formalism accepts (otherwise IIT 3.0 + the default 4.0 scheme is itself a
         # rejected combination, unrelated to the measure under test).
         preset = getattr(presets, _VERSION_PRESETS[version])
-        compatible = FORMALISM_REGISTRY[version].compatible_measures
+        compatible = _mechanism_measures(version)
+        assert compatible
         for measure in compatible:
             with config.override(**preset, **{"iit.mechanism_phi_measure": measure}):
                 assert config.formalism.iit.mechanism_phi_measure == measure
@@ -218,6 +227,80 @@ class TestEnumerationConsistency:
             ),
         ):
             pass
+
+
+class TestIntrinsicInformationIsNotAMechanismMeasure:
+    """``INTRINSIC_INFORMATION`` takes the minimum of the difference a
+    partition makes and the intrinsic differentiation. That minimum is the
+    requirement on φₛ (Mayner et al. 2026, Eq. 23) and is not defined for a
+    mechanism over a purview, so IIT 4.0 accepts the name as a system measure
+    and a specification measure but not as a mechanism measure."""
+
+    @pytest.mark.parametrize("version", _FOUR_OH)
+    def test_formalism_declares_separate_measure_sets(self, version: str) -> None:
+        formalism = FORMALISM_REGISTRY[version]
+        assert formalism.compatible_mechanism_measures == frozenset(
+            {"GENERALIZED_INTRINSIC_DIFFERENCE"}
+        )
+        assert formalism.compatible_system_measures == frozenset(
+            {"GENERALIZED_INTRINSIC_DIFFERENCE", "INTRINSIC_INFORMATION"}
+        )
+        assert formalism.compatible_measures == (
+            formalism.compatible_mechanism_measures
+            | formalism.compatible_system_measures
+        )
+        assert "INTRINSIC_INFORMATION" in formalism.compatible_specification_measures
+
+    @pytest.mark.parametrize("version", _FOUR_OH)
+    def test_rejected_as_mechanism_measure(self, version: str) -> None:
+        preset = getattr(presets, _VERSION_PRESETS[version])
+        with (
+            pytest.raises(ConfigurationError) as excinfo,
+            config.override(
+                **preset, **{"iit.mechanism_phi_measure": "INTRINSIC_INFORMATION"}
+            ),
+        ):
+            pass
+        message = str(excinfo.value)
+        assert "mechanism_phi_measure='INTRINSIC_INFORMATION'" in message
+        assert "not a mechanism measure" in message
+        assert "GENERALIZED_INTRINSIC_DIFFERENCE" in message
+        # The message says where the name is still valid.
+        assert "system_phi_measure" in message
+        assert "specification_measure" in message
+
+    def test_rejected_on_plain_assignment(self) -> None:
+        before = config.formalism.iit.mechanism_phi_measure
+        with pytest.raises(ConfigurationError, match="not a mechanism measure"):
+            config.mechanism_phi_measure = "INTRINSIC_INFORMATION"
+        # A rejected write leaves the configuration unchanged.
+        assert config.formalism.iit.mechanism_phi_measure == before
+
+    def test_still_valid_as_system_measure(self) -> None:
+        with config.override(**presets.iit4_2026):
+            assert config.formalism.iit.system_phi_measure == "INTRINSIC_INFORMATION"
+
+    @pytest.mark.parametrize("version", _FOUR_OH)
+    def test_still_valid_as_specification_measure(self, version: str) -> None:
+        preset = getattr(presets, _VERSION_PRESETS[version])
+        with config.override(
+            **preset, **{"iit.specification_measure": "INTRINSIC_INFORMATION"}
+        ):
+            assert config.formalism.iit.specification_measure == "INTRINSIC_INFORMATION"
+
+    def test_iit3_message_is_the_version_message(self) -> None:
+        # IIT 3.0 does not define the measure at all, which is a different
+        # error from a measure defined for the other role.
+        with (
+            pytest.raises(ConfigurationError) as excinfo,
+            config.override(
+                **presets.iit3, **{"iit.mechanism_phi_measure": "INTRINSIC_INFORMATION"}
+            ),
+        ):
+            pass
+        assert "is not compatible with formalism.iit.version='IIT_3_0'" in str(
+            excinfo.value
+        )
 
 
 class TestSystemSchemeSingleSourceOfTruth:

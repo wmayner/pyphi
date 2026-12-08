@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.exceptions import ConditionallyDependentError
 from pyphi.timescale import dense_time
 from pyphi.timescale import run_cm
@@ -27,10 +28,31 @@ def test_sparse_time_matches_dense():
     assert np.allclose(sparse_time(m, 2), dense_time(m, 2))
 
 
-def test_run_cm_powers_and_clamps_to_one():
-    cm = np.array([[1, 1], [1, 1]])
-    # cm^2 = [[2,2],[2,2]]; values > 1 are clamped back to 1.
-    assert np.array_equal(run_cm(cm, 2), np.array([[1, 1], [1, 1]]))
+@pytest.mark.parametrize("steps", [2, 64, np.int64(100)])
+def test_run_cm_tracks_reachability_without_path_count_overflow(steps):
+    cm = np.array([[1, 1], [1, 1]], dtype=np.int64)
+    np.testing.assert_array_equal(run_cm(cm, steps), cm)
+
+
+@pytest.mark.parametrize("steps", [-1, 1.5, 2.0, True])
+def test_run_cm_rejects_invalid_steps(steps):
+    with pytest.raises(ValueError, match="nonnegative integer"):
+        run_cm(np.eye(2), steps)
+
+
+def test_run_cm_tracks_paths_of_exact_length():
+    directed_cycle = np.roll(np.eye(3, dtype=int), 1, axis=1)
+    np.testing.assert_array_equal(run_cm(directed_cycle, 0), np.eye(3))
+    np.testing.assert_array_equal(run_cm(directed_cycle, 64), directed_cycle)
+
+
+@pytest.mark.parametrize("factored", [False, True])
+def test_run_tpm_rejects_ternary_tpm(factored):
+    tpm = np.eye(3)
+    if factored:
+        tpm = FactoredTPM((tpm,))
+    with pytest.raises(ValueError, match="binary state-by-node TPM"):
+        run_tpm(tpm, 2)
 
 
 def test_run_tpm_one_step_is_identity_roundtrip():

@@ -93,6 +93,57 @@ def test_from_networkx_under_specified_topology_rejected():
         Substrate.from_networkx(empty, tpm)
 
 
+def _copy_pair_tpm():
+    """State-by-node TPM of two units that copy each other (edges 0->1, 1->0)."""
+    return np.array([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]])
+
+
+@pytest.mark.parametrize("weight", [1.0, 0.5, 0.99, 2.0, 3, -1.0, -0.4, 0.0])
+def test_from_networkx_ignores_edge_weights(weight):
+    """Connectivity is the graph's adjacency: an edge is a connection whatever
+    its ``weight`` attribute, including weights that truncate to 0 as integers
+    and weights that are not 0 or 1."""
+    import networkx as nx
+
+    g = nx.DiGraph()
+    g.add_nodes_from([0, 1])
+    g.add_edge(0, 1, weight=weight)
+    g.add_edge(1, 0, weight=weight)
+    sub = Substrate.from_networkx(g, _copy_pair_tpm())
+    assert np.array_equal(np.asarray(sub.cm), [[0, 1], [1, 0]])
+    assert np.asarray(sub.cm).dtype.kind == "i"
+
+
+def test_from_networkx_real_valued_coupling_matrix_graph():
+    """A graph built by ``nx.from_numpy_array`` from a real-valued coupling
+    matrix carries a ``weight`` on every edge; the substrate rebuilt from it
+    has the TPM-inferred adjacency and equals the reference substrate."""
+    import networkx as nx
+
+    weights = np.array([[0.0, 1.0, 0.5], [1.0, 0.0, 1.0], [0.5, 1.0, 0.0]])
+    reference = pyphi.substrate_generator.build_substrate(
+        "ising", weights, temperature=0.5
+    )
+    g = nx.from_numpy_array(weights, create_using=nx.DiGraph)
+    rebuilt = Substrate.from_networkx(g, reference.joint_tpm())
+    inferred = np.asarray(reference.factored_tpm.infer_cm(), dtype=int)
+    assert np.array_equal(inferred, (weights != 0).astype(int))
+    assert np.array_equal(np.asarray(rebuilt.cm), inferred)
+    assert np.allclose(rebuilt.joint_tpm(), reference.joint_tpm())
+
+
+def test_from_networkx_multigraph_parallel_edges_count_once():
+    import networkx as nx
+
+    g = nx.MultiDiGraph()
+    g.add_nodes_from([0, 1])
+    g.add_edge(0, 1)
+    g.add_edge(0, 1)
+    g.add_edge(1, 0)
+    sub = Substrate.from_networkx(g, _copy_pair_tpm())
+    assert np.array_equal(np.asarray(sub.cm), [[0, 1], [1, 0]])
+
+
 def test_system_to_networkx_node_attributes():
     system = pyphi.examples.basic_system()
     g = system.to_networkx()

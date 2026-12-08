@@ -93,6 +93,34 @@ def test_consistency_guard_rejects_wrong_state():
         Perception(ces=ces, triggered_tpm=ttpm, stimulus=stimulus)
 
 
+def test_consistency_guard_accepts_any_tied_triggered_state():
+    from types import SimpleNamespace
+
+    from pyphi.labels import NodeLabels
+    from pyphi.matching.triggered_tpm import TriggeredTPM
+
+    # States (1, 0) and (0, 1) of the system are tied up to rounding.
+    low = 0.4
+    high = np.nextafter(low, 1.0)
+    row = np.reshape([1.0 - low - high, low, high, 0.0], (2, 2), order="F")
+    ttpm = TriggeredTPM(
+        np.stack([row, row]),
+        sensory_indices=(0,),
+        system_indices=(1, 2),
+        node_labels=NodeLabels(("X", "A", "B"), (0, 1, 2)),
+    )
+
+    def structure_in(state):
+        return SimpleNamespace(
+            sia=SimpleNamespace(node_indices=(1, 2), current_state=state)
+        )
+
+    for state in [(1, 0), (0, 1)]:
+        Perception(ces=structure_in(state), triggered_tpm=ttpm, stimulus=(0,))  # pyright: ignore[reportArgumentType]
+    with pytest.raises(ValueError, match=r"\(1, 0\), \(0, 1\)"):
+        Perception(ces=structure_in((0, 0)), triggered_tpm=ttpm, stimulus=(0,))  # pyright: ignore[reportArgumentType]
+
+
 @pytest.fixture(scope="module")
 def analytical_perception():
     """The same stimulus/system as ``perception``, with analytical relations."""

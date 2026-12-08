@@ -40,8 +40,8 @@ def naka_rushton(element, weights, state, exponent=2.0, threshold=1.0, **kwargs)
 def boolean_function(element, weights, state, on_inputs=(), **kwargs):
     """An arbitrary boolean function of the element's inputs.
 
-    The element is ON exactly when the tuple of its (weighted) input states is
-    one of ``on_inputs``. All weights must be 0 or 1.
+    The element is ON exactly when the tuple of its input states is one of
+    ``on_inputs``. All weights must be 0 or 1.
 
     Parameters
     ----------
@@ -51,9 +51,11 @@ def boolean_function(element, weights, state, on_inputs=(), **kwargs):
         The weight matrix (entries restricted to 0 or 1).
     state : numpy.ndarray
         The state of the substrate.
-    on_inputs : tuple of tuple, optional
-        The input patterns for which the element is ON. All patterns must have
-        the same length, which must equal the number of nonzero input weights.
+    on_inputs : Iterable[Sequence[int]], optional
+        The input patterns for which the element is ON, each a tuple or a
+        list. All patterns must have the same length, which must equal the
+        number of nonzero input weights. With no patterns (the default) the
+        element is always OFF.
 
     Returns
     -------
@@ -67,20 +69,27 @@ def boolean_function(element, weights, state, on_inputs=(), **kwargs):
     ValueError
         If the ``on_inputs`` patterns differ in length, or their length does not
         match the number of nonzero input weights.
+
+    Notes
+    -----
+    A pattern lists the states of the element's inputs in the order given by
+    :func:`~pyphi.substrate_generator.utils.inputs`: by unit index starting
+    from the element's own index and wrapping around past the last unit. For
+    element 1 of three units with inputs 0 and 2, a pattern is
+    ``(state[2], state[0])``.
     """
     if np.any((weights != 1) & (weights != 0)):
         raise NotImplementedError("weights must be 0 or 1")
-    if len(set(map(len, on_inputs))) != 1:
+    patterns = [tuple(pattern) for pattern in on_inputs]
+    if len(set(map(len, patterns))) > 1:
         raise ValueError("on_inputs must all be the same length")
 
     inputs = tuple(utils.weighted_inputs(element, weights, state))
 
-    # Get the length of the first on_input, or use len(inputs) if on_inputs is empty
-    first_on_input = next(iter(on_inputs), inputs)
-    if len(inputs) != len(first_on_input):
+    if patterns and len(inputs) != len(patterns[0]):
         raise ValueError("nonzero input weights and on_input lengths must match")
 
-    return inputs in on_inputs
+    return inputs in patterns
 
 
 def gauss(x, mu, sigma):

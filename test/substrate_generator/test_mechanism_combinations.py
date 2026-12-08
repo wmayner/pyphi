@@ -30,9 +30,47 @@ def test_serial_is_one_minus_product_of_complements():
 def test_first_necessary_boosts_only_above_half():
     # Primary <= 0.5: returned unchanged.
     assert C.first_necessary([0.3, 0.9]) == 0.3
-    # Primary > 0.5: boosted toward 1 (more when the others are inactive).
-    boosted = C.first_necessary([0.8, 0.0])
-    assert 0.8 < boosted <= 1.0
+    # Primary > 0.5: boosted toward 1, more the more active the others are.
+    boosts = [C.first_necessary([0.8, other]) for other in (0.0, 0.5, 1.0)]
+    assert 0.8 < boosts[0] < boosts[1] < boosts[2] <= 1.0
+    assert boosts[1] == pytest.approx(0.9)  # σ(0) = 1/2 of the maximal boost
+
+
+def test_first_necessary_boost_saturates_without_overflow():
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert C.first_necessary([0.8, 0.0], steepness=1e6) == 0.8
+        assert C.first_necessary([0.8, 1.0], steepness=1e6) == 1.0
+
+
+@pytest.mark.parametrize("p", [0.0, 0.01, 0.1, 0.2, 0.3, 0.4, 0.45])
+def test_selective_tie_goes_to_the_first_listed(p):
+    """``p`` and ``1 − p`` are equally far from 0.5. In floating point the two
+    distances can differ in the last bit (0.2 and 0.8, 0.3 and 0.7), so the
+    winner must be decided by listing order, not by rounding."""
+    q = 1.0 - p
+    assert C.selective([p, q]) == p
+    assert C.selective([q, p]) == q
+
+
+def test_selective_tie_uses_the_configured_precision():
+    from pyphi import config
+
+    # The distances differ by 5e-14: a tie at the default precision of 13,
+    # and a strict maximum at precision 15.
+    probs = [0.9, 0.1 - 5e-14]
+    assert C.selective(probs) == 0.9
+    with config.override(precision=15):
+        assert C.selective(probs) == probs[1]
+
+
+def test_selective_saturated_resonator_with_corrector_is_decided_by_order():
+    """A saturated resonator (exactly 1) and a mismatch corrector that returns
+    exactly 0 are equally decisive; the first listed wins."""
+    assert C.selective([1.0, 0.0]) == 1.0
+    assert C.selective([0.0, 1.0]) == 0.0
 
 
 def test_first_necessary_constants_are_parametrized():

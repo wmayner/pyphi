@@ -27,9 +27,9 @@ import numpy as np
 
 from pyphi import exceptions
 from pyphi.core.tpm.factored import FactoredTPM
+from pyphi.macro.tpm import _macro_tpms
 from pyphi.macro.tpm import _normalize_history
 from pyphi.macro.tpm import _validate_units
-from pyphi.macro.tpm import macro_tpms
 from pyphi.macro.units import MacroUnit
 from pyphi.substrate import Substrate
 from pyphi.system import System
@@ -120,9 +120,9 @@ class MacroSystem(System):
         units : sequence of MacroUnit
             The system's macro units (Eq. 19 must hold).
         micro_history : sequence of universe states
-            Universe micro states, oldest first, of length
-            ``max(tau_J)``. A bare state is accepted when every unit has
-            micro grain 1.
+            Observed universe micro states, oldest first. The construction
+            uses the trailing ``max(tau_J)`` entries. A bare state is
+            accepted when every unit has micro grain 1.
         node_labels : optional
             Labels for the macro units. If None, each unit is labelled by
             its micro constituents' labels in ``substrate``, joined (``"A"``
@@ -136,12 +136,14 @@ class MacroSystem(System):
             If ``config.formalism.iit.background_conditioning`` is not
             ``"CAUSAL_MARGINALIZATION"``, the only background convention the
             macro cause TPM is defined for.
+        pyphi.exceptions.TransitionUnreachableError
+            If consecutive states have zero transition probability.
         """
         _require_marginalized_background()
         units = tuple(units)
         _validate_units(substrate, units)
         history = _normalize_history(units, substrate, micro_history)
-        cause_marginal, effect_marginal = macro_tpms(substrate, units, history)
+        cause_marginal, effect_marginal = _macro_tpms(substrate, units, history)
         if node_labels is None:
             node_labels = _micro_labels(substrate, units)
         # A macro unit depends on another only where either TPM varies with

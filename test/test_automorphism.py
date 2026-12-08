@@ -153,9 +153,9 @@ def test_isomorphism_is_reflexive():
 
 
 def test_isomorphism_rounding_follows_config_precision():
-    """Structure-signature equality buckets at config.numerics.precision,
-    not a hardcoded 12 decimals: a 1e-13 perturbation is invisible at
-    precision 12 and visible at precision 14."""
+    """Substrate isomorphism compares TPM entries rounded to
+    config.numerics.precision decimals, not a hardcoded 12: a 1e-13
+    perturbation is invisible at precision 12 and visible at precision 14."""
     import numpy as np
 
     from pyphi.automorphism import are_substrates_isomorphic
@@ -171,3 +171,101 @@ def test_isomorphism_rounding_follows_config_precision():
         assert are_substrates_isomorphic(a, b)
     with config.override(precision=14):
         assert not are_substrates_isomorphic(a, b)
+
+
+# Structure signatures compare φ with a tolerance, not on a rounding grid
+# -----------------------------------------------------------------------------
+
+# Two values 6e-16 apart on either side of a boundary of the 13-decimal grid:
+# they are equal within the default tolerance but round to different values.
+_BOUNDARY = 0.12345678901235
+_BELOW = _BOUNDARY - 3e-16
+_ABOVE = _BOUNDARY + 3e-16
+
+
+def _fake_structure(distinction_phis, relation_phi, nodes=(0, 1)):
+    """A minimal stand-in for a cause-effect structure: one first-order
+    distinction per node and one relation among them, with the given φ."""
+    from types import SimpleNamespace
+
+    def distinction(node, phi):
+        mice = SimpleNamespace(
+            purview=(node,),
+            phi=phi,
+            specified_state=SimpleNamespace(purview=(node,), state=(1,)),
+        )
+        return SimpleNamespace(
+            mechanism=(node,),
+            mechanism_state=(1,),
+            phi=phi,
+            mice=lambda _direction: mice,
+        )
+
+    distinctions = [
+        distinction(node, phi) for node, phi in zip(nodes, distinction_phis, strict=True)
+    ]
+    relation = SimpleNamespace(mechanisms=[(node,) for node in nodes], phi=relation_phi)
+    return SimpleNamespace(
+        distinctions=distinctions,
+        relations=[relation],
+        sia=SimpleNamespace(node_indices=tuple(nodes)),
+    )
+
+
+def test_boundary_values_round_apart_but_are_within_tolerance():
+    # The premise of the tests below.
+    from pyphi import numerics
+    from pyphi.conf import config
+
+    precision = config.numerics.precision
+    assert round(_BELOW, precision) != round(_ABOVE, precision)
+    assert numerics.eq(_BELOW, _ABOVE)
+
+
+def test_structure_signature_equal_across_a_rounding_boundary():
+    low = _fake_structure([_BELOW, 0.5], _BELOW)
+    high = _fake_structure([_ABOVE, 0.5], _ABOVE)
+    signature_low = auto.structure_signature(low)
+    signature_high = auto.structure_signature(high)
+    assert signature_low == signature_high
+    # Equal objects hash equal, so both land in one set or dictionary slot.
+    assert hash(signature_low) == hash(signature_high)
+    assert len({signature_low, signature_high}) == 1
+
+
+def test_structures_isomorphic_across_a_rounding_boundary():
+    low = _fake_structure([_BELOW, 0.5], _BELOW)
+    high = _fake_structure([_ABOVE, 0.5], _ABOVE)
+    assert auto.are_structures_isomorphic(low, high)
+    # ... and under a relabeling of the nodes.
+    swapped = _fake_structure([0.5, _ABOVE], _ABOVE)
+    assert auto.are_structures_isomorphic(low, swapped)
+
+
+def test_structure_signature_still_separates_different_phi():
+    base = _fake_structure([0.25, 0.5], 0.125)
+    different_distinction = _fake_structure([0.25 + 1e-9, 0.5], 0.125)
+    different_relation = _fake_structure([0.25, 0.5], 0.125 + 1e-9)
+    assert auto.structure_signature(base) != auto.structure_signature(
+        different_distinction
+    )
+    assert auto.structure_signature(base) != auto.structure_signature(different_relation)
+    assert not auto.are_structures_isomorphic(base, different_distinction)
+    assert not auto.are_structures_isomorphic(base, different_relation)
+
+
+def test_structure_signature_separates_different_discrete_content():
+    base = _fake_structure([0.25, 0.5], 0.125)
+    other_nodes = _fake_structure([0.25, 0.5], 0.125, nodes=(0, 2))
+    assert auto.structure_signature(base) != auto.structure_signature(other_nodes)
+
+
+def test_structure_signature_follows_config_precision():
+    from pyphi.conf import config
+
+    a = _fake_structure([0.25, 0.5], 0.125)
+    b = _fake_structure([0.25 + 1e-10, 0.5], 0.125)
+    with config.override(precision=6):
+        assert auto.structure_signature(a) == auto.structure_signature(b)
+    with config.override(precision=13):
+        assert auto.structure_signature(a) != auto.structure_signature(b)

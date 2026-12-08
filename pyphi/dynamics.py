@@ -3,6 +3,7 @@
 
 from collections.abc import Iterable
 from collections.abc import Mapping
+from itertools import repeat
 
 import numpy as np
 import pandas as pd
@@ -22,14 +23,60 @@ def mean_dynamics(
 ):
     """Return a sample of the dynamics averaged over all initial states.
 
-    A single generator, ``rng`` or one seeded with ``seed``, is shared across
-    all repetitions, so a given seed reproduces the whole sample. Give at most
-    one of ``seed`` and ``rng``; with neither, the sample is not
-    reproducible. Other keyword arguments are passed to :func:`simulate`.
+    Every state of the unclamped units is used as an initial state, with the
+    clamped units inserted at their clamped values, and each is simulated
+    ``repetitions`` times.
+
+    Parameters
+    ----------
+    tpm : numpy.ndarray
+        A state-by-node multidimensional binary TPM, or an explicit-alphabet
+        TPM of shape ``(*alphabet_sizes, n_units, max_alphabet)``. The
+        state-by-state DataFrame form that :func:`simulate` accepts is not
+        supported here.
+    repetitions : int, optional
+        Number of trajectories simulated from each initial state.
+    seed : int, optional
+        Seed for a new generator.
+    rng : numpy.random.Generator, optional
+        Generator to draw from. A single generator, ``rng`` or one seeded
+        with ``seed``, is shared across all repetitions, so a given seed
+        reproduces the whole sample. Give at most one of ``seed`` and
+        ``rng``; with neither, the sample is not reproducible.
+    **kwargs
+        Passed to :func:`simulate`. ``clamp``, if given, is one mapping
+        applied at every step (or None); a per-step schedule is not
+        supported, because the clamp also determines the set of initial
+        states.
+
+    Returns
+    -------
+    numpy.ndarray
+        The mean state of each unit at each time, of shape
+        ``(timesteps, n_units)``. Row 0 is the mean over the initial states.
+
+    Raises
+    ------
+    TypeError
+        If ``tpm`` is a DataFrame, if ``clamp`` is not a mapping or None, or
+        if both ``rng`` and ``seed`` are given.
     """
+    if isinstance(tpm, pd.DataFrame):
+        raise TypeError(
+            "mean_dynamics does not support the state-by-state DataFrame form; "
+            "pass a state-by-node or explicit-alphabet array"
+        )
     tpm = np.asarray(tpm, dtype=float)
     kwargs["rng"] = _generator(rng, seed)
-    clamp = kwargs.get("clamp", {})
+    clamp = kwargs.get("clamp")
+    if clamp is None:
+        clamp = {}
+    if not isinstance(clamp, Mapping):
+        raise TypeError(
+            "mean_dynamics supports a single clamp mapping applied at every "
+            "step, not a per-step schedule of clamps"
+        )
+    kwargs["clamp"] = clamp
     alphabets = _alphabet_sizes(tpm)
     free = tuple(a for i, a in enumerate(alphabets) if i not in clamp)
     initial_states = [insert_clamp(clamp, state) for state in utils.all_states(free)]
@@ -54,7 +101,7 @@ def _generator(rng: np.random.Generator | None, seed: int | None) -> np.random.G
 
 def simulate(
     tpm: ArrayLike,
-    initial_state: tuple[int, ...] | None = None,
+    initial_state: Iterable[int] | None = None,
     timesteps: int | None = 100,
     clamp: Iterable[Mapping] | Mapping | None = None,
     *,
@@ -70,24 +117,48 @@ def simulate(
         state-by-node multidimensional binary TPM, or an explicit-alphabet
         TPM of shape ``(*alphabet_sizes, n_units, max_alphabet)`` (as
         produced by :meth:`~pyphi.substrate.Substrate.joint_tpm`).
-    initial_state : tuple[int, ...], optional
-        The starting state. If None, each unit is drawn uniformly from its
-        own alphabet.
+    initial_state : Iterable[int], optional
+        The starting state: a tuple, a list, or a one-dimensional array. If
+        None, each unit is drawn uniformly from its own alphabet.
     timesteps : int, optional
-        Number of steps to simulate.
+        Number of states to return when ``clamp`` is a single mapping or
+        None. The initial state is the first of them, so ``timesteps - 1``
+        transitions are sampled, and ``timesteps=0`` returns an empty list.
+        Not used when ``clamp`` is a per-step schedule.
     clamp : Mapping or Iterable[Mapping], optional
-        Units held fixed to a given value, either one mapping applied every
-        step or one mapping per step.
+        Units held fixed to a given value: either one mapping applied at
+        every step, or any iterable (a list, a generator, an iterator) with
+        one mapping per returned state. The first clamp is applied to the
+        initial state, and each later one to the state sampled from the
+        state before it. A per-step schedule determines the length of the
+        trajectory: one state is returned per clamp, an empty schedule
+        returns an empty list, and an unbounded iterator does not terminate.
     rng : numpy.random.Generator, optional
         Generator to draw from.
     seed : int, optional
         Seed for a new generator. Give at most one of ``rng`` and ``seed``;
         if both are None, the trajectory is not reproducible.
 
+    Returns
+    -------
+    list[tuple[int, ...]]
+        The trajectory of states, starting with the (clamped) initial state.
+
     Raises
     ------
     TypeError
         If both ``rng`` and ``seed`` are given.
+    ValueError
+        If ``initial_state`` does not have one entry per unit, if
+        ``timesteps`` is negative, if ``timesteps`` is None while ``clamp``
+        is a single mapping or None, or if a row of the TPM is not a
+        non-negative, finite distribution with a positive total.
+
+    Notes
+    -----
+    A next-state distribution whose total differs from 1 is sampled in
+    proportion to its entries, so a state with probability 0 is never
+    entered.
     """
     rng = _generator(rng, seed)
 
@@ -115,11 +186,15 @@ def simulate(
                 # Draw each unit from its own alphabet.
                 initial_state = tuple(int(rng.integers(a)) for a in alphabets)
 
-    if clamp is None:
-        clamp = {}
+    # A list or array would be read by NumPy as an advanced index selecting
+    # whole rows, so states are always tuples of integers.
+    initial_state = _as_state(initial_state)
 
     if len(initial_state) != N:
         raise ValueError("initial_state must have length equal to the number of units")
+
+    if clamp is None:
+        clamp = {}
 
     if isinstance(clamp, Mapping):
         if timesteps is None:
@@ -128,14 +203,38 @@ def simulate(
                 "clamps; with a single clamp mapping, pass an integer "
                 "number of timesteps"
             )
-        clamps = [clamp] * timesteps
+        if timesteps < 0:
+            raise ValueError(f"timesteps must be non-negative; got {timesteps}")
+        clamps = repeat(clamp, timesteps)
     else:
-        clamps = clamp
+        clamps = iter(clamp)
 
-    states = [apply_clamp(clamps[0], initial_state)]  # pyright: ignore[reportIndexIssue]
-    for current_clamp in clamps[1:]:  # pyright: ignore[reportIndexIssue]
-        states.append(apply_clamp(current_clamp, step(states[-1])))
+    states: list[tuple[int, ...]] = []
+    for current_clamp in clamps:
+        state = step(states[-1]) if states else initial_state
+        states.append(apply_clamp(current_clamp, state))
     return states
+
+
+def _as_state(state) -> tuple[int, ...]:
+    """Return ``state`` as a tuple of Python integers."""
+    return tuple(int(x) for x in state)
+
+
+def _validate_distributions(probabilities, description: str) -> None:
+    """Raise unless every row along the last axis can be sampled from.
+
+    Each row must be finite and non-negative and have a positive total.
+    """
+    if (
+        not np.all(np.isfinite(probabilities))
+        or np.any(probabilities < 0)
+        or np.any(probabilities.sum(axis=-1) <= 0)
+    ):
+        raise ValueError(
+            f"every {description} must be a finite, non-negative vector "
+            "with a positive total"
+        )
 
 
 def _state_by_state_stepper(tpm, rng):
@@ -145,16 +244,33 @@ def _state_by_state_stepper(tpm, rng):
     the next state in ``O(log K)`` via inverse-CDF (``numpy.searchsorted``)
     rather than re-normalizing and drawing per call. Samples the full joint
     next state, so correlations between units at ``t+1`` are preserved.
+
+    The uniform draw is scaled by the row's total, so a row is sampled in
+    proportion to its entries whatever its total (a row normalized in single
+    precision, for example, has a total slightly different from 1). A draw
+    that rounding places past the end of the cumulative row falls on the
+    last column with positive probability, so a state with probability 0 is
+    never returned.
+
+    Raises
+    ------
+    ValueError
+        If a row has a negative or non-finite entry, or a total of zero.
     """
-    cumulative = tpm.to_numpy().cumsum(axis=1)
+    probabilities = np.asarray(tpm.to_numpy(), dtype=float)
+    _validate_distributions(probabilities, "row of a state-by-state TPM")
+    cumulative = probabilities.cumsum(axis=1)
+    totals = cumulative[:, -1]
     labels = list(tpm.columns)
     row_of = {label: i for i, label in enumerate(tpm.index)}
-    last = len(labels) - 1
+    n_columns = probabilities.shape[1]
+    # Index of the last column with positive probability in each row.
+    last_positive = n_columns - 1 - np.argmax(probabilities[:, ::-1] > 0, axis=1)
 
     def step(state):
-        row = cumulative[row_of[state]]
-        j = int(np.searchsorted(row, rng.random(), side="right"))
-        return labels[min(j, last)]
+        i = row_of[state]
+        j = int(np.searchsorted(cumulative[i], rng.random() * totals[i], side="right"))
+        return labels[min(j, int(last_positive[i]))]
 
     return step
 
@@ -191,7 +307,18 @@ def _explicit_alphabet_stepper(tpm, alphabet_sizes, rng):
 
     Samples each unit independently from its own next-state distribution
     (slots ``[:alphabet_sizes[i]]`` of the trailing axis, ignoring padding).
+    Each distribution is sampled in proportion to its entries.
+
+    Raises
+    ------
+    ValueError
+        If a unit's next-state distribution has a negative or non-finite
+        entry, or a total of zero.
     """
+    for i, a in enumerate(alphabet_sizes):
+        _validate_distributions(
+            tpm[..., i, :a], "next-state distribution of an explicit-alphabet TPM"
+        )
 
     def step(state):
         dists = tpm[tuple(state)]  # shape (n_units, max_alphabet)
@@ -199,7 +326,11 @@ def _explicit_alphabet_stepper(tpm, alphabet_sizes, rng):
         for i, a in enumerate(alphabet_sizes):
             cumulative = np.cumsum(dists[i, :a])
             j = int(np.searchsorted(cumulative, rng.random() * cumulative[-1], "right"))
-            nxt.append(min(j, a - 1))
+            if j >= a:
+                # Rounding placed the draw past the end: take the last value
+                # with positive probability.
+                j = int(np.flatnonzero(dists[i, :a] > 0)[-1])
+            nxt.append(j)
         return tuple(nxt)
 
     return step
@@ -214,8 +345,9 @@ def _state_by_node_stepper(tpm, rng):
     """
 
     def step(state):
-        probabilities = tpm[state]
-        return tuple((probabilities > rng.random(len(probabilities))).astype(int))
+        probabilities = tpm[tuple(state)]
+        on = probabilities > rng.random(len(probabilities))
+        return tuple(on.astype(int).tolist())
 
     return step
 
@@ -226,7 +358,7 @@ def most_probable_next_state(tpm, state):
     Deterministic counterpart of the sampled step: each unit takes its
     most-probable next value (for binary state-by-node TPMs, ON iff
     P(ON) > 0.5; for explicit-alphabet TPMs, the argmax over the unit's own
-    alphabet).
+    alphabet). ``state`` may be a tuple, a list, or a one-dimensional array.
     """
     tpm = np.asarray(tpm, dtype=float)
     layout = _explicit_alphabet_layout(tpm)
@@ -234,8 +366,8 @@ def most_probable_next_state(tpm, state):
         _, alphabets = layout
         dists = tpm[tuple(state)]  # shape (n_units, max_alphabet)
         return tuple(int(np.argmax(dists[i, :a])) for i, a in enumerate(alphabets))
-    elementwise_probabilities = tpm[state]
-    return tuple((elementwise_probabilities > 0.5).astype(int))
+    elementwise_probabilities = tpm[tuple(state)]
+    return tuple((elementwise_probabilities > 0.5).astype(int).tolist())
 
 
 def settle(tpm, initial_state, *, clamp=None, max_steps=None):

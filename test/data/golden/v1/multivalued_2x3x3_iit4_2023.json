@@ -1,12 +1,46 @@
 {
   "fixture_name": "multivalued_2x3x3_iit4_2023",
   "schema_version": 1,
-  "generated_from_commit": "eb1ab31c71b7d88b35984061208b92e175cea954",
+  "generated_from_commit": "c05a48c13aab7cd271b3448d7a85e60943edddb5",
   "description": "3-node heterogeneous substrate with alphabet sizes (2,3,3) (seed 2027). First node is binary; second and third are ternary. Exercises mixed-alphabet repertoire paths under IIT 4.0 (2023).",
   "config_overrides": {
-    "iit.version": "IIT_4_0_2023",
-    "mechanism_phi_measure": "GENERALIZED_INTRINSIC_DIFFERENCE",
-    "system_partition_scheme": "DIRECTED_SET_PARTITION",
+    "iit": {
+      "version": "IIT_4_0_2023",
+      "mechanism_phi_measure": "GENERALIZED_INTRINSIC_DIFFERENCE",
+      "system_phi_measure": "GENERALIZED_INTRINSIC_DIFFERENCE",
+      "specification_measure": "GENERALIZED_INTRINSIC_DIFFERENCE",
+      "ces_measure": "SUM_SMALL_PHI",
+      "mechanism_partition_scheme": "JOINT_PARTITION_ALL",
+      "system_partition_scheme": "DIRECTED_SET_PARTITION",
+      "system_partition_include_total": false,
+      "distinction_phi_normalization": "NUM_CONNECTIONS_CUT",
+      "background_conditioning": "CAUSAL_MARGINALIZATION",
+      "relation_computation": "ANALYTICAL",
+      "assume_partitions_cannot_create_new_concepts": false,
+      "shortcircuit_sia": true,
+      "shortcircuit_distinctions": true,
+      "single_micro_nodes_with_selfloops_have_phi": true,
+      "state_tie_resolution": "PHI",
+      "mip_tie_resolution": [
+        "NORMALIZED_PHI",
+        "NEGATIVE_PHI"
+      ],
+      "purview_tie_resolution": "PHI",
+      "sia_tie_resolution": [
+        "NORMALIZED_PHI",
+        "SIGNED_NORMALIZED_PHI",
+        "NEGATIVE_PHI",
+        "PARTITION_LEX"
+      ]
+    },
+    "actual_causation": {
+      "version": "AC_2019",
+      "alpha_measure": "PMI",
+      "mechanism_partition_scheme": "JOINT_PARTITION_ALL",
+      "partitioned_repertoire_scheme": "PRODUCT",
+      "background_scheme": "UNIFORM",
+      "alpha_aggregation": "SUBTRACTIVE"
+    },
     "progress_bars": false,
     "parallel": false
   },
@@ -761,7 +795,7 @@
         0
       ],
       "direction": "EFFECT",
-      "phi": 0.14753234976335655,
+      "phi": 0.1475323497633565,
       "partition": [
         [
           [],
@@ -823,7 +857,7 @@
         1
       ],
       "direction": "EFFECT",
-      "phi": 0.015664881869753698,
+      "phi": 0.015664881869753695,
       "partition": [
         [
           [],
@@ -854,7 +888,7 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.037779539845451564,
+      "phi": 0.03777953984545157,
       "partition": [
         [
           [],
@@ -885,7 +919,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.043580455741289444,
+      "phi": 0.04358045574128934,
       "partition": [
         [
           [],
@@ -951,7 +985,7 @@
         1
       ],
       "direction": "EFFECT",
-      "phi": 0.06189211986465998,
+      "phi": 0.06189211986466002,
       "partition": [
         [
           [],
@@ -1019,7 +1053,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.07020400798851098,
+      "phi": 0.07020400798851086,
       "partition": [
         [
           [],
@@ -1087,7 +1121,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.020043729331030373,
+      "phi": 0.02004372933103037,
       "partition": [
         [
           [],
@@ -1159,7 +1193,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.028443089247940905,
+      "phi": 0.028443089247940895,
       "partition": [
         [
           [],
@@ -1194,7 +1228,7 @@
         0
       ],
       "direction": "CAUSE",
-      "phi": 0.04586760286247811,
+      "phi": 0.04586760286247779,
       "partition": [
         [
           [],
@@ -1225,7 +1259,7 @@
         0
       ],
       "direction": "EFFECT",
-      "phi": 0.3553029539162193,
+      "phi": 0.35530295391621947,
       "partition": [
         [
           [],
@@ -1256,7 +1290,7 @@
         1
       ],
       "direction": "CAUSE",
-      "phi": 0.0882319393801107,
+      "phi": 0.0882319393801106,
       "partition": [
         [
           [],
@@ -1318,7 +1352,7 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.04039593222746002,
+      "phi": 0.0403959322274599,
       "partition": [
         [
           [],
@@ -1349,7 +1383,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.07930865709742331,
+      "phi": 0.07930865709742366,
       "partition": [
         [
           [],
@@ -1381,7 +1415,7 @@
         1
       ],
       "direction": "CAUSE",
-      "phi": 0.053949125626092095,
+      "phi": 0.05394912562609204,
       "partition": [
         [
           [],
@@ -1415,7 +1449,7 @@
         1
       ],
       "direction": "EFFECT",
-      "phi": 0.1853749903695835,
+      "phi": 0.18537499036958366,
       "partition": [
         [
           [],
@@ -1449,7 +1483,7 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.13914013382309268,
+      "phi": 0.13914013382309262,
       "partition": [
         [
           [],
@@ -1483,7 +1517,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.19167275708607878,
+      "phi": 0.19167275708607903,
       "partition": [
         [
           [],
@@ -1517,7 +1551,7 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.10977552773208142,
+      "phi": 0.10977552773208138,
       "partition": [
         [
           [],
@@ -1551,7 +1585,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.05631480069499429,
+      "phi": 0.056314800694994414,
       "partition": [
         [
           [],
@@ -1586,7 +1620,7 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.15143371431470726,
+      "phi": 0.15143371431470723,
       "partition": [
         [
           [],
@@ -1623,7 +1657,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.0941349477271431,
+      "phi": 0.09413494772714322,
       "partition": [
         [
           [],
@@ -1658,7 +1692,7 @@
         0
       ],
       "direction": "CAUSE",
-      "phi": 0.01015108982051644,
+      "phi": 0.01015108982051676,
       "partition": [
         [
           [],
@@ -1720,7 +1754,7 @@
         1
       ],
       "direction": "CAUSE",
-      "phi": 0.14841999590445573,
+      "phi": 0.14841999590445581,
       "partition": [
         [
           [],
@@ -1751,7 +1785,7 @@
         1
       ],
       "direction": "EFFECT",
-      "phi": 0.09197940375646563,
+      "phi": 0.09197940375646577,
       "partition": [
         [
           [],
@@ -1782,7 +1816,7 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.15233928584537673,
+      "phi": 0.15233928584537693,
       "partition": [
         [
           [],
@@ -1813,7 +1847,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.15600012541184946,
+      "phi": 0.15600012541184968,
       "partition": [
         [
           [],
@@ -1845,7 +1879,7 @@
         1
       ],
       "direction": "CAUSE",
-      "phi": 0.11645639774923221,
+      "phi": 0.1164563977492323,
       "partition": [
         [
           [],
@@ -1879,7 +1913,7 @@
         1
       ],
       "direction": "EFFECT",
-      "phi": 0.04653098406910922,
+      "phi": 0.046530984069109355,
       "partition": [
         [
           [],
@@ -1913,7 +1947,7 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.10235054882670983,
+      "phi": 0.10235054882670994,
       "partition": [
         [
           [],
@@ -1947,7 +1981,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.0808056640836566,
+      "phi": 0.08080566408365666,
       "partition": [
         [
           [],
@@ -1981,7 +2015,7 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.27470305597439143,
+      "phi": 0.2747030559743916,
       "partition": [
         [
           [],
@@ -2015,7 +2049,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.10088377598964372,
+      "phi": 0.10088377598964393,
       "partition": [
         [
           [],
@@ -2050,7 +2084,7 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.22335921996040445,
+      "phi": 0.2233592199604045,
       "partition": [
         [
           [],
@@ -2087,7 +2121,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.05321193249612495,
+      "phi": 0.05321193249612504,
       "partition": [
         [
           [],
@@ -2123,7 +2157,7 @@
         0
       ],
       "direction": "CAUSE",
-      "phi": 0.053119156989883475,
+      "phi": 0.05311915698988327,
       "partition": [
         [
           [],
@@ -2308,7 +2342,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.046357213266459904,
+      "phi": 0.06427950964233564,
       "partition": [
         [
           [],
@@ -2318,15 +2352,15 @@
           [
             0
           ],
-          []
+          [
+            2
+          ]
         ],
         [
           [
             1
           ],
-          [
-            2
-          ]
+          []
         ]
       ],
       "specified_states": [
@@ -2347,7 +2381,7 @@
         1
       ],
       "direction": "CAUSE",
-      "phi": 0.10259380895890005,
+      "phi": 0.10259380895889997,
       "partition": [
         [
           [],
@@ -2472,11 +2506,13 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.08293817383148527,
+      "phi": 0.14570539639241878,
       "partition": [
         [
           [],
-          []
+          [
+            2
+          ]
         ],
         [
           [
@@ -2489,8 +2525,7 @@
             1
           ],
           [
-            0,
-            2
+            0
           ]
         ]
       ],
@@ -2513,7 +2548,7 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.19988357405710655,
+      "phi": 0.19988357405710652,
       "partition": [
         [
           [],
@@ -2555,7 +2590,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.052653481339274805,
+      "phi": 0.05967489661107418,
       "partition": [
         [
           [],
@@ -2567,15 +2602,15 @@
           [
             0
           ],
-          []
+          [
+            2
+          ]
         ],
         [
           [
             1
           ],
-          [
-            2
-          ]
+          []
         ]
       ],
       "specified_states": [
@@ -2598,7 +2633,7 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.10893299736093891,
+      "phi": 0.10893299736093888,
       "partition": [
         [
           [],
@@ -2643,7 +2678,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.06255184237138989,
+      "phi": 0.06255184237138986,
       "partition": [
         [
           [],
@@ -2724,7 +2759,7 @@
         0
       ],
       "direction": "EFFECT",
-      "phi": 0.02448212782711068,
+      "phi": 0.02448212782711086,
       "partition": [
         [
           [],
@@ -2762,7 +2797,7 @@
         1
       ],
       "direction": "CAUSE",
-      "phi": 0.21283127894573955,
+      "phi": 0.21283127894573986,
       "partition": [
         [
           [],
@@ -2915,7 +2950,7 @@
         1
       ],
       "direction": "CAUSE",
-      "phi": 0.13292592916339518,
+      "phi": 0.13292592916339532,
       "partition": [
         [
           [],
@@ -3041,7 +3076,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.03573642513317147,
+      "phi": 0.03573642513317155,
       "partition": [
         [
           [],
@@ -3124,7 +3159,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.008573143889423021,
+      "phi": 0.008573143889422914,
       "partition": [
         [
           [],
@@ -3329,7 +3364,7 @@
         1
       ],
       "direction": "CAUSE",
-      "phi": 0.10953081412668823,
+      "phi": 0.10953081412668797,
       "partition": [
         [
           [],
@@ -3367,7 +3402,7 @@
         1
       ],
       "direction": "EFFECT",
-      "phi": 0.17764494428008495,
+      "phi": 0.17764494428008507,
       "partition": [
         [
           [],
@@ -3477,7 +3512,7 @@
         1
       ],
       "direction": "CAUSE",
-      "phi": 0.047437820889841484,
+      "phi": 0.04743782088984141,
       "partition": [
         [
           [],
@@ -3643,7 +3678,7 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.21805398355696928,
+      "phi": 0.2180539835569692,
       "partition": [
         [
           [],
@@ -3727,7 +3762,7 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.09334297638090178,
+      "phi": 0.09334297638090168,
       "partition": [
         [
           [],
@@ -3895,7 +3930,7 @@
         1
       ],
       "direction": "CAUSE",
-      "phi": 0.1504720126044333,
+      "phi": 0.1504720126044331,
       "partition": [
         [
           [],
@@ -4095,7 +4130,7 @@
         1
       ],
       "direction": "EFFECT",
-      "phi": 0.09126189228339623,
+      "phi": 0.09126189228339612,
       "partition": [
         [
           [],
@@ -4226,7 +4261,7 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.31387426164645527,
+      "phi": 0.31387426164645515,
       "partition": [
         [
           [],
@@ -4269,7 +4304,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.04930857200267264,
+      "phi": 0.049308572002672545,
       "partition": [
         [
           [],
@@ -4314,7 +4349,7 @@
         2
       ],
       "direction": "CAUSE",
-      "phi": 0.14622080693239728,
+      "phi": 0.1462208069323971,
       "partition": [
         [
           [],
@@ -4360,7 +4395,7 @@
         2
       ],
       "direction": "EFFECT",
-      "phi": 0.026752314444222606,
+      "phi": 0.02675231444422256,
       "partition": [
         [
           [],
@@ -4434,13 +4469,13 @@
     }
   },
   "phi_structure": {
-    "big_phi": 1.2694913336252207,
+    "big_phi": 1.2694913336252205,
     "distinctions": [
       {
         "mechanism": [
           0
         ],
-        "phi": 0.14753234976335655,
+        "phi": 0.1475323497633565,
         "cause_purview": [
           1
         ],
@@ -4453,7 +4488,7 @@
           0,
           1
         ],
-        "phi": 0.19988357405710655,
+        "phi": 0.19988357405710652,
         "cause_purview": [
           1,
           2
@@ -4480,7 +4515,7 @@
         "mechanism": [
           2
         ],
-        "phi": 0.15600012541184946,
+        "phi": 0.15600012541184968,
         "cause_purview": [
           1,
           2
@@ -4492,6 +4527,6 @@
     ],
     "num_distinctions": 4,
     "num_relations": 13,
-    "sum_phi_relations": 0.7228183987451962
+    "sum_phi_relations": 0.7228183987451959
   }
 }

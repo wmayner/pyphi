@@ -644,8 +644,10 @@ class TestNoCauseOrEffectShortCircuit:
         from pyphi.direction import Direction
 
         return {
-            Direction.CAUSE: SimpleNamespace(intrinsic_specification=cause_ii),
-            Direction.EFFECT: SimpleNamespace(intrinsic_specification=effect_ii),
+            Direction.CAUSE: SimpleNamespace(intrinsic_specification=cause_ii, ties=()),
+            Direction.EFFECT: SimpleNamespace(
+                intrinsic_specification=effect_ii, ties=()
+            ),
         }
 
     def test_noise_level_ii_is_no_cause(self):
@@ -666,6 +668,61 @@ class TestNoCauseOrEffectShortCircuit:
         from pyphi.formalism.iit4 import _has_no_cause_or_effect
 
         assert _has_no_cause_or_effect(self._system_state(0.5, 0.25)) == []
+
+    def test_tied_family_with_a_positive_member_is_not_short_circuited(self):
+        """The tied family holds every state within tolerance of the maximal
+        intrinsic specification. Just above zero it can hold a representative
+        that is zero within tolerance (0.75 tolerances) beside a peer that is
+        positive (1.25 tolerances); the direction then does specify a state,
+        so the full search must run."""
+        from types import SimpleNamespace
+
+        from pyphi import numerics
+        from pyphi.direction import Direction
+        from pyphi.formalism.iit4 import _has_no_cause_or_effect
+
+        tolerance = 10.0**-config.numerics.precision
+        representative = SimpleNamespace(intrinsic_specification=0.75 * tolerance)
+        peer = SimpleNamespace(intrinsic_specification=1.25 * tolerance)
+        # The premises: one member is zero within tolerance, the other is
+        # positive, and the two are tied with each other.
+        assert not numerics.is_positive(representative.intrinsic_specification)
+        assert numerics.is_positive(peer.intrinsic_specification)
+        assert numerics.eq(
+            representative.intrinsic_specification, peer.intrinsic_specification
+        )
+        representative.ties = (representative, peer)
+        peer.ties = (representative, peer)
+        system_state = {
+            Direction.CAUSE: representative,
+            Direction.EFFECT: SimpleNamespace(intrinsic_specification=0.5, ties=()),
+        }
+        assert _has_no_cause_or_effect(system_state) == []
+
+    def test_tied_family_with_no_positive_member_is_short_circuited(self):
+        from types import SimpleNamespace
+
+        from pyphi.direction import Direction
+        from pyphi.formalism.iit4 import _has_no_cause_or_effect
+        from pyphi.models.explanation import NullResultReason
+
+        tolerance = 10.0**-config.numerics.precision
+        first = SimpleNamespace(intrinsic_specification=0.25 * tolerance)
+        second = SimpleNamespace(intrinsic_specification=0.75 * tolerance)
+        first.ties = second.ties = (first, second)
+        system_state = {
+            Direction.CAUSE: SimpleNamespace(intrinsic_specification=0.5, ties=()),
+            Direction.EFFECT: first,
+        }
+        assert _has_no_cause_or_effect(system_state) == [NullResultReason.NO_EFFECT]
+
+    def test_unrequested_direction_gives_no_reason(self):
+        from pyphi.direction import Direction
+        from pyphi.formalism.iit4 import _has_no_cause_or_effect
+
+        system_state = self._system_state(0.5, 0.25)
+        system_state[Direction.CAUSE] = None
+        assert _has_no_cause_or_effect(system_state) == []
 
 
 def test_sia_single_direction_with_shortcircuit():

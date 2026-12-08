@@ -33,6 +33,7 @@ EXPECTED_REGISTRY_CONTENTS = {
         "PARTITION_LEX",
         "PHI",
         "PURVIEW_SIZE",
+        "SIGNED_NORMALIZED_PHI",
     },
     "models.state_specification.distinction_phi_normalizations": {
         "NONE",

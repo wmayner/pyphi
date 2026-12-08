@@ -23,6 +23,7 @@ from more_itertools import collapse
 
 from pyphi import conf
 from pyphi import connectivity
+from pyphi import numerics
 from pyphi import utils
 from pyphi.conf import config
 from pyphi.direction import Direction
@@ -380,16 +381,50 @@ def _ces(system: System, **kwargs: Any) -> Distinctions:
     return _compute_distinctions(system, **kwargs)
 
 
+def _has_zero_phi(analysis: IIT3SystemIrreducibilityAnalysis) -> bool:
+    """Return whether a partition's Φ is zero up to the configured precision."""
+    return numerics.eq(analysis.phi, 0)
+
+
 def _sia_map_reduce(
     cuts: Iterable[DirectedBipartition],
     system: System,
     unpartitioned_ces: Distinctions,
     **kwargs: Any,
 ) -> IIT3SystemIrreducibilityAnalysis:
-    """Evaluate every partition and select the MIP via
-    ``resolve_ties.sias``. The config knob
-    ``config.formalism.iit.sia_tie_resolution`` controls the selection
-    strategy.
+    """Evaluate the partitions and select the minimum information partition.
+
+    The minimum information partition is the partition of smallest |Φ|;
+    partitions tied at that magnitude are resolved by
+    ``config.formalism.iit.sia_tie_resolution``
+    (:func:`pyphi.resolve_ties.iit3_sias`).
+
+    Parameters
+    ----------
+    cuts : Iterable[DirectedBipartition]
+        The candidate system partitions.
+    system : System
+        The unpartitioned system.
+    unpartitioned_ces : Distinctions
+        The distinctions of the unpartitioned system.
+    **kwargs
+        Options of :func:`~pyphi.parallel.map_reduce`.
+
+    Returns
+    -------
+    IIT3SystemIrreducibilityAnalysis
+        The analysis of the minimum information partition, carrying the
+        partitions tied with it and, when every partition was evaluated, the
+        runner-up.
+
+    Notes
+    -----
+    The sweep stops at the first partition whose Φ is zero: no partition has
+    a smaller |Φ|, so the remaining ones cannot change the result. It does
+    not stop at a negative Φ (possible only with
+    ``ces_measure="SUM_SMALL_PHI"``), because a later partition can have a
+    smaller magnitude; stopping there would make the selected partition
+    depend on the order of evaluation.
     """
     from pyphi import resolve_ties
 
@@ -403,26 +438,30 @@ def _sia_map_reduce(
             "unpartitioned_system": system,
             "unpartitioned_ces": unpartitioned_ces,
         },
-        shortcircuit_func=utils.is_falsy,
+        shortcircuit_func=_has_zero_phi,
         desc="Evaluating cuts",
         **kwargs,
     )
     if not candidates:
         return null
-    ties = tuple(resolve_ties.sias(candidates, default=null))
+    ties = tuple(resolve_ties.iit3_sias(candidates, default=null))
     if not ties:
         return null
     winner = ties[0]
     # A short-circuited sweep evaluated only a prefix of the cuts, so its
     # next-best candidate is not the runner-up over all of them.
     if len(candidates) == len(cuts):
-        winner.runner_up = runner_up_from_candidates(candidates, winner.phi)
-    # Capture phi-tied peers (same minimum phi value) before any
-    # lex-based tiebreaker collapses the set to a single winner. These
-    # peers are equally valid MIPs for the system; preserving them on
-    # the winner lets callers (serialization, diagnostic display, and
-    # fixtures comparing across tied alternatives) see the full tie set.
-    phi_ties = tuple(resolve_ties.sias(candidates, strategy=["PHI"], default=null))
+        winner.runner_up = runner_up_from_candidates(
+            candidates,
+            abs(float(winner.phi)),
+            key=lambda candidate: abs(float(candidate.phi)),
+        )
+    # Capture the peers tied at the minimal |Φ| before any lex-based
+    # tiebreaker collapses the set to a single winner. These peers are
+    # equally valid MIPs for the system; preserving them on the winner lets
+    # callers (serialization, diagnostic display, and fixtures comparing
+    # across tied alternatives) see the full tie set.
+    phi_ties = tuple(resolve_ties.iit3_sias(candidates, strategy="NONE", default=null))
     winner.set_ties(list(phi_ties) if len(phi_ties) > 1 else [winner])
     return winner
 

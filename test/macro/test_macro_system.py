@@ -7,7 +7,11 @@ from pyphi import config
 from pyphi.conf import presets
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.examples import EXAMPLES
+from pyphi.exceptions import TransitionUnreachableError
 from pyphi.macro import MacroSystem
+from pyphi.macro import macro_tpms
+from pyphi.macro.criteria import constituent_system
+from pyphi.macro.criteria import unit_integration
 from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import blackbox
 from pyphi.macro.units import coarse_grain
@@ -44,15 +48,35 @@ class TestConstruction:
         with pytest.raises(ValueError, match="history"):
             MacroSystem.from_micro(substrate, units, (1, 0, 1, 0))
 
-    def test_history_length_must_be_max_grain(self):
-        substrate = _asymmetric_substrate()
-        units = (MacroUnit((0, 1), 2, blackbox(2, 2, (0,))),)
-        with pytest.raises(ValueError, match="history"):
-            MacroSystem.from_micro(
-                substrate,
-                units,
-                ((1, 0, 1, 0), (1, 0, 1, 0), (1, 0, 1, 0)),
-            )
+    @pytest.mark.parametrize("form", ["tuple", "list", "array", "array_rows"])
+    def test_construction_uses_trailing_history_window(self, form):
+        substrate = Substrate([[0, 0], [0, 1], [1, 0], [1, 1]])
+        units = (MacroUnit((0,), 2, (0, 0, 0, 1)),)
+        states = ((0, 1), (1, 0), (0, 1))
+        history = {
+            "tuple": states,
+            "list": list(states),
+            "array": np.asarray(states),
+            "array_rows": [np.asarray(state) for state in states],
+        }[form]
+        expected = MacroSystem.from_micro(substrate, units, states[-2:])
+        assert MacroSystem.from_micro(substrate, units, history) == expected
+        assert constituent_system(substrate, units, history) == expected
+        cause, effect = macro_tpms(substrate, units, history)
+        np.testing.assert_array_equal(cause.factor(0), expected.cause_marginal.factor(0))
+        np.testing.assert_array_equal(
+            effect.factor(0), expected.substrate.factored_tpm.factor(0)
+        )
+
+    @pytest.mark.parametrize(
+        "construct",
+        [MacroSystem.from_micro, macro_tpms, constituent_system, unit_integration],
+    )
+    def test_zero_probability_history_rejected(self, construct):
+        substrate = Substrate([[0, 0], [0, 1], [1, 0], [1, 1]])
+        units = (MacroUnit((0,), 2, (0, 0, 0, 1)),)
+        with pytest.raises(TransitionUnreachableError, match="zero probability"):
+            construct(substrate, units, np.array([[0, 0], [1, 1]]))
 
     def test_macro_state_from_history(self):
         system = _cg_macro_system()

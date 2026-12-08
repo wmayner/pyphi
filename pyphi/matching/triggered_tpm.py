@@ -10,6 +10,7 @@ import numpy as np
 import pandas as pd
 
 from pyphi import convert
+from pyphi import numerics
 from pyphi import utils
 from pyphi.labels import NodeLabels
 
@@ -43,13 +44,34 @@ class TriggeredTPM:
         """The system-state distribution for one stimulus."""
         return self.array[tuple(stimulus)]
 
+    def argmax_states(self, stimulus: tuple[int, ...]) -> tuple[tuple[int, ...], ...]:
+        """Every most-probable system state for a stimulus.
+
+        A state is among the most probable when its probability equals the
+        largest one up to ``config.numerics.precision``. States that are
+        equally probable in exact arithmetic (two exchangeable units, for
+        example) can differ in the last bit when computed, so an exact
+        comparison would pick between them by rounding error.
+
+        Returns
+        -------
+        tuple of tuple of int
+            The tied states in little-endian order (first unit varying
+            fastest); a single state when the maximum is unique.
+        """
+        flat = self.row(stimulus).ravel(order="F")
+        tied = np.flatnonzero(numerics.eq_mask(flat, float(flat.max())))
+        n_system = len(self.system_indices)
+        return tuple(convert.le_index2state(int(i), n_system) for i in tied)
+
     def argmax_state(self, stimulus: tuple[int, ...]) -> tuple[int, ...]:
         """The most-probable system state for a stimulus (the triggered state).
 
-        Ties resolve to the first maximum in little-endian state order.
+        Ties, decided up to ``config.numerics.precision``, resolve to the
+        first tied state in little-endian state order; :meth:`argmax_states`
+        returns all of them.
         """
-        flat = int(np.argmax(self.row(stimulus).ravel(order="F")))
-        return convert.le_index2state(flat, len(self.system_indices))
+        return self.argmax_states(stimulus)[0]
 
     def _marginalize_system(self, distribution, mechanism, state) -> float:
         """Return Pr(mechanism = state) from a distribution over the system axes.
@@ -137,6 +159,41 @@ def _validate_sorted_indices(name: str, indices) -> None:
         )
 
 
+def _validate_sensory_interface(substrate, sensory_indices, system_indices) -> None:
+    """Raise unless the sensory interface holds every input to the system.
+
+    The sensory interface is the part of the environment with an effect on
+    the system over one update, so an environment unit that the system's TPM
+    depends on must belong to it. The triggered-TPM construction gives every
+    environment unit outside the interface the state 0, which is harmless
+    only when the system does not read that unit.
+
+    Connections are those the TPM implies (``FactoredTPM.infer_cm``), not
+    the declared connectivity matrix, which may list connections the TPM
+    does not use.
+    """
+    inferred = np.asarray(substrate.factored_tpm.infer_cm())
+    covered = set(sensory_indices) | set(system_indices)
+    uncovered = [
+        (int(source), int(target))
+        for target in system_indices
+        for source in np.flatnonzero(inferred[:, target])
+        if int(source) not in covered
+    ]
+    if uncovered:
+        labels = substrate.node_labels
+        edges = ", ".join(
+            f"{labels[source]} -> {labels[target]}"
+            for source, target in sorted(uncovered)
+        )
+        raise ValueError(
+            "the sensory interface must contain every environment unit with a "
+            f"connection into the system, but sensory_indices "
+            f"{tuple(sensory_indices)} leaves out the source of: {edges}. Add "
+            "those units to sensory_indices."
+        )
+
+
 def _system_step_tpm(sbn_full, sensory_indices, system_indices, n, *, clamp_to):
     """A one-step state-by-node TPM over the system, with the sensory interface
     either clamped to a state (``clamp_to=x``) or marginalized
@@ -171,12 +228,55 @@ def build_triggered_tpm(
 
     Clamp the sensory interface to the stimulus for ``tau_clamp`` steps, then
     marginalize it for the remaining ``tau - tau_clamp`` steps; compose and
-    average over the initial system state. Only binary substrates are
-    currently supported.
+    average over the initial system state with equal weights. Only binary
+    substrates are currently supported.
+
+    Parameters
+    ----------
+    substrate : Substrate
+        The full substrate.
+    sensory_indices : tuple of int
+        The sensory interface ∂S, strictly increasing. It must contain every
+        environment unit with a connection into the system.
+    system_indices : tuple of int
+        The system units, strictly increasing.
+    tau : int
+        The lag at which the response is evaluated.
+    tau_clamp : int
+        The number of initial steps during which the interface is clamped.
+
+    Returns
+    -------
+    TriggeredTPM
+        One distribution over system states per stimulus.
+
+    Raises
+    ------
+    ValueError
+        If the substrate is not binary, the index tuples are not strictly
+        increasing, or an environment unit outside ``sensory_indices`` has a
+        connection into the system.
+
+    Notes
+    -----
+    With ``tau_clamp == tau`` the construction is that of the matching
+    paper: condition on ∂S = x for τ steps and marginalize the initial
+    system state. The paper defines only this case.
+
+    With ``tau_clamp < tau`` the remaining steps *marginalize* the interface
+    in the sense of causal marginalization: each system unit's probability of
+    being ON is averaged over the interface states separately, and the joint
+    transition is the product of those per-unit probabilities. Each system
+    unit therefore receives its own independent noise in place of its
+    sensory input. This differs from letting the sensory units themselves
+    run as uniform noise, under which two system units that read the same
+    sensory unit would receive the same noise and their next states would be
+    correlated.
     """
     _validate_binary_substrate(substrate)
     _validate_sorted_indices("sensory_indices", sensory_indices)
     _validate_sorted_indices("system_indices", system_indices)
+    _validate_sensory_interface(substrate, sensory_indices, system_indices)
     n = len(substrate.node_indices)
     sbn_full = np.asarray(substrate.tpm.to_array())[..., 1]  # binary ON-prob slice
 

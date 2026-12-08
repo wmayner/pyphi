@@ -239,8 +239,13 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         return self.sia.order_by()
 
     def __bool__(self) -> bool:
-        """``True`` iff φₛ > 0 (a null complex is falsy)."""
-        return not numerics.eq(self.phi, 0)
+        """Return whether φₛ > 0 up to ``config.numerics.precision``.
+
+        A null complex is falsy, and so is a complex whose value is negative
+        (possible only for IIT 3.0 with ``ces_measure="SUM_SMALL_PHI"``),
+        matching the truth value of the analysis it wraps.
+        """
+        return numerics.is_positive(self.phi)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Complex):

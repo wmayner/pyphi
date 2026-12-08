@@ -60,12 +60,21 @@ option-by-option reference, loaded only when working with this directory.
 ## Measures (`config.formalism.iit`)
 
 - **`mechanism_phi_measure`**: Mechanism-level repertoire-distance measure
-  (default: `"GENERALIZED_INTRINSIC_DIFFERENCE"`)
+  (default: `"GENERALIZED_INTRINSIC_DIFFERENCE"`). Under IIT 4.0 that is the
+  only accepted value: `"INTRINSIC_INFORMATION"` is rejected with a
+  `ConfigurationError`, because the minimum with the intrinsic
+  differentiation that it takes is the requirement on φₛ (Mayner et al. 2026,
+  Eq. 23) and is not defined for a mechanism over a purview. Each IIT 4.0
+  formalism declares the two roles separately
+  (`compatible_mechanism_measures`, `compatible_system_measures`).
 - **`system_phi_measure`**: System-level phi measure
   (default: `"INTRINSIC_INFORMATION"`, which applies the Eq. 23
   intrinsic-information requirement of IIT 4.0 2026;
   `"GENERALIZED_INTRINSIC_DIFFERENCE"` selects the IIT 4.0 2023 system φ,
   without the requirement)
+- **`specification_measure`**: Measure that selects the specified state under
+  IIT 4.0 (default: `"GENERALIZED_INTRINSIC_DIFFERENCE"`;
+  `"INTRINSIC_SPECIFICATION"` and `"INTRINSIC_INFORMATION"` are also accepted)
 - **`ces_measure`**: Cause-effect-structure distance measure
   (default: `"SUM_SMALL_PHI"`)
 - **`config.formalism.actual_causation.alpha_measure`**: AC alpha measure
@@ -75,11 +84,30 @@ option-by-option reference, loaded only when working with this directory.
 
 - **`mechanism_partition_scheme`**: Default `"JOINT_PARTITION_ALL"`
 - **`system_partition_scheme`**: Default `"DIRECTED_SET_PARTITION"`
+- **`distinction_phi_normalization`**: Default `"NUM_CONNECTIONS_CUT"`: φ over
+  a partition is divided by the maximum φ the partition could have. Over
+  binary units that is the number of severed connections; in general each
+  severed connection counts log₂ of the number of states of the unit at its
+  earlier end (the source unit of a system partition, the mechanism unit for
+  an effect, the purview unit for a cause). `"NONE"` leaves φ unscaled.
 - **`config.formalism.actual_causation.mechanism_partition_scheme`**: AC
   partition family (default `"JOINT_PARTITION_ALL"`, the Albantakis et al. 2019
   Eq. 7 / Fig. 3B family). Read independently of the IIT field above;
   `"JOINT_BIPARTITION"` is a deliberate variant that deviates from the published
   α on first-order occurrences.
+
+## Tie resolution (`config.formalism.iit`)
+
+- **`mip_tie_resolution`**: Default `("NORMALIZED_PHI", "NEGATIVE_PHI")`
+- **`sia_tie_resolution`**: IIT 4.0 default
+  `("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")`
+  (pinned by both IIT 4.0 presets). `SIGNED_NORMALIZED_PHI` is the normalized
+  φₛ before the positive-part clamp; it only separates partitions that clamp
+  to zero, so it changes nothing when φₛ > 0, and it makes the reported
+  partition of a reducible system independent of how the units are labelled.
+  The IIT 3.0 preset uses `("PHI", "PARTITION_LEX")`; under IIT 3.0 the
+  minimum information partition is the one with the smallest |Φ|, and the
+  reported Φ keeps its sign.
 
 ## Debugging & Output (`config.infrastructure`)
 

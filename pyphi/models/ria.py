@@ -148,6 +148,7 @@ class RepertoireIrreducibilityAnalysis(
         reasons: list[NullResultReason] | None = None,
         signed_phi: float | DistanceResult | None = None,
         partition_margin: float | None = None,
+        signed_normalized_phi: float | None = None,
     ) -> None:
         # ``signed_phi`` is the raw integration value, possibly negative
         # under preventative-cause semantics. ``phi`` exposes the ``|·|+``
@@ -189,20 +190,26 @@ class RepertoireIrreducibilityAnalysis(
         )
 
         # ``norm`` is None only for a null/unconstrained analysis (no
-        # partition); such an analysis has no normalized phi.
-        norm = normalization_factor(self._partition)
-        if norm is None:
-            self._normalized_phi = None
-            self._signed_normalized_phi = None
+        # partition); such an analysis has no normalized phi. Callers with
+        # alphabet-aware normalization (mixed k-ary units) may pass
+        # ``signed_normalized_phi`` explicitly.
+        if signed_normalized_phi is not None:
+            self._signed_normalized_phi = float(signed_normalized_phi)
+            self._normalized_phi = float(utils.positive_part(signed_normalized_phi))
         else:
-            # Compute the signed normalized phi (raw) first, then derive
-            # the clamped canonical value.
-            if isinstance(signed_phi, DistanceResult):
-                signed_norm = float(signed_phi) * norm
+            norm = normalization_factor(self._partition)
+            if norm is None:
+                self._normalized_phi = None
+                self._signed_normalized_phi = None
             else:
-                signed_norm = signed_phi * norm
-            self._signed_normalized_phi = float(signed_norm)
-            self._normalized_phi = float(utils.positive_part(signed_norm))
+                # Compute the signed normalized phi (raw) first, then derive
+                # the clamped canonical value.
+                if isinstance(signed_phi, DistanceResult):
+                    signed_norm = float(signed_phi) * norm
+                else:
+                    signed_norm = signed_phi * norm
+                self._signed_normalized_phi = float(signed_norm)
+                self._normalized_phi = float(utils.positive_part(signed_norm))
 
         # Optional labels - only used to generate nice labeled reprs
         self._node_labels = node_labels

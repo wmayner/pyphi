@@ -7,6 +7,8 @@ from collections.abc import Iterator
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
+from numbers import Integral
+from numbers import Real
 from typing import Any
 from typing import Literal
 from typing import Protocol
@@ -165,14 +167,20 @@ class ResolutionContext:
 OnUnresolved = Literal["fail", "defer", "warn"]
 
 
+def _is_inexact(key: Any) -> bool:
+    """Return whether ``key`` is a real number that is not an integer."""
+    return isinstance(key, Real) and not isinstance(key, Integral)
+
+
 def _tied_with_extremum[U](
     objects: Sequence[U], keys: Sequence[Any], extremum: Any
 ) -> tuple[U, ...]:
     """Return the objects whose key ties the extremum.
 
-    Float keys tie up to ``config.numerics.precision`` (via
-    :func:`pyphi.numerics.eq`); all other key types (integers, bytes,
-    tuples) compare exactly.
+    Keys tie up to ``config.numerics.precision`` (via
+    :func:`pyphi.numerics.eq`) when the extremum or any key is a
+    floating-point number. When every key is exact (integers, bytes,
+    tuples), keys compare exactly.
 
     Parameters
     ----------
@@ -187,8 +195,22 @@ def _tied_with_extremum[U](
     -------
     tuple
         The objects whose key ties ``extremum``.
+
+    Notes
+    -----
+    The choice between the two comparisons depends on the whole key
+    sequence, not on the type of the extremum alone. An integer extremum
+    among floating-point keys (a literal ``0`` beside ``1e-15``) still ties
+    within tolerance, so the surviving set does not depend on which of two
+    numerically equal keys happens to be the integer. Keys that are all
+    integers never tie within tolerance, so two distinct large integers
+    (``10**15`` and ``10**15 + 1``) stay distinct.
+
+    Because the comparison is against the exact extremum, the surviving set
+    is independent of the order of ``objects``, although tolerance equality
+    itself is not transitive.
     """
-    if isinstance(extremum, float):
+    if _is_inexact(extremum) or any(_is_inexact(k) for k in keys):
         return tuple(
             o for o, k in zip(objects, keys, strict=True) if numerics.eq(k, extremum)
         )
@@ -413,14 +435,51 @@ def resolve_ac_partition_tie[V: _AcRIALike](
     context: ResolutionContext,
     on_unresolved: OnUnresolved = "defer",
 ) -> CascadeOutcome[V]:
-    """Resolve a tie among per-partition AcRIAs at min ``|alpha|``.
+    """Resolve a tie among per-partition AcRIAs at minimal signed α.
 
-    The 2019 AC paper defines the MIP as ``argmin over partitions of
-    (rho - rho_psi)``; tie-break behavior at this level is unspecified by the
-    paper. The cascade walks Integration (argmin ``|alpha|``) and falls
-    through to a pyphi-specific Determinism level (lex-canonical
-    partition) so identical-alpha partitions resolve reproducibly across
-    iteration orderings.
+    The minimum information partition of an actual-causation link is the
+    partition that minimizes the signed difference between the cause or
+    effect information without the partition and with it (Albantakis et al.
+    2019, Section 2.4, the definition that precedes Eqs. 15 and 16).
+    The cascade walks Integration (``argmin`` of the signed ``alpha``) and
+    falls through to a PyPhi-specific Determinism level (the
+    lexicographically smallest partition), so partitions tied at α resolve
+    reproducibly across iteration orders.
+
+    Parameters
+    ----------
+    rias : Iterable
+        The per-partition analyses of one mechanism-purview pair. Each
+        exposes ``alpha`` (that difference for its partition) and
+        ``partition``.
+    context : ResolutionContext
+        The escalation budget of the calling computation.
+    on_unresolved : {"defer", "fail", "warn"}, optional
+        What to do when a tie survives every level within budget.
+
+    Returns
+    -------
+    CascadeOutcome
+        The outcome whose ``resolved`` field is the minimum information
+        partition's analysis.
+
+    Notes
+    -----
+    α is signed. A partition under which the occurrence is more probable
+    than without the partition has a negative difference, and it is the minimum
+    whenever no partition has a smaller difference; the paper's definition
+    takes no absolute value. Minimizing ``|alpha|`` instead would prefer a
+    partition with a small positive difference over one with a negative
+    difference of larger magnitude, and so would report a positive α for a
+    link whose α is negative by the definition. The paper does not specify
+    how ties at the minimum are broken; the Determinism level is a
+    canonicalization.
+
+    References
+    ----------
+    .. [1] Albantakis L, Marshall W, Hoel E, Tononi G (2019). What caused
+       what? A quantitative account of actual causation using dynamical
+       causal networks. Entropy 21(5): 459.
     """
     return cascade(
         rias,
@@ -428,7 +487,7 @@ def resolve_ac_partition_tie[V: _AcRIALike](
             CascadeLevel(
                 postulate="Integration",
                 op="argmin",
-                key=lambda r: abs(r.alpha),
+                key=lambda r: r.alpha,
             ),
             CascadeLevel(
                 postulate="Determinism",
@@ -738,6 +797,17 @@ def _(m):
     return -m.normalized_phi
 
 
+@phi_object_tie_resolution_strategies.register("SIGNED_NORMALIZED_PHI")
+def _(m):
+    # Normalized φ before the positive-part clamp |·|⁺. Among partitions
+    # whose clamped normalized φ is positive this key equals NORMALIZED_PHI,
+    # so it only separates partitions tied at a clamped value of zero. An
+    # object that records no value before the clamp is keyed by its
+    # normalized φ, the same default the IIT 4.0 analysis applies.
+    signed = getattr(m, "signed_normalized_phi", None)
+    return m.normalized_phi if signed is None else signed
+
+
 @phi_object_tie_resolution_strategies.register("NONE")
 def _(m):
     raise NotImplementedError(
@@ -853,3 +923,58 @@ def sias[T](
     strategy = fallback(strategy, config.formalism.iit.sia_tie_resolution)
     assert strategy is not None, "sia_tie_resolution config must be set"
     return resolve(analyses, strategy, operation=min, **kwargs)
+
+
+def iit3_sias[T](
+    analyses: Iterable[T], strategy: str | list[str] | None = None, **kwargs: Any
+) -> Iterator[T]:
+    """Resolve ties among the per-partition analyses of an IIT 3.0 system.
+
+    The minimum information partition of an IIT 3.0 system is the partition
+    whose Φ is smallest in absolute value. The partitions that tie at the
+    smallest |Φ| (up to ``config.numerics.precision``) are then resolved by
+    the ``sia_tie_resolution`` configuration option, as in :func:`sias`.
+
+    Parameters
+    ----------
+    analyses : Iterable
+        The analyses of the candidate partitions; each exposes ``phi``.
+    strategy : str or list of str, optional
+        The strategy applied among the partitions of smallest |Φ|. Defaults
+        to ``config.formalism.iit.sia_tie_resolution``.
+    **kwargs
+        Passed to :func:`resolve` (``default``).
+
+    Yields
+    ------
+    object
+        Each analysis of smallest |Φ| that is extremal under ``strategy``.
+
+    Notes
+    -----
+    Oizumi et al. (2014) define Φ as a distance between cause-effect
+    structures, which is never negative, so for the earth mover's distance
+    the rule is the plain minimum. It differs from the signed minimum only
+    for ``ces_measure="SUM_SMALL_PHI"``, the difference between the summed
+    φ of the unpartitioned and of the partitioned cause-effect structure
+    (the measure of Gómez et al. 2020, Section 5.2, who evaluate Φ from
+    "the absolute sum of ϕ lost"), which is negative for a partition under
+    which the summed φ increases.
+
+    Under this rule a partition with Φ = 0 always beats one with Φ < 0, so a
+    system with a partition that leaves the summed φ unchanged is reducible
+    whatever the order in which partitions are evaluated; a signed minimum
+    would instead report the most negative value found before the sweep
+    reached a zero. The Φ reported for the selected partition keeps its
+    sign, exactly as the measure returns it.
+
+    The rule is the one PyPhi adopted in September 2020 for system-level
+    measures that can be negative. The released 1.x series (through 1.2.1)
+    minimized the signed value, so for a system that has a partition with
+    negative Φ the two can select different partitions.
+    """
+    survivors = list(analyses)
+    if len(survivors) > 1:
+        magnitudes = [abs(float(analysis.phi)) for analysis in survivors]  # type: ignore[attr-defined]
+        survivors = list(_tied_with_extremum(survivors, magnitudes, min(magnitudes)))
+    return sias(survivors, strategy, **kwargs)

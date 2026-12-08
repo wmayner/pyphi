@@ -78,8 +78,12 @@ class _ReadOnlyMapping(Mapping[str, Any]):
 #      (``resolve_ties.purviews``). ``["PHI", "PURVIEW_SIZE"]``
 #      matches the canonical PyPhi 1.x ``pyphi_config_3.0.yml``.
 #   3. ``sia_tie_resolution`` — system MIP within a subsystem
-#      (``formalism.iit3._sia_map_reduce`` → ``resolve_ties.sias``).
-#      Raw φ argmin with lex tie-break.
+#      (``formalism.iit3._sia_map_reduce`` → ``resolve_ties.iit3_sias``).
+#      The system MIP minimizes |Φ|, which differs from the signed
+#      minimum only for a system-level measure that can be negative
+#      (``ces_measure="SUM_SMALL_PHI"``). The strategy listed here then
+#      breaks ties among the partitions of minimal |Φ|: raw φ argmin
+#      with lex tie-break.
 #   4. Cross-subsystem complex selection — hard-coded via
 #      ``substrate._iit3_exclusion_cascade`` (no config knob).
 #      Multi-candidate cliques are exclusion-postulate failures;
@@ -156,6 +160,15 @@ iit4_2023: Mapping[str, Any] = _ReadOnlyMapping(
             mechanism_phi_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
             system_phi_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
             specification_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
+            # System MIP: smallest normalized φ; among partitions whose
+            # clamped normalized φ is zero, the most negative unclamped
+            # value; then largest raw φ; then lexicographic order.
+            sia_tie_resolution=(
+                "NORMALIZED_PHI",
+                "SIGNED_NORMALIZED_PHI",
+                "NEGATIVE_PHI",
+                "PARTITION_LEX",
+            ),
         ),
         "actual_causation": ActualCausationConfig(),
     }
@@ -169,6 +182,15 @@ iit4_2026: Mapping[str, Any] = _ReadOnlyMapping(
             # System φ applies the intrinsic-information requirement, Eq. 23.
             system_phi_measure="INTRINSIC_INFORMATION",
             specification_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
+            # System MIP: smallest normalized φ; among partitions whose
+            # clamped normalized φ is zero, the most negative unclamped
+            # value; then largest raw φ; then lexicographic order.
+            sia_tie_resolution=(
+                "NORMALIZED_PHI",
+                "SIGNED_NORMALIZED_PHI",
+                "NEGATIVE_PHI",
+                "PARTITION_LEX",
+            ),
         ),
         "actual_causation": ActualCausationConfig(),
     }

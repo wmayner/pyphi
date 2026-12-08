@@ -2,6 +2,8 @@
 
 import pytest
 
+from pyphi import config
+from pyphi import numerics
 from pyphi.condensation import Candidate
 from pyphi.condensation import PendingCandidate
 from pyphi.condensation import exclusion_cascade
@@ -224,6 +226,34 @@ def _lazy(candidates, ceilings):
 
 
 class TestGatedExclusionCascade:
+    def test_covered_candidate_cannot_phantom_anchor_later_tier(self):
+        """An already-excluded candidate cannot split or merge a later tier.
+
+        After {0} wins, {0,1} is immediately excluded before forming the
+        next tier in both eager and gated cascades. The remaining uncovered
+        candidates {2,3} and {3,4} tie within tolerance, escalate to Φ, and
+        {3,4} wins on both paths while {0,1} is certified-gated.
+        """
+        epsilon = 10.0**-config.numerics.precision
+        winner = _candidate({0}, 0.5)
+        covered_rival = _candidate({0, 1}, 0.4 + 1.5 * epsilon)
+        middle = _candidate({2, 3}, 0.4 + 0.75 * epsilon, big_phi=1.0)
+        last = _candidate({3, 4}, 0.4, big_phi=2.0)
+        assert numerics.eq(covered_rival.phi, middle.phi)
+        assert numerics.eq(middle.phi, last.phi)
+        assert not numerics.eq(covered_rival.phi, last.phi)
+        candidates = [winner, covered_rival, middle, last]
+        pending, evaluate_batch, calls = _lazy(candidates, [c.phi for c in candidates])
+
+        outcome, gated = gated_exclusion_cascade(pending, evaluate_batch)
+        eager = exclusion_cascade(candidates)
+
+        assert outcome == eager
+        assert outcome.accepted == (winner, last)
+        assert [tuple(sorted(p.footprint)) for p in gated] == [(0, 1)]
+        forced = [fp for band in calls for fp in band]
+        assert (0, 1) not in forced
+
     def test_matches_eager_cascade_when_everything_forced(self):
         # Loose ceilings put every candidate in the first forced band, so
         # nothing is gated and the outcome must match the eager cascade
@@ -247,9 +277,8 @@ class TestGatedExclusionCascade:
         assert gated == ()
 
     def test_tight_ceilings_gate_coverage_dropped_candidates(self):
-        # With ceilings equal to each phi, candidates the eager cascade
-        # drops by coverage are certified skips instead: same accepted
-        # set, but {1,2} and {2,3} are never evaluated.
+        # Once {0,1} wins, {1,2} is immediately gated without evaluation;
+        # then {3} wins and {2,3} is immediately gated without evaluation.
         candidates = [
             _candidate({0, 1}, 1.0),
             _candidate({1, 2}, 0.5),
@@ -261,10 +290,7 @@ class TestGatedExclusionCascade:
         outcome, gated = gated_exclusion_cascade(pending, evaluate_batch)
         assert outcome.accepted == eager.accepted
         assert outcome.failed_cliques == eager.failed_cliques
-        assert sorted(tuple(sorted(p.footprint)) for p in gated) == [
-            (1, 2),
-            (2, 3),
-        ]
+        assert [tuple(sorted(p.footprint)) for p in gated] == [(1, 2), (2, 3)]
         forced = [fp for band in calls for fp in band]
         assert (1, 2) not in forced
         assert (2, 3) not in forced

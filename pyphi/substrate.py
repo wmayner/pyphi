@@ -807,7 +807,9 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         The graph supplies connectivity and node order; ``tpm`` supplies the
         dynamics (required). A graph that omits an edge the TPM implies is
-        rejected.
+        rejected. Only the presence of an edge is read: edge attributes such
+        as ``weight`` are ignored, so an edge of any weight (0 included) is a
+        connection, and parallel edges of a multigraph count as one.
         """
         from pyphi import graph as graph_module
 

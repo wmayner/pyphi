@@ -94,21 +94,31 @@ def system_intrinsic_specification(
 ) -> SystemStateSpecification:
     """Return the cause/effect states specified by the system.
 
-    ``specification_measure`` is a Protocol-typed measure callable used to
-    compute the intrinsic specification; passed explicitly by the active
-    formalism rather than read from config.
+    Parameters
+    ----------
+    system : System
+        The system in its current state.
+    specification_measure : callable
+        The measure of intrinsic specification, passed explicitly by the
+        active formalism (not read from the configuration).
+    directions : Iterable[Direction], optional
+        The directions to evaluate. Defaults to both.
 
-    NOTE: State ties are arbitrarily broken.
+    Returns
+    -------
+    SystemStateSpecification
+        The specified cause and effect states. When several states tie at
+        the maximal intrinsic specification, each direction's entry is one
+        of them and carries the whole tied family as ``ties``; :func:`sia`
+        evaluates every tied (cause, effect) pair and selects among them
+        (Albantakis et al. 2023, S1 Text).
     """
     directions = fallback(directions, Direction.both())
     # Ensure directions is not None before converting to tuple
     if directions is None:
         directions = Direction.both()
     directions = tuple(directions)
-    # TODO move to Direction
-    # TODO have validation methods return the validated value
     validate.directions(directions)
-    # TODO(ties) deal with ties here
     ii = {
         direction: system.intrinsic_specification(
             direction,
@@ -182,6 +192,24 @@ class SystemIrreducibilityAnalysis(
     partition sweep stopped early on a reducible partition (in which case
     no exact margin exists). Set ``shortcircuit_sia=False`` to evaluate
     every partition and obtain an exact margin even when φ_s = 0.
+
+    Notes
+    -----
+    For a system with φ_s > 0 the clamped and the raw values coincide at the
+    selected partition, so ``signed_phi`` and ``signed_normalized_phi``
+    are as well defined as ``phi`` itself.
+
+    For a system with φ_s = 0 they are well defined only when every
+    partition is evaluated (``shortcircuit_sia=False``). The selected
+    partition is then the one ``sia_tie_resolution`` picks among all
+    partitions whose clamped normalized φ is zero; under the default, the
+    partition with the most negative ``signed_normalized_phi``, which does
+    not depend on the order of the units. With ``shortcircuit_sia=True``
+    (the default) the sweep stops at the first partition with φ = 0, so
+    ``partition`` is a witness of reducibility and ``signed_phi`` and
+    ``signed_normalized_phi`` are that witness's values. They are not
+    minima over partitions, and a different unit order or partition order
+    can produce a different witness with different signed values.
     """
 
     phi: float | DistanceResult
@@ -716,9 +744,51 @@ class NullSystemIrreducibilityAnalysis(SystemIrreducibilityAnalysis):
         )
 
 
+def _alphabet_sizes_unless_binary(system: System) -> tuple[int, ...] | None:
+    """Return the alphabet sizes of the substrate's units, or ``None`` when
+    every unit is binary.
+
+    ``None`` selects the binary normalization, which counts severed
+    connections; a tuple (indexed by unit index) selects the general one,
+    which weights each severed connection by log₂ of its source unit's
+    alphabet size.
+    """
+    sizes = system.substrate.factored_tpm.alphabet_sizes
+    if all(size == 2 for size in sizes):
+        return None
+    return tuple(int(size) for size in sizes)
+
+
 def normalization_factor(
     partition: DirectedBipartition | EdgeCut | NullCut,
+    alphabet_sizes: tuple[int, ...] | None = None,
 ) -> float:
+    """Return the factor by which φ over a system partition is normalized.
+
+    Parameters
+    ----------
+    partition : DirectedBipartition, EdgeCut, or NullCut
+        The system partition.
+    alphabet_sizes : tuple[int, ...], optional
+        The number of states of each unit, indexed by unit index. When
+        omitted, every unit is taken to be binary.
+
+    Returns
+    -------
+    float
+        One over the maximum possible φ over the partition (Albantakis et
+        al. 2023, Eq. 23): the sum over severed connections a→b of log₂ of
+        the number of states of the source unit a, which over binary units
+        is the number of severed connections (Marshall et al. 2023,
+        Theorem 1). ``1.0`` for a partition that severs nothing.
+
+    See Also
+    --------
+    pyphi.models.partitions.EdgeCut.max_possible_phi
+    """
+    if alphabet_sizes is not None:
+        maximum = partition.max_possible_phi(alphabet_sizes)
+        return float(1 / maximum) if maximum else 1.0
     if hasattr(partition, "normalization_factor"):
         return partition.normalization_factor()  # pyright: ignore[reportAttributeAccessIssue]
     # For EdgeCut, we need to check hasattr before accessing attributes
@@ -917,7 +987,7 @@ def evaluate_partition(
     # which partition is the MIP — which can make the reported φ_s *exceed*
     # the 2023 value, contradicting the formalism.
 
-    norm = normalization_factor(partition)
+    norm = normalization_factor(partition, _alphabet_sizes_unless_binary(system))
     normalized_phi = phi * norm
 
     result = SystemIrreducibilityAnalysis(
@@ -936,29 +1006,58 @@ def evaluate_partition(
 
 
 def _has_no_cause_or_effect(system_state):
+    """Return the reasons, if any, that a system specifies no cause or effect.
+
+    Parameters
+    ----------
+    system_state : SystemStateSpecification
+        The specified cause and effect states, each with its tied family.
+
+    Returns
+    -------
+    list[NullResultReason]
+        ``NO_CAUSE`` and/or ``NO_EFFECT`` for each direction in which no
+        specified state has positive intrinsic specification; empty when
+        both directions specify something.
+
+    Notes
+    -----
+    Intrinsic specification that is zero up to ``config.numerics.precision``
+    (including a floating-point residue of a mathematically zero value)
+    specifies nothing, and forces φ_s, a minimum over directions, to zero.
+
+    The test covers every member of a direction's tied family, not only
+    its representative. The family is the set of states within tolerance
+    of the maximal intrinsic specification, so it can hold one state whose
+    value is zero within tolerance and another whose value is positive (a
+    representative at 0.75 tolerances beside a peer at 1.25). Such a
+    direction does specify a state, and the full search decides φ_s.
+    """
     reasons = []
     for direction, reason in zip(
         Direction.both(),
         [NullResultReason.NO_CAUSE, NullResultReason.NO_EFFECT],
-        strict=False,
+        strict=True,
     ):
-        # Short-circuit for a direction with no cause/effect. Intrinsic
-        # specification that is zero up to ``config.numerics.precision`` —
-        # including a floating-point residue of a mathematically-zero
-        # value — specifies nothing, and forces φ_s = min over directions
-        # to zero.
-        spec = system_state[direction]
-        if spec is not None and not numerics.is_positive(spec.intrinsic_specification):
+        candidates = _spec_candidates(system_state[direction])
+        if candidates and not any(
+            numerics.is_positive(candidate.intrinsic_specification)
+            for candidate in candidates
+        ):
             reasons.append(reason)
     return reasons
 
 
-def _cap_one(sia: SystemIrreducibilityAnalysis) -> None:
+def _cap_one(
+    sia: SystemIrreducibilityAnalysis,
+    alphabet_sizes: tuple[int, ...] | None = None,
+) -> None:
     """Apply the Eq. 23 requirement to a single SIA's φ values, in place.
 
     The minimum is taken on the raw ``signed_phi`` (so preventative-cause
     metadata is preserved) and the |·|+-clamped, normalized values are
     re-derived. Idempotent: re-applying with the same ii(s) is a no-op.
+    ``alphabet_sizes`` is the argument of :func:`normalization_factor`.
     """
     ii = sia.intrinsic_information
     if ii is None:
@@ -968,7 +1067,7 @@ def _cap_one(sia: SystemIrreducibilityAnalysis) -> None:
     assert sia.signed_phi is not None
     # numerics: exact — Eq. 23 defines φ_s as a minimum, not a tie decision.
     capped_signed = min(float(sia.signed_phi), ii)
-    norm = normalization_factor(sia.partition)
+    norm = normalization_factor(sia.partition, alphabet_sizes)
     capped_norm = capped_signed * norm if norm is not None else capped_signed
     sia.signed_phi = float(capped_signed)
     sia.phi = float(utils.positive_part(capped_signed))
@@ -980,6 +1079,7 @@ def _cap_one(sia: SystemIrreducibilityAnalysis) -> None:
 
 def _apply_ii_cap(
     sia: SystemIrreducibilityAnalysis,
+    alphabet_sizes: tuple[int, ...] | None = None,
 ) -> SystemIrreducibilityAnalysis:
     """Apply the intrinsic-information requirement (Mayner et al. 2026, Eq. 23).
 
@@ -991,12 +1091,14 @@ def _apply_ii_cap(
     applied to ``sia`` **and every member of its tie set**, each with its
     own ii(s), so tied SIAs stay mutually comparable — φ_s is the quantity
     under the requirement by definition. Mutates and returns ``sia``.
+    ``alphabet_sizes`` is the argument of :func:`normalization_factor`
+    (``None`` for a system of binary units).
     """
     members = {id(sia): sia}
     for tied in sia.ties or ():
         members.setdefault(id(tied), tied)
     for member in members.values():
-        _cap_one(member)
+        _cap_one(member, alphabet_sizes)
     return sia
 
 
@@ -1033,8 +1135,6 @@ def sia(
         partition_scheme, config.formalism.iit.system_partition_scheme
     )
     assert partition_scheme is not None, "system_partition_scheme config must be set"
-
-    # TODO: trivial reducibility
 
     # Check for degenerate cases
     # =========================================================================
@@ -1158,7 +1258,7 @@ def sia(
             default_sia=default_sia,
         )
         if apply_cap:
-            mip_sia = _apply_ii_cap(mip_sia)
+            mip_sia = _apply_ii_cap(mip_sia, _alphabet_sizes_unless_binary(system))
     else:
         per_pair_sias: dict[tuple, SystemIrreducibilityAnalysis] = {}
         for c in cause_specs:
@@ -1178,7 +1278,9 @@ def sia(
                     default_sia=default_sia,
                 )
                 if apply_cap:
-                    pair_sia = _apply_ii_cap(pair_sia)
+                    pair_sia = _apply_ii_cap(
+                        pair_sia, _alphabet_sizes_unless_binary(system)
+                    )
                 per_pair_sias[key] = pair_sia
 
         mip_sia = _resolve_pair_sias(system, per_pair_sias, system_state)
@@ -1186,21 +1288,80 @@ def sia(
     if config.infrastructure.clear_system_caches_after_computing_sia:
         system.clear_caches()
 
-    # n < 2: the n(n-1) system bound is trivially 0 and does not cover the
-    # single-node self-loop phi convention
-    # (``single_micro_nodes_with_selfloops_have_phi``), so it does not apply.
-    n_units = len(system.node_indices)
-    if config.infrastructure.validate_phi_bounds and n_units >= 2:
-        from pyphi.formalism.iit4 import bounds
+    if config.infrastructure.validate_phi_bounds:
+        _check_system_phi_bounds(system, mip_sia, requirement_applied=apply_cap)
 
+    return mip_sia
+
+
+def _check_system_phi_bounds(
+    system: System,
+    mip_sia: SystemIrreducibilityAnalysis,
+    *,
+    requirement_applied: bool,
+) -> None:
+    """Check φ_s against each certified ceiling that applies to it.
+
+    Parameters
+    ----------
+    system : System
+        The analysed system.
+    mip_sia : SystemIrreducibilityAnalysis
+        The analysis of the selected partition.
+    requirement_applied : bool
+        Whether φ_s was computed under the intrinsic-information
+        requirement (Mayner et al. 2026, Eq. 23).
+
+    Raises
+    ------
+    BoundViolationError
+        If φ_s exceeds a ceiling that is certified for this system and
+        configuration.
+
+    Notes
+    -----
+    Three ceilings are checked, each only where its assumptions hold.
+
+    - The maximum possible φ over the selected partition itself (Marshall
+      et al. 2023, Theorem 1). It holds for every partition, including the
+      total cut and the single partition of a one-unit system.
+    - The size-based ceiling n(n − 1) (Zaeemzadeh & Tononi 2024, Table 2),
+      which assumes that no self-connection is severed and is therefore
+      skipped when the selected partition severs one.
+    - Under the requirement, with the cause direction evaluated, the
+      ceiling on ii(s) of
+      :func:`~pyphi.formalism.iit4.bounds.intrinsic_information_upper_bound`,
+      which follows from the cause side alone.
+    """
+    from pyphi.formalism.iit4 import bounds
+
+    label = f"SIA phi_s (nodes={tuple(system.node_indices)})"
+    partition = mip_sia.partition
+    if partition is None:
+        # A null analysis: φ_s is zero and no partition was selected.
+        return
+    n_units = len(system.node_indices)
+    bounds.check_phi_bound(
+        mip_sia.phi,
+        lambda: bounds.system_partition_phi_upper_bound(partition),
+        system=system,
+        label=label,
+    )
+    severs_self_connection = any(a == b for a, b in partition.removed_edges())
+    if n_units >= 2 and not severs_self_connection:
         bounds.check_phi_bound(
             mip_sia.phi,
             lambda: bounds.system_phi_upper_bound(n_units),
             system=system,
-            label=f"SIA phi_s (nodes={tuple(system.node_indices)})",
+            label=label,
         )
-
-    return mip_sia
+    if requirement_applied and mip_sia.cause is not None:
+        bounds.check_phi_bound(
+            mip_sia.phi,
+            lambda: bounds.intrinsic_information_upper_bound(n_units),
+            system=system,
+            label=label,
+        )
 
 
 _sia = sia
@@ -1417,8 +1578,10 @@ def merge_pair_minima(
         formalism, None, None
     )
     if getattr(system_measure, "applies_intrinsic_information_requirement", False):
+        alphabet_sizes = _alphabet_sizes_unless_binary(system)
         merged_pairs = {
-            key: _apply_ii_cap(pair_sia) for key, pair_sia in merged_pairs.items()
+            key: _apply_ii_cap(pair_sia, alphabet_sizes)
+            for key, pair_sia in merged_pairs.items()
         }
     if len(merged_pairs) == 1:
         return next(iter(merged_pairs.values()))

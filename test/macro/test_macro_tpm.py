@@ -484,3 +484,24 @@ class TestPreconditionValidation:
         )
         with pytest.raises(ValueError, match="disjoint"):
             macro_tpms(substrate, units, ((0, 0, 0, 0),))
+
+
+def test_mixed_update_grain_anchor_uses_each_units_trailing_window():
+    # ROADMAP T15. C is the noisy background. J1 reads the trailing A;
+    # J2 is on only when B is on at both of its two micro updates.
+    a, b, c = np.indices((2, 2, 2))
+    on_probabilities = (c | b, a & c, np.where(c, 0.9, 0.1))
+    substrate = Substrate(
+        marginals=[np.stack((1 - on, on), axis=-1) for on in on_probabilities]
+    )
+    units = (micro_unit(0), MacroUnit((1,), 2, (0, 0, 0, 1)))
+    cause, effect = macro_tpms(substrate, units, [(0, 0, 1), (1, 0, 1)])
+
+    np.testing.assert_allclose(effect.factor(0)[..., 1], [[1, 1], [1, 1]], atol=1e-12)
+    np.testing.assert_allclose(
+        effect.factor(1)[..., 1], [[0, 0], [0.375, 0.375]], atol=1e-12
+    )
+    np.testing.assert_allclose(
+        cause.factor(0)[..., 1], [[14 / 15, 1], [14 / 15, 1]], atol=1e-12
+    )
+    np.testing.assert_allclose(cause.factor(1)[..., 1], [[0, 0], [0, 0]], atol=1e-12)

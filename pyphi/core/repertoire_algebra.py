@@ -213,6 +213,94 @@ def _single_node_effect_repertoire(
     )
 
 
+_SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
+"""The smallest positive normal float64; a smaller positive value is
+subnormal and has lost some or all of its significant bits."""
+
+
+def _rescaled_product(shape: tuple[int, ...], factors: list[Any]) -> Any:
+    """Product of non-negative arrays, rescaled by a power of two so that
+    its largest entry lies in ``[0.5, 1)``.
+
+    A product whose entries are all below the float range keeps their
+    ratios. An entry is zero exactly where some factor is zero; where every
+    entry is zero, the array of zeros is returned.
+
+    Parameters
+    ----------
+    shape : tuple[int, ...]
+        The shape the factors broadcast to.
+    factors : list[numpy.ndarray]
+        Non-negative arrays that broadcast to ``shape``.
+
+    Returns
+    -------
+    numpy.ndarray
+        The product of ``factors`` times ``2**-e``, where ``e`` is the
+        binary exponent of its largest entry.
+
+    Notes
+    -----
+    Each factor is split into a mantissa in ``[0.5, 1)`` and a binary
+    exponent. The mantissas are multiplied, renormalizing after each step,
+    and the exponents are added as integers, so the only rounding is that of
+    the mantissa products: about half a unit in the last place per factor.
+    Summing logarithms instead would lose precision in proportion to the
+    size of the logarithm (a relative error near 1e-13 for a product near
+    1e-310).
+    """
+    mantissa = np.ones(shape)
+    exponent = np.zeros(shape, dtype=np.int64)
+    for factor in factors:
+        factor_mantissa, factor_exponent = np.frexp(factor)
+        mantissa, carry = np.frexp(mantissa * factor_mantissa)
+        exponent = exponent + factor_exponent + carry
+    positive = mantissa > 0
+    if not positive.any():
+        return np.zeros(shape)
+    largest = exponent[positive].max()
+    return np.ldexp(mantissa, np.where(positive, exponent - largest, 0))
+
+
+def _probability_product(probabilities: list[Any]) -> float:
+    """Product of probabilities, never reporting an underflow as zero.
+
+    Parameters
+    ----------
+    probabilities : list[float]
+        Probabilities in ``[0, 1]``.
+
+    Returns
+    -------
+    float
+        Their product. It is zero only when some factor is zero.
+
+    Raises
+    ------
+    FloatingPointError
+        If every factor is positive but the product is below the smallest
+        normal float (about 2.2e-308), where it is zero or has lost
+        significant bits.
+
+    Notes
+    -----
+    A product of positive probabilities is positive: the event is possible,
+    however improbable. Returned as ``0.0`` it would be indistinguishable
+    from an impossible event, and a measure that compares it with another
+    probability by their ratio would report no difference where the true
+    logarithm of the ratio is finite and can be large.
+    """
+    product = float(np.prod(probabilities))
+    if product >= _SMALLEST_NORMAL or any(p == 0.0 for p in probabilities):
+        return product
+    raise FloatingPointError(
+        f"the product of the positive probabilities "
+        f"{[float(p) for p in probabilities]} is below the smallest normal "
+        f"float ({_SMALLEST_NORMAL:.3g}) and cannot be represented in double "
+        f"precision; it is not zero, so the event is possible"
+    )
+
+
 @_memoize
 def _cause_repertoire_inner(
     cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...]
@@ -221,6 +309,15 @@ def _cause_repertoire_inner(
 
     The joint distribution is the (normalized) product of the per-node
     cause repertoires.
+
+    Notes
+    -----
+    When the per-node likelihoods are so small that their product leaves the
+    float range (a current state that is possible but extremely improbable
+    under every cause state), the product is rescaled by a power of two
+    before it is normalized, so the repertoire is still the correct
+    distribution rather than an array of zeros or of subnormal numbers that
+    kept only a few significant bits.
     """
     purview_set: frozenset[int] = frozenset(purview)
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
@@ -234,11 +331,16 @@ def _cause_repertoire_inner(
             cs.substrate.node_indices, purview_set, alphabet_sizes=alphabet_sizes
         )
     )
-    joint *= functools.reduce(
-        np.multiply,
-        [_single_node_cause_repertoire(cs, m, purview_set) for m in mechanism],
-    )
-    return _dist.normalize(joint)
+    factors = [_single_node_cause_repertoire(cs, m, purview_set) for m in mechanism]
+    joint *= functools.reduce(np.multiply, factors)
+    total = joint.sum()
+    if total >= _SMALLEST_NORMAL:
+        return joint / total
+    # The likelihoods are too small for their product to be represented, or
+    # the current state has no possible cause. The repertoire is the
+    # normalized product, so it can be formed from a rescaled product; with
+    # no possible cause that is the array of zeros, returned as it is.
+    return _dist.normalize(_rescaled_product(joint.shape, factors))
 
 
 @_memoize
@@ -411,6 +513,14 @@ def partitioned_repertoire(
     result is a scalar product of forward probabilities evaluated at the
     purview state. For other measure shapes, the result is the product
     of per-part repertoires as a distribution.
+
+    Raises
+    ------
+    FloatingPointError
+        For a composite measure, if every part's forward probability is
+        positive but their product is below the smallest normal float. The
+        partitioned probability is then positive but not representable, and
+        reporting it as zero would make a possible event look impossible.
     """
     if satisfies_composite_measure(mechanism_measure):
         if "state" not in kwargs:
@@ -432,7 +542,7 @@ def partitioned_repertoire(
             )
             for part in partition
         ]
-        return float(np.prod(prs))
+        return _probability_product(prs)
     repertoires = [
         repertoire(cs, direction, part.mechanism, part.purview, **kwargs)
         for part in partition
@@ -904,6 +1014,22 @@ def potential_purviews(
     explicit ``purviews`` list is given, by the largest purview in it — no
     candidate above the bound can survive the intersection, so bounding the
     enumeration is exact and avoids constructing the full powerset.
+
+    Returns
+    -------
+    list[tuple[int, ...]]
+        The candidate purviews in canonical order: by size, then
+        lexicographically by unit indices. The order does not depend on the
+        order of an explicit ``purviews`` argument.
+
+    Notes
+    -----
+    The search for a maximally irreducible cause or effect reports the first
+    of several purviews tied at the maximum, so the order of this list
+    decides which tied purview is the reported one. A canonical order makes
+    that choice a stated rule (the smallest tied purview, and among equally
+    small ones the lexicographically first) rather than an accident of set
+    iteration order.
     """
     from pyphi.substrate import irreducible_purviews
 
@@ -920,9 +1046,10 @@ def potential_purviews(
         purviews_set = _potential_purviews
     else:
         purviews_set = _potential_purviews & set(purviews)
-    purviews_list = [
-        purview for purview in purviews_set if set(purview).issubset(cs.node_indices)
-    ]
+    purviews_list = sorted(
+        (purview for purview in purviews_set if set(purview).issubset(cs.node_indices)),
+        key=lambda purview: (len(purview), purview),
+    )
     return irreducible_purviews(cs.cm, direction, mechanism, purviews_list)
 
 

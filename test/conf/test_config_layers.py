@@ -371,8 +371,8 @@ class TestGlobalConfigFacade:
     def test_replacing_iit_subnamespace_works(self):
         original = config.formalism.iit
         try:
-            config.iit = IITConfig(mechanism_phi_measure="INTRINSIC_INFORMATION")
-            assert config.formalism.iit.mechanism_phi_measure == "INTRINSIC_INFORMATION"
+            config.iit = IITConfig(specification_measure="INTRINSIC_INFORMATION")
+            assert config.formalism.iit.specification_measure == "INTRINSIC_INFORMATION"
             assert config.formalism.actual_causation.alpha_measure == "PMI"
         finally:
             config.iit = original
@@ -386,12 +386,12 @@ class TestGlobalConfigFacade:
             config.actual_causation = original
 
     def test_flat_write_to_unique_iit_field_routes_to_iit(self):
-        original = config.formalism.iit.mechanism_phi_measure
+        original = config.formalism.iit.specification_measure
         try:
-            config.mechanism_phi_measure = "INTRINSIC_INFORMATION"
-            assert config.formalism.iit.mechanism_phi_measure == "INTRINSIC_INFORMATION"
+            config.specification_measure = "INTRINSIC_INFORMATION"
+            assert config.formalism.iit.specification_measure == "INTRINSIC_INFORMATION"
         finally:
-            config.mechanism_phi_measure = original
+            config.specification_measure = original
 
     def test_flat_write_to_colliding_field_raises(self):
         with pytest.raises(ConfigurationError, match="ambiguous"):
@@ -439,12 +439,12 @@ class TestDottedPathAccessor:
             config["numerics.precision"] = original
 
     def test_write_nested_formalism_field(self):
-        original = config.formalism.iit.mechanism_phi_measure
+        original = config.formalism.iit.specification_measure
         try:
-            config["formalism.iit.mechanism_phi_measure"] = "INTRINSIC_INFORMATION"
-            assert config.formalism.iit.mechanism_phi_measure == "INTRINSIC_INFORMATION"
+            config["formalism.iit.specification_measure"] = "INTRINSIC_INFORMATION"
+            assert config.formalism.iit.specification_measure == "INTRINSIC_INFORMATION"
         finally:
-            config["formalism.iit.mechanism_phi_measure"] = original
+            config["formalism.iit.specification_measure"] = original
 
     def test_write_actual_causation_field(self):
         original = config.formalism.actual_causation.alpha_measure
@@ -583,12 +583,12 @@ def test_dotted_subscript_subnamespace_shorthand_read():
 
 
 def test_dotted_subscript_subnamespace_shorthand_write():
-    original = config["formalism.iit.mechanism_phi_measure"]
+    original = config["formalism.iit.specification_measure"]
     try:
-        config["iit.mechanism_phi_measure"] = "INTRINSIC_INFORMATION"
-        assert config["formalism.iit.mechanism_phi_measure"] == "INTRINSIC_INFORMATION"
+        config["iit.specification_measure"] = "INTRINSIC_INFORMATION"
+        assert config["formalism.iit.specification_measure"] == "INTRINSIC_INFORMATION"
     finally:
-        config["formalism.iit.mechanism_phi_measure"] = original
+        config["formalism.iit.specification_measure"] = original
 
 
 # These exercise dotted-path routing only, switching ``iit.version`` to
@@ -719,7 +719,12 @@ class TestConfigImmutability:
             live = config.formalism.iit.sia_tie_resolution
             with pytest.raises((TypeError, AttributeError)):
                 live.append("CORRUPTED")  # type: ignore[union-attr]
-        assert tuple(preset_value) == ("NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")
+        assert tuple(preset_value) == (
+            "NORMALIZED_PHI",
+            "SIGNED_NORMALIZED_PHI",
+            "NEGATIVE_PHI",
+            "PARTITION_LEX",
+        )
 
     def test_iit_config_is_hashable(self):
         assert hash(IITConfig()) is not None

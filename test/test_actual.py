@@ -1687,3 +1687,167 @@ def test_sia_shows_no_progress_bars_for_its_inner_accounts(monkeypatch, capsys):
     with config.override(progress_bars=True):
         actual.sia(transition, progress=False)
     assert "Evaluating causal links" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("restriction", ["mechanisms", "purviews", "both"])
+def test_bidirectional_account_accepts_labeled_restrictions(
+    or_and_substrate, restriction
+):
+    transition = actual.Transition(or_and_substrate, (1, 0), (1, 0), (0, 1), (0, 1))
+    keys = ("mechanisms", "purviews") if restriction == "both" else (restriction,)
+    indexed = {key: [(0,)] for key in keys}
+    cause = actual.directed_account(transition, Direction.CAUSE, **indexed)
+    effect = actual.directed_account(transition, Direction.EFFECT, **indexed)
+    labeled = {key: iter(["OR"]) for key in keys}
+
+    account = actual.account(transition, **labeled)
+
+    assert isinstance(account, models.Account)
+    assert account == models.Account(cause + effect)
+    assert cause and effect
+
+
+def test_account_restrictions_are_applied_to_available_directional_mechanisms():
+    substrate = Substrate([[0, 0], [0, 1], [1, 0], [1, 1]], node_labels=("A", "B"))
+    transition = actual.Transition(substrate, (1, 0), (0, 1), ("A",), ("B",))
+    account = actual.account(transition, mechanisms=["A"])
+    assert [(link.direction, link.mechanism, link.purview) for link in account] == [
+        (Direction.EFFECT, (0,), (1,))
+    ]
+
+
+def test_preventive_link_reaches_both_directed_accounts_and_full_account():
+    transition = actual.Transition(Substrate([[0.1], [0.9]]), (0,), (1,), (0,), (0,))
+
+    for direction in (Direction.CAUSE, Direction.EFFECT):
+        mip = transition.find_mip(direction, (0,), (0,), allow_neg=True)
+        assert mip.alpha == pytest.approx(np.log2(0.1 / 0.5))
+        link = transition.find_causal_link(direction, (0,), allow_neg=True)
+        assert link.alpha == pytest.approx(mip.alpha)
+        assert list(actual.directed_account(transition, direction, allow_neg=True)) == [
+            link
+        ]
+        assert transition.find_causal_link(direction, (0,)).alpha == 0
+        assert list(actual.directed_account(transition, direction)) == []
+
+    assert [link.alpha for link in actual.account(transition, allow_neg=True)] == (
+        pytest.approx([np.log2(0.1 / 0.5)] * 2)
+    )
+    assert list(actual.account(transition)) == []
+
+
+def test_signed_account_excludes_zero_alpha():
+    substrate = Substrate([[0.5], [0.5]], cm=[[1]])
+    transition = actual.Transition(substrate, (0,), (1,), (0,), (0,))
+    mip = transition.find_mip(Direction.EFFECT, (0,), (0,), allow_neg=True)
+    assert mip.alpha == 0
+    assert list(actual.account(transition, allow_neg=True)) == []
+
+
+@pytest.mark.parametrize(
+    ("p", "q", "measure", "expected"),
+    [
+        (0.0, 0.5, "PMI", -np.inf),
+        (0.5, 0.0, "PMI", np.inf),
+        (0.0, 0.0, "PMI", 0),
+        (0.0, 0.5, "WPMI", 0),
+        (0.5, 0.0, "WPMI", np.inf),
+        (0.0, 0.0, "WPMI", 0),
+    ],
+)
+def test_signed_mip_probability_boundaries(monkeypatch, p, q, measure, expected):
+    transition = actual.Transition(Substrate([[0.1], [0.9]]), (0,), (1,), (0,), (0,))
+    monkeypatch.setattr(actual.Transition, "probability", lambda *_a: p)
+    monkeypatch.setattr(
+        actual.Transition, "partitioned_probability", lambda *_a, **_kw: q
+    )
+
+    with config.override(**{"formalism.actual_causation.alpha_measure": measure}):
+        signed = transition.find_mip(Direction.EFFECT, (0,), (0,), allow_neg=True)
+        default = transition.find_mip(Direction.EFFECT, (0,), (0,))
+
+    assert signed.alpha == expected
+    assert default.alpha == 0
+
+
+def test_signed_partition_minimum_checks_partitions_after_zero(
+    monkeypatch, or_and_substrate
+):
+    from pyphi.formalism.actual_causation.compute import _ac_mechanism_partitions
+
+    transition = actual.Transition(or_and_substrate, (1, 0), (1, 0), (0, 1), (0, 1))
+    mechanism, purview = (0, 1), (0,)
+    partitions = list(
+        _ac_mechanism_partitions(mechanism, purview, transition.node_labels)
+    )
+    probabilities = iter([0.5, 1.0, 1.0, 0.25])
+    partitioned = {id(part): next(probabilities) for part in partitions}
+    monkeypatch.setattr(actual.Transition, "probability", lambda *_a: 0.5)
+    monkeypatch.setattr(
+        actual.Transition,
+        "partitioned_probability",
+        lambda _t, _d, partition, **_kw: partitioned[id(partition)],
+    )
+    monkeypatch.setattr(
+        "pyphi.formalism.actual_causation.compute._ac_mechanism_partitions",
+        lambda *_a: partitions,
+    )
+
+    default = transition.find_mip(Direction.EFFECT, mechanism, purview)
+    signed = transition.find_mip(Direction.EFFECT, mechanism, purview, allow_neg=True)
+
+    assert default.alpha == 0
+    assert signed.alpha == -1
+    assert signed.partition in partitions[1:3]
+    assert len(signed.partition_ties) == 2
+    assert all(tie.alpha == -1 for tie in signed.partition_ties)
+
+
+def _feedforward_transition(before, output_rule, causes):
+    indices = np.indices((2,) * len(before))
+    output_on = output_rule(*indices)
+    tpm = np.full((2,) * len(before) + (len(before),), 0.5)
+    tpm[..., -1] = output_on
+    return actual.Transition(
+        Substrate(tpm),
+        before,
+        (0,) * (len(before) - 1) + (1,),
+        causes,
+        (len(before) - 1,),
+    )
+
+
+def test_paper_figure_8b_fixed_background_in_threshold_gate():
+    transition = _feedforward_transition(
+        (1, 1, 1, 0, 0), lambda a, b, c, d, _m: a + b + c + d >= 3, (0, 1, 2)
+    )
+
+    links = {
+        (link.direction, link.mechanism, link.purview): link.alpha
+        for link in actual.account(transition)
+    }
+
+    assert links == {
+        (Direction.CAUSE, (4,), (0, 1, 2)): 3.0,
+        (Direction.EFFECT, (0,), (4,)): 1.0,
+        (Direction.EFFECT, (1,), (4,)): 1.0,
+        (Direction.EFFECT, (2,), (4,)): 1.0,
+        (Direction.EFFECT, (0, 1), (4,)): 1.0,
+        (Direction.EFFECT, (0, 2), (4,)): 1.0,
+        (Direction.EFFECT, (1, 2), (4,)): 1.0,
+        (Direction.EFFECT, (0, 1, 2), (4,)): 1.0,
+    }
+
+
+def test_paper_figure_9b_fixed_background_in_disjunction():
+    transition = _feedforward_transition(
+        (1, 0, 1, 0), lambda a, b, c, _d: (a & b) | c, (0, 2)
+    )
+
+    assert {
+        (link.direction, link.mechanism, link.purview): link.alpha
+        for link in actual.account(transition)
+    } == {
+        (Direction.CAUSE, (3,), (2,)): 1.0,
+        (Direction.EFFECT, (2,), (3,)): 1.0,
+    }

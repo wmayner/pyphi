@@ -542,24 +542,12 @@ making implicit theory objects named, checkable runtime types (B7/B8/B16).
   relations, to back a pruning or "which distinctions carry the relational structure"
   diagnostic.
 
-- **N25 — Log-space Σφ_r for saturated magnitudes.** *`2.x`; design recorded, no consumer
-  yet.* Closed-form Σφ_r saturates to ``inf`` past float64 range (the
-  `combinatorics.saturating_pow2` policy, 2026-07-23). The magnitude the saturation
-  discards decomposes into quantities already reported exactly (`num_relations()`, an
-  exact big int) or precisely (the float density profile), so exact big-number
-  arithmetic (`Fraction`/`mpmath`) would add false precision beyond the float64 φ
-  inputs while forcing a non-float type on every consumer — ruled out. If the
-  magnitude is ever needed, the right tool is **log-space**: ``log₂ Σφ_r`` is
-  computable from the same sorted-values × 2^k structure via log-sum-exp over
-  exponents (~10 lines, no dependency, returns an ordinary float even at 21 units,
-  where log₂ Σφ_r ~ 10⁶). Two candidate consumers: plotting doubly-exponential Σφ_r
-  growth against system size (log-space is the natural axis), and discriminating
-  substrate-exclusion Composition-cascade tie-breaks when both candidates' Φ
-  saturate (today such a pair compares equal and falls to the next deterministic
-  tie-break; whether φ_s ties ever co-occur with saturated Σφ_r in practice is
-  unobserved). Build ``log2_sum_phi()`` (and, if the cascade case materializes,
-  route saturated Composition comparisons through it) only when one of these
-  consumers becomes real.
+- **N25 — Scaled and log-space Σφ_r for saturated magnitudes.** *Landed (2026-12-07).*
+  `sum_phi_scaled()` returns `(mantissa in [0.5, 1), base-2 exponent)` and `log2_sum_phi()`
+  returns a float on every relations backend, backed by `pyphi.combinatorics.ScaledSum`
+  (exact integer accumulation with a single rounding: 0.14 ulp at 4 atoms × $2^{21}-1$ densities,
+  where `sum_phi()` saturates to `inf`). Note: the Composition tie-break still compares
+  `sum_phi()`, so two saturated candidates remain equal unless routed through the scaled form.
 
 *Two paper-derived validation directions* (tests/invariants, not user features): the S1 tie
 cascade's **terminal non-existence branches** (systems tied in both φ_s and Φ yield no complex;
@@ -598,10 +586,9 @@ extending B1's bound-certificate assertions.
   tie-resolution-policy typos are accepted at override time and fail deep in compute. Eager
   validation must respect the config bootstrap window (registries are not importable during
   config auto-load) and span several registries.
-- **APMI +inf fill (D6 follow-up).** `absolute_pointwise_mutual_information` leaves
-  `np.nan_to_num`'s default positive-infinity fill (≈1.8e308) where the intrinsic-difference
-  convention yields +inf; changing it changes actual-causation values, so it needs its own
-  decision and regression pass.
+- **APMI +inf fill (D6 follow-up). DONE 2026-12-07.** `APMI` is unreachable via any formalism's
+  config (so changing it affects no actual-causation values); fixed to return `|log2(p/q)|`,
+  `inf` when exactly one probability is zero, and `0.0` when both are (never `1.8e308`).
 - **Label-vs-index precedence for integer alphabets (A17).** With integer state-space labels
   like (1, 2), `_coerce_state_to_indices` interprets a state value as a label when it matches
   the alphabet and as an index otherwise — states (0,0) and (1,1) both coerce to indices
@@ -612,10 +599,9 @@ extending B1's bound-certificate assertions.
   `override(parallel=False)` but `substrate.all_sias` does not, so nested worker pools are
   possible there. Force `infrastructure.parallel=False` in shipped worker snapshots at the
   backend and delete the three per-driver guards; needs determinism coverage.
-- **Mixed-update-grain macro anchor test (T15).** Every macro TPM/golden test uses one shared
-  update grain; the per-unit window offset in `pyphi/macro/tpm.py` is untested for mixed
-  grains. Needs a hand-derived anchor; a targeted window-offset unit test would shrink the
-  cost.
+- **Mixed-update-grain macro anchor test (T15). DONE 2026-12-07.** Verified the per-unit
+  trailing-window offset in `pyphi/macro/tpm.py` against a hand-derived mixed-grain anchor and
+  pinned it in `test/macro/test_macro_tpm.py`.
 
 *API surface decisions:*
 

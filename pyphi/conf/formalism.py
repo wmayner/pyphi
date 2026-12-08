@@ -62,8 +62,11 @@ class IITConfig:
     mechanism_phi_measure: str = "GENERALIZED_INTRINSIC_DIFFERENCE"
     """The distance between a mechanism's repertoire and its partitioned
     repertoire, from which a distinction's φ is computed. IIT 4.0 accepts
-    ``"GENERALIZED_INTRINSIC_DIFFERENCE"`` (default) and
-    ``"INTRINSIC_INFORMATION"``. IIT 3.0 accepts a distribution distance:
+    only ``"GENERALIZED_INTRINSIC_DIFFERENCE"`` (default);
+    ``"INTRINSIC_INFORMATION"`` names the system-level requirement of
+    ``system_phi_measure`` and a specification measure, not a distance
+    between a repertoire and its partitioned repertoire, so it is rejected
+    here. IIT 3.0 accepts a distribution distance:
     ``"EMD"`` (the 2014 paper's earth mover's distance, set by the ``iit3``
     preset), ``"KLD"``, ``"L1"``, ``"ENTROPY_DIFFERENCE"``, ``"ID"``,
     ``"AID"``, ``"PSQ2"``, or ``"MP2Q"``. A version rejects a measure it
@@ -111,9 +114,12 @@ class IITConfig:
     always includes it, since it has no other partition."""
     distinction_phi_normalization: str = "NUM_CONNECTIONS_CUT"
     """How a distinction's φ is normalized before candidate partitions are
-    compared: ``"NUM_CONNECTIONS_CUT"`` (default; divided by the number of
-    connections the partition severs, the IIT 4.0 rule) or ``"NONE"`` (the
-    raw value, set by the ``iit3`` preset)."""
+    compared: ``"NUM_CONNECTIONS_CUT"`` (default; divided by the capacity
+    of the connections the partition severs, the IIT 4.0 rule) or
+    ``"NONE"`` (the raw value, set by the ``iit3`` preset). The capacity of
+    a severed connection is log₂ of the number of states of the unit at its
+    earlier end, in bits, so over binary units it is the number of severed
+    connections."""
     background_conditioning: str = "CAUSAL_MARGINALIZATION"
     """How the units outside a candidate system (its background) enter its
     cause repertoires when the system is a proper subset of the substrate:
@@ -145,8 +151,15 @@ class IITConfig:
     mechanism-level partition sweeps stop at the first partition with zero
     integrated information. Computed φ values are unchanged; early stops
     leave the selection margins undefined, since the remaining partitions
-    were never evaluated. When ``False``, every partition is evaluated and
-    the margins are exact. Does not affect IIT 3.0's own early exits."""
+    were never evaluated. For the same reason the partition reported for a
+    system with φₛ = 0 is then only a witness of reducibility, the first
+    partition found with zero integrated information, and the result's
+    ``signed_phi`` and ``signed_normalized_phi`` are that witness's values,
+    not minima over all partitions; they can differ between unit orderings
+    of the same system. When ``False``, every partition is evaluated, the
+    margins are exact, and the reported partition and its signed values are
+    the ones ``sia_tie_resolution`` selects among all partitions. Does not
+    affect IIT 3.0's own early exits."""
     shortcircuit_distinctions: bool = True
     """When ``True`` (default), evaluating a distinction stops early on
     detected reducibility: if the effect direction has no candidate
@@ -185,16 +198,30 @@ class IITConfig:
     ``("PHI", "PURVIEW_SIZE")``, which then keeps the largest purview, the
     PyPhi 1.x convention. See :doc:`/howto/tie-breaking`."""
     sia_tie_resolution: Sequence[str] = field(
-        default_factory=lambda: ("NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")
+        default_factory=lambda: (
+            "NORMALIZED_PHI",
+            "SIGNED_NORMALIZED_PHI",
+            "NEGATIVE_PHI",
+            "PARTITION_LEX",
+        )
     )
     """How a tie among system partitions at the minimum is broken, a list of
     strategies applied in order. The default ``("NORMALIZED_PHI",
-    "NEGATIVE_PHI", "PARTITION_LEX")`` keeps the partitions with the
-    smallest normalized φ, then the largest raw φ, then the first in
-    lexicographic order, so one minimum partition is always
-    selected; a ``partition_margin`` of zero on the result records that
-    it was tied. The ``iit3`` preset uses ``("PHI", "PARTITION_LEX")``.
-    See :doc:`/howto/tie-breaking`."""
+    "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")`` keeps the
+    partitions with the smallest normalized φ, then those with the smallest
+    normalized φ before the positive-part clamp |·|⁺, then the largest raw
+    φ, then the first in lexicographic order, so one minimum partition is
+    always selected; a ``partition_margin`` of zero on the result records
+    that it was tied. ``"SIGNED_NORMALIZED_PHI"`` separates only partitions
+    whose clamped normalized φ is zero: among partitions with positive
+    normalized φ the clamped and unclamped values are equal, so the
+    selection for a system with φₛ > 0 is the same with or without it. For
+    a system with φₛ = 0 it selects the partition whose unclamped
+    normalized φ is most negative, which makes ``signed_phi`` and
+    ``signed_normalized_phi`` independent of the order of the units when
+    every partition is evaluated (``shortcircuit_sia=False``). The
+    ``iit3`` preset uses ``("PHI", "PARTITION_LEX")``. See
+    :doc:`/howto/tie-breaking`."""
 
     __repr__ = yaml_repr
 

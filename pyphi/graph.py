@@ -79,6 +79,12 @@ def substrate_from_networkx(
     and must accept the forms ``Substrate(tpm=...)`` accepts, with a unit order matching
     the node order. Construction validates connectivity, so a topology that omits a real
     TPM edge is rejected.
+
+    Notes
+    -----
+    Only the presence of an edge is read. Edge attributes, including ``weight``, are
+    ignored: an edge of any weight, 0 included, is a connection, and parallel edges of a
+    multigraph count as one.
     """
     from pyphi.substrate import Substrate
 
@@ -93,7 +99,9 @@ def substrate_from_networkx(
             f"graph has {n} node(s) but the TPM implies {n_units} unit(s); "
             "node count and TPM unit count must match"
         )
-    cm = nx.to_numpy_array(graph, nodelist=nodes, dtype=int)
+    # ``weight=None`` reads the adjacency: every edge contributes 1 whatever its
+    # ``weight`` attribute (parallel edges of a multigraph add up, hence ``!= 0``).
+    cm = (nx.to_numpy_array(graph, nodelist=nodes, weight=None) != 0).astype(int)
     return Substrate(tpm, cm=cm, node_labels=[str(node) for node in nodes])
 
 

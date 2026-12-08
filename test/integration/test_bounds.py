@@ -744,12 +744,9 @@ class TestMeasuredBounds:
         with config.override(**DOMAIN_CONFIGS["iit4_2023"]):
             distinctions, _ = self._concrete(system)
             in_domain = bounds.sum_phi_relations_measured_bound(distinctions)
-        # Mechanism-level INTRINSIC_INFORMATION is a valid IIT_4_0_2026
-        # config but outside the bounds' confirmed (version, measure) set.
-        with (
-            config.override(**DOMAIN_CONFIGS["iit4_2026"]),
-            config.override(mechanism_phi_measure="INTRINSIC_INFORMATION"),
-        ):
+        # The IIT 3.0 preset is a valid configuration outside the bounds'
+        # confirmed (version, mechanism measure) set.
+        with config.override(**presets.iit3):
             out_of_domain = bounds.sum_phi_relations_measured_bound(distinctions)
             assert float(out_of_domain) == float(in_domain)
             with pytest.raises(ValueError, match="not confirmed"):
@@ -913,3 +910,463 @@ def test_measured_bound_saturates_on_large_shared_atom_group():
     assert result.value == math.inf and result.certified
     small = [mk({0, 1}, {0}, 0.2), mk({0, 2}, {0}, 0.3)]
     assert math.isfinite(sum_phi_relations_measured_bound(small).value)
+
+
+# The ceiling on intrinsic information (Mayner et al. 2026)
+# -----------------------------------------------------------------------------
+
+
+def _g_equation(g: float) -> float:
+    return g * (2.0**g + 1.0)
+
+
+class TestIntrinsicInformationCeiling:
+    """ii(s) ≤ g(N), where N = log₂|Ω_S| and g solves N = g (2^g + 1)."""
+
+    @pytest.mark.parametrize(
+        ("n", "expected"),
+        [
+            (1, 0.4266083995397341),
+            (2, 0.7468055943963226),
+            (3, 1.0),
+            (4, 1.2082502803045961),
+            (6, 1.5373964294352464),
+            (10, 2.0),
+        ],
+    )
+    def test_values(self, n, expected):
+        bound = bounds.intrinsic_information_upper_bound(n)
+        assert bound.value == pytest.approx(expected, rel=0, abs=1e-13)
+        assert bound.certified
+
+    @pytest.mark.parametrize(("n", "root"), [(3, 1), (10, 2), (27, 3), (68, 4)])
+    def test_integer_roots(self, n, root):
+        # N = g (2^g + 1) has the integer solutions g = 1, 2, 3, 4 at
+        # N = 3, 10, 27, 68.
+        bound = bounds.intrinsic_information_upper_bound(n)
+        assert bound.value == pytest.approx(root, rel=0, abs=1e-13)
+        assert bound.value >= root
+
+    @pytest.mark.parametrize("n", [1, 2, 3, 5, 8, 13, 20, 64, 1000])
+    def test_value_is_a_ceiling_and_within_rounding_of_the_root(self, n):
+        g = bounds.intrinsic_information_upper_bound(n).value
+        # Not below the exact root ...
+        assert _g_equation(g) >= n
+        # ... and within a few units in the last place of it.
+        assert _g_equation(g * (1 - 1e-14)) < n
+
+    @pytest.mark.parametrize("n", range(2, 65))
+    def test_below_log2_n(self, n):
+        assert bounds.intrinsic_information_upper_bound(n).value < math.log2(n)
+
+    def test_single_unit_is_below_one_bit(self):
+        # For one binary unit the ceiling is g(1) ≈ 0.4266, not log₂ 1 = 0.
+        value = bounds.intrinsic_information_upper_bound(1).value
+        assert 0.4266 < value < 0.4267
+
+    def test_increasing_in_n(self):
+        values = [
+            bounds.intrinsic_information_upper_bound(n).value for n in range(1, 40)
+        ]
+        assert values == sorted(values)
+        assert len(set(values)) == len(values)
+
+    def test_alphabet_sizes_use_the_summed_log2(self):
+        # (2, 4): N = 3, so g = 1. (4, 4, 4, 4, 4): N = 10, so g = 2.
+        assert bounds.intrinsic_information_upper_bound(
+            alphabet_sizes=(2, 4)
+        ).value == pytest.approx(1.0, abs=1e-14)
+        assert bounds.intrinsic_information_upper_bound(
+            alphabet_sizes=(4,) * 5
+        ).value == pytest.approx(2.0, abs=1e-14)
+        ternary = bounds.intrinsic_information_upper_bound(alphabet_sizes=(3, 3)).value
+        assert _g_equation(ternary) == pytest.approx(2 * math.log2(3), abs=1e-13)
+
+    def test_binary_alphabet_sizes_match_n(self):
+        for n in (1, 2, 5):
+            assert bounds.intrinsic_information_upper_bound(
+                alphabet_sizes=(2,) * n
+            ).value == pytest.approx(
+                bounds.intrinsic_information_upper_bound(n).value, abs=1e-15
+            )
+
+    def test_requires_exactly_one_argument(self):
+        with pytest.raises(ValueError, match="exactly one"):
+            bounds.intrinsic_information_upper_bound()
+        with pytest.raises(ValueError, match="exactly one"):
+            bounds.intrinsic_information_upper_bound(2, alphabet_sizes=(2, 2))
+        with pytest.raises(ValueError):
+            bounds.intrinsic_information_upper_bound(0)
+
+    def test_much_smaller_than_the_size_based_bound(self):
+        for n in (2, 4, 6, 10):
+            assert bounds.intrinsic_information_upper_bound(n).value < float(
+                bounds.system_phi_upper_bound(n)
+            )
+
+    def test_report_includes_the_ceiling(self):
+        result = bounds.report(n=3)
+        assert float(result["intrinsic_information"]) == pytest.approx(1.0, abs=1e-14)
+
+    @pytest.mark.parametrize("seed", range(12))
+    @pytest.mark.parametrize("n", [1, 2, 3])
+    def test_holds_on_random_binary_systems(self, n, seed):
+        rng = np.random.default_rng(1000 * n + seed)
+        substrate = Substrate(rng.random((2,) * n + (n,)))
+        ceiling = bounds.intrinsic_information_upper_bound(n).value
+        with config.override(**presets.iit4_2026, progress_bars=False):
+            for state in itertools.product(range(2), repeat=n):
+                try:
+                    sia = System(substrate, state).sia()
+                except StateUnreachableError:
+                    continue
+                information = sia.intrinsic_information
+                if information is None:
+                    continue
+                assert float(information) <= ceiling + TOL
+                assert float(sia.phi) <= ceiling + TOL
+
+    @pytest.mark.parametrize("seed", range(6))
+    def test_holds_on_proper_subsets(self, seed):
+        rng = np.random.default_rng(7000 + seed)
+        substrate = Substrate(rng.random((2, 2, 2, 3)))
+        with config.override(**presets.iit4_2026, progress_bars=False):
+            for subset in [(0,), (1, 2), (0, 2)]:
+                ceiling = bounds.intrinsic_information_upper_bound(len(subset)).value
+                for state in itertools.product(range(2), repeat=3):
+                    try:
+                        sia = System(substrate, state, subset=subset).sia()
+                    except StateUnreachableError:
+                        continue
+                    if sia.intrinsic_information is None:
+                        continue
+                    assert float(sia.intrinsic_information) <= ceiling + TOL
+
+    @pytest.mark.parametrize(
+        ("alphabet", "seed"), [((2, 3), 0), ((3, 3), 1), ((2, 4), 2)]
+    )
+    def test_holds_on_multivalued_systems(self, alphabet, seed):
+        rng = np.random.default_rng(8000 + seed)
+        factors = []
+        for k in alphabet:
+            factor = rng.random((*alphabet, k))
+            factors.append(factor / factor.sum(axis=-1, keepdims=True))
+        substrate = Substrate(marginals=factors)
+        ceiling = bounds.intrinsic_information_upper_bound(alphabet_sizes=alphabet).value
+        with config.override(**presets.iit4_2026, progress_bars=False):
+            for state in itertools.product(*(range(k) for k in alphabet)):
+                try:
+                    sia = System(substrate, state).sia()
+                except StateUnreachableError:
+                    continue
+                if sia.intrinsic_information is None:
+                    continue
+                assert float(sia.intrinsic_information) <= ceiling + TOL
+
+
+# Ceilings for one unit, for a given partition, and for multi-valued units
+# -----------------------------------------------------------------------------
+
+
+def _single_unit_system(state=(1,)):
+    # P(ON | OFF) = 0.2, P(ON | ON) = 0.9: a unit with a noisy self-loop.
+    factor = np.array([[0.8, 0.2], [0.1, 0.9]])
+    return System(Substrate(marginals=[factor]), state)
+
+
+# A two-unit substrate whose φₛ over the total cut is 2 log₂(8/3) ≈ 2.83,
+# above n(n − 1) = 2 and below the four connections the total cut severs.
+_TOTAL_CUT_TPM = np.array([[0.0, 0.0], [0.0, 0.5], [0.5, 0.0], [1.0, 1.0]])
+
+
+class TestSystemCeilings:
+    def test_single_unit_ceiling_is_one_bit(self):
+        bound = bounds.system_phi_upper_bound(1)
+        assert bound.value == 1
+        assert bound.certified
+        assert any("total cut" in a for a in bound.assumptions)
+
+    def test_single_multivalued_unit_ceiling(self):
+        bound = bounds.system_phi_upper_bound(1, alphabet_sizes=(5,))
+        assert bound.value == pytest.approx(math.log2(5))
+
+    def test_multivalued_system_ceiling(self):
+        bound = bounds.system_phi_upper_bound(3, alphabet_sizes=(2, 3, 4))
+        assert bound.value == pytest.approx(2 * (1 + math.log2(3) + 2))
+        assert "binary units" not in bound.assumptions
+
+    def test_alphabet_sizes_must_match_n(self):
+        with pytest.raises(ValueError, match="one entry per unit"):
+            bounds.system_phi_upper_bound(3, alphabet_sizes=(2, 3))
+
+    def test_binary_values_are_unchanged(self):
+        for n in range(2, 8):
+            bound = bounds.system_phi_upper_bound(n)
+            assert bound.value == n * (n - 1)
+            assert isinstance(bound.value, int)
+
+    def test_partition_ceiling_counts_severed_connections(self):
+        from pyphi.models.partitions import TotalCut
+        from pyphi.partition import system_partitions
+
+        assert bounds.system_partition_phi_upper_bound(TotalCut((0, 1))).value == 4
+        assert bounds.system_partition_phi_upper_bound(TotalCut((0,))).value == 1
+        for partition in system_partitions((0, 1, 2)):
+            bound = bounds.system_partition_phi_upper_bound(partition)
+            assert bound.value == partition.num_connections_cut()
+            assert bound.certified
+            assert bound.value <= float(bounds.system_phi_upper_bound(3))
+
+    def test_partition_ceiling_with_alphabet_sizes(self):
+        from pyphi.models.partitions import TotalCut
+
+        bound = bounds.system_partition_phi_upper_bound(TotalCut((0, 1)), (2, 3))
+        assert bound.value == pytest.approx(2 * (1 + math.log2(3)))
+
+    def test_partition_ceiling_does_not_depend_on_the_scheme(self):
+        from pyphi.models.partitions import TotalCut
+
+        # The size-based bound refuses a scheme that severs self-connections;
+        # the bound for a given partition has no such assumption.
+        with config.override(
+            **presets.iit4_2023, system_partition_scheme="EDGE_CUT_ALL"
+        ):
+            assert bounds.system_partition_phi_upper_bound(TotalCut((0, 1))).value == 4
+            with pytest.raises(ValueError, match="sever self-connections"):
+                bounds.system_phi_upper_bound(2)
+
+    @pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+    @pytest.mark.parametrize("state", [(0,), (1,)])
+    def test_single_unit_passes_the_runtime_checks(self, preset, state):
+        with config.override(
+            **getattr(presets, preset), progress_bars=False, validate_phi_bounds=True
+        ):
+            sia = _single_unit_system(state).sia()
+        assert 0 < float(sia.phi) <= 1
+        assert float(sia.phi) <= float(
+            bounds.system_partition_phi_upper_bound(sia.partition)
+        )
+
+    def test_total_cut_above_n_times_n_minus_1_is_not_a_violation(self):
+        """A total cut severs self-connections, so its φₛ can exceed
+        n(n − 1); it is bounded by the n² connections it severs."""
+        from pyphi.models.partitions import TotalCut
+
+        with config.override(
+            **presets.iit4_2023, progress_bars=False, validate_phi_bounds=True
+        ):
+            system = System(Substrate(_TOTAL_CUT_TPM), (1, 1))
+            # Control: the default candidates do not include the total cut.
+            assert float(system.sia().phi) == pytest.approx(2.0)
+            with config.override(system_partition_include_total=True):
+                included = System(Substrate(_TOTAL_CUT_TPM), (1, 1)).sia()
+            by_scheme = System(Substrate(_TOTAL_CUT_TPM), (1, 1)).sia(
+                partition_scheme="EDGE_CUT_ALL"
+            )
+        for sia in (included, by_scheme):
+            assert isinstance(sia.partition, TotalCut)
+            assert float(sia.phi) == pytest.approx(2 * math.log2(8 / 3))
+            assert float(sia.phi) > float(bounds.system_phi_upper_bound(2))
+            assert float(sia.phi) <= 4
+
+
+class TestRuntimeChecksAreLive:
+    """Each ceiling checked after a system analysis raises when it is
+    exceeded. A check whose bound function is missing or misnamed would be
+    skipped silently, so each one is shown to fire."""
+
+    @staticmethod
+    def _tiny(*_args, **_kwargs):
+        return bounds.UpperBound(
+            value=1e-9, certified=True, assumptions=("test",), citation="test"
+        )
+
+    def test_partition_ceiling_is_checked(self, monkeypatch):
+        monkeypatch.setattr(bounds, "system_partition_phi_upper_bound", self._tiny)
+        with (
+            config.override(
+                **presets.iit4_2023, progress_bars=False, validate_phi_bounds=True
+            ),
+            pytest.raises(bounds.BoundViolationError),
+        ):
+            examples.basic_system().sia()
+
+    def test_size_ceiling_is_checked(self, monkeypatch):
+        monkeypatch.setattr(bounds, "system_phi_upper_bound", self._tiny)
+        with (
+            config.override(
+                **presets.iit4_2023, progress_bars=False, validate_phi_bounds=True
+            ),
+            pytest.raises(bounds.BoundViolationError),
+        ):
+            examples.basic_system().sia()
+
+    def test_intrinsic_information_ceiling_is_checked(self, monkeypatch):
+        monkeypatch.setattr(bounds, "intrinsic_information_upper_bound", self._tiny)
+        rng = np.random.default_rng(0)
+        substrate = Substrate(rng.random((2, 2, 2, 3)))
+        with config.override(
+            **presets.iit4_2026, progress_bars=False, validate_phi_bounds=True
+        ):
+            system = System(substrate, (0, 0, 0))
+            with pytest.raises(bounds.BoundViolationError):
+                system.sia()
+
+    def test_intrinsic_information_ceiling_not_checked_without_the_requirement(
+        self, monkeypatch
+    ):
+        # The 2023 formalism does not apply the requirement, so φₛ may
+        # exceed the ceiling on ii(s).
+        monkeypatch.setattr(bounds, "intrinsic_information_upper_bound", self._tiny)
+        with config.override(
+            **presets.iit4_2023, progress_bars=False, validate_phi_bounds=True
+        ):
+            assert float(examples.basic_system().sia().phi) > 0
+
+    def test_checks_are_silent_when_validation_is_off(self, monkeypatch):
+        monkeypatch.setattr(bounds, "system_partition_phi_upper_bound", self._tiny)
+        with config.override(
+            **presets.iit4_2023, progress_bars=False, validate_phi_bounds=False
+        ):
+            assert float(examples.basic_system().sia().phi) > 0
+
+    @pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+    def test_real_ceilings_hold_on_examples(self, preset):
+        rng = np.random.default_rng(3)
+        with config.override(
+            **getattr(presets, preset), progress_bars=False, validate_phi_bounds=True
+        ):
+            for build in (
+                examples.basic_system,
+                examples.xor_system,
+                examples.grid3_system,
+            ):
+                build().sia()
+            for _ in range(5):
+                System(Substrate(rng.random((2, 2, 2, 3))), (0, 0, 0)).sia()
+
+
+# Bounds too large for float64
+# -----------------------------------------------------------------------------
+
+
+class TestOverflow:
+    def test_general_relation_bound_is_infinite_from_ten_units(self):
+        assert math.isfinite(bounds.sum_phi_relations_upper_bound(9, "GENERAL").value)
+        for n in (10, 11, 14):
+            bound = bounds.sum_phi_relations_upper_bound(n, "GENERAL")
+            assert bound.value == math.inf
+            assert bound.certified
+            assert bounds.big_phi_upper_bound(n, "GENERAL").value == math.inf
+
+    def test_float_of_a_huge_exact_bound_is_infinite(self):
+        bound = bounds.sum_phi_relations_upper_bound(12, "I")
+        assert isinstance(bound.value, int)
+        assert float(bound) == math.inf
+
+    def test_float_ratio_bounds_do_not_raise(self):
+        for n in (10, 12, 14):
+            value = bounds.sum_phi_relations_upper_bound(n, "III").value
+            assert value > 0
+            assert not math.isnan(value)
+
+    def test_report_for_many_units_does_not_raise(self):
+        result = bounds.report(n=12)
+        assert float(result["sum_phi_relations:GENERAL"]) == math.inf
+        assert float(result["big_phi:GENERAL"]) == math.inf
+        assert math.isfinite(float(result["system_phi"]))
+
+    def test_check_passes_against_a_bound_beyond_the_float_range(self):
+        huge = bounds.UpperBound(
+            value=10**400, certified=True, assumptions=("test",), citation="test"
+        )
+        with config.override(**presets.iit4_2023, validate_phi_bounds=True):
+            bounds.check_phi_bound(
+                1e300, lambda: huge, system=examples.basic_system(), label="x"
+            )
+
+    def test_check_skips_a_bound_that_overflows_while_computed(self):
+        def overflowing():
+            raise OverflowError("integer division result too large for a float")
+
+        with config.override(**presets.iit4_2023, validate_phi_bounds=True):
+            bounds.check_phi_bound(
+                1.0, overflowing, system=examples.basic_system(), label="x"
+            )
+
+    def test_infinite_ceiling_is_never_violated(self):
+        infinite = bounds.UpperBound(
+            value=math.inf, certified=True, assumptions=("test",), citation="test"
+        )
+        with config.override(**presets.iit4_2023, validate_phi_bounds=True):
+            bounds.check_phi_bound(
+                1e308, lambda: infinite, system=examples.basic_system(), label="x"
+            )
+
+
+# Mechanism-level ceilings over multi-valued units
+# -----------------------------------------------------------------------------
+
+
+class TestMultivaluedMechanismCeilings:
+    def test_distinction_bound_by_direction(self):
+        sizes = (2, 3, 4)
+        effect = bounds.distinction_phi_upper_bound(
+            (0,), (1, 2), alphabet_sizes=sizes, direction=Direction.EFFECT
+        )
+        cause = bounds.distinction_phi_upper_bound(
+            (0,), (1, 2), alphabet_sizes=sizes, direction=Direction.CAUSE
+        )
+        # Effect: two connections leaving a binary mechanism unit.
+        assert effect.value == pytest.approx(2.0)
+        # Cause: one connection from each purview unit (3 and 4 states).
+        assert cause.value == pytest.approx(math.log2(3) + 2)
+        either = bounds.distinction_phi_upper_bound((0,), (1, 2), alphabet_sizes=sizes)
+        assert either.value == pytest.approx(max(effect.value, cause.value))
+        assert "binary units" not in effect.assumptions
+
+    def test_binary_alphabet_sizes_reduce_to_the_product(self):
+        bound = bounds.distinction_phi_upper_bound(
+            (0, 1), (1, 2, 3), alphabet_sizes=(2, 2, 2, 2), direction=Direction.CAUSE
+        )
+        assert bound.value == pytest.approx(6)
+
+    def test_partition_bound_with_alphabet_sizes(self):
+        partition = JointPartition(Part((0,), ()), Part((), (1,)))
+        sizes = (3, 2)
+        effect = bounds.partition_phi_upper_bound(partition, sizes, Direction.EFFECT)
+        cause = bounds.partition_phi_upper_bound(partition, sizes, Direction.CAUSE)
+        assert effect.value == pytest.approx(math.log2(3))
+        assert cause.value == pytest.approx(1.0)
+        assert bounds.partition_phi_upper_bound(partition).value == 1
+
+    @pytest.mark.parametrize(
+        ("alphabet", "seed"), [((2, 3), 0), ((3, 2), 1), ((2, 4), 2)]
+    )
+    def test_mechanism_phi_within_the_multivalued_bound(self, alphabet, seed):
+        rng = np.random.default_rng(9000 + seed)
+        factors = []
+        for k in alphabet:
+            factor = rng.uniform(0.05, 1.0, size=(*alphabet, k))
+            factors.append(factor / factor.sum(axis=-1, keepdims=True))
+        substrate = Substrate(marginals=factors)
+        subsets = [(0,), (1,), (0, 1)]
+        with config.override(**presets.iit4_2023, progress_bars=False):
+            for state in itertools.product(*(range(k) for k in alphabet)):
+                system = System(substrate, state)
+                for direction in Direction.both():
+                    for mechanism in subsets:
+                        for purview in subsets:
+                            mip = system.find_mip(direction, mechanism, purview)
+                            ceiling = bounds.distinction_phi_upper_bound(
+                                mechanism,
+                                purview,
+                                alphabet_sizes=alphabet,
+                                direction=direction,
+                            )
+                            assert float(mip.phi) <= ceiling.value + TOL
+                            if mip.partition is not None:
+                                per_partition = bounds.partition_phi_upper_bound(
+                                    mip.partition, alphabet, direction
+                                )
+                                assert float(mip.phi) <= per_partition.value + TOL

@@ -9,6 +9,7 @@ from typing import ClassVar
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.formalism.base import check_measure_compatible
+from pyphi.labels import _is_sequence
 
 from . import compute
 
@@ -85,37 +86,32 @@ class AC2019Formalism:
     ) -> Any:
         """Compute the account (bidirectional) or directed account of a transition.
 
-        A bidirectional call with no mechanism/purview restriction returns a
-        full :class:`~pyphi.models.Account`; any other call returns a
-        :class:`~pyphi.models.DirectedAccount`, threading ``mechanisms`` /
-        ``purviews`` / ``allow_neg`` from ``kwargs``.
+        A bidirectional call returns an :class:`~pyphi.models.Account`;
+        a directional call returns a :class:`~pyphi.models.DirectedAccount`.
+        Mechanism and purview restrictions apply in each requested direction.
         """
-        mechanisms = kwargs.get("mechanisms")
-        purviews = kwargs.get("purviews")
+
+        def coerce_sets(groups):
+            if groups is None:
+                return None
+            return tuple(
+                transition._coerce_units(group if _is_sequence(group) else (group,))
+                for group in groups
+            )
+
+        mechanisms = coerce_sets(kwargs.get("mechanisms"))
+        purviews = coerce_sets(kwargs.get("purviews"))
         allow_neg = kwargs.get("allow_neg", False)
         options = {k: kwargs[k] for k in ("parallel", "progress") if k in kwargs}
         resolved = _resolve_ac_measures(self)
         alpha_measure = resolved["alpha_measure"]
         scheme = resolved["partitioned_repertoire_scheme"]
-        if (
-            direction == Direction.BIDIRECTIONAL
-            and mechanisms is None
-            and purviews is None
-        ):
-            return compute._account(
-                transition,
-                direction,
-                allow_neg=allow_neg,
-                alpha_measure=alpha_measure,
-                partitioned_repertoire_scheme=scheme,
-                **options,
-            )
-        return compute._directed_account(
+        return compute._account(
             transition,
             direction,
-            mechanisms,
-            purviews,
-            allow_neg,
+            mechanisms=mechanisms,
+            purviews=purviews,
+            allow_neg=allow_neg,
             alpha_measure=alpha_measure,
             partitioned_repertoire_scheme=scheme,
             **options,

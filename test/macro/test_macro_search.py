@@ -1,5 +1,7 @@
 """Tests for pyphi.macro.search: bounded intrinsic-unit search (Eqs 16-20)."""
 
+from types import SimpleNamespace
+
 import hypothesis.extra.numpy as hnp
 import numpy as np
 import pytest
@@ -35,6 +37,7 @@ from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
 from pyphi.substrate import Substrate
 from pyphi.system import System
+from test.conftest import IIT_4_CONFIG
 from test.macro.test_macro_criteria import bu_substrate
 from test.macro.test_macro_criteria import min_substrate
 from test.macro.test_macro_tpm import CG_TPM
@@ -478,8 +481,8 @@ class TestIntrinsicUnits:
         assert unit_c[0].verdict.phi == 0.0
 
     def test_history_length_validated(self):
-        with pytest.raises(ValueError, match="1 entries"):
-            intrinsic_units(min_substrate(), ((0, 0), (0, 0)), bounds=SearchBounds())
+        with pytest.raises(ValueError, match="at least 1 entries"):
+            intrinsic_units(min_substrate(), (), bounds=SearchBounds())
         with pytest.raises(ValueError, match="bare state"):
             intrinsic_units(
                 min_substrate(), (0, 0), bounds=SearchBounds(max_update_grain=2)
@@ -1590,3 +1593,79 @@ def test_certified_prune_reports_exact_exclusion_margins(
             assert c.exclusion_margin is None
         else:
             assert c.exclusion_margin == pytest.approx(f.exclusion_margin)
+
+
+def test_depth_two_discovery_has_complete_competitor_sets():
+    rng = np.random.default_rng(626)
+    marginals = []
+    for _ in range(4):
+        gate = rng.integers(0, 2, size=(2,) * 4)
+        noise = rng.choice([0.02, 0.05, 0.1])
+        on = np.where(gate, 1 - noise, noise)
+        marginals.append(np.stack((1 - on, on), axis=-1))
+    substrate = Substrate(marginals=marginals)
+    state = tuple(int(v) for v in rng.integers(0, 2, size=4))
+    bounds = SearchBounds(max_constituents=4, max_depth=2)
+    with config.override(**presets.iit4_2026):
+        result = intrinsic_units(
+            substrate, state, bounds=bounds, prune="off", parallel=False
+        )
+        for entry in result.verdicts:
+            unit = MacroUnit(
+                entry.constituents,
+                1,
+                coarse_grain(
+                    len(entry.constituents), on_counts={len(entry.constituents)}
+                ),
+                entry.background_apportionment,
+            )
+            checked = is_intrinsic_unit(
+                substrate, unit, state, bounds=bounds, prune="off", parallel=False
+            )
+            assert entry.verdict == checked
+
+    full = next(entry for entry in result.verdicts if entry.constituents == (0, 1, 2, 3))
+    assert full.verdict.reason == Reason.NOT_MAXIMAL
+    assert full.verdict.witness_phi is not None
+    assert full.verdict.witness_phi > full.verdict.phi
+
+
+def test_is_intrinsic_unit_rejects_grain_above_search_bounds():
+    unit = MacroUnit((0,), 2, blackbox(1, 2, (0,)))
+    with (
+        IIT_4_CONFIG,
+        pytest.raises(
+            ValueError, match=r"micro_grain 2 exceeds bounds.max_micro_grain 1"
+        ),
+    ):
+        is_intrinsic_unit(min_substrate(), unit, ((0, 0), (0, 0)))
+
+
+def test_is_intrinsic_unit_requires_full_nested_grain_history():
+    child = MacroUnit((0,), 2, blackbox(1, 2, (0,)))
+    unit = MacroUnit((child,), 2, blackbox(1, 2, (0,)))
+    bounds = SearchBounds(max_update_grain=2, max_depth=2)
+    with IIT_4_CONFIG:
+        with pytest.raises(ValueError, match="at least 4 entries"):
+            is_intrinsic_unit(min_substrate(), unit, [(0, 0)] * 3, bounds=bounds)
+        is_intrinsic_unit(min_substrate(), unit, [(0, 0)] * 4, bounds=bounds)
+
+
+def test_ceiling_uses_highest_specification_in_tied_state_family(monkeypatch):
+    epsilon = 10.0**-config.numerics.precision
+    higher = SimpleNamespace(intrinsic_specification=0.4 + 0.75 * epsilon)
+    cause = SimpleNamespace(intrinsic_specification=0.4, ties=(higher,))
+    effect = SimpleNamespace(intrinsic_specification=0.5, ties=())
+    state = SimpleNamespace(cause=cause, effect=effect)
+    monkeypatch.setattr(
+        "pyphi.formalism.iit4.system_intrinsic_specification", lambda *_a, **_kw: state
+    )
+
+    with config.override(**presets.iit4_2026):
+        ceiling, specification = _ii_ceiling(object())
+
+    incumbent = 0.4 + 1.5 * epsilon
+    assert specification is state
+    assert _strictly_below(cause.intrinsic_specification, incumbent)
+    assert ceiling == higher.intrinsic_specification
+    assert not _strictly_below(ceiling, incumbent)
