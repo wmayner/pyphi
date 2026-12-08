@@ -25,10 +25,10 @@ True
 
 from __future__ import annotations
 
-import logging
-import multiprocessing
+import os
 from collections.abc import Callable
 from collections.abc import Iterable
+from contextvars import ContextVar
 from typing import Any
 
 from pyphi._progress import tqdm
@@ -37,7 +37,13 @@ from pyphi.conf import fallback
 from pyphi.conf._helpers import check_progress_flag
 from pyphi.utils import try_len
 
-log = logging.getLogger(__name__)
+from ._resources import _positive_int
+from ._resources import cpu_budget
+
+_in_worker = ContextVar("pyphi_parallel_worker", default=False)
+_sequential_map_observer: ContextVar[Callable[[str | None, list[Any]], None] | None] = (
+    ContextVar("pyphi_sequential_map_observer", default=None)
+)
 
 
 def get_num_processes() -> int:
@@ -46,7 +52,9 @@ def get_num_processes() -> int:
     Reads ``config.infrastructure.parallel_workers``. A positive value is
     used directly, capped at the CPU count. A negative value counts down
     from the CPU count, so ``-1`` means all CPUs, ``-2`` all but one, and
-    so on.
+    so on. Scheduler allocations, cgroup quotas and CPU affinity bound the
+    CPU count. A positive ``PYPHI_PARALLEL_WORKERS`` additionally caps the
+    result.
 
     Returns
     -------
@@ -59,26 +67,16 @@ def get_num_processes() -> int:
         If ``parallel_workers`` is negative enough that the implied count
         would be non-positive. (The configuration rejects 0 when it is set.)
     """
-    cpu_count = multiprocessing.cpu_count()
-
-    if cpu_count < config.infrastructure.parallel_workers:
-        log.info(
-            "Requesting %s workers; only %s CPUs available",
-            config.infrastructure.parallel_workers,
-            cpu_count,
+    available = cpu_budget()
+    requested = config.infrastructure.parallel_workers
+    count = available + requested + 1 if requested < 0 else requested
+    if count <= 0:
+        raise ValueError(
+            "Invalid parallel_workers; negative value is too negative: "
+            f"requesting {count} workers, {available} CPUs available."
         )
-        return cpu_count
-
-    if config.infrastructure.parallel_workers < 0:
-        num = cpu_count + config.infrastructure.parallel_workers + 1
-        if num <= 0:
-            raise ValueError(
-                "Invalid parallel_workers; negative value is too negative: "
-                f"requesting {num} workers, {cpu_count} CPUs available."
-            )
-        return num
-
-    return config.infrastructure.parallel_workers
+    cap = _positive_int(os.environ.get("PYPHI_PARALLEL_WORKERS"))
+    return min(count, available, cap if cap is not None else available)
 
 
 def false(*args, **kwargs) -> bool:
@@ -213,7 +211,7 @@ def map_reduce(
     )
     resolved_total = fallback(try_len(*iterables), total)
 
-    if not parallel:
+    if not parallel or _in_worker.get():
         results = _map_sequential(fn, *iterables, **(map_kwargs or {}))
         if show_progress:
             results = tqdm(results, total=resolved_total, desc=desc)
@@ -223,7 +221,10 @@ def map_reduce(
             shortcircuit_callback=shortcircuit_callback,
             shortcircuit_callback_args=shortcircuit_callback_args,
         )
-        return _reduce(list(results), reduce_func, reduce_kwargs or {})
+        mapped = list(results)
+        if (observer := _sequential_map_observer.get()) is not None:
+            observer(desc, mapped)
+        return _reduce(mapped, reduce_func, reduce_kwargs or {})
 
     from .scheduler import ChunkingPolicy
     from .scheduler import ProgressPolicy

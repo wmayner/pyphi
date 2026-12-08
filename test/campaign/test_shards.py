@@ -194,16 +194,16 @@ def test_memory_classes_stratify_purview_ranges():
 
 def test_plan_bounds_the_purview_enumeration(monkeypatch):
     """The planner's purview enumerations carry the scope's order bound."""
-    from pyphi.substrate import Substrate
+    from pyphi.core import repertoire_algebra as ra
 
     calls = []
-    orig = Substrate.potential_purviews
+    orig = ra.potential_purviews
 
-    def spy(self, direction, mechanism, max_order=None):
+    def spy(cs, direction, mechanism, purviews=None, max_order=None):
         calls.append(max_order)
-        return orig(self, direction, mechanism, max_order=max_order)
+        return orig(cs, direction, mechanism, purviews=purviews, max_order=max_order)
 
-    monkeypatch.setattr(Substrate, "potential_purviews", spy)
+    monkeypatch.setattr(ra, "potential_purviews", spy)
     scope = CESScope(
         cause_purviews=AxisScope(max_order=2),
         effect_purviews=AxisScope(max_order=2),

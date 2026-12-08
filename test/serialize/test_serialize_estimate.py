@@ -50,3 +50,69 @@ def test_phi_posterior_round_trip(posterior, fmt):
     assert restored.p_positive == pytest.approx(pp.p_positive)
     with pytest.raises(TypeError):
         float(restored)  # coercion semantics survive the round trip
+
+
+# ---- units with more than two states ----
+
+
+@pytest.fixture(scope="module")
+def mixed_posterior():
+    """A ternary unit and a binary unit, with some states never visited."""
+    trajectory = np.array([[0, 0], [2, 1], [1, 1], [2, 0], [0, 1], [2, 1], [1, 0]] * 3)
+    return estimate_substrate(
+        trajectory, regime="observational", alphabet=(3, 2), node_labels=("A", "B")
+    )
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_kary_substrate_posterior_round_trip(mixed_posterior, fmt):
+    restored = round_trip(mixed_posterior, fmt)
+    assert restored == mixed_posterior
+    assert restored.alphabet == (3, 2)
+    assert [unit.shape for unit in restored.alpha] == [(6, 3), (6, 2)]
+    for mine, theirs in zip(restored.alpha, mixed_posterior.alpha, strict=True):
+        np.testing.assert_array_equal(mine, theirs)
+    assert restored.coverage.alphabet == (3, 2)
+    assert (
+        restored.coverage.uncovered_states == mixed_posterior.coverage.uncovered_states
+    )
+    assert restored.provenance.estimator == mixed_posterior.provenance.estimator
+    assert tuple(restored.node_labels) == ("A", "B")
+    a = restored.sample(seed=11)
+    b = mixed_posterior.sample(seed=11)
+    for i in range(2):
+        np.testing.assert_array_equal(
+            np.asarray(a.factored_tpm.factor(i)), np.asarray(b.factored_tpm.factor(i))
+        )
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_kary_phi_posterior_round_trip(mixed_posterior, fmt):
+    with pyphi.config.override(progress_bars=False):
+        pp = phi_posterior(
+            mixed_posterior, (2, 1), n_samples=3, seed=3, formalism="IIT_4_0_2026"
+        )
+    restored = round_trip(pp, fmt)
+    assert restored == pp
+    assert restored.coverage.alphabet == (3, 2)
+    assert restored.coverage.n_states == 6
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_binary_posterior_is_saved_as_alpha_on_and_alpha_off(posterior, fmt):
+    """A binary posterior keeps the two-array form, and a document without
+    the fields for other alphabets loads as binary."""
+    import msgspec
+
+    decode = msgspec.json.decode if fmt == "json" else msgspec.msgpack.decode
+    encode = msgspec.json.encode if fmt == "json" else msgspec.msgpack.encode
+    document = decode(serialize.dumps(posterior, format=fmt))
+    payload = document["payload"]
+    assert payload["alpha"] is None
+    assert payload["alpha_on"] is not None
+    assert payload["coverage"]["alphabet"] is None
+    del payload["alpha"]
+    del payload["coverage"]["alphabet"]
+    restored = serialize.loads(encode(document), format=fmt)
+    assert restored == posterior
+    assert restored.is_binary

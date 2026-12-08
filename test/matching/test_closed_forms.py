@@ -1,0 +1,774 @@
+"""Closed forms of the matching formalism against enumeration.
+
+Every quantity here has two routes: a closed form (or a method that
+enumerates only what structures share) and a brute-force enumeration of
+relations, subsets or stimulus sequences. The tests pin the first to the
+second.
+"""
+
+import itertools
+import math
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+import pyphi
+from pyphi import combinatorics
+from pyphi.conf import presets
+from pyphi.matching import Differentiation
+from pyphi.matching import ExactMatchingResult
+from pyphi.matching import MatchingAnalysis
+from pyphi.matching import PerceptualSystem
+from pyphi.matching import _overlap
+from pyphi.matching import exact_matching
+from pyphi.matching.matching import expected_differentiation
+from pyphi.matching.perception import DistinctionInstance
+from pyphi.matching.perception import Perception
+from pyphi.matching.perception import accumulate_mean_weighted_minimum_among_subsets
+from pyphi.matching.perception import closed_form_richness
+from pyphi.relations import AnalyticalRelations
+
+from ._structures import hierarchy_substrate
+from ._structures import triggered_perceptions
+from ._structures import with_concrete_relations
+
+SEED = 20261207
+
+
+def _subsets(n, minimum=2):
+    for size in range(minimum, n + 1):
+        yield from itertools.combinations(range(n), size)
+
+
+# --- Fixtures -----------------------------------------------------------------
+
+
+@pytest.fixture(scope="module", params=["stimulus background", "fixed background"])
+def perceptions(request):
+    """Four structures of a 3-unit system; overlapping under a fixed background."""
+    substrate, sensory, system = hierarchy_substrate(2)
+    return triggered_perceptions(
+        substrate,
+        sensory,
+        system,
+        fixed_background=request.param == "fixed background",
+    )
+
+
+@pytest.fixture(scope="module")
+def overlapping():
+    """Structures that pairs of stimuli share whole, with different coefficients."""
+    substrate, sensory, system = hierarchy_substrate(2)
+    return triggered_perceptions(substrate, sensory, system, fixed_background=True)
+
+
+@pytest.fixture(scope="module")
+def enumerated(perceptions):
+    return {x: with_concrete_relations(p) for x, p in perceptions.items()}
+
+
+def _brute_richness(perception):
+    return math.fsum(
+        [perception.distinction_perception(d) for d in perception.ces.distinctions]
+        + [perception.relation_perception(r) for r in perception._relations]
+    )
+
+
+# --- Richness (Eq. 13) ----------------------------------------------------------
+
+
+def test_fixture_structures_have_relations_and_closed_form_summaries(perceptions):
+    assert all(
+        type(p.ces.relations) is AnalyticalRelations for p in perceptions.values()
+    )
+    assert max(p.ces.relations.num_relations() for p in perceptions.values()) > 100
+
+
+def test_richness_matches_enumeration_of_relations(perceptions, enumerated):
+    for stimulus, perception in perceptions.items():
+        brute = _brute_richness(enumerated[stimulus])
+        assert perception.richness == pytest.approx(brute, rel=1e-14, abs=1e-14)
+
+
+def test_richness_does_not_enumerate_relations(perceptions, monkeypatch):
+    def fail(*args, **kwargs):
+        raise AssertionError("relations were enumerated")
+
+    monkeypatch.setattr(AnalyticalRelations, "materialize", fail)
+    for perception in perceptions.values():
+        fresh = Perception(
+            ces=perception.ces,
+            triggered_tpm=perception.triggered_tpm,
+            stimulus=perception.stimulus,
+        )
+        assert fresh.richness == perception.richness
+
+
+def test_richness_is_the_sum_of_fold_perceptions(perceptions):
+    """Eq. 14: richness as a sum over the Φ-folds of the distinctions."""
+    for perception in perceptions.values():
+        ces = perception.ces
+        folds = math.fsum(
+            perception.fold_perception(ces.fold([d])) for d in ces.distinctions
+        )
+        assert perception.richness == pytest.approx(folds, rel=1e-13, abs=1e-13)
+
+
+def test_richness_of_an_enumerated_structure_uses_its_own_relations(enumerated):
+    """A filtered relation set must not be replaced by the full one."""
+    perception = max(enumerated.values(), key=lambda p: len(p.ces.relations))
+    ces = perception.ces
+    pairs = type(ces.relations)(r for r in ces.relations if len(r) <= 2)
+    assert len(pairs) < len(ces.relations)
+    filtered = Perception(
+        ces=type(ces)(sia=ces.sia, distinctions=ces.distinctions, relations=pairs),
+        triggered_tpm=perception.triggered_tpm,
+        stimulus=perception.stimulus,
+    )
+    expected = math.fsum(
+        [filtered.distinction_perception(d) for d in ces.distinctions]
+        + [filtered.relation_perception(r) for r in pairs]
+    )
+    assert filtered.richness == pytest.approx(expected, rel=1e-13)
+    assert filtered.richness < perception.richness
+
+
+@pytest.mark.parametrize("size", [2, 3, 7, 12])
+def test_mean_weighted_minimum_among_subsets(size):
+    rng = np.random.default_rng([SEED, size])
+    for _ in range(20):
+        values = rng.uniform(0.0, 2.0, size)
+        # Ties in the values must not matter.
+        values[rng.integers(size)] = values[rng.integers(size)]
+        weights = rng.uniform(0.0, 1.0, size)
+        expected = math.fsum(
+            min(values[list(s)]) * math.fsum(weights[list(s)]) / len(s)
+            for s in _subsets(size)
+        )
+        total = combinatorics.ScaledSum()
+        accumulate_mean_weighted_minimum_among_subsets(total, values, weights)
+        result = combinatorics.scaled_to_float(*total.result())
+        assert result == pytest.approx(expected, rel=1e-14)
+
+
+def test_mean_weighted_minimum_survives_counts_beyond_float_range():
+    # 1,200 equal values: 2**1200 subsets, each with minimum 1 and mean 1.
+    total = combinatorics.ScaledSum()
+    accumulate_mean_weighted_minimum_among_subsets(total, np.ones(1200), np.ones(1200))
+    mantissa, exponent = total.result()
+    assert exponent == 1201
+    assert mantissa == pytest.approx(0.5)
+
+
+# --- Perceptual differentiation (Eq. 19) ----------------------------------------
+
+
+def test_overlapping_fixture_shares_whole_structures(overlapping):
+    structures = {id(p.ces) for p in overlapping.values()}
+    assert len(structures) < len(overlapping)
+    coefficients = {
+        tuple(c.value for c in p.triggering_coefficients.values())
+        for p in overlapping.values()
+    }
+    assert len(coefficients) == len(overlapping)
+
+
+def test_perceptual_differentiation_matches_enumeration(perceptions, enumerated):
+    stimuli = sorted(perceptions)
+    for size in range(1, len(stimuli) + 1):
+        for subset in itertools.combinations(stimuli, size):
+            fast = Differentiation(tuple(perceptions[x] for x in subset))
+            slow = Differentiation(tuple(enumerated[x] for x in subset))
+            assert fast._shared is not None
+            assert slow._shared is None
+            assert fast.perceptual_differentiation == pytest.approx(
+                slow.perceptual_differentiation, rel=1e-13, abs=1e-13
+            )
+
+
+def test_perceptual_differentiation_enumerates_only_shared_relations(
+    perceptions, monkeypatch
+):
+    def fail(*args, **kwargs):
+        raise AssertionError("relations were enumerated")
+
+    monkeypatch.setattr(AnalyticalRelations, "materialize", fail)
+    d = Differentiation(tuple(perceptions.values()))
+    assert d.perceptual_differentiation > 0
+    lower, upper = d.perceptual_differentiation_bounds
+    assert lower <= upper
+
+
+def test_structures_that_share_nothing_sum_their_richness():
+    substrate, sensory, system = hierarchy_substrate(1)
+    perceptions = triggered_perceptions(substrate, sensory, system)
+    d = Differentiation(tuple(perceptions.values()))
+    assert not d._shared
+    total = math.fsum(p.richness for p in perceptions.values())
+    assert d.perceptual_differentiation == total
+    assert d.perceptual_differentiation_bounds == (total, total)
+
+
+def test_the_same_structure_twice_counts_once(overlapping):
+    p = next(iter(overlapping.values()))
+    twin = Perception(ces=p.ces, triggered_tpm=p.triggered_tpm, stimulus=p.stimulus)
+    assert Differentiation((p, p)).perceptual_differentiation == p.richness
+    # Two objects for one structure share every component, value for value.
+    assert Differentiation((p, twin)).perceptual_differentiation == pytest.approx(
+        p.richness, rel=1e-13
+    )
+
+
+def test_perceptual_differentiation_does_not_depend_on_structure_order(overlapping):
+    values = {
+        Differentiation(tuple(order)).perceptual_differentiation
+        for order in itertools.permutations(overlapping.values())
+    }
+    assert len(values) == 1
+
+
+def test_bounds_bracket_perceptual_differentiation(perceptions, enumerated):
+    stimuli = sorted(perceptions)
+    for size in range(1, len(stimuli) + 1):
+        for subset in itertools.combinations(stimuli, size):
+            d = Differentiation(tuple(perceptions[x] for x in subset))
+            exact = Differentiation(
+                tuple(enumerated[x] for x in subset)
+            ).perceptual_differentiation
+            lower, upper = d.perceptual_differentiation_bounds
+            slack = 1e-12 * max(1.0, exact)
+            assert lower - slack <= exact <= upper + slack
+
+
+def test_bounds_of_enumerated_structures_are_the_exact_value(enumerated):
+    d = Differentiation(tuple(enumerated.values()))
+    value = d.perceptual_differentiation
+    assert d.perceptual_differentiation_bounds == (value, value)
+
+
+def test_bounds_of_no_structures_are_zero():
+    assert Differentiation(()).perceptual_differentiation_bounds == (0.0, 0.0)
+    assert Differentiation(()).perceptual_differentiation == 0.0
+
+
+# --- The shared-relation routines on synthetic incidence -------------------------
+
+
+def _random_incidence(rng, n_distinctions, n_structures):
+    present = rng.random((n_distinctions, n_structures)) < 0.75
+    present[:, :2] |= ~present.any(axis=1, keepdims=True)
+    density = np.where(present, rng.uniform(0.1, 2.0, (n_distinctions, 1)), 0.0)
+    triggering = np.where(present, rng.uniform(0.0, 1.0, present.shape), 0.0)
+    return present, density, triggering
+
+
+def _brute_shared_relations(present, density, triggering):
+    """``{subset: values by structure}`` for subsets held by >= 2 structures."""
+    result = {}
+    for subset in _subsets(len(present)):
+        members = list(subset)
+        held = present[members].all(axis=0)
+        if held.sum() < 2:
+            continue
+        lowest = density[members].min(axis=0)
+        mean = triggering[members].sum(axis=0) / len(members)
+        result[subset] = np.where(held, lowest * mean, 0.0)
+    return result
+
+
+@pytest.mark.parametrize("limit", [2**18, 64])
+def test_relation_value_blocks_list_every_shared_subset_once(limit, monkeypatch):
+    # The small limit forces the rows to be split and continued separately.
+    monkeypatch.setattr(_overlap, "_BLOCK_ELEMENTS", limit)
+    rng = np.random.default_rng([SEED, 1])
+    for n_distinctions, n_structures in [(2, 2), (5, 3), (9, 4), (11, 2), (12, 3)]:
+        arrays = _random_incidence(rng, n_distinctions, n_structures)
+        expected = _brute_shared_relations(*arrays)
+        rows = np.concatenate(
+            [
+                np.zeros((0, n_structures)),
+                *_overlap.relation_value_blocks(*arrays),
+            ]
+        )
+        assert len(rows) == len(expected)
+        reference = np.array(list(expected.values())).reshape(-1, n_structures)
+        order = np.lexsort(rows.T)
+        assert rows[order] == pytest.approx(
+            reference[np.lexsort(reference.T)], rel=1e-14, abs=1e-15
+        )
+
+
+def test_relation_class_sums_match_enumeration_and_bound_the_maxima():
+    rng = np.random.default_rng([SEED, 2])
+    strict = 0
+    for n_distinctions, n_structures in [(3, 2), (6, 3), (8, 4), (9, 3)]:
+        present, density, triggering = _random_incidence(
+            rng, n_distinctions, n_structures
+        )
+        classes: dict[tuple, dict] = {}
+        for subset, values in _brute_shared_relations(
+            present, density, triggering
+        ).items():
+            members = list(subset)
+            held = tuple(np.flatnonzero(present[members].all(axis=0)).tolist())
+            entry = classes.setdefault(held, {"sums": 0.0, "largest": 0.0, "upper": 0.0})
+            entry["sums"] = entry["sums"] + values
+            entry["largest"] += values.max()
+            entry["upper"] += density[members].min(axis=0)[list(held)].max() * (
+                triggering[members][:, list(held)].max(axis=1).sum() / len(members)
+            )
+        total, lower, upper = _overlap.relation_class_sums(present, density, triggering)
+        assert total == pytest.approx(sum(e["sums"].sum() for e in classes.values()))
+        assert lower == pytest.approx(sum(e["sums"].max() for e in classes.values()))
+        assert upper == pytest.approx(sum(e["upper"] for e in classes.values()))
+        largest = sum(e["largest"] for e in classes.values())
+        assert lower <= largest * (1 + 1e-12)
+        assert largest <= upper * (1 + 1e-12)
+        strict += lower < largest * (1 - 1e-9) and largest < upper * (1 - 1e-9)
+    # With unrelated coefficients no structure dominates, so both bounds are loose.
+    assert strict >= 2
+
+
+def test_class_bounds_coincide_when_one_structure_dominates():
+    rng = np.random.default_rng([SEED, 3])
+    present = np.ones((7, 3), dtype=bool)
+    density = np.repeat(rng.uniform(0.1, 2.0, (7, 1)), 3, axis=1)
+    weakest = rng.uniform(0.0, 0.3, 7)
+    triggering = np.stack([weakest, weakest + 0.2, weakest + 0.5], axis=1)
+    _total, lower, upper = _overlap.relation_class_sums(present, density, triggering)
+    assert lower == pytest.approx(upper, rel=1e-13)
+    largest = sum(
+        v.max() for v in _brute_shared_relations(present, density, triggering).values()
+    )
+    assert lower == pytest.approx(largest, rel=1e-13)
+
+
+@pytest.mark.parametrize("n_structures", [1, 2, 3, 6])
+def test_union_relation_sum_matches_enumeration(n_structures):
+    rng = np.random.default_rng([SEED, 4, n_structures])
+    for n_distinctions in (2, 5, 10):
+        densities = rng.uniform(0.1, 2.0, n_distinctions).tolist()
+        masks = rng.integers(1, 2**n_structures, n_distinctions).tolist()
+        expected = math.fsum(
+            min(densities[i] for i in subset)
+            for subset in _subsets(n_distinctions)
+            if _common(masks, subset)
+        )
+        total = combinatorics.ScaledSum()
+        _overlap.accumulate_union_relation_sum(
+            total, densities, masks, 2**n_structures - 1
+        )
+        result = combinatorics.scaled_to_float(*total.result())
+        assert result == pytest.approx(expected, rel=1e-14, abs=1e-15)
+
+
+def _common(masks, subset) -> int:
+    common = -1
+    for i in subset:
+        common &= masks[i]
+    return common
+
+
+class _SyntheticStructure:
+    """What the shared-component routines read of a perception."""
+
+    def __init__(self, instances):
+        self._instances = tuple(instances)
+        self.richness = closed_form_richness(self._instances)
+
+
+def _synthetic_structures(rng, n_structures, n_distinctions, atoms_of):
+    pool = []
+    for serial in range(n_distinctions):
+        atoms = atoms_of(serial)
+        pool.append(
+            (
+                serial,
+                float(rng.uniform(0.1, 2.0)),
+                atoms,
+                int(rng.integers(len(atoms) + 1)),
+            )
+        )
+    return [
+        _SyntheticStructure(
+            DistinctionInstance(
+                distinction=serial,
+                triggering=float(rng.uniform()),
+                phi=phi,
+                atoms=atoms,
+                self_overlap=own,
+            )
+            for serial, phi, atoms, own in pool
+            if rng.random() < 0.75
+        )
+        for _ in range(n_structures)
+    ]
+
+
+def _brute_perceptual_differentiation(structures):
+    """Every distinction, self-relation and relation, at its largest value."""
+    best: dict = {}
+
+    def record(key, value):
+        best[key] = max(best.get(key, 0.0), value)
+
+    for structure in structures:
+        instances = structure._instances
+        for instance in instances:
+            record(
+                ("distinction", instance.distinction), instance.triggering * instance.phi
+            )
+            record(
+                ("self-relation", instance.distinction),
+                instance.triggering * instance.self_relation_phi,
+            )
+        for subset in _subsets(len(instances)):
+            members = [instances[i] for i in subset]
+            overlap = frozenset.intersection(*(m.atoms for m in members))
+            if overlap:
+                record(
+                    frozenset(m.distinction for m in members),
+                    len(overlap)
+                    * min(m.density for m in members)
+                    * math.fsum(m.triggering for m in members)
+                    / len(members),
+                )
+    return math.fsum(best.values())
+
+
+@pytest.mark.parametrize("layout", ["two units carried by all", "random units"])
+def test_shared_components_on_synthetic_structures(layout):
+    """Purview units that carry the same distinctions each count."""
+    rng = np.random.default_rng([SEED, 5, len(layout)])
+    for n_structures in (2, 3, 4):
+        if layout == "random units":
+
+            def atoms_of(serial):
+                size = int(rng.integers(1, 4))
+                return frozenset(rng.choice(4, size=size, replace=False).tolist())
+        else:
+
+            def atoms_of(serial):
+                return frozenset({0, 1})
+
+        structures = _synthetic_structures(rng, n_structures, 8, atoms_of)
+        shared = _overlap.SharedComponents(structures, lambda serial: serial)  # pyright: ignore[reportArgumentType]
+        assert shared
+        multiplicities = [m for _c, _v, m in shared.relation_blocks()]
+        if layout == "two units carried by all":
+            assert set(multiplicities) == {2}
+        expected = _brute_perceptual_differentiation(structures)
+        total = math.fsum(shared.richness)
+        assert total - shared.excess() == pytest.approx(expected, rel=1e-13)
+        lower, upper = shared.excess_bounds()
+        assert total - upper <= expected * (1 + 1e-12)
+        assert expected <= (total - lower) * (1 + 1e-12)
+
+
+# --- Differentiation D (Eq. 16) --------------------------------------------------
+
+
+def test_analytical_differentiation_matches_enumeration(perceptions, enumerated):
+    stimuli = sorted(perceptions)
+    for size in range(1, len(stimuli) + 1):
+        for subset in itertools.combinations(stimuli, size):
+            fast = Differentiation(tuple(perceptions[x] for x in subset))
+            slow = Differentiation(tuple(enumerated[x] for x in subset))
+            assert fast.analytical_differentiation == pytest.approx(
+                slow.differentiation, rel=1e-13
+            )
+
+
+def test_analytical_differentiation_of_many_overlapping_structures(overlapping):
+    """Sixteen structures cut from one: 65,535 intersections, never formed."""
+    base = list(
+        max(overlapping.values(), key=lambda p: len(p.ces.distinctions)).ces.distinctions
+    )
+    assert len(base) >= 6
+    rng = np.random.default_rng(SEED)
+    cuts = set()
+    while len(cuts) < 16:
+        cuts.add(
+            frozenset(rng.choice(len(base), size=len(base) - 2, replace=False).tolist())
+        )
+    structures = [[base[i] for i in sorted(cut)] for cut in sorted(cuts, key=sorted)]
+    stand_ins = tuple(
+        SimpleNamespace(ces=SimpleNamespace(distinctions=tuple(s))) for s in structures
+    )
+    # Brute force: every set of distinctions inside one structure, once.
+    union = {}
+    for structure in structures:
+        for size in range(1, len(structure) + 1):
+            for subset in itertools.combinations(structure, size):
+                union[frozenset(id(d) for d in subset)] = subset
+    terms = []
+    for subset in union.values():
+        if len(subset) == 1:
+            (d,) = subset
+            terms.append(float(d.phi))
+            own = frozenset(d.cause.purview_units) & frozenset(d.effect.purview_units)
+            terms.append(len(own) * float(d.phi) / len(d.purview_union))
+            continue
+        overlap = frozenset.intersection(*(frozenset(d.purview_union) for d in subset))
+        terms.append(
+            len(overlap) * min(float(d.phi) / len(d.purview_union) for d in subset)
+        )
+    expected = math.fsum(terms)
+    result = Differentiation(stand_ins).analytical_differentiation  # pyright: ignore[reportArgumentType]
+    assert result == pytest.approx(expected, rel=1e-13)
+
+
+# --- Exact matching (Eq. 21) -----------------------------------------------------
+
+
+def _expectations_by_enumeration(perceptions, distribution, length):
+    """E[D_p] over every sequence of ``length`` stimuli, by enumeration."""
+    stimuli = sorted(perceptions)
+    cache = {}
+
+    def differentiation(sequence):
+        key = frozenset(sequence)
+        if key not in cache:
+            cache[key] = Differentiation(
+                tuple(perceptions[s] for s in sorted(key))
+            ).perceptual_differentiation
+        return cache[key]
+
+    return math.fsum(
+        math.prod(distribution.get(s, 0.0) for s in sequence) * differentiation(sequence)
+        for sequence in itertools.product(stimuli, repeat=length)
+    )
+
+
+@pytest.fixture(scope="module")
+def world(perceptions):
+    stimuli = sorted(perceptions)
+    probabilities = np.random.default_rng(SEED).dirichlet(np.ones(len(stimuli)))
+    return dict(zip(stimuli, probabilities.tolist(), strict=True))
+
+
+@pytest.mark.parametrize("relations", ["closed form", "enumerated"])
+def test_exact_matching_matches_enumeration_of_all_sequences(
+    perceptions, enumerated, world, relations
+):
+    structures = perceptions if relations == "closed form" else enumerated
+    analysis = MatchingAnalysis(perceptions=structures, world_distribution=world)
+    for k in range(1, 5):
+        expected_world = _expectations_by_enumeration(enumerated, world, k)
+        expected_noise = _expectations_by_enumeration(
+            enumerated, analysis.noise_distribution, k
+        )
+        result = analysis.exact_matching(k=k)
+        assert isinstance(result, ExactMatchingResult)
+        assert result.world_differentiation == pytest.approx(expected_world, rel=1e-13)
+        assert result.noise_differentiation == pytest.approx(expected_noise, rel=1e-13)
+        assert result.value == pytest.approx(
+            expected_world - expected_noise, abs=1e-13 * expected_noise
+        )
+        assert result.window_length is None
+        assert result.gap_by_length is None
+
+
+def test_exact_matching_with_impossible_stimuli(perceptions, enumerated):
+    stimuli = sorted(perceptions)
+    world = {stimuli[0]: 0.25, stimuli[-1]: 0.75}
+    analysis = MatchingAnalysis(perceptions=perceptions, world_distribution=world)
+    result = analysis.exact_matching(k=3)
+    expected = _expectations_by_enumeration(enumerated, world, 3)
+    assert result.world_differentiation == pytest.approx(expected, rel=1e-13)
+
+
+def test_exact_matching_over_window_lengths(perceptions, enumerated, world):
+    analysis = MatchingAnalysis(perceptions=perceptions, world_distribution=world)
+    result = analysis.exact_matching(k=4, subsequence_max=True)
+    gaps = {
+        length: _expectations_by_enumeration(enumerated, world, length)
+        - _expectations_by_enumeration(enumerated, analysis.noise_distribution, length)
+        for length in range(2, 5)
+    }
+    assert result.gap_by_length == pytest.approx(gaps, abs=1e-12)
+    assert result.window_length == max(gaps, key=gaps.__getitem__)
+    assert result.value == result.gap_by_length[result.window_length]
+    assert result.value == pytest.approx(
+        result.world_differentiation - result.noise_differentiation
+    )
+    assert result.to_dict()["gap_by_length"] == result.gap_by_length
+
+
+def test_exact_matching_of_noise_is_zero_and_resolves_to_the_shortest(perceptions):
+    uniform = dict.fromkeys(perceptions, 1 / len(perceptions))
+    result = exact_matching(perceptions, uniform, k=5, subsequence_max=True)
+    assert result.gap_by_length == {2: 0.0, 3: 0.0, 4: 0.0, 5: 0.0}
+    assert result.window_length == 2
+    assert result.value == 0.0
+
+
+def test_exact_matching_arguments(perceptions, world):
+    analysis = MatchingAnalysis(perceptions=perceptions, world_distribution=world)
+    with pytest.raises(ValueError, match="k must be at least 1"):
+        analysis.exact_matching(k=0)
+    with pytest.raises(TypeError, match="k must be an integer"):
+        analysis.exact_matching(k=2.0)  # pyright: ignore[reportArgumentType]
+    with pytest.raises(ValueError, match="subsequence_max requires k >= 2"):
+        analysis.exact_matching(k=1, subsequence_max=True)
+    assert exact_matching(perceptions, world, k=np.int64(3)) == analysis.exact_matching(
+        k=3
+    )
+
+
+def test_one_structure_listed_under_two_stimuli(perceptions):
+    """The stimuli of a shared structure pool their probability."""
+    stimuli = sorted(perceptions)
+    first, second = perceptions[stimuli[0]], perceptions[stimuli[1]]
+    pooled = MatchingAnalysis(
+        perceptions={(0,): first, (1,): second, (2,): second},
+        world_distribution={(0,): 0.5, (1,): 0.2, (2,): 0.3},
+    ).exact_matching(k=3)
+    direct = expected_differentiation(
+        *Differentiation((first, second))._value_blocks()[1:],
+        [[0.5, 0.5], [1 / 3, 2 / 3]],
+        [3],
+    )
+    order = sorted((first, second), key=lambda p: p.stimulus)
+    assert order == [first, second]
+    assert pooled.world_differentiation == pytest.approx(direct[0, 0], rel=1e-13)
+    assert pooled.noise_differentiation == pytest.approx(direct[1, 0], rel=1e-13)
+
+
+@pytest.mark.parametrize("seed", [0, 1, 2, 3])
+def test_monte_carlo_matching_converges_to_exact_matching(overlapping, seed):
+    """The sampled estimate lies within its standard error of the exact value."""
+    stimuli = sorted(overlapping)
+    probabilities = np.random.default_rng([SEED, seed]).dirichlet(np.ones(len(stimuli)))
+    analysis = MatchingAnalysis(
+        perceptions=overlapping,
+        world_distribution=dict(zip(stimuli, probabilities.tolist(), strict=True)),
+    )
+    exact = analysis.exact_matching(k=4)
+    errors = []
+    for n_trials in (200, 3200):
+        sampled = analysis.matching(seed=seed, n_trials=n_trials, k=4)
+        assert abs(sampled.value - exact.value) < 3 * sampled.standard_error
+        errors.append(sampled.standard_error)
+    # Sixteen times the trials: a quarter of the standard error.
+    assert errors[1] < 0.4 * errors[0]
+
+
+def test_largest_sampled_window_gap_is_biased_above_the_exact_maximum(overlapping):
+    """The maximum over lengths of sampled gaps overshoots; the exact one cannot."""
+    uniform = dict.fromkeys(overlapping, 1 / len(overlapping))
+    stimuli = sorted(overlapping)
+    world = dict(uniform)
+    world[stimuli[0]] += 0.05
+    world[stimuli[-1]] -= 0.05
+    analysis = MatchingAnalysis(perceptions=overlapping, world_distribution=world)
+    exact = analysis.exact_matching(k=4, subsequence_max=True)
+    sampled = [
+        analysis.matching(seed=s, n_trials=8, k=4, subsequence_max=True).value
+        for s in range(200)
+    ]
+    standard_error = np.std(sampled, ddof=1) / np.sqrt(len(sampled))
+    assert np.mean(sampled) - exact.value > 3 * standard_error
+    full = [analysis.matching(seed=s, n_trials=8, k=4).value for s in range(200)]
+    exact_full = analysis.exact_matching(k=4).value
+    assert abs(np.mean(full) - exact_full) < 3 * np.std(full, ddof=1) / np.sqrt(200)
+
+
+def test_expected_noise_differentiation_approaches_that_of_all_stimuli(overlapping):
+    """Eq. 22: long noise sequences contain every stimulus."""
+    uniform = dict.fromkeys(overlapping, 1 / len(overlapping))
+    everything = Differentiation(tuple(overlapping.values())).perceptual_differentiation
+    result = exact_matching(overlapping, uniform, k=400)
+    assert result.noise_differentiation == pytest.approx(everything, rel=1e-12)
+    single = exact_matching(overlapping, uniform, k=1)
+    mean_richness = np.mean([p.richness for p in overlapping.values()])
+    assert single.noise_differentiation == pytest.approx(mean_richness, rel=1e-13)
+
+
+def _brute_expected_differentiation(probabilities, components, length):
+    """Neon's oracle: enumerate all sequences over synthetic components."""
+    total = []
+    for sequence in itertools.product(range(len(probabilities)), repeat=length):
+        weight = math.prod(probabilities[s] for s in sequence)
+        occurring = set(sequence)
+        total.append(
+            weight
+            * math.fsum(
+                max((values.get(s, 0.0) for s in occurring), default=0.0)
+                for values in components
+            )
+        )
+    return math.fsum(total)
+
+
+def test_expected_differentiation_on_synthetic_components():
+    rng = np.random.default_rng(SEED)
+    for _ in range(30):
+        m = int(rng.integers(3, 6))
+        probabilities = rng.dirichlet(np.ones(m))
+        components = [
+            {
+                int(s): float(rng.uniform(0.01, 2.0))
+                for s in rng.choice(m, size=int(rng.integers(1, m + 1)), replace=False)
+            }
+            for _ in range(int(rng.integers(5, 25)))
+        ]
+        richness = [
+            math.fsum(values.get(s, 0.0) for values in components) for s in range(m)
+        ]
+        blocks = [
+            (np.array(list(values)), np.array([list(values.values())]), 1)
+            for values in components
+            if len(values) > 1
+        ]
+        lengths = [1, 2, 3, 4]
+        result = expected_differentiation(richness, blocks, probabilities, lengths)
+        for length, value in zip(lengths, result, strict=True):
+            expected = _brute_expected_differentiation(probabilities, components, length)
+            assert value == pytest.approx(expected, rel=1e-13)
+
+
+def test_expected_differentiation_at_the_scale_of_the_paper():
+    """256 stimuli, window lengths 2 to 20: 256**20 sequences, never formed."""
+    rng = np.random.default_rng(SEED)
+    m = 256
+    probabilities = rng.dirichlet(np.ones(m))
+    richness = rng.uniform(1.0, 20.0, m)
+    columns = np.array([rng.choice(m, size=4, replace=False) for _ in range(500)])
+    values = rng.uniform(0.01, 1.0, (500, 4))
+    lengths = np.arange(2, 21)
+    result = expected_differentiation(
+        richness, [(columns, values, 1)], probabilities, lengths
+    )
+    assert result.shape == (19,)
+    assert np.all(np.diff(result) > 0)
+    # One length against a Monte-Carlo estimate over sampled sequences.
+    draws = rng.choice(m, size=(20000, 5), p=probabilities)
+    estimates = []
+    for sequence in draws:
+        occurring = np.unique(sequence)
+        shared = np.where(np.isin(columns, occurring), values, 0.0)
+        estimates.append(
+            richness[occurring].sum() - (shared.sum(axis=1) - shared.max(axis=1)).sum()
+        )
+    standard_error = np.std(estimates, ddof=1) / np.sqrt(len(estimates))
+    assert abs(np.mean(estimates) - result[3]) < 4 * standard_error
+
+
+# --- PerceptualSystem ------------------------------------------------------------
+
+
+def test_perceptual_system_unfolds_the_structure_of_every_stimulus():
+    substrate, sensory, system = hierarchy_substrate(2)
+    reference = triggered_perceptions(substrate, sensory, system, tau=3, tau_clamp=3)
+    ps = PerceptualSystem(substrate, system_indices=system, sensory_indices=sensory)
+    with pyphi.config.override(**presets.iit4_2026):
+        perceptions = ps.perceptions(tau=3, tau_clamp=3)
+        world = {(0, 0): 0.5, (1, 1): 0.5}
+        result = ps.exact_matching(world, tau=3, tau_clamp=3, k=3)
+    assert list(perceptions) == list(reference)
+    for stimulus, perception in perceptions.items():
+        assert perception.stimulus == stimulus
+        assert perception.richness == pytest.approx(reference[stimulus].richness)
+    assert result == exact_matching(reference, world, k=3)

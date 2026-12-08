@@ -16,6 +16,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
+
 from pyphi.cache.content import ContentCache
 from pyphi.conf import config
 
@@ -110,9 +112,13 @@ def test_hits_concurrent_with_bounded_admission_do_not_raise() -> None:
     try:
         # Ceiling of 1 byte: the budget latches at the current weight, so
         # every admission runs the eviction loop while hitters churn the dict.
-        with config.override(memory_ceiling_bytes=1):
+        from unittest.mock import patch
+
+        from pyphi.cache import cache_utils
+
+        with patch.object(cache_utils, "memory_full", return_value=True):
             cache.get_or_compute(b"fp", ("latch",), lambda: 0)
-            assert cache._store._budget is not None  # bounded regime reached
+            assert cache_utils._governor.budget is not None
             threads = [
                 threading.Thread(target=hitter, daemon=True) for _ in range(6)
             ] + [threading.Thread(target=misser, daemon=True) for _ in range(6)]
@@ -128,6 +134,9 @@ def test_hits_concurrent_with_bounded_admission_do_not_raise() -> None:
         sys.setswitchinterval(old_interval)
 
     assert not errors, f"hit/admit race raised: {errors[:3]}"
+    assert cache.nbytes == sum(
+        cache_utils.entry_weight(v) for v in cache._cache.values()
+    )
 
 
 def test_concurrent_get_returns_correct_values_and_no_leak() -> None:
@@ -170,3 +179,25 @@ def test_concurrent_get_returns_correct_values_and_no_leak() -> None:
     gc.collect()
     assert cache.size == 0, f"cache leaked {cache.size} entries"
     assert not cache._live, f"_live leaked {cache._live}"
+
+
+@pytest.mark.parametrize("invalidate", ["clear", "evict"])
+def test_inflight_miss_cannot_undo_invalidation(invalidate):
+    cache = ContentCache("test.inflight")
+    entered, release = threading.Event(), threading.Event()
+
+    def compute():
+        entered.set()
+        assert release.wait(5)
+        return "old"
+
+    with ThreadPoolExecutor(1) as pool:
+        future = pool.submit(cache.get_or_compute, b"fp", (), compute)
+        assert entered.wait(5)
+        if invalidate == "evict":
+            cache.evict(b"fp")
+        else:
+            cache.clear()
+        release.set()
+        assert future.result() == "old"
+    assert cache.nbytes == cache.size == 0

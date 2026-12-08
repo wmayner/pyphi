@@ -1,7 +1,7 @@
 """Self-owning layered configuration global.
 
-The :class:`_GlobalConfig` instance owns three frozen dataclass layers
-(``formalism``, ``infrastructure``, ``numerics``) directly. Top-level
+Three frozen dataclass layers (``formalism``, ``infrastructure``, ``numerics``)
+form the process defaults and each active override snapshot. Top-level
 field writes route through :data:`FIELD_TO_LAYER` and replace the owning
 layer (or formalism sub-namespace) via :func:`dataclasses.replace`, so
 each layer remains immutable.
@@ -36,13 +36,18 @@ from __future__ import annotations
 
 import contextlib
 import warnings
+from collections.abc import Callable
 from collections.abc import Iterator
 from collections.abc import Mapping
+from contextvars import ContextVar
+from contextvars import Token
 from dataclasses import asdict
 from dataclasses import fields
 from dataclasses import is_dataclass
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
+from threading import RLock
 from typing import Any
 from typing import Literal
 
@@ -122,7 +127,7 @@ def _read_via_target(
 ) -> Any:
     """Read ``field_name`` from the (layer[, sub-namespace]) path in ``target``."""
     layer_name, sub_namespace = target
-    layer = getattr(cfg, "_" + layer_name)
+    layer = getattr(cfg, layer_name)
     if sub_namespace is None:
         return getattr(layer, field_name)
     return getattr(getattr(layer, sub_namespace), field_name)
@@ -136,15 +141,14 @@ def _write_via_target(
 ) -> None:
     """Replace ``field_name`` on the resolved (layer[, sub-namespace]) immutably."""
     layer_name, sub_namespace = target
-    layer_attr = "_" + layer_name
-    current_layer = getattr(cfg, layer_attr)
+    current_layer = getattr(cfg, layer_name)
     if sub_namespace is None:
         new_layer = replace(current_layer, **{field_name: value})
     else:
         current_sub = getattr(current_layer, sub_namespace)
         new_sub = replace(current_sub, **{field_name: value})
         new_layer = replace(current_layer, **{sub_namespace: new_sub})
-    object.__setattr__(cfg, layer_attr, new_layer)
+    cfg._replace_layer(layer_name, new_layer)
 
 
 def _iter_leaf_paths(dc_instance: Any, prefix: str) -> Iterator[str]:
@@ -164,54 +168,143 @@ def _iter_leaf_paths(dc_instance: Any, prefix: str) -> Iterator[str]:
             yield f"{prefix}.{field.name}"
 
 
+_FORMALISM = "formalism"
+_INFRASTRUCTURE = "infrastructure"
+_NUMERICS = "numerics"
+
+_initial_config = ConfigSnapshot(
+    FormalismConfig(), InfrastructureConfig(), NumericsConfig()
+)
+_root_config = _initial_config
+_root_lock = RLock()
+
+# Bind a getter for each layer so hot reads only perform a ContextVar lookup.
+# A root edit can replace a getter's fallback without disturbing any context.
+_formalism_layer = ContextVar("pyphi_formalism", default=_initial_config.formalism)
+_infrastructure_layer = ContextVar(
+    "pyphi_infrastructure", default=_initial_config.infrastructure
+)
+_numerics_layer = ContextVar("pyphi_numerics", default=_initial_config.numerics)
+_read_formalism: Callable[[], FormalismConfig] = _formalism_layer.get
+_read_infrastructure: Callable[[], InfrastructureConfig] = _infrastructure_layer.get
+_read_numerics: Callable[[], NumericsConfig] = _numerics_layer.get
+_context_layers = {
+    _FORMALISM: _formalism_layer,
+    _INFRASTRUCTURE: _infrastructure_layer,
+    _NUMERICS: _numerics_layer,
+}
+
+type _LayerTokens = tuple[
+    Token[FormalismConfig], Token[InfrastructureConfig], Token[NumericsConfig]
+]
+_override_stack: ContextVar[tuple[tuple[_OverrideContext, _LayerTokens], ...]] = (
+    ContextVar("pyphi_override_stack", default=())
+)
+
+
+def _set_active(snapshot: ConfigSnapshot) -> _LayerTokens:
+    return (
+        _formalism_layer.set(snapshot.formalism),
+        _infrastructure_layer.set(snapshot.infrastructure),
+        _numerics_layer.set(snapshot.numerics),
+    )
+
+
+def _restore_active(tokens: _LayerTokens) -> None:
+    _formalism_layer.reset(tokens[0])
+    _infrastructure_layer.reset(tokens[1])
+    _numerics_layer.reset(tokens[2])
+
+
+def _publish_root(snapshot: ConfigSnapshot) -> None:
+    global _root_config, _read_formalism, _read_infrastructure, _read_numerics  # noqa: PLW0603
+
+    with _root_lock:
+        if snapshot.formalism is not _root_config.formalism:
+            _read_formalism = (
+                _formalism_layer.get
+                if snapshot.formalism is _initial_config.formalism
+                else partial(_formalism_layer.get, snapshot.formalism)
+            )
+        if snapshot.infrastructure is not _root_config.infrastructure:
+            _read_infrastructure = (
+                _infrastructure_layer.get
+                if snapshot.infrastructure is _initial_config.infrastructure
+                else partial(_infrastructure_layer.get, snapshot.infrastructure)
+            )
+        if snapshot.numerics is not _root_config.numerics:
+            _read_numerics = (
+                _numerics_layer.get
+                if snapshot.numerics is _initial_config.numerics
+                else partial(_numerics_layer.get, snapshot.numerics)
+            )
+        _root_config = snapshot
+
+
 class _GlobalConfig:
     """Layered configuration global.
 
-    Stores a :class:`FormalismConfig`, :class:`InfrastructureConfig`, and
-    :class:`NumericsConfig` instance directly. Field writes are routed to
-    the owning layer (and sub-namespace, for formalism) and replace it
-    via :func:`dataclasses.replace`.
+    Field writes replace the owning layer or formalism sub-namespace in the
+    active configuration snapshot.
     """
-
-    def __init__(self) -> None:
-        object.__setattr__(self, "_formalism", FormalismConfig())
-        object.__setattr__(self, "_infrastructure", InfrastructureConfig())
-        object.__setattr__(self, "_numerics", NumericsConfig())
 
     @property
     def formalism(self) -> FormalismConfig:
-        return self._formalism
+        return _read_formalism()
 
     @property
     def infrastructure(self) -> InfrastructureConfig:
-        return self._infrastructure
+        return _read_infrastructure()
 
     @property
     def numerics(self) -> NumericsConfig:
-        return self._numerics
+        return _read_numerics()
 
     def snapshot(self) -> ConfigSnapshot:
+        formalism = _formalism_layer.get(None)
+        if formalism is None:
+            return _root_config
         return ConfigSnapshot(
-            formalism=self._formalism,
-            infrastructure=self._infrastructure,
-            numerics=self._numerics,
+            formalism, _infrastructure_layer.get(), _numerics_layer.get()
         )
 
     def install_snapshot(self, snapshot: ConfigSnapshot) -> None:
-        """Apply ``snapshot`` to the live global durably (not scoped).
+        """Replace the active configuration with an already validated snapshot.
 
-        Worker processes call this at the start of each parallel chunk to
-        seed their global config from a snapshot captured by the parent
-        scheduler. Distinct from :meth:`override`, which is a scoped
-        context manager. The snapshot is installed as given, without the
-        cross-field checks that every other write runs.
+        The replacement applies to the current override, or to the process
+        defaults when there is no active override.
         """
-        # Replace whole layers wholesale rather than streaming via
-        # ``as_kwargs``: ``as_kwargs`` excludes colliding formalism field
-        # names, so per-key restoration would silently lose those values.
-        object.__setattr__(self, "_formalism", snapshot.formalism)
-        object.__setattr__(self, "_infrastructure", snapshot.infrastructure)
-        object.__setattr__(self, "_numerics", snapshot.numerics)
+        if _formalism_layer.get(None) is None:
+            _publish_root(snapshot)
+        else:
+            _set_active(snapshot)
+
+    def _replace_layer(self, name: str, layer: Any) -> None:
+        _context_layers[name].set(layer)
+
+    @contextlib.contextmanager
+    def _use_snapshot(self, snapshot: ConfigSnapshot) -> Iterator[None]:
+        """Run with an already validated snapshot in the current context."""
+        tokens = _set_active(snapshot)
+        try:
+            yield
+        finally:
+            _restore_active(tokens)
+
+    @contextlib.contextmanager
+    def _edit(self) -> Iterator[ConfigSnapshot]:
+        """Publish a complete validated edit to the active configuration."""
+        lock = (
+            _root_lock
+            if _formalism_layer.get(None) is None
+            else contextlib.nullcontext()
+        )
+        with lock:
+            before = self.snapshot()
+            with self._use_snapshot(before):
+                yield before
+                updated = self.snapshot()
+            self.install_snapshot(updated)
 
     def override(
         self, _paths: Mapping[str, Any] | None = None, /, **kwargs: Any
@@ -228,25 +321,11 @@ class _GlobalConfig:
         (``formalism.iit.version``). Unknown names raise
         :class:`ConfigurationError`.
 
-        Warning
-        -------
-        Overrides are **process-global, not thread-local**: there is one
-        configuration object per process, and entering an override changes
-        what *every* thread in the process reads until it exits. Code in
-        another thread that computes concurrently with an active override
-        silently runs under the overridden values. Do not run concurrent
-        computations under different configurations in threads of one
-        process; use separate processes instead. (PyPhi's own process-based
-        parallel backends are unaffected — each worker process receives an
-        explicit config snapshot.)
-
         Notes
         -----
-        The context object is a plain class, not a generator: an override
-        entered without holding a reference to it stays applied for the
-        life of the process (garbage collection never reverts it). For a
-        process-lifetime override, plain assignment
-        (``config.field = value``) expresses the intent more directly.
+        Overrides are local to the current execution context. Nested
+        overrides inherit the active configuration and restore it on exit.
+        Direct assignments outside an override update the process defaults.
         """
         merged: dict[str, Any] = dict(_paths) if _paths else {}
         merged.update(kwargs)
@@ -276,8 +355,7 @@ class _GlobalConfig:
         formalism_data = dict(data.pop("formalism", {}))
         for sub_name in ("iit", "actual_causation"):
             _require_section(f"formalism.{sub_name}", formalism_data.get(sub_name))
-        saved = self.snapshot()
-        try:
+        with self._edit() as saved:
             for section_name, fields_dict in data.items():
                 for field_name, value in fields_dict.items():
                     layer, _ = FIELD_TO_LAYER.get(field_name, (None, None))
@@ -310,13 +388,9 @@ class _GlobalConfig:
                 except UnregisteredValueError:
                     raise
                 except ConfigurationError as exc:
-                    if self._formalism.iit.version == saved.formalism.iit.version:
+                    if self.formalism.iit.version == saved.formalism.iit.version:
                         raise
                     raise ConfigurationError(f"{exc} {FILE_VERSION_ADVICE}") from None
-        except Exception:
-            # Don't leave a half-loaded / invalid config installed on failure.
-            self.install_snapshot(saved)
-            raise
 
     def to_yaml(self, path: str | Path) -> None:
         """Write the current config as nested-format YAML."""
@@ -334,9 +408,9 @@ class _GlobalConfig:
 
         return plain_builtins(
             {
-                "formalism": asdict(self._formalism),
-                "infrastructure": asdict(self._infrastructure),
-                "numerics": asdict(self._numerics),
+                "formalism": asdict(self.formalism),
+                "infrastructure": asdict(self.infrastructure),
+                "numerics": asdict(self.numerics),
             }
         )
 
@@ -381,9 +455,9 @@ class _GlobalConfig:
         are accepted as shorthand for the full path. The write is checked
         like an attribute write.
         """
-        before = self.snapshot()
-        self._assign_path(path, value)
-        self._check(before)
+        with self._edit() as before:
+            self._assign_path(path, value)
+            self._check(before)
 
     def _assign_path(self, path: str, value: Any) -> None:
         """Write a config field by dotted path without the cross-field check."""
@@ -398,36 +472,30 @@ class _GlobalConfig:
         if path == "formalism.iit" and isinstance(value, IITConfig):
             from pyphi.conf.presets import _keep_strategy
 
-            value = _keep_strategy(value, self._formalism.iit)
+            value = _keep_strategy(value, self.formalism.iit)
         if layer_name not in _LAYER_NAMES:
             raise ConfigurationError(
                 f"Unknown top-level layer {layer_name!r}; expected one of "
                 f"{_LAYER_NAMES}. {unknown_option_hint(parts[-1])}"
             )
-        new_layer = _rebuild_nested(
-            getattr(self, "_" + layer_name), parts[1:], value, path
-        )
-        object.__setattr__(self, "_" + layer_name, new_layer)
+        new_layer = _rebuild_nested(getattr(self, layer_name), parts[1:], value, path)
+        self._replace_layer(layer_name, new_layer)
 
     def _check(self, before: ConfigSnapshot) -> None:
         """Run the cross-field checks after one write; undo it if they fail.
 
-        The write is undone whatever the checks raise. A constraint violation's
-        error adds how to change options that must agree, since one
-        assignment cannot.
+        A constraint violation explains how to change options that must agree.
         """
-        if not self._infrastructure.validate_config:
+        if not self.infrastructure.validate_config:
             return
         from pyphi.conf.constraints import check_config_constraints
 
         try:
             check_config_constraints(self)
         except UnregisteredValueError:
-            self.install_snapshot(before)
             raise
         except ConfigurationError as exc:
-            attempted = self._formalism.iit.version
-            self.install_snapshot(before)
+            attempted = self.formalism.iit.version
             if attempted != before.formalism.iit.version:
                 advice = version_advice(attempted)
             else:
@@ -437,9 +505,6 @@ class _GlobalConfig:
                     "call."
                 )
             raise ConfigurationError(f"{exc} {advice}") from None
-        except Exception:
-            self.install_snapshot(before)
-            raise
 
     def __iter__(self) -> Iterator[str]:
         """Yield every leaf field as a dotted path in dataclass declaration order.
@@ -447,9 +512,9 @@ class _GlobalConfig:
         Order: numerics fields, formalism fields (iit then actual_causation
         leaves, in declaration order), infrastructure fields.
         """
-        yield from _iter_leaf_paths(self._numerics, "numerics")
-        yield from _iter_leaf_paths(self._formalism, "formalism")
-        yield from _iter_leaf_paths(self._infrastructure, "infrastructure")
+        yield from _iter_leaf_paths(self.numerics, "numerics")
+        yield from _iter_leaf_paths(self.formalism, "formalism")
+        yield from _iter_leaf_paths(self.infrastructure, "infrastructure")
 
     def __contains__(self, path: object) -> bool:
         """Return True if ``path`` resolves to a leaf via ``__getitem__``."""
@@ -510,34 +575,24 @@ class _GlobalConfig:
         ]
         return sorted(set(leaves + own))
 
-    def __getattr__(self, name: str) -> Any:
-        if name.isupper():
-            field_name = name.lower()
-            if field_name in FIELD_TO_LAYER:
-                _warn_uppercase(name)
-                return _read_via_target(self, FIELD_TO_LAYER[field_name], field_name)
-        if name in FIELD_TO_LAYER:
-            return _read_via_target(self, FIELD_TO_LAYER[name], name)
-        if name in colliding_formalism_fields():
-            raise AttributeError(
-                f"{name!r} is ambiguous (exists in both formalism.iit and "
-                "formalism.actual_causation). Use a qualified form: "
-                f"config.formalism.iit.{name}, "
-                f'config["iit.{name}"], or '
-                f'config["actual_causation.{name}"].'
-            )
-        message = f"{type(self).__name__!r} object has no attribute {name!r}"
-        if not name.startswith("_"):
-            message += f". {unknown_option_hint(name)}"
-        raise AttributeError(message)
+    def __getattribute__(self, name: str) -> Any:
+        # Normal attribute syntax uses interned names. The properties also
+        # handle names supplied dynamically through getattr().
+        if name is _FORMALISM:
+            return _read_formalism()
+        if name is _INFRASTRUCTURE:
+            return _read_infrastructure()
+        if name is _NUMERICS:
+            return _read_numerics()
+        return _read_config_attribute(self, name)
 
     def __setattr__(self, name: str, value: Any) -> None:
         if name.startswith("_"):
             object.__setattr__(self, name, value)
             return
-        before = self.snapshot()
-        self._assign(name, value)
-        self._check(before)
+        with self._edit() as before:
+            self._assign(name, value)
+            self._check(before)
 
     def _assign(self, name: str, value: Any) -> None:
         """Write the option or layer ``name`` without the cross-field check."""
@@ -547,20 +602,20 @@ class _GlobalConfig:
 
         # Wholesale layer replacement (e.g. config.numerics = NumericsConfig(...))
         if field_name in _LAYER_NAMES and isinstance(value, _LAYER_TYPES[field_name]):
-            object.__setattr__(self, "_" + field_name, value)
+            self._replace_layer(field_name, value)
             return
 
         # Wholesale formalism sub-namespace replacement
         if field_name == "iit" and isinstance(value, IITConfig):
             from pyphi.conf.presets import _keep_strategy
 
-            value = _keep_strategy(value, self._formalism.iit)
-            new_formalism = replace(self._formalism, iit=value)
-            object.__setattr__(self, "_formalism", new_formalism)
+            value = _keep_strategy(value, self.formalism.iit)
+            new_formalism = replace(self.formalism, iit=value)
+            self._replace_layer("formalism", new_formalism)
             return
         if field_name == "actual_causation" and isinstance(value, ActualCausationConfig):
-            new_formalism = replace(self._formalism, actual_causation=value)
-            object.__setattr__(self, "_formalism", new_formalism)
+            new_formalism = replace(self.formalism, actual_causation=value)
+            self._replace_layer("formalism", new_formalism)
             return
 
         if field_name == "version":
@@ -595,6 +650,33 @@ class _GlobalConfig:
         )
 
 
+def _read_config_attribute(config: _GlobalConfig, name: str) -> Any:
+    """Resolve methods and flat fields, with diagnostics for unknown names."""
+    try:
+        return object.__getattribute__(config, name)
+    except AttributeError:
+        pass
+    if name.isupper():
+        field_name = name.lower()
+        if field_name in FIELD_TO_LAYER:
+            _warn_uppercase(name, stacklevel=4)
+            return _read_via_target(config, FIELD_TO_LAYER[field_name], field_name)
+    if name in FIELD_TO_LAYER:
+        return _read_via_target(config, FIELD_TO_LAYER[name], name)
+    if name in colliding_formalism_fields():
+        raise AttributeError(
+            f"{name!r} is ambiguous (exists in both formalism.iit and "
+            "formalism.actual_causation). Use a qualified form: "
+            f"config.formalism.iit.{name}, "
+            f'config["iit.{name}"], or '
+            f'config["actual_causation.{name}"].'
+        )
+    message = f"{type(config).__name__!r} object has no attribute {name!r}"
+    if not name.startswith("_"):
+        message += f". {unknown_option_hint(name)}"
+    raise AttributeError(message)
+
+
 def _warn_uppercase(name: str, stacklevel: int = 3) -> None:
     """Warn that ``name`` is the uppercase spelling PyPhi 1.x used."""
     warnings.warn(
@@ -608,21 +690,16 @@ def _warn_uppercase(name: str, stacklevel: int = 3) -> None:
 class _OverrideContext(contextlib.ContextDecorator):
     """Scoped override returned by :meth:`_GlobalConfig.override`.
 
-    Saves a full snapshot on entry and restores all three layers on exit
-    (wholesale, not key-by-key) so colliding sub-namespace fields still
-    round-trip correctly. Snapshots are kept on a stack, so one context
-    object is safely reentrant — in particular when used as a decorator on
-    a recursive or reentrant function.
+    Nested entries keep their reset tokens in the current execution context.
     """
 
     def __init__(self, config: _GlobalConfig, kwargs: dict[str, Any]) -> None:
         self._config = config
         self._new_values = kwargs
-        self._saved: list[ConfigSnapshot] = []
 
     def __enter__(self) -> _OverrideContext:
         saved = self._config.snapshot()
-        self._saved.append(saved)
+        tokens = _set_active(saved)
         try:
             for name, value in self._new_values.items():
                 if "." in name:
@@ -644,17 +721,16 @@ class _OverrideContext(contextlib.ContextDecorator):
                     raise ConfigurationError(
                         f"{exc} {version_advice(attempted)}"
                     ) from None
-        except Exception:
-            # A rejected (or otherwise failed) override must not leave the
-            # global config in a half-applied state, since __exit__ won't run.
-            self._saved.pop()
-            self._config.install_snapshot(saved)
+        except BaseException:
+            _restore_active(tokens)
             raise
+        _override_stack.set((*_override_stack.get(), (self, tokens)))
         return self
 
     def __exit__(self, *exc: Any) -> Literal[False]:
         del exc
-        if not self._saved:
-            return False
-        self._config.install_snapshot(self._saved.pop())
+        stack = _override_stack.get()
+        if stack and stack[-1][0] is self:
+            _restore_active(stack[-1][1])
+            _override_stack.set(stack[:-1])
         return False

@@ -3,7 +3,7 @@
 Persists serialized results to one file per key under
 ``DISK_CACHE_LOCATION``. Keys are opaque hex strings built by the key
 module functions; values are ``serialize``-encoded results. A truncated or
-unreadable file decodes to ``None`` (a silent miss), never an exception
+unreadable file decodes to ``None`` (a cache miss), never an exception
 reaching the caller; staleness across code or config changes is handled by
 the cache key (its code-version component), not an in-file tag.
 """
@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
-import importlib.metadata
 import logging
 import os
 import uuid
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +24,7 @@ from pyphi import serialize
 from pyphi.cache.cache_utils import _CacheInfo
 from pyphi.cache.registry import register as _register_policy
 from pyphi.provenance import _git_info
+from pyphi.provenance import _pyphi_version
 
 log = logging.getLogger(__name__)
 
@@ -39,8 +40,15 @@ def _decode_or_none(data: bytes, node_labels: Any = None) -> Any | None:
     """
     try:
         return serialize.loads(data, format="msgpack", node_labels=node_labels)
-    except Exception:  # any decode failure is a cache miss, not an error
+    except Exception:
+        _warn_bypass("unreadable result file")
         return None
+
+
+@lru_cache(maxsize=64)
+def _warn_bypass(reason: str) -> None:
+    """Report each fallback reason once per process."""
+    log.warning("Disk result cache bypassed (%s). Computing the result.", reason)
 
 
 class DiskCache:
@@ -67,7 +75,11 @@ class DiskCache:
     def get(self, key: str) -> bytes | None:
         try:
             data = (self._dir / key).read_bytes()
-        except OSError:
+        except FileNotFoundError:
+            self.misses += 1
+            return None
+        except OSError as exc:
+            _warn_bypass(f"read failed: {exc.strerror}")
             self.misses += 1
             return None
         self.hits += 1
@@ -78,8 +90,11 @@ class DiskCache:
         # The temp name is unique per call, not just per process: two threads
         # writing the same key must not collide on the temp path.
         tmp = self._dir / f".{key}.{os.getpid()}.{uuid.uuid4().hex}.tmp"
-        tmp.write_bytes(data)
-        tmp.replace(self._dir / key)
+        try:
+            tmp.write_bytes(data)
+            tmp.replace(self._dir / key)
+        finally:
+            tmp.unlink(missing_ok=True)
 
     def clear(self) -> None:
         if self._dir.exists():
@@ -112,23 +127,65 @@ def _config_digest(snapshot: Any) -> bytes:
     ).encode()
 
 
-def result_cache_key(system: Any, kind: str, snapshot: Any) -> str | None:
-    """Hex cache key, or ``None`` (do not cache) when the git tree is dirty.
+def _partition_identities(iit: Any, system_scheme: str | None) -> tuple[str, ...] | None:
+    """Persistent identities of the selected mechanism and system generators.
+
+    Built-in functions are versioned with PyPhi. An extension can supply a
+    namespaced, versioned string in ``__pyphi_cache_id__``; its author must
+    change that ID whenever the generator's semantics or dependencies change.
+    """
+    from pyphi import partition
+
+    identities = []
+    for registry, name in (
+        (partition.partition_types, iit.mechanism_partition_scheme),
+        (partition.system_partition_types, system_scheme or iit.system_partition_scheme),
+    ):
+        generator = registry[name]
+        # Check identity against the module binding. Decorators can copy a
+        # built-in's name and qualname onto an unrelated replacement.
+        builtin = next(
+            (key for key, obj in vars(partition).items() if obj is generator), None
+        )
+        if builtin is not None and getattr(generator, "__globals__", None) is vars(
+            partition
+        ):
+            identities.append(f"pyphi.partition.{builtin}")
+        else:
+            identity = getattr(generator, "__pyphi_cache_id__", None)
+            if not isinstance(identity, str) or not identity:
+                _warn_bypass(
+                    f"partition scheme {name!r} has no persistent implementation ID"
+                )
+                return None
+            identities.append(f"extension:{identity}")
+    return tuple(identities)
+
+
+def result_cache_key(
+    system: Any, kind: str, snapshot: Any, *, partition_scheme: str | None = None
+) -> str | None:
+    """Hex cache key, or ``None`` when the code or partition scheme cannot be identified.
 
     The code-version component is the git sha in a checkout, else the released
     pyphi version, so a code change that alters results changes the key.
     """
     sha, dirty = _git_info()
     if dirty:
+        _warn_bypass("modified PyPhi working tree")
+        return None
+    identities = _partition_identities(snapshot.formalism.iit, partition_scheme)
+    if identities is None:
         return None
     if sha is not None:
         version = f"git:{sha}"
     else:
-        version = f"v:{importlib.metadata.version('pyphi')}"
+        version = f"v:{_pyphi_version()}"
     h = hashlib.blake2b(digest_size=32)
     h.update(system._fingerprint)
     h.update(kind.encode())
     h.update(_config_digest(snapshot))
+    h.update(repr(identities).encode())
     h.update(version.encode())
     return h.hexdigest()
 
@@ -148,9 +205,14 @@ def maybe_disk_cached(system: Any, kind: str, user_kwargs: dict, compute: Any) -
     """
     from pyphi.conf import config
 
-    if user_kwargs or not config.infrastructure.disk_cache_results:
+    if not config.infrastructure.disk_cache_results:
         return compute()
-    key = result_cache_key(system, kind, config.snapshot())
+    unsupported = user_kwargs.keys() - {"progress", "parallel", "partition_scheme"}
+    if unsupported:
+        _warn_bypass("result-affecting arguments: " + ", ".join(sorted(unsupported)))
+        return compute()
+    options = {k: v for k, v in user_kwargs.items() if k == "partition_scheme"}
+    key = result_cache_key(system, kind, config.snapshot(), **options)
     if key is None:
         return compute()
     hit = _RESULT_DISK_CACHE.get(key)

@@ -1,0 +1,487 @@
+"""Components shared by the structures that several stimuli trigger.
+
+Perceptual differentiation (Eq. 19) takes, for every unique component of the
+triggered structures, the largest perception value it attains in any of
+them. Summing each structure's perceptual richness counts a component once
+for every structure that holds it, so
+
+    D_p = Σ_i P_i − Σ_c [ Σ_{i ∈ T(c)} p_i(c) − max_{i ∈ T(c)} p_i(c) ]
+
+where the second sum runs over the components c held by two or more
+structures, T(c) are those structures and p_i(c) is the perception value of
+c in structure i. The richness values have a closed form
+(:attr:`pyphi.matching.Perception.richness`), so only the shared components
+have to be listed. This module lists them, as blocks of perception values,
+and computes the two quantities that need no listing at all: the summed φ of
+the union of the structures' relations, and bounds on the bracket above.
+
+Throughout, a relation among two or more distinctions is identified with
+the set of its relata, and its φ_r is the number of state-tagged purview
+units all relata share times the smallest density among them (Albantakis et
+al. 2023, S3 Text). Each such unit contributes that smallest density, so
+every sum over relations is taken unit by unit, over the subsets of the
+distinctions on that unit.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import Counter
+from typing import TYPE_CHECKING
+
+import numpy as np
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from collections.abc import Iterator
+    from collections.abc import Sequence
+
+    from pyphi.combinatorics import ScaledSum
+
+    from .perception import DistinctionInstance
+    from .perception import Perception
+
+#: Upper limit on the number of array elements one block of subsets holds.
+_BLOCK_ELEMENTS = 2**18
+
+#: A block of perception values: the structure index of each column (one
+#: row for all components, or one row per component), the value of each
+#: component (a row) in each of those structures (0 where the structure does
+#: not hold it), and the number of times every row counts.
+type ValueBlock = tuple[np.ndarray, np.ndarray, int]
+
+
+def accumulate_union_relation_sum(
+    total: ScaledSum, densities: Sequence[float], masks: Sequence[int], full: int
+) -> None:
+    """Add Σ ``min q(S)`` over the subsets S held whole by some structure.
+
+    The subsets are those of two or more of the given distinctions (the
+    distinctions on one purview unit) whose presence masks have a structure
+    in common.
+
+    Parameters
+    ----------
+    total : pyphi.combinatorics.ScaledSum
+        The accumulator that receives the terms.
+    densities : Sequence[float]
+        The density of each distinction.
+    masks : Sequence[int]
+        The presence mask of each distinction: bit ``k`` is set when
+        structure ``k`` holds it.
+    full : int
+        The mask with the bit of every structure set.
+
+    Notes
+    -----
+    The distinctions are taken from the largest density down, so each is the
+    minimum of the subsets it forms with those taken before it. A table maps
+    a mask to the number of subsets of the distinctions already taken whose
+    masks intersect to it, starting with the empty subset at ``full``. A
+    distinction with mask μ is the minimum of one subset for every table
+    entry that shares a structure with μ, less one for the empty subset;
+    the table then gains, for every entry at a mask m, its count at ``m & μ``. Entries
+    that reach the empty mask are dropped, since no superset can regain a
+    structure. Counts are exact integers and every term is non-negative, so
+    there is no cancellation. The table holds the masks that occur as
+    intersections, at most ``2**K`` for ``K`` structures.
+    """
+    order = sorted(range(len(densities)), key=lambda i: -densities[i])
+    table: dict[int, int] = {full: 1}
+    values = []
+    counts = []
+    for index in order:
+        mask = masks[index]
+        count = sum(number for other, number in table.items() if other & mask) - 1
+        if count:
+            values.append(densities[index])
+            counts.append(count)
+        gained: dict[int, int] = {}
+        for other, number in table.items():
+            common = other & mask
+            if common:
+                gained[common] = gained.get(common, 0) + number
+        for common, number in gained.items():
+            table[common] = table.get(common, 0) + number
+    total.add(values, coefficients=counts)
+
+
+def relation_value_blocks(
+    present: np.ndarray, density: np.ndarray, triggering: np.ndarray
+) -> Iterator[np.ndarray]:
+    """Yield the perception values of every shared relation on one unit.
+
+    The relations are the subsets of two or more of the given distinctions
+    that at least two structures hold whole.
+
+    Parameters
+    ----------
+    present : numpy.ndarray
+        Boolean, ``(distinctions, structures)``: which structure holds which
+        distinction.
+    density : numpy.ndarray
+        The density of each distinction in each structure.
+    triggering : numpy.ndarray
+        The triggering coefficient of each distinction in each structure.
+
+    Yields
+    ------
+    numpy.ndarray
+        Blocks of shape ``(subsets, structures)``: ``min q(S) · mean t(S)``
+        in each structure that holds S whole, and 0 in the others. Every
+        subset appears in exactly one block.
+
+    Notes
+    -----
+    Subsets are grown one distinction at a time: a set of rows holds the
+    subsets of the distinctions taken so far that two or more structures
+    share, and each new distinction is joined to all of them at once. A
+    subset that fewer than two structures hold is dropped, with all its
+    supersets. When the rows outgrow the block limit they are split, and
+    each part is continued separately with the remaining distinctions.
+    """
+    n_distinctions, n_structures = present.shape
+    limit = max(64, _BLOCK_ELEMENTS // max(n_structures, 1))
+    empty = (
+        np.zeros((0, n_structures), dtype=bool),
+        np.zeros((0, n_structures)),
+        np.zeros((0, n_structures)),
+        np.zeros(0),
+    )
+
+    def expand(rows, start: int, seed: bool) -> Iterator[np.ndarray]:
+        held, lowest, summed, size = rows
+        for index in range(start, n_distinctions):
+            both = held & present[index]
+            keep = both.sum(axis=1) >= 2
+            additions = []
+            if keep.any():
+                joined = both[keep]
+                joined_lowest = np.minimum(lowest[keep], density[index])
+                joined_summed = summed[keep] + triggering[index]
+                joined_size = size[keep] + 1
+                yield np.where(
+                    joined, joined_lowest * joined_summed / joined_size[:, None], 0.0
+                )
+                additions.append((joined, joined_lowest, joined_summed, joined_size))
+            if seed and present[index].sum() >= 2:
+                additions.append(
+                    (
+                        present[index][None, :],
+                        density[index][None, :],
+                        triggering[index][None, :],
+                        np.ones(1),
+                    )
+                )
+            if not additions:
+                continue
+            held, lowest, summed, size = (
+                np.concatenate([current, *(addition[part] for addition in additions)])
+                for part, current in enumerate((held, lowest, summed, size))
+            )
+            if len(size) > limit and index + 1 < n_distinctions:
+                # Only the first part goes on to start subsets of the
+                # remaining distinctions alone.
+                for first in range(0, len(size), limit // 2):
+                    part = slice(first, first + limit // 2)
+                    yield from expand(
+                        (held[part], lowest[part], summed[part], size[part]),
+                        index + 1,
+                        seed and first == 0,
+                    )
+                return
+
+    yield from expand(empty, 0, True)
+
+
+def _inverse_sizes(largest: int) -> np.ndarray:
+    """``1 / s`` at index ``s`` for the subset sizes 1 to ``largest``; 0 at 0."""
+    inverse = np.zeros(largest + 1)
+    inverse[1:] = 1.0 / np.arange(1, largest + 1)
+    return inverse
+
+
+def relation_class_sums(
+    present: np.ndarray, density: np.ndarray, triggering: np.ndarray
+) -> tuple[float, float, float]:
+    """Sums over the shared relations on one unit that bound their maxima.
+
+    The shared relations (see :func:`relation_value_blocks`) are grouped
+    into classes by the set T of structures that hold them whole. Within a
+    class, the summed largest perception value Σ_S max_{i∈T} p_i(S) lies
+    between the largest of the structures' sums and the sum taken with each
+    distinction's largest triggering coefficient among T.
+
+    Parameters
+    ----------
+    present, density, triggering : numpy.ndarray
+        As for :func:`relation_value_blocks`.
+
+    Returns
+    -------
+    tuple[float, float, float]
+        Summed over the classes: Σ_{i∈T} Σ_S p_i(S); max_{i∈T} Σ_S p_i(S);
+        and Σ_S min q(S) · mean_{d∈S} max_{i∈T} t_i(d).
+
+    Notes
+    -----
+    The distinctions are taken from the largest density down, as in
+    :func:`accumulate_union_relation_sum`, with a table that maps each
+    intersection of presence masks to the subsets that produce it, resolved
+    by size: their number and, for each structure, their summed triggering
+    coefficients. That gives every structure's sum for every class in one
+    pass. The third sum weights each distinction by a maximum that depends
+    on the class, so it takes one pass per class over the distinctions that
+    all of the class's structures hold. Nothing is subtracted. Counts are
+    floats, so the sums are ``inf`` or ``nan`` when a count exceeds the
+    floating-point range.
+    """
+    n_distinctions, n_structures = present.shape
+    bits = [
+        sum(1 << column for column in np.flatnonzero(row).tolist()) for row in present
+    ]
+    order = np.argsort(-density.max(axis=1), kind="stable").tolist()
+    inverse_size = _inverse_sizes(n_distinctions)
+    # mask -> [count by size, summed triggering by size and structure]
+    table: dict[int, list[np.ndarray]] = {}
+    classes: dict[int, np.ndarray] = {}
+
+    def gain(target: dict[int, list[np.ndarray]], mask: int, count, summed) -> None:
+        entry = target.get(mask)
+        if entry is None:
+            target[mask] = [count.copy(), summed.copy()]
+        else:
+            entry[0] += count
+            entry[1] += summed
+
+    for index in order:
+        gained: dict[int, list[np.ndarray]] = {}
+        for mask, (count, summed) in table.items():
+            common = mask & bits[index]
+            if common.bit_count() < 2:
+                continue
+            joined_count = np.zeros_like(count)
+            joined_count[1:] = count[:-1]
+            joined_summed = np.zeros_like(summed)
+            joined_summed[1:] = summed[:-1] + count[:-1, None] * triggering[index]
+            # Summing over sizes s the summed triggering divided by s gives
+            # the summed mean; this distinction is the minimum of each subset.
+            classes[common] = classes.get(common, 0.0) + density[index] * (
+                joined_summed * inverse_size[:, None]
+            ).sum(axis=0)
+            gain(gained, common, joined_count, joined_summed)
+        alone_count = np.zeros(n_distinctions + 1)
+        alone_count[1] = 1.0
+        alone_summed = np.zeros((n_distinctions + 1, n_structures))
+        alone_summed[1] = triggering[index]
+        gain(gained, bits[index], alone_count, alone_summed)
+        for mask, (count, summed) in gained.items():
+            gain(table, mask, count, summed)
+    total = lower = upper = 0.0
+    for mask, sums in classes.items():
+        columns = [column for column in range(n_structures) if mask >> column & 1]
+        total += float(sums[columns].sum())
+        lower += float(sums[columns].max())
+        upper += _class_sum_with_largest_weights(
+            mask, columns, bits, order, density, triggering, n_distinctions
+        )
+    return total, lower, upper
+
+
+def _class_sum_with_largest_weights(
+    mask, columns, bits, order, density, triggering, n_distinctions
+) -> float:
+    """Σ ``min q(S) · mean w(S)`` over the subsets S held by exactly ``mask``.
+
+    ``w`` is each distinction's largest triggering coefficient, and q its
+    largest density, among the structures of ``mask``. The table is keyed by
+    the structures outside ``mask`` that a subset's members still share; a
+    subset belongs to the class when none is left.
+    """
+    members = [index for index in order if bits[index] & mask == mask]
+    inverse_size = _inverse_sizes(n_distinctions)
+    table: dict[int, list[np.ndarray]] = {}
+    result = 0.0
+
+    def gain(target, key, count, summed) -> None:
+        entry = target.get(key)
+        if entry is None:
+            target[key] = [count.copy(), summed.copy()]
+        else:
+            entry[0] += count
+            entry[1] += summed
+
+    for index in members:
+        weight = float(triggering[index, columns].max())
+        lowest = float(density[index, columns].max())
+        outside = bits[index] & ~mask
+        gained: dict[int, list[np.ndarray]] = {}
+        for other, (count, summed) in table.items():
+            common = other & outside
+            joined_count = np.zeros_like(count)
+            joined_count[1:] = count[:-1]
+            joined_summed = np.zeros_like(summed)
+            joined_summed[1:] = summed[:-1] + count[:-1] * weight
+            if not common:
+                result += lowest * float((joined_summed * inverse_size).sum())
+            gain(gained, common, joined_count, joined_summed)
+        alone_count = np.zeros(n_distinctions + 1)
+        alone_count[1] = 1.0
+        alone_summed = np.zeros(n_distinctions + 1)
+        alone_summed[1] = weight
+        gain(gained, outside, alone_count, alone_summed)
+        for key, (count, summed) in gained.items():
+            gain(table, key, count, summed)
+    return result
+
+
+class SharedComponents:
+    """The components that two or more of a set of structures hold.
+
+    Parameters
+    ----------
+    perceptions : Sequence[Perception]
+        The structures, each holding every relation among its distinctions.
+    key : Callable
+        Maps a distinction to its component identity: distinctions of
+        different structures with equal keys are one component.
+
+    Attributes
+    ----------
+    perceptions : tuple of Perception
+        The structures, in the order the blocks index them.
+    richness : tuple of float
+        The perceptual richness of each structure, in closed form.
+    """
+
+    def __init__(self, perceptions: Sequence[Perception], key: Callable):
+        self.perceptions = tuple(perceptions)
+        self.richness = tuple(float(p.richness) for p in perceptions)
+        by_key: dict[object, dict[int, DistinctionInstance]] = {}
+        for index, perception in enumerate(perceptions):
+            for instance in perception._instances:
+                by_key.setdefault(key(instance.distinction), {})[index] = instance
+        #: For each shared distinction, its instance in each structure.
+        self._shared = [holders for holders in by_key.values() if len(holders) > 1]
+
+    def __bool__(self) -> bool:
+        return bool(self._shared)
+
+    def distinction_blocks(self) -> Iterator[ValueBlock]:
+        """Yield the values of the shared distinctions and self-relations."""
+        by_size: dict[int, list[dict[int, DistinctionInstance]]] = {}
+        for holders in self._shared:
+            by_size.setdefault(len(holders), []).append(holders)
+        for group in by_size.values():
+            columns = np.array([list(holders) for holders in group])
+            yield (
+                columns,
+                np.array(
+                    [
+                        [i.triggering * i.phi for i in holders.values()]
+                        for holders in group
+                    ]
+                ),
+                1,
+            )
+            reflexive = [
+                row
+                for row, holders in enumerate(group)
+                if any(i.self_overlap for i in holders.values())
+            ]
+            if reflexive:
+                yield (
+                    columns[reflexive],
+                    np.array(
+                        [
+                            [
+                                i.triggering * i.self_relation_phi
+                                for i in group[row].values()
+                            ]
+                            for row in reflexive
+                        ]
+                    ),
+                    1,
+                )
+
+    def _unit_groups(self) -> Iterator[tuple[np.ndarray, tuple[np.ndarray, ...], int]]:
+        """Yield the shared distinctions on each purview unit, as arrays.
+
+        Yields ``(columns, (present, density, triggering), multiplicity)``:
+        the structures involved, the three ``(distinctions, structures)``
+        arrays of :func:`relation_value_blocks`, and the number of purview
+        units that carry exactly these distinctions.
+        """
+        on_unit: dict[object, list[int]] = {}
+        for serial, holders in enumerate(self._shared):
+            # The instances of a component have the same purviews and
+            # specified states, so any of them gives its units.
+            for atom in next(iter(holders.values())).atoms:
+                on_unit.setdefault(atom, []).append(serial)
+        groups = Counter(tuple(members) for members in on_unit.values())
+        for members, multiplicity in groups.items():
+            if len(members) < 2:
+                continue
+            columns = sorted(set().union(*(self._shared[m] for m in members)))
+            position = {structure: column for column, structure in enumerate(columns)}
+            shape = (len(members), len(columns))
+            present = np.zeros(shape, dtype=bool)
+            density = np.zeros(shape)
+            triggering = np.zeros(shape)
+            for row, member in enumerate(members):
+                for structure, instance in self._shared[member].items():
+                    column = position[structure]
+                    present[row, column] = True
+                    density[row, column] = instance.density
+                    triggering[row, column] = instance.triggering
+            yield np.array(columns), (present, density, triggering), multiplicity
+
+    def relation_blocks(self) -> Iterator[ValueBlock]:
+        """Yield the values of every relation that two or more structures hold.
+
+        A relation that shares several purview units is listed once per
+        unit, each time with the value one unit contributes, so the rows of
+        a relation add up to its perception values.
+        """
+        for columns, arrays, multiplicity in self._unit_groups():
+            for values in relation_value_blocks(*arrays):
+                yield columns, values, multiplicity
+
+    def blocks(self) -> Iterator[ValueBlock]:
+        """Yield the perception values of every shared component."""
+        yield from self.distinction_blocks()
+        yield from self.relation_blocks()
+
+    def excess(self) -> float:
+        """What the shared components add to the summed richness beyond D_p.
+
+        The sum over the shared components of the summed perception values
+        less the largest one.
+        """
+        return math.fsum(
+            multiplicity * float((values.sum(axis=1) - values.max(axis=1)).sum())
+            for _columns, values, multiplicity in self.blocks()
+        )
+
+    def excess_bounds(self) -> tuple[float, float]:
+        """Lower and upper bounds on :meth:`excess`, with no relation listed.
+
+        The shared distinctions and self-relations enter exactly. The shared
+        relations enter through :func:`relation_class_sums`.
+        """
+        exact = math.fsum(
+            float((values.sum(axis=1) - values.max(axis=1)).sum())
+            for _columns, values, _multiplicity in self.distinction_blocks()
+        )
+        totals, lowers, uppers = [], [], []
+        for _columns, arrays, multiplicity in self._unit_groups():
+            total, lower, upper = relation_class_sums(*arrays)
+            totals.append(multiplicity * total)
+            lowers.append(multiplicity * lower)
+            uppers.append(multiplicity * upper)
+        total = math.fsum(totals)
+        # The largest value is at least ``lower`` and at most ``upper``.
+        return (
+            exact + total - math.fsum(uppers),
+            exact + total - math.fsum(lowers),
+        )

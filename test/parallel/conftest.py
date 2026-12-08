@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import socket
+
 import pytest
 
 
@@ -13,6 +15,11 @@ def dask_client():
     deployment recommendation for CPU-bound work.
     """
     distributed = pytest.importorskip("distributed")
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+    except PermissionError:
+        pytest.skip("local TCP sockets are unavailable for the Dask cluster")
 
     with (
         distributed.LocalCluster(

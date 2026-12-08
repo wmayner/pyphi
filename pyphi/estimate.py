@@ -17,18 +17,23 @@ assert the ``regime``:
   identical data and can have materially different φₛ. The
   :class:`CoverageReport` records exactly which rows the data constrained.
 
-Estimation is per-unit counting with a conjugate symmetric Beta prior on
-every cell of the state-by-node TPM (default Jeffreys, ``a = 1/2``). The
-result is a :class:`SubstratePosterior` — a distribution over substrates,
-never a single point estimate: φₛ of a posterior-mean TPM conflates
-epistemic uncertainty with genuine indeterminism, so it is biased wherever
-the data is merely uninformative. The direction of the bias depends on the
-formalism and on the substrate. The prior pulls every cell of the mean TPM
-toward 1/2. For a deterministic substrate that is integrated under IIT 4.0
-as published in 2023, this lowers φₛ; under the 2026 formalism a
-deterministic substrate can have φₛ = 0, and the same smoothing then raises
-φₛ above zero. Individual posterior draws are off the true TPM in the same
-way, so the draws of :func:`phi_posterior` share the direction of the bias.
+Estimation is per-unit counting with a conjugate symmetric Dirichlet prior
+on each unit's next-state distribution at every current state (default
+Jeffreys, ``a = 1/2``). For a binary unit this is a Beta prior on its ON
+probability, one per cell of the state-by-node TPM; units with more states
+are declared with the ``alphabet`` argument of :func:`estimate_substrate`.
+The result is a :class:`SubstratePosterior` — a distribution over
+substrates, never a single point estimate: φₛ of a posterior-mean TPM
+conflates epistemic uncertainty with genuine indeterminism, so it is biased
+wherever the data is merely uninformative. The direction of the bias
+depends on the formalism and on the substrate. The prior pulls every
+next-state distribution of the mean TPM toward the uniform one (every cell
+toward 1/2, for binary units). For a deterministic substrate that is
+integrated under IIT 4.0 as published in 2023, this lowers φₛ; under the
+2026 formalism a deterministic substrate can have φₛ = 0, and the same
+smoothing then raises φₛ above zero. Individual posterior draws are off the
+true TPM in the same way, so the draws of :func:`phi_posterior` share the
+direction of the bias.
 """
 
 from __future__ import annotations
@@ -40,10 +45,13 @@ import warnings
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cached_property
+from itertools import combinations
 from typing import Any
 
 import numpy as np
 import pandas as pd
+from numpy.typing import ArrayLike
 from numpy.typing import NDArray
 
 from pyphi._progress import tqdm
@@ -101,9 +109,122 @@ def _as_threshold(name: str, value: Any, upper: float = math.inf) -> float:
     return number
 
 
-def _index_to_state(index: int, n_units: int) -> tuple[int, ...]:
-    """Decode a little-endian row index into a binary state tuple."""
-    return tuple((index >> i) & 1 for i in range(n_units))
+def _as_alphabet(alphabet: int | Sequence[int] | None, n_units: int) -> tuple[int, ...]:
+    """Return the number of states of each unit.
+
+    ``None`` makes every unit binary, an integer gives every unit that many
+    states, and a sequence gives one size per unit.
+    """
+    if alphabet is None:
+        return (2,) * n_units
+    try:
+        uniform = operator.index(alphabet)  # type: ignore[arg-type]
+    except TypeError:
+        uniform = None
+    if uniform is not None:
+        sizes = (uniform,) * n_units
+    else:
+        try:
+            sizes = tuple(operator.index(size) for size in alphabet)  # type: ignore[union-attr]
+        except TypeError:
+            raise TypeError(
+                "alphabet must be an integer or a sequence of integers, got "
+                f"{alphabet!r}"
+            ) from None
+        if len(sizes) != n_units:
+            raise ValueError(
+                f"alphabet must hold one size per unit: got {len(sizes)} sizes "
+                f"for {n_units} units"
+            )
+    if any(size < 2 for size in sizes):
+        raise ValueError(
+            f"every unit needs at least 2 states; got alphabet {alphabet!r}"
+        )
+    return sizes
+
+
+def _index_to_state(index: int, alphabet: Sequence[int]) -> tuple[int, ...]:
+    """Decode a little-endian row index into a state tuple.
+
+    The first unit is the least significant digit of the mixed-radix index
+    whose radices are the units' alphabet sizes.
+    """
+    state = []
+    for size in alphabet:
+        index, digit = divmod(index, size)
+        state.append(digit)
+    return tuple(state)
+
+
+def _state_strides(alphabet: Sequence[int]) -> NDArray[np.int64]:
+    """The weight of each unit's state in the little-endian row index."""
+    strides = [1]
+    for size in alphabet[:-1]:
+        strides.append(strides[-1] * size)
+    return np.array(strides, dtype=np.int64)
+
+
+def _frozen(array: ArrayLike) -> NDArray[np.float64]:
+    """Return a read-only float copy of ``array``."""
+    out = np.array(array, dtype=np.float64)
+    out.flags.writeable = False
+    return out
+
+
+def _draw_dirichlet(
+    rng: np.random.Generator, alpha: NDArray[np.float64], n_samples: int | None = None
+) -> NDArray[np.float64]:
+    """Draw one unit's next-state distributions from its Dirichlet posteriors.
+
+    Parameters
+    ----------
+    rng
+        The generator to draw from.
+    alpha
+        Dirichlet parameters, shape ``(n_states, k)``: one row per current
+        state, one column per next state of the unit.
+    n_samples
+        Number of independent draws; ``None`` draws once, without a leading
+        sample axis.
+
+    Returns
+    -------
+    Probabilities of shape ``(n_states, k)``, or ``(n_samples, n_states, k)``.
+
+    Notes
+    -----
+    The draw breaks a stick of length 1 from the last state down: the share
+    of state ``v`` in what the states above it left over is
+    ``Beta(α_v, α_0 + … + α_{v−1})``, and state 0 takes the remainder. This
+    is the Dirichlet distribution exactly, and for two states it is the
+    single draw ``p(1) ~ Beta(α_1, α_0)``. Beta draws stay accurate for
+    small parameters, where normalizing independent Gamma draws divides
+    zero by zero.
+    """
+    n_states, k = alpha.shape
+    lead = () if n_samples is None else (n_samples,)
+    below = np.cumsum(alpha, axis=1)
+    probabilities = np.empty((*lead, n_states, k))
+    remaining: Any = 1.0
+    for value in range(k - 1, 0, -1):
+        share = rng.beta(alpha[:, value], below[:, value - 1], size=(*lead, n_states))
+        probabilities[..., value] = remaining * share
+        remaining = remaining * (1.0 - share)
+    probabilities[..., 0] = remaining
+    return probabilities
+
+
+def _total_variation(
+    first: NDArray[np.float64], second: NDArray[np.float64]
+) -> NDArray[np.float64]:
+    """Total-variation distance between distributions on the last axis.
+
+    For distributions over two states this is the absolute difference of the
+    probabilities of state 1, computed from those alone.
+    """
+    if first.shape[-1] == 2:
+        return np.abs(first[..., 1] - second[..., 1])
+    return 0.5 * np.abs(first - second).sum(axis=-1)
 
 
 @dataclass(frozen=True, eq=False)
@@ -119,31 +240,58 @@ class CoverageReport(Serializable):
     ----------
     counts
         Number of observed transitions out of each current state,
-        indexed by little-endian state index; shape ``(2**n_units,)``.
+        indexed by little-endian state index (the first unit varies
+        fastest); shape ``(n_states,)``.
     n_units
         Number of units in the substrate.
+    alphabet
+        Number of states of each unit. Left empty at construction, every
+        unit is binary; the attribute always holds one size per unit.
+
+    Raises
+    ------
+    ValueError
+        If ``alphabet`` does not hold one size of at least 2 per unit, or
+        ``counts`` does not hold one entry per current state.
     """
 
     counts: NDArray[np.int64]
     n_units: int
+    alphabet: tuple[int, ...] = ()
+
+    def __post_init__(self) -> None:
+        given = self.alphabet
+        alphabet = _as_alphabet(
+            None if isinstance(given, tuple) and not given else given, self.n_units
+        )
+        object.__setattr__(self, "alphabet", alphabet)
+        shape = np.shape(self.counts)
+        if shape != (self.n_states,):
+            raise ValueError(
+                f"counts must hold one entry per current state: {self.n_units} "
+                f"units with alphabet {alphabet} have {self.n_states} states, "
+                f"but counts has shape {shape}"
+            )
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, CoverageReport):
             return NotImplemented
-        return self.n_units == other.n_units and np.array_equal(
-            self.counts, other.counts
+        return (
+            self.n_units == other.n_units
+            and self.alphabet == other.alphabet
+            and np.array_equal(self.counts, other.counts)
         )
 
     @property
     def n_states(self) -> int:
-        """Total number of current states."""
-        return 2**self.n_units
+        """Total number of current states: the product of the alphabet sizes."""
+        return math.prod(self.alphabet)
 
     @property
     def uncovered_states(self) -> tuple[tuple[int, ...], ...]:
         """States (as little-endian tuples) with zero observed transitions."""
         return tuple(
-            _index_to_state(int(i), self.n_units)
+            _index_to_state(int(i), self.alphabet)
             for i in np.flatnonzero(self.counts == 0)
         )
 
@@ -162,51 +310,131 @@ class CoverageReport(Serializable):
         return pd.DataFrame(
             {
                 "state": [
-                    _index_to_state(i, self.n_units) for i in range(self.n_states)
+                    _index_to_state(i, self.alphabet) for i in range(self.n_states)
                 ],
                 "count": self.counts.astype(int),
             }
         )
 
 
-@dataclass(frozen=True, eq=False)
+@dataclass(frozen=True, eq=False, init=False)
 class SubstratePosterior(Serializable):
     """Posterior distribution over substrates given observed transitions.
 
-    Each cell of the state-by-node TPM carries an independent Beta
-    posterior: cell ``(s, i)`` is ``Beta(alpha_on[s, i], alpha_off[s, i])``
-    over ``p(unit i is ON at t+1 | current state s)``. Rows follow the
-    little-endian state order.
+    Each unit's next-state distribution at each current state carries an
+    independent Dirichlet posterior. For unit ``i`` at current state ``s``,
+    the probabilities ``p(unit i = v at t+1 | current state s)`` of its
+    next states ``v`` are distributed as ``Dirichlet(alpha[i][s])``, with
+    one parameter per next state. Rows follow the little-endian state order
+    (the first unit varies fastest).
+
+    For a binary unit the Dirichlet is a Beta distribution over the
+    probability that the unit is ON:
+    ``Beta(alpha[i][s, 1], alpha[i][s, 0])``. A posterior whose units are
+    all binary can be given, and read, as the two arrays :attr:`alpha_on`
+    and :attr:`alpha_off`.
 
     Draw concrete substrates with :meth:`sample`; every existing PyPhi
     computation applies to the samples unchanged.
 
-    Attributes
+    Parameters
     ----------
     alpha_on
-        Beta ``a`` parameters, shape ``(2**n, n)``.
+        Beta ``a`` parameters of an all-binary posterior, shape
+        ``(2**n, n)``: entry ``(s, i)`` belongs to unit ``i`` being ON after
+        current state ``s``. Given together with ``alpha_off``, in place of
+        ``alpha``.
     alpha_off
-        Beta ``b`` parameters, shape ``(2**n, n)``.
+        Beta ``b`` parameters of an all-binary posterior, shape
+        ``(2**n, n)``.
+    alpha
+        Dirichlet parameters, one array per unit, of shape
+        ``(n_states, k_i)`` for a unit with ``k_i`` states. Given in place
+        of ``alpha_on`` and ``alpha_off``.
+
+    Attributes
+    ----------
+    alpha
+        Dirichlet parameters, one read-only array per unit, of shape
+        ``(n_states, k_i)``.
     regime
         The caller's assertion about how the data was produced
         (``"perturbational"`` or ``"observational"``).
     prior
-        The symmetric Beta prior pseudocount added to every cell.
+        The symmetric prior pseudocount added to every parameter.
     coverage
         Per-state observation counts (see :class:`CoverageReport`).
     node_labels
         Optional labels passed through to sampled substrates.
     provenance
         Environment record captured at estimation time.
+
+    Raises
+    ------
+    TypeError
+        If the parameters are given both as ``alpha`` and as ``alpha_on``
+        and ``alpha_off``, or as neither.
+    ValueError
+        If the parameter arrays do not have the shapes above, or the number
+        of rows is not the number of current states.
     """
 
-    alpha_on: NDArray[np.float64]
-    alpha_off: NDArray[np.float64]
+    alpha: tuple[NDArray[np.float64], ...]
     regime: str
     prior: float
     coverage: CoverageReport
     node_labels: Sequence[str] | None
     provenance: Provenance
+
+    def __init__(
+        self,
+        alpha_on: ArrayLike | None = None,
+        alpha_off: ArrayLike | None = None,
+        *,
+        regime: str,
+        prior: float,
+        coverage: CoverageReport,
+        node_labels: Sequence[str] | None,
+        provenance: Provenance,
+        alpha: Sequence[ArrayLike] | None = None,
+    ) -> None:
+        binary_form = alpha_on is not None and alpha_off is not None
+        if (alpha is None) != binary_form or (alpha_on is None) != (alpha_off is None):
+            raise TypeError(
+                "give the posterior parameters either as alpha (one array per "
+                "unit) or as alpha_on and alpha_off together (binary units)"
+            )
+        if alpha is None:
+            on = np.asarray(alpha_on, dtype=np.float64)
+            off = np.asarray(alpha_off, dtype=np.float64)
+            if on.ndim != 2 or on.shape != off.shape:
+                raise ValueError(
+                    "alpha_on and alpha_off must be (2**n, n) arrays of equal "
+                    f"shape; got shapes {on.shape} and {off.shape}"
+                )
+            alpha = [np.stack([off[:, i], on[:, i]], axis=1) for i in range(on.shape[1])]
+        parameters = tuple(_frozen(unit) for unit in alpha)
+        if not parameters:
+            raise ValueError("a posterior needs at least one unit")
+        if any(unit.ndim != 2 or unit.shape[1] < 2 for unit in parameters):
+            raise ValueError(
+                "each unit's parameters must be an (n_states, k) array with k >= "
+                f"2 next states; got shapes {[unit.shape for unit in parameters]}"
+            )
+        n_states = math.prod(unit.shape[1] for unit in parameters)
+        if any(unit.shape[0] != n_states for unit in parameters):
+            raise ValueError(
+                "each unit's parameters must have one row per current state: the "
+                f"alphabet {tuple(unit.shape[1] for unit in parameters)} has "
+                f"{n_states} states, but the arrays have "
+                f"{[unit.shape[0] for unit in parameters]} rows"
+            )
+        object.__setattr__(self, "alpha", parameters)
+        object.__setattr__(self, "regime", regime)
+        object.__setattr__(self, "prior", prior)
+        object.__setattr__(self, "coverage", coverage)
+        object.__setattr__(self, "node_labels", node_labels)
+        object.__setattr__(self, "provenance", provenance)
 
     def __eq__(self, other: object) -> bool:
         # ``provenance`` records when and where the estimate ran, so it is
@@ -214,8 +442,11 @@ class SubstratePosterior(Serializable):
         if not isinstance(other, SubstratePosterior):
             return NotImplemented
         return (
-            np.array_equal(self.alpha_on, other.alpha_on)
-            and np.array_equal(self.alpha_off, other.alpha_off)
+            self.alphabet == other.alphabet
+            and all(
+                np.array_equal(mine, theirs)
+                for mine, theirs in zip(self.alpha, other.alpha, strict=True)
+            )
             and self.regime == other.regime
             and self.prior == other.prior
             and self.coverage == other.coverage
@@ -223,22 +454,100 @@ class SubstratePosterior(Serializable):
         )
 
     @property
+    def alphabet(self) -> tuple[int, ...]:
+        """Number of states of each unit."""
+        return tuple(unit.shape[1] for unit in self.alpha)
+
+    @property
+    def is_binary(self) -> bool:
+        """Whether every unit has exactly two states."""
+        return all(size == 2 for size in self.alphabet)
+
+    @property
     def n_units(self) -> int:
         """Number of units in the substrate."""
-        return self.alpha_on.shape[1]
+        return len(self.alpha)
 
     @property
     def n_states(self) -> int:
         """Total number of current states."""
-        return self.alpha_on.shape[0]
+        return self.alpha[0].shape[0]
+
+    def _require_binary(self, name: str) -> None:
+        if not self.is_binary:
+            raise ValueError(
+                f"{name} is defined only when every unit is binary, and this "
+                f"posterior's units have {self.alphabet} states; use alpha, "
+                "which holds each unit's Dirichlet parameters"
+            )
+
+    @cached_property
+    def _beta_parameters(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """``(alpha_on, alpha_off)`` of an all-binary posterior, read-only."""
+        on = np.stack([unit[:, 1] for unit in self.alpha], axis=1)
+        off = np.stack([unit[:, 0] for unit in self.alpha], axis=1)
+        on.flags.writeable = False
+        off.flags.writeable = False
+        return on, off
+
+    @property
+    def alpha_on(self) -> NDArray[np.float64]:
+        """Beta ``a`` parameters of an all-binary posterior, shape ``(2**n, n)``.
+
+        Entry ``(s, i)`` is ``alpha[i][s, 1]``: cell ``(s, i)`` of the
+        state-by-node TPM is ``Beta(alpha_on[s, i], alpha_off[s, i])`` over
+        ``p(unit i is ON at t+1 | current state s)``. Read-only.
+
+        Raises
+        ------
+        ValueError
+            If some unit is not binary.
+        """
+        self._require_binary("alpha_on")
+        return self._beta_parameters[0]
+
+    @property
+    def alpha_off(self) -> NDArray[np.float64]:
+        """Beta ``b`` parameters of an all-binary posterior, shape ``(2**n, n)``.
+
+        Entry ``(s, i)`` is ``alpha[i][s, 0]``. Read-only.
+
+        Raises
+        ------
+        ValueError
+            If some unit is not binary.
+        """
+        self._require_binary("alpha_off")
+        return self._beta_parameters[1]
+
+    def _substrate(self, probabilities: Sequence[NDArray[np.float64]]) -> Substrate:
+        """The substrate with the given next-state distributions.
+
+        ``probabilities`` holds one ``(n_states, k_i)`` array per unit, rows
+        in little-endian state order.
+        """
+        alphabet = self.alphabet
+        n = self.n_units
+        # A C-order reshape of the little-endian row index puts the last unit
+        # on the first axis; the transpose restores unit order.
+        unit_order = (*reversed(range(n)), n)
+        factors = [
+            p.reshape((*reversed(alphabet), p.shape[1])).transpose(unit_order)
+            for p in probabilities
+        ]
+        return Substrate(
+            marginals=factors, alphabet=alphabet, node_labels=self.node_labels
+        )
 
     def sample(
         self, *, seed: int | None = None, rng: np.random.Generator | None = None
     ) -> Substrate:
         """Draw one substrate from the posterior.
 
-        Every TPM cell is drawn independently from its Beta posterior;
-        exactly one of ``seed`` or ``rng`` must be given.
+        Every unit's next-state distribution at every current state is
+        drawn independently from its Dirichlet posterior (for a binary
+        unit, its ON probability from the Beta posterior); exactly one of
+        ``seed`` or ``rng`` must be given.
 
         Parameters
         ----------
@@ -260,13 +569,19 @@ class SubstratePosterior(Serializable):
             raise TypeError("give exactly one of seed and rng")
         if rng is None:
             rng = np.random.default_rng(seed)
-        p_on = rng.beta(self.alpha_on, self.alpha_off)
-        return Substrate(
-            tpm=convert.to_multidimensional(p_on), node_labels=self.node_labels
-        )
+        if self.is_binary:
+            p_on = rng.beta(self.alpha_on, self.alpha_off)
+            return Substrate(
+                tpm=convert.to_multidimensional(p_on), node_labels=self.node_labels
+            )
+        return self._substrate([_draw_dirichlet(rng, unit) for unit in self.alpha])
 
     def mean_substrate(self) -> Substrate:
-        """The posterior-mean substrate: every TPM cell at its Beta mean.
+        """The posterior-mean substrate: every distribution at its Dirichlet mean.
+
+        The mean of ``Dirichlet(α)`` gives next state ``v`` the probability
+        ``α_v / (α_0 + … + α_{k−1})``; for a binary unit this is the Beta
+        mean of its ON probability.
 
         A reference point, not an estimator: φₛ of the mean substrate
         conflates epistemic uncertainty with the substrate's own
@@ -276,9 +591,13 @@ class SubstratePosterior(Serializable):
         reference computations such as the selection margins and the
         complex-identity screen of :func:`phi_posterior`.
         """
-        p_on = self.alpha_on / (self.alpha_on + self.alpha_off)
-        return Substrate(
-            tpm=convert.to_multidimensional(p_on), node_labels=self.node_labels
+        if self.is_binary:
+            p_on = self.alpha_on / (self.alpha_on + self.alpha_off)
+            return Substrate(
+                tpm=convert.to_multidimensional(p_on), node_labels=self.node_labels
+            )
+        return self._substrate(
+            [unit / unit.sum(axis=1, keepdims=True) for unit in self.alpha]
         )
 
     def edge_probability(
@@ -289,9 +608,11 @@ class SubstratePosterior(Serializable):
 
         Entry ``(a, b)`` is the fraction of posterior samples in which unit
         ``b``'s estimated conditional varies by more than ``threshold`` along
-        input axis ``a`` — that is, the maximum absolute difference in
-        ``p(b = ON | current)`` between any two current states differing only
-        in unit ``a`` exceeds ``threshold``. This is a graded analogue of a
+        input axis ``a`` — that is, the largest total-variation distance
+        between unit ``b``'s next-state distributions at any two current
+        states differing only in unit ``a`` exceeds ``threshold``. For a
+        binary unit ``b`` the total-variation distance is the absolute
+        difference in ``p(b = ON | current)``. This is a graded analogue of a
         connectivity matrix. It is not the posterior probability that a
         causal edge ``a -> b`` exists; see the Notes for two ways it departs
         from one.
@@ -314,8 +635,9 @@ class SubstratePosterior(Serializable):
             (required; the statistic is otherwise irreproducible). A
             nonnegative integer.
         threshold
-            Variation above which an input axis counts as an edge,
-            on the ``p(ON)`` scale (in ``[0, 1]``).
+            Variation above which an input axis counts as an edge, as a
+            total-variation distance (in ``[0, 1]``); on the ``p(ON)``
+            scale for a binary unit.
 
         Returns
         -------
@@ -340,19 +662,20 @@ class SubstratePosterior(Serializable):
         *Unobserved states.* A row of the TPM with no observations is drawn
         from the prior alone. Two prior draws differ by more than a moderate
         threshold with high probability (about 0.67 for a threshold of 0.2
-        under the Jeffreys prior), so every edge that has an unobserved row
-        among its contexts receives a large entry whatever the truth. With
-        incomplete coverage the entries describe the prior as much as the
-        data.
+        under the Jeffreys prior on a binary unit), so every edge that has
+        an unobserved row among its contexts receives a large entry whatever
+        the truth. With incomplete coverage the entries describe the prior
+        as much as the data.
 
-        *Number of contexts.* The statistic is a maximum over the
-        ``2**(n - 1)`` settings of the other units. If one difference exceeds
-        the threshold with probability q by sampling noise alone, the
-        maximum over M contexts does so with probability 1 − (1 − q)ᴹ. For a
-        fixed number of trials per state and a fixed threshold, the entries
-        of units with no true dependence therefore grow with the number of
-        units: more trials per state, or a larger threshold, are needed to
-        keep them near zero.
+        *Number of contexts.* The statistic is a maximum over the settings
+        of the other units (``2**(n - 1)`` of them for binary units) and,
+        for a source unit with more than two states, over its pairs of
+        states. If one distance exceeds the threshold with probability q by
+        sampling noise alone, the maximum over M comparisons does so with
+        probability 1 − (1 − q)ᴹ. For a fixed number of trials per state
+        and a fixed threshold, the entries of units with no true dependence
+        therefore grow with the number of units and of states: more trials
+        per state, or a larger threshold, are needed to keep them near zero.
         """
         n_samples = _as_integer("n_samples", n_samples, 1)
         seed = _as_integer("seed", seed, 0)
@@ -370,21 +693,37 @@ class SubstratePosterior(Serializable):
                 stacklevel=2,
             )
         n = self.n_units
-        # All draws at once: shape (n_samples, 2**n, n).
-        p_on = np.random.default_rng(seed).beta(
-            self.alpha_on, self.alpha_off, size=(n_samples, self.n_states, n)
-        )
-        # Expose each input bit as its own axis. Under little-endian row order
-        # and C-order reshape, reshaped state axis ``1 + (n - 1 - a)`` = ``n - a``
-        # carries input bit ``a``.
-        grid = p_on.reshape((n_samples, *([2] * n), n))
+        alphabet = self.alphabet
+        rng = np.random.default_rng(seed)
+        # All draws at once, one array per target unit: shape
+        # (n_samples, n_states, k_b).
+        if self.is_binary:
+            p_on = rng.beta(
+                self.alpha_on, self.alpha_off, size=(n_samples, self.n_states, n)
+            )
+            draws = [
+                np.stack([1.0 - p_on[..., b], p_on[..., b]], axis=-1) for b in range(n)
+            ]
+        else:
+            draws = [_draw_dirichlet(rng, unit, n_samples) for unit in self.alpha]
         prob = np.zeros((n, n))
-        for a in range(n):
-            axis = n - a
-            diff = np.abs(grid.take(0, axis=axis) - grid.take(1, axis=axis))
-            # Max over the remaining n-1 state axes -> (n_samples, n_target).
-            max_diff = diff.max(axis=tuple(range(1, n)))
-            prob[a] = (max_diff > threshold).mean(axis=0)
+        for b, distributions in enumerate(draws):
+            # Expose each input unit as its own axis. Under little-endian row
+            # order and C-order reshape, reshaped state axis
+            # ``1 + (n - 1 - a)`` = ``n - a`` carries input unit ``a``.
+            grid = distributions.reshape((n_samples, *reversed(alphabet), alphabet[b]))
+            for a in range(n):
+                along = (slice(None),) * (n - a)
+                largest = np.zeros(n_samples)
+                for first, second in combinations(range(alphabet[a]), 2):
+                    distance = _total_variation(
+                        grid[(*along, first)], grid[(*along, second)]
+                    )
+                    # Max over the remaining n-1 state axes -> (n_samples,).
+                    largest = np.maximum(
+                        largest, distance.reshape(n_samples, -1).max(axis=1)
+                    )
+                prob[a, b] = (largest > threshold).mean()
         return prob
 
 
@@ -405,11 +744,12 @@ class PhiPosterior(Displayable, Serializable):
     not of the maximal complex of that draw and not the structure
     integrated information Φ.
 
-    A draw can make the analyzed state unreachable: a Beta draw rounds to
-    exactly 0 or 1 once a posterior parameter is small, and the drawn TPM
-    then gives the state no predecessor. φₛ is undefined for such a draw and
-    its sample is ``nan``. Every summary here is taken over the remaining
-    draws, and :attr:`p_unreachable` reports how many were set aside.
+    A draw can make the analyzed state unreachable: a drawn probability
+    rounds to exactly 0 or 1 once a posterior parameter is small, and the
+    drawn TPM then gives the state no predecessor. φₛ is undefined for such
+    a draw and its sample is ``nan``. Every summary here is taken over the
+    remaining draws, and :attr:`p_unreachable` reports how many were set
+    aside.
 
     Attributes
     ----------
@@ -505,8 +845,7 @@ class PhiPosterior(Displayable, Serializable):
             and self.subset == other.subset
             and self.seed == other.seed
             and self.regime == other.regime
-            and self.coverage.n_units == other.coverage.n_units
-            and np.array_equal(self.coverage.counts, other.coverage.counts)
+            and self.coverage == other.coverage
             and self.screen_margin == other.screen_margin
             and self.screened == other.screened
             and self.reference_margins == other.reference_margins
@@ -616,10 +955,10 @@ class PhiPosterior(Displayable, Serializable):
         """Fraction of draws in which the analyzed state is unreachable.
 
         These draws arise when a posterior parameter is small enough for a
-        Beta draw to round to exactly 0 or 1: a small prior, or unobserved
-        states under a small prior. The other summaries leave them out, so
-        a value well above zero means those summaries describe only part
-        of the posterior.
+        drawn probability to round to exactly 0 or 1: a small prior, or
+        unobserved states under a small prior. The other summaries leave
+        them out, so a value well above zero means those summaries describe
+        only part of the posterior.
         """
         return float(np.mean(self.unreachable))
 
@@ -936,11 +1275,12 @@ def phi_posterior(
     Floating-point numbers are about 10⁻¹⁶ apart just below 1, and a draw
     falls within that distance of 1 with probability about (10⁻¹⁶)ᵃ for a
     small parameter a: about 3% at a = 0.1 and 70% at a = 0.01. Such
-    parameters arise from a prior that small. A draw in which enough cells
-    are exact can leave the state without a predecessor. Setting those
-    draws aside conditions the summaries on the draws that kept the state
-    reachable, so :attr:`PhiPosterior.p_unreachable` should be read
-    alongside them.
+    parameters arise from a prior that small. The same holds for the
+    probabilities of a unit with more than two states, which are drawn as
+    products of Beta draws. A draw in which enough cells are exact can leave
+    the state without a predecessor. Setting those draws aside conditions
+    the summaries on the draws that kept the state reachable, so
+    :attr:`PhiPosterior.p_unreachable` should be read alongside them.
     """
     n_samples = _as_integer("n_samples", n_samples, 1)
     seed = _as_integer("seed", seed, 0)
@@ -1085,8 +1425,9 @@ def estimate_substrate(
     prior: float = 0.5,
     node_labels: Sequence[str] | None = None,
     model: str = "counts",
+    alphabet: int | Sequence[int] | None = None,
 ) -> SubstratePosterior:
-    """Estimate a posterior over substrates from binary transition data.
+    """Estimate a posterior over substrates from transition data.
 
     Parameters
     ----------
@@ -1096,7 +1437,9 @@ def estimate_substrate(
         for perturbational trials), or a single integer array of shape
         ``(T, n)`` — a trajectory whose transitions are the consecutive
         row pairs (the natural form for observational recordings). Both
-        forms are accepted under both regimes; values must be 0/1.
+        forms are accepted under both regimes. Each value is the index of
+        a unit's state: 0 or 1 for a binary unit, and ``0, …, k − 1`` for
+        a unit declared with ``k`` states in ``alphabet``.
 
     Other Parameters
     ----------------
@@ -1106,30 +1449,53 @@ def estimate_substrate(
         ``"observational"`` (passively recorded trajectory; see the
         module docstring for the identifiability caveat).
     prior
-        Symmetric Beta prior pseudocount added to every TPM cell
-        (default Jeffreys, ``1/2``). Must be positive and finite. A prior
-        of 0.1 or less makes posterior draws contain cells that are exactly
-        0 or 1, increasingly often as it shrinks, and such draws can make a
-        state unreachable; see :attr:`PhiPosterior.p_unreachable`.
+        Symmetric Dirichlet prior pseudocount added to every next state of
+        every unit at every current state (default Jeffreys, ``1/2``); for
+        a binary unit, the symmetric Beta prior on each TPM cell. Must be
+        positive and finite. A prior of 0.1 or less makes posterior draws
+        contain cells that are exactly 0 or 1, increasingly often as it
+        shrinks, and such draws can make a state unreachable; see
+        :attr:`PhiPosterior.p_unreachable`.
     node_labels
         Optional labels for the substrate units, one per unit.
     model
         Estimation model; only ``"counts"`` is implemented.
+    alphabet
+        Number of states of the units: ``None`` (default) makes every unit
+        binary, an integer gives every unit that many states, and a
+        sequence gives one size per unit, as for
+        :class:`~pyphi.substrate.Substrate`. The sizes cannot be read off
+        the data: a unit with three states whose recording shows only two
+        of them looks binary.
 
     Returns
     -------
-    A :class:`SubstratePosterior` with independent Beta posteriors over
-    every TPM cell and a :class:`CoverageReport`.
+    A :class:`SubstratePosterior` with an independent Dirichlet posterior
+    over every unit's next state at every current state (a Beta posterior
+    over every TPM cell, for binary units) and a :class:`CoverageReport`.
 
     Raises
     ------
+    TypeError
+        If ``alphabet`` is not an integer or a sequence of integers.
     ValueError
         If ``regime`` is not a known regime, ``prior`` is not positive and
-        finite, the data is not a ``(T, n)`` binary trajectory or pair of
-        such arrays with at least one unit, or ``node_labels`` does not
-        hold one label per unit.
+        finite, the data is not a ``(T, n)`` trajectory or pair of such
+        arrays with at least one unit, ``alphabet`` does not give one size
+        of at least 2 per unit, a data value is not a state index of its
+        unit, or ``node_labels`` does not hold one label per unit.
     NotImplementedError
         If ``model`` is not ``"counts"``.
+
+    Notes
+    -----
+    The Dirichlet distribution is conjugate to the categorical likelihood
+    of a unit's next state, so the posterior parameters are the prior
+    pseudocount plus the number of observed transitions from the current
+    state into each next state. With two states the Dirichlet is the Beta
+    distribution, and the posterior of a binary unit is
+    ``Beta(prior + count_on, prior + count_off)`` over its ON probability.
+    The pseudocount 1/2 is the Jeffreys prior for any number of states.
     """
     if model != "counts":
         raise NotImplementedError(f"model={model!r}; only 'counts' is implemented")
@@ -1152,10 +1518,23 @@ def estimate_substrate(
             "data must be a (T, n) trajectory or a pair of (T, n) arrays "
             f"of equal shape; got shapes {current.shape} and {next_.shape}"
         )
-    if not (np.isin(current, (0, 1)).all() and np.isin(next_, (0, 1)).all()):
-        raise ValueError("estimation is binary-only; data values must be 0 or 1")
-
     n = current.shape[1]
+    sizes = _as_alphabet(alphabet, n)
+    for i, size in enumerate(sizes):
+        valid = np.isin(current[:, i], range(size)) & np.isin(next_[:, i], range(size))
+        if valid.all():
+            continue
+        if alphabet is None:
+            raise ValueError(
+                "data values must be 0 or 1 when every unit is binary (the "
+                f"default), but unit {i} has other values; give the number of "
+                "states of each unit with alphabet= to estimate units with "
+                "more than two states"
+            )
+        raise ValueError(
+            f"data values of unit {i} must be state indices in range({size}) "
+            f"(alphabet {sizes}), but it has other values"
+        )
     if n < 1:
         raise ValueError(
             f"data must have at least one unit (column); got shape {current.shape}"
@@ -1167,17 +1546,20 @@ def estimate_substrate(
                 f"node_labels must hold one label per unit: got "
                 f"{len(node_labels)} labels for {n} units"
             )
-    # Little-endian row index of each current state.
-    rows = current.astype(np.int64) @ (1 << np.arange(n))
-    counts_on = np.zeros((2**n, n))
-    counts_off = np.zeros((2**n, n))
-    np.add.at(counts_on, rows, next_)
-    np.add.at(counts_off, rows, 1 - next_)
-    row_counts = np.bincount(rows, minlength=2**n)
+    n_states = math.prod(sizes)
+    # Little-endian row index of each current state: the first unit is the
+    # least significant digit, with the units' alphabet sizes as radices.
+    rows = current.astype(np.int64) @ _state_strides(sizes)
+    parameters = []
+    for i, size in enumerate(sizes):
+        counts = np.zeros((n_states, size))
+        np.add.at(counts, (rows, next_[:, i].astype(np.int64)), 1.0)
+        parameters.append(counts + prior)
+    row_counts = np.bincount(rows, minlength=n_states)
 
-    coverage = CoverageReport(counts=row_counts, n_units=n)
+    coverage = CoverageReport(counts=row_counts, n_units=n, alphabet=sizes)
     n_states_observed = int(np.count_nonzero(coverage.counts))
-    estimator = {
+    estimator: dict[str, Any] = {
         "regime": regime,
         "model": model,
         "prior": float(prior),
@@ -1186,9 +1568,12 @@ def estimate_substrate(
         "n_states_total": coverage.n_states,
         "uncovered_state_count": coverage.n_states - n_states_observed,
     }
+    if any(size != 2 for size in sizes):
+        # Recorded for units with more than two states only: a record
+        # without this entry describes binary units.
+        estimator["alphabet"] = list(sizes)
     return SubstratePosterior(
-        alpha_on=counts_on + prior,
-        alpha_off=counts_off + prior,
+        alpha=parameters,
         regime=regime,
         prior=prior,
         coverage=coverage,

@@ -1,0 +1,655 @@
+"""The exact IIT 4.0 kernels select what the general partition searches select.
+
+Every fast search in ``pyphi.formalism.iit4`` is compared with the general
+search, which evaluates one partition at a time and is reached by disabling
+the kernels (``_kernels.disabled()``). The comparison covers the reported
+values (``phi``, ``normalized_phi``, ``signed_phi``,
+``signed_normalized_phi``), the partition, the partition margin, the runner-up
+and the complete list of tied partitions.
+
+Three further comparisons pin the searches to one another and to PyPhi's own
+enumerations: the tables hold exactly the partitions PyPhi yields, in its
+order; the search for pairs too large to tabulate agrees with the table on
+pairs small enough for both; and the streamed system search agrees with the
+tabulated one.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from pyphi import Substrate
+from pyphi import System
+from pyphi import config
+from pyphi import examples
+from pyphi.conf import presets
+from pyphi.direction import Direction
+from pyphi.formalism import iit4
+from pyphi.formalism.iit4 import _kernels
+from pyphi.formalism.iit4 import _mechanism_mip
+from pyphi.formalism.iit4 import _separable_mip
+from pyphi.formalism.iit4 import _system_mip
+from pyphi.measures.distribution import generalized_intrinsic_difference
+from pyphi.partition import all_joint_partitions
+from pyphi.partition import directed_set_partitions
+from pyphi.utils import powerset
+
+SEED = 20261208
+
+
+# ---- fixtures ----
+
+
+def random_substrate(seed, alphabets, density=1.0):
+    """A substrate with strictly positive random conditional probabilities."""
+    rng = np.random.default_rng(seed)
+    n = len(alphabets)
+    cm = (rng.random((n, n)) < density).astype(int)
+    for i in range(n):
+        cm[i, (i + 1) % n] = 1
+    factors = []
+    for i, k in enumerate(alphabets):
+        shape = [alphabets[j] if cm[j, i] else 1 for j in range(n)] + [k]
+        table = rng.uniform(0.05, 1.0, size=shape)
+        table = table / table.sum(axis=-1, keepdims=True)
+        factors.append(np.broadcast_to(table, (*alphabets, k)).copy())
+    space = tuple(tuple(range(k)) for k in alphabets)
+    return Substrate(marginals=factors, state_space=space, cm=cm)
+
+
+def first_state(substrate):
+    """Every unit in state 0: reachable, since every probability is positive."""
+    return (0,) * len(substrate.factored_tpm.alphabet_sizes)
+
+
+def _systems():
+    """``(name, substrate, state, subset)`` for the systems compared."""
+    return {
+        "basic": (examples.basic_substrate(), (1, 0, 0), None),
+        "basic_subset": (examples.basic_substrate(), (1, 0, 0), (0, 1)),
+        "rule110": (examples.rule110_substrate(), (1, 0, 1), None),
+        "binary": (random_substrate(1, (2, 2, 2), 0.7), None, None),
+        "binary4": (random_substrate(2, (2, 2, 2, 2), 0.6), None, None),
+        "near_tied_rivals": (random_substrate(0, (2, 2, 2, 2), 0.6), (1, 1, 1, 1), None),
+        "uniform_k3": (random_substrate(300, (3, 3, 3), 0.8), None, None),
+        "mixed_233": (random_substrate(400, (2, 3, 3), 1.0), None, None),
+        "binary_with_background": (
+            random_substrate(600, (2,) * 5, 0.7),
+            None,
+            (0, 1, 3),
+        ),
+        "mixed_with_background": (
+            random_substrate(700, (2, 3, 3, 2), 0.8),
+            None,
+            (1, 2, 3),
+        ),
+    }
+
+
+SYSTEMS = _systems()
+FAST = ("basic", "basic_subset", "rule110", "binary", "uniform_k3", "mixed_233")
+WITH_BACKGROUND = ("binary_with_background", "mixed_with_background")
+
+
+def build(name):
+    substrate, state, subset = SYSTEMS[name]
+    return System(
+        substrate, first_state(substrate) if state is None else state, subset=subset
+    )
+
+
+def _settings(preset, shortcircuit, **more):
+    return dict(
+        **getattr(presets, preset),
+        shortcircuit_sia=shortcircuit,
+        progress_bars=False,
+        **more,
+    )
+
+
+# ---- what is compared ----
+
+VALUES = (
+    "phi",
+    "normalized_phi",
+    "signed_phi",
+    "signed_normalized_phi",
+    "partition_margin",
+)
+
+
+def _number(value):
+    return None if value is None else float(value)
+
+
+def sia_summary(sia):
+    runner_up = getattr(sia, "runner_up", None)
+    return {
+        **{name: _number(getattr(sia, name, None)) for name in VALUES},
+        "partition": sia.partition,
+        "ties": tuple(tie.partition for tie in sia.ties),
+        "runner_up": None
+        if runner_up is None
+        else (
+            runner_up.partition,
+            _number(runner_up.phi),
+            _number(runner_up.normalized_phi),
+            _number(runner_up.gap),
+        ),
+    }
+
+
+def mip_summary(mip):
+    state = mip.specified_state
+    return {
+        **{name: _number(getattr(mip, name, None)) for name in VALUES},
+        "partition": mip.partition,
+        "partition_ties": tuple(tie.partition for tie in mip.partition_ties),
+        "state": None if state is None else tuple(state.state),
+        "state_ties": tuple(
+            (
+                None
+                if tie.specified_state is None
+                else tuple(tie.specified_state.state),
+                tie.partition,
+            )
+            for tie in mip.state_ties
+        ),
+    }
+
+
+def pairs(system, largest=None):
+    """Every direction, mechanism and purview of a system, optionally capped
+    by the number of partitions of the pair."""
+    for direction in (Direction.CAUSE, Direction.EFFECT):
+        for mechanism in powerset(system.node_indices, nonempty=True):
+            for purview in powerset(system.node_indices, nonempty=True):
+                count = _mechanism_mip.partition_sweep_count(
+                    len(mechanism), len(purview)
+                )
+                if largest is None or count <= largest:
+                    yield direction, mechanism, purview
+
+
+class Spy:
+    """Count the calls of a module-level function, and its ``None`` results."""
+
+    def __init__(self, monkeypatch, module, name):
+        self.calls = self.declined = 0
+        original = getattr(module, name)
+
+        def wrapper(*args, **kwargs):
+            self.calls += 1
+            result = original(*args, **kwargs)
+            self.declined += result is None
+            return result
+
+        monkeypatch.setattr(module, name, wrapper)
+
+
+# ---- the system search against the general search ----
+
+SIA_VARIANTS = [
+    (preset, shortcircuit, total)
+    for preset in ("iit4_2023", "iit4_2026")
+    for shortcircuit in (True, False)
+    for total in (False, True)
+]
+
+
+def _assert_sia_parity(name, settings):
+    with config.override(**settings):
+        fast = sia_summary(build(name).sia())
+        with _kernels.disabled():
+            general = sia_summary(build(name).sia())
+    assert fast == general
+
+
+@pytest.mark.parametrize("name", FAST)
+@pytest.mark.parametrize(("preset", "shortcircuit", "total"), SIA_VARIANTS)
+def test_system_search_matches_the_general_search(name, preset, shortcircuit, total):
+    _assert_sia_parity(
+        name, _settings(preset, shortcircuit, system_partition_include_total=total)
+    )
+
+
+@pytest.mark.parametrize("name", WITH_BACKGROUND)
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+@pytest.mark.parametrize(
+    "background", ["CAUSAL_MARGINALIZATION", "CONDITION_CURRENT_STATE"]
+)
+def test_system_search_matches_under_each_background_convention(
+    name, preset, background
+):
+    _assert_sia_parity(
+        name, _settings(preset, False, background_conditioning=background)
+    )
+
+
+@pytest.mark.parametrize(
+    "strategy",
+    [
+        ["NORMALIZED_PHI"],
+        ["PHI", "PARTITION_LEX"],
+        ["NORMALIZED_PHI", "NEGATIVE_PHI"],
+        ["SIGNED_NORMALIZED_PHI", "PARTITION_LEX"],
+    ],
+)
+def test_system_search_matches_under_other_tie_strategies(strategy):
+    for name in ("basic", "binary"):
+        _assert_sia_parity(
+            name, _settings("iit4_2023", False, sia_tie_resolution=strategy)
+        )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(("preset", "shortcircuit", "total"), SIA_VARIANTS)
+def test_system_search_matches_on_four_units(preset, shortcircuit, total):
+    _assert_sia_parity(
+        "binary4", _settings(preset, shortcircuit, system_partition_include_total=total)
+    )
+
+
+def test_the_system_search_is_used(monkeypatch):
+    """The comparisons above compare two different searches."""
+    spy = Spy(monkeypatch, _system_mip, "find_minimum_partition")
+    with config.override(**_settings("iit4_2023", True)):
+        build("binary").sia()
+        assert spy.calls == 1
+        with _kernels.disabled():
+            build("binary").sia()
+        assert spy.calls == 1
+
+
+# ---- the mechanism search against the general search ----
+
+
+def _assert_mip_parity(name, settings, largest):
+    with config.override(**settings):
+        fast_system, general_system = build(name), build(name)
+        for direction, mechanism, purview in pairs(fast_system, largest):
+            fast = mip_summary(fast_system.find_mip(direction, mechanism, purview))
+            with _kernels.disabled():
+                general = mip_summary(
+                    general_system.find_mip(direction, mechanism, purview)
+                )
+            assert fast == general, (direction, mechanism, purview)
+
+
+@pytest.mark.parametrize("name", [*FAST, *WITH_BACKGROUND])
+@pytest.mark.parametrize("shortcircuit", [True, False])
+def test_mechanism_search_matches_the_general_search(name, shortcircuit):
+    _assert_mip_parity(name, _settings("iit4_2023", shortcircuit), largest=150)
+
+
+@pytest.mark.parametrize("name", ["basic", "mixed_233"])
+def test_mechanism_search_matches_under_the_2026_formalism(name):
+    _assert_mip_parity(name, _settings("iit4_2026", False), largest=150)
+
+
+@pytest.mark.parametrize("name", WITH_BACKGROUND)
+def test_mechanism_search_matches_with_a_frozen_background(name):
+    _assert_mip_parity(
+        name,
+        _settings("iit4_2023", False, background_conditioning="CONDITION_CURRENT_STATE"),
+        largest=150,
+    )
+
+
+@pytest.mark.parametrize(
+    "strategy", [["NORMALIZED_PHI"], ["PHI", "PARTITION_LEX"], "NONE"]
+)
+def test_mechanism_search_matches_under_other_tie_strategies(strategy):
+    _assert_mip_parity(
+        "basic", _settings("iit4_2023", False, mip_tie_resolution=strategy), largest=150
+    )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("name", ["binary4", "mixed_with_background", "rule110"])
+@pytest.mark.parametrize("shortcircuit", [True, False])
+def test_mechanism_search_matches_on_every_pair(name, shortcircuit):
+    _assert_mip_parity(name, _settings("iit4_2023", shortcircuit), largest=None)
+
+
+@pytest.mark.parametrize(
+    ("shortcircuit", "more", "direction", "mechanism", "purview"),
+    [
+        (True, {}, Direction.EFFECT, (0, 1), (0, 2, 3)),
+        (False, {}, Direction.EFFECT, (1, 2), (0, 1, 2, 3)),
+        (
+            False,
+            {"mip_tie_resolution": ["PHI", "PARTITION_LEX"]},
+            Direction.CAUSE,
+            (0, 1, 2),
+            (1,),
+        ),
+    ],
+)
+def test_margin_is_measured_to_the_nearest_partition_as_evaluated(
+    shortcircuit, more, direction, mechanism, purview
+):
+    """Partitions that tie with each other, but not with the minimum, all count.
+
+    For these pairs several partitions other than the reported one have the
+    same normalized φ up to rounding, and the tables do not order them as
+    their evaluations do. The margin is the least of their evaluated values;
+    measuring it to the one the tables rank first is off in the last digits.
+    """
+    with config.override(**_settings("iit4_2023", shortcircuit, **more)):
+        fast = mip_summary(
+            build("near_tied_rivals").find_mip(direction, mechanism, purview)
+        )
+        with _kernels.disabled():
+            general = mip_summary(
+                build("near_tied_rivals").find_mip(direction, mechanism, purview)
+            )
+    assert general["partition_margin"] is not None
+    assert fast == general
+
+
+def test_the_mechanism_search_is_used(monkeypatch):
+    spy = Spy(monkeypatch, _mechanism_mip, "find_mip")
+    with config.override(**_settings("iit4_2023", True)):
+        system = build("binary")
+        system.find_mip(Direction.EFFECT, (0, 1), (1, 2))
+        assert spy.calls >= 1
+        assert spy.declined == 0
+        calls = spy.calls
+        with _kernels.disabled():
+            system.find_mip(Direction.EFFECT, (0, 1), (1, 2))
+        assert spy.calls == calls
+
+
+# ---- outside the certified domain the general search runs ----
+
+
+def _another_measure(*_args):
+    return 0.0
+
+
+def test_searches_decline_what_they_do_not_reproduce():
+    system = build("binary")
+    units = system.node_indices
+    measure = generalized_intrinsic_difference
+    with config.override(**_settings("iit4_2023", True)):
+        assert _mechanism_mip.applicable(system, (0, 1), (1, 2), measure)
+        assert _system_mip.applicable(
+            system, "DIRECTED_SET_PARTITION", measure, Direction.both()
+        )
+        # A mechanism given out of order, or a measure that is not the
+        # generalized intrinsic difference.
+        assert not _mechanism_mip.applicable(system, (1, 0), (1, 2), measure)
+        assert not _mechanism_mip.applicable(system, (0, 1), (1, 2), _another_measure)
+        assert not _system_mip.applicable(
+            system, "DIRECTED_BIPARTITION", measure, Direction.both()
+        )
+        assert not _system_mip.applicable(
+            system, "DIRECTED_SET_PARTITION", _another_measure, Direction.both()
+        )
+        with _kernels.disabled():
+            assert not _mechanism_mip.applicable(system, (0, 1), (1, 2), measure)
+            assert not _system_mip.applicable(
+                system, "DIRECTED_SET_PARTITION", measure, Direction.both()
+            )
+        with config.override({"iit.mechanism_partition_scheme": "JOINT_BIPARTITION"}):
+            assert not _mechanism_mip.applicable(system, (0, 1), (1, 2), measure)
+        # A partitioned system is not described by the factor tables.
+        cut = next(iter(directed_set_partitions(units)))
+        assert not _kernels.supports(system.apply_partition(cut))
+
+
+def test_another_partition_scheme_runs_the_general_search(monkeypatch):
+    spy = Spy(monkeypatch, _mechanism_mip, "find_mip")
+    with (
+        config.override(**_settings("iit4_2023", True)),
+        config.override({"iit.mechanism_partition_scheme": "JOINT_BIPARTITION"}),
+    ):
+        mip = build("binary").find_mip(Direction.EFFECT, (0, 1), (1, 2))
+    assert spy.calls == 0
+    assert mip.partition is not None
+
+
+# ---- the tables hold PyPhi's partitions, in PyPhi's order ----
+
+
+@pytest.mark.parametrize("n_units", [2, 3, 4, 5])
+def test_system_table_is_pyphis_enumeration(n_units):
+    table = _system_mip.partition_table(n_units)
+    reference = list(directed_set_partitions(tuple(range(n_units))))
+    assert len(table) == len(reference)
+    for row, partition in enumerate(reference):
+        cut_matrix = _system_mip.cut_matrix(table.severed[row], n_units)
+        assert np.array_equal(cut_matrix, partition.cut_matrix(n_units)), row
+        blocks = table.set_partitions[table.owner[row]]
+        assert [list(block) for block in blocks] == [
+            list(block) for block in partition.set_partition
+        ], row
+
+
+@pytest.mark.parametrize(
+    ("n_mechanism", "n_purview"),
+    [(m, z) for m in range(1, 5) for z in range(1, 5) if m + z <= 7],
+)
+def test_mechanism_table_is_pyphis_enumeration(n_mechanism, n_purview):
+    mechanism = tuple(range(10, 10 + n_mechanism))
+    purview = tuple(range(20, 20 + n_purview))
+    table = _mechanism_mip.joint_partition_table(n_mechanism, n_purview)
+    reference = list(all_joint_partitions(mechanism, purview))
+    assert len(table) == len(reference)
+    for row, partition in enumerate(reference):
+        built = _mechanism_mip._materialize(
+            table.partition(row), mechanism, purview, None
+        )
+        assert built == partition
+        assert built.parts == partition.parts
+
+
+def _search(direction, n_mechanism, n_purview, seed):
+    """A search over random positive factors for a pair of the given sizes."""
+    rng = np.random.default_rng(seed)
+    n_sources, n_targets = (
+        (n_mechanism, n_purview)
+        if direction == Direction.EFFECT
+        else (n_purview, n_mechanism)
+    )
+    values = _kernels.MechanismFactors(
+        factors=rng.uniform(0.1, 0.9, size=(n_targets, 2**n_sources)),
+        selectivity=0.3,
+        probability=0.2,
+        source_sizes=None,
+    )
+    return _separable_mip.Search(values, direction, n_mechanism, n_purview, 1e-13)
+
+
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+@pytest.mark.parametrize(
+    ("n_mechanism", "n_purview"),
+    [(m, z) for m in range(1, 5) for z in range(1, 5) if m + z <= 7],
+)
+def test_search_enumerates_pyphis_partitions_in_order(
+    direction, n_mechanism, n_purview, monkeypatch
+):
+    """With no threshold the search finds every partition PyPhi yields, once,
+    and orders them as PyPhi does."""
+    monkeypatch.setattr(_separable_mip, "MAX_COLLECTED", 10**6)
+    table = _mechanism_mip.joint_partition_table(n_mechanism, n_purview)
+    reference = [table.partition(row) for row in range(len(table))]
+    search = _search(direction, n_mechanism, n_purview, SEED)
+    found = search._ordered(search.collect(0.0, 1e9), complete=True)
+    assert list(found.partitions) == reference
+    shared = table.mechanism_of if direction == Direction.EFFECT else table.purview_of
+    assert np.array_equal(found.shared, shared)
+    assert _separable_mip.last_partition(n_mechanism, n_purview) == reference[-1]
+
+
+def test_search_gives_up_rather_than_gather_too_many(monkeypatch):
+    monkeypatch.setattr(_separable_mip, "MAX_COLLECTED", 10)
+    search = _search(Direction.EFFECT, 3, 3, SEED)
+    with pytest.raises(_separable_mip.TooManyPartitions):
+        search.collect(0.0, 1e9)
+
+
+# ---- the search for large pairs against the table ----
+
+
+def _assert_search_matches_table(system, chosen, monkeypatch, shortcircuit):
+    spy = Spy(monkeypatch, _mechanism_mip, "_searched")
+    with config.override(**_settings("iit4_2023", shortcircuit)):
+        # Every pair from the table alone, then every pair from the search.
+        monkeypatch.setattr(_mechanism_mip, "SEARCH_ABOVE_PARTITIONS", 10**12)
+        tabulated = [mip_summary(system.find_mip(*pair)) for pair in chosen]
+        assert spy.calls == 0
+        monkeypatch.setattr(_mechanism_mip, "SEARCH_ABOVE_PARTITIONS", 0)
+        for pair, expected in zip(chosen, tabulated, strict=True):
+            assert mip_summary(system.find_mip(*pair)) == expected, pair
+    # The search ran for every pair and decided nearly all of them itself.
+    assert spy.calls >= len(chosen)
+    assert spy.declined <= spy.calls // 10
+
+
+def _sample(candidates, count, seed):
+    rng = np.random.default_rng(seed)
+    if len(candidates) <= count:
+        return candidates
+    chosen = rng.choice(len(candidates), size=count, replace=False)
+    return [candidates[index] for index in sorted(chosen)]
+
+
+@pytest.mark.parametrize("shortcircuit", [True, False])
+def test_search_matches_the_table_on_small_pairs(shortcircuit, monkeypatch):
+    system = build("binary4")
+    _assert_search_matches_table(
+        system,
+        _sample(list(pairs(system, largest=500)), 120, SEED),
+        monkeypatch,
+        shortcircuit,
+    )
+
+
+@pytest.mark.parametrize("shortcircuit", [True, False])
+def test_search_matches_the_table_on_mixed_alphabets(shortcircuit, monkeypatch):
+    system = build("mixed_233")
+    _assert_search_matches_table(system, list(pairs(system)), monkeypatch, shortcircuit)
+
+
+@pytest.mark.parametrize("shortcircuit", [True, False])
+def test_search_matches_the_table_from_three_to_five_units(shortcircuit, monkeypatch):
+    """Pairs from 3 over 3 to 5 over 5 of a 5-unit substrate."""
+    substrate = random_substrate(SEED, (2,) * 5, 0.6)
+    system = System(substrate, first_state(substrate))
+    large = [pair for pair in pairs(system) if len(pair[1]) >= 3 and len(pair[2]) >= 3]
+    _assert_search_matches_table(
+        system, _sample(large, 40, SEED), monkeypatch, shortcircuit
+    )
+
+
+@pytest.mark.parametrize("shortcircuit", [True, False])
+def test_search_matches_the_table_on_fig6d(shortcircuit, monkeypatch):
+    system = examples.iit4_2023_fig6d_system()
+    _assert_search_matches_table(
+        system,
+        _sample(list(pairs(system, largest=10_000)), 60, SEED),
+        monkeypatch,
+        shortcircuit,
+    )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("shortcircuit", [True, False])
+def test_search_matches_the_table_on_every_pair_of_five_units(shortcircuit, monkeypatch):
+    substrate = random_substrate(SEED + 1, (2,) * 5, 0.6)
+    system = System(substrate, first_state(substrate))
+    _assert_search_matches_table(system, list(pairs(system)), monkeypatch, shortcircuit)
+
+
+@pytest.mark.slow
+def test_search_matches_the_general_search_on_a_pair_too_large_to_tabulate(monkeypatch):
+    """Five mechanism units over six purview units: 245,491 partitions."""
+    spy = Spy(monkeypatch, _mechanism_mip, "_searched")
+    system = examples.iit4_2023_fig6d_system()
+    pair = (Direction.CAUSE, (0, 1, 2, 3, 4), (0, 1, 2, 3, 4, 5))
+    with config.override(**_settings("iit4_2023", True)):
+        fast = mip_summary(system.find_mip(*pair))
+        with _kernels.disabled():
+            general = mip_summary(examples.iit4_2023_fig6d_system().find_mip(*pair))
+    assert spy.calls >= 1
+    assert spy.declined == 0
+    assert fast == general
+
+
+# ---- the streamed system search against the tabulated one ----
+
+
+@pytest.mark.parametrize("name", ["binary", "binary4", "mixed_233", "rule110"])
+@pytest.mark.parametrize(("preset", "shortcircuit", "total"), SIA_VARIANTS)
+def test_streamed_search_matches_the_tabulated_search(
+    name, preset, shortcircuit, total, monkeypatch
+):
+    spy = Spy(monkeypatch, _system_mip, "_streamed_rows")
+    settings = _settings(preset, shortcircuit, system_partition_include_total=total)
+    with config.override(**settings):
+        tabulated = sia_summary(build(name).sia())
+        assert spy.calls == 0
+        # Small blocks, so that the sweep crosses many block boundaries.
+        monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+        monkeypatch.setattr(_system_mip, "_SET_PARTITIONS_PER_BLOCK", 3)
+        streamed = sia_summary(build(name).sia())
+    assert spy.calls == 1
+    assert spy.declined == 0
+    assert streamed == tabulated
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("n_units", [5, 6])
+@pytest.mark.parametrize("shortcircuit", [True, False])
+def test_streamed_search_matches_on_larger_systems(n_units, shortcircuit, monkeypatch):
+    substrate = random_substrate(SEED + n_units, (2,) * n_units, 0.6)
+    state = first_state(substrate)
+    with config.override(**_settings("iit4_2023", shortcircuit)):
+        tabulated = sia_summary(System(substrate, state).sia())
+        monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+        monkeypatch.setattr(_system_mip, "_SET_PARTITIONS_PER_BLOCK", 17)
+        streamed = sia_summary(System(substrate, state).sia())
+    assert streamed == tabulated
+
+
+def test_streamed_search_gives_up_rather_than_keep_too_many(monkeypatch):
+    """Under a strategy with no tie-breaking order, every partition of a
+    reducible system ties and none can be dropped."""
+    monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+    monkeypatch.setattr(_system_mip, "MAX_KEPT_ROWS", 2)
+    spy = Spy(monkeypatch, _system_mip, "_streamed_rows")
+    with config.override(**_settings("iit4_2023", False)):
+        streamed = sia_summary(build("binary").sia())
+        with _kernels.disabled():
+            general = sia_summary(build("binary").sia())
+    assert spy.declined == spy.calls == 1
+    assert streamed == general
+
+
+# ---- provenance is captured for the selected partitions only ----
+
+
+@pytest.mark.parametrize("fast", [True, False])
+def test_provenance_is_attached_to_the_selected_partitions_only(fast, monkeypatch):
+    attached = []
+    original = iit4._attach_provenance
+
+    def counting(analysis):
+        attached.append(analysis)
+        original(analysis)
+
+    monkeypatch.setattr(iit4, "_attach_provenance", counting)
+    with config.override(**_settings("iit4_2023", False)):
+        if fast:
+            sia = build("binary").sia()
+        else:
+            with _kernels.disabled():
+                sia = build("binary").sia()
+    n_partitions = len(_system_mip.partition_table(3))
+    assert len(attached) < n_partitions
+    for tie in sia.ties:
+        assert tie.provenance is not None
+        assert tie.config is not None

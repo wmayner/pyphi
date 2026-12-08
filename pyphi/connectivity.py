@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
+
 import numpy as np
 from numpy.typing import ArrayLike
 from numpy.typing import NDArray
@@ -179,8 +181,18 @@ def block_cm(cm: ArrayLike) -> bool:
             return False
 
 
-# TODO: simplify the conditional validation here and in block_cm
-# TODO: combine with fully_connected
+@lru_cache(maxsize=8)
+def _row_masks(
+    shape: tuple[int, ...], dtype: np.dtype, edges: bytes
+) -> tuple[list[int], list[int]]:
+    """Pack outgoing edges into integers, keyed by the current matrix contents."""
+    array = np.frombuffer(edges, dtype=dtype).reshape(shape)
+    packed = np.packbits(array, axis=1, bitorder="little")
+    return [int.from_bytes(row, "little") for row in packed], [
+        1 << j for j in range(shape[1])
+    ]
+
+
 def block_reducible(
     cm: ArrayLike, nodes1: tuple[int, ...], nodes2: tuple[int, ...]
 ) -> bool:
@@ -195,19 +207,33 @@ def block_reducible(
     nodes2 : tuple[int]
         Sink nodes.
     """
-    # Trivial case
     if not nodes1 or not nodes2:
         return True
+    matrix = np.asarray(cm)
+    if matrix.dtype.kind not in "biu":
+        matrix = matrix.astype(bool)
+    rows, bits = _row_masks(matrix.shape, matrix.dtype, matrix.tobytes())
+    targets = 0
+    for j in nodes2:
+        targets |= bits[j]
 
-    cm_array = np.asarray(cm)
-    cm_sub = cm_array[np.ix_(nodes1, nodes2)]
-
-    # Validate the connectivity matrix.
-    if not cm_sub.sum(0).all() or not cm_sub.sum(1).all():
-        return True
-    if len(nodes1) > 1 and len(nodes2) > 1:
-        return block_cm(cm_sub)
-    return False
+    # Grow the component of the first source on the sink side of the
+    # bipartite graph. Every source must touch it and every sink be reached.
+    reached = rows[nodes1[0]] & targets
+    while reached:
+        previous = reached
+        all_sources = True
+        for i in nodes1:
+            neighbors = rows[i] & targets
+            if not neighbors:
+                return True
+            if neighbors & reached:
+                reached |= neighbors
+            else:
+                all_sources = False
+        if reached == previous or all_sources:
+            return reached != targets or not all_sources
+    return True
 
 
 def _connected(cm: ArrayLike, nodes: tuple[int, ...] | None, connection: str) -> bool:

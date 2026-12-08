@@ -1514,34 +1514,64 @@ def _register_coverage_report() -> None:
     _ENCODERS[CoverageReport] = lambda c: schema.CoverageReportSchema(
         counts=arrays.array_to_bytes(np.asarray(c.counts)),
         n_units=c.n_units,
+        alphabet=(None if all(size == 2 for size in c.alphabet) else tuple(c.alphabet)),
     )
     _DECODERS[schema.CoverageReportSchema] = lambda s: CoverageReport(
         counts=arrays.bytes_to_array(s.counts),
         n_units=s.n_units,
+        alphabet=() if s.alphabet is None else tuple(s.alphabet),
     )
 
 
 def _register_substrate_posterior() -> None:
     from pyphi.estimate import SubstratePosterior
 
-    _ENCODERS[SubstratePosterior] = lambda p: schema.SubstratePosteriorSchema(
-        alpha_on=arrays.array_to_bytes(np.asarray(p.alpha_on)),
-        alpha_off=arrays.array_to_bytes(np.asarray(p.alpha_off)),
-        regime=p.regime,
-        prior=float(p.prior),
-        coverage=to_schema(p.coverage),
-        node_labels=_opt_tuple(p.node_labels),
-        provenance=to_schema(p.provenance),
-    )
-    _DECODERS[schema.SubstratePosteriorSchema] = lambda s: SubstratePosterior(
-        alpha_on=arrays.bytes_to_array(s.alpha_on),
-        alpha_off=arrays.bytes_to_array(s.alpha_off),
-        regime=s.regime,
-        prior=s.prior,
-        coverage=from_schema(s.coverage),
-        node_labels=_opt_tuple(s.node_labels),
-        provenance=from_schema(s.provenance),
-    )
+    def encode(p: Any) -> schema.SubstratePosteriorSchema:
+        # Binary posteriors keep the two-array form; units with more states
+        # are written as one array of Dirichlet parameters per unit.
+        binary = p.is_binary
+        return schema.SubstratePosteriorSchema(
+            alpha_on=(arrays.array_to_bytes(np.asarray(p.alpha_on)) if binary else None),
+            alpha_off=(
+                arrays.array_to_bytes(np.asarray(p.alpha_off)) if binary else None
+            ),
+            regime=p.regime,
+            prior=float(p.prior),
+            coverage=to_schema(p.coverage),
+            node_labels=_opt_tuple(p.node_labels),
+            provenance=to_schema(p.provenance),
+            alpha=(
+                None
+                if binary
+                else tuple(arrays.array_to_bytes(np.asarray(unit)) for unit in p.alpha)
+            ),
+        )
+
+    def decode(s: schema.SubstratePosteriorSchema) -> Any:
+        fields = {
+            "regime": s.regime,
+            "prior": s.prior,
+            "coverage": from_schema(s.coverage),
+            "node_labels": _opt_tuple(s.node_labels),
+            "provenance": from_schema(s.provenance),
+        }
+        if s.alpha is not None:
+            return SubstratePosterior(
+                alpha=[arrays.bytes_to_array(unit) for unit in s.alpha], **fields
+            )
+        if s.alpha_on is None or s.alpha_off is None:
+            raise ValueError(
+                "a saved substrate posterior holds either alpha, or alpha_on "
+                "and alpha_off; this one holds neither"
+            )
+        return SubstratePosterior(
+            alpha_on=arrays.bytes_to_array(s.alpha_on),
+            alpha_off=arrays.bytes_to_array(s.alpha_off),
+            **fields,
+        )
+
+    _ENCODERS[SubstratePosterior] = encode
+    _DECODERS[schema.SubstratePosteriorSchema] = decode
 
 
 def _register_phi_posterior() -> None:

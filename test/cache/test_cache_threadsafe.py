@@ -55,3 +55,23 @@ def test_cache_decorator_concurrent_hits_do_not_raise() -> None:
         sys.setswitchinterval(old_interval)
 
     assert not errors, f"concurrent hits raised: {errors[:3]}"
+
+
+def test_decorator_clear_discards_an_inflight_miss():
+    from concurrent.futures import ThreadPoolExecutor
+
+    entered, release = threading.Event(), threading.Event()
+
+    @cache()
+    def compute():
+        entered.set()
+        assert release.wait(5)
+        return 42
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(compute)
+        assert entered.wait(5)
+        compute.cache_clear()
+        release.set()
+        assert future.result() == 42
+    assert compute.cache_info().currsize == compute.cache_info().nbytes == 0

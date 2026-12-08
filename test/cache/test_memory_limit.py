@@ -196,14 +196,18 @@ def test_shard_ceiling_prefers_the_actual_allocation(monkeypatch, tmp_path):
     )
 
     # Undetectable allocation: the planned request stands in.
+    monkeypatch.delenv("PYPHI_SHARD_MEMORY", raising=False)
     monkeypatch.setattr(cache_utils, "_cgroup_memory_limit", lambda: None)
     planned = _shard_config(task)["memory_ceiling_bytes"]
     assert planned == shard_cache_budget_bytes(task.spec.memory_bytes)
 
-    # A job actually granted more than planning predicted gets the extra room.
+    # A shared cgroup cannot grant this job more than its own request.
     monkeypatch.setattr(cache_utils, "_cgroup_memory_limit", lambda: 16 * GIB)
-    assert _shard_config(task)["memory_ceiling_bytes"] == (
-        shard_cache_budget_bytes(16 * GIB)
+    assert _shard_config(task)["memory_ceiling_bytes"] == planned
+
+    monkeypatch.setenv("PYPHI_SHARD_MEMORY", "16GB")
+    assert _shard_config(task)["memory_ceiling_bytes"] == shard_cache_budget_bytes(
+        16 * GIB
     )
 
     # A ceiling pinned at preparation time still wins.
@@ -212,3 +216,58 @@ def test_shard_ceiling_prefers_the_actual_allocation(monkeypatch, tmp_path):
         config_overrides={**task.config_overrides, "memory_ceiling_bytes": 7},
     )
     assert _shard_config(pinned)["memory_ceiling_bytes"] == 7
+
+
+def test_rss_sampling_and_immediate_changes_to_the_ceiling(monkeypatch):
+    from types import SimpleNamespace
+
+    now = [100.0]
+    reads = []
+
+    def rss():
+        reads.append(now[0])
+        return SimpleNamespace(rss=10000)
+
+    monkeypatch.setattr(cache_utils.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(
+        cache_utils, "_process_handle", lambda _pid: SimpleNamespace(memory_info=rss)
+    )
+    governor = cache_utils._MemoryGovernor()
+    monkeypatch.setattr(cache_utils, "_governor", governor)
+    store = cache_utils.ByteBoundedStore()
+    with config.override(memory_ceiling_bytes=1000000):
+        for i in range(100):
+            store.admit(i, i)
+        assert store.nbytes > 0
+        assert reads == [100.0]
+        now[0] += 0.1
+        store.admit(100, 100)
+        assert len(reads) == 2
+    with config.override(memory_ceiling_bytes=1):
+        store.admit("too big", 101)
+        assert "too big" not in store.data
+        assert cache_utils.memory_full()
+        assert len(reads) == 2
+
+
+def test_concurrent_cache_admissions_respect_one_ceiling(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from pyphi.cache.cache_utils import ByteBoundedStore
+    from pyphi.cache.cache_utils import entry_weight
+
+    monkeypatch.setattr(cache_utils, "_governor", cache_utils._MemoryGovernor())
+    monkeypatch.setattr(cache_utils._governor, "rss", 4096)
+    monkeypatch.setattr(cache_utils._governor, "resident_bytes", lambda: 4096)
+    stores = [ByteBoundedStore() for _ in range(8)]
+    budget = 16 * entry_weight(0)
+
+    def fill(store):
+        with config.override(memory_ceiling_bytes=4096 + budget):
+            for key in range(200):
+                store.admit(key, key)
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(fill, stores))
+    assert sum(s.nbytes for s in stores) == budget
+    assert all(s.nbytes == len(s.data) * entry_weight(0) for s in stores)

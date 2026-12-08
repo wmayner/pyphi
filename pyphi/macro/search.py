@@ -29,7 +29,11 @@ its own (Eq. 20). Candidate systems whose state is unreachable under
 their own TPM specify no cause and cannot exist; they are dropped.
 
 All φₛ evaluations within one driver run share a memo keyed on
-the hashable :class:`~pyphi.macro.system.MacroSystem`.
+the hashable :class:`~pyphi.macro.system.MacroSystem`. Beneath it, φₛ
+is shared between systems whose kernel content is identical (the same
+macro TPMs, state and partition, whatever micro units they are built
+from), so evaluating the candidates of a run takes one system
+irreducibility analysis per distinct kernel.
 """
 
 from __future__ import annotations
@@ -266,13 +270,70 @@ def _system_of_cached(substrate, units, micro_history, system_cache):
     return system_cache[key]
 
 
+class _PhiMemo(dict):
+    """φₛ of the systems evaluated in one driver run.
+
+    Maps each evaluated :class:`~pyphi.macro.system.MacroSystem` to its
+    φₛ, in evaluation order.
+
+    Attributes
+    ----------
+    by_kernel : dict
+        The same φₛ values keyed on :func:`_kernel_key`. A system whose
+        key is present takes its φₛ from here, with no analysis of its
+        own.
+
+    Notes
+    -----
+    Systems built from different units can have the same macro TPMs in
+    the same state: two mappings over one pair of exchangeable micro
+    units that each read out one of the pair, for example. Such systems
+    are distinct keys of the mapping, because they differ in their units,
+    and one key of ``by_kernel``. Equality is of the stored bytes, so
+    systems whose TPMs agree only up to rounding are analyzed separately.
+
+    Sharing is exact. The system irreducibility analysis reads a macro
+    system only through what the kernel fingerprint digests (the effect
+    TPM and connectivity of the macro substrate, the cause TPM, the
+    state, the unit indices and the partition) and through the active
+    configuration, which is fixed for the duration of a run, so two
+    systems with equal fingerprints undergo the same computation on the
+    same numbers.
+    """
+
+    __slots__ = ("by_kernel",)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.by_kernel: dict[Any, float] = {}
+
+
+def _kernel_key(system: MacroSystem) -> Any:
+    """The key under which a system's φₛ is shared: its kernel
+    fingerprint (:attr:`~pyphi.macro.system.MacroSystem._fingerprint`)."""
+    return system._fingerprint
+
+
+def _kernel_phis(memo) -> dict[Any, float]:
+    """The φₛ-by-kernel table that goes with ``memo``.
+
+    A plain mapping carries none, and sharing is then confined to the
+    systems of one call.
+    """
+    return memo.by_kernel if isinstance(memo, _PhiMemo) else {}
+
+
 def _phi(substrate, units, micro_history, memo, system_cache):
     """Memoized ``(system, φₛ)`` of the system of ``units``."""
     system = _system_of_cached(substrate, units, micro_history, system_cache)
     if system is None:
         return None, None
     if system not in memo:
-        memo[system] = float(system.sia().phi)
+        kernel_phis = _kernel_phis(memo)
+        key = _kernel_key(system)
+        if key not in kernel_phis:
+            kernel_phis[key] = float(system.sia().phi)
+        memo[system] = kernel_phis[key]
     return system, memo[system]
 
 
@@ -297,12 +358,14 @@ def _evaluate_systems(systems, memo, parallel_kwargs=None, system_states=None) -
     """Evaluate ``systems`` and merge φₛ into ``memo`` in order.
 
     Systems already in the memo, duplicates within the batch, and
-    ``None`` (unreachable) entries are skipped. The surviving systems
-    are evaluated in dispatch order -- in parallel when the macro
-    option is enabled, otherwise in-process under the ambient config --
-    and inserted into the memo in that same order, so a parallel run's
-    memo (and every result derived from it) is identical to a
-    sequential one's. ``system_states`` optionally maps systems to
+    ``None`` (unreachable) entries are skipped. Of the surviving
+    systems, one per kernel not yet analyzed in this run (the first, in
+    dispatch order) is evaluated -- in parallel when the macro option is
+    enabled, otherwise in-process under the ambient config -- and the
+    others take the φₛ of their kernel (see :class:`_PhiMemo`). Every
+    surviving system is inserted into the memo in dispatch order, so a
+    parallel run's memo (and every result derived from it) is identical
+    to a sequential one's. ``system_states`` optionally maps systems to
     precomputed intrinsic-information state specifications, forwarded
     to each ``sia`` call.
     """
@@ -320,13 +383,23 @@ def _evaluate_systems(systems, memo, parallel_kwargs=None, system_states=None) -
     if not pending:
         return
     states = system_states or {}
+    kernel_phis = _kernel_phis(memo)
+    keys = [_kernel_key(system) for system in pending]
+    # The first system of each kernel that has no φₛ yet, in dispatch order.
+    representatives: dict[Any, MacroSystem] = {}
+    for system, key in zip(pending, keys, strict=True):
+        if key not in kernel_phis:
+            representatives.setdefault(key, system)
+    to_evaluate = list(representatives.values())
     pkwargs = _conf.parallel_kwargs(
         _config.infrastructure.parallel_macro_system_evaluation,
         **(parallel_kwargs or {}),
     )
-    if pkwargs.get("parallel"):
+    if not to_evaluate:
+        phis = []
+    elif pkwargs.get("parallel"):
         pkwargs["ordered"] = True
-        pkwargs["total"] = len(pending)
+        pkwargs["total"] = len(to_evaluate)
         pkwargs.setdefault("desc", "Evaluating macro systems")
         # Force the inner ``sia`` calls sequential so search-level
         # parallelism stays one pool deep (nested pools merely
@@ -339,17 +412,18 @@ def _evaluate_systems(systems, memo, parallel_kwargs=None, system_states=None) -
         with _config.override(parallel=False):
             phis = map_reduce(
                 _evaluate_one,
-                [(system, states.get(system)) for system in pending],
+                [(system, states.get(system)) for system in to_evaluate],
                 **pkwargs,
             )
     else:
         phis = []
-        for system in pending:
+        for system in to_evaluate:
             state = states.get(system)
             kwargs = {} if state is None else {"system_state": state}
             phis.append(float(system.sia(**kwargs).phi))
-    for system, phi in zip(pending, phis, strict=True):
-        memo[system] = phi
+    kernel_phis.update(zip(representatives, phis, strict=True))
+    for system, key in zip(pending, keys, strict=True):
+        memo[system] = kernel_phis[key]
 
 
 def _resolve_prune(prune: str | None) -> str:
@@ -1045,7 +1119,7 @@ def competing_systems(
     )
     if _is_micro(unit):
         return ()
-    memo: dict[MacroSystem, float] = {}
+    memo = _PhiMemo()
     system_cache: dict[tuple, MacroSystem | None] = {}
     ceilings: dict = {}
     gates: dict = {}
@@ -1104,7 +1178,7 @@ def is_intrinsic_unit(
     history = _normalized_history(
         substrate, micro_history, _unit_history_requirement(unit, bounds)
     )
-    memo: dict[MacroSystem, float] = {}
+    memo = _PhiMemo()
     system_cache: dict[tuple, MacroSystem | None] = {}
     ceilings: dict = {}
     gates: dict = {}
@@ -1181,7 +1255,7 @@ def intrinsic_units(
     _require_macro_formalism()
     mode = _resolve_prune(prune)
     history = _normalized_history(substrate, micro_history, bounds.max_micro_grain)
-    memo: dict[MacroSystem, float] = {}
+    memo = _PhiMemo()
     system_cache: dict[tuple, MacroSystem | None] = {}
     ceilings: dict = {}
     gates: dict = {}
@@ -1223,7 +1297,7 @@ def valid_systems(
     _require_macro_formalism()
     mode = _resolve_prune(prune)
     history = _normalized_history(substrate, micro_history, bounds.max_micro_grain)
-    memo: dict[MacroSystem, float] = {}
+    memo = _PhiMemo()
     system_cache: dict[tuple, MacroSystem | None] = {}
     units, _ = _derive_units(
         substrate,
@@ -1465,7 +1539,7 @@ def complexes(
 
     mode = _resolve_prune(prune)
     history = _normalized_history(substrate, micro_history, bounds.max_micro_grain)
-    memo: dict[MacroSystem, float] = {}
+    memo = _PhiMemo()
     system_cache: dict[tuple, MacroSystem | None] = {}
     ceilings: dict = {}
     gates: dict = {}

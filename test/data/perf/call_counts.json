@@ -22,21 +22,21 @@
   "basic_iit4_2023::mechanism_mips": {
     "_collections_abc:__eq__": 0,
     "conf/:override": 1,
-    "frozen_map.py:__eq__": 2444,
-    "frozen_map.py:__getitem__": 1361,
+    "frozen_map.py:__eq__": 936,
+    "frozen_map.py:__getitem__": 540,
     "relations.py:relations": 0,
     "repertoire_algebra.py:cause_repertoire": 98,
-    "repertoire_algebra.py:effect_repertoire": 3375,
+    "repertoire_algebra.py:effect_repertoire": 1183,
     "system.py:find_mip": 98
   },
   "basic_iit4_2023::phi_structure": {
     "_collections_abc:__eq__": 0,
     "conf/:override": 1,
-    "frozen_map.py:__eq__": 371,
-    "frozen_map.py:__getitem__": 765,
+    "frozen_map.py:__eq__": 98,
+    "frozen_map.py:__getitem__": 178,
     "relations.py:relations": 1,
-    "repertoire_algebra.py:cause_repertoire": 45,
-    "repertoire_algebra.py:effect_repertoire": 565,
+    "repertoire_algebra.py:cause_repertoire": 26,
+    "repertoire_algebra.py:effect_repertoire": 147,
     "system.py:find_mip": 0
   },
   "basic_iit4_2023::repertoires": {
@@ -52,51 +52,51 @@
   "basic_iit4_2023::sia": {
     "_collections_abc:__eq__": 0,
     "conf/:override": 1,
-    "frozen_map.py:__eq__": 68,
-    "frozen_map.py:__getitem__": 553,
+    "frozen_map.py:__eq__": 10,
+    "frozen_map.py:__getitem__": 40,
     "relations.py:relations": 0,
-    "repertoire_algebra.py:cause_repertoire": 23,
-    "repertoire_algebra.py:effect_repertoire": 129,
+    "repertoire_algebra.py:cause_repertoire": 4,
+    "repertoire_algebra.py:effect_repertoire": 14,
     "system.py:find_mip": 0
   },
   "basic_iit4_2026::sia": {
     "_collections_abc:__eq__": 0,
     "conf/:override": 1,
-    "frozen_map.py:__eq__": 68,
-    "frozen_map.py:__getitem__": 553,
+    "frozen_map.py:__eq__": 10,
+    "frozen_map.py:__getitem__": 40,
     "relations.py:relations": 0,
-    "repertoire_algebra.py:cause_repertoire": 23,
-    "repertoire_algebra.py:effect_repertoire": 129,
+    "repertoire_algebra.py:cause_repertoire": 4,
+    "repertoire_algebra.py:effect_repertoire": 14,
     "system.py:find_mip": 0
   },
   "multivalued_k3_tiny_iit4_2023::sia": {
     "_collections_abc:__eq__": 0,
     "conf/:override": 1,
-    "frozen_map.py:__eq__": 11,
-    "frozen_map.py:__getitem__": 104,
+    "frozen_map.py:__eq__": 10,
+    "frozen_map.py:__getitem__": 20,
     "relations.py:relations": 0,
     "repertoire_algebra.py:cause_repertoire": 4,
-    "repertoire_algebra.py:effect_repertoire": 36,
+    "repertoire_algebra.py:effect_repertoire": 14,
     "system.py:find_mip": 0
   },
   "ring10_iit4_2026::specified_state": {
     "_collections_abc:__eq__": 0,
     "conf/:override": 1,
-    "frozen_map.py:__eq__": 2,
-    "frozen_map.py:__getitem__": 204800,
+    "frozen_map.py:__eq__": 1,
+    "frozen_map.py:__getitem__": 100,
     "relations.py:relations": 0,
     "repertoire_algebra.py:cause_repertoire": 1,
-    "repertoire_algebra.py:effect_repertoire": 2050,
+    "repertoire_algebra.py:effect_repertoire": 2,
     "system.py:find_mip": 0
   },
   "rule110_iit4_2023::phi_structure": {
     "_collections_abc:__eq__": 0,
     "conf/:override": 1,
-    "frozen_map.py:__eq__": 2866,
-    "frozen_map.py:__getitem__": 1617,
+    "frozen_map.py:__eq__": 811,
+    "frozen_map.py:__getitem__": 591,
     "relations.py:relations": 1,
-    "repertoire_algebra.py:cause_repertoire": 102,
-    "repertoire_algebra.py:effect_repertoire": 3991,
+    "repertoire_algebra.py:cause_repertoire": 101,
+    "repertoire_algebra.py:effect_repertoire": 1035,
     "system.py:find_mip": 0
   }
 }

@@ -5,14 +5,13 @@ Every PyPhi cache (kernel, module-level, instance-level) registers a
 a uniform ``info()`` / ``clear_all()`` / ``clear(name)`` surface,
 re-exported from :mod:`pyphi.cache`.
 
-This registry is process-local — caches in PyPhi are not shared across
-processes. PyPhi assumes process-isolated parallelism (Ray-based); see
-the threading note in :mod:`pyphi.cache`.
+Registrations are process-local. Worker threads share the in-memory caches.
 """
 
 from __future__ import annotations
 
 from .cache_utils import _CacheInfo
+from .cache_utils import _lock
 from .policy import CachePolicy
 
 _registry: dict[str, CachePolicy] = {}
@@ -20,17 +19,21 @@ _registry: dict[str, CachePolicy] = {}
 
 def register(policy: CachePolicy) -> None:
     """Register a cache policy. Replaces silently on duplicate name."""
-    _registry[policy.name] = policy
+    with _lock:
+        _registry[policy.name] = policy
 
 
 def unregister(name: str) -> None:
     """Remove a registration. ``KeyError`` if name unknown."""
-    del _registry[name]
+    with _lock:
+        del _registry[name]
 
 
 def info() -> dict[str, _CacheInfo]:
     """Return per-cache stats for every registered policy."""
-    return {name: policy.info() for name, policy in _registry.items()}
+    with _lock:
+        policies = dict(_registry)
+    return {name: policy.info() for name, policy in policies.items()}
 
 
 def clear_all() -> None:
@@ -41,11 +44,15 @@ def clear_all() -> None:
     not discarding saved results. Clear a persistent cache explicitly with
     :func:`clear`.
     """
-    for policy in _registry.values():
+    with _lock:
+        policies = list(_registry.values())
+    for policy in policies:
         if not getattr(policy, "persistent", False):
             policy.clear()
 
 
 def clear(name: str) -> None:
     """Clear one named cache. ``KeyError`` if unknown."""
-    _registry[name].clear()
+    with _lock:
+        policy = _registry[name]
+    policy.clear()

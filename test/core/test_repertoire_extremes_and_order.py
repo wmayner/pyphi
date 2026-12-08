@@ -135,7 +135,7 @@ class TestPotentialPurviewOrder:
         system = examples.basic_system()
         for mechanism in [(0,), (1,), (2,), (0, 1), (0, 2), (1, 2), (0, 1, 2)]:
             purviews = ra.potential_purviews(system, direction, mechanism)
-            assert purviews == sorted(purviews, key=lambda p: (len(p), p))
+            assert purviews == tuple(sorted(purviews, key=lambda p: (len(p), p)))
 
     @pytest.mark.parametrize("direction", list(Direction.both()))
     def test_order_does_not_depend_on_the_order_of_explicit_purviews(
@@ -144,7 +144,7 @@ class TestPotentialPurviewOrder:
         system = examples.basic_system()
         explicit = [(0, 1, 2), (2,), (0, 1), (1,), (0, 2), (0,), (1, 2)]
         reference = ra.potential_purviews(system, direction, (0, 1), purviews=explicit)
-        assert reference == sorted(reference, key=lambda p: (len(p), p))
+        assert reference == tuple(sorted(reference, key=lambda p: (len(p), p)))
         for permutation in itertools.islice(itertools.permutations(explicit), 0, 60):
             assert (
                 ra.potential_purviews(
@@ -158,5 +158,5 @@ class TestPotentialPurviewOrder:
         mechanism = system.node_indices
         for direction in Direction.both():
             purviews = ra.potential_purviews(system, direction, mechanism)
-            assert purviews == sorted(purviews, key=lambda p: (len(p), p))
+            assert purviews == tuple(sorted(purviews, key=lambda p: (len(p), p)))
             assert len(set(purviews)) == len(purviews)

@@ -18,9 +18,11 @@ import functools
 import math
 from collections.abc import Callable
 from collections.abc import Iterator
+from collections.abc import Sequence
 from contextvars import ContextVar
 from functools import wraps
 from typing import Any
+from typing import cast
 
 import numpy as np
 
@@ -41,9 +43,32 @@ from pyphi.measures.protocols import DistributionMeasure
 from pyphi.measures.protocols import StateAwareMeasure
 from pyphi.measures.protocols import StatefulDistributionMeasure
 from pyphi.measures.protocols import satisfies_composite_measure
+from pyphi.models import Distinction
+from pyphi.models import MaximallyIrreducibleCause
+from pyphi.models import MaximallyIrreducibleEffect
+from pyphi.models import _null_ria
+from pyphi.models.state_specification import StateSpecification
+from pyphi.substrate import irreducible_purviews
 
 # One ContentCache per memoized function name.
 _kernel_caches: dict[str, ContentCache] = {}
+
+_UNSET: Any = object()
+
+
+def _background_conditioning(cs: Any) -> str:
+    """Return the cause-side background convention in effect for ``cs``.
+
+    The convention the system pins, or the configured one when it pins
+    none. Read once per memoized call, since it is part of every cache key.
+    """
+    pinned = getattr(cs, "background_conditioning", _UNSET)
+    if pinned is _UNSET:
+        return cs._resolved_background_conditioning()
+    if pinned is not None:
+        return pinned
+    return config.formalism.iit.background_conditioning
+
 
 _transient: ContextVar[bool] = ContextVar("pyphi_transient_repertoires", default=False)
 
@@ -110,7 +135,7 @@ def _memoize(fn: Callable) -> Callable:
     def wrapper(cs: Any, *args: Any) -> Any:
         fp = cs._fingerprint
         cache.observe(cs, fp)
-        key_args = (cs._resolved_background_conditioning(), *args)
+        key_args = (_background_conditioning(cs), *args)
         return cache.get_or_compute(
             fp,
             key_args,
@@ -561,46 +586,101 @@ def forward_cause_repertoire(
     purview_state: tuple[int, ...] | None = None,
     mechanism_state: tuple[int, ...] | None = None,
 ) -> Any:
-    """Forward cause repertoire."""
-    import itertools
+    """Forward cause repertoire: the probability of the mechanism's state
+    given each state of the purview.
 
+    Parameters
+    ----------
+    cs : System
+        The system.
+    mechanism : tuple[int, ...]
+        The mechanism units.
+    purview : tuple[int, ...]
+        The purview units.
+    purview_state : tuple[int, ...], optional
+        A single purview state, in the order of ``purview``. When given,
+        only the entry at that state is computed and every other entry is
+        ``NaN``.
+    mechanism_state : tuple[int, ...], optional
+        The mechanism's state, in the order of ``mechanism``. Defaults to
+        its current state.
+
+    Returns
+    -------
+    numpy.ndarray
+        The likelihoods p_c(m | z) over the purview states z, in the
+        canonical repertoire shape. They are not normalized over z; the
+        cause repertoire (Albantakis et al. 2023, Eq. 33) is their
+        normalization.
+
+    Notes
+    -----
+    The units are conditionally independent given the previous state, so
+    the likelihood is a product of one factor per mechanism unit,
+
+    .. math::
+        p_c(m \\mid z) = \\prod_{a \\in M} p_c(m_a \\mid z),
+
+    in which each factor is the unit's cause conditional with its inputs
+    outside the purview averaged. The whole repertoire is therefore the
+    product of the per-unit arrays that :func:`cause_repertoire` normalizes,
+    and costs one multiplication per mechanism unit rather than one
+    repertoire per purview state.
+    """
     if mechanism_state is None:
         mechanism_state = _utils.state_of(mechanism, cs.state)
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
-    if purview:
-        # Per-purview-node alphabet sizes determine the result shape.
-        purview_k = [alphabet_sizes[i] for i in purview]
-        # NaN-fill so that when ``purview_state`` restricts the computation to
-        # a single state, the entries that were never computed are loud NaNs
-        # rather than uninitialized memory.
-        result = np.full(purview_k, np.nan)
-        if purview_state is None:
-            _validate_sweep_size(
-                math.prod(purview_k), "forward cause repertoire over purview", purview
-            )
-            purview_states = itertools.product(*[range(k) for k in purview_k])
-            # Each state's probability is read off a full effect repertoire
-            # used only here; see ``transient_repertoires``.
-            scope = transient_repertoires()
-        else:
-            purview_states = iter([purview_state])
-            scope = contextlib.nullcontext()
-        with scope:
-            for state in purview_states:
-                result[state] = forward_cause_probability(
-                    cs, mechanism, purview, state, mechanism_state=mechanism_state
-                )
-        # The buffer's axes follow the purview-argument order; restore
-        # ascending node-index order to match the repertoire shape.
-        result = result.transpose(tuple(np.argsort(purview)))
-    else:
+    shape = repertoire_shape(
+        cs.substrate.node_indices, purview, alphabet_sizes=alphabet_sizes
+    )
+    if not purview:
         # An empty purview constrains nothing; the repertoire is the
         # multiplicative identity, as for ``cause_repertoire``.
-        result = np.array([1.0])
-    return result.reshape(
-        repertoire_shape(
-            cs.substrate.node_indices, purview, alphabet_sizes=alphabet_sizes
-        )
+        return np.array([1.0]).reshape(shape)
+    purview_set = frozenset(purview)
+    factors = [
+        _forward_cause_factor(cs, unit, state, purview_set)
+        for unit, state in zip(mechanism, mechanism_state, strict=True)
+    ]
+    if purview_state is not None:
+        # NaN-fill so that the entries that were never computed are loud
+        # NaNs rather than plausible numbers.
+        result = np.full(shape, np.nan)
+        position = dict(zip(purview, purview_state, strict=True))
+        index = tuple(position.get(axis, 0) for axis in range(len(shape)))
+        probability = 1.0
+        for factor in factors:
+            probability = (
+                probability
+                * factor[
+                    tuple(
+                        i if size != 1 else 0
+                        for i, size in zip(index, factor.shape, strict=True)
+                    )
+                ]
+            )
+        result[index] = probability
+        return result
+    _validate_array_size(
+        math.prod(shape), "forward cause repertoire over purview", purview
+    )
+    if not factors:
+        return np.ones(shape)
+    # The allocation establishes the full purview shape: a per-unit factor
+    # has size 1 on purview units that are not inputs of its unit.
+    return np.ones(shape) * functools.reduce(np.multiply, factors)
+
+
+def _forward_cause_factor(
+    cs: Any, unit: int, unit_state: int, purview_set: frozenset[int]
+) -> Any:
+    """Probability of one unit's state given each purview state, with the
+    unit's inputs outside the purview averaged."""
+    node = cs._index2node[unit]
+    if unit_state == node.state:
+        return _single_node_cause_repertoire(cs, unit, purview_set)
+    return _node_ops.marginalize_out(
+        node.cause_marginal[..., unit_state], node.inputs - purview_set
     )
 
 
@@ -631,15 +711,21 @@ def forward_repertoire(
 
 
 _MAX_FORWARD_SWEEP_STATES = 2**16
-"""Largest state count a full-state forward sweep will walk.
+"""Largest number of mechanism states that the unconstrained forward effect
+repertoire will average one at a time.
 
-Both sweeps cost one full repertoire per state — the unconstrained forward
-effect repertoire over the mechanism's states, the forward cause repertoire
-over the purview's — so their time grows with the state count regardless of
-memory. Above this bound they raise instead of silently grinding for days.
+That route (:func:`_unconstrained_forward_effect_repertoire_by_states`) costs
+one full repertoire per mechanism state, so its time grows with the state
+count regardless of memory; above this bound it raises instead of grinding
+for days. It is taken only when the factors of the purview units are too
+densely coupled for :data:`_MAX_FORWARD_ARRAY_ENTRIES`."""
 
-Checked in each sweep rather than once at the intrinsic-information boundary,
-so a direct call to either is bounded too."""
+_MAX_FORWARD_ARRAY_ENTRIES = 2**24
+"""Largest array, in entries, that a forward repertoire computation builds.
+
+Bounds the output of :func:`forward_cause_repertoire` and every intermediate
+array of :func:`unconstrained_forward_effect_repertoire`. At eight bytes an
+entry this is 128 MiB."""
 
 
 def _validate_sweep_size(states: int, what: str, over: tuple[int, ...]) -> None:
@@ -652,21 +738,229 @@ def _validate_sweep_size(states: int, what: str, over: tuple[int, ...]) -> None:
         )
 
 
+def _validate_array_size(entries: int, what: str, over: tuple[int, ...]) -> None:
+    """Raise when a computation would build an array larger than it may."""
+    if entries > _MAX_FORWARD_ARRAY_ENTRIES:
+        raise ValueError(
+            f"{what} over {over} is infeasible at this size: it needs an "
+            f"array of {entries:,} entries (limit "
+            f"{_MAX_FORWARD_ARRAY_ENTRIES:,})"
+        )
+
+
 def unconstrained_forward_effect_repertoire(
     cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...]
 ) -> Any:
-    """Unconstrained forward effect repertoire — average over all mechanism states.
+    """Unconstrained forward effect repertoire: the forward effect repertoire
+    averaged uniformly over the mechanism's states.
+
+    Parameters
+    ----------
+    cs : System
+        The system.
+    mechanism : tuple[int, ...]
+        The mechanism units.
+    purview : tuple[int, ...]
+        The purview units.
+
+    Returns
+    -------
+    numpy.ndarray
+        The read-only array of
+
+        .. math::
+            \\frac{1}{|Ω_M|} \\sum_{m \\in Ω_M} \\prod_{j \\in Z}
+            p_e(z_j \\mid m),
+
+        in the canonical repertoire shape.
+
+    Raises
+    ------
+    ValueError
+        If the purview has more than :data:`_MAX_FORWARD_ARRAY_ENTRIES`
+        states, or if the purview units' inputs are too densely coupled to
+        sum out within that many entries and the mechanism has more than
+        :data:`_MAX_FORWARD_SWEEP_STATES` states.
+
+    Notes
+    -----
+    Each purview unit's factor depends only on the mechanism units that are
+    its inputs, so the sum over mechanism states is a sum over a product of
+    small tables. It is evaluated by summing out one mechanism unit at a
+    time: the factors that depend on the unit are multiplied, the product
+    is averaged over the unit's states, and the result replaces them
+    (variable elimination). The unit summed out next is the one whose
+    product is smallest. The cost is the size of the largest product, which
+    for sparsely connected units is far below the number of mechanism
+    states: a ring of n units needs arrays of a few dozen entries where
+    averaging state by state needs 2ⁿ repertoires.
+
+    Averaging one unit at a time keeps the rounding error at a few units in
+    the last place per mechanism unit, whatever the number of states. The
+    result can differ from a single mean over all states in the final bits;
+    downstream comparisons are tolerance-based.
+
+    When the factors are so densely coupled that a product would exceed
+    :data:`_MAX_FORWARD_ARRAY_ENTRIES`, the average is instead accumulated
+    one mechanism state at a time
+    (:func:`_unconstrained_forward_effect_repertoire_by_states`).
+
+    Results are not memoized.
+    """
+    alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
+    shape = repertoire_shape(
+        cs.substrate.node_indices, purview, alphabet_sizes=alphabet_sizes
+    )
+    if not purview:
+        return _freeze(np.array([1.0]).reshape(shape))
+    _validate_array_size(
+        math.prod(shape), "unconstrained forward effect repertoire over purview", purview
+    )
+    mechanism_set = frozenset(mechanism)
+    factors: list[tuple[Any, tuple[Any, ...]]] = []
+    sizes: dict[Any, int] = {}
+    for unit in purview:
+        node = cs._index2node[unit]
+        # Inputs outside the mechanism are averaged in every term.
+        table = _node_ops.marginalize_out(
+            node.effect_marginal, node.inputs - mechanism_set
+        )
+        # An axis of size 1 is a unit the factor does not depend on.
+        inputs = tuple(axis for axis, size in enumerate(table.shape[:-1]) if size != 1)
+        variables = (*(("m", axis) for axis in inputs), ("z", unit))
+        sizes.update(zip(variables, np.squeeze(table).shape, strict=True))
+        factors.append((table.reshape([sizes[v] for v in variables]), variables))
+    order = _elimination_order(
+        [variables for _, variables in factors], sizes, _MAX_FORWARD_ARRAY_ENTRIES
+    )
+    if order is None:
+        return _unconstrained_forward_effect_repertoire_by_states(cs, mechanism, purview)
+    for variable in order:
+        factors = _sum_out(factors, variable, sizes)
+    array, variables = _multiply(factors, sizes)
+    # Lay the purview units out in ascending order, as in a repertoire.
+    ascending = sorted(range(len(variables)), key=lambda axis: variables[axis][1])
+    return _freeze(np.ascontiguousarray(array.transpose(ascending)).reshape(shape))
+
+
+def _multiply(
+    factors: Sequence[tuple[Any, tuple[Any, ...]]], sizes: dict[Any, int]
+) -> tuple[Any, tuple[Any, ...]]:
+    """Multiply labelled arrays, aligning their axes by variable.
+
+    Parameters
+    ----------
+    factors : Sequence[tuple[numpy.ndarray, tuple]]
+        Arrays, each with the variable that every axis ranges over.
+    sizes : dict
+        The number of states of each variable.
+
+    Returns
+    -------
+    tuple[numpy.ndarray, tuple]
+        The product, and its variables in order of first appearance.
+    """
+    variables = tuple(dict.fromkeys(v for _, labels in factors for v in labels))
+    position = {variable: axis for axis, variable in enumerate(variables)}
+    product: Any = None
+    for array, labels in factors:
+        # Move the factor's axes into the product's order, then insert an
+        # axis of size 1 for every variable the factor does not depend on.
+        order = sorted(range(len(labels)), key=lambda axis: position[labels[axis]])
+        aligned = array.transpose(order).reshape(
+            [sizes[v] if v in labels else 1 for v in variables]
+        )
+        product = aligned if product is None else product * aligned
+    return product, variables
+
+
+def _sum_out(
+    factors: list[tuple[Any, tuple[Any, ...]]], variable: Any, sizes: dict[Any, int]
+) -> list[tuple[Any, tuple[Any, ...]]]:
+    """Average a variable out of a list of labelled arrays.
+
+    The arrays that depend on ``variable`` are replaced by the mean over it
+    of their product; the others are returned unchanged.
+    """
+    touched = [factor for factor in factors if variable in factor[1]]
+    if not touched:
+        return factors
+    product, variables = _multiply(touched, sizes)
+    axis = variables.index(variable)
+    averaged = product.mean(axis=axis)
+    remaining = tuple(v for v in variables if v != variable)
+    return [factor for factor in factors if variable not in factor[1]] + [
+        (averaged, remaining)
+    ]
+
+
+def _elimination_order(
+    scopes: Sequence[tuple[Any, ...]], sizes: dict[Any, int], max_entries: int
+) -> list[Any] | None:
+    """Choose the order in which to sum the mechanism variables out.
+
+    Parameters
+    ----------
+    scopes : Sequence[tuple]
+        The variables of each factor. A mechanism variable is ``("m", i)``;
+        a purview variable ``("z", j)`` is never summed out.
+    sizes : dict
+        The number of states of each variable.
+    max_entries : int
+        The largest product, in entries, that may be formed.
+
+    Returns
+    -------
+    list or None
+        The mechanism variables in elimination order, or ``None`` if the
+        order found forms a product of more than ``max_entries`` entries.
+
+    Notes
+    -----
+    Greedy: at each step the variable whose product (of all remaining
+    factors that depend on it) has the fewest entries is summed out, ties
+    going to the lowest unit index. Finding the order that minimizes the
+    largest product is NP-hard; this heuristic is the standard choice and
+    is optimal for chains, rings and trees.
+    """
+    remaining = [frozenset(scope) for scope in scopes]
+    pending = sorted({v for scope in remaining for v in scope if v[0] == "m"})
+    order: list[Any] = []
+    while pending:
+        best: tuple[int, Any] | None = None
+        for variable in pending:
+            merged = frozenset().union(*(s for s in remaining if variable in s))
+            entries = math.prod(sizes[v] for v in merged)
+            if best is None or entries < best[0]:
+                best = (entries, variable)
+        assert best is not None
+        entries, variable = best
+        if entries > max_entries:
+            return None
+        merged = frozenset().union(*(s for s in remaining if variable in s))
+        remaining = [s for s in remaining if variable not in s] + [merged - {variable}]
+        pending.remove(variable)
+        order.append(variable)
+    final = frozenset().union(*remaining) if remaining else frozenset()
+    if math.prod(sizes[v] for v in final) > max_entries:
+        return None
+    return order
+
+
+def _unconstrained_forward_effect_repertoire_by_states(
+    cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...]
+) -> Any:
+    """Unconstrained forward effect repertoire, averaged state by state.
 
     The average is accumulated one repertoire at a time, and the per-state
     repertoires are computed under :func:`transient_repertoires`, so memory
     stays at a single repertoire regardless of the mechanism-state count.
 
-    Notes
-    -----
-    The accumulated value can differ in the final floating-point bits from a
-    single stacked mean; downstream comparisons are tolerance-based.
-
-    Results are not memoized.
+    Raises
+    ------
+    ValueError
+        If the mechanism has more than :data:`_MAX_FORWARD_SWEEP_STATES`
+        states.
     """
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
     mech_k = tuple(alphabet_sizes[i] for i in mechanism)
@@ -861,8 +1155,6 @@ def intrinsic_specification(
     full_state_space = states is None
 
     if satisfies_composite_measure(specification_measure):
-        from typing import cast
-
         composite = cast(CompositeMeasure, specification_measure)
         selectivity_repertoire = repertoire(cs, direction, mechanism, purview)
         rep = forward_repertoire(cs, direction, mechanism, purview, None)
@@ -973,8 +1265,6 @@ def _build_state_specification(
     runner_up_information: float | None,
 ) -> Any:
     """Build the tie family of state specifications and return the winner."""
-    from pyphi.models.state_specification import StateSpecification
-
     ties = [
         StateSpecification(
             direction=direction,
@@ -996,13 +1286,31 @@ def _build_state_specification(
 # ---- purview enumeration (kernel) ----
 
 
+_PURVIEW_CACHE = ContentCache("kernel.potential_purviews")
+"""Candidate purviews, keyed on what they depend on: a system's connectivity
+and units. Shared by every system with the same connectivity and units,
+whatever its state or transition probabilities."""
+
+
+def _purview_fingerprint(cs: Any) -> bytes:
+    """Identify the connectivity and units of a system."""
+    cm = np.asarray(cs.cm)
+    return b"|".join(
+        (
+            str(cm.shape[0]).encode(),
+            np.asarray(cs.node_indices, dtype=np.int64).tobytes(),
+            (cm != 0).tobytes(),
+        )
+    )
+
+
 def potential_purviews(
     cs: Any,
     direction: Direction,
     mechanism: tuple[int, ...],
     purviews: Any | None = None,
     max_order: int | None = None,
-) -> list[tuple[int, ...]]:
+) -> tuple[tuple[int, ...], ...]:
     """Return all purviews that could belong to the MIC or MIE.
 
     A purview is a candidate for the maximally irreducible cause (MIC) or
@@ -1010,58 +1318,80 @@ def potential_purviews(
     trivially reducible against the (possibly cut) connectivity matrix of
     this candidate system are filtered out.
 
-    The substrate-level enumeration is bounded by ``max_order`` and, when an
-    explicit ``purviews`` list is given, by the largest purview in it — no
-    candidate above the bound can survive the intersection, so bounding the
-    enumeration is exact and avoids constructing the full powerset.
+    Parameters
+    ----------
+    cs : System
+        The candidate system.
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``.
+    mechanism : tuple[int, ...]
+        The mechanism.
+    purviews : Iterable[tuple[int, ...]], optional
+        Restrict the candidates to these purviews.
+    max_order : int, optional
+        Restrict the candidates to purviews of at most this many units.
 
     Returns
     -------
-    list[tuple[int, ...]]
+    tuple[tuple[int, ...], ...]
         The candidate purviews in canonical order: by size, then
         lexicographically by unit indices. The order does not depend on the
         order of an explicit ``purviews`` argument.
 
     Notes
     -----
+    Only subsets of the system's own units are enumerated, so the cost
+    depends on the size of the system and not on the size of the substrate
+    it is embedded in. The enumeration is bounded by ``max_order`` and,
+    when an explicit ``purviews`` list is given, by the largest purview in
+    it: no candidate above the bound can survive the intersection, so
+    bounding the enumeration is exact.
+
     The search for a maximally irreducible cause or effect reports the first
-    of several purviews tied at the maximum, so the order of this list
+    of several purviews tied at the maximum, so the order of the candidates
     decides which tied purview is the reported one. A canonical order makes
     that choice a stated rule (the smallest tied purview, and among equally
     small ones the lexicographically first) rather than an accident of set
     iteration order.
-    """
-    from pyphi.substrate import irreducible_purviews
 
+    The result is an immutable tuple because it is shared: with
+    ``cache_potential_purviews`` set, every system with the same
+    connectivity and units receives the same object.
+    """
     if purviews is not None:
         # Materialize first: the bound scan below would otherwise exhaust a
         # one-shot iterable, leaving the intersection empty.
         purviews = tuple(purviews)
         given_bound = max((len(p) for p in purviews), default=0)
         max_order = given_bound if max_order is None else min(max_order, given_bound)
-    _potential_purviews = set(
-        cs.substrate.potential_purviews(direction, mechanism, max_order=max_order)
+
+    def compute() -> tuple[tuple[int, ...], ...]:
+        candidates = _utils.powerset(sorted(cs.node_indices), max_size=max_order)
+        return tuple(
+            sorted(
+                irreducible_purviews(cs.cm, direction, mechanism, candidates),
+                key=lambda purview: (len(purview), purview),
+            )
+        )
+
+    fingerprint = _purview_fingerprint(cs)
+    _PURVIEW_CACHE.observe(cs, fingerprint)
+    candidates = _PURVIEW_CACHE.get_or_compute(
+        fingerprint,
+        (direction, mechanism, max_order),
+        compute,
+        store=config.infrastructure.cache_potential_purviews,
     )
     if purviews is None:
-        purviews_set = _potential_purviews
-    else:
-        purviews_set = _potential_purviews & set(purviews)
-    purviews_list = sorted(
-        (purview for purview in purviews_set if set(purview).issubset(cs.node_indices)),
-        key=lambda purview: (len(purview), purview),
-    )
-    return irreducible_purviews(cs.cm, direction, mechanism, purviews_list)
+        return candidates
+    given = set(purviews)
+    return tuple(purview for purview in candidates if purview in given)
 
 
 def null_distinction(cs: Any) -> Any:
     """Return the null distinction — the point identified with the
     unconstrained cause and effect repertoires of the candidate system.
     """
-    from pyphi.models import Distinction
-    from pyphi.models import MaximallyIrreducibleCause
-    from pyphi.models import MaximallyIrreducibleEffect
-    from pyphi.models import _null_ria
-
     cause_rep = cause_repertoire(cs, (), ())
     effect_rep = effect_repertoire(cs, (), ())
     cause = MaximallyIrreducibleCause(_null_ria(Direction.CAUSE, (), (), cause_rep))

@@ -182,12 +182,11 @@ def test_phi_max(computed, cut, mechanism):
 
 
 def test_explicit_purviews_bound_the_enumeration(s, monkeypatch):
-    """An explicit purview list bounds the substrate-level enumeration to the
+    """An explicit purview list bounds the purview enumeration to the
     largest given purview; the result still equals the unbounded result
     intersected with the given list."""
     from pyphi.core import repertoire_algebra as ra
     from pyphi.direction import Direction
-    from pyphi.substrate import Substrate
 
     system = s
     mechanism = (0,)
@@ -196,14 +195,17 @@ def test_explicit_purviews_bound_the_enumeration(s, monkeypatch):
     expected = {p for p in unbounded if p in set(given)}
 
     calls = []
-    orig = Substrate.potential_purviews
+    orig = ra._utils.powerset
 
-    def spy(self, direction, mech, max_order=None):
-        calls.append(max_order)
-        return orig(self, direction, mech, max_order=max_order)
+    def spy(iterable, nonempty=False, max_size=None):
+        calls.append(max_size)
+        return orig(iterable, nonempty=nonempty, max_size=max_size)
 
-    monkeypatch.setattr(Substrate, "potential_purviews", spy)
-    result = ra.potential_purviews(system, Direction.CAUSE, mechanism, purviews=given)
+    monkeypatch.setattr(ra._utils, "powerset", spy)
+    with config.override(cache_potential_purviews=False):
+        result = ra.potential_purviews(
+            system, Direction.CAUSE, mechanism, purviews=given
+        )
     assert set(result) == expected
     assert calls == [1]
 

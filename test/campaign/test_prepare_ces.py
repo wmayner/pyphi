@@ -338,7 +338,11 @@ def _expand_condor_macros(pattern: str, task_id: str) -> str:
         lambda m: str(int(task_id)).zfill(int(m.group(1))),
         pattern,
     )
-    return pattern.replace("$(task_id)", task_id)
+    return (
+        pattern.replace("$(task_id)", task_id)
+        .replace("$(ClusterId)", "123")
+        .replace("$(ProcId)", task_id)
+    )
 
 
 def test_submit_filenames_match_padded_task_files(tmp_path):

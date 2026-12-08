@@ -53,12 +53,64 @@ def test_read_only_view_input_is_copied():
     assert not tpm.factor(0).flags.writeable
 
 
-def test_read_only_input_is_stored_without_copy():
+def test_read_only_input_that_owns_its_memory_is_detached():
+    """A read-only array that owns its memory can be made writable again by
+    whoever holds it, so storing it would alias memory the caller can still
+    change after the hash is taken."""
     f0, f1 = _uniform_factors()
     f0.flags.writeable = False
     f1.flags.writeable = False
     tpm = FactoredTPM([f0, f1])
-    assert tpm.factor(0) is f0
+    assert not np.shares_memory(tpm.factor(0), f0)
+    before = tpm.factor(0).copy()
+    h = hash(tpm)
+    f0.flags.writeable = True
+    f0[...] = 0.9
+    assert np.array_equal(tpm.factor(0), before)
+    assert hash(tpm) == h
+
+
+@pytest.mark.parametrize("accessor", ["factor", "compact_factor"])
+def test_stored_factors_cannot_be_made_writable(accessor):
+    """Neither a returned factor nor the array that holds its memory accepts
+    ``setflags(write=True)``; a read-only flag on an owning array would."""
+    f0, f1 = _uniform_factors()
+    tpm = FactoredTPM([f0, f1])
+    stored = getattr(tpm, accessor)(0)
+    owner = stored
+    while isinstance(owner.base, np.ndarray):
+        owner = owner.base
+    for array in (stored, owner):
+        assert not array.flags.writeable
+        with pytest.raises(ValueError, match="WRITEABLE"):
+            array.setflags(write=True)
+        with pytest.raises(ValueError, match="read-only"):
+            array[...] = 0.9
+    assert float(tpm.factor(0).max()) == 0.5
+
+
+def test_factors_view_one_stable_object_per_unit():
+    """``factor(i)`` is a view of the stored table, the same object each call."""
+    tpm = FactoredTPM(list(_uniform_factors()))
+    assert tpm.factor(0) is tpm.factor(0)
+    assert np.shares_memory(tpm.factor(0), tpm.compact_factor(0))
+
+
+def test_substrate_cannot_be_mutated_through_its_factor():
+    """A substrate's cached fingerprint and its repertoires must describe the
+    same TPM, so the factor a substrate hands out must not be changeable."""
+    from pyphi import System
+
+    sub = Substrate(np.array([[0.1], [0.9]]))
+    factor = sub.tpm.factor(0)
+    fingerprint = sub._fingerprint
+    before = System(sub, (0,)).effect_repertoire((0,), (0,)).ravel().tolist()
+    with pytest.raises(ValueError, match="WRITEABLE"):
+        factor.setflags(write=True)
+    system = System(sub, (0,))
+    system.clear_caches()
+    assert sub._fingerprint == fingerprint
+    assert system.effect_repertoire((0,), (0,)).ravel().tolist() == before
 
 
 def test_xarray_backend_factors_are_read_only():

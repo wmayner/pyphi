@@ -11,6 +11,7 @@ files — a task is done exactly when its output file exists and loads.
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import importlib.metadata
 import json
 import math
@@ -36,6 +37,7 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.models.pandas import ToPandasMixin
+from pyphi.parallel._resources import BLAS_ENV
 from pyphi.parallel.chunking import cost_balanced_partition
 from pyphi.sweeps import _UNREACHABLE
 from pyphi.sweeps import SweepResult
@@ -202,6 +204,45 @@ def _wire_overrides() -> dict[str, Any]:
     return json.loads(json.dumps(msgspec.to_builtins(overrides, enc_hook=enc_hook)))
 
 
+def _execution_overrides(overrides: dict[str, Any], formalism: str | None) -> dict:
+    """Combine the preparing configuration with a cell's selected formalism."""
+    return {
+        **overrides,
+        **_formalism_preset(formalism),
+        "parallel": False,
+        "progress_bars": False,
+    }
+
+
+def _digest(value: Any) -> str:
+    payload = json.dumps(value, sort_keys=True, default=str, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def _active_config_digest() -> str:
+    snapshot = config.snapshot()
+    return _digest(
+        [dataclasses.asdict(snapshot.formalism), dataclasses.asdict(snapshot.numerics)]
+    )
+
+
+def _config_digests(overrides: dict, formalisms: Any) -> dict[str, str]:
+    digests = {}
+    for formalism in dict.fromkeys(formalisms):
+        with config.override(**_execution_overrides(overrides, formalism)):
+            digests[formalism or "ambient"] = _active_config_digest()
+    return digests
+
+
+def _file_digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _execution_digest(task_path: Path, substrate_digests: Mapping) -> str:
+    return _digest([_file_digest(task_path), substrate_digests])
+
+
 def _resolve_compute_ref(ref: str) -> Any:
     import importlib
 
@@ -340,25 +381,27 @@ def _pack(
 # ``$(task_id)`` here would expand to ``task-0.json.gz`` and every job would
 # fail its input-file transfer.
 _TASK_ID_PAD = "$INT(task_id,%04d)"
+_TRANSFER_DEST = "outputs/incoming/task-{pad}.$(ClusterId).$(ProcId).json.gz"
 _SUBMIT_TEMPLATE = """\
 universe            = container
 container_image     = {container_image}
 executable          = run_task.sh
 arguments           = {pad}
 transfer_input_files = tasks/task-{pad}.json.gz, substrates/
-transfer_output_remaps = "task-{pad}.json.gz = outputs/task-{pad}.json.gz"
+transfer_output_files = task-{pad}.json.gz
+transfer_output_remaps = "task-{pad}.json.gz = {transfer_dest}"
 should_transfer_files = YES
 # Keep the tasks/ and substrates/ layout on the execute node; without this
 # HTCondor flattens tasks/task-XXXX.json.gz to the scratch root and
 # run_task.sh's "tasks/task-$1.json.gz" cannot find it.
 preserve_relative_paths = true
-when_to_transfer_output = ON_EXIT_OR_EVICT
+when_to_transfer_output = ON_EXIT
 request_cpus        = 1
 request_memory      = $(memory)
 # The granted allocation, so the shard's cache ceiling tracks the request
 # rather than the value planning recorded in the task file. Editing a row in
 # remaining.txt then moves both together.
-environment         = "PYPHI_SHARD_MEMORY=$(memory)"
+environment         = "PYPHI_SHARD_MEMORY=$(memory) {blas_env}"
 request_disk        = {request_disk}
 log                 = logs/task-{pad}.log
 output              = logs/task-{pad}.out
@@ -500,12 +543,16 @@ def prepare(
     (directory / "logs").mkdir()
     substrates_dir = directory / "substrates"
     substrates_dir.mkdir()
+    substrate_digests = {}
     for label, substrate in labeled:
-        serialize.save(substrate, substrates_dir / f"substrate-{label}.msgpack.gz")
+        path = substrates_dir / f"substrate-{label}.msgpack.gz"
+        serialize.save(substrate, path)
+        substrate_digests[str(label)] = _file_digest(path)
 
     tasks_dir = directory / "tasks"
     tasks_dir.mkdir()
     overrides = _wire_overrides()
+    task_digests = []
     for task_id, cell_indices in enumerate(tasks):
         task = CampaignTask(
             task_id=task_id,
@@ -516,7 +563,14 @@ def prepare(
             cells=tuple(cells[i] for i in cell_indices),
             skip_uncomputable=skip_uncomputable,
         )
-        serialize.save(task, tasks_dir / f"task-{task_id:04d}.json.gz")
+        task_path = tasks_dir / f"task-{task_id:04d}.json.gz"
+        serialize.save(task, task_path)
+        task_digests.append(
+            _execution_digest(
+                task_path,
+                {str(cell[0]): substrate_digests[str(cell[0])] for cell in task.cells},
+            )
+        )
 
     manifest = {
         "kind": "sweep_cells",
@@ -541,6 +595,9 @@ def prepare(
         "weights": weights,
         "capped": capped,
         "tasks": tasks,
+        "task_digests": task_digests,
+        "substrate_digests": substrate_digests,
+        "config_digests": _config_digests(overrides, (cell[1] for cell in cells)),
         "skip_uncomputable": skip_uncomputable,
         "infeasible_threshold": infeasible_threshold,
         "packing": {"jobs": jobs, "units_per_job": units_per_job},
@@ -568,6 +625,7 @@ def _write_campaign_scaffold(
     request_disk: str,
 ) -> None:
     """Write the scheduler-facing campaign files common to every kind."""
+    (directory / "outputs" / "incoming").mkdir()
     (directory / "remaining.txt").write_text(
         _remaining_lines(dict(enumerate(memory_by_task)))
     )
@@ -581,6 +639,8 @@ def _write_campaign_scaffold(
             container_image=container_image,
             request_disk=request_disk,
             pad=_TASK_ID_PAD,
+            transfer_dest=_TRANSFER_DEST.format(pad=_TASK_ID_PAD),
+            blas_env=" ".join(f"{key}={value}" for key, value in BLAS_ENV.items()),
         )
     )
 
@@ -815,8 +875,11 @@ def prepare_ces(
     (directory / "logs").mkdir()
     substrates_dir = directory / "substrates"
     substrates_dir.mkdir()
+    substrate_digests = {}
     for label, substrate in labeled:
-        serialize.save(substrate, substrates_dir / f"substrate-{label}.msgpack.gz")
+        path = substrates_dir / f"substrate-{label}.msgpack.gz"
+        serialize.save(substrate, path)
+        substrate_digests[str(label)] = _file_digest(path)
     serialize.save(scope, directory / "scope.json.gz")
     if sia is not None:
         serialize.save(sia, directory / "sia.json.gz")
@@ -831,6 +894,7 @@ def prepare_ces(
     tasks_dir.mkdir()
     overrides = _wire_overrides()
     task_rows: list[dict] = []
+    task_digests = []
     task_id = 0
     for cell_index, (label, formalism_, subset, state) in enumerate(cells):
         data = group_data[(label, formalism_, subset)]
@@ -847,7 +911,11 @@ def prepare_ces(
                 spec=spec,
                 ordering=ordering,
             )
-            serialize.save(shard_task, tasks_dir / f"task-{task_id:04d}.json.gz")
+            task_path = tasks_dir / f"task-{task_id:04d}.json.gz"
+            serialize.save(shard_task, task_path)
+            task_digests.append(
+                _execution_digest(task_path, {str(label): substrate_digests[str(label)]})
+            )
             task_rows.append(
                 {
                     "task_id": task_id,
@@ -870,7 +938,11 @@ def prepare_ces(
                 formalism=formalism_,
                 stride=spec.stride,
             )
-            serialize.save(sia_task, tasks_dir / f"task-{task_id:04d}.json.gz")
+            task_path = tasks_dir / f"task-{task_id:04d}.json.gz"
+            serialize.save(sia_task, task_path)
+            task_digests.append(
+                _execution_digest(task_path, {str(label): substrate_digests[str(label)]})
+            )
             task_rows.append(
                 {
                     "task_id": task_id,
@@ -927,6 +999,10 @@ def prepare_ces(
             for label, formalism_, _subset in [key]
         ],
         "tasks": task_rows,
+        "task_digests": task_digests,
+        "substrate_digests": substrate_digests,
+        "config_digests": _config_digests(overrides, (cell[1] for cell in cells)),
+        "config_overrides": overrides,
         "units_per_job": None if units_per_job is None else budget,
         "infeasible_threshold": infeasible_threshold,
     }
@@ -1067,18 +1143,87 @@ def _manifest_cells(manifest: dict) -> list[tuple[Any, str | None, tuple, tuple]
     ]
 
 
+def _validate_output(output: Any, task_id: int, manifest: dict) -> None:
+    """Validate an output against the prepared task and its execution config."""
+    if not isinstance(output, CampaignTaskOutput) or output.task_id != task_id:
+        raise RuntimeError(f"task ID mismatch for output of task {task_id}")
+    if output.pyphi_version != manifest["pyphi_version"]:
+        raise RuntimeError(
+            f"task {task_id} ran under pyphi {output.pyphi_version} but the campaign "
+            f"was prepared under {manifest['pyphi_version']}; re-run the task"
+        )
+    row = manifest["tasks"][task_id]
+    sweep = manifest["kind"] == "sweep_cells"
+    cell_indices = row if sweep else [row["cell"]]
+    if "task_digests" in manifest:
+        metrics = output.metrics or {}
+        if metrics.get("task_digest") != manifest["task_digests"][task_id]:
+            raise RuntimeError(f"shard identity digest mismatch for task {task_id}")
+        expected = {manifest["cells"][index][1] or "ambient" for index in cell_indices}
+        digests = manifest["config_digests"]
+        if metrics.get("config_digests") != {key: digests[key] for key in expected}:
+            raise RuntimeError(f"config digest mismatch for task {task_id}")
+    if sweep and len(output.entries) != len(cell_indices):
+        raise RuntimeError(f"wrong number of cells in output for task {task_id}")
+    if not output.entries or any(
+        entry.status not in ("ok", "skipped", "error") for entry in output.entries
+    ):
+        raise RuntimeError(f"invalid entries in output for task {task_id}")
+
+
+def _remaining_memory(path: Path) -> dict[int, str]:
+    """Read the memory requests edited in the current retry list."""
+    if not path.exists():
+        return {}
+    requests = {}
+    for line in path.read_text().splitlines():
+        task_id, comma, memory = line.partition(",")
+        if comma and task_id.strip().isdigit():
+            memory = memory.strip()
+            try:
+                _parse_memory(memory)
+            except ValueError:
+                continue
+            requests[int(task_id)] = memory
+    return requests
+
+
+def _ingest_transfers(directory: Path, manifest: dict) -> None:
+    """Promote complete Condor transfers through the same retry-safe writer."""
+    from pyphi.campaign.runner import _promote_output
+
+    outputs = directory / "outputs"
+    for path in sorted((outputs / "incoming").glob("task-*.json.gz")):
+        match = re.fullmatch(r"task-(\d+)\.\d+\.\d+\.json\.gz", path.name)
+        if match is None:
+            continue
+        task_id = int(match[1])
+        if task_id >= len(manifest["tasks"]):
+            raise RuntimeError(f"unexpected Condor transfer for task {task_id}")
+        try:
+            output = serialize.load(path)
+        except Exception:
+            # A transfer may still be in progress. Leave it for the next scan.
+            continue
+        _validate_output(output, task_id, manifest)
+        _promote_output(path, output, outputs)
+
+
 def status(directory: Any) -> CampaignStatus:
     """Classify every task from the output files and refresh ``remaining.txt``.
 
-    A task is done exactly when its output file exists, loads, and every
-    entry is ``ok`` or ``skipped``; it is failed when the output loads with
-    an ``error`` entry or does not load; otherwise it is pending. Pending
-    and failed task ids are rewritten to ``remaining.txt``, so resubmission
-    is running ``condor_submit pyphi.sub`` again.
+    A task is done when its output passes the campaign identity checks and
+    every entry is ``ok`` or ``skipped``. An unreadable canonical output or an
+    ``error`` entry marks the task as failed. Identity mismatches raise
+    :class:`RuntimeError`. The retry list retains edited memory requests for
+    tasks that remain pending or failed.
     """
     directory = Path(directory)
     manifest = _load_manifest(directory)
-    done, failed, pending = [], [], []
+    _ingest_transfers(directory, manifest)
+    done: list[int] = []
+    failed: list[int] = []
+    pending: list[int] = []
     for task_id in range(len(manifest["tasks"])):
         path = directory / "outputs" / f"task-{task_id:04d}.json.gz"
         if not path.exists():
@@ -1089,14 +1234,20 @@ def status(directory: Any) -> CampaignStatus:
         except Exception:  # an unloadable output is a failed task
             failed.append(task_id)
             continue
+        _validate_output(output, task_id, manifest)
         if any(entry.status == "error" for entry in output.entries):
             failed.append(task_id)
         else:
             done.append(task_id)
+    remaining = directory / "remaining.txt"
+    edited = _remaining_memory(remaining)
     memory = _task_memory_strings(manifest)
-    (directory / "remaining.txt").write_text(
+    remaining.write_text(
         _remaining_lines(
-            {task_id: memory[task_id] for task_id in sorted(pending + failed)}
+            {
+                task_id: edited.get(task_id, memory[task_id])
+                for task_id in pending + failed
+            }
         )
     )
     if "weights" in manifest:
@@ -1185,6 +1336,7 @@ def _collect_sweep(directory: Path, manifest: dict, partial: bool) -> SweepResul
         if task_id in incomplete_set:
             continue
         output = serialize.load(directory / "outputs" / f"task-{task_id:04d}.json.gz")
+        _validate_output(output, task_id, manifest)
         for cell_index, entry in zip(cell_indices, output.entries, strict=True):
             by_index[cell_index] = (entry.status, entry.result)
 
@@ -1417,20 +1569,18 @@ def _merge_cell(
     }
     for row in rows:
         task_id = row["task_id"]
-        task = serialize.load(directory / "tasks" / f"task-{task_id:04d}.json.gz")
+        task_path = directory / "tasks" / f"task-{task_id:04d}.json.gz"
+        if "task_digests" in manifest:
+            label = str(manifest["cells"][row["cell"]][0])
+            inputs = {label: manifest["substrate_digests"][label]}
+            if _execution_digest(task_path, inputs) != manifest["task_digests"][task_id]:
+                raise RuntimeError(f"task file digest mismatch for task {task_id}")
+        task = serialize.load(task_path)
         if task_id in incomplete:
             missing_groups.add(_group_name(task))
             continue
         output = serialize.load(directory / "outputs" / f"task-{task_id:04d}.json.gz")
-        # Stride semantics depend on the enumeration order, a property
-        # of the PyPhi version and partition scheme; refuse to merge
-        # outputs produced under a different one.
-        if output.pyphi_version != manifest["pyphi_version"]:
-            raise RuntimeError(
-                f"task {task_id} was run under pyphi "
-                f"{output.pyphi_version} but the campaign was prepared "
-                f"under {manifest['pyphi_version']}; re-run the task"
-            )
+        _validate_output(output, task_id, manifest)
         for entry in output.entries:
             if entry.aux is not None and "scheme" in entry.aux:
                 expected = expected_schemes[row["kind"]]
@@ -1569,12 +1719,14 @@ def _collect_ces(
 
     # Substrate labels appear in filenames, so a bare substrate's label 0
     # round-trips as the string "0".
-    substrates = {
-        path.name.removeprefix("substrate-").removesuffix(".msgpack.gz"): serialize.load(
-            path
-        )
-        for path in (directory / "substrates").glob("substrate-*.msgpack.gz")
-    }
+    substrates = {}
+    for path in (directory / "substrates").glob("substrate-*.msgpack.gz"):
+        label = path.name.removeprefix("substrate-").removesuffix(".msgpack.gz")
+        if "substrate_digests" in manifest and _file_digest(path) != manifest[
+            "substrate_digests"
+        ].get(label):
+            raise RuntimeError(f"substrate digest mismatch for {label}")
+        substrates[label] = serialize.load(path)
     user_scope = serialize.load(directory / "scope.json.gz")
 
     structures: list[Any] = []
@@ -1583,16 +1735,30 @@ def _collect_ces(
         label, formalism_, subset, state = cell
         substrate = substrates[str(label)]
         group = groups[(label, formalism_, tuple(subset))]
-        with config.override(
-            **_formalism_preset(formalism_), parallel=False, progress_bars=False
-        ):
+        rows = rows_by_cell.get(cell_index, [])
+        overrides = manifest.get("config_overrides")
+        if overrides is None:
+            # Older manifests kept the preparation snapshot in the task files.
+            first = rows[0]["task_id"]
+            overrides = serialize.load(
+                directory / "tasks" / f"task-{first:04d}.json.gz"
+            ).config_overrides
+        with config.override(**_execution_overrides(overrides, formalism_)):
+            if (
+                "config_digests" in manifest
+                and _active_config_digest()
+                != manifest["config_digests"][formalism_ or "ambient"]
+            ):
+                raise RuntimeError(
+                    f"manifest config digest mismatch for cell {cell_index}"
+                )
             system = System(substrate, tuple(state), subset=tuple(subset))
             scope = resolve_scope(user_scope, system.node_labels)
             structure, report = _merge_cell(
                 directory,
                 manifest,
                 group,
-                rows_by_cell.get(cell_index, []),
+                rows,
                 incomplete,
                 system,
                 scope,

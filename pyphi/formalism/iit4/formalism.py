@@ -35,6 +35,7 @@ from pyphi.parallel import map_reduce
 from . import (
     _alphabet_sizes_unless_binary,  # pyright: ignore[reportPrivateUsage, reportUnknownVariableType]
 )
+from . import _mechanism_mip  # pyright: ignore[reportPrivateUsage]
 from . import ces as _ces  # pyright: ignore[reportUnknownVariableType]
 from . import sia as _sia  # pyright: ignore[reportUnknownVariableType]
 
@@ -363,6 +364,33 @@ def _resolve_mip_measures(
     return mechanism_measure, specification_measure
 
 
+def _find_mip_single_state_from_tables(
+    system: Any, specified_state: Any, **kwargs: Any
+) -> Any:
+    """Find the minimum partition for one specified state from factor tables.
+
+    Takes the keyword arguments of
+    :func:`pyphi.formalism.queries._find_mip_single_state`, which searches
+    the partitions one at a time when the tables cannot decide.
+    """
+    mip = _mechanism_mip.find_mip(
+        system,
+        specified_state,
+        kwargs["direction"],
+        kwargs["mechanism"],
+        kwargs["purview"],
+        kwargs["repertoire"],
+        kwargs["mechanism_measure"],
+    )
+    if mip is None:
+        from pyphi.formalism.queries import (
+            _find_mip_single_state,  # pyright: ignore[reportPrivateUsage]
+        )
+
+        mip = _find_mip_single_state(system, specified_state, **kwargs)
+    return mip
+
+
 def _find_mip_iit4(
     system: Any,
     direction: Any,
@@ -404,11 +432,21 @@ def _find_mip_iit4(
         _find_mip_single_state,  # pyright: ignore[reportPrivateUsage]
     )
 
+    # The scheme's own partitions over a pair that the factor tables cover
+    # are searched from the tables; any other search evaluates one partition
+    # at a time. The choice is made here, before the map, so that it holds
+    # for states dispatched to workers.
+    find_single_state: Any = _find_mip_single_state
+    if partitions is None and _mechanism_mip.applicable(
+        system, mechanism, purview, mechanism_measure
+    ):
+        find_single_state = _find_mip_single_state_from_tables
+
     # Specified-state ties are resolved positionally downstream, so
     # results must arrive in input order, not completion order.
     state_parallel_kwargs: dict[str, Any] = {**parallel_kwargs, "ordered": True}
     mips = map_reduce(
-        partial(_find_mip_single_state, system),  # pyright: ignore[reportPrivateUsage]
+        partial(find_single_state, system),
         specified_states,
         map_kwargs={
             "direction": direction,

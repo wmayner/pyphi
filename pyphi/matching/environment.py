@@ -5,6 +5,10 @@ A generator is a *world distribution*: a mapping from sensory-interface states
 ``world_distribution`` of :class:`pyphi.matching.MatchingAnalysis`. Distributions
 are computed exactly over the sensory interface. Keys align positionally with the
 caller's ``sensory_indices``; "contiguous" refers to that ordering.
+
+The generators describe two-state sensory units. For a sensory interface with
+units of more states, pass :class:`pyphi.matching.MatchingAnalysis` a mapping
+from its states to probabilities directly.
 """
 
 from __future__ import annotations

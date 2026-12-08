@@ -14,21 +14,23 @@ from __future__ import annotations
 
 import logging
 import math
-import threading
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
 from concurrent.futures import as_completed
+from functools import partial
 from typing import Any
 
 from joblib.externals.loky import get_reusable_executor
 
 from pyphi.conf import config
 from pyphi.conf import fallback
+from pyphi.parallel import _in_worker
 from pyphi.parallel import _map_sequential
 from pyphi.parallel import _reduce
 from pyphi.parallel import false
 from pyphi.parallel import get_num_processes
+from pyphi.parallel._resources import BLAS_ENV
 
 from .progress import LocalProgressBar
 
@@ -195,7 +197,7 @@ class LocalMapReduce:
                     desc=self.desc or "",
                 )
 
-            if not self._should_run_parallel():
+            if _in_worker.get() or not self._should_run_parallel():
                 return self._run_sequential()
 
             return self._run_parallel()
@@ -242,27 +244,21 @@ class LocalMapReduce:
             self.done = True
             return self.result
 
-        # Wrap the map function only now that chunks are actually being
-        # dispatched: building the wrapper hashes the config snapshot's repr
-        # (~1 ms), which the sequential path never needs.
-        map_func = (
-            _make_worker_fn(self.map_func, self.snapshot)
-            if self.snapshot is not None
-            else self.map_func
-        )
+        snapshot = self.snapshot if self.snapshot is not None else config.snapshot()
+        process_chunk = _make_worker_fn(_process_chunk, snapshot)
 
         results = []
         short_circuited = False
 
         # Use loky's reusable executor for cloudpickle support
-        executor = get_reusable_executor(max_workers=num_workers)
+        executor = get_reusable_executor(max_workers=num_workers, env=BLAS_ENV)
 
         # Submit all chunks as futures
         futures = [
             executor.submit(
-                _process_chunk,
+                process_chunk,
                 chunk_tuple,
-                map_func,
+                self.map_func,
                 self.map_kwargs,
                 self.shortcircuit_func,
             )
@@ -330,54 +326,25 @@ class LocalMapReduce:
         return self.result
 
 
-_LAST_APPLIED_SNAPSHOT_HASH: int | None = None
-_PARENT_PID: int | None = None
-_SNAPSHOT_LOCK = threading.Lock()
-
-
-def _apply_snapshot_if_changed(snapshot: Any, snap_hash: int) -> None:
-    """Apply ``snapshot`` to the worker's global config; idempotent.
-
-    ``snap_hash`` identifies the snapshot; it is computed once on the
-    parent side and compared against the last-applied hash here. The
-    check-and-install is atomic so that multithreaded workers cannot
-    interleave installations.
-
-    Skips application when running in the parent process (set by the thread
-    scheduler before dispatch) — threads share the parent's globals and the
-    parent's config is already authoritative.
-    """
-    global _LAST_APPLIED_SNAPSHOT_HASH  # noqa: PLW0603
-
-    import os
-
-    if _PARENT_PID is not None and os.getpid() == _PARENT_PID:
-        return
-
-    with _SNAPSHOT_LOCK:
-        if snap_hash == _LAST_APPLIED_SNAPSHOT_HASH:
-            return
-
-        config.install_snapshot(snapshot)
-        _LAST_APPLIED_SNAPSHOT_HASH = snap_hash
+def _run_worker(fn: Callable[..., Any], snapshot: Any, *args: Any, **kwargs: Any) -> Any:
+    token = _in_worker.set(True)
+    try:
+        with config._use_snapshot(snapshot):  # pyright: ignore[reportPrivateUsage]
+            return fn(*args, **kwargs)
+    finally:
+        _in_worker.reset(token)
 
 
 def _make_worker_fn(fn: Callable[..., Any], snapshot: Any) -> Callable[..., Any]:
-    """Wrap ``fn`` so each worker call applies the parent's snapshot first."""
-    snap_hash = hash(repr(snapshot))
-
-    def worker_fn(*args: Any, **kwargs: Any) -> Any:
-        _apply_snapshot_if_changed(snapshot, snap_hash)
-        return fn(*args, **kwargs)
-
-    return worker_fn
+    """Scope a chunk to the caller's configuration with parallelism disabled."""
+    return partial(_run_worker, fn, snapshot.without_parallelism())
 
 
 class LocalProcessScheduler:
     """Scheduler backed by loky's reusable process executor.
 
     Workers receive a ``ConfigSnapshot`` via closure and apply it to their
-    own global config at chunk start. Cache state is per-worker (fresh
+    own execution context at chunk start. Cache state is per-worker (fresh
     process, empty caches at start).
     """
 

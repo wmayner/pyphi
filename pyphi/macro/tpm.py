@@ -201,34 +201,66 @@ def _unit_sequence_distributions(transition: np.ndarray, unit: MacroUnit) -> np.
     np.ndarray
         ``(2**n, 2**(m * tau_J))`` — for each starting universe state,
         the probability of each ``U^J`` state-sequence.
+
+    Notes
+    -----
+    A sequence-class index is a number in base ``2**m`` whose ``k``-th
+    digit, least significant first, is the ``U^J`` state class after
+    micro update ``k + 1``.
+
+    The chain carries, for each starting state, the joint probability of
+    the classes of the updates already left behind and the universe state
+    after the latest update. The class of the latest update is a function
+    of that universe state, so it becomes a digit only when the chain
+    advances past it: the states of each class are advanced together, by
+    one matrix product per class. The final update is folded straight
+    into classes through the ``(2**n, 2**m)`` matrix of class
+    probabilities, so its universe state never joins the sequence axis.
+    The largest intermediate therefore has ``2**n · 2**(m·(tau_J − 2)) ·
+    2**n`` entries when ``tau_J >= 3``; for ``tau_J <= 2`` the working
+    arrays are the columns of the transition matrix for one class at a
+    time, ``2**n · 2**(n − m)`` entries.
     """
     num_states = transition.shape[0]
-    m = len(unit.micro_constituents)
-    num_classes = 2**m
+    num_classes = 2 ** len(unit.micro_constituents)
     idx = np.arange(num_states)
     state_class = np.zeros(num_states, dtype=np.int64)
     for k, u in enumerate(unit.micro_constituents):
         state_class |= ((idx >> u) & 1) << k
+    # The universe states of each class; every class has the same number.
+    members = np.argsort(state_class, kind="stable").reshape(num_classes, -1)
+    # P(class of the next update | universe state).
+    class_transition = np.stack(
+        [transition[:, states].sum(axis=1) for states in members], axis=1
+    )
     tau = unit.micro_grain
-    dist = np.eye(num_states)[:, np.newaxis, :]  # (start, seq, current)
-    place = 1
-    for step in range(tau):
-        seq_dim = dist.shape[1]
-        advanced = np.einsum("xsu,uv->xsv", dist, transition)
-        if step == tau - 1:
-            out = np.zeros((num_states, seq_dim * num_classes))
-            for a in range(num_classes):
-                selected = state_class == a
-                block = advanced[:, :, selected].sum(axis=2)
-                out[:, a * place : a * place + seq_dim] += block
-            return out
-        out = np.zeros((num_states, seq_dim * num_classes, num_states))
+    if tau == 1:
+        return class_transition
+    # chain[x, s, u]: P(classes of updates 1..t-1 = s, state after update t
+    # = u | start x). At t = 1 the sequence axis holds the empty prefix.
+    chain = transition[:, np.newaxis, :]
+    for _ in range(tau - 2):
+        num_prefixes = chain.shape[1]
+        flat = chain.reshape(num_states * num_prefixes, num_states)
+        # Axes (start, class of update t, earlier classes, state after t + 1):
+        # the new digit is the most significant so far.
+        advanced = np.empty((num_states, num_classes, num_prefixes, num_states))
         for a in range(num_classes):
-            selected = state_class == a
-            out[:, a * place : a * place + seq_dim, selected] = advanced[:, :, selected]
-        dist = out
-        place *= num_classes
-    raise AssertionError("unreachable: tau >= 1 returns inside the loop")
+            advanced[:, a] = (flat[:, members[a]] @ transition[members[a]]).reshape(
+                num_states, num_prefixes, num_states
+            )
+        chain = advanced.reshape(num_states, num_classes * num_prefixes, num_states)
+    num_prefixes = chain.shape[1]
+    flat = chain.reshape(num_states * num_prefixes, num_states)
+    # Axes (start, class of update tau, class of update tau - 1, earlier
+    # classes): C order reads them as the digits, most significant first.
+    out = np.empty((num_states, num_classes, num_classes, num_prefixes))
+    for a in range(num_classes):
+        block = (flat[:, members[a]] @ class_transition[members[a]]).reshape(
+            num_states, num_prefixes, num_classes
+        )
+        out[:, :, a, :] = block.transpose(0, 2, 1)
+    return out.reshape(num_states, -1)
 
 
 def _unit_macro_probabilities(sequence_dist: np.ndarray, unit: MacroUnit) -> np.ndarray:

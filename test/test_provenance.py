@@ -234,3 +234,24 @@ def test_git_info_ignores_unrelated_enclosing_repository(tmp_path):
         assert dirty is None
     finally:
         provenance._git_info.cache_clear()
+
+
+def test_capture_reads_static_metadata_once(monkeypatch):
+    from pyphi import provenance
+
+    reads = []
+
+    def version(name):
+        reads.append(name)
+        return "test-version"
+
+    provenance._pyphi_version.cache_clear()
+    monkeypatch.setattr(provenance.importlib.metadata, "version", version)
+    try:
+        first = Provenance.capture(seed=12)
+        second = Provenance.capture(wall_time=3)
+        assert reads == ["pyphi"]
+        assert first.pyphi_version == second.pyphi_version == "test-version"
+        assert (first.seed, second.seed, second.wall_time) == (12, None, 3)
+    finally:
+        provenance._pyphi_version.cache_clear()

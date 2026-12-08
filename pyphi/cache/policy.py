@@ -14,6 +14,7 @@ from typing import Protocol
 from typing import runtime_checkable
 
 from .cache_utils import _CacheInfo
+from .cache_utils import _lock
 
 
 @runtime_checkable
@@ -51,9 +52,10 @@ class _DictCacheAdapter:
     reset: Callable[[], None] | None = None
 
     def info(self) -> _CacheInfo:
-        hits, misses = self.stats()
-        nbytes, evictions = self.weigh() if self.weigh else (0, 0)
-        return _CacheInfo(hits, misses, len(self.backing), nbytes, evictions)
+        with _lock:
+            hits, misses = self.stats()
+            nbytes, evictions = self.weigh() if self.weigh else (0, 0)
+            return _CacheInfo(hits, misses, len(self.backing), nbytes, evictions)
 
     def clear(self) -> None:
         if self.reset is not None:

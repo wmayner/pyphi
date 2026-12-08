@@ -346,6 +346,11 @@ def test_backend_selection():
 class TestGetNumProcesses:
     """Tests for get_num_processes edge cases."""
 
+    @pytest.fixture(autouse=True)
+    def isolate_cpu_budget(self, monkeypatch):
+        monkeypatch.setattr(parallel, "cpu_budget", lambda: 8)
+        monkeypatch.delenv("PYPHI_PARALLEL_WORKERS", raising=False)
+
     def test_zero_workers_is_rejected_by_the_config(self):
         """``parallel_workers=0`` is rejected when it is set."""
         from pyphi import config
@@ -358,11 +363,9 @@ class TestGetNumProcesses:
 
     def test_negative_workers_calculates_correctly(self):
         """``parallel_workers=-1`` means all CPUs, ``-2`` means all but one."""
-        import multiprocessing
-
         from pyphi import config
 
-        cpu_count = multiprocessing.cpu_count()
+        cpu_count = 8
         with config.override(parallel_workers=-1):
             # -1 means cpu_count + (-1) + 1 = cpu_count
             assert parallel.get_num_processes() == cpu_count
@@ -373,11 +376,9 @@ class TestGetNumProcesses:
 
     def test_negative_workers_too_negative_raises(self):
         """``parallel_workers`` too negative raises ValueError."""
-        import multiprocessing
-
         from pyphi import config
 
-        cpu_count = multiprocessing.cpu_count()
+        cpu_count = 8
         # e.g., if cpu_count=8, parallel_workers=-9 would give 0 or negative
         too_negative = -(cpu_count + 1)
         with (
@@ -388,11 +389,9 @@ class TestGetNumProcesses:
 
     def test_workers_exceeds_available_returns_available(self):
         """When requesting more workers than CPUs, returns CPU count."""
-        import multiprocessing
-
         from pyphi import config
 
-        cpu_count = multiprocessing.cpu_count()
+        cpu_count = 8
         with config.override(parallel_workers=cpu_count + 10):
             result = parallel.get_num_processes()
             assert result == cpu_count

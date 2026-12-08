@@ -1,10 +1,16 @@
 """Tests for the triggered TPM and its clamp-then-noise construction."""
 
+import itertools
+import math
+
 import numpy as np
 import pytest
 
 from pyphi import examples
 from pyphi import utils
+from pyphi.labels import NodeLabels
+from pyphi.matching import triggering_coefficient
+from pyphi.matching.triggered_tpm import TriggeredTPM
 from pyphi.matching.triggered_tpm import build_triggered_tpm
 from pyphi.substrate import Substrate
 
@@ -162,18 +168,217 @@ def test_sensory_axes_follow_unit_order():
     assert t.row((0, 1))[(0,)] == pytest.approx(1.0)
 
 
-def test_build_triggered_tpm_rejects_kary_substrate():
-    f0 = np.full((3, 2, 3), 1 / 3)
-    f1 = np.full((3, 2, 2), 1 / 2)
-    substrate = Substrate(
-        marginals=[f0, f1],
-        state_space=((0, 1, 2), (0, 1)),
-        cm=np.ones((2, 2)),
+def _kary_substrate(seed=1):
+    """A ternary sensory unit, and a ternary and a binary system unit."""
+    rng = np.random.default_rng(seed)
+    sizes = (3, 3, 2)
+    factors = []
+    for size in sizes:
+        factor = rng.random((*sizes, size)) ** 3
+        factors.append(factor / factor.sum(axis=-1, keepdims=True))
+    # The sensory unit has no inputs.
+    factors[0] = np.full((*sizes, 3), 1 / 3)
+    return Substrate(marginals=factors), factors
+
+
+def _kary_reference(factors, tau, tau_clamp):
+    """The triggered TPM of ``_kary_substrate`` by enumeration of paths.
+
+    Clamped steps use the factors at the stimulus; unclamped steps use each
+    system unit's distribution averaged over the three stimuli.
+    """
+    states = list(itertools.product(range(3), range(2)))
+
+    def step(x):
+        def distributions(y):
+            if x is not None:
+                return factors[1][(x, *y)], factors[2][(x, *y)]
+            return (
+                np.mean([factors[1][(v, *y)] for v in range(3)], axis=0),
+                np.mean([factors[2][(v, *y)] for v in range(3)], axis=0),
+            )
+
+        return {
+            y: {z: distributions(y)[0][z[0]] * distributions(y)[1][z[1]] for z in states}
+            for y in states
+        }
+
+    reference = np.zeros((3, 3, 2))
+    for x in range(3):
+        occupancy = dict.fromkeys(states, 1 / len(states))
+        for t in range(tau):
+            transition = step(x if t < tau_clamp else None)
+            occupancy = {
+                z: math.fsum(occupancy[y] * transition[y][z] for y in states)
+                for z in states
+            }
+        for z, probability in occupancy.items():
+            reference[(x, *z)] = probability
+    return reference
+
+
+@pytest.mark.parametrize(
+    ("tau", "tau_clamp"), [(1, 1), (2, 2), (2, 1), (3, 1), (3, 0), (4, 4)]
+)
+def test_kary_triggered_tpm_matches_enumeration_of_paths(tau, tau_clamp):
+    substrate, factors = _kary_substrate()
+    t = build_triggered_tpm(
+        substrate,
+        sensory_indices=(0,),
+        system_indices=(1, 2),
+        tau=tau,
+        tau_clamp=tau_clamp,
     )
-    with pytest.raises(ValueError, match="binary"):
-        build_triggered_tpm(
-            substrate, sensory_indices=(0,), system_indices=(1,), tau=1, tau_clamp=1
+    assert t.array.shape == (3, 3, 2)
+    assert t.sensory_alphabet_sizes == (3,)
+    assert t.system_alphabet_sizes == (3, 2)
+    assert t.array == pytest.approx(_kary_reference(factors, tau, tau_clamp), abs=1e-15)
+    assert t.array.sum(axis=(1, 2)) == pytest.approx(np.ones(3), abs=1e-15)
+
+
+def test_kary_triggered_tpm_lists_stimuli_and_states_in_little_endian_order():
+    rng = np.random.default_rng(3)
+    sizes = (2, 3, 3, 2)
+    factors = []
+    for size in sizes:
+        factor = rng.random((*sizes, size))
+        factors.append(factor / factor.sum(axis=-1, keepdims=True))
+    # The two sensory units read nothing.
+    factors[0] = np.full((*sizes, 2), 1 / 2)
+    factors[1] = np.full((*sizes, 3), 1 / 3)
+    t = build_triggered_tpm(
+        Substrate(marginals=factors),
+        sensory_indices=(0, 1),
+        system_indices=(2, 3),
+        tau=1,
+        tau_clamp=1,
+    )
+    assert t.stimuli == ((0, 0), (1, 0), (0, 1), (1, 1), (0, 2), (1, 2))
+    for stimulus in t.stimuli:
+        row = t.row(stimulus)
+        expected = np.zeros((3, 2))
+        for y in itertools.product(range(3), range(2)):
+            expected += (
+                np.multiply.outer(
+                    factors[2][(*stimulus, *y)], factors[3][(*stimulus, *y)]
+                )
+                / 6
+            )
+        assert row == pytest.approx(expected, abs=1e-15)
+        best = t.argmax_state(stimulus)
+        assert row[best] == row.max()
+        assert t.argmax_states(stimulus)[0] == best
+    frame = t.to_pandas()
+    assert frame.shape == (6, 6)
+    assert list(frame.index) == list(t.stimuli)
+    assert frame.loc[(1, 2), (2, 1)] == t.array[1, 2, 2, 1]
+
+
+def test_kary_argmax_ties_are_listed_in_little_endian_order():
+    array = np.zeros((2, 3, 2))
+    array[0, 2, 0] = array[0, 0, 1] = array[0, 1, 0] = 1 / 3
+    array[1, 1, 1] = 1.0
+    t = TriggeredTPM(
+        array,
+        sensory_indices=(0,),
+        system_indices=(1, 2),
+        node_labels=NodeLabels(None, (0, 1, 2)),
+    )
+    assert t.argmax_states((0,)) == ((1, 0), (2, 0), (0, 1))
+    assert t.argmax_state((0,)) == (1, 0)
+    assert t.argmax_states((1,)) == ((1, 1),)
+
+
+def test_kary_triggering_coefficient_follows_eq_7():
+    substrate, _ = _kary_substrate()
+    t = build_triggered_tpm(
+        substrate, sensory_indices=(0,), system_indices=(1, 2), tau=2, tau_clamp=2
+    )
+    for stimulus, state in itertools.product(range(3), range(3)):
+        p = float(t.array[stimulus].sum(axis=1)[state])
+        q = float(t.array.mean(axis=0).sum(axis=1)[state])
+        coefficient = triggering_coefficient(t, (1,), (state,), (stimulus,))
+        assert coefficient.p == pytest.approx(p, abs=1e-15)
+        assert coefficient.q == pytest.approx(q, abs=1e-15)
+        expected = np.log(p / q) / -np.log(q) if p > q else 0.0
+        assert coefficient.value == pytest.approx(expected, abs=1e-12)
+        assert 0.0 <= coefficient.value <= 1.0
+
+
+def _state_by_node_triggered_tpm(substrate, sensory, system, tau, tau_clamp):
+    """The binary construction on the state-by-node form.
+
+    The clamp-then-noise evolution written for two-state units: one-step
+    probabilities of being ON, joined by
+    :func:`pyphi.convert.state_by_node2state_by_state`.
+    """
+    from pyphi import convert
+
+    n = len(substrate.node_indices)
+    on = np.asarray(substrate.tpm.to_array())[..., 1]
+
+    def full(x, y):
+        state = [0] * n
+        for i, value in zip(sensory, x, strict=True):
+            state[i] = value
+        for i, value in zip(system, y, strict=True):
+            state[i] = value
+        return tuple(state)
+
+    def step(clamp_to):
+        result = np.zeros(((2,) * len(system)) + (len(system),))
+        for y in utils.all_states(len(system)):
+            if clamp_to is not None:
+                result[y] = on[full(clamp_to, y)][list(system)]
+            else:
+                total = np.zeros(len(system))
+                for x in utils.all_states(len(sensory)):
+                    total += on[full(x, y)][list(system)]
+                result[y] = total / (2 ** len(sensory))
+        return result
+
+    def lagged(step_tpm, t):
+        sbs = convert.state_by_node2state_by_state(step_tpm)
+        return np.eye(sbs.shape[0]) if t == 0 else np.linalg.matrix_power(sbs, t)
+
+    noised = lagged(step(None), tau - tau_clamp)
+    rows = [
+        (lagged(step(x), tau_clamp) @ noised).mean(axis=0)
+        for x in utils.all_states(len(sensory))
+    ]
+    array = np.array(rows).reshape((2,) * (len(sensory) + len(system)))
+    sensory_axes = tuple(reversed(range(len(sensory))))
+    system_axes = tuple(len(sensory) + a for a in reversed(range(len(system))))
+    return array.transpose(sensory_axes + system_axes)
+
+
+@pytest.mark.parametrize("seed", range(4))
+@pytest.mark.parametrize(
+    ("sensory", "system"), [((0, 1), (2, 3, 4)), ((1, 3), (0, 2, 4)), ((2,), (0, 4))]
+)
+def test_binary_triggered_tpm_equals_the_state_by_node_construction(
+    seed, sensory, system
+):
+    """Binary substrates give bit-for-bit what the two-state construction gives."""
+    rng = np.random.default_rng(seed)
+    n = 5
+    sbn = rng.random((2,) * n + (n,))
+    # Environment units outside the interface must not reach the system.
+    for unit in set(range(n)) - set(sensory) - set(system):
+        sbn = np.repeat(np.take(sbn, [0], axis=unit), 2, axis=unit)
+    substrate = Substrate(sbn)
+    for tau, tau_clamp in [(1, 1), (3, 1), (4, 4), (2, 0), (5, 2)]:
+        t = build_triggered_tpm(
+            substrate,
+            sensory_indices=sensory,
+            system_indices=system,
+            tau=tau,
+            tau_clamp=tau_clamp,
         )
+        reference = _state_by_node_triggered_tpm(
+            substrate, sensory, system, tau, tau_clamp
+        )
+        assert np.array_equal(t.array, reference)
 
 
 def test_build_triggered_tpm_rejects_unsorted_indices():

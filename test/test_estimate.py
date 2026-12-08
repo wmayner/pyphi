@@ -1,5 +1,6 @@
 """Tests for substrate estimation from data and the epistemic-uncertainty layer."""
 
+import itertools
 import math
 import warnings
 
@@ -7,12 +8,16 @@ import numpy as np
 import pytest
 
 import pyphi
+from pyphi import Substrate
+from pyphi import convert
 from pyphi import examples
 from pyphi import exceptions
 from pyphi.conf import presets
 from pyphi.estimate import CoverageReport
 from pyphi.estimate import PhiPosterior
 from pyphi.estimate import SubstratePosterior
+from pyphi.estimate import _draw_dirichlet
+from pyphi.estimate import _total_variation
 from pyphi.estimate import estimate_substrate
 from pyphi.estimate import phi_posterior
 from pyphi.warnings import PyPhiWarning
@@ -1270,3 +1275,806 @@ def test_saved_substrate_posterior_keeps_its_estimator_record():
     # Equality leaves the provenance out, so the record is checked directly.
     assert restored.provenance.estimator == posterior.provenance.estimator
     assert restored.provenance.estimator["n_transitions"] == 16
+
+
+# ---- units with more than two states ----
+
+TERNARY = (3, 3)
+MIXED = (3, 2)
+
+
+def _little_endian_states(alphabet):
+    """Every state of units with the given numbers of states, the first unit
+    varying fastest."""
+    return [
+        tuple(reversed(state))
+        for state in itertools.product(*(range(size) for size in reversed(alphabet)))
+    ]
+
+
+def _noisy_factors(alphabet, rule, noise):
+    """Next-state distributions of units that follow ``rule`` with noise.
+
+    Unit ``i`` moves to ``rule(state)[i]`` with probability ``1 - noise`` and
+    otherwise to a state drawn uniformly. One ``(*alphabet, k_i)`` array per
+    unit, indexed by the current state.
+    """
+    factors = []
+    for i, size in enumerate(alphabet):
+        factor = np.full((*alphabet, size), noise / size)
+        for state in _little_endian_states(alphabet):
+            factor[(*state, rule(state)[i])] += 1.0 - noise
+        factors.append(factor)
+    return factors
+
+
+def _trials(factors, alphabet, repeats, seed):
+    """``repeats`` perturbational trials from every state: ``(current, next)``."""
+    rng = np.random.default_rng(seed)
+    current, following = [], []
+    for state in _little_endian_states(alphabet):
+        current.append(np.tile(state, (repeats, 1)))
+        following.append(
+            np.stack(
+                [
+                    rng.choice(size, size=repeats, p=factor[state])
+                    for size, factor in zip(alphabet, factors, strict=True)
+                ],
+                axis=1,
+            )
+        )
+    return np.concatenate(current), np.concatenate(following)
+
+
+def _distributions(substrate, alphabet):
+    """Each unit's next-state distributions in ``substrate``, as
+    ``(*alphabet, k_i)`` arrays indexed by the current state."""
+    return [
+        np.broadcast_to(np.asarray(substrate.factored_tpm.factor(i)), (*alphabet, size))
+        for i, size in enumerate(alphabet)
+    ]
+
+
+def _ternary_rule(state):
+    """Unit 0 copies unit 1; unit 1 takes the sum of both, modulo 3."""
+    return (state[1], (state[0] + state[1]) % 3)
+
+
+def _mixed_rule(state):
+    """A ternary unit 0 and a binary unit 1: unit 0 takes the sum of both,
+    modulo 3, and unit 1 is ON after unit 0 was in its last state."""
+    return ((state[0] + state[1]) % 3, int(state[0] == 2))
+
+
+def _binary_data(seed, n_units=4, transitions=25):
+    """Random binary transitions; with the defaults some states go unvisited."""
+    rng = np.random.default_rng(seed)
+    current = rng.integers(0, 2, size=(transitions, n_units))
+    following = rng.integers(0, 2, size=(transitions, n_units))
+    return current, following
+
+
+@pytest.fixture(scope="module")
+def ternary_factors():
+    return _noisy_factors(TERNARY, _ternary_rule, noise=0.05)
+
+
+@pytest.fixture(scope="module")
+def ternary_posterior(ternary_factors):
+    data = _trials(ternary_factors, TERNARY, repeats=400, seed=11)
+    return estimate_substrate(data, regime="perturbational", alphabet=3)
+
+
+@pytest.fixture(scope="module")
+def mixed_posterior():
+    factors = _noisy_factors(MIXED, _mixed_rule, noise=0.1)
+    data = _trials(factors, MIXED, repeats=300, seed=4)
+    return estimate_substrate(
+        data, regime="perturbational", alphabet=MIXED, node_labels=("A", "B")
+    )
+
+
+# -- binary units are the two-state case --
+
+
+@pytest.mark.parametrize("prior", [0.5, 0.3, 1e-3])
+def test_binary_dirichlet_parameters_are_the_beta_parameters(prior):
+    """With two states per unit the Dirichlet parameters are, cell by cell,
+    the Beta parameters: the prior plus the count of ON (or OFF) successors."""
+    current, following = _binary_data(seed=5)
+    n = current.shape[1]
+    count_on = np.zeros((2**n, n))
+    count_off = np.zeros((2**n, n))
+    for state, successor in zip(current, following, strict=True):
+        row = sum(int(bit) << i for i, bit in enumerate(state))
+        count_on[row] += successor
+        count_off[row] += 1 - successor
+    posterior = estimate_substrate(
+        (current, following), regime="perturbational", prior=prior
+    )
+    assert posterior.is_binary
+    assert posterior.alphabet == (2,) * n
+    assert not posterior.coverage.is_complete  # some rows are the bare prior
+    np.testing.assert_array_equal(posterior.alpha_on, count_on + prior)
+    np.testing.assert_array_equal(posterior.alpha_off, count_off + prior)
+    assert len(posterior.alpha) == n
+    for i, unit in enumerate(posterior.alpha):
+        assert unit.shape == (2**n, 2)
+        np.testing.assert_array_equal(unit[:, 1], posterior.alpha_on[:, i])
+        np.testing.assert_array_equal(unit[:, 0], posterior.alpha_off[:, i])
+
+
+@pytest.mark.parametrize(
+    "alphabet", [2, np.int64(2), (2, 2, 2, 2), [2, 2, 2, 2], np.array([2, 2, 2, 2])]
+)
+def test_an_explicit_binary_alphabet_is_the_default(alphabet):
+    data = _binary_data(seed=5)
+    default = estimate_substrate(data, regime="perturbational")
+    explicit = estimate_substrate(data, regime="perturbational", alphabet=alphabet)
+    assert explicit == default
+    assert explicit.coverage.alphabet == (2, 2, 2, 2)
+    # The record of a binary estimate has no entry for the alphabet.
+    assert explicit.provenance.estimator == default.provenance.estimator
+    assert "alphabet" not in default.provenance.estimator
+
+
+def _assert_same_factors(first, second):
+    """Both substrates hold the same next-state probabilities, to the bit."""
+    n = first.factored_tpm.n_nodes
+    assert n == second.factored_tpm.n_nodes
+    for i in range(n):
+        np.testing.assert_array_equal(
+            np.asarray(first.factored_tpm.factor(i)),
+            np.asarray(second.factored_tpm.factor(i)),
+        )
+
+
+def test_binary_substrates_are_drawn_with_one_beta_draw_per_cell():
+    """An all-binary posterior draws every ON probability in a single call
+    to the generator, so a seed gives the substrate whose state-by-node TPM
+    is that Beta draw; the mean substrate is the one whose state-by-node TPM
+    holds the Beta means."""
+    posterior = estimate_substrate(
+        _binary_data(seed=5), regime="perturbational", prior=0.3
+    )
+    on, off = posterior.alpha_on, posterior.alpha_off
+    for seed in (0, 7):
+        p_on = np.random.default_rng(seed).beta(on, off)
+        drawn = posterior.sample(seed=seed)
+        np.testing.assert_array_equal(_ground_truth_pon(drawn), p_on)
+        _assert_same_factors(drawn, Substrate(tpm=convert.to_multidimensional(p_on)))
+    mean = posterior.mean_substrate()
+    np.testing.assert_array_equal(_ground_truth_pon(mean), on / (on + off))
+    _assert_same_factors(
+        mean, Substrate(tpm=convert.to_multidimensional(on / (on + off)))
+    )
+
+
+def test_binary_edge_probability_is_the_difference_in_on_probability():
+    """For binary units the total-variation criterion is the largest
+    ``|Δp(ON)|`` between two states that differ in the source unit alone."""
+    n, n_samples, seed, threshold = 3, 300, 9, 0.2
+    posterior = estimate_substrate(
+        _binary_data(seed=6, n_units=n, transitions=400), regime="perturbational"
+    )
+    p_on = np.random.default_rng(seed).beta(
+        posterior.alpha_on, posterior.alpha_off, size=(n_samples, 2**n, n)
+    )
+    expected = np.zeros((n, n))
+    for a in range(n):
+        low = [row for row in range(2**n) if not (row >> a) & 1]
+        high = [row | (1 << a) for row in low]
+        largest = np.abs(p_on[:, low] - p_on[:, high]).max(axis=1)
+        expected[a] = (largest > threshold).mean(axis=0)
+    # The check is informative only where the fractions are not all 0 or 1.
+    assert ((expected > 0.05) & (expected < 0.95)).any()
+    actual = posterior.edge_probability(
+        n_samples=n_samples, seed=seed, threshold=threshold
+    )
+    np.testing.assert_array_equal(actual, expected)
+
+
+def test_a_two_state_dirichlet_draw_is_one_beta_draw():
+    alpha = np.array([[0.5, 2.5], [4.0, 0.25], [1e-4, 1e-4]])
+    draws = _draw_dirichlet(np.random.default_rng(8), alpha, 5)
+    expected = np.random.default_rng(8).beta(alpha[:, 1], alpha[:, 0], size=(5, 3))
+    np.testing.assert_array_equal(draws[..., 1], expected)
+    np.testing.assert_array_equal(draws[..., 0], 1.0 - expected)
+    single = _draw_dirichlet(np.random.default_rng(8), alpha)
+    assert single.shape == (3, 2)
+    np.testing.assert_array_equal(
+        single[:, 1], np.random.default_rng(8).beta(alpha[:, 1], alpha[:, 0])
+    )
+
+
+def test_total_variation_of_two_state_distributions():
+    rng = np.random.default_rng(3)
+    p, q = rng.random(50), rng.random(50)
+    first = np.stack([1.0 - p, p], axis=-1)
+    second = np.stack([1.0 - q, q], axis=-1)
+    np.testing.assert_array_equal(_total_variation(first, second), np.abs(p - q))
+    np.testing.assert_allclose(
+        _total_variation(first, second),
+        0.5 * np.abs(first - second).sum(axis=-1),
+        rtol=0,
+        atol=1e-15,
+    )
+    ternary = np.array([[0.2, 0.3, 0.5], [1.0, 0.0, 0.0]])
+    other = np.array([[0.5, 0.3, 0.2], [0.0, 0.0, 1.0]])
+    np.testing.assert_allclose(_total_variation(ternary, other), [0.3, 1.0])
+
+
+# -- row indexing --
+
+
+def test_rows_follow_the_little_endian_mixed_radix_order():
+    """Counts, parameters and substrates are indexed by the mixed-radix
+    number of the current state, the first unit being the least significant
+    digit. Each state is visited a different number of times, so that a
+    misplaced row cannot go unnoticed."""
+    alphabet = (3, 2, 4)
+    states = _little_endian_states(alphabet)
+    assert len(states) == 24
+    assert states[:4] == [(0, 0, 0), (1, 0, 0), (2, 0, 0), (0, 1, 0)]
+    assert states[6] == (0, 0, 1)
+    assert states[-1] == (2, 1, 3)
+
+    def successor(state):
+        a, b, c = (int(value) for value in state)
+        return ((a + c) % 3, int(a > b), (2 * b + c + 1) % 4)
+
+    current = np.array([state for j, state in enumerate(states) for _ in range(j + 1)])
+    following = np.array([successor(state) for state in current])
+    order = np.random.default_rng(0).permutation(len(current))
+    posterior = estimate_substrate(
+        (current[order], following[order]),
+        regime="perturbational",
+        alphabet=alphabet,
+        prior=0.25,
+    )
+    coverage = posterior.coverage
+    assert coverage.alphabet == alphabet
+    assert coverage.n_states == posterior.n_states == 24
+    assert coverage.is_complete
+    np.testing.assert_array_equal(coverage.counts, np.arange(1, 25))
+    frame = coverage.to_pandas()
+    assert list(frame["state"]) == states
+    assert list(frame["count"]) == list(range(1, 25))
+    for i, size in enumerate(alphabet):
+        expected = np.full((24, size), 0.25)
+        for j, state in enumerate(states):
+            expected[j, successor(state)[i]] += j + 1
+        np.testing.assert_array_equal(posterior.alpha[i], expected)
+    # A substrate built from the parameters is indexed by state the same way.
+    for substrate in (posterior.mean_substrate(), posterior.sample(seed=1)):
+        for i, factor in enumerate(_distributions(substrate, alphabet)):
+            for state in states:
+                assert np.argmax(factor[state]) == successor(state)[i]
+    for unit, factor in zip(
+        posterior.alpha,
+        _distributions(posterior.mean_substrate(), alphabet),
+        strict=True,
+    ):
+        for j, state in enumerate(states):
+            np.testing.assert_allclose(
+                factor[state], unit[j] / unit[j].sum(), rtol=0, atol=1e-15
+            )
+
+
+def test_uncovered_states_of_a_mixed_alphabet():
+    current = np.array([(1, 0), (2, 1), (0, 1), (2, 1)])
+    posterior = estimate_substrate(
+        (current, np.zeros_like(current)), regime="perturbational", alphabet=MIXED
+    )
+    report = posterior.coverage
+    assert report.n_states == 6
+    np.testing.assert_array_equal(report.counts, [0, 1, 0, 1, 0, 2])
+    assert report.uncovered_states == ((0, 0), (2, 0), (1, 1))
+    assert report.fraction_covered == pytest.approx(0.5)
+    assert not report.is_complete
+    record = posterior.provenance.estimator
+    assert record["alphabet"] == [3, 2]
+    assert record["n_transitions"] == 4
+    assert record["n_states_observed"] == 3
+    assert record["n_states_total"] == 6
+    assert record["uncovered_state_count"] == 3
+
+
+def test_coverage_report_is_binary_unless_given_an_alphabet():
+    binary = CoverageReport(counts=np.ones(8, dtype=np.int64), n_units=3)
+    assert binary.alphabet == (2, 2, 2)
+    assert binary == CoverageReport(
+        counts=np.ones(8, dtype=np.int64), n_units=3, alphabet=(2, 2, 2)
+    )
+    mixed = CoverageReport(counts=np.ones(6, dtype=np.int64), n_units=2, alphabet=MIXED)
+    assert mixed.n_states == 6
+    assert mixed != CoverageReport(
+        counts=np.ones(6, dtype=np.int64), n_units=2, alphabet=(2, 3)
+    )
+    with pytest.raises(ValueError, match=r"have 4 states, but counts has shape \(6,\)"):
+        CoverageReport(counts=np.ones(6, dtype=np.int64), n_units=2)
+    with pytest.raises(ValueError, match="one size per unit"):
+        CoverageReport(counts=np.ones(6, dtype=np.int64), n_units=2, alphabet=(6,))
+
+
+# -- estimation --
+
+
+def test_posterior_mean_converges_to_a_ternary_truth(ternary_factors):
+    errors = []
+    for repeats in (40, 4000):
+        data = _trials(ternary_factors, TERNARY, repeats, seed=11)
+        posterior = estimate_substrate(data, regime="perturbational", alphabet=3)
+        assert posterior.alphabet == TERNARY
+        assert [unit.shape for unit in posterior.alpha] == [(9, 3), (9, 3)]
+        mean = _distributions(posterior.mean_substrate(), TERNARY)
+        for factor in mean:
+            np.testing.assert_allclose(factor.sum(axis=-1), 1.0)
+        errors.append(
+            max(
+                np.abs(estimate - truth).max()
+                for estimate, truth in zip(mean, ternary_factors, strict=True)
+            )
+        )
+    # Largest error over the 54 probabilities: 0.068 from 40 trials per
+    # state, 0.0074 from 4000.
+    assert errors[0] > 0.03
+    assert errors[1] < 0.015
+
+
+def test_dirichlet_parameters_are_prior_plus_transition_counts():
+    current = np.array([(0, 0), (0, 0), (0, 0), (2, 1), (2, 1)])
+    following = np.array([(2, 1), (2, 0), (1, 1), (0, 0), (0, 0)])
+    posterior = estimate_substrate(
+        (current, following), regime="perturbational", alphabet=MIXED, prior=0.5
+    )
+    ternary, binary = posterior.alpha
+    np.testing.assert_array_equal(ternary[0], [0.5, 1.5, 2.5])  # from (0, 0)
+    np.testing.assert_array_equal(binary[0], [1.5, 2.5])
+    np.testing.assert_array_equal(ternary[5], [2.5, 0.5, 0.5])  # from (2, 1)
+    np.testing.assert_array_equal(binary[5], [2.5, 0.5])
+    for row in (1, 2, 3, 4):  # unvisited states hold the bare prior
+        np.testing.assert_array_equal(ternary[row], [0.5, 0.5, 0.5])
+        np.testing.assert_array_equal(binary[row], [0.5, 0.5])
+    # The mean of an unvisited row is uniform over the unit's states.
+    mean = _distributions(posterior.mean_substrate(), MIXED)
+    np.testing.assert_allclose(mean[0][1, 0], [1 / 3, 1 / 3, 1 / 3])
+    np.testing.assert_allclose(mean[1][1, 0], [0.5, 0.5])
+    np.testing.assert_allclose(mean[0][0, 0], [0.5 / 4.5, 1.5 / 4.5, 2.5 / 4.5])
+
+
+def test_trajectory_form_equals_pair_form_for_ternary_units():
+    trajectory = np.array([[0, 2], [1, 1], [2, 0], [1, 1], [0, 0]])
+    from_trajectory = estimate_substrate(trajectory, regime="observational", alphabet=3)
+    from_pairs = estimate_substrate(
+        (trajectory[:-1], trajectory[1:]), regime="observational", alphabet=3
+    )
+    assert from_trajectory == from_pairs
+    np.testing.assert_array_equal(
+        from_trajectory.coverage.counts, [0, 0, 1, 0, 2, 0, 1, 0, 0]
+    )
+
+
+def test_mixed_alphabet_posterior(mixed_posterior):
+    posterior = mixed_posterior
+    assert posterior.alphabet == MIXED
+    assert not posterior.is_binary
+    assert (posterior.n_units, posterior.n_states) == (2, 6)
+    assert [unit.shape for unit in posterior.alpha] == [(6, 3), (6, 2)]
+    assert posterior.coverage.is_complete
+    assert posterior.provenance.estimator["alphabet"] == [3, 2]
+    assert posterior.provenance.estimator["n_transitions"] == 1800
+    truth = _noisy_factors(MIXED, _mixed_rule, noise=0.1)
+    mean = posterior.mean_substrate()
+    sampled = posterior.sample(seed=3)
+    for substrate, tolerance in ((mean, 0.06), (sampled, 0.1)):
+        assert isinstance(substrate, Substrate)
+        assert tuple(substrate.node_labels) == ("A", "B")
+        factors = _distributions(substrate, MIXED)
+        assert [factor.shape for factor in factors] == [(3, 2, 3), (3, 2, 2)]
+        for factor, expected in zip(factors, truth, strict=True):
+            np.testing.assert_allclose(factor.sum(axis=-1), 1.0)
+            np.testing.assert_allclose(factor, expected, atol=tolerance)
+
+
+def test_kary_samples_follow_the_seed_and_the_generator(mixed_posterior):
+    def factors(substrate):
+        return np.concatenate(
+            [factor.ravel() for factor in _distributions(substrate, MIXED)]
+        )
+
+    with pytest.raises(TypeError, match="seed"):
+        mixed_posterior.sample()
+    with pytest.raises(TypeError, match="seed"):
+        mixed_posterior.sample(seed=1, rng=np.random.default_rng(1))
+    first = factors(mixed_posterior.sample(seed=3))
+    np.testing.assert_array_equal(first, factors(mixed_posterior.sample(seed=3)))
+    rng = np.random.default_rng(3)
+    np.testing.assert_array_equal(first, factors(mixed_posterior.sample(rng=rng)))
+    # The generator has advanced, so its next draw is a different substrate.
+    assert not np.array_equal(first, factors(mixed_posterior.sample(rng=rng)))
+    assert not np.array_equal(first, factors(mixed_posterior.sample(seed=4)))
+
+
+def test_dirichlet_draws_have_the_dirichlet_moments():
+    """Mean ``α / α₀`` and covariance ``(diag(m) - m mᵀ) / (α₀ + 1)``."""
+    alpha = np.array([[0.5, 0.5, 0.5, 0.5], [3.5, 0.5, 1.5, 2.5], [0.5, 0.5, 12.5, 0.5]])
+    draws = _draw_dirichlet(np.random.default_rng(1), alpha, 200_000)
+    assert draws.shape == (200_000, 3, 4)
+    assert (draws >= 0).all()
+    np.testing.assert_allclose(draws.sum(axis=-1), 1.0, rtol=0, atol=1e-12)
+    total = alpha.sum(axis=1)
+    mean = alpha / total[:, None]
+    np.testing.assert_allclose(draws.mean(axis=0), mean, rtol=0, atol=0.003)
+    for row in range(3):
+        covariance = (np.diag(mean[row]) - np.outer(mean[row], mean[row])) / (
+            total[row] + 1.0
+        )
+        np.testing.assert_allclose(
+            np.cov(draws[:, row].T), covariance, rtol=0, atol=0.002
+        )
+
+
+def test_draws_stay_finite_under_a_very_small_prior():
+    """With parameters this small every drawn distribution puts all its
+    probability on one state; the draw must not divide zero by zero."""
+    data = (np.array([[0, 0]]), np.array([[0, 0]]))
+    alphabet = (3, 4)
+    posterior = estimate_substrate(
+        data, regime="perturbational", prior=1e-8, alphabet=alphabet
+    )
+    for seed in range(5):
+        for factor in _distributions(posterior.sample(seed=seed), alphabet):
+            assert np.isfinite(factor).all()
+            np.testing.assert_allclose(factor.sum(axis=-1), 1.0, rtol=0, atol=1e-12)
+            assert set(np.unique(factor)) <= {0.0, 1.0}
+
+
+def test_parameter_arrays_are_read_only_copies(mixed_posterior):
+    with pytest.raises(ValueError, match="read-only"):
+        mixed_posterior.alpha[0][0, 0] = 1.0
+    binary = estimate_substrate(_binary_data(seed=5), regime="perturbational")
+    with pytest.raises(ValueError, match="read-only"):
+        binary.alpha_on[0, 0] = 1.0
+    with pytest.raises(ValueError, match="read-only"):
+        binary.alpha_off[0, 0] = 1.0
+    # A posterior does not share memory with the arrays it was built from.
+    on, off = np.array(binary.alpha_on), np.array(binary.alpha_off)
+    rebuilt = SubstratePosterior(
+        on,
+        off,
+        regime=binary.regime,
+        prior=binary.prior,
+        coverage=binary.coverage,
+        node_labels=None,
+        provenance=binary.provenance,
+    )
+    on[:] = 99.0
+    assert rebuilt == binary
+
+
+# -- the Beta view and the constructor --
+
+
+@pytest.mark.parametrize("name", ["alpha_on", "alpha_off"])
+def test_beta_parameters_are_refused_for_units_with_more_states(
+    name, mixed_posterior, ternary_posterior
+):
+    with pytest.raises(
+        ValueError, match=rf"{name} is defined only when every unit is binary.*\(3, 2\)"
+    ):
+        getattr(mixed_posterior, name)
+    with pytest.raises(ValueError, match=r"\(3, 3\) states; use alpha"):
+        getattr(ternary_posterior, name)
+
+
+def _fields(posterior):
+    return {
+        "regime": posterior.regime,
+        "prior": posterior.prior,
+        "coverage": posterior.coverage,
+        "node_labels": posterior.node_labels,
+        "provenance": posterior.provenance,
+    }
+
+
+def test_substrate_posterior_takes_its_parameters_in_one_of_two_forms(
+    mixed_posterior,
+):
+    binary = estimate_substrate(_binary_data(seed=5), regime="perturbational")
+    on, off = binary.alpha_on, binary.alpha_off
+    fields = _fields(binary)
+    assert SubstratePosterior(alpha_on=on, alpha_off=off, **fields) == binary
+    assert SubstratePosterior(on, off, **fields) == binary
+    assert SubstratePosterior(alpha=binary.alpha, **fields) == binary
+    assert (
+        SubstratePosterior(alpha=mixed_posterior.alpha, **_fields(mixed_posterior))
+        == mixed_posterior
+    )
+    message = "either as alpha .* or as alpha_on and alpha_off together"
+    with pytest.raises(TypeError, match=message):
+        SubstratePosterior(**fields)
+    with pytest.raises(TypeError, match=message):
+        SubstratePosterior(alpha_on=on, **fields)
+    with pytest.raises(TypeError, match=message):
+        SubstratePosterior(alpha_off=off, **fields)
+    with pytest.raises(TypeError, match=message):
+        SubstratePosterior(alpha_on=on, alpha_off=off, alpha=binary.alpha, **fields)
+    with pytest.raises(TypeError, match=message):
+        SubstratePosterior(alpha_on=on, alpha=binary.alpha, **fields)
+
+
+@pytest.mark.parametrize(
+    ("parameters", "message"),
+    [
+        ({"alpha": [np.ones((5, 3)), np.ones((5, 2))]}, "one row per current state"),
+        ({"alpha": [np.ones((6, 3)), np.ones((4, 2))]}, "one row per current state"),
+        ({"alpha": [np.ones((1, 1))]}, "k >= 2 next states"),
+        ({"alpha": [np.ones(3), np.ones(3)]}, "k >= 2 next states"),
+        ({"alpha": []}, "at least one unit"),
+        (
+            {"alpha_on": np.ones((4, 2)), "alpha_off": np.ones((4, 3))},
+            "arrays of equal shape",
+        ),
+        ({"alpha_on": np.ones(4), "alpha_off": np.ones(4)}, "arrays of equal shape"),
+        (
+            {"alpha_on": np.ones((6, 2)), "alpha_off": np.ones((6, 2))},
+            "one row per current state",
+        ),
+    ],
+)
+def test_substrate_posterior_checks_the_shape_of_its_parameters(
+    parameters, message, mixed_posterior
+):
+    with pytest.raises(ValueError, match=message):
+        SubstratePosterior(**parameters, **_fields(mixed_posterior))
+
+
+def test_posteriors_over_different_alphabets_are_unequal():
+    trajectory = np.array([[0, 1], [1, 0], [1, 1], [0, 0], [0, 1]])
+    binary = estimate_substrate(trajectory, regime="observational")
+    ternary = estimate_substrate(trajectory, regime="observational", alphabet=3)
+    mixed = estimate_substrate(trajectory, regime="observational", alphabet=(2, 3))
+    assert binary != ternary
+    assert binary != mixed
+    assert ternary != mixed
+    assert ternary == estimate_substrate(trajectory, regime="observational", alphabet=3)
+    assert ternary != estimate_substrate(
+        trajectory, regime="observational", alphabet=3, prior=0.25
+    )
+    assert ternary.coverage != binary.coverage
+
+
+# -- edge_probability --
+
+
+def test_edge_probability_finds_which_ternary_units_depend_on_which(
+    ternary_posterior, mixed_posterior
+):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        ternary = ternary_posterior.edge_probability(
+            n_samples=200, seed=5, threshold=0.2
+        )
+        mixed = mixed_posterior.edge_probability(n_samples=200, seed=5, threshold=0.2)
+    # Unit 0 copies unit 1 and ignores its own state; unit 1 depends on both.
+    np.testing.assert_array_equal(ternary, [[0.0, 1.0], [1.0, 1.0]])
+    # Unit 0 depends on both units; unit 1 depends on unit 0 alone.
+    np.testing.assert_array_equal(mixed, [[1.0, 1.0], [1.0, 0.0]])
+
+
+@pytest.mark.parametrize("threshold", [0.3, 0.4])
+def test_edge_probability_is_the_largest_total_variation_distance(threshold):
+    """Entry ``(a, b)`` against a direct enumeration: over all pairs of
+    states that differ in unit ``a`` alone, the largest total-variation
+    distance between unit ``b``'s drawn next-state distributions."""
+    alphabet = (3, 2, 3)
+
+    def rule(state):
+        return (state[2], int(state[0] == state[2]), (state[0] + state[1]) % 3)
+
+    factors = _noisy_factors(alphabet, rule, noise=0.6)
+    posterior = estimate_substrate(
+        _trials(factors, alphabet, repeats=30, seed=6),
+        regime="perturbational",
+        alphabet=alphabet,
+    )
+    n, n_samples, seed = 3, 150, 13
+    rng = np.random.default_rng(seed)
+    draws = [_draw_dirichlet(rng, unit, n_samples) for unit in posterior.alpha]
+    states = _little_endian_states(alphabet)
+    row = {state: j for j, state in enumerate(states)}
+    expected = np.zeros((n, n))
+    for a, b in itertools.product(range(n), repeat=2):
+        largest = np.zeros(n_samples)
+        for state in states:
+            for other in range(state[a] + 1, alphabet[a]):
+                neighbour = (*state[:a], other, *state[a + 1 :])
+                difference = draws[b][:, row[state]] - draws[b][:, row[neighbour]]
+                largest = np.maximum(largest, 0.5 * np.abs(difference).sum(axis=1))
+        expected[a, b] = (largest > threshold).mean()
+    # The check is informative only where the fractions are not all 0 or 1.
+    assert ((expected > 0.05) & (expected < 0.95)).any()
+    actual = posterior.edge_probability(
+        n_samples=n_samples, seed=seed, threshold=threshold
+    )
+    np.testing.assert_array_equal(actual, expected)
+
+
+def test_edge_probability_warns_of_unobserved_states_of_ternary_units():
+    current = np.array([(0, 0), (1, 2)])
+    posterior = estimate_substrate(
+        (current, current), regime="perturbational", alphabet=3
+    )
+    with pytest.warns(PyPhiWarning, match="7 of 9 current states were never observed"):
+        posterior.edge_probability(n_samples=4, seed=1, threshold=0.2)
+
+
+# -- phi_posterior --
+
+
+@pytest.mark.parametrize("formalism", FORMALISMS)
+def test_phi_posterior_on_a_ternary_substrate(formalism, ternary_posterior):
+    state, n_samples, seed = (1, 2), 4, 2
+    result = phi_posterior(
+        ternary_posterior, state, n_samples=n_samples, seed=seed, formalism=formalism
+    )
+    assert result.config.formalism.iit.version == formalism
+    assert result.state == state
+    assert result.coverage == ternary_posterior.coverage
+    assert result.coverage.alphabet == TERNARY
+    assert result.coverage.n_states == 9
+    assert result.samples.shape == (n_samples,)
+    assert result.p_unreachable == 0.0
+    assert (result.samples > 0).all()
+    assert len(result.complex_samples) == n_samples
+    assert all(set(units) <= {0, 1} for units in result.complex_samples)
+    assert result.provenance.estimator["alphabet"] == [3, 3]
+    # Each sample is φₛ of one drawn substrate, the draws taken in order from
+    # one generator.
+    rng = np.random.default_rng(seed)
+    with presets.use(formalism):
+        expected = [
+            float(
+                pyphi.analyze(
+                    ternary_posterior.sample(rng=rng), state, compute="sia"
+                ).phi
+            )
+            for _ in range(n_samples)
+        ]
+    np.testing.assert_array_equal(result.samples, expected)
+    again = phi_posterior(
+        ternary_posterior, state, n_samples=n_samples, seed=seed, formalism=formalism
+    )
+    assert again == result
+
+
+def test_ternary_phi_draws_lie_near_the_true_value(ternary_factors, ternary_posterior):
+    """Under IIT 4.0 (2026), with 400 trials per state."""
+    state = (1, 2)
+    truth = Substrate(marginals=ternary_factors, alphabet=TERNARY)
+    with presets.use("IIT_4_0_2026"):
+        true_phi = float(pyphi.analyze(truth, state, compute="sia").phi)
+    assert true_phi == pytest.approx(0.097819, abs=1e-5)
+    result = phi_posterior(
+        ternary_posterior, state, n_samples=20, seed=2, formalism="IIT_4_0_2026"
+    )
+    assert result.p_unreachable == 0.0
+    assert np.abs(result.samples - true_phi).max() < 0.05
+    assert abs(float(result.quantiles([0.5])[0]) - true_phi) < 0.02
+
+
+def test_phi_posterior_on_a_subset_of_a_mixed_alphabet(mixed_posterior):
+    state = (2, 1)
+    whole = phi_posterior(
+        mixed_posterior, state, n_samples=3, seed=3, formalism="IIT_4_0_2023"
+    )
+    assert whole.subset is None
+    assert whole.coverage.alphabet == MIXED
+    assert (whole.samples > 0).all()
+    part = phi_posterior(
+        mixed_posterior,
+        state,
+        n_samples=3,
+        seed=3,
+        subset=("B",),
+        formalism="IIT_4_0_2023",
+    )
+    assert part.subset == (1,)
+    assert part.samples.shape == (3,)
+    assert not np.array_equal(part.samples, whole.samples)
+    with pytest.raises(TypeError, match="p_above"):
+        float(part)
+
+
+# -- validation --
+
+
+@pytest.mark.parametrize(
+    ("alphabet", "error", "message"),
+    [
+        ((3, 3, 3), ValueError, "one size per unit: got 3 sizes for 2 units"),
+        ((3,), ValueError, "one size per unit: got 1 sizes for 2 units"),
+        ((), ValueError, "one size per unit: got 0 sizes for 2 units"),
+        (1, ValueError, "at least 2 states"),
+        (0, ValueError, "at least 2 states"),
+        ((3, 1), ValueError, "at least 2 states"),
+        (2.5, TypeError, "alphabet must be an integer or a sequence of integers"),
+        ((3, 2.0), TypeError, "alphabet must be an integer or a sequence of integers"),
+        ("33", TypeError, "alphabet must be an integer or a sequence of integers"),
+    ],
+)
+def test_alphabet_must_give_one_size_of_at_least_two_per_unit(alphabet, error, message):
+    data = (np.zeros((2, 2), dtype=int), np.zeros((2, 2), dtype=int))
+    with pytest.raises(error, match=message):
+        estimate_substrate(data, regime="perturbational", alphabet=alphabet)
+
+
+@pytest.mark.parametrize(
+    ("values", "alphabet", "message"),
+    [
+        # Without an alphabet every unit is binary; the message says how to
+        # declare more states.
+        ([0, 2], None, "0 or 1 when every unit is binary.*unit 1.*alphabet="),
+        ([0, 2], 2, r"unit 1 must be state indices in range\(2\)"),
+        ([0, 3], 3, r"unit 1 must be state indices in range\(3\)"),
+        ([-1, 0], 3, r"unit 0 must be state indices in range\(3\)"),
+        ([0.5, 0], 3, r"unit 0 must be state indices in range\(3\)"),
+        ([math.nan, 0], 3, r"unit 0 must be state indices in range\(3\)"),
+        # An alphabet that disagrees with the data: unit 1 is declared binary
+        # and was recorded in a third state.
+        (
+            [2, 2],
+            (3, 2),
+            r"unit 1 must be state indices in range\(2\) \(alphabet \(3, 2\)",
+        ),
+        (
+            [2, 2],
+            (2, 3),
+            r"unit 0 must be state indices in range\(2\) \(alphabet \(2, 3\)",
+        ),
+    ],
+)
+def test_data_values_must_be_state_indices_of_their_units(values, alphabet, message):
+    bad = np.array([[0, 0], values])
+    good = np.zeros_like(bad)
+    for data in ((bad, good), (good, bad), np.concatenate([good, bad])):
+        with pytest.raises(ValueError, match=message):
+            estimate_substrate(data, regime="perturbational", alphabet=alphabet)
+
+
+def test_values_within_the_alphabet_are_accepted_as_floats_and_booleans():
+    current = np.array([[0.0, 2.0], [1.0, 1.0]])
+    following = np.array([[2.0, 0.0], [1.0, 2.0]])
+    from_floats = estimate_substrate(
+        (current, following), regime="perturbational", alphabet=3
+    )
+    from_integers = estimate_substrate(
+        (current.astype(int), following.astype(int)),
+        regime="perturbational",
+        alphabet=3,
+    )
+    assert from_floats == from_integers
+    flags = np.array([[True, False], [False, True]])
+    assert estimate_substrate(
+        (flags, flags), regime="perturbational"
+    ) == estimate_substrate(
+        (flags.astype(int), flags.astype(int)), regime="perturbational"
+    )
+
+
+# -- saving --
+
+
+def test_saved_kary_substrate_posterior_equals_the_original(mixed_posterior):
+    restored = pyphi.serialize.loads(pyphi.serialize.dumps(mixed_posterior))
+    assert restored == mixed_posterior
+    assert restored.alphabet == MIXED
+    assert restored.provenance.estimator == mixed_posterior.provenance.estimator
+
+
+def test_saved_kary_phi_posterior_equals_the_original(mixed_posterior):
+    result = phi_posterior(mixed_posterior, (2, 1), n_samples=2, seed=3)
+    restored = pyphi.serialize.loads(pyphi.serialize.dumps(result))
+    assert restored == result
+    assert restored.coverage.alphabet == MIXED

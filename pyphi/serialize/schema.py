@@ -578,16 +578,21 @@ class ComplexesResultSchema(msgspec.Struct, frozen=True, tag="complexes_result")
 class CoverageReportSchema(msgspec.Struct, frozen=True, tag="coverage_report"):
     counts: bytes
     n_units: int
+    # Number of states of each unit; ``None`` when every unit is binary.
+    alphabet: tuple[int, ...] | None = None
 
 
 class SubstratePosteriorSchema(msgspec.Struct, frozen=True, tag="substrate_posterior"):
-    alpha_on: bytes
-    alpha_off: bytes
+    # An all-binary posterior is held as ``alpha_on`` and ``alpha_off``; any
+    # other as ``alpha``, one array of Dirichlet parameters per unit.
+    alpha_on: bytes | None
+    alpha_off: bytes | None
     regime: str
     prior: float
     coverage: CoverageReportSchema
     node_labels: tuple[str, ...] | None
     provenance: ProvenanceSchema
+    alpha: tuple[bytes, ...] | None = None
 
 
 class PhiPosteriorSchema(msgspec.Struct, frozen=True, tag="phi_posterior"):

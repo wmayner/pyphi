@@ -282,19 +282,20 @@ def plan_sia_shards(
     Formalisms without specified-state pins (IIT 3.0) compute their SIA over
     every partition at once, so they get a single task.
     """
+    from pyphi.cost import SYSTEM_PARTITION_UNITS
+    from pyphi.cost import estimate_analysis
+    from pyphi.cost import system_partition_stride_units
     from pyphi.formalism.base import FORMALISM_REGISTRY
 
-    scheme = config.formalism.iit.system_partition_scheme
     alphabet = system.substrate.factored_tpm.alphabet_sizes
     cells = math.prod(alphabet[u] for u in system.node_indices)
     memory = _memory_class(cells, memory_floor_bytes)
-    total = sum(
-        1
-        for _ in system_partition_types[scheme](
-            system.partition_indices, node_labels=system.node_labels
-        )
-    )
-    k = max(1, min(math.ceil(total / units_per_job), total))
+    total = estimate_analysis(
+        system.substrate, subset=system.node_indices, compute="sia"
+    ).system_partitions
+    assert total is not None
+    total_units = total * SYSTEM_PARTITION_UNITS
+    k = max(1, min(math.ceil(total_units / units_per_job), total))
     formalism = FORMALISM_REGISTRY[config.formalism.iit.version]  # pyright: ignore[reportAttributeAccessIssue]
     if not getattr(formalism, "has_state_pins", False):
         k = 1
@@ -303,7 +304,7 @@ def plan_sia_shards(
             payload_kind="partition_stride",
             mechanism=None,
             stride=(i, k),
-            units=float(total / k),
+            units=float(system_partition_stride_units(total, (i, k))),
             memory_bytes=memory,
         )
         for i in range(k)

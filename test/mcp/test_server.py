@@ -822,14 +822,19 @@ def test_describe_substrate_reports_the_pyphi_version(basic_handle):
 
 
 def test_guard_refuses_a_fully_connected_10_unit_substrate_quickly():
-    """The 9-unit partition count already exceeds the guard's counting budget,
-    so the 10-unit count is refused without enumerating any partition."""
+    """Closed-form partition counting prices the 10-unit substrate without
+    enumerating any partition, so the guard refuses immediately with the
+    exact count."""
     import time
 
     handle = srv.build_substrate(np.zeros((2**10, 10)).tolist())["handle"]
     start = time.perf_counter()
-    for compute in ("sia", "full"):
-        with pytest.raises(ValueError, match="at least 4,419,572 system partitions"):
+    expected = {
+        "sia": "40,124,922 system partitions",
+        "full": "191,188,257,054,762 mechanism-partition sweeps",
+    }
+    for compute, pattern in expected.items():
+        with pytest.raises(ValueError, match=pattern):
             srv.analyze(handle, [0] * 10, compute=compute)
     assert time.perf_counter() - start < 10
 

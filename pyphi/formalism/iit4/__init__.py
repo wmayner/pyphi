@@ -9,7 +9,10 @@ these algorithms live in :mod:`pyphi.formalism.iit4.formalism`.
 
 from __future__ import annotations
 
+import math
+import warnings
 from collections.abc import Iterable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from dataclasses import replace
 from typing import Any
@@ -51,6 +54,7 @@ from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.models.explanation import Explanation
 from pyphi.models.explanation import Finding
 from pyphi.models.explanation import NullResultReason
+from pyphi.models.explanation import RunnerUp
 from pyphi.models.explanation import binding_direction_finding
 from pyphi.models.explanation import requirement_binding_finding
 from pyphi.models.explanation import runner_up_from_candidates
@@ -74,6 +78,15 @@ from pyphi.relations import Relations
 from pyphi.relations import relations as compute_relations
 from pyphi.serializable import Serializable
 from pyphi.system import System
+
+from . import _system_mip
+
+_DEFER_PROVENANCE: ContextVar[bool] = ContextVar(
+    "pyphi_iit4_defer_provenance", default=False
+)
+"""Whether a :class:`SystemIrreducibilityAnalysis` under construction leaves
+its ``config`` and ``provenance`` unset, to be filled in by
+:func:`_attach_provenance` if it is kept."""
 
 ##############################################################################
 # Information
@@ -231,12 +244,8 @@ class SystemIrreducibilityAnalysis(
     provenance: Provenance | None = None
 
     def __post_init__(self):
-        if self.config is None:
-            from pyphi.conf import config as _global
-
-            self.config = _global.snapshot()
-        if self.provenance is None:
-            self.provenance = Provenance.capture()
+        if not _DEFER_PROVENANCE.get():
+            _attach_provenance(self)
         # Snapshot the raw signed values *before* clamping.
         if self.signed_phi is None:
             self.signed_phi = self.phi
@@ -727,6 +736,21 @@ class SystemIrreducibilityAnalysis(
         )
 
 
+def _attach_provenance(analysis: SystemIrreducibilityAnalysis) -> None:
+    """Record the configuration and environment on an analysis that lacks them.
+
+    Every analysis that a search returns carries both, including the tied
+    partitions reachable through its ``ties``. The search evaluates each
+    candidate partition without them and attaches them only to the
+    analyses it keeps, since capturing them costs as much as evaluating a
+    small partition.
+    """
+    if analysis.config is None:
+        analysis.config = config.snapshot()
+    if analysis.provenance is None:
+        analysis.provenance = Provenance.capture()
+
+
 class NullSystemIrreducibilityAnalysis(SystemIrreducibilityAnalysis):
     def __init__(self, node_indices=None, node_labels=None, **kwargs):
         from pyphi.models import NullCut
@@ -915,6 +939,7 @@ def evaluate_partition(
     system_measure: CompositeMeasure,
     directions: Iterable[Direction] | None = None,
     intrinsic_differentiation: dict | None = None,
+    capture_provenance: bool = True,
 ) -> SystemIrreducibilityAnalysis:
     """Evaluate a system-level partition and return the resulting SIA.
 
@@ -929,6 +954,10 @@ def evaluate_partition(
     not the partition; a caller evaluating many partitions of the same
     system may compute it once and pass it in to avoid rebuilding it per
     partition.
+
+    With ``capture_provenance=False`` the returned analysis has no
+    ``config`` or ``provenance``; a search that evaluates many partitions
+    attaches them to the analyses it keeps (:func:`_attach_provenance`).
     """
     directions = fallback(directions, Direction.both())
     if directions is None:
@@ -990,19 +1019,22 @@ def evaluate_partition(
     norm = normalization_factor(partition, _alphabet_sizes_unless_binary(system))
     normalized_phi = phi * norm
 
-    result = SystemIrreducibilityAnalysis(
-        phi=phi,
-        normalized_phi=normalized_phi,
-        cause=integration.get(Direction.CAUSE),
-        effect=integration.get(Direction.EFFECT),
-        partition=partition,
-        system_state=system_state,
-        current_state=system.proper_state,
-        node_indices=system.node_indices,
-        node_labels=system.node_labels,
-        intrinsic_differentiation=intrinsic_differentiation,
-    )
-    return result
+    token = _DEFER_PROVENANCE.set(not capture_provenance)
+    try:
+        return SystemIrreducibilityAnalysis(
+            phi=phi,
+            normalized_phi=normalized_phi,
+            cause=integration.get(Direction.CAUSE),
+            effect=integration.get(Direction.EFFECT),
+            partition=partition,
+            system_state=system_state,
+            current_state=system.proper_state,
+            node_indices=system.node_indices,
+            node_labels=system.node_labels,
+            intrinsic_differentiation=intrinsic_differentiation,
+        )
+    finally:
+        _DEFER_PROVENANCE.reset(token)
 
 
 def _has_no_cause_or_effect(system_state):
@@ -1174,6 +1206,7 @@ def sia(
             )
     # =========================================================================
 
+    scheme_partitions = partitions is None
     if partitions is None:
         filter_func = None
         # Edge-cut schemes can yield cuts that leave the system strongly
@@ -1226,9 +1259,38 @@ def sia(
     # Cartesian product of tied specs and selects via
     # :func:`resolve_ties.resolve_state_tie`. ``partitions`` is
     # materialized so each per-pair MIP search can iterate it
-    # independently.
-    if not isinstance(partitions, (list, tuple)):
-        partitions = list(partitions)
+    # independently. The table search enumerates the scheme's partitions
+    # itself, so they are materialized only if the general search runs.
+    use_tables = scheme_partitions and _system_mip.applicable(
+        system,
+        partition_scheme,
+        system_measure,
+        Direction.both() if directions is None else tuple(directions),
+    )
+    remaining: Any = partitions
+
+    def find_mip(pair_state: SystemStateSpecification) -> SystemIrreducibilityAnalysis:
+        nonlocal remaining
+        if use_tables:
+            found = _find_mip_from_tables(
+                system=system,
+                system_state=pair_state,
+                system_measure=system_measure,
+                directions=directions,
+            )
+            if found is not None:
+                return found
+        if not isinstance(remaining, (list, tuple)):
+            remaining = list(remaining)
+        return _find_mip_for_fixed_state(
+            system=system,
+            system_state=pair_state,
+            partitions=remaining,
+            system_measure=system_measure,
+            directions=directions,
+            parallel_kwargs=parallel_kwargs,
+            default_sia=default_sia,
+        )
 
     # A direction with no specified state (not requested, or null) contributes
     # a single ``None`` candidate so the cascade's Cartesian product ranges
@@ -1248,15 +1310,7 @@ def sia(
     )
 
     if len(cause_specs) <= 1 and len(effect_specs) <= 1:
-        mip_sia = _find_mip_for_fixed_state(
-            system=system,
-            system_state=system_state,
-            partitions=partitions,
-            system_measure=system_measure,
-            directions=directions,
-            parallel_kwargs=parallel_kwargs,
-            default_sia=default_sia,
-        )
+        mip_sia = find_mip(system_state)
         if apply_cap:
             mip_sia = _apply_ii_cap(mip_sia, _alphabet_sizes_unless_binary(system))
     else:
@@ -1268,15 +1322,7 @@ def sia(
                     c.state if c is not None else None,
                     e.state if e is not None else None,
                 )
-                pair_sia = _find_mip_for_fixed_state(
-                    system=system,
-                    system_state=forced_state,
-                    partitions=partitions,
-                    system_measure=system_measure,
-                    directions=directions,
-                    parallel_kwargs=parallel_kwargs,
-                    default_sia=default_sia,
-                )
+                pair_sia = find_mip(forced_state)
                 if apply_cap:
                     pair_sia = _apply_ii_cap(
                         pair_sia, _alphabet_sizes_unless_binary(system)
@@ -1786,6 +1832,9 @@ def _find_mip_for_fixed_state(
             "system_measure": system_measure,
             "directions": resolved_directions,
             "intrinsic_differentiation": precomputed_intrinsic_differentiation,
+            # Only the analyses that are kept record the configuration and
+            # environment; see ``_attach_provenance``.
+            "capture_provenance": False,
         },
         shortcircuit_func=(
             utils.is_falsy
@@ -1828,6 +1877,109 @@ def _find_mip_for_fixed_state(
         )
         mip_sia.partition_margin = max(0.0, gap)
     for tied_mip in ties:
+        _attach_provenance(tied_mip)
+        tied_mip.resolve_system_state()
+        tied_mip.set_ties(ties)
+    return mip_sia
+
+
+def _find_mip_from_tables(
+    *,
+    system: System,
+    system_state: SystemStateSpecification,
+    system_measure: CompositeMeasure,
+    directions: Iterable[Direction] | None,
+) -> SystemIrreducibilityAnalysis | None:
+    """Find the MIP for a given (fixed) system state from factor tables.
+
+    The counterpart of :func:`_find_mip_for_fixed_state` for systems that
+    :func:`pyphi.formalism.iit4._system_mip.applicable` accepts. The table
+    search decides which partitions are selected; each selected partition
+    is then evaluated by :func:`evaluate_partition`, so the returned
+    analysis and its ties hold the same values as the general search
+    returns.
+
+    Returns
+    -------
+    SystemIrreducibilityAnalysis or None
+        The analysis of the minimum partition, or ``None`` if the tables
+        and :func:`evaluate_partition` disagree about a selected partition,
+        in which case the caller runs the general search.
+    """
+    resolved_directions = fallback(directions, Direction.both())
+    if resolved_directions is None:
+        resolved_directions = Direction.both()
+    resolved_directions = tuple(resolved_directions)
+
+    selection = _system_mip.find_minimum_partition(
+        system,
+        {
+            direction: tuple(system_state[direction].state)
+            for direction in resolved_directions
+        },
+    )
+    if selection is None:
+        return None
+    intrinsic_differentiation = {
+        direction: intrinsic_differentiation_value(
+            direction, system, system_state[direction].state
+        )
+        for direction in resolved_directions
+    }
+    evaluated: dict[int, SystemIrreducibilityAnalysis] = {}
+
+    def evaluate(partition: Any) -> SystemIrreducibilityAnalysis:
+        if id(partition) not in evaluated:
+            evaluated[id(partition)] = evaluate_partition(
+                partition,
+                system,
+                system_state,
+                system_measure=system_measure,
+                directions=resolved_directions,
+                intrinsic_differentiation=intrinsic_differentiation,
+                capture_provenance=False,
+            )
+        return evaluated[id(partition)]
+
+    ties = tuple(evaluate(partition) for partition in selection.ties)
+    for tied, expected in zip(ties, selection.signed_phi, strict=True):
+        assert tied.signed_phi is not None
+        # numerics: exact — self-check of the tables at a fixed tolerance.
+        if not math.isclose(
+            float(tied.signed_phi), expected, rel_tol=1e-11, abs_tol=1e-11
+        ):
+            warnings.warn(
+                "The factor tables give integrated information "
+                f"{expected!r} over {tied.partition}, but evaluating the "
+                f"partition gives {float(tied.signed_phi)!r}. Searching "
+                "partitions one at a time instead; please report this.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return None
+    mip_sia = ties[0]
+    if selection.complete:
+        runner_up_key, key_is_normalized = sia_runner_up_key(
+            config.formalism.iit.sia_tie_resolution
+        )
+        if selection.runner_up is not None:
+            runner_up = evaluate(selection.runner_up)
+            mip_sia.runner_up = RunnerUp(
+                partition=runner_up.partition,
+                phi=runner_up.phi,
+                normalized_phi=runner_up.normalized_phi if key_is_normalized else None,
+                gap=float(runner_up_key(runner_up)) - float(runner_up_key(mip_sia)),
+            )
+        if selection.nearest:
+            # numerics: exact — reported margin, not a selection.
+            nearest = min(
+                float(evaluate(partition).normalized_phi)
+                for partition in selection.nearest
+            )
+            gap = nearest - float(mip_sia.normalized_phi)
+            mip_sia.partition_margin = max(0.0, gap)
+    for tied_mip in ties:
+        _attach_provenance(tied_mip)
         tied_mip.resolve_system_state()
         tied_mip.set_ties(ties)
     return mip_sia

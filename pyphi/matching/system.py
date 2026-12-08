@@ -6,10 +6,11 @@ from dataclasses import KW_ONLY
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from pyphi import utils
-
+from .matching import ExactMatchingResult
+from .matching import MatchingAnalysis
+from .perception import Perception
 from .triggered_tpm import TriggeredTPM
-from .triggered_tpm import _validate_binary_substrate
+from .triggered_tpm import _full_state
 from .triggered_tpm import _validate_sensory_interface
 from .triggered_tpm import _validate_sorted_indices
 from .triggered_tpm import build_triggered_tpm
@@ -24,8 +25,8 @@ class PerceptualSystem:
     through a sensory interface ∂S ⊆ E.
 
     Produces the fixed-lag triggered TPM and the triggered response state for
-    each stimulus (a state of the sensory interface ∂S). Only binary
-    substrates are currently supported.
+    each stimulus (a state of the sensory interface ∂S). Units may have any
+    number of states.
 
     The sensory interface is the part of the environment that has an effect
     on S over one update step, so that the next state of S depends only on
@@ -52,11 +53,10 @@ class PerceptualSystem:
     Raises
     ------
     ValueError
-        If the indices are out of range, empty, overlapping or unsorted, if
-        the substrate is not binary, or if an environment unit outside
-        ``sensory_indices`` has a connection into the system. Connections are
-        those the TPM implies, whatever the declared connectivity matrix
-        lists.
+        If the indices are out of range, empty, overlapping or unsorted, or
+        if an environment unit outside ``sensory_indices`` has a connection
+        into the system. Connections are those the TPM implies, whatever the
+        declared connectivity matrix lists.
     """
 
     substrate: Substrate
@@ -79,7 +79,6 @@ class PerceptualSystem:
                 "system_indices and sensory_indices must be disjoint; "
                 f"got overlap {sorted(system & sensory)}"
             )
-        _validate_binary_substrate(self.substrate)
         _validate_sorted_indices("system_indices", self.system_indices)
         _validate_sorted_indices("sensory_indices", self.sensory_indices)
         _validate_sensory_interface(
@@ -147,11 +146,111 @@ class PerceptualSystem:
         used; :meth:`TriggeredTPM.argmax_states` lists all of them.
         """
         ttpm = self.triggered_tpm(tau=tau, tau_clamp=tau_clamp)
-        return {
-            x: ttpm.argmax_state(x) for x in utils.all_states(len(self.sensory_indices))
-        }
+        return {x: ttpm.argmax_state(x) for x in ttpm.stimuli}
 
     def triggered_state(self, stimulus, *, tau, tau_clamp) -> tuple[int, ...]:
         """The response state (argmax system state) for a single stimulus."""
         ttpm = self.triggered_tpm(tau=tau, tau_clamp=tau_clamp)
         return ttpm.argmax_state(tuple(stimulus))
+
+    def perceptions(
+        self, *, tau, tau_clamp, formalism=None
+    ) -> dict[tuple[int, ...], Perception]:
+        """The perceptual structure each stimulus triggers.
+
+        For every stimulus x, the system's Φ-structure is unfolded in the
+        state x triggers (:meth:`triggered_state`), with the sensory
+        interface in state x and every other environment unit in state 0
+        (those units have no connection into the system).
+
+        Parameters
+        ----------
+        tau : int
+            The lag τ >= 1 at which the stimulus's effect is evaluated.
+        tau_clamp : int
+            The number of initial steps for which the sensory interface is
+            held at the stimulus; see :meth:`triggered_tpm`.
+        formalism : str, mapping, or None, optional
+            The formalism to unfold under, as for
+            :meth:`pyphi.substrate.Substrate.ces`; the configured one when
+            ``None``.
+
+        Returns
+        -------
+        dict
+            ``{stimulus: Perception}`` over all stimuli, in little-endian
+            order.
+
+        Notes
+        -----
+        One Φ-structure is unfolded per stimulus, of which there are as many
+        as the sensory interface has states.
+        """
+        ttpm = self.triggered_tpm(tau=tau, tau_clamp=tau_clamp)
+        n = len(self.substrate.node_indices)
+        result = {}
+        for stimulus in ttpm.stimuli:
+            state = _full_state(
+                self.sensory_indices,
+                self.system_indices,
+                stimulus,
+                ttpm.argmax_state(stimulus),
+                n,
+            )
+            ces = self.substrate.ces(
+                state=state, subset=self.system_indices, formalism=formalism
+            )
+            result[stimulus] = Perception(ces=ces, triggered_tpm=ttpm, stimulus=stimulus)
+        return result
+
+    def exact_matching(
+        self,
+        world_distribution,
+        *,
+        tau,
+        tau_clamp,
+        k,
+        subsequence_max=False,
+        formalism=None,
+    ) -> ExactMatchingResult:
+        """Matching M (Eq. 21) between the system and a world, without sampling.
+
+        Unfolds the structure each stimulus triggers (:meth:`perceptions`)
+        and computes the expected gap in perceptual differentiation between
+        sequences of ``k`` stimuli drawn independently from
+        ``world_distribution`` and from the uniform distribution over all
+        stimuli.
+
+        Parameters
+        ----------
+        world_distribution : Mapping[tuple[int, ...], float]
+            The probability of each stimulus in the world.
+        tau : int
+            The lag τ >= 1 at which the stimulus's effect is evaluated.
+        tau_clamp : int
+            The number of initial steps for which the sensory interface is
+            held at the stimulus; see :meth:`triggered_tpm`.
+        k : int
+            Length of each stimulus sequence.
+        subsequence_max : bool, optional
+            Whether to take the largest gap over window lengths from 2 to
+            ``k`` instead of the gap of the full sequence.
+        formalism : str, mapping, or None, optional
+            The formalism to unfold under; the configured one when ``None``.
+
+        Returns
+        -------
+        ExactMatchingResult
+            The value and the two expectations it is the difference of.
+
+        See Also
+        --------
+        pyphi.matching.MatchingAnalysis.exact_matching : The computation,
+            given the perceptual structures.
+        """
+        return MatchingAnalysis(
+            perceptions=self.perceptions(
+                tau=tau, tau_clamp=tau_clamp, formalism=formalism
+            ),
+            world_distribution=world_distribution,
+        ).exact_matching(k=k, subsequence_max=subsequence_max)

@@ -19,8 +19,10 @@ from .environment import point
 from .environment import sample
 from .environment import segment
 from .environment import superpose
+from .matching import ExactMatchingResult
 from .matching import MatchingAnalysis
 from .matching import MatchingResult
+from .matching import exact_matching
 from .perception import Perception
 from .system import PerceptualSystem
 from .triggered_tpm import TriggeredTPM
@@ -30,6 +32,7 @@ from .triggering import triggering_coefficient
 
 __all__ = [
     "Differentiation",
+    "ExactMatchingResult",
     "MatchingAnalysis",
     "MatchingResult",
     "Perception",
@@ -37,6 +40,7 @@ __all__ = [
     "TriggeredTPM",
     "TriggeringCoefficient",
     "build_triggered_tpm",
+    "exact_matching",
     "mixture",
     "noise",
     "point",

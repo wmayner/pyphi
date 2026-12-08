@@ -188,3 +188,94 @@ def test_validate_relata_empty():
 
 def test_validate_relata_nonempty():
     validate.relata([object()])
+
+
+@pytest.mark.parametrize("alphabets", [(2, 2, 2, 2), (2, 3, 2), (3, 3, 3)])
+@pytest.mark.parametrize("dense", [False, True])
+@pytest.mark.parametrize("stochastic", [False, True])
+def test_reachability_matches_all_predecessors(alphabets, dense, stochastic):
+    from itertools import product
+
+    from pyphi.core.tpm.factored import FactoredTPM
+
+    rng = np.random.default_rng(42)
+    factors = []
+    for unit, k in enumerate(alphabets):
+        shape = tuple(
+            a if dense or i in (0, unit) else 1 for i, a in enumerate(alphabets)
+        )
+        entries = np.eye(k)[rng.integers(k, size=shape)]
+        if stochastic:
+            entries = (entries + np.eye(k)[rng.integers(k, size=shape)]) / 2
+        factors.append(entries)
+    ft = FactoredTPM(factors, state_space=tuple(tuple(range(k)) for k in alphabets))
+    joint = ft.to_joint()
+    states = list(product(*(range(a) for a in alphabets)))
+    for state in states:
+        expected = any(
+            all(ft._factor_at(i, prior)[v] > 0 for i, v in enumerate(state))
+            for prior in states
+        )
+        assert validate._state_in_image(ft, state) == expected
+        assert validate._state_in_image(joint, state) == expected
+
+
+@pytest.mark.parametrize("n", [26, 40, 60])
+def test_reachability_eliminates_sparse_ring(n):
+    from time import perf_counter
+
+    from pyphi import config
+
+    # A ring of XOR gates admits exactly the even-parity outputs.
+    factors = []
+    for i in range(n):
+        shape = [2 if j in (i, (i - 1) % n) else 1 for j in range(n)]
+        shape.append(2)
+        factors.append(np.eye(2)[[[0, 1], [1, 0]]].reshape(shape))
+    identity = np.eye(n, dtype=int)
+    substrate = Substrate(marginals=factors, cm=identity | np.roll(identity, 1, axis=1))
+    with config.override(validate_system_states=True):
+        start = perf_counter()
+        System(
+            substrate, (0,) * n, subset=(0, 1, 2), background_conditioning=MARGINALIZED
+        )
+        with pytest.raises(exceptions.StateUnreachableForwardsError):
+            System(
+                substrate,
+                (1,) + (0,) * (n - 1),
+                subset=(0, 1, 2),
+                background_conditioning=MARGINALIZED,
+            )
+        assert perf_counter() - start < 0.2
+
+
+@pytest.mark.parametrize("background", [FIXED, MARGINALIZED])
+def test_positive_probability_underflow_is_reachable(background):
+    factors = [np.array([1.0, 1e-200]).reshape((1, 1, 2)) for _ in range(2)]
+    system = System(
+        Substrate(marginals=factors), (1, 1), background_conditioning=background
+    )
+    validate.state_reachable(system)
+
+
+def test_compact_factor_parent_order_and_high_unit_indices():
+    # Factors use their declared parent order, including parent IDs beyond
+    # NumPy's dimension limit. Units 1 and 69 require the same ternary input.
+    class Compact:
+        def parents(self, i):
+            return (69, 68) if i in (1, 69) else ()
+
+        def compact_factor(self, i):
+            if i in (1, 69):
+                a, b = np.indices((3, 2))
+                return np.eye(3)[(a + b) % 3]
+            return np.array([1.0, 0.0])
+
+        def factor(self, _i):
+            raise AssertionError("inflated a compact factor")
+
+    state = [0] * 70
+    state[1] = state[69] = 2
+    assert validate._state_in_image(Compact(), state)
+    state[1] = 0
+    assert not validate._state_in_image(Compact(), state)

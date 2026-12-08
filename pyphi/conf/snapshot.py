@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import fields
+from dataclasses import replace
 from typing import Any
 
 from pyphi.conf.formalism import ActualCausationConfig
@@ -33,6 +34,17 @@ class ConfigSnapshot:
     formalism: FormalismConfig
     infrastructure: InfrastructureConfig
     numerics: NumericsConfig
+
+    def without_parallelism(self) -> ConfigSnapshot:
+        """Return a worker snapshot with every parallel evaluation disabled."""
+        settings = {
+            field.name: {**getattr(self.infrastructure, field.name), "parallel": False}
+            for field in fields(self.infrastructure)
+            if field.name.startswith("parallel_") and field.name.endswith("_evaluation")
+        }
+        return replace(
+            self, infrastructure=replace(self.infrastructure, parallel=False, **settings)
+        )
 
     def diff(self, other: ConfigSnapshot) -> dict[str, tuple[Any, Any]]:
         """Return ``{dotted-path: (self_value, other_value)}`` for fields that differ.

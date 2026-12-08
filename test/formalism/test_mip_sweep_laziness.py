@@ -19,11 +19,15 @@ from pyphi.conf import presets
 from pyphi.cost import partition_sweep_count
 from pyphi.direction import Direction
 from pyphi.formalism import queries
+from pyphi.formalism.iit4 import _kernels
 
 
 @pytest.fixture
 def _iit4():
-    with config.override(**presets.iit4_2023, progress_bars=False):
+    # The properties pinned here are those of the general sweep, which the
+    # table search of ``pyphi.formalism.iit4._mechanism_mip`` replaces where
+    # it applies; that search builds no partition objects but the selected.
+    with config.override(**presets.iit4_2023, progress_bars=False), _kernels.disabled():
         yield
 
 

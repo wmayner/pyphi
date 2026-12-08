@@ -166,17 +166,13 @@ def test_forced_configuration_dispatches_to_workers(backend, monkeypatch):
             local_process.LocalMapReduce, "_run_parallel", counting_run_parallel
         )
     else:
-        map_reduce = local_thread.LocalThreadScheduler._map_reduce
+        submit = local_thread.ThreadPoolExecutor.submit
 
-        def counting_map_reduce(self, fn, items, *more, chunking, **kwargs):
-            items = list(items)
-            if len(items) >= chunking.sequential_threshold:
-                dispatched.append(len(items))
-            return map_reduce(self, fn, items, *more, chunking=chunking, **kwargs)
+        def counting_submit(self, fn, *args, **kwargs):
+            dispatched.append(1)
+            return submit(self, fn, *args, **kwargs)
 
-        monkeypatch.setattr(
-            local_thread.LocalThreadScheduler, "_map_reduce", counting_map_reduce
-        )
+        monkeypatch.setattr(local_thread.ThreadPoolExecutor, "submit", counting_submit)
 
     kwargs, state = CES_CASES["binary-52"]
     substrate = random_substrate(**kwargs)

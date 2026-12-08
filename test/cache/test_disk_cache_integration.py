@@ -190,3 +190,58 @@ def test_supplied_system_state_bypasses_the_cache(tmp_path, monkeypatch):
     assert not any(tmp_path.rglob("*")), (
         "system_state calls must not write the disk cache"
     )
+
+
+def test_progress_and_parallel_share_the_disk_entry(tmp_path, monkeypatch):
+    _fresh_cache(tmp_path, monkeypatch)
+    with config.override(**presets.iit4_2023, disk_cache_results=True):
+        system = examples.basic_system()
+        cold = system.sia(progress=False)
+        warm = system.sia(parallel=False)
+        assert warm == cold
+        assert disk._RESULT_DISK_CACHE.hits == 1
+
+
+def test_custom_scheme_replacement_cannot_hit_stale_data(tmp_path, monkeypatch, caplog):
+    from pyphi import partition
+    from test.conftest import IIT_4_CONFIG
+
+    _fresh_cache(tmp_path, monkeypatch)
+    registry = partition.system_partition_types.store
+    monkeypatch.setitem(registry, "W2A", partition.directed_set_partitions)
+
+    def custom(nodes, node_labels=None):
+        yield list(partition.directed_set_partitions(nodes, node_labels=node_labels))[-1]
+
+    with (
+        IIT_4_CONFIG,
+        config.override(disk_cache_results=True, system_partition_scheme="W2A"),
+    ):
+        system = examples.iit4_2023_fig1a_system()
+        original = system.sia()
+        monkeypatch.setitem(registry, "W2A", custom)
+        assert disk.result_cache_key(system, "sia", config.snapshot()) is None
+        assert "persistent implementation ID" in caplog.text
+        replacement = system.sia()
+        assert replacement.phi != original.phi
+        with config.override(disk_cache_results=False):
+            assert system.sia() == replacement
+        monkeypatch.setattr(
+            custom, "__pyphi_cache_id__", "test:custom:v1", raising=False
+        )
+        first = disk.result_cache_key(system, "sia", config.snapshot())
+        monkeypatch.setattr(custom, "__pyphi_cache_id__", "test:custom:v2")
+        second = disk.result_cache_key(system, "sia", config.snapshot())
+        assert first and second and first != second
+        assert disk._RESULT_DISK_CACHE.get(second) is None
+
+
+def test_dirty_tree_bypass_is_visible(tmp_path, monkeypatch, caplog):
+    _fresh_cache(tmp_path, monkeypatch)
+    disk._warn_bypass.cache_clear()
+    monkeypatch.setattr(disk, "_git_info", lambda: ("head", True))
+    with config.override(disk_cache_results=True):
+        system = examples.basic_system()
+        for _ in range(2):
+            assert disk.maybe_disk_cached(system, "sia", {}, lambda: 42) == 42
+    assert caplog.text.count("modified PyPhi working tree") == 1

@@ -117,8 +117,8 @@ def test_local_thread_scheduler_basic_map_reduce():
     assert result == 11 + 21 + 31
 
 
-def test_local_thread_scheduler_does_not_apply_snapshot():
-    """Threads share parent's globals; apply must be a no-op (no overwrite)."""
+def test_local_thread_scheduler_propagates_config_override():
+    """Workers see the caller's precision while the caller keeps its override."""
     from pyphi.conf import config
     from pyphi.parallel.backends.local_thread import LocalThreadScheduler
 
@@ -241,164 +241,33 @@ def test_dask_backend_lazy_import():
 
 
 # ============================================================================
-# Snapshot-apply dedup mechanism
+# Worker configuration
 # ============================================================================
-#
-# These tests pin the worker-side dedup hook in
-# :mod:`pyphi.parallel.backends.local_process` rather than the public outcome
-# already covered by ``test_local_process_scheduler_propagates_config_override``.
-# A regression where a worker re-applies an unchanged snapshot on every task
-# would silently produce correct results but hammer the global config —
-# directly testing the dedup keeps that regression visible.
 
 
-def _patch_install_snapshot(config_obj):
-    """Wrap config.install_snapshot to count calls without mutating instance.
-
-    ``_GlobalConfig.__setattr__`` rejects unknown attribute names, so
-    ``mock.patch.object(config, ...)`` fails on cleanup. Patching the class
-    method instead is what works.
-    """
-
-    from typing import ClassVar
-
-    class _Counter:
-        calls: ClassVar[list] = []
-
-    original = type(config_obj).install_snapshot
-
-    def counting(self, snapshot):
-        _Counter.calls.append(snapshot)
-        return original(self, snapshot)
-
-    type(config_obj).install_snapshot = counting
-    return _Counter, original
-
-
-def _restore_install_snapshot(config_obj, original):
-    type(config_obj).install_snapshot = original
-
-
-def test_apply_snapshot_dedup_skips_repeated_identical_snapshot():
+def test_worker_snapshot_scoped_even_on_error():
     from pyphi.conf import config
-    from pyphi.parallel.backends import local_process
+    from pyphi.parallel.backends.local_process import _make_worker_fn
 
-    # Reset module state to simulate a fresh worker process.
-    local_process._LAST_APPLIED_SNAPSHOT_HASH = None
-    local_process._PARENT_PID = None
+    with config.override(precision=6, parallel=True):
+        snapshot = config.snapshot()
 
-    snap = config.snapshot()
-    counter, original = _patch_install_snapshot(config)
-    try:
-        local_process._apply_snapshot_if_changed(snap, hash(repr(snap)))
-        local_process._apply_snapshot_if_changed(snap, hash(repr(snap)))
-        local_process._apply_snapshot_if_changed(snap, hash(repr(snap)))
-    finally:
-        _restore_install_snapshot(config, original)
+    def worker():
+        assert config.numerics.precision == 6
+        assert config.infrastructure.parallel is False
+        config.precision = 12
+        raise LookupError("worker failed")
 
-    assert len(counter.calls) == 1
-
-
-def test_apply_snapshot_dedup_reapplies_when_snapshot_changes():
-    from pyphi.conf import config
-    from pyphi.parallel.backends import local_process
-
-    local_process._LAST_APPLIED_SNAPSHOT_HASH = None
-    local_process._PARENT_PID = None
-
-    snap1 = config.snapshot()
-    with config.override(precision=11):
-        snap2 = config.snapshot()
-
-    counter, original = _patch_install_snapshot(config)
-    try:
-        local_process._apply_snapshot_if_changed(snap1, hash(repr(snap1)))
-        local_process._apply_snapshot_if_changed(snap2, hash(repr(snap2)))  # different
-        local_process._apply_snapshot_if_changed(
-            snap1, hash(repr(snap1))
-        )  # back to snap1
-    finally:
-        _restore_install_snapshot(config, original)
-
-    assert len(counter.calls) == 3
+    wrapped = _make_worker_fn(worker, snapshot)
+    with config.override(precision=9, parallel=True):
+        with pytest.raises(LookupError, match="worker failed"):
+            wrapped()
+        assert config.numerics.precision == 9
+        assert config.infrastructure.parallel is True
 
 
-def test_apply_snapshot_skips_when_running_in_parent_pid():
-    """Threads share parent globals; the apply hook short-circuits there."""
-    import os
-
-    from pyphi.conf import config
-    from pyphi.parallel.backends import local_process
-
-    local_process._LAST_APPLIED_SNAPSHOT_HASH = None
-    # Mark the test process as the parent — exactly what LocalThreadScheduler
-    # does before dispatching.
-    local_process._PARENT_PID = os.getpid()
-
-    snap = config.snapshot()
-    counter, original = _patch_install_snapshot(config)
-    try:
-        local_process._apply_snapshot_if_changed(snap, hash(repr(snap)))
-        local_process._apply_snapshot_if_changed(snap, hash(repr(snap)))
-    finally:
-        _restore_install_snapshot(config, original)
-        local_process._PARENT_PID = None
-
-    assert len(counter.calls) == 0
-
-
-def test_thread_dispatch_restores_parent_pid_latch():
-    """A thread-backend dispatch must not permanently latch ``_PARENT_PID``.
-
-    A permanent latch would disable snapshot installs for the rest of the
-    process's life: a loky worker that runs a nested thread-backend
-    ``map_reduce`` would silently ignore every later parent snapshot.
-    """
-    import os
-
-    from pyphi.conf import config
-    from pyphi.parallel import map_reduce
-    from pyphi.parallel.backends import local_process
-
-    prev_pid = local_process._PARENT_PID
-    prev_hash = local_process._LAST_APPLIED_SNAPSHOT_HASH
-    # Simulate a fresh loky worker: no latch, no applied snapshot.
-    local_process._PARENT_PID = None
-    local_process._LAST_APPLIED_SNAPSHOT_HASH = None
-    try:
-        seen = []
-
-        def latched_pid(x):
-            seen.append(local_process._PARENT_PID)
-            return x
-
-        map_reduce(
-            latched_pid,
-            [0, 1, 2],
-            parallel=True,
-            backend="thread",
-            sequential_threshold=1,
-            progress=False,
-        )
-        # The latch is set during the dispatch and released afterwards.
-        assert seen and all(pid == os.getpid() for pid in seen)
-        assert local_process._PARENT_PID is None
-
-        # A parent snapshot arriving after the thread dispatch still installs.
-        with config.override(precision=5):
-            snap = config.snapshot()
-        with config.override(precision=13):
-            local_process._apply_snapshot_if_changed(snap, hash(repr(snap)))
-            assert config.numerics.precision == 5
-    finally:
-        local_process._PARENT_PID = prev_pid
-        local_process._LAST_APPLIED_SNAPSHOT_HASH = prev_hash
-
-
-def test_snapshot_hash_deferred_on_sequential_dispatch(monkeypatch):
-    """A workload that dispatches sequentially must not pay the config
-    snapshot repr-hash (~1 ms); the worker wrapper is built only when
-    chunks are actually submitted to the pool."""
+def test_worker_wrapper_deferred_on_sequential_dispatch(monkeypatch):
+    """Build the worker wrapper only when chunks are submitted."""
     from pyphi.parallel import map_reduce
     from pyphi.parallel.backends import local_process
 

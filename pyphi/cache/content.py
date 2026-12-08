@@ -14,18 +14,13 @@ admits new entries by evicting least recently used ones. Occupancy is measured
 in bytes rather than entries because cached repertoires vary in size by orders
 of magnitude across purview orders.
 
-Safe for concurrent use by worker threads: cached values are correct, eviction is sound,
-and no operation raises under concurrent access. The ``hits`` and ``misses`` counters are
-best-effort under free-threaded Python (exact under the GIL and under process isolation)
-— they are diagnostics, updated outside the lock. The tracked byte weight carries the
-same caveat: a hit reinserting its entry concurrently with a fingerprint eviction can
-leave the weight off by that entry, which shifts where the bound falls without affecting
-any cached value. Admission and eviction themselves are locked.
+Lookup, eviction, invalidation and byte accounting share the governor lock.
+Misses compute outside the lock. Invalidation prevents a pending computation
+from repopulating the cache with an entry from an earlier generation.
 """
 
 from __future__ import annotations
 
-import threading
 import weakref
 from collections.abc import Callable
 from typing import Any
@@ -50,11 +45,7 @@ class ContentCache:
         # registered by a later re-observation and over-decrement the
         # refcount, evicting entries that still have live carriers.
         self._finalizers: dict[int, weakref.finalize] = {}
-        # Guards the eviction and refcount bookkeeping only; the hot path
-        # (get_or_compute) is lock-free. Reentrant because a weakref finalizer
-        # (_on_death) can fire on the thread already holding the lock — e.g. a
-        # cyclic GC triggered by an allocation inside the locked region.
-        self._lock = threading.RLock()
+        self._lock = self._store.lock
         _register_policy(
             _DictCacheAdapter(
                 name=name,
@@ -82,8 +73,6 @@ class ContentCache:
     def observe(self, source: Any, fingerprint: bytes) -> None:
         """Register ``source`` as a live carrier of ``fingerprint``."""
         sid = id(source)
-        if sid in self._observed:
-            return
         with self._lock:
             if sid in self._observed:
                 return
@@ -120,36 +109,29 @@ class ContentCache:
         within the cache's byte bound once resident memory has reached the
         configured ceiling.
 
-        A hit reinserts its entry, which moves it to the recent end of the
-        backing dict's iteration order.
-
-        The hit path is lock-free; the ``hits`` and ``misses`` counters it
-        updates are best-effort under free-threaded Python.
+        Hits refresh recency under the store lock.
         """
         key = (fingerprint, args)
-        value = self._cache.pop(key, _MISSING)
-        if value is not _MISSING:
-            self._cache[key] = value
-            self.hits += 1
-            return value
-        self.misses += 1
-        result = compute()  # raises propagate; key not added on raise
-        if store:
-            self._admit(key, result)
-        return result
-
-    def _admit(self, key: tuple[bytes, tuple], value: Any) -> None:
         with self._lock:
-            self._store.admit(key, value)
+            value = self._store.lookup(key)
+            if value is not _MISSING:
+                self.hits += 1
+                return value
+            self.misses += 1
+            generation = self._store.generation
+        result = compute()
+        if store:
+            with self._lock:
+                if generation == self._store.generation:
+                    self._store.admit(key, result)
+        return result
 
     def evict(self, fingerprint: bytes) -> None:
         with self._lock:
             self._evict_locked(fingerprint)
 
     def _evict_locked(self, fingerprint: bytes) -> None:
-        # list(self._cache) is an atomic snapshot; iterate it (not the live
-        # dict) and pop, so a concurrent lock-free hit cannot raise
-        # "dictionary changed size during iteration".
+        self._store.generation += 1
         for key in list(self._cache):
             if key and key[0] == fingerprint:
                 self._store.discard(key)

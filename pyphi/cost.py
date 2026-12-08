@@ -4,9 +4,8 @@ Counts the work a :func:`pyphi.analyze` call would perform — system
 partitions swept by the system irreducibility analysis, candidate
 mechanisms, connectivity-pruned purview evaluations, and mechanism
 partitions per (mechanism, purview) pair — without computing any φ.
-Counts are produced by driving the same enumeration machinery the
-analysis uses under the active configuration, so the partition schemes,
-the connectivity, and the alphabet are all reflected exactly.
+Built-in partition counts use exact combinatorial formulas. The connectivity
+walk is budgeted and reports lower bounds when capped.
 
 Counts are turned into work units by weighting each axis by its measured
 relative cost, so a unit is the same amount of work whatever mix of
@@ -19,10 +18,15 @@ per-shard runtime target becomes a ``units_per_job`` budget.
 from __future__ import annotations
 
 import math
+import sys
 from dataclasses import dataclass
+from functools import cache
 from typing import TYPE_CHECKING
 from typing import Any
 
+import numpy as np
+
+from pyphi import connectivity
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -42,6 +46,7 @@ __all__ = [
     "runtime_seconds",
     "shard_cache_budget_bytes",
     "shard_memory_bytes",
+    "system_partition_stride_units",
     "units_for_runtime",
 ]
 
@@ -65,7 +70,10 @@ The measurement is in ``experiments/units_runtime_model``.
 SECONDS_PER_UNIT = 4.4e-5
 """CPU seconds one work unit costs on reference hardware.
 
-Calibrated against per-shard CPU time over eleven shards spanning 16- and
+The reference is the arm64 machine running CPython 3.13.13 recorded in
+``experiments/units_runtime_model/results/pair_cost_n14_r2_o3_m6_s3_seed1.json``.
+Early stopping can reduce the number of evaluated partitions below the planned
+count. Calibrated against per-shard CPU time over eleven shards spanning 16- and
 21-unit Ising substrates, both payload kinds, 0.2 M to 20 M units, 1 to 66
 distinct mechanisms packed, and cache ceilings from unlimited to fully
 binding. Cost per unit held between 41 and 51 µs across all of them; the
@@ -76,6 +84,14 @@ Hardware differs, so treat this as the reference for
 :func:`units_for_runtime` and re-derive it from a campaign's own recorded
 metrics (``CampaignTaskOutput.metrics``) when planning against a hard
 runtime deadline.
+"""
+
+SYSTEM_PARTITION_UNITS = 17
+"""Approximate mechanism work units per evaluated system partition.
+
+The fig7 system sweep took 5.07 s for 1,061 partitions on tononi-1
+(Intel Xeon Gold 6138). At 286 µs per evaluated mechanism partition on
+that host, the same-hardware ratio is about 17.
 """
 
 REPERTOIRE_FACTOR = 4
@@ -147,6 +163,20 @@ def round_memory_bytes(n: int) -> int:
     return max(1, math.ceil(n / _MEMORY_STEP_BYTES)) * _MEMORY_STEP_BYTES
 
 
+def system_partition_stride_units(total: int, stride: tuple[int, int] = (0, 1)) -> int:
+    """Estimated work units for one strided slice of a system partition sweep.
+
+    ``stride=(offset, step)`` selects the partition indices
+    ``offset, offset + step, ...`` below ``total``. Each selected partition
+    costs :data:`SYSTEM_PARTITION_UNITS` mechanism work units.
+    """
+    offset, step = stride
+    if total < 0 or not 0 <= offset < step:
+        raise ValueError("expected total >= 0 and 0 <= offset < step")
+    count = (total + step - 1 - offset) // step
+    return count * SYSTEM_PARTITION_UNITS
+
+
 def runtime_seconds(units: float) -> float:
     """Estimated CPU seconds to compute ``units`` work units.
 
@@ -163,8 +193,7 @@ def units_for_runtime(seconds: float) -> float:
 
     Pass the result to :func:`pyphi.campaign.prepare_ces` to plan shards
     against a runtime deadline rather than an abstract work count. The
-    estimate holds while a shard's caches fit its memory request; a starved
-    cache costs roughly a further 20%.
+    estimate depends on the hardware, early stopping, and cache hit rate.
 
     Examples
     --------
@@ -187,7 +216,7 @@ class _LimitReached(Exception):
 
 
 class _Counter:
-    def __init__(self, limit: int) -> None:
+    def __init__(self, limit: float) -> None:
         self.limit = limit
         self.spent = 0
 
@@ -197,178 +226,132 @@ class _Counter:
             raise _LimitReached
 
 
-# Partition counts keyed by (system partition scheme name, m,
-# system_partition_include_total). Enumerating the partitions of m
-# elements is the same regardless of substrate, so the count is memoized
-# across calls at module scope. ``system_partition_include_total`` must
-# be part of the key: it changes the count returned by ``system_partitions``
-# for m > 1 (the complete edge cut is included only when it's set), so
-# omitting it from the key would answer a query made under one setting with
-# a count memoized under the other. The default scheme's counts are seeded
-# for the default ``system_partition_include_total=False``, from direct
-# enumeration of ``system_partitions``; the seed-verification tests
-# re-enumerate them.
-_PARTITION_COUNT_MEMO: dict[tuple[str, int, bool], int] = {
-    ("DIRECTED_SET_PARTITION", 1, False): 1,
-    ("DIRECTED_SET_PARTITION", 2, False): 3,
-    ("DIRECTED_SET_PARTITION", 3, False): 22,
-    ("DIRECTED_SET_PARTITION", 4, False): 150,
-    ("DIRECTED_SET_PARTITION", 5, False): 1_061,
-    ("DIRECTED_SET_PARTITION", 6, False): 7_896,
-    ("DIRECTED_SET_PARTITION", 7, False): 61_888,
-    ("DIRECTED_SET_PARTITION", 8, False): 510_313,
-    ("DIRECTED_SET_PARTITION", 9, False): 4_419_572,
-}
+@cache
+def _stirling(n: int, k: int) -> int:
+    """Number of partitions of n labeled elements into k nonempty blocks."""
+    if n == k:
+        return 1
+    if k == 0 or k > n:
+        return 0
+    return k * _stirling(n - 1, k) + _stirling(n - 1, k - 1)
 
-# Mechanism-partition counts keyed by (mechanism partition scheme name,
-# |mechanism|, |purview|); the count depends only on the two sizes. The
-# default scheme's counts are seeded from direct enumeration of
-# ``mechanism_partitions``; the seed-verification tests re-enumerate them.
-_MECHANISM_PARTITION_COUNT_MEMO: dict[tuple[str, int, int], int] = {
-    ("JOINT_PARTITION_ALL", 1, 1): 1,
-    ("JOINT_PARTITION_ALL", 1, 2): 1,
-    ("JOINT_PARTITION_ALL", 1, 3): 1,
-    ("JOINT_PARTITION_ALL", 1, 4): 1,
-    ("JOINT_PARTITION_ALL", 1, 5): 1,
-    ("JOINT_PARTITION_ALL", 1, 6): 1,
-    ("JOINT_PARTITION_ALL", 1, 7): 1,
-    ("JOINT_PARTITION_ALL", 2, 1): 3,
-    ("JOINT_PARTITION_ALL", 2, 2): 9,
-    ("JOINT_PARTITION_ALL", 2, 3): 27,
-    ("JOINT_PARTITION_ALL", 2, 4): 81,
-    ("JOINT_PARTITION_ALL", 2, 5): 243,
-    ("JOINT_PARTITION_ALL", 2, 6): 729,
-    ("JOINT_PARTITION_ALL", 2, 7): 2_187,
-    ("JOINT_PARTITION_ALL", 3, 1): 7,
-    ("JOINT_PARTITION_ALL", 3, 2): 31,
-    ("JOINT_PARTITION_ALL", 3, 3): 121,
-    ("JOINT_PARTITION_ALL", 3, 4): 451,
-    ("JOINT_PARTITION_ALL", 3, 5): 1_657,
-    ("JOINT_PARTITION_ALL", 3, 6): 6_091,
-    ("JOINT_PARTITION_ALL", 3, 7): 22_561,
-    ("JOINT_PARTITION_ALL", 4, 1): 15,
-    ("JOINT_PARTITION_ALL", 4, 2): 93,
-    ("JOINT_PARTITION_ALL", 4, 3): 459,
-    ("JOINT_PARTITION_ALL", 4, 4): 2_085,
-    ("JOINT_PARTITION_ALL", 4, 5): 9_195,
-    ("JOINT_PARTITION_ALL", 4, 6): 40_293,
-    ("JOINT_PARTITION_ALL", 4, 7): 177_339,
-    ("JOINT_PARTITION_ALL", 5, 1): 31,
-    ("JOINT_PARTITION_ALL", 5, 2): 271,
-    ("JOINT_PARTITION_ALL", 5, 3): 1_681,
-    ("JOINT_PARTITION_ALL", 5, 4): 9_211,
-    ("JOINT_PARTITION_ALL", 5, 5): 48_001,
-    ("JOINT_PARTITION_ALL", 5, 6): 245_491,
-    ("JOINT_PARTITION_ALL", 5, 7): 1_251_001,
-    ("JOINT_PARTITION_ALL", 6, 1): 63,
-    ("JOINT_PARTITION_ALL", 6, 2): 789,
-    ("JOINT_PARTITION_ALL", 6, 3): 6_147,
-    ("JOINT_PARTITION_ALL", 6, 4): 40_341,
-    ("JOINT_PARTITION_ALL", 6, 5): 245_523,
-    ("JOINT_PARTITION_ALL", 6, 6): 1_444_149,
-    ("JOINT_PARTITION_ALL", 6, 7): 8_379_987,
-    ("JOINT_PARTITION_ALL", 7, 1): 127,
-    ("JOINT_PARTITION_ALL", 7, 2): 2_311,
-    ("JOINT_PARTITION_ALL", 7, 3): 22_681,
-    ("JOINT_PARTITION_ALL", 7, 4): 177_451,
-    ("JOINT_PARTITION_ALL", 7, 5): 1_251_097,
-    ("JOINT_PARTITION_ALL", 7, 6): 8_380_051,
-    ("JOINT_PARTITION_ALL", 7, 7): 54_762_961,
-}
+
+def _enumerated_count(partitions: Any, counter: _Counter) -> int:
+    """Budgeted fallback for an extension's partition generator."""
+    count = 0
+    for _ in partitions:
+        count += 1
+        if counter.spent >= counter.limit:
+            raise _LimitReached(lower_bound=count)
+        counter.charge(1)
+    return count
 
 
 def _partition_counts(ms) -> dict[int, int]:
-    """System-partition counts per unit count, for m up to the cap."""
+    """System partition counts for the sizes covered by the macro estimator."""
+    return {
+        m: _system_partition_count(m, _Counter(math.inf))
+        for m in ms
+        if m <= _PARTITION_COUNT_CAP
+    }
+
+
+def _system_partition_count(
+    n: int, counter: _Counter, indices: tuple[int, ...] | None = None
+) -> int:
+    """Count the active generator, including its singleton and total cuts."""
+    from pyphi import partition
     from pyphi.conf import config
-    from pyphi.partition import system_partitions
 
-    scheme = config.formalism.iit.system_partition_scheme
-    include_total = config.formalism.iit.system_partition_include_total
-    counts = {}
-    for m in ms:
-        if m > _PARTITION_COUNT_CAP:
-            continue
-        key = (scheme, m, include_total)
-        count = _PARTITION_COUNT_MEMO.get(key)
-        if count is None:
-            count = sum(1 for _ in system_partitions(tuple(range(m))))
-            _PARTITION_COUNT_MEMO[key] = count
-        counts[m] = count
-    return counts
-
-
-def _system_partition_count(m: int, counter: _Counter) -> int:
-    """Count the system partitions of ``m`` units under the active scheme.
-
-    A memoized count is free; a fresh enumeration charges the counter one
-    unit per partition, so an unmemoized (scheme, size) pair cannot exceed
-    the walk's work budget. Partition counts grow with the number of units,
-    so when the memoized count for fewer units already exceeds the remaining
-    budget, the walk stops before enumerating, with that count as a lower
-    bound.
-    """
-    from pyphi.conf import config
-    from pyphi.partition import system_partitions
-
-    scheme = config.formalism.iit.system_partition_scheme
-    include_total = config.formalism.iit.system_partition_include_total
-    key = (scheme, m, include_total)
-    count = _PARTITION_COUNT_MEMO.get(key)
-    if count is None:
-        smaller = max(
-            (
-                known
-                for (s, size, total), known in _PARTITION_COUNT_MEMO.items()
-                if s == scheme and total == include_total and size < m
-            ),
-            default=0,
+    iit = config.formalism.iit
+    scheme = partition.system_partition_types[iit.system_partition_scheme]
+    if scheme is partition.directed_set_partitions:
+        # Cross-block edges left intact form A × B for disjoint nonempty
+        # sets A, B of blocks. All empty products give the same total
+        # cross-block cut. A TotalCut additionally severs self loops.
+        return int(n == 1 or iit.system_partition_include_total) + sum(
+            _stirling(n, k) * (3**k - 2 ** (k + 1) + 2) for k in range(2, n + 1)
         )
-        if counter.spent + smaller > counter.limit:
-            raise _LimitReached(lower_bound=smaller)
-        count = 0
-        for _ in system_partitions(tuple(range(m))):
-            counter.charge(1)
-            count += 1
-        _PARTITION_COUNT_MEMO[key] = count
-    return count
+    if scheme is partition.directed_bipartitions:
+        return max(0, 2**n - 2)
+    if scheme is partition.directed_bipartitions_cut_one:
+        return 2 * n if n > 2 else max(0, 2 * n - 2)
+    if scheme is partition.directed_bipartitions_sequential:
+        return max(0, 2 * (n - 1))
+    if scheme in (partition.all_edge_cuts, partition.bidirectional_edge_cuts):
+        edges = n * (n - 1)
+        if scheme is partition.bidirectional_edge_cuts:
+            edges //= 2
+        return 1 << edges
+    return _enumerated_count(
+        partition.system_partitions(tuple(range(n)) if indices is None else indices),
+        counter,
+    )
 
 
-def _mechanism_partition_count(msize: int, psize: int, counter: _Counter) -> int:
-    """Count the mechanism partitions of a (``msize``, ``psize``) pair
-    under the active scheme, with the same budget behavior as
-    :func:`_system_partition_count`.
-    """
+@cache
+def _joint_partitions(m: int, p: int) -> int:
+    # Pair b nonempty blocks on each side. One extra marker per side
+    # collects the unmatched units. Exclude an intact mechanism paired
+    # with any nonempty purview.
+    if not m or not p:
+        return 0
+    return sum(
+        _stirling(m + 1, b + 1) * _stirling(p + 1, b + 1) * math.factorial(b)
+        for b in range(min(m, p) + 1)
+    ) - (2**p - 1)
+
+
+def _mechanism_scheme():
+    from pyphi import partition
     from pyphi.conf import config
-    from pyphi.partition import mechanism_partitions
 
-    scheme = config.formalism.iit.mechanism_partition_scheme
-    key = (scheme, msize, psize)
-    count = _MECHANISM_PARTITION_COUNT_MEMO.get(key)
-    if count is None:
-        count = 0
-        mechanism = tuple(range(msize))
-        purview = tuple(range(msize, msize + psize))
-        for _ in mechanism_partitions(mechanism, purview):
-            counter.charge(1)
-            count += 1
-        _MECHANISM_PARTITION_COUNT_MEMO[key] = count
-    return count
+    return partition.partition_types[config.formalism.iit.mechanism_partition_scheme]
+
+
+def _mechanism_formula(scheme):
+    """Size-only count for a built-in generator, if applicable."""
+    from pyphi import partition
+
+    if scheme is partition.all_joint_partitions:
+        return _joint_partitions
+    if scheme is partition.joint_bipartitions:
+        return _joint_bipartitions
+    if scheme is partition.wedge_tripartitions:
+        return _wedges
+    return None
+
+
+def _joint_bipartitions(m: int, p: int) -> int:
+    return 2 ** (m + p - 1) - 1 if m and p else 0
+
+
+def _wedges(m: int, p: int) -> int:
+    # For each strict split, assign each purview unit to either mechanism
+    # block or the third part. All units in the third part would compress
+    # to the single complete partition.
+    return (2 ** (m - 1) - 1) * (3**p - 1) + 1 if m and p else 0
+
+
+def _pair_count(scheme, formula, mechanism, purview, counter):
+    if formula is not None:
+        return formula(len(mechanism), len(purview))
+    return _enumerated_count(scheme(mechanism, purview, None), counter)
 
 
 def _fmt(value: int) -> str:
     """Format a count for display; huge counts as a power of ten."""
     if value < 10**15:
         return f"{value:,}"
-    return f"~10^{len(str(value)) - 1}"
+    return f"~10^{math.floor(math.log10(value))}"
 
 
 @dataclass(frozen=True)
 class AnalysisEstimate(Displayable, ToPandasMixin):
     """The workload of a single-system analysis, before running it.
 
-    Work axes are counted by driving the analysis's own enumeration
-    machinery under the active configuration. ``None`` marks an axis
-    outside the estimate's scope: excluded by ``compute``, not applicable
+    Work axes reflect the active partition schemes and connectivity. ``None``
+    marks an axis outside the estimate's scope: excluded by ``compute``, not applicable
     under the active configuration, or not reached before the work budget
     (``capped=True``).
 
@@ -456,8 +439,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         The weighted sum :func:`mechanism_workloads` charges — purview
         evaluations at :data:`PURVIEW_EVALUATION_UNITS` each plus every
         mechanism partition — so :func:`runtime_seconds` applies to it. The
-        system-partition axis is excluded: its cost per partition has not
-        been calibrated against this unit.
+        system-partition sweep has its own weight in :attr:`system_partition_units`.
         """
         if self.purview_evaluations is None or self.mechanism_partition_sweeps is None:
             return None
@@ -465,6 +447,13 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             PURVIEW_EVALUATION_UNITS * self.purview_evaluations
             + self.mechanism_partition_sweeps
         )
+
+    @property
+    def system_partition_units(self) -> int | None:
+        """Estimated work units for the system partition sweep."""
+        if self.system_partitions is None:
+            return None
+        return system_partition_stride_units(self.system_partitions)
 
     def _qualifier(self) -> str:
         return "≥" if self.capped else "="
@@ -547,11 +536,9 @@ def estimate_analysis(
 ) -> AnalysisEstimate:
     """Count the workload of a single-system analysis, without running it.
 
-    Drives the same enumeration machinery :func:`pyphi.analyze` would use
-    under the active configuration, or under ``formalism``: the system
-    partition scheme, the connectivity-pruned purview sets, and the mechanism
-    partition scheme. No φ is computed and no state is needed — every counted
-    quantity is state-independent.
+    Counts the system partitions, connectivity-pruned purviews, and mechanism
+    partitions considered under the active configuration or ``formalism``. Each
+    count is state-independent.
 
     Parameters
     ----------
@@ -577,10 +564,13 @@ def estimate_analysis(
         its cost is whatever the callable does; estimate the computation it
         runs instead.
     limit : int, optional
-        Work budget for the counting walk itself: purview evaluations and
-        fresh partition enumerations each cost one unit, while memoized
-        partition counts are free. A walk that exceeds the budget stops
-        immediately and reports ``capped=True``.
+        Candidate mechanisms, candidate purviews (including rejected ones),
+        and partitions enumerated by extension schemes each cost one unit.
+        Built-in partition counts and dense, unscoped counts are analytical.
+        When an unscoped connectivity walk exceeds the budget, singleton
+        mechanisms and the whole-system pair give lower bounds. The relation
+        ceiling is omitted when its integer representation alone requires more
+        than ``limit`` Python integer digits.
     scope : :class:`~pyphi.campaign.scope.CESScope`, optional
         Restrict the counted mechanisms and purviews to the scope's
         feasibility surface. Affects only the distinction axis; the
@@ -609,6 +599,17 @@ def estimate_analysis(
     >>> est.system_partitions
     22
     """
+    from pyphi.substrate import Substrate as _Substrate
+    from pyphi.system import System as _System
+
+    if not isinstance(substrate, _Substrate):
+        hint = (
+            "to estimate a System, pass its parts: pyphi.estimate_analysis("
+            "system.substrate, system.state, subset=system.node_indices)"
+            if isinstance(substrate, _System)
+            else "build one with pyphi.Substrate(tpm, cm=cm)"
+        )
+        raise TypeError(f"expected a Substrate, got {type(substrate).__name__}; {hint}")
     if callable(compute):
         raise ValueError(
             "estimate_analysis cannot price a callable compute, since its cost "
@@ -632,18 +633,29 @@ def estimate_analysis(
         return _estimate_analysis(substrate, subset, compute, limit, scope)
 
 
-def _counting_system(substrate: Substrate, subset: Any) -> Any:
-    """The system over ``subset`` that the counting walks enumerate.
+def _axis_candidates(indices, axis, counter):
+    """Charge every candidate examined, including ones excluded by a scope."""
+    from pyphi import utils
 
-    The counts do not depend on the state, so the system is built in the
-    all-zeros state without checking that state is reachable: a substrate
-    that can never reach it is still estimated.
-    """
-    from pyphi.conf import config
-    from pyphi.system import System
+    candidates = utils.powerset(
+        indices, nonempty=True, max_size=axis.order_bound() if axis else None
+    )
 
-    with config.override(validate_system_states=False):
-        return System(substrate, (0,) * substrate.size, subset=subset)
+    def charged():
+        for candidate in candidates:
+            counter.charge(1)
+            yield candidate
+
+    return axis.select(charged()) if axis else charged()
+
+
+def _purviews(substrate, indices, direction, mechanism, scope, counter):
+    axis = scope.purview_axis(direction, mechanism) if scope else None
+    for purview in _axis_candidates(indices, axis, counter):
+        if not connectivity.block_reducible(
+            substrate.cm, *direction.order(mechanism, purview)
+        ):
+            yield purview
 
 
 def _estimate_analysis(
@@ -654,18 +666,25 @@ def _estimate_analysis(
     scope: Any | None,
 ) -> AnalysisEstimate:
     """Count the workload of one analysis under the active configuration."""
-    from pyphi import utils
     from pyphi.conf import config
     from pyphi.direction import Direction
 
-    cs = _counting_system(substrate, subset)
-    indices = cs.node_indices
+    indices = (
+        substrate.node_indices
+        if subset is None
+        else substrate.node_labels.coerce_to_indices(subset)
+    )
     m = len(indices)
     alphabet = substrate.factored_tpm.alphabet_sizes
     state_space_size = 1
     for i in indices:
         state_space_size *= int(alphabet[i])
     unit_scope = scope
+    if unit_scope is not None:
+        from pyphi.campaign.scope import CESScope
+
+        if unit_scope == CESScope():
+            unit_scope = None
     scope = "full" if compute is None else compute
     version = config.formalism.iit.version
 
@@ -693,34 +712,59 @@ def _estimate_analysis(
     sweeps = None
     try:
         if counts_system_partitions:
-            system_partition_count = _system_partition_count(m, counter)
+            system_partition_count = _system_partition_count(m, counter, indices)
         if counts_distinctions:
-            mechanism_iter: Any = utils.powerset(indices, nonempty=True)
-            if unit_scope is not None:
-                mechanism_iter = unit_scope.mechanisms.select(mechanism_iter)
-            mechanisms = 0
-            purview_evaluations = 0
-            sweeps = 0
-            for mechanism in mechanism_iter:
-                mechanisms += 1
-                for direction in (Direction.CAUSE, Direction.EFFECT):
-                    if unit_scope is not None:
-                        axis = unit_scope.purview_axis(direction, mechanism)
-                        purviews = list(
-                            axis.select(
-                                cs.potential_purviews(
-                                    direction, mechanism, max_order=axis.order_bound()
-                                )
+            mechanisms = purview_evaluations = sweeps = 0
+            nsets = (1 << m) - 1
+            scheme = _mechanism_scheme()
+            formula = _mechanism_formula(scheme)
+            cm = substrate.cm[np.ix_(indices, indices)]
+            if unit_scope is None and formula is not None and cm.all():
+                # Every nonempty pair in either direction is connected.
+                mechanisms = nsets
+                purview_evaluations = 2 * nsets**2
+                sweeps = 2 * sum(
+                    math.comb(m, a) * math.comb(m, b) * formula(a, b)
+                    for a in range(1, m + 1)
+                    for b in range(1, m + 1)
+                )
+            elif (
+                unit_scope is None
+                and formula is not None
+                and nsets * (1 + 2 * nsets) > limit
+            ):
+                # The complete connectivity walk cannot fit. A singleton
+                # mechanism admits exactly the nonempty subsets of its
+                # neighbors, giving a useful lower bound without a walk.
+                mechanisms = nsets
+                for degrees in (cm.sum(axis=0), cm.sum(axis=1)):
+                    for degree in degrees:
+                        for p in range(1, int(degree) + 1):
+                            count = math.comb(int(degree), p)
+                            sweeps += count * formula(1, p)
+                            purview_evaluations += count
+                capped = m > 1 and bool(cm.any())
+                # One additional connectivity check can certify the most
+                # expensive pair in both directions. Transposing a bipartite
+                # graph preserves connectedness.
+                if capped and counter.spent < limit:
+                    counter.charge(1)
+                    if not connectivity.block_reducible(substrate.cm, indices, indices):
+                        purview_evaluations += 2
+                        sweeps += 2 * formula(m, m)
+            else:
+                for mechanism in _axis_candidates(
+                    indices, unit_scope.mechanisms if unit_scope else None, counter
+                ):
+                    mechanisms += 1
+                    for direction in (Direction.CAUSE, Direction.EFFECT):
+                        for purview in _purviews(
+                            substrate, indices, direction, mechanism, unit_scope, counter
+                        ):
+                            purview_evaluations += 1
+                            sweeps += _pair_count(
+                                scheme, formula, mechanism, purview, counter
                             )
-                        )
-                    else:
-                        purviews = cs.potential_purviews(direction, mechanism)
-                    for purview in purviews:
-                        counter.charge(1)
-                        purview_evaluations += 1
-                        sweeps += _mechanism_partition_count(
-                            len(mechanism), len(purview), counter
-                        )
     except _LimitReached as reached:
         capped = True
         if counts_system_partitions and system_partition_count is None:
@@ -741,7 +785,12 @@ def _estimate_analysis(
         if all(int(alphabet[i]) == 2 for i in indices):
             possible_distinctions = bounds.number_of_possible_distinctions(m)
             if unfolds_relations:
-                possible_relations = bounds.number_of_possible_relations(m)
+                # Writing the exact integer takes one bit per distinction.
+                # On a 40-unit substrate the result alone would need 128 GiB.
+                if possible_distinctions <= max(1, limit) * sys.int_info.bits_per_digit:
+                    possible_relations = bounds.number_of_possible_relations(m)
+                else:
+                    capped = True
 
     return AnalysisEstimate(
         n_units=m,
@@ -762,8 +811,18 @@ def _estimate_analysis(
 def partition_sweep_count(mechanism_size: int, purview_size: int) -> int:
     """Memoized mechanism-partition count for one (mechanism, purview) pair
     under the active mechanism partition scheme."""
-    counter = _Counter(2**63)
-    return _mechanism_partition_count(mechanism_size, purview_size, counter)
+    scheme = _mechanism_scheme()
+    formula = _mechanism_formula(scheme)
+    if formula is not None:
+        return formula(mechanism_size, purview_size)
+    return _enumerated_count(
+        scheme(
+            tuple(range(mechanism_size)),
+            tuple(range(mechanism_size, mechanism_size + purview_size)),
+            None,
+        ),
+        _Counter(math.inf),
+    )
 
 
 def mechanism_workloads(
@@ -800,36 +859,31 @@ def mechanism_workloads(
         If the counting walk exceeds ``limit`` — the workload is then too
         large to plan; narrow the scope or raise the limit.
     """
-    from pyphi import utils
     from pyphi.direction import Direction
 
-    cs = _counting_system(substrate, subset)
+    indices = (
+        substrate.node_indices
+        if subset is None
+        else substrate.node_labels.coerce_to_indices(subset)
+    )
     alphabet = substrate.factored_tpm.alphabet_sizes
     counter = _Counter(limit)
+    scheme = _mechanism_scheme()
+    formula = _mechanism_formula(scheme)
     workloads: dict[tuple[int, ...], MechanismWorkload] = {}
-    mechanism_iter: Any = utils.powerset(cs.node_indices, nonempty=True)
-    if scope is not None:
-        mechanism_iter = scope.mechanisms.select(mechanism_iter)
+    mechanism_iter = _axis_candidates(
+        indices, scope.mechanisms if scope else None, counter
+    )
     try:
         for mechanism in mechanism_iter:
             units = 0
             max_cells = 0
             for direction in (Direction.CAUSE, Direction.EFFECT):
-                if scope is not None:
-                    axis = scope.purview_axis(direction, mechanism)
-                    purviews = list(
-                        axis.select(
-                            cs.potential_purviews(
-                                direction, mechanism, max_order=axis.order_bound()
-                            )
-                        )
-                    )
-                else:
-                    purviews = cs.potential_purviews(direction, mechanism)
-                for purview in purviews:
-                    counter.charge(1)
-                    units += PURVIEW_EVALUATION_UNITS + _mechanism_partition_count(
-                        len(mechanism), len(purview), counter
+                for purview in _purviews(
+                    substrate, indices, direction, mechanism, scope, counter
+                ):
+                    units += PURVIEW_EVALUATION_UNITS + _pair_count(
+                        scheme, formula, mechanism, purview, counter
                     )
                     max_cells = max(max_cells, math.prod(alphabet[u] for u in purview))
             workloads[tuple(mechanism)] = MechanismWorkload(

@@ -1,7 +1,7 @@
 """Build-time map from flat field name to owning (layer, sub-namespace) path.
 
 Used by :class:`pyphi.conf._global._GlobalConfig` ``__setattr__`` and
-``__getattr__`` to route ``config.precision = 6`` to the correct frozen
+``__getattribute__`` to route ``config.precision = 6`` to the correct frozen
 layer, and by ``override(**kwargs)`` to dispatch kwargs across layers.
 
 For non-formalism layers, the sub-namespace is ``None``. For formalism,

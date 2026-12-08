@@ -35,6 +35,23 @@ _PACKAGE_ROOT = Path(__file__).resolve().parent
 
 
 @functools.cache
+def _pyphi_version() -> str:
+    """Installed distribution version for this interpreter."""
+    return importlib.metadata.version("pyphi")
+
+
+@functools.cache
+def _environment() -> tuple[str, str, str, str]:
+    """Process-stable interpreter, library and platform identifiers."""
+    return (
+        _platform.python_version(),
+        np.__version__,
+        scipy.__version__,
+        f"{_platform.system()}/{_platform.machine()}",
+    )
+
+
+@functools.cache
 def _git_info() -> tuple[str | None, bool | None]:
     """Return ``(commit_sha, is_dirty)`` for the package's working tree.
 
@@ -113,15 +130,16 @@ class Provenance:
         deterministic, directly-constructed results.
         """
         sha, dirty = _git_info()
+        python, numpy, scipy_version, platform = _environment()
         return cls(
-            pyphi_version=importlib.metadata.version("pyphi"),
+            pyphi_version=_pyphi_version(),
             git_sha=sha,
             git_dirty=dirty,
             timestamp=datetime.now(UTC).isoformat(),
-            python_version=_platform.python_version(),
-            numpy_version=np.__version__,
-            scipy_version=scipy.__version__,
-            platform=f"{_platform.system()}/{_platform.machine()}",
+            python_version=python,
+            numpy_version=numpy,
+            scipy_version=scipy_version,
+            platform=platform,
             wall_time=wall_time,
             seed=seed,
             estimator=estimator,

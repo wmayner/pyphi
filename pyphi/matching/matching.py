@@ -16,11 +16,17 @@ from pyphi import numerics
 from .differentiation import Differentiation
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from collections.abc import Mapping
 
     import pandas as pd
 
+    from ._overlap import ValueBlock
     from .perception import Perception
+
+#: Upper limit on the number of array elements one step of the expectation
+#: over sequences holds (components × stimuli × window lengths).
+_EXPECTATION_ELEMENTS = 2**21
 
 
 def _as_integer(name: str, value: Any, minimum: int) -> int:
@@ -154,6 +160,227 @@ class MatchingResult:
 
 
 @dataclass(frozen=True)
+class ExactMatchingResult:
+    """The exact value of matching (Eq. 21) for independent stimuli.
+
+    Attributes
+    ----------
+    value : float
+        Matching: ``world_differentiation`` minus ``noise_differentiation``.
+    k : int
+        The length of the stimulus sequences.
+    world_differentiation : float
+        The expected perceptual differentiation of a world sequence of the
+        reported length (``window_length``, or ``k`` for the full sequence).
+    noise_differentiation : float
+        The expected perceptual differentiation of a noise sequence of that
+        length.
+    window_length : int or None
+        The window length with the largest expected gap when the maximum was
+        taken over contiguous subsequences; ``None`` when the full sequence
+        was used.
+    gap_by_length : dict of int to float, or None
+        The expected gap for each window length from 2 to ``k`` when the
+        maximum was taken over contiguous subsequences; ``None`` when the
+        full sequence was used. ``value`` is its largest entry.
+    """
+
+    value: float
+    k: int
+    world_differentiation: float
+    noise_differentiation: float
+    window_length: int | None = None
+    gap_by_length: dict[int, float] | None = field(default=None, hash=False)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the result as a dictionary of built-in types.
+
+        The dictionary can be written with ``json.dumps``; the keys of
+        ``gap_by_length`` become strings there, as JSON requires.
+        """
+        return {
+            "value": float(self.value),
+            "k": int(self.k),
+            "world_differentiation": float(self.world_differentiation),
+            "noise_differentiation": float(self.noise_differentiation),
+            "window_length": self.window_length,
+            "gap_by_length": (
+                None if self.gap_by_length is None else dict(self.gap_by_length)
+            ),
+        }
+
+
+def _expected_largest(values, probabilities, lengths) -> np.ndarray:
+    """E[largest value among the stimuli of a sequence], one row per component.
+
+    Parameters
+    ----------
+    values : numpy.ndarray
+        ``(components, stimuli)``: the non-negative value of each component
+        for each of the listed stimuli.
+    probabilities : numpy.ndarray
+        The probability of each listed stimulus, of the shape of ``values``.
+        The remaining probability belongs to stimuli for which the
+        component's value is 0.
+    lengths : numpy.ndarray
+        The sequence lengths.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``(components, lengths)``.
+
+    Notes
+    -----
+    The largest value among L independent draws is at most v exactly when
+    every draw is, so with F the distribution function of one draw's value,
+    the expectation is the sum over the ranked values v₁ ≤ … ≤ v_n of
+    ``v_j · (F(v_j)^L − F(v_{j−1})^L)``. The difference of powers is
+    evaluated as ``F(v_j)^L · (1 − (1 − p_j / F(v_j))^L)``, with p_j the
+    probability at rank j, which loses no digits when p_j is small.
+    """
+    order = np.argsort(values, axis=1, kind="stable")
+    ranked = np.take_along_axis(values, order, axis=1)
+    mass = np.take_along_axis(probabilities, order, axis=1)
+    reached = np.cumsum(mass, axis=1)
+    elsewhere = np.maximum(1.0 - reached[:, -1:], 0.0)
+    reached = np.minimum(elsewhere + reached, 1.0)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        share = np.where(reached > 0.0, mass / reached, 0.0)
+        log_rest = np.log1p(-np.minimum(share, 1.0))
+        gained = np.power(reached[..., None], lengths) * -np.expm1(
+            log_rest[..., None] * lengths
+        )
+    return np.einsum("rc,rcn->rn", ranked, gained)
+
+
+def expected_differentiation(
+    richness, blocks: Iterable[ValueBlock], probabilities, lengths
+) -> np.ndarray:
+    """Expected perceptual differentiation of sequences of independent stimuli.
+
+    Parameters
+    ----------
+    richness : array_like of float
+        The perceptual richness of the structure each stimulus triggers: the
+        summed perception values of all its components.
+    blocks : Iterable
+        The components that two or more structures hold, as blocks
+        ``(columns, values, multiplicity)``: ``values[r, c]`` is the
+        perception value of component ``r`` in the structure of stimulus
+        ``columns[c]`` (or ``columns[r, c]``), 0 where that structure does
+        not hold it, and every row counts ``multiplicity`` times.
+    probabilities : array_like of float
+        The probability of each stimulus, or several such distributions as
+        rows.
+    lengths : array_like of int
+        The sequence lengths, each at least 1.
+
+    Returns
+    -------
+    numpy.ndarray
+        The expectation for each length; with several distributions, one row
+        per distribution.
+
+    Notes
+    -----
+    The perceptual differentiation of a sequence (Eq. 19) is the sum over
+    components of the largest perception value among the structures its
+    stimuli trigger, so it depends on the sequence only through the set of
+    stimuli that occur, and its expectation is a sum over components. A
+    component that one structure alone holds contributes its value times the
+    probability that the structure's stimulus s occurs in a sequence of
+    length L, 1 − (1 − π_s)^L;
+    summed over a structure's components that is its richness less the
+    values of its shared components. A shared component contributes the
+    expectation of the largest of its values among L draws
+    (:func:`_expected_largest`). The cost does not grow with the number of
+    sequences, m^L for m stimuli.
+    """
+    richness = np.asarray(richness, dtype=float)
+    lengths = np.asarray(lengths, dtype=float).reshape(-1)
+    probabilities = np.asarray(probabilities, dtype=float)
+    distributions = np.atleast_2d(probabilities)
+    with np.errstate(divide="ignore"):
+        log_absent = np.log1p(-np.minimum(distributions, 1.0))
+    # Pr(stimulus s occurs in a sequence of length L), by distribution.
+    occurs = -np.expm1(log_absent[..., None] * lengths)
+    parts: list[list[list[float]]] = [
+        [[] for _ in lengths] for _ in range(len(distributions))
+    ]
+    for which, by_length in enumerate(parts):
+        weighted = richness[:, None] * occurs[which]
+        for position, terms in enumerate(by_length):
+            terms.extend(weighted[:, position].tolist())
+
+    def add(columns, values, weights) -> None:
+        """Add what a set of components contributes beyond the richness terms."""
+        step = max(1, _EXPECTATION_ELEMENTS // max(values.shape[1] * len(lengths), 1))
+        for first in range(0, len(values), step):
+            rows = slice(first, first + step)
+            for which, by_length in enumerate(parts):
+                # The expected largest value, less the terms already counted
+                # in the richness of each structure that holds the component.
+                excess = _expected_largest(
+                    values[rows], distributions[which][columns[rows]], lengths
+                ) - np.einsum("rc,rcn->rn", values[rows], occurs[which][columns[rows]])
+                totals = np.ascontiguousarray((weights[rows, None] * excess).T).sum(
+                    axis=1
+                )
+                for position, terms in enumerate(by_length):
+                    terms.append(float(totals[position]))
+
+    # Blocks of equal width are joined before they are evaluated: structures
+    # that share little yield many blocks of a few components each.
+    pending: dict[int, list[tuple[np.ndarray, np.ndarray, np.ndarray]]] = {}
+    waiting: dict[int, int] = {}
+
+    def flush(width: int) -> None:
+        columns, values, weights = (
+            np.concatenate(part) for part in zip(*pending.pop(width), strict=True)
+        )
+        waiting.pop(width)
+        add(columns, values, weights)
+
+    for block_columns, block_values, multiplicity in blocks:
+        values = np.asarray(block_values, dtype=float)
+        if not values.size:
+            continue
+        width = values.shape[1]
+        pending.setdefault(width, []).append(
+            (
+                np.broadcast_to(block_columns, values.shape),
+                values,
+                np.full(len(values), float(multiplicity)),
+            )
+        )
+        waiting[width] = waiting.get(width, 0) + values.size
+        if waiting[width] * len(lengths) >= _EXPECTATION_ELEMENTS:
+            flush(width)
+    for width in list(pending):
+        flush(width)
+    result = np.array([[math.fsum(terms) for terms in by_length] for by_length in parts])
+    return result if probabilities.ndim > 1 else result[0]
+
+
+def _cumulative_distribution(distribution, stimuli) -> np.ndarray:
+    """The cumulative distribution over ``stimuli`` that sequences are drawn from.
+
+    Its last value is set to 1, so the last stimulus takes whatever
+    probability rounding left over; the total was validated.
+    """
+    cumulative = np.cumsum([distribution.get(s, 0.0) for s in stimuli])
+    cumulative[-1] = 1.0
+    return cumulative
+
+
+def _sampling_probabilities(distribution, stimuli) -> np.ndarray:
+    """The probability with which each stimulus is drawn from ``distribution``."""
+    cumulative = _cumulative_distribution(distribution, stimuli)
+    return np.maximum(np.diff(cumulative, prepend=0.0), 0.0)
+
+
+@dataclass(frozen=True)
 class MatchingAnalysis:
     """Matching between a system and a world distribution over stimuli.
 
@@ -279,10 +506,8 @@ class MatchingAnalysis:
             )
         rng = np.random.default_rng(seed)
         stimuli = sorted(self.perceptions)
-        world_cdf = np.cumsum([self.world_distribution.get(s, 0.0) for s in stimuli])
-        noise_cdf = np.cumsum(list(self.noise_distribution.values()))
-        # Guard against round-off in the final bin; the totals were validated.
-        world_cdf[-1] = noise_cdf[-1] = 1.0
+        world_cdf = _cumulative_distribution(self.world_distribution, stimuli)
+        noise_cdf = _cumulative_distribution(self.noise_distribution, stimuli)
         deviates = rng.random((n_trials, k))
         world_sequences = np.searchsorted(world_cdf, deviates, side="right")
         noise_sequences = np.searchsorted(noise_cdf, deviates, side="right")
@@ -343,3 +568,143 @@ class MatchingAnalysis:
             window_length=window_length,
             gap_by_length=gap_by_length,
         )
+
+    def exact_matching(
+        self, *, k: int, subsequence_max: bool = False
+    ) -> ExactMatchingResult:
+        """Compute matching M (Eq. 21) exactly, without sampling.
+
+        The value :meth:`matching` estimates: the expected perceptual
+        differentiation of a sequence of ``k`` stimuli drawn independently
+        from ``world_distribution``, less that of a sequence drawn from
+        ``noise_distribution``.
+
+        Parameters
+        ----------
+        k : int
+            Length of each stimulus sequence. Must be >= 1.
+        subsequence_max : bool, optional
+            If False (default), the gap is that of the full sequence. If
+            True, the gap is computed for every window length from 2 to
+            ``k`` and the largest is returned, with the winning length;
+            equal gaps resolve to the shortest length. ``k`` must then be
+            at least 2.
+
+        Returns
+        -------
+        ExactMatchingResult
+            The value and the two expectations it is the difference of.
+
+        Raises
+        ------
+        TypeError
+            If ``k`` is not an integer.
+        ValueError
+            If ``k`` is less than 1, or ``subsequence_max`` is true and
+            ``k`` is less than 2.
+
+        Notes
+        -----
+        The perceptual differentiation of a sequence depends only on the set
+        of stimuli in it, and is a sum over components of the largest
+        perception value among them, so its expectation over the m^k
+        sequences of m stimuli is a sum over components
+        (:func:`expected_differentiation`). The cost is that of one
+        perceptual differentiation of all the stimuli together, whatever the
+        sequence length: with closed-form relation summaries, the richness of
+        each structure and the relations among distinctions that two or more
+        structures share (:attr:`Differentiation.perceptual_differentiation`).
+
+        Stimuli are independent across positions, so the expected gap of a
+        window depends only on its length, and the maximum over windows of
+        Eq. 21 is a maximum over lengths. Unlike the largest of several
+        sampled estimates, it has no selection bias.
+
+        Which components of different structures are the same one is decided
+        once, among the structures of all stimuli; see
+        :class:`Differentiation`. :meth:`matching` decides it among the
+        structures of each sequence, which can differ only for φ values
+        within ``config.numerics.precision`` of one another.
+
+        The world distribution is the one :meth:`matching` draws from: the
+        last stimulus, in sorted order, takes whatever probability rounding
+        left over in the given values.
+        """
+        k = _as_integer("k", k, 1)
+        if subsequence_max and k < 2:
+            raise ValueError(
+                "subsequence_max requires k >= 2: Eq. 21 maximizes over "
+                "windows (a, b) with a < b"
+            )
+        stimuli = sorted(self.perceptions)
+        # A structure listed under several stimuli is one structure, with
+        # their summed probability.
+        unique = {id(self.perceptions[s]): self.perceptions[s] for s in stimuli}
+        structures, richness, blocks = Differentiation(
+            tuple(unique.values())
+        )._value_blocks()
+        index = {id(structure): i for i, structure in enumerate(structures)}
+        distributions = np.zeros((2, len(structures)))
+        for row, distribution in enumerate(
+            (self.world_distribution, self.noise_distribution)
+        ):
+            probabilities = _sampling_probabilities(distribution, stimuli)
+            for stimulus, probability in zip(stimuli, probabilities, strict=True):
+                distributions[row, index[id(self.perceptions[stimulus])]] += probability
+        lengths = list(range(2, k + 1)) if subsequence_max else [k]
+        world, noise = expected_differentiation(
+            richness, blocks, distributions, lengths
+        ).tolist()
+        gaps = [w - n for w, n in zip(world, noise, strict=True)]
+        window_length = None
+        gap_by_length = None
+        best = 0
+        if subsequence_max:
+            gap_by_length = dict(zip(lengths, gaps, strict=True))
+            # ``max`` returns the first maximum, here the shortest length.
+            best = max(range(len(gaps)), key=gaps.__getitem__)
+            window_length = lengths[best]
+        return ExactMatchingResult(
+            value=gaps[best],
+            k=k,
+            world_differentiation=world[best],
+            noise_differentiation=noise[best],
+            window_length=window_length,
+            gap_by_length=gap_by_length,
+        )
+
+
+def exact_matching(
+    perceptions: Mapping[tuple[int, ...], Perception],
+    world_distribution: Mapping[tuple[int, ...], float],
+    *,
+    k: int,
+    subsequence_max: bool = False,
+) -> ExactMatchingResult:
+    """Compute matching M (Eq. 21) exactly, without sampling.
+
+    Parameters
+    ----------
+    perceptions : Mapping[tuple[int, ...], Perception]
+        Maps each stimulus to the perceptual structure it triggers.
+    world_distribution : Mapping[tuple[int, ...], float]
+        The probability of each stimulus in the world.
+    k : int
+        Length of each stimulus sequence.
+    subsequence_max : bool, optional
+        Whether to take the largest gap over window lengths from 2 to ``k``
+        instead of the gap of the full sequence.
+
+    Returns
+    -------
+    ExactMatchingResult
+        The value and the two expectations it is the difference of.
+
+    See Also
+    --------
+    MatchingAnalysis.exact_matching : The method this calls, with the
+        details of the computation.
+    """
+    return MatchingAnalysis(
+        perceptions=perceptions, world_distribution=world_distribution
+    ).exact_matching(k=k, subsequence_max=subsequence_max)

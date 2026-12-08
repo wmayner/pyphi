@@ -230,3 +230,61 @@ def test_apply_boundary_conditions():
     ])
     # fmt: on
     assert np.array_equal(connectivity.apply_boundary_conditions_to_cm((1,), cm), answer)
+
+
+def _array_reducible(cm, source, target):
+    if not source or not target:
+        return True
+    edges = cm[np.ix_(source, target)]
+    if not edges.sum(0).all() or not edges.sum(1).all():
+        return True
+    return len(source) > 1 and len(target) > 1 and connectivity.block_cm(edges)
+
+
+def test_exhaustive_bipartite_graphs_through_five_by_five():
+    from itertools import combinations_with_replacement
+    from itertools import permutations
+
+    # The induced submatrix is the entire input to the old predicate.
+    # Independent row and column permutations simply relabel its vertices.
+    for ncols in range(1, 6):
+        bits = np.arange(ncols)
+        masks = range(1 << ncols)
+        column_permutations = [
+            [
+                sum(1 << order[j] for j in range(ncols) if mask & (1 << j))
+                for mask in masks
+            ]
+            for order in permutations(range(ncols))
+        ]
+        for nrows in range(1, 6):
+            seen = set()
+            for rows in combinations_with_replacement(masks, nrows):
+                if rows in seen:
+                    continue
+                seen.update(
+                    tuple(sorted(order[r] for r in rows))
+                    for order in column_permutations
+                )
+                cm = (np.array(rows)[:, None] >> bits) & 1
+                source, target = tuple(range(nrows)), tuple(range(ncols))
+                assert connectivity.block_reducible(
+                    cm, source, target
+                ) == _array_reducible(cm, source, target)
+
+
+def test_random_submatrices_and_mutations():
+    rng = np.random.default_rng(80231)
+    for n in range(1, 21):
+        for density in (0, 0.1, 0.5, 0.9, 1):
+            cm = rng.random((n, n)) < density
+            for _ in range(16):
+                source = tuple(rng.permutation(n)[: rng.integers(n + 1)])
+                target = tuple(rng.permutation(n)[: rng.integers(n + 1)])
+                assert connectivity.block_reducible(
+                    cm, source, target
+                ) == _array_reducible(cm, source, target)
+            cm[0, 0] = False
+            assert connectivity.block_reducible(cm, (0,), (0,))
+            cm[0, 0] = True
+            assert not connectivity.block_reducible(cm, (0,), (0,))

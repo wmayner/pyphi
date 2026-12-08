@@ -13,6 +13,13 @@ class _Carrier:
     """A weakref-able stand-in for a System/Substrate source object."""
 
 
+@pytest.fixture(autouse=True)
+def empty_caches():
+    from pyphi import cache as caches
+
+    caches.clear_all()
+
+
 @pytest.fixture
 def over_ceiling(monkeypatch):
     """Report resident memory as over the cache ceiling."""
@@ -181,19 +188,17 @@ def test_oversized_entry_does_not_flush_the_working_set(monkeypatch):
     assert store.evictions == 0
 
 
-def test_clear_resets_weight_and_bound(over_ceiling):
+def test_clear_resets_weight_and_evictions(under_ceiling):
     cache = ContentCache("test.clear")
     fp = b"fp"
     carrier = _Carrier()
     cache.observe(carrier, fp)
-    cache._store._budget = 10**9
     cache.get_or_compute(fp, (1,), lambda: np.zeros(4))
     assert cache.nbytes > 0
     cache.clear()
     assert cache.nbytes == 0
     assert cache.size == 0
     assert cache.evictions == 0
-    assert cache._store._budget is None
 
 
 def test_info_reports_bytes_and_evictions(under_ceiling):
@@ -275,3 +280,16 @@ def test_kernel_cache_admits_past_the_ceiling(monkeypatch):
         assert any(c.size > 0 for c in repertoire_algebra._kernel_caches.values())
     finally:
         repertoire_algebra.clear_caches()
+
+
+def test_empty_store_can_trade_with_a_full_one(monkeypatch):
+    left = ContentCache("test.donor")
+    right = ContentCache("test.newcomer")
+    monkeypatch.setattr(cache_utils, "memory_full", lambda: False)
+    _fill(left, b"old", range(20))
+    budget = left.nbytes
+    monkeypatch.setattr(cache_utils, "memory_full", lambda: True)
+    _fill(right, b"new", range(10))
+    assert right.size == left.size == 10
+    assert left.nbytes + right.nbytes == budget
+    assert left.evictions == 10

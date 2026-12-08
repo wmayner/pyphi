@@ -8,9 +8,10 @@ import pytest
 import pyphi
 from pyphi import examples
 from pyphi.conf import presets
-from pyphi.cost import _MECHANISM_PARTITION_COUNT_MEMO
-from pyphi.cost import _PARTITION_COUNT_MEMO
+from pyphi.cost import _Counter
+from pyphi.cost import _system_partition_count
 from pyphi.cost import estimate_analysis
+from pyphi.cost import partition_sweep_count
 from pyphi.partition import mechanism_partitions
 from pyphi.partition import system_partitions
 from test.conftest import IIT_3_CONFIG
@@ -26,51 +27,63 @@ def _dense3():
     return examples.basic_substrate(cm=np.ones((3, 3)))
 
 
-class TestSeeds:
-    def test_system_partition_seeds_match_enumeration(self):
-        for m in range(1, 7):
-            direct = sum(1 for _ in system_partitions(tuple(range(m))))
-            assert _PARTITION_COUNT_MEMO[("DIRECTED_SET_PARTITION", m, False)] == direct
-
-    @pytest.mark.slow
-    def test_system_partition_seeds_match_enumeration_large(self):
-        # m = 9 (240 s to enumerate) is excluded; its seed was verified by
-        # one direct enumeration of the same generator.
-        for m in (7, 8):
-            direct = sum(1 for _ in system_partitions(tuple(range(m))))
-            assert _PARTITION_COUNT_MEMO[("DIRECTED_SET_PARTITION", m, False)] == direct
-
-    def test_mechanism_partition_seeds_match_enumeration(self):
-        for a in range(1, 6):
-            for b in range(1, 6):
-                direct = sum(
-                    1
-                    for _ in mechanism_partitions(
-                        tuple(range(a)), tuple(range(a, a + b))
-                    )
-                )
-                assert (
-                    _MECHANISM_PARTITION_COUNT_MEMO[("JOINT_PARTITION_ALL", a, b)]
-                    == direct
-                )
-
-    @pytest.mark.slow
-    def test_mechanism_partition_seeds_match_enumeration_large(self):
-        # Pairs (7, 7) (218 s), (7, 6) (36 s), and (6, 7) (24 s) are
-        # excluded; those seeds were verified by one direct enumeration of
-        # the same generator.
-        pairs = [
-            (a, b)
-            for a in range(1, 8)
-            for b in range(1, 8)
-            if (a >= 6 or b >= 6) and (a, b) not in {(6, 7), (7, 6), (7, 7)}
-        ]
-        for a, b in pairs:
-            direct = sum(
-                1 for _ in mechanism_partitions(tuple(range(a)), tuple(range(a, a + b)))
+@pytest.mark.parametrize(
+    ("scheme", "max_n"),
+    [
+        ("DIRECTED_SET_PARTITION", 6),
+        ("DIRECTED_BIPARTITION", 6),
+        ("DIRECTED_BIPARTITION_CUT_ONE", 6),
+        ("DIRECTED_BIPARTITION_SEQUENTIAL", 6),
+        ("EDGE_CUT_ALL", 3),
+        ("EDGE_CUT_BIDIRECTIONAL", 5),
+    ],
+)
+def test_system_formulas_match_generator(scheme, max_n):
+    with pyphi.config.override(system_partition_scheme=scheme):
+        for n in range(1, max_n + 1):
+            assert _system_partition_count(n, _Counter(0)) == sum(
+                1 for _ in system_partitions(tuple(range(n)))
             )
-            assert (
-                _MECHANISM_PARTITION_COUNT_MEMO[("JOINT_PARTITION_ALL", a, b)] == direct
+
+
+@pytest.mark.parametrize(
+    "scheme", ["JOINT_PARTITION_ALL", "JOINT_BIPARTITION", "WEDGE_TRIPARTITION"]
+)
+def test_mechanism_formulas_match_generator(scheme):
+    with pyphi.config.override(**{"iit.mechanism_partition_scheme": scheme}):
+        for m in range(1, 7):
+            for p in range(1, 7):
+                if scheme == "JOINT_PARTITION_ALL" and m + p > 9:
+                    continue  # expensive rectangles are covered in the slow lane
+                assert partition_sweep_count(m, p) == sum(
+                    1 for _ in mechanism_partitions(tuple(range(m)), tuple(range(p)))
+                )
+
+
+@pytest.mark.slow
+def test_large_joint_formulas_match_generator():
+    for m in range(1, 7):
+        for p in range(1, 7):
+            if m + p > 9:
+                assert partition_sweep_count(m, p) == sum(
+                    1 for _ in mechanism_partitions(tuple(range(m)), tuple(range(p)))
+                )
+
+
+@pytest.mark.slow
+def test_large_system_formulas_match_generator():
+    for n in (7, 8):
+        assert _system_partition_count(n, _Counter(0)) == sum(
+            1 for _ in system_partitions(tuple(range(n)))
+        )
+
+
+@pytest.mark.slow
+def test_seven_unit_mechanism_or_purview_matches_generator():
+    for small in range(1, 6):
+        for m, p in ((small, 7), (7, small)):
+            assert partition_sweep_count(m, p) == sum(
+                1 for _ in mechanism_partitions(tuple(range(m)), tuple(range(p)))
             )
 
 
@@ -212,15 +225,13 @@ class TestConfigSensitivity:
 
 class TestBudget:
     def test_limit_truncates_the_walk(self):
-        est = estimate_analysis(_dense3(), limit=10)
+        est = estimate_analysis(examples.basic_substrate(), limit=10)
         assert est.capped is True
         assert est.purview_evaluations is not None
         assert est.purview_evaluations < 98
         assert est.mechanism_partition_sweeps < 1102
 
-    def test_a_smaller_count_over_budget_caps_without_enumerating(self, monkeypatch):
-        # Partition counts grow with the number of units, so the seeded
-        # 9-unit count, already over this budget, bounds the 10-unit count.
+    def test_exact_system_count_exceeds_budget_without_enumerating(self, monkeypatch):
         import pyphi.partition
 
         def refuse(*args, **kwargs):
@@ -229,14 +240,11 @@ class TestBudget:
         monkeypatch.setattr(pyphi.partition, "system_partitions", refuse)
         substrate = pyphi.Substrate(np.zeros((2**10, 10)))
         est = estimate_analysis(substrate, compute="sia", limit=1_000_000)
-        assert est.capped is True
-        assert (
-            est.system_partitions
-            == _PARTITION_COUNT_MEMO[("DIRECTED_SET_PARTITION", 9, False)]
-        )
+        assert est.capped is False
+        assert est.system_partitions == 40_124_922
 
     def test_memoized_counts_do_not_consume_budget(self):
-        # Seeded system-partition counts resolve even under a unit budget.
+        # The closed form resolves even under a unit budget.
         est = estimate_analysis(_dense3(), compute="sia", limit=1)
         assert est.system_partitions == 22
         assert est.capped is False
@@ -254,7 +262,7 @@ class TestPresentation:
         assert "AnalysisEstimate" in str(est)
 
     def test_capped_card_uses_lower_bound_qualifier(self):
-        est = estimate_analysis(_dense3(), limit=10)
+        est = estimate_analysis(examples.basic_substrate(), limit=10)
         assert "≥" in str(est)
 
 
@@ -356,44 +364,62 @@ def test_shard_memory_bytes_and_rounding():
     assert round_memory_bytes(half_gb + 1) == 2 * half_gb
 
 
-def _spy_purview_calls(monkeypatch):
-    """Record the (direction, max_order) of every purview enumeration."""
-    from pyphi.substrate import Substrate
-
-    calls: list = []
-    orig = Substrate.potential_purviews
-
-    def spy(self, direction, mechanism, max_order=None):
-        calls.append((direction, max_order))
-        return orig(self, direction, mechanism, max_order=max_order)
-
-    monkeypatch.setattr(Substrate, "potential_purviews", spy)
-    return calls
-
-
 def test_scoped_walks_bound_the_purview_enumeration(monkeypatch):
-    """A scoped purview cap reaches the enumeration itself, not just the
-    post-filter — otherwise large substrates pay the full powerset."""
+    from pyphi import connectivity
     from pyphi.campaign.scope import AxisScope
     from pyphi.campaign.scope import CESScope
     from pyphi.cost import mechanism_workloads
-    from pyphi.direction import Direction
 
+    calls = []
+    original = connectivity.block_reducible
+
+    def spy(cm, source, target):
+        calls.append((source, target))
+        return original(cm, source, target)
+
+    monkeypatch.setattr(connectivity, "block_reducible", spy)
     scope = CESScope(
+        mechanisms=AxisScope(explicit=((0, 1, 2),)),
         cause_purviews=AxisScope(max_order=2),
         effect_purviews=AxisScope(max_order=1),
     )
     substrate = _dense3()
-    calls = _spy_purview_calls(monkeypatch)
+    for walk in (mechanism_workloads, estimate_analysis):
+        calls.clear()
+        walk(substrate, scope=scope)
+        assert len(calls) == 6 + 3
+        assert all(len(a) <= 2 if len(b) == 3 else len(b) == 1 for a, b in calls)
 
-    mechanism_workloads(substrate, scope=scope)
-    assert calls
-    assert all(mo == (2 if d == Direction.CAUSE else 1) for d, mo in calls)
 
-    calls.clear()
-    estimate_analysis(substrate, compute="ces", scope=scope)
-    assert calls
-    assert all(mo == (2 if d == Direction.CAUSE else 1) for d, mo in calls)
+def test_sparse_ring_estimate_is_bounded():
+    from time import perf_counter
+
+    from test.golden.perf_fixtures import noisy_ring
+
+    ring = noisy_ring(12, seed=0)
+    started = perf_counter()
+    estimate = estimate_analysis(ring)
+    assert perf_counter() - started < 0.1
+    assert estimate.capped
+    assert estimate.system_partitions == 3_779_988_570
+    assert estimate.purview_evaluations == 2 * 12 * (2**3 - 1) + 2
+
+
+def test_system_stride_weight_uses_the_number_of_evaluated_partitions():
+    from pyphi.cost import SYSTEM_PARTITION_UNITS
+    from pyphi.cost import system_partition_stride_units
+
+    estimate = estimate_analysis(_dense3(), compute="sia")
+    assert estimate.system_partition_units == 22 * SYSTEM_PARTITION_UNITS
+    assert SYSTEM_PARTITION_UNITS > 1
+    units = [system_partition_stride_units(22, (i, 3)) for i in range(3)]
+    assert units == [
+        8 * SYSTEM_PARTITION_UNITS,
+        7 * SYSTEM_PARTITION_UNITS,
+        7 * SYSTEM_PARTITION_UNITS,
+    ]
+    assert sum(units) == estimate.system_partition_units
+    assert system_partition_stride_units(2, (2, 3)) == 0
 
 
 class TestSpecifiedStateAxis:
@@ -427,11 +453,12 @@ class TestSpecifiedStateAxis:
 
     @pytest.mark.parametrize("n", [3, 4, 5])
     def test_estimate_matches_the_evaluations_actually_performed(self, n, monkeypatch):
-        """Pin the axis against the real sweep, not against its own formula.
+        """Pin the axis against the real specified-state search.
 
-        The search performs two forward repertoire evaluations per system
-        state, plus a constant few for the selectivity repertoires; the
-        estimate is exact to that constant.
+        ``specified_state_evaluations`` counts the candidate states scored
+        across the cause and effect repertoires (``2 * state_space_size``),
+        while the closed-form forward repertoire kernels evaluate the full
+        state space in a constant number of ``effect_repertoire`` calls.
         """
         from pyphi.core import repertoire_algebra as ra
         from pyphi.formalism.iit4 import system_intrinsic_specification
@@ -449,7 +476,7 @@ class TestSpecifiedStateAxis:
 
         substrate = noisy_ring(n, seed=11)
         system = System(substrate, (0,) * n, subset=substrate.node_indices)
-        system_intrinsic_specification(
+        spec = system_intrinsic_specification(
             system,
             specification_measure=resolve_mechanism_measure(
                 pyphi.config.formalism.iit.specification_measure
@@ -459,7 +486,9 @@ class TestSpecifiedStateAxis:
         estimated = estimate_analysis(
             substrate, compute="sia"
         ).specified_state_evaluations
-        assert estimated <= len(calls) <= estimated + 4
+        scored_states = spec.cause.repertoire.size + spec.effect.repertoire.size
+        assert estimated == scored_states
+        assert len(calls) <= 4
 
 
 def test_system_partition_include_total_changes_the_count():
@@ -502,3 +531,54 @@ def test_estimate_analysis_does_not_need_the_all_zeros_state_reachable():
     assert reachable == estimate_analysis(substrate)
     assert reachable.mechanisms == 7
     assert mechanism_workloads(substrate)
+
+
+def test_rejected_purviews_consume_the_budget(monkeypatch):
+    from pyphi import connectivity
+    from pyphi.campaign.scope import AxisScope
+    from pyphi.campaign.scope import CESScope
+
+    substrate = pyphi.Substrate(np.zeros((8, 3)), cm=np.zeros((3, 3)))
+    calls = []
+    original = connectivity.block_reducible
+
+    def count(*args):
+        calls.append(1)
+        return original(*args)
+
+    monkeypatch.setattr(connectivity, "block_reducible", count)
+    estimate = estimate_analysis(
+        substrate, limit=6, scope=CESScope(mechanisms=AxisScope(max_order=1))
+    )
+    assert estimate.capped and estimate.purview_evaluations == 0
+    assert len(calls) == 5
+
+
+def test_replacing_a_builtin_generator_disables_its_formula(monkeypatch):
+    from pyphi import partition
+
+    def only_one(nodes, node_labels=None):
+        yield tuple(nodes)
+
+    def by_node(mechanism, purview, node_labels=None):
+        if mechanism == purview:
+            yield mechanism
+
+    monkeypatch.setitem(
+        partition.system_partition_types.store, "DIRECTED_SET_PARTITION", only_one
+    )
+    monkeypatch.setitem(partition.partition_types.store, "JOINT_PARTITION_ALL", by_node)
+    estimate = estimate_analysis(_dense3(), subset=(1, 2))
+    assert estimate.system_partitions == 1
+    assert estimate.mechanism_partition_sweeps == 6
+
+
+def test_relation_ceiling_respects_the_representation_budget():
+    n = 40
+    factors = [np.array([0.5, 0.5]).reshape((1,) * n + (2,))] * n
+    substrate = pyphi.Substrate(marginals=factors, cm=np.zeros((n, n), dtype=int))
+    estimate = estimate_analysis(substrate)
+    assert estimate.capped
+    assert estimate.possible_distinctions == 2**n - 1
+    assert estimate.possible_relations is None
+    assert estimate.purview_evaluations == estimate.mechanism_partition_sweeps == 0

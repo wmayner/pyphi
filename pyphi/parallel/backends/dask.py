@@ -9,7 +9,7 @@ with ``config.parallel_backend = "dask"``. The backend resolves the active
 client with :func:`distributed.get_client`.
 
 Workers receive the caller's configuration snapshot with each chunk and
-install it idempotently, so distributed results reflect the caller's
+apply it in the task context, so distributed results reflect the caller's
 configuration regardless of worker process state. Items are grouped into
 cost-balanced chunks (one future per chunk) to amortize network overhead;
 collection preserves the same determinism guarantees as the local process
@@ -34,6 +34,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from pyphi.conf import config
+from pyphi.parallel import _in_worker
 from pyphi.parallel.scheduler import ChunkingPolicy
 from pyphi.parallel.scheduler import ProgressPolicy
 from pyphi.parallel.scheduler import ShortcircuitPolicy
@@ -108,7 +109,7 @@ class DaskScheduler:
             in_worker = False
         else:
             in_worker = True
-        if in_worker:
+        if in_worker or _in_worker.get():
             materialized = [list(it) for it in (items, *more_items)]
             if not materialized[0]:
                 return reducer([])
@@ -172,7 +173,7 @@ class DaskScheduler:
                     fn, materialized, reducer, shortcircuit, map_kwargs, progress_bar
                 )
 
-            wrapped_fn = _make_worker_fn(fn, snapshot)
+            process_chunk = _make_worker_fn(_process_chunk, snapshot)
             chunks = list(
                 iter_chunks(
                     materialized,
@@ -187,9 +188,9 @@ class DaskScheduler:
             # dask's content-addressed task keys.
             futures = [
                 client.submit(
-                    _process_chunk,
+                    process_chunk,
                     chunk,
-                    wrapped_fn,
+                    fn,
                     map_kwargs,
                     shortcircuit.func,
                     pure=False,
