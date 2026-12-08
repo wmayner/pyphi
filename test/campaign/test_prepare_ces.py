@@ -555,7 +555,7 @@ def test_workloads_override_splits_a_mechanism_the_model_would_not(tmp_path):
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
         directory=directory,
-        units_per_job=200.0,
+        units_per_job=5_000.0,
         workloads=override,
     )
     manifest = json.loads((directory / "manifest.json").read_text())
