@@ -46,11 +46,11 @@ final release the version has to be given; a bare `pip install pyphi` installs
 uv pip install "pyphi>=2.0.0rc1"
 ```
 
-Optional features are available as extras: `visualize` (plotting), `caching`
-(Redis-backed caches), `emd` (earth-mover's-distance measures), `xarray`
-(labeled array export), `parquet` (parquet files, including saved sweep and
-optimization results), `cluster` (Dask-based cluster execution), and `mcp`
-(the MCP server for AI assistants). Install one or more with, e.g.:
+Optional features are available as extras: `visualize` (plotting), `emd`
+(earth-mover's-distance measures), `xarray` (labeled array export), `parquet`
+(parquet files, including saved sweep and optimization results), `cluster`
+(Dask-based cluster execution), and `mcp` (the MCP server for AI assistants).
+Install one or more with, e.g.:
 
 ```bash
 uv pip install "pyphi[visualize,emd]>=2.0.0rc1"

@@ -35,10 +35,10 @@ def enable_logging(level: str = "INFO", file: str | Path | None = None) -> None:
 
     Parameters
     ----------
-    level
+    level : str, optional
         A standard level name (``"DEBUG"``, ``"INFO"``, ``"WARNING"``,
         ``"ERROR"``, ``"CRITICAL"``). An unknown name raises ``ValueError``.
-    file
+    file : str or Path or None, optional
         A path to log to. If ``None``, logs go to stderr.
     """
     logger = logging.getLogger("pyphi")

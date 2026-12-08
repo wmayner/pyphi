@@ -97,6 +97,12 @@ def concept(
         A list of cause purviews to consider, overriding ``purviews``.
     effect_purviews : tuple[tuple[int]], optional
         A list of effect purviews to consider, overriding ``purviews``.
+    **kwargs : Any
+        Passed to :func:`pyphi.formalism.queries.distinction`. ``parallel``,
+        ``progress`` and the other keys of
+        ``config.infrastructure.parallel_purview_evaluation`` override that
+        option for the evaluation of the candidate purviews. Keywords that
+        are not options of :func:`~pyphi.parallel.map_reduce` are ignored.
 
     Returns
     -------
@@ -292,6 +298,16 @@ def evaluate_partition(
         The system without a partition applied.
     unpartitioned_ces : Distinctions
         The cause-effect structure of the unpartitioned system.
+    **kwargs : Any
+        Passed to ``_compute_distinctions``, which computes the partitioned
+        system's distinctions, with ``progress`` defaulting to ``False``.
+        These include ``purviews``, ``cause_purviews`` and
+        ``effect_purviews``, which restrict the purviews as in
+        :func:`concept`, and ``parallel``, ``progress`` and the other keys of
+        ``config.infrastructure.parallel_distinction_evaluation``, which
+        override that option for the evaluation of the mechanisms. A keyword
+        that is neither a parameter of ``_compute_distinctions`` nor an
+        option of :func:`~pyphi.parallel.map_reduce` is ignored.
 
     Returns
     -------

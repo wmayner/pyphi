@@ -289,7 +289,7 @@ def plot_repertoires(system, sia, **kwargs):
     ----------
     system : System
         The system.
-    sia : SystemIrreducibilityAnalysis or Analysis
+    sia : SystemIrreducibilityAnalysis or ~pyphi.Analysis
         Its system irreducibility analysis, whose partition is applied. A
         full analysis is accepted in its place and its ``sia`` is used.
     **kwargs

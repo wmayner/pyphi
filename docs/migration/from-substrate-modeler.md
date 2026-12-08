@@ -10,7 +10,8 @@ a person; every code block runs as shown.
 rebuild** with no runtime dependency on the old library. The 16 unit mechanisms,
 the 6 composite-combination strategies, and a per-node `create_substrate()`
 factory are all built in, and the resulting substrate's TPM matches the original library's
-`dynamic_tpm`.
+`dynamic_tpm` to within floating-point rounding (the reference TPMs in the test
+suite agree to $10^{-12}$).
 
 ---
 
@@ -44,13 +45,13 @@ The original analyzed the substrate's **`dynamic_tpm`** (present state = past
 state). PyPhi has no separate "present" and "past" — a single static
 `Substrate` *is* that dynamic TPM, with a unit's dependence on its own current
 state expressed as a self-loop. `create_substrate` reproduces the original
-`dynamic_tpm` exactly.
+`dynamic_tpm` to within floating-point rounding.
 
 Porting a script is therefore two independent jobs:
 
-1. **Construction** — build a PyPhi `Substrate` (§2–§4).
+1. **Construction** — build a PyPhi `Substrate` (§2–§5).
 2. **Downstream calls** — update the old-PyPhi calls the script makes on the
-   result (§5).
+   result (§6).
 
 ---
 
@@ -89,6 +90,9 @@ What `create_substrate` does for you:
 - **Builds the weight matrix** from each node's `inputs` and
   `params["input_weights"]` (convention `W[i, j]` = input from `i` to `j`, the
   same as the original). Inputs without weights become connectivity markers.
+  `input_weights` needs one weight per input, or `create_substrate` raises a
+  `ValueError`. An input listed with a weight of 0.0 keeps that weight and
+  still counts as a connection in the connectivity matrix.
 - **Inserts a self-loop** for state-dependent mechanisms (see §4) so the
   connectivity matrix is consistent with the unit's dependence on its own state.
 - **Binds each node's params independently** (so two nodes can use the same
@@ -102,23 +106,24 @@ What `create_substrate` does for you:
 
 Every `substrate_modeler` mechanism is now a built-in. In `create_substrate`,
 mechanism names resolve through `pyphi.substrate_generator.MECHANISMS`, which
-preserves the original library's semantics exactly.
+preserves the original library's semantics, with the two exceptions noted
+below the table.
 
 | `substrate_modeler` mechanism | `create_substrate` `"mechanism"` | params (defaults) |
 |---|---|---|
 | `sigmoid` | `"sigmoid"` | `input_weights`, `determinism` (5.0), `threshold` (0.0), `ising` (True), `floor` (0.0), `ceiling` (1.0) |
-| `resonator` | `"resonator"` | `determinism`, `threshold`, `weight_scale_mapping` (the coupling factor *g*), `input_weights`, `floor`, `ceiling` |
+| `resonator` | `"resonator"` | `determinism` and `threshold` (both required), `weight_scale_mapping` (the coupling factor *g*), `input_weights`, `floor`, `ceiling` |
 | `sor` | `"sor"` | `pattern_selection`, `ceiling`, `selectivity` (2.0) |
 | `gabor` | `"gabor"` | `preferred_states`, `ceiling`, `floor` |
 | `mismatch_corrector` | `"mismatch_corrector"` | `bias` (0.0), `floor`, `ceiling` |
-| `mismatch_pattern_detector` | `"mismatch_pattern_detector"` | `pattern_selection`, `selectivity`, `ceiling`, `floor` — see caveat below |
+| `mismatch_pattern_detector` | `"mismatch_pattern_detector"` | `pattern_selection`, `selectivity` (1.0), `ceiling`, `floor` — see caveat below |
 | `copy` | `"copy"` | `floor`, `ceiling` |
 | `and` / `or` / `xor` | `"and"` / `"or"` / `"xor"` | `floor`, `ceiling` (2-input truth tables, as in the original) |
 | `democracy` / `majority` | `"democracy"` / `"majority"` | `floor`, `ceiling` |
 | `weighted_mean` | `"weighted_mean"` | `input_weights`, `floor`, `ceiling` |
-| `modulated_sigmoid` | `"modulated_sigmoid"` | `input_weights`, `modulation`, `determinism`, `threshold`, `floor`, `ceiling` |
-| `biased_sigmoid` | `"biased_sigmoid"` | `input_weights` (last entry is the bias factor), `determinism`, `threshold` |
-| `stabilized_sigmoid` | `"stabilized_sigmoid"` | `input_weights`, `determinism`, `threshold`, `modulation` — see caveat below |
+| `modulated_sigmoid` | `"modulated_sigmoid"` | `input_weights` and `modulation` (both required), `determinism` (2.0), `threshold` (0.0), `floor`, `ceiling` |
+| `biased_sigmoid` | `"biased_sigmoid"` | `input_weights` (required; last entry is the bias factor), `determinism` (2.0), `threshold` (0.0) |
+| `stabilized_sigmoid` | `"stabilized_sigmoid"` | `input_weights`, `determinism`, `threshold`, `modulation` (all required) — see caveat below |
 
 `floor`/`ceiling` are native everywhere — no wrapper needed. `weighted_mean`
 takes its weights under `input_weights` (the original used `weights`).
@@ -189,6 +194,13 @@ node = {
 `combination_params={"steepness": 5.0, "offset": 0.5}` (the defaults reproduce
 the original).
 
+`selective` returns the sub-mechanism probability farthest from 0.5. Two
+probabilities whose distances from 0.5 agree to PyPhi's numerical precision
+are tied, and the first listed sub-mechanism wins, so the order of the
+`composite` list matters when two sub-mechanisms are equally decisive in
+opposite directions (a saturated resonator at 1 listed with a mismatch
+corrector at 0, for example).
+
 ---
 
 ## 5. Lower-level construction (uniform mechanisms, custom callables)
@@ -241,7 +253,7 @@ removed** — those operations are now methods on `System` and `Substrate`.
 | `substrate.get_network(state)` | the `Substrate` is stateless — build it once; state goes to the `System` |
 | `substrate.get_subsystem(state, nodes)` | `System(sub, state, subset=nodes)` |
 | `substrate.dynamic_tpm` | `sub.tpm` (a `FactoredTPM`; `np.asarray(sub.tpm.to_joint())[..., 1]` for the state-by-node ON-probabilities) |
-| `compute.big_phi(subsystem)` | `system.sia().phi` |
+| `compute.big_phi(subsystem)` | `system.sia().phi`: IIT 3.0's Φ under the `iit3` preset (see *IIT version* below), and $\varphi_s$ under the IIT 4.0 default |
 | `compute.ces(subsystem)` | `system.ces()` |
 | `compute.major_complex(network, state)` | `sub.maximal_complex(state)` |
 | (all candidate complexes) | `sub.complexes(state)` / `sub.all_sias(state)` |
@@ -249,8 +261,8 @@ removed** — those operations are now methods on `System` and `Substrate`.
 | `subsystem.cause_repertoire(m, p)` | `system.cause_repertoire(m, p)` (same name) |
 | `subsystem.effect_repertoire(m, p)` | `system.effect_repertoire(m, p)` (same name) |
 
-Count distinctions in a cause-effect structure with `len(ces.distinctions)`
-(a `CauseEffectStructure` itself has no `len`).
+Count distinctions in a cause-effect structure with `len(ces.distinctions)`;
+`len(ces)` gives the same number.
 
 ### Matching / perception
 

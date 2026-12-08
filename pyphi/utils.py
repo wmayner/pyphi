@@ -184,9 +184,6 @@ def powerset(
     ----------
     iterable : Iterable
         The iterable of which to generate the power set.
-
-    Other Parameters
-    ----------------
     nonempty : bool
         If ``True``, do not include the empty set.
     reverse : bool

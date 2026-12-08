@@ -149,6 +149,14 @@ def grid3_substrate():
 
 @register_example
 def grid3_system():
+    """The system of all three units of
+    :func:`~pyphi.examples.grid3_substrate`, in state (0, 0, 0).
+
+    Returns
+    -------
+    System
+        Units A, B and C, all off.
+    """
     return System(grid3_substrate(), state=(0, 0, 0), subset=(0, 1, 2))
 
 
@@ -207,7 +215,8 @@ def basic_system():
     return System(net, state)
 
 
-# TODO(relations): add docstring
+# The basic example under a second name. Each alias is the function it
+# names, so it has that function's docstring and returns the same object.
 pqr_substrate = basic_substrate
 pqr_system = basic_system
 
@@ -631,6 +640,14 @@ def rule110_substrate():
 
 @register_example
 def rule110_system():
+    """The system of all three units of
+    :func:`~pyphi.examples.rule110_substrate`, in state (0, 0, 0).
+
+    Returns
+    -------
+    System
+        Units A, B and C, all off.
+    """
     return System(rule110_substrate(), (0, 0, 0), subset=(0, 1, 2))
 
 
@@ -687,6 +704,14 @@ def rule154_substrate():
 
 @register_example
 def rule154_system():
+    """The system of all five units of
+    :func:`~pyphi.examples.rule154_substrate`, in state (0, 0, 0, 0, 0).
+
+    Returns
+    -------
+    System
+        Units A to E, all off.
+    """
     return System(rule154_substrate(), (0,) * 5)
 
 
@@ -1443,24 +1468,87 @@ def frog_transition(species="F3"):
 
 
 def differentiation_micro_tpm(p, epsilon):
-    # Two noisy AND gates connected to each other
+    """The TPM of two units that each depend on both units' states.
+
+    A unit is on at the next step with probability ``p`` when both units are
+    off now, and with probability ``1 − p`` when both are on. When exactly
+    one unit is on, the unit that is on stays on with probability ``p`` and
+    the unit that is off turns on with probability ``p + epsilon``. So
+    ``epsilon`` is how much the three states other than (1, 1) differ in
+    their dynamics; at ``epsilon = 0`` they are identical.
+
+    Parameters
+    ----------
+    p : float
+        The probability that a unit is on next when both units are off.
+    epsilon : float
+        The amount added to ``p`` for the unit that is off when the other
+        unit is on.
+
+    Returns
+    -------
+    np.ndarray
+        The state-by-node TPM, of shape ``(4, 2)``: one row per current state
+        in little-endian order, (0, 0), (1, 0), (0, 1), (1, 1), and one
+        column per unit, giving the probability that the unit is on next.
+        Entries above 1 are set to 1.
+
+    See Also
+    --------
+    differentiation_macro_tpm : The same dynamics seen through one macro
+        unit.
+    """
     return np.minimum(
         1, np.array([[p, p], [p, p + epsilon], [p + epsilon, p], [1 - p, 1 - p]])
     )
 
 
 def differentiation_macro_tpm(p, epsilon):
-    # Two noisy AND gates connected to each other, macroed into two states:
-    #   (1, 1) -> 1
-    #   all other states -> 0
-    # Macro row 0 is the uniform average over the three micro states in
-    # macro state 0 of P(next micro = (1,1)):
-    # (p·p + p·(p+ε) + (p+ε)·p) / 3 = p² + 2pε/3.
+    """The TPM of one macro unit over :func:`differentiation_micro_tpm`.
+
+    The macro unit is on when the micro state is (1, 1) and off in the
+    other three micro states.
+
+    Parameters
+    ----------
+    p : float
+        As in :func:`differentiation_micro_tpm`.
+    epsilon : float
+        As in :func:`differentiation_micro_tpm`.
+
+    Returns
+    -------
+    np.ndarray
+        The state-by-node TPM, of shape ``(2, 1)``: the probability that the
+        macro unit is on next, given that it is off (row 0) or on (row 1).
+        Entries above 1 are set to 1.
+
+    Notes
+    -----
+    Row 0 is the average, with equal weights, over the three micro states
+    in which the macro unit is off, of the probability that the next micro
+    state is (1, 1):
+
+    .. math::
+        \\frac{p \\cdot p + p (p + ε) + (p + ε) p}{3} = p^2 + \\frac{2 p ε}{3}.
+
+    Row 1 is the probability that both micro units stay on,
+    :math:`(1 - p)^2`.
+    """
     return np.minimum(1, np.array([[p * p + 2 * p * epsilon / 3], [(1 - p) * (1 - p)]]))
 
 
 @register_example
 def differentiation_micro_1_system():
+    """The two-unit system of :func:`differentiation_micro_tpm` with
+    ``p = 0.9`` and ``epsilon = 0.01``, in state (0, 0).
+
+    Returns
+    -------
+    System
+        Both units of the substrate, both off. The units have the default
+        labels ``n0`` and ``n1``.
+    """
     return System(
         substrate=Substrate(differentiation_micro_tpm(0.9, 0.01)),
         state=(0, 0),
@@ -1495,9 +1583,10 @@ def iit4_2023_fig1a_substrate():
 
     In the state aBC = (0, 1, 1) the paper reports φₛ = 0.04 for {A}, 0.17 for
     {A, B} (the complex), and 0.13 for {A, B, C} (Fig 1E) — the values under
-    IIT 4.0 as published in 2023. Under the intrinsic-information requirement,
-    {A} and {A, B, C} are unchanged and {A, B} gives 0.04, where the
-    requirement binds.
+    IIT 4.0 as published in 2023. Under the intrinsic-information requirement
+    (Mayner, Marshall & Tononi 2026), {A, B, C} is unchanged at 0.1339 and
+    {A, B} falls from 0.1719 to 0.0405. {A} changes in the third decimal
+    place, from 0.0396 to 0.0389, so it still rounds to the published 0.04.
     """
     # fmt: off
     weights = np.array([
@@ -1511,6 +1600,18 @@ def iit4_2023_fig1a_substrate():
 
 @register_example
 def iit4_2023_fig1a_system():
+    """All three units of :func:`~pyphi.examples.iit4_2023_fig1a_substrate`
+    in the state of the paper's figure, aBC = (0, 1, 1).
+
+    This is the candidate system {A, B, C} of Albantakis et al. (2023),
+    Fig 1E. The complex in that figure is {A, B}, which is
+    ``System(substrate, (0, 1, 1), subset=(0, 1))``.
+
+    Returns
+    -------
+    System
+        Units A, B and C, with A off and B and C on.
+    """
     return System(
         iit4_2023_fig1a_substrate(),
         state=(0, 1, 1),
@@ -1547,6 +1648,19 @@ def iit4_2023_fig6a_substrate():
 
 @register_example
 def iit4_2023_fig6a_system():
+    """All six units of :func:`~pyphi.examples.iit4_2023_fig6a_substrate`
+    (the "bottleneck" architecture of Albantakis et al. 2023, Fig 6A) in
+    the state of the figure, Abcdef = (1, 0, 0, 0, 0, 0).
+
+    The figure shows the cause-effect structures of the subsystems {A, B} and
+    {C}, which are subsets of this system: pass ``subset=`` to
+    :class:`~pyphi.system.System` to build one of them.
+
+    Returns
+    -------
+    System
+        Units A to F, with A on and the others off.
+    """
     return System(
         iit4_2023_fig6a_substrate(),
         state=(1, 0, 0, 0, 0, 0),
@@ -1580,6 +1694,19 @@ def iit4_2023_fig6b_substrate():
 
 @register_example
 def iit4_2023_fig6b_system():
+    """All six units of :func:`~pyphi.examples.iit4_2023_fig6b_substrate`
+    (the "modular" architecture of Albantakis et al. 2023, Fig 6B) in
+    the state of the figure, Abcdef = (1, 0, 0, 0, 0, 0).
+
+    The figure shows the cause-effect structures of the subsystems {A, B},
+    {C, D} and {E, F}, which are subsets of this system: pass ``subset=`` to
+    :class:`~pyphi.system.System` to build one of them.
+
+    Returns
+    -------
+    System
+        Units A to F, with A on and the others off.
+    """
     return System(
         iit4_2023_fig6b_substrate(),
         state=(1, 0, 0, 0, 0, 0),
@@ -1613,6 +1740,17 @@ def iit4_2023_fig6c_substrate():
 
 @register_example
 def iit4_2023_fig6c_system():
+    """All six units of :func:`~pyphi.examples.iit4_2023_fig6c_substrate`
+    (the "copy" architecture of Albantakis et al. 2023, Fig 6C) in
+    the state of the figure, Abcdef = (1, 0, 0, 0, 0, 0).
+
+    The figure shows the cause-effect structure of this system.
+
+    Returns
+    -------
+    System
+        Units A to F, with A on and the others off.
+    """
     return System(
         iit4_2023_fig6c_substrate(),
         state=(1, 0, 0, 0, 0, 0),
@@ -1651,6 +1789,17 @@ def iit4_2023_fig6d_substrate(k=4.0):
 
 @register_example
 def iit4_2023_fig6d_system():
+    """All six units of :func:`~pyphi.examples.iit4_2023_fig6d_substrate`
+    (the "specialized" architecture of Albantakis et al. 2023, Fig 6D) in
+    the state of the figure, Abcdef = (1, 0, 0, 0, 0, 0).
+
+    The figure shows the cause-effect structure of this system.
+
+    Returns
+    -------
+    System
+        Units A to F, with A on and the others off.
+    """
     return System(
         iit4_2023_fig6d_substrate(),
         state=(1, 0, 0, 0, 0, 0),
@@ -1686,6 +1835,19 @@ def iit4_2023_fig6e_substrate():
 
 @register_example
 def iit4_2023_fig6e_system():
+    """All six units of :func:`~pyphi.examples.iit4_2023_fig6e_substrate`
+    (the "structured" architecture of Albantakis et al. 2023, Fig 6E) in
+    the state of the figure, Abcdef = (1, 0, 0, 0, 0, 0).
+
+    The figure shows the cause-effect structures of the subsystems {C, D} and
+    {A, B, E, F}, which are subsets of this system: pass ``subset=`` to
+    :class:`~pyphi.system.System` to build one of them.
+
+    Returns
+    -------
+    System
+        Units A to F, with A on and the others off.
+    """
     return System(
         iit4_2023_fig6e_substrate(),
         state=(1, 0, 0, 0, 0, 0),
@@ -1723,6 +1885,17 @@ def iit4_2023_fig7_substrate():
 
 @register_example
 def iit4_2023_fig7_system():
+    """All five units of :func:`~pyphi.examples.iit4_2023_fig7_substrate` in
+    the state of Albantakis et al. (2023), Fig 7A, ABcdE = (1, 1, 0, 0, 1).
+
+    The state of Fig 7B, in which E is off, is
+    ``System(substrate, (1, 1, 0, 0, 0))``.
+
+    Returns
+    -------
+    System
+        Units A to E, with A, B and E on and C and D off.
+    """
     return System(
         iit4_2023_fig7_substrate(), state=(1, 1, 0, 0, 1), subset=tuple(range(5))
     )
@@ -1746,6 +1919,19 @@ def iit4_2023_fig7_inactivated_substrate():
 
 @register_example
 def iit4_2023_fig7_inactivated_system():
+    """The four units A to D of
+    :func:`~pyphi.examples.iit4_2023_fig7_inactivated_substrate` in the state
+    of Albantakis et al. (2023), Fig 7C, ABcd.
+
+    The substrate still has five units. E is inactivated, so it is fixed off
+    and is not part of the system, and the full substrate state is
+    (1, 1, 0, 0, 0).
+
+    Returns
+    -------
+    System
+        Units A, B, C and D, with A and B on and C and D off.
+    """
     return System(
         iit4_2023_fig7_inactivated_substrate(),
         state=(1, 1, 0, 0, 0),

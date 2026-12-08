@@ -50,7 +50,34 @@ print(analysis.big_phi)  # structure integrated information, Φ ≈ 1.56
 
 The result carries the full Φ-structure — its distinctions, relations, and the
 minimum-information partition. See the
-[documentation](https://pyphi.readthedocs.io/) for a complete walkthrough.
+[documentation](https://pyphi.readthedocs.io/en/latest/) for a complete
+walkthrough.
+
+## What's new in 2.0
+
+PyPhi 2.0 is a rework of the library around IIT 4.0. Among the changes:
+
+- **Faster exact partition searches.** The minimum partition of a 10-unit
+  system is found in tens of seconds, and the cause–effect structure of a
+  6-unit system in seconds, with no approximation.
+- **Analysis across scales**: macro units, the intrinsic-unit criteria and a
+  bounded search over grains (Marshall et al., 2026).
+- **Relations without enumeration**: the number of relations, their summed φ
+  and their degree spectrum in closed form.
+- **Multi-valued units**, a compact factored TPM that stores each unit over its
+  inputs alone, actual causation, matching, and estimation of a substrate from
+  data.
+- **Results that explain, display, save and export themselves**, and an MCP
+  server for AI assistants.
+
+<p>
+  <a href="https://pyphi.readthedocs.io/en/latest/whats-new-in-2.0.html">
+    <img alt="Overview of PyPhi 2.0 in three panels: the time an exact system analysis takes against the number of units, compared with the previous release candidate; measured speedups across a set of workloads; and a summary of what the release contains." src="https://github.com/wmayner/pyphi/raw/main/docs/_static/pyphi-2.0-overview.svg" width="100%">
+  </a>
+</p>
+
+[What's new in PyPhi 2.0](https://pyphi.readthedocs.io/en/latest/whats-new-in-2.0.html)
+tours the release, with the measurements behind the figure.
 
 ## Beyond Φ
 
@@ -82,17 +109,22 @@ for IIT research:
 - **Saving and loading** — persist any result to disk (JSON or msgpack,
   gzip-compressed when the path ends in `.gz`) and reload it later.
 
-> **Release status.** The current release on PyPI is the **2.0** line, which
-> implements IIT 4.0. Upgrading from 1.x involves breaking changes; see
-> [What's new in 2.0](https://pyphi.readthedocs.io/en/stable/whats-new-in-2.0.html).
-> The **1.x** line (IIT 3.0) remains available: install `"pyphi<2"`.
+> **Release status.** PyPhi **2.0**, which implements IIT 4.0, is out as a
+> release candidate. The current release on PyPI is still **1.2** (IIT 3.0),
+> which is what a bare `pip install pyphi` installs; to get 2.0, give the
+> version as shown under [Installation](#installation). Upgrading from 1.x
+> involves breaking changes; see
+> [What's new in 2.0](https://pyphi.readthedocs.io/en/latest/whats-new-in-2.0.html)
+> and the
+> [migration guide](https://pyphi.readthedocs.io/en/latest/migration/migration-2.0.html).
 
 ## Documentation
 
-- [Getting started](https://pyphi.readthedocs.io/en/stable/getting-started/index.html):
+- [Getting started](https://pyphi.readthedocs.io/en/latest/getting-started/index.html):
   install and a first computation in ten minutes
-- [Documentation for the latest stable release](https://pyphi.readthedocs.io/en/stable/)
-- [Documentation for the latest development version](https://pyphi.readthedocs.io/en/latest/)
+- [Documentation for 2.0](https://pyphi.readthedocs.io/en/latest/) (the
+  development version, until 2.0.0 is released)
+- [Documentation for the current release, 1.2](https://pyphi.readthedocs.io/en/stable/)
 - Documentation for any object is also available in the interpreter with the
   `help` function.
 
@@ -110,18 +142,18 @@ claude plugin install iit-expert@iit-expert
 [Use PyPhi with an AI assistant](https://pyphi.readthedocs.io/en/latest/howto/ai-assistants.html)
 covers Codex, Cursor, claude.ai and Claude Desktop.
 
-PyPhi ships an [MCP server](https://pyphi.readthedocs.io/en/stable/howto/mcp-server.html)
+PyPhi ships an [MCP server](https://pyphi.readthedocs.io/en/latest/howto/mcp-server.html)
 (`pip install "pyphi[mcp]"`, then `pyphi-mcp install`) that gives an assistant
 tools for building substrates, estimating cost, and running analyses, along with
 the theory reference it needs to interpret results. The documentation site is
 also readable without it:
 
-- <https://pyphi.readthedocs.io/en/stable/llms.txt> lists every page with a
+- <https://pyphi.readthedocs.io/en/latest/llms.txt> lists every page with a
   one-line summary; `llms-full.txt` at the same location is the whole site as
   one markdown file.
 - Every page's MyST source is served under `_sources/`, for example
-  <https://pyphi.readthedocs.io/en/stable/_sources/theory/conditional-independence.md.txt>.
-- <https://pyphi.readthedocs.io/en/stable/objects.inv> is the intersphinx
+  <https://pyphi.readthedocs.io/en/latest/_sources/theory/conditional-independence.md.txt>.
+- <https://pyphi.readthedocs.io/en/latest/objects.inv> is the intersphinx
   inventory that maps API names to their pages.
 
 ## Installation
@@ -139,9 +171,8 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
-Install the current release. Version 2.0 is out as a release candidate, so
-until the final release the version has to be given; a bare `pip install pyphi`
-installs 1.2 instead.
+Version 2.0 is out as a release candidate, so until the final release the
+version has to be given; a bare `pip install pyphi` installs 1.2 instead.
 
 ```bash
 uv pip install "pyphi>=2.0.0rc1"
@@ -153,11 +184,11 @@ To install the latest development version from GitHub instead:
 uv pip install "git+https://github.com/wmayner/pyphi@main"
 ```
 
-Optional features are available as extras: `visualize` (plotting), `caching`
-(Redis-backed caches), `emd` (earth-mover's-distance measures), `xarray`
-(labeled array export), `parquet` (parquet files, including saved sweep and
-optimization results), `cluster` (Dask-based cluster execution), and `mcp`
-(the MCP server for AI assistants). Install one or more with, e.g.:
+Optional features are available as extras: `visualize` (plotting), `emd`
+(earth-mover's-distance measures), `xarray` (labeled array export), `parquet`
+(parquet files, including saved sweep and optimization results), `cluster`
+(Dask-based cluster execution), and `mcp` (the MCP server for AI assistants).
+Install one or more with, e.g.:
 
 ```bash
 uv pip install "pyphi[visualize,emd]>=2.0.0rc1"
@@ -190,7 +221,7 @@ just bench   # run the performance benchmarks
 just docs    # build the HTML documentation
 ```
 
-The [contributing page](https://pyphi.readthedocs.io/en/stable/contributing.html)
+The [contributing page](https://pyphi.readthedocs.io/en/latest/contributing.html)
 covers the test suite, changelog fragments, and the documentation build.
 
 ## User group

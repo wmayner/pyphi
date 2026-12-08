@@ -63,7 +63,6 @@ rendered from the objects themselves.
    pyphi.relations
    pyphi.resolve_ties
    pyphi.condensation
-   pyphi.compositional_state
    pyphi.macro
    pyphi.actual
    pyphi.matching

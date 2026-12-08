@@ -108,6 +108,21 @@ the default). Setting `formalism.iit.version` on its own raises a
 the measures would stay where they were, and the result would be a mixture
 matching no paper.
 
+`formalism=` applies the whole preset for the call. It replaces every
+`formalism` setting made by an enclosing `config.override`, except
+`relation_computation`: `background_conditioning`, `shortcircuit_sia` and the
+tie-resolution options all return to the preset's values. To compute a version
+with one setting changed, leave `formalism` unset and write the change after
+the preset in a single override (written before the preset, it is replaced
+without an error):
+
+```python
+with pyphi.config.override(
+    **pyphi.iit4_2023, background_conditioning="CONDITION_CURRENT_STATE"
+):
+    ...
+```
+
 ## Configuration file
 
 If `pyphi_config.yml` exists in the directory where Python starts, PyPhi reads

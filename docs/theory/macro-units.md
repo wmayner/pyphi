@@ -180,5 +180,5 @@ reading margins and controlling how ties are broken, see
   <https://doi.org/10.1093/nc/niag013>
 - Albantakis L, Barbosa L, Findlay G, Grasso M, et al. (2023). Integrated
   information theory (IIT) 4.0. *PLOS Computational Biology* 19(10): e1011465.
-- Marshall W, Grasso M, Mayner WGP, Tononi G, Albantakis L (2023). System
+- Marshall W, Grasso M, Mayner WGP, et al. (2023). System
   integrated information. *Entropy* 25(2): 334.

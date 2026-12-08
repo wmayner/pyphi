@@ -470,6 +470,12 @@ def distinction(
         A list of cause purviews to consider, overriding ``purviews``.
     effect_purviews : tuple[tuple[int]], optional
         A list of effect purviews to consider, overriding ``purviews``.
+    **kwargs : Any
+        Passed to :func:`find_mice` for each direction evaluated. ``parallel``,
+        ``progress`` and the other keys of
+        ``config.infrastructure.parallel_purview_evaluation`` override that
+        option for the evaluation of the candidate purviews. Keywords that
+        are not options of :func:`~pyphi.parallel.map_reduce` are ignored.
 
     Returns
     -------

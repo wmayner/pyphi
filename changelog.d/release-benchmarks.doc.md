@@ -1,0 +1,1 @@
+- Added a reproducible release benchmark harness (`scripts/benchmark_2_0_release.py`) and showcase builder (`scripts/build_release_showcase.py`) generating the measured metrics dataset, publication-grade overview figure, and standalone interactive HTML release showcase under `docs/_static/pyphi-2.0-*`.

@@ -12,6 +12,52 @@ If you are coming from PyPhi 1.x, the
 such as `Network` becoming `Substrate` and `Subsystem` becoming `System`, with
 before-and-after examples.
 
+:::{admonition} At a glance
+:class: tip
+
+- **Exact partition searches, far faster.** The minimum partition of a system
+  and of each mechanism is read from tables of per-unit factors instead of
+  being recomputed for every partition, with no approximation. For the 6-unit
+  system of the IIT 4.0 paper's Fig. 6D, the system analysis went from 35 s to
+  0.10 s (17 ms once the tables are built) and the cause–effect structure
+  from 16.5 minutes to 13 s. An integrated 10-unit system, with 40 million
+  partitions, takes about half a minute.
+  {ref}`More below. <whats-new-exact-searches>`
+- **Analysis across scales.** Macro units, the intrinsic-unit criteria and a
+  bounded search over grains, as in Marshall et al. (2026).
+- **Relations in closed form.** The number of relations, their summed φ, their
+  degree spectrum and the plots built on them are exact without enumerating
+  a single relation.
+- **Beyond binary, beyond a single state.** Multi-valued units, a factored TPM
+  that stores each unit over its inputs alone, trajectories analyzed once per
+  distinct state, and matching computed exactly.
+- **Results built to be kept.** Result objects are immutable and hashable,
+  and they explain, display, save and export themselves.
+- **An interface for AI assistants**, with a local MCP server whose memory use
+  is bounded.
+
+```{button-link} _static/pyphi-2.0-showcase.html
+:color: primary
+:outline:
+
+Open the interactive release showcase
+```
+:::
+
+```{figure} _static/pyphi-2.0-overview.svg
+:alt: Overview of PyPhi 2.0 in three panels. Left: wall time of exact system integrated information against number of units (3 to 10) for PyPhi 2.0 and 2.0.0rc4. Top right: measured speedups across 10 workloads (7.8x to 24,400x). Bottom right: release summary across formalisms, scale, quality, and ecosystem.
+:width: 100%
+
+**PyPhi 2.0 computes the exact system integrated information of a 10-unit ring in
+31 s; the previous release candidate needed 36 s for 6 units.** Left: wall time
+of one `System.sia()` call against the number of units (with exact partition
+counts along the top; dashed line extrapolates rc4 past 7 units to ~3.7 days at
+10 units). Top right: measured speedup across 10 of 14 workloads timed live on
+both versions (7.8× to 24,400×). Bottom right: the release at a glance. Open the
+interactive showcase above for every measurement, paper-to-API map, and code
+comparison.
+```
+
 ## The essentials
 
 ### One call from substrate to answer
@@ -37,6 +83,12 @@ objects. `analyze`, `sweep`, `optimize` and the other entry points share
 their argument names: `subset`, `formalism`, `compute`, `parallel` and
 `progress` mean the same thing wherever they appear. See
 [Sweep states and subsystems](howto/sweep.md).
+
+A simulated or recorded trajectory usually visits the same states many times.
+`pyphi.analyze_trajectory(substrate, states)` analyzes each distinct state
+once and returns the results in the order of the trajectory, as a table with
+one row per time step; a trajectory of 10,000 steps that visits two states
+costs two analyses.
 
 ### System integrated information requires intrinsic information
 
@@ -99,6 +151,15 @@ number of states, including substrates that mix alphabets. Pass
 labels rather than integers. The TPM is stored in per-node-factored form
 (`FactoredTPM`), which is what makes heterogeneous alphabets natural to
 represent; the joint conditional is available on demand as a read-only view.
+
+Each unit's factor is stored over that unit's inputs alone, so the size of a
+TPM grows with the number of connections and not with $2^n$:
+`FactoredTPM.from_factors(tables, parents)` builds the TPM of a 100-unit
+substrate in which every unit has two inputs in about 15 ms. Building such a
+TPM, reading the distribution over next states that follows a given state,
+and testing whether a state is reachable all work at that size. Analyzing a
+system still needs a substrate of at most 63 units, however few of them the
+system contains.
 
 Multi-valued support extends to the measures and to actual causation: the
 EMD repertoire measure counts differing states over the actual state space,
@@ -217,6 +278,12 @@ Composable environment generators (`segment`, `point`, `noise`,
 interface, and the paper's mechanism library is ported into
 `pyphi.substrate_generator`, so perceptual substrates can be built natively.
 
+Matching can also be computed without sampling.
+`MatchingAnalysis.exact_matching()` evaluates the expectation over every
+stimulus sequence of a given length in closed form, so the value has no
+sampling error and needs no seed; for 256 stimuli it takes about 0.3 s to
+cover every sequence length from 2 to 20.
+
 (whats-new-estimate)=
 ### Estimate substrates from data
 
@@ -280,6 +347,13 @@ citation-checked IIT reference and guided prompts for explaining a result in
 plain language, porting pre-2.0 code, turning a natural-language description
 into a valid substrate, and planning a cluster campaign step by step.
 
+The server is built to stay up through a long session. It keeps the 64 most
+recently used results and 128 substrates (both limits can be changed) and
+drops the least recently used beyond that, so its memory use is bounded. An
+identical request returns the result it already holds, `list_results` and
+`forget` show and release what it is holding, and a request that names a
+dropped result is told how to compute it again.
+
 `pyphi-mcp install` registers the server with Claude Code or Claude Desktop.
 It also offers a `pyphi` skill, which teaches an assistant the 2.0 API, for
 Claude Code, Codex and Cursor, and offers to install the IIT Expert plugin.
@@ -288,6 +362,57 @@ See
 [The PyPhi MCP server](howto/mcp-server.md).
 
 ## Performance and scale
+
+(whats-new-exact-searches)=
+### Exact partition searches from per-unit tables
+
+Finding a minimum partition used to mean building a partitioned system for
+every candidate partition and computing its probabilities from scratch. The
+units of a substrate are conditionally independent given the previous state,
+so the probability under any partition is a product of one factor per unit,
+and a unit's factor depends on the partition only through which of that
+unit's inputs the partition replaces with noise. A unit with $m$ inputs
+therefore has $2^m$ possible factors, however many partitions there are.
+PyPhi 2.0 tabulates those factors once per system and reads the value of
+every partition from the table.
+
+Nothing is approximated: the searches return the partition, the ties and the
+margins that an evaluation of every partition returns, which the test suite
+checks by running both.
+
+- **System partitions.** Every directed set partition is evaluated: all at
+  once for up to 8 units, and in a stream for 9 and 10. The system analysis
+  of the Fig. 6D system of Albantakis et al. (2023), which has 6 units, went
+  from 34 s to 0.15 s on the first call and 17 ms on later ones. An
+  integrated 10-unit system, with 40,124,922 partitions, takes about half a
+  minute. A system of 11 or more units is searched as before.
+- **Mechanism partitions.** A mechanism and purview of five units each have
+  48,001 joint partitions, and eight units each have 2.5 billion. Pairs with
+  at most 10,000 partitions are tabulated. Larger ones, up to nine units on
+  each side, are searched with a bound that rules out most groups of
+  partitions without visiting them, and the partitions that remain are
+  evaluated exactly. An irreducible pair of eight units each takes under
+  half a second, and the cause–effect structure of the Fig. 6D system went
+  from 16 minutes to 13 s.
+
+These searches apply under the default settings: directed set partitions of
+the system, all joint partitions of each mechanism and purview, and the
+generalized intrinsic difference. Under another partition scheme or measure
+PyPhi evaluates each partition as before. On the ring systems of the
+complexity benchmarks, this makes the default scheme of all joint partitions
+faster than the bipartition and wedge-tripartition schemes that used to be
+the cheaper choice. The
+[computational complexity](theory/computational-complexity.md) page has the
+measurements.
+
+Two computations that every analysis starts with were also rewritten.
+Testing whether a state is reachable no longer expands the joint
+distribution over all units: on a sparsely connected 26-unit ring it went
+from 19.7 s to 2 ms. `pyphi.estimate_analysis` counts partitions from closed
+forms where they exist, and otherwise stops as soon as a count is known to
+exceed its budget and reports lower bounds. On a 12-unit ring, a call that
+took 12 minutes now returns its bounds in 3 ms. (An exact count for that ring
+needs a larger budget and takes about four minutes.)
 
 ### Faster across the board
 
@@ -367,10 +492,11 @@ Every result can account for itself:
   to the runner-up partition, purview, and specified state — at the system,
   mechanism, and complex levels, with an `effectively_tied` flag when a
   margin is within numerical precision of zero.
-- Every top-level result carries the exact configuration that produced it
-  (`result.config`) and a provenance record (pyphi version, git revision,
-  timestamp, dependency versions), so a saved result is self-describing and
-  `pyphi.config.override(**result.config.as_overrides())` reruns it
+- Computed result objects (`sia`, `ces`, and other analysis results) carry the
+  exact configuration snapshot that produced them (`.config`) and a provenance
+  record (pyphi version, git revision, timestamp, dependency versions), so a
+  saved result is self-describing and
+  `pyphi.config.override(**sia.config.as_overrides())` reruns it
   exactly.
 
 ### Every result displays itself
@@ -384,8 +510,12 @@ shown, large tables truncate rather than flood the terminal, and
 displayable type. The visualization module gains five views of a
 cause-effect structure on one projection layer — the 3-D hypergraph, an
 inclusion lattice, a composition scatter, a shared-φ matrix, and a
-per-degree spectrum — all of which render analytically-computed structures
-via `max_relations=`.
+per-degree spectrum. All five render analytically-computed structures, and
+four of them are exact however many relations there are: the lattice,
+scatter, matrix and spectrum take their relation quantities from closed
+forms. Only the hypergraph draws individual relations, the strongest
+`max_relations` of them, and says in its title how many it left out.
+Individual relations are materialized only when a view first needs them.
 
 The value types also bridge to the graph ecosystem: `Substrate.to_networkx()`
 and `from_networkx()` convert to and from labeled directed graphs,
@@ -422,6 +552,11 @@ live with:
   results concatenate, and one row per element for a collection, on
   analyses, structures, distinctions, relations, TPMs, partitions, and
   state specifications alike. `sweep()` returns its results the same way.
+- **Results cannot change after they are computed.** Analyses, cause-effect
+  structures, distinctions, partitions and state specifications are
+  immutable: assigning to a field raises, and the cut matrix of a partition
+  is read-only. They are also hashable, so results can be dictionary keys,
+  set members and cache keys.
 - **Results print well in a list.** Under IPython and Jupyter, a result
   nested in a list, tuple, or dict prints its one-line compact form instead
   of stacking full cards; on its own it still prints the card. Long tables
@@ -519,4 +654,8 @@ repertoires verified to machine precision against an independent reference.
 
 Packaging is modernized: a single
 `pyproject.toml`, `uv`-based development, wheels built from a clean
-`hatchling` backend, and Python 3.13+.
+`hatchling` backend, and Python 3.13+. The minimum version declared for each
+direct dependency is one the test suite passes with on Python 3.13, a
+combination that continuous integration now runs, and the built wheel is about
+21% smaller net (1.25 MB → 0.99 MB after removing unused binary partition
+tables).

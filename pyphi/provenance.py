@@ -124,10 +124,25 @@ class Provenance:
     ) -> Provenance:
         """Capture the current environment into a :class:`Provenance`.
 
-        ``wall_time`` (seconds) is supplied by the compute entry point; ``seed``
-        is supplied only by code paths that consumed an RNG; ``estimator`` is
-        supplied only by estimation entry points. All default to ``None`` for
-        deterministic, directly-constructed results.
+        Parameters
+        ----------
+        wall_time : float or None, optional
+            Wall-clock duration of the computation in seconds, supplied by
+            the compute entry point.
+        seed : int or None, optional
+            The seed of the random number generator, supplied only by code
+            paths that drew random numbers.
+        estimator : dict[str, Any] or None, optional
+            How an estimated input was produced, supplied only by estimation
+            entry points.
+
+        Returns
+        -------
+        Provenance
+            The pyphi version, source revision, current UTC time, and
+            Python, numpy, scipy and platform identifiers, with the three
+            arguments stored as given. All three are ``None`` for a
+            deterministic result constructed directly.
         """
         sha, dirty = _git_info()
         python, numpy, scipy_version, platform = _environment()
@@ -201,7 +216,22 @@ def format_stem(
     Values and the run label are formatted with ``str()``; ``.`` becomes
     ``p`` (so ``0.7`` → ``0p7`` and the filename keeps a single suffix)
     and any character outside ``[A-Za-z0-9_+-]`` becomes ``-``. ``name``
-    is used verbatim.
+    and the keys of ``params`` are used verbatim.
+
+    Parameters
+    ----------
+    name : str
+        The first segment of the stem.
+    params : Mapping[str, Any] or None, optional
+        The parameters to encode, one segment each.
+    run_label : str or None, optional
+        A label for the run, appended as the last segment. An empty label
+        adds no segment.
+
+    Returns
+    -------
+    str
+        The stem, without a suffix.
 
     Examples
     --------
@@ -222,6 +252,22 @@ def unique_path(directory: Path | str, stem: str, suffix: str) -> Path:
     Creates ``directory`` (with parents) if it does not exist. Never
     returns a path that already exists, so earlier outputs are never
     overwritten.
+
+    Parameters
+    ----------
+    directory : Path or str
+        The directory the file is to be written in.
+    stem : str
+        The filename without its suffix.
+    suffix : str
+        The suffix, including its leading dot.
+
+    Returns
+    -------
+    Path
+        ``directory/stem+suffix`` if no file has that name; otherwise the
+        first of ``stem_v2``, ``stem_v3``, ... that is unused. The file
+        itself is not created.
     """
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
@@ -278,7 +324,36 @@ def save_json(
     ``params["seed"]``. numpy scalars and arrays in ``data`` are
     converted to JSON-native values.
 
-    Returns the written path.
+    Parameters
+    ----------
+    data : Any
+        The payload. It may nest dicts, lists, strings, numbers, numpy
+        scalars and arrays, and paths.
+    directory : Path or str
+        The directory to write in, created if it does not exist.
+    name : str
+        The first segment of the filename.
+    params : Mapping[str, Any] or None, optional
+        The parameters of the run. They are encoded in the filename and
+        stored in the file.
+    run_label : str or None, optional
+        A label for the run, appended to the filename.
+    seed : int or None, optional
+        The seed to record in the provenance. When omitted,
+        ``params["seed"]`` is recorded if it is present and not ``None``.
+    note : str or None, optional
+        A free-form note to record in the provenance.
+
+    Returns
+    -------
+    Path
+        The path of the file written.
+
+    Raises
+    ------
+    TypeError
+        If ``data`` or ``params`` holds a value that cannot be written as
+        JSON.
     """
     prov = _capture_metadata(params, seed, note)
     path = unique_path(directory, format_stem(name, params, run_label), ".json")
@@ -315,11 +390,39 @@ def save_npz(
 
     The arrays are stored with :func:`numpy.savez_compressed`, plus two
     reserved entries ``_provenance`` and ``_params`` holding JSON strings
-    (read back with :func:`read_metadata`). Array names beginning with
-    ``_`` raise :class:`ValueError`. Filename, versioning, and seed
+    (read back with :func:`read_metadata`). Filename, versioning, and seed
     resolution follow :func:`save_json`.
 
-    Returns the written path.
+    Parameters
+    ----------
+    arrays : Mapping[str, np.ndarray]
+        The arrays to store, by name.
+    directory : Path or str
+        The directory to write in, created if it does not exist.
+    name : str
+        The first segment of the filename.
+    params : Mapping[str, Any] or None, optional
+        The parameters of the run. They are encoded in the filename and
+        stored in the file.
+    run_label : str or None, optional
+        A label for the run, appended to the filename.
+    seed : int or None, optional
+        The seed to record in the provenance. When omitted,
+        ``params["seed"]`` is recorded if it is present and not ``None``.
+    note : str or None, optional
+        A free-form note to record in the provenance.
+
+    Returns
+    -------
+    Path
+        The path of the file written.
+
+    Raises
+    ------
+    ValueError
+        If an array name begins with ``_``.
+    TypeError
+        If ``params`` holds a value that cannot be written as JSON.
     """
     reserved = [key for key in arrays if key.startswith("_")]
     if reserved:
@@ -355,7 +458,36 @@ def save_dataframe(
     Filename, versioning, and seed resolution follow :func:`save_json`.
     DataFrame fidelity follows parquet semantics.
 
-    Returns the written path.
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        The frame to store.
+    directory : Path or str
+        The directory to write in, created if it does not exist.
+    name : str
+        The first segment of the filename.
+    params : Mapping[str, Any] or None, optional
+        The parameters of the run. They are encoded in the filename and
+        stored in the file.
+    run_label : str or None, optional
+        A label for the run, appended to the filename.
+    seed : int or None, optional
+        The seed to record in the provenance. When omitted,
+        ``params["seed"]`` is recorded if it is present and not ``None``.
+    note : str or None, optional
+        A free-form note to record in the provenance.
+
+    Returns
+    -------
+    Path
+        The path of the file written.
+
+    Raises
+    ------
+    MissingOptionalDependenciesError
+        If ``pyarrow`` is not installed.
+    TypeError
+        If ``params`` holds a value that cannot be written as JSON.
     """
     from pyphi.serialize.frames import require_pyarrow
 
@@ -376,11 +508,28 @@ def save_dataframe(
 def read_metadata(path: Path | str) -> dict[str, Any]:
     """Read the provenance and params embedded in a writer's output file.
 
-    Dispatches on the file suffix (``.json``, ``.npz``, or ``.parquet``)
-    and returns ``{"provenance": dict, "params": dict}``. A file without
-    the expected metadata (not produced by :func:`save_json`,
-    :func:`save_npz`, or :func:`save_dataframe`) raises
-    :class:`ValueError`, as does an unrecognized suffix.
+    Dispatches on the file suffix (``.json``, ``.npz``, or ``.parquet``).
+    The payload of an ``.npz`` or ``.parquet`` file is not loaded.
+
+    Parameters
+    ----------
+    path : Path or str
+        A file written by :func:`save_json`, :func:`save_npz`, or
+        :func:`save_dataframe`.
+
+    Returns
+    -------
+    dict[str, Any]
+        ``{"provenance": dict, "params": dict}``: the provenance record and
+        the parameters stored with the file.
+
+    Raises
+    ------
+    ValueError
+        If the file does not hold the expected metadata, or its suffix is
+        not one of the three.
+    MissingOptionalDependenciesError
+        If the file is a parquet file and ``pyarrow`` is not installed.
     """
     path = Path(path)
     missing = ValueError(f"no pyphi provenance metadata in {path}")

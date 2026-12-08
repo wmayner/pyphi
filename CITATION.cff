@@ -3,8 +3,10 @@ message: "If you use PyPhi in your research, please cite the article in preferre
 title: PyPhi
 abstract: "A Python platform for research in Integrated Information Theory (IIT): computing integrated information (Φ), cause–effect structures, and related quantities and objects."
 type: software
-version: 2.0.0
-date-released: "2026-10-14"
+# The latest tagged version. Set both fields to the release on release day
+# (RELEASING.md, step 7).
+version: 2.0.0rc4
+date-released: "2026-10-13"
 repository-code: "https://github.com/wmayner/pyphi"
 url: "https://pyphi.readthedocs.io"
 license: GPL-3.0-or-later
@@ -54,3 +56,70 @@ preferred-citation:
   url: "https://doi.org/10.1371/journal.pcbi.1006343"
   publisher:
     name: "Public Library of Science"
+references:
+  - type: article
+    title: "Integrated information theory (IIT) 4.0: Formulating the properties of phenomenal existence in physical terms"
+    notes: "The theory that PyPhi 2.0 implements."
+    authors:
+      - family-names: Albantakis
+        given-names: Larissa
+      - family-names: Barbosa
+        given-names: Leonardo
+      - family-names: Findlay
+        given-names: Graham
+      - family-names: Grasso
+        given-names: Matteo
+      - family-names: Haun
+        given-names: "Andrew M."
+      - family-names: Marshall
+        given-names: William
+      - family-names: Mayner
+        given-names: "William G. P."
+      - family-names: Zaeemzadeh
+        given-names: Alireza
+      - family-names: Boly
+        given-names: Melanie
+      - family-names: Juel
+        given-names: "Bjørn E."
+      - family-names: Sasai
+        given-names: Shuntaro
+      - family-names: Fujii
+        given-names: Keiko
+      - family-names: David
+        given-names: Isaac
+      - family-names: Hendren
+        given-names: Jeremiah
+      - family-names: Lang
+        given-names: "Jonathan P."
+      - family-names: Tononi
+        given-names: Giulio
+    journal: "PLOS Computational Biology"
+    year: 2023
+    month: 10
+    volume: 19
+    issue: 10
+    start: "e1011465"
+    doi: "10.1371/journal.pcbi.1011465"
+    url: "https://doi.org/10.1371/journal.pcbi.1011465"
+    publisher:
+      name: "Public Library of Science"
+  - type: article
+    title: "Intrinsic cause–effect power: the tradeoff between differentiation and specification"
+    notes: "Defines system integrated information as PyPhi 2.0 computes it by default, with the intrinsic-information requirement."
+    authors:
+      - family-names: Mayner
+        given-names: "William G. P."
+      - family-names: Marshall
+        given-names: William
+      - family-names: Tononi
+        given-names: Giulio
+    journal: "Entropy"
+    year: 2026
+    month: 4
+    volume: 28
+    issue: 4
+    start: "410"
+    doi: "10.3390/e28040410"
+    url: "https://doi.org/10.3390/e28040410"
+    publisher:
+      name: "MDPI"

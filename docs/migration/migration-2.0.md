@@ -44,9 +44,10 @@ topic is tagged with who it affects:
 | `pyphi.convert.b2l_sbs`, `l2b_sbs` | `be2le_state_by_state`, `le2be_state_by_state` | [1.x] |
 | `pyphi.convert.to_md`, `to_2d` | `to_multidimensional`, `to_2dimensional` | [1.x] |
 | `pyphi.convert.sbn2sbs`, `sbs2sbn` | `state_by_node2state_by_state`, `state_by_state2state_by_node` | [1.x] |
-| `pyphi.new_big_phi` | `pyphi.formalism.iit4` (`sia`, `ces`) | [4.0-branch] |
+| `pyphi.new_big_phi` (`phi_structure`, `sia`) | `pyphi.formalism.iit4` (`ces`, `sia`) | [4.0-branch] |
 | `pyphi.network_generator` | `pyphi.substrate_generator` | [4.0-branch] |
 | `pyphi.metrics` | `pyphi.measures` | [4.0-branch] |
+| `pyphi.utils.eq`; `pyphi.utils.is_positive`, `is_nonpositive` (the last two only on the 4.0 branch) | `pyphi.numerics.eq`, `is_positive`, `is_nonpositive` | [both] |
 | `ria.purview_state`, `mice.purview_state` (the current state of the purview units) | `ria.current_state`, `mice.current_state`; the state a mechanism specifies is `mice.specified_state.state` | [4.0-branch] |
 | `state_specification.intrinsic_information` | `state_specification.intrinsic_specification`. `sia.intrinsic_information` is a different quantity, ii(s), and keeps its name | [4.0-branch] |
 | `subsystem.intrinsic_information(direction, mechanism, purview, ...)` | `system.intrinsic_specification(direction, mechanism, purview, ...)` | [4.0-branch] |

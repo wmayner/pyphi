@@ -98,7 +98,9 @@ class DistanceResult(float):
 
     A distance or φ value with arbitrary metadata attached, so the provenance of
     a result (the measure used, the direction, the winning partition, and so on)
-    remains inspectable after the number has been produced.
+    remains inspectable after the number has been produced. Each keyword
+    argument given at construction is set as an attribute of the instance,
+    alongside the attributes of :class:`float`.
 
     Comparison and arithmetic follow exact :class:`float` semantics. Metadata is
     preserved through :func:`min` / :func:`max` and copying, but is dropped by
@@ -111,15 +113,10 @@ class DistanceResult(float):
 
     Parameters
     ----------
-    value
-        The numeric value.
-    **kwargs
+    value : float
+        The numeric value, passed to the :class:`float` constructor.
+    **kwargs : Any
         Arbitrary keyword arguments stored as metadata attributes.
-
-    Attributes
-    ----------
-    All :class:`float` attributes are available, plus any metadata passed as
-    keyword arguments.
 
     Notes
     -----
@@ -254,9 +251,9 @@ class DistanceResult(float):
 
         Parameters
         ----------
-        results
+        results : Iterable[DistanceResult]
             Iterable of DistanceResult objects.
-        dtype
+        dtype : numpy.typing.DTypeLike, optional
             Optional NumPy dtype for the array (default: float64).
 
         Returns
@@ -358,12 +355,12 @@ class DistributionMeasureRegistry(Registry):
 
         Parameters
         ----------
-        name
+        name : str
             The name of the measure.
-        asymmetric
+        asymmetric : bool, optional
             ``True`` if the measure is asymmetric. Stored as
             an attribute on the function.
-        supports_alphabet
+        supports_alphabet : Callable[[tuple[int, ...]], bool], optional
             Callable ``(alphabet_sizes) -> bool``
             indicating whether the measure handles the given node
             cardinalities. Defaults to :data:`_any_alphabet`.
@@ -406,9 +403,9 @@ class StateAwareMeasureRegistry(Registry):
 
         Parameters
         ----------
-        name
+        name : str
             The name of the measure.
-        supports_alphabet
+        supports_alphabet : Callable[[tuple[int, ...]], bool], optional
             Callable ``(alphabet_sizes) -> bool``
             indicating whether the measure handles the given node
             cardinalities. Defaults to :data:`_any_alphabet`.
@@ -454,19 +451,19 @@ class CompositeMeasureRegistry(Registry):
 
         Parameters
         ----------
-        name
+        name : str
             The name of the measure.
-        asymmetric
+        asymmetric : bool, optional
             ``True`` if the measure is asymmetric.
-        applies_intrinsic_information_requirement
+        applies_intrinsic_information_requirement : bool, optional
             ``True`` if the measure applies the intrinsic-information
             requirement (Mayner et al. 2026, Eq. 23;
             ``INTRINSIC_INFORMATION`` only).
-        partition_measure
+        partition_measure : Callable[..., Any] or None, optional
             The composite measure used to score
             partitions when this measure is the system measure;
             ``None`` means "use self".
-        supports_alphabet
+        supports_alphabet : Callable[[tuple[int, ...]], bool], optional
             Callable ``(alphabet_sizes) -> bool``
             indicating whether the measure handles the given node
             cardinalities. Defaults to :data:`_any_alphabet`.
@@ -515,12 +512,12 @@ class StatefulDistributionMeasureRegistry(Registry):
 
         Parameters
         ----------
-        name
+        name : str
             The name of the measure.
-        asymmetric
+        asymmetric : bool, optional
             ``True`` if the measure is asymmetric. Stored as
             an attribute on the function.
-        supports_alphabet
+        supports_alphabet : Callable[[tuple[int, ...]], bool], optional
             Callable ``(alphabet_sizes) -> bool``
             indicating whether the measure handles the given node
             cardinalities. Defaults to :data:`_any_alphabet`.
@@ -1844,6 +1841,10 @@ StatefulDistributionMeasure or CompositeMeasure
         formalism-class boundary; public-API callers (``System.cause_info``,
         etc.) resolve from config at their method boundary and pass the object
         through.
+    **kwargs : Any
+        Keyword arguments for the measure. A stateful measure is given
+        ``state`` and none of the others. A distribution measure is given
+        those named in its signature; the rest are dropped.
 
     Returns
     -------

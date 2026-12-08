@@ -46,6 +46,10 @@ def probability(
         When ``True``, the temperature is scaled by the total input weight to
         ``element`` (``Σ_i weights[i, element]``), so that the log-odds ratio of
         ON to OFF when every input is ON does not depend on the total weight.
+    **kwargs : Any
+        Ignored. Accepted so that
+        :func:`~pyphi.substrate_generator.build_tpm` can pass one set of
+        keywords to every unit function.
 
     Returns
     -------

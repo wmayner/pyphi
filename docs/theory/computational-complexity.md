@@ -20,11 +20,16 @@ causation and the earlier IIT 3.0 are covered more briefly at the end.
 
 | Formalism | Stage | Dominant cost | Practical ceiling |
 |---|---|---|---|
-| IIT 4.0 | distinctions (CES) | $\gtrsim 2^n$ mechanisms, super-exponential per pair | ~6–8 units |
-| IIT 4.0 | relations | up to $2^{\,2^n-1}-1$ | ~6–8 units |
-| IIT 4.0 | system $\varphi_s$ | $B_n(3)$ directed set partitions | ~10–12 units |
+| IIT 4.0 | distinctions (CES) | $\gtrsim 2^n$ mechanisms, super-exponential per pair | 7–8 units |
+| IIT 4.0 | relations | up to $2^{\,2^n-1}-1$ | no limit of its own in closed form (the default); ~5 units when enumerated |
+| IIT 4.0 | system $\varphi_s$ | $B_n(3)$ directed set partitions | 10 units |
 | Actual causation | account | $2^n$ mechanisms × $2^n$ purviews × set partitions | ~8–10 units |
 | IIT 3.0 | CES / subsystem Φ / major complex | $O(n^5\,3^n)$ / $6^n$ / $7^n$ | ~10–12 units |
+
+The IIT 4.0 ceilings are what one processor core finishes within a few
+minutes under the default settings, on the densely connected systems
+{ref}`measured below <complexity-scaling>`; sparsely connected systems
+reach further. The other two rows were not measured again for this version.
 
 The single most expensive term anywhere in IIT is the 4.0 relation count,
 $2^{\,2^n-1}-1$ (doubly exponential).
@@ -100,9 +105,10 @@ factored transition-probability matrix ({mod}`pyphi.core.repertoire_algebra`), s
 mechanism of $m$ units costs $O(m\,k^p)$ multiplications, and the results are
 memoized so repeated mechanism–purview pairs across the partition sweep are free.
 IIT 4.0's intrinsic-difference measures read the distribution in a single pass,
-$O(k^p)$. (IIT 3.0 instead uses the earth mover's distance: $O(n^2\,3^n)$ in
-general, or $O(n)$ for effect repertoires under conditional independence — Mayner
-et al. 2018.)
+$O(k^p)$. (IIT 3.0 instead uses the earth mover's distance, which Mayner et al.
+(2018) give as $O(n\,2^{3n})$ for a purview of $n$ binary units — that is,
+$N^3 \log N$ in the number of purview states $N = 2^n$ — or $O(n)$ for effect
+repertoires, where conditional independence allows an analytical solution.)
 
 ## The cost of IIT 4.0
 
@@ -113,10 +119,14 @@ information $\varphi_s$. These are three separate costs.
 **Distinctions** reuse the mechanism × purview loop: $2^n - 1$ mechanisms, up to
 $2^n - 1$ cause and effect purviews each (pruned by the connectivity matrix), and
 the mechanism partitions of each pair. The default scheme is `JOINT_PARTITION_ALL`,
-which enumerates *all* set partitions of the mechanism and purview rather than only
-bipartitions — a Bell-number-weighted count per pair, super-exponential in $m+p$
-and far more than 3.0's $2^{\,m+p-1}$. At the sizes actually reachable, the
-distinctions often dominate the cost, precisely because of this scheme.
+which takes the minimum over *all* joint partitions of the mechanism and purview
+rather than only bipartitions — a Bell-number-weighted count per pair,
+super-exponential in $m+p$ and far more than 3.0's $2^{\,m+p-1}$: 48,001 for
+five mechanism units over five purview units, and 2,540,606,805 for eight
+over eight. PyPhi does not evaluate these one at a time (see
+{ref}`complexity-table-searches`), so at the
+sizes actually reachable the cost of the distinctions is set by the number of
+mechanism–purview pairs and by their repertoires more than by this count.
 
 **Relations** are the asymptotically dominant term in all of IIT. A relation binds
 a set of distinctions that share a congruent purview overlap; over $n$ units the
@@ -178,20 +188,64 @@ that is typically orders of magnitude tighter than the worst-case ceiling — an
 {func}`~pyphi.formalism.iit4.bounds.big_phi_measured_bound` adds the exact distinction-φ sum to give a certified
 ceiling on Φ.
 
+(complexity-table-searches)=
+### Searching partitions from per-unit tables
+
+The counts above are what a partition search has to cover. They are not the
+number of separate computations PyPhi performs. The units of a substrate are
+conditionally independent given the previous state, so the probability under
+any partition is a product of one factor per unit, and a unit's factor
+depends on the partition only through which of that unit's inputs the
+partition replaces with noise (Albantakis et al., 2023, Eqs. 16–18 for a
+system partition and Eq. 39 for a partition of a mechanism and purview). A
+unit with $m$ inputs has $2^m$ such factors, however many partitions there
+are. Under the default settings PyPhi tabulates the factors once per system
+and reads the value of each partition from the table, instead of building a
+partitioned system for each partition. The search returns the minimum
+partition, the ties and the margins that evaluating every partition returns.
+
+- **System partitions.** Different assignments of directions can sever the
+  same connections, so the distinct directed set partitions are fewer than
+  $B_n(3)$: 510,313 for 8 units, 4,419,572 for 9 and 40,124,922 for 10. Up to
+  8 units they are evaluated together as one array; for 9 and 10 units they
+  are evaluated a block at a time. A system of 11 or more units is searched
+  by the general route, one partitioned system per partition.
+- **Mechanism partitions.** A pair with at most 10,000 joint partitions (four
+  mechanism units over five purview units have 9,195) is tabulated in full.
+  A larger pair, with up to nine units on each side, is searched without
+  visiting most of its partitions. The quantity being minimized is a ratio of
+  two sums that each have one term per unit, which gives a lower bound on the
+  normalized φ of every partition built on a given grouping of the units
+  (by Dinkelbach's method for minimizing a ratio). Only the groupings whose
+  bound admits a candidate are enumerated, and the candidates are then
+  evaluated exactly.
+
+The table searches apply to a `System` under the `DIRECTED_SET_PARTITION` and
+`JOINT_PARTITION_ALL` schemes, with the generalized intrinsic difference and,
+for mechanisms, the `NUM_CONNECTIONS_CUT` normalization. These are the
+defaults of both IIT 4.0 versions. Other partition schemes, other measures,
+custom tie-resolution strategies and macro systems use the general route.
+
+(complexity-scaling)=
 ### How it scales in practice
 
 `benchmarks/complexity/scaling.py` times each stage on a family of
 stochastic-majority ring systems of growing size. Each unit's next state is a
 logistic function of the summed spins of its two ring neighbours and itself; the
 construction is deterministic in $(n, \beta)$, so the systems reproduce exactly.
-For each size it records several timing trials, saves the raw values, and fits
-$\log(\text{time}) = a + b\,n$, whose slope gives the per-unit growth factor $e^b$.
+For each size it records several timing trials and saves the raw values.
 
 ```{note}
-The timing runs are precomputed, not executed at documentation-build time.
-Reproduce them with `uv run python benchmarks/complexity/scaling.py`; the raw
-timings, aggregates, fitted rates, and figure are written to
-`benchmarks/complexity/results/`.
+The timing runs are precomputed, not executed at documentation-build time, and
+they come from two sets of measurements. The figures on this page, and the
+IIT 3.0 and actual-causation numbers, are the benchmark's stored results in
+`benchmarks/complexity/results/`. The IIT 4.0 numbers in the tables were
+measured on the same systems with the same timing calls at PyPhi 2.0.0rc5, on
+one core of a shared Linux server (Intel Xeon Gold 6138, 2.0 GHz) that other
+users were loading at the time. Compare times within a table, not between the
+two sets. The IIT 4.0 curves in the figures were measured before the table
+searches of the previous section existed, and no longer describe the default
+configuration.
 ```
 
 ```{figure} ../_static/complexity/scaling.png
@@ -200,33 +254,59 @@ timings, aggregates, fitted rates, and figure are written to
 :class: dark-light
 
 Median wall-clock runtime versus system size $n$, one curve per stage, on a
-logarithmic vertical axis. A straight line indicates exponential growth; the
-upward-bending IIT 4.0 cause–effect-structure curve is super-exponential.
-IIT 3.0 is shown for comparison.
+logarithmic vertical axis. A straight line indicates exponential growth.
+IIT 3.0 is shown for comparison. The IIT 4.0 curves predate the table
+searches; the table below gives the current timings.
 ```
 
-The **IIT 4.0 cause–effect structure** grows fastest of all, and not at a fixed
-base: it is dominated by relations, whose realized count explodes far faster than
-the number of distinctions.
+Median wall-clock seconds on the ring family, under the default settings
+(`IIT_4_0_2026`; the times of the 2023 version are within 6% of these from
+three units up). The
+general route is the same computation with the table searches turned off, so
+that each partition is evaluated on a partitioned system.
 
-| $n$ | distinctions | relations |
-|---|---|---|
-| 2 | 3 | 5 |
-| 3 | 7 | 127 |
-| 4 | 15 | 6 879 |
-| 5 | 31 | 1 413 375 |
+| $n$ | $\varphi_s$ | $\varphi_s$, general route | CES | CES, general route | distinctions | relations |
+|---|---|---|---|---|---|---|
+| 2 | 0.010 | 0.007 | 0.04 | 0.04 | 3 | 5 |
+| 3 | 0.011 | 0.038 | 1.7 | 1.8 | 7 | 127 |
+| 4 | 0.019 | 0.30 | 0.81 | 5.4 | 15 | 6 879 |
+| 5 | 0.051 | 2.5 | 2.4 | 147 | 31 | 2 535 103 |
+| 6 | 0.045 | 23 | 8.7 | — | 60 | $3.0 \times 10^{10}$ |
+| 7 | 0.17 | 228 | 36 | — | 113 | $1.6 \times 10^{19}$ |
+| 8 | 0.23 | — | 177 | — | 207 | $5.2 \times 10^{34}$ |
+| 9 | 3.6 | — | — | — | | |
+| 10 | 31 | — | — | — | | |
 
-The fitted growth factors (over $n \ge 3$, where fixed overhead no longer
-dominates) are below:
+Each entry is the median of three runs, except the three slowest (147, 228
+and 177 s), which are single runs. A dash means not measured.
 
-| Stage | raw base $e^b$ | base after dividing out $n^5$ | $R^2$ |
-|---|---|---|---|
-| IIT 4.0 — CES | 28.1 | 7.8 | 0.993 |
-| IIT 4.0 — $\varphi_s$ | 7.9 | 2.8 | 0.999 |
+**System $\varphi_s$** is no longer what limits an analysis below nine units:
+eight units take a quarter of a second, against almost four minutes for seven
+units by the general route. From 9 to 10 units the time grows by a factor of
+8.7, in step with the number of partitions (a factor of 9.1). Eleven units
+would mean the general route, so ten units is the practical ceiling.
+
+**The cause–effect structure** does not grow at a fixed base. Each added unit
+multiplies the time by 2.9, 3.6, 4.2 and then 4.9 between four and eight
+units, and eight units take about three minutes. The relations, although
+their number is doubly exponential, add almost nothing to this: under the
+default `ANALYTICAL` setting their count and summed φ come from closed forms.
+
+Two details of the table need explaining. The three-unit structure takes
+longer than the four-unit one because of how tied specified states are
+resolved. The ring is symmetric, so many of its distinctions have several
+equally good states, and the choice among them changes which relations exist.
+When there are at most 4,096 combinations of tied states, PyPhi scores every
+combination and keeps the one that maximizes Φ; the three-unit ring has 2,187
+combinations, and scoring them takes most of its 1.7 s. Above 4,096
+combinations, which is every larger size here, PyPhi resolves the ties one
+distinction at a time and warns that the structure may not attain the largest
+Φ. The relation counts from four units up are therefore those of that greedy
+resolution.
 
 ### Connectivity matters as much as size
 
-The growth factors above are specific to the ring family used for the
+The timings above are specific to the ring family used for the
 measurements, and they are best read as a single point in a space parameterized as
 much by a system's connectivity as by its size. For a fixed number of units $n$,
 the sparsity of the connectivity matrix governs the practical cost through several
@@ -252,6 +332,12 @@ congruent overlaps of distinction purviews, the smaller and less overlapping
 purviews of a sparse system yield far fewer realized relations than the
 $2^{\,2^n-1}-1$ worst case.
 
+A fully connected substrate shows the difference. With every unit an input
+to every unit (a transition probability matrix drawn uniformly at random, one
+substrate per size, timed once), the cause–effect structure took 84 s at seven
+units and 9.3 minutes at eight, against 36 s and 2.9 minutes for the ring,
+whose units have three inputs each.
+
 These effects bound the *realized* cost, not the asymptotic worst case, which is
 attained at complete connectivity and is unchanged. This qualification matters
 in practice: integration, the quantity IIT is designed to measure, works
@@ -259,6 +345,14 @@ against sparsity. The systems of greatest scientific interest tend to be
 densely connected and therefore costly, while a system sparse enough to fall
 apart into independent parts has $\varphi_s = 0$ anyway. Connectivity
 determines the practical ceiling at least as much as unit count does.
+
+The substrate itself is not what limits size. A transition probability matrix
+is stored as one table per unit over that unit's inputs, so its size grows
+with the number of connections and not with $2^n$. A ring of 100 units, each
+with two inputs, builds in about 15 ms, and testing whether a state of a
+26-unit ring is reachable takes under a millisecond. The ceilings on this page
+are those of the searches. One limit of a different kind applies: a system can
+be analyzed only in a substrate of at most 63 units.
 
 ## Estimating a workload before running it
 
@@ -278,10 +372,13 @@ pyphi.estimate_analysis(examples.basic_substrate())
 
 The estimate reports counts and structural weights (the state-space size is
 the per-evaluation cost scale); it never predicts wall time, which is
-machine- and configuration-dependent. It computes no φ, but its counting
-walk is itself work: on ten fully connected units it takes tens of seconds,
-and it stops at its `limit` budget with `capped=True`, reporting lower
-bounds; see {doc}`../howto/estimate-cost` for raising the budget. The
+machine- and configuration-dependent. It computes no φ. On a fully connected
+substrate every count has a closed form and the estimate takes milliseconds.
+On a sparsely connected one it walks the pruned purview sets, which is itself
+work: the exact count for a 10-unit ring takes about 14 s. The walk therefore
+has a `limit` budget, and when the count would exceed it the estimate returns
+at once with `capped=True`, reporting lower bounds; see
+{doc}`../howto/estimate-cost` for raising the budget. The
 counterpart for grain searches is
 `SearchBounds.estimate`, described in the next section.
 
@@ -413,7 +510,7 @@ into three kinds, and the distinction matters for how a result should be read:
 | Option | Setting | Kind | Effect on cost |
 |---|---|---|---|
 | `relation_computation` | `ANALYTICAL` (default); set `CONCRETE` to enumerate | exact reformulation (yields the count and summed φ, not individual relations) | removes the $2^D$ relation enumeration; the CES then scales like its distinctions alone |
-| `mechanism_partition_scheme` | `JOINT_PARTITION_ALL` / `WEDGE_TRIPARTITION` / `JOINT_BIPARTITION` | formalism choice | per-(mechanism, purview) partition count Bell-weighted $> 2^{m-1}3^p > 2^{m+p-1}$ |
+| `mechanism_partition_scheme` | `JOINT_PARTITION_ALL` (default) / `WEDGE_TRIPARTITION` / `JOINT_BIPARTITION` | formalism choice | per-(mechanism, purview) partition count Bell-weighted $> 2^{m-1}3^p > 2^{m+p-1}$; the default is nonetheless the fastest, because only it is searched from tables |
 | `prune` (grain search) | `"certified"` (default); `"off"` evaluates everything | exact reformulation (identical complexes, ties, and verdicts; skipped candidates report their ii ceiling) | skips candidate partition sweeps certified below an overlapping accepted complex by the requirement; saves most when mapped variants dominate the candidate set; when unit-derivation evaluations dominate, the cost is unchanged |
 | {attr}`~pyphi.conf.formalism.IITConfig.shortcircuit_sia` | `True` | exact early-exit | returns before the sweep when a system has no cause or effect; constant factor |
 | `shortcircuit_distinctions` | `True` | exact early-exit | skips a distinction's remaining search for its maximally irreducible cause and effect (MICE) once one direction is found reducible; on reducible mechanisms this saves an entire purview sweep |
@@ -428,67 +525,68 @@ Measured on the same ring family (`benchmarks/complexity/options.py`):
 :width: 100%
 :class: dark-light
 
-Median runtime versus $n$ for each option, logarithmic vertical axis. Left: the
-mechanism partition scheme separates the curves the most — it has the strongest
-effect on IIT 4.0 distinction cost. Middle: analytical and concrete relations
-nearly coincide for this system. Right: the IIT 3.0 cut-one approximation is
-shallower and reaches one unit further than the full cut sweep.
+Median runtime versus $n$ for each option, logarithmic vertical axis. Right:
+the IIT 3.0 cut-one approximation is shallower and reaches one unit further
+than the full cut sweep. The left and middle panels (the IIT 4.0 mechanism
+partition scheme and relation computation) predate the table searches; the
+table below gives the current timings.
 ```
 
-| Option | Setting | Median at $n=5$ | Largest $n$ under a 45 s/eval budget |
-|---|---|---|---|
-| mechanism scheme | `JOINT_BIPARTITION` | 3.3 s | **7** |
-| | `WEDGE_TRIPARTITION` | 8.8 s | 6 |
-| | `JOINT_PARTITION_ALL` (default) | 48 s | 5 |
-| relations | `ANALYTICAL` (default) | 41 s | 5 |
-| | `CONCRETE` | 50 s | 5 |
-| system cuts (3.0) | cut-one ($2n$) | 22 s | **6** |
-| | full ($2^n$, default) | 56 s | 5 |
+The IIT 4.0 rows time a cause–effect structure under the `iit4_2023` preset,
+with analytical relations in the three scheme rows.
+
+| Option | Setting | Median at $n=5$ | Median at $n=6$ | Largest $n$ under a 45 s/eval budget |
+|---|---|---|---|---|
+| mechanism scheme | `JOINT_PARTITION_ALL` (default) | 2.9 s | 9.1 s | **7** |
+| | `JOINT_BIPARTITION` | 9.2 s | 70 s | 5 |
+| | `WEDGE_TRIPARTITION` | 38 s | 465 s | 5 |
+| relations | `ANALYTICAL` (default) | 2.9 s | 8.8 s | **7** |
+| | `CONCRETE` | 202 s | — | 4 |
+| system cuts (3.0) | cut-one ($2n$) | 22 s | — | **6** |
+| | full ($2^n$, default) | 56 s | — | 5 |
 
 Reading the table, one option at a time:
 
-- **The mechanism partition scheme has the largest effect on IIT 4.0 distinction
-  cost.** At $n=5$ the default `JOINT_PARTITION_ALL` is about 15× slower than
-  `JOINT_BIPARTITION`, and the gap widens with $n$: `JOINT_BIPARTITION` reaches
-  $n=7$ in ~4 minutes while `JOINT_PARTITION_ALL` is already at ~48 s by $n=5$.
-  But this is a formalism choice — the schemes compute different partition
-  families and therefore different φ values, so the cheaper one is a different
-  definition, not a faster route to the same answer.
+- **The default mechanism partition scheme is the fastest.**
+  `JOINT_PARTITION_ALL` covers the most partitions, but it is the scheme the
+  table searches cover, while the other two evaluate each of their partitions
+  on a partitioned system. At $n=5$ the default is 3× faster than
+  `JOINT_BIPARTITION` and 13× faster than `WEDGE_TRIPARTITION`; at $n=6$ the
+  factors are 8 and 51. The schemes are a formalism choice in any case: they
+  minimize over different families of partitions and give different φ
+  values, so a restricted scheme was never a faster route to the same answer,
+  and it is no longer a faster route at all.
 
-- **Analytical relations help only modestly here**, ~1.2× at $n=5$, because for
-  this system the cause–effect structure cost is dominated by its *distinctions*,
-  not its relations: the relation term that `ANALYTICAL` eliminates is not the bottleneck
-  at reachable sizes. Without a per-evaluation time budget, IIT 4.0 CES at $n=6$ takes about 30
-minutes with analytical relations, nearly all of it in the distinctions. On a system with a large, densely overlapping set of distinctions
-  the relation term dominates instead, and the closed form is the difference
-  between tractable and not.
+- **Analytical relations are what make the structure tractable.** The
+  five-unit ring has 2.5 million relations. Enumerating them takes 202 s,
+  against 2.9 s for the closed forms, and the six-unit ring has
+  $3 \times 10^{10}$. Set `CONCRETE` only for a structure small enough to
+  enumerate, when the individual relations are needed.
 
 - **Cut-one is the most effective approximation** for IIT 3.0, ~2.6× at $n=5$, and
   it reaches $n=6$ where the full sweep does not, because it replaces the $2^n$
   system cuts with $2n$. It returns an upper bound on Φ rather than the exact
   value.
 
-No single approximation makes IIT 4.0 tractable at larger $n$: the
-distinction cost (set by the partition scheme) and the relation cost (set by
-`relation_computation`) are separate terms, and reaching higher $n$ means
-lowering both.
+For IIT 4.0, then, the fastest configuration is the default one, and no option
+in the table extends its reach. What extends it is a more sparsely connected
+system, more cores, or computing less: `compute="sia"` gives $\varphi_s$
+alone, for up to ten units.
 
-### Stacking settings for working with larger networks
+### Stacking settings
 
-The gains compound. Stacking the compatible cost-reducing settings — rather than
-any one alone — is what moves the ceiling.
+The same measurements, read as stacks of settings:
 
 ```{figure} ../_static/complexity/combos.png
 :alt: Runtime versus system size for stacked settings, two panels.
 :width: 100%
 :class: dark-light
 
-Median runtime versus $n$ for stacked settings, logarithmic vertical axis. Right,
-IIT 4.0 CES: `bipartitions + analytical` (bottom) is far below the others and
-reaches $n=7$; the all-partitions + concrete baseline (labeled `default` in the
-plot legend) and `+ analytical` coincide. Left, IIT 3.0 big Φ:
-`+ cut-one` and `cut-one + no-new-concepts` coincide (lower pair); `default` and
-`+ no-new-concepts` coincide (upper pair) — no-new-concepts adds nothing here.
+Median runtime versus $n$ for stacked settings, logarithmic vertical axis.
+Left, IIT 3.0 big Φ: `+ cut-one` and `cut-one + no-new-concepts` coincide
+(lower pair); `default` and `+ no-new-concepts` coincide (upper pair) —
+no-new-concepts adds nothing here. The right panel (IIT 4.0 CES) predates the
+table searches; the table below gives the current timings.
 ```
 
 Median seconds, by stack (— = not measured, past the measured size range or the
@@ -496,26 +594,22 @@ per-evaluation budget):
 
 | Stack | $n=5$ | $n=6$ | $n=7$ |
 |---|---|---|---|
-| **IIT 4.0 CES** all-partitions + concrete | 52 | — | — |
-| + analytical relations | 48 | — | — |
-| + bipartitions | 13 | — | — |
-| **bipartitions + analytical** | **3.3** | 28 | 269 |
+| **IIT 4.0 CES** all-partitions + concrete | 202 | — | — |
+| **all-partitions + analytical (the default)** | **2.9** | 8.8 | 35 |
+| bipartitions + concrete | 207 | — | — |
+| bipartitions + analytical | 9.3 | 70 | — |
 | **IIT 3.0 big Φ** default (full cuts) | 58 | — | — |
 | + no-new-concepts | 61 | — | — |
 | + cut-one | 24 | 225 | — |
 | cut-one + no-new-concepts | 23 | 228 | — |
 
-**IIT 4.0 — cheapen distinctions first, then relations.** Analytical relations
-*alone* barely helps (1.1× at $n=5$) because the distinctions dominate. Switching
-the mechanism scheme to bipartitions cuts the distinction cost ~4×. And once the
-distinctions are cheap, the relations become the next bottleneck, so analytical
-relations *on top of* bipartitions pays off again — another ~4× ($13 \to 3.3$ s).
-The two together are ~16× at $n=5$ and move the ceiling from $n=5$ to $n=7$: the
-full stack reaches seven units (~4.5 min) while all-partitions + concrete is
-already at ~52 s by five and would take tens of minutes at six. Use this combination when
-the 4.0 structure needs to be tractable — with the caveat that bipartitions is a
-formalism choice, so the seven-unit result is a *different* quantity than the
-default all-partitions one, not the same number computed faster.
+**IIT 4.0 — nothing stacks on the default.** With the distinctions cheap,
+the relations decide the cost: enumerating them takes nearly all of the time
+under either mechanism scheme (202 s and 207 s at $n=5$), and the closed
+forms remove it. Switching the mechanism scheme to bipartitions on top of
+analytical relations makes the computation slower (9.3 s against 2.9 s at
+$n=5$, 70 s against 8.8 s at $n=6$), as well as changing the quantity
+computed.
 
 **IIT 3.0 — cut-one is the only setting that helps here; no-new-concepts needs
 a sparse system.** Cut-one gives ~2.4× at $n=5$, growing with $n$ (the full sweep's cut
@@ -526,23 +620,24 @@ specifies a distinction, so there is nothing to skip. No-new-concepts pays off
 only on sparse systems with few concepts. So `cut-one + no-new-concepts` is
 indistinguishable from cut-one alone here.
 
-Neither stack changes the exponential base — they lower the constant and the
-polynomial factor, buying a unit or two, not a new complexity class. The base is
-fixed by the formalism.
+The IIT 3.0 settings do not change the exponential base — they lower the
+constant and the polynomial factor, buying a unit or two, not a new
+complexity class. The base is fixed by the formalism.
 
 ### Practical guidance
 
 - **Provide a connectivity matrix.** Missing edges let PyPhi prove reducibility
   without computing repertoires, pruning purviews and cuts a priori.
-- **For IIT 4.0, cheapen distinctions and relations together.** Pairing a cheaper
-  mechanism partition scheme with `ANALYTICAL` relations compounds — above it
-  reached seven units where all-partitions + concrete stalled at five. The partition scheme is a
-  formalism choice, so this changes which quantity is computed.
-- **Use `ANALYTICAL` relations** when you need the relation count or summed φ but
-  not the individual relations — it avoids the $2^D$ enumeration entirely, and
-  helps most once the distinctions are no longer the bottleneck.
+- **For IIT 4.0, keep the default partition schemes and measures.** They are
+  the ones the table searches cover. A restricted mechanism scheme is slower
+  and computes a different quantity.
+- **Keep `ANALYTICAL` relations** unless you need the individual relations of
+  a structure small enough to enumerate. The closed forms give the relation
+  count and summed φ without the $2^D$ enumeration.
+- **Compute only what the question needs.** `compute="sia"` reaches ten
+  units; the full structure reaches about eight.
 - **Parallelize** (`parallel_*_evaluation`) and keep **repertoire caching** on
-  (the default) — the partition sweep revisits the same repertoires many times.
+  (the default).
 - **For IIT 3.0, use cut-one** when an upper bound on Φ suffices; its advantage
   over the full sweep grows with $n$. No-new-concepts only helps on sparse systems.
 
@@ -551,8 +646,8 @@ fixed by the formalism.
 IIT 3.0 has three nested levels, and the exponential base grows at each. **One
 cause–effect structure** nests over mechanisms ($2^n-1$), cause and effect
 purviews (up to $2^n-1$ each, connectivity-pruned), and the `JOINT_BIPARTITION`
-mechanism partitions ($\approx 2^{\,m-1}\cdot 2^p$ per pair). This is $O(n^5\,3^n)$:
-the base is $3$ because each unit is in the mechanism, the purview, or neither —
+mechanism partitions ($\approx 2^{\,m-1}\cdot 2^p$ per pair). This is
+$O(n^5\,3^n)$:[^typeset] the base is $3$ because each unit is in the mechanism, the purview, or neither —
 three choices per unit (allowing *both* would give $4^n$, which pruning removes),
 and the $n^5$ collects the polynomial per-operation work. **One subsystem's Φ**
 recomputes the whole structure for each of the $2^n$ system cuts, multiplying by
@@ -575,14 +670,19 @@ single-unit cuts rather than all $2^n$ (an upper bound on Φ), and
 **no-new-concepts** reuses the unpartitioned distinctions across cuts (both
 measured under *Reducing the cost*, above).
 
+[^typeset]: Mayner et al. (2018) state this complexity in their *Limitations*
+    section. The published PDF typesets it as $O(n\,53^n)$, with only the final
+    $n$ raised. The derivation given here and the measured base of 3.1 reported
+    below both give $O(n^5\,3^n)$, which is the form this page uses.
+
 [^hw]: Hanson & Walker (2023) derive $O(13^m)$ for the major complex by counting
     "elementary distance calculations". Their analysis is erroneous because it
     treats each distance evaluation as a constant-time operation, yet a distance
     evaluation compares two distributions over the $2^p$ states of a $p$-unit
     purview and is not constant-time — the general earth mover's distance is
-    $O(p^2\,3^p)$ (Mayner et al. 2018), so its cost belongs inside the sum, not
+    $O(p\,2^{3p})$ (Mayner et al. 2018), so its cost belongs inside the sum, not
     as a unit weight. The largest purviews reach $p \approx m$, so the dominant
-    evaluation alone costs $O(m^2\,3^m)$; folding this back in raises the base
+    evaluation alone costs $O(m\,2^{3m})$; folding this back in raises the base
     well above 13, so $O(13^m)$ understates the worst-case operation count by a
     factor that grows exponentially in $m$.
 

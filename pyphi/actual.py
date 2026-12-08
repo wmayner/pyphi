@@ -6,7 +6,7 @@ If you use this module, please cite the following papers:
 
     Albantakis L, Marshall W, Hoel E, Tononi G (2019).
     What Caused What? A quantitative Account of Actual Causation Using
-    Dynamical Causal Substrates.
+    Dynamical Causal Networks.
     *Entropy*, 21 (5), pp. 459.
     `<https://doi.org/10.3390/e21050459>`_
 

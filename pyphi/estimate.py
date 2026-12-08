@@ -180,18 +180,19 @@ def _draw_dirichlet(
 
     Parameters
     ----------
-    rng
+    rng : numpy.random.Generator
         The generator to draw from.
-    alpha
+    alpha : numpy.ndarray
         Dirichlet parameters, shape ``(n_states, k)``: one row per current
         state, one column per next state of the unit.
-    n_samples
+    n_samples : int or None, optional
         Number of independent draws; ``None`` draws once, without a leading
         sample axis.
 
     Returns
     -------
-    Probabilities of shape ``(n_states, k)``, or ``(n_samples, n_states, k)``.
+    numpy.ndarray
+        Probabilities of shape ``(n_states, k)``, or ``(n_samples, n_states, k)``.
 
     Notes
     -----
@@ -240,13 +241,13 @@ class CoverageReport(Serializable):
 
     Attributes
     ----------
-    counts
+    counts : numpy.ndarray
         Number of observed transitions out of each current state,
         indexed by little-endian state index (the first unit varies
         fastest); shape ``(n_states,)``.
-    n_units
+    n_units : int
         Number of units in the substrate.
-    alphabet
+    alphabet : tuple[int, ...]
         Number of states of each unit. Left empty at construction, every
         unit is binary; the attribute always holds one size per unit.
 
@@ -341,34 +342,34 @@ class SubstratePosterior(Serializable):
 
     Parameters
     ----------
-    alpha_on
+    alpha_on : ArrayLike or None, optional
         Beta ``a`` parameters of an all-binary posterior, shape
         ``(2**n, n)``: entry ``(s, i)`` belongs to unit ``i`` being ON after
         current state ``s``. Given together with ``alpha_off``, in place of
         ``alpha``.
-    alpha_off
+    alpha_off : ArrayLike or None, optional
         Beta ``b`` parameters of an all-binary posterior, shape
         ``(2**n, n)``.
-    alpha
+    alpha : Sequence[ArrayLike] or None, optional
         Dirichlet parameters, one array per unit, of shape
         ``(n_states, k_i)`` for a unit with ``k_i`` states. Given in place
         of ``alpha_on`` and ``alpha_off``.
 
     Attributes
     ----------
-    alpha
+    alpha : tuple of numpy.ndarray
         Dirichlet parameters, one read-only array per unit, of shape
         ``(n_states, k_i)``.
-    regime
+    regime : str
         The caller's assertion about how the data was produced
         (``"perturbational"`` or ``"observational"``).
-    prior
+    prior : float
         The symmetric prior pseudocount added to every parameter.
-    coverage
+    coverage : CoverageReport
         Per-state observation counts (see :class:`CoverageReport`).
-    node_labels
+    node_labels : Sequence[str] or None
         Optional labels passed through to sampled substrates.
-    provenance
+    provenance : Provenance
         Environment record captured at estimation time.
 
     Raises
@@ -553,14 +554,15 @@ class SubstratePosterior(Serializable):
 
         Parameters
         ----------
-        seed
+        seed : int or None, optional
             Seed for a fresh, isolated ``np.random.default_rng``.
-        rng
+        rng : numpy.random.Generator or None, optional
             An existing generator to draw from (advances its state).
 
         Returns
         -------
-        An ordinary :class:`~pyphi.substrate.Substrate`.
+        Substrate
+            An ordinary :class:`~pyphi.substrate.Substrate`.
 
         Raises
         ------
@@ -630,20 +632,21 @@ class SubstratePosterior(Serializable):
 
         Parameters
         ----------
-        n_samples
+        n_samples : int
             Number of posterior draws to average over; at least 1.
-        seed
+        seed : int
             Seed for a fresh, isolated generator driving all draws
             (required; the statistic is otherwise irreproducible). A
             nonnegative integer.
-        threshold
+        threshold : float
             Variation above which an input axis counts as an edge, as a
             total-variation distance (in ``[0, 1]``); on the ``p(ON)``
             scale for a binary unit.
 
         Returns
         -------
-        An ``(n, n)`` array of edge-firing fractions in ``[0, 1]``.
+        numpy.ndarray
+            An ``(n, n)`` array of edge-firing fractions in ``[0, 1]``.
 
         Raises
         ------
@@ -755,61 +758,65 @@ class PhiPosterior(Displayable, Serializable):
 
     Attributes
     ----------
-    samples
+    samples : numpy.ndarray
         Per-draw φₛ values, shape ``(n_samples,)``; ``nan`` where the
         candidate system's state is unreachable in the draw.
-    complex_samples
+    complex_samples : tuple[tuple[int, ...], ...]
         Per-draw unit indices of the maximal complex; ``()`` when no
         candidate system of that draw is both reachable and irreducible.
         Empty (no entries) when the complex search was screened, because
         no draw's complex was then determined; see ``reference_complex``.
-    state
+    state : tuple[int, ...]
         The analyzed substrate state.
-    subset
+    subset : tuple[int, ...] or None
         Unit indices of the candidate system, or ``None`` for the
         whole substrate.
-    seed
+    seed : int
         Seed that drove all draws.
-    regime
+    regime : str
         The causal assertion carried from the substrate posterior
         (``"perturbational"`` or ``"observational"``).
-    coverage
+    coverage : CoverageReport
         The substrate posterior's :class:`CoverageReport`.
-    provenance
+    provenance : Provenance
         Environment record captured at computation time, with the wall
         time of the computation; its ``estimator`` field carries the
         substrate posterior's record.
-    screen_margin
+    screen_margin : float or None
         The margin threshold passed to :func:`phi_posterior`;
         ``None`` when screening was off.
-    screened
+    screened : bool
         Whether the margin screen engaged (the complex-identity margin
         cleared the threshold), so that the per-draw search for the
         maximal complex was skipped.
-    reference_margins
+    reference_margins : dict[str, float | None] or None
         The selection margins of the reference maximal complex at the
         posterior mean, recorded whenever a threshold was given — the
         audit trail for why the screen engaged or refused. Keys:
         ``"partition"``, ``"cause_state"``, ``"effect_state"``, and
-        ``"complex"`` (the gap between the φₛ of the best irreducible
-        candidate system and that of the runner-up, or zero when there is
-        no runner-up — the margin of the complex identity itself).
-    complex_phi_samples
+        ``"complex"``, the margin of the complex identity itself: the gap
+        between the φₛ of the best irreducible candidate system and that of
+        the runner-up, or the best candidate's own φₛ when there is no
+        runner-up; ``None`` when no candidate system is irreducible.
+    complex_phi_samples : numpy.ndarray or None
         Per-draw φₛ of the draw's maximal complex, ``0.0`` where there is
         none; ``None`` when the complex search was screened.
-    reference_complex
+    reference_complex : tuple[int, ...] or None
         Unit indices of the maximal complex of the posterior-mean
         substrate (``()`` if it has none), recorded whenever a threshold
         was given. This is one complex of one substrate. It is not a
         posterior distribution over complexes, including when the screen
         engaged.
-    mean_margins
+    mean_margins : dict[str, float | None] or None
         The selection margins of the candidate system at the posterior-mean
         substrate, with keys ``"partition"``, ``"cause_state"`` and
-        ``"effect_state"``; a value is ``None`` where the formalism defines
-        no such margin. ``None`` if the state is unreachable there. See
-        :attr:`effectively_tied`.
-    config
+        ``"effect_state"``. A value is ``None`` where the SIA reports no
+        such margin: the formalism defines none, the selection has no
+        competitor (a candidate system of one unit has a single
+        partition), or the search over partitions stopped early, at a
+        partition over which φₛ is zero. ``None`` if the state is
+        unreachable there. See :attr:`effectively_tied`.
+    config : ConfigSnapshot or None
         The configuration the draws were computed under, including the
         formalism. ``None`` on a result that does not record it.
     """
@@ -990,7 +997,7 @@ class PhiPosterior(Displayable, Serializable):
 
         Parameters
         ----------
-        threshold
+        threshold : float
             The φₛ value a draw must exceed. It has no default: the scale
             below which integration is treated as absent is a modeling
             choice, as for ``threshold`` in
@@ -998,12 +1005,15 @@ class PhiPosterior(Displayable, Serializable):
 
         Returns
         -------
-        The fraction, or ``nan`` if no draw is reachable.
+        float
+            The fraction, or ``nan`` if no draw is reachable.
 
         Raises
         ------
+        TypeError
+            If ``threshold`` is not a number.
         ValueError
-            If ``threshold`` is negative or not a number.
+            If ``threshold`` is negative or ``nan``.
         """
         threshold = _as_threshold("threshold", threshold)
         reachable = self._reachable()
@@ -1066,19 +1076,22 @@ class PhiPosterior(Displayable, Serializable):
 
         Parameters
         ----------
-        threshold
+        threshold : float
             The φₛ value a complex must exceed; nonnegative. See
             :meth:`p_above`.
 
         Returns
         -------
-        The fractions, or ``None`` when the complex search was screened.
+        dict[tuple[int, ...], float] or None
+            The fractions, or ``None`` when the complex search was screened.
 
         Raises
         ------
+        TypeError
+            If ``threshold`` is not a number.
         ValueError
-            If ``threshold`` is negative or not a number, or the result does
-            not record the φₛ of each draw's complex.
+            If ``threshold`` is negative or ``nan``, or the result does not
+            record the φₛ of each draw's complex.
         """
         threshold = _as_threshold("threshold", threshold)
         if self.complex_identity is None:
@@ -1197,26 +1210,23 @@ def phi_posterior(
 
     Parameters
     ----------
-    posterior
+    posterior : SubstratePosterior
         The substrate posterior to propagate.
-    state
+    state : tuple[int, ...]
         The substrate state to analyze.
-
-    Other Parameters
-    ----------------
-    n_samples
+    n_samples : int
         Number of Monte Carlo draws; at least 1.
-    seed
+    seed : int
         Seed for the draws (required; saved on the result). A nonnegative
         integer.
-    subset
+    subset : Sequence[int | str] or None, optional
         Units of the candidate system, by index or label; ``None`` uses the
         whole substrate. The result records the unit indices.
-    formalism
+    formalism : str or None, optional
         Leave unset to compute IIT under the active configuration. Pass an
         earlier version's name only to reproduce published results; it
         applies to every draw of this call, as in :func:`pyphi.analyze`.
-    screen_margin
+    screen_margin : float or None, optional
         Margin threshold for the complex-identity screen; ``None``
         (default) disables it. Nonnegative. When given, the maximal complex
         of the posterior-mean substrate is computed once and recorded as
@@ -1232,24 +1242,25 @@ def phi_posterior(
         within the winner does not contest which units win. The per-draw
         SIA (and hence every φₛ sample) is always computed in full, and
         the draw stream is identical to the unscreened run.
-    on_unreachable
+    on_unreachable : {"record", "raise"}, optional
         What to do with a draw in which the analyzed state is unreachable.
         ``"record"`` (default) stores ``nan`` as that draw's φₛ and goes
         on; ``"raise"`` lets the
         :class:`~pyphi.exceptions.StateUnreachableError` end the call.
-    progress
+    progress : bool or None, optional
         Show a progress bar over the draws; ``None`` (default) follows
         ``config.infrastructure.progress_bars``.
 
     Returns
     -------
-    A :class:`PhiPosterior` over the per-draw φₛ values and complex
-    identities.
+    PhiPosterior
+        The per-draw φₛ values and complex identities.
 
     Raises
     ------
     TypeError
-        If ``n_samples`` or ``seed`` is not an integer.
+        If ``n_samples`` or ``seed`` is not an integer, or ``screen_margin``
+        is not a number.
     ValueError
         If ``n_samples`` is less than 1, ``seed`` or ``screen_margin`` is
         negative, or ``on_unreachable`` is not a known option.
@@ -1433,7 +1444,7 @@ def estimate_substrate(
 
     Parameters
     ----------
-    data
+    data : numpy.ndarray or tuple[numpy.ndarray, numpy.ndarray]
         Either a pair ``(current, next)`` of integer arrays, each of
         shape ``(T, n)`` with one transition per row (the natural form
         for perturbational trials), or a single integer array of shape
@@ -1442,15 +1453,12 @@ def estimate_substrate(
         forms are accepted under both regimes. Each value is the index of
         a unit's state: 0 or 1 for a binary unit, and ``0, …, k − 1`` for
         a unit declared with ``k`` states in ``alphabet``.
-
-    Other Parameters
-    ----------------
-    regime
+    regime : {"perturbational", "observational"}
         Required assertion about how the data was produced:
         ``"perturbational"`` (current states set by intervention) or
         ``"observational"`` (passively recorded trajectory; see the
         module docstring for the identifiability caveat).
-    prior
+    prior : float, optional
         Symmetric Dirichlet prior pseudocount added to every next state of
         every unit at every current state (default Jeffreys, ``1/2``); for
         a binary unit, the symmetric Beta prior on each TPM cell. Must be
@@ -1458,11 +1466,11 @@ def estimate_substrate(
         contain cells that are exactly 0 or 1, increasingly often as it
         shrinks, and such draws can make a state unreachable; see
         :attr:`PhiPosterior.p_unreachable`.
-    node_labels
+    node_labels : Sequence[str] or None, optional
         Optional labels for the substrate units, one per unit.
-    model
+    model : str, optional
         Estimation model; only ``"counts"`` is implemented.
-    alphabet
+    alphabet : int or Sequence[int] or None, optional
         Number of states of the units: ``None`` (default) makes every unit
         binary, an integer gives every unit that many states, and a
         sequence gives one size per unit, as for
@@ -1472,9 +1480,10 @@ def estimate_substrate(
 
     Returns
     -------
-    A :class:`SubstratePosterior` with an independent Dirichlet posterior
-    over every unit's next state at every current state (a Beta posterior
-    over every TPM cell, for binary units) and a :class:`CoverageReport`.
+    SubstratePosterior
+        An independent Dirichlet posterior over every unit's next state at
+        every current state (a Beta posterior over every TPM cell, for
+        binary units), with a :class:`CoverageReport`.
 
     Raises
     ------

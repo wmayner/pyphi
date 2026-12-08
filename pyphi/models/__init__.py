@@ -1,50 +1,138 @@
 # models/__init__.py
-"""See :mod:`pyphi.models.sia`, :mod:`pyphi.models.mice`, and
-:mod:`pyphi.models.partitions` for documentation.
+"""Result and value types, gathered from the submodules that define them.
+
+Each name below is the object of the same name in the submodule given,
+where its documentation is.
 
 Attributes
 ----------
-Account
-    Alias for :class:`pyphi.models.actual_causation.Account`.
 AcRepertoireIrreducibilityAnalysis
     Alias for
-    :class:`pyphi.models.actual_causation.AcRepertoireIrreducibilityAnalysis`.
+    :class:`pyphi.models.actual_causation.AcRepertoireIrreducibilityAnalysis` — the
+    irreducibility analysis of an actual cause or effect.
+AcSIAInterface
+    Alias for :class:`pyphi.models.protocols.AcSIAInterface` — the interface of an
+    actual-causation system irreducibility analysis.
 AcSystemIrreducibilityAnalysis
-    Alias for
-    :class:`pyphi.models.actual_causation.AcSystemIrreducibilityAnalysis`.
-DirectedJointPartition
-    Alias for :class:`pyphi.models.partitions.DirectedJointPartition`.
-JointBipartition
-    Alias for :class:`pyphi.models.partitions.JointBipartition`.
+    Alias for :class:`pyphi.models.actual_causation.AcSystemIrreducibilityAnalysis` —
+    the analysis of the irreducibility of a transition (𝒜).
+Account
+    Alias for :class:`pyphi.models.actual_causation.Account` — the causal links of a
+    transition with α > 0, actual causes and actual effects together.
 CausalLink
-    Alias for :class:`pyphi.models.actual_causation.CausalLink`.
+    Alias for :class:`pyphi.models.actual_causation.CausalLink` — a maximally
+    irreducible actual cause or effect.
 CauseEffectStructure
     Alias for :class:`pyphi.models.ces.CauseEffectStructure` — the
-    distinctions-plus-relations object specified by any candidate system
-    (Albantakis et al. 2023). When the candidate is a complex, this is what
-    the IIT 4.0 paper calls a *Φ-structure*.
-Distinctions
-    Alias for :class:`pyphi.models.distinctions.Distinctions` — the bag of
-    distinctions, no relations.
-Distinction
-    Alias for :class:`pyphi.models.distinction.Distinction`.
+    distinctions-plus-relations object specified by any candidate system (Albantakis
+    et al. 2023). When the candidate is a complex, this is what the IIT 4.0 paper
+    calls a *Φ-structure*.
+CauseEffectStructureInterface
+    Alias for :class:`pyphi.models.protocols.CauseEffectStructureInterface` — the
+    interface of a cause-effect structure that every formalism provides.
+Change
+    Alias for :class:`pyphi.models.diff.Change` — one element-level difference
+    between two results.
+Complex
+    Alias for :class:`pyphi.models.complex.Complex` — an irreducible system accepted
+    as a complex by recursive exclusion.
 DirectedAccount
-    Alias for :class:`pyphi.models.actual_causation.DirectedAccount`.
-MaximallyIrreducibleCause
-    Alias for :class:`pyphi.models.mice.MaximallyIrreducibleCause`.
-MaximallyIrreducibleEffect
-    Alias for :class:`pyphi.models.mice.MaximallyIrreducibleEffect`.
-MaximallyIrreducibleCauseOrEffect
-    Alias for :class:`pyphi.models.mice.MaximallyIrreducibleCauseOrEffect`.
-Part
-    Alias for :class:`pyphi.models.partitions.Part`.
-RepertoireIrreducibilityAnalysis
-    Alias for :class:`pyphi.models.ria.RepertoireIrreducibilityAnalysis`.
+    Alias for :class:`pyphi.models.actual_causation.DirectedAccount` — the causal
+    links of one direction of a transition with α > 0.
+DirectedBipartition
+    Alias for :class:`pyphi.models.partitions.DirectedBipartition` — a directed
+    bipartition of an index set.
+DirectedJointPartition
+    Alias for :class:`pyphi.models.partitions.DirectedJointPartition` — a joint
+    partition with a causal direction.
+DirectedSetPartition
+    Alias for :class:`pyphi.models.partitions.DirectedSetPartition` — a set partition
+    of the units with a direction of severed connections for each part.
+Distinction
+    Alias for :class:`pyphi.models.distinction.Distinction` — the maximally
+    irreducible cause and effect specified by a mechanism.
+Distinctions
+    Alias for :class:`pyphi.models.distinctions.Distinctions` — the base class of a
+    collection of distinctions, without relations.
+EdgeCut
+    Alias for :class:`pyphi.models.partitions.EdgeCut` — a cut given by an explicit
+    binary matrix of severed connections.
+Event
+    Alias for :class:`pyphi.models.actual_causation.Event` — a mechanism that has
+    both an actual cause and an actual effect.
+ExcludedCandidate
+    Alias for :class:`pyphi.models.complex.ExcludedCandidate` — a candidate system
+    that overlaps a complex and is not itself a complex.
+Explanation
+    Alias for :class:`pyphi.models.explanation.Explanation` — a typed account of why
+    a result came out as it did.
+Finding
+    Alias for :class:`pyphi.models.explanation.Finding` — one element of an
+    explanation.
 IIT3SystemIrreducibilityAnalysis
-    Alias for :class:`pyphi.models.sia.IIT3SystemIrreducibilityAnalysis` — the
-    IIT 3.0 result type, used to reproduce published results. The system
-    irreducibility analysis of IIT is ``SystemIrreducibilityAnalysis`` in
+    Alias for :class:`pyphi.models.sia.IIT3SystemIrreducibilityAnalysis` — the IIT
+    3.0 result type, used to reproduce published results. The system irreducibility
+    analysis of IIT is ``SystemIrreducibilityAnalysis`` in
     :mod:`pyphi.formalism.iit4`.
+JointBipartition
+    Alias for :class:`pyphi.models.partitions.JointBipartition` — a joint partition
+    with exactly two parts.
+JointPartition
+    Alias for :class:`pyphi.models.partitions.JointPartition` — a joint partition of
+    a mechanism and purview into matched parts.
+JointTripartition
+    Alias for :class:`pyphi.models.partitions.JointTripartition` — a joint partition
+    with exactly three parts.
+MaximallyIrreducibleCause
+    Alias for :class:`pyphi.models.mice.MaximallyIrreducibleCause` — a maximally
+    irreducible cause (MIC).
+MaximallyIrreducibleCauseOrEffect
+    Alias for :class:`pyphi.models.mice.MaximallyIrreducibleCauseOrEffect` — a
+    maximally irreducible cause or effect (MICE).
+MaximallyIrreducibleEffect
+    Alias for :class:`pyphi.models.mice.MaximallyIrreducibleEffect` — a maximally
+    irreducible effect (MIE).
+NullCut
+    Alias for :class:`pyphi.models.partitions.NullCut` — the cut that severs no
+    connection.
+NullResultReason
+    Alias for :class:`pyphi.models.explanation.NullResultReason` — a condition under
+    which an analysis returns a null result.
+Part
+    Alias for :class:`pyphi.models.partitions.Part` — one part of a joint partition.
+RepertoireIrreducibilityAnalysis
+    Alias for :class:`pyphi.models.ria.RepertoireIrreducibilityAnalysis` — the
+    analysis of the irreducibility (φ) of a mechanism over a purview, for a given
+    partition, in one direction.
+ResolvedDistinctions
+    Alias for :class:`pyphi.models.distinctions.ResolvedDistinctions` — distinctions
+    whose tied states have been resolved.
+ResultDiff
+    Alias for :class:`pyphi.models.diff.ResultDiff` — the differences between two
+    results, as ``a.diff(b)`` returns them.
+SIAInterface
+    Alias for :class:`pyphi.models.protocols.SIAInterface` — the interface of a
+    system irreducibility analysis that every formalism provides.
+StateSpecification
+    Alias for :class:`pyphi.models.state_specification.StateSpecification` — the
+    state of a purview that a mechanism or system specifies in one direction, with
+    its intrinsic specification.
+SystemStateSpecification
+    Alias for :class:`pyphi.models.state_specification.SystemStateSpecification` —
+    the cause and effect state specifications of a system.
+TotalCut
+    Alias for :class:`pyphi.models.partitions.TotalCut` — the cut that severs every
+    connection, self-loops included.
+UnitState
+    Alias for :class:`pyphi.models.state_specification.UnitState` — a unit together
+    with its state.
+UnresolvedDistinctions
+    Alias for :class:`pyphi.models.distinctions.UnresolvedDistinctions` —
+    distinctions whose tied states have not been resolved.
+normalization_factor
+    Alias for :func:`pyphi.models.state_specification.normalization_factor` — the
+    factor by which the φ of a distinction is normalized for a partition, under the
+    configured ``distinction_phi_normalization``.
 """
 
 from .actual_causation import Account

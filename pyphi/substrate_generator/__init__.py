@@ -135,12 +135,12 @@ def build_tpm(
     weights : numpy.ndarray
         Square ``N × N`` connection weight matrix; ``weights[i, j]`` couples
         input ``i`` to node ``j``.
-
-    Other Parameters
-    ----------------
-    **kwargs
+    **kwargs : Any
         Passed through to every unit function. Each keyword must be a named
-        parameter of at least one of the unit functions.
+        parameter of at least one of the unit functions. The keywords are not
+        checked when a unit function is a callable outside
+        :data:`UNIT_FUNCTIONS` that accepts ``**kwargs``, or one whose
+        signature cannot be inspected.
 
     Returns
     -------
@@ -218,12 +218,10 @@ def build_substrate(
         Square weight matrix describing the substrate's connectivity.
     node_labels : NodeLabels, optional
         Labels for the nodes. Defaults to ``A, B, C, ...``.
-
-    Other Parameters
-    ----------------
-    **kwargs
-        Passed through to every unit function. Each keyword must be a named
-        parameter of at least one of the unit functions.
+    **kwargs : Any
+        Passed through :func:`build_tpm` to every unit function. Each keyword
+        must be a named parameter of at least one of the unit functions, with
+        the exceptions described there.
 
     Returns
     -------

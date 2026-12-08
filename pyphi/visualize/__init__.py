@@ -108,7 +108,7 @@ def plot_ces(
 
     Parameters
     ----------
-    ces_ : CauseEffectStructure or Analysis
+    ces_ : CauseEffectStructure or ~pyphi.Analysis
         The cause-effect structure to plot (distinctions and relations). A
         full analysis is accepted in its place and its ``ces`` is plotted.
     view : str, optional

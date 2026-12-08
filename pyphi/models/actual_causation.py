@@ -331,12 +331,14 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin):
 
     @property
     def extended_purview(self):
-        """tuple[tuple[int]]: List of purviews over which this causal link is
+        """tuple[tuple[int]]: The purviews over which this causal link is
         maximally irreducible.
 
-        Note: It will contain multiple purviews iff causal link has
-        undetermined actual causes/effects (e.g. two irreducible causes with same alpha
-        over different purviews).
+        Notes
+        -----
+        There is more than one purview if and only if the actual cause or
+        effect is undetermined: for example, two irreducible causes with the
+        same α over different purviews.
         """
         return self._extended_purview
 

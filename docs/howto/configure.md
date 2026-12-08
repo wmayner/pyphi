@@ -106,14 +106,18 @@ This is the safest way to run a computation under non-default settings: the
 previous configuration is restored even if the block raises. It nests, and
 it accepts any number of options at once.
 
-```{warning}
-Overrides apply to the whole process, not just the current thread. There is
-one configuration object per Python process, so while an override is active,
-every thread reads the overridden values — a computation running concurrently
-in another thread will silently use them. To run computations under different
-configurations at the same time, use separate processes. PyPhi's own
-process-based parallel backends are unaffected: each worker process receives
-its own copy of the configuration.
+```{note}
+An override belongs to the execution context that opened it, not to the whole
+process. A thread that you start yourself, with `threading.Thread` or a
+`ThreadPoolExecutor`, does not see it, whether the thread started before the
+block or inside it; it reads the configuration that plain assignments have
+set. So two threads can each compute under their own `override` at the same
+time without affecting one another, and a thread that should use an override
+has to open it itself. An `asyncio` task created inside the block, and a call
+made with `asyncio.to_thread`, do see it, because `asyncio` copies the current
+context. A plain assignment such as `pyphi.config.precision = 6` is different:
+it changes the defaults that every thread reads. PyPhi's own parallel backends
+pass the active configuration, overrides included, to their workers.
 ```
 
 ## Presets
@@ -126,6 +130,47 @@ every `formalism` option except `relation_computation`, which chooses how
 relations are computed but not their values, so your choice of it survives a
 preset or a `formalism=` argument. The presets are read-only; to adjust one,
 apply a copy, such as `pyphi.config.override(**{**pyphi.iit3, "precision": 8})`.
+
+### Combining a preset with other settings
+
+The `formalism=` argument of {func}`pyphi.analyze` applies the whole preset for
+the duration of the call. That replaces every `formalism` setting an enclosing
+`override` made, apart from `relation_computation`, and not only the version
+and the measures. In the block below, the override of `background_conditioning`
+has no effect on the call, which computes with the preset's value:
+
+```{code-cell} python
+fig1a = pyphi.examples.iit4_2023_fig1a_substrate()
+arguments = dict(subset=(0, 1), compute="sia")
+
+with pyphi.config.override(background_conditioning="CONDITION_CURRENT_STATE"):
+    replaced = pyphi.analyze(fig1a, (0, 1, 0), formalism="IIT_4_0_2023", **arguments)
+
+round(float(replaced.phi), 4), replaced.config.formalism.iit.background_conditioning
+```
+
+The same holds for `shortcircuit_sia` and the tie-resolution options. Settings
+outside the `formalism` group, such as `parallel` and `progress_bars`, are kept,
+as is `precision` except under `"IIT_3_0"`, whose preset sets it to 6.
+
+To compute under a version with one of its settings changed, leave `formalism`
+unset and apply the preset and the change in a single `override`, with the
+change written after the preset:
+
+```{code-cell} python
+with pyphi.config.override(
+    **pyphi.iit4_2023, background_conditioning="CONDITION_CURRENT_STATE"
+):
+    combined = pyphi.analyze(fig1a, (0, 1, 0), **arguments)
+
+round(float(combined.phi), 4), combined.config.formalism.iit.background_conditioning
+```
+
+The order matters. `override` applies its settings in the order they are
+written, so a change written before `**pyphi.iit4_2023` is replaced by the
+preset, without an error. A second `override` nested inside the preset's block
+works as well. A result computed this way is no longer the published version
+that the preset describes, so report the changed setting along with the version.
 
 ## Loading a configuration file
 

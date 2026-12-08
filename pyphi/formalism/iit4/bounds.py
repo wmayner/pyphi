@@ -706,9 +706,9 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
 
     Parameters
     ----------
-    n
+    n : int
         Number of binary units.
-    bound
+    bound : {"I", "II", "III"}, optional
         Which bound to compute:
 
         ``"I"``
@@ -775,7 +775,7 @@ def _grouped_subset_min_sum(groups: list[tuple[float, int]]) -> float:
 
     Parameters
     ----------
-    groups
+    groups : list[tuple[float, int]]
         ``(ratio, multiplicity)`` pairs; order irrelevant.
     """
     groups = sorted(groups)
@@ -1078,9 +1078,9 @@ def report(n: int | None = None, substrate: Substrate | None = None) -> dict[str
 
     Parameters
     ----------
-    n
+    n : int, optional
         Number of binary units. Mutually exclusive with ``substrate``.
-    substrate
+    substrate : Substrate, optional
         A substrate whose size is used; its alphabet must be binary.
 
     Returns

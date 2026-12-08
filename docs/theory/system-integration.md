@@ -93,7 +93,7 @@ information over partitions. The minimization compares partitions on a
 **normalized** value: each partition's $\min(\varphi_c, \varphi_e)$ divided
 by the number of connections it severs, which is the largest integrated
 information that partition could have (Mayner, Marshall & Tononi, 2026,
-Eq. 21). The intrinsic information does not enter this comparison. At the
+Eq. 21[^eq21]). The intrinsic information does not enter this comparison. At the
 winning partition, $\varphi_s = \min(\varphi_c, \varphi_e, \mathit{ii}(s))$
 is reported **unnormalized** (Eqs. 22–23 of the same paper). Normalization makes the comparison
 fair across partitions of different sizes; the reported quantity, once the
@@ -148,3 +148,10 @@ Two non-overlapping complexes remain: the single unit $\{C\}$ and the pair
 $\{A, B\}$ — the complex featured in the paper. With a complex fixed, the final
 postulate — *composition* — unfolds its internal structure: the
 [distinctions and relations](distinctions-and-relations.md) it specifies.
+
+[^eq21]: The published article (*Entropy* 28(4): 410; PMC13114617) prints
+    Eq. 21 with $\operatorname{argmax}$. This is a typographical error. The
+    sentence that introduces the equation defines the minimum partition as the
+    one that *minimizes* the normalized integrated information, following the
+    principle of minimal existence, so the operator should read
+    $\operatorname{argmin}$. PyPhi takes the minimum.

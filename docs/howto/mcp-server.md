@@ -54,10 +54,17 @@ and the cost of an analysis. A project's instruction file is read before the ser
 block also reaches an assistant that drives PyPhi from a shell.
 
 Claude Code reads `CLAUDE.md` rather than `AGENTS.md`, so `install` also adds
-an `@AGENTS.md` import line to `CLAUDE.md`. Both files are safe to already
-have: the block is written between markers and a later `install` replaces only
-what is between them, and the import is not added twice. `pyphi-mcp uninstall`
-removes both, and anything you wrote around them survives.
+an `@AGENTS.md` import line to `CLAUDE.md`, with a comment beneath it marking
+the line as the installer's. Both files are safe to already have: the block is
+written between markers and a later `install` replaces only what is between
+them, and the import is not added twice. `pyphi-mcp uninstall` removes the
+block and the import it marked, and anything you wrote around them survives.
+An `@AGENTS.md` line you wrote yourself carries no marker and is left in place.
+If one of the block's two markers has been deleted, both commands stop before
+writing anything and name the file to repair.
+
+With `--scope user` or `--client claude-desktop` the registration is not tied
+to one project, so `install` writes neither `AGENTS.md` nor `CLAUDE.md`.
 
 ### Skills for your coding agent
 
@@ -220,16 +227,19 @@ The assistant calls `plot`. The Φ-structure is an interactive 3-D figure, so th
 tool returns a path to a self-contained HTML file to open in a browser — it is
 not shown inline. The connectivity graph, transition probability matrix, and
 repertoire plots are static, so those *are* returned as an inline image. Every
-figure is written to a `pyphi-mcp` folder in the system's temporary directory;
-these files and the campaign directories below are the only files the server
-writes.
+figure is written to a temporary folder that belongs to that server process
+and is removed when the server exits. An interactive figure loads
+`plotly.min.js` from the same folder, one copy shared by every figure there,
+so to keep a plot, copy both files. These files and the campaign directories
+below are the only files the server writes.
 
 ## What it exposes
 
 **Tools**
 
 - `list_examples` / `load_example` — the standard networks from the IIT
-  literature.
+  literature. `load_example` also returns the state the example is defined in,
+  where it has one.
 - `build_substrate` — build a substrate from a transition probability matrix.
 - `describe_substrate` — inspect a substrate's nodes, connectivity, state
   convention, its transition probability matrix as state-by-node rows
@@ -245,18 +255,24 @@ writes.
   configuration; a per-call `analyze` setting takes precedence.
 - `inspect` — with no path, a result's summary and the parts that can be
   inspected; with a path, one part (a distinction, the system irreducibility
-  analysis) in full.
+  analysis) in full. A path names data attributes and positions, such as
+  `ces.distinctions[0].cause`; it cannot name a method or a private attribute.
+- `list_results` / `forget` — list the results and substrates the server
+  holds, and drop the ones you name (or every result) to free memory.
 - `plot` — render PyPhi's built-in visualizations (needs the `visualize`
   extra): the cause-effect structure (`kind="ces"`), the cause and effect
   repertoires (`"repertoires"`), the causal connectivity graph
-  (`"connectivity"`), or the transition probability matrix (`"tpm"`).
+  (`"connectivity"`), or the transition probability matrix (`"tpm"`, for a
+  substrate of at most 4,096 states).
 - `get_iit_reference` — read the bundled, citation-checked reference on the
   theory, the equations, and the common pitfalls; its `documentation` topic
   tells the assistant how to read this site directly (see below).
 - `prepare_campaign`, `prepare_ces_campaign`, `campaign_status` and
   `collect_campaign` — split a sweep, or the cause-effect structure of one
   large system, into jobs for an HTCondor cluster, then follow and collect
-  them (see {doc}`campaigns`).
+  them (see {doc}`campaigns`). The campaign directory must be an absolute
+  path: the server's working directory is wherever its client started it, so a
+  relative path would land somewhere you did not choose.
 
 **Resources** — the same reference documents, at `pyphi://theory/{topic}`.
 
@@ -286,6 +302,31 @@ system, step by step).
   the exponents, so the guard applies regardless of the `parallel` setting;
   the assistant knows when multiple cores help from the bundled
   `parallelization` reference.
+- **Results are held in memory, up to a limit.** The server keeps the 64 most
+  recently used results and the 128 most recently used substrates, and drops
+  the least recently used to make room. Set `PYPHI_MCP_MAX_RESULTS` and
+  `PYPHI_MCP_MAX_SUBSTRATES` in the server's environment to change the limits.
+  A substrate that a held result was computed from is not dropped before that
+  result. Repeating a call returns the handle it gave before, marked
+  `reused`, so asking for the same example or the same analysis twice costs
+  nothing. A dropped handle is not lost: asking for it returns the call that
+  recreates it. Nothing is kept across restarts, so work that has to be
+  reproducible belongs in a script.
+
+### What the server leaves to the Python API
+
+The server covers one analysis at a time: a substrate, a state, a candidate
+system. Some of PyPhi is deliberately not exposed as tools, because a run is
+too long for a tool call, or its result too large or too varied to summarize
+faithfully in one reply. For these, have the assistant write a script against
+the Python API:
+
+- finding complexes over a substrate and searching across grains
+  ({doc}`grain-search`, {doc}`../tutorials/recursive-exclusion`);
+- actual causation ({doc}`../tutorials/actual-causation`);
+- parameter sweeps, landscape sections and optimization run in-process
+  ({doc}`sweep`, {doc}`landscape`). The campaign tools prepare a sweep for a
+  cluster but do not run one.
 
 ## Connect the MCP server to an arbitrary client
 
@@ -315,7 +356,7 @@ launch reliable:
 ## Reading the documentation without the server
 
 An assistant that cannot run the server can still read this site directly.
-Three files are published for that purpose:
+These are published for that purpose:
 
 - `llms.txt` at the site root lists every page with a one-line summary, and
   `llms-full.txt` beside it is the whole narrative site as one markdown file
@@ -325,4 +366,5 @@ Three files are published for that purpose:
 - `objects.inv` is the intersphinx inventory: it maps every documented API name
   to its page and anchor.
 
-On the stable site these resolve against `https://pyphi.readthedocs.io/en/stable/`.
+They resolve against the root of the version of the site being read: for the
+stable release, `https://pyphi.readthedocs.io/en/stable/`.

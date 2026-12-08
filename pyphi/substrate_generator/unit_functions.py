@@ -56,6 +56,10 @@ def boolean_function(element, weights, state, on_inputs=(), **kwargs):
         list. All patterns must have the same length, which must equal the
         number of nonzero input weights. With no patterns (the default) the
         element is always OFF.
+    **kwargs : Any
+        Ignored. Accepted so that
+        :func:`~pyphi.substrate_generator.build_tpm` can pass one set of
+        keywords to every unit function.
 
     Returns
     -------

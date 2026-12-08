@@ -22,12 +22,9 @@ def subadjacency(
     ----------
     cm : ArrayLike
         A connectivity matrix.
-    source : Iterable[int]
+    source : tuple[int]
         The source nodes.
-
-    Other Parameters
-    ----------------
-    target : Iterable[int] or None
+    target : tuple[int] or None
         The target nodes. If ``None``, defaults to the same nodes as
         ``source``.
 
@@ -253,11 +250,9 @@ def is_strong(cm: ArrayLike, nodes: tuple[int, ...] | None = None) -> bool:
     ----------
     cm : np.ndarray
         A square connectivity matrix.
-
-    Other Parameters
-    ----------------
-    nodes : tuple[int]
-        A subset of nodes to consider.
+    nodes : tuple[int] or None
+        A subset of nodes to consider. If ``None`` (the default), all nodes
+        are considered.
     """
     return _connected(cm, nodes, "strong")
 
@@ -269,11 +264,9 @@ def is_weak(cm: ArrayLike, nodes: tuple[int, ...] | None = None) -> bool:
     ----------
     cm : np.ndarray
         A square connectivity matrix.
-
-    Other Parameters
-    ----------------
-    nodes : tuple[int]
-        A subset of nodes to consider.
+    nodes : tuple[int] or None
+        A subset of nodes to consider. If ``None`` (the default), all nodes
+        are considered.
     """
     return _connected(cm, nodes, "weak")
 

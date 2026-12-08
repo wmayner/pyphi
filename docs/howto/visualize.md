@@ -93,35 +93,57 @@ viz.plot_ces(ces, view="spectrum")
 
 For larger structures the relation set is far too big to enumerate, so by
 default PyPhi computes relations *analytically* — every aggregate answered in
-closed form, nothing materialized (see {doc}`query-relations`). Because that
-relation set cannot be listed, `plot_ces` renders the **strongest** relations
-by $\varphi_r$, defaulting to the strongest 1000 when the set is not enumerable;
-`max_relations` chooses the cap:
+closed form, nothing materialized (see {doc}`query-relations`). Only the
+hypergraph view draws individual relations. Because an analytical relation
+set cannot be listed, that view draws the **strongest** relations by
+$\varphi_r$, the strongest 1000 unless `max_relations` says otherwise, and its
+title says how many of the relations it shows:
 
 ```{code-cell} python
 analytical_ces = examples.xor_system().ces()
 
-viz.plot_ces(analytical_ces, view="lattice", max_relations=8)
+viz.plot_ces(analytical_ces, view="hypergraph", max_relations=8)
 ```
 
-The cap limits only how many relation *edges* are drawn. Marker size still
-reflects each distinction's true total relation φ over the whole structure,
-computed in closed form, so node sizes do not change as the cap tightens:
+`max_relations` affects only the relation faces the hypergraph view draws.
+The other four views are exact whatever the limit, because they read
+closed-form totals over every relation of the structure, not the drawn ones:
+
+- **marker sizes** in the lattice and scatter views are each distinction's
+  total relation φ;
+- **matrix cells** are the summed $\varphi_r$ of every relation that two
+  distinctions share;
+- **scatter markers** distinguish a distinction that is related to another
+  from one that is not, over all relations;
+- **spectrum bars** are the exact count and $\Sigma\varphi_r$ at each degree.
+
+The projection that every view is drawn from shows this directly. Its totals
+do not change as the limit tightens:
 
 ```{code-cell} python
 from pyphi.visualize.projection import project_ces
 
-tight = [n.sum_phi_relations for n in project_ces(analytical_ces, max_relations=1).nodes]
-loose = [n.sum_phi_relations for n in project_ces(analytical_ces, max_relations=99).nodes]
-print("identical node sizes:", tight == loose)
-print(tight)
+tight = project_ces(analytical_ces, max_relations=1)
+loose = project_ces(analytical_ces, max_relations=99)
+
+same_sizes = [n.sum_phi_relations for n in tight.nodes] == [
+    n.sum_phi_relations for n in loose.nodes
+]
+same_matrix = [list(row) for row in tight.pair_sum_phi] == [
+    list(row) for row in loose.pair_sum_phi
+]
+print("identical marker sizes:", same_sizes)
+print("identical matrix cells:", same_matrix)
+print("relation faces carried:", len(tight.faces), "and", len(loose.faces))
 ```
 
-The spectrum view likewise shows the exact per-degree census regardless of the
-cap, since it reads the closed-form degree spectrum rather than the drawn edges:
+The relation faces are also computed lazily: `CESProjection.faces` and
+`CESProjection.edges` are built when a renderer first reads them, so the
+lattice, scatter, matrix and spectrum views never pay for selecting and
+unfolding the strongest relations.
 
 ```{code-cell} python
-viz.plot_ces(analytical_ces, view="spectrum", max_relations=1)
+viz.plot_ces(analytical_ces, view="matrix", max_relations=1)
 ```
 
 ## Plotting a structure you built yourself
@@ -170,17 +192,19 @@ graph = nx.from_numpy_array(system.cm, create_using=nx.DiGraph)
 viz.plot_graph(graph);
 ```
 
-`plot_tpm` shows the transition probability matrix as a heatmap. It expects a
-state-by-state matrix (both dimensions a power of two), so convert from the
-factored state-by-node form first:
+`plot_tpm` shows the transition probability matrix as a heatmap. Pass it a
+substrate (or the substrate's TPM) and it draws the state-by-state matrix,
+with rows as current states and columns as next states, labeled in
+little-endian order. Units may have any number of states. A 2-D array is
+drawn as given:
 
 ```{code-cell} python
-from pyphi import convert
-
-state_by_node = examples.xor_substrate().tpm.to_pandas().values
-state_by_state = convert.state_by_node2state_by_state(state_by_node)
-fig, ax = viz.plot_tpm(state_by_state)
+fig, ax = viz.plot_tpm(examples.xor_substrate())
 ```
+
+A state-by-state matrix has one cell per pair of states, so `plot_tpm` refuses
+a substrate with more than 4,096 states (`max_states`); plot a subset of the
+units instead.
 
 ## Repertoires
 
@@ -195,7 +219,11 @@ fig, ax = viz.plot_distribution(repertoire)
 
 `plot_repertoires` compares the intact system's forward repertoire against its
 minimum-information-partitioned counterpart, in both directions, from a
-system-irreducibility analysis:
+system-irreducibility analysis (the result of `pyphi.analyze` is accepted in
+its place). The effect panel is a probability distribution over next states.
+The cause panel gives the probability of the current state given each
+candidate cause state, a likelihood, so its bars need not sum to 1. The
+function draws IIT 4.0 results:
 
 ```{code-cell} python
 from pyphi.formalism import queries
@@ -211,7 +239,7 @@ cell brightness for each unit's state along a trajectory. Simulate one from a
 multidimensional state-by-node TPM (with a seeded generator, so it reproduces):
 
 ```{code-cell} python
-from pyphi import dynamics
+from pyphi import convert, dynamics
 
 tpm = convert.to_multidimensional(examples.xor_substrate().tpm.to_pandas().values)
 trajectory = dynamics.simulate(
@@ -264,6 +292,6 @@ and its axes (for `plot_repertoires`, an array of two axes). Save the figure as
 an image:
 
 ```python
-fig, ax = viz.plot_tpm(state_by_state)
+fig, ax = viz.plot_tpm(examples.xor_substrate())
 fig.savefig("figure.png", dpi=120, bbox_inches="tight")
 ```

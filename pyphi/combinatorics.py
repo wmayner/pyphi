@@ -53,9 +53,6 @@ def combinations_with_nonempty_intersection(
     ----------
     sets : Sequence[frozenset]
         The sets to consider. They must be ``frozenset`` instances.
-
-    Other Parameters
-    ----------------
     min_size : int
         The minimum size of the combinations to yield (default 0).
     max_size : int or None

@@ -112,10 +112,7 @@ def composite(sub_specs, combination="selective", **combination_kwargs):
         A name in :data:`MECHANISM_COMBINATIONS` or a callable mapping a
         sequence of probabilities to a single probability. Defaults to
         ``"selective"``.
-
-    Other Parameters
-    ----------------
-    **combination_kwargs
+    **combination_kwargs : Any
         Passed to the combination strategy (e.g. ``steepness`` / ``offset`` for
         ``first_necessary``).
 

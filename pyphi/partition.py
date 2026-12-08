@@ -541,6 +541,10 @@ def joint_bipartitions(
         The mechanism to partition.
     purview : tuple[int]
         The purview to partition.
+    node_labels : NodeLabels or None
+        Labels for the nodes, attached to each bipartition and its parts and
+        used when they are displayed. If ``None`` (the default), node indices
+        are displayed.
 
     Yields
     ------
@@ -594,6 +598,10 @@ def wedge_tripartitions(
         A mechanism.
     purview : tuple[int]
         A purview.
+    node_labels : NodeLabels or None
+        Labels for the nodes, attached to each tripartition and its parts and
+        used when they are displayed. If ``None`` (the default), node indices
+        are displayed.
 
     Yields
     ------
@@ -672,6 +680,10 @@ def all_joint_partitions(
         A mechanism.
     purview : tuple[int]
         A purview.
+    node_labels : NodeLabels or None
+        Labels for the nodes, attached to each partition and its parts and
+        used when they are displayed. If ``None`` (the default), node indices
+        are displayed.
 
     Yields
     ------

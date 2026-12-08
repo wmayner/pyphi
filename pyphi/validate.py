@@ -167,9 +167,9 @@ def node_states(state: Sequence[int], alphabet_sizes: Sequence[int]) -> None:
 
     Parameters
     ----------
-    state
+    state : Sequence[int]
         Per-node state indices.
-    alphabet_sizes
+    alphabet_sizes : Sequence[int]
         Per-node alphabet sizes; ``state[i]`` must satisfy
         ``0 <= state[i] < alphabet_sizes[i]``.
     """

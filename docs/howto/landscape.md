@@ -56,17 +56,45 @@ tidy table:
 
 ```{code-cell} python
 section = pyphi.landscape_section(axis, (1, 0, 0), np.linspace(0.40, 0.75, 15))
-section.df[["theta", "phi", "signed_phi", "normalized_phi", "partition_margin", "regime"]].round(4)
+section.df[
+    ["theta", "phi", "signed_phi", "normalized_phi", "partition_margin", "binding", "regime"]
+].round(4)
 ```
 
-The `regime` column groups grid points by their **selection regime**: the
-set of points where the minimum partition and the specified
-cause and effect states are all the same. Within a regime, $\varphi_s$ is a
-smooth function of the parameter. At a regime boundary a selection switches,
-and the reported $\varphi_s$ can jump — here, the MIP switches near
-$\theta \approx 0.45$ and $\varphi_s$ drops discontinuously, even though the
-*normalized* value is continuous across that switch. `boundaries` brackets
-every switch at the grid's resolution:
+The `regime` column groups grid points by their **selection regime**: a
+stretch of the axis on which the minimum partition, the specified cause and
+effect states, and the term that sets $\varphi_s$ all stay the same. The last
+of these is the `binding` column. $\varphi_s$ is the smallest of the cause
+integration, the effect integration and, under the default formalism, the
+intrinsic information $\mathit{ii}(s)$; `binding` names which one it is
+(`cause`, `effect` or `intrinsic_information`).
+
+Within a regime the values vary smoothly with the parameter, with one
+exception: $\mathit{ii}(s)$ is itself a minimum, so while it binds, a corner
+can remain inside a regime. What happens at a regime boundary depends on which
+selection switches there:
+
+- **The binding term alone.** The values are continuous and their slope
+  changes, because $\varphi_s$ is a minimum over the terms. Here the binding
+  term passes from the effect integration to the cause integration between
+  $\theta = 0.473$ and $0.474$.
+- **The minimum partition.** While the cause or effect integration binds, the
+  *normalized* values are continuous, since they are a minimum over
+  partitions, and $\varphi_s$ itself jumps when the two partitions sever
+  different numbers of connections. Here the MIP switches near
+  $\theta \approx 0.453$: $\varphi_s$ drops from 0.68 to 0.27 while
+  `normalized_phi` continues smoothly. While $\mathit{ii}(s)$ binds it is the
+  reverse: $\varphi_s = \mathit{ii}(s)$ does not depend on the partition, and
+  the normalized values jump.
+- **A specified state.** Every value can jump, normalized or not. Here the
+  specified cause state switches near $\theta \approx 0.70$ and $\varphi_s$
+  falls to zero.
+
+`boundaries` brackets every switch at the grid's resolution. A bracket can
+hold more than one switch: the first one here holds both the MIP switch and
+the change of binding term, and the last holds a switch of the partition, of
+the specified effect state and of the binding term together. A finer grid
+over a bracket separates them.
 
 ```{code-cell} python
 section.boundaries
@@ -79,9 +107,22 @@ any point can be inspected in full detail.
 
 `perturb` evaluates three analyses (at $\theta - h$, $\theta$, $\theta + h$)
 and reports finite-difference derivatives. The default quantity is
-`signed_phi` — the value *before* the positive-part clamp — because the
-clamped `phi` is exactly flat wherever the raw integration is negative,
-while the signed value retains gradient information:
+`signed_phi`, the value *before* the positive-part clamp. The clamped `phi`
+is exactly flat wherever the integration is negative, so its derivative says
+nothing there; the signed value still varies with the parameter.
+
+The signed values are well defined at a reducible point only when every
+system partition is evaluated. By default an analysis stops at the first
+partition it finds with non-positive integration
+(`shortcircuit_sia=True`), and the signed values it reports are that
+partition's: they change with the order in which the units are listed.
+`landscape_section` and `perturb` therefore evaluate every point with
+`shortcircuit_sia=False`, whatever the active configuration says. The
+`SIGNED_NORMALIZED_PHI` step of the default `sia_tie_resolution` then selects,
+among the partitions that tie at zero, the one whose normalized integration
+before the clamp is most negative, so the result does not depend on the order
+of the units. The price is that a point with $\varphi_s = 0$ costs a full
+partition sweep, the same as a point with $\varphi_s > 0$.
 
 ```{code-cell} python
 result = pyphi.perturb(axis, (1, 0, 0), 0.7)
@@ -92,10 +133,21 @@ result = pyphi.perturb(axis, (1, 0, 0), 0.7)
 }
 ```
 
-`same_regime` confirms all three evaluation points share one selection
-regime, so the derivative describes a smooth stretch of the landscape. When
-it is `False`, the estimate straddles a switch: trust only the one-sided
-`left_derivative` and `right_derivative`, each on its own side.
+`same_regime` says whether all three evaluation points share one selection
+regime: the same minimum partition, the same specified states and the same
+binding term. When it is `False`, the estimate straddles a switch: trust only
+the one-sided `left_derivative` and `right_derivative`, each on its own side.
+When it is `True`, also compare the two one-sided values. A large disagreement
+between them marks a corner inside the regime, which can happen while
+$\mathit{ii}(s)$ binds.
+
+Under IIT 3.0 the check is weaker. Φ depends on the purviews of each concept,
+which are further discrete selections, and an analysis computed for a section
+or a perturbation does not record them. A regime is then identified by the
+system partition alone, so `same_regime=True` does not exclude a jump of Φ
+between the three points. The one-sided derivatives are the only sign of one.
+IIT 3.0 also rounds Φ to six decimal places, so use a step near `h=1e-3`
+there; `perturb` warns when the step is too small to resolve the derivative.
 
 The margins reported by the analysis (see
 {doc}`Control tie-breaking <tie-breaking>`) are in the selections' own value
@@ -131,9 +183,15 @@ after = pyphi.analyze(axis(0.704), (1, 0, 0), compute="sia")
 *searches* over one. Give it a builder mapping a parameter vector to a
 substrate — `weight_axes` builds one, the vector analogue of `weight_axis` —
 a box of bounds, and a seed. The optimizer is population-based and
-gradient-free, so it is unaffected by the selection switches that make the
-landscape piecewise-smooth; it maximizes signed normalized $\varphi_s$ by
-default, the quantity that stays continuous across those switches. Pass
+gradient-free, so it does not need the objective to be continuous. It does
+need the objective to carry information over the whole box, which the clamped
+$\varphi_s$, flat at zero over every reducible candidate, does not. The
+default objective is therefore signed normalized $\varphi_s$. It is
+continuous where the minimum partition switches while the cause or effect
+integration binds; it can still jump where a specified state switches, and at
+a partition switch while $\mathit{ii}(s)$ binds. For a signed quantity or a
+callable objective, `optimize` evaluates every candidate with
+`shortcircuit_sia=False`, for the reason given above. Pass
 `goal="minimize"` to search for a minimum instead. Before the search starts,
 `optimize` builds the substrate at the midpoint of the bounds and the
 candidate system on it, so a wrong number of bounds, a state of the wrong

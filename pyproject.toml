@@ -362,7 +362,6 @@ reportOptionalSubscript = true
 # pyright reads as suppressing every diagnostic on the line.
 reportUnnecessaryTypeIgnoreComment = true
 reportDeprecated = true
-reportShadowedImports = true
 reportPropertyTypeMismatch = true
 
 [tool.towncrier]

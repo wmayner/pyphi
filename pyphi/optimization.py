@@ -115,6 +115,11 @@ def weight_axes(
     indices : Sequence[tuple[int, int]]
         The ``(i, j)`` entries to vary, each a pair of integers, in the order
         the parameter vector indexes them.
+    **kwargs : Any
+        Keyword arguments for the unit functions, passed to
+        :func:`pyphi.substrate_generator.build_substrate` on every call of
+        the returned axis. They are checked when the axis is created: a
+        keyword that no unit function takes raises :class:`TypeError`.
 
     Returns
     -------

@@ -24,12 +24,19 @@ pyphi.config.progress_bars = False
 
 | What | About |
 | --- | --- |
-| system integrated information $\varphi_s$ | 10–12 units |
-| distinctions and relations (the Φ-structure) | 6–8 units |
+| system integrated information $\varphi_s$ | 10 units |
+| distinctions and relations (the Φ-structure) | 7–8 units |
 
-These are for fully connected substrates on one core; sparser connectivity
-raises them, since absent connections shrink every search. (Under the earlier
-IIT 3.0, the cause–effect structure and its Φ reach about 10–12 units.)
+These are what one core finishes within a few minutes on a densely connected
+substrate under the default settings. The $\varphi_s$ ceiling is sharp: the
+search that reads every system partition from per-unit tables covers up to ten
+units, and an eleven-unit system falls back to the general search, which took
+about four minutes at seven units and grows about tenfold with each unit.
+Sparser connectivity raises the Φ-structure ceiling, since absent connections
+shrink every search over purviews. {doc}`/theory/computational-complexity` has
+the measurements.
+(Under the earlier IIT 3.0, the cause–effect structure and its Φ reach about
+10–12 units.)
 
 ## Count the work
 
@@ -41,17 +48,22 @@ substrate = pyphi.examples.iit4_2023_fig6d_substrate()
 pyphi.cost.estimate_analysis(substrate)
 ```
 
-The counting walk has its own budget, `limit` (one million steps by
-default). On ten or more fully connected units it can take tens of seconds
-and stop early, reporting `capped=True`; the counts are then lower bounds.
-A small budget shows what that looks like on this six-unit substrate:
+On a fully connected substrate every count has a closed form, and the
+estimate takes milliseconds at any size. On a sparsely connected substrate
+the estimate walks the purview sets that the connectivity leaves, and that
+walk has its own budget, `limit` (one million steps by default). When the
+count would exceed the budget, as it does for a ring of ten units, the
+estimate returns at once with `capped=True`; the counts are then lower
+bounds. A small budget shows what that looks like on this six-unit substrate:
 
 ```{code-cell} python
 estimate = pyphi.cost.estimate_analysis(substrate, limit=1_000)
 estimate.capped, estimate.mechanism_partition_sweeps
 ```
 
-Raise the budget for an exact count when you need one:
+Raise the budget for an exact count when you need one. The walk then runs
+to the end, which for the ten-unit ring takes about 14 seconds and for a
+twelve-unit ring about four minutes:
 
 ```{code-cell} python
 estimate = pyphi.cost.estimate_analysis(substrate, limit=10_000_000)

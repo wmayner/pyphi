@@ -584,13 +584,16 @@ def run_task(
 
     Parameters
     ----------
-    task_path
+    task_path : str or os.PathLike
         Path to a serialized campaign task of any kind.
-    substrates_dir
+    substrates_dir : str or os.PathLike, optional
         Directory holding the campaign's serialized substrates.
-    outputs_dir
-        Directory to write ``task-<id>.json.gz`` into (atomically; a
-        pre-existing output is preserved under an ``attempt-<n>`` name).
+    outputs_dir : str or os.PathLike, optional
+        Directory to write ``task-<id>.json.gz`` into (atomically). An output
+        already at that path is kept under an ``attempt-<n>`` name. The
+        exception is an existing output whose items are all ok or skipped when
+        the new output's are not: it stays in place, and the new output takes
+        the ``attempt-<n>`` name.
     """
     task_path, substrates_dir = Path(task_path), Path(substrates_dir)
     task = serialize.load(task_path)
