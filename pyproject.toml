@@ -139,6 +139,17 @@ discussion = "https://groups.google.com/forum/#!forum/pyphi-users"
 source = "vcs"
 
 [tool.hatch.version.raw-options]
+# Match only release version tags (`v*`) so non-version tags such as
+# `archive/2.0-dev-notes` never shadow the latest release tag.
+git_describe_command = [
+    "git",
+    "describe",
+    "--dirty",
+    "--tags",
+    "--long",
+    "--match",
+    "v[0-9]*",
+]
 # Last resort for a build with no version information at all. Builds from a
 # git checkout read the tags; builds from a `git archive` export (GitHub's
 # source tarballs) read `.git_archival.txt`, which git fills in on export.
