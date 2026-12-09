@@ -3,10 +3,12 @@
 Reads ``docs/_static/pyphi-2.0-metrics.json`` (produced by
 ``scripts/benchmark_2_0_release.py``) and emits:
 
-1. ``docs/_static/whats-new-performance.svg`` (and ``.png``):
-   A transparent-ground, two-panel scientific figure matching
-   ``docs/matplotlib.rc`` (system SIA scaling frontier and measured workload
-   speedups) that reads cleanly on both light and dark documentation themes.
+1. ``docs/_static/whats-new-performance.svg`` and ``.png``:
+   A two-panel scientific figure matching ``docs/matplotlib.rc`` (system SIA
+   scaling frontier and measured workload speedups). The SVG is transparent
+   with mid-grey text for both light and dark documentation themes; the PNG is
+   rendered on an opaque white ground (``#ffffff``) with print-contrast ink for
+   standalone sharing.
 2. ``docs/_static/pyphi-2.0-social-card.png``:
    A quiet 1280 x 640 editorial preview card on the documentation's warm paper
    ground (``#fbfaf7``), pairing the PyPhi wordmark with a minimal SIA scaling
@@ -26,6 +28,7 @@ import numpy as np
 matplotlib.use("Agg")
 import matplotlib.font_manager as fm
 import matplotlib.pyplot as plt
+from matplotlib.figure import Figure
 from matplotlib.offsetbox import AnnotationBbox
 from matplotlib.offsetbox import OffsetImage
 from PIL import Image
@@ -108,24 +111,30 @@ def _fmt_count(n: int) -> str:
     return str(n)
 
 
-def build_performance_figure(
-    metrics: dict[str, Any], out_dir: Path, sans: str
-) -> list[Path]:
-    """Build the clean, transparent 2-panel scientific data figure."""
+def _draw_performance_figure(
+    metrics: dict[str, Any], sans: str, *, transparent: bool
+) -> Figure:
+    """Render the two-panel performance figure for transparent or white ground."""
+    face = "none" if transparent else "#ffffff"
+    title_col = MID_GREY if transparent else INK
+    label_col = MID_GREY if transparent else MUTED
+    curve_col = MID_GREY
+    grid_alpha = 0.22 if transparent else 0.28
+
     plt.rcParams.update(
         {
             "font.family": "sans-serif",
             "font.sans-serif": [sans, "DejaVu Sans"],
             "svg.fonttype": "none",
-            "figure.facecolor": "none",
-            "axes.facecolor": "none",
-            "savefig.facecolor": "none",
-            "text.color": MID_GREY,
-            "axes.labelcolor": MID_GREY,
-            "axes.edgecolor": MID_GREY,
+            "figure.facecolor": face,
+            "axes.facecolor": face,
+            "savefig.facecolor": face,
+            "text.color": label_col,
+            "axes.labelcolor": label_col,
+            "axes.edgecolor": label_col,
             "axes.linewidth": 0.8,
-            "xtick.color": MID_GREY,
-            "ytick.color": MID_GREY,
+            "xtick.color": label_col,
+            "ytick.color": label_col,
         }
     )
 
@@ -149,7 +158,7 @@ def build_performance_figure(
             )
         )
 
-    fig = plt.figure(figsize=(7.6, 6.75))
+    fig = plt.figure(figsize=(7.6, 6.75), facecolor=face)
     gs = fig.add_gridspec(2, 1, height_ratios=[1.0, 1.12], hspace=0.48)
 
     # --- Panel A: Exact system SIA scaling frontier ---------------------------
@@ -157,11 +166,11 @@ def build_performance_figure(
     ax.set_yscale("log")
     ax.spines["top"].set_visible(False)
     ax.spines["right"].set_visible(False)
-    ax.grid(axis="y", color=MID_GREY, alpha=0.22, linewidth=0.6)
+    ax.grid(axis="y", color=curve_col, alpha=grid_alpha, linewidth=0.6)
     ax.set_axisbelow(True)
 
     # Subtle shaded band for extrapolated baseline region
-    ax.axvspan(7.5, 10.42, color=MID_GREY, alpha=0.07, zorder=0)
+    ax.axvspan(7.5, 10.42, color=curve_col, alpha=0.07, zorder=0)
 
     # rc4 measured & extrapolated
     m_idx = np.where(measured_mask)[0]
@@ -169,7 +178,7 @@ def build_performance_figure(
     ax.plot(
         units[m_idx],
         rc4_s[m_idx],
-        color=MID_GREY,
+        color=curve_col,
         linewidth=1.9,
         marker="o",
         markersize=5.4,
@@ -180,7 +189,7 @@ def build_performance_figure(
     ax.plot(
         ext_x,
         ext_y,
-        color=MID_GREY,
+        color=curve_col,
         linewidth=1.6,
         linestyle="--",
         zorder=2,
@@ -189,7 +198,7 @@ def build_performance_figure(
         units[e_idx],
         rc4_s[e_idx],
         facecolors="none",
-        edgecolors=MID_GREY,
+        edgecolors=curve_col,
         s=30,
         linewidths=1.4,
         zorder=3,
@@ -211,7 +220,12 @@ def build_performance_figure(
     y_6_20 = v20_s[units == 6][0]
     y_10_20 = v20_s[units == 10][0]
     ax.plot(
-        [6, 10], [y_6_rc4, y_10_20], color=MID_GREY, alpha=0.42, linewidth=0.9, zorder=1
+        [6, 10],
+        [y_6_rc4, y_10_20],
+        color=curve_col,
+        alpha=0.42,
+        linewidth=0.9,
+        zorder=1,
     )
     ax.plot(
         [6, 6],
@@ -236,7 +250,7 @@ def build_performance_figure(
         5.82,
         y_6_rc4 * 1.65,
         f"{y_6_rc4:.1f} s",
-        color=MID_GREY,
+        color=label_col,
         fontsize=9.0,
         ha="right",
         fontweight="semibold",
@@ -254,16 +268,18 @@ def build_performance_figure(
         9.92,
         rc4_s[-1] * 2.15,
         f"~{rc4_s[-1] / 86400:.2f} d",
-        color=MID_GREY,
+        color=label_col,
         fontsize=8.6,
         ha="right",
     )
-    ax.text(3.08, 9.0, "2.0.0rc4\n(measured)", color=MID_GREY, fontsize=8.6, va="bottom")
+    ax.text(
+        3.08, 9.0, "2.0.0rc4\n(measured)", color=label_col, fontsize=8.6, va="bottom"
+    )
     ax.text(
         7.48,
         6800,
         "extrapolated",
-        color=MID_GREY,
+        color=label_col,
         fontsize=8.4,
         ha="right",
         style="italic",
@@ -278,7 +294,7 @@ def build_performance_figure(
         ha="center",
     )
     ax.text(
-        9.0, 0.042, "rc4 not run", color=MID_GREY, fontsize=8.2, alpha=0.85, ha="center"
+        9.0, 0.042, "rc4 not run", color=label_col, fontsize=8.2, alpha=0.85, ha="center"
     )
 
     ax.set_xlim(2.7, 10.42)
@@ -296,6 +312,7 @@ def build_performance_figure(
         "Exact system analysis scaling",
         fontsize=10.8,
         fontweight="semibold",
+        color=title_col,
         loc="left",
         pad=26,
     )
@@ -304,12 +321,12 @@ def build_performance_figure(
     ax_top = ax.twiny()
     ax_top.set_xlim(ax.get_xlim())
     ax_top.set_xticks(units)
-    ax_top.set_xticklabels([_fmt_count(p) for p in parts], fontsize=8.2, color=MID_GREY)
+    ax_top.set_xticklabels([_fmt_count(p) for p in parts], fontsize=8.2, color=label_col)
     ax_top.tick_params(axis="x", length=0, pad=3)
     for spine in ax_top.spines.values():
         spine.set_visible(False)
     ax_top.set_xlabel(
-        "Directed set partitions evaluated", fontsize=8.4, color=MID_GREY, labelpad=4
+        "Directed set partitions evaluated", fontsize=8.4, color=label_col, labelpad=4
     )
 
     # --- Panel B: Speedup across 10 measured workloads ------------------------
@@ -322,7 +339,7 @@ def build_performance_figure(
     for spine in ("top", "right", "left"):
         ax2.spines[spine].set_visible(False)
     ax2.spines["bottom"].set_linewidth(0.8)
-    ax2.xaxis.grid(True, color=MID_GREY, alpha=0.22, linewidth=0.6)
+    ax2.xaxis.grid(True, color=curve_col, alpha=grid_alpha, linewidth=0.6)
     ax2.set_axisbelow(True)
 
     for y, (_label, sp, before_s, after_s) in zip(y_pos, w_rows, strict=True):
@@ -334,7 +351,7 @@ def build_performance_figure(
             _fmt_speedup(sp),
             fontsize=9.0,
             fontweight="semibold",
-            color=MID_GREY,
+            color=title_col,
             va="center",
             ha="left",
             clip_on=False,
@@ -344,14 +361,14 @@ def build_performance_figure(
             y,
             f"{_fmt_time(before_s)} to {_fmt_time(after_s)}",
             fontsize=8.6,
-            color=MID_GREY,
+            color=label_col,
             va="center",
             ha="left",
             clip_on=False,
         )
 
     ax2.set_yticks(y_pos)
-    ax2.set_yticklabels([r[0] for r in w_rows], fontsize=9.1, color=MID_GREY)
+    ax2.set_yticklabels([r[0] for r in w_rows], fontsize=9.1, color=label_col)
     ax2.tick_params(axis="y", length=0, pad=6)
     ax2.set_xticks([1, 10, 100, 1000, 10000])
     ax2.set_xticklabels(["1×", "10×", "100×", "1,000×", "10,000×"], fontsize=8.8)
@@ -371,16 +388,31 @@ def build_performance_figure(
         "Speedup across 10 measured workloads",
         fontsize=10.8,
         fontweight="semibold",
-        color=MID_GREY,
+        color=title_col,
         ha="left",
         va="bottom",
     )
+    return fig
 
+
+def build_performance_figure(
+    metrics: dict[str, Any], out_dir: Path, sans: str
+) -> list[Path]:
+    """Build the transparent SVG (docs) and white-ground PNG (sharing)."""
     svg_path = out_dir / "whats-new-performance.svg"
     png_path = out_dir / "whats-new-performance.png"
-    fig.savefig(svg_path, format="svg", transparent=True)
-    fig.savefig(png_path, format="png", dpi=220, transparent=True)
-    plt.close(fig)
+
+    fig_svg = _draw_performance_figure(metrics, sans, transparent=True)
+    fig_svg.savefig(svg_path, format="svg", transparent=True)
+    plt.close(fig_svg)
+
+    fig_png = _draw_performance_figure(metrics, sans, transparent=False)
+    fig_png.savefig(png_path, format="png", dpi=220, facecolor="#ffffff")
+    plt.close(fig_png)
+
+    # Strip alpha channel so standalone viewers always see an opaque white ground
+    im = Image.open(png_path).convert("RGB")
+    im.save(png_path, optimize=True)
     return [svg_path, png_path]
 
 
