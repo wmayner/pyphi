@@ -3,8 +3,8 @@
 
 The harness times the same workloads in two checkouts of PyPhi, each with its
 own interpreter, and writes the measurements, with their provenance, to
-``docs/_static/pyphi-2.0-metrics.json``. ``scripts/build_release_showcase.py``
-renders the release figure and the HTML report from that file.
+``docs/_static/pyphi-2.0-metrics.json``. ``scripts/build_release_figures.py``
+renders the release performance figure and social card from that file.
 
 Usage::
 

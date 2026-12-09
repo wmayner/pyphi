@@ -73,7 +73,7 @@ return different numbers without an error.
     `Perception.richness` (386×), suffix-table `analytical_differentiation`
     (2,130×), exact analytical `exact_matching` (314 ms at 256 stimuli),
     step-by-step macro sequence contraction (277× faster, 58× less RAM at 10u),
-    and lazy/DFS-pruned exact `plot_ces` views (52× faster).
+    and lazy/DFS-pruned exact `plot_ces` views (52–54× faster).
   - *Infrastructure:* content-addressed caches, reduced-dimension cause-side
     inversion, removal of per-override config serialization (~60–300×),
     winner-only provenance (108×), and state-deduplicated `analyze_trajectory`.

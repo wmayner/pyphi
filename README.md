@@ -75,16 +75,13 @@ PyPhi 2.0 is a rework of the library around IIT 4.0. Among the changes:
 
 <p>
   <a href="https://pyphi.readthedocs.io/en/latest/whats-new-in-2.0.html">
-    <img alt="Overview of PyPhi 2.0 in three panels: the time an exact system analysis takes against the number of units, compared with the previous release candidate; measured speedups across a set of workloads; and a summary of what the release contains." src="https://github.com/wmayner/pyphi/raw/main/docs/_static/pyphi-2.0-overview.svg" width="100%">
+    <img alt="Two-panel plot of PyPhi 2.0 performance: exact system analysis scaling from 3 to 10 units against 2.0.0rc4, and measured speedups across 10 workloads." src="https://github.com/wmayner/pyphi/raw/main/docs/_static/whats-new-performance.svg" width="100%">
   </a>
 </p>
 
 [What's new in PyPhi 2.0](https://pyphi.readthedocs.io/en/latest/whats-new-in-2.0.html)
-tours the release (including the 11 exact algorithmic breakthroughs behind the
-speedups), and the [interactive 2.0 release
-showcase](https://pyphi.readthedocs.io/en/latest/_static/pyphi-2.0-showcase.html)
-lets you explore the benchmarks, paper-to-API map, and 1.2-vs-2.0 code
-comparisons directly in your browser.
+tours the release — with expandable summaries of each exact optimization,
+code examples, and the measured benchmarks behind the figure.
 
 ## Beyond Φ
 

@@ -243,6 +243,76 @@ html[data-theme="dark"] .bd-content div.cell_output .output.text_html:has(.pyphi
   margin-right: 0.4rem;
 }
 
+/* ---- Progressive disclosure (dropdowns and tabs) ------------------------- */
+
+.bd-content details.sd-dropdown {
+  border: 1px solid var(--pp-rule) !important;
+  border-radius: 6px;
+  background: var(--pp-ground);
+  box-shadow: none !important;
+  margin-bottom: 0.45rem !important;
+}
+.bd-content details.sd-dropdown > summary.sd-card-header {
+  background-color: var(--pp-raised) !important;
+  color: var(--pp-text);
+  border: 0 !important;
+  border-radius: 5px;
+  padding: 0.5rem 0.9rem;
+  font-weight: 500;
+  font-size: 0.93rem;
+  font-variant-numeric: tabular-nums;
+}
+.bd-content details.sd-dropdown[open] > summary.sd-card-header {
+  border-bottom: 1px solid var(--pp-rule) !important;
+  border-radius: 5px 5px 0 0;
+}
+.bd-content details.sd-dropdown > summary.sd-card-header:hover {
+  filter: none;
+  color: var(--pp-primary);
+}
+.bd-content details.sd-dropdown > summary.sd-card-header + div.sd-summary-content {
+  background-color: var(--pp-ground) !important;
+  border: 0 !important;
+  padding: 0.75rem 0.95rem;
+  font-size: 0.93rem;
+}
+.bd-content details.sd-dropdown > .sd-summary-content > :last-child { margin-bottom: 0; }
+
+.bd-content .sd-tab-set > label,
+html[data-theme="dark"] .bd-content .sd-tab-set > label {
+  background-color: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--pp-muted);
+  font-weight: 500;
+  font-size: 0.9rem;
+  line-height: 2;
+  margin-inline-end: 0.35rem;
+  padding: 0.1rem 0.55rem;
+}
+.bd-content .sd-tab-set > input:checked + label {
+  background-color: transparent;
+  border: 0;
+  border-bottom: 2px solid var(--pp-primary);
+  border-radius: 0;
+  color: var(--pp-primary);
+  transform: none;
+}
+.bd-content .sd-tab-set > input:not(:checked, :focus-visible) + label:hover {
+  color: var(--pp-text);
+  text-decoration: none;
+  border-bottom-color: var(--pp-rule);
+}
+.bd-content .sd-tab-set .sd-tab-content {
+  background-color: transparent;
+  border: 0;
+  border-top: 1px solid var(--pp-rule);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 0.85rem 0 0.1rem;
+}
+
 /* ---- Sidebar ------------------------------------------------------------- */
 
 .pp-sidebar-cite {
