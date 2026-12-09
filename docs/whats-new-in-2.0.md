@@ -102,6 +102,17 @@ of them. One consequence to know before comparing against published numbers:
 
 ## New capabilities
 
+```{figure} _static/pyphi-2.0-capabilities.svg
+:alt: Overview of PyPhi 2.0 capabilities and formalisms: four formalisms and ten implemented papers on the left, six capability pillars and 1.2-to-2.0 engineering growth on the right.
+:width: 100%
+
+PyPhi 1.2 to 2.0 at a glance: four first-class formalisms implementing ten
+published papers (231 distinct paper-reproduction test cases passing), six
+capability pillars across micro, intrinsic units, matching, estimation,
+campaigns, and AI-assistant tooling, and the test and typing expansion behind
+the release.
+```
+
 ### Intrinsic units: analysis across scales
 
 What is the right spatiotemporal grain at which to analyze the causal powers of
@@ -383,9 +394,9 @@ checks by running both.
 - **System partitions.** Every directed set partition is evaluated: all at
   once for up to 8 units, and in a stream for 9 and 10. The system analysis
   of the Fig. 6D system of Albantakis et al. (2023), which has 6 units, went
-  from 34 s to 0.15 s on the first call and 17 ms on later ones. An
-  integrated 10-unit system, with 40,124,922 partitions, takes about half a
-  minute. A system of 11 or more units is searched as before.
+  from 35.4 s to 0.10 s on the first call (17 ms once cached). An
+  integrated 10-unit system, with 40,124,922 partitions, takes about 31 s. A
+  system of 11 or more units is searched as before.
 - **Mechanism partitions.** A mechanism and purview of five units each have
   48,001 joint partitions, and eight units each have 2.5 billion. Pairs with
   at most 10,000 partitions are tabulated. Larger ones, up to nine units on
@@ -393,7 +404,7 @@ checks by running both.
   partitions without visiting them, and the partitions that remain are
   evaluated exactly. An irreducible pair of eight units each takes under
   half a second, and the cause–effect structure of the Fig. 6D system went
-  from 16 minutes to 13 s.
+  from 16.5 minutes to 13.2 s.
 
 These searches apply under the default settings: directed set partitions of
 the system, all joint partitions of each mechanism and purview, and the
@@ -405,14 +416,71 @@ the cheaper choice. The
 [computational complexity](theory/computational-complexity.md) page has the
 measurements.
 
-Two computations that every analysis starts with were also rewritten.
-Testing whether a state is reachable no longer expands the joint
-distribution over all units: on a sparsely connected 26-unit ring it went
-from 19.7 s to 2 ms. `pyphi.estimate_analysis` counts partitions from closed
-forms where they exist, and otherwise stops as soon as a count is known to
-exceed its budget and reports lower bounds. On a 12-unit ring, a call that
-took 12 minutes now returns its bounds in 3 ms. (An exact count for that ring
-needs a larger budget and takes about four minutes.)
+### How it got so fast: 11 exact algorithmic breakthroughs
+
+Every speedup below is mathematically exact—the fast IIT 4.0 partition kernels
+only *select* the winning, tied, and runner-up partitions, then re-evaluate
+them through the reference `evaluate_partition` (falling back automatically on
+any discrepancy above $10^{-11}$):
+
+1. **Per-unit factor tables (`System.sia`, `find_mip`):** Any partitioned
+   repertoire is a product of per-unit factors depending only on which inputs
+   are cut. Precomputing each unit's $2^m$ factors once lets vectorized table
+   lookups score millions of partitions instead of rebuilding repertoires from
+   scratch (up to $1{,}040\times$ faster at 7 units).
+2. **Streamed exact pruning (9–10 unit SIA):** Materializing all 40M partitions
+   at 10 units at once would require huge arrays. Streaming blocks of 1,024
+   set partitions and discarding any whose normalized $\varphi$ exceeds the
+   running cutoff keeps memory tiny while evaluating every partition exactly
+   (31.4 s for 10 units).
+3. **Separable Dinkelbach bounds (large mechanism MIPs):** Above 10,000
+   partitions, fixing the source-side partition makes $\varphi$ additive over
+   target units. Dinkelbach's fractional-programming method yields an exact
+   lower bound per source partition, pruning almost all of billions of cuts
+   before exact tie-preserving evaluation (an 8-over-8 pair with 2.54 billion
+   partitions in 207–269 ms).
+4. **Factor-product and variable-elimination repertoires (`repertoire_algebra`):**
+   Forward cause repertoires multiply directly over per-mechanism factors, and
+   unconstrained effect repertoires eliminate mechanism units greedily one by
+   one instead of averaging over all $2^n$ states—keeping intermediate arrays
+   small and slashing inner-loop overhead.
+5. **Compact parent-only `FactoredTPM`:** Previously every unit's factor lived
+   in an $n$-dimensional array with singleton axes, hitting NumPy's 64-dimension
+   wall and bloating indexing. Storing each unit strictly over its parents
+   lifts the 64-unit storage cap (100-unit build in 10.6 ms) and accelerates
+   63-unit row lookups $157\times$.
+6. **Boolean variable elimination for reachability (`validate.state_reachable`):**
+   Checking whether a state has a reachable predecessor no longer builds an
+   $O(2^n)$ joint distribution. Contracting boolean support indicators over
+   sparse parent scopes solves 26-unit reachability in 2.2 ms ($6{,}680\times$
+   faster, avoiding floating-point underflow).
+7. **Closed-form partition counting (`estimate_analysis`):** Instead of
+   enumerating `all_joint_partitions` just to count them (minutes on 10–12
+   units), built-in schemes compute exact partition counts via closed-form
+   sums over Stirling numbers, dropping 10-unit pre-flight estimates from
+   67.9 s to 2.8 ms ($24{,}400\times$).
+8. **Closed-form matching, richness, and differentiation:**
+   `Perception.richness` and `analytical_differentiation` previously enumerated
+   relations or ran $2^K$ inclusion–exclusion. Closed-form distinction algebra,
+   overlap-only corrections, and subset-count tables eliminate cancellation,
+   accelerate differentiation $2{,}130\times$ and richness $386\times$, and
+   unlock exact analytical `exact_matching` (314 ms at 256 stimuli).
+9. **Step-by-step macro contraction and kernel memoization:** Computing
+   multi-step ($\tau > 1$) macro sequence distributions previously formed huge
+   joint trajectory arrays. Contracting one timestep at a time cuts 10-unit
+   contraction $277\times$ in time and $58\times$ in RAM, while
+   content-fingerprint memoization avoids recomputing identical macro kernels.
+10. **Lazy projection and DFS-pruned relation faces (`visualize`):**
+    `CESProjection` eagerly computed faces via brute-force $3^k$ Cartesian
+    products even for edge-free views. Making faces lazy, pruning empty
+    purview intersections depth-first in `Relation._faces`, and using
+    closed-form pair sums makes Figure 7 plots $52\times$ faster and exact.
+11. **Cached provenance and hot-path trimming:** Caching `Provenance`
+    environment metadata ($108\times$ faster per call) and capturing it only
+    for winners, deduplicating states in `analyze_trajectory`, using bitmasks
+    for `block_reducible`, amortizing memory-governor checks, and skipping
+    startup registry imports on unchanged YAML eliminated constant-factor drag
+    across the codebase.
 
 ### Faster across the board
 

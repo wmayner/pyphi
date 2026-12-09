@@ -11,6 +11,7 @@
 [![Build](https://img.shields.io/github/actions/workflow/status/wmayner/pyphi/build.yml?branch=main&style=flat-square&label=build)](https://github.com/wmayner/pyphi/actions/workflows/build.yml)
 [![Coverage](https://img.shields.io/codecov/c/github/wmayner/pyphi/main?style=flat-square)](https://codecov.io/gh/wmayner/pyphi)
 [![Documentation](https://img.shields.io/readthedocs/pyphi/stable?style=flat-square)](https://pyphi.readthedocs.io/)
+[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/examples/IIT_4.0_demo.ipynb)
 [![DOI](https://img.shields.io/badge/DOI-10.1371%2Fjournal.pcbi.1006343-blue?style=flat-square)](https://doi.org/10.1371/journal.pcbi.1006343)
 
 PyPhi is a Python platform for research in [Integrated Information Theory
@@ -49,7 +50,9 @@ print(analysis.big_phi)  # structure integrated information, Φ ≈ 1.56
 ```
 
 The result carries the full Φ-structure — its distinctions, relations, and the
-minimum-information partition. See the
+minimum-information partition. Try the [IIT 4.0 demo notebook in Google
+Colab](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/examples/IIT_4.0_demo.ipynb)
+without installing anything, or see the
 [documentation](https://pyphi.readthedocs.io/en/latest/) for a complete
 walkthrough.
 
@@ -77,7 +80,11 @@ PyPhi 2.0 is a rework of the library around IIT 4.0. Among the changes:
 </p>
 
 [What's new in PyPhi 2.0](https://pyphi.readthedocs.io/en/latest/whats-new-in-2.0.html)
-tours the release, with the measurements behind the figure.
+tours the release (including the 11 exact algorithmic breakthroughs behind the
+speedups), and the [interactive 2.0 release
+showcase](https://pyphi.readthedocs.io/en/latest/_static/pyphi-2.0-showcase.html)
+lets you explore the benchmarks, paper-to-API map, and 1.2-vs-2.0 code
+comparisons directly in your browser.
 
 ## Beyond Φ
 
@@ -224,14 +231,19 @@ just docs    # build the HTML documentation
 The [contributing page](https://pyphi.readthedocs.io/en/latest/contributing.html)
 covers the test suite, changelog fragments, and the documentation build.
 
-## User group
+## Community & maintenance
 
-For discussion about the software or integrated information theory in general,
-join the [pyphi-users
-group](https://groups.google.com/forum/#!forum/pyphi-users).
+For questions and discussion about PyPhi or integrated information theory, use
+[GitHub Discussions](https://github.com/wmayner/pyphi/discussions) (replacing
+the legacy `pyphi-users` mailing list). For bug reports and feature requests,
+use the [issues page](https://github.com/wmayner/pyphi/issues).
 
-For bug reports and feature requests, use the [issues
-page](https://github.com/wmayner/pyphi/issues).
+PyPhi 2.0 is a stabilized reference implementation of exact IIT 4.0
+computations (inherently exponential in system size; practical exact ceilings
+are documented on the
+[computational complexity](https://pyphi.readthedocs.io/en/latest/theory/computational-complexity.html)
+page). It is maintained alongside ongoing research; well-scoped bug reports,
+reproducible pull requests, and community contributions are welcome.
 
 ## Citation
 

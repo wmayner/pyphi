@@ -3,8 +3,8 @@
 PyPhi is developed on [GitHub](https://github.com/wmayner/pyphi). Bug
 reports and feature requests go to the
 [issue tracker](https://github.com/wmayner/pyphi/issues); questions about
-the software or the theory to the
-[pyphi-users group](https://groups.google.com/forum/#!forum/pyphi-users).
+the software or the theory to
+[GitHub Discussions](https://github.com/wmayner/pyphi/discussions).
 
 ## Set up
 

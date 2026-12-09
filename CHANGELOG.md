@@ -56,11 +56,27 @@ return different numbers without an error.
   2026, Eq. 23). Select `"IIT_4_0_2023"` for system φ without the
   requirement, or `"IIT_3_0"` for IIT 3.0. Under the default, deterministic
   systems compute φₛ = 0.
-- **Large performance gains**, including removal of a configuration-write
-  overhead that slowed hot paths by ~60–300×, a reduced-dimension cause-side
-  inversion that makes small systems inside large sparse substrates
-  tractable, and caches keyed on mathematical content so equivalent systems
-  share work.
+- **Orders-of-magnitude exact speedups across the stack** (zero approximation;
+  fast IIT 4.0 kernels re-evaluate selected partitions through the reference
+  `evaluate_partition` with automatic fallback):
+  - *Per-unit factor tables & streamed exact pruning:* 6-unit SIA drops from
+    35.5 s to 128 ms (17–44 ms cached), 7-unit from 5.15 min to 298 ms, and
+    10-unit SIA (40.1M partitions) runs in 31.4 s.
+  - *Separable Dinkelbach bounds (large mechanism MIPs):* solves `(8, 8)`
+    irreducible pairs (2.5B partitions) in 207–269 ms and cuts 6-unit Fig. 6D
+    CES from 16.5 min to 13.2 s.
+  - *Variable-elimination & closed-form engines:* factor-product/VE forward
+    repertoires, compact parent-only `FactoredTPM` (157× faster 63u lookups;
+    lifts NumPy's 64-dim storage cap), boolean-VE `validate.state_reachable`
+    (26u: 14.8 s → 2.2 ms, 6,680×), closed-form Stirling-sum
+    `estimate_analysis` (10u: 67.9 s → 2.8 ms, 24,400×), closed-form
+    `Perception.richness` (386×), suffix-table `analytical_differentiation`
+    (2,130×), exact analytical `exact_matching` (314 ms at 256 stimuli),
+    step-by-step macro sequence contraction (277× faster, 58× less RAM at 10u),
+    and lazy/DFS-pruned exact `plot_ces` views (52× faster).
+  - *Infrastructure:* content-addressed caches, reduced-dimension cause-side
+    inversion, removal of per-override config serialization (~60–300×),
+    winner-only provenance (108×), and state-deduplicated `analyze_trajectory`.
 - **New research tools**: substrate estimation from data with uncertainty
   propagation (`pyphi.estimate`), continuous parameter landscapes and
   optimization (`pyphi.landscape`, `pyphi.optimize`), and certified upper

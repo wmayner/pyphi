@@ -105,7 +105,7 @@ The theory it implements, IIT 4.0, is described in:
 
 BibTeX entries are on the {doc}`citing` page.
 To report issues, use the [issue tracker](https://github.com/wmayner/pyphi/issues).
-For general discussion, join the [pyphi-users group](https://groups.google.com/forum/#!forum/pyphi-users).
+For questions and general discussion, use [GitHub Discussions](https://github.com/wmayner/pyphi/discussions).
 
 ## Everything in the docs
 

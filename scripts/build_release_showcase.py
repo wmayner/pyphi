@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""Render the PyPhi 2.0 release figure and HTML report from measured data.
+"""Render the PyPhi 2.0 release figures and HTML report from measured data.
 
 Reads ``docs/_static/pyphi-2.0-metrics.json``, which
 ``scripts/benchmark_2_0_release.py`` writes, and produces beside it:
@@ -7,9 +7,18 @@ Reads ``docs/_static/pyphi-2.0-metrics.json``, which
 - ``pyphi-2.0-overview.svg`` and ``pyphi-2.0-overview.png``: a three-part
   figure (wall time of a system analysis from 3 to 10 units, speedups of
   other workloads timed on both versions, and the release at a glance);
+- ``pyphi-2.0-capabilities.svg`` and ``pyphi-2.0-capabilities.png``: a
+  companion figure of the same size and style (the papers and formalisms
+  PyPhi implements, six areas of capability against PyPhi 1.2, and counts
+  of the code base);
+- ``pyphi-2.0-social-card.png``: a 1280 by 640 pixel card on an opaque
+  ground, for the repository's social preview, with the release in four
+  lines and a small version of the system-analysis chart;
 - ``pyphi-2.0-showcase.html``: one self-contained page with the same data
-  and more: an interactive chart, every workload, the papers PyPhi
-  implements, what is new, and code before and after.
+  and more: a summary of the release, an interactive chart, every workload,
+  the algorithms behind the speedups, the papers PyPhi implements, what is
+  new, and code before and after. It has a print style sheet, so the
+  browser's "Save as PDF" gives a handout of a few pages.
 
 Usage::
 
@@ -18,25 +27,29 @@ Usage::
     python scripts/build_release_showcase.py --metrics FILE --out-dir DIR --no-check
 
 Every number drawn or written comes from the metrics file. The curated text
-of the page (``CAPABILITIES`` and ``CODE_COMPARISONS``) is in this script.
-Unless ``--no-check`` is given, the build resolves every public name that
-text mentions and runs the PyPhi 2.0 examples it shows, in this interpreter's
-environment, and the page says how many ran.
+(``SUMMARY``, ``INSIGHTS``, ``CAPABILITIES``, ``CODE_COMPARISONS``,
+``PAPER_TOPICS`` and ``PILLARS``) is in this script. Unless ``--no-check``
+is given, the build resolves every public name that text mentions, compares
+the constants it quotes with the code (``QUOTED_CONSTANTS``) and runs the
+PyPhi 2.0 examples it shows, in this interpreter's environment, and the page
+says how many ran.
 
 After writing, the script checks its own output and exits non-zero when a
-check fails: no text of the figure leaves the canvas or overlaps another, in
-IBM Plex Sans and in a wider fallback face; the metrics have no null or NaN;
-the SVG is well-formed and keeps its text as text; the PNG is 4200 by 1860
-pixels and at most 500,000 bytes, which the repository's commit hook
-requires (see ``fit_png``); the page's tags balance, it is under 120 KB, it
-loads no script, image or style sheet, and its JavaScript passes
-``node --check``.
+check fails: no text of a figure leaves the canvas or overlaps another, in
+IBM Plex Sans and, for the two figures saved as SVG, in a wider fallback
+face; the metrics have no null or NaN; each SVG is well-formed and keeps its
+text as text; the two large PNGs are 4200 by 1860 pixels and every PNG is at
+most 500,000 bytes, which the repository's commit hook requires (see
+``fit_png``); the card is 1280 by 640 pixels with no transparency; the
+summary and the insight cards keep to their word limits; the page's tags
+balance, it is under 165 KB, it loads no script, image or style sheet, and
+its JavaScript passes ``node --check``.
 
-The output is the same for the same metrics file and font. The figure uses
+The output is the same for the same metrics file and font. The figures use
 IBM Plex Sans, the documentation's typeface, when Matplotlib can find it:
 installed, as TrueType files in ``--font-dir``, or decoded from the WOFF2
 files in ``docs/_static/fonts`` when the ``brotli`` module is importable.
-Otherwise it uses DejaVu Sans and says so.
+Otherwise they use DejaVu Sans and the build says so.
 """
 
 from __future__ import annotations
@@ -92,6 +105,21 @@ FIGURE_ROWS = 10
 
 # The repository's commit hook refuses added files over 500 KB.
 PNG_LIMIT = 500_000
+
+# The page stays small enough to send as an attachment.
+HTML_LIMIT = 165_000
+
+# The social card has an opaque ground, so its text can be darker than the
+# mid-grey that the transparent figures need to read on both site themes.
+# The ink and the muted grey are the page's light-theme text colours.
+CARD_GROUND = "#FAFAFA"
+CARD_INK = "#1d1f22"
+CARD_MUTED = "#5b6068"
+CARD_PIXELS = (1280, 640)
+
+# Longest summary bullet and insight card, in words, title included.
+SUMMARY_WORDS = 34
+INSIGHT_WORDS = 44
 
 TIME_TICKS = (
     (1e-3, "1 ms"),
@@ -271,6 +299,77 @@ def derive(metrics: dict[str, Any]) -> dict[str, Any]:
             "change": (after - before) / before,
         }
     return facts
+
+
+def quantities(metrics: dict[str, Any], facts: dict[str, Any]) -> dict[str, Any]:
+    """Format the numbers that the curated text quotes, by name.
+
+    ``SUMMARY`` and ``INSIGHTS`` name these in ``str.format`` placeholders
+    such as ``{w[richness][speedup]}``, so no number is typed into the text.
+    """
+    workloads: dict[str, dict[str, Any]] = {}
+    for workload in metrics["workloads"]:
+        entry: dict[str, Any] = {"after": format_seconds(workload["candidate_seconds"])}
+        if "speedup" in workload:
+            entry["before"] = format_seconds(workload["baseline_seconds"])
+            entry["speedup"] = format_factor(workload["speedup"])
+        ours = workload.get("candidate", {}).get("info", {})
+        theirs = workload.get("baseline", {}).get("info", {})
+        if "units" in ours:
+            entry["units"] = ours["units"]
+        if "partitions" in ours:
+            entry["partitions"] = format_count(ours["partitions"])
+        if "peak_mib" in ours and "peak_mib" in theirs:
+            entry["memory"] = f"{theirs['peak_mib']:.0f} → {ours['peak_mib']:.1f} MiB"
+        workloads[workload["id"]] = entry
+
+    def scaling(entry: dict[str, Any]) -> dict[str, Any]:
+        row = {
+            "units": entry["units"],
+            "after": format_seconds(entry["candidate"]["cold"]),
+            "partitions": format_count(entry["partitions"]),
+            "speedup": format_factor(entry["speedup"]),
+        }
+        if "baseline" in entry:
+            row["before"] = format_seconds(entry["baseline"]["cold"])
+            row["basis"] = "measured"
+        elif "baseline_extrapolated" in entry:
+            seconds = entry["baseline_extrapolated"]["seconds"]
+            row["before"] = "about " + format_seconds(seconds)
+            row["basis"] = "extrapolated"
+        return row
+
+    values: dict[str, Any] = {
+        "old": facts["baseline"]["short"],
+        "w": workloads,
+        "sia_top": scaling(facts["largest"]),
+    }
+    if facts["live"]:
+        values["sia_live"] = scaling(max(facts["live"], key=lambda e: e["units"]))
+    papers = metrics.get("papers")
+    if papers:
+        verified = papers["verification"]
+        passed, cases = verified["passed"], verified["test_cases"]
+        values["papers"] = len(papers["entries"])
+        values["paper_tests"] = (
+            f"all {cases:,} tests"
+            if passed == cases
+            else f"{passed:,} of {cases:,} tests"
+        )
+    return values
+
+
+def fill(template: str, values: dict[str, Any]) -> str:
+    """Fill a sentence's placeholders; return ``""`` if a number is missing."""
+    try:
+        return template.format(**values)
+    except (KeyError, IndexError):
+        return ""
+
+
+def count_words(text: str) -> int:
+    """Count the words of a text, leaving out symbols that stand alone."""
+    return sum(1 for token in text.replace("`", "").split() if re.search(r"\w", token))
 
 
 def figure_rows(facts: dict[str, Any]) -> list[dict[str, Any]]:
@@ -673,7 +772,7 @@ def layout_problems(figure: Any) -> list[str]:
         if box.x0 < 0 or box.y0 < 0 or box.x1 > width or box.y1 > height
     ]
     for index, (text, box) in enumerate(boxes):
-        inner = box.shrunk_to_aspect(box.width / max(box.height, 1e-9)).padded(-1)
+        inner = box.padded(-1)
         problems.extend(
             f"overlap: {text!r} and {other!r}"
             for other, other_box in boxes[index + 1 :]
@@ -711,15 +810,12 @@ def fit_png(path: Path, title: str) -> int:
     return step
 
 
-def build_figure(
-    facts: dict[str, Any], out_dir: Path, font_dir: Path | None
-) -> dict[str, Any]:
-    """Write the SVG and PNG of the overview figure."""
+def figure_style(font_dir: Path | None) -> tuple[str, list[str]]:
+    """Set Matplotlib up for the figures; return the font found and its stack."""
     import matplotlib
 
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
-    from matplotlib.lines import Line2D
 
     font = register_plex(font_dir)
     families = (
@@ -737,6 +833,61 @@ def build_figure(
             "svg.hashsalt": "pyphi-2.0",
         }
     )
+    return font, families
+
+
+def checked_layout(figure: Any, families: list[str], fallback: bool) -> list[str]:
+    """List the layout problems of a figure, in its font and a wider one.
+
+    An SVG keeps its text as text, so a reader without IBM Plex Sans sees
+    another face; ``fallback`` checks the layout again in DejaVu Sans.
+    """
+    problems = layout_problems(figure)
+    if fallback:
+        texts = figure_texts(figure)
+        for text in texts:
+            text.set_fontfamily(["DejaVu Sans"])
+        problems += [f"in the fallback font, {p}" for p in layout_problems(figure)]
+        for text in texts:
+            text.set_fontfamily(families)
+    return problems
+
+
+def save_figure(
+    figure: Any,
+    out_dir: Path,
+    stem: str,
+    title: str,
+    description: str,
+    families: list[str],
+) -> dict[str, Any]:
+    """Write a figure as SVG and as a PNG that fits the size limit."""
+    import matplotlib.pyplot as plt
+
+    svg_path = out_dir / f"{stem}.svg"
+    png_path = out_dir / f"{stem}.png"
+    figure.savefig(
+        svg_path, metadata={"Date": None, "Title": title, "Description": description}
+    )
+    figure.savefig(png_path, dpi=300, metadata={"Title": title, "Software": None})
+    plt.close(figure)
+    opacity_step = fit_png(png_path, title)
+    # Name the faces a browser should try, in the documentation's order.
+    quoted = ", ".join(f"'{family}'" for family in families)
+    svg = svg_path.read_text(encoding="utf-8").replace(
+        f"font-family: {quoted}", f"font-family: {SVG_FONT_STACK}"
+    )
+    svg_path.write_text(svg, encoding="utf-8")
+    return {"svg": svg_path, "png": png_path, "opacity_step": opacity_step}
+
+
+def build_figure(
+    facts: dict[str, Any], out_dir: Path, font: str, families: list[str]
+) -> dict[str, Any]:
+    """Write the SVG and PNG of the overview figure."""
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+
     old, rows = facts["baseline"], figure_rows(facts)
     column = 0.425  # left edge of the right-hand panels
     # Any: what pyplot.figure is declared to return differs between releases.
@@ -787,16 +938,7 @@ def build_figure(
         va="top",
     )
 
-    problems = layout_problems(figure)
-    # The SVG keeps its text as text, so a reader without IBM Plex Sans sees
-    # another face. Check the layout again in a wider one.
-    texts = figure_texts(figure)
-    for text in texts:
-        text.set_fontfamily(["DejaVu Sans"])
-    problems += [f"in the fallback font, {p}" for p in layout_problems(figure)]
-    for text in texts:
-        text.set_fontfamily(families)
-
+    problems = checked_layout(figure, families, fallback=True)
     description = (
         f"{title}. Left: wall time of one system irreducibility analysis of a ring "
         f"of {facts['series'][0]['units']} to {largest['units']} binary units, on "
@@ -805,30 +947,604 @@ def build_figure(
         "versions. Bottom right: formalisms, scale, quality and ecosystem of the "
         "release."
     )
-    svg_path = out_dir / "pyphi-2.0-overview.svg"
-    png_path = out_dir / "pyphi-2.0-overview.png"
-    figure.savefig(
-        svg_path, metadata={"Date": None, "Title": title, "Description": description}
+    saved = save_figure(
+        figure, out_dir, "pyphi-2.0-overview", title, description, families
     )
-    figure.savefig(png_path, dpi=300, metadata={"Title": title, "Software": None})
-    plt.close(figure)
-    opacity_step = fit_png(png_path, title)
-    # Name the faces a browser should try, in the documentation's order.
-    quoted = ", ".join(f"'{family}'" for family in families)
-    svg = svg_path.read_text(encoding="utf-8").replace(
-        f"font-family: {quoted}", f"font-family: {SVG_FONT_STACK}"
-    )
-    svg_path.write_text(svg, encoding="utf-8")
     return {
         "font": font,
         "title": title,
         "description": description,
-        "svg": svg_path,
-        "png": png_path,
-        "opacity_step": opacity_step,
+        **saved,
         "problems": problems,
         "rows": [row["id"] for row in rows],
     }
+
+
+# ---------------------------------------------------------------------------
+# The capabilities figure
+# ---------------------------------------------------------------------------
+
+# What PyPhi implements from each paper, in a few words, by the paper's id in
+# the metrics file. A paper without an entry is listed by its title. The four
+# papers that define a formalism name it as the row of formalisms does.
+PAPER_TOPICS = {
+    "oizumi2014": "IIT 3.0 formalism",
+    "mayner2018": "PyPhi toolbox",
+    "albantakis2019": "Actual causation formalism",
+    "barbosa2020": "Intrinsic difference measure",
+    "barbosa2021": "Mechanism integrated information",
+    "albantakis2023": "IIT 4.0 (2023) formalism",
+    "marshall2023": "System integrated information",
+    "mayner2024": "Perception and matching",
+    "marshall2026": "Intrinsic units and macro grains",
+    "mayner2026": "IIT 4.0 (2026): intrinsic information",
+}
+
+# Names of the registered formalisms as the papers call them.
+FORMALISM_NAMES = {
+    "IIT_3_0": "IIT 3.0",
+    "IIT_4_0_2023": "IIT 4.0 (2023)",
+    "IIT_4_0_2026": "IIT 4.0 (2026)",
+    "AC_2019": "Actual causation",
+}
+
+# Six areas of the release: a title, and what PyPhi 1.2 had against what 2.0
+# has. The 1.2 side follows the sources at the tag 1.2.0, as CODE_COMPARISONS
+# does (pyphi/actual.py and pyphi/macro.py are in that tree); "New" marks an
+# area with no counterpart there.
+PILLARS = (
+    (
+        "Core IIT 4.0 and closed-form relations",
+        "IIT 3.0, actual causation → plus IIT 4.0, the default",
+    ),
+    (
+        "Intrinsic units across scales",
+        "IIT 3.0 macro module → intrinsic-unit criteria, grain search",
+    ),
+    (
+        "Multi-valued units and compact FactoredTPM",
+        "Binary units, one dense TPM → multi-valued, a table per unit",
+    ),
+    (
+        "Exact matching, landscapes and uncertainty",
+        "New: matching without sampling, sweeps, substrate posteriors",
+    ),
+    (
+        "HPC campaigns and parallelism",
+        "Local worker processes → HTCondor campaigns, Dask backend",
+    ),
+    (
+        "MCP server, display and frozen models",
+        "New: server for AI assistants, frozen results with provenance",
+    ),
+)
+
+
+def formalism_labels(papers: dict[str, Any]) -> list[tuple[str, bool]]:
+    """Name the registered formalisms, newest first, and mark the default.
+
+    A name that does not carry its year gets the year of the first paper
+    whose scope in the metrics file names the formalism.
+    """
+    registered = papers.get("formalisms", {})
+    default = registered.get("default_formalism")
+    names = [
+        *reversed(registered.get("formalisms", [])),
+        *registered.get("actual_causation_formalisms", []),
+    ]
+    labels: list[tuple[str, bool]] = []
+    for name in names:
+        text: str = FORMALISM_NAMES.get(name) or name.replace("_", " ")
+        years = [
+            entry["year"]
+            for entry in papers["entries"]
+            if re.search(rf"formalism {name}\b", entry["scope"])
+        ]
+        if years and not text.endswith(")"):
+            text += f" ({min(years)})"
+        labels.append((text + (", default" if name == default else ""), name == default))
+    return labels
+
+
+def distinct_tests(tests: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop each cited test that lies inside another test cited by the same paper.
+
+    A paper may cite a test file and also one test of that file. The cases of
+    the inner test are part of the file's, so they are counted once, with it.
+    """
+    nodes = [test["node"] for test in tests]
+    return [
+        test
+        for test in tests
+        if not any(
+            test["node"].startswith((f"{other}::", f"{other}["))
+            for other in nodes
+            if other != test["node"]
+        )
+    ]
+
+
+def paper_cases(tests: list[dict[str, Any]]) -> tuple[int, int]:
+    """Count a paper's distinct test cases, and those of them that pass."""
+    distinct = distinct_tests(tests)
+    return sum(t["cases"] for t in distinct), sum(t["passed"] for t in distinct)
+
+
+def cases_cited_twice(papers: dict[str, Any]) -> int | None:
+    """Count the test cases that more than one paper cites.
+
+    The papers' counts add up to the number of distinct test cases plus this
+    number. Return None when they do not, which means the metrics file cites
+    tests in a way these counts do not cover.
+    """
+    citing: dict[str, int] = {}
+    cases: dict[str, int] = {}
+    for paper in papers["entries"]:
+        for test in distinct_tests(paper["tests"]):
+            citing[test["node"]] = citing.get(test["node"], 0) + 1
+            cases[test["node"]] = test["cases"]
+    twice = sum(cases[node] for node, count in citing.items() if count == 2)
+    by_paper = sum(paper_cases(paper["tests"])[0] for paper in papers["entries"])
+    consistent = (
+        max(citing.values(), default=0) <= 2
+        and by_paper - twice == papers["verification"]["test_cases"]
+    )
+    return twice if consistent else None
+
+
+def paper_rows(papers: dict[str, Any]) -> list[dict[str, str]]:
+    """Return one row per implemented paper, oldest first."""
+    rows = []
+    for paper in sorted(papers["entries"], key=lambda entry: entry["year"]):
+        cases, passed = paper_cases(paper["tests"])
+        rows.append(
+            {
+                "year": str(paper["year"]),
+                "cite": paper["short"].removesuffix(f" {paper['year']}"),
+                "topic": PAPER_TOPICS.get(paper["id"], paper["title"]),
+                "tests": f"{passed} of {cases}" if cases else "no tests",
+            }
+        )
+    return rows
+
+
+def build_capabilities(
+    metrics: dict[str, Any],
+    facts: dict[str, Any],
+    out_dir: Path,
+    families: list[str],
+) -> dict[str, Any]:
+    """Write the SVG and PNG of the capabilities figure.
+
+    It has the size and the type of the overview figure. Left: the
+    registered formalisms, and the papers PyPhi implements with the test
+    cases of their results that pass. Right: six areas of the release
+    against PyPhi 1.2. Bottom: counts of the code base at 1.2.0 and now.
+    Blue marks the default formalism and the line on the tests, which are
+    what the title rests on; the counts are in the grey of the text.
+    """
+    import matplotlib.pyplot as plt
+    from matplotlib.lines import Line2D
+
+    papers = metrics["papers"]
+    rows, verified = paper_rows(papers), papers["verification"]
+    formalisms = formalism_labels(papers)
+    snapshots, repository = facts["snapshots"], metrics["repository"]
+    first, new = snapshots["v1.2.0"], snapshots["candidate"]
+    figure: Any = plt.figure(figsize=(14, 6.2))
+    left, right = 0.012, 0.992
+
+    def rule(y: float, start: float, end: float) -> None:
+        figure.add_artist(Line2D([start, end], [y, y], color=GREY, lw=0.8, alpha=0.6))
+
+    def label(x: float, y: float, text: str, **style: Any) -> None:
+        figure.text(
+            x, y, text, fontsize=10.5, fontweight="semibold", va="center", **style
+        )
+
+    title = (
+        "PyPhi 2.0 rebuilds the library for IIT 4.0, intrinsic units and "
+        "reproducible research"
+    )
+    figure.text(left, 0.975, title, fontsize=20, fontweight="semibold", va="top")
+    figure.text(
+        left,
+        0.905,
+        f"From PyPhi 1.2.0 ({format_date(first['date'])}) to 2.0: "
+        f"{repository['commits']['since_v1.2.0']:,} commits, and "
+        f"{first['source_lines']:,} → {new['source_lines']:,} lines of package "
+        "source.",
+        fontsize=11,
+        va="top",
+    )
+
+    # Left: the formalisms in one row, then the papers, oldest first.
+    tests_edge = 0.545
+    figure.text(
+        left,
+        0.845,
+        f"{in_words(len(formalisms)).capitalize()} formalisms and the {len(rows)} "
+        "papers implemented",
+        fontsize=14,
+        fontweight="semibold",
+        va="top",
+    )
+    for index, (name, is_default) in enumerate(formalisms):
+        figure.text(
+            left + (0.158 + 0.105 * (index - 1) if index else 0),
+            0.762,
+            name,
+            fontsize=12.5,
+            fontweight="semibold",
+            va="center",
+            color=BLUE if is_default else GREY,
+        )
+    columns = {"year": left, "cite": 0.054, "topic": 0.226}
+    header = 0.69
+    for key, text in (("year", "YEAR"), ("cite", "PAPER"), ("topic", "TOPIC")):
+        label(columns[key], header, text)
+    label(tests_edge, header, "TESTS PASSING", ha="right")
+    rule(header - 0.027, left, tests_edge)
+    step = 0.0432
+    for index, row in enumerate(rows):
+        y = header - 0.058 - step * index
+        for key, x in columns.items():
+            figure.text(x, y, row[key], fontsize=12, va="center")
+        figure.text(tests_edge, y, row["tests"], fontsize=12, va="center", ha="right")
+    foot = header - 0.058 - step * len(rows) - 0.006
+    rule(foot + 0.029, left, tests_edge)
+    # The rows count a test case once for each paper that cites it, so they
+    # can add up to more than the distinct cases; the line says by how many.
+    twice = cases_cited_twice(papers)
+    shared = (
+        f"; {in_words(twice)} is cited by two papers"
+        if twice == 1
+        else f"; {in_words(twice)} are cited by two papers"
+        if twice
+        else ""
+    )
+    figure.text(
+        tests_edge,
+        foot,
+        f"{verified['passed']:,} of {verified['test_cases']:,} distinct test cases "
+        f"pass{shared}",
+        fontsize=12,
+        fontweight="semibold",
+        va="center",
+        ha="right",
+        color=BLUE,
+    )
+
+    # Right: six areas, each with what 1.2 had and what 2.0 has.
+    column = 0.618
+    figure.text(
+        column,
+        0.845,
+        f"{in_words(len(PILLARS)).capitalize()} areas of capability, PyPhi 1.2 → 2.0",
+        fontsize=14,
+        fontweight="semibold",
+        va="top",
+    )
+    for index, (name, change) in enumerate(PILLARS):
+        y = 0.762 - 0.0985 * index
+        figure.text(
+            column, y, str(index + 1), fontsize=12.5, fontweight="semibold", va="center"
+        )
+        figure.text(
+            column + 0.02, y, name, fontsize=12.5, fontweight="semibold", va="center"
+        )
+        figure.text(column + 0.02, y - 0.043, change, fontsize=11.5, va="center")
+
+    # Bottom: the code base at 1.2.0 and now, and where the counts come from.
+    rule(0.152, left, right)
+    tests = facts["tests"]["candidate"]
+    collected = "collected" if facts["tests_are_collected"] else "passed"
+    counts = (
+        (
+            f"{first['source_modules']} → {new['source_modules']}",
+            "modules in the package",
+        ),
+        (
+            f"{first['test_functions']:,} → {new['test_functions']:,}",
+            f"test functions ({tests:,} cases {collected})",
+        ),
+        (
+            f"{first['pyright_strict_modules']} → {new['pyright_strict_modules']}",
+            "modules under strict type checking",
+        ),
+    )
+    label(left, 0.08, "PYPHI 1.2 → 2.0")
+    for index, (value, what) in enumerate(counts):
+        x = 0.15 + 0.235 * index
+        figure.text(x, 0.1, value, fontsize=17, fontweight="semibold", va="center")
+        figure.text(x, 0.043, what, fontsize=11.5, va="center")
+    figure.text(
+        right,
+        0.072,
+        "Counted from git and in the\nrelease tree at "
+        f"{facts['candidate_commit']},\n{facts['date']}.",
+        fontsize=9.5,
+        va="center",
+        ha="right",
+        linespacing=1.4,
+    )
+
+    problems = checked_layout(figure, families, fallback=True)
+    if twice is None:
+        problems.append(
+            "the papers' test counts do not add up to the number of distinct "
+            "test cases in the metrics file"
+        )
+    description = (
+        f"{title}. Left: the {len(formalisms)} registered formalisms, and the "
+        f"{len(rows)} papers PyPhi 2.0 implements, oldest first, with what it "
+        "implements from each and how many test cases of the paper's results "
+        f"pass ({verified['passed']} of {verified['test_cases']} in all). "
+        f"Right: {in_words(len(PILLARS))} areas of capability, each with what "
+        "PyPhi 1.2 had and what 2.0 has. Bottom: modules, test functions and "
+        "strictly typed modules at PyPhi 1.2.0 and in 2.0."
+    )
+    saved = save_figure(
+        figure, out_dir, "pyphi-2.0-capabilities", title, description, families
+    )
+    return {"title": title, "description": description, **saved, "problems": problems}
+
+
+# ---------------------------------------------------------------------------
+# The social card
+# ---------------------------------------------------------------------------
+
+
+def card_lines(metrics: dict[str, Any], facts: dict[str, Any]) -> list[str]:
+    """Return the four lines of the social card, with their measured numbers."""
+    largest = facts["largest"]
+    papers = metrics.get("papers")
+    count = f" · {len(papers['entries'])} papers implemented" if papers else ""
+    tests = "tests" if facts["tests_are_collected"] else "tests passed"
+    return [
+        f"IIT 4.0 (2026) by default{count}",
+        f"Exact system analysis of a {largest['units']}-unit ring in "
+        f"{largest['candidate']['cold']:.0f} s",
+        "Intrinsic units · exact matching · multi-valued units",
+        f"{facts['tests']['candidate']:,} {tests} · MCP server for AI assistants",
+    ]
+
+
+def draw_card_chart(axis: Any, facts: dict[str, Any]) -> None:
+    """Draw the system-analysis chart of the social card.
+
+    Only measured times are drawn: the earlier version stops at the largest
+    system it was run on. The darkest marks are the two comparisons the card
+    states: the line joining the earlier version's time for a smaller system
+    to the candidate's for its largest, and the gap between the two versions
+    at that smaller system.
+    """
+    series, live = facts["series"], facts["live"]
+    largest, matched = facts["largest"], facts["matched"]
+    last_live = max(live, key=lambda e: e["units"])
+    reference = matched or last_live
+    units = [e["units"] for e in series]
+
+    def note(
+        text: str, point: tuple[float, float], offset: tuple[float, float], **style: Any
+    ) -> None:
+        axis.annotate(
+            text,
+            point,
+            xytext=offset,
+            textcoords="offset points",
+            **{"fontsize": 17, "fontweight": "semibold", "linespacing": 1.15, **style},
+        )
+
+    axis.plot(
+        [e["units"] for e in live],
+        [e["baseline"]["cold"] for e in live],
+        color=GREY,
+        lw=2.8,
+        marker="o",
+        ms=5.5,
+        zorder=4,
+    )
+    axis.plot(
+        units,
+        [e["candidate"]["cold"] for e in series],
+        color=BLUE,
+        lw=3.6,
+        marker="o",
+        ms=6.5,
+        zorder=6,
+    )
+    # The points the card's numbers are read from.
+    axis.plot(
+        reference["units"],
+        reference["baseline"]["cold"],
+        ls="none",
+        marker="o",
+        ms=13,
+        color=GREY,
+        zorder=7,
+    )
+    axis.plot(
+        [reference["units"], largest["units"]],
+        [reference["candidate"]["cold"], largest["candidate"]["cold"]],
+        ls="none",
+        marker="o",
+        ms=13,
+        color=BLUE,
+        zorder=7,
+    )
+    low = min(e["candidate"]["cold"] for e in series) / 2.2
+    high = max(e["baseline"]["cold"] for e in live) * 4.5
+    ticks = [(0.1, "0.1 s"), (1, "1 s"), (10, "10 s"), (60, "1 min"), (600, "10 min")]
+    shown = [(value, text) for value, text in ticks if low <= value <= high]
+    axis.set_yscale("log")
+    axis.set_ylim(low, high)
+    axis.set_yticks([value for value, _ in shown])
+    axis.set_yticklabels([text for _, text in shown])
+    axis.minorticks_off()
+    axis.set_xlim(units[0] - 0.4, units[-1] + 0.45)
+    axis.set_xticks(units)
+    axis.set_xlabel("Units in the system", color=CARD_MUTED)
+    axis.grid(visible=False)
+    axis.tick_params(colors=CARD_MUTED, labelsize=15.5, length=0)
+    axis.xaxis.label.set_fontsize(15.5)
+    for side in ("left", "bottom"):
+        axis.spines[side].set_color(CARD_MUTED)
+
+    # Line names: over the last point of the earlier version, and in the
+    # empty corner under the candidate's curve where it rises.
+    note(
+        facts["baseline"]["tag"],
+        (last_live["units"], last_live["baseline"]["cold"]),
+        (0, 11),
+        ha="center",
+        va="bottom",
+        color=CARD_MUTED,
+    )
+    rising = series[max(len(series) - 3, 0)]
+    note(
+        "PyPhi 2.0",
+        (largest["units"], rising["candidate"]["cold"]),
+        (9, -22),
+        ha="right",
+        va="top",
+        color=BLUE,
+    )
+    # The claim: the largest system now takes what a smaller one took before.
+    if matched is not None:
+        axis.plot(
+            [matched["units"], largest["units"]],
+            [matched["baseline"]["cold"], largest["candidate"]["cold"]],
+            color=CARD_INK,
+            lw=2.2,
+            zorder=3,
+        )
+    note(
+        f"{reference['units']} units\n{format_seconds(reference['baseline']['cold'])}",
+        (reference["units"], reference["baseline"]["cold"]),
+        (-12, 7),
+        ha="right",
+        va="bottom",
+        color=CARD_MUTED,
+    )
+    note(
+        f"{largest['units']} units\n{format_seconds(largest['candidate']['cold'])}",
+        (largest["units"], largest["candidate"]["cold"]),
+        (9, 13),
+        ha="right",
+        va="bottom",
+        color=BLUE,
+    )
+    # The gap at the smaller system, in the ink of the text so that it does
+    # not read as part of the candidate's label.
+    axis.plot(
+        [reference["units"]] * 2,
+        [reference["candidate"]["cold"] * 1.5, reference["baseline"]["cold"] / 1.7],
+        color=CARD_INK,
+        lw=1.6,
+        marker="_",
+        ms=9,
+        mew=1.6,
+        zorder=3,
+    )
+    note(
+        format_factor(reference["speedup"]) + " faster",
+        (
+            reference["units"],
+            math.sqrt(reference["candidate"]["cold"] * reference["baseline"]["cold"]),
+        ),
+        (9, 26),
+        ha="left",
+        va="center",
+        color=CARD_INK,
+    )
+
+
+def build_card(
+    metrics: dict[str, Any], facts: dict[str, Any], out_dir: Path
+) -> dict[str, Any]:
+    """Write the social card: 1280 by 640 pixels on an opaque ground.
+
+    Left: the name of the release, a line saying what PyPhi is, and four
+    lines of what is in it. Right: wall time of one system analysis against
+    the number of units, for the earlier version and for PyPhi 2.0.
+    """
+    import matplotlib.pyplot as plt
+    from PIL import Image
+    from PIL.PngImagePlugin import PngInfo
+
+    width, height = CARD_PIXELS
+    figure: Any = plt.figure(figsize=(width / 100, height / 100), facecolor=CARD_GROUND)
+    left = 0.05
+    figure.text(
+        left,
+        0.885,
+        "PyPhi 2.0",
+        fontsize=60,
+        fontweight="semibold",
+        va="top",
+        color=CARD_INK,
+    )
+    figure.text(
+        left,
+        0.672,
+        "Exact integrated information theory\nand causal structure in Python",
+        fontsize=19,
+        va="top",
+        linespacing=1.35,
+        color=CARD_MUTED,
+    )
+    for index, line in enumerate(card_lines(metrics, facts)):
+        y = 0.46 - 0.083 * index
+        figure.text(left, y, "•", fontsize=19, va="center", color=BLUE)
+        figure.text(left + 0.022, y, line, fontsize=17.5, va="center", color=CARD_INK)
+    figure.text(
+        left,
+        0.085,
+        "github.com/wmayner/pyphi · pyphi.readthedocs.io",
+        fontsize=15,
+        va="center",
+        color=CARD_MUTED,
+    )
+    figure.text(
+        0.598,
+        0.89,
+        "Wall time of one exact system analysis",
+        fontsize=16,
+        fontweight="semibold",
+        va="top",
+        color=CARD_INK,
+    )
+    figure.text(
+        0.598,
+        0.832,
+        "A ring of units, on one core; measured",
+        fontsize=14,
+        va="top",
+        color=CARD_MUTED,
+    )
+    draw_card_chart(figure.add_axes((0.668, 0.185, 0.305, 0.555)), facts)
+
+    problems = checked_layout(figure, [], fallback=False)
+    largest = facts["largest"]
+    title = (
+        f"PyPhi 2.0: exact integrated information theory and causal structure in "
+        f"Python. {largest['units']} units in "
+        f"{format_seconds(largest['candidate']['cold'])}"
+    )
+    path = out_dir / "pyphi-2.0-social-card.png"
+    figure.savefig(
+        path, dpi=100, facecolor=CARD_GROUND, metadata={"Title": title, "Software": None}
+    )
+    plt.close(figure)
+    # Drop the opacity channel: the card is opaque wherever it is shown.
+    ground = Image.new("RGB", CARD_PIXELS, CARD_GROUND)
+    drawn = Image.open(path).convert("RGBA")
+    ground.paste(drawn, mask=drawn.getchannel("A"))
+    text = PngInfo()
+    text.add_text("Title", title)
+    ground.save(path, optimize=True, pnginfo=text)
+    return {"title": title, "png": path, "problems": problems}
 
 
 # ---------------------------------------------------------------------------
@@ -1301,8 +2017,9 @@ CODE_COMPARISONS: list[dict[str, Any]] = [
         "ces = pyphi.compute.ces(subsystem)            # the "
         "concepts\n"
         "print(phi, len(ces))\n",
-        "before_note": "PyPhi 1.2 implemented IIT 3.0 only. Its documentation gives "
-        "Φ = 2.3125 and 4 concepts for this example.",
+        "before_note": "PyPhi 1.2 implemented IIT 3.0 and actual causation, and no "
+        "version of IIT 4.0. Its documentation gives Φ = 2.3125 and 4 concepts for "
+        "this example.",
         "after_title": "PyPhi 2.0: Substrate, pyphi.analyze",
         "after_code": "import pyphi\n"
         "\n"
@@ -1551,6 +2268,257 @@ CODE_COMPARISONS: list[dict[str, Any]] = [
 ]
 
 
+# The release in eight points, for a reader with a minute. ``text`` may name
+# quantities of the metrics file (see ``quantities``); ``plain`` stands in
+# when one of them was not measured. A title and its text together have at
+# most SUMMARY_WORDS words. check_content resolves each name in ``api``.
+SUMMARY: list[dict[str, Any]] = [
+    {
+        "title": "Four formalisms, IIT 4.0 (2026) by default",
+        "text": "IIT 4.0 (2023), IIT 3.0 and actual causation stay selectable. "
+        "PyPhi implements {papers} papers; {paper_tests} of their results "
+        "pass. Inconsistent settings raise an error.",
+        "plain": "IIT 4.0 (2023), IIT 3.0 and actual causation stay selectable. "
+        "Inconsistent settings raise an error.",
+        "api": ["pyphi.iit4_2026", "pyphi.iit4_2023", "pyphi.iit3", "pyphi.actual"],
+    },
+    {
+        "title": "Exact partition searches, no approximation",
+        "text": "System analysis is {sia_live[speedup]} faster at "
+        "{sia_live[units]} units and takes {sia_top[after]} at "
+        "{sia_top[units]} ({old}: {sia_top[before]}, {sia_top[basis]}). The "
+        "Fig. 6D cause-effect structure: {w[ces_fig6d][before]} → "
+        "{w[ces_fig6d][after]}.",
+        "plain": "The minimum partition of a system, and of each mechanism and "
+        "purview, is found exactly.",
+        "api": ["pyphi.System.sia", "pyphi.System.ces"],
+    },
+    {
+        "title": "Intrinsic units across scales",
+        "text": "`pyphi.macro` defines macro units by coarse-graining or "
+        "blackboxing over units and update steps, applies the intrinsic-unit "
+        "criteria, and runs a bounded search over grains for complexes "
+        "(Marshall et al. 2026).",
+        "api": [
+            "pyphi.macro.MacroUnit",
+            "pyphi.macro.is_intrinsic_unit",
+            "pyphi.macro.complexes",
+        ],
+    },
+    {
+        "title": "Multi-valued units, compact TPMs",
+        "text": "Units take any number of states, mixed within one substrate. "
+        "`FactoredTPM` stores each unit over its inputs alone: a "
+        "{w[factored_build][units]}-unit TPM builds in "
+        "{w[factored_build][after]} (analysis: at most 63 units).",
+        "plain": "Units take any number of states, mixed within one substrate. "
+        "`FactoredTPM` stores each unit over its inputs alone (analysis: at "
+        "most 63 units).",
+        "api": ["pyphi.Substrate", "pyphi.FactoredTPM.from_factors"],
+    },
+    {
+        "title": "Closed-form relations and exact matching",
+        "text": "Relation counts, sums of relation φ, their moments and degree "
+        "spectra come from the distinctions alone. `exact_matching` is an "
+        "expectation over every stimulus sequence, with no sampling error.",
+        "api": [
+            "pyphi.relations.AnalyticalRelations.num_relations",
+            "pyphi.relations.AnalyticalRelations.sum_phi",
+            "pyphi.relations.AnalyticalRelations.sum_phi_moment",
+            "pyphi.relations.AnalyticalRelations.degree_spectrum",
+            "pyphi.matching.exact_matching",
+        ],
+    },
+    {
+        "title": "New research modules",
+        "text": "`pyphi.estimate` infers a substrate from observed transitions "
+        "as a posterior distribution. `pyphi.landscape` follows φₛ along a "
+        "parameter, `pyphi.optimize` searches for substrates that maximize it, "
+        "and `iit4.bounds` gives upper bounds with certificates.",
+        "api": [
+            "pyphi.estimate.estimate_substrate",
+            "pyphi.landscape.landscape_section",
+            "pyphi.optimize",
+            "pyphi.formalism.iit4.bounds.system_phi_upper_bound",
+        ],
+    },
+    {
+        "title": "Immutable results with provenance",
+        "text": "`pyphi.analyze`, `sweep` and `analyze_trajectory` return "
+        "frozen, hashable results with `explain()` and `diff()`, typed JSON "
+        "and msgpack serialization, and a `Provenance` record of versions and "
+        "settings.",
+        "api": [
+            "pyphi.analyze",
+            "pyphi.sweep",
+            "pyphi.analyze_trajectory",
+            "pyphi.Analysis.explain",
+            "pyphi.Analysis.diff",
+            "pyphi.save",
+            "pyphi.provenance.Provenance",
+        ],
+    },
+    {
+        "title": "For AI assistants and clusters",
+        "text": "`pyphi-mcp`, a local MCP server, counts the work before a run, "
+        "bounds its memory and bundles an IIT reference. Parallel work can run "
+        "on Dask, sweeps as HTCondor campaigns.",
+        "api": [
+            "pyphi.mcp.main",
+            "pyphi.parallel.scheduler.default_scheduler",
+            "pyphi.campaign.prepare",
+        ],
+    },
+]
+
+# Why the exact computations are fast: one card for each algorithm. ``text``
+# says what the code does; ``measured`` is a line of timings from the metrics
+# file, left out when a workload it names was not timed. Title, text and
+# timings together have at most INSIGHT_WORDS words.
+INSIGHTS: list[dict[str, Any]] = [
+    {
+        "title": "Per-unit factor tables",
+        "text": "A partitioned probability is a product of one factor per "
+        "unit, and a unit's factor depends only on which of its inputs the "
+        "partition cuts. Tabulating those factors once lets array lookups "
+        "evaluate every partition.",
+        "measured": "{sia_live[speedup]} faster at {sia_live[units]} units",
+        "api": ["pyphi.System.sia", "pyphi.System.find_mip"],
+    },
+    {
+        "title": "Streamed search for 9 and 10 units",
+        "text": "{sia_top[units]} units have {sia_top[partitions]} directed "
+        "partitions. They are evaluated in blocks of 1,024 set partitions, "
+        "keeping only rows whose normalized φ stays under a bound that no "
+        "selected partition can exceed.",
+        "plain": "The partitions are evaluated in blocks of 1,024 set "
+        "partitions, keeping only rows whose normalized φ stays under a bound "
+        "that no selected partition can exceed.",
+        "measured": "{sia_top[units]} units in {sia_top[after]}",
+        "api": ["pyphi.System.sia"],
+    },
+    {
+        "title": "Dinkelbach bounds for large mechanisms",
+        "text": "Above 10,000 partitions, φ and its normalization are sums "
+        "over target units once the source partition is fixed. Dinkelbach's "
+        "method bounds each source partition, and only partitions a bound "
+        "admits are evaluated exactly.",
+        "measured": "{w[mip_88_cause][partitions]} partitions in "
+        "{w[mip_88_cause][after]}",
+        "api": ["pyphi.System.find_mip"],
+    },
+    {
+        "title": "Factor products and variable elimination",
+        "text": "The forward cause repertoire is a product of one array per "
+        "mechanism unit. The unconstrained forward effect repertoire sums out "
+        "one mechanism unit at a time, so on a ring its arrays have a few "
+        "dozen entries, not 2ⁿ.",
+        "api": [
+            "pyphi.core.repertoire_algebra.forward_cause_repertoire",
+            "pyphi.core.repertoire_algebra.unconstrained_forward_effect_repertoire",
+        ],
+    },
+    {
+        "title": "Parent-only FactoredTPM",
+        "text": "Each unit's table is stored over its inputs alone, not as an "
+        "array with an axis for every unit. That removes NumPy's 64-axis "
+        "limit, and a row lookup reads a smaller array.",
+        "measured": "{w[factored_build][units]}-unit TPM built in "
+        "{w[factored_build][after]} · row lookup {w[factored_row][speedup]} "
+        "faster",
+        "api": ["pyphi.FactoredTPM.from_factors", "pyphi.FactoredTPM.row"],
+    },
+    {
+        "title": "Reachability by boolean elimination",
+        "text": "A state is reachable when some previous state gives every "
+        "unit its value with nonzero probability. A unit's condition involves "
+        "only its inputs, so variables are eliminated one at a time over "
+        "boolean tables.",
+        "measured": "{w[state_reachable][units]} units: "
+        "{w[state_reachable][before]} → {w[state_reachable][after]}",
+        "api": ["pyphi.validate.state_reachable"],
+    },
+    {
+        "title": "Closed-form partition counts",
+        "text": "The cost estimate takes partition counts from sums over "
+        "Stirling numbers and enumerates no partition. Its work limit also "
+        "counts connectivity checks, so a capped estimate stops sooner.",
+        "measured": "{w[estimate_analysis][units]} units: "
+        "{w[estimate_analysis][before]} → {w[estimate_analysis][after]}",
+        "api": ["pyphi.estimate_analysis"],
+    },
+    {
+        "title": "Closed-form sums over relations",
+        "text": "A relation's φ is the number of purview units its "
+        "distinctions share times their smallest density, so sums over "
+        "relations are taken unit by unit from exact integer counts, without "
+        "enumeration.",
+        "measured": "differentiation {w[analytical_differentiation][speedup]} "
+        "· richness {w[richness][speedup]} · exact matching in "
+        "{w[exact_matching][after]}",
+        "api": [
+            "pyphi.matching.Differentiation.analytical_differentiation",
+            "pyphi.matching.Perception.richness",
+            "pyphi.matching.exact_matching",
+        ],
+    },
+    {
+        "title": "Stepwise macro contraction",
+        "text": "The distribution over a macro unit's sequences of micro "
+        "states is contracted one micro step at a time, keeping only the "
+        "states the next step reads. Systems with equal kernel fingerprints "
+        "are evaluated once.",
+        "measured": "{w[macro_sequences][speedup]} faster · peak memory "
+        "{w[macro_sequences][memory]}",
+        "api": ["pyphi.macro.MacroSystem", "pyphi.macro.complexes"],
+    },
+    {
+        "title": "Relation faces computed on demand",
+        "text": "Faces are computed only when a view reads them, and the "
+        "search stops once a partial intersection of purviews is empty. The "
+        "matrix view takes pairwise sums of relation φ in closed form.",
+        "measured": "lattice view {w[plot_ces_lattice][speedup]} · matrix "
+        "view {w[plot_ces_matrix][speedup]}",
+        "api": ["pyphi.visualize.plot_ces"],
+    },
+    {
+        "title": "Less overhead on every call",
+        "text": "`Provenance.capture()` looks up the installed version once "
+        "per process, and a partition sweep captures provenance only for the "
+        "partitions it returns. `analyze_trajectory` analyzes each distinct "
+        "state once, and `block_reducible` tests connectivity on bitmasks.",
+        "measured": "provenance record {w[provenance][before]} → {w[provenance][after]}",
+        "api": [
+            "pyphi.provenance.Provenance.capture",
+            "pyphi.analyze_trajectory",
+            "pyphi.connectivity.block_reducible",
+        ],
+    },
+]
+
+# The sentence above the insight cards. The tolerance is the one written in
+# the self-checks of pyphi.formalism.iit4 and its _mechanism_mip module.
+EXACTNESS = (
+    "None of these speedups comes from an approximation. The fast IIT 4.0 "
+    "searches only select partitions: the minimum, its ties and the runner-up "
+    "are then evaluated by the general `evaluate_partition`, and if the two "
+    "disagree by more than 10⁻¹¹ PyPhi warns and runs the general search."
+)
+EXACTNESS_API = [
+    "pyphi.formalism.queries.evaluate_partition",
+    "pyphi.formalism.iit4.evaluate_partition",
+]
+
+# Numbers that SUMMARY and INSIGHTS quote from the code, by the name that
+# holds each. check_content compares them with the code.
+QUOTED_CONSTANTS = {
+    "pyphi.formalism.iit4._system_mip._SET_PARTITIONS_PER_BLOCK": 1024,
+    "pyphi.formalism.iit4._system_mip.MAX_TABULATED_UNITS": 8,
+    "pyphi.formalism.iit4._system_mip.MAX_STREAMED_UNITS": 10,
+    "pyphi.formalism.iit4._mechanism_mip.SEARCH_ABOVE_PARTITIONS": 10_000,
+}
+
+
 # ---------------------------------------------------------------------------
 # The HTML page: helpers
 # ---------------------------------------------------------------------------
@@ -1608,6 +2576,12 @@ def changed_words(shortstat: str) -> str:
 def plural(count: int, noun: str) -> str:
     """Return ``1 example`` or ``3 examples``."""
     return f"{count:,} {noun}" if count == 1 else f"{count:,} {noun}s"
+
+
+def in_words(count: int) -> str:
+    """Spell out a count below ten, as running text does: ``four``, ``12``."""
+    words = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight")
+    return words[count] if 0 <= count < len(words) else f"{count:,}"
 
 
 def megabytes(size: int) -> str:
@@ -1791,6 +2765,80 @@ counted from the git history. PyPhi 1.2 was not timed.</p>{"".join(generation)}<
 </div></section>"""
 
 
+def summary_items(values: dict[str, Any]) -> list[tuple[str, str]]:
+    """Return the title and text of each summary bullet, numbers filled in."""
+    return [
+        (item["title"], fill(item["text"], values) or item.get("plain", ""))
+        for item in SUMMARY
+    ]
+
+
+def insight_items(values: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return the insight cards with their numbers filled in."""
+    return [
+        {
+            "title": item["title"],
+            "text": fill(item["text"], values) or item.get("plain", ""),
+            "measured": fill(item.get("measured", ""), values),
+            "api": item["api"],
+        }
+        for item in INSIGHTS
+    ]
+
+
+def text_problems(values: dict[str, Any]) -> list[str]:
+    """List summary bullets and insight cards that are empty or too long."""
+    problems = []
+    for title, text in summary_items(values):
+        words = count_words(f"{title} {text}")
+        if not text or words > SUMMARY_WORDS:
+            problems.append(
+                f"summary bullet {title!r} has {words} words (limit {SUMMARY_WORDS})"
+            )
+    for item in insight_items(values):
+        words = count_words(f"{item['title']} {item['text']} {item['measured']}")
+        if not item["text"] or words > INSIGHT_WORDS:
+            problems.append(
+                f"insight {item['title']!r} has {words} words (limit {INSIGHT_WORDS})"
+            )
+    return problems
+
+
+def summary_section(values: dict[str, Any]) -> str:
+    """Render the release in eight points."""
+    items = "".join(
+        f"<li><b>{inline(title)}</b>{inline(text)}</li>"
+        for title, text in summary_items(values)
+    )
+    return f"""
+<section id="summary"><div class="wrap">
+<h2>PyPhi 2.0 in 60 seconds</h2>
+<ol class="sum">{items}</ol>
+</div></section>"""
+
+
+def insight_section(values: dict[str, Any]) -> str:
+    """Render why the exact computations are fast: one card per algorithm."""
+    cards = []
+    for item in insight_items(values):
+        # A long dotted name may wrap after any of its dots.
+        names = ", ".join(
+            f"<code>{esc(name).replace('.', '.<wbr>')}</code>" for name in item["api"]
+        )
+        cards.append(
+            f'<article class="in"><h4>{inline(item["title"])}</h4>'
+            f"<p>{inline(item['text'])}</p>"
+            + (f'<p class="m">{esc(item["measured"])}</p>' if item["measured"] else "")
+            + f'<p class="api">{names}</p></article>'
+        )
+    return (
+        f'<h3 id="insights" style="margin-top:34px">Why it is so fast: '
+        f"{len(cards)} exact algorithmic insights</h3>"
+        f'<p class="exact">{inline(EXACTNESS)}</p>'
+        f'<ol class="ins">{"".join(f"<li>{card}</li>" for card in cards)}</ol>'
+    )
+
+
 def scaling_section(facts: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
     """Render the system-analysis chart; return it with its readout data."""
     series, live, old = facts["series"], facts["live"], facts["baseline"]["short"]
@@ -1827,13 +2875,11 @@ def scaling_section(facts: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
         f'aria-labelledby="sia-title"><title id="sia-title">Wall time of one system '
         f"analysis against the number of units, for {esc(old)} and PyPhi 2.0</title>"
     ]
+    start = x(last_live["units"] + 0.5)
     if beyond:
-        start = x(last_live["units"] + 0.5)
         parts.append(
             f'<rect class="band" x="{start:.1f}" y="{top}" '
             f'width="{width - right - start:.1f}" height="{height - top - bottom}"/>'
-            f'<text x="{start + 8:.1f}" y="{top + 18}">'
-            f"{esc(old)} not run: extrapolated</text>"
         )
     for seconds, label in TIME_TICKS:
         if low <= math.log10(seconds) <= high:
@@ -1843,6 +2889,13 @@ def scaling_section(facts: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
                 f'<text x="{left - 8}" y="{y(seconds) + 4:.1f}" text-anchor="end">'
                 f"{label}</text>"
             )
+    if beyond:
+        # After the grid lines, with an outline in the band's colour, so that no
+        # grid line crosses the label.
+        parts.append(
+            f'<text class="hl hb" x="{start + 8:.1f}" y="{top + 18}">'
+            f"{esc(old)} not run: extrapolated</text>"
+        )
     parts.append(
         f'<text x="{left}" y="14">Partitions of the system, each one evaluated</text>'
     )
@@ -1894,20 +2947,21 @@ def scaling_section(facts: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
     # Direct labels.
     anchor = live[-2] if len(live) > 1 else live[-1]
     parts.append(
-        f'<text class="lb" x="{x(anchor["units"]) - 10:.1f}" '
+        f'<text class="lb hl" x="{x(anchor["units"]) - 10:.1f}" '
         f'y="{y(anchor["baseline"]["cold"]) - 8:.1f}" text-anchor="end">'
         f"{esc(old)}, measured</text>"
     )
     near = series[-2]
+    shaded = " hb" if beyond and near["units"] > last_live["units"] else ""
     parts.append(
-        f'<text class="lc" x="{x(near["units"]) + 8:.1f}" '
+        f'<text class="lc hl{shaded}" x="{x(near["units"]) + 8:.1f}" '
         f'y="{y(near["candidate"]["cold"]) + 22:.1f}">PyPhi 2.0</text>'
     )
     repeats = next((e for e in series[1:] if e["candidate"].get("warm")), None)
     if repeats is not None:
         median = statistics.median(repeats["candidate"]["warm"])
         parts.append(
-            f'<text class="lc" style="font-weight:400" '
+            f'<text class="lc hl" style="font-weight:400" '
             f'x="{x(repeats["units"]) + 9:.1f}" y="{y(median) + 4:.1f}">'
             "repeat calls</text>"
         )
@@ -1973,8 +3027,8 @@ def scaling_section(facts: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
         )
         + f'</dl><p class="note" data-f="runs">{esc(shown["runs"])}</p>'
         f'<p class="note" data-f="check">{esc(shown["check"])}</p>'
-        '<p class="note">Point at a column of the chart, or tab to it, to read '
-        "its values.</p></div>"
+        '<p class="note screen">Point at a column of the chart, or tab to it, to '
+        "read its values.</p></div>"
     )
     return f'<div class="chart"><div>{"".join(parts)}</div>{readout}</div>', points
 
@@ -2181,10 +3235,10 @@ def workload_section(metrics: dict[str, Any], facts: dict[str, Any]) -> str:
     )
     return (
         f'{controls}<div id="wls">{head}{"".join(rows)}</div>'
-        '<p class="note">Open a row for the call that was timed, how its numbers '
-        "were obtained and why the result is exact. Hatched bars compare with an "
-        f"extrapolated time for {esc(old)}; on the linear scale they run off the "
-        "axis.</p>"
+        '<p class="note"><span class="screen">Open a row for the call that was '
+        "timed, how its numbers were obtained and why the result is exact. </span>"
+        f"Hatched bars compare with an extrapolated time for {esc(old)}"
+        '<span class="screen">; on the linear scale they run off the axis</span>.</p>'
     )
 
 
@@ -2196,12 +3250,18 @@ def paper_section(metrics: dict[str, Any]) -> str:
     cards = []
     for paper in papers["entries"]:
         tests = paper["tests"]
-        cases, passed = (sum(t[key] for t in tests) for key in ("cases", "passed"))
+        cases, passed = paper_cases(tests)
+        # "distinct" where the paper cites a test file and a test inside it.
+        kind = (
+            "distinct test cases"
+            if len(distinct_tests(tests)) < len(tests)
+            else ("test cases")
+        )
         counts = [plural(len(paper["implemented"]), "concept")]
         if paper["examples"]:
             counts.append(plural(len(paper["examples"]), "example"))
         counts.append(
-            f"{passed} of {cases} test cases pass" if cases else "no test cites it"
+            f"{passed} of {cases} {kind} pass" if cases else "no test cites it"
         )
         concepts = "".join(
             f"<tr><td>{esc(item['concept'])}</td><td>{esc(item['equations'])}</td>"
@@ -2276,12 +3336,25 @@ def capability_section(facts: dict[str, Any]) -> str:
             + (f'<p class="api">{names}</p>' if names else "")
             + "</article>"
         )
+    # On paper the cards give way to their titles, one line for each category.
+    titles = "".join(
+        f"<p><b>{esc(category)}.</b> "
+        + "; ".join(
+            inline(capability["title"])
+            for capability in CAPABILITIES
+            if capability["category"] == category
+        )
+        + ".</p>"
+        for category in CAPABILITY_CATEGORIES
+    )
     return (
         '<div class="tools"><input id="q" type="search" placeholder="Search" '
         'aria-label="Search what is new">'
         + segmented("pill", pills, "Category")
         + f'<span class="note" id="capcount">{len(cards)} of {len(cards)}</span></div>'
         f'<div class="caps">{"".join(cards)}</div>'
+        f'<div class="new print">{titles}<p class="note">On the page, each of these '
+        "has a paragraph and the public names it concerns.</p></div>"
     )
 
 
@@ -2317,7 +3390,9 @@ def code_section(checked: dict[str, Any] | None) -> str:
     return (
         f"{tabs}{''.join(panels)}"
         f'<p class="note">{esc(status)} The PyPhi 1.2 code follows the sources and '
-        "documentation at the tag 1.2.0 and was not run.</p>"
+        'documentation at the tag 1.2.0 and was not run.<span class="print"> This '
+        f"is the comparison that was selected on the page, one of "
+        f"{len(CODE_COMPARISONS)}.</span></p>"
     )
 
 
@@ -2499,7 +3574,7 @@ padding:5px 11px;font-size:.9rem}
 .btn[aria-pressed=true]{background:var(--tint);border-color:var(--primary)}
 .seg{display:inline-flex;flex-wrap:wrap;gap:6px}
 section{padding:42px 0;border-bottom:1px solid var(--rule)}
-h1,h2,h3{font-family:var(--serif);font-weight:600;line-height:1.2;margin:0}
+h1,h2,h3,h4{font-family:var(--serif);font-weight:600;line-height:1.2;margin:0}
 h1{font-size:clamp(1.8rem,4.2vw,2.7rem);max-width:21em}
 h2{font-size:1.6rem;margin-bottom:6px}
 h3{font-size:1.02rem}
@@ -2537,6 +3612,8 @@ border-radius:99px;padding:1px 8px;color:var(--muted);white-space:nowrap}
 .sia .cw{opacity:.5}
 .sia .lb{fill:var(--base);font-weight:600}
 .sia .lc{fill:var(--series);font-weight:600}
+.sia .hl{paint-order:stroke;stroke:var(--ground);stroke-width:4px;stroke-linejoin:round}
+.sia .hb{stroke:color-mix(in srgb,var(--base) 12%,var(--ground))}
 .sia .xh{stroke:var(--text);opacity:0}
 .sia .hit{fill:transparent;cursor:crosshair;outline:none}
 .sia .hit:focus-visible{stroke:var(--primary);stroke-width:2}
@@ -2612,11 +3689,98 @@ color:var(--muted)}
 .method li{margin:6px 0}
 .method h3{margin:18px 0 6px}
 footer{padding:24px 0;color:var(--muted);font-size:.86rem}
-@media(max-width:860px){.chart,.cmp{grid-template-columns:1fr}
+.sum,.ins{list-style:none;margin:14px 0 0;padding:0;display:grid}
+.sum{grid-template-columns:1fr 1fr;gap:0 34px;counter-reset:n}
+.sum li{counter-increment:n;position:relative;padding:11px 0 11px 34px;
+border-top:1px solid var(--rule);font-size:.95rem}
+.sum li::before,.ins>li::before{content:counter(n);font-family:var(--serif);
+font-weight:600;color:var(--primary)}
+.sum li::before{position:absolute;left:2px;top:9px;font-size:1.15rem}
+.sum b{display:block;font-weight:600;font-size:1rem}
+.exact{border-left:3px solid var(--primary);background:var(--tint);
+padding:9px 14px;margin:10px 0 0;max-width:62em;font-size:.95rem}
+.ins{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:12px;
+counter-reset:n}
+.ins>li{counter-increment:n;border:1px solid var(--rule);border-radius:8px;
+padding:12px 15px 12px 48px;background:var(--raised);position:relative;min-width:0}
+.ins>li::before{position:absolute;left:15px;top:10px;font-size:1.2rem}
+.in h4{font-size:1rem}
+.in p{margin:6px 0 0;font-size:.92rem}
+.in .m{color:var(--series);font-weight:600;font-variant-numeric:tabular-nums}
+.in .api{font-size:.84rem;color:var(--muted)}
+.print{display:none}
+@media screen and (max-width:860px){.chart,.cmp,.sum{grid-template-columns:1fr}
 .wlh{display:none}
 .wl summary{grid-template-columns:1fr auto}
 .wl .track{grid-column:1/-1;grid-row:2}
 .wl .tm{grid-column:1/-1}}
+@media print{
+@page{margin:11mm 12mm}
+:root,:root[data-theme]{--ground:#fff!important;--raised:#fff!important;
+--text:#111!important;--muted:#444!important;--rule:#c4c4c4!important;
+--primary:#00666e!important;--link:#00555c!important;--tint:#e8f3f3!important;
+--series:#0072b2!important;--base:#777!important}
+*{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+html{scroll-behavior:auto;font-size:8.6pt}
+body{font-size:1rem;line-height:1.34}
+header,.seg,.tools,.screen,.caps,.sia .xh,.sia .hit{display:none!important}
+.print{display:block}
+span.print{display:inline}
+.wrap{max-width:none;padding:0}
+section{padding:8pt 0 0;border:0}
+h1{font-size:2rem;max-width:none}
+h2{font-size:1.5rem;margin-bottom:2pt}
+h1,h2,h3,h4,.sub,.view,.wlh{break-after:avoid}
+#performance{break-before:page}
+.eyebrow{margin-bottom:3pt}
+.lede{max-width:none;margin:4pt 0}
+.sub{max-width:none;margin:2pt 0 4pt}
+.js .kpis:not(.on){display:grid}
+.kpis{grid-template-columns:repeat(3,1fr);gap:3pt 6pt;margin-top:5pt}
+.kpi{padding:3pt 8pt}
+.kpi .k{margin-bottom:1pt}
+.kpi b{font-size:1.3rem}
+.kpi span{margin-top:1pt}
+.kpi,.ins>li,.paper,.wl,.side,.readout,.sum li,.chart,.exact,.method li,.new p{
+break-inside:avoid}
+.sum{margin-top:4pt;gap:0 18pt}
+.sum li{padding:3pt 0 3pt 18pt}
+.sum li::before{top:2pt}
+.chart{grid-template-columns:minmax(0,1fr) 168pt;gap:10pt}
+.chart>div{overflow:visible}
+.sia{min-width:0}
+.readout{padding:5pt 9pt}
+.readout dl{gap:2pt 10pt;margin:4pt 0}
+.wl summary,.wlh{padding:2pt;
+grid-template-columns:minmax(0,3fr) minmax(0,1fr) 62pt 112pt}
+.nm b,.nm span{display:inline;font-size:inherit}
+.nm span::before{content:" · "}
+.axis i:not(.f):not(.l){display:none}
+.tag{font-size:.8rem}
+.more{max-width:none}
+#insights{margin-top:10pt!important}
+.exact{max-width:none;padding:4pt 9pt;margin-top:4pt}
+.ins{grid-template-columns:repeat(3,1fr);gap:4pt;margin-top:5pt}
+.ins>li{padding:4pt 7pt 4pt 22pt}
+.ins>li::before{left:7pt;top:3pt}
+.in p{margin-top:2pt}
+.in .api{display:none}
+.papers{grid-template-columns:repeat(3,1fr);gap:4pt;margin-top:4pt}
+.paper summary{padding:3pt 7pt}
+.paper summary span{margin-top:1pt}
+.paper[open]{border-color:var(--rule)}
+.new p{margin:3pt 0 0}
+.cmp{grid-template-columns:1fr;gap:5pt;margin-top:4pt}
+.side h3{padding:3pt 8pt}
+pre{white-space:pre-wrap;overflow:visible;padding:4pt 8pt;line-height:1.35}
+.side p{padding:3pt 8pt}
+.method{max-width:none;columns:2;column-gap:18pt;font-size:.92rem}
+.method ul{margin:0 0 3pt;padding-left:11pt}
+.method li{margin:0 0 3pt}
+.method h3{margin:6pt 0 3pt}
+a{color:inherit;text-decoration:none}
+footer{padding:6pt 0 0}
+}
 """
 
 PAGE_JS = """
@@ -2726,6 +3890,7 @@ def build_page(
 ) -> Path:
     """Write the self-contained HTML page."""
     old = facts["baseline"]
+    values = quantities(metrics, facts)
     chart, points = scaling_section(facts)
     data = json.dumps(points, ensure_ascii=False, separators=(",", ":")).replace(
         "</", "<\\/"
@@ -2745,13 +3910,14 @@ PyPhi implements, what is new, and code before and after.">
 <body>
 <header><div class="wrap">
 <a class="brand" href="#top">PyPhi 2.0</a>
-<nav aria-label="Sections"><a href="#performance">Performance</a>
+<nav aria-label="Sections"><a href="#summary">Summary</a>
+<a href="#performance">Performance</a><a href="#insights">Why it is fast</a>
 <a href="#papers">Papers</a><a href="#new">What&rsquo;s new</a>
 <a href="#code">Code</a><a href="#method">Method</a></nav>
 <button class="btn" id="theme" type="button">Light / dark</button>
 </div></header>
 <main>
-{hero_section(metrics, facts, title)}
+{hero_section(metrics, facts, title)}{summary_section(values)}
 <section id="performance"><div class="wrap">
 <h2>Performance explorer</h2>
 <p class="sub">Wall time of one system irreducibility analysis
@@ -2762,19 +3928,20 @@ Blue: PyPhi 2.0, with its repeat calls as small dots.</p>
 {chart}
 <h3 style="margin-top:34px">Every workload</h3>
 {workload_section(metrics, facts)}
+{insight_section(values)}
 </div></section>
 <section id="papers"><div class="wrap">
 <h2>From the papers to the code</h2>
-<p class="sub">The {paper_count} papers PyPhi 2.0 implements. Open one to see which
-public name computes each of its concepts, the equation the code cites for it,
-and the tests that hold PyPhi to the paper&rsquo;s published numbers. Every name was
-resolved, and every test run, in the release tree.</p>
+<p class="sub">The {paper_count} papers PyPhi 2.0 implements. <span class="screen">Open
+one to see which public name computes each of its concepts, the equation the
+code cites for it, and the tests that hold PyPhi to the paper&rsquo;s published
+numbers. </span>Every name was resolved, and every test run, in the release tree.</p>
 {paper_section(metrics)}
 </div></section>
 <section id="new"><div class="wrap">
 <h2>What&rsquo;s new in 2.0</h2>
-<p class="sub">{len(CAPABILITIES)} changes since PyPhi 1.2, each with the public
-names it concerns.</p>
+<p class="sub">{len(CAPABILITIES)} changes since PyPhi 1.2<span class="screen">, each
+with the public names it concerns</span>.</p>
 {capability_section(facts)}
 </div></section>
 <section id="code"><div class="wrap">
@@ -2807,7 +3974,8 @@ PLOS Computational Biology 19(10): e1011465</a>.</div></footer>
 
 RESOLVER = """
 import importlib, json, sys
-def resolves(name):
+MISSING = object()
+def find(name):
     parts = name.split(".")
     for cut in range(len(parts), 0, -1):
         try:
@@ -2818,10 +3986,14 @@ def resolves(name):
             for attribute in parts[cut:]:
                 target = getattr(target, attribute)
         except AttributeError:
-            return False
-        return True
-    return False
-print(json.dumps({name: resolves(name) for name in json.loads(sys.argv[1])}))
+            return MISSING
+        return target
+    return MISSING
+names, constants = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+print(json.dumps({
+    "resolved": {name: find(name) is not MISSING for name in names},
+    "constants": {name: repr(find(name)) for name in constants},
+}))
 """
 
 QUIET = {
@@ -2836,15 +4008,23 @@ QUIET = {
 def check_content() -> dict[str, Any] | None:
     """Resolve the public names the page mentions and run its 2.0 examples.
 
-    Runs in this interpreter's environment, single-threaded, each example in
-    its own process and its own empty folder. Returns ``None`` when PyPhi
-    cannot be imported here.
+    Also compares the constants the text quotes with the code. Runs in this
+    interpreter's environment, single-threaded, each example in its own
+    process and its own empty folder. Returns ``None`` when PyPhi cannot be
+    imported here.
     """
     environment = {**os.environ, **QUIET}
-    names = sorted({name for c in CAPABILITIES for name in c["api"]})
+    listed = [*CAPABILITIES, *SUMMARY, *INSIGHTS, {"api": EXACTNESS_API}]
+    names = sorted({name for entry in listed for name in entry["api"]})
     with tempfile.TemporaryDirectory() as scratch:
         probe = subprocess.run(
-            [sys.executable, "-c", RESOLVER, json.dumps(names)],
+            [
+                sys.executable,
+                "-c",
+                RESOLVER,
+                json.dumps(names),
+                json.dumps(sorted(QUOTED_CONSTANTS)),
+            ],
             cwd=scratch,
             env={**environment, "PYTHONPATH": str(ROOT)},
             capture_output=True,
@@ -2853,9 +4033,15 @@ def check_content() -> dict[str, Any] | None:
         )
         if probe.returncode != 0:
             return None
-        resolved = json.loads(probe.stdout.strip().splitlines()[-1])
+        found = json.loads(probe.stdout.strip().splitlines()[-1])
+        resolved = found["resolved"]
         failures = [
             f"name does not resolve: {n}" for n, ok in resolved.items() if not ok
+        ]
+        failures += [
+            f"the text quotes {expected!r} for {name}, which is {value}"
+            for name, expected in QUOTED_CONSTANTS.items()
+            if (value := found["constants"][name]) != repr(expected)
         ]
         examples = [c for c in CODE_COMPARISONS if c["run"]]
         passed = 0
@@ -2880,6 +4066,11 @@ def check_content() -> dict[str, Any] | None:
     return {
         "names": len(names),
         "names_resolved": sum(resolved.values()),
+        "constants": len(QUOTED_CONSTANTS),
+        "constants_matched": sum(
+            found["constants"][name] == repr(expected)
+            for name, expected in QUOTED_CONSTANTS.items()
+        ),
         "snippets": len(examples),
         "snippets_passed": passed,
         "failures": failures,
@@ -2889,7 +4080,7 @@ def check_content() -> dict[str, Any] | None:
 class _TagBalance(HTMLParser):
     """Record tags that are closed out of order or left open."""
 
-    VOID = frozenset({"meta", "link", "br", "hr", "img", "input"})
+    VOID = frozenset({"meta", "link", "br", "hr", "img", "input", "wbr"})
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
@@ -2937,8 +4128,15 @@ def _has_null(value: Any) -> bool:
     return value is None
 
 
+def png_header(path: Path) -> tuple[bool, int, int, int]:
+    """Read a PNG's signature, width, height and colour type."""
+    header = path.read_bytes()[:33]
+    width, height = (int.from_bytes(header[i : i + 4], "big") for i in (16, 20))
+    return header[:8] == b"\x89PNG\r\n\x1a\n", width, height, header[25]
+
+
 def validate(metrics_path: Path, out_dir: Path) -> list[tuple[str, bool, str]]:
-    """Check the four output files; return (check, passed, detail) rows."""
+    """Check the seven output files; return (check, passed, detail) rows."""
     from xml.etree import ElementTree
 
     rows: list[tuple[str, bool, str]] = []
@@ -2948,30 +4146,51 @@ def validate(metrics_path: Path, out_dir: Path) -> list[tuple[str, bool, str]]:
         rows.append(("metrics JSON has no null", not _has_null(loaded), ""))
     except ValueError as error:
         rows.append(("metrics JSON parses, no NaN or Infinity", False, str(error)))
-    svg = out_dir / "pyphi-2.0-overview.svg"
+    for name in ("overview", "capabilities"):
+        svg = out_dir / f"pyphi-2.0-{name}.svg"
+        try:
+            root = ElementTree.parse(svg).getroot()
+            texts = sum(1 for e in root.iter() if e.tag.endswith("}text"))
+            found = f"{texts} text elements"
+            rows.append((f"{name} SVG is well-formed XML", True, found))
+            rows.append((f"{name} SVG keeps its text as text", texts > 20, found))
+        except (ElementTree.ParseError, OSError) as error:
+            rows.append((f"{name} SVG is well-formed XML", False, str(error)))
+        png = out_dir / f"pyphi-2.0-{name}.png"
+        try:
+            signed, width, height, _ = png_header(png)
+            size = png.stat().st_size
+            rows.append(
+                (
+                    f"{name} PNG is 14 x 6.2 in at 300 dpi",
+                    signed and (width, height) == (4200, 1860),
+                    f"{width} x {height} px, {size:,} bytes",
+                )
+            )
+            rows.append(
+                (f"{name} PNG is at most {PNG_LIMIT:,} bytes", size <= PNG_LIMIT, "")
+            )
+        except OSError as error:
+            rows.append((f"{name} PNG is 14 x 6.2 in at 300 dpi", False, str(error)))
+    card = out_dir / "pyphi-2.0-social-card.png"
     try:
-        root = ElementTree.parse(svg).getroot()
-        texts = sum(1 for e in root.iter() if e.tag.endswith("}text"))
-        rows.append(("SVG is well-formed XML", True, f"{texts} text elements"))
-        rows.append(("SVG keeps its text as text", texts > 20, f"{texts} text elements"))
-    except (ElementTree.ParseError, OSError) as error:
-        rows.append(("SVG is well-formed XML", False, str(error)))
-    png = out_dir / "pyphi-2.0-overview.png"
-    try:
-        header = png.read_bytes()[:33]
-        width, height = (int.from_bytes(header[i : i + 4], "big") for i in (16, 20))
-        good = header[:8] == b"\x89PNG\r\n\x1a\n" and (width, height) == (4200, 1860)
+        signed, width, height, colour = png_header(card)
+        size = card.stat().st_size
+        wide, high = CARD_PIXELS
         rows.append(
             (
-                "PNG is 14 x 6.2 in at 300 dpi",
-                good,
-                f"{width} x {height} px, {png.stat().st_size:,} bytes",
+                f"social card is {wide} x {high} px",
+                signed and (width, height) == CARD_PIXELS,
+                f"{width} x {height} px, {size:,} bytes",
             )
         )
-        size = png.stat().st_size
-        rows.append((f"PNG is at most {PNG_LIMIT:,} bytes", size <= PNG_LIMIT, ""))
+        # Colour types 0, 2 and 3 have no opacity channel.
+        rows.append(("social card has no transparency", colour in (0, 2, 3), ""))
+        rows.append(
+            (f"social card is at most {PNG_LIMIT:,} bytes", size <= PNG_LIMIT, "")
+        )
     except OSError as error:
-        rows.append(("PNG is 14 x 6.2 in at 300 dpi", False, str(error)))
+        rows.append(("social card exists", False, str(error)))
     page = out_dir / "pyphi-2.0-showcase.html"
     try:
         text = page.read_text(encoding="utf-8")
@@ -2983,7 +4202,13 @@ def validate(metrics_path: Path, out_dir: Path) -> list[tuple[str, bool, str]]:
     problems = parser.problems + [f"<{tag}> left open" for tag in parser.open]
     rows.append(("HTML tags are balanced", not problems, "; ".join(problems[:3])))
     size = len(text.encode("utf-8"))
-    rows.append(("HTML is under 120 KB", size < 120_000, f"{size:,} bytes"))
+    rows.append(
+        (
+            f"HTML is under {HTML_LIMIT // 1000} KB",
+            size < HTML_LIMIT,
+            f"{size:,} bytes",
+        )
+    )
     outside = parser.external + re.findall(r"url\(\s*[\"']?(?:https?:)?//[^)]*\)", text)
     rows.append(("HTML loads nothing from outside", not outside, "; ".join(outside)))
     node = shutil.which("node")
@@ -3010,9 +4235,9 @@ def validate(metrics_path: Path, out_dir: Path) -> list[tuple[str, bool, str]]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """Render the figure and the page, then check them."""
+    """Render the figures and the page, then check them."""
     parser = argparse.ArgumentParser(
-        description="Render the PyPhi 2.0 release figure and HTML report."
+        description="Render the PyPhi 2.0 release figures and HTML report."
     )
     parser.add_argument(
         "--metrics",
@@ -3033,29 +4258,44 @@ def main(argv: list[str] | None = None) -> int:
     metrics = json.loads(args.metrics.read_text(), parse_constant=_no_constants)
     facts = derive(metrics)
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    figure = build_figure(facts, args.out_dir, args.font_dir)
-    print(f"figure font: IBM Plex Sans {figure['font']}")
-    print(f"figure title: {figure['title']}")
-    if figure["opacity_step"] > 1:
-        print(
-            f"figure PNG: opacity of partly transparent pixels rounded to multiples "
-            f"of {figure['opacity_step']}, to fit {PNG_LIMIT:,} bytes"
+    font, families = figure_style(args.font_dir)
+    figure = build_figure(facts, args.out_dir, font, families)
+    print(f"figure font: IBM Plex Sans {font}")
+    drawn = [("overview", figure)]
+    if metrics.get("papers"):
+        drawn.append(
+            ("capabilities", build_capabilities(metrics, facts, args.out_dir, families))
         )
-    for problem in figure["problems"]:
-        print(f"FIGURE LAYOUT: {problem}")
+    else:
+        print("capabilities figure: not drawn, the metrics file lists no papers")
+    card = build_card(metrics, facts, args.out_dir)
+    failures: list[str] = []
+    for name, made in drawn:
+        print(f"{name} title: {made['title']}")
+        if made["opacity_step"] > 1:
+            print(
+                f"{name} PNG: opacity of partly transparent pixels rounded to "
+                f"multiples of {made['opacity_step']}, to fit {PNG_LIMIT:,} bytes"
+            )
+    for name, made in [*drawn, ("social card", card)]:
+        for problem in made["problems"]:
+            print(f"LAYOUT of the {name}: {problem}")
+            failures.append(f"{name}: {problem}")
+    failures += text_problems(quantities(metrics, facts))
     checked = None if args.no_check else check_content()
-    failures = list(figure["problems"])
     if checked is None:
         print("content check: not run")
     else:
         print(
             f"content check: {checked['names_resolved']} of {checked['names']} "
-            f"names resolve, {checked['snippets_passed']} of {checked['snippets']} "
-            "examples run"
+            f"names resolve, {checked['constants_matched']} of "
+            f"{checked['constants']} quoted constants match the code, "
+            f"{checked['snippets_passed']} of {checked['snippets']} examples run"
         )
         failures += checked["failures"]
     page = build_page(metrics, facts, figure["title"], checked, args.out_dir)
-    for path in (figure["svg"], figure["png"], page):
+    written = [path for _, made in drawn for path in (made["svg"], made["png"])]
+    for path in (*written, card["png"], page):
         print(f"wrote {path.name}: {path.stat().st_size:,} bytes")
     for name, passed, detail in validate(args.metrics, args.out_dir):
         print(
