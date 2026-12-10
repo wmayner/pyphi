@@ -1,6 +1,10 @@
 <p>
   <a href="https://pyphi.readthedocs.io/">
-    <img alt="PyPhi logo" src="https://github.com/wmayner/pyphi/raw/main/docs/_static/pyphi-logo-text-776x196.png" height="90px" width="380px" style="max-width:100%">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://github.com/wmayner/pyphi/raw/main/docs/_static/pyphi-logo-text-white-noborder-776x196.png">
+      <source media="(prefers-color-scheme: light)" srcset="https://github.com/wmayner/pyphi/raw/main/docs/_static/pyphi-logo-text-noborder-776x196.png">
+      <img alt="PyPhi logo" src="https://github.com/wmayner/pyphi/raw/main/docs/_static/pyphi-logo-text-noborder-776x196.png" height="90px" width="380px" style="max-width:100%">
+    </picture>
   </a>
 </p>
 
@@ -74,15 +78,11 @@ PyPhi 2.0 is a rework of the library around IIT 4.0. Among the changes:
   system is found in tens of seconds, and the cause–effect structure of a
   6-unit system in seconds, with no approximation.
 
-<p>
-  <a href="https://pyphi.readthedocs.io/en/latest/whats-new-in-2.0.html">
-    <img alt="Two-panel plot of PyPhi 2.0 performance: exact system analysis scaling from 3 to 10 units against 2.0.0rc4, and measured speedups across 10 workloads." src="https://github.com/wmayner/pyphi/raw/main/docs/_static/whats-new-performance.svg" width="100%">
-  </a>
-</p>
-
-[What's new in PyPhi 2.0](https://pyphi.readthedocs.io/en/latest/whats-new-in-2.0.html)
-tours the release — with expandable summaries of each exact optimization,
-code examples, and the measured benchmarks behind the figure.
+See [What's new in PyPhi 2.0](https://pyphi.readthedocs.io/en/latest/whats-new-in-2.0.html)
+for a scannable overview of the new API, capabilities, reliability fixes, and
+exact performance benchmarks (or the [migration
+guide](https://pyphi.readthedocs.io/en/latest/migration/migration-2.0.html) if
+you're upgrading from PyPhi 1.x).
 
 ## Beyond Φ
 

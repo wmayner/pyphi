@@ -54,8 +54,14 @@ Up to 1,040× faster at 7 units and 10-unit exact SIA in 31 s, with zero approxi
 
 ::::{tab-set}
 
-:::{tab-item} Core analysis
+:::{tab-item} 1.x → 2.0
 ```python
+# PyPhi 1.x (IIT 3.0)
+# net = pyphi.Network(tpm, cm)
+# sub = pyphi.Subsystem(net, state, (0, 1))
+# sia = pyphi.compute.sia(sub)
+
+# PyPhi 2.0 (IIT 4.0 default — one entry point)
 import pyphi
 
 substrate = pyphi.examples.iit4_2023_fig1a_substrate()
@@ -193,6 +199,24 @@ and `exact_matching` (Mayner, Juel & Tononi 2024).
 [Parallelize](howto/parallel.md) ·
 [Campaigns](howto/campaigns.md) ·
 [MCP server](howto/mcp-server.md)
+
+### Correctness, rigor & reliability
+
+- **Deterministic tie-breaking everywhere:** ties follow postulate cascades
+  deterministically across serial, threaded, process, and cluster backends
+  (including permutation-invariant signed $\varphi_s$ for landscapes and
+  optimization). See [Tie-breaking](howto/tie-breaking.md).
+- **Fail-fast configuration & formalism integrity:** incompatible measure,
+  scheme, and formalism combinations are rejected at configuration time, and
+  mixed-alphabet $k$-ary normalization weights severed edges by
+  $\log_2 k_{\text{source}}$.
+- **Numerical stability at scale:** log-space arithmetic, subtraction-free
+  relation fold sums, and `log2_sum_phi()` keep $\Phi$ accurate past `float64`
+  overflow alongside sharp IIT 4.0 (2026) bounds.
+- **Reproducible, concurrency-safe runs:** frozen hashable result models carry
+  `ConfigSnapshot` and `Provenance`, `config.override()` is thread-safe via
+  `ContextVar`, and parallel/HTCondor backends enforce worker caps and exact
+  cross-shard margins and ties.
 
 (whats-new-exact-searches)=
 ## Performance

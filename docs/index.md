@@ -22,6 +22,10 @@ analysis.phi      # φₛ ≈ 0.04, system integrated information
 analysis.big_phi  # Φ ≈ 1.56, structure integrated information
 ```
 
+New to 2.0? See {doc}`What's new in PyPhi 2.0 <whats-new-in-2.0>` for a quick
+tour of the rebuilt library, or the {doc}`migration guide <migration/migration-2.0>`
+if you're upgrading from 1.x.
+
 ::::{grid} 1 2 3 3
 :gutter: 3
 
