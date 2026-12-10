@@ -60,18 +60,19 @@ walkthrough.
 
 PyPhi 2.0 is a rework of the library around IIT 4.0. Among the changes:
 
-- **Faster exact partition searches.** The minimum partition of a 10-unit
-  system is found in tens of seconds, and the cause–effect structure of a
-  6-unit system in seconds, with no approximation.
+- **IIT 4.0 (2026) default & multi-formalism presets**: first-class support for
+  IIT 4.0 (2026), IIT 4.0 (2023), IIT 3.0, and actual causation.
 - **Analysis across scales**: macro units, the intrinsic-unit criteria and a
   bounded search over grains (Marshall et al., 2026).
 - **Relations without enumeration**: the number of relations, their summed φ
   and their degree spectrum in closed form.
 - **Multi-valued units**, a compact factored TPM that stores each unit over its
-  inputs alone, actual causation, matching, and estimation of a substrate from
-  data.
+  inputs alone, exact matching, and estimation of a substrate from data.
 - **Results that explain, display, save and export themselves**, and an MCP
   server for AI assistants.
+- **Faster exact partition searches**: the minimum partition of a 10-unit
+  system is found in tens of seconds, and the cause–effect structure of a
+  6-unit system in seconds, with no approximation.
 
 <p>
   <a href="https://pyphi.readthedocs.io/en/latest/whats-new-in-2.0.html">
