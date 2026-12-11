@@ -781,6 +781,9 @@ class EdgeCut(Displayable, _PartitionBase):
 
     def _severed(self) -> str:
         """The severed connections, as ``A→B, B→A`` in index order."""
+        n_cut = self.num_connections_cut()
+        if n_cut > 24:
+            return f"{n_cut:,} connections"
 
         def label(i: int) -> str:
             return fmt.fmt_nodes((i,), self.node_labels)
@@ -890,6 +893,11 @@ class DirectedSetPartition(EdgeCut):
         return len(self.set_partition)
 
     def _concise(self) -> str:
+        if len(self.node_indices) > 16:
+            return (
+                f"{self.num_parts} parts ({len(self.node_indices)} units); "
+                f"cut {self._severed()}"
+            )
         if self.node_labels is not None:
             parts = map(self.node_labels.coerce_to_labels, self.parts)
         else:

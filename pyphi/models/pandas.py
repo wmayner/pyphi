@@ -98,6 +98,8 @@ def distribution_rows(
     if repertoire is None:
         return []
     repertoire = np.asarray(repertoire)
+    if repertoire.ndim == 0:
+        return []
     alphabet = [repertoire.shape[i] for i in purview]
     flat = distribution.flatten(repertoire)
     assert flat is not None

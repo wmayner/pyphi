@@ -156,11 +156,12 @@ documentation for it is the `pyphi/conf/__init__.py` module docstring and
 - **`mip_search`**: Default `"EXACT"` (guaranteed exact over every partition).
   Set to `"UPPER_BOUND"` under IIT 4.0 for heuristic certified upper-bound
   MIP search: sensitivity-guided min-cut + greedy local search for system
-  $\varphi_s$ (removes the 20-unit / $O(3^n)$ exact MIP DP bottleneck) and
-  2-block Dinkelbach + greedy multi-block refinement for mechanism MIPs (lifts
-  the 9-unit pair cap to 16u). Re-evaluates the winning partition through the
-  exact reference evaluator so normalized $\varphi$ is a rigorous upper bound;
-  leaves `partition_margin=None`. Rejected under IIT 3.0.
+  $\varphi_s$ (reaching 18u dense / 24u sparse with dense exact $s^*$, and
+  60–100+ sparse units via factored log-space elimination + best-first A\*
+  effect $s^*$ with `specified_state_certified` provenance) and 2-block
+  Dinkelbach + greedy multi-block refinement for mechanism MIPs (lifts the
+  9-unit pair cap to 16u). Leaves `partition_margin=None`; rejected under
+  IIT 3.0.
 - **`distinction_phi_normalization`**: Default `"NUM_CONNECTIONS_CUT"`: φ over
   a partition is divided by the maximum φ the partition could have. Over
   binary units that is the number of severed connections; in general each

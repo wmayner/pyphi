@@ -351,3 +351,144 @@ def test_ces_upper_bound_accuracy_and_parallel_parity():
         rel_tol=1e-11,
     )
     assert "UPPER_BOUND" in str(ub_seq.explain())
+
+
+# ---------------------------------------------------------------------------
+# Factored system-state & SIA for large sparse systems (> 2**24 states)
+# ---------------------------------------------------------------------------
+
+
+def _noisy_copy_cycle_substrate(n: int, eps: float = 0.002) -> pyphi.Substrate:
+    """Sparse 2-input cycle with strong unique cause & effect specified states."""
+    parents = [tuple(sorted({(i - 1) % n, (i + 1) % n})) for i in range(n)]
+    factors = []
+    for i, ps in enumerate(parents):
+        prev_pos = ps.index((i - 1) % n)
+        tbl = np.zeros((2, 2, 2), dtype=float)
+        for a in (0, 1):
+            for b in (0, 1):
+                vals = (a, b)
+                p1 = (1.0 - eps) if vals[prev_pos] == 1 else eps
+                if a == b:
+                    p1 = min(
+                        1.0 - eps / 5.0,
+                        max(eps / 5.0, p1 + (0.005 if vals[prev_pos] == 1 else -0.005)),
+                    )
+                tbl[a, b] = [1.0 - p1, p1]
+        factors.append(tbl)
+    return pyphi.Substrate.from_factors(factors, parents=parents)
+
+
+def test_iter_top_product_states_exact_descending_order_no_duplicates():
+    rng = np.random.default_rng(7)
+    qs = [
+        rng.dirichlet([1.0, 2.0]),
+        rng.dirichlet([3.0, 1.0, 0.5]),
+        np.array([0.8, 0.2]),
+        np.array([0.5, 0.3, 0.2, 0.0]),  # includes a 0-prob state
+    ]
+    with np.errstate(divide="ignore"):
+        log_qs = [np.log(q) for q in qs]
+
+    expected = []
+    for s0 in range(2):
+        for s1 in range(3):
+            for s2 in range(2):
+                for s3 in range(4):
+                    lp = float(
+                        log_qs[0][s0] + log_qs[1][s1] + log_qs[2][s2] + log_qs[3][s3]
+                    )
+                    if math.isfinite(lp):
+                        expected.append((lp, (s0, s1, s2, s3)))
+    expected.sort(key=lambda item: item[0], reverse=True)
+
+    got = list(_upper_bound_mip._iter_top_product_states(log_qs, max_yield=100))
+    assert len(got) == len(expected)
+    assert len({st for _, st in got}) == len(expected)
+    for (lp_g, _), (lp_e, _) in zip(got, expected, strict=True):
+        assert math.isclose(lp_g, lp_e, rel_tol=1e-12, abs_tol=1e-12)
+
+
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+def test_factored_sia_matches_dense_upper_bound_sia(preset):
+    """Factored SIA reproduces dense upper-bound SIA to machine epsilon on both
+    binary and mixed-alphabet systems under 2023 and 2026 formalisms."""
+    cases = [
+        (examples.iit4_2023_fig7_substrate(), (0, 0, 0, 0, 0)),
+        (_mixed_alphabet_substrate((2, 3, 2, 2)), (0, 1, 0, 1)),
+    ]
+    for sub, state in cases:
+        with config.override(**preset, mip_search="UPPER_BOUND", progress_bars=False):
+            dense_ub = pyphi.analyze(sub, state, compute="sia")
+            sys_obj = pyphi.System(sub, state)
+            sm = resolve_system_measure(config.formalism.iit.system_phi_measure)
+            apply_cap = bool(
+                getattr(sm, "applies_intrinsic_information_requirement", False)
+            )
+            fact = _upper_bound_mip.factored_sia(
+                sys_obj,
+                system_measure=sm,
+                specification_measure=sm.partition_measure or sm,
+                directions=Direction.both(),
+            )
+            if apply_cap and fact is not None:
+                from pyphi.formalism import iit4
+
+                fact = iit4._apply_ii_cap(
+                    fact, iit4._alphabet_sizes_unless_binary(sys_obj)
+                )
+        assert fact is not None
+        assert fact.specified_state_certified is True
+        assert fact.partition_margin is None
+        assert math.isclose(
+            float(fact.phi), float(dense_ub.phi), rel_tol=1e-11, abs_tol=1e-11
+        )
+        assert math.isclose(
+            float(fact.normalized_phi),
+            float(dense_ub.normalized_phi),
+            rel_tol=1e-11,
+            abs_tol=1e-11,
+        )
+        assert "certified exact s*" in str(fact)
+        assert "factored s* certified exact" in str(fact.explain())
+
+
+def test_factored_effect_uncertified_flag_when_budget_hit():
+    """When A* hits its budget on a noisy system, certified is False and surfaced."""
+    from pyphi.formalism.iit4 import _kernels
+
+    sub = _majority_ring_substrate(8, beta=0.2)
+    sys_obj = pyphi.System(sub, (1,) * 8)
+    tables = _kernels.factor_tables(sys_obj)
+    res = _upper_bound_mip._effect_specification_factored(
+        sys_obj.node_indices, tables, sys_obj.node_labels, max_pops=1
+    )
+    assert res is not None
+    _spec, _sel, _lp, _idiff, certified = res
+    assert certified is False
+
+
+def test_end_to_end_factored_upper_bound_sia_past_64_units(tmp_path):
+    """End-to-end ``pyphi.analyze(..., compute='sia')`` reaches 70+ sparse units
+    (past both the 2**24 dense repertoire limit and NumPy's 64-axis cap),
+    with certified exact s*, compact display, pandas export, and save/load."""
+    sub = _noisy_copy_cycle_substrate(70, eps=0.002)
+    state = (1,) * 70
+    with config.override(
+        **presets.iit4_2026, mip_search="UPPER_BOUND", progress_bars=False
+    ):
+        sia70 = pyphi.analyze(sub, state, compute="sia")
+
+    assert isinstance(sia70.partition, DirectedSetPartition)
+    assert sia70.specified_state_certified is True
+    assert sia70.partition_margin is None
+    assert float(sia70.phi) > 0.0
+    assert float(sia70.normalized_phi) > 0.0
+    assert "certified exact s*" in str(sia70)
+    assert len(str(sia70)) < 15_000
+    assert "factored s* certified exact" in str(sia70.explain())
+    # Pandas export and msgpack round-trip work cleanly on 0-D scalar repertoires
+    _ = sia70.system_state.cause.to_pandas()
+    path = tmp_path / "sia70.msgpack"
+    pyphi.save(sia70, path)
+    assert pyphi.load(path) == sia70

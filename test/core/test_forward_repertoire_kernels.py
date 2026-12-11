@@ -9,10 +9,12 @@ Each is compared here with the definition it replaces a slower evaluation of.
 from __future__ import annotations
 
 import itertools
+import math
 
 import numpy as np
 import pytest
 
+import pyphi
 from pyphi import Substrate
 from pyphi import System
 from pyphi import config
@@ -231,3 +233,112 @@ def test_potential_purviews_bitmask_prefilter_matches_bruteforce():
                 assert got == expected
                 capped = ra.potential_purviews(sys, direction, mechanism, max_order=2)
                 assert capped == tuple(p for p in expected if len(p) <= 2)
+
+
+def test_split_purview_elimination_matches_exact_on_permuted_ring_and_kary():
+    """Balanced split-purview elimination matches direct elimination to machine epsilon,
+    including when unit indices are permuted (Fiedler split) and over mixed alphabets."""
+    # Permuted 8-unit ring
+    n = 8
+    perm = [0, 4, 1, 5, 2, 6, 3, 7]
+    inv = [0] * n
+    for pos, u in enumerate(perm):
+        inv[u] = pos
+    parents = []
+    factors = []
+    idx = np.arange(8, dtype=np.uint32)
+    bits = ((idx[:, None] >> np.arange(3, dtype=np.uint32)) & 1).astype(float)
+    p1 = 1.0 / (1.0 + np.exp(-2.5 * (2.0 * bits - 1.0).sum(axis=1)))
+    ring_factor = np.stack([1.0 - p1, p1], axis=-1).reshape(2, 2, 2, 2)
+    for u in range(n):
+        pos = inv[u]
+        ring_ps = (perm[(pos - 1) % n], u, perm[(pos + 1) % n])
+        order = sorted(range(3), key=lambda k: ring_ps[k])
+        ps = tuple(ring_ps[k] for k in order)
+        parents.append(ps)
+        factors.append(ring_factor.transpose((*order, 3)))
+    sub = pyphi.Substrate.from_factors(factors, parents=parents)
+    sys_obj = pyphi.System(sub, (1,) * n)
+    units = sys_obj.node_indices
+
+    ref = ra.unconstrained_forward_effect_repertoire(sys_obj, units, units)
+    # Build factor list and invoke split elimination directly
+    nodes = sys_obj._index2node
+    mech_set = frozenset(units)
+    eff_factors = []
+    sizes: dict[tuple[str, int], int] = {}
+    for u in units:
+        kept = frozenset(nodes[u].inputs & mech_set)
+        arr, variables, local_sizes = ra._marginalized_effect_factor(sys_obj, u, kept)
+        sizes.update(local_sizes)
+        eff_factors.append((arr, variables))
+    shape = ra.repertoire_shape(
+        sys_obj.substrate.node_indices,
+        units,
+        alphabet_sizes=sys_obj.substrate.factored_tpm.alphabet_sizes,
+    )
+    got = ra._unconstrained_forward_effect_split_elim(
+        eff_factors, sizes, shape, ra._MAX_FORWARD_ARRAY_ENTRIES
+    )
+    assert got is not None
+    np.testing.assert_allclose(got, ref, rtol=1e-12, atol=1e-13)
+
+
+def test_contract_log_sum_exp_and_top2_exact_parity():
+    """Log-space elimination helpers match brute-force sums, top-1, top-2, ties,
+    zero probabilities, and disconnected variables."""
+    rng = np.random.default_rng(123)
+    # Mixed-alphabet 4-variable factor graph with one disconnected variable (v=3)
+    sizes = {("m", 0): 2, ("m", 1): 3, ("m", 2): 2, ("m", 3): 2}
+    f0 = rng.uniform(0.05, 1.0, size=(2, 3))
+    f0[0, 1] = 0.0  # zero-probability entry -> -inf in log space
+    f1 = rng.uniform(0.05, 1.0, size=(3, 2))
+    with np.errstate(divide="ignore"):
+        log_factors = [
+            (np.log(f0), (("m", 0), ("m", 1))),
+            (np.log(f1), (("m", 1), ("m", 2))),
+        ]
+    # Brute-force over all 2*3*2*2 = 24 assignments
+    vals = []
+    for s0 in range(2):
+        for s1 in range(3):
+            for s2 in range(2):
+                for s3 in range(2):
+                    p = float(f0[s0, s1] * f1[s1, s2])
+                    vals.append(
+                        (math.log(p) if p > 0.0 else -math.inf, (s0, s1, s2, s3))
+                    )
+    vals.sort(key=lambda item: item[0], reverse=True)
+    expected_lse = math.log(sum(math.exp(v) for v, _ in vals if math.isfinite(v)))
+
+    got_lse = ra.contract_log_sum_exp(log_factors, sizes)
+    assert got_lse is not None
+    assert math.isclose(got_lse, expected_lse, rel_tol=1e-12, abs_tol=1e-12)
+
+    got_top2 = ra.contract_log_max_top2(log_factors, sizes)
+    assert got_top2 is not None
+    t1, t2, assign = got_top2
+    assert math.isclose(t1, vals[0][0], rel_tol=1e-12, abs_tol=1e-12)
+    # Variable 3 is disconnected with size 2, so top-2 must tie top-1!
+    assert math.isclose(t2, t1, rel_tol=1e-12, abs_tol=1e-12)
+    chosen = (assign[("m", 0)], assign[("m", 1)], assign[("m", 2)], assign[("m", 3)])
+    chosen_lp = math.log(float(f0[chosen[0], chosen[1]] * f1[chosen[1], chosen[2]]))
+    assert math.isclose(chosen_lp, t1, rel_tol=1e-12, abs_tol=1e-12)
+
+    # Without the disconnected variable, top-2 must strictly match the true runner-up
+    sizes3 = {("m", 0): 2, ("m", 1): 3, ("m", 2): 2}
+    vals3 = sorted(
+        (
+            math.log(float(f0[s0, s1] * f1[s1, s2]))
+            if f0[s0, s1] * f1[s1, s2] > 0
+            else -math.inf
+            for s0 in range(2)
+            for s1 in range(3)
+            for s2 in range(2)
+        ),
+        reverse=True,
+    )
+    got_top2_3 = ra.contract_log_max_top2(log_factors, sizes3)
+    assert got_top2_3 is not None
+    assert math.isclose(got_top2_3[0], vals3[0], rel_tol=1e-12, abs_tol=1e-12)
+    assert math.isclose(got_top2_3[1], vals3[1], rel_tol=1e-12, abs_tol=1e-12)

@@ -167,7 +167,9 @@ class FactorTables:
     """
 
     def __init__(self, system: Any) -> None:
-        nodes = system._index2node
+        from pyphi.core.tpm.factored import FactoredTPM
+        from pyphi.system import System
+
         self.units: tuple[int, ...] = tuple(system.node_indices)
         self.alphabet_sizes: tuple[int, ...] = tuple(
             int(k) for k in system.substrate.factored_tpm.alphabet_sizes
@@ -184,6 +186,32 @@ class FactorTables:
         self._averaged: dict[
             tuple[tuple[int, ...], tuple[int, ...], bool], NDArray[np.intp]
         ] = {}
+        typed_tpm = getattr(system, "_typed_tpm", None)
+        if (
+            type(system) is System
+            and not system.is_partitioned
+            and not system.external_indices
+            and isinstance(typed_tpm, FactoredTPM)
+            and self.units == tuple(range(typed_tpm.n_nodes))
+        ):
+            # Full-substrate micro system: compact factors avoid NumPy's
+            # 64-axis limit so sparse systems scale past 63 units.
+            for unit in self.units:
+                compact = typed_tpm.compact_factor(unit)
+                parents = typed_tpm.parents(unit)
+                active_axes = [ax for ax, sz in enumerate(compact.shape[:-1]) if sz != 1]
+                inps = tuple(parents[ax] for ax in active_axes)
+                squeezed = [compact.shape[ax] for ax in active_axes]
+                eff = np.asarray(
+                    compact.reshape(*squeezed, compact.shape[-1]), dtype=np.float64
+                )
+                self.effect_inputs[unit] = inps
+                self.cause_inputs[unit] = inps
+                self._effect[unit] = eff
+                self._cause[unit] = eff[..., self.state[unit]]
+            return
+
+        nodes = system._index2node
         for unit in self.units:
             node = nodes[unit]
             effect = node.effect_marginal
@@ -265,6 +293,24 @@ class FactorTables:
             every past state of its cause inputs.
         """
         return self._cause[unit]
+
+    def effect_likelihood(self, unit: int, next_state: int) -> NDArray[np.float64]:
+        """Return the un-marginalized effect likelihood array of ``unit``.
+
+        Parameters
+        ----------
+        unit : int
+            A unit of the system.
+        next_state : int
+            Target next state of ``unit``.
+
+        Returns
+        -------
+        numpy.ndarray
+            An array shaped by the alphabet sizes of ``effect_inputs[unit]``,
+            holding ``P(unit_{t+1} = next_state | parents_t)``.
+        """
+        return self._effect[unit][..., next_state]
 
     def unconstrained_effect(self, unit: int) -> NDArray[np.float64]:
         """Return ``p_e(z_unit | ∅)`` (all inputs averaged), matching column 0."""

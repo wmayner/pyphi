@@ -673,14 +673,16 @@ complexity class. The base is fixed by the formalism.
   (the default).
 - **For IIT 4.0 past the exact ceiling, opt into `mip_search="UPPER_BOUND"`**
   (`with pyphi.config.override(mip_search="UPPER_BOUND"):`) to run
-  sensitivity-guided local search for system $\varphi_s$ (removing the 20-unit
-  / $O(3^n)$ exact MIP DP bottleneck; end-to-end `sia()` is then bounded only
-  by exact $O(2^n)$ system-state specification, reaching ~20–24 sparse units
-  and 16 dense units in seconds) and 2-block Dinkelbach + greedy multi-block
-  refinement for mechanism MIPs (lifting the 9-unit pair cap to 16 units).
-  Every selected partition is re-evaluated through the exact reference
-  evaluator, so normalized $\varphi$ is a rigorous upper bound on the exact
-  MIP (and `partition_margin` is `None`).
+  sensitivity-guided local search for system $\varphi_s$ and 2-block
+  Dinkelbach + greedy multi-block refinement for mechanism MIPs (lifting the
+  9-unit pair cap to 16 units). Up to $2^{24}$ states (~18 dense units, ~24
+  sparse units) specified states $s^*$ are enumerated densely and every
+  selected partition is re-evaluated exactly, so normalized $\varphi$ is a
+  rigorous upper bound on the exact MIP (with `partition_margin=None`). Above
+  $2^{24}$ states, sparse systems switch automatically to factored log-space
+  elimination (exact top-2 max-sum on cause, best-first A\* with Larissa's
+  optimality certificate on effect), reaching **60–100+ sparse units** and
+  recording whether $s^*$ was certified exact on `sia.specified_state_certified`.
 - **For IIT 3.0, use cut-one** when an upper bound on Φ suffices; its advantage
   over the full sweep grows with $n$. No-new-concepts only helps on sparse systems.
 

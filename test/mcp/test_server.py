@@ -721,21 +721,21 @@ def test_guard_checks_the_specified_state_axis_on_its_own():
     while the specified-state search still sweeps the whole state space, so an
     axis-blind guard admits a run that spends its time in a single call.
     """
-    estimate = _estimate(specified_state_evaluations=2 * 2**17)
-    with pytest.raises(ValueError, match="262,144 specified-state evaluations"):
-        srv._refuse_if_large(estimate, "ces", 17)
+    estimate = _estimate(specified_state_evaluations=2 * 2**19)
+    with pytest.raises(ValueError, match="1,048,576 specified-state evaluations"):
+        srv._refuse_if_large(estimate, "ces", 19)
 
 
 def test_guard_offers_the_distinction_sweep_when_the_search_is_the_problem():
     """A bare distinction sweep performs no specified-state search."""
-    estimate = _estimate(specified_state_evaluations=2 * 2**17)
+    estimate = _estimate(specified_state_evaluations=2 * 2**19)
     with pytest.raises(ValueError, match="compute='distinctions'"):
-        srv._refuse_if_large(estimate, "ces", 17)
+        srv._refuse_if_large(estimate, "ces", 19)
 
 
 def test_guard_admits_a_specified_state_search_within_the_limit():
-    # Sixteen units: 131,072 evaluations, at the limit — about a minute.
-    srv._refuse_if_large(_estimate(specified_state_evaluations=2 * 2**16), "ces", 16)
+    # Eighteen units: 524,288 evaluations, at the limit.
+    srv._refuse_if_large(_estimate(specified_state_evaluations=2 * 2**18), "ces", 18)
 
 
 def test_the_specified_state_limit_matches_the_kernels_own_sweep_bound():

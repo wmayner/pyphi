@@ -735,15 +735,14 @@ def forward_repertoire(
     raise AssertionError("unreachable")
 
 
-_MAX_FORWARD_SWEEP_STATES = 2**16
-"""Largest number of mechanism states that the unconstrained forward effect
-repertoire will average one at a time.
+_MAX_FORWARD_SWEEP_STATES = 2**18
+"""Largest number of mechanism states that the chunked split-purview BLAS
+unconstrained forward effect repertoire will sweep.
 
-That route (:func:`_unconstrained_forward_effect_repertoire_by_states`) costs
-one full repertoire per mechanism state, so its time grows with the state
-count regardless of memory; above this bound it raises instead of grinding
-for days. It is taken only when the factors of the purview units are too
-densely coupled for :data:`_MAX_FORWARD_ARRAY_ENTRIES`."""
+Taken only when factor elimination (direct or split-purview) exceeds
+:data:`_MAX_FORWARD_ARRAY_ENTRIES`. Working memory is bounded at ~16 MiB
+and 18 binary dense units finish in ~10-20 s; above this bound it raises
+instead of grinding for minutes or hours."""
 
 _MAX_FORWARD_ARRAY_ENTRIES = 2**24
 """Largest array, in entries, that a forward repertoire computation builds.
@@ -910,6 +909,11 @@ def unconstrained_forward_effect_repertoire(
         [variables for _, variables in factors], sizes, _MAX_FORWARD_ARRAY_ENTRIES
     )
     if order is None:
+        split_result = _unconstrained_forward_effect_split_elim(
+            factors, sizes, shape, _MAX_FORWARD_ARRAY_ENTRIES
+        )
+        if split_result is not None:
+            return split_result
         return _unconstrained_forward_effect_repertoire_by_states(
             cs, mechanism, purview, _factors=factors
         )
@@ -973,7 +977,11 @@ def _sum_out(
 
 
 def _elimination_order(
-    scopes: Sequence[tuple[Any, ...]], sizes: dict[Any, int], max_entries: int
+    scopes: Sequence[tuple[Any, ...]],
+    sizes: dict[Any, int],
+    max_entries: int,
+    *,
+    eliminate: frozenset[Any] | None = None,
 ) -> list[Any] | None:
     """Choose the order in which to sum the mechanism variables out.
 
@@ -986,6 +994,9 @@ def _elimination_order(
         The number of states of each variable.
     max_entries : int
         The largest product, in entries, that may be formed.
+    eliminate : frozenset, optional
+        Specific ``("m", ...)`` variables to eliminate; defaults to all
+        ``("m", ...)`` variables in ``scopes``.
 
     Returns
     -------
@@ -1002,7 +1013,8 @@ def _elimination_order(
     is optimal for chains, rings and trees.
     """
     remaining = [frozenset(scope) for scope in scopes]
-    pending = sorted({v for scope in remaining for v in scope if v[0] == "m"})
+    all_m = {v for scope in remaining for v in scope if v[0] == "m"}
+    pending = sorted(all_m if eliminate is None else (all_m & eliminate))
     order: list[Any] = []
     while pending:
         best: tuple[int, Any] | None = None
@@ -1023,6 +1035,114 @@ def _elimination_order(
     if math.prod(sizes[v] for v in final) > max_entries:
         return None
     return order
+
+
+def _split_purview_halves(
+    factors: Sequence[tuple[Any, tuple[Any, ...]]],
+    sizes: dict[Any, int],
+) -> tuple[
+    list[tuple[Any, tuple[Any, ...]]],
+    list[tuple[Any, tuple[Any, ...]]],
+    list[Any],
+]:
+    """Partition purview factors into two balanced halves minimizing shared ``m``."""
+    n = len(factors)
+    mid = n // 2
+    by_unit = sorted(range(n), key=lambda idx: factors[idx][1][-1][1])
+    candidates: list[list[int]] = [by_unit]
+
+    if n >= 4:
+        # Fiedler spectral ordering on the purview co-input adjacency graph
+        # finds a small boundary even when unit indices are permuted.
+        m_sets = [frozenset(v for v in vs if v[0] == "m") for _, vs in factors]
+        adj = np.zeros((n, n), dtype=np.float64)
+        for i in range(n):
+            mi = m_sets[i]
+            for j in range(i + 1, n):
+                w = len(mi & m_sets[j])
+                if w:
+                    adj[i, j] = adj[j, i] = float(w)
+        lap = np.diag(adj.sum(axis=1)) - adj
+        _, eigvecs = np.linalg.eigh(lap)
+        fiedler = [int(i) for i in np.argsort(eigvecs[:, 1])]
+        if fiedler != by_unit:
+            candidates.append(fiedler)
+
+    best_split: tuple[int, list[int], list[int], list[Any]] | None = None
+    for order in candidates:
+        left_idx = order[:mid]
+        right_idx = order[mid:]
+        left_m = {v for i in left_idx for v in factors[i][1] if v[0] == "m"}
+        right_m = {v for i in right_idx for v in factors[i][1] if v[0] == "m"}
+        shared = sorted(left_m & right_m)
+        b_states = math.prod(sizes[v] for v in shared) if shared else 1
+        if best_split is None or b_states < best_split[0]:
+            best_split = (b_states, left_idx, right_idx, shared)
+
+    assert best_split is not None
+    _, left_idx, right_idx, shared = best_split
+    return [factors[i] for i in left_idx], [factors[i] for i in right_idx], shared
+
+
+def _unconstrained_forward_effect_split_elim(
+    factors: Sequence[tuple[Any, tuple[Any, ...]]],
+    sizes: dict[Any, int],
+    shape: Sequence[int],
+    max_entries: int,
+) -> Any | None:
+    """Exact unconstrained forward effect via balanced split-purview elimination + BLAS.
+
+    Eliminates private mechanism variables independently inside each half of
+    the purview, keeping only the shared boundary ``B`` open, then contracts
+    ``(L @ R) / |Ω_B|`` via BLAS. Returns ``None`` if any intermediate or
+    output tensor would exceed ``max_entries``.
+    """
+    if len(factors) < 2 or math.prod(shape) > max_entries:
+        return None
+    left_f, right_f, shared_m = _split_purview_halves(factors, sizes)
+    shared_set = frozenset(shared_m)
+    left_priv = frozenset(v for _, vs in left_f for v in vs if v[0] == "m") - shared_set
+    right_priv = (
+        frozenset(v for _, vs in right_f for v in vs if v[0] == "m") - shared_set
+    )
+    order_l = _elimination_order(
+        [vs for _, vs in left_f], sizes, max_entries, eliminate=left_priv
+    )
+    if order_l is None:
+        return None
+    order_r = _elimination_order(
+        [vs for _, vs in right_f], sizes, max_entries, eliminate=right_priv
+    )
+    if order_r is None:
+        return None
+
+    cur_l = list(left_f)
+    for var in order_l:
+        cur_l = _sum_out(cur_l, var, sizes)
+    arr_l, vars_l = _multiply(cur_l, sizes)
+
+    cur_r = list(right_f)
+    for var in order_r:
+        cur_r = _sum_out(cur_r, var, sizes)
+    arr_r, vars_r = _multiply(cur_r, sizes)
+
+    z_l = sorted((v for v in vars_l if v[0] == "z"), key=lambda v: v[1])
+    z_r = sorted((v for v in vars_r if v[0] == "z"), key=lambda v: v[1])
+    perm_l = [vars_l.index(v) for v in (*z_l, *shared_m)]
+    perm_r = [vars_r.index(v) for v in (*shared_m, *z_r)]
+    n_zl = math.prod(sizes[v] for v in z_l)
+    n_zr = math.prod(sizes[v] for v in z_r)
+    n_b = math.prod(sizes[v] for v in shared_m) if shared_m else 1
+    mat_l = np.ascontiguousarray(arr_l.transpose(perm_l)).reshape(n_zl, n_b)
+    mat_r = np.ascontiguousarray(arr_r.transpose(perm_r)).reshape(n_b, n_zr)
+    out = (mat_l @ mat_r) / float(n_b)
+
+    all_z = (*z_l, *z_r)
+    out = out.reshape([sizes[v] for v in all_z])
+    ascending = sorted(range(len(all_z)), key=lambda ax: all_z[ax][1])
+    if ascending != list(range(len(all_z))):
+        out = np.ascontiguousarray(out.transpose(ascending))
+    return _freeze(out.reshape(shape))
 
 
 def contract_factor_mean(
@@ -1059,6 +1179,167 @@ def contract_factor_mean(
     for variable in order:
         current = _sum_out(current, variable, sizes)
     return math.prod(float(np.asarray(arr).item()) for arr, _ in current)
+
+
+def _align_log_factors(
+    touched: Sequence[tuple[Any, tuple[Any, ...]]],
+    sizes: dict[Any, int],
+) -> tuple[Any, tuple[Any, ...]]:
+    """Sum aligned log-probability arrays across ``touched``."""
+    variables = tuple(dict.fromkeys(v for _, labels in touched for v in labels))
+    pos = {variable: axis for axis, variable in enumerate(variables)}
+    total: Any = None
+    for array, labels in touched:
+        perm = sorted(range(len(labels)), key=lambda ax: pos[labels[ax]])
+        aligned = array.transpose(perm).reshape(
+            [sizes[v] if v in labels else 1 for v in variables]
+        )
+        total = aligned if total is None else total + aligned
+    return total, variables
+
+
+def contract_log_sum_exp(
+    log_factors: Sequence[tuple[Any, tuple[Any, ...]]],
+    sizes: dict[Any, int],
+    *,
+    max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
+) -> float | None:
+    """Compute ``ln Σ_x exp(Σ_f log_factor_f(x))`` via log-space elimination.
+
+    Parameters
+    ----------
+    log_factors : Sequence[tuple[numpy.ndarray, tuple]]
+        Natural-log factor arrays paired with their ``("m", ...)`` variable
+        labels. Zero probabilities are represented by ``-inf``.
+    sizes : dict
+        Number of states of each ``("m", ...)`` variable in the full space.
+    max_entries : int, optional
+        Largest intermediate array permitted during elimination (defaults to
+        :data:`_MAX_FORWARD_ARRAY_ENTRIES`).
+
+    Returns
+    -------
+    float or None
+        Exact natural log of the full partition function over ``sizes``, or
+        ``None`` if the elimination order exceeds ``max_entries``.
+    """
+    order = _elimination_order(
+        [variables for _, variables in log_factors], sizes, max_entries
+    )
+    if order is None:
+        return None
+    current = list(log_factors)
+    for variable in order:
+        touched = [f for f in current if variable in f[1]]
+        if not touched:
+            continue
+        acc, variables = _align_log_factors(touched, sizes)
+        axis = variables.index(variable)
+        max_val = np.max(acc, axis=axis, keepdims=True)
+        with np.errstate(invalid="ignore"):
+            summed = np.sum(np.exp(acc - max_val), axis=axis)
+            max_sq = max_val.squeeze(axis=axis)
+            lse = np.where(np.isfinite(max_sq), max_sq + np.log(summed), -np.inf)
+        remaining = tuple(v for v in variables if v != variable)
+        current = [f for f in current if variable not in f[1]] + [(lse, remaining)]
+    total = sum(float(np.asarray(arr).item()) for arr, _ in current)
+    present = {v for _, vs in log_factors for v in vs}
+    for var, sz in sizes.items():
+        if var not in present:
+            total += math.log(sz)
+    return total
+
+
+def contract_log_max_top2(
+    log_factors: Sequence[tuple[Any, tuple[Any, ...]]],
+    sizes: dict[Any, int],
+    *,
+    max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
+) -> tuple[float, float, dict[Any, int]] | None:
+    """Compute exact global top-1 and top-2 log-sums plus the argmax assignment.
+
+    Parameters
+    ----------
+    log_factors : Sequence[tuple[numpy.ndarray, tuple]]
+        Natural-log factor arrays paired with their ``("m", ...)`` variable
+        labels. Zero probabilities are represented by ``-inf``.
+    sizes : dict
+        Number of states of each ``("m", ...)`` variable in the full space.
+    max_entries : int, optional
+        Largest intermediate array permitted during elimination (defaults to
+        :data:`_MAX_FORWARD_ARRAY_ENTRIES`).
+
+    Returns
+    -------
+    tuple[float, float, dict] or None
+        ``(top1, top2, assignment)`` where ``top1`` and ``top2`` are the exact
+        highest and second-highest values over the entire state space (with
+        ``top2 == top1`` when there is a tie) and ``assignment`` maps every
+        variable in ``sizes`` to an argmax state; or ``None`` if the
+        elimination order exceeds ``max_entries``.
+    """
+    order = _elimination_order(
+        [variables for _, variables in log_factors], sizes, max_entries
+    )
+    if order is None:
+        return None
+    # Each factor carries (top1_arr, top2_arr, variables); raw inputs have no
+    # eliminated subtree yet so their runner-up array is -inf.
+    current: list[tuple[Any, Any, tuple[Any, ...]]] = [
+        (arr, np.full_like(arr, -np.inf, dtype=np.float64), vs)
+        for arr, vs in log_factors
+    ]
+    backpointers: list[tuple[Any, Any, tuple[Any, ...]]] = []
+    for variable in order:
+        touched = [f for f in current if variable in f[2]]
+        if not touched:
+            backpointers.append((variable, np.array(0, dtype=np.intp), ()))
+            continue
+        variables = tuple(dict.fromkeys(v for _, _, ls in touched for v in ls))
+        pos = {v: ax for ax, v in enumerate(variables)}
+        shape = [sizes[v] for v in variables]
+        acc1 = np.zeros(shape, dtype=np.float64)
+        acc2 = np.full(shape, -np.inf, dtype=np.float64)
+        for a1, a2, ls in touched:
+            perm = sorted(range(len(ls)), key=lambda ax: pos[ls[ax]])
+            aligned_shape = [sizes[v] if v in ls else 1 for v in variables]
+            b1 = a1.transpose(perm).reshape(aligned_shape)
+            b2 = a2.transpose(perm).reshape(aligned_shape)
+            next1 = acc1 + b1
+            next2 = np.maximum(acc1 + b2, acc2 + b1)
+            acc1, acc2 = next1, next2
+        axis = variables.index(variable)
+        best_idx = np.argmax(acc1, axis=axis)
+        expanded = np.expand_dims(best_idx, axis=axis)
+        top1 = np.take_along_axis(acc1, expanded, axis=axis).squeeze(axis=axis)
+        acc1_masked = acc1.copy()
+        np.put_along_axis(acc1_masked, expanded, -np.inf, axis=axis)
+        top2 = np.maximum(np.max(acc1_masked, axis=axis), np.max(acc2, axis=axis))
+        remaining = tuple(v for v in variables if v != variable)
+        backpointers.append((variable, best_idx, remaining))
+        current = [f for f in current if variable not in f[2]] + [
+            (top1, top2, remaining)
+        ]
+
+    tot1 = 0.0
+    tot2 = -math.inf
+    for a1, a2, _ in current:
+        s1 = float(np.asarray(a1).item())
+        s2 = float(np.asarray(a2).item())
+        tot1, tot2 = tot1 + s1, max(tot1 + s2, tot2 + s1)
+
+    assign: dict[Any, int] = {}
+    for variable, best_idx, remaining in reversed(backpointers):
+        idx = tuple(assign[v] for v in remaining)
+        assign[variable] = int(best_idx[idx]) if remaining else int(best_idx)
+
+    # Any variable absent from every factor has identical score across its states.
+    for var, sz in sizes.items():
+        if var not in assign:
+            assign[var] = 0
+            if sz > 1:
+                tot2 = tot1
+    return tot1, tot2, assign
 
 
 _UNCONSTRAINED_BLAS_BUFFER_FLOATS = 2_000_000

@@ -28,20 +28,27 @@ Because the searches are not exhaustive, ``partition_margin`` is left unset
 
 from __future__ import annotations
 
+import heapq
 import itertools
 import math
 from collections.abc import Callable
+from collections.abc import Iterator
 from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
+from pyphi import numerics
 from pyphi import utils
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
 from pyphi.measures.distribution import generalized_intrinsic_difference
+from pyphi.models import NullResultReason
+from pyphi.models import RepertoireIrreducibilityAnalysis
+from pyphi.models import StateSpecification
+from pyphi.models import SystemStateSpecification
 from pyphi.models.partitions import DirectedSetPartition
 from pyphi.models.partitions import EdgeCut
 from pyphi.models.partitions import TotalCut
@@ -123,9 +130,17 @@ def system_applicable(
     return bool(directions) and set(directions) <= set(Direction.both())
 
 
-_DENSE_CAUSE_CACHE_LIMIT = 2**24
-"""State-space size above which cause selectivity uses factored elimination
-rather than reading the dense cause repertoire."""
+_LN2 = math.log(2.0)
+
+DENSE_STATE_LIMIT = 2**24
+"""State-space size above which system analysis switches from dense ``∏ k_u``
+repertoires to factored factor-graph elimination."""
+
+_DENSE_CAUSE_CACHE_LIMIT = DENSE_STATE_LIMIT
+
+_MAX_EFFECT_ASTAR_POPS = 64
+"""Maximum exact variable-elimination evaluations in best-first effect ``s*``
+search before falling back to local coordinate-ascent polish."""
 
 
 def _cause_selectivity_factored(
@@ -133,26 +148,29 @@ def _cause_selectivity_factored(
     tables: _kernels.FactorTables,
     prob: float,
 ) -> float | None:
-    """Compute cause selectivity ``p_c(s | s*) / Z_c`` via variable elimination.
+    """Compute cause selectivity ``p_c(s | s*) / Z_c`` via log-space elimination.
 
     Avoids materializing a ``∏ k_u`` cause repertoire on large sparse systems
-    by averaging out all past-state variables over the per-unit cause factors
-    and multiplying by ``∏ k_u``. Returns ``None`` when the factor graph's
-    treewidth exceeds the elimination array limit.
+    and avoids float64 underflow at large ``n``. Returns ``None`` when the
+    factor graph's treewidth exceeds the elimination array limit.
     """
     if prob <= 0.0:
         return 0.0
     sizes: dict[Any, int] = {("m", u): int(tables.alphabet_sizes[u]) for u in units}
-    factors: list[tuple[Any, tuple[Any, ...]]] = [
-        (tables.cause_likelihood(u), tuple(("m", inp) for inp in tables.cause_inputs[u]))
-        for u in units
-    ]
-    mean_z = ra.contract_factor_mean(factors, sizes)
-    if mean_z is None:
+    with np.errstate(divide="ignore"):
+        log_factors: list[tuple[Any, tuple[Any, ...]]] = [
+            (
+                np.log(tables.cause_likelihood(u)),
+                tuple(("m", inp) for inp in tables.cause_inputs[u]),
+            )
+            for u in units
+        ]
+    log_z = ra.contract_log_sum_exp(log_factors, sizes)
+    if log_z is None:
         return None
-    n_states = math.prod(int(tables.alphabet_sizes[u]) for u in units)
-    z_c = mean_z * float(n_states)
-    return 0.0 if z_c <= 0.0 else prob / z_c
+    if not math.isfinite(log_z):
+        return 0.0
+    return math.exp(math.log(prob) - log_z)
 
 
 class _SparseSystemEvaluator:
@@ -162,12 +180,15 @@ class _SparseSystemEvaluator:
         self,
         system: Any,
         specified_states: dict[Direction, tuple[int, ...]],
+        *,
+        tables: _kernels.FactorTables | None = None,
+        precomputed: dict[Direction, tuple[float, float]] | None = None,
     ) -> None:
         self.units: tuple[int, ...] = tuple(system.node_indices)
         self.n: int = len(self.units)
         self.full_mask: int = (1 << self.n) - 1
         pos = {u: i for i, u in enumerate(self.units)}
-        tables = _kernels.factor_tables(system)
+        tables = _kernels.factor_tables(system) if tables is None else tables
         all_sizes = tables.alphabet_sizes
         n_states = math.prod(int(all_sizes[u]) for u in self.units)
         self._binary: bool = all(int(all_sizes[u]) == 2 for u in self.units)
@@ -177,9 +198,14 @@ class _SparseSystemEvaluator:
         self._dir_data: list[
             tuple[float, float, list[NDArray[np.float64]], list[tuple[int, ...]]]
         ] = []
+        self._dir_map: dict[
+            Direction,
+            tuple[float, float, list[NDArray[np.float64]], list[tuple[int, ...]]],
+        ] = {}
         for direction, state in specified_states.items():
             unit_tables: list[NDArray[np.float64]] = []
             unit_in_bits: list[tuple[int, ...]] = []
+            log_prob = 0.0
             for idx_u, u in enumerate(self.units):
                 if direction == Direction.EFFECT:
                     tbl = tables.effect_table(u)[:, state[idx_u]]
@@ -188,11 +214,16 @@ class _SparseSystemEvaluator:
                     kept = tuple(state[pos[inp]] for inp in tables.cause_inputs[u])
                     tbl = tables.cause_table(u, kept)
                     inps = tables.cause_inputs[u]
-                unit_tables.append(np.ascontiguousarray(tbl, dtype=np.float64))
+                arr = np.ascontiguousarray(tbl, dtype=np.float64)
+                unit_tables.append(arr)
                 unit_in_bits.append(tuple(pos[inp] for inp in inps))
-            prob = math.prod(float(tbl[0]) for tbl in unit_tables)
-            if direction == Direction.EFFECT:
-                sel = prob
+                p0 = float(arr[0])
+                log_prob = -math.inf if p0 <= 0.0 else log_prob + math.log(p0)
+
+            if precomputed is not None and direction in precomputed:
+                sel, log_prob = precomputed[direction]
+            elif direction == Direction.EFFECT:
+                sel = math.exp(log_prob) if math.isfinite(log_prob) else 0.0
             elif n_states <= _DENSE_CAUSE_CACHE_LIMIT:
                 sel = float(
                     ra.repertoire(system, direction, self.units, self.units).squeeze()[
@@ -200,6 +231,7 @@ class _SparseSystemEvaluator:
                     ]
                 )
             else:
+                prob = math.exp(log_prob) if math.isfinite(log_prob) else 0.0
                 factored_sel = _cause_selectivity_factored(self.units, tables, prob)
                 sel = (
                     factored_sel
@@ -210,9 +242,11 @@ class _SparseSystemEvaluator:
                         ).squeeze()[state]
                     )
                 )
-            self._dir_data.append((sel, prob, unit_tables, unit_in_bits))
+            entry = (sel, log_prob, unit_tables, unit_in_bits)
+            self._dir_data.append(entry)
+            self._dir_map[direction] = entry
 
-    def _capacity(self, severed: list[int]) -> float:
+    def _capacity(self, severed: Sequence[int]) -> float:
         if self._binary:
             return float(sum(mask.bit_count() for mask in severed))
         total = 0.0
@@ -225,32 +259,56 @@ class _SparseSystemEvaluator:
                 rem ^= lsb
         return total
 
-    def eval_severed(self, severed: list[int]) -> tuple[float, float]:
+    def _log_cut_prob(
+        self,
+        severed: Sequence[int],
+        unit_tables: list[NDArray[np.float64]],
+        unit_in_bits: list[tuple[int, ...]],
+    ) -> float:
+        log_pcut = 0.0
+        for j in range(self.n):
+            sev = severed[j]
+            local_mask = 0
+            for bit, src_pos in enumerate(unit_in_bits[j]):
+                if (sev >> src_pos) & 1:
+                    local_mask |= 1 << bit
+            pj = float(unit_tables[j][local_mask])
+            if pj <= 0.0:
+                return -math.inf
+            log_pcut += math.log(pj)
+        return log_pcut
+
+    def eval_direction_cut(
+        self, direction: Direction, severed: Sequence[int]
+    ) -> tuple[float, float, float]:
+        """Return exact ``(selectivity, log_prob, log_prob_cut)`` for one direction."""
+        sel, log_prob, unit_tables, unit_in_bits = self._dir_map[direction]
+        log_pcut = self._log_cut_prob(severed, unit_tables, unit_in_bits)
+        return sel, log_prob, log_pcut
+
+    def eval_severed(self, severed: Sequence[int]) -> tuple[float, float]:
         """Return ``(signed_normalized_phi, signed_phi)`` for a severed mask row."""
         cap = self._capacity(severed)
         if cap <= 0.0:
             return (math.inf, math.inf)
         best_signed = math.inf
-        for sel, prob, unit_tables, unit_in_bits in self._dir_data:
-            if sel <= 0.0 or prob <= 0.0:
+        for sel, log_prob, unit_tables, unit_in_bits in self._dir_data:
+            if sel <= 0.0 or not math.isfinite(log_prob):
                 val = 0.0
             else:
-                p_cut = 1.0
-                for j in range(self.n):
-                    sev = severed[j]
-                    local_mask = 0
-                    for bit, src_pos in enumerate(unit_in_bits[j]):
-                        if (sev >> src_pos) & 1:
-                            local_mask |= 1 << bit
-                    p_cut *= float(unit_tables[j][local_mask])
-                val = math.inf if p_cut <= 0.0 else sel * math.log2(prob / p_cut)
+                log_pcut = self._log_cut_prob(severed, unit_tables, unit_in_bits)
+                val = (
+                    math.inf
+                    if not math.isfinite(log_pcut)
+                    else sel * (log_prob - log_pcut) / _LN2
+                )
             best_signed = min(best_signed, val)
         return (best_signed / cap, best_signed)
 
     def sensitivity_matrix(self) -> NDArray[np.float64]:
         """``O(n²)`` single-edge sensitivity ``W[src, dst]``."""
         w = np.zeros((self.n, self.n), dtype=np.float64)
-        for _sel, _prob, unit_tables, unit_in_bits in self._dir_data:
+        for _sel, _log_prob, unit_tables, unit_in_bits in self._dir_data:
             for dst in range(self.n):
                 p0 = float(unit_tables[dst][0])
                 for bit, src in enumerate(unit_in_bits[dst]):
@@ -493,26 +551,11 @@ def _refine_system_partition(
     return cur_key, cur_b, cur_d
 
 
-def find_system_mip(
+def _find_system_mip_with_evaluator(
     system: Any,
-    specified_states: dict[Direction, tuple[int, ...]],
-) -> EdgeCut:
-    """Return a heuristic upper-bound MIP over ``DIRECTED_SET_PARTITION``.
-
-    Parameters
-    ----------
-    system : pyphi.system.System
-        The unpartitioned system.
-    specified_states : dict[Direction, tuple[int, ...]]
-        The specified cause and/or effect state of the system.
-
-    Returns
-    -------
-    DirectedSetPartition or TotalCut
-        The best disconnecting partition found by sensitivity-guided seeding
-        and greedy coordinate descent.
-    """
-    ev = _SparseSystemEvaluator(system, specified_states)
+    ev: _SparseSystemEvaluator,
+) -> tuple[EdgeCut, list[int]]:
+    """Run sensitivity-guided seeding + local search over ``ev``."""
     n = ev.n
     full = ev.full_mask
     tol = 10.0 ** -int(config.numerics.precision)
@@ -542,7 +585,10 @@ def find_system_mip(
         sn, sp = ev.eval_severed([full] * n)
         best_key = _cut_key(sn, sp)
         if shortcircuit and best_key[0] <= tol:
-            return _build_system_partition(ev.units, system.node_labels, None, None)
+            return (
+                _build_system_partition(ev.units, system.node_labels, None, None),
+                [full] * n,
+            )
 
     scored_seeds: list[tuple[_CutKey, list[int], list[int]]] = []
     for blocks, dirs in seeds:
@@ -554,8 +600,11 @@ def find_system_mip(
             best_blocks = list(blocks)
             best_dirs = list(dirs)
             if shortcircuit and best_key[0] <= tol:
-                return _build_system_partition(
-                    ev.units, system.node_labels, best_blocks, best_dirs
+                return (
+                    _build_system_partition(
+                        ev.units, system.node_labels, best_blocks, best_dirs
+                    ),
+                    _blocks_to_severed(best_blocks, best_dirs, n),
                 )
 
     scored_seeds.sort(key=lambda item: item[0])
@@ -573,7 +622,509 @@ def find_system_mip(
             best_blocks = cb
             best_dirs = cd
 
-    return _build_system_partition(ev.units, system.node_labels, best_blocks, best_dirs)
+    part = _build_system_partition(ev.units, system.node_labels, best_blocks, best_dirs)
+    severed = (
+        [full] * n
+        if best_blocks is None or best_dirs is None
+        else _blocks_to_severed(best_blocks, best_dirs, n)
+    )
+    return part, severed
+
+
+def find_system_mip(
+    system: Any,
+    specified_states: dict[Direction, tuple[int, ...]],
+) -> EdgeCut:
+    """Return a heuristic upper-bound MIP over ``DIRECTED_SET_PARTITION``.
+
+    Parameters
+    ----------
+    system : pyphi.system.System
+        The unpartitioned system.
+    specified_states : dict[Direction, tuple[int, ...]]
+        The specified cause and/or effect state of the system.
+
+    Returns
+    -------
+    DirectedSetPartition or TotalCut
+        The best disconnecting partition found by sensitivity-guided seeding
+        and greedy coordinate descent.
+    """
+    ev = _SparseSystemEvaluator(system, specified_states)
+    part, _ = _find_system_mip_with_evaluator(system, ev)
+    return part
+
+
+# ============================================================================
+# Factored system-state & SIA for large sparse systems (> 2**24 states)
+# ============================================================================
+
+
+def _iter_top_product_states(
+    log_qs: Sequence[NDArray[np.float64]],
+    *,
+    max_yield: int,
+) -> Iterator[tuple[float, tuple[int, ...]]]:
+    """Yield states of an independent product in exact non-increasing log-prob order.
+
+    Uses a 3-child Lawler spanning tree over units sorted ascending by their
+    top-2 log-probability gap so each pop pushes at most 3 children with zero
+    duplicate visits, even at ``n = 100+``.
+    """
+    n = len(log_qs)
+    orders: list[list[int]] = []
+    sorted_lq: list[list[float]] = []
+    for lq in log_qs:
+        order = sorted(range(len(lq)), key=lambda s: float(lq[s]), reverse=True)
+        orders.append(order)
+        sorted_lq.append([float(lq[s]) for s in order])
+
+    # Units with >= 2 states, sorted ascending by first drop Δ_j = lq[0] - lq[1].
+    active = [j for j in range(n) if len(sorted_lq[j]) > 1]
+    active.sort(key=lambda j: sorted_lq[j][0] - sorted_lq[j][1])
+    m = len(active)
+
+    base_lp = sum(sorted_lq[j][0] for j in range(n))
+    mode = tuple(orders[j][0] for j in range(n))
+    if max_yield <= 0:
+        return
+    yield base_lp, mode
+    if max_yield == 1 or m == 0 or not math.isfinite(base_lp):
+        return
+
+    active_lq = [sorted_lq[j] for j in active]
+    drops = [lq[0] - lq[1] for lq in active_lq]
+
+    def _to_state(ranks: tuple[int, ...]) -> tuple[int, ...]:
+        st = list(mode)
+        for pos, rank in enumerate(ranks):
+            if rank:
+                u = active[pos]
+                st[u] = orders[u][rank]
+        return tuple(st)
+
+    first_ranks = (1,) + (0,) * (m - 1)
+    first_lp = base_lp - drops[0]
+    if not math.isfinite(first_lp):
+        return
+
+    heap: list[tuple[float, int, int, tuple[int, ...]]] = [
+        (-first_lp, 0, 0, first_ranks)
+    ]
+    counter = 1
+    yielded = 1
+    while heap and yielded < max_yield:
+        neg_lp, _tie, pivot, ranks = heapq.heappop(heap)
+        lp = -neg_lp
+        if not math.isfinite(lp):
+            break
+        yield lp, _to_state(ranks)
+        yielded += 1
+
+        # Child 1: advance pivot to next rank
+        r_piv = ranks[pivot]
+        if r_piv + 1 < len(active_lq[pivot]):
+            next_lp = lp - (active_lq[pivot][r_piv] - active_lq[pivot][r_piv + 1])
+            if math.isfinite(next_lp):
+                nr = list(ranks)
+                nr[pivot] = r_piv + 1
+                heapq.heappush(heap, (-next_lp, counter, pivot, tuple(nr)))
+                counter += 1
+
+        if pivot + 1 < m:
+            # Child 2: open pivot + 1 at rank 1 (keeping pivot at r_piv)
+            next_lp = lp - drops[pivot + 1]
+            if math.isfinite(next_lp):
+                nr = list(ranks)
+                nr[pivot + 1] = 1
+                heapq.heappush(heap, (-next_lp, counter, pivot + 1, tuple(nr)))
+                counter += 1
+
+            # Child 3: shift a lone rank-1 from pivot to pivot + 1
+            if r_piv == 1:
+                next_lp = lp + drops[pivot] - drops[pivot + 1]
+                if math.isfinite(next_lp):
+                    nr = list(ranks)
+                    nr[pivot] = 0
+                    nr[pivot + 1] = 1
+                    heapq.heappush(heap, (-next_lp, counter, pivot + 1, tuple(nr)))
+                    counter += 1
+
+
+def _exact_cause_specification_factored(
+    units: tuple[int, ...],
+    tables: _kernels.FactorTables,
+    node_labels: Any,
+) -> tuple[StateSpecification, float, float, float, bool] | None:
+    """Compute exact cause ``s*`` via log-space top-2 max-sum + log-sum-exp."""
+    sizes: dict[Any, int] = {("m", u): int(tables.alphabet_sizes[u]) for u in units}
+    with np.errstate(divide="ignore"):
+        log_factors: list[tuple[Any, tuple[Any, ...]]] = [
+            (
+                np.log(tables.cause_likelihood(u)),
+                tuple(("m", inp) for inp in tables.cause_inputs[u]),
+            )
+            for u in units
+        ]
+    log_z = ra.contract_log_sum_exp(log_factors, sizes)
+    if log_z is None:
+        return None
+    top2 = ra.contract_log_max_top2(log_factors, sizes)
+    if top2 is None:
+        return None
+    log_top1, log_top2, assign = top2
+    state_c = tuple(assign[("m", u)] for u in units)
+
+    log_omega = sum(math.log(int(tables.alphabet_sizes[u])) for u in units)
+    log2_omega = log_omega / _LN2
+
+    if not math.isfinite(log_z) or not math.isfinite(log_top1):
+        sel_c = 0.0
+        score_1 = 0.0
+        i_diff_c = 0.0
+        score_2 = 0.0
+        certified = True
+    else:
+        log_sel_1 = log_top1 - log_z
+        sel_c = math.exp(log_sel_1)
+        score_1 = sel_c * (log2_omega + log_sel_1 / _LN2)
+        i_diff_c = -log_sel_1 / _LN2
+        if math.isfinite(log_top2):
+            log_sel_2 = log_top2 - log_z
+            score_2 = math.exp(log_sel_2) * (log2_omega + log_sel_2 / _LN2)
+        else:
+            score_2 = 0.0
+        certified = not numerics.eq(score_1, score_2)
+
+    rep_scalar = np.asarray(
+        math.exp(log_top1) if math.isfinite(log_top1) else 0.0, dtype=np.float64
+    )
+    uc_scalar = np.asarray(
+        math.exp(log_z - log_omega) if math.isfinite(log_z) else 0.0, dtype=np.float64
+    )
+    spec = StateSpecification(
+        direction=Direction.CAUSE,
+        purview=units,
+        state=state_c,
+        intrinsic_specification=score_1,
+        repertoire=rep_scalar,
+        unconstrained_repertoire=uc_scalar,
+        runner_up_intrinsic_specification=score_2,
+        _node_labels=node_labels,
+    )
+    return spec, sel_c, log_top1, i_diff_c, certified
+
+
+def _eval_effect_unconstrained_log(
+    units: tuple[int, ...],
+    tables: _kernels.FactorTables,
+    sizes: dict[Any, int],
+    log_omega: float,
+    candidate: Sequence[int],
+) -> float | None:
+    """Return exact ``ln p_e(candidate)`` via log-sum-exp elimination."""
+    with np.errstate(divide="ignore"):
+        log_factors: list[tuple[Any, tuple[Any, ...]]] = [
+            (
+                np.log(tables.effect_likelihood(u, int(candidate[idx]))),
+                tuple(("m", inp) for inp in tables.effect_inputs[u]),
+            )
+            for idx, u in enumerate(units)
+        ]
+    log_sum = ra.contract_log_sum_exp(log_factors, sizes)
+    if log_sum is None:
+        return None
+    return log_sum - log_omega
+
+
+def _effect_specification_factored(
+    units: tuple[int, ...],
+    tables: _kernels.FactorTables,
+    node_labels: Any,
+    *,
+    max_pops: int = _MAX_EFFECT_ASTAR_POPS,
+) -> tuple[StateSpecification, float, float, float, bool] | None:
+    """Compute effect ``s*`` via best-first A* with Larissa's optimality certificate."""
+    sizes: dict[Any, int] = {("m", u): int(tables.alphabet_sizes[u]) for u in units}
+    log_omega = sum(math.log(int(tables.alphabet_sizes[u])) for u in units)
+    log2_omega = log_omega / _LN2
+    tol = 10.0 ** -int(config.numerics.precision)
+
+    with np.errstate(divide="ignore"):
+        log_qs = [
+            np.log(np.asarray(tables.effect_table(u)[0], dtype=np.float64))
+            for u in units
+        ]
+
+    best_score = -math.inf
+    best_state: tuple[int, ...] | None = None
+    best_lp = -math.inf
+    best_lpu = -math.inf
+    runner_score: float | None = None
+    runner_state: tuple[int, ...] | None = None
+    tied_count = 0
+    certified = False
+
+    gen = _iter_top_product_states(log_qs, max_yield=max_pops + 1)
+    for popped, (lp, cand) in enumerate(gen):
+        if popped >= max_pops:
+            # Peek at the next unvisited state's Larissa upper bound:
+            # i_spec(s') <= p_e(s'|s) * log2(|Ω|).
+            next_ub = (math.exp(lp) * log2_omega) if math.isfinite(lp) else 0.0
+            if best_state is not None and next_ub < best_score - tol:
+                certified = tied_count == 1
+            break
+
+        # Early certificate before evaluating ``cand``: if even ``cand`` cannot
+        # beat or tie the incumbent under Larissa's universal bound, we are done.
+        cand_ub = (math.exp(lp) * log2_omega) if math.isfinite(lp) else 0.0
+        if best_state is not None and cand_ub < best_score - tol:
+            certified = tied_count == 1
+            break
+
+        lpu = _eval_effect_unconstrained_log(units, tables, sizes, log_omega, cand)
+        if lpu is None:
+            return None
+
+        if not math.isfinite(lp) or not math.isfinite(lpu):
+            score = 0.0
+        else:
+            score = math.exp(lp) * (lp - lpu) / _LN2
+
+        if best_state is None or score > best_score + tol:
+            if best_state is not None:
+                runner_score = best_score
+                runner_state = best_state
+            best_score = score
+            best_state = cand
+            best_lp = lp
+            best_lpu = lpu
+            tied_count = 1
+        elif numerics.eq(score, best_score):
+            tied_count += 1
+            if runner_score is None or score > runner_score:
+                runner_score = score
+                runner_state = cand
+        elif runner_score is None or score > runner_score:
+            runner_score = score
+            runner_state = cand
+    else:
+        # Exhausted the entire finite state space (only happens on tiny systems).
+        certified = tied_count == 1
+
+    assert best_state is not None
+    # If A* did not prove global optimality within ``max_pops``, polish with a
+    # bounded single-unit coordinate-ascent pass on exact i_spec_e.
+    if not certified:
+        n = len(units)
+        cur = list(best_state)
+        for j in range(min(n, 32)):
+            k_j = len(log_qs[j])
+            if k_j <= 1:
+                continue
+            orig = cur[j]
+            for val in range(k_j):
+                if val == orig:
+                    continue
+                cand_lp = best_lp - float(log_qs[j][orig]) + float(log_qs[j][val])
+                if not math.isfinite(cand_lp):
+                    continue
+                cur[j] = val
+                lpu = _eval_effect_unconstrained_log(
+                    units, tables, sizes, log_omega, cur
+                )
+                if lpu is None:
+                    cur[j] = orig
+                    break
+                cand_score = math.exp(cand_lp) * (cand_lp - lpu) / _LN2
+                if cand_score > best_score + tol:
+                    best_score = cand_score
+                    best_state = tuple(cur)
+                    best_lp = cand_lp
+                    best_lpu = lpu
+                    orig = val
+                else:
+                    cur[j] = orig
+
+    sel_e = math.exp(best_lp) if math.isfinite(best_lp) else 0.0
+    i_diff_e = (-best_lp / _LN2) if math.isfinite(best_lp) else math.inf
+    rep_scalar = np.asarray(sel_e, dtype=np.float64)
+    uc_scalar = np.asarray(
+        math.exp(best_lpu) if math.isfinite(best_lpu) else 0.0, dtype=np.float64
+    )
+    spec = StateSpecification(
+        direction=Direction.EFFECT,
+        purview=units,
+        state=best_state,
+        intrinsic_specification=best_score,
+        repertoire=rep_scalar,
+        unconstrained_repertoire=uc_scalar,
+        runner_up_state=runner_state if certified else None,
+        runner_up_intrinsic_specification=runner_score if certified else None,
+        _node_labels=node_labels,
+    )
+    return spec, sel_e, best_lp, i_diff_e, certified
+
+
+def factored_sia_applicable(
+    system: Any,
+    partition_scheme: str,
+    system_measure: Any,
+    specification_measure: Any,
+    directions: Sequence[Direction],
+) -> bool:
+    """Whether :func:`factored_sia` applies to this system search."""
+    if not system_applicable(system, partition_scheme, system_measure, directions):
+        return False
+    spec_dist = getattr(specification_measure, "partition_measure", None)
+    return (spec_dist or specification_measure) is generalized_intrinsic_difference
+
+
+def factored_sia(
+    system: Any,
+    *,
+    system_measure: Any,
+    specification_measure: Any,
+    directions: Sequence[Direction],
+) -> Any | None:
+    """Compute IIT 4.0 upper-bound SIA without materializing ``∏ k_u`` arrays.
+
+    Uses exact log-space top-2 max-sum + log-sum-exp elimination on the cause
+    side and best-first A* (with Larissa's exact optimality certificate) on the
+    effect side, followed by :func:`find_system_mip` and exact per-unit factor
+    partition evaluation. Returns ``None`` when the system's treewidth exceeds
+    the elimination limit.
+    """
+    from . import NullSystemIrreducibilityAnalysis
+    from . import SystemIrreducibilityAnalysis
+    from . import normalization_factor
+
+    if not factored_sia_applicable(
+        system,
+        config.formalism.iit.system_partition_scheme,
+        system_measure,
+        specification_measure,
+        directions,
+    ):
+        return None
+
+    units = tuple(system.node_indices)
+    tables = _kernels.factor_tables(system)
+    node_labels = system.node_labels
+
+    specs: dict[Direction, StateSpecification] = {}
+    precomputed: dict[Direction, tuple[float, float]] = {}
+    i_diff: dict[Direction, float] = {}
+    all_certified = True
+
+    for direction in directions:
+        if direction == Direction.CAUSE:
+            res = _exact_cause_specification_factored(units, tables, node_labels)
+        else:
+            res = _effect_specification_factored(units, tables, node_labels)
+        if res is None:
+            return None
+        spec, sel, log_prob, diff_val, cert = res
+        specs[direction] = spec
+        precomputed[direction] = (sel, log_prob)
+        i_diff[direction] = diff_val
+        all_certified = all_certified and cert
+
+    system_state = SystemStateSpecification(
+        cause=specs.get(Direction.CAUSE),  # pyright: ignore[reportArgumentType]
+        effect=specs.get(Direction.EFFECT),  # pyright: ignore[reportArgumentType]
+    )
+
+    if config.formalism.iit.shortcircuit_sia:
+        reasons: list[NullResultReason] = []
+        if Direction.CAUSE in specs and not numerics.is_positive(
+            specs[Direction.CAUSE].intrinsic_specification
+        ):
+            reasons.append(NullResultReason.NO_CAUSE)
+        if Direction.EFFECT in specs and not numerics.is_positive(
+            specs[Direction.EFFECT].intrinsic_specification
+        ):
+            reasons.append(NullResultReason.NO_EFFECT)
+        if reasons:
+            null_sia = NullSystemIrreducibilityAnalysis(
+                system_state=system_state,
+                current_state=system.proper_state,
+                node_indices=units,
+                node_labels=node_labels,
+                reasons=reasons,
+            )
+            object.__setattr__(null_sia, "_specified_state_certified", all_certified)
+            return null_sia
+
+    specified_states = {d: tuple(specs[d].state) for d in directions}
+    ev = _SparseSystemEvaluator(
+        system, specified_states, tables=tables, precomputed=precomputed
+    )
+    winner_part, severed = _find_system_mip_with_evaluator(system, ev)
+
+    partition_distance = (
+        getattr(system_measure, "partition_measure", None) or system_measure
+    )
+    alphabet_sizes = (
+        None if all(s == 2 for s in tables.alphabet_sizes) else tables.alphabet_sizes
+    )
+    norm = normalization_factor(winner_part, alphabet_sizes)
+
+    integration: dict[Direction, RepertoireIrreducibilityAnalysis] = {}
+    raw_dir_vals: list[float] = []
+    for direction in directions:
+        sel, log_prob, log_pcut = ev.eval_direction_cut(direction, severed)
+        prob = math.exp(log_prob) if math.isfinite(log_prob) else 0.0
+        prob_cut = math.exp(log_pcut) if math.isfinite(log_pcut) else 0.0
+        if prob > 0.0 and prob_cut > 0.0:
+            raw_val = float(
+                partition_distance(
+                    forward_repertoire=prob,
+                    partitioned_forward_repertoire=prob_cut,
+                    selectivity_repertoire=sel,
+                )
+            )
+        elif sel <= 0.0 or not math.isfinite(log_prob):
+            raw_val = 0.0
+        elif not math.isfinite(log_pcut):
+            raw_val = math.inf
+        else:
+            # Float64 underflow guard for very large n (n > ~500): compute in log-space.
+            raw_val = sel * (log_prob - log_pcut) / _LN2
+        raw_dir_vals.append(raw_val)
+        integration[direction] = RepertoireIrreducibilityAnalysis(
+            phi=raw_val,
+            direction=direction,
+            mechanism=units,
+            purview=units,
+            partition=winner_part,  # pyright: ignore[reportArgumentType]
+            repertoire=prob,
+            partitioned_repertoire=prob_cut,
+            mechanism_state=system.proper_state,
+            current_state=system.proper_state,
+            specified_state=specs[direction],
+            node_labels=node_labels,
+            selectivity=sel,
+            signed_normalized_phi=(
+                raw_val * norm if alphabet_sizes is not None else None
+            ),
+        )
+
+    raw_sys_val = min(raw_dir_vals)
+    sia_result = SystemIrreducibilityAnalysis(
+        phi=raw_sys_val,
+        normalized_phi=raw_sys_val * norm,
+        cause=integration.get(Direction.CAUSE),
+        effect=integration.get(Direction.EFFECT),
+        partition=winner_part,  # pyright: ignore[reportArgumentType]
+        system_state=system_state,
+        current_state=system.proper_state,
+        node_indices=units,
+        node_labels=node_labels,
+        intrinsic_differentiation=i_diff,
+    )
+    object.__setattr__(sia_result, "_specified_state_certified", all_certified)
+    return sia_result
 
 
 # ============================================================================

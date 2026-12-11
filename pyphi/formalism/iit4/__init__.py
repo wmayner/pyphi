@@ -577,7 +577,7 @@ class SystemIrreducibilityAnalysis(
         mip_rows = []
         mip_body: tuple[Any, ...] = ()
         if self._is_upper_bound_search():
-            mip_rows.append(Row("Search", "UPPER_BOUND (heuristic)"))
+            mip_rows.append(Row("Search", self._upper_bound_search_label()))
         if self.partition is not None:
             mip_rows.append(Row("Partition", concise_partition(self.partition)))
             if self.partition.num_connections_cut():
@@ -692,7 +692,7 @@ class SystemIrreducibilityAnalysis(
                 Finding(
                     kind="mip_search",
                     label="MIP search",
-                    value="UPPER_BOUND (heuristic upper bound on normalized φ)",
+                    value=self._upper_bound_search_finding(),
                 )
             )
         if self.cause is not None and self.effect is not None:
@@ -714,6 +714,39 @@ class SystemIrreducibilityAnalysis(
             self.config is not None
             and self.config.formalism.iit.mip_search == "UPPER_BOUND"
         )
+
+    @property
+    def specified_state_certified(self) -> bool | None:
+        """Whether factored specified-state search proved exact ``s*``.
+
+        ``None`` when specified states were enumerated densely (always exact),
+        ``True`` when factored elimination/A* proved unique exact ``s*``, and
+        ``False`` when the effect A* budget or a cause tie left ``s*``
+        heuristic.
+        """
+        return getattr(self, "_specified_state_certified", None)
+
+    def _upper_bound_search_label(self) -> str:
+        cert = self.specified_state_certified
+        if cert is True:
+            return "UPPER_BOUND (heuristic MIP; certified exact s*)"
+        if cert is False:
+            return "UPPER_BOUND (heuristic MIP & s*)"
+        return "UPPER_BOUND (heuristic)"
+
+    def _upper_bound_search_finding(self) -> str:
+        cert = self.specified_state_certified
+        if cert is True:
+            return (
+                "UPPER_BOUND (heuristic upper bound on normalized φ; "
+                "factored s* certified exact)"
+            )
+        if cert is False:
+            return (
+                "UPPER_BOUND (heuristic MIP and heuristic specified state s*; "
+                "upper bound holds for the reported s*)"
+            )
+        return "UPPER_BOUND (heuristic upper bound on normalized φ)"
 
     def _applies_requirement(self) -> bool:
         """Whether the result's own configuration applies the
@@ -1175,6 +1208,66 @@ def _apply_ii_cap(
     return sia
 
 
+def _degenerate_sia_reason(system: System) -> NullResultReason | None:
+    """Return the null-result reason for a trivially reducible system, or ``None``."""
+    if not system:
+        return NullResultReason.NO_SYSTEM
+    if not connectivity.is_strong(system.cm, system.node_indices):
+        return NullResultReason.NO_STRONG_CONNECTIVITY
+    # Single macro elements have nontrivial bipartitions over their micro elements.
+    if len(system.partition_indices) == 1:
+        if not system.cm[system.node_indices][system.node_indices]:
+            return NullResultReason.MONAD_WITH_NO_SELFLOOP
+        if not config.formalism.iit.single_micro_nodes_with_selfloops_have_phi:
+            return NullResultReason.MONAD_WITH_SELFLOOP_DEFINED_TO_BE_ZERO_PHI
+    return None
+
+
+def _try_factored_upper_bound_sia(
+    system: System,
+    *,
+    scheme_partitions: bool,
+    partition_scheme: str,
+    system_measure: CompositeMeasure,
+    specification_measure: Any,
+    directions: Iterable[Direction] | None,
+    system_state: SystemStateSpecification | None,
+) -> SystemIrreducibilityAnalysis | None:
+    """Use factored ``s*`` + upper-bound MIP when state space exceeds the dense limit."""
+    if (
+        config.formalism.iit.mip_search != "UPPER_BOUND"
+        or not scheme_partitions
+        or system_state is not None
+    ):
+        return None
+    sizes = system.substrate.factored_tpm.alphabet_sizes
+    n_states = math.prod(int(sizes[u]) for u in system.node_indices)
+    if n_states <= _upper_bound_mip.DENSE_STATE_LIMIT:
+        return None
+    resolved = Direction.both() if directions is None else tuple(directions)
+    if not _upper_bound_mip.factored_sia_applicable(
+        system, partition_scheme, system_measure, specification_measure, resolved
+    ):
+        return None
+    apply_cap = getattr(
+        system_measure, "applies_intrinsic_information_requirement", False
+    )
+    result = _upper_bound_mip.factored_sia(
+        system,
+        system_measure=system_measure,
+        specification_measure=specification_measure,
+        directions=resolved,
+    )
+    if result is not None:
+        if apply_cap and not isinstance(result, NullSystemIrreducibilityAnalysis):
+            result = _apply_ii_cap(result, _alphabet_sizes_unless_binary(system))
+        if config.infrastructure.clear_system_caches_after_computing_sia:
+            system.clear_caches()
+        if config.infrastructure.validate_phi_bounds:
+            _check_system_phi_bounds(system, result, requirement_applied=apply_cap)
+    return result
+
+
 def _make_fast_mip_finder(
     system: System,
     *,
@@ -1281,29 +1374,24 @@ def sia(
             **kwargs,
         )
 
-    if not system:
-        # system is empty
-        return _null_sia(reasons=[NullResultReason.NO_SYSTEM])
-
-    if not connectivity.is_strong(system.cm, system.node_indices):
-        # system is not strongly connected
-        return _null_sia(reasons=[NullResultReason.NO_STRONG_CONNECTIVITY])
-
-    # Handle elementary micro mechanism cases.
-    # Single macro element systems have nontrivial bipartitions because their
-    #   bipartitions are over their micro elements.
-    if len(system.partition_indices) == 1:
-        # If the node lacks a self-loop, phi is trivially zero.
-        if not system.cm[system.node_indices][system.node_indices]:
-            return _null_sia(reasons=[NullResultReason.MONAD_WITH_NO_SELFLOOP])
-        # Even if the node has a self-loop, we may still define phi to be zero.
-        if not config.formalism.iit.single_micro_nodes_with_selfloops_have_phi:
-            return _null_sia(
-                reasons=[NullResultReason.MONAD_WITH_SELFLOOP_DEFINED_TO_BE_ZERO_PHI]
-            )
+    degenerate_reason = _degenerate_sia_reason(system)
+    if degenerate_reason is not None:
+        return _null_sia(reasons=[degenerate_reason])
     # =========================================================================
 
     scheme_partitions = partitions is None
+    factored_result = _try_factored_upper_bound_sia(
+        system,
+        scheme_partitions=scheme_partitions,
+        partition_scheme=partition_scheme,
+        system_measure=system_measure,
+        specification_measure=specification_measure,
+        directions=directions,
+        system_state=system_state,
+    )
+    if factored_result is not None:
+        return factored_result
+
     if partitions is None:
         filter_func = None
         # Edge-cut schemes can yield cuts that leave the system strongly

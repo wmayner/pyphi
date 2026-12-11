@@ -120,12 +120,17 @@ class IITConfig:
     sensitivity-guided min-cut seeding and greedy coordinate descent over
     exact per-unit factor tables, and large mechanism MIPs
     (``JOINT_PARTITION_ALL``) use 2-block Dinkelbach search with greedy
-    multi-block refinement. Every selected partition is re-evaluated through
-    the exact reference partition evaluator, so its normalized φ is a
-    rigorous upper bound on the exact MIP's normalized φ (and equals the
-    exact value whenever the true MIP is reached). ``partition_margin`` is
-    omitted (``None``) because the search is not exhaustive. Rejected under
-    IIT 3.0."""
+    multi-block refinement (up to 16 units per side). Every selected partition
+    is re-evaluated exactly, so its normalized φ is a rigorous upper bound on
+    the exact MIP's normalized φ (and equals the exact value whenever the true
+    MIP is reached). Above the dense ``2**24``-state repertoire limit, sparse
+    systems automatically switch to factored log-space variable elimination
+    (exact top-2 max-sum on cause, best-first A* with Larissa's optimality
+    certificate on effect), scaling to 60-100+ sparse units and recording
+    whether ``s*`` was certified exact on
+    :attr:`~pyphi.formalism.iit4.SystemIrreducibilityAnalysis.specified_state_certified`.
+    ``partition_margin`` is omitted (``None``) because the search is not
+    exhaustive. Rejected under IIT 3.0."""
     distinction_phi_normalization: str = "NUM_CONNECTIONS_CUT"
     """How a distinction's φ is normalized before candidate partitions are
     compared: ``"NUM_CONNECTIONS_CUT"`` (default; divided by the capacity

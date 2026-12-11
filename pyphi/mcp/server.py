@@ -71,7 +71,7 @@ from .registry import limit_from_environment
 # DIRECTED_SET_PARTITION + GID/II), the exact Dinkelbach-DP solver avoids
 # enumerating B_n(3) partitions and is instead gated by _SIA_DP_UNIT_LIMIT
 # (~1.5M work units, admitting up to 16 units in ~1 minute) alongside
-# _SPECIFIED_STATE_LIMIT (131,072 = 2 * 2^16). _CES_SWEEP_LIMIT admits a fully
+# _SPECIFIED_STATE_LIMIT (524,288 = 2 * 2^18). _CES_SWEEP_LIMIT admits a fully
 # connected 6-unit binary cause-effect structure under JOINT_PARTITION_ALL
 # (31,938,830 sweeps) and refuses the 7-unit one (1,450,456,298 sweeps).
 #
@@ -79,18 +79,16 @@ from .registry import limit_from_environment
 # evaluations plus fresh partition enumerations; memoized counts are free).
 # A walk that exceeds it is refused conservatively: a workload too large to
 # count cheaply is treated as too large to run unconfirmed.
-# _SPECIFIED_STATE_LIMIT admits a 16-unit binary system — two forward
-# repertoire evaluations per system state, measured at about a minute and
-# under 0.2 GiB — and refuses larger ones, where the axis grows fourfold per
-# added unit while the partition axes above may still look modest over sparse
-# connectivity. It coincides with the kernel's own
-# ``_MAX_FORWARD_SWEEP_STATES``: past this size the sweeps refuse anyway, and
-# the guard's contribution is to say so before any work rather than partway
-# through the first sweep.
+# _SPECIFIED_STATE_LIMIT admits an 18-unit binary system — matching the
+# kernel's own ``_MAX_FORWARD_SWEEP_STATES`` (chunked split-purview BLAS,
+# ~16 MiB working buffer, ~20 s at 18u dense) — and refuses larger ones,
+# where the axis grows fourfold per added unit while the partition axes above
+# may still look modest over sparse connectivity. The guard's contribution is
+# to say so before any work rather than partway through the first sweep.
 _SIA_PARTITION_LIMIT = 510_313
 _SIA_DP_UNIT_LIMIT = 1_500_000
 _CES_SWEEP_LIMIT = 100_000_000
-_SPECIFIED_STATE_LIMIT = 131_072
+_SPECIFIED_STATE_LIMIT = 524_288
 _GUARD_COUNT_BUDGET = 3_000_000
 
 
