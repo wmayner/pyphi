@@ -7,6 +7,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+import pyphi
 from pyphi import examples
 from pyphi import serialize
 from pyphi.conf import config
@@ -301,3 +302,38 @@ class TestRC3Files:
         assert loaded.quantity_name == "signed_normalized_phi"
         back = serialize.loads(serialize.dumps(loaded))
         _assert_optimization_equal(loaded, back)
+
+
+class TestTrajectoryAnalysisRoundTrip:
+    @pytest.mark.parametrize("compute", ["sia", "ces", "full", "distinctions"])
+    @pytest.mark.parametrize("fmt", ["json", "msgpack"])
+    def test_round_trip(self, compute, fmt):
+        sub = examples.basic_substrate()
+        states = [(1, 0, 0), (0, 1, 0), (1, 0, 0), (0, 0, 0)]
+        with config.override(**presets.iit4_2026, progress_bars=False):
+            tr = pyphi.analyze_trajectory(
+                sub, states, compute=compute, unreachable="skip", parallel=False
+            )
+        assert tr.skipped == ((0, 1, 0),)
+        back = serialize.loads(serialize.dumps(tr, format=fmt), format=fmt)
+        assert back == tr
+        assert back.results == tr.results
+        pd.testing.assert_frame_equal(back.to_pandas(), tr.to_pandas())
+
+    def test_save_load_and_scalar_callable_and_empty(self, tmp_path):
+        sub = examples.basic_substrate()
+        states = [(1, 0, 0), (0, 1, 0), (1, 0, 0)]
+        with config.override(**presets.iit4_2026, progress_bars=False):
+            tr = pyphi.analyze_trajectory(
+                sub,
+                states,
+                compute=lambda s: float(s.sia().phi),
+                unreachable="skip",
+                parallel=False,
+            )
+            empty = pyphi.analyze_trajectory(sub, [], compute="sia", parallel=False)
+        path = tmp_path / "traj.mpk.gz"
+        tr.save(path)
+        loaded = pyphi.load(path)
+        assert loaded == tr
+        assert serialize.loads(serialize.dumps(empty)) == empty

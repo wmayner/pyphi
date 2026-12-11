@@ -10,6 +10,7 @@ the whole substrate instead, returning its complexes.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -416,7 +417,7 @@ def analyze(
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class TrajectoryAnalysis(Displayable):
+class TrajectoryAnalysis(Displayable, Serializable):
     """Time-ordered states and the cached result for each reachable distinct state.
 
     ``states`` and the keys of ``unique_results`` are positional state indices.
@@ -427,6 +428,20 @@ class TrajectoryAnalysis(Displayable):
     unique_results: Mapping[tuple[int, ...], Any]
     skipped: tuple[tuple[int, ...], ...]
     _frame: pd.DataFrame
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, TrajectoryAnalysis):
+            return NotImplemented
+        if len(self._frame) or len(other._frame):
+            same_frame = self._frame.equals(other._frame)
+        else:
+            same_frame = list(self._frame.columns) == list(other._frame.columns)
+        return (
+            self.states == other.states
+            and dict(self.unique_results) == dict(other.unique_results)
+            and self.skipped == other.skipped
+            and same_frame
+        )
 
     @property
     def results(self) -> tuple[Any, ...]:
@@ -543,6 +558,14 @@ def analyze_trajectory(
         }
     )
     quantities = pd.DataFrame([records[state] for state in path], index=frame.index)
+    # Missing keys on skipped rows fill object columns (bool/str) with NaN;
+    # normalize those to None so the frame matches parquet round-trip exactly.
+    for col in quantities.columns:
+        if quantities[col].dtype == object:
+            quantities[col] = [
+                None if isinstance(v, float) and math.isnan(v) else v
+                for v in quantities[col]
+            ]
     if not unique:
         # Keep the requested quantities addressable even when no visit has a value.
         if compute is None or compute in ("sia", "ces"):

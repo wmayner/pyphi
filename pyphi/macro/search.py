@@ -1214,8 +1214,8 @@ def is_intrinsic_unit(
     return judge_candidate(0.0 if phi is None else phi, competitors, num_gated=num_gated)
 
 
-@dataclass(frozen=True)
-class IntrinsicUnitsResult:
+@dataclass(frozen=True, repr=False)
+class IntrinsicUnitsResult(Displayable, ToPandasMixin):
     """The recursion's output: the valid-unit pool and every verdict.
 
     Attributes
@@ -1237,6 +1237,70 @@ class IntrinsicUnitsResult:
         for unit in self.units:
             grouped.setdefault(unit.micro_constituents, []).append(unit)
         return {k: tuple(v) for k, v in grouped.items()}
+
+    def _to_pandas(self):
+        """One row per intrinsic unit: micro footprint, grains, mapping, and
+        background apportionment."""
+        rows = [
+            {
+                "micro_constituents": unit.micro_constituents,
+                "update_grain": unit.update_grain,
+                "micro_grain": unit.micro_grain,
+                "mapping": unit.mapping,
+                "background_apportionment": unit.background_apportionment,
+            }
+            for unit in self.units
+        ]
+        columns = [
+            "micro_constituents",
+            "update_grain",
+            "micro_grain",
+            "mapping",
+            "background_apportionment",
+        ]
+        return records_to_frame(rows, columns=columns)
+
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+        n_micro = sum(
+            len(u.constituents) == 1
+            and isinstance(u.constituents[0], int)
+            and u.update_grain == 1
+            and u.mapping == (0, 1)
+            for u in self.units
+        )
+        n_derived = len(self.units) - n_micro
+        n_valid = sum(v.verdict.valid for v in self.verdicts)
+        rows = (
+            Row("Units", f"{len(self.units)} ({n_micro} micro, {n_derived} derived)"),
+            Row("Verdicts", f"{len(self.verdicts)} ({n_valid} valid)"),
+        )
+        sections = [Section(rows=rows)]
+        if self.units:
+            sections.append(
+                Section(
+                    label="Intrinsic units",
+                    body=(
+                        capped_table(
+                            ("Footprint", "Grain", "Mapping"),
+                            self.units,
+                            lambda u: (
+                                "{" + ",".join(map(str, u.micro_constituents)) + "}",
+                                u.micro_grain,
+                                "".join(map(str, u.mapping)),
+                            ),
+                            total=len(self.units),
+                        ),
+                    ),
+                )
+            )
+        return Description(
+            title="IntrinsicUnitsResult",
+            sections=tuple(sections),
+            compact=(
+                f"IntrinsicUnitsResult({len(self.units)} units,"
+                f" {len(self.verdicts)} verdicts)"
+            ),
+        )
 
 
 def intrinsic_units(

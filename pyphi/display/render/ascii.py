@@ -10,6 +10,7 @@ from pyphi.display.description import Section
 from pyphi.display.description import Table
 from pyphi.display.description import card_label_width
 from pyphi.display.numbers import format_column
+from pyphi.display.numbers import format_count
 from pyphi.display.numbers import format_value
 
 H = "─"
@@ -64,7 +65,7 @@ def _format_table(table: Table) -> list[str]:
         for row in cells
     ]
     if table.overflow:
-        lines.append(f"… {table.overflow} more")
+        lines.append(f"… {format_count(table.overflow)} more")
     return lines
 
 

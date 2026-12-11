@@ -55,6 +55,42 @@ def _enc_optional(obj: Any) -> Any:
     return to_schema(obj) if obj is not None else None
 
 
+def _enc_peers(
+    owner: Any,
+    ties: Iterable[Any] | None,
+    encoder: Callable[..., Any],
+    *,
+    include_peers: bool,
+) -> tuple[Any, ...]:
+    """Encode cyclic tie peers excluding ``owner``, suppressing peer recursion."""
+    if not include_peers or not ties:
+        return ()
+    return tuple(encoder(t, include_peers=False) for t in ties if t is not owner)
+
+
+def _wire_tie_peers(
+    owner: Any,
+    peer_structs: Iterable[Any],
+    decoder: Callable[[Any], Any],
+    attach: str | Callable[[Any, Any], None],
+    *,
+    as_list: bool = False,
+    include_owner: bool = True,
+) -> None:
+    """Decode tie peers and point ``owner`` and every peer at the shared tie group."""
+    peers = tuple(decoder(p) for p in peer_structs)
+    members = (owner, *peers) if include_owner else peers
+    tied: Any = list(members) if as_list else members
+    if isinstance(attach, str):
+        setattr(owner, attach, tied)
+        for peer in peers:
+            setattr(peer, attach, tied)
+    else:
+        attach(owner, tied)
+        for peer in peers:
+            attach(peer, tied)
+
+
 # Document label frame. dumps()/loads() establish these contexts; encoders
 # and decoders resolve per-object labels against them. Outside a document
 # context (a direct to_schema/from_schema call), labels stay per-object.
@@ -328,11 +364,9 @@ def _decode_state_spec(struct: Any) -> Any:
     )
     instance.node_labels = _dec_labels(struct.node_labels)
     if struct.tie_peers is not None:
-        peers = tuple(_decode_state_spec(p) for p in struct.tie_peers)
-        tied = (instance, *peers)
-        instance.set_ties(tied)
-        for peer in peers:
-            peer.set_ties(tied)
+        _wire_tie_peers(
+            instance, struct.tie_peers, _decode_state_spec, StateSpecification.set_ties
+        )
     return instance
 
 
@@ -540,12 +574,6 @@ def _renamed(value: Any, rc_value: Any) -> Any:
 
 
 def _encode_ria(ria: Any, *, include_peers: bool) -> Any:
-    partition_peers = (
-        tuple(t for t in ria._partition_ties if t is not ria) if include_peers else ()
-    )
-    state_peers = (
-        tuple(t for t in ria._state_ties if t is not ria) if include_peers else ()
-    )
     return schema.RIASchema(
         phi=to_schema(ria.phi),
         direction=schema.DirectionSchema(name=ria.direction.name),
@@ -558,10 +586,12 @@ def _encode_ria(ria: Any, *, include_peers: bool) -> Any:
         partitioned_repertoire=_enc_array(ria.partitioned_repertoire),
         specified_state=_enc_optional(ria.specified_state),
         node_labels=_enc_labels(ria.node_labels),
-        partition_tie_peers=tuple(
-            _encode_ria(p, include_peers=False) for p in partition_peers
+        partition_tie_peers=_enc_peers(
+            ria, ria._partition_ties, _encode_ria, include_peers=include_peers
         ),
-        state_tie_peers=tuple(_encode_ria(p, include_peers=False) for p in state_peers),
+        state_tie_peers=_enc_peers(
+            ria, ria._state_ties, _encode_ria, include_peers=include_peers
+        ),
         partition_margin=_enc_optional(ria.partition_margin),
         signed_phi=_enc_optional(ria.signed_phi),
         selectivity=ria.selectivity,
@@ -602,17 +632,11 @@ def _decode_ria(struct: Any) -> Any:
             _utils.positive_part(struct.signed_normalized_phi)
         )
     if struct.partition_tie_peers:
-        peers = tuple(_decode_ria(p) for p in struct.partition_tie_peers)
-        tied = (instance, *peers)
-        instance._partition_ties = tied
-        for peer in peers:
-            peer._partition_ties = tied
+        _wire_tie_peers(
+            instance, struct.partition_tie_peers, _decode_ria, "_partition_ties"
+        )
     if struct.state_tie_peers:
-        peers = tuple(_decode_ria(p) for p in struct.state_tie_peers)
-        tied = (instance, *peers)
-        instance._state_ties = tied
-        for peer in peers:
-            peer._state_ties = tied
+        _wire_tie_peers(instance, struct.state_tie_peers, _decode_ria, "_state_ties")
     return instance
 
 
@@ -671,11 +695,13 @@ def _decode_mice(cls: type, struct: Any) -> Any:
     if struct.purview_tie_peers is None:
         instance._purview_ties = None
     else:
-        peers = tuple(from_schema(p) for p in struct.purview_tie_peers)
-        tied = (instance, *peers) if struct.purview_tie_member else peers
-        instance._purview_ties = tied
-        for peer in peers:
-            peer._purview_ties = tied
+        _wire_tie_peers(
+            instance,
+            struct.purview_tie_peers,
+            from_schema,
+            "_purview_ties",
+            include_owner=struct.purview_tie_member,
+        )
     instance.purview_margin = _dec_optional(struct.purview_margin)
     return instance
 
@@ -821,7 +847,6 @@ def _register_excluded_candidate() -> None:
 
 
 def _encode_iit3_sia(sia: Any, *, include_peers: bool) -> Any:
-    peers = tuple(t for t in sia.ties if t is not sia) if include_peers else ()
     return schema.IIT3SIASchema(
         phi=_enc_optional(sia.phi),
         distinctions=_enc_optional(sia.distinctions),
@@ -830,7 +855,9 @@ def _encode_iit3_sia(sia: Any, *, include_peers: bool) -> Any:
         node_indices=_opt_tuple(sia.node_indices),
         node_labels=_enc_labels(sia.node_labels),
         current_state=_opt_tuple(sia.current_state),
-        tie_peers=tuple(_encode_iit3_sia(p, include_peers=False) for p in peers),
+        tie_peers=_enc_peers(
+            sia, sia.ties, _encode_iit3_sia, include_peers=include_peers
+        ),
         runner_up=_enc_runner_up(sia.runner_up),
         reasons=_enc_reasons(sia.reasons),
         config=_enc_config(sia.config),
@@ -855,11 +882,9 @@ def _decode_iit3_sia(struct: Any) -> Any:
         provenance=_dec_optional(struct.provenance),
     )
     if struct.tie_peers:
-        peers = tuple(_decode_iit3_sia(p) for p in struct.tie_peers)
-        tied = [instance, *peers]
-        instance._ties = tied
-        for peer in peers:
-            peer._ties = tied
+        _wire_tie_peers(
+            instance, struct.tie_peers, _decode_iit3_sia, "_ties", as_list=True
+        )
     return instance
 
 
@@ -1005,7 +1030,6 @@ def _iit4_sia_struct_cls(sia: Any) -> Any:
 
 
 def _encode_iit4_sia(sia: Any, *, include_peers: bool) -> Any:
-    peers = tuple(t for t in sia.ties if t is not sia) if include_peers else ()
     struct_cls = _iit4_sia_struct_cls(sia)
     return struct_cls(
         phi=to_schema(sia.phi),
@@ -1023,7 +1047,9 @@ def _encode_iit4_sia(sia: Any, *, include_peers: bool) -> Any:
         signed_normalized_phi=_enc_optional(sia.signed_normalized_phi),
         config=_enc_config(sia.config),
         provenance=_enc_optional(sia.provenance),
-        tie_peers=tuple(_encode_iit4_sia(p, include_peers=False) for p in peers),
+        tie_peers=_enc_peers(
+            sia, sia.ties, _encode_iit4_sia, include_peers=include_peers
+        ),
         partition_margin=_enc_optional(sia.partition_margin),
         runner_up=_enc_runner_up(sia.runner_up),
     )
@@ -1060,11 +1086,13 @@ def _decode_iit4_sia(struct: Any) -> Any:
     else:
         instance = SystemIrreducibilityAnalysis(**kwargs)
     if struct.tie_peers:
-        peers = tuple(_decode_iit4_sia(p) for p in struct.tie_peers)
-        tied = [instance, *peers]
-        instance.set_ties(tied)
-        for peer in peers:
-            peer.set_ties(tied)
+        _wire_tie_peers(
+            instance,
+            struct.tie_peers,
+            _decode_iit4_sia,
+            SystemIrreducibilityAnalysis.set_ties,
+            as_list=True,
+        )
     return instance
 
 
@@ -1377,9 +1405,6 @@ def _register_transition() -> None:
 
 
 def _encode_ac_ria(ria: Any, *, include_peers: bool) -> Any:
-    peers: tuple = ()
-    if include_peers and ria._partition_ties is not None:
-        peers = tuple(t for t in ria._partition_ties if t is not ria)
     return schema.AcRIASchema(
         alpha=float(ria.alpha),
         state=tuple(ria.state),
@@ -1395,7 +1420,9 @@ def _encode_ac_ria(ria: Any, *, include_peers: bool) -> Any:
             if ria.partitioned_probability is None
             else float(ria.partitioned_probability)
         ),
-        partition_tie_peers=tuple(_encode_ac_ria(p, include_peers=False) for p in peers),
+        partition_tie_peers=_enc_peers(
+            ria, ria._partition_ties, _encode_ac_ria, include_peers=include_peers
+        ),
         node_labels=_enc_labels(ria.node_labels),
         reasons=_enc_reasons(ria.reasons),
     )
@@ -1417,11 +1444,9 @@ def _decode_ac_ria(struct: Any) -> Any:
         reasons=_dec_reasons(struct.reasons),
     )
     if struct.partition_tie_peers:
-        peers = tuple(_decode_ac_ria(p) for p in struct.partition_tie_peers)
-        tied = (instance, *peers)
-        instance._partition_ties = tied
-        for peer in peers:
-            peer._partition_ties = tied
+        _wire_tie_peers(
+            instance, struct.partition_tie_peers, _decode_ac_ria, "_partition_ties"
+        )
     return instance
 
 
@@ -1484,7 +1509,6 @@ def _register_account() -> None:
 
 
 def _encode_ac_sia(s: Any, *, include_peers: bool) -> Any:
-    peers = tuple(t for t in s.ties if t is not s) if include_peers else ()
     return schema.AcSIASchema(
         alpha=None if s.alpha is None else float(s.alpha),
         direction=_enc_optional_direction(s.direction),
@@ -1501,7 +1525,7 @@ def _encode_ac_sia(s: Any, *, include_peers: bool) -> Any:
         reasons=_enc_reasons(s.reasons),
         config=_enc_config(s.config),
         provenance=_enc_optional(s.provenance),
-        tie_peers=tuple(_encode_ac_sia(p, include_peers=False) for p in peers),
+        tie_peers=_enc_peers(s, s.ties, _encode_ac_sia, include_peers=include_peers),
     )
 
 
@@ -1526,11 +1550,7 @@ def _decode_ac_sia(struct: Any) -> Any:
         provenance=_dec_optional(struct.provenance),
     )
     if struct.tie_peers:
-        peers = tuple(_decode_ac_sia(p) for p in struct.tie_peers)
-        tied = (instance, *peers)
-        instance._ties = tied
-        for peer in peers:
-            peer._ties = tied
+        _wire_tie_peers(instance, struct.tie_peers, _decode_ac_sia, "_ties")
     return instance
 
 
@@ -1846,6 +1866,53 @@ def _register_sweep_result() -> None:
         )
 
     _DECODERS[schema.SweepResultSchema] = _decode_sweep_result
+
+
+def _register_trajectory_analysis() -> None:
+    from types import MappingProxyType
+
+    from pyphi.analysis import TrajectoryAnalysis
+
+    def _encode_item(obj: Any) -> Any:
+        if obj is None or isinstance(obj, (bool, int, float, str)):
+            return obj
+        if isinstance(obj, np.bool_):
+            return bool(obj)
+        if isinstance(obj, np.integer):
+            return int(obj)
+        if isinstance(obj, np.floating):
+            return float(obj)
+        return to_schema(obj)
+
+    def _decode_item(obj: Any) -> Any:
+        if obj is None or isinstance(obj, (bool, int, float, str)):
+            return obj
+        return from_schema(obj)
+
+    def _encode_trajectory(r: TrajectoryAnalysis) -> schema.TrajectoryAnalysisSchema:
+        items = list(r.unique_results.items())
+        return schema.TrajectoryAnalysisSchema(
+            states=tuple(tuple(int(x) for x in s) for s in r.states),
+            unique_states=tuple(tuple(int(x) for x in s) for s, _ in items),
+            unique_results=tuple(_encode_item(v) for _, v in items),
+            skipped=tuple(tuple(int(x) for x in s) for s in r.skipped),
+            df=frames.dataframe_to_schema(r._frame),
+        )
+
+    def _decode_trajectory(s: schema.TrajectoryAnalysisSchema) -> TrajectoryAnalysis:
+        unique = {
+            tuple(state): _decode_item(val)
+            for state, val in zip(s.unique_states, s.unique_results, strict=True)
+        }
+        return TrajectoryAnalysis(
+            states=tuple(tuple(state) for state in s.states),
+            unique_results=MappingProxyType(unique),
+            skipped=tuple(tuple(state) for state in s.skipped),
+            _frame=frames.schema_to_dataframe(s.df),
+        )
+
+    _ENCODERS[TrajectoryAnalysis] = _encode_trajectory
+    _DECODERS[schema.TrajectoryAnalysisSchema] = _decode_trajectory
 
 
 def _register_landscape() -> None:
@@ -2232,6 +2299,7 @@ def _do_register() -> None:
     _register_substrate_posterior()
     _register_phi_posterior()
     _register_sweep_result()
+    _register_trajectory_analysis()
     _register_landscape()
     _register_campaign()
     _register_optimization_result()

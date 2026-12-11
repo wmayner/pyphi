@@ -1,9 +1,26 @@
 """Display-time formatting of numeric values."""
 
+import math
 from numbers import Integral
 from numbers import Real
 
 SIG_FIGS = 6
+_EXACT_COUNT_LIMIT = 10**12
+
+
+def format_count(n: int) -> str:
+    """Format a nonnegative integer count; huge counts use scientific notation.
+
+    Exact decimal below ``10**12``; at or above that, ``~m.mme+exp`` via
+    :func:`math.log10` so counts like ``2**1000`` stay readable and never hit
+    float overflow or Python's integer-to-string digit limit.
+    """
+    if n < _EXACT_COUNT_LIMIT:
+        return str(int(n))
+    log10 = math.log10(n)
+    exp = int(log10)
+    mant = 10.0 ** (log10 - exp)
+    return f"~{mant:.2f}e+{exp}"
 
 
 def format_value(value, sig_figs: int = SIG_FIGS) -> str:

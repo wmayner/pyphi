@@ -347,6 +347,8 @@ def _cause_repertoire_inner(
     """
     purview_set: frozenset[int] = frozenset(purview)
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
+    if len(alphabet_sizes) > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
+        _raise_repertoire_ndim_error(len(alphabet_sizes))
     # Load-bearing: this canonical-shaped allocation establishes the full
     # purview shape, so per-mechanism-node contributions (which are size 1 on
     # purview nodes they do not constrain — see _single_node_cause_repertoire)
@@ -377,6 +379,8 @@ def _effect_repertoire_inner(
     direction: Direction,
 ) -> Any:
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
+    if len(alphabet_sizes) > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
+        _raise_repertoire_ndim_error(len(alphabet_sizes))
     joint = np.ones(
         repertoire_shape(
             cs.substrate.node_indices, purview, alphabet_sizes=alphabet_sizes
@@ -385,6 +389,23 @@ def _effect_repertoire_inner(
     return joint * functools.reduce(
         np.multiply,
         [_single_node_effect_repertoire(cs, condition, p, direction) for p in purview],
+    )
+
+
+_MAX_REPERTOIRE_SUBSTRATE_SIZE = 63
+
+
+def _raise_repertoire_ndim_error(n: int) -> None:
+    """Raise a clear error when repertoire axes exceed NumPy's 64-axis limit."""
+    raise ValueError(
+        f"repertoire computation requires at most "
+        f"{_MAX_REPERTOIRE_SUBSTRATE_SIZE} substrate units (got {n}), "
+        "because repertoires and full-rank node factors allocate one "
+        "NumPy axis per substrate unit (NumPy's limit is 64). "
+        "To analyze a smaller subset, condition out fixed units with "
+        "substrate.tpm.subtpm(fixed_nodes, fixed_state) and build a "
+        "Substrate from the result; use FactoredTPM.row(...) or "
+        "Substrate.simulate(...) to work with the full sparse substrate."
     )
 
 
@@ -417,6 +438,8 @@ def cause_repertoire(
         return np.array([1.0])
     if not mechanism:
         alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
+        if len(alphabet_sizes) > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
+            _raise_repertoire_ndim_error(len(alphabet_sizes))
         return max_entropy_distribution(
             cs.substrate.node_indices, purview, alphabet_sizes
         )

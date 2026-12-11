@@ -487,16 +487,20 @@ class System(Displayable, ToPandasMixin, Serializable):
         return pd.DataFrame(rows)
 
     def _describe(self, verbosity: int) -> Description:
+        from pyphi.core.repertoire_algebra import _MAX_REPERTOIRE_SUBSTRATE_SIZE
         from pyphi.core.tpm import _display
+        from pyphi.display import Inline
 
         labels = list(self._unit_labels())
-        label_str = ", ".join(labels)
+        label_str = _display.format_items(labels)
         compact = f"System({label_str})"
         if verbosity == LOW:
             return Description(title="System", compact=compact)
-        state_str = ", ".join(
-            f"{label}={self.state[idx]}"
-            for label, idx in zip(labels, self.node_indices, strict=True)
+        state_str = _display.format_items(
+            [
+                f"{label}={self.state[idx]}"
+                for label, idx in zip(labels, self.node_indices, strict=True)
+            ]
         )
         rows = [
             Row("Units", label_str),
@@ -508,11 +512,13 @@ class System(Displayable, ToPandasMixin, Serializable):
             rows.append(
                 Row(
                     "Background",
-                    ", ".join(
-                        f"{label}={self.state[idx]}"
-                        for label, idx in zip(
-                            ext_labels, self.external_indices, strict=True
-                        )
+                    _display.format_items(
+                        [
+                            f"{label}={self.state[idx]}"
+                            for label, idx in zip(
+                                ext_labels, self.external_indices, strict=True
+                            )
+                        ]
                     ),
                 )
             )
@@ -530,9 +536,17 @@ class System(Displayable, ToPandasMixin, Serializable):
         # The conditioned cause/effect marginals are the heavy part — compute
         # them only at HIGH verbosity.
         if verbosity >= HIGH:
-            cause = self.proper_cause_marginal.grid_section()
+            if self.substrate.size <= _MAX_REPERTOIRE_SUBSTRATE_SIZE:
+                cause_body = self.proper_cause_marginal.grid_section().body
+            else:
+                cause_body = (
+                    Inline(
+                        f"unavailable for substrates with > "
+                        f"{_MAX_REPERTOIRE_SUBSTRATE_SIZE} units"
+                    ),
+                )
             effect = self.proper_effect_marginal.grid_section()
-            sections.append(Section(label="Cause TPM", body=cause.body, tone="cause"))
+            sections.append(Section(label="Cause TPM", body=cause_body, tone="cause"))
             sections.append(Section(label="Effect TPM", body=effect.body, tone="effect"))
         return Description(
             title="System",

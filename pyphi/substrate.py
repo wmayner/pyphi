@@ -797,23 +797,41 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         return self.factored_tpm.to_pandas()
 
     def _describe(self, verbosity: int) -> Description:
-        compact = f"Substrate({self.tpm._compact_repr()}, cm={self.cm})"
+        if self.size <= _display.MAX_GRID_COLUMNS:
+            compact = f"Substrate({self.tpm._compact_repr()}, cm={self.cm})"
+        else:
+            edges = int(np.count_nonzero(self.cm))
+            compact = f"Substrate({self.tpm._compact_repr()}, edges={edges})"
         if verbosity == LOW:
             return Description(title="Substrate", compact=compact)
         labels = [str(label) for label in self.node_labels]
+        label_summary = _display.format_items(labels)
         alphabet = self.tpm.alphabet_sizes
-        state_space = (
-            "binary" if all(a == 2 for a in alphabet) else f"alphabets {tuple(alphabet)}"
-        )
+        if all(a == 2 for a in alphabet):
+            state_space = "binary"
+        elif len(alphabet) <= _display.MAX_GRID_COLUMNS:
+            state_space = f"alphabets {tuple(alphabet)}"
+        elif all(a == alphabet[0] for a in alphabet):
+            state_space = f"{alphabet[0]}-valued"
+        else:
+            state_space = f"alphabets ({alphabet[0]}, …, {alphabet[-1]})"
+        conn_rows: tuple[Row, ...] = ()
+        if self.size > _display.MAX_GRID_COLUMNS:
+            edges = int(np.count_nonzero(self.cm))
+            possible = self.size * self.size
+            conn_rows = (
+                Row("Edges", f"{edges} / {possible} ({100 * edges / possible:.1f}%)"),
+            )
         sections = [
             Section(
                 rows=(
-                    Row("Units", ", ".join(labels)),
+                    Row("Units", label_summary),
                     Row("State space", state_space),
                 )
             ),
             Section(
                 label="Connectivity",
+                rows=conn_rows,
                 body=(_display.connectivity_grid(labels, self.cm),),
             ),
         ]
@@ -821,7 +839,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             sections.append(Section(label="TPM", body=self.tpm.grid_section().body))
         return Description(
             title="Substrate",
-            subtitle=f"{self.size} units · {', '.join(labels)}",
+            subtitle=f"{self.size} units · {label_summary}",
             sections=tuple(sections),
             compact=compact,
         )

@@ -143,6 +143,25 @@ def test_trajectory_form_equals_pair_form():
     np.testing.assert_array_equal(from_traj.coverage.counts, from_pairs.coverage.counts)
 
 
+def test_simulate_trajectory_list_accepted_directly():
+    sub = examples.basic_substrate()
+    rng = np.random.default_rng(11)
+    states = sub.simulate((1, 0, 0), 25, rng=rng)
+    from_list = estimate_substrate(states, regime="observational")
+    from_arr = estimate_substrate(np.asarray(states), regime="observational")
+    assert from_list == from_arr
+
+    # A 2-step sequence of state tuples is also treated as a 1-transition trajectory.
+    two_step = estimate_substrate([(0, 0, 0), (1, 0, 0)], regime="observational")
+    assert int(two_step.coverage.counts.sum()) == 1
+
+    # Two 1-D ndarrays remain rejected as a malformed pair.
+    with pytest.raises(ValueError, match="equal shape"):
+        estimate_substrate(
+            (np.zeros(3, dtype=int), np.zeros(3, dtype=int)), regime="observational"
+        )
+
+
 def test_jeffreys_is_default_prior():
     data = (np.zeros((1, 2), dtype=int), np.zeros((1, 2), dtype=int))
     posterior = estimate_substrate(data, regime="perturbational")

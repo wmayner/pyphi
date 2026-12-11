@@ -1434,3 +1434,88 @@ def test_analysis_card_states_the_system_and_its_specified_states():
     ]
     assert "│ Units                    A,B,C" in repr(analysis)
     assert "│ Current state            (1, 1, 0)" in repr(analysis)
+
+
+def test_large_sparse_substrate_and_system_cards_are_capped():
+    """64+ unit sparse substrates keep bounded display grids and never crash System repr."""
+    n = 70
+    parents = [tuple(sorted(((i - 1) % n, (i + 1) % n))) for i in range(n)]
+    table = np.array([[[0.9, 0.1], [0.5, 0.5]], [[0.5, 0.5], [0.1, 0.9]]])
+    sub = pyphi.Substrate.from_factors([table] * n, parents)
+
+    sub_text = repr(sub)
+    sub_lines = sub_text.splitlines()
+    assert len(sub_lines) < 100
+    assert max(len(line) for line in sub_lines) < 150
+    assert "…+54" in sub_text
+    assert "Edges" in sub_text
+    assert "… ~1.18e+21 more" in sub_text
+
+    tpm_text = repr(sub.tpm)
+    assert "~1.18e+21 states" in tpm_text
+    assert "…+54" in tpm_text
+
+    with pyphi.config.override(repr_verbosity=0):
+        compact_sub = repr(sub)
+        compact_tpm = repr(sub.tpm)
+    assert "edges=140" in compact_sub
+    assert "alphabet=2" in compact_tpm
+    assert len(compact_sub) < 120
+
+    sys_obj = pyphi.System(sub, (0,) * n, subset=(0, 1, 2))
+    sys_text = repr(sys_obj)
+    assert sys_text.startswith("╭─ System")
+    assert "unavailable for substrates with > 63 units" in sys_text
+    assert "├─ Effect TPM" in sys_text
+    assert max(len(line) for line in sys_text.splitlines()) < 120
+
+    # Large non-binary TPM columns are capped as well.
+    k_table = np.full((3, 3), 1 / 3)
+    k_tpm = pyphi.FactoredTPM.from_factors([k_table] * 20, [(i,) for i in range(20)])
+    k_text = repr(k_tpm)
+    assert "…+44" in k_text
+    assert max(len(line) for line in k_text.splitlines()) < 240
+
+    # Large partition cut grids share the same matrix cap.
+    from pyphi.models.partitions import DirectedBipartition
+    from pyphi.models.partitions import _cut_grid
+
+    cut = DirectedBipartition(
+        pyphi.Direction.EFFECT, tuple(range(10)), tuple(range(10, 25))
+    )
+    grid = _cut_grid(cut)
+    assert grid.overflow == 9
+    assert grid.headers[-1] == "…+9"
+
+
+def test_estimate_and_intrinsic_units_results_render_as_cards():
+    sub = pyphi.examples.basic_substrate()
+    rng = np.random.default_rng(0)
+    states = sub.simulate((1, 0, 0), 30, rng=rng)
+    posterior = pyphi.estimate_substrate(
+        states, regime="observational", node_labels=("A", "B", "C")
+    )
+    iu = pyphi.macro.intrinsic_units(sub, (1, 0, 0))
+
+    for obj, title in (
+        (posterior.coverage, "CoverageReport"),
+        (posterior, "SubstratePosterior"),
+        (iu, "IntrinsicUnitsResult"),
+    ):
+        text = repr(obj)
+        assert text == str(obj)
+        assert text.startswith(f"╭─ {title}")
+        assert 'class="pyphi-card"' in obj._repr_html_()
+        with pyphi.config.override(repr_verbosity=0):
+            low = repr(obj)
+            assert low.startswith(f"{title}(")
+            assert "╭" not in low
+
+    df_post = posterior.to_pandas()
+    assert len(df_post) == posterior.n_states * sum(posterior.alphabet)
+    assert {"state", "unit", "next_state", "alpha", "mean", "count"} <= set(
+        df_post.columns
+    )
+    df_iu = iu.to_pandas()
+    assert len(df_iu) == len(iu.units)
+    assert {"micro_constituents", "micro_grain", "mapping"} <= set(df_iu.columns)

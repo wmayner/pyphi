@@ -513,3 +513,17 @@ def test_joint_too_large_for_memory_is_refused_before_allocation():
     assert tpm.factor(0).ndim == n + 1
     with pytest.raises(MemoryError, match="joint TPM"):
         tpm.to_joint()
+
+
+def test_repertoire_computation_on_over_63_unit_substrate_fails_clearly():
+    import pyphi
+
+    tables, parents = _ring(70, seed=24)
+    sub = pyphi.Substrate.from_factors(tables, parents)
+    sys_obj = pyphi.System(sub, (0,) * 70, subset=(0, 1, 2))
+    with pytest.raises(ValueError, match=r"at most 63 substrate units.*subtpm"):
+        sys_obj.cause_repertoire((0,), (1,))
+    with pytest.raises(ValueError, match=r"at most 63 substrate units.*subtpm"):
+        sys_obj.effect_repertoire((0,), (1,))
+    with pytest.raises(ValueError, match=r"at most 63 substrate units.*subtpm"):
+        sys_obj.sia()

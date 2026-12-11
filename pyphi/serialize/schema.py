@@ -637,6 +637,14 @@ class SweepResultSchema(msgspec.Struct, frozen=True, tag="sweep_result"):
     skipped: tuple[tuple["str | int", str, tuple[int, ...], tuple[int, ...]], ...]
 
 
+class TrajectoryAnalysisSchema(msgspec.Struct, frozen=True, tag="trajectory_analysis"):
+    states: tuple[tuple[int, ...], ...]
+    unique_states: tuple[tuple[int, ...], ...]
+    unique_results: tuple["Schema | float | int | bool | str | None", ...]
+    skipped: tuple[tuple[int, ...], ...]
+    df: DataFrameSchema
+
+
 class LandscapeSectionSchema(msgspec.Struct, frozen=True, tag="landscape_section"):
     df: DataFrameSchema
     sias: tuple["Schema", ...]
@@ -829,6 +837,7 @@ Schema = (
     | SubstratePosteriorSchema
     | PhiPosteriorSchema
     | SweepResultSchema
+    | TrajectoryAnalysisSchema
     | LandscapeSectionSchema
     | PerturbationSchema
     | OptimizationResultSchema

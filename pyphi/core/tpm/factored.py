@@ -1492,12 +1492,13 @@ class FactoredTPM(Displayable, ToPandasMixin):
         n = self.n_nodes
         a = self._alphabet_sizes
         unit_labels = self.unit_labels_for_display()
+        shown_units = min(n, _display.MAX_GRID_COLUMNS)
         if all(size == 2 for size in a):
             grid = _display.state_by_node_grid(
                 unit_labels=unit_labels,
                 state_axis_sizes=a,
                 prob_on_for_state=lambda state: [
-                    self._factor_at(i, state)[1] for i in range(n)
+                    self._factor_at(i, state)[1] for i in range(shown_units)
                 ],
             )
             label = "P(next unit on | current state)"
@@ -1506,7 +1507,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
                 unit_labels=unit_labels,
                 alphabet_sizes=a,
                 dist_for_state=lambda state: [
-                    self._factor_at(i, state).tolist() for i in range(n)
+                    self._factor_at(i, state).tolist() for i in range(shown_units)
                 ],
             )
             label = "P(next unit = state | current state)"
@@ -1544,17 +1545,24 @@ class FactoredTPM(Displayable, ToPandasMixin):
         return pd.DataFrame(rows)
 
     def _describe(self, verbosity: int) -> Description:
+        from pyphi.display.numbers import format_count
+
         n = self.n_nodes
         a = self._alphabet_sizes
-        compact = f"FactoredTPM(n_nodes={n}, alphabet_sizes={a})"
+        if n <= _display.MAX_GRID_COLUMNS:
+            compact = f"FactoredTPM(n_nodes={n}, alphabet_sizes={a})"
+        elif a and all(size == a[0] for size in a):
+            compact = f"FactoredTPM(n_nodes={n}, alphabet={a[0]})"
+        else:
+            compact = f"FactoredTPM(n_nodes={n}, alphabet_sizes=({a[0]}, …, {a[-1]}))"
         if verbosity == LOW:  # skip building the grid for the one-liner form
             return Description(title="FactoredTPM", compact=compact)
-        total = math.prod(a)
+        total_str = format_count(math.prod(a))
         return Description(
             title="FactoredTPM",
-            subtitle=f"{n} units · {total} states",
+            subtitle=f"{n} units · {total_str} states",
             sections=(
-                Section(rows=(Row("Units", n), Row("States", total))),
+                Section(rows=(Row("Units", n), Row("States", total_str))),
                 self.grid_section(),
             ),
             compact=compact,

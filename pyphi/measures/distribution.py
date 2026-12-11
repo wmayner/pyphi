@@ -743,7 +743,7 @@ def hamming_emd(p: ArrayLike, q: ArrayLike) -> float:
     """
     p = np.asarray(p)
     q = np.asarray(q)
-    alphabet_sizes = p.squeeze().shape
+    alphabet_sizes: tuple[int, ...] = p.squeeze().shape
     p_flat = flatten(p)
     q_flat = flatten(q)
     assert p_flat is not None

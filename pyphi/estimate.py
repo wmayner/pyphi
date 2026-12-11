@@ -230,8 +230,8 @@ def _total_variation(
     return 0.5 * np.abs(first - second).sum(axis=-1)
 
 
-@dataclass(frozen=True, eq=False)
-class CoverageReport(Serializable):
+@dataclass(frozen=True, eq=False, repr=False)
+class CoverageReport(Displayable, Serializable):
     """Which current states the data constrained, and how often.
 
     In the perturbational regime, uncovered states mark where more trials
@@ -319,9 +319,42 @@ class CoverageReport(Serializable):
             }
         )
 
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+        covered = int(np.count_nonzero(self.counts))
+        total = int(self.counts.sum())
+        pct = format_value(100.0 * self.fraction_covered)
+        med = format_value(float(np.median(self.counts)))
+        rows = [
+            Row("Units", self.n_units),
+            Row("Covered states", f"{covered} / {self.n_states} ({pct}%)"),
+            Row("Transitions", total),
+            Row(
+                "Count min / med / max",
+                f"{int(self.counts.min())} / {med} / {int(self.counts.max())}",
+            ),
+        ]
+        n_uncovered = self.n_states - covered
+        if n_uncovered:
+            uncovered = self.uncovered_states
+            shown = ", ".join(str(s) for s in uncovered[:3])
+            detail = (
+                ", ".join(str(s) for s in uncovered)
+                if n_uncovered <= 4
+                else f"{shown}, … ({n_uncovered} total)"
+            )
+            rows.append(Row("Uncovered", detail))
+        return Description(
+            title="CoverageReport",
+            sections=(Section(rows=tuple(rows)),),
+            compact=(
+                f"CoverageReport({covered}/{self.n_states} states covered,"
+                f" {total} transitions)"
+            ),
+        )
 
-@dataclass(frozen=True, eq=False, init=False)
-class SubstratePosterior(Serializable):
+
+@dataclass(frozen=True, eq=False, init=False, repr=False)
+class SubstratePosterior(Displayable, Serializable):
     """Posterior distribution over substrates given observed transitions.
 
     Each unit's next-state distribution at each current state carries an
@@ -475,6 +508,62 @@ class SubstratePosterior(Serializable):
     def n_states(self) -> int:
         """Total number of current states."""
         return self.alpha[0].shape[0]
+
+    def to_pandas(self) -> pd.DataFrame:
+        """Long-format DataFrame of per-unit Dirichlet parameters and means.
+
+        One row per ``(state, unit, next_state)`` with columns ``state``,
+        ``unit``, ``next_state``, ``alpha``, ``mean``, and ``count``.
+        """
+        labels = (
+            [str(x) for x in self.node_labels]
+            if self.node_labels is not None
+            else [str(i) for i in range(self.n_units)]
+        )
+        rows = []
+        for s_idx in range(self.n_states):
+            state = _index_to_state(s_idx, self.alphabet)
+            count = int(self.coverage.counts[s_idx])
+            for u_idx, unit_alpha in enumerate(self.alpha):
+                row = unit_alpha[s_idx]
+                total = float(row.sum())
+                for next_state, a_val in enumerate(row):
+                    rows.append(
+                        {
+                            "state": state,
+                            "unit": labels[u_idx],
+                            "next_state": next_state,
+                            "alpha": float(a_val),
+                            "mean": float(a_val) / total,
+                            "count": count,
+                        }
+                    )
+        return pd.DataFrame(rows)
+
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+        covered = int(np.count_nonzero(self.coverage.counts))
+        total_obs = int(self.coverage.counts.sum())
+        state_space = "binary" if self.is_binary else f"alphabets {self.alphabet}"
+        rows = [
+            Row("Units", self.n_units),
+            Row("State space", state_space),
+            Row("Regime", self.regime),
+            Row("Prior", self.prior),
+            Row(
+                "Coverage",
+                f"{covered} / {self.coverage.n_states} states ({total_obs} transitions)",
+            ),
+        ]
+        if self.node_labels is not None:
+            rows.insert(1, Row("Labels", ", ".join(str(x) for x in self.node_labels)))
+        return Description(
+            title="SubstratePosterior",
+            sections=(Section(rows=tuple(rows)),),
+            compact=(
+                f"SubstratePosterior({self.n_units} units, {self.regime},"
+                f" {covered}/{self.coverage.n_states} states covered)"
+            ),
+        )
 
     def _require_binary(self, name: str) -> None:
         if not self.is_binary:
@@ -1431,8 +1520,24 @@ def _phi_posterior(
     )
 
 
+def _split_transition_data(data: Any) -> tuple[NDArray[Any], NDArray[Any]]:
+    """Split a ``(T, n)`` trajectory or ``(current, next)`` pair into arrays."""
+    if isinstance(data, np.ndarray):
+        return data[:-1], data[1:]
+    if isinstance(data, (tuple, list)) and len(data) == 2:
+        first, second = np.asarray(data[0]), np.asarray(data[1])
+        if (
+            first.ndim == 2
+            or second.ndim == 2
+            or (isinstance(data[0], np.ndarray) and isinstance(data[1], np.ndarray))
+        ):
+            return first, second
+    trajectory = np.asarray(data)
+    return trajectory[:-1], trajectory[1:]
+
+
 def estimate_substrate(
-    data: NDArray[np.integer] | tuple[NDArray[np.integer], NDArray[np.integer]],
+    data: (ArrayLike | tuple[NDArray[np.integer], NDArray[np.integer]]),
     *,
     regime: str,
     prior: float = 0.5,
@@ -1444,12 +1549,13 @@ def estimate_substrate(
 
     Parameters
     ----------
-    data : numpy.ndarray or tuple[numpy.ndarray, numpy.ndarray]
+    data : array-like or tuple[numpy.ndarray, numpy.ndarray]
         Either a pair ``(current, next)`` of integer arrays, each of
         shape ``(T, n)`` with one transition per row (the natural form
-        for perturbational trials), or a single integer array of shape
-        ``(T, n)`` — a trajectory whose transitions are the consecutive
-        row pairs (the natural form for observational recordings). Both
+        for perturbational trials), or a single ``(T, n)`` trajectory —
+        an array or sequence of states such as :meth:`Substrate.simulate`
+        returns — whose transitions are the consecutive state pairs (the
+        natural form for observational recordings). Both
         forms are accepted under both regimes. Each value is the index of
         a unit's state: 0 or 1 for a binary unit, and ``0, …, k − 1`` for
         a unit declared with ``k`` states in ``alphabet``.
@@ -1519,11 +1625,7 @@ def estimate_substrate(
     if not (prior > 0 and math.isfinite(prior)):
         raise ValueError(f"prior must be positive and finite, got {prior}")
 
-    if isinstance(data, np.ndarray):
-        trajectory = np.asarray(data)
-        current, next_ = trajectory[:-1], trajectory[1:]
-    else:
-        current, next_ = (np.asarray(a) for a in data)
+    current, next_ = _split_transition_data(data)
     if current.ndim != 2 or current.shape != next_.shape:
         raise ValueError(
             "data must be a (T, n) trajectory or a pair of (T, n) arrays "

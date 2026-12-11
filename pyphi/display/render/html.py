@@ -20,6 +20,7 @@ from pyphi.display.description import Section
 from pyphi.display.description import Table
 from pyphi.display.description import card_label_width
 from pyphi.display.numbers import format_column
+from pyphi.display.numbers import format_count
 from pyphi.display.numbers import format_value
 
 # Neutral palette as CSS variables so a single set of rules serves both themes.
@@ -222,7 +223,9 @@ def _table_html(table: Table) -> str:
         if len(table.rows) > _GRID_SCROLL_ROWS or table.overflow:
             grid_html = f'<div class="pyphi-scroll">{grid_html}</div>'
         if table.overflow:
-            grid_html += f'<div class="pyphi-more">… {table.overflow} more</div>'
+            grid_html += (
+                f'<div class="pyphi-more">… {format_count(table.overflow)} more</div>'
+            )
         return grid_html
     tones = table.header_tones
     head_cells = []
@@ -245,7 +248,7 @@ def _table_html(table: Table) -> str:
         f'<table class="pyphi-table"><tr>{head}</tr>{body}</table></div>'
     )
     if table.overflow:
-        html += f'<div class="pyphi-more">… {table.overflow} more</div>'
+        html += f'<div class="pyphi-more">… {format_count(table.overflow)} more</div>'
     return html
 
 

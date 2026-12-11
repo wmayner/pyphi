@@ -94,23 +94,17 @@ def _cut_grid(partition: _PartitionBase) -> Table:
     """Labeled grid of severed connections: rows = from-node, cols = to-node.
 
     A cell is ``✕`` when the directed edge from→to is severed, ``·`` otherwise.
-    Built from :meth:`removed_edges`; node set is the partition's involved
-    indices (always small for IIT, so never hits the table row cap).
+    Built from :meth:`removed_edges`; capped to 16×16 for large partitions.
     """
+    from pyphi.core.tpm import _display
+
     indices = list(partition.indices)
     removed = partition.removed_edges()
     labels = [fmt.fmt_nodes((i,), partition.node_labels) for i in indices]
-    rows = tuple(
-        (
-            labels[r],
-            *(
-                _CUT_MARK if (indices[r], indices[c]) in removed else _NO_CUT_MARK
-                for c in range(len(indices))
-            ),
-        )
-        for r in range(len(indices))
+    return _display.matrix_grid(
+        labels,
+        lambda r, c: _CUT_MARK if (indices[r], indices[c]) in removed else _NO_CUT_MARK,
     )
-    return Table(headers=("", *labels), rows=rows, grid=True)
 
 
 def _partition_description(partition: _PartitionBase, concise: str) -> Description:
