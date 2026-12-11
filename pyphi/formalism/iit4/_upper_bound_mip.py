@@ -782,7 +782,7 @@ def _exact_cause_specification_factored(
         sel_c = 0.0
         score_1 = 0.0
         i_diff_c = 0.0
-        score_2 = 0.0
+        reported_runner_up: float | None = 0.0
         certified = True
     else:
         log_sel_1 = log_top1 - log_z
@@ -794,7 +794,13 @@ def _exact_cause_specification_factored(
             score_2 = math.exp(log_sel_2) * (log2_omega + log_sel_2 / _LN2)
         else:
             score_2 = 0.0
-        certified = not numerics.eq(score_1, score_2)
+        # g(L) = (L/Z) log2(|Ω| L/Z) is strictly increasing on [Z/|Ω|, ∞)
+        # (where g >= 0), but dips below 0 on (0, Z/|Ω|) while g(0) = 0.
+        # Thus every non-winner state satisfies g(L) <= max(score_2, 0.0), and
+        # score_2 is the exact runner-up iff score_2 >= 0.0.
+        runner_upper_bound = max(score_2, 0.0)
+        certified = not numerics.eq(score_1, runner_upper_bound)
+        reported_runner_up = score_2 if score_2 >= 0.0 else None
 
     rep_scalar = np.asarray(
         math.exp(log_top1) if math.isfinite(log_top1) else 0.0, dtype=np.float64
@@ -809,7 +815,7 @@ def _exact_cause_specification_factored(
         intrinsic_specification=score_1,
         repertoire=rep_scalar,
         unconstrained_repertoire=uc_scalar,
-        runner_up_intrinsic_specification=score_2,
+        runner_up_intrinsic_specification=reported_runner_up,
         _node_labels=node_labels,
     )
     return spec, sel_c, log_top1, i_diff_c, certified
@@ -848,13 +854,13 @@ def _effect_specification_factored(
     sizes: dict[Any, int] = {("m", u): int(tables.alphabet_sizes[u]) for u in units}
     log_omega = sum(math.log(int(tables.alphabet_sizes[u])) for u in units)
     log2_omega = log_omega / _LN2
-    tol = 10.0 ** -int(config.numerics.precision)
 
     with np.errstate(divide="ignore"):
         log_qs = [
             np.log(np.asarray(tables.effect_table(u)[0], dtype=np.float64))
             for u in units
         ]
+    has_zero_prob = any(not math.isfinite(float(x)) for lq in log_qs for x in lq)
 
     best_score = -math.inf
     best_state: tuple[int, ...] | None = None
@@ -864,21 +870,24 @@ def _effect_specification_factored(
     runner_state: tuple[int, ...] | None = None
     tied_count = 0
     certified = False
+    exhausted = False
+    last_unvisited_ub = math.inf
 
     gen = _iter_top_product_states(log_qs, max_yield=max_pops + 1)
     for popped, (lp, cand) in enumerate(gen):
+        cand_ub = (math.exp(lp) * log2_omega) if math.isfinite(lp) else 0.0
         if popped >= max_pops:
             # Peek at the next unvisited state's Larissa upper bound:
             # i_spec(s') <= p_e(s'|s) * log2(|Ω|).
-            next_ub = (math.exp(lp) * log2_omega) if math.isfinite(lp) else 0.0
-            if best_state is not None and next_ub < best_score - tol:
+            last_unvisited_ub = cand_ub
+            if best_state is not None and numerics.lt(cand_ub, best_score):
                 certified = tied_count == 1
             break
 
         # Early certificate before evaluating ``cand``: if even ``cand`` cannot
         # beat or tie the incumbent under Larissa's universal bound, we are done.
-        cand_ub = (math.exp(lp) * log2_omega) if math.isfinite(lp) else 0.0
-        if best_state is not None and cand_ub < best_score - tol:
+        if best_state is not None and numerics.lt(cand_ub, best_score):
+            last_unvisited_ub = cand_ub
             certified = tied_count == 1
             break
 
@@ -891,7 +900,7 @@ def _effect_specification_factored(
         else:
             score = math.exp(lp) * (lp - lpu) / _LN2
 
-        if best_state is None or score > best_score + tol:
+        if best_state is None or numerics.lt(best_score, score):
             if best_state is not None:
                 runner_score = best_score
                 runner_state = best_state
@@ -909,8 +918,14 @@ def _effect_specification_factored(
             runner_score = score
             runner_state = cand
     else:
-        # Exhausted the entire finite state space (only happens on tiny systems).
-        certified = tied_count == 1
+        # Exhausted all positive-probability states; skipped zero-probability
+        # states each have i_spec = 0.0, so the winner is uniquely certified
+        # unless it ties 0.0 with those skipped states.
+        exhausted = True
+        last_unvisited_ub = 0.0
+        certified = tied_count == 1 and (
+            not has_zero_prob or not numerics.eq(best_score, 0.0)
+        )
 
     assert best_state is not None
     # If A* did not prove global optimality within ``max_pops``, polish with a
@@ -937,7 +952,7 @@ def _effect_specification_factored(
                     cur[j] = orig
                     break
                 cand_score = math.exp(cand_lp) * (cand_lp - lpu) / _LN2
-                if cand_score > best_score + tol:
+                if numerics.lt(best_score, cand_score):
                     best_score = cand_score
                     best_state = tuple(cur)
                     best_lp = cand_lp
@@ -947,10 +962,19 @@ def _effect_specification_factored(
                     cur[j] = orig
 
     sel_e = math.exp(best_lp) if math.isfinite(best_lp) else 0.0
-    i_diff_e = (-best_lp / _LN2) if math.isfinite(best_lp) else math.inf
+    i_diff_e = (-best_lp / _LN2) if math.isfinite(best_lp) else 0.0
     rep_scalar = np.asarray(sel_e, dtype=np.float64)
     uc_scalar = np.asarray(
         math.exp(best_lpu) if math.isfinite(best_lpu) else 0.0, dtype=np.float64
+    )
+    # Only report runner-up when unvisited states (including skipped zero-prob
+    # states with i_spec = 0.0) cannot beat it either; otherwise ``state_margin``
+    # would be overestimated.
+    runner_certified = (
+        certified
+        and runner_score is not None
+        and (not has_zero_prob or runner_score >= 0.0)
+        and (exhausted or numerics.lt(last_unvisited_ub, runner_score))
     )
     spec = StateSpecification(
         direction=Direction.EFFECT,
@@ -959,8 +983,8 @@ def _effect_specification_factored(
         intrinsic_specification=best_score,
         repertoire=rep_scalar,
         unconstrained_repertoire=uc_scalar,
-        runner_up_state=runner_state if certified else None,
-        runner_up_intrinsic_specification=runner_score if certified else None,
+        runner_up_state=runner_state if runner_certified else None,
+        runner_up_intrinsic_specification=runner_score if runner_certified else None,
         _node_labels=node_labels,
     )
     return spec, sel_e, best_lp, i_diff_e, certified

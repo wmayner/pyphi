@@ -195,15 +195,26 @@ class FactorTables:
             and self.units == tuple(range(typed_tpm.n_nodes))
         ):
             # Full-substrate micro system: compact factors avoid NumPy's
-            # 64-axis limit so sparse systems scale past 63 units.
+            # 64-axis limit so sparse systems scale past 63 units. Marginalize
+            # out any parent absent from ``system.cm`` so input tuples match
+            # ``node.effect_marginal`` / ``node.cause_marginal`` identically.
+            cm = system.cm
             for unit in self.units:
                 compact = typed_tpm.compact_factor(unit)
                 parents = typed_tpm.parents(unit)
-                active_axes = [ax for ax, sz in enumerate(compact.shape[:-1]) if sz != 1]
-                inps = tuple(parents[ax] for ax in active_axes)
-                squeezed = [compact.shape[ax] for ax in active_axes]
+                drop_axes = tuple(
+                    ax
+                    for ax, (parent, sz) in enumerate(
+                        zip(parents, compact.shape[:-1], strict=True)
+                    )
+                    if sz == 1 or not cm[parent, unit]
+                )
+                inps = tuple(
+                    parent for ax, parent in enumerate(parents) if ax not in drop_axes
+                )
                 eff = np.asarray(
-                    compact.reshape(*squeezed, compact.shape[-1]), dtype=np.float64
+                    compact.mean(axis=drop_axes) if drop_axes else compact,
+                    dtype=np.float64,
                 )
                 self.effect_inputs[unit] = inps
                 self.cause_inputs[unit] = inps
