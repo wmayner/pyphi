@@ -189,6 +189,14 @@ def _row_masks(
     ]
 
 
+def _cm_masks(cm: ArrayLike) -> tuple[list[int], list[int]]:
+    """Return cached ``(row_masks, bit_masks)`` for connectivity matrix ``cm``."""
+    matrix = np.asarray(cm)
+    if matrix.dtype.kind not in "biu":
+        matrix = matrix.astype(bool)
+    return _row_masks(matrix.shape, matrix.dtype, matrix.tobytes())
+
+
 def block_reducible(
     cm: ArrayLike, nodes1: tuple[int, ...], nodes2: tuple[int, ...]
 ) -> bool:
@@ -205,10 +213,7 @@ def block_reducible(
     """
     if not nodes1 or not nodes2:
         return True
-    matrix = np.asarray(cm)
-    if matrix.dtype.kind not in "biu":
-        matrix = matrix.astype(bool)
-    rows, bits = _row_masks(matrix.shape, matrix.dtype, matrix.tobytes())
+    rows, bits = _cm_masks(cm)
     targets = 0
     for j in nodes2:
         targets |= bits[j]

@@ -27,6 +27,7 @@ from typing import cast
 
 import numpy as np
 
+from pyphi import connectivity as _connectivity
 from pyphi import distribution as _dist
 from pyphi import numerics
 from pyphi import utils as _utils
@@ -909,7 +910,9 @@ def unconstrained_forward_effect_repertoire(
         [variables for _, variables in factors], sizes, _MAX_FORWARD_ARRAY_ENTRIES
     )
     if order is None:
-        return _unconstrained_forward_effect_repertoire_by_states(cs, mechanism, purview)
+        return _unconstrained_forward_effect_repertoire_by_states(
+            cs, mechanism, purview, _factors=factors
+        )
     for variable in order:
         factors = _sum_out(factors, variable, sizes)
     array, variables = _multiply(factors, sizes)
@@ -1022,14 +1025,32 @@ def _elimination_order(
     return order
 
 
-def _unconstrained_forward_effect_repertoire_by_states(
-    cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...]
-) -> Any:
-    """Unconstrained forward effect repertoire, averaged state by state.
+_UNCONSTRAINED_BLAS_BUFFER_FLOATS = 2_000_000
 
-    The average is accumulated one repertoire at a time, and the per-state
-    repertoires are computed under :func:`transient_repertoires`, so memory
-    stays at a single repertoire regardless of the mechanism-state count.
+
+def _c_strides(sizes: tuple[int, ...]) -> tuple[int, ...]:
+    """Return C-order element strides for a tuple of axis lengths."""
+    strides = [1] * len(sizes)
+    acc = 1
+    for i in range(len(sizes) - 1, -1, -1):
+        strides[i] = acc
+        acc *= sizes[i]
+    return tuple(strides)
+
+
+def _unconstrained_forward_effect_repertoire_by_states(
+    cs: Any,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    *,
+    _factors: list[tuple[Any, tuple[Any, ...]]] | None = None,
+) -> Any:
+    """Unconstrained forward effect repertoire via chunked split-purview BLAS.
+
+    Splits ``purview`` into two balanced halves ``Z_L`` and ``Z_R`` and
+    accumulates ``(1 / |Ω_M|) Σ_m P_L(z_L | m) P_R(z_R | m)`` via chunked
+    matrix multiplication ``A @ B`` so working memory stays bounded (~16 MiB)
+    while avoiding per-state Python loops.
 
     Raises
     ------
@@ -1038,25 +1059,125 @@ def _unconstrained_forward_effect_repertoire_by_states(
         states.
     """
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
+    shape = repertoire_shape(
+        cs.substrate.node_indices, purview, alphabet_sizes=alphabet_sizes
+    )
+    if not purview:
+        return _freeze(np.array([1.0]).reshape(shape))
     mech_k = tuple(alphabet_sizes[i] for i in mechanism)
     n_states = math.prod(mech_k)
     _validate_sweep_size(
         n_states, "unconstrained forward effect repertoire over mechanism", mechanism
     )
-    total: np.ndarray | None = None
-    with transient_repertoires():
-        for state in _utils.all_states(mech_k):
-            rep = forward_effect_repertoire(
-                cs, mechanism, purview, mechanism_state=state
-            )
-            if total is None:
-                total = np.array(rep, dtype=float)
-            else:
-                total += rep
-    assert total is not None
-    # Read-only like every other repertoire the kernel returns; the memoizing
-    # decorator does this for the functions it wraps.
-    return _freeze(total / n_states)
+
+    ordered_purview = tuple(sorted(purview))
+    if _factors is not None:
+        by_unit = {variables[-1][1]: (arr, variables) for arr, variables in _factors}
+        unit_factors = [by_unit[u] for u in ordered_purview]
+    else:
+        mech_set = frozenset(mechanism)
+        nodes = cs._index2node
+        unit_factors = []
+        for unit in ordered_purview:
+            kept = frozenset(nodes[unit].inputs & mech_set)
+            arr, variables, _ = _marginalized_effect_factor(cs, unit, kept)
+            unit_factors.append((arr, variables))
+
+    active_mech = tuple(
+        sorted({v[1] for _, variables in unit_factors for v in variables[:-1]})
+    )
+    if not active_mech:
+        product: Any = None
+        for axis, (arr, _) in enumerate(unit_factors):
+            view_shape = [1] * len(ordered_purview)
+            view_shape[axis] = arr.shape[-1]
+            aligned = arr.reshape(view_shape)
+            product = aligned if product is None else product * aligned
+        return _freeze(np.ascontiguousarray(product).reshape(shape))
+
+    active_k = tuple(alphabet_sizes[m] for m in active_mech)
+    n_active = math.prod(active_k)
+    active_pos = {m: pos for pos, m in enumerate(active_mech)}
+    active_strides = _c_strides(active_k)
+
+    # Descriptor per purview unit: (arr_2d, unit_positions, unit_strides, full_identity)
+    descs: list[tuple[np.ndarray, tuple[int, ...], tuple[int, ...], bool]] = []
+    need_coords = False
+    for unit, (arr, variables) in zip(ordered_purview, unit_factors, strict=True):
+        k_u = alphabet_sizes[unit]
+        arr_2d = np.ascontiguousarray(arr).reshape(-1, k_u)
+        unit_mech = tuple(v[1] for v in variables[:-1])
+        if unit_mech == active_mech:
+            descs.append((arr_2d, (), (), True))
+        elif not unit_mech:
+            descs.append((arr_2d, (), (), False))
+        else:
+            need_coords = True
+            u_pos = tuple(active_pos[m] for m in unit_mech)
+            u_strides = _c_strides(tuple(alphabet_sizes[m] for m in unit_mech))
+            descs.append((arr_2d, u_pos, u_strides, False))
+
+    purview_k = tuple(alphabet_sizes[u] for u in ordered_purview)
+    if len(ordered_purview) == 1:
+        split = 1
+    else:
+        split = min(
+            range(1, len(ordered_purview)),
+            key=lambda t: max(math.prod(purview_k[:t]), math.prod(purview_k[t:])),
+        )
+    left_descs = descs[:split]
+    right_descs = descs[split:]
+    n_left = math.prod(purview_k[:split])
+    n_right = math.prod(purview_k[split:])
+    chunk_s = max(
+        1, min(n_active, _UNCONSTRAINED_BLAS_BUFFER_FLOATS // max(1, n_left + n_right))
+    )
+
+    out = np.zeros((n_left, n_right), dtype=np.float64)
+    for start in range(0, n_active, chunk_s):
+        end = min(n_active, start + chunk_s)
+        batch = end - start
+        coords: list[np.ndarray] | None = None
+        if need_coords:
+            idx = np.arange(start, end, dtype=np.intp)
+            coords = [
+                (idx // st) % k for st, k in zip(active_strides, active_k, strict=True)
+            ]
+
+        def _gather(
+            desc: tuple[np.ndarray, tuple[int, ...], tuple[int, ...], bool],
+            _start: int = start,
+            _end: int = end,
+            _batch: int = batch,
+            _coords: list[np.ndarray] | None = coords,
+        ) -> np.ndarray:
+            arr_2d, u_pos, u_strides, is_full = desc
+            if is_full:
+                return arr_2d[_start:_end]
+            if not u_pos:
+                return np.broadcast_to(arr_2d, (_batch, arr_2d.shape[1]))
+            assert _coords is not None
+            sub_idx = _coords[u_pos[0]] * u_strides[0]
+            for pos, st in zip(u_pos[1:], u_strides[1:], strict=True):
+                sub_idx = sub_idx + _coords[pos] * st
+            return arr_2d[sub_idx]
+
+        left_mat = np.ascontiguousarray(_gather(left_descs[0]).T)
+        for desc in left_descs[1:]:
+            p_j = _gather(desc)
+            left_mat = (left_mat[:, None, :] * p_j.T[None, :, :]).reshape(-1, batch)
+
+        if right_descs:
+            right_mat = _gather(right_descs[0])
+            for desc in right_descs[1:]:
+                p_j = _gather(desc)
+                right_mat = (right_mat[:, :, None] * p_j[:, None, :]).reshape(batch, -1)
+        else:
+            right_mat = np.ones((batch, 1), dtype=np.float64)
+
+        out += left_mat @ right_mat
+
+    return _freeze((out / n_active).reshape(shape))
 
 
 def unconstrained_forward_cause_repertoire(
@@ -1479,10 +1600,40 @@ def potential_purviews(
         max_order = given_bound if max_order is None else min(max_order, given_bound)
 
     def compute() -> tuple[tuple[int, ...], ...]:
-        candidates = _utils.powerset(sorted(cs.node_indices), max_size=max_order)
+        if not mechanism or (max_order is not None and max_order <= 0):
+            return ()
+        cm = cs.cm
+        units = tuple(sorted(cs.node_indices))
+        rows, bits = _connectivity._cm_masks(cm)
+        # Only units directly connected to ``mechanism`` in ``direction`` can
+        # belong to an irreducible purview; any other unit is isolated.
+        if direction == Direction.EFFECT:
+            mech_out = 0
+            for i in mechanism:
+                mech_out |= rows[i]
+            reachable = tuple(j for j in units if mech_out & bits[j])
+        elif direction == Direction.CAUSE:
+            mech_mask = 0
+            for i in mechanism:
+                mech_mask |= bits[i]
+            reachable = tuple(j for j in units if rows[j] & mech_mask)
+        else:
+            _validate.direction(direction)
+            raise AssertionError("unreachable")
+        if not reachable:
+            return ()
+        # Bipartite connectivity is monotone in the purview: if ``mechanism``
+        # is already block-reducible against all reachable units, no subset can
+        # be irreducible.
+        _from, to = direction.order(mechanism, reachable)
+        if _connectivity.block_reducible(cm, _from, to):
+            return ()
+        if len(mechanism) == 1:
+            return tuple(_utils.powerset(reachable, nonempty=True, max_size=max_order))
+        candidates = _utils.powerset(reachable, nonempty=True, max_size=max_order)
         return tuple(
             sorted(
-                irreducible_purviews(cs.cm, direction, mechanism, candidates),
+                irreducible_purviews(cm, direction, mechanism, candidates),
                 key=lambda purview: (len(purview), purview),
             )
         )

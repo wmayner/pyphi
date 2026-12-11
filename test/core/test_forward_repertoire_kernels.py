@@ -156,3 +156,78 @@ def test_potential_purviews_are_the_connected_subsets_of_the_system(system):
             assert set(purviews) == {tuple(p) for p in reference if set(p) <= set(units)}
             capped = ra.potential_purviews(system, direction, mechanism, max_order=1)
             assert capped == tuple(p for p in purviews if len(p) <= 1)
+
+
+def test_blas_unconstrained_effect_matches_explicit_state_average(system, monkeypatch):
+    """Chunked split-purview BLAS matches explicit averaging over mechanism states
+    across binary, k-ary, mixed-alphabet, unsorted, and multi-chunk calls."""
+    from pyphi.utils import all_states
+
+    sizes = system.substrate.factored_tpm.alphabet_sizes
+    monkeypatch.setattr(ra, "_UNCONSTRAINED_BLAS_BUFFER_FLOATS", 6)
+    for mechanism, purview in _pairs(system):
+        mech_k = tuple(sizes[i] for i in mechanism)
+        expected = np.mean(
+            [
+                ra.forward_effect_repertoire(
+                    system, mechanism, purview, mechanism_state=s
+                )
+                for s in all_states(mech_k)
+            ],
+            axis=0,
+        )
+        batched = ra._unconstrained_forward_effect_repertoire_by_states(
+            system, mechanism, purview
+        )
+        assert batched.shape == expected.shape
+        assert np.max(np.abs(batched - expected)) <= 1e-14
+        # Unsorted purview produces identical canonical repertoire.
+        if len(purview) > 1:
+            rev = ra._unconstrained_forward_effect_repertoire_by_states(
+                system, mechanism, purview[::-1]
+            )
+            assert np.max(np.abs(rev - expected)) <= 1e-14
+
+    # Empty mechanism and forced fallback from unconstrained_forward_effect_repertoire.
+    units = system.node_indices
+    empty = ra._unconstrained_forward_effect_repertoire_by_states(system, (), units)
+    ref_empty = ra.unconstrained_forward_effect_repertoire(system, (), units)
+    assert np.max(np.abs(empty - ref_empty)) <= 1e-14
+
+    monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", max(1, empty.size))
+    if len(units) >= 2:
+        via_fallback = ra.unconstrained_forward_effect_repertoire(system, units, units)
+        via_direct = ra._unconstrained_forward_effect_repertoire_by_states(
+            system, units, units
+        )
+        assert np.max(np.abs(via_fallback - via_direct)) <= 1e-14
+
+
+def test_potential_purviews_bitmask_prefilter_matches_bruteforce():
+    """Bitmask narrowing and bipartite-connectivity early exit match brute-force
+    irreducible_purviews over sparse, disconnected, and subset systems."""
+    from pyphi.substrate import irreducible_purviews
+
+    rng = np.random.default_rng(2026)
+    for trial in range(20):
+        n = 4 if trial < 10 else 5
+        p_edge = 0.25 if trial % 2 == 0 else 0.55
+        cm = (rng.random((n, n)) < p_edge).astype(int)
+        tpm = np.full((1 << n, n), 0.5)
+        sub = Substrate(tpm, cm=cm)
+        subset = tuple(range(n)) if trial % 3 else (0, 2, n - 1)
+        sys = System(sub, (0,) * n, subset=subset)
+        units = tuple(sorted(sys.node_indices))
+        all_subsets = list(powerset(units))
+        for direction in (Direction.CAUSE, Direction.EFFECT):
+            for mechanism in powerset(units):
+                got = ra.potential_purviews(sys, direction, mechanism)
+                expected = tuple(
+                    sorted(
+                        irreducible_purviews(sys.cm, direction, mechanism, all_subsets),
+                        key=lambda p: (len(p), p),
+                    )
+                )
+                assert got == expected
+                capped = ra.potential_purviews(sys, direction, mechanism, max_order=2)
+                assert capped == tuple(p for p in expected if len(p) <= 2)
