@@ -29,6 +29,7 @@ from pyphi.analysis import _structure_record
 from pyphi.conf import config
 from pyphi.conf import fallback
 from pyphi.conf import presets
+from pyphi.conf._helpers import check_on_unreachable
 from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
 from pyphi.direction import Direction
@@ -429,7 +430,9 @@ def _run_cells_sequential(
     )
     results: list[Any] = []
     with config.override(
-        **_formalism_preset(formalism), progress_bars=resolved_progress
+        **_formalism_preset(formalism),
+        parallel=False,
+        progress_bars=resolved_progress,
     ):
         results = [
             _run_cell(c, substrates=substrates, compute=compute, skip=skip)
@@ -496,6 +499,7 @@ def sweep(
     subsets: Any = "full",
     formalisms: Any = None,
     compute: Any = "sia",
+    on_unreachable: str | None = None,
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> SweepResult:
@@ -539,6 +543,12 @@ def sweep(
         value is stored in ``results``; the table gets a ``value`` column
         when it is a scalar, or the columns of its ``to_pandas()`` when that
         is one row.
+    on_unreachable : {"skip", "raise"} or None, optional
+        How to handle dynamically unreachable cells. ``None`` (the default)
+        skips unreachable cells when an axis is enumerated via ``"all"`` and
+        raises when every axis is given explicitly; ``"skip"`` always skips
+        and records them in :attr:`SweepResult.skipped`; ``"raise"`` always
+        raises :class:`~pyphi.exceptions.StateUnreachableError`.
     parallel : bool or None, optional
         ``None`` follows ``config.infrastructure.parallel``; ``True`` or
         ``False`` forces.
@@ -556,12 +566,14 @@ def sweep(
     ValueError
         Before any computation, if an axis is empty, a string axis is not one
         of its modes, a subset or state is invalid for a substrate, a
-        formalism is unknown, or ``compute`` is not one of the values above.
+        formalism is unknown, ``compute`` is not one of the values above, or
+        ``on_unreachable`` is not ``"skip"``, ``"raise"``, or ``None``.
 
     Notes
     -----
-    Cells are skipped (rather than raising) only when an axis is enumerated via
-    ``"all"``; when every axis is given explicitly, an uncomputable cell raises.
+    By default (``on_unreachable=None``), cells are skipped (rather than
+    raising) only when an axis is enumerated via ``"all"``; when every axis
+    is given explicitly, an uncomputable cell raises.
 
     The table's columns after the axes depend on ``compute``. ``"sia"``
     rows hold φₛ (``phi``), ``normalized_phi``, ``is_irreducible`` and the
@@ -573,21 +585,21 @@ def sweep(
     ``congruence`` is ``"unresolved"`` the system's specified state is tied,
     so the count and the sum are upper bounds on the structure's.
     """
-    # Auto-enumerated axes ("all") may produce dynamically-unreachable
-    # (uncomputable) cells; skip and record those. When every axis is given
-    # explicitly, an uncomputable cell fails loud.
     compute = _normalize_compute(compute)
+    on_unreachable_mode = check_on_unreachable(on_unreachable, allow_none=True)
     progress = check_progress_flag(progress)
+    parallel_flag = check_parallel_flag(parallel)
     states = _axis_values(states, "states")
     subsets = _axis_values(subsets, "subsets")
-    skip_uncomputable = _enumerates(states) or _enumerates(subsets)
+    if on_unreachable_mode is None:
+        skip_uncomputable = _enumerates(states) or _enumerates(subsets)
+    else:
+        skip_uncomputable = on_unreachable_mode == "skip"
     labeled = _normalize_substrates(substrates)
     substrate_map = dict(labeled)
     formalisms_ = _normalize_formalisms(formalisms)
     enumerated = _enumerate_cells(labeled, states, subsets, formalisms_)
-    use_parallel = fallback(
-        check_parallel_flag(parallel), config.infrastructure.parallel
-    )
+    use_parallel = fallback(parallel_flag, config.infrastructure.parallel)
 
     keys: list[tuple[Any, str, tuple, tuple]] = []
     raw: list[Any] = []

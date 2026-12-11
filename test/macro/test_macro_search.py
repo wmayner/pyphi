@@ -735,7 +735,7 @@ class TestMacroParallelConfig:
 
         option = config.infrastructure.parallel_macro_system_evaluation
         assert isinstance(option, Mapping)
-        assert option["parallel"] is False
+        assert option["parallel"] is True
         assert option["sequential_threshold"] == 2**4
         assert option["chunksize"] == 2**6
 

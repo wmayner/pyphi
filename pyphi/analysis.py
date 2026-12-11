@@ -479,7 +479,7 @@ def analyze_trajectory(
     subset: Any = None,
     formalism: Any = None,
     compute: Any = "sia",
-    unreachable: str = "raise",
+    on_unreachable: str = "raise",
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> TrajectoryAnalysis:
@@ -500,7 +500,7 @@ def analyze_trajectory(
     compute : str, callable or None, optional
         The sweep computation. A callable is evaluated once per distinct state,
         so each visit to that state shares the same result.
-    unreachable : {"raise", "skip"}, optional
+    on_unreachable : {"raise", "skip"}, optional
         Raise on an unreachable state (the explicit-state sweep convention),
         or keep its time steps with ``reachable=False`` and missing quantities.
     parallel, progress : bool or None, optional
@@ -514,6 +514,7 @@ def analyze_trajectory(
     import pandas as pd
 
     from pyphi.conf import config
+    from pyphi.conf._helpers import check_on_unreachable
     from pyphi.conf._helpers import check_parallel_flag
     from pyphi.conf._helpers import check_progress_flag
     from pyphi.sweeps import _extract_row
@@ -522,8 +523,7 @@ def analyze_trajectory(
     from pyphi.sweeps import _Skipped
 
     compute = _normalize_compute(compute)
-    if unreachable not in ("raise", "skip"):
-        raise ValueError("unreachable must be 'raise' or 'skip'")
+    on_unreachable_mode = check_on_unreachable(on_unreachable)
     progress = check_progress_flag(progress)
     parallel = check_parallel_flag(parallel)
     formalism = presets.canonical(formalism)
@@ -534,7 +534,14 @@ def analyze_trajectory(
     use_parallel = fallback(parallel, config.infrastructure.parallel)
     run = _run_cells_parallel if use_parallel else _run_cells_sequential
     results = (
-        run({0: substrate}, formalism, cells, compute, unreachable == "skip", progress)
+        run(
+            {0: substrate},
+            formalism,
+            cells,
+            compute,
+            on_unreachable_mode == "skip",
+            progress,
+        )
         if cells
         else []
     )

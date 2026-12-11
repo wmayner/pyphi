@@ -101,6 +101,18 @@ def test_section_skips_unreachable():
     section = landscape_section(build, (0, 1, 1), [0.0, 1.0])
     assert section.df.empty
     assert section.skipped == [0.0, 1.0]
+    with pytest.raises(exceptions.StateUnreachableError):
+        landscape_section(build, (0, 1, 1), [0.0, 1.0], on_unreachable="raise")
+    with pytest.raises(ValueError, match="on_unreachable"):
+        landscape_section(build, (0, 1, 1), [0.0], on_unreachable="ignore")
+
+
+def test_landscape_section_parallel_equals_sequential(axis):
+    grid = [0.2, 0.4, 0.6, 0.7, 0.8]
+    with pyphi.config.override(progress_bars=False):
+        seq = landscape_section(axis, STATE, grid, parallel=False)
+        par = landscape_section(axis, STATE, grid, parallel=True)
+    assert par == seq
 
 
 def test_perturb_generic_point(axis):

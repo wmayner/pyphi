@@ -312,7 +312,7 @@ class TestTrajectoryAnalysisRoundTrip:
         states = [(1, 0, 0), (0, 1, 0), (1, 0, 0), (0, 0, 0)]
         with config.override(**presets.iit4_2026, progress_bars=False):
             tr = pyphi.analyze_trajectory(
-                sub, states, compute=compute, unreachable="skip", parallel=False
+                sub, states, compute=compute, on_unreachable="skip", parallel=False
             )
         assert tr.skipped == ((0, 1, 0),)
         back = serialize.loads(serialize.dumps(tr, format=fmt), format=fmt)
@@ -328,7 +328,7 @@ class TestTrajectoryAnalysisRoundTrip:
                 sub,
                 states,
                 compute=lambda s: float(s.sia().phi),
-                unreachable="skip",
+                on_unreachable="skip",
                 parallel=False,
             )
             empty = pyphi.analyze_trajectory(sub, [], compute="sia", parallel=False)

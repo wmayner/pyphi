@@ -41,10 +41,14 @@ _PARALLEL_LEVEL_KEYS = frozenset(
 
 
 def _default_parallel_dict(
-    sequential_threshold: int, chunksize: int, *, progress: bool = True
+    sequential_threshold: int,
+    chunksize: int,
+    *,
+    parallel: bool = True,
+    progress: bool = True,
 ) -> dict[str, Any]:
     return {
-        "parallel": False,
+        "parallel": parallel,
         "sequential_threshold": sequential_threshold,
         "chunksize": chunksize,
         "progress": progress,
@@ -74,61 +78,75 @@ class InfrastructureConfig:
 
     parallel: bool = False
     """Master switch for parallel computation (default ``False``). ``False``
-    runs every level sequentially; ``True`` permits the levels whose own
-    ``parallel_*_evaluation`` mapping has ``parallel`` set. See
-    :doc:`/howto/parallel`."""
+    runs every level sequentially; ``True`` runs the enabled levels
+    (``partitions``, ``purviews``, ``distinctions``, ``complexes``, and
+    ``macro_systems`` by default) and workflows (``sweep``, ``optimize``,
+    ``analyze_trajectory``, ``landscape_section``, ``phi_posterior``) in
+    parallel. See :doc:`/howto/parallel`."""
     # Each level's sequential_threshold is the dispatch gate (workloads
     # below it run sequentially) and encodes that level's typical per-item
     # cost: parallel dispatch amortizes at roughly 0.5-1 s of total work
     # (measured in benchmarks/b18_dispatch_gate.py). System partitions,
-    # purviews, distinctions, and complexes cost ~1 ms - 10 s per item, so
-    # small counts already pay. Mechanism partitions (~50 µs) showed no
-    # parallel benefit below 8192 items, and lazy relation construction
-    # (~µs, cost dominated by pickling results back) none at any measured
-    # size; their thresholds sit at the edge of the measured range. The
-    # chunksize governs chunk granularity only.
+    # purviews, distinctions, complexes, and macro systems cost ~1 ms - 10 s
+    # per item, so they default to parallel=True (gated by the master switch).
+    # Mechanism partitions (~50 µs) showed no parallel benefit below 8192
+    # items, and lazy relation construction (~µs, cost dominated by pickling
+    # results back) none at any measured size; those two default to
+    # parallel=False. Workers always run with nested parallelism disabled so
+    # outer levels never oversubscribe cores. The chunksize governs chunk
+    # granularity only.
     parallel_complex_evaluation: Mapping[str, Any] = field(
-        default_factory=lambda: _default_parallel_dict(2**4, 2**6, progress=True)
+        default_factory=lambda: _default_parallel_dict(
+            2**4, 2**6, parallel=True, progress=True
+        )
     )
     """Parallelism for the candidate systems of a complexes search: a mapping with the
-    keys ``parallel`` (whether this level may run in parallel; ``False`` by
-    default), ``sequential_threshold`` (workloads with fewer items than this run
-    sequentially regardless), ``chunksize`` (items per task), and ``progress``
-    (show a progress bar). A partial mapping merges over the level's defaults;
-    unknown keys are rejected. The master switch ``parallel`` must also be on.
-    See :doc:`/howto/parallel`."""
-    parallel_partition_evaluation: Mapping[str, Any] = field(
-        default_factory=lambda: _default_parallel_dict(2**6, 2**12, progress=False)
-    )
-    """Parallelism for the system partitions of a system irreducibility analysis: a
-    mapping with the keys ``parallel`` (whether this level may run in parallel;
-    ``False`` by default), ``sequential_threshold`` (workloads with fewer items
-    than this run sequentially regardless), ``chunksize`` (items per task), and
-    ``progress`` (show a progress bar). A partial mapping merges over the
+    keys ``parallel`` (whether this level runs in parallel when the master switch
+    is on; ``True`` by default), ``sequential_threshold`` (workloads with fewer
+    items than this run sequentially regardless), ``chunksize`` (items per task),
+    and ``progress`` (show a progress bar). A partial mapping merges over the
     level's defaults; unknown keys are rejected. The master switch ``parallel``
     must also be on. See :doc:`/howto/parallel`."""
+    parallel_partition_evaluation: Mapping[str, Any] = field(
+        default_factory=lambda: _default_parallel_dict(
+            2**6, 2**12, parallel=True, progress=False
+        )
+    )
+    """Parallelism for the system partitions of a system irreducibility analysis: a
+    mapping with the keys ``parallel`` (whether this level runs in parallel when
+    the master switch is on; ``True`` by default), ``sequential_threshold``
+    (workloads with fewer items than this run sequentially regardless),
+    ``chunksize`` (items per task), and ``progress`` (show a progress bar). A
+    partial mapping merges over the level's defaults; unknown keys are rejected.
+    The master switch ``parallel`` must also be on. See :doc:`/howto/parallel`."""
     parallel_distinction_evaluation: Mapping[str, Any] = field(
-        default_factory=lambda: _default_parallel_dict(2**6, 2**8, progress=True)
+        default_factory=lambda: _default_parallel_dict(
+            2**6, 2**8, parallel=True, progress=True
+        )
     )
     """Parallelism for the mechanisms of a cause-effect structure: a mapping with the
-    keys ``parallel`` (whether this level may run in parallel; ``False`` by
-    default), ``sequential_threshold`` (workloads with fewer items than this run
-    sequentially regardless), ``chunksize`` (items per task), and ``progress``
-    (show a progress bar). A partial mapping merges over the level's defaults;
-    unknown keys are rejected. The master switch ``parallel`` must also be on.
-    See :doc:`/howto/parallel`."""
+    keys ``parallel`` (whether this level runs in parallel when the master switch
+    is on; ``True`` by default), ``sequential_threshold`` (workloads with fewer
+    items than this run sequentially regardless), ``chunksize`` (items per task),
+    and ``progress`` (show a progress bar). A partial mapping merges over the
+    level's defaults; unknown keys are rejected. The master switch ``parallel``
+    must also be on. See :doc:`/howto/parallel`."""
     parallel_purview_evaluation: Mapping[str, Any] = field(
-        default_factory=lambda: _default_parallel_dict(2**6, 2**8, progress=True)
+        default_factory=lambda: _default_parallel_dict(
+            2**6, 2**8, parallel=True, progress=True
+        )
     )
     """Parallelism for the candidate purviews of a mechanism: a mapping with the keys
-    ``parallel`` (whether this level may run in parallel; ``False`` by default),
-    ``sequential_threshold`` (workloads with fewer items than this run
-    sequentially regardless), ``chunksize`` (items per task), and ``progress``
-    (show a progress bar). A partial mapping merges over the level's defaults;
-    unknown keys are rejected. The master switch ``parallel`` must also be on.
-    See :doc:`/howto/parallel`."""
+    ``parallel`` (whether this level runs in parallel when the master switch is
+    on; ``True`` by default), ``sequential_threshold`` (workloads with fewer
+    items than this run sequentially regardless), ``chunksize`` (items per task),
+    and ``progress`` (show a progress bar). A partial mapping merges over the
+    level's defaults; unknown keys are rejected. The master switch ``parallel``
+    must also be on. See :doc:`/howto/parallel`."""
     parallel_mechanism_partition_evaluation: Mapping[str, Any] = field(
-        default_factory=lambda: _default_parallel_dict(2**13, 2**12, progress=True)
+        default_factory=lambda: _default_parallel_dict(
+            2**13, 2**12, parallel=False, progress=True
+        )
     )
     """Parallelism for the partitions of a mechanism and purview: a mapping with the
     keys ``parallel`` (whether this level may run in parallel; ``False`` by
@@ -138,7 +156,9 @@ class InfrastructureConfig:
     unknown keys are rejected. The master switch ``parallel`` must also be on.
     See :doc:`/howto/parallel`."""
     parallel_relation_evaluation: Mapping[str, Any] = field(
-        default_factory=lambda: _default_parallel_dict(2**13, 2**12, progress=True)
+        default_factory=lambda: _default_parallel_dict(
+            2**13, 2**12, parallel=False, progress=True
+        )
     )
     """Parallelism for the relations of a Φ-structure under concrete relation
     computation: a mapping with the keys ``parallel`` (whether this level may
@@ -148,15 +168,17 @@ class InfrastructureConfig:
     merges over the level's defaults; unknown keys are rejected. The master
     switch ``parallel`` must also be on. See :doc:`/howto/parallel`."""
     parallel_macro_system_evaluation: Mapping[str, Any] = field(
-        default_factory=lambda: _default_parallel_dict(2**4, 2**6, progress=True)
+        default_factory=lambda: _default_parallel_dict(
+            2**4, 2**6, parallel=True, progress=True
+        )
     )
     """Parallelism for the candidate macro systems of a grain search: a mapping with
-    the keys ``parallel`` (whether this level may run in parallel; ``False`` by
-    default), ``sequential_threshold`` (workloads with fewer items than this run
-    sequentially regardless), ``chunksize`` (items per task), and ``progress``
-    (show a progress bar). A partial mapping merges over the level's defaults;
-    unknown keys are rejected. The master switch ``parallel`` must also be on.
-    See :doc:`/howto/parallel`."""
+    the keys ``parallel`` (whether this level runs in parallel when the master
+    switch is on; ``True`` by default), ``sequential_threshold`` (workloads with
+    fewer items than this run sequentially regardless), ``chunksize`` (items per
+    task), and ``progress`` (show a progress bar). A partial mapping merges over
+    the level's defaults; unknown keys are rejected. The master switch ``parallel``
+    must also be on. See :doc:`/howto/parallel`."""
     parallel_workers: int = -1
     """Number of worker processes or threads; ``-1`` (default) uses every
     core, ``-2`` every core but one, and so on. It may not be ``0``."""

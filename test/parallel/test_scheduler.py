@@ -682,3 +682,40 @@ def test_map_reduce_mismatched_length_iterables_truncate_to_shortest():
     b = list(range(5))  # shorter; chunking must not index past it
     out = map_reduce(_pair, a, b, chunksize=2)
     assert sorted(out) == sorted((x, x) for x in range(5))
+
+
+def test_global_parallel_true_alone_enables_recommended_levels():
+    """Setting config.parallel=True engages the five recommended per-level
+    options without touching any per-level dict, while leaving
+    mechanism_partitions and relations off by default."""
+    from pyphi.conf import config
+    from pyphi.conf import parallel_kwargs
+
+    with config.override(parallel=True):
+        infra = config.infrastructure
+        for name in (
+            "parallel_complex_evaluation",
+            "parallel_partition_evaluation",
+            "parallel_distinction_evaluation",
+            "parallel_purview_evaluation",
+            "parallel_macro_system_evaluation",
+        ):
+            assert parallel_kwargs(getattr(infra, name))["parallel"] is True, name
+        assert (
+            parallel_kwargs(infra.parallel_mechanism_partition_evaluation)["parallel"]
+            is False
+        )
+        assert parallel_kwargs(infra.parallel_relation_evaluation)["parallel"] is False
+    # With master switch False (default), every level resolves to False.
+    infra = config.infrastructure
+    assert infra.parallel is False
+    for name in (
+        "parallel_complex_evaluation",
+        "parallel_partition_evaluation",
+        "parallel_distinction_evaluation",
+        "parallel_purview_evaluation",
+        "parallel_macro_system_evaluation",
+        "parallel_mechanism_partition_evaluation",
+        "parallel_relation_evaluation",
+    ):
+        assert parallel_kwargs(getattr(infra, name))["parallel"] is False, name

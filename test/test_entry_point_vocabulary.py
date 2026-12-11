@@ -16,6 +16,7 @@ from test.conftest import skip_if_no_emd_backend
 
 ENTRY_POINTS = [
     pyphi.analyze,
+    pyphi.analyze_trajectory,
     pyphi.sweep,
     pyphi.optimize,
     pyphi.landscape_section,
@@ -36,6 +37,7 @@ def test_shared_arguments_are_keyword_only_and_named_alike():
             "formalism",
             "formalisms",
             "compute",
+            "on_unreachable",
             "parallel",
             "progress",
             "seed",
@@ -46,6 +48,17 @@ def test_shared_arguments_are_keyword_only_and_named_alike():
                 assert params[name].kind is inspect.Parameter.KEYWORD_ONLY, (f, name)
         assert "parallel_kwargs" not in params, f
         assert "direction" not in params, f
+        assert "unreachable" not in params, f
+    # Every multi-evaluation workflow shares both on_unreachable and parallel.
+    for workflow in (
+        pyphi.analyze_trajectory,
+        pyphi.sweep,
+        pyphi.landscape_section,
+        pyphi.phi_posterior,
+    ):
+        params = inspect.signature(workflow).parameters
+        assert "on_unreachable" in params, workflow
+        assert "parallel" in params, workflow
     # optimize's search box is positional: it fixes the search dimension.
     assert "goal" in inspect.signature(pyphi.optimize).parameters
     assert "seed" not in inspect.signature(pyphi.sweep).parameters
@@ -264,10 +277,30 @@ def test_analyze_parallel_and_progress_do_not_change_the_result(forced_dispatch)
     [
         lambda s, p: pyphi.analyze(s, (1, 0, 0), compute="sia", parallel=p),
         lambda s, p: pyphi.analyze(s, (1, 0, 0), grains=True, parallel=p),
+        lambda s, p: pyphi.analyze_trajectory(s, [(1, 0, 0)], parallel=p),
         lambda s, p: pyphi.sweep(s, states=[(1, 0, 0)], parallel=p),
+        lambda s, p: pyphi.landscape_section(lambda _: s, (1, 0, 0), [0.5], parallel=p),
+        lambda _, p: pyphi.phi_posterior(
+            pyphi.estimate_substrate(
+                (np.zeros((2, 3), dtype=int), np.zeros((2, 3), dtype=int)),
+                regime="perturbational",
+            ),
+            (1, 0, 0),
+            n_samples=1,
+            seed=0,
+            parallel=p,
+        ),
         lambda s, p: s.complexes((1, 0, 0), parallel=p),
     ],
-    ids=["analyze", "grains", "sweep", "complexes"],
+    ids=[
+        "analyze",
+        "grains",
+        "trajectory",
+        "sweep",
+        "landscape",
+        "phi_posterior",
+        "complexes",
+    ],
 )
 def test_parallel_must_be_a_bool(run, value):
     with pytest.raises(TypeError, match="parallel must be True, False or None"):
@@ -280,14 +313,36 @@ def test_parallel_must_be_a_bool(run, value):
     [
         lambda s, p: pyphi.analyze(s, (1, 0, 0), compute="sia", progress=p),
         lambda s, p: pyphi.analyze(s, (1, 0, 0), grains=True, progress=p),
+        lambda s, p: pyphi.analyze_trajectory(s, [(1, 0, 0)], progress=p),
         lambda s, p: pyphi.sweep(s, states=[(1, 0, 0)], progress=p),
+        lambda s, p: pyphi.landscape_section(lambda _: s, (1, 0, 0), [0.5], progress=p),
+        lambda _, p: pyphi.phi_posterior(
+            pyphi.estimate_substrate(
+                (np.zeros((2, 3), dtype=int), np.zeros((2, 3), dtype=int)),
+                regime="perturbational",
+            ),
+            (1, 0, 0),
+            n_samples=1,
+            seed=0,
+            progress=p,
+        ),
         lambda s, p: s.complexes((1, 0, 0), progress=p),
         lambda s, p: pyphi.System(s, (1, 0, 0)).sia(progress=p),
         lambda s, p: pyphi.optimize(
             lambda _: s, (1, 0, 0), [(0, 1)], seed=0, maxiter=1, popsize=2, progress=p
         ),
     ],
-    ids=["analyze", "grains", "sweep", "complexes", "System.sia", "optimize"],
+    ids=[
+        "analyze",
+        "grains",
+        "trajectory",
+        "sweep",
+        "landscape",
+        "phi_posterior",
+        "complexes",
+        "System.sia",
+        "optimize",
+    ],
 )
 def test_progress_must_be_a_bool(run, value):
     with pytest.raises(TypeError, match="progress must be True, False or None"):

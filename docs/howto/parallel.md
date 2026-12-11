@@ -23,14 +23,17 @@ import pyphi
 pyphi.config.progress_bars = False
 ```
 
-## The global gate
+## The global switch
 
-`pyphi.config.parallel` is the master gate for parallelism. It is necessary
-but not sufficient: when it is `False` (the default), everything runs
-sequentially no matter what else is configured — and setting it to `True` by
-itself parallelizes nothing, because each level of the computation also has
-its own switch (see the per-level options below). The gate only ever forces
-things *off*.
+`pyphi.config.parallel` is the master switch for parallelism. When it is
+`False` (the default), everything runs sequentially no matter what else is
+configured. Setting it to `True` enables parallel execution uniformly across
+workflows (`sweep`, `optimize`, `analyze_trajectory`, `landscape_section`,
+`phi_posterior`) and across the five recommended computation levels
+(`partitions`, `purviews`, `distinctions`, `complexes`, `macro_systems`),
+while leaving `mechanism_partitions` and `relations` off unless explicitly
+enabled. Workers automatically run with nested parallelism disabled, so
+outer levels never oversubscribe CPU cores.
 
 It is in the infrastructure layer of the configuration, so it can also be
 read and written through its full path:
@@ -78,8 +81,10 @@ in parallel at the levels a single analysis benefits from (the
 system-partition search, each mechanism's purview search, and the
 distinctions), and switches every other level off; `parallel=False` runs
 it sequentially; `None`, the default, follows the configuration. `sweep`,
-`optimize` and `Substrate.complexes` take the same argument and parallelize
-over their cells, candidate substrates and candidate systems.
+`analyze_trajectory`, `optimize`, `landscape_section`, `phi_posterior`, and
+`Substrate.complexes` take the same argument and parallelize over their
+cells, states, candidate substrates, parameter points, posterior draws, and
+candidate systems.
 
 ```{code-cell} python
 substrate = pyphi.examples.iit4_2023_fig1a_substrate()
@@ -89,20 +94,13 @@ analysis = pyphi.analyze(substrate, state, parallel=True)
 round(float(analysis.sia.phi), 6)
 ```
 
-For finer control, such as one level only or a different chunk size, use
-the `override` context manager. It runs one computation in parallel without
-leaving the global configuration changed. Everything
-inside the `with` block sees the overridden settings; outside, the previous
-values are restored. Two things must be switched on: the global gate, and
-the specific level (here, the system-partition search):
+For scoped control across multiple calls, or to tune worker counts and
+per-level options without leaving the global configuration changed, use the
+`override` context manager. Everything inside the `with` block sees the
+overridden settings; outside, the previous values are restored:
 
 ```{code-cell} python
-opts = dict(pyphi.config.infrastructure.parallel_partition_evaluation)
-opts["parallel"] = True
-
-with pyphi.config.override(
-    parallel=True, parallel_partition_evaluation=opts, parallel_workers=2
-):
+with pyphi.config.override(parallel=True, parallel_workers=2):
     analysis = pyphi.analyze(substrate, state)
 
 round(float(analysis.sia.phi), 6)
@@ -144,31 +142,28 @@ The keys mean:
 
 The available levels are:
 
-| Config option | Parallelizes over |
-| --- | --- |
-| `parallel_complex_evaluation` | Candidate systems (complexes) within a substrate |
-| `parallel_distinction_evaluation` | Distinctions within a cause-effect structure |
-| `parallel_partition_evaluation` | System partitions when searching for the minimum partition |
-| `parallel_purview_evaluation` | Candidate purviews for a mechanism |
-| `parallel_mechanism_partition_evaluation` | Partitions of a single mechanism |
-| `parallel_relation_evaluation` | Relations between distinctions |
-| `parallel_macro_system_evaluation` | Macro (coarse-grained) systems |
+| Config option | Parallelizes over | Default `parallel` |
+| --- | --- | --- |
+| `parallel_complex_evaluation` | Candidate systems (complexes) within a substrate | `True` |
+| `parallel_distinction_evaluation` | Distinctions within a cause-effect structure | `True` |
+| `parallel_partition_evaluation` | System partitions when searching for the minimum partition | `True` |
+| `parallel_purview_evaluation` | Candidate purviews for a mechanism | `True` |
+| `parallel_macro_system_evaluation` | Macro (coarse-grained) systems | `True` |
+| `parallel_mechanism_partition_evaluation` | Partitions of a single mechanism | `False` |
+| `parallel_relation_evaluation` | Relations between distinctions | `False` |
 
-To tune one level, assign a new dictionary. A common pattern is to read the
-current value, change one key, and write it back:
+To tune one level, assign a partial dictionary — omitted keys keep their
+defaults:
 
 ```{code-cell} python
-opts = dict(pyphi.config.infrastructure.parallel_distinction_evaluation)
-opts["parallel"] = True
-opts["sequential_threshold"] = 32
-pyphi.config.parallel_distinction_evaluation = opts
+pyphi.config.parallel_distinction_evaluation = {"sequential_threshold": 32}
 dict(pyphi.config.infrastructure.parallel_distinction_evaluation)
 ```
 
 ```{code-cell} python
-# Restore the default (parallel off, threshold 64)
+# Restore the default (parallel on when master switch is on, threshold 64)
 pyphi.config.parallel_distinction_evaluation = {
-    "parallel": False,
+    "parallel": True,
     "sequential_threshold": 64,
     "chunksize": 256,
     "progress": True,

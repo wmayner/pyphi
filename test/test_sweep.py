@@ -97,6 +97,39 @@ def test_parallel_equals_sequential():
     assert len(par.skipped) == len(seq.skipped) == 2
 
 
+def test_sweep_on_unreachable_overrides_default():
+    import pytest
+
+    from pyphi import exceptions
+
+    substrate = examples.basic_substrate()
+    # Explicit state list normally raises on unreachable (0, 1, 0); on_unreachable="skip" skips it.
+    with config.override(**presets.iit4_2026, progress_bars=False):
+        with pytest.raises(exceptions.StateUnreachableError):
+            sweep(substrate, states=[(0, 1, 0), (1, 0, 0)])
+        skipped = sweep(substrate, states=[(0, 1, 0), (1, 0, 0)], on_unreachable="skip")
+        assert len(skipped.df) == 1
+        assert len(skipped.skipped) == 1
+        # Enumerated "all" normally skips; on_unreachable="raise" fails loud.
+        with pytest.raises(exceptions.StateUnreachableError):
+            sweep(substrate, states="all", on_unreachable="raise")
+        with pytest.raises(ValueError, match="on_unreachable"):
+            sweep(substrate, states=[(1, 0, 0)], on_unreachable="ignore")
+
+
+def test_sweep_parallel_false_overrides_global_parallel():
+    substrate = examples.basic_substrate()
+    seen: list[bool] = []
+
+    def probe(system):
+        seen.append(config.infrastructure.parallel)
+        return system.sia()
+
+    with config.override(**presets.iit4_2026, parallel=True, progress_bars=False):
+        sweep(substrate, states=[(1, 0, 0)], compute=probe, parallel=False)
+    assert seen == [False]
+
+
 def test_sweep_unknown_compute_string_raises_valueerror():
     """A compute-string typo must raise, not crash opaquely in the cell."""
     import pytest

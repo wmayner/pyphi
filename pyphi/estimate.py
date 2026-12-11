@@ -63,6 +63,10 @@ from .analysis import analyze
 from .conf import config
 from .conf import fallback
 from .conf import presets
+from .conf._helpers import ON_UNREACHABLE_MODES
+from .conf._helpers import check_on_unreachable
+from .conf._helpers import check_parallel_flag
+from .conf._helpers import check_progress_flag
 from .conf.snapshot import ConfigSnapshot
 from .display import Description
 from .display import Displayable
@@ -79,7 +83,7 @@ from .substrate import maximal_complex
 REGIMES = ("perturbational", "observational")
 
 #: What :func:`phi_posterior` does with a draw in which the state is unreachable.
-ON_UNREACHABLE = ("record", "raise")
+ON_UNREACHABLE = ON_UNREACHABLE_MODES
 
 
 def _labels(labels: Sequence[str] | None) -> tuple[str, ...] | None:
@@ -1279,6 +1283,38 @@ def _selection_margins(sia: Any) -> dict[str, float | None]:
     }
 
 
+def _eval_posterior_draw(
+    sample: Substrate,
+    *,
+    state: tuple[int, ...],
+    units: tuple[int, ...] | None,
+    screened: bool,
+    on_unreachable: str,
+) -> tuple[float, tuple[int, ...] | None, float | None]:
+    """Evaluate one posterior draw: its φₛ and (unless screened) maximal complex."""
+    try:
+        sia = analyze(sample, state, subset=units, compute="sia")
+        phi = float(sia.phi)
+    except exceptions.StateUnreachableError:
+        if on_unreachable == "raise":
+            raise
+        phi = math.nan
+    if screened:
+        return phi, None, None
+    try:
+        complex_ = maximal_complex(sample, state)
+        return (
+            phi,
+            tuple(int(i) for i in complex_.node_indices),
+            float(complex_.phi) if complex_ else 0.0,
+        )
+    except exceptions.StateUnreachableError:
+        # No candidate system is reachable in this draw.
+        if on_unreachable == "raise":
+            raise
+        return phi, (), 0.0
+
+
 def phi_posterior(
     posterior: SubstratePosterior,
     state: tuple[int, ...],
@@ -1288,7 +1324,8 @@ def phi_posterior(
     subset: Sequence[int] | None = None,
     formalism: str | None = None,
     screen_margin: float | None = None,
-    on_unreachable: str = "record",
+    on_unreachable: str = "skip",
+    parallel: bool | None = None,
     progress: bool | None = None,
 ) -> PhiPosterior:
     """Propagate a substrate posterior through the SIA by Monte Carlo.
@@ -1331,11 +1368,17 @@ def phi_posterior(
         within the winner does not contest which units win. The per-draw
         SIA (and hence every φₛ sample) is always computed in full, and
         the draw stream is identical to the unscreened run.
-    on_unreachable : {"record", "raise"}, optional
+    on_unreachable : {"skip", "raise"}, optional
         What to do with a draw in which the analyzed state is unreachable.
-        ``"record"`` (default) stores ``nan`` as that draw's φₛ and goes
-        on; ``"raise"`` lets the
-        :class:`~pyphi.exceptions.StateUnreachableError` end the call.
+        ``"skip"`` (default) skips evaluating that draw, stores ``nan`` as
+        its φₛ (counted in :attr:`PhiPosterior.p_unreachable`), and goes on;
+        ``"raise"`` lets :class:`~pyphi.exceptions.StateUnreachableError`
+        end the call.
+    parallel : bool or None, optional
+        Evaluate draws in parallel; ``None`` (default) follows
+        ``config.infrastructure.parallel``. Draws are sampled from the same
+        seeded generator regardless, so parallel and sequential runs return
+        identical samples.
     progress : bool or None, optional
         Show a progress bar over the draws; ``None`` (default) follows
         ``config.infrastructure.progress_bars``.
@@ -1348,8 +1391,9 @@ def phi_posterior(
     Raises
     ------
     TypeError
-        If ``n_samples`` or ``seed`` is not an integer, or ``screen_margin``
-        is not a number.
+        If ``n_samples`` or ``seed`` is not an integer, ``screen_margin``
+        is not a number, or ``parallel`` / ``progress`` is not a bool or
+        ``None``.
     ValueError
         If ``n_samples`` is less than 1, ``seed`` or ``screen_margin`` is
         negative, or ``on_unreachable`` is not a known option.
@@ -1389,10 +1433,10 @@ def phi_posterior(
     state = tuple(int(unit) for unit in state)
     if screen_margin is not None:
         screen_margin = _as_threshold("screen_margin", screen_margin)
-    if on_unreachable not in ON_UNREACHABLE:
-        raise ValueError(
-            f"on_unreachable must be one of {ON_UNREACHABLE}, got {on_unreachable!r}"
-        )
+    on_unreachable_mode = check_on_unreachable(on_unreachable)
+    assert on_unreachable_mode is not None
+    parallel_flag = check_parallel_flag(parallel)
+    progress_flag = check_progress_flag(progress)
     with presets.use(formalism):
         return _phi_posterior(
             posterior,
@@ -1401,8 +1445,9 @@ def phi_posterior(
             seed,
             subset,
             screen_margin,
-            on_unreachable,
-            progress,
+            on_unreachable_mode,
+            parallel_flag,
+            progress_flag,
         )
 
 
@@ -1414,10 +1459,17 @@ def _phi_posterior(
     subset: Sequence[int] | None,
     screen_margin: float | None,
     on_unreachable: str,
+    parallel: bool | None,
     progress: bool | None,
 ) -> PhiPosterior:
     """Propagate a substrate posterior under the active configuration."""
+    from functools import partial
+
     start = time.perf_counter()
+    caller_config = config.snapshot()
+    use_parallel = fallback(parallel, config.infrastructure.parallel)
+    show_progress = fallback(progress, config.infrastructure.progress_bars)
+
     mean = posterior.mean_substrate()
     units: tuple[int, ...] | None = None
     if subset is not None:
@@ -1425,76 +1477,93 @@ def _phi_posterior(
 
     # The candidate system at the posterior mean: its selection margins show
     # whether the draws surround a tie, where φₛ can be discontinuous.
-    try:
-        mean_margins = _selection_margins(
-            analyze(mean, state, subset=units, compute="sia")
-        )
-    except exceptions.StateUnreachableError:
-        mean_margins = None
+    with config.override(parallel=False, progress_bars=False):
+        try:
+            mean_margins = _selection_margins(
+                analyze(mean, state, subset=units, compute="sia")
+            )
+        except exceptions.StateUnreachableError:
+            mean_margins = None
 
-    screened = False
-    reference_margins = None
-    reference_complex: tuple[int, ...] | None = None
-    if screen_margin is not None:
-        reference = maximal_complex(mean, state)
-        reference_complex = tuple(int(i) for i in reference.node_indices)
-        reference_margins = _selection_margins(reference.sia)
-        # The identity the screen relies on is *which candidate system* is
-        # the maximal complex, so the gate must also cover that selection:
-        # the φ_s gap between the top two irreducible candidates (overlapping
-        # candidates included — any of them coming within the threshold of
-        # the winner contests the identity). A lone candidate competes with
-        # there being no complex, so its margin is its own φ_s.
-        # numerics: exact — reported margin (caller-owned raw threshold).
-        candidate_phis = sorted(
-            (float(sia.phi) for sia in irreducible_sias(mean, state)), reverse=True
-        )
-        runner_up = candidate_phis[1] if len(candidate_phis) > 1 else 0.0
-        reference_margins["complex"] = (
-            max(0.0, candidate_phis[0] - runner_up) if candidate_phis else None
-        )
-        # Only the complex-identity margin gates the screen: the object
-        # relied on is the winning unit set, and internal ties within the
-        # winner (a tied MIP or specified state) do not contest which
-        # units win. The winner's own margins are recorded for audit.
-        # The margin must exceed the threshold beyond the numerical
-        # tolerance: two candidates with equal φ_s can differ by rounding,
-        # and that difference must not clear a threshold of zero.
-        complex_margin = reference_margins["complex"]
-        screened = (
-            bool(reference)
-            and complex_margin is not None
-            and numerics.lt(screen_margin, complex_margin)
-        )
+        screened = False
+        reference_margins = None
+        reference_complex: tuple[int, ...] | None = None
+        if screen_margin is not None:
+            reference = maximal_complex(mean, state)
+            reference_complex = tuple(int(i) for i in reference.node_indices)
+            reference_margins = _selection_margins(reference.sia)
+            # The identity the screen relies on is *which candidate system* is
+            # the maximal complex, so the gate must also cover that selection:
+            # the φ_s gap between the top two irreducible candidates (overlapping
+            # candidates included — any of them coming within the threshold of
+            # the winner contests the identity). A lone candidate competes with
+            # there being no complex, so its margin is its own φ_s.
+            # numerics: exact — reported margin (caller-owned raw threshold).
+            candidate_phis = sorted(
+                (float(sia.phi) for sia in irreducible_sias(mean, state)), reverse=True
+            )
+            runner_up = candidate_phis[1] if len(candidate_phis) > 1 else 0.0
+            reference_margins["complex"] = (
+                max(0.0, candidate_phis[0] - runner_up) if candidate_phis else None
+            )
+            # Only the complex-identity margin gates the screen: the object
+            # relied on is the winning unit set, and internal ties within the
+            # winner (a tied MIP or specified state) do not contest which
+            # units win. The winner's own margins are recorded for audit.
+            # The margin must exceed the threshold beyond the numerical
+            # tolerance: two candidates with equal φ_s can differ by rounding,
+            # and that difference must not clear a threshold of zero.
+            complex_margin = reference_margins["complex"]
+            screened = (
+                bool(reference)
+                and complex_margin is not None
+                and numerics.lt(screen_margin, complex_margin)
+            )
 
     rng = np.random.default_rng(seed)
-    draws = range(n_samples)
-    if fallback(progress, config.infrastructure.progress_bars):
-        draws = tqdm(draws, desc="Sampling φₛ posterior")
-    phis = []
-    complexes = []
-    complex_phis = []
-    for _ in draws:
-        sample = posterior.sample(rng=rng)
-        try:
-            sia = analyze(sample, state, subset=units, compute="sia")
-            phis.append(float(sia.phi))
-        except exceptions.StateUnreachableError:
-            if on_unreachable == "raise":
-                raise
-            phis.append(math.nan)
-        if screened:
-            continue
-        try:
-            complex_ = maximal_complex(sample, state)
-            complexes.append(tuple(int(i) for i in complex_.node_indices))
-            complex_phis.append(float(complex_.phi) if complex_ else 0.0)
-        except exceptions.StateUnreachableError:
-            # No candidate system is reachable in this draw.
-            if on_unreachable == "raise":
-                raise
-            complexes.append(())
-            complex_phis.append(0.0)
+    if use_parallel:
+        from pyphi.parallel import map_reduce
+
+        # Sample in parent with the exact seeded RNG stream so parallel and
+        # sequential runs evaluate the identical sequence of substrates.
+        drawn = [posterior.sample(rng=rng) for _ in range(n_samples)]
+        worker = partial(
+            _eval_posterior_draw,
+            state=state,
+            units=units,
+            screened=screened,
+            on_unreachable=on_unreachable,
+        )
+        with config.override(parallel=False, progress_bars=False):
+            outcomes = map_reduce(
+                worker,
+                drawn,
+                parallel=True,
+                ordered=True,
+                reduce_func=list,
+                progress=show_progress,
+                desc="Sampling φₛ posterior",
+                chunksize=1,
+            )
+    else:
+        draws = range(n_samples)
+        if show_progress:
+            draws = tqdm(draws, desc="Sampling φₛ posterior")
+        with config.override(parallel=False, progress_bars=False):
+            outcomes = [
+                _eval_posterior_draw(
+                    posterior.sample(rng=rng),
+                    state=state,
+                    units=units,
+                    screened=screened,
+                    on_unreachable=on_unreachable,
+                )
+                for _ in draws
+            ]
+
+    phis = [phi for phi, _, _ in outcomes]
+    complexes = [] if screened else [c for _, c, _ in outcomes if c is not None]
+    complex_phis = [] if screened else [cp for _, _, cp in outcomes if cp is not None]
     return PhiPosterior(
         samples=np.array(phis, dtype=np.float64),
         complex_samples=tuple(complexes),
@@ -1516,7 +1585,7 @@ def _phi_posterior(
         ),
         reference_complex=reference_complex,
         mean_margins=mean_margins,
-        config=config.snapshot(),
+        config=caller_config,
     )
 
 

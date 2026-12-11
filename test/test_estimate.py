@@ -741,8 +741,74 @@ def test_unreachable_draw_can_still_end_the_call(small_prior_posterior):
         )
     with pytest.raises(ValueError, match="on_unreachable"):
         phi_posterior(
-            small_prior_posterior, (0, 1, 0), n_samples=2, seed=0, on_unreachable="skip"
+            small_prior_posterior,
+            (0, 1, 0),
+            n_samples=2,
+            seed=0,
+            on_unreachable="ignore",
         )
+
+
+def test_phi_posterior_parallel_matches_sequential(
+    grid3_posterior, small_prior_posterior
+):
+    with pyphi.config.override(**presets.iit4_2026, progress_bars=False):
+        seq = phi_posterior(
+            grid3_posterior, (0, 0, 0), n_samples=8, seed=7, parallel=False
+        )
+        par = phi_posterior(
+            grid3_posterior, (0, 0, 0), n_samples=8, seed=7, parallel=True
+        )
+        assert par == seq
+
+        # Screened mode matches bit-for-bit too.
+        seq_scr = phi_posterior(
+            grid3_posterior,
+            (0, 0, 0),
+            n_samples=8,
+            seed=7,
+            screen_margin=0.0,
+            parallel=False,
+        )
+        par_scr = phi_posterior(
+            grid3_posterior,
+            (0, 0, 0),
+            n_samples=8,
+            seed=7,
+            screen_margin=0.0,
+            parallel=True,
+        )
+        assert par_scr == seq_scr
+
+        # Unreachable draws under on_unreachable="skip" match bit-for-bit in parallel.
+        seq_unr = phi_posterior(
+            small_prior_posterior,
+            (0, 1, 0),
+            n_samples=12,
+            seed=0,
+            on_unreachable="skip",
+            parallel=False,
+        )
+        par_unr = phi_posterior(
+            small_prior_posterior,
+            (0, 1, 0),
+            n_samples=12,
+            seed=0,
+            on_unreachable="skip",
+            parallel=True,
+        )
+        assert par_unr == seq_unr
+
+        # on_unreachable="raise" also propagates under parallel=True.
+        with pytest.raises(exceptions.StateUnreachableError):
+            phi_posterior(
+                small_prior_posterior,
+                (0, 1, 0),
+                n_samples=40,
+                seed=0,
+                on_unreachable="raise",
+                parallel=True,
+            )
 
 
 def test_reachable_draws_are_unchanged_by_recording(grid3_posterior):

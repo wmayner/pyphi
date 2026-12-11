@@ -20,8 +20,6 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import field
-from dataclasses import fields
-from typing import Any
 
 from pyphi.conf._helpers import read_only
 from pyphi.conf._helpers import yaml_repr
@@ -322,24 +320,3 @@ class FormalismConfig:
                 f"actual_causation must be ActualCausationConfig; "
                 f"got {type(self.actual_causation).__name__}"
             )
-
-    def as_kwargs(self) -> dict[str, Any]:
-        """Return a flat dict of leaf-field name to value for ``override(**...)``.
-
-        Field names that collide between the IIT and AC sub-namespaces
-        (e.g. ``version``, ``mechanism_partition_scheme``) are excluded —
-        flat overrides on those names are ambiguous. To round-trip a
-        colliding-name change, set the sub-namespace wholesale via
-        ``replace(formalism, iit=...)`` or ``config.iit = ...``.
-        """
-        from pyphi.conf._field_routing import colliding_formalism_fields
-
-        excluded = colliding_formalism_fields()
-        out: dict[str, Any] = {}
-        for sub_name in ("iit", "actual_causation"):
-            sub_layer = getattr(self, sub_name)
-            for f in fields(sub_layer):
-                if f.name in excluded:
-                    continue
-                out[f.name] = getattr(sub_layer, f.name)
-        return out

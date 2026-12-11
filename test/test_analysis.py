@@ -103,7 +103,7 @@ def test_unreachable_steps_keep_their_time_positions():
     with pytest.raises(StateUnreachableError):
         analyze_trajectory(sub, path, parallel=False)
     with IIT_4_CONFIG:
-        result = analyze_trajectory(sub, path, unreachable="skip", parallel=False)
+        result = analyze_trajectory(sub, path, on_unreachable="skip", parallel=False)
         frame = result.to_pandas()
         assert (
             result.summary().loc["mean", "phi"] == analyze(sub, good, compute="sia").phi
@@ -113,7 +113,9 @@ def test_unreachable_steps_keep_their_time_positions():
     assert list(frame.phi.isna()) == [True, False, True]
     assert list(result.unique_results) == [good]
     with IIT_4_CONFIG:
-        skipped = analyze_trajectory(sub, [bad, bad], unreachable="skip", compute="ces")
+        skipped = analyze_trajectory(
+            sub, [bad, bad], on_unreachable="skip", compute="ces"
+        )
     assert skipped.to_pandas()[["phi", "big_phi"]].isna().to_numpy().all()
     assert skipped.summary().loc["count", "phi"] == 0
 
@@ -125,7 +127,7 @@ def test_empty_trajectory():
 
 @pytest.mark.parametrize(
     "options",
-    [{"unreachable": "omit"}, {"compute": "unknown"}, {"formalism": "unknown"}],
+    [{"on_unreachable": "omit"}, {"compute": "unknown"}, {"formalism": "unknown"}],
 )
 def test_invalid_trajectory_options(options):
     with pytest.raises(ValueError):

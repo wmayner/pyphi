@@ -134,6 +134,43 @@ PARALLEL_LEVELS = {
     "macro_systems": "parallel_macro_system_evaluation",
 }
 ANALYSIS_PARALLEL_LEVELS = ("partitions", "purviews", "distinctions")
+DEFAULT_PARALLEL_LEVELS = (
+    "partitions",
+    "purviews",
+    "distinctions",
+    "complexes",
+    "macro_systems",
+)
+
+ON_UNREACHABLE_MODES = ("skip", "raise")
+
+
+def check_on_unreachable(value: Any, *, allow_none: bool = False) -> str | None:
+    """Validate an ``on_unreachable=`` policy across workflow entry points.
+
+    Parameters
+    ----------
+    value : str or None
+        ``"skip"``, ``"raise"``, or (when ``allow_none`` is ``True``) ``None``.
+    allow_none : bool, optional
+        Whether ``None`` is accepted to mean the caller's context-dependent
+        default (e.g. :func:`pyphi.sweep`).
+
+    Raises
+    ------
+    ValueError
+        If ``value`` is not a recognized mode.
+    """
+    if value is None and allow_none:
+        return None
+    if isinstance(value, str) and value in ON_UNREACHABLE_MODES:
+        return value
+    expected = (
+        f"one of {ON_UNREACHABLE_MODES} or None"
+        if allow_none
+        else f"one of {ON_UNREACHABLE_MODES}"
+    )
+    raise ValueError(f"on_unreachable must be {expected}; got {value!r}")
 
 
 def _check_flag(name: str, value: Any) -> bool | None:
@@ -168,6 +205,8 @@ def check_progress_flag(progress: Any) -> bool | None:
 
 def parallel_overrides(
     parallel: bool | list[str] | tuple[str, ...] | None,
+    *,
+    default_levels: tuple[str, ...] = ANALYSIS_PARALLEL_LEVELS,
 ) -> dict[str, Any]:
     """Build ``config.override`` values that run one analysis in parallel.
 
@@ -175,10 +214,12 @@ def parallel_overrides(
     ----------
     parallel : bool, list or tuple of str, or None
         ``None`` changes nothing. ``False`` closes the global gate, so every
-        level runs sequentially. ``True`` opens the gate and switches on the
-        levels a single analysis uses (:data:`ANALYSIS_PARALLEL_LEVELS`); a
+        level runs sequentially. ``True`` opens the gate and switches on
+        ``default_levels`` (:data:`ANALYSIS_PARALLEL_LEVELS` by default); a
         list or tuple of names from :data:`PARALLEL_LEVELS` switches on those
         levels instead. Either way every other level is switched off.
+    default_levels : tuple of str, optional
+        Levels enabled when ``parallel=True``.
 
     Returns
     -------
@@ -202,7 +243,7 @@ def parallel_overrides(
             return {}
         if parallel is False:
             return {"parallel": False}
-        enabled = ANALYSIS_PARALLEL_LEVELS
+        enabled = default_levels
     unknown = [name for name in enabled if name not in PARALLEL_LEVELS]
     if unknown:
         raise ValueError(
@@ -264,8 +305,11 @@ def reject_unknown_kwargs(
 
 __all__ = [
     "ANALYSIS_PARALLEL_LEVELS",
+    "DEFAULT_PARALLEL_LEVELS",
+    "ON_UNREACHABLE_MODES",
     "PARALLEL_KWARGS",
     "PARALLEL_LEVELS",
+    "check_on_unreachable",
     "check_parallel_flag",
     "check_progress_flag",
     "fallback",

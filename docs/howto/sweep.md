@@ -49,10 +49,12 @@ margins (`partition_margin`, `cause_state_margin`, `effect_state_margin`,
 `effectively_tied` — see {doc}`Control tie-breaking <tie-breaking>`).
 
 States that cannot be reached from any previous state have no defined
-repertoire, so they cannot be analyzed. When you enumerate an axis with
-`"all"`, those cells are dropped rather than raised, and the dropped cells
-are recorded on the result. Our probabilistic substrate reaches every state,
-so nothing was dropped here:
+repertoire, so they cannot be analyzed. By default (`on_unreachable=None`),
+those cells are skipped when you enumerate an axis with `"all"` and raise
+`StateUnreachableError` when every axis is given explicitly; pass
+`on_unreachable="skip"` or `on_unreachable="raise"` to override either way.
+Skipped cells are recorded on the result. Our probabilistic substrate reaches
+every state, so nothing was dropped here:
 
 ```{code-cell} python
 result.skipped

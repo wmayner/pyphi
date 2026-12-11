@@ -100,6 +100,9 @@ from pyphi import numerics
 from pyphi._progress import tqdm
 from pyphi.conf import config
 from pyphi.conf import fallback
+from pyphi.conf._helpers import check_on_unreachable
+from pyphi.conf._helpers import check_parallel_flag
+from pyphi.conf._helpers import check_progress_flag
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -492,6 +495,24 @@ def _eval_point(
     return _analyze(builder(float(theta)), state, subset, formalism)
 
 
+def _eval_point_worker(
+    theta: float,
+    *,
+    builder: Callable[[float], Any],
+    state: tuple[int, ...],
+    subset: Sequence[int] | None,
+    formalism: str | None,
+    skip: bool,
+) -> tuple[dict[str, Any], Any] | None:
+    """Module-level worker for :func:`landscape_section`."""
+    try:
+        return _eval_point(builder, theta, state, subset, formalism)
+    except _UNREACHABLE:
+        if skip:
+            return None
+        raise
+
+
 def _selection_identity(row: dict[str, Any]) -> tuple[Any, ...]:
     return (
         row["partition"],
@@ -626,6 +647,8 @@ def landscape_section(
     *,
     subset: Sequence[int] | None = None,
     formalism: str | None = None,
+    on_unreachable: str = "skip",
+    parallel: bool | None = None,
     progress: bool | None = None,
 ) -> LandscapeSection:
     """Evaluate the system irreducibility analysis along a parameter grid.
@@ -646,6 +669,15 @@ def landscape_section(
         Leave unset to compute IIT under the active configuration. Pass an
         earlier version's name only to reproduce published results; it
         applies to these evaluations only, as in :func:`pyphi.analyze`.
+    on_unreachable : {"skip", "raise"}, optional
+        What to do with a grid point whose state is dynamically unreachable.
+        ``"skip"`` (default) skips the point and records its θ on
+        :attr:`LandscapeSection.skipped`; ``"raise"`` lets
+        :class:`~pyphi.exceptions.StateUnreachableError` end the call.
+    parallel : bool or None, optional
+        Evaluate grid points in parallel; ``None`` (default) follows
+        ``config.infrastructure.parallel``. Requires ``builder`` to be
+        picklable under the process backend (:func:`weight_axis` is).
     progress : bool, optional
         Show a progress bar; defaults to
         ``config.infrastructure.progress_bars``.
@@ -657,45 +689,82 @@ def landscape_section(
     Raises
     ------
     ValueError
-        If ``grid`` is empty.
+        If ``grid`` is empty or ``on_unreachable`` is unknown.
 
     Notes
     -----
-    Grid points whose state is dynamically unreachable are skipped and
-    recorded on :attr:`LandscapeSection.skipped` rather than raised — a
-    parameter grid is an enumeration, and reachability can change along
-    it. A reducible point (null analysis) is a row, not a skip:
-    reducibility is a real landscape value.
+    By default (``on_unreachable="skip"``), grid points whose state is
+    dynamically unreachable are skipped and recorded on
+    :attr:`LandscapeSection.skipped` rather than raised — a parameter grid
+    is an enumeration, and reachability can change along it. A reducible
+    point (null analysis) is a row, not a skip: reducibility is a real
+    landscape value.
 
-    Points are evaluated sequentially; each point is one full SIA. Every
-    point is evaluated with ``shortcircuit_sia=False``, whatever the active
-    configuration says, so the partition, the margins and the signed values
-    of a point with φₛ = 0 are those selected among all system partitions
-    and do not depend on the order of the units. With the early stop they
-    would be those of the first partition found with non-positive
-    integration. See the notes of :mod:`pyphi.landscape`.
+    Each point is one full SIA evaluated with ``shortcircuit_sia=False``,
+    whatever the active configuration says, so the partition, the margins
+    and the signed values of a point with φₛ = 0 are those selected among
+    all system partitions and do not depend on the order of the units. With
+    the early stop they would be those of the first partition found with
+    non-positive integration. See the notes of :mod:`pyphi.landscape`.
     """
-    # ponytail: sequential-only; if n >= 5 landscapes demand it, follow
-    # pyphi/sweeps.py's _run_cells_parallel pattern (module-level cell
-    # function, parallel=False inside workers).
+    on_unreachable_mode = check_on_unreachable(on_unreachable)
+    parallel_flag = check_parallel_flag(parallel)
+    progress_flag = check_progress_flag(progress)
     thetas = [float(theta) for theta in grid]
     if not thetas:
         raise ValueError("grid is empty")
-    show_progress = fallback(progress, config.infrastructure.progress_bars)
-    iterator = tqdm(
-        thetas, desc="Evaluating landscape section", disable=not show_progress
-    )
+    show_progress = fallback(progress_flag, config.infrastructure.progress_bars)
+    use_parallel = fallback(parallel_flag, config.infrastructure.parallel)
+    skip = on_unreachable_mode == "skip"
+
+    if use_parallel:
+        from pyphi.parallel import map_reduce
+
+        worker = functools.partial(
+            _eval_point_worker,
+            builder=builder,
+            state=state,
+            subset=subset,
+            formalism=formalism,
+            skip=skip,
+        )
+        with config.override(parallel=False):
+            outcomes = map_reduce(
+                worker,
+                thetas,
+                parallel=True,
+                ordered=True,
+                reduce_func=list,
+                progress=show_progress,
+                desc="Evaluating landscape section",
+                chunksize=1,
+            )
+    else:
+        iterator = tqdm(
+            thetas, desc="Evaluating landscape section", disable=not show_progress
+        )
+        with config.override(parallel=False):
+            outcomes = [
+                _eval_point_worker(
+                    theta,
+                    builder=builder,
+                    state=state,
+                    subset=subset,
+                    formalism=formalism,
+                    skip=skip,
+                )
+                for theta in iterator
+            ]
 
     kept_thetas: list[float] = []
     rows: list[dict[str, Any]] = []
     sias: list[Any] = []
     skipped: list[float] = []
-    for theta in iterator:
-        try:
-            row, sia = _eval_point(builder, theta, state, subset, formalism)
-        except _UNREACHABLE:
+    for theta, outcome in zip(thetas, outcomes, strict=True):
+        if outcome is None:
             skipped.append(theta)
             continue
+        row, sia = outcome
         kept_thetas.append(theta)
         rows.append(row)
         sias.append(sia)

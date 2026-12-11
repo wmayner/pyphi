@@ -347,17 +347,18 @@ def _eval_batch(
     generations.
     """
     if not parallel or len(thetas) <= 1:
-        return [
-            _eval_one(
-                theta,
-                builder=builder,
-                state=state,
-                subset=subset,
-                formalism=formalism,
-                quantity=quantity,
-            )
-            for theta in thetas
-        ]
+        with config.override(parallel=False):
+            return [
+                _eval_one(
+                    theta,
+                    builder=builder,
+                    state=state,
+                    subset=subset,
+                    formalism=formalism,
+                    quantity=quantity,
+                )
+                for theta in thetas
+            ]
 
     from functools import partial
 

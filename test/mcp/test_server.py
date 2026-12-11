@@ -243,8 +243,10 @@ def test_parallelization_topic_covers_the_gates():
         "configure_parallel",
     ):
         assert name in doc
-    # The global flag alone engages nothing — the most common mistake.
-    assert "not sufficient" in doc
+    # The master switch engages the default levels; fine-grained levels stay off.
+    assert "master switch" in doc
+    assert "mechanism_partitions" in doc
+    assert "relations" in doc
 
 
 def test_analyze_parallel_matches_sequential(basic_handle):
@@ -365,7 +367,16 @@ def test_configure_parallel_roundtrip():
         state = srv.configure_parallel(reset=True)
         assert state["parallel"] is False
         assert state["workers"] == -1
-        assert all(not level["parallel"] for level in state["levels"].values())
+        for name in (
+            "partitions",
+            "purviews",
+            "distinctions",
+            "complexes",
+            "macro_systems",
+        ):
+            assert state["levels"][name]["parallel"] is True
+        assert state["levels"]["mechanism_partitions"]["parallel"] is False
+        assert state["levels"]["relations"]["parallel"] is False
 
 
 def test_analyze_parallel_false_overrides_server_config(basic_handle):

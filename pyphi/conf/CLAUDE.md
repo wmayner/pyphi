@@ -84,9 +84,13 @@ documentation for it is the `pyphi/conf/__init__.py` module docstring and
 
 ## Performance & Parallelization (`config.infrastructure`)
 
-- **`parallel`**: Master gate for parallelization (default: false). Necessary
-  but not sufficient: `false` forces every level sequential; `true` only
-  permits levels whose own per-level `parallel` flag is also on.
+- **`parallel`**: Master switch for parallelization (default: false). `false`
+  forces every level and workflow sequential; `true` runs the enabled
+  per-level loops (`partitions`, `purviews`, `distinctions`, `complexes`, and
+  `macro_systems` default to `parallel: true`; `mechanism_partitions` and
+  `relations` default to `parallel: false`) and workflows (`sweep`, `optimize`,
+  `analyze_trajectory`, `landscape_section`, `phi_posterior`) in parallel.
+  Workers always execute with nested parallelism disabled.
 - **`parallel_workers`**: CPU cores to use (default: -1 = all)
 - **`parallel_backend`**: `"local"` (loky process pool), `"thread"`, or
   `"auto"` (threads on free-threaded runtimes, else processes). `"process"`
@@ -94,11 +98,11 @@ documentation for it is the `pyphi/conf/__init__.py` module docstring and
 - **`parallel_*_evaluation`**: Fine-grained per-level dicts with keys
   `parallel` / `chunksize` / `sequential_threshold` / `progress`. A partial
   dict merges over that level's defaults (omitted keys keep their tuned
-  values); unknown keys are rejected.
+  values); unknown keys are rejected. Five levels default to `parallel: true`
   (`parallel_distinction_evaluation`, `parallel_complex_evaluation`,
   `parallel_partition_evaluation`, `parallel_purview_evaluation`,
-  `parallel_mechanism_partition_evaluation`, `parallel_relation_evaluation`,
-  `parallel_macro_system_evaluation`)
+  `parallel_macro_system_evaluation`) and two default to `parallel: false`
+  (`parallel_mechanism_partition_evaluation`, `parallel_relation_evaluation`).
 
 ## Caching (`config.infrastructure`)
 

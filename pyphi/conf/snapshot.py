@@ -26,8 +26,8 @@ class ConfigSnapshot:
     """Immutable snapshot of the three config layers at construction time.
 
     Result objects carry one of these so reproducibility is self-contained:
-    rerunning a saved result is
-    ``pyphi.config.override(**snap.as_overrides())``, which restores every
+    rerunning a saved result is ``pyphi.config.override(snap)`` (or
+    ``pyphi.config.override(**snap.as_overrides())``), which restores every
     field — including the formalism version and other fields whose bare
     names collide between the IIT and actual-causation sub-namespaces.
     """
@@ -79,8 +79,8 @@ class ConfigSnapshot:
         Infrastructure and numerics fields appear under their flat names;
         every formalism field appears under its qualified dotted path
         (``iit.version``, ``actual_causation.mechanism_partition_scheme``,
-        ...), so — unlike :meth:`as_kwargs` — fields whose bare names
-        collide between the two formalism sub-namespaces are included.
+        ...), so fields whose bare names collide between the two formalism
+        sub-namespaces are included. ``pyphi.config.override(snap)`` or
         ``pyphi.config.override(**snap.as_overrides())`` reproduces the
         snapshotted configuration exactly.
         """
@@ -119,30 +119,6 @@ class ConfigSnapshot:
             infrastructure=build(InfrastructureConfig, data.get("infrastructure", {})),
             numerics=build(NumericsConfig, data.get("numerics", {})),
         )
-
-    def as_kwargs(self) -> dict[str, Any]:
-        """Return the snapshot's non-colliding fields as a flat kwargs dict.
-
-        Field names that collide between the formalism's IIT and AC
-        sub-namespaces (e.g. ``version``, ``mechanism_partition_scheme``)
-        are excluded by :meth:`FormalismConfig.as_kwargs` — flat overrides
-        on those names are ambiguous and
-        :class:`pyphi.conf._global._GlobalConfig.__setattr__` rejects them.
-
-        Because the colliding fields are excluded, the flat form does NOT
-        reproduce a snapshot whose formalism differs from the ambient
-        default: ``pyphi.config.override(**snap.as_kwargs())`` leaves
-        ``version`` at the ambient value, and config validation rejects the
-        resulting mix (e.g. an IIT 3.0 snapshot's measures under the default
-        version). To reproduce a snapshot, use
-        ``pyphi.config.override(**snap.as_overrides())``.
-        """
-        result: dict[str, Any] = {}
-        for layer in (self.infrastructure, self.numerics):
-            for f in fields(layer):
-                result[f.name] = getattr(layer, f.name)
-        result.update(self.formalism.as_kwargs())
-        return result
 
 
 __all__ = [

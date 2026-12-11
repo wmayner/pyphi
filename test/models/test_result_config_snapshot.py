@@ -46,13 +46,14 @@ class TestSIASnapshot:
         result = sia(cs)
         assert result.config.formalism.iit.version == config.formalism.iit.version
 
-    def test_snapshot_as_kwargs_can_reproduce_override(self, cs):
+    def test_snapshot_override_reproduces_recorded_config(self, cs):
         with config.override(precision=11):
             result = sia(cs)
-        kwargs = result.config.as_kwargs()
-        assert kwargs["precision"] == 11
-        # Re-applying the snapshot's kwargs reproduces the recorded state.
-        with config.override(**kwargs):
+        overrides = result.config.as_overrides()
+        assert overrides["precision"] == 11
+        with config.override(**overrides):
+            assert config.numerics.precision == 11
+        with config.override(result.config):
             assert config.numerics.precision == 11
 
     def test_iit4_sia_recompute_under_recorded_snapshot_matches(self, cs):

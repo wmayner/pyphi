@@ -95,7 +95,10 @@ _GUARD_COUNT_BUDGET = 3_000_000
 
 
 def _parallel_overrides(
-    parallel: bool | list[str] | None, workers: int | None = None
+    parallel: bool | list[str] | None,
+    workers: int | None = None,
+    *,
+    default_levels: tuple[str, ...] | None = None,
 ) -> dict[str, Any]:
     """Build ``pyphi.config`` option values from tool-level parallel arguments.
 
@@ -105,7 +108,8 @@ def _parallel_overrides(
     ``workers`` is given); ``False`` closes the global gate, which forces
     every level sequential.
     """
-    overrides = parallel_overrides(parallel)
+    kwargs = {"default_levels": default_levels} if default_levels is not None else {}
+    overrides = parallel_overrides(parallel, **kwargs)
     if workers is not None:
         overrides["parallel_workers"] = workers
     return overrides
@@ -1450,11 +1454,11 @@ def configure_parallel(
     Parameters
     ----------
     enable : bool, optional
-        ``true`` opens the global gate and switches on ``levels`` (or the
-        recommended set — ``"partitions"``, ``"purviews"``,
-        ``"distinctions"`` — when ``levels`` is omitted), switching every
-        other level off. ``false`` closes the global gate, which disables all
-        parallelism regardless of the per-level flags.
+        ``true`` opens the global switch and enables ``levels`` (or PyPhi's
+        default levels — ``"partitions"``, ``"purviews"``, ``"distinctions"``,
+        ``"complexes"``, ``"macro_systems"`` — when ``levels`` is omitted),
+        switching every other level off. ``false`` closes the global switch,
+        which disables all parallelism regardless of the per-level flags.
     levels : list of str, optional
         The levels to switch on: ``"partitions"``, ``"purviews"``,
         ``"distinctions"``, ``"complexes"``, ``"mechanism_partitions"``,
@@ -1465,8 +1469,8 @@ def configure_parallel(
         Worker-process count (-1 = all cores). On its own, changes only the
         worker count.
     reset : bool
-        Restore every parallelization option to PyPhi's defaults (all
-        parallelism off), ignoring the other arguments.
+        Restore every parallelization option to PyPhi's defaults (global switch
+        off, recommended levels ready), ignoring the other arguments.
 
     Returns
     -------
@@ -1474,6 +1478,8 @@ def configure_parallel(
         The resulting configuration: the global gate, worker count, backend,
         and each level's flag and sequential threshold.
     """
+    from pyphi.conf._helpers import DEFAULT_PARALLEL_LEVELS
+
     if reset:
         defaults = InfrastructureConfig()
         pyphi.config.parallel = defaults.parallel
@@ -1489,7 +1495,9 @@ def configure_parallel(
             spec = levels
         else:
             spec = enable
-        overrides = _parallel_overrides(spec, workers)
+        overrides = _parallel_overrides(
+            spec, workers, default_levels=DEFAULT_PARALLEL_LEVELS
+        )
         before = pyphi.config.snapshot()
         try:
             for option, value in overrides.items():

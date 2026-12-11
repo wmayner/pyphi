@@ -166,18 +166,8 @@ class TestFormalismConfig:
         assert a.iit.mechanism_phi_measure == "GENERALIZED_INTRINSIC_DIFFERENCE"
         assert b.iit.mechanism_phi_measure == "EMD"
 
-    def test_as_kwargs_flattens_iit_and_ac_subnamespaces(self):
-        cfg = FormalismConfig(iit=IITConfig(mechanism_phi_measure="EMD"))
-        kw = cfg.as_kwargs()
-        assert kw["mechanism_phi_measure"] == "EMD"
-        assert kw["alpha_measure"] == "PMI"
-        assert kw["partitioned_repertoire_scheme"] == "PRODUCT"
-
-    def test_as_kwargs_excludes_colliding_fields(self):
-        cfg = FormalismConfig()
-        kw = cfg.as_kwargs()
-        for collider in colliding_formalism_fields():
-            assert collider not in kw
+    def test_has_no_as_kwargs(self):
+        assert not hasattr(FormalismConfig, "as_kwargs")
 
 
 class TestInfrastructureConfig:
@@ -206,6 +196,18 @@ class TestInfrastructureConfig:
             "chunksize",
             "progress",
         }
+        # Recommended levels default to parallel=True (gated by master switch);
+        # fine-grained levels remain False by default.
+        for name in (
+            "parallel_complex_evaluation",
+            "parallel_partition_evaluation",
+            "parallel_distinction_evaluation",
+            "parallel_purview_evaluation",
+            "parallel_macro_system_evaluation",
+        ):
+            assert getattr(cfg, name)["parallel"] is True, name
+        assert cfg.parallel_mechanism_partition_evaluation["parallel"] is False
+        assert cfg.parallel_relation_evaluation["parallel"] is False
 
     def test_partial_parallel_dict_merges_over_defaults(self):
         """A partial per-level dict must keep the tuned defaults for the keys
@@ -307,26 +309,23 @@ class TestConfigSnapshot:
         )
         assert a.diff(b) == {}
 
-    def test_as_kwargs_returns_flat_dict(self):
+    def test_as_overrides_and_override_snapshot_reproduce_all_fields(self):
+        assert not hasattr(ConfigSnapshot, "as_kwargs")
         snap = ConfigSnapshot(
-            formalism=FormalismConfig(iit=IITConfig(mechanism_phi_measure="EMD")),
+            formalism=FormalismConfig(
+                iit=IITConfig(version="IIT_3_0", mechanism_phi_measure="EMD")
+            ),
             infrastructure=InfrastructureConfig(parallel=True),
             numerics=NumericsConfig(precision=6),
         )
-        kw = snap.as_kwargs()
-        assert kw["mechanism_phi_measure"] == "EMD"
-        assert kw["parallel"] is True
-        assert kw["precision"] == 6
-
-    def test_as_kwargs_excludes_colliding_formalism_fields(self):
-        snap = ConfigSnapshot(
-            formalism=FormalismConfig(),
-            infrastructure=InfrastructureConfig(),
-            numerics=NumericsConfig(),
-        )
-        kw = snap.as_kwargs()
+        overrides = snap.as_overrides()
+        assert overrides["iit.version"] == "IIT_3_0"
+        assert overrides["iit.mechanism_phi_measure"] == "EMD"
+        assert overrides["parallel"] is True
+        assert overrides["precision"] == 6
         for collider in colliding_formalism_fields():
-            assert collider not in kw
+            assert f"iit.{collider}" in overrides
+            assert f"actual_causation.{collider}" in overrides
 
 
 class TestFieldRouting:
