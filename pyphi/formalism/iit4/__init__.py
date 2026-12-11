@@ -80,6 +80,7 @@ from pyphi.serializable import Serializable
 from pyphi.system import System
 
 from . import _system_mip
+from . import _upper_bound_mip
 
 _DEFER_PROVENANCE: ContextVar[bool] = ContextVar(
     "pyphi_iit4_defer_provenance", default=False
@@ -575,6 +576,8 @@ class SystemIrreducibilityAnalysis(
             )
         mip_rows = []
         mip_body: tuple[Any, ...] = ()
+        if self._is_upper_bound_search():
+            mip_rows.append(Row("Search", "UPPER_BOUND (heuristic)"))
         if self.partition is not None:
             mip_rows.append(Row("Partition", concise_partition(self.partition)))
             if self.partition.num_connections_cut():
@@ -684,6 +687,14 @@ class SystemIrreducibilityAnalysis(
                     detail=(("tied_selections", self.tied_selections),),
                 )
             )
+        if self._is_upper_bound_search():
+            findings.append(
+                Finding(
+                    kind="mip_search",
+                    label="MIP search",
+                    value="UPPER_BOUND (heuristic upper bound on normalized φ)",
+                )
+            )
         if self.cause is not None and self.effect is not None:
             findings.append(binding_direction_finding(self.cause.phi, self.effect.phi))
         if self._applies_requirement():
@@ -696,6 +707,13 @@ class SystemIrreducibilityAnalysis(
             if finding is not None:
                 findings.append(finding)
         return tuple(findings)
+
+    def _is_upper_bound_search(self) -> bool:
+        """Whether this result was computed with heuristic upper-bound MIP search."""
+        return (
+            self.config is not None
+            and self.config.formalism.iit.mip_search == "UPPER_BOUND"
+        )
 
     def _applies_requirement(self) -> bool:
         """Whether the result's own configuration applies the
@@ -1157,6 +1175,62 @@ def _apply_ii_cap(
     return sia
 
 
+def _make_fast_mip_finder(
+    system: System,
+    *,
+    scheme_partitions: bool,
+    partition_scheme: str,
+    system_measure: CompositeMeasure,
+    directions: Iterable[Direction] | None,
+):
+    """Return a fast single-state MIP finder (upper-bound or exact tables), or None."""
+    if not scheme_partitions:
+        return None
+    resolved = Direction.both() if directions is None else tuple(directions)
+    if config.formalism.iit.mip_search == "UPPER_BOUND":
+        if not _upper_bound_mip.system_applicable(
+            system, partition_scheme, system_measure, resolved
+        ):
+            return None
+
+        def _upper_bound(
+            pair_state: SystemStateSpecification,
+        ) -> SystemIrreducibilityAnalysis | None:
+            specified_states = {
+                d: tuple(pair_state[d].state)
+                for d in resolved
+                if pair_state[d] is not None
+            }
+            if not specified_states:
+                return None
+            winner_part: Any = _upper_bound_mip.find_system_mip(system, specified_states)
+            return evaluate_partition(
+                winner_part,
+                system,
+                pair_state,
+                system_measure=system_measure,
+                directions=directions,
+                capture_provenance=True,
+            )
+
+        return _upper_bound
+
+    if not _system_mip.applicable(system, partition_scheme, system_measure, resolved):
+        return None
+
+    def _from_tables(
+        pair_state: SystemStateSpecification,
+    ) -> SystemIrreducibilityAnalysis | None:
+        return _find_mip_from_tables(
+            system=system,
+            system_state=pair_state,
+            system_measure=system_measure,
+            directions=directions,
+        )
+
+    return _from_tables
+
+
 def sia(
     system: System,
     *,
@@ -1284,23 +1358,19 @@ def sia(
     # materialized so each per-pair MIP search can iterate it
     # independently. The table search enumerates the scheme's partitions
     # itself, so they are materialized only if the general search runs.
-    use_tables = scheme_partitions and _system_mip.applicable(
+    fast_finder = _make_fast_mip_finder(
         system,
-        partition_scheme,
-        system_measure,
-        Direction.both() if directions is None else tuple(directions),
+        scheme_partitions=scheme_partitions,
+        partition_scheme=partition_scheme,
+        system_measure=system_measure,
+        directions=directions,
     )
     remaining: Any = partitions
 
     def find_mip(pair_state: SystemStateSpecification) -> SystemIrreducibilityAnalysis:
         nonlocal remaining
-        if use_tables:
-            found = _find_mip_from_tables(
-                system=system,
-                system_state=pair_state,
-                system_measure=system_measure,
-                directions=directions,
-            )
+        if fast_finder is not None:
+            found = fast_finder(pair_state)
             if found is not None:
                 return found
         if not isinstance(remaining, (list, tuple)):

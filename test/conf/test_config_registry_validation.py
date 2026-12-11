@@ -33,6 +33,7 @@ UNREGISTERED = [
     ("iit.ces_measure", "BOGUS"),
     ("iit.mechanism_partition_scheme", "BOGUS"),
     ("iit.system_partition_scheme", "BOGUS"),
+    ("iit.mip_search", "BOGUS"),
     ("iit.distinction_phi_normalization", "BOGUS"),
     ("iit.relation_computation", "BOGUS"),
     ("iit.background_conditioning", "BOGUS"),

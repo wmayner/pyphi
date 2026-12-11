@@ -694,6 +694,26 @@ def _system_measure_matches_requirement(config: Any) -> str | None:
     )
 
 
+@register_constraint("mip_search_compatible_with_version")
+def _mip_search_compatible_with_version(config: Any) -> str | None:
+    """``mip_search="UPPER_BOUND"`` applies to IIT 4.0 only."""
+    iit = config.formalism.iit
+    if iit.mip_search == "EXACT":
+        return None
+    version = iit.version
+    formalism = _active_formalism(version)
+    if formalism is None or formalism is _FORMALISM_UNAVAILABLE:
+        return None
+    if not getattr(formalism, "uses_system_phi_measure", False):
+        return (
+            f"formalism.iit.mip_search={iit.mip_search!r} is not supported "
+            f"under formalism.iit.version={version!r} (IIT 4.0 only). Fix: "
+            f"set formalism.iit.mip_search='EXACT' or select an IIT 4.0 "
+            f"formalism."
+        )
+    return None
+
+
 @register_constraint("actual_causation_formalism_registered")
 def _actual_causation_formalism_registered(config: Any) -> str | None:
     """The actual-causation version must be registered, and its alpha measure

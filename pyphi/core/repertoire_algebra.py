@@ -1025,6 +1025,42 @@ def _elimination_order(
     return order
 
 
+def contract_factor_mean(
+    factors: Sequence[tuple[Any, tuple[Any, ...]]],
+    sizes: dict[Any, int],
+    *,
+    max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
+) -> float | None:
+    """Average out all ``("m", ...)`` variables in a factor list by elimination.
+
+    Parameters
+    ----------
+    factors : Sequence[tuple[numpy.ndarray, tuple]]
+        Arrays paired with their variable labels (every label must be an
+        ``("m", ...)`` variable to be summed out).
+    sizes : dict
+        Number of states of each variable.
+    max_entries : int, optional
+        Largest intermediate array permitted during elimination (defaults to
+        :data:`_MAX_FORWARD_ARRAY_ENTRIES`).
+
+    Returns
+    -------
+    float or None
+        The mean of the product of ``factors`` over all variables, or ``None``
+        if the elimination order would exceed ``max_entries``.
+    """
+    order = _elimination_order(
+        [variables for _, variables in factors], sizes, max_entries
+    )
+    if order is None:
+        return None
+    current = list(factors)
+    for variable in order:
+        current = _sum_out(current, variable, sizes)
+    return math.prod(float(np.asarray(arr).item()) for arr, _ in current)
+
+
 _UNCONSTRAINED_BLAS_BUFFER_FLOATS = 2_000_000
 
 

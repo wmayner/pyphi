@@ -669,8 +669,18 @@ complexity class. The base is fixed by the formalism.
   count and summed φ without the $2^D$ enumeration.
 - **Compute only what the question needs.** `compute="sia"` reaches ten
   units; the full structure reaches about eight.
-- **Parallelize** (`parallel_*_evaluation`) and keep **repertoire caching** on
+- **Parallelize** (`pyphi.config.parallel = True`) and keep **repertoire caching** on
   (the default).
+- **For IIT 4.0 past the exact ceiling, opt into `mip_search="UPPER_BOUND"`**
+  (`with pyphi.config.override(mip_search="UPPER_BOUND"):`) to run
+  sensitivity-guided local search for system $\varphi_s$ (removing the 20-unit
+  / $O(3^n)$ exact MIP DP bottleneck; end-to-end `sia()` is then bounded only
+  by exact $O(2^n)$ system-state specification, reaching ~20–24 sparse units
+  and 16 dense units in seconds) and 2-block Dinkelbach + greedy multi-block
+  refinement for mechanism MIPs (lifting the 9-unit pair cap to 16 units).
+  Every selected partition is re-evaluated through the exact reference
+  evaluator, so normalized $\varphi$ is a rigorous upper bound on the exact
+  MIP (and `partition_margin` is `None`).
 - **For IIT 3.0, use cut-one** when an upper bound on Φ suffices; its advantage
   over the full sweep grows with $n$. No-new-concepts only helps on sparse systems.
 

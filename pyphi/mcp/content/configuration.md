@@ -145,11 +145,12 @@ The file is consulted only from the working directory, only at import time.
 | Option | Layer | Effect |
 | --- | --- | --- |
 | `precision` | numerics | Decimal places used to compare φ values; lower is coarser and faster. |
-| `parallel` | infrastructure | Master gate for parallelism — necessary but not sufficient; each level has its own switch. See `get_iit_reference("parallelization")`. |
+| `parallel` | infrastructure | Master switch for parallelism; flipping `parallel=True` enables the five recommended parallel levels automatically. See `get_iit_reference("parallelization")`. |
 | `progress_bars` | infrastructure | Show progress bars during long computations. |
 | `cache_repertoires` | infrastructure | Memoize repertoire computations (on by default). |
 | `disk_cache_results` | infrastructure | Persist whole results to disk (off by default). |
 | `version` | formalism.iit | The version of IIT; set it through a preset (see below). |
+| `mip_search` | formalism.iit | `"EXACT"` (default) or `"UPPER_BOUND"` (IIT 4.0 heuristic upper-bound MIP search: sensitivity-guided local search removing the 20u / $O(3^n)$ exact $\varphi_s$ DP bottleneck, and 2-block + greedy multi-block refinement for mechanism MIPs up to 16u; sets `partition_margin=None`). |
 | `ces_measure` | formalism.iit | Distance measure for cause-effect structures. |
 | `shortcircuit_distinctions` | formalism.iit | Skip the remaining MICE search when a distinction is already known reducible (on by default; `False` gives exhaustive sweeps with exact margins). |
 

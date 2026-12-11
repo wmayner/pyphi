@@ -27,6 +27,7 @@ from pyphi.conf._helpers import yaml_repr
 _VALID_BACKGROUND_CONDITIONING = frozenset(
     {"CAUSAL_MARGINALIZATION", "CONDITION_CURRENT_STATE"}
 )
+_VALID_MIP_SEARCH = frozenset({"EXACT", "UPPER_BOUND"})
 
 REMOVED_ACTUAL_CAUSATION_FIELDS = frozenset({"background_scheme", "alpha_aggregation"})
 """Names that are not options of :class:`ActualCausationConfig` but may appear
@@ -110,6 +111,21 @@ class IITConfig:
     """Whether the system partition search includes the total partition,
     which severs every connection (default ``False``). A single-unit system
     always includes it, since it has no other partition."""
+    mip_search: str = "EXACT"
+    """How minimum-information partitions are searched under IIT 4.0:
+    ``"EXACT"`` (default; guaranteed exact over every partition of the
+    configured scheme) or ``"UPPER_BOUND"`` (heuristic upper-bound search).
+
+    Under ``"UPPER_BOUND"``, system MIPs (``DIRECTED_SET_PARTITION``) use
+    sensitivity-guided min-cut seeding and greedy coordinate descent over
+    exact per-unit factor tables, and large mechanism MIPs
+    (``JOINT_PARTITION_ALL``) use 2-block Dinkelbach search with greedy
+    multi-block refinement. Every selected partition is re-evaluated through
+    the exact reference partition evaluator, so its normalized φ is a
+    rigorous upper bound on the exact MIP's normalized φ (and equals the
+    exact value whenever the true MIP is reached). ``partition_margin`` is
+    omitted (``None``) because the search is not exhaustive. Rejected under
+    IIT 3.0."""
     distinction_phi_normalization: str = "NUM_CONNECTIONS_CUT"
     """How a distinction's φ is normalized before candidate partitions are
     compared: ``"NUM_CONNECTIONS_CUT"`` (default; divided by the capacity
@@ -257,6 +273,16 @@ class IITConfig:
                 f"formalism.iit.background_conditioning="
                 f"{self.background_conditioning!r} is not one of "
                 f"{sorted(_VALID_BACKGROUND_CONDITIONING)}."
+            )
+        if (
+            not isinstance(self.mip_search, str)
+            or self.mip_search not in _VALID_MIP_SEARCH
+        ):
+            from pyphi.conf._field_routing import ConfigurationError
+
+            raise ConfigurationError(
+                f"formalism.iit.mip_search={self.mip_search!r} is not one of "
+                f"{sorted(_VALID_MIP_SEARCH)}."
             )
 
 

@@ -60,6 +60,7 @@ from pyphi.partition import partition_types
 
 from . import _kernels
 from . import _separable_mip
+from . import _upper_bound_mip
 from ._kernels import MechanismFactors
 from ._kernels import Selection
 
@@ -105,14 +106,20 @@ def _may_tabulate(n_mechanism: int, n_purview: int) -> bool:
 
 
 def _may_search(n_mechanism: int, n_purview: int) -> bool:
-    """Whether the search for large pairs reproduces a sweep of this pair.
+    """Whether the search for large pairs applies to this pair.
 
-    It gathers the partitions nearest the least normalized φ, which are the
-    partitions a strategy can select only if it compares that first.
+    Under ``mip_search="EXACT"`` it gathers the partitions nearest the least
+    normalized φ up to :data:`_separable_mip.MAX_UNITS` units per side; under
+    ``mip_search="UPPER_BOUND"`` it runs the heuristic certified upper-bound
+    search up to :data:`_upper_bound_mip.MAX_MECHANISM_UNITS` units per side.
     """
+    max_units = (
+        _upper_bound_mip.MAX_MECHANISM_UNITS
+        if config.formalism.iit.mip_search == "UPPER_BOUND"
+        else _separable_mip.MAX_UNITS
+    )
     return (
-        max(n_mechanism, n_purview) <= _separable_mip.MAX_UNITS
-        and _strategy()[0] == "NORMALIZED_PHI"
+        max(n_mechanism, n_purview) <= max_units and _strategy()[0] == "NORMALIZED_PHI"
     )
 
 
@@ -440,7 +447,17 @@ def _select_pending(
     sizes = (len(mechanism), len(purview))
     found = None
     if _joint_partitions(*sizes) > SEARCH_ABOVE_PARTITIONS and _may_search(*sizes):
-        found = _searched(values, direction, *sizes, shortcircuit, phi_cutoff=phi_cutoff)
+        if config.formalism.iit.mip_search == "UPPER_BOUND":
+            found = _upper_bound_mip.search_mechanism_mip(
+                values,
+                direction,
+                shortcircuit=shortcircuit,
+                phi_cutoff=phi_cutoff,
+            )
+        else:
+            found = _searched(
+                values, direction, *sizes, shortcircuit, phi_cutoff=phi_cutoff
+            )
     if found is None and _may_tabulate(*sizes):
         found = _tabulated(values, direction, *sizes, shortcircuit)
     if found is None:
@@ -1047,17 +1064,13 @@ def _prepare_purviews(
     if base_applicable:
         system_nodes = frozenset(system.node_indices)
         n_mech = len(mechanism)
-        can_search_strategy = _strategy()[0] == "NORMALIZED_PHI"
         applicable_flags = [
             bool(purview)
             and all(purview[i] < purview[i + 1] for i in range(len(purview) - 1))
             and system_nodes.issuperset(purview)
             and (
                 _joint_partitions(n_mech, len(purview)) <= MAX_TABULATED_PARTITIONS
-                or (
-                    can_search_strategy
-                    and max(n_mech, len(purview)) <= _separable_mip.MAX_UNITS
-                )
+                or _may_search(n_mech, len(purview))
             )
             for purview in purviews
         ]
@@ -1425,8 +1438,11 @@ def find_mice_from_tables(
     winner = ties[0]
 
     # Exact purview margin: verify the single highest unmaterialized rival if it
-    # can exceed the already-materialized rivals.
-    if len(entries) > 1 or pruned_any:
+    # can exceed the already-materialized rivals (skipped under heuristic
+    # upper-bound search, where purview φ values are upper bounds).
+    if config.formalism.iit.mip_search != "UPPER_BOUND" and (
+        len(entries) > 1 or pruned_any
+    ):
         other_materialized = [m for m in materialized.values() if m is not winner]
         best_rival_phi = (
             # numerics: exact — post-selection purview margin diagnostic.

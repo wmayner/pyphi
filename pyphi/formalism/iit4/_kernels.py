@@ -249,6 +249,23 @@ class FactorTables:
             self._cause_tables[key] = table
         return table
 
+    def cause_likelihood(self, unit: int) -> NDArray[np.float64]:
+        """Return the un-marginalized cause likelihood array of ``unit``.
+
+        Parameters
+        ----------
+        unit : int
+            A unit of the system.
+
+        Returns
+        -------
+        numpy.ndarray
+            An array shaped by the alphabet sizes of ``cause_inputs[unit]``,
+            holding the probability of ``unit`` being in its current state for
+            every past state of its cause inputs.
+        """
+        return self._cause[unit]
+
     def unconstrained_effect(self, unit: int) -> NDArray[np.float64]:
         """Return ``p_e(z_unit | ∅)`` (all inputs averaged), matching column 0."""
         return self.effect_table(unit)[-1]
