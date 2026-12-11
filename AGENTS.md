@@ -176,11 +176,12 @@ The full suite takes a while. For faster signal, split into independent test
 files and run them as parallel background jobs rather than sequentially in one
 command:
 
-- **Fast lane** (seconds-to-minute): `test_partition.py`,
-  `test_subsystem_surface.py`, `test_golden_regression.py`,
-  `test_invariants.py` (deterministic invariants, no Hypothesis)
-- **Slow lane** (5-10 min): `test_invariants_hypothesis.py` (property
-  tests with `@settings(max_examples=...)`)
+- **Fast lane** (seconds-to-minute): `test/test_partition.py`,
+  `test/test_system_surface.py`, `test/integration/test_golden_regression.py`,
+  `test/integration/test_invariants.py` (deterministic invariants, no
+  Hypothesis)
+- **Slow lane** (5-10 min): `test/integration/test_invariants_hypothesis.py`
+  (property tests with `@settings(max_examples=...)`)
 
 Pattern: kick off the slow lane in background with
 `run_in_background=true`, then run the fast lane in foreground. You'll
