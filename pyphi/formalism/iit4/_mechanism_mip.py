@@ -42,6 +42,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from pyphi import resolve_ties
+from pyphi._progress import tqdm
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.cost import partition_sweep_count
@@ -353,6 +355,101 @@ def _select(
     return ties, signed_normalized
 
 
+@dataclass(frozen=True)
+class _PendingSelection:
+    """Factor-table MIP selection before optional ``beyond()`` margin work."""
+
+    ties: tuple[JointPartition, ...]
+    signed_phi: tuple[float, ...]
+    signed_normalized: tuple[float, ...]
+    complete: bool
+    nearest: tuple[JointPartition, ...]
+    beyond: Callable[[], Sequence[_separable_mip.PositionalPartition] | None] | None
+
+    @property
+    def phi(self) -> float:
+        return max(0.0, self.signed_phi[0])
+
+    @property
+    def normalized_phi(self) -> float:
+        return max(0.0, self.signed_normalized[0])
+
+    @property
+    def signed_normalized_phi(self) -> float:
+        return self.signed_normalized[0]
+
+    def to_selection(
+        self,
+        mechanism: tuple[int, ...],
+        purview: tuple[int, ...],
+        node_labels: Any,
+    ) -> Selection | None:
+        """Resolve deferred ``beyond()`` if needed and return a :class:`Selection`."""
+        nearest = self.nearest
+        if self.complete and not nearest and self.beyond is not None:
+            further = self.beyond()
+            if further is None:
+                return None
+            nearest = tuple(
+                _materialize(other, mechanism, purview, node_labels) for other in further
+            )
+        return Selection(
+            ties=self.ties,
+            signed_phi=self.signed_phi,
+            runner_up=None,
+            nearest=nearest,
+            complete=self.complete,
+        )
+
+
+def _select_pending(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    specified_state: tuple[int, ...],
+    repertoire: Any,
+) -> _PendingSelection | None:
+    """Select winning partitions from factor tables, deferring ``beyond()``."""
+    values = mechanism_factors(
+        system, direction, mechanism, purview, specified_state, repertoire
+    )
+    shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
+    sizes = (len(mechanism), len(purview))
+    found = None
+    if partition_sweep_count(*sizes) > SEARCH_ABOVE_PARTITIONS and _may_search(*sizes):
+        found = _searched(values, direction, *sizes, shortcircuit)
+    if found is None and _may_tabulate(*sizes):
+        found = _tabulated(values, direction, *sizes, shortcircuit)
+    if found is None:
+        return None
+    shared, signed_phi, positional, complete, beyond = found
+
+    @functools.cache
+    def partition(row: int) -> JointPartition:
+        return _materialize(positional(row), mechanism, purview, system.node_labels)
+
+    ties, signed_normalized = _select(
+        values, shared, signed_phi, lambda row: partition(row).lex_key()
+    )
+    winner = int(ties[0])
+    nearest: tuple[JointPartition, ...] = ()
+    deferred_beyond = None
+    if complete:
+        rows = _kernels.nearest_rows(signed_normalized, winner)
+        nearest = tuple(partition(int(row)) for row in rows)
+        if not nearest:
+            deferred_beyond = beyond
+    return _PendingSelection(
+        ties=tuple(partition(int(row)) for row in ties),
+        signed_phi=tuple(float(signed_phi[row]) for row in ties),
+        signed_normalized=tuple(float(signed_normalized[row]) for row in ties),
+        complete=complete,
+        nearest=nearest,
+        beyond=deferred_beyond,
+    )
+
+
 def find_minimum_partition(
     system: Any,
     direction: Direction,
@@ -394,48 +491,12 @@ def find_minimum_partition(
     normalized by the maximum possible φ over the partition (Albantakis et
     al. 2023, Eq. 43) under the default strategy.
     """
-    values = mechanism_factors(
+    pending = _select_pending(
         system, direction, mechanism, purview, specified_state, repertoire
     )
-    shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
-    sizes = (len(mechanism), len(purview))
-    found = None
-    if partition_sweep_count(*sizes) > SEARCH_ABOVE_PARTITIONS and _may_search(*sizes):
-        found = _searched(values, direction, *sizes, shortcircuit)
-    if found is None and _may_tabulate(*sizes):
-        found = _tabulated(values, direction, *sizes, shortcircuit)
-    if found is None:
+    if pending is None:
         return None
-    shared, signed_phi, positional, complete, beyond = found
-
-    @functools.cache
-    def partition(row: int) -> JointPartition:
-        return _materialize(positional(row), mechanism, purview, system.node_labels)
-
-    ties, signed_normalized = _select(
-        values, shared, signed_phi, lambda row: partition(row).lex_key()
-    )
-    winner = int(ties[0])
-    nearest: tuple[JointPartition, ...] = ()
-    if complete:
-        rows = _kernels.nearest_rows(signed_normalized, winner)
-        nearest = tuple(partition(int(row)) for row in rows)
-        if not nearest:
-            # The search found the minimum partition alone: look further.
-            further = beyond()
-            if further is None:
-                return None
-            nearest = tuple(
-                _materialize(other, mechanism, purview, system.node_labels)
-                for other in further
-            )
-    return Selection(
-        ties=tuple(partition(int(row)) for row in ties),
-        signed_phi=tuple(float(signed_phi[row]) for row in ties),
-        runner_up=None,
-        nearest=nearest,
-        complete=complete,
-    )
+    return pending.to_selection(mechanism, purview, system.node_labels)
 
 
 def _materialize(
@@ -555,6 +616,58 @@ def _searched(
 # ---- the analysis of the minimum partition ----
 
 
+def _evaluate_selection(
+    system: Any,
+    specified_state: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    repertoire: Any,
+    mechanism_measure: Any,
+    selection: Selection,
+) -> Any:
+    """Materialize a :class:`Selection` via ``evaluate_partition`` with self-check."""
+
+    def evaluate(partition: Any) -> Any:
+        return evaluate_partition(
+            system,
+            direction,
+            mechanism,
+            purview,
+            partition,
+            repertoire=repertoire,
+            state=specified_state,
+            mechanism_measure=mechanism_measure,
+        )
+
+    ties = tuple(evaluate(partition) for partition in selection.ties)
+    for tied, expected in zip(ties, selection.signed_phi, strict=True):
+        # numerics: exact — self-check of the tables at a fixed tolerance.
+        if not math.isclose(
+            float(tied.signed_phi), expected, rel_tol=1e-11, abs_tol=1e-11
+        ):
+            warnings.warn(
+                "The factor tables give integrated information "
+                f"{expected!r} over {tied.partition}, but evaluating the "
+                f"partition gives {float(tied.signed_phi)!r}. Searching "
+                "partitions one at a time instead; please report this.",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+            return None
+    for tie in ties:
+        tie.set_partition_ties(ties)
+    winner = ties[0]
+    if selection.nearest and winner.normalized_phi is not None:
+        # numerics: exact — reported margin, not a selection.
+        nearest = min(
+            float(evaluate(partition).normalized_phi) for partition in selection.nearest
+        )
+        gap = nearest - float(winner.normalized_phi)
+        winner.partition_margin = max(0.0, gap)
+    return winner
+
+
 def find_mip(
     system: Any,
     specified_state: Any,
@@ -602,42 +715,323 @@ def find_mip(
     )
     if selection is None:
         return None
+    return _evaluate_selection(
+        system,
+        specified_state,
+        direction,
+        mechanism,
+        purview,
+        repertoire,
+        mechanism_measure,
+        selection,
+    )
 
-    def evaluate(partition: Any) -> Any:
-        return evaluate_partition(
-            system,
-            direction,
-            mechanism,
-            purview,
-            partition,
-            repertoire=repertoire,
-            state=specified_state,
-            mechanism_measure=mechanism_measure,
+
+# ---- deferred purview evaluation for find_mice ----
+
+_DEFERRED_PURVIEW_LEADERS = frozenset({"PHI", "NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI"})
+
+
+def _strategy_tuple(strategy: str | Sequence[str]) -> tuple[str, ...]:
+    return (strategy,) if isinstance(strategy, str) else tuple(strategy)
+
+
+@dataclass(frozen=True)
+class _PendingState:
+    """One specified state's factor-table score, exposing tie-resolution fields."""
+
+    specified_state: Any
+    pending: _PendingSelection
+    purview: tuple[int, ...]
+
+    @property
+    def phi(self) -> float:
+        return self.pending.phi
+
+    @property
+    def normalized_phi(self) -> float:
+        return self.pending.normalized_phi
+
+    @property
+    def signed_normalized_phi(self) -> float:
+        return self.pending.signed_normalized_phi
+
+    @property
+    def partition(self) -> JointPartition:
+        return self.pending.ties[0]
+
+
+@dataclass(frozen=True)
+class _PendingPurview:
+    """One candidate purview scored from factor tables before materialization."""
+
+    purview: tuple[int, ...]
+    repertoire: Any
+    states: tuple[_PendingState, ...]
+    best_state: _PendingState
+
+    @property
+    def phi(self) -> float:
+        return self.best_state.phi
+
+    @property
+    def normalized_phi(self) -> float:
+        return self.best_state.normalized_phi
+
+    @property
+    def signed_normalized_phi(self) -> float:
+        return self.best_state.signed_normalized_phi
+
+    @property
+    def partition(self) -> JointPartition:
+        return self.best_state.partition
+
+
+def _strategy_value(entry: Any, key_name: str) -> float:
+    if key_name == "PHI":
+        return float(entry.phi)
+    if key_name == "NORMALIZED_PHI":
+        return float(entry.normalized_phi)
+    signed = getattr(entry, "signed_normalized_phi", None)
+    return float(entry.normalized_phi if signed is None else signed)
+
+
+def _materialize_pending_purview(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    entry: _PendingPurview,
+    mechanism_measure: Any,
+    mice_class: Any,
+    tolerance: float,
+) -> Any:
+    """Materialize a winning :class:`_PendingPurview` into a full MICE object."""
+    from pyphi.formalism.queries import find_mip as general_find_mip
+
+    state_strategy = _strategy_tuple(config.formalism.iit.state_tie_resolution)
+    surviving = {id(s) for s in resolve_ties.states(entry.states)}
+    leader = state_strategy[0] if state_strategy else "NONE"
+    if leader in _DEFERRED_PURVIEW_LEADERS:
+        extremum = max(_strategy_value(s, leader) for s in entry.states)
+        margin = 10.0 * tolerance * max(1.0, abs(extremum))
+        to_eval = [
+            s
+            for s in entry.states
+            if id(s) in surviving or abs(_strategy_value(s, leader) - extremum) <= margin
+        ]
+    else:
+        to_eval = list(entry.states)
+
+    mips = []
+    for state_entry in to_eval:
+        selection = state_entry.pending.to_selection(
+            mechanism, entry.purview, system.node_labels
         )
-
-    ties = tuple(evaluate(partition) for partition in selection.ties)
-    for tied, expected in zip(ties, selection.signed_phi, strict=True):
-        # numerics: exact — self-check of the tables at a fixed tolerance.
-        if not math.isclose(
-            float(tied.signed_phi), expected, rel_tol=1e-11, abs_tol=1e-11
-        ):
-            warnings.warn(
-                "The factor tables give integrated information "
-                f"{expected!r} over {tied.partition}, but evaluating the "
-                f"partition gives {float(tied.signed_phi)!r}. Searching "
-                "partitions one at a time instead; please report this.",
-                RuntimeWarning,
-                stacklevel=2,
+        ria = (
+            None
+            if selection is None
+            else _evaluate_selection(
+                system,
+                state_entry.specified_state,
+                direction,
+                mechanism,
+                entry.purview,
+                entry.repertoire,
+                mechanism_measure,
+                selection,
             )
-            return None
-    for tie in ties:
-        tie.set_partition_ties(ties)
-    winner = ties[0]
-    if selection.nearest and winner.normalized_phi is not None:
-        # numerics: exact — reported margin, not a selection.
-        nearest = min(
-            float(evaluate(partition).normalized_phi) for partition in selection.nearest
         )
-        gap = nearest - float(winner.normalized_phi)
-        winner.partition_margin = max(0.0, gap)
+        if ria is None:
+            # Self-check disagreed or beyond() declined: fall back cleanly.
+            return mice_class(
+                general_find_mip(system, direction, mechanism, entry.purview)
+            )
+        mips.append(ria)
+
+    ties = tuple(resolve_ties.states(mips))
+    for tie in ties:
+        tie.set_state_ties(ties)
+    return mice_class(ties[0])
+
+
+def _verified_rival_phi(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    entry: _PendingPurview,
+    mechanism_measure: Any,
+) -> float:
+    """Verify the winning φ of a non-winning rival purview via one evaluation."""
+    from pyphi.formalism.queries import find_mip as general_find_mip
+
+    best = entry.best_state
+    ria = evaluate_partition(
+        system,
+        direction,
+        mechanism,
+        entry.purview,
+        best.partition,
+        repertoire=entry.repertoire,
+        state=best.specified_state,
+        mechanism_measure=mechanism_measure,
+    )
+    if not math.isclose(
+        float(ria.signed_phi), best.pending.signed_phi[0], rel_tol=1e-11, abs_tol=1e-11
+    ):
+        return float(general_find_mip(system, direction, mechanism, entry.purview).phi)
+    return float(ria.phi)
+
+
+def find_mice_from_tables(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purviews: Sequence[tuple[int, ...]],
+    *,
+    mice_class: Any,
+    no_purviews: Any,
+    show_progress: bool = False,
+) -> Any | None:
+    """Search candidate purviews from factor tables, materializing only winners.
+
+    Avoids running ``_separable_mip.beyond()`` and ``evaluate_partition`` on
+    losing purviews whose φ is strictly below the winning purview, while
+    guaranteeing the exact same winner, ties, partition margin, and purview
+    margin as evaluating every purview in full.
+
+    Returns ``None`` outside the certified IIT 4.0 factor-table domain so
+    :func:`pyphi.formalism.queries.find_mice` runs its general path.
+    """
+    from pyphi.formalism import FORMALISM_REGISTRY
+    from pyphi.formalism.iit4.formalism import _resolve_mip_measures
+    from pyphi.formalism.queries import find_mip as general_find_mip
+
+    version = config.formalism.iit.version
+    if version not in ("IIT_4_0_2023", "IIT_4_0_2026"):
+        return None
+    if not (_kernels.enabled() and _kernels.supports(system)):
+        return None
+
+    purview_strategy = _strategy_tuple(config.formalism.iit.purview_tie_resolution)
+    state_strategy = _strategy_tuple(config.formalism.iit.state_tie_resolution)
+    if not (
+        purview_strategy
+        and purview_strategy[0] in _DEFERRED_PURVIEW_LEADERS
+        and set(purview_strategy) <= _SUPPORTED_STRATEGIES
+        and set(state_strategy) <= _SUPPORTED_STRATEGIES
+    ):
+        return None
+
+    formalism = FORMALISM_REGISTRY[version]
+    mechanism_measure, specification_measure = _resolve_mip_measures(
+        formalism, None, None
+    )
+    if mechanism_measure is not generalized_intrinsic_difference:
+        return None
+
+    tolerance = 10.0 ** -int(config.numerics.precision)
+    iterable: Any = (
+        tqdm(purviews, total=len(purviews), desc="Evaluating purviews")
+        if show_progress
+        else purviews
+    )
+
+    # Pass 1: score every candidate purview without beyond() or evaluate_partition.
+    entries: list[Any] = []
+    for purview in iterable:
+        if not applicable(system, mechanism, purview, mechanism_measure):
+            entries.append(
+                mice_class(general_find_mip(system, direction, mechanism, purview))
+            )
+            continue
+        rep = ra.repertoire(system, direction, mechanism, purview)
+        if direction == Direction.CAUSE and np.all(rep == 0):
+            entries.append(
+                mice_class(general_find_mip(system, direction, mechanism, purview))
+            )
+            continue
+        spec_states = system.intrinsic_specification(
+            direction, mechanism, purview, specification_measure=specification_measure
+        ).ties
+        pending_states: list[_PendingState] = []
+        for spec_state in spec_states:
+            pending = _select_pending(
+                system, direction, mechanism, purview, tuple(spec_state.state), rep
+            )
+            if pending is None:
+                break
+            pending_states.append(_PendingState(spec_state, pending, purview))
+        else:
+            if pending_states:
+                best_state = next(iter(resolve_ties.states(pending_states)))
+                entries.append(
+                    _PendingPurview(
+                        purview=purview,
+                        repertoire=rep,
+                        states=tuple(pending_states),
+                        best_state=best_state,
+                    )
+                )
+                continue
+        entries.append(
+            mice_class(general_find_mip(system, direction, mechanism, purview))
+        )
+
+    # Pass 2: materialize all plausible winning purviews (surviving ties plus
+    # any entry within 10x tolerance of the leading extremum).
+    leader = purview_strategy[0]
+    extremum = max(_strategy_value(e, leader) for e in entries)
+    margin = 10.0 * tolerance * max(1.0, abs(extremum))
+    surviving_ids = {id(e) for e in resolve_ties.purviews(entries, default=no_purviews)}
+
+    materialized: dict[int, Any] = {}
+    plausible_winners: list[Any] = []
+    for idx, entry in enumerate(entries):
+        if not isinstance(entry, _PendingPurview):
+            materialized[idx] = entry
+        if (
+            id(entry) in surviving_ids
+            or abs(_strategy_value(entry, leader) - extremum) <= margin
+        ):
+            if idx not in materialized:
+                materialized[idx] = _materialize_pending_purview(
+                    system,
+                    direction,
+                    mechanism,
+                    entry,
+                    mechanism_measure,
+                    mice_class,
+                    tolerance,
+                )
+            plausible_winners.append(materialized[idx])
+
+    ties = tuple(resolve_ties.purviews(plausible_winners, default=no_purviews))
+    for tie in ties:
+        tie.set_purview_ties(ties)
+    winner = ties[0]
+
+    # Exact purview margin: verify the single highest unmaterialized rival if it
+    # can exceed the already-materialized rivals.
+    if len(entries) > 1:
+        other_materialized = [m for m in materialized.values() if m is not winner]
+        best_rival_phi = (
+            max(float(m.phi) for m in other_materialized)
+            if other_materialized
+            else -math.inf
+        )
+        unmaterialized = [
+            entry
+            for idx, entry in enumerate(entries)
+            if idx not in materialized and isinstance(entry, _PendingPurview)
+        ]
+        if unmaterialized:
+            top_rival = max(unmaterialized, key=lambda e: e.phi)
+            if top_rival.phi + 10.0 * tolerance >= best_rival_phi:
+                best_rival_phi = max(
+                    best_rival_phi,
+                    _verified_rival_phi(
+                        system, direction, mechanism, top_rival, mechanism_measure
+                    ),
+                )
+        winner.purview_margin = max(0.0, float(winner.phi) - best_rival_phi)
     return winner

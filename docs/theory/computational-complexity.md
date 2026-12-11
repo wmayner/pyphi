@@ -20,9 +20,9 @@ causation and the earlier IIT 3.0 are covered more briefly at the end.
 
 | Formalism | Stage | Dominant cost | Practical ceiling |
 |---|---|---|---|
-| IIT 4.0 | distinctions (CES) | $\gtrsim 2^n$ mechanisms, super-exponential per pair | 7–8 units |
+| IIT 4.0 | distinctions (CES) | $\gtrsim 2^n$ mechanisms, super-exponential per pair | 8 units |
 | IIT 4.0 | relations | up to $2^{\,2^n-1}-1$ | no limit of its own in closed form (the default); ~5 units when enumerated |
-| IIT 4.0 | system $\varphi_s$ | $B_n(3)$ directed set partitions | 11–12 units (streamed up to 16) |
+| IIT 4.0 | system $\varphi_s$ | $O(4^n)$ Dinkelbach–DP over $B_n(3)$ cuts | 15 units (up to 16) |
 | Actual causation | account | $2^n$ mechanisms × $2^n$ purviews × set partitions | ~8–10 units |
 | IIT 3.0 | CES / subsystem Φ / major complex | $O(n^5\,3^n)$ / $6^n$ / $7^n$ | ~10–12 units |
 
@@ -206,13 +206,18 @@ partition, the ties and the margins that evaluating every partition returns.
 
 - **System partitions.** Different assignments of directions can sever the
   same connections, so the distinct directed set partitions are fewer than
-  $B_n(3)$: 510,313 for 8 units, 4,419,572 for 9, 40,124,922 for 10, and
-  381,130,047 for 11. Up to 8 units they are evaluated together as one array;
-  from 9 to 16 units they are streamed in row-budgeted blocks of at most
-  262,144 directed partitions with bitwise direction masks and `uint16` cut
-  tables, keeping peak working memory flat (~30 MB) and showing a progress bar
-  on runs longer than a second. A system of 17 or more units falls back to the
-  general route, one partitioned system per partition.
+  $B_n(3)$: 510,313 for 8 units, 40,124,922 for 10, 381,130,047 for 11, and
+  $4.69 \times 10^{12}$ for 15. Up to 8 units they are evaluated together as
+  one array. From 9 to 16 units, PyPhi avoids super-exponential enumeration
+  altogether via an exact $O(4^n)$ Dinkelbach–DP search
+  (`pyphi.formalism.iit4._system_dp`): decomposing every directed partition by
+  the union $E$ of its output-severed parts makes both $\varphi_c$, $\varphi_e$,
+  and $K$ additive over blocks of $S \setminus E$ and $E$, so subset-partition
+  dynamic programming finds the exact global minimum, ties, runner-up, and
+  partition margin without visiting the rest. Where a system has zero-valued
+  factors or more than 4,096 ties, it falls back seamlessly to row-budgeted
+  block streaming (~30 MB working memory, up to 16 units); 17 or more units use
+  the general route.
 - **Mechanism partitions.** A pair with at most 10,000 joint partitions (four
   mechanism units over five purview units have 9,195) is tabulated in full.
   A larger pair, with up to nine units on each side, is searched without
@@ -221,7 +226,10 @@ partition, the ties and the margins that evaluating every partition returns.
   normalized φ of every partition built on a given grouping of the units
   (by Dinkelbach's method for minimizing a ratio). Only the groupings whose
   bound admits a candidate are enumerated, and the candidates are then
-  evaluated exactly.
+  evaluated exactly. Inside `find_mice`, losing purviews whose factor-table φ
+  sits below the winning purview skip margin widening (`beyond()`) and full
+  re-evaluation (`evaluate_partition`), materializing only winners, borderline
+  ties, and the top rival for `purview_margin`.
 
 The table searches apply to a `System` under the `DIRECTED_SET_PARTITION` and
 `JOINT_PARTITION_ALL` schemes, with the generalized intrinsic difference and,
@@ -274,31 +282,32 @@ that each partition is evaluated on a partitioned system.
 | 3 | 0.011 | 0.038 | 1.7 | 1.8 | 7 | 127 |
 | 4 | 0.019 | 0.30 | 0.81 | 5.4 | 15 | 6 879 |
 | 5 | 0.051 | 2.5 | 2.4 | 147 | 31 | 2 535 103 |
-| 6 | 0.045 | 23 | 8.7 | — | 60 | $3.0 \times 10^{10}$ |
-| 7 | 0.17 | 228 | 36 | — | 113 | $1.6 \times 10^{19}$ |
-| 8 | 0.29 | — | 177 | — | 207 | $5.2 \times 10^{34}$ |
-| 9 | 2.2 | — | — | — | | |
-| 10 | 15 | — | — | — | | |
-| 11 | 135 | — | — | — | | |
+| 6 | 0.045 | 23 | 5.9 | — | 60 | $3.0 \times 10^{10}$ |
+| 7 | 0.17 | 228 | 21 | — | 113 | $1.6 \times 10^{19}$ |
+| 8 | 0.31 | — | 87 | — | 207 | $5.2 \times 10^{34}$ |
+| 9 | 0.60 | — | — | — | | |
+| 10 | 0.65 | — | — | — | | |
+| 11 | 2.0 | — | — | — | | |
+| 12 | 3.1 | — | — | — | | |
+| 13 | 10 | — | — | — | | |
+| 14 | 23 | — | — | — | | |
+| 15 | 105 | — | — | — | | |
 
-Each entry is the median of three runs, except the four slowest (147, 228,
-177 and 135 s), which are single runs. A dash means not measured.
+Each entry is the median of three runs, except the slowest runs (147, 228,
+87 s for CES, and 10, 23, 105 s for 13–15 unit $\varphi_s$), which are single
+runs. A dash means not measured.
 
-**System $\varphi_s$** is no longer what limits an analysis below nine units:
-eight units take about a quarter of a second, against almost four minutes for
-seven units by the general route. Above eight units, row-budgeted streaming
-keeps working memory flat (~30 MB) while runtime scales strictly with the
-partition count (roughly $9.5\times$ per added unit): 9 units finish in 2.2 s,
-10 units (40.1M partitions) in 15 s, and 11 units (381.1M partitions) in
-2.25 minutes on a single core. Twelve units (3.78B partitions) remain within
-the streamed kernel's 16-unit ceiling at the same flat memory footprint
-(~22 minutes on one core).
+**System $\varphi_s$** now scales purely exponentially ($O(4^n)$) rather than
+super-exponentially ($B_n(3)$): 10 units (40.1M cuts) finish in 0.65 s,
+12 units (3.78B cuts) in 3.1 s, 14 units (420B cuts) in 23 s, and 15 units
+(**4.69 trillion** cuts) in 1.75 minutes on a single core (401 MB RSS).
 
-**The cause–effect structure** does not grow at a fixed base. Each added unit
-multiplies the time by 2.9, 3.6, 4.2 and then 4.9 between four and eight
-units, and eight units take about three minutes. The relations, although
-their number is doubly exponential, add almost nothing to this: under the
-default `ANALYTICAL` setting their count and summed φ come from closed forms.
+**The cause–effect structure** is now the main frontier bottleneck: deferring
+margin widening and re-evaluation on losing purviews cuts 8-unit CES in half
+(from ~3 min to 87 s on one core; 6 units in 5.9 s, 7 units in 21 s). The
+relations, although their number is doubly exponential, add almost nothing to
+this: under the default `ANALYTICAL` setting their count and summed φ come
+from closed forms.
 
 Two details of the table need explaining. The three-unit structure takes
 longer than the four-unit one because of how tied specified states are

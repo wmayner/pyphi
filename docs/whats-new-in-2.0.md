@@ -251,24 +251,30 @@ call, 17 ms warm; 7-unit ring: 5.15 min → 298 ms). Implemented in
 `pyphi.formalism.iit4._kernels` and `_system_mip`.
 ::::
 
-::::{dropdown} Streamed exact pruning (9–16 unit SIA) — 381M cuts in 2.25 min
-Above 8 units, materializing all directed set partitions at once would blow up
-memory. Row-budgeted streaming (at most 262,144 directed partitions per block,
-with bitwise direction masks and `uint16` cut tables) evaluates every partition
-in exact order while keeping working memory flat (~30 MB) up to 16 units and
-showing a progress bar on long runs. On the complexity ring family, 9 units
-(4.42M cuts) run in 2.2 s, 10 units (40.1M cuts) in 15 s, and 11 units
-(381.1M cuts) in 2.25 min on one core (the chart above reflects the earlier
-`rc4` vs `2.0` sweep before this final row-budgeted streaming pass).
+::::{dropdown} Exact $O(4^n)$ Dinkelbach–DP & streamed pruning (9–16 unit SIA) — 4.69T cuts in 1.75 min
+Above 8 units, enumerating $B_n(3)$ directed set partitions hits a
+super-exponential wall (40.1M at 10 units, 4.69 trillion at 15). Decomposing
+every directed partition by the union $E$ of its output-severed parts makes
+$\varphi_c$, $\varphi_e$, and $K$ additive over blocks, reducing exact system
+MIP search via Dinkelbach's method and subset-partition dynamic programming to
+purely exponential $O(4^n)$ time (with flat ~30 MB row-budgeted streaming as
+fallback up to 16 units). On one core of the complexity ring family: 10 units
+in 0.65 s, 12 units (3.78B cuts) in 3.1 s, 14 units (420B cuts) in 23 s, and
+15 units (4.69T cuts) in 1.75 min (the chart above reflects the earlier `rc4`
+vs `2.0` sweep before this final DP pass). Implemented in
+`pyphi.formalism.iit4._system_dp` and `_system_mip`.
 ::::
 
-::::{dropdown} Separable Dinkelbach bounds (mechanism MIPs) — 2.54B cuts in 269 ms
+::::{dropdown} Separable Dinkelbach bounds & deferred purview evaluation (CES) — 2.54B cuts in 269 ms
 Above 10,000 joint partitions, fixing the source-side partition makes $\varphi$
 additive over target units. Dinkelbach's fractional-programming method yields
 an exact lower bound per source partition, discarding nearly all of billions of
-cuts before exact tie-preserving evaluation (6-unit Fig. 6D CES: 16.5 min →
-13.2 s; `(8, 8)` irreducible pairs in 207–269 ms). Implemented in
-`pyphi.formalism.iit4._separable_mip`.
+cuts before exact tie-preserving evaluation (`(8, 8)` irreducible pairs in
+207–269 ms). Inside `find_mice`, losing purviews skip margin widening
+(`beyond()`) and full `evaluate_partition` calls — materializing only winners,
+borderline ties, and the top rival — cutting 8-unit ring CES in half (177 s →
+87 s; 7 units: 36 s → 21 s; 6-unit Fig. 6D CES: 16.5 min → ~7 s warm).
+Implemented in `pyphi.formalism.iit4._separable_mip` and `_mechanism_mip`.
 ::::
 
 ::::{dropdown} Factor-product & variable-elimination repertoires — lifts 16-unit cap

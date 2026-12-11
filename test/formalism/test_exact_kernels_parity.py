@@ -32,6 +32,7 @@ from pyphi.formalism import iit4
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _mechanism_mip
 from pyphi.formalism.iit4 import _separable_mip
+from pyphi.formalism.iit4 import _system_dp
 from pyphi.formalism.iit4 import _system_mip
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.partition import all_joint_partitions
@@ -582,7 +583,65 @@ def test_search_matches_the_general_search_on_a_pair_too_large_to_tabulate(monke
     assert fast == general
 
 
+# ---- deferred purview materialization in find_mice ----
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "basic",
+        "rule110",
+        "binary",
+        "binary4",
+        "near_tied_rivals",
+        "mixed_233",
+        "binary_with_background",
+        "mixed_with_background",
+    ],
+)
+@pytest.mark.parametrize(
+    "purview_strategy",
+    ["PHI", ["PHI", "PURVIEW_SIZE"], "NORMALIZED_PHI"],
+)
+def test_deferred_find_mice_matches_exhaustive(name, purview_strategy, monkeypatch):
+    """Deferred losing-purview materialization matches exhaustive find_mice."""
+    spy = Spy(monkeypatch, _mechanism_mip, "find_mice_from_tables")
+    settings = _settings("iit4_2026", True, purview_tie_resolution=purview_strategy)
+    system = build(name)
+    pairs_list = [
+        (direction, mech)
+        for mech in powerset(system.node_indices, nonempty=True)
+        for direction in Direction.both()
+    ]
+    with config.override(**settings):
+        fast_results = [
+            system.find_mice(direction, mech) for direction, mech in pairs_list
+        ]
+        assert spy.calls >= 1
+        assert spy.declined == 0
+        with _kernels.disabled():
+            general_results = [
+                system.find_mice(direction, mech) for direction, mech in pairs_list
+            ]
+    for fast, general in zip(fast_results, general_results, strict=True):
+        assert fast.purview == general.purview
+        assert fast.phi == pytest.approx(general.phi, rel=1e-12, abs=1e-12)
+        assert fast.partition == general.partition
+        assert fast.partition_margin == pytest.approx(
+            general.partition_margin, rel=1e-12, abs=1e-12
+        )
+        assert fast.purview_margin == pytest.approx(
+            general.purview_margin, rel=1e-12, abs=1e-12
+        )
+        assert len(fast.purview_ties or ()) == len(general.purview_ties or ())
+
+
 # ---- the streamed system search against the tabulated one ----
+
+
+def _disable_system_dp(monkeypatch):
+    """Force the streamed fallback path by having the DP search decline."""
+    monkeypatch.setattr(_system_dp, "search_rows", lambda *_a, **_kw: None)
 
 
 @pytest.mark.parametrize("name", ["binary", "binary4", "mixed_233", "rule110"])
@@ -596,6 +655,7 @@ def test_streamed_search_matches_the_tabulated_search(
         tabulated = sia_summary(build(name).sia())
         assert spy.calls == 0
         # Small blocks, so that the sweep crosses many block boundaries.
+        _disable_system_dp(monkeypatch)
         monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
         monkeypatch.setattr(_system_mip, "_SET_PARTITIONS_PER_BLOCK", 3)
         streamed = sia_summary(build(name).sia())
@@ -612,6 +672,7 @@ def test_streamed_search_matches_on_larger_systems(n_units, shortcircuit, monkey
     state = first_state(substrate)
     with config.override(**_settings("iit4_2023", shortcircuit)):
         tabulated = sia_summary(System(substrate, state).sia())
+        _disable_system_dp(monkeypatch)
         monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
         monkeypatch.setattr(_system_mip, "_SET_PARTITIONS_PER_BLOCK", 17)
         streamed = sia_summary(System(substrate, state).sia())
@@ -621,6 +682,7 @@ def test_streamed_search_matches_on_larger_systems(n_units, shortcircuit, monkey
 def test_streamed_search_gives_up_rather_than_keep_too_many(monkeypatch):
     """Under a strategy with no tie-breaking order, every partition of a
     reducible system ties and none can be dropped."""
+    _disable_system_dp(monkeypatch)
     monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
     monkeypatch.setattr(_system_mip, "MAX_KEPT_ROWS", 2)
     spy = Spy(monkeypatch, _system_mip, "_streamed_rows")
@@ -630,6 +692,119 @@ def test_streamed_search_gives_up_rather_than_keep_too_many(monkeypatch):
             general = sia_summary(build("binary").sia())
     assert spy.declined == spy.calls == 1
     assert streamed == general
+
+
+# ---- the O(4^n) Dinkelbach-DP system search against the tabulated one ----
+
+
+@pytest.mark.parametrize("n_units", [2, 3, 4, 5])
+def test_dp_canonical_order_matches_pyphi_enumeration(n_units):
+    """The O(n^2) set-partition order key and last-partition check match PyPhi."""
+    table = _system_mip.partition_table(n_units)
+    last_row = len(table) - 1
+    prev_key = None
+    for row in range(len(table)):
+        blocks = table.set_partitions[table.owner[row]]
+        masks = [sum(1 << u for u in block) for block in blocks]
+        part_key, ordered = _system_dp._canonical_partition(
+            list(reversed(masks)), n_units
+        )
+        assert ordered == blocks
+        sev = table.severed[row]
+        full = (1 << n_units) - 1
+        # Recover direction code per block from severed bitmasks.
+        dirs = []
+        for block in blocks:
+            bmask = sum(1 << u for u in block)
+            cut = int(sev[block[0]])
+            if cut == (full ^ bmask):
+                dirs.append(0)
+            else:
+                dirs.append(1)
+        # Note: canonical all-cut has all 0s; genuinely directed may have BOTH (2)
+        # which has cut == full ^ bmask when some other block has EFFECT (1).
+        if any(d == 1 for d in dirs):
+            eff_block = next(blk for blk, d in zip(blocks, dirs, strict=True) if d == 1)
+            e_mask = int(sev[eff_block[0]]) | sum(1 << u for u in eff_block)
+            dirs = [
+                1 if d == 1 else (2 if (sum(1 << u for u in blk) & e_mask) else 0)
+                for blk, d in zip(blocks, dirs, strict=True)
+            ]
+        key = (part_key, tuple(dirs))
+        if prev_key is not None:
+            assert key > prev_key, row
+        prev_key = key
+        assert _system_dp._is_last_directed_partition(key, n_units) is (row == last_row)
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "binary",
+        "binary4",
+        "near_tied_rivals",
+        "mixed_233",
+        "rule110",
+        "binary_with_background",
+        "mixed_with_background",
+    ],
+)
+@pytest.mark.parametrize(("preset", "shortcircuit", "total"), SIA_VARIANTS)
+def test_dp_search_matches_the_tabulated_search(
+    name, preset, shortcircuit, total, monkeypatch
+):
+    spy = Spy(monkeypatch, _system_dp, "search_rows")
+    settings = _settings(preset, shortcircuit, system_partition_include_total=total)
+    with config.override(**settings):
+        tabulated = sia_summary(build(name).sia())
+        assert spy.calls == 0
+        monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+        dp_result = sia_summary(build(name).sia())
+    assert spy.calls >= 1
+    assert dp_result == tabulated
+
+
+def test_dp_search_on_the_fly_batching(monkeypatch):
+    """Streaming E-batches (n > _CACHE_EFF_MAX_UNITS) match the tabulated search."""
+    spy = Spy(monkeypatch, _system_dp, "search_rows")
+    with config.override(**_settings("iit4_2026", False)):
+        tabulated = sia_summary(build("binary4").sia())
+        monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+        monkeypatch.setattr(_system_dp, "_CACHE_EFF_MAX_UNITS", 2)
+        monkeypatch.setattr(_system_dp, "_E_BATCH_FLOATS", 4)
+        dp_result = sia_summary(build("binary4").sia())
+    assert spy.calls == 1
+    assert spy.declined == 0
+    assert dp_result == tabulated
+
+
+def test_dp_search_declines_to_streamed_on_overflow(monkeypatch):
+    """Exceeding MAX_COLLECTED cleanly falls back to the streamed sweep."""
+    dp_spy = Spy(monkeypatch, _system_dp, "search_rows")
+    stream_spy = Spy(monkeypatch, _system_mip, "_streamed_rows")
+    with config.override(**_settings("iit4_2023", False)):
+        tabulated = sia_summary(build("binary4").sia())
+        monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+        monkeypatch.setattr(_system_dp, "MAX_COLLECTED", 1)
+        result = sia_summary(build("binary4").sia())
+    assert dp_spy.calls == 1
+    assert dp_spy.declined == 1
+    assert stream_spy.calls == 1
+    assert stream_spy.declined == 0
+    assert result == tabulated
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("n_units", [5, 6])
+@pytest.mark.parametrize("shortcircuit", [True, False])
+def test_dp_search_matches_on_larger_systems(n_units, shortcircuit, monkeypatch):
+    substrate = random_substrate(SEED + n_units, (2,) * n_units, 0.6)
+    state = first_state(substrate)
+    with config.override(**_settings("iit4_2023", shortcircuit)):
+        tabulated = sia_summary(System(substrate, state).sia())
+        monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+        dp_result = sia_summary(System(substrate, state).sia())
+    assert dp_result == tabulated
 
 
 def test_part_directions_chunked_matches_product(monkeypatch):
@@ -679,6 +854,7 @@ def test_streamed_search_row_budgeted_mid_partition_chunking(
     with config.override(**settings):
         tabulated = sia_summary(build(name).sia())
         assert spy.calls == 0
+        _disable_system_dp(monkeypatch)
         monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
         monkeypatch.setattr(_system_mip, "_MAX_ROWS_PER_BLOCK", 7)
         monkeypatch.setattr(_system_mip, "_MAX_CACHED_PART_DIRECTIONS", 2)
@@ -690,6 +866,7 @@ def test_streamed_search_row_budgeted_mid_partition_chunking(
 
 def test_streamed_search_single_row_blocks_and_progress_bar(monkeypatch):
     """Row budget of 1 (every row is a block boundary) and progress_bars=True."""
+    _disable_system_dp(monkeypatch)
     monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
     monkeypatch.setattr(_system_mip, "_MAX_ROWS_PER_BLOCK", 1)
     monkeypatch.setattr(_system_mip, "_MAX_CACHED_PART_DIRECTIONS", 2)

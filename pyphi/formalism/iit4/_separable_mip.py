@@ -548,6 +548,37 @@ class Search:
             return None
         return self._ordered(found, complete=True)
 
+    def _next_step_hint(self, lower: float) -> float:
+        """Estimate the gap from ``lower`` to the second-best normalized φ.
+
+        Computes the least reduced cost ``φ - lower * K`` across every
+        assignment other than the unique optimum at ``lower`` (both other set
+        partitions and single-target detours inside the winning set partition),
+        then divides by ``total_weight`` — a sound lower bound on the gap.
+        """
+        reduced = self._reduced(lower)
+        bounds = self._bounds(reduced)
+        best_row = int(bounds.argmin())
+        if len(bounds) >= 2:
+            two = np.partition(bounds, 1)[:2]
+            other_row_gap = self.offset + float(two[1])
+        else:
+            other_row_gap = math.inf
+        terms = reduced[best_row]
+        if terms.shape[1] >= 2:
+            two_t = np.partition(terms, 1, axis=1)[:, :2]
+            detour = float((two_t[:, 1] - two_t[:, 0]).min())
+            same_row_gap = self.offset + float(bounds[best_row]) + detour
+        else:
+            same_row_gap = math.inf
+        gap = min(other_row_gap, same_row_gap)
+        if not (math.isfinite(gap) and gap > 0.0):
+            return 0.0
+        # Dividing by total_weight is a certified lower bound on the ratio gap;
+        # probing at 2x crosses the dead zone in one shot while falling back to
+        # binary search if TooManyPartitions is raised.
+        return 2.0 * gap / self.total_weight
+
     def beyond(self) -> Candidates | None:
         """Return the partitions up to the second least normalized φ.
 
@@ -564,7 +595,10 @@ class Search:
             and :data:`MAX_COLLECTED` of them.
         """
         lower = self.floor * (1 + _WINDOW) + 4 * self.tolerance
-        step = max(self.floor, self.complete_ratio, 1e-9) * 1e-6
+        step = max(
+            max(self.floor, self.complete_ratio, 1e-9) * 1e-6,
+            self._next_step_hint(lower),
+        )
         upper = None
         for _ in range(200):
             threshold = lower + step if upper is None else (lower + upper) / 2

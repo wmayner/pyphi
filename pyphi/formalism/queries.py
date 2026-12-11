@@ -373,36 +373,72 @@ def find_mice(
         dict(config.infrastructure.parallel_purview_evaluation),
         **kwargs,
     )
-    mip_results = map_reduce(
-        _find_mip,
-        purviews_list,
-        total=len(purviews_list),
-        desc="Evaluating purviews",
-        # Cost ~ repertoire state space over the purview (2**|purview|);
-        # heterogeneous across purviews, cheap and exact.
-        size_func=lambda purview: 2 ** len(purview),
-        **parallel_kwargs,
-    )
 
-    # Parallel evaluation returns results in completion / cost-bin order;
-    # restore the canonical purview enumeration order so tie resolution
-    # selects the same winner as sequential evaluation.
-    order = {purview: index for index, purview in enumerate(purviews_list)}
-    mip_results = sorted(mip_results, key=lambda ria: order[ria.purview])
+    from pyphi.parallel import _in_worker
+    from pyphi.parallel import _sequential_map_observer
 
-    all_mice = [mice_class(result) for result in mip_results]
-    ties = tuple(resolve_ties.purviews(all_mice, default=no_purviews))
-    for tie in ties:
-        tie.set_purview_ties(ties)
-    winner = ties[0]
-    # The purview sweep is always exhaustive, so the margin is exact
-    # whenever a competing purview exists.
-    other_mice = [m for m in all_mice if m is not winner]
-    if other_mice:
-        # numerics: exact — reported margin, not a selection.
-        best_rival_phi = max(float(m.phi) for m in other_mice)
-        # numerics: exact — reported margin, not a selection.
-        winner.purview_margin = max(0.0, float(winner.phi) - best_rival_phi)
+    winner = None
+    if (
+        not any(
+            key in kwargs
+            for key in (
+                "partitions",
+                "state",
+                "mechanism_measure",
+                "specification_measure",
+            )
+        )
+        and (not parallel_kwargs.get("parallel", False) or _in_worker.get())
+        and _sequential_map_observer.get() is None
+    ):
+        from pyphi.formalism.iit4 import _mechanism_mip
+
+        winner = _mechanism_mip.find_mice_from_tables(
+            cs,
+            direction,
+            mechanism,
+            purviews_list,
+            mice_class=mice_class,
+            no_purviews=no_purviews,
+            show_progress=bool(
+                fallback(
+                    parallel_kwargs.get("progress"),
+                    config.infrastructure.progress_bars,
+                )
+            ),
+        )
+
+    if winner is None:
+        mip_results = map_reduce(
+            _find_mip,
+            purviews_list,
+            total=len(purviews_list),
+            desc="Evaluating purviews",
+            # Cost ~ repertoire state space over the purview (2**|purview|);
+            # heterogeneous across purviews, cheap and exact.
+            size_func=lambda purview: 2 ** len(purview),
+            **parallel_kwargs,
+        )
+
+        # Parallel evaluation returns results in completion / cost-bin order;
+        # restore the canonical purview enumeration order so tie resolution
+        # selects the same winner as sequential evaluation.
+        order = {purview: index for index, purview in enumerate(purviews_list)}
+        mip_results = sorted(mip_results, key=lambda ria: order[ria.purview])
+
+        all_mice = [mice_class(result) for result in mip_results]
+        ties = tuple(resolve_ties.purviews(all_mice, default=no_purviews))
+        for tie in ties:
+            tie.set_purview_ties(ties)
+        winner = ties[0]
+        # The purview sweep is always exhaustive, so the margin is exact
+        # whenever a competing purview exists.
+        other_mice = [m for m in all_mice if m is not winner]
+        if other_mice:
+            # numerics: exact — reported margin, not a selection.
+            best_rival_phi = max(float(m.phi) for m in other_mice)
+            # numerics: exact — reported margin, not a selection.
+            winner.purview_margin = max(0.0, float(winner.phi) - best_rival_phi)
     if config.infrastructure.validate_phi_bounds and winner.purview:
         from pyphi.formalism.iit4 import bounds
 

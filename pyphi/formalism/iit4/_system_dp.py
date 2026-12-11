@@ -1,0 +1,1037 @@
+"""Exact O(4ⁿ) Dinkelbach-DP search for the minimum partition of a system.
+
+The number of directed set partitions of an n-unit system grows
+super-exponentially as the Bell polynomial ``B_n(3)``: 40.1M at 10 units,
+381.1M at 11, 3.78B at 12, and 420B at 14. This module finds the exact
+minimum partition, ties, runner-up, and partition margin without enumerating
+them, in purely exponential ``O(4ⁿ)`` time.
+
+By Albantakis et al. (2023), Eqs. 16-21, each unit's factor under a directed
+set partition depends only on its severed-input set ``X_j``, so signed
+integrated information in each direction ``d`` (cause or effect) is a sum
+over units,
+
+.. math::
+    φ_d(θ) = c_d + \\sum_{j=0}^{n-1} a_{d,j}(X_j), \\qquad
+    a_{d,j}(X) = -π_d \\log_2 f_{d,j}(X), \\qquad c_d = π_d \\log_2 p_d,
+
+and the normalization denominator (Eq. 23) is likewise a sum over units,
+:math:`K(θ) = \\sum_j b(X_j)`.
+
+Decompose every distinct directed set partition by the union ``E`` of its
+parts whose outgoing connections are severed:
+
+- **All-cut partitions** (``E = ∅``, canonically every block with inputs
+  severed): every nontrivial set partition ``π`` of ``S`` (at least two
+  blocks) contributes :math:`\\sum_{A \\in π} w_d^{\\text{cause}}(A)`, where
+  :math:`w_d^{\\text{cause}}(A)` depends only on the subset ``A``.
+- **Genuinely directed partitions** (``∅ ⊂ E ⊂ S``): ``S \\ E`` carries any
+  set partition whose blocks all have inputs severed, and ``E`` carries any
+  set partition whose blocks independently choose between severing outputs
+  only (``X_j = E \\ B``) or both directions (``X_j = S \\ B``), with at least
+  one output-only block.
+
+For any fixed ratio λ, testing whether some directed partition satisfies
+:math:`\\min(φ_c, φ_e) / K \\le λ` splits exactly into testing
+:math:`φ_c - λ K \\le 0` or :math:`φ_e - λ K \\le 0`. In each direction and
+for each ``E``, the objective is completely additive over blocks of ``S \\ E``
+and blocks of ``E``, so subset-partition dynamic programming computes the
+exact global minimum over all ``B_n(3)`` directed partitions in ``O(4ⁿ)``
+operations. Dinkelbach's method [1]_ finds the exact minimum normalized φ in
+a handful of iterations, and zero-dead-end backtracking collects every
+partition below the tie and runner-up thresholds in PyPhi's exact enumeration
+order.
+
+References
+----------
+.. [1] Dinkelbach W. (1967). On nonlinear fractional programming.
+   Management Science.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
+
+from pyphi._progress import tqdm
+from pyphi.conf import config
+from pyphi.core import repertoire_algebra as ra
+
+from . import _kernels
+
+if TYPE_CHECKING:
+    from ._system_mip import _Evaluator
+    from ._system_mip import _Rows
+
+MAX_COLLECTED = 4096
+"""Largest number of partitions gathered under one threshold.
+
+A search that would gather more declines and lets the streamed sweep decide.
+That happens when thousands of partitions tie at the minimum or runner-up."""
+
+_WINDOW = 1e-9
+"""Relative widening margin bridging sums of logs and logs of products."""
+
+_CACHE_EFF_MAX_UNITS = 13
+"""Largest system size whose per-E effect-block tables stay cached in RAM.
+
+At 13 units, ``3¹³ ≈ 1.59M`` entries per direction take ~25 MB and are reused
+across all Dinkelbach and collection passes. Above 13 units, batches of ``E``
+are computed on the fly so working memory stays flat (~30 MB)."""
+
+_E_BATCH_FLOATS = 262_144
+"""Target maximum elements ``batch_size * 2**r`` per on-the-fly ``E`` batch."""
+
+_CAUSE, _EFFECT, _BOTH = 0, 1, 2
+
+_EBatch = tuple[
+    NDArray[np.int32],
+    NDArray[np.int32],
+    NDArray[np.float64],
+    list[NDArray[np.float64]],
+]
+
+
+class TooManyPartitions(Exception):
+    """More partitions lie below a threshold than the search gathers."""
+
+
+@dataclass(frozen=True)
+class _Candidate:
+    """One directed set partition collected by DP backtracking."""
+
+    order_key: tuple[tuple[int, ...], tuple[int, ...]]
+    blocks: tuple[tuple[int, ...], ...]
+    severed: NDArray[np.uint16]
+
+
+@dataclass(frozen=True)
+class _Witness:
+    """Minimal data to reconstruct the partition attaining the DP minimum."""
+
+    direction_index: int
+    e_mask: int
+    wc: NDArray[np.float64]
+    dp_c: NDArray[np.float64]
+    r: int = 0
+    gmask: NDArray[np.int32] | None = None
+    w_both: NDArray[np.float64] | None = None
+    w_eff: NDArray[np.float64] | None = None
+    dp_e: NDArray[np.float64] | None = None
+
+
+@dataclass(frozen=True)
+class _EHit:
+    """One emitting subset ``E`` whose DP bound qualifies during collection."""
+
+    direction_index: int
+    r: int
+    e_mask: int
+    gmask: NDArray[np.int32]
+    w_both: NDArray[np.float64]
+    w_eff: NDArray[np.float64]
+    dp_e: NDArray[np.float64]
+
+
+# ---- exact PyPhi enumeration order ----
+
+
+def _canonical_partition(
+    block_masks: Sequence[int], n_units: int
+) -> tuple[tuple[int, ...], tuple[tuple[int, ...], ...]]:
+    """Return ``(order_key, blocks)`` in ``combinatorics.set_partitions`` order.
+
+    ``combinatorics.set_partitions(range(n))`` builds each partition recursively
+    from ``n - 1`` down to ``0``: for each unit ``u``, it tries inserting ``u``
+    into existing blocks ``0, 1, ..., m - 1``, and finally prepends ``[u]`` as a
+    new singleton block (choice ``m``). Recording that choice sequence from
+    ``u = n - 2`` down to ``0`` gives both the exact block ordering and an exact
+    O(n²) lexicographic key matching PyPhi's enumeration order.
+    """
+    mask_of = [0] * n_units
+    for mask in block_masks:
+        rem = mask
+        while rem:
+            lsb = rem & -rem
+            mask_of[lsb.bit_length() - 1] = mask
+            rem ^= lsb
+
+    blocks: list[list[int]] = [[n_units - 1]]
+    block_ids: list[int] = [mask_of[n_units - 1]]
+    choices: list[int] = []
+    for unit in range(n_units - 2, -1, -1):
+        mask = mask_of[unit]
+        try:
+            idx = block_ids.index(mask)
+        except ValueError:
+            choices.append(len(blocks))
+            blocks.insert(0, [unit])
+            block_ids.insert(0, mask)
+        else:
+            choices.append(idx)
+            blocks[idx].insert(0, unit)
+    return tuple(choices), tuple(tuple(block) for block in blocks)
+
+
+def _is_last_directed_partition(
+    order_key: tuple[tuple[int, ...], tuple[int, ...]], n_units: int
+) -> bool:
+    """Whether ``order_key`` is the final entry of ``directed_set_partitions``."""
+    part_key, dir_key = order_key
+    return part_key == tuple(range(1, n_units)) and dir_key == (
+        *(_BOTH,) * (n_units - 2),
+        _EFFECT,
+        _CAUSE,
+    )
+
+
+def _make_candidate(
+    cause_masks: Sequence[int],
+    eff_items: Sequence[tuple[int, int]],
+    e_mask: int,
+    n_units: int,
+) -> _Candidate:
+    """Build a canonical :class:`_Candidate` from block masks and directions."""
+    full = (1 << n_units) - 1
+    dir_of_mask: dict[int, int] = dict.fromkeys(cause_masks, _CAUSE)
+    dir_of_mask.update(eff_items)
+    part_key, ordered_blocks = _canonical_partition(list(dir_of_mask), n_units)
+    severed = np.empty(n_units, dtype=np.uint16)
+    directions: list[int] = []
+    for block in ordered_blocks:
+        mask = 0
+        for unit in block:
+            mask |= 1 << unit
+        direction = dir_of_mask[mask]
+        directions.append(direction)
+        cut = (e_mask ^ mask) if direction == _EFFECT else (full ^ mask)
+        for unit in block:
+            severed[unit] = cut
+    return _Candidate(
+        order_key=(part_key, tuple(directions)),
+        blocks=ordered_blocks,
+        severed=severed,
+    )
+
+
+# ---- subset-partition DP helpers ----
+
+
+def _lsb_splits(size: int) -> list[tuple[int, NDArray[np.int32], NDArray[np.int32]]]:
+    """Return ``(u, b_arr, rem_arr)`` for every nonempty ``size``-bit mask ``u``.
+
+    Each entry enumerates every submask ``b`` of ``u`` containing ``lsb(u)``
+    together with its complement ``rem = u ^ b``, with ``b == u`` at index 0.
+    """
+    splits: list[tuple[int, NDArray[np.int32], NDArray[np.int32]]] = []
+    for u in range(1, 1 << size):
+        lsb = u & -u
+        rest = u ^ lsb
+        if rest == 0:
+            splits.append(
+                (u, np.array([u], dtype=np.int32), np.array([0], dtype=np.int32))
+            )
+            continue
+        sub = rest
+        b_list: list[int] = []
+        rem_list: list[int] = []
+        while True:
+            b = lsb | sub
+            b_list.append(b)
+            rem_list.append(u ^ b)
+            if sub == 0:
+                break
+            sub = (sub - 1) & rest
+        splits.append(
+            (u, np.array(b_list, dtype=np.int32), np.array(rem_list, dtype=np.int32))
+        )
+    return splits
+
+
+def _build_e_geometry(
+    e_masks: NDArray[np.int32], r: int
+) -> tuple[NDArray[np.int32], NDArray[np.int32]]:
+    """Map local ``r``-bit submasks to global unit bitmasks for a batch of ``E``."""
+    batch_len = len(e_masks)
+    bits = np.empty((batch_len, r), dtype=np.int32)
+    for idx, mask in enumerate(e_masks.tolist()):
+        pos = 0
+        rem = mask
+        while rem:
+            lsb = rem & -rem
+            bits[idx, pos] = lsb.bit_length() - 1
+            pos += 1
+            rem ^= lsb
+    n_sub = 1 << r
+    sub = np.arange(n_sub, dtype=np.int32)
+    gmask = np.zeros((batch_len, n_sub), dtype=np.int32)
+    for pos in range(r):
+        gmask |= (1 << bits[:, pos])[:, None] * ((sub >> pos) & 1)[None, :]
+    return bits, gmask
+
+
+def _backtrack_cause(
+    wc: NDArray[np.float64],
+    dp_c: NDArray[np.float64],
+    mask: int,
+    budget: float,
+    full: int,
+    forbid_whole: bool,
+    out: list[tuple[list[int], float]],
+    chosen: list[int],
+    acc: float,
+) -> None:
+    """Enumerate all CAUSE-block partitions of ``mask`` within ``budget``."""
+    if mask == 0:
+        out.append((chosen.copy(), acc))
+        return
+    if len(out) > MAX_COLLECTED:
+        raise TooManyPartitions
+    lsb = mask & -mask
+    rest = mask ^ lsb
+    sub = rest
+    while True:
+        b = lsb | sub
+        if not (forbid_whole and mask == full and b == full):
+            rem = mask ^ b
+            cost = acc + float(wc[b])
+            if cost + float(dp_c[rem]) <= budget:
+                chosen.append(b)
+                _backtrack_cause(
+                    wc, dp_c, rem, budget, full, forbid_whole, out, chosen, cost
+                )
+                chosen.pop()
+        if sub == 0:
+            break
+        sub = (sub - 1) & rest
+
+
+def _backtrack_effect(
+    hit: _EHit,
+    mask: int,
+    budget: float,
+    has_effect: bool,
+    chosen: list[tuple[int, int]],
+    acc: float,
+    cause_blocks: list[int],
+    n_units: int,
+    record: Callable[[_Candidate], None],
+) -> None:
+    """Enumerate all ``E``-side partitions with at least one EFFECT block."""
+    if mask == 0:
+        if has_effect:
+            record(_make_candidate(cause_blocks, chosen, hit.e_mask, n_units))
+        return
+    lsb = mask & -mask
+    rest = mask ^ lsb
+    sub = rest
+    while True:
+        b = lsb | sub
+        rem = mask ^ b
+        rem_min = float(hit.dp_e[rem])
+        gb = int(hit.gmask[b])
+        cost_e = acc + float(hit.w_eff[b])
+        if cost_e + rem_min <= budget:
+            chosen.append((gb, _EFFECT))
+            _backtrack_effect(
+                hit, rem, budget, True, chosen, cost_e, cause_blocks, n_units, record
+            )
+            chosen.pop()
+        cost_b = acc + float(hit.w_both[b])
+        if cost_b + rem_min <= budget:
+            chosen.append((gb, _BOTH))
+            _backtrack_effect(
+                hit,
+                rem,
+                budget,
+                has_effect,
+                chosen,
+                cost_b,
+                cause_blocks,
+                n_units,
+                record,
+            )
+            chosen.pop()
+        if sub == 0:
+            break
+        sub = (sub - 1) & rest
+
+
+# ---- the search ----
+
+
+class Search:
+    """Exact O(4ⁿ) Dinkelbach-DP search over directed set partitions of one system.
+
+    Parameters
+    ----------
+    evaluator : _Evaluator
+        Factor-table evaluator for the system and its specified states.
+    n_units : int
+        Number of units in the system (``2 <= n_units <= 16``).
+    tolerance : float
+        Numerical tie tolerance (``10 ** -precision``).
+    """
+
+    def __init__(
+        self,
+        evaluator: _Evaluator,
+        n_units: int,
+        tolerance: float,
+    ) -> None:
+        from ._system_mip import _bit_counts
+
+        self.evaluator = evaluator
+        self.n_units = n_units
+        self.full = (1 << n_units) - 1
+        self.tolerance = tolerance
+        self.binary = evaluator._alphabet_sizes is None
+
+        self._offsets: list[float] = []
+        self._a: list[NDArray[np.float64]] = []
+        for selectivity, probability, factors in evaluator._directions:
+            self._offsets.append(selectivity * math.log2(probability))
+            self._a.append(-selectivity * np.log2(factors))
+
+        pop = _bit_counts(n_units).astype(np.int64)
+        all_masks = np.arange(1 << n_units, dtype=np.int32)
+        if self.binary:
+            self._bit_weights = pop.astype(np.float64)
+            self._k_cause = (pop * (n_units - pop)).astype(np.float64)
+        else:
+            assert evaluator._alphabet_sizes is not None
+            logs = np.array(
+                [math.log2(k) for k in evaluator._alphabet_sizes], dtype=np.float64
+            )
+            bw = np.zeros(1 << n_units, dtype=np.float64)
+            for unit in range(n_units):
+                bw += ((all_masks >> unit) & 1) * logs[unit]
+            self._bit_weights = bw
+            kc = np.zeros(1 << n_units, dtype=np.float64)
+            for unit in range(n_units):
+                has_unit = ((all_masks >> unit) & 1).astype(bool)
+                kc[has_unit] += bw[self.full ^ all_masks[has_unit]]
+            self._k_cause = kc
+
+        self.total_weight = float(self._bit_weights[self.full]) * n_units
+
+        self._w_cause_num: list[NDArray[np.float64]] = [
+            np.zeros(1 << n_units, dtype=np.float64) for _ in self._a
+        ]
+        for unit in range(n_units):
+            has_unit = ((all_masks >> unit) & 1).astype(bool)
+            comp = self.full ^ all_masks[has_unit]
+            for di, a_table in enumerate(self._a):
+                self._w_cause_num[di][has_unit] += a_table[unit, comp]
+
+        by_r: list[list[int]] = [[] for _ in range(n_units)]
+        for mask in range(1, self.full):
+            by_r[int(pop[mask])].append(mask)
+        self._e_by_r = [np.array(group, dtype=np.int32) for group in by_r]
+
+        self._k_eff_binary: list[NDArray[np.float64] | None] = [None] * n_units
+        for r in range(1, n_units):
+            sub_pop = _bit_counts(r).astype(np.int64)
+            self._k_eff_binary[r] = (sub_pop * (r - sub_pop)).astype(np.float64)
+
+        self._splits = [None, *(_lsb_splits(size) for size in range(1, n_units + 1))]
+
+        self._cached_batches: list[list[_EBatch]] | None = None
+        if n_units <= _CACHE_EFF_MAX_UNITS:
+            self._cached_batches = [[] for _ in range(n_units)]
+            for r in range(1, n_units):
+                e_all = self._e_by_r[r]
+                batch_size = max(1, _E_BATCH_FLOATS // (1 << r))
+                for start in range(0, len(e_all), batch_size):
+                    self._cached_batches[r].append(
+                        self._prepare_e_batch(e_all[start : start + batch_size], r)
+                    )
+
+    def _prepare_e_batch(self, e_slice: NDArray[np.int32], r: int) -> _EBatch:
+        """Compute ``(e_slice, gmask, k_eff, w_eff_num_by_dir)`` for one ``E`` batch."""
+        bits, gmask = _build_e_geometry(e_slice, r)
+        n_sub = 1 << r
+        sub = np.arange(n_sub, dtype=np.int32)
+        if self.binary:
+            k_eff_1d = self._k_eff_binary[r]
+            assert k_eff_1d is not None
+            k_eff = k_eff_1d[None, :]
+        else:
+            k_eff = np.zeros((len(e_slice), n_sub), dtype=np.float64)
+            for pos in range(r):
+                has_p = ((sub >> pos) & 1).astype(bool)
+                comp_e = gmask[:, (n_sub - 1) ^ sub[has_p]]
+                k_eff[:, has_p] += self._bit_weights[comp_e]
+        w_eff_by_dir: list[NDArray[np.float64]] = []
+        for a_table in self._a:
+            wn = np.zeros((len(e_slice), n_sub), dtype=np.float64)
+            for pos in range(r):
+                has_p = ((sub >> pos) & 1).astype(bool)
+                unit_col = bits[:, pos][:, None]
+                comp_e = gmask[:, (n_sub - 1) ^ sub[has_p]]
+                wn[:, has_p] += a_table[unit_col, comp_e]
+            w_eff_by_dir.append(wn)
+        return e_slice, gmask, k_eff, w_eff_by_dir
+
+    def _iter_e_batches(self, r: int) -> list[_EBatch]:
+        if self._cached_batches is not None:
+            return self._cached_batches[r]
+        e_all = self._e_by_r[r]
+        batch_size = max(1, _E_BATCH_FLOATS // (1 << r))
+        return [
+            self._prepare_e_batch(e_all[start : start + batch_size], r)
+            for start in range(0, len(e_all), batch_size)
+        ]
+
+    # -- subset-partition DP --
+
+    def _solve_cause_dp(
+        self, di: int, ratio: float
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        """Solve the CAUSE-side set-partition DP for every subset of ``S``."""
+        wc = self._w_cause_num[di] - ratio * self._k_cause
+        dp_c = np.full(1 << self.n_units, np.inf, dtype=np.float64)
+        dp_c[0] = 0.0
+        splits = self._splits[self.n_units]
+        assert splits is not None
+        full = self.full
+        for u, b_arr, rem_arr in splits:
+            if len(b_arr) == 1:
+                dp_c[u] = wc[u]
+            elif u == full:
+                dp_c[u] = float((wc[b_arr[1:]] + dp_c[rem_arr[1:]]).min())
+            else:
+                dp_c[u] = float((wc[b_arr] + dp_c[rem_arr]).min())
+        return wc, dp_c
+
+    def _solve_e_batch(
+        self,
+        r: int,
+        ratio: float,
+        wc: NDArray[np.float64],
+        gmask: NDArray[np.int32],
+        k_eff: NDArray[np.float64],
+        w_eff_num: NDArray[np.float64],
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]]:
+        """Solve the ``E``-side set-partition DP across one batch of sets ``E``."""
+        w_both = wc[gmask]
+        w_eff = w_eff_num - ratio * k_eff
+        w_star = np.minimum(w_both, w_eff)
+        dp_e = np.empty((len(gmask), 1 << r), dtype=np.float64)
+        dp_e[:, 0] = 0.0
+        splits = self._splits[r]
+        assert splits is not None
+        for u, b_arr, rem_arr in splits:
+            if len(b_arr) == 1:
+                dp_e[:, u] = w_star[:, u]
+            else:
+                dp_e[:, u] = (w_star[:, b_arr] + dp_e[:, rem_arr]).min(axis=1)
+        return w_both, w_eff, dp_e
+
+    def _dp_min(self, ratio: float) -> tuple[float, _Witness]:
+        """Return the global minimum of ``min_d (φ_d(θ) - ratio * K(θ))`` and witness."""
+        cause_tables = [self._solve_cause_dp(di, ratio) for di in range(len(self._a))]
+        best_val = math.inf
+        best_witness: _Witness | None = None
+        for di, (wc, dp_c) in enumerate(cause_tables):
+            val = self._offsets[di] + float(dp_c[self.full])
+            if val < best_val:
+                best_val = val
+                best_witness = _Witness(direction_index=di, e_mask=0, wc=wc, dp_c=dp_c)
+
+        for r in range(1, self.n_units):
+            for e_slice, gmask, k_eff, w_eff_by_dir in self._iter_e_batches(r):
+                for di, (wc, dp_c) in enumerate(cause_tables):
+                    w_both, w_eff, dp_e = self._solve_e_batch(
+                        r, ratio, wc, gmask, k_eff, w_eff_by_dir[di]
+                    )
+                    totals = self._offsets[di] + dp_c[self.full ^ e_slice] + dp_e[:, -1]
+                    idx = int(totals.argmin())
+                    val = float(totals[idx])
+                    if val < best_val:
+                        best_val = val
+                        best_witness = _Witness(
+                            direction_index=di,
+                            e_mask=int(e_slice[idx]),
+                            wc=wc,
+                            dp_c=dp_c,
+                            r=r,
+                            gmask=gmask[idx],
+                            w_both=w_both[idx],
+                            w_eff=w_eff[idx],
+                            dp_e=dp_e[idx],
+                        )
+        assert best_witness is not None
+        return best_val, best_witness
+
+    def _reconstruct_witness(self, witness: _Witness) -> NDArray[np.uint16]:
+        """Reconstruct the ``severed`` bitmask row for one DP minimum witness."""
+        full = self.full
+        severed = np.empty(self.n_units, dtype=np.uint16)
+
+        def trace_cause(mask: int, forbid_whole: bool) -> None:
+            cur = mask
+            while cur:
+                lsb = cur & -cur
+                rest = cur ^ lsb
+                best_b, best_v = -1, math.inf
+                sub = rest
+                while True:
+                    b = lsb | sub
+                    if not (forbid_whole and cur == full and b == full):
+                        v = float(witness.wc[b] + witness.dp_c[cur ^ b])
+                        if v < best_v:
+                            best_v, best_b = v, b
+                    if sub == 0:
+                        break
+                    sub = (sub - 1) & rest
+                cut = full ^ best_b
+                rem = best_b
+                while rem:
+                    u_lsb = rem & -rem
+                    severed[u_lsb.bit_length() - 1] = cut
+                    rem ^= u_lsb
+                cur ^= best_b
+
+        if witness.e_mask == 0:
+            trace_cause(full, forbid_whole=True)
+            return severed
+
+        trace_cause(full ^ witness.e_mask, forbid_whole=False)
+        assert (
+            witness.gmask is not None
+            and witness.w_both is not None
+            and witness.w_eff is not None
+            and witness.dp_e is not None
+        )
+        cur = (1 << witness.r) - 1
+        while cur:
+            lsb = cur & -cur
+            rest = cur ^ lsb
+            best_b, best_v, best_mode = -1, math.inf, _BOTH
+            sub = rest
+            while True:
+                b = lsb | sub
+                rem_val = float(witness.dp_e[cur ^ b])
+                vb = float(witness.w_both[b]) + rem_val
+                ve = float(witness.w_eff[b]) + rem_val
+                if vb < best_v:
+                    best_v, best_b, best_mode = vb, b, _BOTH
+                if ve < best_v:
+                    best_v, best_b, best_mode = ve, b, _EFFECT
+                if sub == 0:
+                    break
+                sub = (sub - 1) & rest
+            gb = int(witness.gmask[best_b])
+            cut = (full ^ gb) if best_mode == _BOTH else (witness.e_mask ^ gb)
+            rem = gb
+            while rem:
+                u_lsb = rem & -rem
+                severed[u_lsb.bit_length() - 1] = cut
+                rem ^= u_lsb
+            cur ^= best_b
+        return severed
+
+    # -- Dinkelbach phase --
+
+    def _initial_ratio(self) -> tuple[float, float]:
+        """Compute a tight upper bound on the minimum ratio from cheap partitions."""
+        n = self.n_units
+        full = self.full
+        half = 1 << (n - 1)
+        a_masks = np.arange(1, full, 2, dtype=np.uint16)
+        comp_masks = np.uint16(full) ^ a_masks
+        rows = np.empty((len(a_masks) + 1, n), dtype=np.uint16)
+        for unit in range(n):
+            in_a = ((a_masks >> unit) & 1).astype(bool)
+            rows[: half - 1, unit] = np.where(in_a, comp_masks, a_masks)
+        for unit in range(n):
+            rows[-1, unit] = full ^ (1 << unit)
+        signed_phi = self.evaluator.signed_phi(rows)
+        ratios = self.evaluator.signed_normalized_phi(signed_phi, rows)
+        return float(ratios.min()), float(ratios.max())
+
+    def minimum_ratio(self) -> tuple[float, float] | None:
+        """Return ``(min_signed_normalized_phi, upper_witness_ratio)`` via Dinkelbach."""
+        ratio, upper_ratio = self._initial_ratio()
+        for _ in range(64):
+            val, witness = self._dp_min(ratio)
+            if not val < -1e-13:
+                return ratio, upper_ratio
+            severed = self._reconstruct_witness(witness)[None, :]
+            improved = float(
+                self.evaluator.signed_normalized_phi(
+                    self.evaluator.signed_phi(severed), severed
+                )[0]
+            )
+            if not improved < ratio - 1e-15 * max(1.0, abs(ratio)):
+                return min(ratio, improved), upper_ratio
+            ratio = improved
+        return None
+
+    # -- zero-dead-end DP backtracking collection --
+
+    def _collect_with_gap(
+        self, ratio: float, slack: float = 0.0
+    ) -> tuple[list[_Candidate], float]:
+        """Collect all qualifying partitions and estimate the gap to the next tier."""
+        n = self.n_units
+        full = self.full
+        cushion = 1e-12 * max(1.0, self.total_weight * abs(ratio))
+        seen: dict[bytes, _Candidate] = {}
+        min_excess = math.inf
+
+        def record(cand: _Candidate) -> None:
+            key = cand.severed.tobytes()
+            if key not in seen:
+                if len(seen) >= MAX_COLLECTED:
+                    raise TooManyPartitions
+                seen[key] = cand
+
+        cause_tables = [self._solve_cause_dp(di, ratio) for di in range(len(self._a))]
+
+        for di, (wc, dp_c) in enumerate(cause_tables):
+            limit = slack + cushion - self._offsets[di]
+            val = float(dp_c[full])
+            if val <= limit:
+                cause_paths: list[tuple[list[int], float]] = []
+                _backtrack_cause(wc, dp_c, full, limit, full, True, cause_paths, [], 0.0)
+                for blocks_c, _ in cause_paths:
+                    record(_make_candidate(blocks_c, (), 0, n))
+            elif val - limit < min_excess:
+                min_excess = val - limit
+
+        for r in range(1, n):
+            e_full = (1 << r) - 1
+            for e_slice, gmask, k_eff, w_eff_by_dir in self._iter_e_batches(r):
+                for di, (wc, dp_c) in enumerate(cause_tables):
+                    limit = slack + cushion - self._offsets[di]
+                    w_both, w_eff, dp_e = self._solve_e_batch(
+                        r, ratio, wc, gmask, k_eff, w_eff_by_dir[di]
+                    )
+                    totals = dp_c[full ^ e_slice] + dp_e[:, -1]
+                    qualifies = totals <= limit
+                    misses = totals[~qualifies]
+                    if misses.size:
+                        min_excess = min(min_excess, float(misses.min()) - limit)
+                    for idx in np.flatnonzero(qualifies).tolist():
+                        hit = _EHit(
+                            direction_index=di,
+                            r=r,
+                            e_mask=int(e_slice[idx]),
+                            gmask=gmask[idx],
+                            w_both=w_both[idx],
+                            w_eff=w_eff[idx],
+                            dp_e=dp_e[idx],
+                        )
+                        comp_mask = full ^ hit.e_mask
+                        min_e = float(hit.dp_e[-1])
+                        cause_paths = []
+                        _backtrack_cause(
+                            wc,
+                            dp_c,
+                            comp_mask,
+                            limit - min_e,
+                            full,
+                            False,
+                            cause_paths,
+                            [],
+                            0.0,
+                        )
+                        for blocks_c, cost_c in cause_paths:
+                            _backtrack_effect(
+                                hit,
+                                e_full,
+                                limit - cost_c,
+                                False,
+                                [],
+                                0.0,
+                                blocks_c,
+                                n,
+                                record,
+                            )
+
+        gap_hint = (
+            2.0 * min_excess / self.total_weight
+            if math.isfinite(min_excess) and min_excess > 0.0
+            else 0.0
+        )
+        return sorted(seen.values(), key=lambda cand: cand.order_key), gap_hint
+
+    def collect(self, ratio: float, slack: float = 0.0) -> list[_Candidate]:
+        """Return every directed partition with ``min_d(φ_d - ratio * K) <= slack``.
+
+        Results are ordered identically to
+        :func:`pyphi.partition.directed_set_partitions`.
+
+        Raises
+        ------
+        TooManyPartitions
+            If more than :data:`MAX_COLLECTED` distinct partitions qualify.
+        """
+        return self._collect_with_gap(ratio, slack)[0]
+
+
+# ---- top-level orchestration ----
+
+
+def _assemble_rows(
+    evaluator: _Evaluator,
+    candidates: list[_Candidate],
+    n_units: int,
+    *,
+    include_total: bool,
+    complete: bool,
+) -> tuple[_Rows, NDArray[np.float64]]:
+    """Score collected candidates exactly and wrap them in :class:`_Rows`."""
+    from ._system_mip import _Rows
+
+    n_total = len(candidates) + int(include_total)
+    severed = np.empty((n_total, n_units), dtype=np.uint16)
+    blocks_list: list[tuple[tuple[int, ...], ...] | None] = []
+    offset = 0
+    if include_total:
+        severed[0] = (1 << n_units) - 1
+        blocks_list.append(None)
+        offset = 1
+    for idx, cand in enumerate(candidates):
+        severed[offset + idx] = cand.severed
+        blocks_list.append(cand.blocks)
+    signed_phi = evaluator.signed_phi(severed)
+    normalized = np.maximum(evaluator.signed_normalized_phi(signed_phi, severed), 0.0)
+    return (
+        _Rows(
+            severed=severed,
+            signed_phi=signed_phi,
+            blocks=blocks_list.__getitem__,
+            complete=complete,
+        ),
+        normalized,
+    )
+
+
+def _shortcircuit_near_zero(
+    search: Search,
+    evaluator: _Evaluator,
+    n_units: int,
+    tolerance: float,
+    include_total: bool,
+    bar: Any,
+) -> _Rows | None:
+    """Return early-stopped rows if a non-final partition has φ = 0."""
+    from ._system_mip import _Rows
+
+    reach = 4.0 * tolerance * search.total_weight
+    near_zero = search.collect(0.0, reach)
+    bar.update(1)
+    if not near_zero:
+        return None
+    rows, _ = _assemble_rows(
+        evaluator, near_zero, n_units, include_total=include_total, complete=False
+    )
+    stop = _kernels.first_reducible(np.maximum(rows.signed_phi, 0.0))
+    if stop is None:
+        return None
+    cand_idx = stop - int(include_total)
+    if cand_idx >= 0 and _is_last_directed_partition(
+        near_zero[cand_idx].order_key, n_units
+    ):
+        return None
+    blocks_slice = [rows.blocks(i) for i in range(stop + 1)]
+    return _Rows(
+        severed=rows.severed[: stop + 1],
+        signed_phi=rows.signed_phi[: stop + 1],
+        blocks=blocks_slice.__getitem__,
+        complete=False,
+    )
+
+
+def _collect_with_runner_up(
+    search: Search,
+    evaluator: _Evaluator,
+    n_units: int,
+    floor: float,
+    upper_hint: float,
+    tolerance: float,
+    include_total: bool,
+    bar: Any,
+) -> _Rows | None:
+    """Collect the minimum, all ties, the runner-up, and all near-runner-up rows."""
+    clear = floor + 4.0 * tolerance * (1.0 + floor)
+    threshold = clear * (1.0 + _WINDOW) + 1e-12
+    candidates, gap_hint = search._collect_with_gap(threshold)
+    bar.update(1)
+    rows, normalized = _assemble_rows(
+        evaluator, candidates, n_units, include_total=include_total, complete=True
+    )
+
+    def certified_above_min(
+        norm_vals: NDArray[np.float64], swept_to: float
+    ) -> float | None:
+        above = norm_vals[norm_vals > clear]
+        if above.size == 0:
+            return None
+        smallest = float(above.min())
+        return smallest if smallest <= swept_to else None
+
+    above_min = certified_above_min(normalized, threshold)
+    if above_min is None:
+        lower = threshold
+        step = max(max(upper_hint - lower, floor, 1e-9) * 1e-4, gap_hint, 1e-9)
+        upper: float | None = None
+        for _ in range(120):
+            if upper is not None and upper - lower <= 1e-15 * max(1.0, abs(lower)):
+                return None
+            probe = lower + step if upper is None else (lower + upper) / 2.0
+            if not math.isfinite(probe):
+                return None
+            try:
+                candidates, probe_gap = search._collect_with_gap(probe)
+            except TooManyPartitions:
+                upper = probe
+                continue
+            bar.update(1)
+            rows, normalized = _assemble_rows(
+                evaluator,
+                candidates,
+                n_units,
+                include_total=include_total,
+                complete=True,
+            )
+            threshold = probe
+            above_min = certified_above_min(normalized, threshold)
+            if above_min is not None:
+                break
+            lower = probe
+            if upper is None:
+                step = max(step * 4.0, probe_gap)
+        else:
+            return None
+
+    target = above_min * (1.0 + 2e-6) + 1e-12
+    if threshold < target:
+        candidates = search.collect(target)
+        bar.update(1)
+        rows, _ = _assemble_rows(
+            evaluator, candidates, n_units, include_total=include_total, complete=True
+        )
+    return rows
+
+
+def search_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
+    """Find the selectable directed set partitions via exact O(4ⁿ) Dinkelbach-DP.
+
+    Parameters
+    ----------
+    evaluator : _Evaluator
+        Factor-table evaluator for the system.
+    n_units : int
+        Number of units in the system.
+
+    Returns
+    -------
+    _Rows or None
+        The candidate rows (winner, ties, runner-up, and nearest neighbors) in
+        PyPhi's exact enumeration order, or ``None`` if the DP search declines
+        (zero or subnormal factors, or more than :data:`MAX_COLLECTED` tied
+        partitions), in which case the caller falls back to streaming.
+    """
+    for selectivity, probability, factors in evaluator._directions:
+        if not (
+            np.all(factors > 0)
+            and math.isfinite(selectivity)
+            and selectivity > 0
+            and math.isfinite(probability)
+            and probability > 0
+            and float(np.prod(factors.min(axis=1))) >= ra._SMALLEST_NORMAL
+        ):
+            return None
+
+    tolerance = 10.0 ** -int(config.numerics.precision)
+    shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
+    include_total = bool(config.formalism.iit.system_partition_include_total)
+
+    if shortcircuit:
+        # Fast probe on the first directed bipartition (plus TotalCut if
+        # included): if the system short-circuits immediately, delegate to
+        # streaming without building DP tables.
+        full_mask = (1 << n_units) - 1
+        probe = np.empty((3 + int(include_total), n_units), dtype=np.uint16)
+        row = 0
+        if include_total:
+            probe[row] = full_mask
+            row += 1
+        # First nontrivial set partition is ({0}, {1..n-1}) with directions
+        # (CAUSE, CAUSE), (CAUSE, EFFECT), (EFFECT, CAUSE).
+        probe[row, 0] = full_mask ^ 1
+        probe[row, 1:] = 1
+        probe[row + 1, 0] = full_mask ^ 1
+        probe[row + 1, 1:] = 0
+        probe[row + 2, 0] = 0
+        probe[row + 2, 1:] = 1
+        if (
+            _kernels.first_reducible(np.maximum(evaluator.signed_phi(probe), 0.0))
+            is not None
+        ):
+            return None
+
+    search = Search(evaluator, n_units, tolerance)
+    show_bar = bool(config.progress_bars) and n_units >= 12
+    bar = tqdm(total=None, desc="Searching partitions (DP)", disable=not show_bar)
+    try:
+        min_res = search.minimum_ratio()
+        bar.update(1)
+        if min_res is None:
+            return None
+        min_signed_norm, upper_hint = min_res
+
+        if shortcircuit and min_signed_norm <= 4.0 * tolerance:
+            early = _shortcircuit_near_zero(
+                search, evaluator, n_units, tolerance, include_total, bar
+            )
+            if early is not None:
+                return early
+
+        floor = max(min_signed_norm, 0.0)
+        if include_total:
+            total_row = np.full((1, n_units), search.full, dtype=np.uint16)
+            total_norm = max(
+                0.0,
+                float(
+                    evaluator.signed_normalized_phi(
+                        evaluator.signed_phi(total_row), total_row
+                    )[0]
+                ),
+            )
+            floor = min(floor, total_norm)
+            upper_hint = max(upper_hint, total_norm)
+
+        return _collect_with_runner_up(
+            search,
+            evaluator,
+            n_units,
+            floor,
+            upper_hint,
+            tolerance,
+            include_total,
+            bar,
+        )
+    except TooManyPartitions:
+        return None
+    finally:
+        bar.close()
+
+
+__all__ = [
+    "MAX_COLLECTED",
+    "Search",
+    "TooManyPartitions",
+    "search_rows",
+]

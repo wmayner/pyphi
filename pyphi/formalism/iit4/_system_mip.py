@@ -55,6 +55,7 @@ from pyphi.partition import directed_set_partitions
 from pyphi.partition import system_partition_types
 
 from . import _kernels
+from . import _system_dp
 from ._kernels import Selection
 
 MAX_TABULATED_UNITS = 8
@@ -820,10 +821,12 @@ def find_minimum_partition(
     if n_units <= MAX_TABULATED_UNITS:
         rows = _tabulated_rows(evaluator, n_units)
     else:
-        streamed = _streamed_rows(evaluator, n_units)
-        if streamed is None:
+        found = _system_dp.search_rows(evaluator, n_units)
+        if found is None:
+            found = _streamed_rows(evaluator, n_units)
+        if found is None:
             return None
-        rows = streamed
+        rows = found
     severed, signed_phi = rows.severed, rows.signed_phi
     n_evaluated = len(signed_phi)
     signed_normalized = evaluator.signed_normalized_phi(signed_phi, severed)
