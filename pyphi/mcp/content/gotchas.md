@@ -117,10 +117,11 @@ a *pair* of states.
 The computation is exponential in the number of units: Mayner et al. (2018)
 give O(n·53ⁿ) for the IIT 3.0 algorithm. The number of *possible relations*
 grows doubly-exponentially (2^(2^N−1)−1). The exact IIT 4.0 kernels are fast at
-small sizes — on one core, φₛ of a 10-unit system and the full cause–effect
-structure of a 6-unit system each take seconds to tens of seconds — but each
-added unit still multiplies the work. The practical ceiling for an exact
-analysis of the full cause-effect structure is about 10–12 units, depending on
+small sizes — on one core, φₛ reaches 16 units in ~22 seconds (via exact O(4ⁿ)
+Dinkelbach–DP over 54.3T cuts) and the full cause–effect structure of a 6–8 unit
+ring takes 6 to 87 seconds — but each added unit still multiplies the work. The
+practical ceiling for a full IIT 4.0 cause–effect structure is ~8 units densely
+connected (higher when sparse, or ~10–12 units under IIT 3.0), depending on
 the substrate topology and the machine specs, and a full cause–effect structure
 is far more expensive than system integrated information alone. A concrete
 Φ-structure can be megabytes. For relation totals, the analytical backend (the

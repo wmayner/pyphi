@@ -37,10 +37,14 @@ For any fixed ratio λ, testing whether some directed partition satisfies
 for each ``E``, the objective is completely additive over blocks of ``S \\ E``
 and blocks of ``E``, so subset-partition dynamic programming computes the
 exact global minimum over all ``B_n(3)`` directed partitions in ``O(4ⁿ)``
-operations. Dinkelbach's method [1]_ finds the exact minimum normalized φ in
-a handful of iterations, and zero-dead-end backtracking collects every
-partition below the tie and runner-up thresholds in PyPhi's exact enumeration
-order.
+worst-case operations. Before building ``E``-side block tables, a certified
+per-unit lower bound
+:math:`\\sum_{j \\in E} \\min_{j \\notin X}(a_{d,j}(X) - λ b(X))` on
+:math:`\\mathrm{dp}_e[E]` prunes most emitting subsets ``E`` in ``O(n 2ⁿ)``
+time without loss of exactness. Dinkelbach's method [1]_ finds the exact
+minimum normalized φ in a handful of iterations, and zero-dead-end
+backtracking collects every partition below the tie and runner-up thresholds
+in PyPhi's exact enumeration order.
 
 References
 ----------
@@ -79,24 +83,10 @@ That happens when thousands of partitions tie at the minimum or runner-up."""
 _WINDOW = 1e-9
 """Relative widening margin bridging sums of logs and logs of products."""
 
-_CACHE_EFF_MAX_UNITS = 13
-"""Largest system size whose per-E effect-block tables stay cached in RAM.
-
-At 13 units, ``3¹³ ≈ 1.59M`` entries per direction take ~25 MB and are reused
-across all Dinkelbach and collection passes. Above 13 units, batches of ``E``
-are computed on the fly so working memory stays flat (~30 MB)."""
-
 _E_BATCH_FLOATS = 262_144
 """Target maximum elements ``batch_size * 2**r`` per on-the-fly ``E`` batch."""
 
 _CAUSE, _EFFECT, _BOTH = 0, 1, 2
-
-_EBatch = tuple[
-    NDArray[np.int32],
-    NDArray[np.int32],
-    NDArray[np.float64],
-    list[NDArray[np.float64]],
-]
 
 
 class TooManyPartitions(Exception):
@@ -232,25 +222,21 @@ def _lsb_splits(size: int) -> list[tuple[int, NDArray[np.int32], NDArray[np.int3
     """
     splits: list[tuple[int, NDArray[np.int32], NDArray[np.int32]]] = []
     for u in range(1, 1 << size):
-        lsb = u & -u
-        rest = u ^ lsb
-        if rest == 0:
+        if u == (u & -u):
             splits.append(
                 (u, np.array([u], dtype=np.int32), np.array([0], dtype=np.int32))
             )
             continue
-        sub = rest
-        b_list: list[int] = []
-        rem_list: list[int] = []
-        while True:
-            b = lsb | sub
-            b_list.append(b)
-            rem_list.append(u ^ b)
-            if sub == 0:
-                break
-            sub = (sub - 1) & rest
+        # Splitting off the highest set bit preserves lsb(u) and doubles the
+        # split list of ``u ^ hi`` in two vectorized NumPy concatenations.
+        hi = 1 << (u.bit_length() - 1)
+        _, b_lo, rem_lo = splits[(u ^ hi) - 1]
         splits.append(
-            (u, np.array(b_list, dtype=np.int32), np.array(rem_list, dtype=np.int32))
+            (
+                u,
+                np.concatenate((b_lo | hi, b_lo)),
+                np.concatenate((rem_lo, rem_lo | hi)),
+            )
         )
     return splits
 
@@ -396,12 +382,16 @@ class Search:
 
         self._offsets: list[float] = []
         self._a: list[NDArray[np.float64]] = []
+        self._a_scale: list[float] = []
         for selectivity, probability, factors in evaluator._directions:
             self._offsets.append(selectivity * math.log2(probability))
-            self._a.append(-selectivity * np.log2(factors))
+            a_table = -selectivity * np.log2(factors)
+            self._a.append(a_table)
+            self._a_scale.append(float(np.abs(a_table).max()) * n_units)
 
         pop = _bit_counts(n_units).astype(np.int64)
         all_masks = np.arange(1 << n_units, dtype=np.int32)
+        self._all_masks = all_masks
         if self.binary:
             self._bit_weights = pop.astype(np.float64)
             self._k_cause = (pop * (n_units - pop)).astype(np.float64)
@@ -441,21 +431,46 @@ class Search:
             sub_pop = _bit_counts(r).astype(np.int64)
             self._k_eff_binary[r] = (sub_pop * (r - sub_pop)).astype(np.float64)
 
-        self._splits = [None, *(_lsb_splits(size) for size in range(1, n_units + 1))]
+        self._splits_cache: dict[
+            int, list[tuple[int, NDArray[np.int32], NDArray[np.int32]]]
+        ] = {}
 
-        self._cached_batches: list[list[_EBatch]] | None = None
-        if n_units <= _CACHE_EFF_MAX_UNITS:
-            self._cached_batches = [[] for _ in range(n_units)]
-            for r in range(1, n_units):
-                e_all = self._e_by_r[r]
-                batch_size = max(1, _E_BATCH_FLOATS // (1 << r))
-                for start in range(0, len(e_all), batch_size):
-                    self._cached_batches[r].append(
-                        self._prepare_e_batch(e_all[start : start + batch_size], r)
-                    )
+    def _get_splits(
+        self, size: int
+    ) -> list[tuple[int, NDArray[np.int32], NDArray[np.int32]]]:
+        splits = self._splits_cache.get(size)
+        if splits is None:
+            splits = _lsb_splits(size)
+            self._splits_cache[size] = splits
+        return splits
 
-    def _prepare_e_batch(self, e_slice: NDArray[np.int32], r: int) -> _EBatch:
-        """Compute ``(e_slice, gmask, k_eff, w_eff_num_by_dir)`` for one ``E`` batch."""
+    def _lb_tol(self, di: int, ratio: float) -> float:
+        """Scale-invariant roundoff margin for certified ``E``-subset pruning."""
+        scale = (
+            abs(self._offsets[di]) + self._a_scale[di] + self.total_weight * abs(ratio)
+        )
+        return 1e-11 * max(1.0, scale)
+
+    def _e_lower_bounds(self, di: int, ratio: float) -> NDArray[np.float64]:
+        """Certified lower bound on ``dp_e[E]`` for every emitting subset ``E``.
+
+        Every unit ``j`` in ``E`` has severed inputs ``X_j`` disjoint from
+        ``{j}``, so its term is at least ``min_{j not in X} (a[j, X] - ratio*b[X])``.
+        Summing over ``j in E`` gives an O(1)-per-E bound that prunes most
+        subsets ``E`` before their effect-block tables or DPs are ever built.
+        """
+        all_masks = self._all_masks
+        reduced = self._a[di] - ratio * self._bit_weights[None, :]
+        e_lb = np.zeros(1 << self.n_units, dtype=np.float64)
+        for unit in range(self.n_units):
+            has_unit = ((all_masks >> unit) & 1).astype(bool)
+            e_lb[has_unit] += float(reduced[unit, ~has_unit].min())
+        return e_lb
+
+    def _prepare_e_slice(
+        self, di: int, e_slice: NDArray[np.int32], r: int
+    ) -> tuple[NDArray[np.int32], NDArray[np.float64], NDArray[np.float64]]:
+        """Compute ``(gmask, k_eff, w_eff_num)`` for one direction and ``E`` slice."""
         bits, gmask = _build_e_geometry(e_slice, r)
         n_sub = 1 << r
         sub = np.arange(n_sub, dtype=np.int32)
@@ -469,26 +484,14 @@ class Search:
                 has_p = ((sub >> pos) & 1).astype(bool)
                 comp_e = gmask[:, (n_sub - 1) ^ sub[has_p]]
                 k_eff[:, has_p] += self._bit_weights[comp_e]
-        w_eff_by_dir: list[NDArray[np.float64]] = []
-        for a_table in self._a:
-            wn = np.zeros((len(e_slice), n_sub), dtype=np.float64)
-            for pos in range(r):
-                has_p = ((sub >> pos) & 1).astype(bool)
-                unit_col = bits[:, pos][:, None]
-                comp_e = gmask[:, (n_sub - 1) ^ sub[has_p]]
-                wn[:, has_p] += a_table[unit_col, comp_e]
-            w_eff_by_dir.append(wn)
-        return e_slice, gmask, k_eff, w_eff_by_dir
-
-    def _iter_e_batches(self, r: int) -> list[_EBatch]:
-        if self._cached_batches is not None:
-            return self._cached_batches[r]
-        e_all = self._e_by_r[r]
-        batch_size = max(1, _E_BATCH_FLOATS // (1 << r))
-        return [
-            self._prepare_e_batch(e_all[start : start + batch_size], r)
-            for start in range(0, len(e_all), batch_size)
-        ]
+        a_table = self._a[di]
+        w_eff_num = np.zeros((len(e_slice), n_sub), dtype=np.float64)
+        for pos in range(r):
+            has_p = ((sub >> pos) & 1).astype(bool)
+            unit_col = bits[:, pos][:, None]
+            comp_e = gmask[:, (n_sub - 1) ^ sub[has_p]]
+            w_eff_num[:, has_p] += a_table[unit_col, comp_e]
+        return gmask, k_eff, w_eff_num
 
     # -- subset-partition DP --
 
@@ -499,8 +502,7 @@ class Search:
         wc = self._w_cause_num[di] - ratio * self._k_cause
         dp_c = np.full(1 << self.n_units, np.inf, dtype=np.float64)
         dp_c[0] = 0.0
-        splits = self._splits[self.n_units]
-        assert splits is not None
+        splits = self._get_splits(self.n_units)
         full = self.full
         for u, b_arr, rem_arr in splits:
             if len(b_arr) == 1:
@@ -526,9 +528,7 @@ class Search:
         w_star = np.minimum(w_both, w_eff)
         dp_e = np.empty((len(gmask), 1 << r), dtype=np.float64)
         dp_e[:, 0] = 0.0
-        splits = self._splits[r]
-        assert splits is not None
-        for u, b_arr, rem_arr in splits:
+        for u, b_arr, rem_arr in self._get_splits(r):
             if len(b_arr) == 1:
                 dp_e[:, u] = w_star[:, u]
             else:
@@ -536,8 +536,15 @@ class Search:
         return w_both, w_eff, dp_e
 
     def _dp_min(self, ratio: float) -> tuple[float, _Witness]:
-        """Return the global minimum of ``min_d (φ_d(θ) - ratio * K(θ))`` and witness."""
+        """Return the minimum of ``min_d (φ_d(θ) - ratio * K(θ))`` and witness.
+
+        Emitting subsets ``E`` whose certified lower bound already exceeds
+        ``min(best_val, 0.0)`` are pruned, so the returned value equals the
+        exact global minimum whenever it is ``<= 0`` and otherwise certifies
+        that no partition improves ``ratio``.
+        """
         cause_tables = [self._solve_cause_dp(di, ratio) for di in range(len(self._a))]
+        e_lbs = [self._e_lower_bounds(di, ratio) for di in range(len(self._a))]
         best_val = math.inf
         best_witness: _Witness | None = None
         for di, (wc, dp_c) in enumerate(cause_tables):
@@ -547,10 +554,19 @@ class Search:
                 best_witness = _Witness(direction_index=di, e_mask=0, wc=wc, dp_c=dp_c)
 
         for r in range(1, self.n_units):
-            for e_slice, gmask, k_eff, w_eff_by_dir in self._iter_e_batches(r):
-                for di, (wc, dp_c) in enumerate(cause_tables):
+            e_all = self._e_by_r[r]
+            batch_size = max(1, _E_BATCH_FLOATS // (1 << r))
+            for di, (wc, dp_c) in enumerate(cause_tables):
+                cutoff = min(best_val, 0.0) + self._lb_tol(di, ratio)
+                lb_totals = (
+                    self._offsets[di] + dp_c[self.full ^ e_all] + e_lbs[di][e_all]
+                )
+                survivors = e_all[lb_totals <= cutoff]
+                for start in range(0, len(survivors), batch_size):
+                    e_slice = survivors[start : start + batch_size]
+                    gmask, k_eff, w_eff_num = self._prepare_e_slice(di, e_slice, r)
                     w_both, w_eff, dp_e = self._solve_e_batch(
-                        r, ratio, wc, gmask, k_eff, w_eff_by_dir[di]
+                        r, ratio, wc, gmask, k_eff, w_eff_num
                     )
                     totals = self._offsets[di] + dp_c[self.full ^ e_slice] + dp_e[:, -1]
                     idx = int(totals.argmin())
@@ -696,6 +712,7 @@ class Search:
                 seen[key] = cand
 
         cause_tables = [self._solve_cause_dp(di, ratio) for di in range(len(self._a))]
+        e_lbs = [self._e_lower_bounds(di, ratio) for di in range(len(self._a))]
 
         for di, (wc, dp_c) in enumerate(cause_tables):
             limit = slack + cushion - self._offsets[di]
@@ -710,11 +727,20 @@ class Search:
 
         for r in range(1, n):
             e_full = (1 << r) - 1
-            for e_slice, gmask, k_eff, w_eff_by_dir in self._iter_e_batches(r):
-                for di, (wc, dp_c) in enumerate(cause_tables):
-                    limit = slack + cushion - self._offsets[di]
+            e_all = self._e_by_r[r]
+            batch_size = max(1, _E_BATCH_FLOATS // (1 << r))
+            for di, (wc, dp_c) in enumerate(cause_tables):
+                limit = slack + cushion - self._offsets[di]
+                lb_totals = dp_c[full ^ e_all] + e_lbs[di][e_all]
+                keep = lb_totals <= limit + self._lb_tol(di, ratio)
+                if not keep.all():
+                    min_excess = min(min_excess, float(lb_totals[~keep].min()) - limit)
+                survivors = e_all[keep]
+                for start in range(0, len(survivors), batch_size):
+                    e_slice = survivors[start : start + batch_size]
+                    gmask, k_eff, w_eff_num = self._prepare_e_slice(di, e_slice, r)
                     w_both, w_eff, dp_e = self._solve_e_batch(
-                        r, ratio, wc, gmask, k_eff, w_eff_by_dir[di]
+                        r, ratio, wc, gmask, k_eff, w_eff_num
                     )
                     totals = dp_c[full ^ e_slice] + dp_e[:, -1]
                     qualifies = totals <= limit

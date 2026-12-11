@@ -765,17 +765,44 @@ def test_dp_search_matches_the_tabulated_search(
 
 
 def test_dp_search_on_the_fly_batching(monkeypatch):
-    """Streaming E-batches (n > _CACHE_EFF_MAX_UNITS) match the tabulated search."""
+    """Small E-batch slices match the tabulated search."""
     spy = Spy(monkeypatch, _system_dp, "search_rows")
     with config.override(**_settings("iit4_2026", False)):
         tabulated = sia_summary(build("binary4").sia())
         monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
-        monkeypatch.setattr(_system_dp, "_CACHE_EFF_MAX_UNITS", 2)
         monkeypatch.setattr(_system_dp, "_E_BATCH_FLOATS", 4)
         dp_result = sia_summary(build("binary4").sia())
     assert spy.calls == 1
     assert spy.declined == 0
     assert dp_result == tabulated
+
+
+@pytest.mark.parametrize("name", ["binary4", "mixed_233"])
+def test_dp_e_lower_bound_is_sound(name):
+    """Every certified E-subset lower bound is <= the exact E-side DP value."""
+    with config.override(**_settings("iit4_2026", False)):
+        system = build(name)
+        sia = system.sia()
+        specified = {
+            Direction.CAUSE: sia.cause.specified_state.state,
+            Direction.EFFECT: sia.effect.specified_state.state,
+        }
+        evaluator = _system_mip._Evaluator(system, specified)
+        search = _system_dp.Search(evaluator, len(system), 1e-6)
+        min_res = search.minimum_ratio()
+        assert min_res is not None
+        for ratio in (-0.1, 0.0, min_res[0], min_res[0] * 1.5 + 0.05):
+            for di in range(len(search._a)):
+                wc, _ = search._solve_cause_dp(di, ratio)
+                e_lb = search._e_lower_bounds(di, ratio)
+                tol = search._lb_tol(di, ratio)
+                for r in range(1, search.n_units):
+                    e_all = search._e_by_r[r]
+                    gmask, k_eff, w_eff_num = search._prepare_e_slice(di, e_all, r)
+                    _, _, dp_e = search._solve_e_batch(
+                        r, ratio, wc, gmask, k_eff, w_eff_num
+                    )
+                    assert np.all(e_lb[e_all] <= dp_e[:, -1] + tol)
 
 
 def test_dp_search_declines_to_streamed_on_overflow(monkeypatch):

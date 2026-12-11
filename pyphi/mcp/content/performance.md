@@ -1,11 +1,13 @@
 # Running expensive analyses: caching and checkpointing
 
-Computing Φ is combinatorially expensive. An exact analysis is practical up to
-about **10–12 units**; beyond that a full analysis can exhaust memory and thrash
-or hang the machine. The `analyze` tool guards a large substrate behind
-`confirm_large` for this reason. When you write PyPhi code in a shell, the
-responsibility is yours — plan for cost *before* starting a run, not after it
-hangs.
+Computing Φ is combinatorially expensive. Under IIT 4.0 on one core, exact
+system φₛ is practical up to **16 units** (~22 s for 54.3T cuts via O(4ⁿ)
+Dinkelbach–DP) and a full cause–effect structure up to **~8 units** densely
+connected (higher when sparse, or ~10–12 units under IIT 3.0); beyond that a
+full analysis can exhaust memory and thrash or hang the machine. The `analyze`
+tool guards a large substrate behind `confirm_large` for this reason. When you
+write PyPhi code in a shell, the responsibility is yours — plan for cost
+*before* starting a run, not after it hangs.
 
 Cost is countable before you commit: the `estimate_cost` tool reports the
 workload of an `analyze` call — system partitions, purview evaluations,

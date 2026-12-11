@@ -22,7 +22,7 @@ causation and the earlier IIT 3.0 are covered more briefly at the end.
 |---|---|---|---|
 | IIT 4.0 | distinctions (CES) | $\gtrsim 2^n$ mechanisms, super-exponential per pair | 8 units |
 | IIT 4.0 | relations | up to $2^{\,2^n-1}-1$ | no limit of its own in closed form (the default); ~5 units when enumerated |
-| IIT 4.0 | system $\varphi_s$ | $O(4^n)$ Dinkelbach–DP over $B_n(3)$ cuts | 15 units (up to 16) |
+| IIT 4.0 | system $\varphi_s$ | $O(4^n)$ Dinkelbach–DP over $B_n(3)$ cuts | 16 units |
 | Actual causation | account | $2^n$ mechanisms × $2^n$ purviews × set partitions | ~8–10 units |
 | IIT 3.0 | CES / subsystem Φ / major complex | $O(n^5\,3^n)$ / $6^n$ / $7^n$ | ~10–12 units |
 
@@ -206,18 +206,20 @@ partition, the ties and the margins that evaluating every partition returns.
 
 - **System partitions.** Different assignments of directions can sever the
   same connections, so the distinct directed set partitions are fewer than
-  $B_n(3)$: 510,313 for 8 units, 40,124,922 for 10, 381,130,047 for 11, and
-  $4.69 \times 10^{12}$ for 15. Up to 8 units they are evaluated together as
-  one array. From 9 to 16 units, PyPhi avoids super-exponential enumeration
-  altogether via an exact $O(4^n)$ Dinkelbach–DP search
-  (`pyphi.formalism.iit4._system_dp`): decomposing every directed partition by
-  the union $E$ of its output-severed parts makes both $\varphi_c$, $\varphi_e$,
-  and $K$ additive over blocks of $S \setminus E$ and $E$, so subset-partition
-  dynamic programming finds the exact global minimum, ties, runner-up, and
+  $B_n(3)$: 510,313 for 8 units, 40,124,922 for 10, 381,130,047 for 11,
+  $4.69 \times 10^{12}$ for 15, and $5.43 \times 10^{13}$ for 16. Up to 8
+  units they are evaluated together as one array. From 9 to 16 units, PyPhi
+  avoids super-exponential enumeration altogether via an exact $O(4^n)$
+  Dinkelbach–DP search (`pyphi.formalism.iit4._system_dp`): decomposing every
+  directed partition by the union $E$ of its output-severed parts makes
+  $\varphi_c$, $\varphi_e$, and $K$ additive over blocks of $S \setminus E$
+  and $E$, while a certified per-unit lower bound prunes most emitting subsets
+  $E$ before their block tables are built. Subset-partition dynamic
+  programming then finds the exact global minimum, ties, runner-up, and
   partition margin without visiting the rest. Where a system has zero-valued
   factors or more than 4,096 ties, it falls back seamlessly to row-budgeted
-  block streaming (~30 MB working memory, up to 16 units); 17 or more units use
-  the general route.
+  block streaming (~30 MB working memory, up to 16 units); 17 or more units
+  use the general route.
 - **Mechanism partitions.** A pair with at most 10,000 joint partitions (four
   mechanism units over five purview units have 9,195) is tabulated in full.
   A larger pair, with up to nine units on each side, is searched without
@@ -284,23 +286,26 @@ that each partition is evaluated on a partitioned system.
 | 5 | 0.051 | 2.5 | 2.4 | 147 | 31 | 2 535 103 |
 | 6 | 0.045 | 23 | 5.9 | — | 60 | $3.0 \times 10^{10}$ |
 | 7 | 0.17 | 228 | 21 | — | 113 | $1.6 \times 10^{19}$ |
-| 8 | 0.31 | — | 87 | — | 207 | $5.2 \times 10^{34}$ |
-| 9 | 0.60 | — | — | — | | |
-| 10 | 0.65 | — | — | — | | |
-| 11 | 2.0 | — | — | — | | |
-| 12 | 3.1 | — | — | — | | |
-| 13 | 10 | — | — | — | | |
-| 14 | 23 | — | — | — | | |
-| 15 | 105 | — | — | — | | |
+| 8 | 0.28 | — | 87 | — | 207 | $5.2 \times 10^{34}$ |
+| 9 | 0.53 | — | — | — | | |
+| 10 | 0.45 | — | — | — | | |
+| 11 | 1.4 | — | — | — | | |
+| 12 | 1.4 | — | — | — | | |
+| 13 | 4.2 | — | — | — | | |
+| 14 | 4.3 | — | — | — | | |
+| 15 | 16 | — | — | — | | |
+| 16 | 22 | — | — | — | | |
 
 Each entry is the median of three runs, except the slowest runs (147, 228,
-87 s for CES, and 10, 23, 105 s for 13–15 unit $\varphi_s$), which are single
+87 s for CES, and 4.3, 16, 22 s for 14–16 unit $\varphi_s$), which are single
 runs. A dash means not measured.
 
-**System $\varphi_s$** now scales purely exponentially ($O(4^n)$) rather than
-super-exponentially ($B_n(3)$): 10 units (40.1M cuts) finish in 0.65 s,
-12 units (3.78B cuts) in 3.1 s, 14 units (420B cuts) in 23 s, and 15 units
-(**4.69 trillion** cuts) in 1.75 minutes on a single core (401 MB RSS).
+**System $\varphi_s$** now scales purely exponentially ($O(4^n)$ worst case,
+pruned tightly in practice by certified per-unit lower bounds) rather than
+super-exponentially ($B_n(3)$): 10 units (40.1M cuts) finish in 0.45 s,
+12 units (3.78B cuts) in 1.4 s, 14 units (420B cuts) in 4.3 s, 15 units
+(4.69 trillion cuts) in 16 s, and 16 units (**54.3 trillion** cuts — the
+`uint16` bitmask ceiling) in 22 s on a single core (527 MB RSS).
 
 **The cause–effect structure** is now the main frontier bottleneck: deferring
 margin widening and re-evaluation on losing purviews cuts 8-unit CES in half

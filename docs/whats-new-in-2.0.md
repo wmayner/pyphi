@@ -46,7 +46,7 @@ One-call `pyphi.analyze`, frozen results, five plot views, and `pyphi-mcp`.
 :::{grid-item-card} Exact speedups
 :link: whats-new-exact-searches
 :link-type: ref
-Up to 1,040× faster at 7 units and 10-unit exact SIA in 31 s, with zero approximation.
+Up to 1,040× faster at 7 units and 16-unit exact SIA (54T cuts) in 22 s, with zero approximation.
 :::
 ::::
 
@@ -251,17 +251,19 @@ call, 17 ms warm; 7-unit ring: 5.15 min → 298 ms). Implemented in
 `pyphi.formalism.iit4._kernels` and `_system_mip`.
 ::::
 
-::::{dropdown} Exact $O(4^n)$ Dinkelbach–DP & streamed pruning (9–16 unit SIA) — 4.69T cuts in 1.75 min
+::::{dropdown} Exact $O(4^n)$ Dinkelbach–DP & lower-bound pruning (9–16 unit SIA) — 54.3T cuts in 22 s
 Above 8 units, enumerating $B_n(3)$ directed set partitions hits a
-super-exponential wall (40.1M at 10 units, 4.69 trillion at 15). Decomposing
+super-exponential wall (40.1M at 10 units, 54.3 trillion at 16). Decomposing
 every directed partition by the union $E$ of its output-severed parts makes
 $\varphi_c$, $\varphi_e$, and $K$ additive over blocks, reducing exact system
 MIP search via Dinkelbach's method and subset-partition dynamic programming to
-purely exponential $O(4^n)$ time (with flat ~30 MB row-budgeted streaming as
-fallback up to 16 units). On one core of the complexity ring family: 10 units
-in 0.65 s, 12 units (3.78B cuts) in 3.1 s, 14 units (420B cuts) in 23 s, and
-15 units (4.69T cuts) in 1.75 min (the chart above reflects the earlier `rc4`
-vs `2.0` sweep before this final DP pass). Implemented in
+purely exponential $O(4^n)$ worst-case time — while a certified per-unit lower
+bound prunes over 90% of emitting subsets $E$ before their block tables are
+even built (with flat ~30 MB row-budgeted streaming as fallback up to 16
+units). On one core of the complexity ring family: 10 units in 0.45 s, 12
+units (3.78B cuts) in 1.4 s, 14 units (420B cuts) in 4.3 s, 15 units (4.69T
+cuts) in 16 s, and 16 units (54.3T cuts) in 22 s (the chart above reflects the
+earlier `rc4` vs `2.0` sweep before this final DP pass). Implemented in
 `pyphi.formalism.iit4._system_dp` and `_system_mip`.
 ::::
 
