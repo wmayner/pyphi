@@ -180,6 +180,7 @@ class FactorTables:
         self._cause: dict[int, NDArray[np.float64]] = {}
         self._effect_tables: dict[int, NDArray[np.float64]] = {}
         self._cause_tables: dict[tuple[int, tuple[int, ...]], NDArray[np.float64]] = {}
+        self._unconstrained_cause: dict[int, float] = {}
         self._averaged: dict[
             tuple[tuple[int, ...], tuple[int, ...], bool], NDArray[np.intp]
         ] = {}
@@ -247,6 +248,19 @@ class FactorTables:
             table = subset_table(self._cause[unit], kept_state)
             self._cause_tables[key] = table
         return table
+
+    def unconstrained_effect(self, unit: int) -> NDArray[np.float64]:
+        """Return ``p_e(z_unit | ∅)`` (all inputs averaged), matching column 0."""
+        return self.effect_table(unit)[-1]
+
+    def unconstrained_cause(self, unit: int) -> float:
+        """Return ``p_c(m_unit | ∅)`` (all inputs averaged), matching column 0."""
+        val = self._unconstrained_cause.get(unit)
+        if val is None:
+            zeros = (0,) * len(self.cause_inputs[unit])
+            val = float(self.cause_table(unit, zeros)[-1])
+            self._unconstrained_cause[unit] = val
+        return val
 
     def averaged_inputs(
         self,
@@ -405,7 +419,7 @@ class FactorTables:
             )
             # Inputs outside the purview are always averaged, so the state
             # at which they would be kept is never read.
-            kept = tuple(state_of.get(i, 0) for i in self.cause_inputs[unit])
+            kept = tuple([state_of.get(i, 0) for i in self.cause_inputs[unit]])
             factors[row] = self.cause_table(unit, kept)[averaged]
         return factors
 
@@ -567,7 +581,7 @@ class MechanismFactors:
         """
         probability = self.factors[0][shared[:, 0]]
         for target in range(1, shared.shape[1]):
-            probability = probability * self.factors[target][shared[:, target]]
+            probability *= self.factors[target][shared[:, target]]
         tiny = probability < _SMALLEST_NORMAL
         if tiny.any():
             rows = np.flatnonzero(tiny)
@@ -627,11 +641,11 @@ class MechanismFactors:
         exactly: connections are counted per alphabet size and the terms are
         added in order of alphabet size with :func:`math.fsum`.
         """
+        from ._system_mip import _bit_counts
+
         n_sources = self.n_sources
         n_targets = shared.shape[1]
-        bit_counts = np.zeros(2**n_sources, dtype=np.int64)
-        for bit in range(n_sources):
-            bit_counts += (np.arange(2**n_sources) >> bit) & 1
+        bit_counts = _bit_counts(n_sources).astype(np.int64, copy=False)
         if self.source_sizes is None:
             intact = bit_counts[shared].sum(axis=1)
             return (n_targets * n_sources - intact).astype(float)

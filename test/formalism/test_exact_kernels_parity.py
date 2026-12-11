@@ -27,6 +27,7 @@ from pyphi import System
 from pyphi import config
 from pyphi import examples
 from pyphi.conf import presets
+from pyphi.cost import partition_sweep_count
 from pyphi.direction import Direction
 from pyphi.formalism import iit4
 from pyphi.formalism.iit4 import _kernels
@@ -169,9 +170,7 @@ def pairs(system, largest=None):
     for direction in (Direction.CAUSE, Direction.EFFECT):
         for mechanism in powerset(system.node_indices, nonempty=True):
             for purview in powerset(system.node_indices, nonempty=True):
-                count = _mechanism_mip.partition_sweep_count(
-                    len(mechanism), len(purview)
-                )
+                count = partition_sweep_count(len(mechanism), len(purview))
                 if largest is None or count <= largest:
                     yield direction, mechanism, purview
 
@@ -1026,12 +1025,16 @@ def test_macro_system_exact_kernels_match_general(monkeypatch):
                 assert fd.effect_purview == gd.effect_purview
 
 
-@pytest.mark.parametrize("name", ["binary4", "mixed_233"])
+@pytest.mark.parametrize("name", ["binary4", "mixed_233", "binary_with_background"])
 def test_total_cut_phi_upper_bound_is_sound(name):
-    """Exact total-cut φ upper bound >= MIP φ on every (direction, mech, purview)."""
+    """Exact total-cut φ upper bound matches column-0 factors and bounds MIP φ."""
+    import math
+
     from pyphi.core import repertoire_algebra as ra
 
     system = build(name)
+    tables = _kernels.factor_tables(system)
+    all_sizes = tables.alphabet_sizes
     with config.override(**_settings("iit4_2026", False)):
         tolerance = 10.0 ** -int(config.numerics.precision)
         for direction, mechanism, purview in pairs(system):
@@ -1045,15 +1048,37 @@ def test_total_cut_phi_upper_bound_is_sound(name):
                 specification_measure=generalized_intrinsic_difference,
             )
             mip = system.find_mip(direction, mechanism, purview)
+            sources = mechanism if direction == Direction.EFFECT else purview
+            n_targets = len(purview) if direction == Direction.EFFECT else len(mechanism)
+            k_max = float(
+                n_targets * math.fsum(math.log2(all_sizes[u]) for u in sources)
+            )
             ub = 0.0
             max_k = 0.0
             for st in spec.ties:
+                state = tuple(st.state)
                 vals = _mechanism_mip.mechanism_factors(
-                    system, direction, mechanism, purview, tuple(st.state), rep
+                    system, direction, mechanism, purview, state, rep
                 )
-                phi_tot, k_max = _mechanism_mip._total_cut_phi_upper_bound(vals)
+                p_total = (
+                    math.prod(tables.unconstrained_cause(m) for m in mechanism)
+                    if direction == Direction.CAUSE
+                    else math.prod(
+                        float(tables.unconstrained_effect(u)[s])
+                        for u, s in zip(purview, state, strict=True)
+                    )
+                )
+                assert math.isclose(
+                    p_total,
+                    float(np.prod(vals.factors[:, 0])),
+                    rel_tol=1e-14,
+                    abs_tol=0.0,
+                )
+                phi_tot, state_k = _mechanism_mip._total_cut_phi_upper_bound(
+                    vals.selectivity, vals.probability, p_total, k_max
+                )
                 ub = max(ub, phi_tot)
-                max_k = max(max_k, k_max)
+                max_k = max(max_k, state_k)
             pad = max((10.0 + max_k) * tolerance, 1e-9) * max(1.0, abs(ub))
             assert float(mip.phi) <= ub + pad
 
@@ -1109,6 +1134,92 @@ def test_resolve_congruence_direct_matches_analytical():
             AnalyticalRelations(ResolvedDistinctions(direct_sub)).sum_phi()
         )
         assert chosen_phi == pytest.approx(max(ref_scores), rel=1e-12, abs=1e-12)
+
+
+@pytest.mark.parametrize("name", ["binary4", "mixed_233"])
+def test_separable_search_cutoff_is_sound(name):
+    """2-block warm-start and BelowCutoff agree exactly with full Search."""
+    from pyphi.core import repertoire_algebra as ra
+
+    system = build(name)
+    with config.override(**_settings("iit4_2026", True)):
+        tol = 10.0 ** -int(config.numerics.precision)
+        for direction, mechanism, purview in _sample(list(pairs(system)), 40, SEED):
+            rep = ra.repertoire(system, direction, mechanism, purview)
+            if direction == Direction.CAUSE and np.all(rep == 0):
+                continue
+            spec = system.intrinsic_specification(
+                direction,
+                mechanism,
+                purview,
+                specification_measure=generalized_intrinsic_difference,
+            )
+            state = tuple(spec.ties[0].state)
+            vals = _mechanism_mip.mechanism_factors(
+                system, direction, mechanism, purview, state, rep
+            )
+            if not (
+                np.all(vals.factors > 0)
+                and vals.selectivity > 0
+                and vals.probability > 0
+            ):
+                continue
+            s_ref = _separable_mip.Search(
+                vals, direction, len(mechanism), len(purview), tol
+            )
+            least = s_ref.minimum_ratio()
+            assert least is not None
+            c_ref = s_ref.candidates(shortcircuit=True)
+
+            # Cutoff strictly above least must raise BelowCutoff.
+            s_hi = _separable_mip.Search(
+                vals, direction, len(mechanism), len(purview), tol
+            )
+            with pytest.raises(_separable_mip.BelowCutoff):
+                s_hi.candidates(shortcircuit=True, cutoff_ratio=least + 1e-6)
+
+            # Cutoff strictly below least must return identical candidates.
+            s_lo = _separable_mip.Search(
+                vals, direction, len(mechanism), len(purview), tol
+            )
+            c_lo = s_lo.candidates(shortcircuit=True, cutoff_ratio=least - 1e-6)
+            assert (c_ref is None) == (c_lo is None)
+            if c_ref is not None and c_lo is not None:
+                assert c_lo.partitions == c_ref.partitions
+                assert c_lo.complete == c_ref.complete
+                assert np.array_equal(c_lo.shared, c_ref.shared)
+
+
+@pytest.mark.parametrize("name", ["binary4", "mixed_233", "binary_with_background"])
+def test_full_union_effect_marginalization_matches_direct(name):
+    """Marginalizing union effect repertoires matches direct per-purview calls."""
+    from pyphi.core import repertoire_algebra as ra
+
+    system = build(name)
+    all_sizes = _kernels.factor_tables(system).alphabet_sizes
+    all_purviews = tuple(powerset(system.node_indices, nonempty=True))
+    for mechanism in powerset(system.node_indices, nonempty=True):
+        union = _mechanism_mip._full_union_effect_repertoires(
+            system, mechanism, all_purviews, all_sizes
+        )
+        assert union is not None
+        union_z, full_eff, full_ue = union
+        for purview in all_purviews:
+            excl = tuple(u for u in union_z if u not in purview)
+            eff = full_eff.sum(axis=excl, keepdims=True) if excl else full_eff
+            ue = full_ue.sum(axis=excl, keepdims=True) if excl else full_ue
+            np.testing.assert_allclose(
+                eff,
+                ra.effect_repertoire(system, mechanism, purview),
+                rtol=0.0,
+                atol=1e-14,
+            )
+            np.testing.assert_allclose(
+                ue,
+                ra.unconstrained_forward_effect_repertoire(system, mechanism, purview),
+                rtol=0.0,
+                atol=1e-14,
+            )
 
 
 # ---- provenance is captured for the selected partitions only ----

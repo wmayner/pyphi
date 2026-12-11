@@ -269,21 +269,24 @@ sweep before this final DP pass). Implemented in
 `pyphi.formalism.iit4._system_dp` and `_system_mip`.
 ::::
 
-::::{dropdown} Separable Dinkelbach bounds, total-cut pruning & deferred CES — 8u ring in 65 s, Fig. 6D in 6.5 s
+::::{dropdown} Separable Dinkelbach bounds, 2-block pruning & deferred CES — 8u ring in 20 s, 9u in 71 s, Fig. 6D in 4.6 s
 Above 10,000 joint partitions, fixing the source-side partition makes $\varphi$
-additive over target units. Dinkelbach's fractional-programming method yields
-an exact lower bound per source partition, discarding nearly all of billions of
-cuts before exact tie-preserving evaluation (`(8, 8)` irreducible pairs in
-207–269 ms). Inside `find_mice`, purviews are ordered by their exact total-cut
-upper bound $\varphi(\theta_{\text{total}})$ (pruning 46% of dense-system
-partition searches upfront), binary normalizers are cached per table, losing
-purviews defer `JointPartition` construction, margin widening (`beyond()`), and
-`evaluate_partition`, unconstrained effect factors are cached per unit, and
-congruence tie resolution scores per-atom densities directly — cutting 8-unit
-ring CES from 177 s to 65 s (7u ring: 36 s → 15 s; 7u dense: 84 s → 36 s;
-6-unit Fig. 6D CES: 16.5 min → 6.5 s, 152× vs `rc4`). Both `System` and
-`MacroSystem` use these exact kernels (6-unit coarse-grained `MacroSystem`
-SIA in 52 ms, full CES in 3.6 s). Implemented in
+additive over target units. Dinkelbach's fractional-programming method
+warm-starts over the $2^{S-1}-1$ three-column 2-block partitions before
+lazily constructing the full set-partition tensor, pruning losing purviews
+early via certified runner-up cutoffs and filtering `collect()` rows from the
+converged Dinkelbach bounds (`(8, 8)` irreducible pairs in 207–269 ms).
+Inside `find_mice`, purviews share one full-union effect/unconstrained
+repertoire per mechanism and single-pass cause likelihoods, defer
+`intact_factors` behind exact column-0 total-cut upper bounds (pruning 49% of
+dense-system searches upfront), cache binary normalizers, defer
+`JointPartition`/`beyond()`/`evaluate_partition` on losing purviews, and score
+congruence ties directly over per-atom densities — cutting 8-unit ring CES
+from 177 s to 20 s, 9-unit ring CES (373 distinctions, $2.7 \times 10^{63}$
+relations) to 71 s, 7-unit ring to 6.8 s, 7-unit dense from 84 s to 14 s, and
+6-unit Fig. 6D CES from 16.5 min to 4.6 s warm / 6.4 s cold. Both `System`
+and `MacroSystem` use these exact kernels (6-unit coarse-grained `MacroSystem`
+SIA in 63 ms, full CES in 2.5 s). Implemented in
 `pyphi.formalism.iit4._separable_mip`, `_mechanism_mip`, `_kernels`,
 `pyphi.models.distinctions`, and `pyphi.core.repertoire_algebra`.
 ::::

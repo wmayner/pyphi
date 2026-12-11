@@ -83,7 +83,14 @@ def eq_mask(array: np.ndarray, value: float) -> np.ndarray:
     a = np.asarray(array, dtype=float)
     if not math.isfinite(value):
         return a == value
-    tol = np.maximum(epsilon * np.maximum(np.abs(a), abs(value)), epsilon)
+    abs_value = abs(value)
+    if abs_value <= 1.0 - 2.0 * epsilon:
+        # Any finite a with |a - value| <= epsilon * |a| has |a| <= 1, so the
+        # effective tolerance is identically the scalar floor `epsilon`, and
+        # non-finite entries fail the comparison automatically.
+        return np.abs(a - value) <= epsilon
+    base = max(epsilon * abs_value, epsilon)
+    tol = np.maximum(epsilon * np.abs(a), base)
     return np.isfinite(a) & (np.abs(a - value) <= tol)
 
 

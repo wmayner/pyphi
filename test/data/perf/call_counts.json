@@ -32,11 +32,11 @@
   "basic_iit4_2023::phi_structure": {
     "_collections_abc:__eq__": 0,
     "conf/:override": 1,
-    "frozen_map.py:__eq__": 76,
-    "frozen_map.py:__getitem__": 106,
+    "frozen_map.py:__eq__": 36,
+    "frozen_map.py:__getitem__": 99,
     "relations.py:relations": 1,
-    "repertoire_algebra.py:cause_repertoire": 26,
-    "repertoire_algebra.py:effect_repertoire": 114,
+    "repertoire_algebra.py:cause_repertoire": 4,
+    "repertoire_algebra.py:effect_repertoire": 69,
     "system.py:find_mip": 0
   },
   "basic_iit4_2023::repertoires": {
@@ -92,11 +92,11 @@
   "rule110_iit4_2023::phi_structure": {
     "_collections_abc:__eq__": 0,
     "conf/:override": 1,
-    "frozen_map.py:__eq__": 422,
-    "frozen_map.py:__getitem__": 199,
+    "frozen_map.py:__eq__": 142,
+    "frozen_map.py:__getitem__": 146,
     "relations.py:relations": 1,
-    "repertoire_algebra.py:cause_repertoire": 101,
-    "repertoire_algebra.py:effect_repertoire": 468,
+    "repertoire_algebra.py:cause_repertoire": 3,
+    "repertoire_algebra.py:effect_repertoire": 204,
     "system.py:find_mip": 0
   }
 }

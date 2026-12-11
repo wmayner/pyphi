@@ -68,15 +68,19 @@ return different numbers without an error.
     4.3 s, 16u / 54.3T cuts in 20 s, 17u / 650T cuts in 100 s, 18u / 8.05Q
     cuts in 4.5 min at 732 MB RSS on one core, with flat-memory row-budgeted
     streaming as fallback).
-  - *Separable Dinkelbach bounds, total-cut pruning, deferred CES & MacroSystem kernels:*
-    solves `(8, 8)` irreducible pairs (2.5B partitions) in 207–269 ms, prunes
-    purviews via exact total-cut upper bounds (46% fewer searches on dense
-    systems), caches binary normalizers and marginalized effect factors, defers
-    partition/margin materialization on losing purviews, scores congruence ties
-    directly over per-atom densities, and enables exact factor-table kernels on
-    `MacroSystem` — cutting 6-unit Fig. 6D CES from 16.5 min to 6.5 s (152×),
-    8-unit ring CES to 65 s, 7-unit dense CES from 84 s to 36 s, and 6-unit
-    coarse-grained `MacroSystem` SIA / CES to 52 ms / 3.6 s on one core.
+  - *Separable Dinkelbach bounds, 2-block pruning, union marginalization & MacroSystem kernels:*
+    warm-starts Dinkelbach over 3-column 2-block partitions with lazy full
+    set-partition tensors, certified runner-up cutoffs (`BelowCutoff`), and
+    bound-filtered candidate enumeration; shares one full-union effect
+    repertoire per mechanism and single-pass cause likelihoods; defers
+    `intact_factors` behind exact column-0 total-cut upper bounds (49% fewer
+    dense-system searches); defers partition/margin materialization on losing
+    purviews; scores congruence ties directly over per-atom densities; and
+    enables exact factor-table kernels on `MacroSystem` — cutting 6-unit
+    Fig. 6D CES from 16.5 min to 4.6 s warm (6.4 s cold), 8-unit ring CES to
+    20 s, 9-unit ring CES (373 distinctions) to 71 s, 7-unit dense CES from
+    84 s to 14 s, and 6-unit coarse-grained `MacroSystem` SIA / CES to
+    63 ms / 2.5 s on one core.
   - *Variable-elimination & closed-form engines:* factor-product/VE forward
     repertoires, compact parent-only `FactoredTPM` (157× faster 63u lookups;
     lifts NumPy's 64-dim storage cap), boolean-VE `validate.state_reachable`

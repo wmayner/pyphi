@@ -1177,6 +1177,71 @@ def cause_effect_info(
     )
 
 
+def intrinsic_specification_from_repertoires(
+    direction: Direction,
+    purview: tuple[int, ...],
+    selectivity_repertoire: Any,
+    forward_repertoire: Any,
+    unconstrained_repertoire: Any,
+    *,
+    specification_measure: CompositeMeasure,
+) -> Any:
+    """Find the specified state and its tie family from precomputed repertoires.
+
+    Evaluates a composite ``specification_measure`` vectorized over the full
+    purview state space without recomputing its three input repertoires.
+    """
+    dist = specification_measure(
+        forward_repertoire, unconstrained_repertoire, selectivity_repertoire
+    )
+    assert not isinstance(dist, (int, float)), (
+        "Distance measures should return array when state is None"
+    )
+    dist = dist.squeeze()
+    # Vectorized over the full state space. The array flattened in Fortran
+    # order matches ``all_states`` enumeration order (index 0 varies fastest),
+    # so the winner and tie family are found without materializing one Python
+    # tuple per state — only the (small) tie family is ever materialized.
+    flat = np.asarray(dist, dtype=float).ravel(order="F")
+    shape = np.asarray(dist).shape
+
+    def flat_state(index: int) -> tuple[int, ...]:
+        coords: list[int] = []
+        for size in shape:
+            index, coord = divmod(index, size)
+            coords.append(coord)
+        return tuple(coords)
+
+    max_information = float(flat.max())
+    tied_indices = np.flatnonzero(numerics.eq_mask(flat, max_information))
+    tied_states = [(flat_state(int(i)), float(flat[i])) for i in tied_indices]
+    winner_index = int(tied_indices[0])
+    if flat.size > 1:
+        # The highest raw value among non-winner states; ties go to the first
+        # occurrence in enumeration order, matching a stable descending sort.
+        if winner_index == 0:
+            runner_index = 1 + int(flat[1:].argmax())
+        elif winner_index == flat.size - 1:
+            runner_index = int(flat[:-1].argmax())
+        else:
+            left_idx = int(flat[:winner_index].argmax())
+            right_idx = winner_index + 1 + int(flat[winner_index + 1 :].argmax())
+            runner_index = left_idx if flat[left_idx] >= flat[right_idx] else right_idx
+        runner_up_state = flat_state(runner_index)
+        runner_up_information = float(flat[runner_index])
+    else:
+        runner_up_state = runner_up_information = None
+    return _build_state_specification(
+        direction,
+        purview,
+        tied_states,
+        forward_repertoire,
+        unconstrained_repertoire,
+        runner_up_state,
+        runner_up_information,
+    )
+
+
 def intrinsic_specification(
     cs: Any,
     direction: Direction,
@@ -1213,47 +1278,20 @@ def intrinsic_specification(
         unconstrained_rep = unconstrained_forward_repertoire(
             cs, direction, mechanism, purview
         )
+        if full_state_space:
+            return intrinsic_specification_from_repertoires(
+                direction,
+                purview,
+                selectivity_repertoire,
+                rep,
+                unconstrained_rep,
+                specification_measure=composite,
+            )
         dist = composite(rep, unconstrained_rep, selectivity_repertoire)
         assert not isinstance(dist, (int, float)), (
             "Distance measures should return array when state is None"
         )
         dist = dist.squeeze()
-
-        if full_state_space:
-            # Vectorized over the full state space. The array flattened in
-            # Fortran order matches ``all_states`` enumeration order (index 0
-            # varies fastest), so the winner and tie family are found without
-            # materializing one Python tuple per state — only the (small) tie
-            # family is ever materialized.
-            flat = np.asarray(dist, dtype=float).ravel(order="F")
-            shape = np.asarray(dist).shape
-
-            def flat_state(index: int) -> tuple[int, ...]:
-                return tuple(int(c) for c in np.unravel_index(index, shape, order="F"))
-
-            max_information = float(flat.max())
-            tied_indices = np.flatnonzero(numerics.eq_mask(flat, max_information))
-            tied_states = [(flat_state(int(i)), float(flat[i])) for i in tied_indices]
-            winner_index = int(tied_indices[0])
-            if flat.size > 1:
-                # The highest raw value among non-winner states; ``argmax``
-                # takes the first occurrence in enumeration order, matching a
-                # stable descending sort.
-                others = np.flatnonzero(np.arange(flat.size) != winner_index)
-                runner_index = int(others[np.argmax(flat[others])])
-                runner_up_state = flat_state(runner_index)
-                runner_up_information = float(flat[runner_index])
-            else:
-                runner_up_state = runner_up_information = None
-            return _build_state_specification(
-                direction,
-                purview,
-                tied_states,
-                rep,
-                unconstrained_rep,
-                runner_up_state,
-                runner_up_information,
-            )
 
         def evaluate_state(state: Any) -> float:
             return float(dist[state])
