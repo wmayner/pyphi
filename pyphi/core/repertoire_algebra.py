@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import math
+import weakref
 from collections.abc import Callable
 from collections.abc import Iterator
 from collections.abc import Sequence
@@ -748,6 +749,37 @@ def _validate_array_size(entries: int, what: str, over: tuple[int, ...]) -> None
         )
 
 
+_EFFECT_FACTOR_CACHE: dict[
+    int, dict[tuple[int, frozenset[int]], tuple[Any, tuple[Any, ...], dict[Any, int]]]
+] = {}
+
+
+def _marginalized_effect_factor(
+    cs: Any, unit: int, kept_inputs: frozenset[int]
+) -> tuple[Any, tuple[Any, ...], dict[Any, int]]:
+    """Return cached marginalized effect table for ``unit`` keeping ``kept_inputs``."""
+    cs_id = id(cs)
+    per_system = _EFFECT_FACTOR_CACHE.get(cs_id)
+    if per_system is None:
+        per_system = {}
+        _EFFECT_FACTOR_CACHE[cs_id] = per_system
+        weakref.finalize(cs, _EFFECT_FACTOR_CACHE.pop, cs_id, None)
+    key = (unit, kept_inputs)
+    cached = per_system.get(key)
+    if cached is not None:
+        return cached
+    node = cs._index2node[unit]
+    table = _node_ops.marginalize_out(node.effect_marginal, node.inputs - kept_inputs)
+    inputs = tuple(axis for axis, size in enumerate(table.shape[:-1]) if size != 1)
+    variables = (*(("m", axis) for axis in inputs), ("z", unit))
+    local_sizes = dict(zip(variables, np.squeeze(table).shape, strict=True))
+    array = np.ascontiguousarray(table.reshape([local_sizes[v] for v in variables]))
+    array.setflags(write=False)
+    result = (array, variables, local_sizes)
+    per_system[key] = result
+    return result
+
+
 def unconstrained_forward_effect_repertoire(
     cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...]
 ) -> Any:
@@ -800,11 +832,6 @@ def unconstrained_forward_effect_repertoire(
     result can differ from a single mean over all states in the final bits;
     downstream comparisons are tolerance-based.
 
-    When the factors are so densely coupled that a product would exceed
-    :data:`_MAX_FORWARD_ARRAY_ENTRIES`, the average is instead accumulated
-    one mechanism state at a time
-    (:func:`_unconstrained_forward_effect_repertoire_by_states`).
-
     Results are not memoized.
     """
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
@@ -817,19 +844,44 @@ def unconstrained_forward_effect_repertoire(
         math.prod(shape), "unconstrained forward effect repertoire over purview", purview
     )
     mechanism_set = frozenset(mechanism)
+    # Any mechanism unit that feeds into at most one purview unit averages
+    # independently inside that unit's own factor and never couples purview
+    # units; only mechanism units shared by >= 2 purview units enter VE.
+    nodes = cs._index2node
+    if len(purview) == 1:
+        shared_mech: frozenset[int] = frozenset()
+    else:
+        seen_once: set[int] = set()
+        shared_set: set[int] = set()
+        for unit in purview:
+            for inp in nodes[unit].inputs:
+                if inp in mechanism_set:
+                    if inp in seen_once:
+                        shared_set.add(inp)
+                    else:
+                        seen_once.add(inp)
+        shared_mech = frozenset(shared_set)
+
+    if not shared_mech:
+        # Every purview unit's marginalized factor is 1-D; multiply directly in
+        # ascending purview order without building an elimination graph.
+        ordered_purview = sorted(purview)
+        product: Any = None
+        for axis, unit in enumerate(ordered_purview):
+            vec, _, _ = _marginalized_effect_factor(cs, unit, frozenset())
+            view_shape = [1] * len(ordered_purview)
+            view_shape[axis] = len(vec)
+            aligned = vec.reshape(view_shape)
+            product = aligned if product is None else product * aligned
+        return _freeze(np.ascontiguousarray(product).reshape(shape))
+
     factors: list[tuple[Any, tuple[Any, ...]]] = []
     sizes: dict[Any, int] = {}
     for unit in purview:
-        node = cs._index2node[unit]
-        # Inputs outside the mechanism are averaged in every term.
-        table = _node_ops.marginalize_out(
-            node.effect_marginal, node.inputs - mechanism_set
-        )
-        # An axis of size 1 is a unit the factor does not depend on.
-        inputs = tuple(axis for axis, size in enumerate(table.shape[:-1]) if size != 1)
-        variables = (*(("m", axis) for axis in inputs), ("z", unit))
-        sizes.update(zip(variables, np.squeeze(table).shape, strict=True))
-        factors.append((table.reshape([sizes[v] for v in variables]), variables))
+        kept = frozenset(nodes[unit].inputs & shared_mech)
+        array, variables, local_sizes = _marginalized_effect_factor(cs, unit, kept)
+        sizes.update(local_sizes)
+        factors.append((array, variables))
     order = _elimination_order(
         [variables for _, variables in factors], sizes, _MAX_FORWARD_ARRAY_ENTRIES
     )

@@ -985,6 +985,132 @@ def test_streamed_search_accepts_up_to_max_streamed_units(monkeypatch):
             assert sia.partition is not None
 
 
+# ---- MacroSystem fast kernels, total-cut bounds, and resolve_congruence ----
+
+
+def test_macro_system_exact_kernels_match_general(monkeypatch):
+    """Exact factor-table kernels match the general route on MacroSystem SIA and CES."""
+    from pyphi.macro import MacroSystem
+    from pyphi.macro import MacroUnit
+    from pyphi.macro import blackbox
+    from pyphi.macro import coarse_grain
+
+    sub6 = random_substrate(SEED + 7, (2,) * 6, 0.7)
+    cg2 = coarse_grain(2, {1, 2})
+    bb2 = blackbox(2, 2, (0,))
+    cg_units = tuple(MacroUnit((2 * i, 2 * i + 1), 1, cg2) for i in range(3))
+    bb_units = (
+        MacroUnit((0, 1), 2, bb2),
+        MacroUnit((2, 3), 2, bb2),
+        MacroUnit((4, 5), 2, bb2),
+    )
+    state6 = first_state(sub6)
+    with config.override(**_settings("iit4_2026", True)):
+        for units, history in ((cg_units, (state6,)), (bb_units, (state6, state6))):
+            ms = MacroSystem.from_micro(sub6, units, history)
+            sia_spy = Spy(monkeypatch, _system_mip, "find_minimum_partition")
+            mice_spy = Spy(monkeypatch, _mechanism_mip, "find_mice_from_tables")
+            fast_sia = sia_summary(ms.sia())
+            fast_ces = ms.ces()
+            assert sia_spy.calls >= 1 and sia_spy.declined == 0
+            assert mice_spy.calls >= 1 and mice_spy.declined == 0
+            with _kernels.disabled():
+                gen_sia = sia_summary(ms.sia())
+                gen_ces = ms.ces()
+            assert fast_sia == gen_sia
+            assert len(fast_ces.distinctions) == len(gen_ces.distinctions)
+            for fd, gd in zip(fast_ces.distinctions, gen_ces.distinctions, strict=True):
+                assert fd.mechanism == gd.mechanism
+                assert fd.phi == pytest.approx(gd.phi, rel=1e-12, abs=1e-12)
+                assert fd.cause_purview == gd.cause_purview
+                assert fd.effect_purview == gd.effect_purview
+
+
+@pytest.mark.parametrize("name", ["binary4", "mixed_233"])
+def test_total_cut_phi_upper_bound_is_sound(name):
+    """Exact total-cut φ upper bound >= MIP φ on every (direction, mech, purview)."""
+    from pyphi.core import repertoire_algebra as ra
+
+    system = build(name)
+    with config.override(**_settings("iit4_2026", False)):
+        tolerance = 10.0 ** -int(config.numerics.precision)
+        for direction, mechanism, purview in pairs(system):
+            rep = ra.repertoire(system, direction, mechanism, purview)
+            if direction == Direction.CAUSE and np.all(rep == 0):
+                continue
+            spec = system.intrinsic_specification(
+                direction,
+                mechanism,
+                purview,
+                specification_measure=generalized_intrinsic_difference,
+            )
+            mip = system.find_mip(direction, mechanism, purview)
+            ub = 0.0
+            max_k = 0.0
+            for st in spec.ties:
+                vals = _mechanism_mip.mechanism_factors(
+                    system, direction, mechanism, purview, tuple(st.state), rep
+                )
+                phi_tot, k_max = _mechanism_mip._total_cut_phi_upper_bound(vals)
+                ub = max(ub, phi_tot)
+                max_k = max(max_k, k_max)
+            pad = max((10.0 + max_k) * tolerance, 1e-9) * max(1.0, abs(ub))
+            assert float(mip.phi) <= ub + pad
+
+
+def test_resolve_congruence_direct_matches_analytical():
+    """Direct atom-level congruence scoring matches AnalyticalRelations identically."""
+    from pyphi.models.distinctions import ResolvedDistinctions
+    from pyphi.models.distinctions import UnresolvedDistinctions
+    from pyphi.models.distinctions import _congruent_reading_options
+    from pyphi.models.distinctions import _resolve_congruence_jointly
+    from pyphi.relations import AnalyticalRelations
+
+    # Build a symmetric 3-unit majority ring (2,187 tied reading combinations).
+    n = 3
+    idx = np.arange(1 << n, dtype=np.uint32)
+    bits = ((idx[:, None] >> np.arange(n, dtype=np.uint32)[None, :]) & 1).astype(float)
+    spins = 2.0 * bits - 1.0
+    total = np.roll(spins, 1, axis=1) + spins + np.roll(spins, -1, axis=1)
+    tpm = 1.0 / (1.0 + np.exp(-4.0 * total))
+    sub = Substrate(tpm, cm=np.ones((n, n), dtype=int))
+    sys = System(sub, (0, 0, 0))
+
+    with config.override(**_settings("iit4_2026", True)):
+        sia = sys.sia()
+        raw = sys.distinctions()
+        direct = raw.resolve_congruence(sia.system_state)
+        assert float(AnalyticalRelations(ResolvedDistinctions(direct)).sum_phi()) > 0.0
+
+        # Exhaustively compare direct scoring vs AnalyticalRelations on a 4-distinction
+        # subset with tied readings.
+        sub_raw = UnresolvedDistinctions(list(raw)[:4])
+        direct_sub = _resolve_congruence_jointly(list(sub_raw), sia.system_state)
+        entries = [
+            (d, [(c, e) for c in cs for e in es])
+            for d in sub_raw
+            if (opt := _congruent_reading_options(d, sia.system_state)) is not None
+            for cs, es in (opt,)
+        ]
+        ref_scores = []
+        for combo in itertools.product(*(pairs for _, pairs in entries)):
+            built = [
+                type(entries[i][0])(
+                    mechanism=entries[i][0].mechanism,
+                    cause=combo[i][0],
+                    effect=combo[i][1],
+                )
+                for i in range(len(entries))
+            ]
+            ref_scores.append(
+                float(AnalyticalRelations(ResolvedDistinctions(built)).sum_phi())
+            )
+        chosen_phi = float(
+            AnalyticalRelations(ResolvedDistinctions(direct_sub)).sum_phi()
+        )
+        assert chosen_phi == pytest.approx(max(ref_scores), rel=1e-12, abs=1e-12)
+
+
 # ---- provenance is captured for the selected partitions only ----
 
 

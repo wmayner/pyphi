@@ -119,7 +119,7 @@ give O(n·53ⁿ) for the IIT 3.0 algorithm. The number of *possible relations*
 grows doubly-exponentially (2^(2^N−1)−1). The exact IIT 4.0 kernels are fast at
 small sizes — on one core, φₛ reaches 16 units in ~20 seconds and 18 units
 (8.05Q cuts) in ~4.5 minutes (via exact O(4ⁿ) Dinkelbach–DP up to 20 units)
-and the full cause–effect structure of a 6–8 unit ring takes 6 to 87 seconds —
+and the full cause–effect structure of a 6–8 unit ring takes 4 to 65 seconds —
 but each added unit still multiplies the work. The
 practical ceiling for a full IIT 4.0 cause–effect structure is ~8 units densely
 connected (higher when sparse, or ~10–12 units under IIT 3.0), depending on

@@ -460,12 +460,59 @@ def _resolve_congruence_jointly(
     if not variable:
         return build(choices)
 
+    from pyphi import combinatorics
     from pyphi.relations import AnalyticalRelations
     from pyphi.resolve_ties import _tied_with_extremum
 
-    def score(choice_list: list) -> float:
-        resolved = ResolvedDistinctions(build(choice_list, canonical))
-        return float(AnalyticalRelations(resolved).sum_phi())
+    # When every distinction has a unique mechanism (always true for
+    # all_distinctions), score candidate readings directly over per-atom
+    # densities using the exact same ScaledSum accumulation as
+    # AnalyticalRelations.sum_phi() — avoiding rebuilding Distinction and
+    # AnalyticalRelations objects on every candidate.
+    unique_mechanisms = len({tuple(d.mechanism) for d, _ in entries}) == len(entries)
+    if unique_mechanisms:
+        reading_stats: list[
+            dict[tuple[Any, Any], tuple[frozenset[Any], float, float]]
+        ] = []
+        for _, pairs in entries:
+            stats_for_entry: dict[
+                tuple[Any, Any], tuple[frozenset[Any], float, float]
+            ] = {}
+            for pair in pairs:
+                cause, effect = pair
+                cause_units = frozenset(cause.purview_units)
+                effect_units = frozenset(effect.purview_units)
+                union = cause_units | effect_units
+                if union:
+                    phi_d = float(min(cause.phi, effect.phi))
+                    density = phi_d / len(union)
+                    overlap_len = len(cause_units & effect_units)
+                    self_phi = float(overlap_len * density) if overlap_len else 0.0
+                else:
+                    density = 0.0
+                    self_phi = 0.0
+                stats_for_entry[pair] = (union, density, self_phi)
+            reading_stats.append(stats_for_entry)
+
+        def score(choice_list: list) -> float:
+            by_atom: defaultdict[Any, list[float]] = defaultdict(list)
+            self_phis: list[float] = []
+            for idx in canonical:
+                union, density, self_phi = reading_stats[idx][choice_list[idx]]
+                for atom in union:
+                    by_atom[atom].append(density)
+                if self_phi > 0.0:
+                    self_phis.append(self_phi)
+            total = combinatorics.ScaledSum()
+            for densities in by_atom.values():
+                combinatorics.accumulate_minimum_among_subsets(total, densities)
+            total.add(self_phis)
+            return float(combinatorics.scaled_to_float(*total.result()))
+    else:
+
+        def score(choice_list: list) -> float:
+            resolved = ResolvedDistinctions(build(choice_list, canonical))
+            return float(AnalyticalRelations(resolved).sum_phi())
 
     def pair_key(pair: tuple) -> tuple:
         cause, effect = pair

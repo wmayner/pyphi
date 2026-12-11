@@ -228,16 +228,20 @@ partition, the ties and the margins that evaluating every partition returns.
   normalized φ of every partition built on a given grouping of the units
   (by Dinkelbach's method for minimizing a ratio). Only the groupings whose
   bound admits a candidate are enumerated, and the candidates are then
-  evaluated exactly. Inside `find_mice`, losing purviews whose factor-table φ
-  sits below the winning purview skip margin widening (`beyond()`) and full
-  re-evaluation (`evaluate_partition`), materializing only winners, borderline
-  ties, and the top rival for `purview_margin`.
+  evaluated exactly. Inside `find_mice`, candidate purviews are ordered by
+  their exact total-cut upper bound $\varphi(\theta_{\text{total}})$ so
+  purviews bounded below the current runner-up skip partition searches
+  altogether, binary tabulated normalizers are cached per table, and losing
+  purviews defer `JointPartition` construction, margin widening (`beyond()`),
+  and full re-evaluation (`evaluate_partition`) — materializing only winners,
+  borderline ties, and the top rival for `purview_margin`.
 
-The table searches apply to a `System` under the `DIRECTED_SET_PARTITION` and
-`JOINT_PARTITION_ALL` schemes, with the generalized intrinsic difference and,
-for mechanisms, the `NUM_CONNECTIONS_CUT` normalization. These are the
-defaults of both IIT 4.0 versions. Other partition schemes, other measures,
-custom tie-resolution strategies and macro systems use the general route.
+The table searches apply to both `System` and `MacroSystem` instances under
+the `DIRECTED_SET_PARTITION` and `JOINT_PARTITION_ALL` schemes, with the
+generalized intrinsic difference and, for mechanisms, the
+`NUM_CONNECTIONS_CUT` normalization. These are the defaults of both IIT 4.0
+versions. Other partition schemes, other measures, and custom tie-resolution
+strategies use the general route.
 
 (complexity-scaling)=
 ### How it scales in practice
@@ -281,12 +285,12 @@ that each partition is evaluated on a partitioned system.
 | $n$ | $\varphi_s$ | $\varphi_s$, general route | CES | CES, general route | distinctions | relations |
 |---|---|---|---|---|---|---|
 | 2 | 0.010 | 0.007 | 0.04 | 0.04 | 3 | 5 |
-| 3 | 0.011 | 0.038 | 1.7 | 1.8 | 7 | 127 |
-| 4 | 0.019 | 0.30 | 0.81 | 5.4 | 15 | 6 879 |
-| 5 | 0.051 | 2.5 | 2.4 | 147 | 31 | 2 535 103 |
-| 6 | 0.045 | 23 | 5.9 | — | 60 | $3.0 \times 10^{10}$ |
-| 7 | 0.17 | 228 | 21 | — | 113 | $1.6 \times 10^{19}$ |
-| 8 | 0.28 | — | 87 | — | 207 | $5.2 \times 10^{34}$ |
+| 3 | 0.011 | 0.038 | 0.68 | 1.8 | 7 | 127 |
+| 4 | 0.019 | 0.30 | 0.36 | 5.4 | 15 | 6 879 |
+| 5 | 0.051 | 2.5 | 1.1 | 147 | 31 | 2 535 103 |
+| 6 | 0.045 | 23 | 3.9 | — | 60 | $3.0 \times 10^{10}$ |
+| 7 | 0.17 | 228 | 15 | — | 113 | $1.6 \times 10^{19}$ |
+| 8 | 0.28 | — | 65 | — | 207 | $5.2 \times 10^{34}$ |
 | 9 | 0.53 | — | — | — | | |
 | 10 | 0.45 | — | — | — | | |
 | 11 | 1.4 | — | — | — | | |
@@ -299,8 +303,8 @@ that each partition is evaluated on a partitioned system.
 | 18 | 272 | — | — | — | | |
 
 Each entry is the median of three runs, except the slowest runs (147, 228,
-87 s for CES, and 4.3–272 s for 14–18 unit $\varphi_s$), which are single
-runs. A dash means not measured.
+15 and 65 s for 7–8 unit CES, and 4.3–272 s for 14–18 unit $\varphi_s$), which
+are single runs. A dash means not measured.
 
 **System $\varphi_s$** now scales purely exponentially ($O(4^n)$ worst case,
 pruned tightly in practice by certified per-unit lower bounds) rather than
@@ -310,12 +314,14 @@ super-exponentially ($B_n(3)$): 10 units (40.1M cuts) finish in 0.45 s,
 100 s (584 MB RSS), and 18 units (**8.05 quadrillion** cuts) in 4.5 min on a
 single core (732 MB RSS).
 
-**The cause–effect structure** is now the main frontier bottleneck: deferring
-margin widening and re-evaluation on losing purviews cuts 8-unit CES in half
-(from ~3 min to 87 s on one core; 6 units in 5.9 s, 7 units in 21 s). The
-relations, although their number is doubly exponential, add almost nothing to
-this: under the default `ANALYTICAL` setting their count and summed φ come
-from closed forms.
+**The cause–effect structure** is now the main frontier bottleneck: combining
+exact total-cut purview upper-bound pruning, cached binary normalizers,
+deferred partition/margin materialization, cached marginalized effect factors,
+and direct atom-level congruence scoring brings 8-unit ring CES down to 65 s
+on one core (6 units in 3.9 s, 7 units in 15 s; 7-unit fully connected CES in
+36 s). The relations, although their number is doubly exponential, add almost
+nothing to this: under the default `ANALYTICAL` setting their count and summed
+φ come from closed forms.
 
 Two details of the table need explaining. The three-unit structure takes
 longer than the four-unit one because of how tied specified states are
@@ -323,7 +329,7 @@ resolved. The ring is symmetric, so many of its distinctions have several
 equally good states, and the choice among them changes which relations exist.
 When there are at most 4,096 combinations of tied states, PyPhi scores every
 combination and keeps the one that maximizes Φ; the three-unit ring has 2,187
-combinations, and scoring them takes most of its 1.7 s. Above 4,096
+combinations, and scoring them takes most of its 0.68 s. Above 4,096
 combinations, which is every larger size here, PyPhi resolves the ties one
 distinction at a time and warns that the structure may not attain the largest
 Φ. The relation counts from four units up are therefore those of that greedy
@@ -359,9 +365,8 @@ $2^{\,2^n-1}-1$ worst case.
 
 A fully connected substrate shows the difference. With every unit an input
 to every unit (a transition probability matrix drawn uniformly at random, one
-substrate per size, timed once), the cause–effect structure took 84 s at seven
-units and 9.3 minutes at eight, against 36 s and 2.9 minutes for the ring,
-whose units have three inputs each.
+substrate timed once), the seven-unit cause–effect structure took 36 s against
+15 s for the seven-unit ring, whose units have three inputs each.
 
 These effects bound the *realized* cost, not the asymptotic worst case, which is
 attained at complete connectivity and is unchanged. This qualification matters

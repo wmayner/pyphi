@@ -31,7 +31,8 @@ These are what one core finishes within a few minutes on a densely
 connected substrate under the default settings (12-unit $\varphi_s$ takes
 ~1.4 s for 3.78B cuts, 16 units take ~20 s for 54.3T cuts, 17 units take
 ~100 s for 650T cuts, and 18 units take ~4.5 min for 8.05Q cuts; an 8-unit
-cause–effect structure takes ~1.5 min).
+ring cause–effect structure takes ~65 s and a 7-unit fully connected one
+takes ~36 s).
 From 9 to 20 units (`uint32` masks), system $\varphi_s$ uses an exact
 $O(4^n)$ Dinkelbach–DP solver with certified per-unit lower-bound pruning
 (and flat-memory row-budgeted streaming as fallback), eliminating the

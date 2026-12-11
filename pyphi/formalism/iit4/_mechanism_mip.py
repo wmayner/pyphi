@@ -198,6 +198,8 @@ class JointPartitionTable:
     blocks: tuple[tuple[tuple[int, ...], ...], ...]
     blocks_of: NDArray[np.int32]
     part_of: NDArray[np.uint8]
+    effect_inv_max_phi: NDArray[np.float64]
+    cause_inv_max_phi: NDArray[np.float64]
 
     def __len__(self) -> int:
         return len(self.blocks_of)
@@ -250,14 +252,37 @@ def joint_partition_table(n_mechanism: int, n_purview: int) -> JointPartitionTab
         mechanism_of.append(mechanism_row)
         purview_of.append(purview_row)
         part_of.append(part_row)
+    mechanism_arr = np.array(mechanism_of, dtype=np.uint16).reshape(-1, n_purview)
+    purview_arr = np.array(purview_of, dtype=np.uint16).reshape(-1, n_mechanism)
+
+    def _inv_binary_max_phi(
+        shared: NDArray[np.uint16], n_sources: int
+    ) -> NDArray[np.float64]:
+        counts = np.zeros(1 << n_sources, dtype=np.int64)
+        for bit in range(n_sources):
+            counts += (np.arange(1 << n_sources) >> bit) & 1
+        maximum = (shared.shape[1] * n_sources - counts[shared].sum(axis=1)).astype(
+            float
+        )
+        return 1.0 / maximum
+
     table = JointPartitionTable(
-        mechanism_of=np.array(mechanism_of, dtype=np.uint16).reshape(-1, n_purview),
-        purview_of=np.array(purview_of, dtype=np.uint16).reshape(-1, n_mechanism),
+        mechanism_of=mechanism_arr,
+        purview_of=purview_arr,
         blocks=tuple(blocks),
         blocks_of=np.array(blocks_of, dtype=np.int32),
         part_of=np.array(part_of, dtype=np.uint8).reshape(-1, n_purview),
+        effect_inv_max_phi=_inv_binary_max_phi(mechanism_arr, n_mechanism),
+        cause_inv_max_phi=_inv_binary_max_phi(purview_arr, n_purview),
     )
-    for array in (table.mechanism_of, table.purview_of, table.blocks_of, table.part_of):
+    for array in (
+        table.mechanism_of,
+        table.purview_of,
+        table.blocks_of,
+        table.part_of,
+        table.effect_inv_max_phi,
+        table.cause_inv_max_phi,
+    ):
         array.setflags(write=False)
     return table
 
@@ -313,6 +338,7 @@ def _select(
     shared: NDArray[np.integer],
     signed_phi: NDArray[np.float64],
     lex_key: Callable[[int], bytes],
+    inv_max_phi: NDArray[np.float64] | None = None,
 ) -> tuple[NDArray[np.intp], NDArray[np.float64]]:
     """Apply ``mip_tie_resolution`` to evaluated partitions.
 
@@ -326,6 +352,8 @@ def _select(
         φ of each partition before the positive-part operator.
     lex_key : Callable[[int], bytes]
         The canonical key of a row's partition.
+    inv_max_phi : numpy.ndarray, optional
+        Precomputed ``1.0 / maximum_possible_phi`` for binary tabulated rows.
 
     Returns
     -------
@@ -333,7 +361,11 @@ def _select(
         The rows that tie as the minimum partition, ascending, and every
         row's normalized φ before the positive-part operator.
     """
-    signed_normalized = values.signed_normalized_phi(signed_phi, shared)
+    signed_normalized = (
+        signed_phi * inv_max_phi
+        if inv_max_phi is not None
+        else values.signed_normalized_phi(signed_phi, shared)
+    )
     phi = np.maximum(signed_phi, 0.0)
     normalized = np.maximum(signed_normalized, 0.0)
 
@@ -357,49 +389,32 @@ def _select(
 
 @dataclass(frozen=True)
 class _PendingSelection:
-    """Factor-table MIP selection before optional ``beyond()`` margin work."""
+    """Factor-table MIP score with lazy partition and margin materialization."""
 
-    ties: tuple[JointPartition, ...]
-    signed_phi: tuple[float, ...]
-    signed_normalized: tuple[float, ...]
-    complete: bool
-    nearest: tuple[JointPartition, ...]
-    beyond: Callable[[], Sequence[_separable_mip.PositionalPartition] | None] | None
+    signed_phi_0: float
+    signed_normalized_0: float
+    _winner_partition: Callable[[], JointPartition]
+    _to_selection: Callable[[], Selection | None]
 
     @property
     def phi(self) -> float:
-        return max(0.0, self.signed_phi[0])
+        return max(0.0, self.signed_phi_0)
 
     @property
     def normalized_phi(self) -> float:
-        return max(0.0, self.signed_normalized[0])
+        return max(0.0, self.signed_normalized_0)
 
     @property
     def signed_normalized_phi(self) -> float:
-        return self.signed_normalized[0]
+        return self.signed_normalized_0
 
-    def to_selection(
-        self,
-        mechanism: tuple[int, ...],
-        purview: tuple[int, ...],
-        node_labels: Any,
-    ) -> Selection | None:
-        """Resolve deferred ``beyond()`` if needed and return a :class:`Selection`."""
-        nearest = self.nearest
-        if self.complete and not nearest and self.beyond is not None:
-            further = self.beyond()
-            if further is None:
-                return None
-            nearest = tuple(
-                _materialize(other, mechanism, purview, node_labels) for other in further
-            )
-        return Selection(
-            ties=self.ties,
-            signed_phi=self.signed_phi,
-            runner_up=None,
-            nearest=nearest,
-            complete=self.complete,
-        )
+    @property
+    def winner_partition(self) -> JointPartition:
+        return self._winner_partition()
+
+    def to_selection(self) -> Selection | None:
+        """Materialize ties, nearest neighbors, and optional ``beyond()``."""
+        return self._to_selection()
 
 
 def _select_pending(
@@ -409,11 +424,14 @@ def _select_pending(
     purview: tuple[int, ...],
     specified_state: tuple[int, ...],
     repertoire: Any,
+    *,
+    values: MechanismFactors | None = None,
 ) -> _PendingSelection | None:
-    """Select winning partitions from factor tables, deferring ``beyond()``."""
-    values = mechanism_factors(
-        system, direction, mechanism, purview, specified_state, repertoire
-    )
+    """Select winning partitions from factor tables, deferring materialization."""
+    if values is None:
+        values = mechanism_factors(
+            system, direction, mechanism, purview, specified_state, repertoire
+        )
     shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
     sizes = (len(mechanism), len(purview))
     found = None
@@ -423,30 +441,51 @@ def _select_pending(
         found = _tabulated(values, direction, *sizes, shortcircuit)
     if found is None:
         return None
-    shared, signed_phi, positional, complete, beyond = found
+    shared, signed_phi, positional, complete, beyond, inv_max_phi = found
 
     @functools.cache
     def partition(row: int) -> JointPartition:
         return _materialize(positional(row), mechanism, purview, system.node_labels)
 
     ties, signed_normalized = _select(
-        values, shared, signed_phi, lambda row: partition(row).lex_key()
+        values,
+        shared,
+        signed_phi,
+        lambda row: partition(row).lex_key(),
+        inv_max_phi=inv_max_phi,
     )
     winner = int(ties[0])
-    nearest: tuple[JointPartition, ...] = ()
-    deferred_beyond = None
-    if complete:
-        rows = _kernels.nearest_rows(signed_normalized, winner)
-        nearest = tuple(partition(int(row)) for row in rows)
-        if not nearest:
-            deferred_beyond = beyond
+    node_labels = system.node_labels
+
+    def winner_partition() -> JointPartition:
+        return partition(winner)
+
+    def build_selection() -> Selection | None:
+        nearest: tuple[JointPartition, ...] = ()
+        if complete:
+            rows = _kernels.nearest_rows(signed_normalized, winner)
+            nearest = tuple(partition(int(row)) for row in rows)
+            if not nearest:
+                further = beyond()
+                if further is None:
+                    return None
+                nearest = tuple(
+                    _materialize(other, mechanism, purview, node_labels)
+                    for other in further
+                )
+        return Selection(
+            ties=tuple(partition(int(row)) for row in ties),
+            signed_phi=tuple(float(signed_phi[row]) for row in ties),
+            runner_up=None,
+            nearest=nearest,
+            complete=complete,
+        )
+
     return _PendingSelection(
-        ties=tuple(partition(int(row)) for row in ties),
-        signed_phi=tuple(float(signed_phi[row]) for row in ties),
-        signed_normalized=tuple(float(signed_normalized[row]) for row in ties),
-        complete=complete,
-        nearest=nearest,
-        beyond=deferred_beyond,
+        signed_phi_0=float(signed_phi[winner]),
+        signed_normalized_0=float(signed_normalized[winner]),
+        _winner_partition=winner_partition,
+        _to_selection=build_selection,
     )
 
 
@@ -496,7 +535,7 @@ def find_minimum_partition(
     )
     if pending is None:
         return None
-    return pending.to_selection(mechanism, purview, system.node_labels)
+    return pending.to_selection()
 
 
 def _materialize(
@@ -524,11 +563,13 @@ _Found = tuple[
     Callable[[int], _separable_mip.PositionalPartition],
     bool,
     Callable[[], Sequence[_separable_mip.PositionalPartition] | None],
+    NDArray[np.float64] | None,
 ]
 """The partitions to select among: their rows of bitmasks, their φ before
 the positive-part operator, a function from a row to its partition, whether
-they stand for every partition, and a function that returns the partitions
-nearest above the minimum partition when it is the only row."""
+they stand for every partition, a function returning the partitions nearest
+above the minimum partition when it is the only row, and optional cached
+``1.0 / maximum_possible_phi`` for binary tabulated rows."""
 
 
 def _tabulated(
@@ -551,6 +592,14 @@ def _tabulated(
         stop = _kernels.first_reducible(np.maximum(signed_phi, 0.0))
         if stop is not None:
             n_evaluated = stop + 1
+    inv_max_phi: NDArray[np.float64] | None = None
+    if values.source_sizes is None:
+        full_inv = (
+            table.effect_inv_max_phi
+            if direction == Direction.EFFECT
+            else table.cause_inv_max_phi
+        )
+        inv_max_phi = full_inv[:n_evaluated]
     return (
         shared[:n_evaluated],
         signed_phi[:n_evaluated],
@@ -558,6 +607,7 @@ def _tabulated(
         n_evaluated == len(table),
         # A complete table with one row has no other partition.
         lambda: (),
+        inv_max_phi,
     )
 
 
@@ -610,6 +660,7 @@ def _searched(
         candidates.partitions.__getitem__,
         candidates.complete,
         beyond,
+        None,
     )
 
 
@@ -758,7 +809,7 @@ class _PendingState:
 
     @property
     def partition(self) -> JointPartition:
-        return self.pending.ties[0]
+        return self.pending.winner_partition
 
 
 @dataclass(frozen=True)
@@ -824,9 +875,7 @@ def _materialize_pending_purview(
 
     mips = []
     for state_entry in to_eval:
-        selection = state_entry.pending.to_selection(
-            mechanism, entry.purview, system.node_labels
-        )
+        selection = state_entry.pending.to_selection()
         ria = (
             None
             if selection is None
@@ -876,10 +925,156 @@ def _verified_rival_phi(
         mechanism_measure=mechanism_measure,
     )
     if not math.isclose(
-        float(ria.signed_phi), best.pending.signed_phi[0], rel_tol=1e-11, abs_tol=1e-11
+        float(ria.signed_phi), best.pending.signed_phi_0, rel_tol=1e-11, abs_tol=1e-11
     ):
         return float(general_find_mip(system, direction, mechanism, entry.purview).phi)
     return float(ria.phi)
+
+
+def _total_cut_phi_upper_bound(values: MechanismFactors) -> tuple[float, float]:
+    """Return ``(phi_total, k_max)`` for the total-cut upper bound on φ(θ*).
+
+    The total cut ``{(M, ∅), (∅, Z)}`` belongs to ``JOINT_PARTITION_ALL`` with
+    the maximum possible denominator ``k_max >= K(θ)``. Under a minimizing
+    ``NORMALIZED_PHI`` or ``PHI`` MIP strategy, every MIP therefore satisfies
+    ``φ(θ*) <= φ(θ_total) + k_max * tol``.
+    """
+    p_total = float(np.prod(values.factors[:, 0]))
+    if not (
+        p_total >= ra._SMALLEST_NORMAL
+        and math.isfinite(values.selectivity)
+        and values.selectivity > 0.0
+        and math.isfinite(values.probability)
+        and values.probability > 0.0
+    ):
+        return math.inf, 0.0
+    if values.source_sizes is None:
+        k_max = float(values.n_sources * values.n_targets)
+    else:
+        k_max = float(
+            values.n_targets * math.fsum(math.log2(k) for k in values.source_sizes)
+        )
+    phi_total = max(
+        0.0,
+        float(
+            _kernels.integrated_information(
+                values.selectivity,
+                values.probability,
+                np.array([p_total], dtype=np.float64),
+            )[0]
+        ),
+    )
+    return phi_total, k_max
+
+
+@dataclass(frozen=True)
+class _PreparedPurview:
+    """One candidate purview pre-scored by its exact total-cut φ upper bound."""
+
+    orig_idx: int
+    purview: tuple[int, ...]
+    upper_bound: float
+    max_k: float
+    repertoire: Any = None
+    state_factors: tuple[tuple[Any, MechanismFactors], ...] | None = None
+
+
+def _prepare_purviews_for_pruning(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purviews: Sequence[tuple[int, ...]],
+    mechanism_measure: Any,
+    specification_measure: Any,
+) -> list[_PreparedPurview]:
+    """Build per-purview factor tables and sort by descending total-cut φ bound."""
+    prepared: list[_PreparedPurview] = []
+    for orig_idx, purview in enumerate(purviews):
+        if not applicable(system, mechanism, purview, mechanism_measure):
+            prepared.append(_PreparedPurview(orig_idx, purview, math.inf, 0.0))
+            continue
+        rep = ra.repertoire(system, direction, mechanism, purview)
+        if direction == Direction.CAUSE and np.all(rep == 0):
+            prepared.append(_PreparedPurview(orig_idx, purview, math.inf, 0.0, rep))
+            continue
+        spec_states = system.intrinsic_specification(
+            direction, mechanism, purview, specification_measure=specification_measure
+        ).ties
+        state_factors: list[tuple[Any, MechanismFactors]] = []
+        ub = 0.0
+        max_k = 0.0
+        for spec_state in spec_states:
+            vals = mechanism_factors(
+                system, direction, mechanism, purview, tuple(spec_state.state), rep
+            )
+            state_factors.append((spec_state, vals))
+            phi_tot, k_max = _total_cut_phi_upper_bound(vals)
+            ub = max(ub, phi_tot)
+            max_k = max(max_k, k_max)
+        prepared.append(
+            _PreparedPurview(orig_idx, purview, ub, max_k, rep, tuple(state_factors))
+        )
+    prepared.sort(key=lambda item: item.upper_bound, reverse=True)
+    return prepared
+
+
+def _score_prepared_purview(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    item: _PreparedPurview,
+    mechanism_measure: Any,
+    specification_measure: Any,
+    mice_class: Any,
+) -> Any:
+    """Evaluate one prepared purview via factor tables or general fallback."""
+    from pyphi.formalism.queries import find_mip as general_find_mip
+
+    purview = item.purview
+    rep = item.repertoire
+    state_factors = item.state_factors
+    if state_factors is None:
+        if not applicable(system, mechanism, purview, mechanism_measure):
+            return mice_class(general_find_mip(system, direction, mechanism, purview))
+        if rep is None:
+            rep = ra.repertoire(system, direction, mechanism, purview)
+        if direction == Direction.CAUSE and np.all(rep == 0):
+            return mice_class(general_find_mip(system, direction, mechanism, purview))
+        spec_states = system.intrinsic_specification(
+            direction, mechanism, purview, specification_measure=specification_measure
+        ).ties
+        state_factors = tuple(
+            (
+                spec_state,
+                mechanism_factors(
+                    system, direction, mechanism, purview, tuple(spec_state.state), rep
+                ),
+            )
+            for spec_state in spec_states
+        )
+    pending_states: list[_PendingState] = []
+    for spec_state, vals in state_factors:
+        pending = _select_pending(
+            system,
+            direction,
+            mechanism,
+            purview,
+            tuple(spec_state.state),
+            rep,
+            values=vals,
+        )
+        if pending is None:
+            return mice_class(general_find_mip(system, direction, mechanism, purview))
+        pending_states.append(_PendingState(spec_state, pending, purview))
+    if not pending_states:
+        return mice_class(general_find_mip(system, direction, mechanism, purview))
+    best_state = next(iter(resolve_ties.states(pending_states)))
+    return _PendingPurview(
+        purview=purview,
+        repertoire=rep,
+        states=tuple(pending_states),
+        best_state=best_state,
+    )
 
 
 def find_mice_from_tables(
@@ -895,16 +1090,17 @@ def find_mice_from_tables(
     """Search candidate purviews from factor tables, materializing only winners.
 
     Avoids running ``_separable_mip.beyond()`` and ``evaluate_partition`` on
-    losing purviews whose φ is strictly below the winning purview, while
-    guaranteeing the exact same winner, ties, partition margin, and purview
-    margin as evaluating every purview in full.
+    losing purviews whose φ is strictly below the winning purview, and skips
+    partition searches altogether on purviews whose exact total-cut upper bound
+    sits strictly below the current runner-up φ, while guaranteeing the exact
+    same winner, ties, partition margin, and purview margin as evaluating every
+    purview in full.
 
     Returns ``None`` outside the certified IIT 4.0 factor-table domain so
     :func:`pyphi.formalism.queries.find_mice` runs its general path.
     """
     from pyphi.formalism import FORMALISM_REGISTRY
     from pyphi.formalism.iit4.formalism import _resolve_mip_measures
-    from pyphi.formalism.queries import find_mip as general_find_mip
 
     version = config.formalism.iit.version
     if version not in ("IIT_4_0_2023", "IIT_4_0_2026"):
@@ -930,52 +1126,74 @@ def find_mice_from_tables(
         return None
 
     tolerance = 10.0 ** -int(config.numerics.precision)
+    mip_leader = _strategy()[0]
+    can_prune_by_total = (
+        purview_strategy[0] == "PHI"
+        and mip_leader in ("NORMALIZED_PHI", "PHI")
+        and len(purviews) > 2
+    )
+    prepared = (
+        _prepare_purviews_for_pruning(
+            system,
+            direction,
+            mechanism,
+            purviews,
+            mechanism_measure,
+            specification_measure,
+        )
+        if can_prune_by_total
+        else [
+            _PreparedPurview(idx, purview, math.inf, 0.0)
+            for idx, purview in enumerate(purviews)
+        ]
+    )
     iterable: Any = (
-        tqdm(purviews, total=len(purviews), desc="Evaluating purviews")
+        tqdm(prepared, total=len(prepared), desc="Evaluating purviews")
         if show_progress
-        else purviews
+        else prepared
     )
 
-    # Pass 1: score every candidate purview without beyond() or evaluate_partition.
-    entries: list[Any] = []
-    for purview in iterable:
-        if not applicable(system, mechanism, purview, mechanism_measure):
-            entries.append(
-                mice_class(general_find_mip(system, direction, mechanism, purview))
+    # Pass 1: score candidate purviews without materializing partitions or
+    # running beyond()/evaluate_partition, pruning purviews whose exact
+    # total-cut upper bound sits strictly below the current second-best φ.
+    scored: list[tuple[int, Any]] = []
+    top1_phi = -math.inf
+    top2_phi = -math.inf
+    pruned_any = False
+    for item in iterable:
+        if (
+            can_prune_by_total
+            and top2_phi > -math.inf
+            and math.isfinite(item.upper_bound)
+        ):
+            pad = max((10.0 + item.max_k) * tolerance, 1e-9) * max(
+                1.0, abs(item.upper_bound)
             )
-            continue
-        rep = ra.repertoire(system, direction, mechanism, purview)
-        if direction == Direction.CAUSE and np.all(rep == 0):
-            entries.append(
-                mice_class(general_find_mip(system, direction, mechanism, purview))
-            )
-            continue
-        spec_states = system.intrinsic_specification(
-            direction, mechanism, purview, specification_measure=specification_measure
-        ).ties
-        pending_states: list[_PendingState] = []
-        for spec_state in spec_states:
-            pending = _select_pending(
-                system, direction, mechanism, purview, tuple(spec_state.state), rep
-            )
-            if pending is None:
-                break
-            pending_states.append(_PendingState(spec_state, pending, purview))
-        else:
-            if pending_states:
-                best_state = next(iter(resolve_ties.states(pending_states)))
-                entries.append(
-                    _PendingPurview(
-                        purview=purview,
-                        repertoire=rep,
-                        states=tuple(pending_states),
-                        best_state=best_state,
-                    )
-                )
+            if item.upper_bound + pad < top2_phi - 10.0 * tolerance * max(
+                1.0, abs(top2_phi)
+            ):
+                pruned_any = True
                 continue
-        entries.append(
-            mice_class(general_find_mip(system, direction, mechanism, purview))
+        entry = _score_prepared_purview(
+            system,
+            direction,
+            mechanism,
+            item,
+            mechanism_measure,
+            specification_measure,
+            mice_class,
         )
+        scored.append((item.orig_idx, entry))
+        phi_val = float(entry.phi)
+        if phi_val > top1_phi:
+            top2_phi = top1_phi
+            top1_phi = phi_val
+        elif phi_val > top2_phi:
+            top2_phi = phi_val
+
+    # Restore original purview enumeration order before tie resolution.
+    scored.sort(key=lambda pair: pair[0])
+    entries = [entry for _, entry in scored]
 
     # Pass 2: materialize all plausible winning purviews (surviving ties plus
     # any entry within 10x tolerance of the leading extremum).
@@ -1012,7 +1230,7 @@ def find_mice_from_tables(
 
     # Exact purview margin: verify the single highest unmaterialized rival if it
     # can exceed the already-materialized rivals.
-    if len(entries) > 1:
+    if len(entries) > 1 or pruned_any:
         other_materialized = [m for m in materialized.values() if m is not winner]
         best_rival_phi = (
             max(float(m.phi) for m in other_materialized)

@@ -269,16 +269,23 @@ sweep before this final DP pass). Implemented in
 `pyphi.formalism.iit4._system_dp` and `_system_mip`.
 ::::
 
-::::{dropdown} Separable Dinkelbach bounds & deferred purview evaluation (CES) — 2.54B cuts in 269 ms
+::::{dropdown} Separable Dinkelbach bounds, total-cut pruning & deferred CES — 8u ring in 65 s, Fig. 6D in 6.5 s
 Above 10,000 joint partitions, fixing the source-side partition makes $\varphi$
 additive over target units. Dinkelbach's fractional-programming method yields
 an exact lower bound per source partition, discarding nearly all of billions of
 cuts before exact tie-preserving evaluation (`(8, 8)` irreducible pairs in
-207–269 ms). Inside `find_mice`, losing purviews skip margin widening
-(`beyond()`) and full `evaluate_partition` calls — materializing only winners,
-borderline ties, and the top rival — cutting 8-unit ring CES in half (177 s →
-87 s; 7 units: 36 s → 21 s; 6-unit Fig. 6D CES: 16.5 min → ~7 s warm).
-Implemented in `pyphi.formalism.iit4._separable_mip` and `_mechanism_mip`.
+207–269 ms). Inside `find_mice`, purviews are ordered by their exact total-cut
+upper bound $\varphi(\theta_{\text{total}})$ (pruning 46% of dense-system
+partition searches upfront), binary normalizers are cached per table, losing
+purviews defer `JointPartition` construction, margin widening (`beyond()`), and
+`evaluate_partition`, unconstrained effect factors are cached per unit, and
+congruence tie resolution scores per-atom densities directly — cutting 8-unit
+ring CES from 177 s to 65 s (7u ring: 36 s → 15 s; 7u dense: 84 s → 36 s;
+6-unit Fig. 6D CES: 16.5 min → 6.5 s, 152× vs `rc4`). Both `System` and
+`MacroSystem` use these exact kernels (6-unit coarse-grained `MacroSystem`
+SIA in 52 ms, full CES in 3.6 s). Implemented in
+`pyphi.formalism.iit4._separable_mip`, `_mechanism_mip`, `_kernels`,
+`pyphi.models.distinctions`, and `pyphi.core.repertoire_algebra`.
 ::::
 
 ::::{dropdown} Factor-product & variable-elimination repertoires — lifts 16-unit cap

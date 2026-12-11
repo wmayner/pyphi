@@ -68,11 +68,15 @@ return different numbers without an error.
     4.3 s, 16u / 54.3T cuts in 20 s, 17u / 650T cuts in 100 s, 18u / 8.05Q
     cuts in 4.5 min at 732 MB RSS on one core, with flat-memory row-budgeted
     streaming as fallback).
-  - *Separable Dinkelbach bounds & deferred purview evaluation (CES):* solves
-    `(8, 8)` irreducible pairs (2.5B partitions) in 207–269 ms, skips margin
-    widening and `evaluate_partition` on losing purviews in `find_mice`, and
-    cuts 6-unit Fig. 6D CES from 16.5 min to ~7–11 s and 8-unit ring CES to
-    87 s on one core.
+  - *Separable Dinkelbach bounds, total-cut pruning, deferred CES & MacroSystem kernels:*
+    solves `(8, 8)` irreducible pairs (2.5B partitions) in 207–269 ms, prunes
+    purviews via exact total-cut upper bounds (46% fewer searches on dense
+    systems), caches binary normalizers and marginalized effect factors, defers
+    partition/margin materialization on losing purviews, scores congruence ties
+    directly over per-atom densities, and enables exact factor-table kernels on
+    `MacroSystem` — cutting 6-unit Fig. 6D CES from 16.5 min to 6.5 s (152×),
+    8-unit ring CES to 65 s, 7-unit dense CES from 84 s to 36 s, and 6-unit
+    coarse-grained `MacroSystem` SIA / CES to 52 ms / 3.6 s on one core.
   - *Variable-elimination & closed-form engines:* factor-product/VE forward
     repertoires, compact parent-only `FactoredTPM` (157× faster 63u lookups;
     lifts NumPy's 64-dim storage cap), boolean-VE `validate.state_reachable`

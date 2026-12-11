@@ -348,7 +348,8 @@ class Distinction(
             return False
         return cmp.numpy_aware_eq(self.effect_repertoire, other.effect_repertoire)
 
-    def __hash__(self) -> int:
+    @cached_property
+    def _cached_hash(self) -> int:
         # Hash uses only strict-equality attrs from __eq__; phi and repertoires
         # are tolerance-compared in __eq__ so they cannot appear here without
         # violating the a == b -> hash(a) == hash(b) contract.
@@ -361,6 +362,9 @@ class Distinction(
                 self._specified_state_keys(),
             )
         )
+
+    def __hash__(self) -> int:
+        return self._cached_hash
 
     def __bool__(self):
         """A distinction is ``True`` if φ > 0."""

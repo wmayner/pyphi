@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import contextlib
 import math
+import sys
 import weakref
 from collections.abc import Callable
 from collections.abc import Iterator
@@ -172,28 +173,32 @@ class FactorTables:
             int(k) for k in system.substrate.factored_tpm.alphabet_sizes
         )
         self.state: tuple[int, ...] = tuple(system.state)
-        self.inputs: dict[int, tuple[int, ...]] = {}
+        self.effect_inputs: dict[int, tuple[int, ...]] = {}
+        self.cause_inputs: dict[int, tuple[int, ...]] = {}
+        self.inputs: dict[int, tuple[int, ...]] = self.effect_inputs
         self._effect: dict[int, NDArray[np.float64]] = {}
         self._cause: dict[int, NDArray[np.float64]] = {}
         self._effect_tables: dict[int, NDArray[np.float64]] = {}
         self._cause_tables: dict[tuple[int, tuple[int, ...]], NDArray[np.float64]] = {}
-        self._averaged: dict[tuple[int, tuple[int, ...], bool], NDArray[np.intp]] = {}
+        self._averaged: dict[
+            tuple[tuple[int, ...], tuple[int, ...], bool], NDArray[np.intp]
+        ] = {}
         for unit in self.units:
             node = nodes[unit]
             effect = node.effect_marginal
             cause = node.cause_marginal[..., node.state]
             # An axis of size one is a unit that is not an input, or a
-            # background unit that is already fixed or marginalized.
-            inputs = tuple(i for i in self.units if effect.shape[i] != 1)
-            if inputs != tuple(i for i in self.units if cause.shape[i] != 1):
-                raise ValueError(
-                    f"unit {unit} has different inputs in its cause and effect "
-                    "conditionals"
-                )
-            sizes = [self.alphabet_sizes[i] for i in inputs]
-            self.inputs[unit] = inputs
-            self._effect[unit] = effect.reshape(*sizes, effect.shape[-1])
-            self._cause[unit] = cause.reshape(sizes)
+            # background unit that is already fixed or marginalized. Macro
+            # systems can have distinct cause and effect input sets because
+            # their cause and effect background conventions differ.
+            eff_in = tuple(i for i in self.units if effect.shape[i] != 1)
+            cause_in = tuple(i for i in self.units if cause.shape[i] != 1)
+            eff_sizes = [self.alphabet_sizes[i] for i in eff_in]
+            cause_sizes = [self.alphabet_sizes[i] for i in cause_in]
+            self.effect_inputs[unit] = eff_in
+            self.cause_inputs[unit] = cause_in
+            self._effect[unit] = effect.reshape(*eff_sizes, effect.shape[-1])
+            self._cause[unit] = cause.reshape(cause_sizes)
 
     def effect_table(self, unit: int) -> NDArray[np.float64]:
         """Return the effect factors of a unit.
@@ -213,7 +218,7 @@ class FactorTables:
         """
         table = self._effect_tables.get(unit)
         if table is None:
-            kept = [self.state[i] for i in self.inputs[unit]]
+            kept = [self.state[i] for i in self.effect_inputs[unit]]
             table = subset_table(self._effect[unit], kept)
             self._effect_tables[unit] = table
         return table
@@ -227,7 +232,7 @@ class FactorTables:
             A unit of the system.
         kept_state : tuple[int, ...]
             A state for each of the unit's inputs, in the order of
-            ``inputs[unit]``.
+            ``cause_inputs[unit]``.
 
         Returns
         -------
@@ -244,7 +249,12 @@ class FactorTables:
         return table
 
     def averaged_inputs(
-        self, unit: int, over: Sequence[int], *, severed: bool
+        self,
+        unit: int,
+        over: Sequence[int],
+        *,
+        severed: bool,
+        direction: Direction = Direction.EFFECT,
     ) -> NDArray[np.intp]:
         """Map subsets of ``over`` to the inputs of ``unit`` they average.
 
@@ -261,18 +271,26 @@ class FactorTables:
             kept. If false, a subset lists the units whose connection to
             ``unit`` is intact: every input outside the subset is averaged,
             including inputs that are not in ``over``.
+        direction : Direction, optional
+            Selects whether ``effect_inputs[unit]`` or ``cause_inputs[unit]``
+            is indexed (identical on plain systems, potentially distinct on
+            macro systems).
 
         Returns
         -------
         numpy.ndarray
             For each of the ``2**len(over)`` subsets, the index into the
-            unit's table (a bitmask over ``inputs[unit]``).
+            unit's table (a bitmask over the unit's inputs for ``direction``).
         """
-        key = (unit, tuple(over), severed)
+        inputs = (
+            self.effect_inputs[unit]
+            if direction == Direction.EFFECT
+            else self.cause_inputs[unit]
+        )
+        key = (inputs, tuple(over), severed)
         cached = self._averaged.get(key)
         if cached is not None:
             return cached
-        inputs = self.inputs[unit]
         subsets = np.arange(2 ** len(over), dtype=np.intp)
         position = {other: p for p, other in enumerate(over)}
         named = np.zeros_like(subsets)
@@ -316,11 +334,13 @@ class FactorTables:
         state_of = dict(zip(self.units, specified_state, strict=True))
         factors = np.empty((len(self.units), 2 ** len(self.units)))
         for row, unit in enumerate(self.units):
-            averaged = self.averaged_inputs(unit, self.units, severed=True)
+            averaged = self.averaged_inputs(
+                unit, self.units, severed=True, direction=direction
+            )
             if direction == Direction.EFFECT:
                 table = self.effect_table(unit)[:, state_of[unit]]
             else:
-                kept = tuple(state_of[i] for i in self.inputs[unit])
+                kept = tuple(state_of[i] for i in self.cause_inputs[unit])
                 table = self.cause_table(unit, kept)
             factors[row] = table[averaged]
         return factors
@@ -372,16 +392,20 @@ class FactorTables:
             for row, (unit, state) in enumerate(
                 zip(purview, purview_state, strict=True)
             ):
-                averaged = self.averaged_inputs(unit, mechanism, severed=False)
+                averaged = self.averaged_inputs(
+                    unit, mechanism, severed=False, direction=Direction.EFFECT
+                )
                 factors[row] = self.effect_table(unit)[:, state][averaged]
             return factors
         state_of = dict(zip(purview, purview_state, strict=True))
         factors = np.empty((len(mechanism), 2 ** len(purview)))
         for row, unit in enumerate(mechanism):
-            averaged = self.averaged_inputs(unit, purview, severed=False)
+            averaged = self.averaged_inputs(
+                unit, purview, severed=False, direction=Direction.CAUSE
+            )
             # Inputs outside the purview are always averaged, so the state
             # at which they would be kept is never read.
-            kept = tuple(state_of.get(i, 0) for i in self.inputs[unit])
+            kept = tuple(state_of.get(i, 0) for i in self.cause_inputs[unit])
             factors[row] = self.cause_table(unit, kept)[averaged]
         return factors
 
@@ -412,15 +436,25 @@ def factor_tables(system: Any) -> FactorTables:
     return tables
 
 
+def _is_supported_system_type(system: Any) -> bool:
+    """Whether ``system`` is a plain :class:`System` or :class:`MacroSystem`."""
+    cls = type(system)
+    if cls is System:
+        return True
+    macro_mod = sys.modules.get("pyphi.macro.system")
+    return macro_mod is not None and cls is getattr(macro_mod, "MacroSystem", None)
+
+
 def supports(system: Any) -> bool:
     """Whether the factor tables describe ``system``.
 
-    They describe a plain :class:`~pyphi.system.System` with no partition
-    applied, whose background is every substrate unit outside the system,
-    fixed or marginalized at the system's own state.
+    They describe a plain :class:`~pyphi.system.System` or
+    :class:`~pyphi.macro.system.MacroSystem` with no partition applied, whose
+    background is every substrate unit outside the system, fixed or
+    marginalized at the system's own state.
     """
     return (
-        type(system) is System
+        _is_supported_system_type(system)
         and not system.is_partitioned
         and system.background_state is None
         and set(system.external_indices).isdisjoint(system.node_indices)
