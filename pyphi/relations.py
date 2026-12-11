@@ -19,8 +19,6 @@ from typing import TYPE_CHECKING
 from typing import Any
 from typing import NoReturn
 
-import pandas as pd
-
 from . import combinatorics
 from . import conf
 from . import numerics
@@ -43,6 +41,8 @@ from .registry import Registry
 from .serializable import Serializable
 
 if TYPE_CHECKING:
+    import pandas as pd
+
     from .models.distinction import Distinction
 
 
@@ -846,6 +846,8 @@ class Relations(Displayable, ToPandasMixin, Serializable):
                 for b in purview:
                     weights[a, b] += weight
         ordered = sorted(atoms)
+        import pandas as pd
+
         matrix = pd.DataFrame(0.0, index=pd.Index(ordered), columns=pd.Index(ordered))
         for (a, b), weight in weights.items():
             matrix.loc[a, b] = weight
@@ -1353,6 +1355,26 @@ class AnalyticalRelations(Relations):
         total.add([float(relation.phi) ** k for relation in self.self_relations])
         return total.result()
 
+    def _relation_counts_by_degree(self) -> dict[int, int]:
+        """Return ``{degree: count}`` in one inclusion-exclusion pass."""
+        counts: dict[int, int] = {}
+        if self.self_relations:
+            counts[1] = len(self.self_relations)
+        inclusions = [
+            (len(purview), len(group))
+            for purview, group in self.distinctions.purview_inclusion(max_order=None)
+        ]
+        max_degree = max((g_len for _, g_len in inclusions), default=0)
+        for degree in range(2, max_degree + 1):
+            count = 0
+            for p_len, g_len in inclusions:
+                if g_len >= degree:
+                    term = math.comb(g_len, degree)
+                    count += term if (p_len & 1) else -term
+            if count:
+                counts[degree] = count
+        return counts
+
     def num_relations_of_degree(self, degree: int) -> int:
         """Return the number of relations with exactly ``degree`` relata,
         by inclusion-exclusion over shared purview subsets."""
@@ -1381,12 +1403,31 @@ class AnalyticalRelations(Relations):
 
     def degree_spectrum(self) -> dict[int, tuple[int, float]]:
         """Return ``{degree: (count, Σφ_r)}``, in closed form per degree."""
-        num_distinctions = sum(1 for _ in self.distinctions)
-        spectrum = {}
-        for degree in range(1, num_distinctions + 1):
-            count = self.num_relations_of_degree(degree)
-            if count:
-                spectrum[degree] = (count, self.sum_phi_of_degree(degree))
+        counts = self._relation_counts_by_degree()
+        if not counts:
+            return {}
+        spectrum: dict[int, tuple[int, float]] = {}
+        if 1 in counts:
+            total_1 = combinatorics.ScaledSum()
+            total_1.add([float(r.phi) for r in self.self_relations])
+            spectrum[1] = (
+                counts[1],
+                combinatorics.scaled_to_float(*total_1.result()),
+            )
+        top_degree = max(counts)
+        if top_degree >= 2:
+            totals = [combinatorics.ScaledSum() for _ in range(top_degree + 1)]
+            for group in self._atom_index.values():
+                values, seeds = self._group_values(group)
+                combinatorics.accumulate_minimum_by_size_among_subsets(
+                    totals, values, seeds
+                )
+            for degree, count in counts.items():
+                if degree >= 2:
+                    spectrum[degree] = (
+                        count,
+                        combinatorics.scaled_to_float(*totals[degree].result()),
+                    )
         return spectrum
 
     def _to_pandas(self) -> pd.DataFrame:
@@ -1575,6 +1616,8 @@ class AnalyticalRelations(Relations):
         """
         index = self._atom_index
         atoms = sorted(a for a in index if len(index[a]) >= 2)
+        import pandas as pd
+
         matrix = pd.DataFrame(0.0, index=pd.Index(atoms), columns=pd.Index(atoms))
         for a in atoms:
             members = set(index[a])
@@ -1614,19 +1657,30 @@ class AnalyticalRelations(Relations):
 
     def _raw_phi_histogram(self) -> Counter[float]:
         histogram: Counter[float] = Counter()
-        by_density: defaultdict[float, list] = defaultdict(list)
+        atom_bits: dict[Any, int] = {}
+        by_density: defaultdict[float, list[int]] = defaultdict(list)
         for distinction in self.distinctions:
-            by_density[self._density(distinction)].append(distinction)
-        cumulative: list = []
+            mask = 0
+            for atom in distinction.purview_union:
+                bit = atom_bits.get(atom)
+                if bit is None:
+                    bit = 1 << len(atom_bits)
+                    atom_bits[atom] = bit
+                mask |= bit
+            by_density[self._density(distinction)].append(mask)
+        mask_counts: Counter[int] = Counter()
+        closure: set[int] = set()
         previous: Counter[int] = Counter()
         for density in sorted(by_density, reverse=True):
-            cumulative.extend(by_density[density])
+            new_masks = by_density[density]
+            for m in new_masks:
+                if m:
+                    mask_counts[m] += 1
+            combinatorics._update_bitmask_closure(closure, new_masks)
+            exact = combinatorics._bitmask_mobius_counts(closure, mask_counts)
             counts: Counter[int] = Counter()
-            exact = combinatorics.exact_intersection_counts(
-                [frozenset(d.purview_union) for d in cumulative]
-            )
-            for overlap, count in exact.items():
-                counts[len(overlap)] += count
+            for mask, count in exact.items():
+                counts[mask.bit_count()] += count
             for size in counts.keys() | previous.keys():
                 delta = counts[size] - previous[size]
                 if delta:
@@ -1837,6 +1891,15 @@ class AnalyticalFoldRelations(AnalyticalRelations):
     def sum_phi_moment(self, k: int = 2) -> float:
         """Return Σφ_r^k over the incident relations."""
         return super().sum_phi_moment(k)
+
+    def _relation_counts_by_degree(self) -> dict[int, int]:
+        full = self._full._relation_counts_by_degree()
+        comp = self._complement._relation_counts_by_degree()
+        return {
+            degree: count
+            for degree, full_count in full.items()
+            if (count := full_count - comp.get(degree, 0))
+        }
 
     def num_relations_of_degree(self, degree: int) -> int:
         """Return the number of incident relations with exactly ``degree``

@@ -8,17 +8,24 @@ the recorded names make the restoration exact rather than heuristic. NaN,
 None cells, and column dtypes survive bit-exactly via pyarrow.
 """
 
+from __future__ import annotations
+
 import io
+from typing import TYPE_CHECKING
 
 import numpy as np
-import pandas as pd
 
 from pyphi.exceptions import MissingOptionalDependenciesError
 
 from . import schema
 
+if TYPE_CHECKING:
+    import pandas as pd
+
 
 def dataframe_to_schema(df: pd.DataFrame) -> schema.DataFrameSchema:
+    import pandas as pd
+
     names = list(df.index.names)
     if names == [None]:
         if not isinstance(df.index, pd.RangeIndex):
@@ -72,6 +79,8 @@ def _as_tuple(value):
 
 
 def schema_to_dataframe(struct: schema.DataFrameSchema) -> pd.DataFrame:
+    import pandas as pd
+
     require_pyarrow()
     df = pd.read_parquet(io.BytesIO(struct.parquet), engine="pyarrow")
     for column in struct.tuple_columns:

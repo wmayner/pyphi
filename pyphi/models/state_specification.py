@@ -17,7 +17,6 @@ from functools import total_ordering
 from typing import TYPE_CHECKING
 from typing import Any
 
-import pandas as pd
 from numpy.typing import ArrayLike
 
 from pyphi import numerics
@@ -403,4 +402,6 @@ class SystemStateSpecification(Displayable, ToDictMixin, ToPandasMixin):
         ]
         if not frames:
             return records_to_frame([], columns=_DISTRIBUTION_COLUMNS)
+        import pandas as pd
+
         return pd.concat(frames, ignore_index=True)

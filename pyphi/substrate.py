@@ -788,23 +788,25 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     def __eq__(self, other: object) -> bool:
         """Return whether this substrate equals the other object.
 
-        Substrates are equal if they have the same TPM and CM. The TPMs are
-        compared exactly, as their hash requires, so the same dynamics built
-        by two routes (a state-by-state TPM and per-unit marginals, say) can
-        differ in the last bits and compare unequal; compare their factors
-        with :func:`numpy.allclose` to test equivalence.
+        Substrates are equal if they have the same TPM dynamics and CM,
+        independent of whether the TPM is stored over all units or only over
+        each unit's parents. The transition probabilities are compared
+        exactly, as their hash requires, so the same dynamics built by two
+        routes (a state-by-state TPM and per-unit marginals, say) can differ
+        in the last bits and compare unequal; compare their factors with
+        :func:`numpy.allclose` to test equivalence.
         """
         return (
             isinstance(other, Substrate)
-            and self._factored_tpm == other._factored_tpm
             and np.array_equal(self.cm, other.cm)
+            and self._factored_tpm._same_dynamics(other._factored_tpm)
         )
 
     def __ne__(self, other: object) -> bool:
         return not self.__eq__(other)
 
     def __hash__(self) -> int:
-        return hash((hash(self._factored_tpm), self._cm_hash))
+        return hash((self._factored_tpm._canonical_dynamics_hash(), self._cm_hash))
 
     def to_networkx(self, connectivity: str = "inferred") -> Any:
         """Return a node-labeled :class:`networkx.DiGraph` of the substrate.

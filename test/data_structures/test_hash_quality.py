@@ -260,6 +260,8 @@ def _functools_workload():
     from pyphi.landscape import _upgrade_part_id
     from pyphi.measures.distribution import intrinsic_differentiation
     from pyphi.measures.protocols import satisfies_state_aware_measure
+    from pyphi.serialize.arrays import array_to_bytes
+    from pyphi.serialize.arrays import bytes_to_array
 
     for run in WORKLOADS.values():
         run()
@@ -270,6 +272,7 @@ def _functools_workload():
     _separable_mip._k_partition_index(2, 2)
     satisfies_state_aware_measure(intrinsic_differentiation)
     _warn_bypass("hash-quality probe")
+    bytes_to_array(array_to_bytes(np.zeros((2, 2))))
 
 
 def test_functools_cache_key_types():

@@ -20,13 +20,28 @@ from pathlib import Path
 from typing import Any
 
 from pyphi import constants
-from pyphi import serialize
 from pyphi.cache.cache_utils import _CacheInfo
 from pyphi.cache.registry import register as _register_policy
 from pyphi.provenance import _git_info
 from pyphi.provenance import _pyphi_version
 
 log = logging.getLogger(__name__)
+
+
+def __getattr__(name: str) -> Any:
+    """Lazily expose ``pyphi.serialize`` on first attribute access."""
+    if name == "serialize":
+        from pyphi import serialize as _serialize
+
+        globals()["serialize"] = _serialize
+        return _serialize
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _get_serialize() -> Any:
+    """Return ``pyphi.serialize``, respecting module-level monkeypatches."""
+    mod = globals().get("serialize")
+    return mod if mod is not None else __getattr__("serialize")
 
 
 def _decode_or_none(data: bytes, node_labels: Any = None) -> Any | None:
@@ -39,7 +54,7 @@ def _decode_or_none(data: bytes, node_labels: Any = None) -> Any | None:
     system's labels.
     """
     try:
-        return serialize.loads(data, format="msgpack", node_labels=node_labels)
+        return _get_serialize().loads(data, format="msgpack", node_labels=node_labels)
     except Exception:
         _warn_bypass("unreadable result file")
         return None
@@ -222,7 +237,7 @@ def maybe_disk_cached(system: Any, kind: str, user_kwargs: dict, compute: Any) -
             return result
     result = compute()
     try:
-        _RESULT_DISK_CACHE.put(key, serialize.dumps(result, format="msgpack"))
+        _RESULT_DISK_CACHE.put(key, _get_serialize().dumps(result, format="msgpack"))
     except Exception:
         # The write is best-effort: never let a serialization or storage
         # failure destroy a freshly computed result.

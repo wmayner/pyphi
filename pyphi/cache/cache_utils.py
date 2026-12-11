@@ -9,6 +9,7 @@ import time
 import weakref
 from collections import OrderedDict
 from collections import namedtuple
+from collections.abc import Callable
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -272,9 +273,10 @@ class ByteBoundedStore:
 
     lock = _lock
 
-    def __init__(self) -> None:
+    def __init__(self, *, on_evict: Callable[[Any], None] | None = None) -> None:
         self.data: OrderedDict[Any, Any] = OrderedDict()
         self._weights: dict[Any, tuple[Any, int]] = {}
+        self._on_evict = on_evict
         self.evictions = 0
         self.generation = 0
         self._weight = 0
@@ -297,17 +299,23 @@ class ByteBoundedStore:
         self.data.move_to_end(stored_key)
         return self.data[stored_key]
 
-    def admit(self, key: Any, value: Any) -> None:
-        """Store a computed miss if it fits the shared budget."""
+    def admit(self, key: Any, value: Any) -> bool:
+        """Store a computed miss if it fits the shared budget.
+
+        Returns ``True`` if the entry was stored, ``False`` if it was already
+        present or did not fit the budget.
+        """
         with self.lock:
             if key in self.data:
                 # Another worker admitted this same miss while it computed.
-                return
+                return False
             weight = entry_weight(value)
             if _governor.make_room(weight):
                 self._weights[key] = (key, weight)
                 self._weight += weight
                 self.data[key] = value
+                return True
+            return False
 
     def evict_oldest(self) -> int:
         """Free the least recently used entry under the governor lock."""
@@ -315,6 +323,8 @@ class ByteBoundedStore:
         _, weight = self._weights.pop(key)
         self._weight -= weight
         self.evictions += 1
+        if self._on_evict is not None:
+            self._on_evict(key)
         return weight
 
     def discard(self, key: Any) -> None:

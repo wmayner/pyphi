@@ -47,6 +47,10 @@ UNIT_FUNCTIONS.update(
     {name: func for name, func in MECHANISMS.items() if name not in UNIT_FUNCTIONS}
 )
 
+_BUILTIN_UNIT_FUNCS = frozenset(UNIT_FUNCTIONS.values())
+_BUILTIN_MECHANISM_FUNCS = frozenset(MECHANISMS.values())
+_STATE_DEPENDENT_FUNCS = frozenset(MECHANISMS[name] for name in STATE_DEPENDENT)
+
 __all__ = [
     "MECHANISMS",
     "MECHANISM_COMBINATIONS",
@@ -115,6 +119,72 @@ def _check_unit_function_kwargs(
             )
 
 
+def _default_labels(n: int) -> NodeLabels:
+    """Default labels: ``A..Z`` up to 26 units, else ``n0, n1, ...``."""
+    if n <= len(string.ascii_uppercase):
+        return NodeLabels(string.ascii_uppercase[:n], range(n))
+    return NodeLabels(None, range(n))
+
+
+def _resolve_unit_functions(
+    unit_functions: str | Callable | Iterable[str | Callable],
+    n: int,
+    kwargs: Mapping[str, Any],
+) -> list[Callable]:
+    """Validate and resolve ``unit_functions`` to one callable per node."""
+    if isinstance(unit_functions, str):
+        unit_functions_list: list[str | Callable] = [unit_functions] * n
+    elif callable(unit_functions):
+        unit_functions_list = [unit_functions] * n
+    else:
+        unit_functions_list = list(unit_functions)
+        if len(unit_functions_list) != n:
+            raise ValueError(
+                "Number of unit functions must match number of nodes in weight matrix"
+            )
+
+    unknown = sorted(
+        {f for f in unit_functions_list if isinstance(f, str)} - UNIT_FUNCTIONS.keys()
+    )
+    if unknown:
+        raise ValueError(
+            f"unknown unit function(s) {unknown}; the names are "
+            f"{sorted(UNIT_FUNCTIONS)}, or pass a callable"
+        )
+    _check_unit_function_kwargs(unit_functions_list, kwargs)
+    return [UNIT_FUNCTIONS[f] if isinstance(f, str) else f for f in unit_functions_list]
+
+
+def _build_factored_marginals(
+    resolved_funcs: Sequence[Callable],
+    weights: NDArray[Any],
+    cm: NDArray[np.int_],
+    kwargs: Mapping[str, Any],
+) -> list[NDArray[np.float64]]:
+    """Evaluate each unit over only its connected parent states.
+
+    Produces one ``(*shape, 2)`` marginal factor per unit where non-parent
+    axes have size 1, avoiding the ``O(N * 2**N)`` dense TPM construction
+    when ``cm`` is sparse.
+    """
+    n = len(resolved_funcs)
+    marginals: list[NDArray[np.float64]] = []
+    for element, unit_func in enumerate(resolved_funcs):
+        parents = tuple(int(i) for i in np.nonzero(cm[:, element])[0])
+        parent_set = set(parents)
+        d = len(parents)
+        p_on = np.empty((2,) * d, dtype=np.float64)
+        state = [0] * n
+        parent_states: Iterable[tuple[int, ...]] = all_states(d) if d else ((),)
+        for p_state in parent_states:
+            for k, p_idx in enumerate(parents):
+                state[p_idx] = p_state[k]
+            p_on[p_state] = float(unit_func(element, weights, tuple(state), **kwargs))
+        shape = [2 if i in parent_set else 1 for i in range(n)] + [2]
+        marginals.append(np.stack((1.0 - p_on, p_on), axis=-1).reshape(shape))
+    return marginals
+
+
 def build_tpm(
     unit_functions: str | Callable | Iterable[str | Callable],
     weights: NDArray[Any],
@@ -161,38 +231,10 @@ def build_tpm(
         raise ValueError("weights must be a square matrix")
 
     N = weights.shape[0]
-
-    # Normalize unit_functions to a list
-    if isinstance(unit_functions, str):
-        # Single function name string - use for all nodes
-        unit_functions_list: list[str | Callable] = [unit_functions] * N
-    elif callable(unit_functions):
-        # Single function - use for all nodes
-        unit_functions_list = [unit_functions] * N
-    else:
-        # Iterable of functions
-        unit_functions_list = list(unit_functions)
-        if len(unit_functions_list) != weights.shape[0]:
-            raise ValueError(
-                "Number of unit functions must match number of nodes in weight matrix"
-            )
-
-    unknown = sorted(
-        {f for f in unit_functions_list if isinstance(f, str)} - UNIT_FUNCTIONS.keys()
-    )
-    if unknown:
-        raise ValueError(
-            f"unknown unit function(s) {unknown}; the names are "
-            f"{sorted(UNIT_FUNCTIONS)}, or pass a callable"
-        )
-    _check_unit_function_kwargs(unit_functions_list, kwargs)
+    resolved_funcs = _resolve_unit_functions(unit_functions, N, kwargs)
     tpm = np.zeros([2] * N + [N])
     for state in all_states(N):
-        for element, func in enumerate(unit_functions_list):
-            if isinstance(func, str):
-                unit_func = UNIT_FUNCTIONS[func]
-            else:
-                unit_func = func
+        for element, unit_func in enumerate(resolved_funcs):
             tpm[(*state, element)] = unit_func(element, weights, state, **kwargs)
     return tpm
 
@@ -229,12 +271,22 @@ def build_substrate(
         A PyPhi substrate whose TPM is built by :func:`build_tpm` and whose
         connectivity matrix marks the nonzero entries of ``weights``.
     """
+    if weights.ndim != 2 or weights.shape[0] != weights.shape[1]:
+        raise ValueError("weights must be a square matrix")
+    N = weights.shape[0]
     if node_labels is None:
-        # Create default labels from uppercase letters
-        N = weights.shape[0]
-        node_labels = NodeLabels(string.ascii_uppercase[:N], range(N))
-    tpm = build_tpm(unit_functions, weights, **kwargs)
+        node_labels = _default_labels(N)
+    resolved_funcs = _resolve_unit_functions(unit_functions, N, kwargs)
     cm = (weights != 0).astype(int)
+    is_sparse = any(int(cm[:, j].sum()) < N for j in range(N))
+    all_local = all(
+        f in _BUILTIN_UNIT_FUNCS and (f not in _STATE_DEPENDENT_FUNCS or cm[j, j])
+        for j, f in enumerate(resolved_funcs)
+    )
+    if is_sparse and all_local:
+        marginals = _build_factored_marginals(resolved_funcs, weights, cm, kwargs)
+        return Substrate(marginals=marginals, cm=cm, node_labels=node_labels)
+    tpm = build_tpm(resolved_funcs, weights, **kwargs)
     return Substrate(tpm, cm=cm, node_labels=node_labels)
 
 
@@ -350,6 +402,14 @@ def _check_spec(spec: Mapping[str, Any], where: str) -> None:
             )
 
 
+def _spec_uses_only_builtins(spec: Mapping[str, Any]) -> bool:
+    """Return whether every (sub-)mechanism in ``spec`` is a built-in local mechanism."""
+    return all(
+        (m := sub["mechanism"]) in MECHANISMS or m in _BUILTIN_MECHANISM_FUNCS
+        for sub in _sub_specs(spec)
+    )
+
+
 def _node_function(spec: Mapping[str, Any]) -> Callable:
     """Resolve a node spec to a bound unit function ``f(element, weights, state)``."""
     if "composite" in spec:
@@ -447,12 +507,17 @@ def create_substrate(
         functions.append(_node_function(spec))
 
     if labels is None:
-        labels = NodeLabels(string.ascii_uppercase[:n], range(n))
+        labels = _default_labels(n)
     elif not isinstance(labels, NodeLabels):
         labels = NodeLabels(tuple(labels), range(n))
     # The matrix handed to the unit functions carries a weight of 1 on every
     # connection. Only a weighted mechanism without ``input_weights`` reads it.
-    tpm = build_tpm(functions, cm.astype(float))
+    weight_matrix = cm.astype(float)
+    is_sparse = any(int(cm[:, j].sum()) < n for j in range(n))
+    if is_sparse and all(_spec_uses_only_builtins(spec) for spec in specs):
+        marginals = _build_factored_marginals(functions, weight_matrix, cm, {})
+        return Substrate(marginals=marginals, cm=cm, node_labels=labels)
+    tpm = build_tpm(functions, weight_matrix)
     return Substrate(tpm, cm=cm, node_labels=labels)
 
 

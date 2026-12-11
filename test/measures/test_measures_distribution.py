@@ -711,3 +711,34 @@ def test_barbosa_2020_fig4_neuron_fanout(n, expected):
     assert float(distribution.intrinsic_difference(P, Q)) == pytest.approx(
         expected, abs=0.01
     )
+
+
+def test_hamming_emd_closed_forms_match_lp_solver():
+    """1-unit (binary/k-ary) and 2-unit binary closed forms match EMD.compute."""
+    from pyphi.distribution import flatten
+
+    rng = np.random.default_rng(2026)
+    for shape in ((2,), (3,), (5,), (2, 2)):
+        n_states = int(np.prod(shape))
+        metric = distribution._ground_metric(shape)
+        for _ in range(50):
+            p = rng.dirichlet(np.full(n_states, 0.3)).reshape(shape)
+            q = rng.dirichlet(np.full(n_states, 0.3)).reshape(shape)
+            expected = distribution.EMD.compute(flatten(p), flatten(q), metric)
+            assert distribution.hamming_emd(p, q) == pytest.approx(expected, abs=1e-13)
+        # Identical distributions short-circuit to exact 0.0.
+        assert distribution.hamming_emd(p, p) == 0.0
+
+
+def test_effect_emd_skips_singleton_axes_exactly():
+    rng = np.random.default_rng(77)
+    p1 = rng.dirichlet(np.ones(2)).reshape(1, 2, 1, 1)
+    q1 = rng.dirichlet(np.ones(2)).reshape(1, 2, 1, 1)
+    assert distribution.effect_emd(p1, q1) == pytest.approx(
+        abs(p1[0, 0, 0, 0] - q1[0, 0, 0, 0]), abs=1e-15
+    )
+    pk = rng.dirichlet(np.ones(3)).reshape(1, 3, 1)
+    qk = rng.dirichlet(np.ones(3)).reshape(1, 3, 1)
+    assert distribution.effect_emd(pk, qk) == pytest.approx(
+        0.5 * float(np.abs(pk - qk).sum()), abs=1e-15
+    )

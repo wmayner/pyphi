@@ -379,6 +379,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
     __slots__ = (
         "_alphabet_sizes",
         "_backend_name",
+        "_canonical_hash",
         "_compact",
         "_flat",
         "_hash",
@@ -391,6 +392,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
 
     _alphabet_sizes: tuple[int, ...]
     _backend_name: Literal["ndarray", "xarray"]
+    _canonical_hash: int | None
     _compact: tuple[NDArray[np.float64], ...]
     _flat: NDArray[np.float64]
     _hash: int | None
@@ -462,6 +464,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         self._views = [None] * len(tables)
         self._lookup = None
         self._hash = None
+        self._canonical_hash = None
 
     def _derive(
         self,
@@ -1402,6 +1405,61 @@ class FactoredTPM(Displayable, ToPandasMixin):
             # compare equal hash equal.
             value = self._hash = hash(
                 (self._alphabet_sizes, self._parents, (self._flat + 0.0).tobytes())
+            )
+        return value
+
+    def _essential_factors(
+        self,
+    ) -> tuple[tuple[tuple[int, ...], ...], tuple[NDArray[np.float64], ...]]:
+        """Drop axes that are strictly constant in each unit's factor.
+
+        Two TPMs describe identical transition probabilities on every state
+        (up to ``-0.0 == 0.0``) iff they have the same alphabet sizes, the same
+        essential parents, and equal reduced tables. Computed in time linear in
+        the stored factor sizes without materializing the joint.
+        """
+        ess_parents: list[tuple[int, ...]] = []
+        reduced: list[NDArray[np.float64]] = []
+        for table, unit_parents in zip(self._compact, self._parents, strict=True):
+            keep: list[int] = []
+            index: list[slice | int] = []
+            for axis, parent in enumerate(unit_parents):
+                base = table.take(0, axis=axis)
+                if all(
+                    np.array_equal(table.take(idx, axis=axis), base)
+                    for idx in range(1, table.shape[axis])
+                ):
+                    index.append(0)
+                else:
+                    keep.append(parent)
+                    index.append(slice(None))
+            ess_parents.append(tuple(keep))
+            reduced.append(
+                table[tuple(index)] if len(keep) < len(unit_parents) else table
+            )
+        return tuple(ess_parents), tuple(reduced)
+
+    def _same_dynamics(self, other: FactoredTPM) -> bool:
+        """Whether ``self`` and ``other`` define identical transition probabilities
+        at every state, independent of non-essential declared parents."""
+        if self._alphabet_sizes != other._alphabet_sizes:
+            return False
+        if self._parents == other._parents:
+            return bool(np.array_equal(self._flat, other._flat))
+        p1, t1 = self._essential_factors()
+        p2, t2 = other._essential_factors()
+        return p1 == p2 and all(
+            np.array_equal(a, b) for a, b in zip(t1, t2, strict=True)
+        )
+
+    def _canonical_dynamics_hash(self) -> int:
+        """Hash of the transition dynamics, invariant to constant declared parents."""
+        value = self._canonical_hash
+        if value is None:
+            ess_parents, tables = self._essential_factors()
+            parts = [np.ascontiguousarray(t + 0.0).tobytes() for t in tables]
+            value = self._canonical_hash = hash(
+                (self._alphabet_sizes, ess_parents, b"".join(parts))
             )
         return value
 

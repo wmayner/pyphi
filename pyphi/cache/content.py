@@ -36,7 +36,8 @@ class ContentCache:
         self.name = name
         self.hits = 0
         self.misses = 0
-        self._store = ByteBoundedStore()
+        self._keys_by_fp: dict[bytes, set[Any]] = {}
+        self._store = ByteBoundedStore(on_evict=self._on_lru_evict)
         self._cache = self._store.data
         self._live: dict[bytes, int] = {}
         self._observed: set[int] = set()
@@ -55,6 +56,15 @@ class ContentCache:
                 reset=self.clear,
             )
         )
+
+    def _on_lru_evict(self, key: Any) -> None:
+        """Drop an LRU-evicted key from the per-fingerprint index (lock held)."""
+        if key:
+            bucket = self._keys_by_fp.get(key[0])
+            if bucket is not None:
+                bucket.discard(key)
+                if not bucket:
+                    self._keys_by_fp.pop(key[0], None)
 
     @property
     def size(self) -> int:
@@ -122,8 +132,14 @@ class ContentCache:
         result = compute()
         if store:
             with self._lock:
-                if generation == self._store.generation:
-                    self._store.admit(key, result)
+                if generation == self._store.generation and self._store.admit(
+                    key, result
+                ):
+                    bucket = self._keys_by_fp.get(fingerprint)
+                    if bucket is None:
+                        self._keys_by_fp[fingerprint] = {key}
+                    else:
+                        bucket.add(key)
         return result
 
     def evict(self, fingerprint: bytes) -> None:
@@ -132,8 +148,9 @@ class ContentCache:
 
     def _evict_locked(self, fingerprint: bytes) -> None:
         self._store.generation += 1
-        for key in list(self._cache):
-            if key and key[0] == fingerprint:
+        keys = self._keys_by_fp.pop(fingerprint, None)
+        if keys:
+            for key in keys:
                 self._store.discard(key)
 
     def clear(self) -> None:
@@ -141,6 +158,7 @@ class ContentCache:
             for handle in self._finalizers.values():
                 handle.detach()
             self._finalizers.clear()
+            self._keys_by_fp.clear()
             self._store.clear()
             self._live.clear()
             self._observed.clear()

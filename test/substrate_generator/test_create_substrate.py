@@ -412,3 +412,42 @@ def test_weighted_mechanism_without_input_weights_weights_every_input_by_one():
     implicit = create_substrate(spec({"determinism": 2.0}))
     explicit = create_substrate(spec({"determinism": 2.0, "input_weights": (1.0, 1.0)}))
     assert np.allclose(_on(implicit), _on(explicit), atol=1e-15)
+
+
+def test_factored_sparse_build_and_create_substrate_match_dense_and_scale_past_26():
+    from pyphi.substrate_generator import _node_function
+    from pyphi.substrate_generator import build_substrate
+    from pyphi.substrate_generator import build_tpm
+
+    n = 6
+    w = np.zeros((n, n))
+    for u in range(n):
+        w[(u - 1) % n, u] = w[u, u] = w[(u + 1) % n, u] = 1.0
+    sub_ising = build_substrate("ising", w, temperature=0.25)
+    assert sub_ising.tpm.factors[0].size == 16  # 2**3 parent states * 2 next states
+    assert np.array_equal(
+        sub_ising.tpm.to_array()[..., 1], build_tpm("ising", w, temperature=0.25)
+    )
+
+    specs = [
+        {
+            "mechanism": "resonator",
+            "inputs": ((u - 1) % n, (u + 1) % n),
+            "params": {"determinism": 4.0, "threshold": 0.5},
+        }
+        for u in range(n)
+    ]
+    sub_res = create_substrate(specs)
+    assert sub_res.tpm.factors[0].size == 16
+    ref_tpm = build_tpm([_node_function(s) for s in specs], sub_res.cm.astype(float))
+    assert np.array_equal(sub_res.tpm.to_array()[..., 1], ref_tpm)
+
+    # Sparse substrates with > 26 units build cleanly in factored form with default labels.
+    n_big = 28
+    w_big = np.zeros((n_big, n_big))
+    for u in range(n_big):
+        w_big[(u - 1) % n_big, u] = w_big[u, u] = w_big[(u + 1) % n_big, u] = 1.0
+    sub_big = build_substrate("ising", w_big, temperature=0.25)
+    assert sub_big.size == n_big
+    assert len(sub_big.node_labels) == n_big
+    assert sub_big.tpm.factors[0].size == 16

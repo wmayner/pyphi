@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import itertools
 import math
+from collections import Counter
 from collections.abc import Generator
 from collections.abc import Iterable
 from collections.abc import Sequence
@@ -441,6 +442,57 @@ def accumulate_minimum_of_size_among_subsets(
     total.add(terms, coefficients=coefficients)
 
 
+def accumulate_minimum_by_size_among_subsets(
+    totals: Sequence[ScaledSum], values: Any, marked: Any = None
+) -> None:
+    """Add ``min(S)`` sums for every subset size ``2 <= |S| <= len(values)``.
+
+    ``totals[size]`` receives the terms for subsets of size ``size``.
+    Equivalent to calling :func:`accumulate_minimum_of_size_among_subsets`
+    for each size, but sorts ``values`` once and advances binomial
+    coefficients by exact integer recurrence.
+    """
+    ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
+    n_vals = ordered.size
+    max_size = min(n_vals, len(totals) - 1)
+    if max_size < 2:
+        return
+    terms_by_size: list[list[float]] = [[] for _ in range(max_size + 1)]
+    coeffs_by_size: list[list[int]] = [[] for _ in range(max_size + 1)]
+    for position, value in enumerate(ordered.tolist()):
+        if not value:
+            continue
+        a = int(above[position])
+        if a < 1:
+            continue
+        limit = min(a, max_size - 1)
+        unmarked_a = (
+            int(a - marked_above[position])
+            if is_marked is not None
+            and marked_above is not None
+            and not is_marked[position]
+            else -1
+        )
+        c_all = 1
+        c_unmarked = 1
+        for k in range(1, limit + 1):
+            c_all = c_all * (a - k + 1) // k
+            count = c_all
+            if unmarked_a >= 0:
+                if k <= unmarked_a:
+                    c_unmarked = c_unmarked * (unmarked_a - k + 1) // k
+                    count -= c_unmarked
+                else:
+                    c_unmarked = 0
+            if count:
+                size = k + 1
+                terms_by_size[size].append(value)
+                coeffs_by_size[size].append(count)
+    for size in range(2, max_size + 1):
+        if terms_by_size[size]:
+            totals[size].add(terms_by_size[size], coefficients=coeffs_by_size[size])
+
+
 def _accumulate_inverse_size_weights(
     total: ScaledSum, values: np.ndarray, above: np.ndarray, sign: int = 1
 ) -> None:
@@ -674,6 +726,41 @@ def intersection_closure(sets: Iterable[frozenset]) -> set[frozenset]:
     return closure
 
 
+def _update_bitmask_closure(closure: set[int], new_masks: Iterable[int]) -> None:
+    """Extend an intersection closure of nonnegative bitmasks in place."""
+    added = [m for m in new_masks if m and m not in closure]
+    if not added:
+        return
+    base = list(closure) + added
+    frontier = set(added)
+    while frontier:
+        closure |= frontier
+        frontier = {
+            inter
+            for p in frontier
+            for s in base
+            if (inter := p & s) and inter not in closure
+        }
+        if frontier:
+            base.extend(frontier)
+
+
+def _bitmask_mobius_counts(
+    closure: Iterable[int], mask_counts: Counter[int]
+) -> dict[int, int]:
+    """Möbius inversion over bitmask intersection closure with multiplicities."""
+    items = list(mask_counts.items())
+    exact: dict[int, int] = {}
+    for p in sorted(closure, key=int.bit_count, reverse=True):
+        m = sum(mult for s, mult in items if (p & s) == p)
+        if m < 2:
+            continue
+        count = ((1 << m) - m - 1) - sum(c for q, c in exact.items() if (p & q) == p)
+        if count:
+            exact[p] = count
+    return exact
+
+
 def exact_intersection_counts(sets: Sequence[frozenset]) -> dict[frozenset, int]:
     """Map each intersection-closure element to the number of subfamilies
     whose intersection is exactly that element.
@@ -687,12 +774,36 @@ def exact_intersection_counts(sets: Sequence[frozenset]) -> dict[frozenset, int]
     an exact count of zero and are omitted from the result. All counts are
     Python ints.
     """
-    closure = sorted(intersection_closure(sets), key=len, reverse=True)
-    exact: dict[frozenset, int] = {}
-    for p in closure:
-        m = sum(1 for s in sets if p <= s)
-        exact[p] = (2**m - m - 1) - sum(count for q, count in exact.items() if p < q)
-    return {p: count for p, count in exact.items() if count}
+    elem_to_bit: dict[Any, int] = {}
+    bit_to_elem: list[Any] = []
+    mask_counts: Counter[int] = Counter()
+    for s in sets:
+        if not s:
+            continue
+        mask = 0
+        for elem in s:
+            bit = elem_to_bit.get(elem)
+            if bit is None:
+                bit = 1 << len(bit_to_elem)
+                elem_to_bit[elem] = bit
+                bit_to_elem.append(elem)
+            mask |= bit
+        mask_counts[mask] += 1
+    if not mask_counts:
+        return {}
+    closure: set[int] = set()
+    _update_bitmask_closure(closure, mask_counts)
+    exact_masks = _bitmask_mobius_counts(closure, mask_counts)
+    result: dict[frozenset, int] = {}
+    for mask, count in exact_masks.items():
+        elems = []
+        m = mask
+        while m:
+            lsb = m & -m
+            elems.append(bit_to_elem[lsb.bit_length() - 1])
+            m ^= lsb
+        result[frozenset(elems)] = count
+    return result
 
 
 def only_nonsubsets(sets: Iterable[set]) -> list[set]:

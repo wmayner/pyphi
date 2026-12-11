@@ -277,6 +277,64 @@ def conceptual_info(system: System, **kwargs: Any) -> float:
     return round(ci, config.numerics.precision)
 
 
+def _compute_partitioned_concept(
+    item: tuple[Mechanism, Any, Any], *, system: System
+) -> Distinction:
+    """Compute one mechanism's distinction on a partitioned system, reusing
+    any direction unaffected by the cut."""
+    mechanism, reused_cause, reused_effect = item
+    if reused_cause is not None and reused_effect is not None:
+        return Distinction(mechanism=mechanism, cause=reused_cause, effect=reused_effect)
+    if reused_cause is not None:
+        effect = system.find_mice(Direction.EFFECT, mechanism, progress=False)
+        return Distinction(mechanism=mechanism, cause=reused_cause, effect=effect)
+    if reused_effect is not None:
+        cause = system.find_mice(Direction.CAUSE, mechanism, progress=False)
+        return Distinction(mechanism=mechanism, cause=cause, effect=reused_effect)
+    return concept(system, mechanism, progress=False)
+
+
+def _compute_partitioned_distinctions(
+    partitioned_system: System,
+    mechanisms: Iterable[Mechanism],
+    unpartitioned_ces: Distinctions,
+    cut_matrix: Any,
+    **kwargs: Any,
+) -> Distinctions:
+    """Compute a partitioned system's distinctions, reusing any unpartitioned
+    MIC (when no edge entering the mechanism is cut) or MIE (when no edge
+    leaving the mechanism is cut)."""
+    uncut_by_mech = {d.mechanism: d for d in unpartitioned_ces}
+    items: list[tuple[Mechanism, Any, Any]] = []
+    for m in mechanisms:
+        d = uncut_by_mech.get(m)
+        reused_cause = (
+            d.cause
+            if d is not None and d.cause is not None and not cut_matrix[:, m].any()
+            else None
+        )
+        reused_effect = (
+            d.effect
+            if d is not None and d.effect is not None and not cut_matrix[m, :].any()
+            else None
+        )
+        items.append((m, reused_cause, reused_effect))
+    parallel_kwargs = conf.parallel_kwargs(
+        dict(config.infrastructure.parallel_distinction_evaluation), **kwargs
+    )
+    concepts = map_reduce(
+        _compute_partitioned_concept,
+        items,
+        map_kwargs={"system": partitioned_system},
+        reduce_func=_only_positive_phi,
+        desc="Computing distinctions",
+        total=len(items),
+        size_func=lambda item: 2 ** len(item[0]),
+        **parallel_kwargs,
+    )
+    return UnresolvedDistinctions(concepts)
+
+
 def evaluate_partition(
     partition: DirectedBipartition,
     unpartitioned_system: System,
@@ -329,7 +387,24 @@ def evaluate_partition(
         )
 
     kwargs = {"progress": False, **kwargs}
-    partitioned_ces = _compute_distinctions(partitioned_system, mechanisms, **kwargs)
+    can_reuse_directions = (
+        kwargs.get("only_positive_phi", True)
+        and kwargs.get("purviews") is None
+        and kwargs.get("cause_purviews") is None
+        and kwargs.get("effect_purviews") is None
+        and kwargs.get("directions") is None
+    )
+    if can_reuse_directions:
+        cut_matrix = partition.cut_matrix(unpartitioned_system.substrate.size)
+        partitioned_ces = _compute_partitioned_distinctions(
+            partitioned_system,
+            mechanisms,
+            unpartitioned_ces,
+            cut_matrix,
+            **kwargs,
+        )
+    else:
+        partitioned_ces = _compute_distinctions(partitioned_system, mechanisms, **kwargs)
 
     log.debug("Finished evaluating %s.", partition)
 

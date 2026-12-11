@@ -8,7 +8,6 @@ from functools import lru_cache
 import numpy as np
 from numpy.typing import ArrayLike
 from numpy.typing import NDArray
-from scipy.sparse.csgraph import connected_components
 
 
 def subadjacency(
@@ -233,12 +232,50 @@ def block_reducible(
     return True
 
 
+def _reaches_all(adj: list[int], n: int) -> bool:
+    """Return whether vertex 0 reaches all ``n`` vertices along bitmask edges."""
+    visited = 1
+    frontier = 1
+    full = (1 << n) - 1
+    while frontier:
+        nxt = 0
+        f = frontier
+        while f:
+            lsb = f & -f
+            nxt |= adj[lsb.bit_length() - 1]
+            f ^= lsb
+        frontier = nxt & ~visited
+        visited |= frontier
+        if visited == full:
+            return True
+    return False
+
+
 def _connected(cm: ArrayLike, nodes: tuple[int, ...] | None, connection: str) -> bool:
     """Test connectivity for the connectivity matrix."""
-    cm_to_check: ArrayLike = subadjacency(cm, nodes) if nodes is not None else cm
-
-    num_components, _ = connected_components(cm_to_check, connection=connection)
-    return num_components < 2
+    cm_arr = np.asarray(subadjacency(cm, nodes) if nodes is not None else cm)
+    n = cm_arr.shape[0]
+    if n <= 1:
+        return True
+    nonzero = cm_arr != 0
+    fwd = [0] * n
+    rev = [0] * n
+    for i in range(n):
+        row = nonzero[i]
+        mask = 0
+        for j in range(n):
+            if row[j]:
+                mask |= 1 << j
+                rev[j] |= 1 << i
+        fwd[i] = mask
+    if connection == "weak":
+        undir = [fwd[i] | rev[i] for i in range(n)]
+        return _reaches_all(undir, n)
+    if connection == "strong":
+        return _reaches_all(fwd, n) and _reaches_all(rev, n)
+    raise ValueError(
+        f"Unknown connection type {connection!r}; expected 'weak' or 'strong'"
+    )
 
 
 def is_strong(cm: ArrayLike, nodes: tuple[int, ...] | None = None) -> bool:

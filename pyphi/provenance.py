@@ -26,7 +26,6 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
-import scipy
 
 if TYPE_CHECKING:
     import pandas as pd
@@ -46,7 +45,7 @@ def _environment() -> tuple[str, str, str, str]:
     return (
         _platform.python_version(),
         np.__version__,
-        scipy.__version__,
+        importlib.metadata.version("scipy"),
         f"{_platform.system()}/{_platform.machine()}",
     )
 

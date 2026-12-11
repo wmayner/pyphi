@@ -376,3 +376,19 @@ def test_sum_of_minimum_over_size_among_subsets_matches_bigint_oracle(values):
     assert combinatorics.sum_of_minimum_over_size_among_subsets(values) == pytest.approx(
         expected, rel=1e-9, abs=1e-9
     )
+
+
+@pytest.mark.parametrize("with_marked", [False, True])
+def test_accumulate_minimum_by_size_matches_per_size(with_marked):
+    rng = random.Random(101 + int(with_marked))
+    values = [rng.uniform(0.0, 3.0) for _ in range(12)]
+    values[3] = 0.0
+    marked = [rng.random() < 0.4 for _ in range(12)] if with_marked else None
+    totals = [combinatorics.ScaledSum() for _ in range(len(values) + 1)]
+    combinatorics.accumulate_minimum_by_size_among_subsets(totals, values, marked)
+    for size in range(2, len(values) + 1):
+        ref = combinatorics.ScaledSum()
+        combinatorics.accumulate_minimum_of_size_among_subsets(ref, values, size, marked)
+        assert combinatorics.scaled_to_float(*totals[size].result()) == pytest.approx(
+            combinatorics.scaled_to_float(*ref.result()), rel=1e-13, abs=1e-13
+        )

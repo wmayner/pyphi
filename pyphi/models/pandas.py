@@ -1,12 +1,17 @@
 # models/pandas.py
 """Utilities for working with Pandas data structures."""
 
+from __future__ import annotations
+
 from collections.abc import Iterable
 from collections.abc import Mapping
+from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
-import pandas as pd
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
 def try_to_dict(obj: object) -> dict[str, Any] | object:
@@ -51,6 +56,8 @@ def records_to_frame(
     """Stack record mappings into a DataFrame, optionally moving one column to
     the index. ``columns`` fixes the column set so an empty ``rows`` still
     produces the right schema."""
+    import pandas as pd
+
     frame = pd.DataFrame(
         list(rows), columns=None if columns is None else pd.Index(columns)
     )
@@ -65,6 +72,8 @@ def state_multiindex(node_labels, indices, alphabet=None) -> pd.MultiIndex:
     ``alphabet`` is the per-unit cardinality sequence (k-ary); if ``None`` the
     units are binary.
     """
+    import pandas as pd
+
     from pyphi.utils import all_states
 
     spec = alphabet if alphabet is not None else len(indices)
@@ -128,6 +137,8 @@ class ToPandasMixin:
         return self._to_pandas()
 
     def _to_pandas(self) -> pd.DataFrame:
+        import pandas as pd
+
         return pd.DataFrame([dict(self._pandas_record())])
 
     def _pandas_record(self) -> Mapping[str, Any]:

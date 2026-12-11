@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import functools
 import inspect
 import math
 import warnings
@@ -16,9 +17,6 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike
-from scipy.spatial.distance import cdist
-from scipy.special import entr
-from scipy.special import rel_entr
 
 from pyphi import numerics
 from pyphi import utils
@@ -622,11 +620,14 @@ class np_suppress(np.errstate, ContextDecorator):
         super().__init__(divide="ignore", invalid="ignore")
 
 
-# Load precomputed hamming matrices.
+# Precomputed hamming matrices are loaded lazily on first use so IIT 4.0 runs
+# and worker processes do not read 2.7 MB of IIT 3.0 tables at import time.
 _NUM_PRECOMPUTED_HAMMING_MATRICES = 10
-_hamming_matrices = utils.load_data(
-    "hamming_matrices", _NUM_PRECOMPUTED_HAMMING_MATRICES
-)
+
+
+@functools.cache
+def _precomputed_hamming_matrices() -> list[np.ndarray]:
+    return utils.load_data("hamming_matrices", _NUM_PRECOMPUTED_HAMMING_MATRICES)
 
 
 def _hamming_matrix(N: int) -> np.ndarray:
@@ -655,7 +656,7 @@ def _hamming_matrix(N: int) -> np.ndarray:
            [2., 1., 1., 0.]])
     """
     if N < _NUM_PRECOMPUTED_HAMMING_MATRICES:
-        return _hamming_matrices[N]
+        return _precomputed_hamming_matrices()[N]
     return _compute_hamming_matrix(N)
 
 
@@ -681,6 +682,8 @@ def _compute_hamming_matrix(N: int) -> np.ndarray:
     ``_NUM_PRECOMPUTED_HAMMING_MATRICES``. Do not call it directly; use
     ``_hamming_matrix`` instead.
     """
+    from scipy.spatial.distance import cdist
+
     possible_states = np.array(list(utils.all_states(N)))
     return cdist(possible_states, possible_states, "hamming") * N
 
@@ -695,6 +698,8 @@ def _kary_hamming_matrix(alphabet_sizes: tuple[int, ...]) -> np.ndarray:
     by :func:`~pyphi.distribution.flatten` (so the matrix indices align with a
     flattened repertoire).
     """
+    from scipy.spatial.distance import cdist
+
     states = np.array(list(utils.all_states(alphabet_sizes)))
     return cdist(states, states, "hamming") * len(alphabet_sizes)
 
@@ -748,6 +753,28 @@ def hamming_emd(p: ArrayLike, q: ArrayLike) -> float:
             "hamming_emd requires distributions of equal shape; got "
             f"{p_flat.shape} and {q_flat.shape}"
         )
+    if np.array_equal(p_flat, q_flat):
+        return 0.0
+    if len(alphabet_sizes) <= 1:
+        diff = p_flat - q_flat
+        if abs(float(diff.sum())) <= 1e-12:
+            # On a single unit (0-1 discrete metric), EMD equals total variation:
+            # 1/2 * ||p - q||_1 (which reduces to |p[0] - q[0]| for binary).
+            if p_flat.size == 2:
+                return float(abs(diff[0]))
+            return float(0.5 * np.abs(diff).sum())
+    elif alphabet_sizes == (2, 2):
+        diff = p_flat - q_flat
+        if abs(float(diff.sum())) <= 1e-12:
+            # Exact Kantorovich-Rubinstein dual on the 2-cube C_4 (little-endian
+            # indices 0=00, 1=10, 2=01, 3=11; antipodal pairs (0, 3) and (1, 2)).
+            return float(
+                max(
+                    0.5 * float(np.abs(diff).sum()),
+                    abs(float(diff[0] - diff[3])),
+                    abs(float(diff[1] - diff[2])),
+                )
+            )
     return EMD.compute(p_flat, q_flat, _ground_metric(alphabet_sizes))
 
 
@@ -777,7 +804,10 @@ def effect_emd(p: ArrayLike, q: ArrayLike) -> float:
     q = np.asarray(q)
     total = 0.0
     for i in range(p.ndim):
-        if p.shape[i] == 2:
+        size = p.shape[i]
+        if size == 1 and q.shape[i] == 1:
+            continue
+        if size == 2:
             total += abs(marginal_zero(p, i) - marginal_zero(q, i))
         else:
             # Total variation = 1/2 * L1 between the node's k-ary marginals.
@@ -852,6 +882,8 @@ def l1(p: ArrayLike, q: ArrayLike) -> float:
 @distribution_measures.register("ENTROPY_DIFFERENCE")
 def entropy_difference(p: ArrayLike, q: ArrayLike) -> float:
     """Return the difference in entropy between two distributions."""
+    from scipy.special import entr
+
     hp = entr(p).sum() / _LN_OF_2
     hq = entr(q).sum() / _LN_OF_2
     return DistanceResult(abs(hp - hq), method="ENTROPY_DIFFERENCE")
@@ -873,6 +905,8 @@ def psq2(p: ArrayLike, q: ArrayLike) -> float:
     q : np.ndarray
         The second distribution.
     """
+    from scipy.special import entr
+
     p = np.asarray(p)
     q = np.asarray(q)
     fp = (p * (-1.0 * entr(p))).sum() / _LN_OF_2 + (p**2 * log2(p.size)).sum()
@@ -944,6 +978,8 @@ def information_density(p: ArrayLike, q: ArrayLike) -> np.ndarray:
     when the quotient ``p / q`` itself leaves the float range: those entries
     are computed from the binary exponents of ``p`` and ``q``.
     """
+    from scipy.special import rel_entr
+
     density = rel_entr(p, q) / _LN_OF_2
     if not np.all(np.isfinite(density)):
         p_array = np.asarray(p, dtype=float)
@@ -1808,6 +1844,15 @@ def resolve_actual_causation_measure(name: str) -> DistributionMeasure:
     )
 
 
+@functools.cache
+def _distribution_measure_params(
+    func: Callable[..., object],
+) -> tuple[frozenset[str], bool]:
+    """Return ``(parameter_names, accepts_direction)`` for a distribution measure."""
+    params = frozenset(inspect.signature(func).parameters)
+    return params, "direction" in params
+
+
 def repertoire_distance(
     r1: ArrayLike,
     r2: ArrayLike,
@@ -1884,13 +1929,19 @@ StatefulDistributionMeasure or CompositeMeasure
         # and/or additional keyword arguments. Pass only those that appear
         # in the measure's signature so unrecognized kwargs do not produce
         # signature-mismatch TypeErrors masquerading as bugs.
-        sig_params = inspect.signature(func).parameters
-        call_kwargs: dict[str, Any] = {
-            name: value for name, value in kwargs.items() if name in sig_params
-        }
-        if "direction" in sig_params:
-            call_kwargs["direction"] = direction
-        distance = func(r1, r2, **call_kwargs)
+        sig_params, accepts_direction = _distribution_measure_params(func)
+        dist_func: Any = func
+        if kwargs:
+            call_kwargs: dict[str, Any] = {
+                name: value for name, value in kwargs.items() if name in sig_params
+            }
+            if accepts_direction:
+                call_kwargs["direction"] = direction
+            distance = dist_func(r1, r2, **call_kwargs)
+        elif accepts_direction:
+            distance = dist_func(r1, r2, direction=direction)
+        else:
+            distance = dist_func(r1, r2)
     else:
         observed_params = list(inspect.signature(func).parameters)
         raise TypeError(

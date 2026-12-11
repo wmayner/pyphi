@@ -23,8 +23,6 @@ See :mod:`pyphi.cache.policy` for the CachePolicy Protocol and
 import threading
 from functools import update_wrapper
 
-import joblib
-
 from pyphi import constants
 
 from .cache_utils import _MISSING
@@ -50,6 +48,8 @@ class _DiskMemory:
             if cached is None:
                 with lock:
                     if cached is None:
+                        import joblib
+
                         memory = joblib.Memory(
                             location=constants.DISK_CACHE_LOCATION, verbose=0
                         )

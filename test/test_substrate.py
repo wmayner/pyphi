@@ -672,3 +672,28 @@ def test_intervention_matches_dynamics_with_a_fixed_clamp():
         sub.inactivate({0: 1, "A": 2})
     with pytest.raises(ValueError, match="unknown node"):
         sub.lesion([("Q", "B")])
+
+
+def test_substrate_equality_and_hash_ignore_nonessential_parents():
+    """Dense and compact factored Substrates with identical dynamics and CM
+    compare equal and hash equal."""
+    from pyphi.core.tpm.factored import FactoredTPM
+
+    cm = np.array([[0, 1], [1, 0]])
+    # Unit 0 copies unit 1; unit 1 copies unit 0 (exact dyadic probabilities
+    # so dense ``1 - p`` matches the table bit-for-bit).
+    table = np.array([[0.75, 0.25], [0.125, 0.875]])
+    compact = Substrate.from_factored(
+        FactoredTPM.from_factors([table, table], [(1,), (0,)]), cm=cm
+    )
+    dense_sbn = np.array(
+        [[0.25, 0.25], [0.25, 0.875], [0.875, 0.25], [0.875, 0.875]], dtype=np.float64
+    )
+    dense = Substrate(dense_sbn, cm=cm)
+    assert compact == dense
+    assert hash(compact) == hash(dense)
+    different = Substrate(
+        np.array([[0.25, 0.25], [0.25, 0.5], [0.875, 0.25], [0.875, 0.5]]), cm=cm
+    )
+    assert compact != different
+    assert dense != different

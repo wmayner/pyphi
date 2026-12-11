@@ -288,3 +288,31 @@ def test_random_submatrices_and_mutations():
             assert connectivity.block_reducible(cm, (0,), (0,))
             cm[0, 0] = True
             assert not connectivity.block_reducible(cm, (0,), (0,))
+
+
+def test_is_strong_and_is_weak_match_scipy_connected_components():
+    from scipy.sparse.csgraph import connected_components
+
+    assert connectivity.is_strong(np.zeros((0, 0), dtype=int))
+    assert connectivity.is_weak(np.zeros((0, 0), dtype=int))
+    assert connectivity.is_strong(np.zeros((1, 1), dtype=int))
+    assert connectivity.is_weak(np.zeros((1, 1), dtype=int))
+
+    rng = np.random.default_rng(12345)
+    for n in (2, 3, 5, 8, 14):
+        for density in (0.0, 0.15, 0.35, 0.7, 1.0):
+            cm = (rng.random((n, n)) < density).astype(int)
+            for conn, fn in (
+                ("strong", connectivity.is_strong),
+                ("weak", connectivity.is_weak),
+            ):
+                expected = connected_components(cm, connection=conn)[0] < 2
+                assert fn(cm) is expected
+            subset = tuple(sorted(rng.choice(n, size=max(1, n // 2), replace=False)))
+            sub_cm = connectivity.subadjacency(cm, subset)
+            for conn, fn in (
+                ("strong", connectivity.is_strong),
+                ("weak", connectivity.is_weak),
+            ):
+                expected = connected_components(sub_cm, connection=conn)[0] < 2
+                assert fn(cm, subset) is expected

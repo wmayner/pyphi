@@ -293,3 +293,29 @@ def test_empty_store_can_trade_with_a_full_one(monkeypatch):
     assert right.size == left.size == 10
     assert left.nbytes + right.nbytes == budget
     assert left.evictions == 10
+
+
+def test_keys_by_fp_stays_in_sync_under_lru_and_death_eviction(monkeypatch):
+    """Per-fingerprint index tracks admissions, LRU evictions, death, and clear."""
+    cache = ContentCache("test.fp_index")
+    monkeypatch.setattr(cache_utils, "memory_full", lambda: False)
+    _fill(cache, b"a", range(10))
+    _fill(cache, b"b", range(10))
+    assert len(cache._keys_by_fp[b"a"]) == 10
+    assert len(cache._keys_by_fp[b"b"]) == 10
+
+    # Trigger LRU eviction of oldest entries (fingerprint b"a").
+    monkeypatch.setattr(cache_utils, "memory_full", lambda: True)
+    _fill(cache, b"c", range(10))
+    assert b"a" not in cache._keys_by_fp
+    assert sum(len(v) for v in cache._keys_by_fp.values()) == cache.size
+
+    # Explicit fingerprint eviction drops only b"b" keys.
+    cache.evict(b"b")
+    assert b"b" not in cache._keys_by_fp
+    assert cache.size == 10
+    assert sum(len(v) for v in cache._keys_by_fp.values()) == cache.size
+
+    cache.clear()
+    assert not cache._keys_by_fp
+    assert cache.size == 0
