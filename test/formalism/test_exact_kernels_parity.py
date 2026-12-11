@@ -1136,6 +1136,92 @@ def test_resolve_congruence_direct_matches_analytical():
         assert chosen_phi == pytest.approx(max(ref_scores), rel=1e-12, abs=1e-12)
 
 
+def test_incremental_greedy_congruence_matches_analytical():
+    """Incremental greedy congruence matches full AnalyticalRelations scoring."""
+    from pyphi.models.distinctions import ResolvedDistinctions
+    from pyphi.models.distinctions import _congruent_reading_options
+    from pyphi.models.distinctions import _reading_key
+    from pyphi.models.distinctions import _resolve_congruence_jointly
+    from pyphi.relations import AnalyticalRelations
+    from pyphi.resolve_ties import _tied_with_extremum
+
+    # 4-unit symmetric ring has 31,104 tied reading combos (> 4096 greedy bound).
+    n = 4
+    idx = np.arange(1 << n, dtype=np.uint32)
+    bits = ((idx[:, None] >> np.arange(n, dtype=np.uint32)[None, :]) & 1).astype(float)
+    spins = 2.0 * bits - 1.0
+    total = np.roll(spins, 1, axis=1) + spins + np.roll(spins, -1, axis=1)
+    tpm = 1.0 / (1.0 + np.exp(-4.0 * total))
+    cm = np.zeros((n, n), dtype=int)
+    for u in range(n):
+        cm[(u - 1) % n, u] = cm[u, u] = cm[(u + 1) % n, u] = 1
+    sys = System(Substrate(tpm, cm=cm), (0,) * n)
+
+    with config.override(**_settings("iit4_2026", True)):
+        sia = sys.sia()
+        raw = sys.distinctions()
+        with pytest.warns(UserWarning, match="resolving greedily"):
+            inc = _resolve_congruence_jointly(list(raw), sia.system_state)
+
+        # Reference greedy using full AnalyticalRelations.sum_phi().
+        entries = [
+            (d, [(c, e) for c in cs for e in es])
+            for d in raw
+            if (opt := _congruent_reading_options(d, sia.system_state)) is not None
+            for cs, es in (opt,)
+        ]
+        canonical = sorted(
+            range(len(entries)),
+            key=lambda i: (
+                len(entries[i][0].mechanism),
+                tuple(entries[i][0].mechanism),
+                i,
+            ),
+        )
+        choices = [pairs[0] for _, pairs in entries]
+        for i in [k for k in canonical if len(entries[k][1]) > 1]:
+            pairs = entries[i][1]
+            vals = []
+            for pair in pairs:
+                cand = list(choices)
+                cand[i] = pair
+                built = [
+                    type(entries[k][0])(
+                        mechanism=entries[k][0].mechanism,
+                        cause=cand[k][0],
+                        effect=cand[k][1],
+                    )
+                    for k in canonical
+                ]
+                vals.append(
+                    float(AnalyticalRelations(ResolvedDistinctions(built)).sum_phi())
+                )
+            tied = _tied_with_extremum(pairs, vals, max(vals))
+            choices[i] = min(
+                tied, key=lambda p: (_reading_key(p[0]), _reading_key(p[1]))
+            )
+        ref = [
+            type(entries[k][0])(
+                mechanism=entries[k][0].mechanism,
+                cause=choices[k][0],
+                effect=choices[k][1],
+            )
+            for k in range(len(entries))
+        ]
+        assert len(inc) == len(ref)
+        for d_inc, d_ref in zip(inc, ref, strict=True):
+            assert d_inc.mechanism == d_ref.mechanism
+            assert d_inc.cause == d_ref.cause
+            assert d_inc.effect == d_ref.effect
+        assert float(
+            AnalyticalRelations(ResolvedDistinctions(inc)).sum_phi()
+        ) == pytest.approx(
+            float(AnalyticalRelations(ResolvedDistinctions(ref)).sum_phi()),
+            rel=1e-12,
+            abs=1e-12,
+        )
+
+
 @pytest.mark.parametrize("name", ["binary4", "mixed_233"])
 def test_separable_search_cutoff_is_sound(name):
     """2-block warm-start and BelowCutoff agree exactly with full Search."""

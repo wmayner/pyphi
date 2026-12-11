@@ -34,6 +34,7 @@ has no per-distinction ties, so its computation emits
 
 from __future__ import annotations
 
+import bisect
 from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Sequence
@@ -374,6 +375,129 @@ def _congruent_reading_options(
     return options[Direction.CAUSE], options[Direction.EFFECT]
 
 
+def _build_reading_stats(
+    entries: Sequence[tuple[Any, list[tuple[Any, Any]]]],
+) -> list[list[tuple[frozenset[Any], float, float]]]:
+    """Precompute ``(union_atoms, density, self_phi)`` per distinction reading."""
+    result: list[list[tuple[frozenset[Any], float, float]]] = []
+    for _, pairs in entries:
+        stats_for_entry: list[tuple[frozenset[Any], float, float]] = []
+        for cause, effect in pairs:
+            cause_units = frozenset(cause.purview_units)
+            effect_units = frozenset(effect.purview_units)
+            union = cause_units | effect_units
+            if union:
+                # numerics: exact — definition φ_d = min(φ_c, φ_e).
+                phi_d = float(min(cause.phi, effect.phi))
+                density = phi_d / len(union)
+                overlap_len = len(cause_units & effect_units)
+                self_phi = float(overlap_len * density) if overlap_len else 0.0
+            else:
+                density = 0.0
+                self_phi = 0.0
+            stats_for_entry.append((union, density, self_phi))
+        result.append(stats_for_entry)
+    return result
+
+
+def _atom_scaled(densities: Sequence[float]) -> tuple[float, int]:
+    """Return ``(mantissa, exponent)`` for one atom's subset-minimum sum."""
+    if len(densities) < 2:
+        return (0.0, 0)
+    from pyphi import combinatorics
+
+    atom_sum = combinatorics.ScaledSum()
+    combinatorics.accumulate_minimum_among_subsets(atom_sum, densities)
+    return atom_sum.result()
+
+
+def _combine_scaled(
+    atom_terms: Iterable[tuple[float, int]], self_phi_sum: float
+) -> float:
+    """Combine per-atom ``(mantissa, exponent)`` terms and self-relation φ."""
+    from pyphi import combinatorics
+
+    total = combinatorics.ScaledSum()
+    mantissas: list[float] = []
+    exponents: list[int] = []
+    for mantissa, exponent in atom_terms:
+        if mantissa != 0.0:
+            mantissas.append(mantissa)
+            exponents.append(exponent)
+    if mantissas:
+        total.add(mantissas, shifts=exponents)
+    if self_phi_sum > 0.0:
+        total.add([self_phi_sum])
+    return float(combinatorics.scaled_to_float(*total.result()))
+
+
+def _resolve_greedy_incremental(
+    entries: Sequence[tuple[Any, list[tuple[Any, Any]]]],
+    reading_stats: Sequence[Sequence[tuple[frozenset[Any], float, float]]],
+    canonical: Sequence[int],
+    variable: Sequence[int],
+    choices: list[tuple[Any, Any]],
+) -> list[tuple[Any, Any]]:
+    """Greedily pick each variable distinction's reading with incremental atom sums."""
+    import math
+
+    from pyphi.resolve_ties import _tied_with_extremum
+
+    choice_indices = [0] * len(entries)
+    atom_densities: defaultdict[Any, list[float]] = defaultdict(list)
+    self_phis = [0.0] * len(entries)
+    for idx in canonical:
+        union, density, self_phi = reading_stats[idx][0]
+        for atom in union:
+            bisect.insort(atom_densities[atom], density)
+        self_phis[idx] = self_phi
+    atom_scaled: dict[Any, tuple[float, int]] = {
+        atom: _atom_scaled(densities) for atom, densities in atom_densities.items()
+    }
+    for i in variable:
+        pairs = entries[i][1]
+        old_union, old_density, _ = reading_stats[i][choice_indices[i]]
+        for atom in old_union:
+            densities = atom_densities[atom]
+            densities.pop(bisect.bisect_left(densities, old_density))
+            atom_scaled[atom] = _atom_scaled(densities)
+        self_phis[i] = 0.0
+        base_self_phi = math.fsum(self_phis)
+
+        values: list[float] = []
+        for r_idx in range(len(pairs)):
+            u_r, d_r, sp_r = reading_stats[i][r_idx]
+            overrides: dict[Any, tuple[float, int]] = {}
+            for atom in u_r:
+                base = atom_densities.get(atom)
+                if base:
+                    trial = list(base)
+                    bisect.insort(trial, d_r)
+                    overrides[atom] = _atom_scaled(trial)
+                else:
+                    overrides[atom] = (0.0, 0)
+            terms = [overrides.get(atom, scaled) for atom, scaled in atom_scaled.items()]
+            values.append(_combine_scaled(terms, base_self_phi + sp_r))
+        # numerics: tolerant — selection among readings.
+        tied_indices = _tied_with_extremum(list(range(len(pairs))), values, max(values))
+        win_idx = min(
+            tied_indices,
+            key=lambda r_idx: (
+                _reading_key(pairs[r_idx][0]),
+                _reading_key(pairs[r_idx][1]),
+            ),
+        )
+        choice_indices[i] = win_idx
+        choices[i] = pairs[win_idx]
+        win_union, win_density, win_sp = reading_stats[i][win_idx]
+        for atom in win_union:
+            densities = atom_densities[atom]
+            bisect.insort(densities, win_density)
+            atom_scaled[atom] = _atom_scaled(densities)
+        self_phis[i] = win_sp
+    return choices
+
+
 def _resolve_congruence_jointly(
     distinctions: Sequence, system_state: SystemStateSpecification
 ) -> list:
@@ -464,41 +588,33 @@ def _resolve_congruence_jointly(
     from pyphi.relations import AnalyticalRelations
     from pyphi.resolve_ties import _tied_with_extremum
 
-    # When every distinction has a unique mechanism (always true for
+    # When using the standard AnalyticalRelations over unique-mechanism
+    # distinctions with standard RIA readings (always true for
     # all_distinctions), score candidate readings directly over per-atom
     # densities using the exact same ScaledSum accumulation as
     # AnalyticalRelations.sum_phi() — avoiding rebuilding Distinction and
-    # AnalyticalRelations objects on every candidate.
-    unique_mechanisms = len({tuple(d.mechanism) for d, _ in entries}) == len(entries)
-    if unique_mechanisms:
-        reading_stats: list[
-            dict[tuple[Any, Any], tuple[frozenset[Any], float, float]]
-        ] = []
-        for _, pairs in entries:
-            stats_for_entry: dict[
-                tuple[Any, Any], tuple[frozenset[Any], float, float]
-            ] = {}
-            for pair in pairs:
-                cause, effect = pair
-                cause_units = frozenset(cause.purview_units)
-                effect_units = frozenset(effect.purview_units)
-                union = cause_units | effect_units
-                if union:
-                    phi_d = float(min(cause.phi, effect.phi))
-                    density = phi_d / len(union)
-                    overlap_len = len(cause_units & effect_units)
-                    self_phi = float(overlap_len * density) if overlap_len else 0.0
-                else:
-                    density = 0.0
-                    self_phi = 0.0
-                stats_for_entry[pair] = (union, density, self_phi)
-            reading_stats.append(stats_for_entry)
+    # AnalyticalRelations objects (and hashing RIA pairs) on every candidate.
+    use_direct = (
+        AnalyticalRelations.__module__ == "pyphi.relations"
+        and AnalyticalRelations.__name__ == "AnalyticalRelations"
+        and len({tuple(d.mechanism) for d, _ in entries}) == len(entries)
+        and all(
+            hasattr(c, "purview_units")
+            and hasattr(e, "purview_units")
+            and hasattr(c, "phi")
+            and hasattr(e, "phi")
+            for _, pairs in entries
+            for c, e in pairs
+        )
+    )
+    reading_stats = _build_reading_stats(entries) if use_direct else []
 
-        def score(choice_list: list) -> float:
+    def score_indices(choice_indices: Sequence[int]) -> float:
+        if use_direct:
             by_atom: defaultdict[Any, list[float]] = defaultdict(list)
             self_phis: list[float] = []
             for idx in canonical:
-                union, density, self_phi = reading_stats[idx][choice_list[idx]]
+                union, density, self_phi = reading_stats[idx][choice_indices[idx]]
                 for atom in union:
                     by_atom[atom].append(density)
                 if self_phi > 0.0:
@@ -508,16 +624,15 @@ def _resolve_congruence_jointly(
                 combinatorics.accumulate_minimum_among_subsets(total, densities)
             total.add(self_phis)
             return float(combinatorics.scaled_to_float(*total.result()))
-    else:
-
-        def score(choice_list: list) -> float:
-            resolved = ResolvedDistinctions(build(choice_list, canonical))
-            return float(AnalyticalRelations(resolved).sum_phi())
+        choice_pairs = [entries[k][1][choice_indices[k]] for k in range(len(entries))]
+        resolved = ResolvedDistinctions(build(choice_pairs, canonical))
+        return float(AnalyticalRelations(resolved).sum_phi())
 
     def pair_key(pair: tuple) -> tuple:
         cause, effect = pair
         return (_reading_key(cause), _reading_key(effect))
 
+    choice_indices = [0] * len(entries)
     n_combos = math.prod(len(entries[i][1]) for i in variable)
     if n_combos > _JOINT_READING_BOUND:
         from pyphi.warnings import PyPhiWarning
@@ -529,33 +644,46 @@ def _resolve_congruence_jointly(
             PyPhiWarning,
             stacklevel=4,
         )
+        if use_direct:
+            return build(
+                _resolve_greedy_incremental(
+                    entries, reading_stats, canonical, variable, choices
+                )
+            )
         for i in variable:
             pairs = entries[i][1]
             values = []
-            for pair in pairs:
-                candidate = list(choices)
-                candidate[i] = pair
-                values.append(score(candidate))
+            for r_idx in range(len(pairs)):
+                candidate_indices = list(choice_indices)
+                candidate_indices[i] = r_idx
+                values.append(score_indices(candidate_indices))
             # numerics: tolerant — selection among readings.
-            tied_pairs = _tied_with_extremum(pairs, values, max(values))
-            choices[i] = min(tied_pairs, key=pair_key)
+            tied_indices = _tied_with_extremum(
+                list(range(len(pairs))), values, max(values)
+            )
+            win_idx = min(tied_indices, key=lambda r_idx: pair_key(pairs[r_idx]))
+            choice_indices[i] = win_idx
+            choices[i] = pairs[win_idx]
         return build(choices)
 
-    def combo_key(combo: tuple) -> tuple:
-        return tuple(pair_key(pair) for pair in combo)
+    def combo_key(combo: tuple[int, ...]) -> tuple:
+        return tuple(
+            pair_key(entries[i][1][r_idx])
+            for i, r_idx in zip(variable, combo, strict=True)
+        )
 
-    combos = list(itertools.product(*(entries[i][1] for i in variable)))
+    combos = list(itertools.product(*(range(len(entries[i][1])) for i in variable)))
     scores = []
     for combo in combos:
-        candidate = list(choices)
-        for i, pair in zip(variable, combo, strict=True):
-            candidate[i] = pair
-        scores.append(score(candidate))
+        candidate_indices = list(choice_indices)
+        for i, r_idx in zip(variable, combo, strict=True):
+            candidate_indices[i] = r_idx
+        scores.append(score_indices(candidate_indices))
     # numerics: tolerant — Φ-tier membership is a selection.
     tied = _tied_with_extremum(combos, scores, max(scores))
     winner = min(tied, key=combo_key)
-    for i, pair in zip(variable, winner, strict=True):
-        choices[i] = pair
+    for i, r_idx in zip(variable, winner, strict=True):
+        choices[i] = entries[i][1][r_idx]
     return build(choices)
 
 

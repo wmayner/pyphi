@@ -16,7 +16,7 @@ The kernel never imports this module.
 
 from __future__ import annotations
 
-import contextlib
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -27,7 +27,6 @@ from pyphi import numerics
 from pyphi import resolve_ties
 from pyphi import utils as _utils
 from pyphi import validate as _validate
-from pyphi._progress import tqdm
 from pyphi.conf import config
 from pyphi.conf import fallback
 from pyphi.core import repertoire_algebra as _ra
@@ -578,17 +577,34 @@ def distinction(
     return Distinction(mechanism=mechanism, cause=cause, effect=effect)
 
 
-def all_distinctions(cs: System, **kwargs: Any) -> Any:  # noqa: ARG001
-    """Iterate non-empty mechanisms and return the resulting Distinctions."""
-    mechanisms: Any = _utils.powerset(cs.node_indices, nonempty=True)
-    total = 2 ** len(cs.node_indices) - 1
+def _compute_distinction(mechanism: tuple[int, ...], *, cs: System) -> Any:
+    return distinction(cs, mechanism, progress=False)
 
-    if fallback(config.infrastructure.progress_bars):
-        with contextlib.suppress(TypeError):
-            total = len(mechanisms)
-        mechanisms = tqdm(mechanisms, total=total)
 
-    distinctions = filter(None, (distinction(cs, mechanism) for mechanism in mechanisms))
+def _truthy_distinctions(items: Iterable[Any]) -> list[Any]:
+    return [item for item in items if item]
+
+
+def all_distinctions(cs: System, **kwargs: Any) -> Any:
+    """Iterate non-empty mechanisms and return the resulting Distinctions.
+
+    Respects ``config.infrastructure.parallel_distinction_evaluation`` (and
+    any parallel keyword overrides passed via ``**kwargs``).
+    """
+    mechanisms = list(_utils.powerset(cs.node_indices, nonempty=True))
+    parallel_kwargs = _conf.parallel_kwargs(
+        dict(config.infrastructure.parallel_distinction_evaluation), **kwargs
+    )
+    distinctions = map_reduce(
+        _compute_distinction,
+        mechanisms,
+        map_kwargs={"cs": cs},
+        reduce_func=_truthy_distinctions,
+        desc="Computing distinctions",
+        total=len(mechanisms),
+        size_func=lambda mechanism: 2 ** len(mechanism),
+        **parallel_kwargs,
+    )
     # The active formalism's find_mice may return tied specified states
     # (IIT 4.0). Conservative default: return UnresolvedDistinctions; the
     # caller resolves against a SIA system_state if it needs to flow into

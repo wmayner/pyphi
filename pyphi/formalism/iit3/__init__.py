@@ -172,8 +172,8 @@ def _compute_distinctions(
     """
     total = None
     if mechanisms is None:
-        mechanisms = utils.powerset(system.node_indices, nonempty=True)
-        total = 2 ** len(system.node_indices) - 1
+        mechanisms = list(utils.powerset(system.node_indices, nonempty=True))
+        total = len(mechanisms)
     else:
         with contextlib.suppress(TypeError):
             # ``mechanisms`` may be a generator; the TypeError is suppressed.

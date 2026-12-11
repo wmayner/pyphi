@@ -1117,6 +1117,7 @@ def search_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
         floor = max(min_signed_norm, 0.0)
         if include_total:
             total_row = np.full((1, n_units), search.full, dtype=np.uint32)
+            # numerics: exact — clamp signed normalized φ at 0.0 for DP bound.
             total_norm = max(
                 0.0,
                 float(
@@ -1125,7 +1126,9 @@ def search_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
                     )[0]
                 ),
             )
+            # numerics: exact — lower-bound envelope for DP collection.
             floor = min(floor, total_norm)
+            # numerics: exact — upper-bound hint for runner-up collection.
             upper_hint = max(upper_hint, total_norm)
 
         return _collect_with_runner_up(

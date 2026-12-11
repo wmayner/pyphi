@@ -18,6 +18,7 @@ from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
 from concurrent.futures import as_completed
+from dataclasses import replace
 from functools import partial
 from typing import Any
 
@@ -411,6 +412,9 @@ class LocalProcessScheduler:
                 return base_reducer([*prefix, *results])
 
             reducer = _prefixed_reducer
+            # The workload has already crossed ``sequential_threshold``; do not
+            # re-gate the remaining items against the full threshold.
+            chunking = replace(chunking, sequential_threshold=1)
 
         plan = plan_workload(
             fn,

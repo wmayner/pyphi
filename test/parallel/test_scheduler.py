@@ -372,6 +372,74 @@ def test_process_scheduler_generator_crossing_threshold_matches_sequential():
     assert out == [i + 1 for i in range(50)]
 
 
+def test_process_scheduler_generator_does_not_double_gate_remainder(monkeypatch):
+    """Once a generator crosses sequential_threshold, the remainder dispatches
+    in parallel even when fewer than sequential_threshold items remain."""
+    from pyphi.parallel import map_reduce
+    from pyphi.parallel.backends.local_process import LocalMapReduce
+
+    parallel_calls = []
+    real_run_parallel = LocalMapReduce._run_parallel
+
+    def recording_run_parallel(self):
+        parallel_calls.append(self.total)
+        return real_run_parallel(self)
+
+    monkeypatch.setattr(LocalMapReduce, "_run_parallel", recording_run_parallel)
+
+    # 15 items with threshold=8 leaves 7 (< 8) after the prefix; those 7 must
+    # still dispatch in parallel instead of being re-gated against 8.
+    out = map_reduce(
+        _increment,
+        (i for i in range(15)),
+        parallel=True,
+        backend="process",
+        progress=False,
+        chunksize=4,
+        sequential_threshold=8,
+        ordered=True,
+    )
+    assert out == [i + 1 for i in range(15)]
+    assert parallel_calls == [7]
+
+
+def test_all_distinctions_respects_parallel_distinction_evaluation(monkeypatch):
+    """queries.all_distinctions routes through map_reduce and matches sequential."""
+    import pyphi
+    from pyphi.parallel.backends.local_process import LocalMapReduce
+
+    system = pyphi.examples.basic_system()
+    with pyphi.config.override(**pyphi.iit4_2026, parallel=False, progress_bars=False):
+        seq = system.all_distinctions()
+
+    parallel_calls = []
+    real_run_parallel = LocalMapReduce._run_parallel
+
+    def recording_run_parallel(self):
+        parallel_calls.append(self.total)
+        return real_run_parallel(self)
+
+    monkeypatch.setattr(LocalMapReduce, "_run_parallel", recording_run_parallel)
+
+    with pyphi.config.override(
+        **pyphi.iit4_2026,
+        parallel=True,
+        parallel_backend="process",
+        parallel_workers=2,
+        parallel_distinction_evaluation={
+            "parallel": True,
+            "sequential_threshold": 2,
+            "chunksize": 4,
+            "progress": False,
+        },
+        progress_bars=False,
+    ):
+        par = system.all_distinctions()
+
+    assert parallel_calls == [7]
+    assert par == seq
+
+
 # ============================================================================
 # Thread-scheduler chunking
 # ============================================================================

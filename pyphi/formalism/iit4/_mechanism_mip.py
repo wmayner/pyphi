@@ -938,6 +938,7 @@ def _verified_rival_phi(
         state=best.specified_state,
         mechanism_measure=mechanism_measure,
     )
+    # numerics: exact — fast-path parity check against general_find_mip.
     if not math.isclose(
         float(ria.signed_phi), best.pending.signed_phi_0, rel_tol=1e-11, abs_tol=1e-11
     ):
@@ -1150,6 +1151,12 @@ def _prepare_purviews(
                 purview,
                 specification_measure=specification_measure,
             ).ties
+
+        labels = system.node_labels
+        if labels is not None:
+            for tied in spec_states:
+                if hasattr(tied, "node_labels") and tied.node_labels is None:
+                    tied.node_labels = labels
 
         rep_sq = np.asarray(rep).squeeze()
         fwd_sq = None if fwd is None else np.asarray(fwd).squeeze()
@@ -1372,9 +1379,11 @@ def find_mice_from_tables(
             continue
         scored.append((item.orig_idx, entry))
         phi_val = float(entry.phi)
+        # numerics: exact — running top-2 bound for conservative cutoff.
         if phi_val > top1_phi:
             top2_phi = top1_phi
             top1_phi = phi_val
+        # numerics: exact — running top-2 bound for conservative cutoff.
         elif phi_val > top2_phi:
             top2_phi = phi_val
 
@@ -1420,6 +1429,7 @@ def find_mice_from_tables(
     if len(entries) > 1 or pruned_any:
         other_materialized = [m for m in materialized.values() if m is not winner]
         best_rival_phi = (
+            # numerics: exact — post-selection purview margin diagnostic.
             max(float(m.phi) for m in other_materialized)
             if other_materialized
             else -math.inf
@@ -1430,13 +1440,17 @@ def find_mice_from_tables(
             if idx not in materialized and isinstance(entry, _PendingPurview)
         ]
         if unmaterialized:
+            # numerics: exact — post-selection purview margin diagnostic.
             top_rival = max(unmaterialized, key=lambda e: e.phi)
+            # numerics: exact — post-selection purview margin diagnostic.
             if top_rival.phi + 10.0 * tolerance >= best_rival_phi:
+                # numerics: exact — post-selection purview margin diagnostic.
                 best_rival_phi = max(
                     best_rival_phi,
                     _verified_rival_phi(
                         system, direction, mechanism, top_rival, mechanism_measure
                     ),
                 )
+        # numerics: exact — post-selection purview margin diagnostic.
         winner.purview_margin = max(0.0, float(winner.phi) - best_rival_phi)
     return winner
