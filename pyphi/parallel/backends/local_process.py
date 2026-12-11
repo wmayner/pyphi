@@ -18,7 +18,6 @@ from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
 from concurrent.futures import as_completed
-from dataclasses import replace
 from functools import partial
 from typing import Any
 
@@ -248,9 +247,6 @@ class LocalMapReduce:
         snapshot = self.snapshot if self.snapshot is not None else config.snapshot()
         process_chunk = _make_worker_fn(_process_chunk, snapshot)
 
-        results = []
-        short_circuited = False
-
         # Use loky's reusable executor for cloudpickle support
         executor = get_reusable_executor(max_workers=num_workers, env=BLAS_ENV)
 
@@ -278,48 +274,23 @@ class LocalMapReduce:
         # A worker exception cancels the pending chunks before propagating:
         # the executor is a process-global reusable pool, so orphaned chunks
         # would keep burning CPU and delay the next map-reduce.
+        from pyphi.parallel.backends._common import collect_chunk_futures
         from pyphi.parallel.scheduler import _never_short_circuit
 
         shortcircuit_active = (
             self.shortcircuit_func is not false
             and self.shortcircuit_func is not _never_short_circuit
         )
-        try:
-            if self.ordered or shortcircuit_active:
-                for future in futures:
-                    chunk_results = future.result()
-                    results.extend(chunk_results)
-                    # Update progress bar
-                    if self.progress_bar is not None:
-                        self.progress_bar.update(len(chunk_results))
-                    # Check for short-circuit in any of the chunk results
-                    for r in chunk_results:
-                        if self.shortcircuit_func(r):
-                            short_circuited = True
-                            self._cancel_remaining(futures)
-                            self._fire_shortcircuit_callback(results)
-                            break
-                    if short_circuited:
-                        break
-            else:
-                for future in as_completed(futures):
-                    chunk_results = future.result()
-                    results.extend(chunk_results)
-                    # Update progress bar
-                    if self.progress_bar is not None:
-                        self.progress_bar.update(len(chunk_results))
-                    # Check for short-circuit in any of the chunk results
-                    for r in chunk_results:
-                        if self.shortcircuit_func(r):
-                            short_circuited = True
-                            self._cancel_remaining(futures)
-                            self._fire_shortcircuit_callback(results)
-                            break
-                    if short_circuited:
-                        break
-        except BaseException:
-            self._cancel_remaining(futures)
-            raise
+        results = collect_chunk_futures(
+            futures,
+            ordered=self.ordered,
+            shortcircuit_active=shortcircuit_active,
+            shortcircuit_func=self.shortcircuit_func,
+            fire_shortcircuit=self._fire_shortcircuit_callback,
+            as_completed_fn=as_completed,
+            cancel_fn=self._cancel_remaining,
+            progress_bar=self.progress_bar,
+        )
 
         # Final reduction - apply user's reduce function
         self.result = _reduce(results, self.reduce_func, self.reduce_kwargs)
@@ -375,46 +346,22 @@ class LocalProcessScheduler:
         shortcircuit = shortcircuit or ShortcircuitPolicy()
         snapshot = config_snapshot if config_snapshot is not None else config.snapshot()
 
+        from pyphi.parallel.backends._common import gate_unknown_length
         from pyphi.parallel.sampling import plan_workload
 
         if not hasattr(items, "__len__"):
-            # Unknown-length input: decide sequential vs parallel without
-            # draining the iterator. Items are consumed and mapped one at a
-            # time up to ``sequential_threshold``, so a short workload — or a
-            # short-circuit — finishes having pulled only the items it used.
-            # At the threshold, the remainder is materialized and dispatched
-            # in parallel, with the already-computed prefix prepended before
-            # reduction (matching the sequential-evaluation prefix that
-            # ordered / short-circuit collection guarantees).
-            threshold = max(chunking.sequential_threshold, 1)
-            kwargs = map_kwargs or {}
-            prefix: list[Any] = []
-            zipped = zip(items, *more_items, strict=False)
-            for args in zipped:
-                value = fn(*args, **kwargs)
-                prefix.append(value)
-                if shortcircuit.func(value):
-                    shortcircuit.fire(prefix)
-                    return reducer(prefix)
-                if len(prefix) >= threshold:
-                    break
-            else:
-                # Exhausted below the threshold: purely sequential.
-                return reducer(prefix)
-            rest = list(zipped)
-            if not rest:
-                return reducer(prefix)
-            columns = tuple(list(col) for col in zip(*rest, strict=True))
-            items, more_items = columns[0], columns[1:]
-            base_reducer = reducer
-
-            def _prefixed_reducer(results: Iterable[Any]) -> Any:
-                return base_reducer([*prefix, *results])
-
-            reducer = _prefixed_reducer
-            # The workload has already crossed ``sequential_threshold``; do not
-            # re-gate the remaining items against the full threshold.
-            chunking = replace(chunking, sequential_threshold=1)
+            done, state = gate_unknown_length(
+                fn,
+                items,
+                more_items,
+                reducer=reducer,
+                chunking=chunking,
+                shortcircuit=shortcircuit,
+                map_kwargs=map_kwargs or {},
+            )
+            if done:
+                return state
+            items, more_items, reducer, chunking = state
 
         plan = plan_workload(
             fn,

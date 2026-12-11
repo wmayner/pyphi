@@ -190,6 +190,33 @@ def _weight_index(index: Any, shape: tuple[int, ...]) -> tuple[int, int]:
     return entry
 
 
+@dataclass(frozen=True)
+class _WeightAxis:
+    """A picklable scalar or vector → substrate map varying fixed weight entries.
+
+    Defined at module scope rather than as a closure so process-pool backends
+    (``sweep(..., parallel=True)``, ``optimize(..., parallel=True)``) can
+    pickle builders created by :func:`weight_axis` and :func:`weight_axes`.
+    """
+
+    unit_functions: Any
+    base: NDArray[Any]
+    entries: tuple[tuple[int, int], ...]
+    kwargs: dict[str, Any]
+    scalar: bool = False
+
+    def __call__(self, theta: Any) -> Any:
+        from pyphi.substrate_generator import build_substrate
+
+        varied = self.base.copy()
+        if self.scalar:
+            varied[self.entries[0]] = theta
+        else:
+            for (i, j), value in zip(self.entries, np.asarray(theta), strict=True):
+                varied[i, j] = value
+        return build_substrate(self.unit_functions, varied, **self.kwargs)
+
+
 def weight_axis(
     unit_functions: Any,
     weights: NDArray[Any],
@@ -219,8 +246,8 @@ def weight_axis(
     Returns
     -------
     Callable[[float], Substrate]
-        A builder mapping a parameter value θ to the substrate built from
-        the weight matrix with ``weights[i, j] = θ``. Additional keyword
+        A picklable builder mapping a parameter value θ to the substrate built
+        from the weight matrix with ``weights[i, j] = θ``. Additional keyword
         arguments are forwarded to ``build_substrate`` on every call.
 
     Raises
@@ -240,18 +267,17 @@ def weight_axis(
     values at θ = ±ε do not.
     """
     from pyphi.substrate_generator import _check_unit_function_kwargs
-    from pyphi.substrate_generator import build_substrate
 
     _check_unit_function_kwargs(unit_functions, kwargs)
     base = np.array(weights, dtype=float)
     entry = _weight_index(index, base.shape)
-
-    def build(theta: float) -> Any:
-        varied = base.copy()
-        varied[entry] = theta
-        return build_substrate(unit_functions, varied, **kwargs)
-
-    return build
+    return _WeightAxis(
+        unit_functions=unit_functions,
+        base=base,
+        entries=(entry,),
+        kwargs=dict(kwargs),
+        scalar=True,
+    )
 
 
 def _part_id(partition: Any) -> str | None:
@@ -542,7 +568,7 @@ class LandscapeSection(Displayable, Serializable):
         return same_table and self.sias == other.sias and self.skipped == other.skipped
 
     def to_pandas(self) -> pd.DataFrame:
-        return self.df
+        return self.df.copy()
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         df = self.df

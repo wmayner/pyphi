@@ -68,6 +68,7 @@ from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame
+from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
 
 if TYPE_CHECKING:
@@ -160,8 +161,16 @@ class SearchBounds:
                 f"unknown apportionment policy {self.apportionment!r}; "
                 f"expected one of {_APPORTIONMENT_POLICIES}"
             )
+        if self.max_background < 0:
+            raise ValueError(f"max_background must be >= 0; got {self.max_background}")
         if self.apportionment == "ENUMERATE" and self.max_background == 0:
             raise ValueError('apportionment="ENUMERATE" requires max_background >= 1')
+        if self.apportionment == "NONE" and self.max_background > 0:
+            raise ValueError(
+                'max_background > 0 requires apportionment="ENUMERATE" '
+                f"(got apportionment={self.apportionment!r}, "
+                f"max_background={self.max_background})"
+            )
 
     @property
     def max_micro_grain(self) -> int:
@@ -1234,7 +1243,7 @@ def intrinsic_units(
     substrate: Substrate,
     micro_history,
     *,
-    bounds: SearchBounds,
+    bounds: SearchBounds = _DEFAULT_BOUNDS,
     parallel: bool | None = None,
     prune: str | None = None,
     progress: bool | None = None,
@@ -1277,7 +1286,7 @@ def valid_systems(
     substrate: Substrate,
     micro_history,
     *,
-    bounds: SearchBounds,
+    bounds: SearchBounds = _DEFAULT_BOUNDS,
     parallel: bool | None = None,
     prune: str | None = None,
     progress: bool | None = None,
@@ -1344,7 +1353,7 @@ class EvaluationRecord:
 
 
 @dataclass(frozen=True, repr=False)
-class ComplexesResult(Displayable, ToPandasMixin):
+class ComplexesResult(Displayable, ToPandasMixin, Serializable):
     """The complexes of the bounded candidate space (Eq. 20, applied
     recursively).
 

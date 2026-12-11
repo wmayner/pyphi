@@ -65,20 +65,20 @@ from .registry import limit_from_environment
 # distinctions, so it answers to both.
 #
 # _SIA_PARTITION_LIMIT is the DIRECTED_SET_PARTITION count for 8 fully
-# connected binary units — the largest system-level analysis admitted without
-# confirmation. At about 1 ms per partition it takes minutes; 9 units
-# (4,419,572 partitions) take over an hour. _CES_SWEEP_LIMIT admits a fully
+# connected binary units — the largest enumerated system-level analysis
+# admitted without confirmation (e.g. IIT 3.0, custom measures, or non-DP
+# partition schemes). For DP-eligible IIT 4.0 systems (9-20 units under
+# DIRECTED_SET_PARTITION + GID/II), the exact Dinkelbach-DP solver avoids
+# enumerating B_n(3) partitions and is instead gated by _SIA_DP_UNIT_LIMIT
+# (~1.5M work units, admitting up to 16 units in ~1 minute) alongside
+# _SPECIFIED_STATE_LIMIT (131,072 = 2 * 2^16). _CES_SWEEP_LIMIT admits a fully
 # connected 6-unit binary cause-effect structure under JOINT_PARTITION_ALL
 # (31,938,830 sweeps) and refuses the 7-unit one (1,450,456,298 sweeps).
 #
 # _GUARD_COUNT_BUDGET bounds the guard's own counting work (purview
 # evaluations plus fresh partition enumerations; memoized counts are free).
 # A walk that exceeds it is refused conservatively: a workload too large to
-# count cheaply is treated as too large to run unconfirmed. The memoized
-# 9-unit system-partition count already exceeds it, so a larger system's
-# system-partition axis is refused without enumerating; the distinction walk
-# over a fully connected system of 10 to 12 units still takes about 15 to
-# 25 seconds to reach it.
+# count cheaply is treated as too large to run unconfirmed.
 # _SPECIFIED_STATE_LIMIT admits a 16-unit binary system — two forward
 # repertoire evaluations per system state, measured at about a minute and
 # under 0.2 GiB — and refuses larger ones, where the axis grows fourfold per
@@ -88,6 +88,7 @@ from .registry import limit_from_environment
 # the guard's contribution is to say so before any work rather than partway
 # through the first sweep.
 _SIA_PARTITION_LIMIT = 510_313
+_SIA_DP_UNIT_LIMIT = 1_500_000
 _CES_SWEEP_LIMIT = 100_000_000
 _SPECIFIED_STATE_LIMIT = 131_072
 _GUARD_COUNT_BUDGET = 3_000_000
@@ -797,8 +798,22 @@ def _refuse_if_large(estimate: Any, compute: str, n_nodes: int) -> None:
     """
     # (name, count, limit, exact) — ``exact`` marks an axis whose count does
     # not depend on the counting walk, so capping never makes it a lower bound.
+    if getattr(estimate, "system_solver", None) == "dp":
+        sia_axis = (
+            "system DP work units",
+            estimate.system_partition_units,
+            _SIA_DP_UNIT_LIMIT,
+            True,
+        )
+    else:
+        sia_axis = (
+            "system partitions",
+            estimate.system_partitions,
+            _SIA_PARTITION_LIMIT,
+            False,
+        )
     axes = (
-        ("system partitions", estimate.system_partitions, _SIA_PARTITION_LIMIT, False),
+        sia_axis,
         (
             "mechanism-partition sweeps",
             estimate.mechanism_partition_sweeps,
@@ -814,7 +829,11 @@ def _refuse_if_large(estimate: Any, compute: str, n_nodes: int) -> None:
     )
     # Axes a bare distinction sweep does not walk; overshooting one of them
     # leaves ``compute='distinctions'`` as a cheaper answer.
-    system_level = ("system partitions", "specified-state evaluations")
+    system_level = (
+        "system partitions",
+        "system DP work units",
+        "specified-state evaluations",
+    )
     over = [
         (axis, count, limit, exact)
         for axis, count, limit, exact in axes

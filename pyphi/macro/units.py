@@ -22,6 +22,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from functools import cached_property
 
+from pyphi.serializable import Serializable
+
 
 def _mixed_radix_index(digits, radices):
     """Index of mixed-radix ``digits``; the first digit varies fastest."""
@@ -43,7 +45,7 @@ def _mixed_radix_digits(index, radices):
 
 
 @dataclass(frozen=True)
-class MacroUnit:
+class MacroUnit(Serializable):
     """A macro unit ``J = (U^J, V^J, tau'_J, g'_J, W^J)`` (Eq. 12).
 
     Parameters

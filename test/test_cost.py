@@ -582,3 +582,28 @@ def test_relation_ceiling_respects_the_representation_budget():
     assert estimate.possible_distinctions == 2**n - 1
     assert estimate.possible_relations is None
     assert estimate.purview_evaluations == estimate.mechanism_partition_sweeps == 0
+
+
+def test_estimate_analysis_dp_solver_and_full_alias():
+    """IIT 4.0 SIAs above MAX_TABULATED_UNITS report system_solver='dp' with
+    realistic DP work units instead of B_n(3) enumeration cost."""
+    from pyphi.cost import runtime_seconds
+
+    n = 14
+    t = np.full((2, 2), 0.5)
+    sub = pyphi.Substrate.from_factors([t] * n, [((i - 1) % n,) for i in range(n)])
+    with pyphi.config.override(**pyphi.iit4_2026):
+        est_dp = estimate_analysis(sub, compute="sia")
+        assert est_dp.system_solver == "dp"
+        assert "exact DP" in str(est_dp)
+        assert est_dp.system_partition_units is not None
+        # Predicts seconds (not decades) for 14-unit DP SIA.
+        assert 1.0 < runtime_seconds(est_dp.system_partition_units) < 60.0
+
+    with pyphi.config.override(**pyphi.iit4_2026, sia_tie_resolution="PHI"):
+        est_enum = estimate_analysis(sub, compute="sia")
+        assert est_enum.system_solver == "enumerated"
+        assert est_enum.system_partition_units == est_enum.system_partitions * 17
+
+    # compute="full" is accepted as an alias for None.
+    assert estimate_analysis(_dense3(), compute="full") == estimate_analysis(_dense3())

@@ -464,7 +464,9 @@ def _normalized_history(substrate, micro_history, required: int):
         # The message for a state that is not a sequence, as analyze gives.
         validate.state_length(micro_history, substrate.size)  # pyright: ignore[reportArgumentType]
         raise ValueError("micro_history must be a state or a sequence of states")
-    history: tuple[Any, ...] = tuple(micro_history)
+    history: tuple[Any, ...] = (
+        micro_history if isinstance(micro_history, tuple) else tuple(micro_history)
+    )
     if history and not _is_sequence(history[0]):
         if required != 1:
             raise ValueError(
@@ -477,16 +479,36 @@ def _normalized_history(substrate, micro_history, required: int):
             f"micro_history must have at least {required} entries (the maximum "
             f"micro grain); got {len(history)}"
         )
+    from pyphi.substrate import _coerce_state_to_indices
+
     n = substrate.size
     states: list[tuple[int, ...]] = []
     for entry in history:
-        state = tuple(entry) if _is_sequence(entry) else ()
-        if len(state) != n or any(_is_sequence(v) or v not in (0, 1) for v in state):
+        if (
+            not _is_sequence(entry)
+            or len(entry) != n
+            or any(_is_sequence(v) for v in entry)
+        ):
             raise ValueError(
                 f"each history entry must be a binary universe state of "
                 f"length {n}; got {entry}"
             )
-        states.append(tuple(int(v) for v in state))
+        try:
+            # Keep ``_StateIndices`` so repeated normalization or downstream
+            # ``System`` construction never re-interprets positional indices
+            # as custom state labels.
+            indices = _coerce_state_to_indices(entry, substrate.state_space)
+        except ValueError as err:
+            raise ValueError(
+                f"each history entry must be a binary universe state of "
+                f"length {n}; got {entry}"
+            ) from err
+        if any(v not in (0, 1) for v in indices):
+            raise ValueError(
+                f"each history entry must be a binary universe state of "
+                f"length {n}; got {entry}"
+            )
+        states.append(indices)
     for before, after in pairwise(states):
         validate.transition_states(substrate, before, after)
     return tuple(states[-required:])

@@ -43,6 +43,7 @@ from pyphi.models.explanation import NullResultReason
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import _cut_grid
 from pyphi.models.partitions import concise_partition
+from pyphi.serializable import Serializable
 
 from . import cmp
 from . import fmt
@@ -103,7 +104,11 @@ def _repertoire_table(
 
 
 class RepertoireIrreducibilityAnalysis(
-    Displayable, cmp.OrderableByPhi, ToDictFromExplicitAttrsMixin, ToPandasMixin
+    Displayable,
+    cmp.OrderableByPhi,
+    ToDictFromExplicitAttrsMixin,
+    ToPandasMixin,
+    Serializable,
 ):
     """An analysis of the irreducibility (φ) of a mechanism over a purview,
     for a given partition, in one temporal direction.

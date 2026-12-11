@@ -212,7 +212,8 @@ def test_result_save_and_to_pandas_roundtrip(tmp_path):
     result = optimize(
         axis, STATE, [(0.2, 1.2)], seed=5, popsize=4, maxiter=3, parallel=False
     )
-    assert result.to_pandas() is result.trajectory
+    pd.testing.assert_frame_equal(result.to_pandas(), result.trajectory)
+    assert result.to_pandas() is not result.trajectory
     path = tmp_path / "run_seed5.json"
     result.save(path)
     back = OptimizationResult.load(path)

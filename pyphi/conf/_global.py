@@ -307,15 +307,17 @@ class _GlobalConfig:
             self.install_snapshot(updated)
 
     def override(
-        self, _paths: Mapping[str, Any] | None = None, /, **kwargs: Any
+        self, _paths: Mapping[str, Any] | ConfigSnapshot | None = None, /, **kwargs: Any
     ) -> _OverrideContext:
         """Scoped override of one or more config fields.
 
         Returns a :class:`contextlib.ContextDecorator` — usable as
         ``with config.override(...):`` or ``@config.override(...)``.
 
-        Accepts flat layered names (``precision=6``) and dotted paths via the
-        positional mapping or kwargs (``override({"iit.version": "IIT_3_0"})`` or
+        Accepts a :class:`~pyphi.conf.snapshot.ConfigSnapshot` (to reproduce
+        a saved result's configuration directly), flat layered names
+        (``precision=6``), and dotted paths via the positional mapping or
+        kwargs (``override({"iit.version": "IIT_3_0"})`` or
         ``override(**{"iit.version": "IIT_3_0"})``). Dotted paths accept the
         sub-namespace shorthand (``iit.version``) or the full path
         (``formalism.iit.version``). Unknown names raise
@@ -327,7 +329,10 @@ class _GlobalConfig:
         overrides inherit the active configuration and restore it on exit.
         Direct assignments outside an override update the process defaults.
         """
-        merged: dict[str, Any] = dict(_paths) if _paths else {}
+        if isinstance(_paths, ConfigSnapshot):
+            merged: dict[str, Any] = _paths.as_overrides()
+        else:
+            merged = dict(_paths) if _paths else {}
         merged.update(kwargs)
         return _OverrideContext(self, merged)
 

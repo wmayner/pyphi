@@ -889,8 +889,9 @@ def test_a_collected_campaign_records_the_call_that_collects_it(basic_handle, tm
 
 
 def test_the_guard_points_to_the_campaign_tools():
-    n = 9
-    substrate = pyphi.Substrate(np.full((2**n, n), 0.5), cm=np.ones((n, n)))
+    n = 17
+    t = np.full((2, 2), 0.5)
+    substrate = pyphi.Substrate.from_factors([t] * n, [((i - 1) % n,) for i in range(n)])
     with pyphi.config.override(**pyphi.iit4_2026):
         estimate = pyphi.estimate_analysis(substrate, (0,) * n, compute="sia")
     with pytest.raises(ValueError) as excinfo:

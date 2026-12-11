@@ -39,28 +39,10 @@ from pyphi.parallel.scheduler import ChunkingPolicy
 from pyphi.parallel.scheduler import ProgressPolicy
 from pyphi.parallel.scheduler import ShortcircuitPolicy
 
+from ._common import collect_chunk_futures
+from ._common import gate_unknown_length
+from ._common import run_sequential
 from .progress import LocalProgressBar
-
-
-def _run_in_place(
-    fn: Callable[..., Any],
-    materialized: list[list[Any]],
-    reducer: Callable[[Iterable[Any]], Any],
-    shortcircuit: ShortcircuitPolicy,
-    map_kwargs: dict[str, Any],
-    progress_bar: LocalProgressBar | None,
-) -> Any:
-    """Map ``fn`` over the items sequentially in the current process."""
-    results: list[Any] = []
-    for args in zip(*materialized, strict=False):
-        value = fn(*args, **map_kwargs)
-        results.append(value)
-        if progress_bar is not None:
-            progress_bar.update(1)
-        if shortcircuit.func(value):
-            shortcircuit.fire(results)
-            break
-    return reducer(results)
 
 
 class DaskScheduler:
@@ -110,11 +92,12 @@ class DaskScheduler:
         else:
             in_worker = True
         if in_worker or _in_worker.get():
-            materialized = [list(it) for it in (items, *more_items)]
-            if not materialized[0]:
-                return reducer([])
-            return _run_in_place(
-                fn, materialized, reducer, shortcircuit, map_kwargs, None
+            return run_sequential(
+                fn,
+                (items, *more_items),
+                reducer=reducer,
+                shortcircuit=shortcircuit,
+                map_kwargs=map_kwargs,
             )
 
         try:
@@ -134,6 +117,20 @@ class DaskScheduler:
         from pyphi.parallel.backends.local_process import _process_chunk
         from pyphi.parallel.chunking import iter_chunks
         from pyphi.parallel.sampling import plan_workload
+
+        if not hasattr(items, "__len__"):
+            done, state = gate_unknown_length(
+                fn,
+                items,
+                more_items,
+                reducer=reducer,
+                chunking=chunking,
+                shortcircuit=shortcircuit,
+                map_kwargs=map_kwargs,
+            )
+            if done:
+                return state
+            items, more_items, reducer, chunking = state
 
         items_list = list(items)
         if not items_list:
@@ -169,8 +166,13 @@ class DaskScheduler:
             if total < sequential_threshold or (
                 min(max(math.ceil(total / chunksize), num_workers), total) <= 1
             ):
-                return _run_in_place(
-                    fn, materialized, reducer, shortcircuit, map_kwargs, progress_bar
+                return run_sequential(
+                    fn,
+                    materialized,
+                    reducer=reducer,
+                    shortcircuit=shortcircuit,
+                    map_kwargs=map_kwargs,
+                    progress_bar=progress_bar,
                 )
 
             process_chunk = _make_worker_fn(_process_chunk, snapshot)
@@ -198,36 +200,20 @@ class DaskScheduler:
                 for chunk in chunks
             ]
 
-            results: list[Any] = []
-            short_circuited = False
-            # Collect in submission order when the caller asked for original
-            # order or a short-circuit predicate is active: the collected
-            # prefix then matches sequential evaluation regardless of
-            # worker completion order.
-            iterator: Iterable[Any] = (
-                futures
-                if ordered or shortcircuit.active
-                else distributed.as_completed(futures)
-            )
-            try:
-                for fut in iterator:
-                    chunk_results = fut.result()
-                    results.extend(chunk_results)
-                    if progress_bar is not None:
-                        progress_bar.update(len(chunk_results))
-                    for value in chunk_results:
-                        if shortcircuit.func(value):
-                            short_circuited = True
-                            for remaining in futures:
-                                remaining.cancel()
-                            shortcircuit.fire(results)
-                            break
-                    if short_circuited:
-                        break
-            except BaseException:
-                for remaining in futures:
+            def _cancel(futs: list[Any]) -> None:
+                for remaining in futs:
                     remaining.cancel()
-                raise
+
+            results = collect_chunk_futures(
+                futures,
+                ordered=ordered,
+                shortcircuit_active=shortcircuit.active,
+                shortcircuit_func=shortcircuit.func,
+                fire_shortcircuit=shortcircuit.fire,
+                as_completed_fn=distributed.as_completed,
+                cancel_fn=_cancel,
+                progress_bar=progress_bar,
+            )
 
             return reducer(results)
         finally:

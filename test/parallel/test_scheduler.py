@@ -620,6 +620,32 @@ def test_map_reduce_invokes_shortcircuit_callback_when_sequential():
     assert seen == ["stopped"]
 
 
+def test_thread_scheduler_gates_unknown_length_generators_lazily():
+    """LocalThreadScheduler consumes unknown-length iterators up to
+    sequential_threshold / short-circuit without draining an infinite source."""
+    import itertools
+
+    from pyphi.parallel import map_reduce
+
+    pulled = 0
+
+    def infinite():
+        nonlocal pulled
+        for i in itertools.count():
+            pulled += 1
+            yield i
+
+    out = map_reduce(
+        _identity,
+        infinite(),
+        backend="thread",
+        sequential_threshold=10,
+        shortcircuit_func=lambda x: x == 4,
+    )
+    assert out == [0, 1, 2, 3, 4]
+    assert pulled == 5
+
+
 def _pair(x, y):
     return (x, y)
 

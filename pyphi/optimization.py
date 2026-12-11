@@ -148,6 +148,7 @@ def weight_axes(
     connectivity matrix (``cm = weights != 0``), a discrete topology change,
     exactly as for :func:`pyphi.landscape.weight_axis`.
     """
+    from pyphi.landscape import _WeightAxis
     from pyphi.substrate_generator import _check_unit_function_kwargs
 
     _check_unit_function_kwargs(unit_functions, kwargs)
@@ -155,31 +156,9 @@ def weight_axes(
     return _WeightAxis(
         unit_functions=unit_functions,
         base=base,
-        entries=[_weight_index(index, base.shape) for index in indices],
+        entries=tuple(_weight_index(index, base.shape) for index in indices),
         kwargs=dict(kwargs),
     )
-
-
-@dataclass(frozen=True)
-class _WeightAxis:
-    """A picklable vector → substrate map varying a fixed set of weight entries.
-
-    A module-level callable rather than a closure so the process backend can
-    pickle it when a population is evaluated in parallel.
-    """
-
-    unit_functions: Any
-    base: NDArray[Any]
-    entries: list[tuple[int, int]]
-    kwargs: dict[str, Any]
-
-    def __call__(self, theta: NDArray[Any]) -> Any:
-        from pyphi.substrate_generator import build_substrate
-
-        varied = self.base.copy()
-        for (i, j), value in zip(self.entries, np.asarray(theta), strict=True):
-            varied[i, j] = value
-        return build_substrate(self.unit_functions, varied, **self.kwargs)
 
 
 def _objective_value(sia: Any, objective: Any) -> float:
@@ -328,7 +307,7 @@ class OptimizationResult(Displayable, Serializable):
         )
 
     def to_pandas(self) -> pd.DataFrame:
-        return self.trajectory
+        return self.trajectory.copy()
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         params = ", ".join(format_value(float(p)) for p in self.best_params)

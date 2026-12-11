@@ -1288,6 +1288,21 @@ class FactoredTPM(Displayable, ToPandasMixin):
                     cm[a, b] = 1
         return cm
 
+    def parents_cm(self) -> NDArray[np.int_]:
+        """Binary adjacency matrix of the declared parents.
+
+        Entry ``[a, b]`` is 1 iff unit ``a`` is in ``self.parents(b)``. For
+        dense TPMs every entry is 1; for sparse TPMs built via
+        :meth:`from_factors` or size-1 axes, this preserves the declared
+        sparsity without scanning factor entries.
+        """
+        n = self.n_nodes
+        cm = np.zeros((n, n), dtype=int)
+        for b, unit_parents in enumerate(self._parents):
+            for a in unit_parents:
+                cm[a, b] = 1
+        return cm
+
     def is_deterministic(self) -> bool:
         """Whether every transition is deterministic.
 

@@ -826,18 +826,25 @@ def test_describe_substrate_reports_the_pyphi_version(basic_handle):
 def test_guard_refuses_a_fully_connected_10_unit_substrate_quickly():
     """Closed-form partition counting prices the 10-unit substrate without
     enumerating any partition, so the guard refuses immediately with the
-    exact count."""
+    exact count for intractable axes, while admitting the DP-eligible SIA."""
     import time
 
     handle = srv.build_substrate(np.zeros((2**10, 10)).tolist())["handle"]
     start = time.perf_counter()
-    expected = {
-        "sia": "40,124,922 system partitions",
-        "full": "191,188,257,054,762 mechanism-partition sweeps",
-    }
-    for compute, pattern in expected.items():
-        with pytest.raises(ValueError, match=pattern):
-            srv.analyze(handle, [0] * 10, compute=compute)
+    # Full CES is still intractable on 10 dense units and refused immediately.
+    with pytest.raises(
+        ValueError, match="191,188,257,054,762 mechanism-partition sweeps"
+    ):
+        srv.analyze(handle, [0] * 10, compute="full")
+    # Enumerated SIA (non-DP tie resolution) refuses immediately with exact count.
+    with (
+        pyphi.config.override(**pyphi.iit4_2026, sia_tie_resolution="PHI"),
+        pytest.raises(ValueError, match="40,124,922 system partitions"),
+    ):
+        srv.analyze(handle, [0] * 10, compute="sia")
+    # Default DP-eligible IIT 4.0 SIA is admitted and runs quickly.
+    res = srv.analyze(handle, [0] * 10, compute="sia")
+    assert "result_ref" in res
     assert time.perf_counter() - start < 10
 
 
@@ -986,16 +993,35 @@ def test_prepare_campaign_reads_a_flat_list_as_one_state_or_subset(tmp_path):
     assert prepared["status"]["n_cells"] == 1
 
 
-def test_guard_admits_an_8_unit_system_analysis_and_refuses_9():
-    """About 1 ms per system partition: 8 fully connected units (510,313
-    partitions) take minutes, 9 (4,419,572) take over an hour."""
+def test_guard_admits_dp_sia_up_to_16_and_refuses_17_while_enumerated_refuses_9():
+    """DP-eligible IIT 4.0 SIAs are admitted up to 16 units (gated by DP work
+    and specified-state evaluations) and refused at 17; enumerated schemes
+    still admit 8 units (510,313 partitions) and refuse 9 (4,419,572)."""
     import pyphi
 
-    for n, refused in ((8, False), (9, True)):
-        substrate = pyphi.Substrate(np.full((2**n, n), 0.5), cm=np.ones((n, n)))
+    # DP-eligible default IIT 4.0: 9 and 16 units are admitted; 17 is refused.
+    for n, refused in ((9, False), (16, False), (17, True)):
+        t = np.full((2, 2), 0.5)
+        substrate = pyphi.Substrate.from_factors(
+            [t] * n, [((i - 1) % n,) for i in range(n)]
+        )
         with pyphi.config.override(**pyphi.iit4_2026):
             estimate = pyphi.estimate_analysis(substrate, (0,) * n, compute="sia")
         if refused:
+            with pytest.raises(ValueError, match=r"DP work|specified-state"):
+                srv._refuse_if_large(estimate, "sia", n)
+        else:
+            assert estimate.system_solver == "dp"
+            srv._refuse_if_large(estimate, "sia", n)
+
+    # Non-DP enumerated scheme (e.g. PHI tie strategy disables DP above 8 units):
+    # 8 units admitted, 9 units refused on system partitions.
+    for n, refused in ((8, False), (9, True)):
+        substrate = pyphi.Substrate(np.full((2**n, n), 0.5), cm=np.ones((n, n)))
+        with pyphi.config.override(**pyphi.iit4_2026, sia_tie_resolution="PHI"):
+            estimate = pyphi.estimate_analysis(substrate, (0,) * n, compute="sia")
+        if refused:
+            assert estimate.system_solver == "enumerated"
             with pytest.raises(ValueError, match="system partitions"):
                 srv._refuse_if_large(estimate, "sia", n)
         else:

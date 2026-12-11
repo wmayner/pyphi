@@ -23,7 +23,7 @@ import pandas as pd
 from pyphi import exceptions
 from pyphi import numerics
 from pyphi import utils
-from pyphi.analysis import _check_compute
+from pyphi.analysis import _normalize_compute
 from pyphi.analysis import _run_compute
 from pyphi.analysis import _structure_record
 from pyphi.conf import config
@@ -91,7 +91,7 @@ class SweepResult(Displayable, Serializable):
         )
 
     def to_pandas(self) -> pd.DataFrame:
-        return self.df
+        return self.df.copy()
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         df = self.df
@@ -576,7 +576,7 @@ def sweep(
     # Auto-enumerated axes ("all") may produce dynamically-unreachable
     # (uncomputable) cells; skip and record those. When every axis is given
     # explicitly, an uncomputable cell fails loud.
-    _check_compute(compute)
+    compute = _normalize_compute(compute)
     progress = check_progress_flag(progress)
     states = _axis_values(states, "states")
     subsets = _axis_values(subsets, "subsets")

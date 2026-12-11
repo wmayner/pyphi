@@ -423,6 +423,7 @@ class SubstrateSchema(msgspec.Struct, frozen=True, tag="substrate"):
     cm: bytes
     node_labels: NodeLabelsField
     factors_trimmed: tuple[bool, ...] | None = None
+    parents: tuple[tuple[int, ...], ...] | None = None
 
 
 class SystemSchema(msgspec.Struct, frozen=True, tag="system"):

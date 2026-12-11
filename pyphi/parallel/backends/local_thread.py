@@ -54,6 +54,23 @@ class LocalThreadScheduler:
         snapshot = config_snapshot if config_snapshot is not None else config.snapshot()
 
         from pyphi.parallel import get_num_processes
+        from pyphi.parallel.backends._common import collect_chunk_futures
+        from pyphi.parallel.backends._common import gate_unknown_length
+        from pyphi.parallel.backends._common import run_sequential
+
+        if not _in_worker.get() and not hasattr(items, "__len__"):
+            done, state = gate_unknown_length(
+                fn,
+                items,
+                more_items,
+                reducer=reducer,
+                chunking=chunking,
+                shortcircuit=shortcircuit,
+                map_kwargs=map_kwargs,
+            )
+            if done:
+                return state
+            items, more_items, reducer, chunking = state
 
         materialized = [list(it) for it in (items, *more_items)]
         if not materialized or not materialized[0]:
@@ -73,16 +90,14 @@ class LocalThreadScheduler:
         )
         try:
             if _in_worker.get() or len(materialized[0]) < chunking.sequential_threshold:
-                results: list[Any] = []
-                for args in zip(*materialized, strict=False):
-                    value = fn(*args, **map_kwargs)
-                    results.append(value)
-                    if progress_bar is not None:
-                        progress_bar.update(1)
-                    if shortcircuit.func(value):
-                        shortcircuit.fire(results)
-                        break
-                return reducer(results)
+                return run_sequential(
+                    fn,
+                    materialized,
+                    reducer=reducer,
+                    shortcircuit=shortcircuit,
+                    map_kwargs=map_kwargs,
+                    progress_bar=progress_bar,
+                )
 
             # Group items into chunks so each future carries many items:
             # per-item futures pay dispatch overhead per item and ignore the
@@ -104,9 +119,13 @@ class LocalThreadScheduler:
                 )
             )
 
-            results = []
-            short_circuited = False
             process_chunk = _make_worker_fn(_process_chunk, snapshot)
+
+            def _cancel(futs: list[Any]) -> None:
+                for remaining in futs:
+                    if not remaining.done():
+                        remaining.cancel()
+
             with ThreadPoolExecutor(max_workers=num_workers) as executor:
                 futures = [
                     executor.submit(
@@ -119,41 +138,16 @@ class LocalThreadScheduler:
                     )
                     for chunk in chunks
                 ]
-                # Collect in submission order when the caller asked for
-                # original order or a short-circuit predicate is active. When
-                # short-circuiting, the collected subset is truncated at the
-                # first triggering result, so completion order would make that
-                # subset — and any order-sensitive reduction over it (e.g. tie
-                # resolution among the surviving candidates) — depend on
-                # thread scheduling. Submission order yields the same prefix
-                # as sequential evaluation.
-                iterator: Iterable[Any] = (
-                    futures if ordered or shortcircuit.active else as_completed(futures)
+                results = collect_chunk_futures(
+                    futures,
+                    ordered=ordered,
+                    shortcircuit_active=shortcircuit.active,
+                    shortcircuit_func=shortcircuit.func,
+                    fire_shortcircuit=shortcircuit.fire,
+                    as_completed_fn=as_completed,
+                    cancel_fn=_cancel,
+                    progress_bar=progress_bar,
                 )
-                # A worker exception cancels the pending futures before
-                # propagating; otherwise the executor's shutdown would block
-                # until every orphaned future had run to completion.
-                try:
-                    for fut in iterator:
-                        chunk_results = fut.result()
-                        results.extend(chunk_results)
-                        if progress_bar is not None:
-                            progress_bar.update(len(chunk_results))
-                        for value in chunk_results:
-                            if shortcircuit.func(value):
-                                short_circuited = True
-                                for remaining in futures:
-                                    if not remaining.done():
-                                        remaining.cancel()
-                                shortcircuit.fire(results)
-                                break
-                        if short_circuited:
-                            break
-                except BaseException:
-                    for remaining in futures:
-                        if not remaining.done():
-                            remaining.cancel()
-                    raise
 
             return reducer(results)
         finally:

@@ -32,7 +32,9 @@ from .pandas import records_to_frame
 from .partitions import concise_partition
 
 
-class AcRepertoireIrreducibilityAnalysis(Displayable, cmp.Orderable, ToPandasMixin):
+class AcRepertoireIrreducibilityAnalysis(
+    Displayable, cmp.Orderable, ToPandasMixin, Serializable
+):
     """The irreducibility analysis of an actual cause or effect.
 
     Holds the minimum information partition of a mechanism over a purview and
@@ -258,7 +260,7 @@ def _null_ac_ria(state, direction, mechanism, purview, partition=None, reasons=N
     )
 
 
-class CausalLink(Displayable, cmp.Orderable, ToPandasMixin):
+class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
     """A maximally irreducible actual cause or effect.
 
     These can be compared with the built-in Python comparison operators (``<``,
@@ -473,6 +475,10 @@ class Account(Displayable, Sequence, ToPandasMixin, Serializable):
         if not isinstance(other, Account):
             return NotImplemented
         return self.__class__(self.causal_links + other.causal_links)
+
+    def filter(self, predicate) -> Account:
+        """Return an :class:`Account` keeping only links satisfying ``predicate``."""
+        return self.__class__(link for link in self if predicate(link))
 
     @property
     def irreducible_causes(self):

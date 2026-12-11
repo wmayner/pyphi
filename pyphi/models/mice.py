@@ -30,6 +30,7 @@ from pyphi.exceptions import WrongDirectionError
 from pyphi.models import fmt
 from pyphi.models.explanation import Explanation
 from pyphi.models.explanation import Finding
+from pyphi.serializable import Serializable
 
 from .pandas import ToDictFromExplicitAttrsMixin
 from .pandas import ToPandasMixin
@@ -43,7 +44,11 @@ from . import cmp
 
 # TODO: implement as a subclass of RIA?
 class MaximallyIrreducibleCauseOrEffect(
-    Displayable, cmp.Orderable, ToDictFromExplicitAttrsMixin, ToPandasMixin
+    Displayable,
+    cmp.Orderable,
+    ToDictFromExplicitAttrsMixin,
+    ToPandasMixin,
+    Serializable,
 ):
     """A maximally irreducible cause or effect (MICE).
 

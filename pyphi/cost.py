@@ -87,10 +87,17 @@ runtime deadline.
 SYSTEM_PARTITION_UNITS = 17
 """Approximate mechanism work units per evaluated system partition.
 
-The fig7 system sweep took 5.07 s for 1,061 partitions on tononi-1
-(Intel Xeon Gold 6138). At 286 µs per evaluated mechanism partition on
-that host, the same-hardware ratio is about 17.
+Applies to enumerated / strided system-partition sweeps (systems up to
+``MAX_TABULATED_UNITS``, non-DP schemes, or IIT 3.0). The fig7 system sweep
+took 5.07 s for 1,061 partitions on tononi-1 (Intel Xeon Gold 6138); at
+286 µs per evaluated mechanism partition on that host, the ratio is about 17.
 """
+
+_DP_SIA_UNITS_DIVISOR = 30
+"""Scale factor turning ``3**n`` into mechanism work units for the exact
+Dinkelbach-DP system MIP solver (calibrated against 9-16 unit Ising rings and
+dense substrates: predicts ~7 s at 14 units and ~63 s at 16 units at
+:data:`SECONDS_PER_UNIT`)."""
 
 REPERTOIRE_FACTOR = 4
 """Repertoires concurrently alive during a mechanism-partition sweep."""
@@ -429,6 +436,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     possible_distinctions: int | None
     possible_relations: int | None
     capped: bool
+    system_solver: str | None = None
 
     @property
     def distinction_units(self) -> int | None:
@@ -448,9 +456,17 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
 
     @property
     def system_partition_units(self) -> int | None:
-        """Estimated work units for the system partition sweep."""
+        """Estimated work units for the system partition search.
+
+        When :attr:`system_solver` is ``"dp"``, reflects the exact
+        Dinkelbach-DP solver rather than enumerating all ``B_n(3)``
+        partitions; otherwise bills :data:`SYSTEM_PARTITION_UNITS` per
+        partition.
+        """
         if self.system_partitions is None:
             return None
+        if self.system_solver == "dp":
+            return max(1, (3**self.n_units) // _DP_SIA_UNITS_DIVISOR)
         return system_partition_stride_units(self.system_partitions)
 
     def _qualifier(self) -> str:
@@ -462,6 +478,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             "state_space_size": self.state_space_size,
             "compute": self.compute,
             "system_partitions": self.system_partitions,
+            "system_solver": self.system_solver,
             "specified_state_evaluations": self.specified_state_evaluations,
             "mechanisms": self.mechanisms,
             "purview_evaluations": self.purview_evaluations,
@@ -480,6 +497,8 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         ]
         if self.system_partitions is not None:
             rows.append(Row("System partitions", f"{q} {_fmt(self.system_partitions)}"))
+        if self.system_solver == "dp":
+            rows.append(Row("System solver", "exact DP (no enumeration)"))
         if self.specified_state_evaluations is not None:
             rows.append(
                 Row(
@@ -614,10 +633,12 @@ def estimate_analysis(
             "is whatever the callable does; estimate the computation it runs "
             "('sia', 'ces' or 'distinctions') instead"
         )
+    if compute == "full":
+        compute = None
     if compute not in (None, "sia", "ces", "distinctions"):
         raise ValueError(
             f"unknown compute: {compute!r}; expected 'sia', 'ces', "
-            "'distinctions', or None for the full analysis"
+            "'distinctions', 'full', or None for the full analysis"
         )
     if state is not None and len(state) != substrate.size:
         raise ValueError(
@@ -790,6 +811,12 @@ def _estimate_analysis(
                 else:
                     capped = True
 
+    system_solver: str | None = None
+    if counts_system_partitions:
+        from pyphi.formalism.iit4._system_mip import config_uses_dp
+
+        system_solver = "dp" if config_uses_dp(m) else "enumerated"
+
     return AnalysisEstimate(
         n_units=m,
         state_space_size=state_space_size,
@@ -803,6 +830,7 @@ def _estimate_analysis(
         possible_distinctions=possible_distinctions,
         possible_relations=possible_relations,
         capped=capped,
+        system_solver=system_solver,
     )
 
 

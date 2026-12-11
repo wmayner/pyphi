@@ -196,9 +196,10 @@ def _dbn_factors(
     n = substrate.size
     cm = np.asarray(ftpm.infer_cm(), dtype=int)
     for i in range(n):
-        parents = [a for a in range(n) if cm[a, i]]
-        index = tuple(slice(None) if a in parents else 0 for a in range(n))
-        table = np.asarray(ftpm.factor(i))[index]
+        unit_parents = ftpm.parents(i)
+        parents = [a for a in unit_parents if cm[a, i]]
+        index = tuple(slice(None) if a in parents else 0 for a in unit_parents)
+        table = np.asarray(ftpm.compact_factor(i))[index]
         yield labels[i], [labels[a] for a in parents], table
 
 

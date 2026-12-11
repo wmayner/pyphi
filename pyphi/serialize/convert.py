@@ -1247,10 +1247,24 @@ def _register_substrate() -> None:
     from pyphi.substrate import Substrate
 
     def _encode_substrate(s: Substrate) -> schema.SubstrateSchema:
-        encoded = [_encode_factor(f) for f in s.factored_tpm.factors]
+        ftpm = s.factored_tpm
+        if ftpm.n_nodes >= 64:
+            # Full-rank views exceed NumPy's 64-axis limit; store compact
+            # parent-indexed tables alongside each unit's parent indices.
+            return schema.SubstrateSchema(
+                factors=tuple(
+                    arrays.array_to_bytes(ftpm.compact_factor(i))
+                    for i in range(ftpm.n_nodes)
+                ),
+                state_space=tuple(tuple(labels) for labels in ftpm.state_space),
+                cm=arrays.array_to_bytes(np.asarray(s.cm)),
+                node_labels=_enc_labels(s.node_labels),
+                parents=tuple(ftpm.parents(i) for i in range(ftpm.n_nodes)),
+            )
+        encoded = [_encode_factor(f) for f in ftpm.factors]
         return schema.SubstrateSchema(
             factors=tuple(data for data, _ in encoded),
-            state_space=tuple(tuple(labels) for labels in s.factored_tpm.state_space),
+            state_space=tuple(tuple(labels) for labels in ftpm.state_space),
             cm=arrays.array_to_bytes(np.asarray(s.cm)),
             node_labels=_enc_labels(s.node_labels),
             factors_trimmed=tuple(trimmed for _, trimmed in encoded),
@@ -1259,18 +1273,27 @@ def _register_substrate() -> None:
     _ENCODERS[Substrate] = _encode_substrate
 
     def _decode_substrate(s: schema.SubstrateSchema) -> Substrate:
-        trimmed = s.factors_trimmed or (False,) * len(s.factors)
         labels = _dec_labels(s.node_labels)
-        factored = FactoredTPM(
-            factors=tuple(
-                _decode_factor(f, t) for f, t in zip(s.factors, trimmed, strict=True)
-            ),
-            state_space=s.state_space,
-            # Substrate construction stamps its labels onto the TPM so its
-            # repr shows node names; mirror that here (from_factored leaves
-            # the TPM's own labels untouched).
-            node_labels=None if labels is None else tuple(labels),
-        )
+        label_tuple = None if labels is None else tuple(labels)
+        if s.parents is not None:
+            factored = FactoredTPM.from_factors(
+                factors=tuple(arrays.bytes_to_array(f) for f in s.factors),
+                parents=s.parents,
+                state_space=s.state_space,
+                node_labels=label_tuple,
+            )
+        else:
+            trimmed = s.factors_trimmed or (False,) * len(s.factors)
+            factored = FactoredTPM(
+                factors=tuple(
+                    _decode_factor(f, t) for f, t in zip(s.factors, trimmed, strict=True)
+                ),
+                state_space=s.state_space,
+                # Substrate construction stamps its labels onto the TPM so its
+                # repr shows node names; mirror that here (from_factored leaves
+                # the TPM's own labels untouched).
+                node_labels=label_tuple,
+            )
         return Substrate.from_factored(
             factored,
             cm=arrays.bytes_to_array(s.cm),

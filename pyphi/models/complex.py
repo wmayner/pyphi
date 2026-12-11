@@ -227,6 +227,22 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         margin = self.exclusion_margin
         return margin is not None and numerics.is_zero(margin)
 
+    def explain(self) -> Any:
+        """Explain this complex's SIA together with its exclusion context."""
+        from dataclasses import replace
+
+        from .explanation import Finding
+
+        base = self.sia.explain()
+        extra = [
+            Finding("is_maximal", "Maximal complex", self.is_maximal),
+            Finding("n_excluded", "Excluded overlapping rivals", len(self.excluded)),
+        ]
+        margin = self.exclusion_margin
+        if margin is not None:
+            extra.append(Finding("exclusion_margin", "Exclusion margin", margin))
+        return replace(base, findings=(*base.findings, *extra))
+
     def _pandas_record(self) -> dict[str, Any]:
         # ``node_indices`` is the micro footprint; for a grain-search complex,
         # ``subset`` holds indices of the macro system's units.

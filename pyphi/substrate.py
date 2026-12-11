@@ -77,7 +77,7 @@ def _state_index(value: Any, labels: tuple[Any, ...], unit: int) -> int:
     ):
         return int(value)
     raise ValueError(
-        f"state[{unit}] = {value!r} is not in state_space[{unit}]; "
+        f"Invalid state: state[{unit}] = {value!r} is not in state_space[{unit}]; "
         f"unit {unit} has state labels {labels!r}"
     )
 
@@ -111,6 +111,22 @@ def _has_multivalued_unit(state_space: StateSpace) -> bool:
     if state_space and all(not isinstance(labels, tuple) for labels in state_space):
         return len(state_space) != 2  # one flat alphabet applied to every unit
     return any(len(labels) != 2 for labels in state_space)
+
+
+def _alphabet_to_state_space(alphabet: int | Sequence[int]) -> StateSpace:
+    """Translate the ``alphabet=`` shortcut to an integer ``state_space``."""
+    per_unit = isinstance(alphabet, Sequence)
+    sizes = alphabet if per_unit else (alphabet,)
+    if not all(isinstance(k, (int, np.integer)) and k >= 2 for k in sizes):
+        raise ValueError(
+            "alphabet must be an integer >= 2, or one such integer per "
+            f"unit; got {alphabet!r}"
+        )
+    return (
+        tuple(tuple(range(k)) for k in sizes)
+        if per_unit
+        else tuple(range(int(alphabet)))
+    )
 
 
 def _reject_unknown_options(caller: str, method: Any, options: dict[str, Any]) -> None:
@@ -204,18 +220,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
         # Translate the alphabet= shortcut to an integer state_space.
         if alphabet is not None:
-            per_unit = isinstance(alphabet, Sequence)
-            sizes = alphabet if per_unit else (alphabet,)
-            if not all(isinstance(k, (int, np.integer)) and k >= 2 for k in sizes):
-                raise ValueError(
-                    "alphabet must be an integer >= 2, or one such integer per "
-                    f"unit; got {alphabet!r}"
-                )
-            state_space = (
-                tuple(tuple(range(k)) for k in sizes)
-                if per_unit
-                else tuple(range(alphabet))
-            )
+            state_space = _alphabet_to_state_space(alphabet)
 
         if isinstance(tpm, FactoredTPM):
             marginals = tpm
@@ -417,6 +422,43 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         """Construct a Substrate from an existing FactoredTPM."""
         return cls(factored, cm=cm, node_labels=node_labels)
 
+    @classmethod
+    def from_factors(
+        cls,
+        factors: Sequence[ArrayLike],
+        parents: Sequence[Sequence[int]],
+        *,
+        cm: ArrayLike | None = None,
+        state_space: StateSpace = None,
+        alphabet: int | Sequence[int] | None = None,
+        node_labels: Sequence[str] | NodeLabels | None = None,
+    ) -> Substrate:
+        """Construct a Substrate directly from per-unit tables over their parents.
+
+        This is the direct constructor for sparse substrates: memory and
+        construction time scale with each unit's in-degree rather than ``2**N``,
+        with no limit on the number of units. When ``cm`` is omitted,
+        connectivity is derived from ``parents``.
+
+        Parameters
+        ----------
+        factors : Sequence[ArrayLike]
+            One table per unit, of shape ``(*(a_p for p in parents[i]), a_i)``.
+        parents : Sequence[Sequence[int]]
+            For each unit, the distinct units its table is indexed by.
+        cm : ArrayLike, optional
+            Explicit connectivity matrix. Defaults to the adjacency matrix
+            declared by ``parents``.
+        state_space, alphabet, node_labels : optional
+            As for :class:`Substrate`.
+        """
+        if alphabet is not None and state_space is not None:
+            raise ValueError("Pass alphabet= or state_space=, not both")
+        if alphabet is not None:
+            state_space = _alphabet_to_state_space(alphabet)
+        factored = FactoredTPM.from_factors(factors, parents, state_space=state_space)
+        return cls(factored, cm=cm, node_labels=node_labels)
+
     def state_from_indices(self, indices: Sequence[int]) -> tuple[int, ...]:
         """Return a validated positional state for System, analyze or a trajectory.
 
@@ -457,31 +499,30 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     def _fingerprint(self) -> bytes:
         """blake2b-256 digest of the full label-free substrate math identity.
 
-        Covers exactly what :meth:`__eq__` compares: alphabet sizes, the factor
-        array bytes (``+ 0.0`` folds ``-0.0`` like ``FactoredTPM.__hash__``), and
-        the connectivity. Excludes ``node_labels`` / ``state_space`` labels.
+        Covers exactly what :meth:`__eq__` compares: alphabet sizes, each
+        unit's essential parents and reduced factor bytes (``+ 0.0`` folds
+        ``-0.0``), and the connectivity. Excludes ``node_labels`` /
+        ``state_space`` labels. Uses compact parent-indexed factors so it
+        scales past NumPy's 64-axis limit.
         """
         ftpm = self._factored_tpm
         h = hashlib.blake2b(digest_size=32)
         h.update(repr(ftpm.alphabet_sizes).encode())
-        for i in range(ftpm.n_nodes):
-            factor = ftpm.factor(i)
-            # A factor's size-1 axes encode which units the node depends on;
-            # tobytes() alone is shape-free and would collide substrates with
-            # identical flat values but different dependence structure.
-            h.update(repr(factor.shape).encode())
-            h.update((factor + 0.0).tobytes())
+        ess_parents, reduced = ftpm._essential_factors()
+        h.update(repr(ess_parents).encode())
+        for table in reduced:
+            h.update(np.ascontiguousarray(table + 0.0).tobytes())
         h.update(self._cm_fingerprint)
         return h.digest()
 
     def _build_cm(self, cm: ArrayLike | None) -> tuple[ConnectivityMatrix, int]:
-        """Convert the passed CM to the proper format, or construct the
-        unitary CM if none was provided.
+        """Convert the passed CM to the proper format, or derive it from the
+        TPM's declared parents (all-ones for dense TPMs, sparse for factored
+        TPMs that declare fewer parents).
         """
         cm_array: ConnectivityMatrix
         if cm is None:
-            # Assume all are connected.
-            cm_array = np.ones((self.size, self.size), dtype=int)
+            cm_array = self._factored_tpm.parents_cm()
         else:
             array = np.asarray(cm)
             if array.dtype.kind not in "biuf" or not np.all((array == 0) | (array == 1)):
@@ -1027,6 +1068,33 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         cm[list(frozen), :] = 0
         return type(self).from_factored(
             self.factored_tpm.condition(frozen), cm=cm, node_labels=self.node_labels
+        )
+
+    def simulate(
+        self,
+        initial_state: Sequence[Any] | None = None,
+        timesteps: int | None = 100,
+        clamp: Iterable[Mapping[int | str, Any]] | Mapping[int | str, Any] | None = None,
+        *,
+        rng: np.random.Generator | None = None,
+        seed: int | None = None,
+    ) -> list[tuple[int, ...]]:
+        """Simulate a state trajectory directly from this substrate's dynamics.
+
+        Delegates to :func:`pyphi.dynamics.simulate`, sampling each step in
+        ``O(N)`` from the factored TPM without materializing the joint TPM.
+        ``initial_state`` and ``clamp`` accept unit labels and state labels;
+        returned states are positional index tuples.
+        """
+        from pyphi.dynamics import simulate
+
+        return simulate(
+            self,
+            initial_state=initial_state,
+            timesteps=timesteps,
+            clamp=clamp,
+            rng=rng,
+            seed=seed,
         )
 
 

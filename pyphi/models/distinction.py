@@ -19,6 +19,7 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display.mixin import FULL
 from pyphi.display.numbers import format_value
+from pyphi.serializable import Serializable
 
 from . import cmp
 from .diff import ResultDiff
@@ -42,7 +43,12 @@ _distinction_attributes = [
 
 
 class Distinction(
-    Frozen, Displayable, cmp.OrderableByPhi, ToDictFromExplicitAttrsMixin, ToPandasMixin
+    Frozen,
+    Displayable,
+    cmp.OrderableByPhi,
+    ToDictFromExplicitAttrsMixin,
+    ToPandasMixin,
+    Serializable,
 ):
     """The maximally irreducible cause and effect specified by a mechanism.
 

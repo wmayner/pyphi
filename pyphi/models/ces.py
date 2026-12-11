@@ -664,6 +664,25 @@ class CauseEffectStructure(
 
         return relabel_ces(self, mapping, node_labels=node_labels)
 
+    def explain(self) -> Any:
+        """Explain the underlying SIA together with this structure's φ totals."""
+        from dataclasses import replace
+
+        from pyphi.relations import NullRelations
+
+        from .explanation import Finding
+
+        system = self.sia.explain()
+        findings = [
+            Finding("sum_phi_d", "Sum of distinction φ", self.distinctions.sum_phi())
+        ]
+        if not isinstance(self.relations, NullRelations):
+            findings.append(
+                Finding("sum_phi_r", "Sum of relation φ", self.relations.sum_phi())
+            )
+            findings.append(Finding("big_phi", "Structure Φ", self.big_phi))
+        return replace(system, findings=(*system.findings, *findings))
+
     def _changes(self, other) -> tuple[Change, ...]:
         from pyphi import numerics
 

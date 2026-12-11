@@ -246,6 +246,35 @@ def _require_registered_measure(field_name: str, value: Any) -> None:
     _require_registered(f"formalism.iit.{field_name}", value, known, "measure")
 
 
+def measure_role_error(
+    field_name: str,
+    measure: str,
+    version: str,
+    accepted: frozenset[str],
+) -> str:
+    """Build the diagnostic when a measure belongs to a formalism but not to
+    the requested role (mechanism vs system). Shared by the config constraint
+    layer and the IIT 4.0 runtime check."""
+    role = "mechanism" if field_name == "mechanism_phi_measure" else "system"
+    reason = (
+        " It is defined for systems only: its minimum with the "
+        "intrinsic differentiation is the intrinsic-information "
+        "requirement on φₛ (Mayner et al. 2026, Eq. 23), which has no "
+        "counterpart for a mechanism over a purview, and it remains "
+        "valid as formalism.iit.system_phi_measure and "
+        "formalism.iit.specification_measure."
+        if measure == "INTRINSIC_INFORMATION" and role == "mechanism"
+        else ""
+    )
+    return (
+        f"formalism.iit.{field_name}={measure!r} is not a {role} "
+        f"measure under formalism.iit.version={version!r}.{reason} "
+        f"Compatible {role} measures for this version: "
+        f"{sorted(accepted)}. Fix: set formalism.iit.{field_name} to "
+        f"one of those."
+    )
+
+
 def _phi_measure_violation(
     field_name: str,
     measure: str,
@@ -282,24 +311,7 @@ def _phi_measure_violation(
         If ``measure`` is not a registered measure at all.
     """
     if measure in compatible:
-        role = "mechanism" if field_name == "mechanism_phi_measure" else "system"
-        reason = (
-            " It is defined for systems only: its minimum with the "
-            "intrinsic differentiation is the intrinsic-information "
-            "requirement on φₛ (Mayner et al. 2026, Eq. 23), which has no "
-            "counterpart for a mechanism over a purview, and it remains "
-            "valid as formalism.iit.system_phi_measure and "
-            "formalism.iit.specification_measure."
-            if measure == "INTRINSIC_INFORMATION" and role == "mechanism"
-            else ""
-        )
-        return (
-            f"formalism.iit.{field_name}={measure!r} is not a {role} "
-            f"measure under formalism.iit.version={version!r}.{reason} "
-            f"Compatible {role} measures for this version: "
-            f"{sorted(accepted)}. Fix: set formalism.iit.{field_name} to "
-            f"one of those."
-        )
+        return measure_role_error(field_name, measure, version, accepted)
     _require_registered_measure(field_name, measure)
     return (
         f"formalism.iit.{field_name}={measure!r} is not compatible "

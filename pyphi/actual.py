@@ -499,12 +499,17 @@ class Transition(Serializable):
     noise_background: bool = False
 
     def __post_init__(self) -> None:
+        from .substrate import _coerce_state_to_indices
+
         unpartitioned = self.partition is None
-        validate.state_length(self.before_state, self.substrate.size)
-        validate.state_length(self.after_state, self.substrate.size)
-        alphabet_sizes = self.substrate.factored_tpm.alphabet_sizes
-        validate.node_states(self.before_state, alphabet_sizes)
-        validate.node_states(self.after_state, alphabet_sizes)
+        before = tuple(
+            _coerce_state_to_indices(self.before_state, self.substrate.state_space)
+        )
+        after = tuple(
+            _coerce_state_to_indices(self.after_state, self.substrate.state_space)
+        )
+        object.__setattr__(self, "before_state", before)
+        object.__setattr__(self, "after_state", after)
         coerce = self.substrate.node_labels.coerce_to_indices
         object.__setattr__(self, "cause_indices", coerce(self.cause_indices))
         object.__setattr__(self, "effect_indices", coerce(self.effect_indices))

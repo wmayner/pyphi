@@ -523,3 +523,34 @@ def test_mean_dynamics_rejects_per_step_clamps_and_dataframes():
         mean_dynamics(tpm, repetitions=1, timesteps=2, seed=0, clamp=[{}, {}])
     with pytest.raises(TypeError, match="DataFrame"):
         mean_dynamics(_ternary_frame([[1.0, 0.0, 0.0]] * 3), repetitions=1, seed=0)
+
+
+def test_dynamics_accepts_substrate_and_factored_tpm():
+    """simulate, most_probable_next_state, settle, and mean_dynamics accept
+    Substrate and FactoredTPM directly, matching joint_tpm() bit-for-bit."""
+    import pyphi
+    from pyphi.dynamics import most_probable_next_state
+    from pyphi.dynamics import settle
+
+    sub = pyphi.examples.basic_substrate()
+    expected = simulate(sub.joint_tpm(), (1, 0, 0), timesteps=25, seed=11)
+    assert simulate(sub, (1, 0, 0), timesteps=25, seed=11) == expected
+    assert simulate(sub.tpm, (1, 0, 0), timesteps=25, seed=11) == expected
+    assert sub.simulate((1, 0, 0), timesteps=25, seed=11) == expected
+
+    # Custom state labels and label-keyed clamps on a Substrate.
+    labeled = pyphi.Substrate(
+        np.array([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]),
+        node_labels=("A", "B"),
+        state_space=("off", "on"),
+    )
+    assert labeled.simulate(("off", "off"), timesteps=4, clamp={"A": "on"}, seed=0) == [
+        (1, 0),
+        (1, 1),
+        (1, 1),
+        (1, 1),
+    ]
+    assert most_probable_next_state(labeled, ("on", "off")) == (0, 1)
+    assert settle(labeled, ("off", "off"), clamp={"A": "on"}) == [(1, 0), (1, 1)]
+    assert mean_dynamics(labeled, repetitions=2, timesteps=3, seed=0).shape == (3, 2)
+    assert number_of_units(labeled) == 2 and number_of_units(labeled.tpm) == 2

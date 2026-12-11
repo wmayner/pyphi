@@ -155,23 +155,25 @@ def _resolve_unit_functions(
     return [UNIT_FUNCTIONS[f] if isinstance(f, str) else f for f in unit_functions_list]
 
 
-def _build_factored_marginals(
+def _build_factored_tpm(
     resolved_funcs: Sequence[Callable],
     weights: NDArray[Any],
     cm: NDArray[np.int_],
     kwargs: Mapping[str, Any],
-) -> list[NDArray[np.float64]]:
+) -> Any:
     """Evaluate each unit over only its connected parent states.
 
-    Produces one ``(*shape, 2)`` marginal factor per unit where non-parent
-    axes have size 1, avoiding the ``O(N * 2**N)`` dense TPM construction
-    when ``cm`` is sparse.
+    Produces a compact :class:`~pyphi.core.tpm.factored.FactoredTPM` indexed
+    only by each unit's parents, avoiding both the ``O(N * 2**N)`` dense TPM
+    construction and NumPy's 64-axis limit when ``cm`` is sparse.
     """
+    from pyphi.core.tpm.factored import FactoredTPM
+
     n = len(resolved_funcs)
-    marginals: list[NDArray[np.float64]] = []
+    tables: list[NDArray[np.float64]] = []
+    parents_list: list[tuple[int, ...]] = []
     for element, unit_func in enumerate(resolved_funcs):
         parents = tuple(int(i) for i in np.nonzero(cm[:, element])[0])
-        parent_set = set(parents)
         d = len(parents)
         p_on = np.empty((2,) * d, dtype=np.float64)
         state = [0] * n
@@ -180,9 +182,9 @@ def _build_factored_marginals(
             for k, p_idx in enumerate(parents):
                 state[p_idx] = p_state[k]
             p_on[p_state] = float(unit_func(element, weights, tuple(state), **kwargs))
-        shape = [2 if i in parent_set else 1 for i in range(n)] + [2]
-        marginals.append(np.stack((1.0 - p_on, p_on), axis=-1).reshape(shape))
-    return marginals
+        tables.append(np.stack((1.0 - p_on, p_on), axis=-1))
+        parents_list.append(parents)
+    return FactoredTPM.from_factors(tables, parents_list)
 
 
 def build_tpm(
@@ -284,8 +286,8 @@ def build_substrate(
         for j, f in enumerate(resolved_funcs)
     )
     if is_sparse and all_local:
-        marginals = _build_factored_marginals(resolved_funcs, weights, cm, kwargs)
-        return Substrate(marginals=marginals, cm=cm, node_labels=node_labels)
+        factored = _build_factored_tpm(resolved_funcs, weights, cm, kwargs)
+        return Substrate.from_factored(factored, cm=cm, node_labels=node_labels)
     tpm = build_tpm(resolved_funcs, weights, **kwargs)
     return Substrate(tpm, cm=cm, node_labels=node_labels)
 
@@ -515,8 +517,8 @@ def create_substrate(
     weight_matrix = cm.astype(float)
     is_sparse = any(int(cm[:, j].sum()) < n for j in range(n))
     if is_sparse and all(_spec_uses_only_builtins(spec) for spec in specs):
-        marginals = _build_factored_marginals(functions, weight_matrix, cm, {})
-        return Substrate(marginals=marginals, cm=cm, node_labels=labels)
+        factored = _build_factored_tpm(functions, weight_matrix, cm, {})
+        return Substrate.from_factored(factored, cm=cm, node_labels=labels)
     tpm = build_tpm(functions, weight_matrix)
     return Substrate(tpm, cm=cm, node_labels=labels)
 

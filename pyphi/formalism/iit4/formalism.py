@@ -270,17 +270,10 @@ def _check_mechanism_measure(formalism: Any, name: str) -> None:
         return
     if not config.infrastructure.validate_config:
         return
+    from pyphi.conf.constraints import measure_role_error
+
     raise ConfigurationError(
-        f"formalism.iit.mechanism_phi_measure={name!r} is not a mechanism "
-        f"measure under formalism {formalism.name!r}. It is defined for "
-        f"systems only: the minimum with the intrinsic differentiation "
-        f"that it takes is the intrinsic-information requirement on φₛ "
-        f"(Mayner et al. 2026, Eq. 23), which has no counterpart for a "
-        f"mechanism over a purview. Compatible mechanism measures for this "
-        f"formalism: {sorted(compatible)}. Fix: set "
-        f"formalism.iit.mechanism_phi_measure to one of those; {name!r} "
-        f"remains valid as formalism.iit.system_phi_measure and "
-        f"formalism.iit.specification_measure."
+        measure_role_error("mechanism_phi_measure", name, formalism.name, compatible)
     )
 
 

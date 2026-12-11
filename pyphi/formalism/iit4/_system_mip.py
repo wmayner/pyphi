@@ -154,6 +154,40 @@ def applicable(
     return n_units <= MAX_TABULATED_UNITS or strategy[0] == "NORMALIZED_PHI"
 
 
+def config_uses_dp(n_units: int) -> bool:
+    """Whether the active configuration routes an ``n_units`` plain system
+    to the exact Dinkelbach-DP solver rather than enumerating partitions.
+
+    Used by :mod:`pyphi.cost` and the MCP workload guard without needing to
+    construct a :class:`~pyphi.system.System`. Shares its eligibility checks
+    with :func:`applicable`.
+    """
+    from pyphi.measures.distribution import composite_measures
+    from pyphi.measures.distribution import state_aware_measures
+
+    iit = config.formalism.iit
+    if not (
+        iit.version.startswith("IIT_4_0")
+        and MAX_TABULATED_UNITS < n_units <= MAX_STREAMED_UNITS
+        and _kernels.enabled()
+        and iit.system_partition_scheme == "DIRECTED_SET_PARTITION"
+        and system_partition_types.get("DIRECTED_SET_PARTITION")
+        is directed_set_partitions
+    ):
+        return False
+    name = iit.system_phi_measure
+    measure = composite_measures.get(name) or state_aware_measures.get(name)
+    partition_measure = getattr(measure, "partition_measure", None)
+    if (partition_measure or measure) is not generalized_intrinsic_difference:
+        return False
+    strategy = _strategy_components(iit.sia_tie_resolution)
+    return (
+        bool(strategy)
+        and set(strategy) <= _SUPPORTED_STRATEGIES
+        and strategy[0] == "NORMALIZED_PHI"
+    )
+
+
 # ---- enumeration ----
 
 

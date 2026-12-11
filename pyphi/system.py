@@ -564,6 +564,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         for name in (
             "_typed_tpm",
             "_cause_marginals",
+            "_proper_cause_marginals",
             "effect_marginal",
             "proper_effect_marginal",
         ):
@@ -609,6 +610,11 @@ class System(Displayable, ToPandasMixin, Serializable):
     @cached_property
     def _cause_marginals(self) -> dict[str, CauseMarginals]:
         """Per-convention cause factors, computed on demand."""
+        return {}
+
+    @cached_property
+    def _proper_cause_marginals(self) -> dict[str, FactoredTPM]:
+        """Per-convention restricted cause TPMs, computed on demand."""
         return {}
 
     @property
@@ -668,11 +674,29 @@ class System(Displayable, ToPandasMixin, Serializable):
         :attr:`proper_cause_marginal`.
         """
         factored = self.effect_marginal
-        return FactoredTPM(
-            factors=[
-                self._restrict_to_system_inputs(factored.factor(i))
-                for i in self.node_indices
-            ],
+        system = set(self.node_indices)
+        position = {node: slot for slot, node in enumerate(self.node_indices)}
+        tables = []
+        parents = []
+        for i in self.node_indices:
+            table = factored.compact_factor(i)
+            unit_parents = factored.parents(i)
+            # Non-system axes left free (neither in the system nor external,
+            # as under noise_background) are marginalized uniformly; conditioned
+            # background units were already dropped from ``parents``.
+            free = tuple(axis for axis, p in enumerate(unit_parents) if p not in system)
+            if free:
+                table = table.mean(axis=free)
+            tables.append(table)
+            parents.append(tuple(position[p] for p in unit_parents if p in system))
+        return FactoredTPM.from_factors(
+            tables,
+            parents,
+            state_space=(
+                tuple(self.substrate.state_space[i] for i in self.node_indices)
+                if self.node_indices
+                else None
+            ),
             node_labels=self._unit_labels(),
         )
 
@@ -708,14 +732,22 @@ class System(Displayable, ToPandasMixin, Serializable):
         Substrate units neither in the system nor external are marginalized
         uniformly (the noise-background convention).
         """
-        marginals = self.cause_marginal
-        return FactoredTPM(
-            factors=[
-                self._restrict_to_system_inputs(marginals.factor(i))
-                for i in self.node_indices
-            ],
-            node_labels=self._unit_labels(),
-        )
+        convention = self._resolved_background_conditioning()
+        if convention not in self._proper_cause_marginals:
+            marginals = self.cause_marginal
+            self._proper_cause_marginals[convention] = FactoredTPM(
+                factors=[
+                    self._restrict_to_system_inputs(marginals.factor(i))
+                    for i in self.node_indices
+                ],
+                state_space=(
+                    tuple(self.substrate.state_space[i] for i in self.node_indices)
+                    if self.node_indices
+                    else None
+                ),
+                node_labels=self._unit_labels(),
+            )
+        return self._proper_cause_marginals[convention]
 
     @cached_property
     def cm(self) -> Any:

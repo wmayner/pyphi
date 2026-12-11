@@ -170,7 +170,7 @@ class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
         return Displayable._repr_html_(self)
 
 
-class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
+class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, frozenset):
     """A set of relation faces forming the relation among a set of distinctions.
 
     Ordering compares φ (via :class:`~pyphi.models.cmp.OrderableByPhi`);
@@ -1049,6 +1049,10 @@ class ConcreteRelations(frozenset, Relations):
 
     def _num_relations(self):
         return len(self)
+
+    def filter(self, predicate) -> ConcreteRelations:
+        """Return relations satisfying ``predicate``."""
+        return self.__class__(relation for relation in self if predicate(relation))
 
     # frozenset.__repr__ and __str__ take priority over Displayable in the MRO;
     # delegate explicitly so the unified display card is used instead.

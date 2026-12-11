@@ -697,3 +697,30 @@ def test_substrate_equality_and_hash_ignore_nonessential_parents():
     )
     assert compact != different
     assert dense != different
+
+
+def test_substrate_from_factors_auto_cm_and_large_sparse_operations():
+    """Substrate.from_factors derives sparse cm from parents, preserves
+    sparsity on FactoredTPM input, and supports 70+ units end-to-end."""
+    from pyphi.substrate_generator import build_substrate
+
+    n = 70
+    t = np.array([[[0.9, 0.1], [0.5, 0.5]], [[0.5, 0.5], [0.1, 0.9]]])
+    parents = [((i - 1) % n, (i + 1) % n) for i in range(n)]
+    sub = Substrate.from_factors([t] * n, parents)
+    assert sub.size == n
+    assert int(sub.cm.sum()) == 2 * n
+    assert Substrate(sub.tpm).cm.tolist() == sub.cm.tolist()
+
+    # Fingerprint, serialization, DBN export, generator, and simulation all
+    # scale past NumPy's 64-axis full-rank limit.
+    restored = pyphi.serialize.loads(pyphi.serialize.dumps(sub))
+    assert restored == sub
+    assert restored._fingerprint == sub._fingerprint
+    dbn = sub.to_dbn_dict()
+    assert len(dbn["edges"]) == 2 * n
+
+    generated = build_substrate("ising", sub.cm, temperature=0.5)
+    assert generated.size == n
+    traj = generated.simulate((0,) * n, timesteps=10, seed=0)
+    assert len(traj) == 10 and len(traj[0]) == n

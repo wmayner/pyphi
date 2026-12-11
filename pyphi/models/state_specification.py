@@ -29,6 +29,7 @@ from pyphi.display import Section
 from pyphi.display import tone_of
 from pyphi.measures.distribution import DistanceResult
 from pyphi.registry import Registry
+from pyphi.serializable import Serializable
 
 from . import cmp
 from .frozen import set_fields
@@ -80,7 +81,7 @@ class UnitState(Displayable, ToPandasMixin):
 
 
 @dataclass(init=False, eq=False, repr=False)
-class StateSpecification(Displayable, ToDictMixin, ToPandasMixin):
+class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
     """The state of a purview that a mechanism or system maximally specifies
     in one direction, together with its intrinsic specification.
 
@@ -345,7 +346,7 @@ def normalization_factor(partition: _PartitionBase | None) -> int | float | None
 
 
 @dataclass(frozen=True, repr=False)
-class SystemStateSpecification(Displayable, ToDictMixin, ToPandasMixin):
+class SystemStateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
     """A pair of cause/effect ``StateSpecification`` instances.
 
     Used at the system level (IIT 4.0 ``SIA`` and ``CauseEffectStructure``) to

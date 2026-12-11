@@ -30,12 +30,10 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import system_phi_label
 from pyphi.display.numbers import format_value
-from pyphi.labels import _is_sequence
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.diff import Change
 from pyphi.models.diff import ResultDiff
 from pyphi.models.explanation import Explanation
-from pyphi.models.explanation import Finding
 from pyphi.relations import NullRelations
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
@@ -114,16 +112,7 @@ class Analysis(Displayable, Serializable):
 
     def explain(self) -> Explanation:
         """Explain the system result and report its structure's contributions."""
-        system = self.sia.explain()
-        findings = [
-            Finding("sum_phi_d", "Sum of distinction φ", self.distinctions.sum_phi())
-        ]
-        if self.formalism != "IIT_3_0":
-            findings.append(
-                Finding("sum_phi_r", "Sum of relation φ", self.relations.sum_phi())
-            )
-            findings.append(Finding("big_phi", "Structure Φ", self.big_phi))
-        return replace(system, findings=(*system.findings, *findings))
+        return self.ces.explain()
 
     def diff(self, other: Analysis) -> ResultDiff:
         """Compare system integration and structural changes from this result to another.
@@ -264,7 +253,13 @@ def _structure_record(sia: Any, ces: CauseEffectStructure) -> dict[str, Any]:
     }
 
 
-_COMPUTE_NAMES = ("sia", "ces", "distinctions")
+_COMPUTE_NAMES = ("sia", "ces", "distinctions", "full")
+
+
+def _normalize_compute(compute: Any) -> Any:
+    """Validate ``compute`` and normalize ``"full"`` to ``None``."""
+    _check_compute(compute)
+    return None if compute == "full" else compute
 
 
 def _check_compute(compute: Any) -> None:
@@ -274,13 +269,13 @@ def _check_compute(compute: Any) -> None:
         return
     raise ValueError(
         f"unknown compute: {compute!r}; expected 'sia', 'ces', 'distinctions', "
-        "a callable, or None for the full Analysis bundle"
+        "'full', a callable, or None for the full Analysis bundle"
     )
 
 
 def _run_compute(system: System, compute: Any) -> Any:
     """Compute what ``compute`` selects for ``system``; see :func:`analyze`."""
-    _check_compute(compute)
+    compute = _normalize_compute(compute)
     if callable(compute):
         return compute(system)
     if compute == "sia":
@@ -380,7 +375,7 @@ def analyze(
     from pyphi.conf._helpers import parallel_overrides
 
     formalism = presets.canonical(formalism)
-    _check_compute(compute)
+    compute = _normalize_compute(compute)
 
     bounds: Any = None
     if grains is not None and grains is not False:
@@ -413,17 +408,6 @@ def analyze(
         if bounds is not None:
             from pyphi.macro.search import complexes as grain_complexes
 
-            # Macro kernels consume positional binary states, including each
-            # observation of a multi-step history.
-            if _is_sequence(state) and not isinstance(state, (bytes, Mapping)):
-                entries = state if isinstance(state, tuple) else tuple(state)
-                if entries and _is_sequence(entries[0]):
-                    state = tuple(
-                        _coerce_state_to_indices(entry, substrate.state_space)
-                        for entry in entries
-                    )
-                elif entries:
-                    state = _coerce_state_to_indices(entries, substrate.state_space)
             return grain_complexes(
                 substrate, state, bounds=bounds, parallel=parallel, progress=progress
             )
@@ -522,7 +506,7 @@ def analyze_trajectory(
     from pyphi.sweeps import _run_cells_sequential
     from pyphi.sweeps import _Skipped
 
-    _check_compute(compute)
+    compute = _normalize_compute(compute)
     if unreachable not in ("raise", "skip"):
         raise ValueError("unreachable must be 'raise' or 'skip'")
     progress = check_progress_flag(progress)
