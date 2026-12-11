@@ -59,9 +59,11 @@ return different numbers without an error.
 - **Orders-of-magnitude exact speedups across the stack** (zero approximation;
   fast IIT 4.0 kernels re-evaluate selected partitions through the reference
   `evaluate_partition` with automatic fallback):
-  - *Per-unit factor tables & streamed exact pruning:* 6-unit SIA drops from
-    35.5 s to 128 ms (17–44 ms cached), 7-unit from 5.15 min to 298 ms, and
-    10-unit SIA (40.1M partitions) runs in 31.4 s.
+  - *Per-unit factor tables & row-budgeted streamed pruning:* 6-unit SIA drops
+    from 35.5 s to 128 ms (17–44 ms cached), 7-unit from 5.15 min to 298 ms,
+    10-unit SIA (40.1M partitions) runs in 15 s, and 11-unit SIA (381.1M
+    partitions) runs in 2.25 min on a single core with flat ~30 MB working
+    memory (streamed up to 16 units).
   - *Separable Dinkelbach bounds (large mechanism MIPs):* solves `(8, 8)`
     irreducible pairs (2.5B partitions) in 207–269 ms and cuts 6-unit Fig. 6D
     CES from 16.5 min to 13.2 s.

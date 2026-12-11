@@ -22,7 +22,7 @@ causation and the earlier IIT 3.0 are covered more briefly at the end.
 |---|---|---|---|
 | IIT 4.0 | distinctions (CES) | $\gtrsim 2^n$ mechanisms, super-exponential per pair | 7–8 units |
 | IIT 4.0 | relations | up to $2^{\,2^n-1}-1$ | no limit of its own in closed form (the default); ~5 units when enumerated |
-| IIT 4.0 | system $\varphi_s$ | $B_n(3)$ directed set partitions | 10 units |
+| IIT 4.0 | system $\varphi_s$ | $B_n(3)$ directed set partitions | 11–12 units (streamed up to 16) |
 | Actual causation | account | $2^n$ mechanisms × $2^n$ purviews × set partitions | ~8–10 units |
 | IIT 3.0 | CES / subsystem Φ / major complex | $O(n^5\,3^n)$ / $6^n$ / $7^n$ | ~10–12 units |
 
@@ -206,10 +206,13 @@ partition, the ties and the margins that evaluating every partition returns.
 
 - **System partitions.** Different assignments of directions can sever the
   same connections, so the distinct directed set partitions are fewer than
-  $B_n(3)$: 510,313 for 8 units, 4,419,572 for 9 and 40,124,922 for 10. Up to
-  8 units they are evaluated together as one array; for 9 and 10 units they
-  are evaluated a block at a time. A system of 11 or more units is searched
-  by the general route, one partitioned system per partition.
+  $B_n(3)$: 510,313 for 8 units, 4,419,572 for 9, 40,124,922 for 10, and
+  381,130,047 for 11. Up to 8 units they are evaluated together as one array;
+  from 9 to 16 units they are streamed in row-budgeted blocks of at most
+  262,144 directed partitions with bitwise direction masks and `uint16` cut
+  tables, keeping peak working memory flat (~30 MB) and showing a progress bar
+  on runs longer than a second. A system of 17 or more units falls back to the
+  general route, one partitioned system per partition.
 - **Mechanism partitions.** A pair with at most 10,000 joint partitions (four
   mechanism units over five purview units have 9,195) is tabulated in full.
   A larger pair, with up to nine units on each side, is searched without
@@ -273,18 +276,23 @@ that each partition is evaluated on a partitioned system.
 | 5 | 0.051 | 2.5 | 2.4 | 147 | 31 | 2 535 103 |
 | 6 | 0.045 | 23 | 8.7 | — | 60 | $3.0 \times 10^{10}$ |
 | 7 | 0.17 | 228 | 36 | — | 113 | $1.6 \times 10^{19}$ |
-| 8 | 0.23 | — | 177 | — | 207 | $5.2 \times 10^{34}$ |
-| 9 | 3.6 | — | — | — | | |
-| 10 | 31 | — | — | — | | |
+| 8 | 0.29 | — | 177 | — | 207 | $5.2 \times 10^{34}$ |
+| 9 | 2.2 | — | — | — | | |
+| 10 | 15 | — | — | — | | |
+| 11 | 135 | — | — | — | | |
 
-Each entry is the median of three runs, except the three slowest (147, 228
-and 177 s), which are single runs. A dash means not measured.
+Each entry is the median of three runs, except the four slowest (147, 228,
+177 and 135 s), which are single runs. A dash means not measured.
 
 **System $\varphi_s$** is no longer what limits an analysis below nine units:
-eight units take a quarter of a second, against almost four minutes for seven
-units by the general route. From 9 to 10 units the time grows by a factor of
-8.7, in step with the number of partitions (a factor of 9.1). Eleven units
-would mean the general route, so ten units is the practical ceiling.
+eight units take about a quarter of a second, against almost four minutes for
+seven units by the general route. Above eight units, row-budgeted streaming
+keeps working memory flat (~30 MB) while runtime scales strictly with the
+partition count (roughly $9.5\times$ per added unit): 9 units finish in 2.2 s,
+10 units (40.1M partitions) in 15 s, and 11 units (381.1M partitions) in
+2.25 minutes on a single core. Twelve units (3.78B partitions) remain within
+the streamed kernel's 16-unit ceiling at the same flat memory footprint
+(~22 minutes on one core).
 
 **The cause–effect structure** does not grow at a fixed base. Each added unit
 multiplies the time by 2.9, 3.6, 4.2 and then 4.9 between four and eight

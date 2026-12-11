@@ -251,12 +251,15 @@ call, 17 ms warm; 7-unit ring: 5.15 min → 298 ms). Implemented in
 `pyphi.formalism.iit4._kernels` and `_system_mip`.
 ::::
 
-::::{dropdown} Streamed exact pruning (9–10 unit SIA) — 40.1M cuts in 31.4 s
-Materializing all 40.1M directed set partitions at 10 units at once would
-require huge temporary arrays. Streaming blocks of 1,024 set partitions and
-discarding any whose normalized $\varphi$ exceeds the running cutoff keeps
-memory small while evaluating every partition exactly (9 units in 3.8 s, 10
-units in 31.4 s).
+::::{dropdown} Streamed exact pruning (9–16 unit SIA) — 381M cuts in 2.25 min
+Above 8 units, materializing all directed set partitions at once would blow up
+memory. Row-budgeted streaming (at most 262,144 directed partitions per block,
+with bitwise direction masks and `uint16` cut tables) evaluates every partition
+in exact order while keeping working memory flat (~30 MB) up to 16 units and
+showing a progress bar on long runs. On the complexity ring family, 9 units
+(4.42M cuts) run in 2.2 s, 10 units (40.1M cuts) in 15 s, and 11 units
+(381.1M cuts) in 2.25 min on one core (the chart above reflects the earlier
+`rc4` vs `2.0` sweep before this final row-budgeted streaming pass).
 ::::
 
 ::::{dropdown} Separable Dinkelbach bounds (mechanism MIPs) — 2.54B cuts in 269 ms

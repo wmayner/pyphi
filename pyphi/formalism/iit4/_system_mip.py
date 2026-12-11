@@ -32,10 +32,10 @@ and each is enumerated once, in the order in which
 from __future__ import annotations
 
 import functools
-import itertools
 import math
 from collections.abc import Callable
 from collections.abc import Iterable
+from collections.abc import Iterator
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -44,6 +44,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from pyphi import combinatorics
+from pyphi._progress import tqdm
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
@@ -62,13 +63,14 @@ MAX_TABULATED_UNITS = 8
 A system of 8 units has 510,313 directed set partitions; one of 9 units has
 4,419,572, and each further unit multiplies the count by about nine."""
 
-MAX_STREAMED_UNITS = 10
+MAX_STREAMED_UNITS = 16
 """Largest system whose directed set partitions are evaluated in passing.
 
 Above :data:`MAX_TABULATED_UNITS` the partitions are enumerated and
-evaluated a block at a time, in the same order, and only the rows that can
-be selected are kept. A system of 10 units has 40,124,922 directed set
-partitions."""
+evaluated in row-budgeted blocks of at most :data:`_MAX_ROWS_PER_BLOCK`
+directed partitions, in the same order, keeping working memory flat (~30 MB)
+up to the 16-bit bitmask ceiling (``uint16``). Only the rows that can be
+selected are kept."""
 
 MAX_KEPT_ROWS = 1_000_000
 """Largest number of rows a streamed search retains.
@@ -77,9 +79,18 @@ A search that would retain more is abandoned in favour of the general one.
 That happens when a great many partitions tie with the least normalized
 φ."""
 
-_SET_PARTITIONS_PER_BLOCK = 1024
-"""Number of set partitions whose directed partitions are evaluated at once
-by a streamed search."""
+_SET_PARTITIONS_PER_BLOCK = 4096
+"""Upper bound on set partitions bundled into a single streamed block."""
+
+_MAX_ROWS_PER_BLOCK = 262_144
+"""Target maximum number of directed partitions evaluated per streamed block.
+
+Bounding blocks by directed-partition rows (rather than set partitions alone)
+keeps peak temporary memory flat (~30 MB) even for large ``k``-part partitions
+whose direction counts grow as ``3**k``."""
+
+_MAX_CACHED_PART_DIRECTIONS = 11
+"""Largest block count whose direction tables are cached in full (~15 MB total)."""
 
 _SUPPORTED_STRATEGIES = frozenset(
     {
@@ -144,6 +155,46 @@ def applicable(
 # ---- enumeration ----
 
 
+def _part_directions_count(n_parts: int) -> int:
+    """Return the number of distinct directed partitions of an ``n_parts`` partition."""
+    return 3**n_parts - 2 ** (n_parts + 1) + 2
+
+
+def _directed_set_partition_count(n_units: int, include_total: bool) -> int:
+    """Exact count of distinct directed set partitions for progress reporting."""
+    # Stirling numbers of the second kind S(n_units, k) via one DP row.
+    row = [0] * (n_units + 1)
+    row[0] = 1
+    for n in range(1, n_units + 1):
+        for k in range(n, 0, -1):
+            row[k] = k * row[k] + row[k - 1]
+        row[0] = 0
+    return int(include_total) + sum(
+        row[k] * _part_directions_count(k) for k in range(2, n_units + 1)
+    )
+
+
+def _part_directions_chunk(n_parts: int, start: int, stop: int) -> NDArray[np.int8]:
+    """Decode raw base-3 direction assignments in ``[start, stop)`` and filter.
+
+    Raw indices follow the exact lexicographic order of
+    ``itertools.product((0, 1, 2), repeat=n_parts)``, so concatenating chunks
+    covering ``[0, 3**n_parts)`` reproduces :func:`_part_directions` in order.
+    """
+    n_raw = stop - start
+    if n_raw <= 0:
+        return np.empty((0, n_parts), dtype=np.int8)
+    assignments = np.empty((n_raw, n_parts), dtype=np.int8)
+    rem = np.arange(start, stop, dtype=np.int64)
+    for col in range(n_parts - 1, -1, -1):
+        rem, digit = np.divmod(rem, 3)
+        assignments[:, col] = digit
+    keep = (assignments == _CAUSE).any(axis=1) & (assignments == _EFFECT).any(axis=1)
+    if start == 0:
+        keep[0] = True
+    return assignments[keep]
+
+
 @functools.cache
 def _part_directions(n_parts: int) -> NDArray[np.int8]:
     """Return the direction assignments that sever distinct connections.
@@ -168,12 +219,194 @@ def _part_directions(n_parts: int) -> NDArray[np.int8]:
     stands for all of them; the assignments with both kinds of part sever
     pairwise different sets of connections.
     """
-    assignments = np.array(
-        list(itertools.product(range(3), repeat=n_parts)), dtype=np.int8
+    result = _part_directions_chunk(n_parts, 0, 3**n_parts)
+    result.setflags(write=False)
+    return result
+
+
+@functools.cache
+def _part_direction_masks(
+    n_parts: int,
+) -> tuple[NDArray[np.uint32], NDArray[np.uint16]]:
+    """Return cached ``(outputs_severed_T, inputs_mask)`` arrays for ``n_parts``.
+
+    ``outputs_severed_T`` has shape ``(n_parts, n_dirs)`` (``uint32``) with 1
+    where a part's outputs are severed; ``inputs_mask`` has shape
+    ``(n_dirs, n_parts)`` (``uint16``) with ``0xFFFF`` where a part's inputs
+    are severed and ``0`` otherwise.
+    """
+    directions = _part_directions(n_parts)
+    outputs_severed_t = np.ascontiguousarray((directions != _CAUSE).astype(np.uint32).T)
+    inputs_mask = np.ascontiguousarray(
+        np.where(directions != _EFFECT, np.uint16(0xFFFF), np.uint16(0))
     )
-    keep = (assignments == _CAUSE).any(axis=1) & (assignments == _EFFECT).any(axis=1)
-    keep[0] = True
-    return assignments[keep]
+    outputs_severed_t.setflags(write=False)
+    inputs_mask.setflags(write=False)
+    return outputs_severed_t, inputs_mask
+
+
+def _iter_part_direction_chunks(
+    n_parts: int, max_rows: int
+) -> Iterator[NDArray[np.int8]]:
+    """Yield distinct direction assignments for ``n_parts`` in bounded chunks."""
+    if n_parts <= _MAX_CACHED_PART_DIRECTIONS:
+        directions = _part_directions(n_parts)
+        for offset in range(0, len(directions), max_rows):
+            yield directions[offset : offset + max_rows]
+        return
+    total_raw = 3**n_parts
+    for start in range(0, total_raw, max_rows):
+        chunk = _part_directions_chunk(n_parts, start, min(start + max_rows, total_raw))
+        if len(chunk):
+            yield chunk
+
+
+def _severed_for_single_partition(
+    blocks: tuple[tuple[int, ...], ...],
+    directions: NDArray[np.int8],
+    n_units: int,
+) -> NDArray[np.uint16]:
+    """Compute severed input bitmasks for one set partition over a direction slice."""
+    full = np.uint16((1 << n_units) - 1)
+    part_of = [0] * n_units
+    bm_list: list[int] = []
+    for part, block in enumerate(blocks):
+        mask = 0
+        for unit in block:
+            mask |= 1 << unit
+            part_of[unit] = part
+        bm_list.append(mask)
+    block_masks = np.array(bm_list, dtype=np.uint32)
+    outputs_severed = (directions != _CAUSE).astype(np.uint32)
+    inputs_mask = np.where(directions != _EFFECT, np.uint16(0xFFFF), np.uint16(0))
+    emitting = (outputs_severed @ block_masks).astype(np.uint16)
+    not_bm = full ^ block_masks.astype(np.uint16)
+    by_part = emitting[:, None] | inputs_mask
+    by_part &= not_bm
+    return np.take(by_part, part_of, axis=1)
+
+
+def _iter_directed_blocks(
+    n_units: int,
+) -> Iterator[
+    tuple[NDArray[np.uint16], NDArray[np.int32], list[tuple[tuple[int, ...], ...]]]
+]:
+    """Stream directed set partitions in row-budgeted blocks, in exact order."""
+    max_rows = max(1, int(_MAX_ROWS_PER_BLOCK))
+    max_parts = max(1, int(_SET_PARTITIONS_PER_BLOCK))
+    batch: list[tuple[tuple[int, ...], ...]] = []
+    batch_rows = 0
+    for raw_blocks in combinatorics.set_partitions(
+        list(range(n_units)), nontrivial=True
+    ):
+        blocks = tuple(tuple(block) for block in raw_blocks)
+        n_parts = len(blocks)
+        part_rows = _part_directions_count(n_parts)
+        if part_rows > max_rows or n_parts > _MAX_CACHED_PART_DIRECTIONS:
+            if batch:
+                severed, owner, _ = _fill_severed(
+                    batch, n_units, include_assignment=False
+                )
+                yield severed, owner, batch
+                batch = []
+                batch_rows = 0
+            single = [blocks]
+            for chunk in _iter_part_direction_chunks(n_parts, max_rows):
+                severed = _severed_for_single_partition(blocks, chunk, n_units)
+                owner = np.zeros(len(severed), dtype=np.int32)
+                yield severed, owner, single
+            continue
+        if batch and (batch_rows + part_rows > max_rows or len(batch) >= max_parts):
+            severed, owner, _ = _fill_severed(batch, n_units, include_assignment=False)
+            yield severed, owner, batch
+            batch = []
+            batch_rows = 0
+        batch.append(blocks)
+        batch_rows += part_rows
+    if batch:
+        severed, owner, _ = _fill_severed(batch, n_units, include_assignment=False)
+        yield severed, owner, batch
+
+
+def _fill_severed(
+    set_partitions: Sequence[Sequence[Sequence[int]]],
+    n_units: int,
+    *,
+    include_assignment: bool,
+) -> tuple[NDArray[np.uint16], NDArray[np.int32], NDArray[np.int32]]:
+    """Build ``(severed, owner, assignment)`` for a batch of set partitions."""
+    full = np.uint16((1 << n_units) - 1)
+    n_batch = len(set_partitions)
+    sizes = [len(blocks) for blocks in set_partitions]
+    counts = [_part_directions_count(k) for k in sizes]
+    total_rows = sum(counts)
+    offsets = np.empty(n_batch, dtype=np.int64)
+    pos = 0
+    for idx, count in enumerate(counts):
+        offsets[idx] = pos
+        pos += count
+    severed = np.empty((total_rows, n_units), dtype=np.uint16)
+    owner = np.repeat(np.arange(n_batch, dtype=np.int32), counts)
+    assignment = (
+        np.empty(total_rows, dtype=np.int32)
+        if include_assignment
+        else np.empty(0, dtype=np.int32)
+    )
+    by_k: dict[int, list[int]] = {}
+    for idx, n_parts in enumerate(sizes):
+        by_k.setdefault(n_parts, []).append(idx)
+    for n_parts, members in by_k.items():
+        outputs_severed_t, inputs_mask = _part_direction_masks(n_parts)
+        n_dirs = inputs_mask.shape[0]
+        bm_list: list[list[int]] = []
+        po_list: list[list[int]] = []
+        for idx in members:
+            part_of = [0] * n_units
+            bms: list[int] = []
+            for part, block in enumerate(set_partitions[idx]):
+                mask = 0
+                for unit in block:
+                    mask |= 1 << unit
+                    part_of[unit] = part
+                bms.append(mask)
+            bm_list.append(bms)
+            po_list.append(part_of)
+        block_masks = np.array(bm_list, dtype=np.uint32)
+        # The union of the parts whose outputs are severed; blocks are
+        # disjoint, so the sum of their masks is their union (fits uint16).
+        emitting = (block_masks @ outputs_severed_t).astype(np.uint16)
+        not_bm = full ^ block_masks.astype(np.uint16)
+        if n_dirs >= 64:
+            dir_indices = (
+                np.arange(n_dirs, dtype=np.int32) if include_assignment else None
+            )
+            for row, idx in enumerate(members):
+                offset = int(offsets[idx])
+                by_part = emitting[row, :, None] | inputs_mask
+                by_part &= not_bm[row]
+                np.take(
+                    by_part, po_list[row], axis=1, out=severed[offset : offset + n_dirs]
+                )
+                if dir_indices is not None:
+                    assignment[offset : offset + n_dirs] = dir_indices
+        else:
+            po_arr = np.array(po_list, dtype=np.intp)
+            by_part = (emitting[:, :, None] | inputs_mask[None, :, :]) & not_bm[
+                :, None, :
+            ]
+            by_unit = np.take_along_axis(
+                by_part,
+                np.broadcast_to(po_arr[:, None, :], (len(members), n_dirs, n_units)),
+                axis=2,
+            )
+            member_offsets = offsets[members]
+            rows = member_offsets[:, None] + np.arange(n_dirs)
+            severed[rows.ravel()] = by_unit.reshape(-1, n_units)
+            if include_assignment:
+                assignment[rows.ravel()] = np.tile(
+                    np.arange(n_dirs, dtype=np.int32), len(members)
+                )
+    return severed, owner, assignment
 
 
 def severed_inputs(
@@ -208,46 +441,7 @@ def severed_inputs(
     :func:`pyphi.partition.directed_set_partitions`: by set partition, then
     by direction assignment.
     """
-    full = 2**n_units - 1
-    sizes = np.array([len(blocks) for blocks in set_partitions], dtype=np.int64)
-    counts = np.array([len(_part_directions(int(k))) for k in sizes], dtype=np.int64)
-    offsets = np.concatenate([[0], np.cumsum(counts)])
-    severed = np.empty((int(offsets[-1]), n_units), dtype=np.uint16)
-    owner = np.repeat(np.arange(len(set_partitions), dtype=np.int32), counts)
-    assignment = np.empty(int(offsets[-1]), dtype=np.int32)
-    for n_parts in np.unique(sizes):
-        members = np.flatnonzero(sizes == n_parts)
-        directions = _part_directions(int(n_parts))
-        block_masks = np.zeros((len(members), n_parts), dtype=np.int64)
-        part_of = np.empty((len(members), n_units), dtype=np.int64)
-        for row, index in enumerate(members):
-            for part, block in enumerate(set_partitions[int(index)]):
-                for unit in block:
-                    block_masks[row, part] |= 1 << unit
-                    part_of[row, unit] = part
-        outputs_severed = (directions != _CAUSE).astype(np.int64)
-        inputs_severed = directions != _EFFECT
-        # The union of the parts whose outputs are severed; blocks are
-        # disjoint, so the sum of their masks is their union.
-        emitting = block_masks @ outputs_severed.T
-        by_part = np.where(
-            inputs_severed[None, :, :],
-            (full ^ block_masks)[:, None, :],
-            emitting[:, :, None] & ~block_masks[:, None, :],
-        )
-        by_unit = np.take_along_axis(
-            by_part,
-            np.broadcast_to(
-                part_of[:, None, :], (len(members), len(directions), n_units)
-            ),
-            axis=2,
-        )
-        rows = offsets[members][:, None] + np.arange(len(directions))
-        severed[rows.ravel()] = by_unit.reshape(-1, n_units)
-        assignment[rows.ravel()] = np.tile(
-            np.arange(len(directions), dtype=np.int32), len(members)
-        )
-    return severed, owner, assignment
+    return _fill_severed(set_partitions, n_units, include_assignment=True)
 
 
 @dataclass(frozen=True)
@@ -303,10 +497,13 @@ def cut_matrix(severed: NDArray[np.integer], n_units: int) -> NDArray[np.int_]:
 # ---- evaluation ----
 
 
-def _bit_counts(n_bits: int) -> NDArray[np.int64]:
-    counts = np.zeros(2**n_bits, dtype=np.int64)
+@functools.cache
+def _bit_counts(n_bits: int) -> NDArray[np.uint8]:
+    counts = np.zeros(1 << n_bits, dtype=np.uint8)
+    values = np.arange(1 << n_bits, dtype=np.uint32)
     for bit in range(n_bits):
-        counts += (np.arange(2**n_bits) >> bit) & 1
+        counts += ((values >> bit) & 1).astype(np.uint8)
+    counts.setflags(write=False)
     return counts
 
 
@@ -341,12 +538,12 @@ def maximum_possible_phi(
     n_units = severed.shape[1]
     bit_counts = _bit_counts(n_units)
     if alphabet_sizes is None:
-        return bit_counts[severed].sum(axis=1).astype(float)
+        return bit_counts[severed].sum(axis=1, dtype=np.int64).astype(float)
     sizes = sorted(set(alphabet_sizes))
     counts = np.empty((len(severed), len(sizes)), dtype=np.int64)
     for column, size in enumerate(sizes):
         mask = sum(1 << p for p, k in enumerate(alphabet_sizes) if k == size)
-        counts[:, column] = bit_counts[severed & mask].sum(axis=1)
+        counts[:, column] = bit_counts[severed & mask].sum(axis=1, dtype=np.int64)
     patterns, inverse = np.unique(counts, axis=0, return_inverse=True)
     maxima = np.array(
         [
@@ -518,64 +715,71 @@ def _streamed_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
     """
     tolerance = 10.0 ** -int(config.numerics.precision)
     shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
-    remaining = combinatorics.set_partitions(list(range(n_units)), nontrivial=True)
+    include_total = bool(config.formalism.iit.system_partition_include_total)
+    block_iter = _iter_directed_blocks(n_units)
     severed_kept = np.empty((0, n_units), dtype=np.uint16)
     phi_kept = np.empty(0)
     normalized_kept = np.empty(0)
     blocks_kept: list[tuple[tuple[int, ...], ...] | None] = []
     first = True
-    while True:
-        set_partitions = [
-            tuple(tuple(block) for block in blocks)
-            for blocks in itertools.islice(remaining, _SET_PARTITIONS_PER_BLOCK)
-        ]
-        if not set_partitions:
-            return _Rows(severed_kept, phi_kept, blocks_kept.__getitem__, complete=True)
-        severed, owner, _ = severed_inputs(set_partitions, n_units)
-        if first and config.formalism.iit.system_partition_include_total:
-            total = np.full((1, n_units), 2**n_units - 1, dtype=severed.dtype)
-            severed = np.concatenate([total, severed])
-            owner = np.concatenate([[-1], owner])
-        first = False
-        signed_phi = evaluator.signed_phi(severed)
-        n_block_rows = len(signed_phi)
-        stop = None
-        if shortcircuit:
-            stop = _kernels.first_reducible(np.maximum(signed_phi, 0.0))
-            if stop is not None:
-                severed, owner = severed[: stop + 1], owner[: stop + 1]
-                signed_phi = signed_phi[: stop + 1]
-        normalized = np.maximum(
-            evaluator.signed_normalized_phi(signed_phi, severed), 0.0
-        )
-        least = min(
-            float(normalized.min()),
-            float(normalized_kept.min()) if len(normalized_kept) else math.inf,
-        )
-        clear = least + 4 * tolerance * (1 + least)
-        above = [
-            float(values[values > clear].min())
-            for values in (normalized, normalized_kept)
-            if np.any(values > clear)
-        ]
-        bound = min(above) * (1 + 2e-6) + 1e-12 if above else math.inf
-        old = np.flatnonzero(normalized_kept <= bound)
-        new = np.flatnonzero(normalized <= bound)
-        if len(old) + len(new) > MAX_KEPT_ROWS:
-            return None
-        severed_kept = np.concatenate([severed_kept[old], severed[new]])
-        phi_kept = np.concatenate([phi_kept[old], signed_phi[new]])
-        normalized_kept = np.concatenate([normalized_kept[old], normalized[new]])
-        blocks_kept = [blocks_kept[row] for row in old] + [
-            None if owner[row] < 0 else set_partitions[owner[row]] for row in new
-        ]
-        if stop is not None:
-            # The sweep stops here. It is complete only if this was the
-            # last row of the last block.
-            complete = stop + 1 == n_block_rows and next(remaining, None) is None
-            return _Rows(
-                severed_kept, phi_kept, blocks_kept.__getitem__, complete=complete
+    evaluated = 0
+    total_rows = _directed_set_partition_count(n_units, include_total)
+    with tqdm(
+        total=total_rows,
+        desc="Evaluating partitions",
+        disable=not config.progress_bars,
+    ) as bar:
+        for block_severed, block_owner, set_partitions in block_iter:
+            severed, owner = block_severed, block_owner
+            if first and include_total:
+                total = np.full((1, n_units), (1 << n_units) - 1, dtype=severed.dtype)
+                severed = np.concatenate([total, severed])
+                owner = np.concatenate([np.array([-1], dtype=np.int32), owner])
+            first = False
+            signed_phi = evaluator.signed_phi(severed)
+            stop = None
+            if shortcircuit:
+                stop = _kernels.first_reducible(np.maximum(signed_phi, 0.0))
+                if stop is not None:
+                    severed, owner = severed[: stop + 1], owner[: stop + 1]
+                    signed_phi = signed_phi[: stop + 1]
+            step = len(signed_phi)
+            evaluated += step
+            bar.update(step)
+            normalized = np.maximum(
+                evaluator.signed_normalized_phi(signed_phi, severed), 0.0
             )
+            least = min(
+                float(normalized.min()),
+                float(normalized_kept.min()) if len(normalized_kept) else math.inf,
+            )
+            clear = least + 4 * tolerance * (1 + least)
+            above = [
+                float(values[values > clear].min())
+                for values in (normalized, normalized_kept)
+                if np.any(values > clear)
+            ]
+            bound = min(above) * (1 + 2e-6) + 1e-12 if above else math.inf
+            old = np.flatnonzero(normalized_kept <= bound)
+            new = np.flatnonzero(normalized <= bound)
+            if len(old) + len(new) > MAX_KEPT_ROWS:
+                return None
+            severed_kept = np.concatenate([severed_kept[old], severed[new]])
+            phi_kept = np.concatenate([phi_kept[old], signed_phi[new]])
+            normalized_kept = np.concatenate([normalized_kept[old], normalized[new]])
+            blocks_kept = [blocks_kept[row] for row in old] + [
+                None if owner[row] < 0 else set_partitions[owner[row]] for row in new
+            ]
+            if stop is not None:
+                # The sweep stops here; it is complete only if this was the
+                # final directed partition of the entire enumeration.
+                return _Rows(
+                    severed_kept,
+                    phi_kept,
+                    blocks_kept.__getitem__,
+                    complete=evaluated == total_rows,
+                )
+    return _Rows(severed_kept, phi_kept, blocks_kept.__getitem__, complete=True)
 
 
 def find_minimum_partition(
@@ -688,6 +892,7 @@ def _runner_up_values(
 
 
 __all__ = [
+    "MAX_STREAMED_UNITS",
     "MAX_TABULATED_UNITS",
     "PartitionTable",
     "Selection",

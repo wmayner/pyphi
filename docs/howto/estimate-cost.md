@@ -24,17 +24,18 @@ pyphi.config.progress_bars = False
 
 | What | About |
 | --- | --- |
-| system integrated information $\varphi_s$ | 10 units |
+| system integrated information $\varphi_s$ | 11–12 units |
 | distinctions and relations (the Φ-structure) | 7–8 units |
 
-These are what one core finishes within a few minutes on a densely connected
-substrate under the default settings. The $\varphi_s$ ceiling is sharp: the
-search that reads every system partition from per-unit tables covers up to ten
-units, and an eleven-unit system falls back to the general search, which took
-about four minutes at seven units and grows about tenfold with each unit.
-Sparser connectivity raises the Φ-structure ceiling, since absent connections
-shrink every search over purviews. {doc}`/theory/computational-complexity` has
-the measurements.
+These are what one core finishes within minutes on a densely connected
+substrate under the default settings (11 units take about 2.25 minutes for
+381M directed set partitions; 12 units take ~22 minutes for 3.78B partitions).
+The vectorized per-unit table search streams row-budgeted blocks with flat
+working memory (~30 MB) all the way up to 16 units, so the practical ceiling
+for $\varphi_s$ is purely wall-clock time (roughly $9.5\times$ per added unit),
+not a memory or fallback cliff. Sparser connectivity raises the Φ-structure
+ceiling, since absent connections shrink every search over purviews.
+{doc}`/theory/computational-complexity` has the measurements.
 (Under the earlier IIT 3.0, the cause–effect structure and its Φ reach about
 10–12 units.)
 

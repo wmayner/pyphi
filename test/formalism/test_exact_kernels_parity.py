@@ -16,9 +16,12 @@ tabulated one.
 
 from __future__ import annotations
 
+import itertools
+
 import numpy as np
 import pytest
 
+from pyphi import FactoredTPM
 from pyphi import Substrate
 from pyphi import System
 from pyphi import config
@@ -627,6 +630,139 @@ def test_streamed_search_gives_up_rather_than_keep_too_many(monkeypatch):
             general = sia_summary(build("binary").sia())
     assert spy.declined == spy.calls == 1
     assert streamed == general
+
+
+def test_part_directions_chunked_matches_product(monkeypatch):
+    """Base-3 chunked direction generation matches itertools.product in order."""
+    for n_parts in range(2, 7):
+        raw = np.array(list(itertools.product((0, 1, 2), repeat=n_parts)), dtype=np.int8)
+        keep = (raw == 0).any(axis=1) & (raw == 1).any(axis=1)
+        keep[0] = True
+        expected = raw[keep]
+        assert _system_mip._part_directions_count(n_parts) == len(expected)
+        actual = _system_mip._part_directions(n_parts)
+        assert np.array_equal(actual, expected)
+
+    # Exercise both cached and uncached base-3 streaming with prime chunk sizes,
+    # including raw chunks where every assignment is filtered out.
+    monkeypatch.setattr(_system_mip, "_MAX_CACHED_PART_DIRECTIONS", 2)
+    for n_parts in range(2, 6):
+        expected = _system_mip._part_directions(n_parts)
+        for max_rows in (1, 7, 13, 50):
+            chunks = list(_system_mip._iter_part_direction_chunks(n_parts, max_rows))
+            assert all(0 < len(chunk) <= max_rows for chunk in chunks)
+            rebuilt = np.concatenate(chunks, axis=0)
+            assert np.array_equal(rebuilt, expected)
+
+
+@pytest.mark.parametrize("n_units", [2, 3, 4, 5, 6])
+@pytest.mark.parametrize("include_total", [False, True])
+def test_directed_set_partition_count_matches_tabulated(n_units, include_total):
+    expected = len(_system_mip.partition_table(n_units)) + int(include_total)
+    assert _system_mip._directed_set_partition_count(n_units, include_total) == expected
+    if not include_total:
+        streamed_total = sum(
+            len(severed) for severed, _, _ in _system_mip._iter_directed_blocks(n_units)
+        )
+        assert streamed_total == expected
+
+
+@pytest.mark.parametrize("name", ["binary", "binary4", "mixed_233", "rule110"])
+@pytest.mark.parametrize(("preset", "shortcircuit", "total"), SIA_VARIANTS)
+def test_streamed_search_row_budgeted_mid_partition_chunking(
+    name, preset, shortcircuit, total, monkeypatch
+):
+    """Splitting a single set partition across multiple row-budgeted chunks
+    and uncached base-3 direction blocks matches the tabulated search."""
+    spy = Spy(monkeypatch, _system_mip, "_streamed_rows")
+    settings = _settings(preset, shortcircuit, system_partition_include_total=total)
+    with config.override(**settings):
+        tabulated = sia_summary(build(name).sia())
+        assert spy.calls == 0
+        monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+        monkeypatch.setattr(_system_mip, "_MAX_ROWS_PER_BLOCK", 7)
+        monkeypatch.setattr(_system_mip, "_MAX_CACHED_PART_DIRECTIONS", 2)
+        streamed = sia_summary(build(name).sia())
+    assert spy.calls == 1
+    assert spy.declined == 0
+    assert streamed == tabulated
+
+
+def test_streamed_search_single_row_blocks_and_progress_bar(monkeypatch):
+    """Row budget of 1 (every row is a block boundary) and progress_bars=True."""
+    monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+    monkeypatch.setattr(_system_mip, "_MAX_ROWS_PER_BLOCK", 1)
+    monkeypatch.setattr(_system_mip, "_MAX_CACHED_PART_DIRECTIONS", 2)
+    for name in ("basic", "rule110"):
+        for shortcircuit in (True, False):
+            settings = _settings("iit4_2023", shortcircuit)
+            settings["progress_bars"] = True
+            with config.override(**settings):
+                streamed = sia_summary(build(name).sia())
+                with _kernels.disabled():
+                    general = sia_summary(build(name).sia())
+            assert streamed == general
+
+
+def _sparse_reducible_ring(n_units: int) -> Substrate:
+    """Strongly connected binary ring with unique specs and φ_e = 0 at all-zero.
+
+    Each unit depends on ``(prev, self)`` with ``p(1 | *, 0) = 0.1``,
+    ``p(1 | 0, 1) = 0.6``, ``p(1 | 1, 1) = 0.9``. Every edge is causally
+    effective, state ``(0, ..., 0)`` has a strictly unique cause and effect
+    state ``(0, ..., 0)``, and every edge into a unit in state 0 has zero
+    effect on its conditional, so the first directed partition gives φ = 0.
+    """
+    factors = []
+    cm = np.zeros((n_units, n_units), dtype=int)
+    for unit in range(n_units):
+        prev = (unit - 1) % n_units
+        cm[prev, unit] = 1
+        cm[unit, unit] = 1
+        shape = [1] * n_units + [2]
+        shape[prev] = 2
+        shape[unit] = 2
+        table = np.zeros(shape, dtype=float)
+        for prev_s in (0, 1):
+            for self_s in (0, 1):
+                idx = [0] * n_units
+                idx[prev] = prev_s
+                idx[unit] = self_s
+                if self_s == 0:
+                    p_one = 0.1
+                else:
+                    p_one = 0.9 if prev_s else 0.6
+                table[(*idx, 0)] = 1.0 - p_one
+                table[(*idx, 1)] = p_one
+        factors.append(table)
+    return Substrate.from_factored(FactoredTPM(factors=factors), cm=cm)
+
+
+def test_streamed_search_accepts_up_to_16_units_and_runs_above_10(monkeypatch):
+    """Streaming applies through the 16-unit uint16 mask limit and rejects 17."""
+    measure = generalized_intrinsic_difference
+    with config.override(**_settings("iit4_2026", True)):
+        for n_units, expected in ((11, True), (16, True), (17, False)):
+            sub = _sparse_reducible_ring(n_units)
+            sys = System(sub, (0,) * n_units)
+            assert (
+                _system_mip.applicable(
+                    sys, "DIRECTED_SET_PARTITION", measure, Direction.both()
+                )
+                is expected
+            )
+
+        # Exercise the streamed search end-to-end at 11 units (above the old
+        # 10-unit cap) and at the 16-unit uint16 ceiling, including the
+        # reference evaluate_partition cross-check of the winning partition.
+        for n_units in (11, 16):
+            spy = Spy(monkeypatch, _system_mip, "_streamed_rows")
+            sub = _sparse_reducible_ring(n_units)
+            sia = System(sub, (0,) * n_units).sia()
+            assert spy.calls == 1
+            assert spy.declined == 0
+            assert sia.phi == 0.0
+            assert sia.partition is not None
 
 
 # ---- provenance is captured for the selected partitions only ----
