@@ -24,17 +24,18 @@ pyphi.config.progress_bars = False
 
 | What | About |
 | --- | --- |
-| system integrated information $\varphi_s$ | 16 units |
+| system integrated information $\varphi_s$ | 18 units (fast kernel up to 20) |
 | distinctions and relations (the Φ-structure) | 8 units |
 
-These are what one core finishes within a couple of minutes on a densely
+These are what one core finishes within a few minutes on a densely
 connected substrate under the default settings (12-unit $\varphi_s$ takes
-~1.4 s for 3.78B cuts, 14 units take ~4.3 s for 420B cuts, and 16 units take
-~22 s for 54.3T cuts; an 8-unit cause–effect structure takes ~1.5 min).
-From 9 to 16 units, system $\varphi_s$ uses an exact $O(4^n)$ Dinkelbach–DP
-solver with certified per-unit lower-bound pruning (and flat-memory
-row-budgeted streaming as fallback), eliminating the super-exponential
-$B_n(3)$ enumeration barrier. Sparser connectivity raises the
+~1.4 s for 3.78B cuts, 16 units take ~20 s for 54.3T cuts, 17 units take
+~100 s for 650T cuts, and 18 units take ~4.5 min for 8.05Q cuts; an 8-unit
+cause–effect structure takes ~1.5 min).
+From 9 to 20 units (`uint32` masks), system $\varphi_s$ uses an exact
+$O(4^n)$ Dinkelbach–DP solver with certified per-unit lower-bound pruning
+(and flat-memory row-budgeted streaming as fallback), eliminating the
+super-exponential $B_n(3)$ enumeration barrier. Sparser connectivity raises the
 Φ-structure ceiling further, since absent connections shrink every search over
 purviews. {doc}`/theory/computational-complexity` has the measurements.
 (Under the earlier IIT 3.0, the cause–effect structure and its Φ reach about

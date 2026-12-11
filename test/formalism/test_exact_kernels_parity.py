@@ -765,13 +765,28 @@ def test_dp_search_matches_the_tabulated_search(
 
 
 def test_dp_search_on_the_fly_batching(monkeypatch):
-    """Small E-batch slices match the tabulated search."""
+    """Small E-batch slices and factored high-bit splits match the tabulated search."""
     spy = Spy(monkeypatch, _system_dp, "search_rows")
     with config.override(**_settings("iit4_2026", False)):
         tabulated = sia_summary(build("binary4").sia())
         monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
         monkeypatch.setattr(_system_dp, "_E_BATCH_FLOATS", 4)
         dp_result = sia_summary(build("binary4").sia())
+    assert spy.calls == 1
+    assert spy.declined == 0
+    assert dp_result == tabulated
+
+
+@pytest.mark.parametrize("name", ["binary4", "mixed_233"])
+@pytest.mark.parametrize("max_split_bits", [1, 2])
+def test_dp_factored_splits_match_tabulated(name, max_split_bits, monkeypatch):
+    """Factoring masks wider than _MAX_CACHED_SPLIT_BITS matches tabulated SIA."""
+    spy = Spy(monkeypatch, _system_dp, "search_rows")
+    with config.override(**_settings("iit4_2026", False)):
+        tabulated = sia_summary(build(name).sia())
+        monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+        monkeypatch.setattr(_system_dp, "_MAX_CACHED_SPLIT_BITS", max_split_bits)
+        dp_result = sia_summary(build(name).sia())
     assert spy.calls == 1
     assert spy.declined == 0
     assert dp_result == tabulated
@@ -942,11 +957,12 @@ def _sparse_reducible_ring(n_units: int) -> Substrate:
     return Substrate.from_factored(FactoredTPM(factors=factors), cm=cm)
 
 
-def test_streamed_search_accepts_up_to_16_units_and_runs_above_10(monkeypatch):
-    """Streaming applies through the 16-unit uint16 mask limit and rejects 17."""
+def test_streamed_search_accepts_up_to_max_streamed_units(monkeypatch):
+    """Fast system MIP applies through MAX_STREAMED_UNITS (uint32) and rejects above."""
     measure = generalized_intrinsic_difference
+    cap = _system_mip.MAX_STREAMED_UNITS
     with config.override(**_settings("iit4_2026", True)):
-        for n_units, expected in ((11, True), (16, True), (17, False)):
+        for n_units, expected in ((11, True), (17, True), (cap, True), (cap + 1, False)):
             sub = _sparse_reducible_ring(n_units)
             sys = System(sub, (0,) * n_units)
             assert (
@@ -956,10 +972,10 @@ def test_streamed_search_accepts_up_to_16_units_and_runs_above_10(monkeypatch):
                 is expected
             )
 
-        # Exercise the streamed search end-to-end at 11 units (above the old
-        # 10-unit cap) and at the 16-unit uint16 ceiling, including the
-        # reference evaluate_partition cross-check of the winning partition.
-        for n_units in (11, 16):
+        # Exercise the streamed search end-to-end at 11 units and at 17 units
+        # (past the former 16-bit uint16 ceiling), including the reference
+        # evaluate_partition cross-check of the winning partition.
+        for n_units in (11, 17):
             spy = Spy(monkeypatch, _system_mip, "_streamed_rows")
             sub = _sparse_reducible_ring(n_units)
             sia = System(sub, (0,) * n_units).sia()

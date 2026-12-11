@@ -46,7 +46,7 @@ One-call `pyphi.analyze`, frozen results, five plot views, and `pyphi-mcp`.
 :::{grid-item-card} Exact speedups
 :link: whats-new-exact-searches
 :link-type: ref
-Up to 1,040× faster at 7 units and 16-unit exact SIA (54T cuts) in 22 s, with zero approximation.
+Up to 1,040× faster at 7 units; exact SIA reaches 16u in 20 s and 18u (8Q cuts) in 4.5 min.
 :::
 ::::
 
@@ -251,19 +251,21 @@ call, 17 ms warm; 7-unit ring: 5.15 min → 298 ms). Implemented in
 `pyphi.formalism.iit4._kernels` and `_system_mip`.
 ::::
 
-::::{dropdown} Exact $O(4^n)$ Dinkelbach–DP & lower-bound pruning (9–16 unit SIA) — 54.3T cuts in 22 s
+::::{dropdown} Exact $O(4^n)$ Dinkelbach–DP & lower-bound pruning (9–20 unit SIA) — 8.05Q cuts in 4.5 min
 Above 8 units, enumerating $B_n(3)$ directed set partitions hits a
-super-exponential wall (40.1M at 10 units, 54.3 trillion at 16). Decomposing
-every directed partition by the union $E$ of its output-severed parts makes
-$\varphi_c$, $\varphi_e$, and $K$ additive over blocks, reducing exact system
-MIP search via Dinkelbach's method and subset-partition dynamic programming to
-purely exponential $O(4^n)$ worst-case time — while a certified per-unit lower
-bound prunes over 90% of emitting subsets $E$ before their block tables are
-even built (with flat ~30 MB row-budgeted streaming as fallback up to 16
-units). On one core of the complexity ring family: 10 units in 0.45 s, 12
-units (3.78B cuts) in 1.4 s, 14 units (420B cuts) in 4.3 s, 15 units (4.69T
-cuts) in 16 s, and 16 units (54.3T cuts) in 22 s (the chart above reflects the
-earlier `rc4` vs `2.0` sweep before this final DP pass). Implemented in
+super-exponential wall (40.1M at 10 units, 54.3 trillion at 16, 8.05
+quadrillion at 18). Decomposing every directed partition by the union $E$ of
+its output-severed parts makes $\varphi_c$, $\varphi_e$, and $K$ additive over
+blocks, reducing exact system MIP search via Dinkelbach's method and
+subset-partition dynamic programming to purely exponential $O(4^n)$ worst-case
+time — while a certified per-unit lower bound prunes over 90% of emitting
+subsets $E$ upfront and high-bit slice factoring bounds split memory across
+`uint32` masks up to 20 units (with flat ~40 MB row-budgeted streaming as
+fallback). On one core of the complexity ring family: 10 units in 0.45 s, 12
+units (3.78B cuts) in 1.4 s, 14 units (420B cuts) in 4.3 s, 16 units (54.3T
+cuts) in 20 s, 17 units (650T cuts) in 100 s, and 18 units (8.05Q cuts) in
+4.5 min at 732 MB RSS (the chart above reflects the earlier `rc4` vs `2.0`
+sweep before this final DP pass). Implemented in
 `pyphi.formalism.iit4._system_dp` and `_system_mip`.
 ::::
 

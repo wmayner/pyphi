@@ -64,13 +64,14 @@ MAX_TABULATED_UNITS = 8
 A system of 8 units has 510,313 directed set partitions; one of 9 units has
 4,419,572, and each further unit multiplies the count by about nine."""
 
-MAX_STREAMED_UNITS = 16
-"""Largest system whose directed set partitions are evaluated in passing.
+MAX_STREAMED_UNITS = 20
+"""Largest system whose directed set partitions use the fast kernel path.
 
-Above :data:`MAX_TABULATED_UNITS` the partitions are enumerated and
-evaluated in row-budgeted blocks of at most :data:`_MAX_ROWS_PER_BLOCK`
-directed partitions, in the same order, keeping working memory flat (~30 MB)
-up to the 16-bit bitmask ceiling (``uint16``). Only the rows that can be
+Above :data:`MAX_TABULATED_UNITS` the exact ``O(4ⁿ)`` Dinkelbach-DP solver
+(:mod:`pyphi.formalism.iit4._system_dp`) handles systems up to this cap with
+``uint32`` bitmasks; where the DP declines, row-budgeted block streaming
+evaluates at most :data:`_MAX_ROWS_PER_BLOCK` directed partitions per block in
+the same order, keeping working memory flat (~40 MB). Only rows that can be
 selected are kept."""
 
 MAX_KEPT_ROWS = 1_000_000
@@ -228,18 +229,18 @@ def _part_directions(n_parts: int) -> NDArray[np.int8]:
 @functools.cache
 def _part_direction_masks(
     n_parts: int,
-) -> tuple[NDArray[np.uint32], NDArray[np.uint16]]:
+) -> tuple[NDArray[np.uint32], NDArray[np.uint32]]:
     """Return cached ``(outputs_severed_T, inputs_mask)`` arrays for ``n_parts``.
 
     ``outputs_severed_T`` has shape ``(n_parts, n_dirs)`` (``uint32``) with 1
     where a part's outputs are severed; ``inputs_mask`` has shape
-    ``(n_dirs, n_parts)`` (``uint16``) with ``0xFFFF`` where a part's inputs
-    are severed and ``0`` otherwise.
+    ``(n_dirs, n_parts)`` (``uint32``) with ``0xFFFFFFFF`` where a part's
+    inputs are severed and ``0`` otherwise.
     """
     directions = _part_directions(n_parts)
     outputs_severed_t = np.ascontiguousarray((directions != _CAUSE).astype(np.uint32).T)
     inputs_mask = np.ascontiguousarray(
-        np.where(directions != _EFFECT, np.uint16(0xFFFF), np.uint16(0))
+        np.where(directions != _EFFECT, np.uint32(0xFFFFFFFF), np.uint32(0))
     )
     outputs_severed_t.setflags(write=False)
     inputs_mask.setflags(write=False)
@@ -266,9 +267,9 @@ def _severed_for_single_partition(
     blocks: tuple[tuple[int, ...], ...],
     directions: NDArray[np.int8],
     n_units: int,
-) -> NDArray[np.uint16]:
+) -> NDArray[np.uint32]:
     """Compute severed input bitmasks for one set partition over a direction slice."""
-    full = np.uint16((1 << n_units) - 1)
+    full = np.uint32((1 << n_units) - 1)
     part_of = [0] * n_units
     bm_list: list[int] = []
     for part, block in enumerate(blocks):
@@ -279,9 +280,9 @@ def _severed_for_single_partition(
         bm_list.append(mask)
     block_masks = np.array(bm_list, dtype=np.uint32)
     outputs_severed = (directions != _CAUSE).astype(np.uint32)
-    inputs_mask = np.where(directions != _EFFECT, np.uint16(0xFFFF), np.uint16(0))
-    emitting = (outputs_severed @ block_masks).astype(np.uint16)
-    not_bm = full ^ block_masks.astype(np.uint16)
+    inputs_mask = np.where(directions != _EFFECT, np.uint32(0xFFFFFFFF), np.uint32(0))
+    emitting = outputs_severed @ block_masks
+    not_bm = full ^ block_masks
     by_part = emitting[:, None] | inputs_mask
     by_part &= not_bm
     return np.take(by_part, part_of, axis=1)
@@ -290,7 +291,7 @@ def _severed_for_single_partition(
 def _iter_directed_blocks(
     n_units: int,
 ) -> Iterator[
-    tuple[NDArray[np.uint16], NDArray[np.int32], list[tuple[tuple[int, ...], ...]]]
+    tuple[NDArray[np.uint32], NDArray[np.int32], list[tuple[tuple[int, ...], ...]]]
 ]:
     """Stream directed set partitions in row-budgeted blocks, in exact order."""
     max_rows = max(1, int(_MAX_ROWS_PER_BLOCK))
@@ -334,9 +335,9 @@ def _fill_severed(
     n_units: int,
     *,
     include_assignment: bool,
-) -> tuple[NDArray[np.uint16], NDArray[np.int32], NDArray[np.int32]]:
+) -> tuple[NDArray[np.uint32], NDArray[np.int32], NDArray[np.int32]]:
     """Build ``(severed, owner, assignment)`` for a batch of set partitions."""
-    full = np.uint16((1 << n_units) - 1)
+    full = np.uint32((1 << n_units) - 1)
     n_batch = len(set_partitions)
     sizes = [len(blocks) for blocks in set_partitions]
     counts = [_part_directions_count(k) for k in sizes]
@@ -346,7 +347,7 @@ def _fill_severed(
     for idx, count in enumerate(counts):
         offsets[idx] = pos
         pos += count
-    severed = np.empty((total_rows, n_units), dtype=np.uint16)
+    severed = np.empty((total_rows, n_units), dtype=np.uint32)
     owner = np.repeat(np.arange(n_batch, dtype=np.int32), counts)
     assignment = (
         np.empty(total_rows, dtype=np.int32)
@@ -374,9 +375,9 @@ def _fill_severed(
             po_list.append(part_of)
         block_masks = np.array(bm_list, dtype=np.uint32)
         # The union of the parts whose outputs are severed; blocks are
-        # disjoint, so the sum of their masks is their union (fits uint16).
-        emitting = (block_masks @ outputs_severed_t).astype(np.uint16)
-        not_bm = full ^ block_masks.astype(np.uint16)
+        # disjoint, so the sum of their masks is their union (fits uint32).
+        emitting = block_masks @ outputs_severed_t
+        not_bm = full ^ block_masks
         if n_dirs >= 64:
             dir_indices = (
                 np.arange(n_dirs, dtype=np.int32) if include_assignment else None
@@ -412,7 +413,7 @@ def _fill_severed(
 
 def severed_inputs(
     set_partitions: Sequence[Sequence[Sequence[int]]], n_units: int
-) -> tuple[NDArray[np.uint16], NDArray[np.int32], NDArray[np.int32]]:
+) -> tuple[NDArray[np.uint32], NDArray[np.int32], NDArray[np.int32]]:
     """Enumerate the directed partitions of some set partitions of a system.
 
     Parameters
@@ -421,7 +422,7 @@ def severed_inputs(
         Set partitions of ``range(n_units)``, each a sequence of at least
         two blocks.
     n_units : int
-        The number of units, at most 16.
+        The number of units, at most :data:`MAX_STREAMED_UNITS`.
 
     Returns
     -------
@@ -465,7 +466,7 @@ class PartitionTable:
 
     n_units: int
     set_partitions: tuple[tuple[tuple[int, ...], ...], ...]
-    severed: NDArray[np.uint16]
+    severed: NDArray[np.uint32]
     owner: NDArray[np.int32]
 
     def __len__(self) -> int:
@@ -718,7 +719,7 @@ def _streamed_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
     shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
     include_total = bool(config.formalism.iit.system_partition_include_total)
     block_iter = _iter_directed_blocks(n_units)
-    severed_kept = np.empty((0, n_units), dtype=np.uint16)
+    severed_kept = np.empty((0, n_units), dtype=np.uint32)
     phi_kept = np.empty(0)
     normalized_kept = np.empty(0)
     blocks_kept: list[tuple[tuple[int, ...], ...] | None] = []

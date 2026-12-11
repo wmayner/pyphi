@@ -62,11 +62,12 @@ return different numbers without an error.
   - *Per-unit factor tables, exact O(4ⁿ) Dinkelbach–DP & lower-bound pruning:*
     6-unit SIA drops from 35.5 s to 128 ms (17–44 ms cached), 7-unit from
     5.15 min to 298 ms, and decomposing directed set partitions by emitting
-    subset $E$ with certified per-unit lower-bound pruning reduces 9–16 unit
-    SIA from super-exponential $B_n(3)$ to exact $O(4^n)$ DP (10u / 40.1M cuts
-    in 0.45 s, 12u / 3.78B cuts in 1.4 s, 14u / 420B cuts in 4.3 s, 15u /
-    4.69T cuts in 16 s, 16u / 54.3T cuts in 22 s on one core, with flat-memory
-    row-budgeted streaming as fallback).
+    subset $E$ with certified per-unit lower-bound pruning and `uint32` masks
+    reduces 9–20 unit SIA from super-exponential $B_n(3)$ to exact $O(4^n)$ DP
+    (10u / 40.1M cuts in 0.45 s, 12u / 3.78B cuts in 1.4 s, 14u / 420B cuts in
+    4.3 s, 16u / 54.3T cuts in 20 s, 17u / 650T cuts in 100 s, 18u / 8.05Q
+    cuts in 4.5 min at 732 MB RSS on one core, with flat-memory row-budgeted
+    streaming as fallback).
   - *Separable Dinkelbach bounds & deferred purview evaluation (CES):* solves
     `(8, 8)` irreducible pairs (2.5B partitions) in 207–269 ms, skips margin
     widening and `evaluate_partition` on losing purviews in `find_mice`, and

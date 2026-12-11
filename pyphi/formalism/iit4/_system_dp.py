@@ -86,6 +86,13 @@ _WINDOW = 1e-9
 _E_BATCH_FLOATS = 262_144
 """Target maximum elements ``batch_size * 2**r`` per on-the-fly ``E`` batch."""
 
+_MAX_CACHED_SPLIT_BITS = 16
+"""Largest mask width whose full ``3^k / 2`` split table is cached (~172 MB).
+
+For larger masks, bits above this width are factored on the fly using zero-copy
+slice views against the cached base table, keeping DP split-table memory
+bounded for any system size up to ``MAX_STREAMED_UNITS``."""
+
 _CAUSE, _EFFECT, _BOTH = 0, 1, 2
 
 
@@ -99,7 +106,7 @@ class _Candidate:
 
     order_key: tuple[tuple[int, ...], tuple[int, ...]]
     blocks: tuple[tuple[int, ...], ...]
-    severed: NDArray[np.uint16]
+    severed: NDArray[np.uint32]
 
 
 @dataclass(frozen=True)
@@ -193,7 +200,7 @@ def _make_candidate(
     dir_of_mask: dict[int, int] = dict.fromkeys(cause_masks, _CAUSE)
     dir_of_mask.update(eff_items)
     part_key, ordered_blocks = _canonical_partition(list(dir_of_mask), n_units)
-    severed = np.empty(n_units, dtype=np.uint16)
+    severed = np.empty(n_units, dtype=np.uint32)
     directions: list[int] = []
     for block in ordered_blocks:
         mask = 0
@@ -239,6 +246,22 @@ def _lsb_splits(size: int) -> list[tuple[int, NDArray[np.int32], NDArray[np.int3
             )
         )
     return splits
+
+
+def _high_bit_pairs(extra_bits: int, shift: int) -> list[list[tuple[int, int]]]:
+    """Return shifted ``(sub_hi, hi ^ sub_hi)`` split pairs for high-bit masks."""
+    high_limit = 1 << extra_bits
+    all_pairs: list[list[tuple[int, int]]] = [[] for _ in range(high_limit)]
+    for hi in range(1, high_limit):
+        pairs: list[tuple[int, int]] = []
+        sub = hi
+        while True:
+            pairs.append((sub << shift, (hi ^ sub) << shift))
+            if sub == 0:
+                break
+            sub = (sub - 1) & hi
+        all_pairs[hi] = pairs
+    return all_pairs
 
 
 def _build_e_geometry(
@@ -361,7 +384,7 @@ class Search:
     evaluator : _Evaluator
         Factor-table evaluator for the system and its specified states.
     n_units : int
-        Number of units in the system (``2 <= n_units <= 16``).
+        Number of units in the system (``2 <= n_units <= MAX_STREAMED_UNITS``).
     tolerance : float
         Numerical tie tolerance (``10 ** -precision``).
     """
@@ -502,15 +525,50 @@ class Search:
         wc = self._w_cause_num[di] - ratio * self._k_cause
         dp_c = np.full(1 << self.n_units, np.inf, dtype=np.float64)
         dp_c[0] = 0.0
-        splits = self._get_splits(self.n_units)
+        base_bits = min(self.n_units, _MAX_CACHED_SPLIT_BITS)
+        base_splits = self._get_splits(base_bits)
         full = self.full
-        for u, b_arr, rem_arr in splits:
+        for u, b_arr, rem_arr in base_splits:
             if len(b_arr) == 1:
                 dp_c[u] = wc[u]
             elif u == full:
                 dp_c[u] = float((wc[b_arr[1:]] + dp_c[rem_arr[1:]]).min())
             else:
                 dp_c[u] = float((wc[b_arr] + dp_c[rem_arr]).min())
+        if self.n_units > base_bits:
+            base_size = 1 << base_bits
+            extra_bits = self.n_units - base_bits
+            high_limit = 1 << extra_bits
+            hi_splits = (
+                base_splits if extra_bits <= base_bits else self._get_splits(extra_bits)
+            )
+            high_pairs = _high_bit_pairs(extra_bits, base_bits)
+            for hi in range(1, high_limit):
+                hi_shifted = hi << base_bits
+                _, b_hi, rem_hi = hi_splits[hi - 1]
+                if len(b_hi) == 1:
+                    dp_c[hi_shifted] = wc[hi_shifted]
+                else:
+                    dp_c[hi_shifted] = float(
+                        (wc[b_hi << base_bits] + dp_c[rem_hi << base_bits]).min()
+                    )
+                sliced = [
+                    (tb, wc[tb : tb + base_size], dp_c[tr : tr + base_size])
+                    for tb, tr in high_pairs[hi]
+                ]
+                is_top_hi = hi == high_limit - 1
+                for lo, b_lo, rem_lo in base_splits:
+                    u = hi_shifted | lo
+                    best = math.inf
+                    for tb, wc_tb, dp_tr in sliced:
+                        if is_top_hi and u == full and tb == hi_shifted:
+                            if len(b_lo) == 1:
+                                continue
+                            val = float((wc_tb[b_lo[1:]] + dp_tr[rem_lo[1:]]).min())
+                        else:
+                            val = float((wc_tb[b_lo] + dp_tr[rem_lo]).min())
+                        best = min(best, val)
+                    dp_c[u] = best
         return wc, dp_c
 
     def _solve_e_batch(
@@ -528,11 +586,42 @@ class Search:
         w_star = np.minimum(w_both, w_eff)
         dp_e = np.empty((len(gmask), 1 << r), dtype=np.float64)
         dp_e[:, 0] = 0.0
-        for u, b_arr, rem_arr in self._get_splits(r):
+        base_bits = min(r, _MAX_CACHED_SPLIT_BITS)
+        base_splits = self._get_splits(base_bits)
+        for u, b_arr, rem_arr in base_splits:
             if len(b_arr) == 1:
                 dp_e[:, u] = w_star[:, u]
             else:
                 dp_e[:, u] = (w_star[:, b_arr] + dp_e[:, rem_arr]).min(axis=1)
+        if r > base_bits:
+            base_size = 1 << base_bits
+            extra_bits = r - base_bits
+            high_limit = 1 << extra_bits
+            hi_splits = (
+                base_splits if extra_bits <= base_bits else self._get_splits(extra_bits)
+            )
+            high_pairs = _high_bit_pairs(extra_bits, base_bits)
+            for hi in range(1, high_limit):
+                hi_shifted = hi << base_bits
+                _, b_hi, rem_hi = hi_splits[hi - 1]
+                if len(b_hi) == 1:
+                    dp_e[:, hi_shifted] = w_star[:, hi_shifted]
+                else:
+                    dp_e[:, hi_shifted] = (
+                        w_star[:, b_hi << base_bits] + dp_e[:, rem_hi << base_bits]
+                    ).min(axis=1)
+                sliced = [
+                    (w_star[:, tb : tb + base_size], dp_e[:, tr : tr + base_size])
+                    for tb, tr in high_pairs[hi]
+                ]
+                for lo, b_lo, rem_lo in base_splits:
+                    u = hi_shifted | lo
+                    best: NDArray[np.float64] | None = None
+                    for w_tb, dp_tr in sliced:
+                        cand = (w_tb[:, b_lo] + dp_tr[:, rem_lo]).min(axis=1)
+                        best = cand if best is None else np.minimum(best, cand)
+                    assert best is not None
+                    dp_e[:, u] = best
         return w_both, w_eff, dp_e
 
     def _dp_min(self, ratio: float) -> tuple[float, _Witness]:
@@ -587,10 +676,10 @@ class Search:
         assert best_witness is not None
         return best_val, best_witness
 
-    def _reconstruct_witness(self, witness: _Witness) -> NDArray[np.uint16]:
+    def _reconstruct_witness(self, witness: _Witness) -> NDArray[np.uint32]:
         """Reconstruct the ``severed`` bitmask row for one DP minimum witness."""
         full = self.full
-        severed = np.empty(self.n_units, dtype=np.uint16)
+        severed = np.empty(self.n_units, dtype=np.uint32)
 
         def trace_cause(mask: int, forbid_whole: bool) -> None:
             cur = mask
@@ -662,9 +751,9 @@ class Search:
         n = self.n_units
         full = self.full
         half = 1 << (n - 1)
-        a_masks = np.arange(1, full, 2, dtype=np.uint16)
-        comp_masks = np.uint16(full) ^ a_masks
-        rows = np.empty((len(a_masks) + 1, n), dtype=np.uint16)
+        a_masks = np.arange(1, full, 2, dtype=np.uint32)
+        comp_masks = np.uint32(full) ^ a_masks
+        rows = np.empty((len(a_masks) + 1, n), dtype=np.uint32)
         for unit in range(n):
             in_a = ((a_masks >> unit) & 1).astype(bool)
             rows[: half - 1, unit] = np.where(in_a, comp_masks, a_masks)
@@ -820,7 +909,7 @@ def _assemble_rows(
     from ._system_mip import _Rows
 
     n_total = len(candidates) + int(include_total)
-    severed = np.empty((n_total, n_units), dtype=np.uint16)
+    severed = np.empty((n_total, n_units), dtype=np.uint32)
     blocks_list: list[tuple[tuple[int, ...], ...] | None] = []
     offset = 0
     if include_total:
@@ -989,7 +1078,7 @@ def search_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
         # included): if the system short-circuits immediately, delegate to
         # streaming without building DP tables.
         full_mask = (1 << n_units) - 1
-        probe = np.empty((3 + int(include_total), n_units), dtype=np.uint16)
+        probe = np.empty((3 + int(include_total), n_units), dtype=np.uint32)
         row = 0
         if include_total:
             probe[row] = full_mask
@@ -1027,7 +1116,7 @@ def search_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
 
         floor = max(min_signed_norm, 0.0)
         if include_total:
-            total_row = np.full((1, n_units), search.full, dtype=np.uint16)
+            total_row = np.full((1, n_units), search.full, dtype=np.uint32)
             total_norm = max(
                 0.0,
                 float(
