@@ -173,6 +173,86 @@ def _cause_selectivity_factored(
     return math.exp(math.log(prob) - log_z)
 
 
+class _PartitionEvalState:
+    """Incremental state of a directed set partition for ``O(deg)`` move scoring."""
+
+    __slots__ = (
+        "block_count",
+        "block_weight",
+        "blocks",
+        "c_eff",
+        "dirs",
+        "e_mask",
+        "e_weight",
+        "finite_sum",
+        "inf_count",
+        "s_diag",
+        "unit_block",
+        "unit_lp",
+    )
+
+    def __init__(
+        self,
+        ev: _SparseSystemEvaluator,
+        blocks: list[int],
+        dirs: list[int],
+    ) -> None:
+        self.blocks = blocks
+        self.dirs = dirs
+        n = ev.n
+        self.unit_block = [0] * n
+        self.block_count: list[int] = []
+        self.block_weight: list[float] = []
+        e_mask = 0
+        e_weight = 0.0
+        c_eff = 0
+        s_diag = 0.0
+        unit_bits = ev.unit_bits
+        for bi, (mask, d) in enumerate(zip(blocks, dirs, strict=True)):
+            cnt = mask.bit_count()
+            if ev.is_binary:
+                wt = float(cnt)
+            else:
+                wt = 0.0
+            rem = mask
+            while rem:
+                lsb = rem & -rem
+                u = lsb.bit_length() - 1
+                self.unit_block[u] = bi
+                if not ev.is_binary:
+                    wt += unit_bits[u]
+                rem ^= lsb
+            self.block_count.append(cnt)
+            self.block_weight.append(wt)
+            s_diag += cnt * wt
+            if d != _CAUSE_DIR:
+                e_mask |= mask
+                e_weight += wt
+            if d == _EFFECT_DIR:
+                c_eff += cnt
+        self.e_mask = e_mask
+        self.e_weight = e_weight
+        self.c_eff = c_eff
+        self.s_diag = s_diag
+
+        severed = _blocks_to_severed(blocks, dirs, n)
+        self.unit_lp: list[list[float]] = []
+        self.finite_sum: list[float] = []
+        self.inf_count: list[int] = []
+        for d_idx in range(ev.num_directions):
+            lps = [ev.unit_log_p(d_idx, j, severed[j]) for j in range(n)]
+            fsum = 0.0
+            icnt = 0
+            for lp in lps:
+                if math.isfinite(lp):
+                    fsum += lp
+                else:
+                    icnt += 1
+            self.unit_lp.append(lps)
+            self.finite_sum.append(fsum)
+            self.inf_count.append(icnt)
+
+
 class _SparseSystemEvaluator:
     """Exact per-cut evaluator over per-unit ``O(2^{m_j})`` factor tables."""
 
@@ -191,19 +271,35 @@ class _SparseSystemEvaluator:
         tables = _kernels.factor_tables(system) if tables is None else tables
         all_sizes = tables.alphabet_sizes
         n_states = math.prod(int(all_sizes[u]) for u in self.units)
-        self._binary: bool = all(int(all_sizes[u]) == 2 for u in self.units)
-        self._src_bits: tuple[float, ...] = tuple(
-            math.log2(int(all_sizes[u])) for u in self.units
+        self.is_binary: bool = all(int(all_sizes[u]) == 2 for u in self.units)
+        self.unit_bits: tuple[float, ...] = tuple(
+            1.0 if self.is_binary else math.log2(int(all_sizes[u])) for u in self.units
         )
+        self.total_bits: float = sum(self.unit_bits)
         self._dir_data: list[
-            tuple[float, float, list[NDArray[np.float64]], list[tuple[int, ...]]]
+            tuple[
+                float,
+                float,
+                list[NDArray[np.float64]],
+                list[NDArray[np.float64]],
+                list[tuple[int, ...]],
+            ]
         ] = []
         self._dir_map: dict[
             Direction,
-            tuple[float, float, list[NDArray[np.float64]], list[tuple[int, ...]]],
+            tuple[
+                float,
+                float,
+                list[NDArray[np.float64]],
+                list[NDArray[np.float64]],
+                list[tuple[int, ...]],
+            ],
         ] = {}
+        out_sets: list[set[int]] = [set() for _ in range(self.n)]
+        adj_masks = [0] * self.n
         for direction, state in specified_states.items():
             unit_tables: list[NDArray[np.float64]] = []
+            log_tables: list[NDArray[np.float64]] = []
             unit_in_bits: list[tuple[int, ...]] = []
             log_prob = 0.0
             for idx_u, u in enumerate(self.units):
@@ -215,8 +311,16 @@ class _SparseSystemEvaluator:
                     tbl = tables.cause_table(u, kept)
                     inps = tables.cause_inputs[u]
                 arr = np.ascontiguousarray(tbl, dtype=np.float64)
+                with np.errstate(divide="ignore"):
+                    log_arr = np.ascontiguousarray(np.log(arr), dtype=np.float64)
+                in_bits = tuple(pos[inp] for inp in inps)
                 unit_tables.append(arr)
-                unit_in_bits.append(tuple(pos[inp] for inp in inps))
+                log_tables.append(log_arr)
+                unit_in_bits.append(in_bits)
+                for src_pos in in_bits:
+                    out_sets[src_pos].add(idx_u)
+                    adj_masks[src_pos] |= 1 << idx_u
+                    adj_masks[idx_u] |= 1 << src_pos
                 p0 = float(arr[0])
                 log_prob = -math.inf if p0 <= 0.0 else log_prob + math.log(p0)
 
@@ -242,15 +346,21 @@ class _SparseSystemEvaluator:
                         ).squeeze()[state]
                     )
                 )
-            entry = (sel, log_prob, unit_tables, unit_in_bits)
+            entry = (sel, log_prob, unit_tables, log_tables, unit_in_bits)
             self._dir_data.append(entry)
             self._dir_map[direction] = entry
 
+        self.num_directions: int = len(self._dir_data)
+        self.out_adj: tuple[tuple[int, ...], ...] = tuple(
+            tuple(sorted(s)) for s in out_sets
+        )
+        self.adj_masks: tuple[int, ...] = tuple(adj_masks)
+
     def _capacity(self, severed: Sequence[int]) -> float:
-        if self._binary:
+        if self.is_binary:
             return float(sum(mask.bit_count() for mask in severed))
         total = 0.0
-        bits = self._src_bits
+        bits = self.unit_bits
         for mask in severed:
             rem = mask
             while rem:
@@ -259,10 +369,23 @@ class _SparseSystemEvaluator:
                 rem ^= lsb
         return total
 
+    def cap_from_moments(self, c_eff: int, e_weight: float, s_diag: float) -> float:
+        """Exact closed-form capacity from block moments in ``O(1)``."""
+        return c_eff * e_weight + (self.n - c_eff) * self.total_bits - s_diag
+
+    def unit_log_p(self, d_idx: int, j: int, sev: int) -> float:
+        """Return precomputed ``ln p_j(sev)`` for direction ``d_idx`` and unit ``j``."""
+        _, _, _, log_tables, unit_in_bits = self._dir_data[d_idx]
+        local_mask = 0
+        for bit, src_pos in enumerate(unit_in_bits[j]):
+            if (sev >> src_pos) & 1:
+                local_mask |= 1 << bit
+        return float(log_tables[j][local_mask])
+
     def _log_cut_prob(
         self,
         severed: Sequence[int],
-        unit_tables: list[NDArray[np.float64]],
+        log_tables: list[NDArray[np.float64]],
         unit_in_bits: list[tuple[int, ...]],
     ) -> float:
         log_pcut = 0.0
@@ -272,19 +395,57 @@ class _SparseSystemEvaluator:
             for bit, src_pos in enumerate(unit_in_bits[j]):
                 if (sev >> src_pos) & 1:
                     local_mask |= 1 << bit
-            pj = float(unit_tables[j][local_mask])
-            if pj <= 0.0:
+            lp = float(log_tables[j][local_mask])
+            if not math.isfinite(lp):
                 return -math.inf
-            log_pcut += math.log(pj)
+            log_pcut += lp
         return log_pcut
 
     def eval_direction_cut(
         self, direction: Direction, severed: Sequence[int]
     ) -> tuple[float, float, float]:
         """Return exact ``(selectivity, log_prob, log_prob_cut)`` for one direction."""
-        sel, log_prob, unit_tables, unit_in_bits = self._dir_map[direction]
-        log_pcut = self._log_cut_prob(severed, unit_tables, unit_in_bits)
+        sel, log_prob, _, log_tables, unit_in_bits = self._dir_map[direction]
+        log_pcut = self._log_cut_prob(severed, log_tables, unit_in_bits)
         return sel, log_prob, log_pcut
+
+    def eval_delta(
+        self,
+        state: _PartitionEvalState,
+        new_cap: float,
+        updates: Sequence[tuple[int, int]],
+    ) -> tuple[float, float]:
+        """Score a neighbor in ``O(|updates|)`` by updating only affected units."""
+        if new_cap <= 0.0:
+            return (math.inf, math.inf)
+        best_signed = math.inf
+        for d_idx, (sel, log_prob, _, log_tables, unit_in_bits) in enumerate(
+            self._dir_data
+        ):
+            if sel <= 0.0 or not math.isfinite(log_prob):
+                val = 0.0
+            else:
+                fsum = state.finite_sum[d_idx]
+                icnt = state.inf_count[d_idx]
+                old_lps = state.unit_lp[d_idx]
+                for j, new_sev in updates:
+                    old_lp = old_lps[j]
+                    if math.isfinite(old_lp):
+                        fsum -= old_lp
+                    else:
+                        icnt -= 1
+                    local_mask = 0
+                    for bit, src_pos in enumerate(unit_in_bits[j]):
+                        if (new_sev >> src_pos) & 1:
+                            local_mask |= 1 << bit
+                    new_lp = float(log_tables[j][local_mask])
+                    if math.isfinite(new_lp):
+                        fsum += new_lp
+                    else:
+                        icnt += 1
+                val = math.inf if icnt > 0 else sel * (log_prob - fsum) / _LN2
+            best_signed = min(best_signed, val)
+        return (best_signed / new_cap, best_signed)
 
     def eval_severed(self, severed: Sequence[int]) -> tuple[float, float]:
         """Return ``(signed_normalized_phi, signed_phi)`` for a severed mask row."""
@@ -292,11 +453,11 @@ class _SparseSystemEvaluator:
         if cap <= 0.0:
             return (math.inf, math.inf)
         best_signed = math.inf
-        for sel, log_prob, unit_tables, unit_in_bits in self._dir_data:
+        for sel, log_prob, _, log_tables, unit_in_bits in self._dir_data:
             if sel <= 0.0 or not math.isfinite(log_prob):
                 val = 0.0
             else:
-                log_pcut = self._log_cut_prob(severed, unit_tables, unit_in_bits)
+                log_pcut = self._log_cut_prob(severed, log_tables, unit_in_bits)
                 val = (
                     math.inf
                     if not math.isfinite(log_pcut)
@@ -308,7 +469,7 @@ class _SparseSystemEvaluator:
     def sensitivity_matrix(self) -> NDArray[np.float64]:
         """``O(n²)`` single-edge sensitivity ``W[src, dst]``."""
         w = np.zeros((self.n, self.n), dtype=np.float64)
-        for _sel, _log_prob, unit_tables, unit_in_bits in self._dir_data:
+        for _sel, _log_prob, unit_tables, _log_tables, unit_in_bits in self._dir_data:
             for dst in range(self.n):
                 p0 = float(unit_tables[dst][0])
                 for bit, src in enumerate(unit_in_bits[dst]):
@@ -463,69 +624,318 @@ def _system_seeds(
     return seeds
 
 
-def _system_neighbors(
-    cur_b: list[int], cur_d: list[int], n: int
-) -> list[tuple[list[int], list[int]]]:
-    """Return 1-step direction-flip, unit-move, split, and block-merge neighbors."""
-    neighbors: list[tuple[list[int], list[int]]] = []
-    # Direction flips
+_Move = tuple[_CutKey, list[int], list[int]]
+
+
+def _mask_units(mask: int) -> list[int]:
+    """Return unit positions whose bits are set in ``mask``."""
+    out: list[int] = []
+    rem = mask
+    while rem:
+        lsb = rem & -rem
+        out.append(lsb.bit_length() - 1)
+        rem ^= lsb
+    return out
+
+
+def _best_flip_move(
+    ev: _SparseSystemEvaluator,
+    state: _PartitionEvalState,
+    best_key: _CutKey,
+    tol: float,
+) -> _Move | None:
+    """Best single-block direction flip scored via ``O(|affected|)`` delta."""
+    cur_b = state.blocks
+    cur_d = state.dirs
+    full = ev.full_mask
+    best_move: _Move | None = None
     for bi, old_d in enumerate(cur_d):
+        mask = cur_b[bi]
+        cnt = state.block_count[bi]
+        wt = state.block_weight[bi]
+        old_in_e = old_d != _CAUSE_DIR
+        old_is_eff = old_d == _EFFECT_DIR
+        block_units = _mask_units(mask)
+        # Out-neighbors of this block in other EFFECT blocks (affected only if E changes)
+        ext_eff: list[int] = []
+        seen_ext: set[int] = set()
+        for u in block_units:
+            for dst in ev.out_adj[u]:
+                j_bi = state.unit_block[dst]
+                if j_bi != bi and cur_d[j_bi] == _EFFECT_DIR and dst not in seen_ext:
+                    seen_ext.add(dst)
+                    ext_eff.append(dst)
+
         for nd in _ALL_DIRS:
-            if nd != old_d:
+            if nd == old_d:
+                continue
+            new_in_e = nd != _CAUSE_DIR
+            new_is_eff = nd == _EFFECT_DIR
+            new_c_eff = state.c_eff + (
+                cnt
+                if (new_is_eff and not old_is_eff)
+                else (-cnt if (old_is_eff and not new_is_eff) else 0)
+            )
+            new_ew = state.e_weight + (
+                wt
+                if (new_in_e and not old_in_e)
+                else (-wt if (old_in_e and not new_in_e) else 0.0)
+            )
+            new_cap = ev.cap_from_moments(new_c_eff, new_ew, state.s_diag)
+            new_e = (state.e_mask | mask) if new_in_e else (state.e_mask & ~mask)
+
+            updates: list[tuple[int, int]] = []
+            if new_is_eff != old_is_eff:
+                b_sev = (new_e & ~mask) if new_is_eff else (full & ~mask)
+                updates.extend((u, b_sev) for u in block_units)
+            if new_in_e != old_in_e:
+                for dst in ext_eff:
+                    j_bi = state.unit_block[dst]
+                    updates.append((dst, new_e & ~cur_b[j_bi]))
+
+            sn, sp = ev.eval_delta(state, new_cap, updates)
+            ck = _cut_key(sn, sp)
+            if _strictly_better(ck, best_key, tol):
+                best_key = ck
                 nd_list = list(cur_d)
                 nd_list[bi] = nd
-                neighbors.append((list(cur_b), nd_list))
+                best_move = (ck, list(cur_b), nd_list)
+    return best_move
 
-    # Unit relocations and splits into a new singleton block
-    unit_block = [0] * n
-    for bi, mask in enumerate(cur_b):
-        rem = mask
-        while rem:
-            lsb = rem & -rem
-            unit_block[lsb.bit_length() - 1] = bi
-            rem ^= lsb
+
+def _best_relocate_or_split_move(
+    ev: _SparseSystemEvaluator,
+    state: _PartitionEvalState,
+    best_key: _CutKey,
+    tol: float,
+) -> _Move | None:
+    """Best single-unit relocation or split scored in ``O(deg(u))`` per move."""
+    cur_b = state.blocks
+    cur_d = state.dirs
+    n = ev.n
+    k = len(cur_b)
+    full = ev.full_mask
+    unit_bits = ev.unit_bits
+    unit_block = state.unit_block
+    best_move: _Move | None = None
+
     for u in range(n):
         bit = 1 << u
+        wu = unit_bits[u]
         src_bi = unit_block[u]
-        src_without = cur_b[src_bi] ^ bit
-        for dst_bi in range(len(cur_b)):
-            if dst_bi == src_bi:
-                continue
-            nb = list(cur_b)
-            nd_list = list(cur_d)
-            nb[dst_bi] |= bit
-            if src_without == 0:
-                nb.pop(src_bi)
-                nd_list.pop(src_bi)
-            else:
-                nb[src_bi] = src_without
-            if len(nb) >= 2:
-                neighbors.append((nb, nd_list))
-        if src_without != 0 and len(cur_b) < n:
-            for new_d in _ALL_DIRS:
-                nb = list(cur_b)
-                nb[src_bi] = src_without
-                nb.append(bit)
-                neighbors.append((nb, [*cur_d, new_d]))
+        src_mask = cur_b[src_bi]
+        src_without = src_mask ^ bit
+        src_d = cur_d[src_bi]
+        src_cnt = state.block_count[src_bi]
+        src_wt = state.block_weight[src_bi]
+        src_in_e = src_d != _CAUSE_DIR
+        src_is_eff = src_d == _EFFECT_DIR
+        # Only u and units that take u as an input can change their local_mask.
+        neighbors_u = ev.out_adj[u]
+        affected_u = neighbors_u if u in neighbors_u else (u, *neighbors_u)
 
-    # Pairwise block merges (effective from multi-block / singleton starts)
-    if len(cur_b) >= 3:
-        for i in range(len(cur_b)):
-            for j in range(i + 1, len(cur_b)):
-                merged_mask = cur_b[i] | cur_b[j]
-                base_b = [cur_b[k] for k in range(len(cur_b)) if k not in (i, j)]
-                base_d = [cur_d[k] for k in range(len(cur_d)) if k not in (i, j)]
-                base_b.append(merged_mask)
-                neighbors.extend((list(base_b), [*base_d, md]) for md in _ALL_DIRS)
-    return neighbors
+        # Removing u from src_bi changes s_diag by:
+        # (src_cnt - 1)*(src_wt - wu) - src_cnt*src_wt = wu - src_wt - src_cnt*wu
+        base_s_diag = state.s_diag + (src_cnt - 1) * (src_wt - wu) - src_cnt * src_wt
+
+        # Relocations into existing blocks
+        if src_without != 0 or k > 2:
+            for dst_bi in range(k):
+                if dst_bi == src_bi:
+                    continue
+                dst_mask = cur_b[dst_bi]
+                dst_d = cur_d[dst_bi]
+                dst_cnt = state.block_count[dst_bi]
+                dst_wt = state.block_weight[dst_bi]
+                dst_in_e = dst_d != _CAUSE_DIR
+                dst_is_eff = dst_d == _EFFECT_DIR
+
+                new_dst_mask = dst_mask | bit
+                new_s_diag = (
+                    base_s_diag + (dst_cnt + 1) * (dst_wt + wu) - dst_cnt * dst_wt
+                )
+                new_c_eff = state.c_eff + int(dst_is_eff) - int(src_is_eff)
+                new_ew = state.e_weight + (
+                    wu
+                    if (dst_in_e and not src_in_e)
+                    else (-wu if (src_in_e and not dst_in_e) else 0.0)
+                )
+                new_cap = ev.cap_from_moments(new_c_eff, new_ew, new_s_diag)
+                new_e = (state.e_mask | bit) if dst_in_e else (state.e_mask & ~bit)
+
+                updates: list[tuple[int, int]] = []
+                for j in affected_u:
+                    if j == u:
+                        j_b, j_d = new_dst_mask, dst_d
+                    else:
+                        j_bi = unit_block[j]
+                        j_d = cur_d[j_bi]
+                        if j_bi == src_bi:
+                            j_b = src_without
+                        elif j_bi == dst_bi:
+                            j_b = new_dst_mask
+                        else:
+                            j_b = cur_b[j_bi]
+                    j_sev = (new_e & ~j_b) if j_d == _EFFECT_DIR else (full & ~j_b)
+                    updates.append((j, j_sev))
+
+                sn, sp = ev.eval_delta(state, new_cap, updates)
+                ck = _cut_key(sn, sp)
+                if _strictly_better(ck, best_key, tol):
+                    best_key = ck
+                    nb = list(cur_b)
+                    nd_list = list(cur_d)
+                    nb[dst_bi] = new_dst_mask
+                    if src_without == 0:
+                        nb.pop(src_bi)
+                        nd_list.pop(src_bi)
+                    else:
+                        nb[src_bi] = src_without
+                    best_move = (ck, nb, nd_list)
+
+        # Splits into a new singleton block {u}
+        if src_without != 0 and k < n:
+            split_s_diag = base_s_diag + wu
+            for new_d in _ALL_DIRS:
+                new_in_e = new_d != _CAUSE_DIR
+                new_is_eff = new_d == _EFFECT_DIR
+                new_c_eff = state.c_eff + int(new_is_eff) - int(src_is_eff)
+                new_ew = state.e_weight + (
+                    wu
+                    if (new_in_e and not src_in_e)
+                    else (-wu if (src_in_e and not new_in_e) else 0.0)
+                )
+                new_cap = ev.cap_from_moments(new_c_eff, new_ew, split_s_diag)
+                new_e = (state.e_mask | bit) if new_in_e else (state.e_mask & ~bit)
+
+                updates = []
+                for j in affected_u:
+                    if j == u:
+                        j_b, j_d = bit, new_d
+                    else:
+                        j_bi = unit_block[j]
+                        j_d = cur_d[j_bi]
+                        j_b = src_without if j_bi == src_bi else cur_b[j_bi]
+                    j_sev = (new_e & ~j_b) if j_d == _EFFECT_DIR else (full & ~j_b)
+                    updates.append((j, j_sev))
+
+                sn, sp = ev.eval_delta(state, new_cap, updates)
+                ck = _cut_key(sn, sp)
+                if _strictly_better(ck, best_key, tol):
+                    best_key = ck
+                    nb = list(cur_b)
+                    nb[src_bi] = src_without
+                    nb.append(bit)
+                    best_move = (ck, nb, [*cur_d, new_d])
+    return best_move
+
+
+def _best_merge_move(
+    ev: _SparseSystemEvaluator,
+    state: _PartitionEvalState,
+    best_key: _CutKey,
+    tol: float,
+) -> _Move | None:
+    """Best pairwise block merge scored via incremental delta."""
+    cur_b = state.blocks
+    cur_d = state.dirs
+    k = len(cur_b)
+    if k < 3:
+        return None
+    full = ev.full_mask
+    unit_block = state.unit_block
+    block_units = [_mask_units(m) for m in cur_b]
+    # For large block counts (e.g. singleton starts at n >= 16), restrict merges
+    # to adjacent blocks sharing a causal edge to avoid O(n²) disconnected pairs.
+    block_adj_masks: list[int] | None = None
+    if k > 12:
+        block_adj_masks = []
+        for us in block_units:
+            am = 0
+            for u in us:
+                am |= ev.adj_masks[u]
+            block_adj_masks.append(am)
+
+    best_move: _Move | None = None
+    for i in range(k):
+        bi_mask = cur_b[i]
+        ci, wi, di = state.block_count[i], state.block_weight[i], cur_d[i]
+        in_e_i = di != _CAUSE_DIR
+        is_eff_i = di == _EFFECT_DIR
+        for j in range(i + 1, k):
+            if block_adj_masks is not None and (block_adj_masks[i] & cur_b[j]) == 0:
+                continue
+            bj_mask = cur_b[j]
+            cj, wj, dj = state.block_count[j], state.block_weight[j], cur_d[j]
+            in_e_j = dj != _CAUSE_DIR
+            is_eff_j = dj == _EFFECT_DIR
+
+            merged = bi_mask | bj_mask
+            cm, wm = ci + cj, wi + wj
+            new_s_diag = state.s_diag - ci * wi - cj * wj + cm * wm
+            merged_units = block_units[i] + block_units[j]
+
+            for md in _ALL_DIRS:
+                in_e_m = md != _CAUSE_DIR
+                is_eff_m = md == _EFFECT_DIR
+                new_c_eff = (
+                    state.c_eff
+                    - (ci if is_eff_i else 0)
+                    - (cj if is_eff_j else 0)
+                    + (cm if is_eff_m else 0)
+                )
+                new_ew = (
+                    state.e_weight
+                    - (wi if in_e_i else 0.0)
+                    - (wj if in_e_j else 0.0)
+                    + (wm if in_e_m else 0.0)
+                )
+                new_cap = ev.cap_from_moments(new_c_eff, new_ew, new_s_diag)
+                new_e = (state.e_mask | merged) if in_e_m else (state.e_mask & ~merged)
+
+                merged_sev = (new_e & ~merged) if is_eff_m else (full & ~merged)
+                updates: list[tuple[int, int]] = [(u, merged_sev) for u in merged_units]
+                seen_ext: set[int] = set()
+                if in_e_i != in_e_m:
+                    for u in block_units[i]:
+                        for dst in ev.out_adj[u]:
+                            dbi = unit_block[dst]
+                            if (
+                                dbi not in (i, j)
+                                and cur_d[dbi] == _EFFECT_DIR
+                                and dst not in seen_ext
+                            ):
+                                seen_ext.add(dst)
+                                updates.append((dst, new_e & ~cur_b[dbi]))
+                if in_e_j != in_e_m:
+                    for u in block_units[j]:
+                        for dst in ev.out_adj[u]:
+                            dbi = unit_block[dst]
+                            if (
+                                dbi not in (i, j)
+                                and cur_d[dbi] == _EFFECT_DIR
+                                and dst not in seen_ext
+                            ):
+                                seen_ext.add(dst)
+                                updates.append((dst, new_e & ~cur_b[dbi]))
+
+                sn, sp = ev.eval_delta(state, new_cap, updates)
+                ck = _cut_key(sn, sp)
+                if _strictly_better(ck, best_key, tol):
+                    best_key = ck
+                    nb = [cur_b[idx] for idx in range(k) if idx not in (i, j)]
+                    nd_list = [cur_d[idx] for idx in range(k) if idx not in (i, j)]
+                    nb.append(merged)
+                    nd_list.append(md)
+                    best_move = (ck, nb, nd_list)
+    return best_move
 
 
 def _refine_system_partition(
     start_key: _CutKey,
     start_b: list[int],
     start_d: list[int],
-    n: int,
-    score: Callable[[Sequence[int], Sequence[int]], tuple[float, float]],
+    ev: _SparseSystemEvaluator,
     tol: float,
     shortcircuit: bool,
 ) -> tuple[_CutKey, list[int], list[int]]:
@@ -534,18 +944,20 @@ def _refine_system_partition(
     cur_d = list(start_d)
     cur_key = start_key
     for _ in range(25):
+        state = _PartitionEvalState(ev, cur_b, cur_d)
         next_key = cur_key
-        next_move: tuple[list[int], list[int]] | None = None
-        for nb, nd in _system_neighbors(cur_b, cur_d, n):
-            sn, sp = score(nb, nd)
-            ck = _cut_key(sn, sp)
-            if _strictly_better(ck, next_key, tol):
-                next_key = ck
-                next_move = (nb, nd)
+        next_move: _Move | None = None
+        for move in (
+            _best_flip_move(ev, state, next_key, tol),
+            _best_relocate_or_split_move(ev, state, next_key, tol),
+            _best_merge_move(ev, state, next_key, tol),
+        ):
+            if move is not None and _strictly_better(move[0], next_key, tol):
+                next_key = move[0]
+                next_move = move
         if next_move is None:
             break
-        cur_b, cur_d = next_move
-        cur_key = next_key
+        cur_key, cur_b, cur_d = next_move
         if shortcircuit and cur_key[0] <= tol:
             break
     return cur_key, cur_b, cur_d
@@ -616,7 +1028,7 @@ def _find_system_mip_with_evaluator(
     for ck0, b0, d0 in starts:
         if shortcircuit and best_key[0] <= tol:
             break
-        ck, cb, cd = _refine_system_partition(ck0, b0, d0, n, score, tol, shortcircuit)
+        ck, cb, cd = _refine_system_partition(ck0, b0, d0, ev, tol, shortcircuit)
         if _strictly_better(ck, best_key, tol):
             best_key = ck
             best_blocks = cb

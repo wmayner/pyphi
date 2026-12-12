@@ -623,3 +623,43 @@ def test_factored_sia_adversarial_random_soundness_and_certified_runner_up():
                     assert math.isclose(
                         float(re_eval.phi), float(fact.phi), rel_tol=1e-9, abs_tol=1e-9
                     )
+
+
+def test_incremental_delta_scoring_matches_full_eval_severed():
+    """Incremental ``eval_delta`` + ``cap_from_moments`` must reproduce full
+    ``eval_severed`` across direction flips, relocations, splits, and merges
+    on both binary and mixed-alphabet systems with zero-probability factors."""
+    for sub, state in [
+        (examples.iit4_2023_fig7_substrate(), (0, 0, 0, 0, 0)),
+        (_mixed_alphabet_substrate((2, 3, 2, 2)), (0, 1, 0, 1)),
+    ]:
+        sys_obj = pyphi.System(sub, state)
+        spec_states = {Direction.CAUSE: state, Direction.EFFECT: state}
+        ev = _upper_bound_mip._SparseSystemEvaluator(sys_obj, spec_states)
+        n = ev.n
+        tol = 1e-12
+        starts = [
+            ([1 << u for u in range(n)], [0 if u % 2 == 0 else 1 for u in range(n)]),
+            ([0b0011, ((1 << n) - 1) ^ 0b0011], [2, 1]),
+        ]
+        for blocks, dirs in starts:
+            st = _upper_bound_mip._PartitionEvalState(ev, list(blocks), list(dirs))
+            cap_closed = ev.cap_from_moments(st.c_eff, st.e_weight, st.s_diag)
+            cap_full = ev._capacity(_upper_bound_mip._blocks_to_severed(blocks, dirs, n))
+            assert math.isclose(cap_closed, cap_full, rel_tol=1e-12, abs_tol=1e-12)
+            # Every winning incremental move must match full eval_severed exactly
+            worst_key = (math.inf, math.inf, math.inf)
+            for fn in (
+                _upper_bound_mip._best_flip_move,
+                _upper_bound_mip._best_relocate_or_split_move,
+                _upper_bound_mip._best_merge_move,
+            ):
+                mv = fn(ev, st, worst_key, tol)
+                if mv is not None:
+                    ck, nb, nd = mv
+                    sn_ref, sp_ref = ev.eval_severed(
+                        _upper_bound_mip._blocks_to_severed(nb, nd, n)
+                    )
+                    ck_ref = _upper_bound_mip._cut_key(sn_ref, sp_ref)
+                    for a, b in zip(ck, ck_ref, strict=True):
+                        assert math.isclose(a, b, rel_tol=1e-11, abs_tol=1e-11)
