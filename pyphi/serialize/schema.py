@@ -402,6 +402,7 @@ class CESSchema(msgspec.Struct, frozen=True, tag="ces"):
     relations: RelationsRefSchema
     config: dict[str, Any] | None = None
     provenance: ProvenanceSchema | None = None
+    scope: "CESScopeSchema | None" = None
 
 
 class NullCESSchema(CESSchema, frozen=True, tag="null_ces"):

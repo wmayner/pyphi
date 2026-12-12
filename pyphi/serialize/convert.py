@@ -1222,6 +1222,7 @@ def _encode_ces(ces: Any, struct_cls: Any) -> Any:
         relations=_encode_relations_ref(ces.relations, table, by_id),
         config=_enc_config(ces.config),
         provenance=_enc_optional(ces.provenance),
+        scope=_enc_optional(getattr(ces, "scope", None)),
     )
 
 
@@ -1235,6 +1236,7 @@ def _decode_ces(struct: Any, domain_cls: Any) -> Any:
         relations=relations,
         config=_dec_config(struct.config),
         provenance=_dec_optional(struct.provenance),
+        scope=_dec_optional(struct.scope),
     )
 
 

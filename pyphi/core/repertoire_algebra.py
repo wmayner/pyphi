@@ -396,6 +396,268 @@ def _effect_repertoire_inner(
 _MAX_REPERTOIRE_SUBSTRATE_SIZE = 63
 
 
+_COMPACT_FACTORS_CACHE: dict[
+    int, tuple[dict[int, np.ndarray], dict[int, tuple[int, ...]]]
+] = {}
+
+
+def compact_unit_factors(
+    cs: Any,
+) -> tuple[dict[int, np.ndarray], dict[int, tuple[int, ...]]] | None:
+    """Return compact per-unit ``(tables, inputs)`` avoiding NumPy's 64-axis limit.
+
+    Applies to unpartitioned micro :class:`~pyphi.system.System` instances backed
+    by a :class:`~pyphi.core.tpm.factored.FactoredTPM` when either the system
+    spans the whole substrate (no background units) or its cause-side background
+    convention is ``CONDITION_CURRENT_STATE`` (where cause and effect marginals
+    both condition external units at the background reference state).
+
+    Returns ``None`` outside that domain. Cached per ``System`` instance via
+    weakref finalization so callers share one extraction.
+    """
+    from pyphi.core.tpm.factored import FactoredTPM
+    from pyphi.system import System
+
+    typed_tpm = getattr(cs, "_typed_tpm", None)
+    if (
+        type(cs) is not System
+        or cs.is_partitioned
+        or not isinstance(typed_tpm, FactoredTPM)
+    ):
+        return None
+    has_ext = bool(cs.external_indices)
+    if has_ext and cs._resolved_background_conditioning() != "CONDITION_CURRENT_STATE":
+        return None
+
+    cs_id = id(cs)
+    cached = _COMPACT_FACTORS_CACHE.get(cs_id)
+    if cached is not None:
+        return cached
+
+    source_tpm = cs.effect_marginal if has_ext else typed_tpm
+    system_set = frozenset(cs.node_indices)
+    cm = cs.cm
+    tables: dict[int, np.ndarray] = {}
+    inputs: dict[int, tuple[int, ...]] = {}
+    for unit in cs.node_indices:
+        compact = source_tpm.compact_factor(unit)
+        parents = source_tpm.parents(unit)
+        drop_axes = tuple(
+            ax
+            for ax, (parent, sz) in enumerate(
+                zip(parents, compact.shape[:-1], strict=True)
+            )
+            if sz == 1 or parent not in system_set or not cm[parent, unit]
+        )
+        inps = tuple(parent for ax, parent in enumerate(parents) if ax not in drop_axes)
+        eff = np.asarray(
+            compact.mean(axis=drop_axes) if drop_axes else compact,
+            dtype=np.float64,
+        )
+        eff.setflags(write=False)
+        tables[unit] = eff
+        inputs[unit] = inps
+
+    result = (tables, inputs)
+    _COMPACT_FACTORS_CACHE[cs_id] = result
+    weakref.finalize(cs, _COMPACT_FACTORS_CACHE.pop, cs_id, None)
+    return result
+
+
+def _compact_unit_effect_vec(
+    table: np.ndarray,
+    inputs: tuple[int, ...],
+    fixed_state: dict[int, int],
+) -> np.ndarray:
+    """Condition inputs present in ``fixed_state`` and average all others."""
+    arr = table
+    # Process inputs from highest axis down so axis indices remain valid,
+    # keeping mean order identical to ascending marginalization for binary
+    # and matching exact conditional expectation over all alphabets.
+    keep_slices: list[Any] = []
+    avg_axes: list[int] = []
+    out_ax = 0
+    for inp in inputs:
+        if inp in fixed_state:
+            keep_slices.append(fixed_state[inp])
+        else:
+            keep_slices.append(slice(None))
+            avg_axes.append(out_ax)
+            out_ax += 1
+    if any(not isinstance(s, slice) for s in keep_slices):
+        arr = arr[tuple(keep_slices)]
+    if avg_axes:
+        arr = arr.mean(axis=tuple(avg_axes))
+    return np.asarray(arr, dtype=np.float64)
+
+
+def compact_cause_repertoire_bundle(
+    cs: Any,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Compute ``(forward, selectivity, unconstrained)`` cause repertoires in
+    compact purview-only shape ``tuple(alphabet_sizes[u] for u in sorted(purview))``.
+
+    Mathematically identical to ``(forward_cause_repertoire, cause_repertoire,
+    unconstrained_forward_cause_repertoire)`` squeezed to the purview axes,
+    without allocating one NumPy axis per substrate unit (so sparse substrates
+    scale past NumPy's 64-axis limit).
+    """
+    extracted = compact_unit_factors(cs)
+    if extracted is None:
+        _raise_repertoire_ndim_error(len(cs.substrate.factored_tpm.alphabet_sizes))
+    assert extracted is not None
+    tables, inputs = extracted
+    ordered_purview = tuple(sorted(purview))
+    alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
+    p_shape = tuple(int(alphabet_sizes[u]) for u in ordered_purview)
+    if not ordered_purview:
+        one = _freeze(np.array([1.0], dtype=np.float64))
+        return one, one, one
+    _validate_array_size(
+        math.prod(p_shape), "forward cause repertoire over purview", ordered_purview
+    )
+    if not mechanism:
+        ones = _freeze(np.ones(p_shape, dtype=np.float64))
+        uniform = _freeze(np.full(p_shape, 1.0 / math.prod(p_shape), dtype=np.float64))
+        return ones, uniform, ones
+
+    purview_set = frozenset(ordered_purview)
+    state = cs.state
+    aligned_factors: list[np.ndarray] = []
+    for m in mechanism:
+        cause_arr = tables[m][..., state[m]]
+        inps = inputs[m]
+        drop = tuple(ax for ax, inp in enumerate(inps) if inp not in purview_set)
+        marg = cause_arr.mean(axis=drop) if drop else cause_arr
+        kept_set = frozenset(inp for inp in inps if inp in purview_set)
+        aligned_shape = tuple(
+            int(alphabet_sizes[u]) if u in kept_set else 1 for u in ordered_purview
+        )
+        aligned_factors.append(np.asarray(marg, dtype=np.float64).reshape(aligned_shape))
+
+    fwd = np.ones(p_shape, dtype=np.float64) * functools.reduce(
+        np.multiply, aligned_factors
+    )
+    total = float(fwd.sum())
+    if total >= _SMALLEST_NORMAL:
+        rep = fwd / total
+    else:
+        rep = _dist.normalize(_rescaled_product(p_shape, aligned_factors))
+    ue = np.full(p_shape, float(fwd.mean()), dtype=np.float64)
+    return _freeze(fwd), _freeze(rep), _freeze(ue)
+
+
+def compact_effect_repertoire(
+    cs: Any,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+) -> np.ndarray:
+    """Compute the effect repertoire in compact purview-only shape."""
+    extracted = compact_unit_factors(cs)
+    if extracted is None:
+        _raise_repertoire_ndim_error(len(cs.substrate.factored_tpm.alphabet_sizes))
+    assert extracted is not None
+    tables, inputs = extracted
+    ordered_purview = tuple(sorted(purview))
+    alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
+    p_shape = tuple(int(alphabet_sizes[u]) for u in ordered_purview)
+    if not ordered_purview:
+        return _freeze(np.array([1.0], dtype=np.float64))
+    _validate_array_size(
+        math.prod(p_shape), "effect repertoire over purview", ordered_purview
+    )
+    fixed = {m: int(cs.state[m]) for m in mechanism}
+    product: Any = None
+    for axis, unit in enumerate(ordered_purview):
+        vec = _compact_unit_effect_vec(tables[unit], inputs[unit], fixed)
+        view_shape = [1] * len(ordered_purview)
+        view_shape[axis] = len(vec)
+        aligned = vec.reshape(view_shape)
+        product = aligned if product is None else product * aligned
+    return _freeze(np.ascontiguousarray(product, dtype=np.float64))
+
+
+def compact_unconstrained_forward_effect_repertoire(
+    cs: Any,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+) -> np.ndarray:
+    """Compute unconstrained forward effect repertoire in compact purview shape."""
+    extracted = compact_unit_factors(cs)
+    if extracted is None:
+        _raise_repertoire_ndim_error(len(cs.substrate.factored_tpm.alphabet_sizes))
+    assert extracted is not None
+    tables, inputs = extracted
+    ordered_purview = tuple(sorted(purview))
+    alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
+    p_shape = tuple(int(alphabet_sizes[u]) for u in ordered_purview)
+    if not ordered_purview:
+        return _freeze(np.array([1.0], dtype=np.float64))
+    _validate_array_size(
+        math.prod(p_shape),
+        "unconstrained forward effect repertoire over purview",
+        ordered_purview,
+    )
+
+    mechanism_set = frozenset(mechanism)
+    if len(ordered_purview) == 1:
+        shared_mech: frozenset[int] = frozenset()
+    else:
+        seen_once: set[int] = set()
+        shared_set: set[int] = set()
+        for unit in ordered_purview:
+            for inp in inputs[unit]:
+                if inp in mechanism_set:
+                    if inp in seen_once:
+                        shared_set.add(inp)
+                    else:
+                        seen_once.add(inp)
+        shared_mech = frozenset(shared_set)
+
+    if not shared_mech:
+        product: Any = None
+        for axis, unit in enumerate(ordered_purview):
+            vec = _compact_unit_effect_vec(tables[unit], inputs[unit], {})
+            view_shape = [1] * len(ordered_purview)
+            view_shape[axis] = len(vec)
+            aligned = vec.reshape(view_shape)
+            product = aligned if product is None else product * aligned
+        return _freeze(np.ascontiguousarray(product, dtype=np.float64))
+
+    factors: list[tuple[Any, tuple[Any, ...]]] = []
+    sizes: dict[Any, int] = {}
+    for unit in ordered_purview:
+        inps = inputs[unit]
+        drop = tuple(ax for ax, inp in enumerate(inps) if inp not in shared_mech)
+        kept = tuple(inp for inp in inps if inp in shared_mech)
+        arr = tables[unit].mean(axis=drop) if drop else tables[unit]
+        variables = (*(("m", inp) for inp in kept), ("z", unit))
+        for inp in kept:
+            sizes[("m", inp)] = int(alphabet_sizes[inp])
+        sizes[("z", unit)] = int(alphabet_sizes[unit])
+        factors.append((np.ascontiguousarray(arr, dtype=np.float64), variables))
+
+    order = _elimination_order(
+        [variables for _, variables in factors], sizes, _MAX_FORWARD_ARRAY_ENTRIES
+    )
+    if order is None:
+        split_result = _unconstrained_forward_effect_split_elim(
+            factors, sizes, p_shape, _MAX_FORWARD_ARRAY_ENTRIES
+        )
+        if split_result is not None:
+            return split_result
+        return _unconstrained_forward_effect_repertoire_by_states(
+            cs, mechanism, ordered_purview, _factors=factors, _shape=p_shape
+        )
+    for variable in order:
+        factors = _sum_out(factors, variable, sizes)
+    array, variables = _multiply(factors, sizes)
+    ascending = sorted(range(len(variables)), key=lambda axis: variables[axis][1])
+    return _freeze(np.ascontiguousarray(array.transpose(ascending)).reshape(p_shape))
+
+
 def _raise_repertoire_ndim_error(n: int) -> None:
     """Raise a clear error when repertoire axes exceed NumPy's 64-axis limit."""
     raise ValueError(
@@ -1361,6 +1623,7 @@ def _unconstrained_forward_effect_repertoire_by_states(
     purview: tuple[int, ...],
     *,
     _factors: list[tuple[Any, tuple[Any, ...]]] | None = None,
+    _shape: tuple[int, ...] | None = None,
 ) -> Any:
     """Unconstrained forward effect repertoire via chunked split-purview BLAS.
 
@@ -1376,8 +1639,12 @@ def _unconstrained_forward_effect_repertoire_by_states(
         states.
     """
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
-    shape = repertoire_shape(
-        cs.substrate.node_indices, purview, alphabet_sizes=alphabet_sizes
+    shape = (
+        _shape
+        if _shape is not None
+        else repertoire_shape(
+            cs.substrate.node_indices, purview, alphabet_sizes=alphabet_sizes
+        )
     )
     if not purview:
         return _freeze(np.array([1.0]).reshape(shape))
@@ -1545,6 +1812,19 @@ def forward_effect_probability(
     purview_state: Any,
     **kwargs: Any,
 ) -> float:
+    if (
+        len(cs.substrate.factored_tpm.alphabet_sizes) > _MAX_REPERTOIRE_SUBSTRATE_SIZE
+        and not kwargs
+    ):
+        extracted = compact_unit_factors(cs)
+        if extracted is not None:
+            tables, inputs = extracted
+            fixed = {m: int(cs.state[m]) for m in mechanism}
+            prob = 1.0
+            for unit, s_u in zip(purview, purview_state, strict=True):
+                vec = _compact_unit_effect_vec(tables[unit], inputs[unit], fixed)
+                prob *= float(vec[int(s_u)])
+            return prob
     return forward_effect_repertoire(cs, mechanism, purview, **kwargs).squeeze()[
         _ascending(purview, purview_state)
     ]
@@ -1559,6 +1839,16 @@ def forward_cause_probability(
 ) -> float:
     if mechanism_state is None:
         mechanism_state = _utils.state_of(mechanism, cs.state)
+    if len(cs.substrate.factored_tpm.alphabet_sizes) > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
+        extracted = compact_unit_factors(cs)
+        if extracted is not None:
+            tables, inputs = extracted
+            fixed = {u: int(s_u) for u, s_u in zip(purview, purview_state, strict=True)}
+            prob = 1.0
+            for unit, s_m in zip(mechanism, mechanism_state, strict=True):
+                vec = _compact_unit_effect_vec(tables[unit], inputs[unit], fixed)
+                prob *= float(vec[int(s_m)])
+            return prob
     er = effect_repertoire(
         cs,
         mechanism=purview,
@@ -1843,16 +2133,29 @@ and units. Shared by every system with the same connectivity and units,
 whatever its state or transition probabilities."""
 
 
+_PURVIEW_FP_CACHE: dict[int, bytes] = {}
+
+
 def _purview_fingerprint(cs: Any) -> bytes:
     """Identify the connectivity and units of a system."""
+    cs_id = id(cs)
+    cached = _PURVIEW_FP_CACHE.get(cs_id)
+    if cached is not None:
+        return cached
+    import hashlib
+
     cm = np.asarray(cs.cm)
-    return b"|".join(
-        (
-            str(cm.shape[0]).encode(),
-            np.asarray(cs.node_indices, dtype=np.int64).tobytes(),
-            (cm != 0).tobytes(),
-        )
-    )
+    h = hashlib.blake2b(digest_size=24)
+    h.update(str(cm.shape[0]).encode())
+    h.update(b"|")
+    h.update(np.asarray(cs.node_indices, dtype=np.int64).tobytes())
+    h.update(b"|")
+    h.update((cm != 0).tobytes())
+    fp = h.digest()
+    if not cm.flags.writeable:
+        _PURVIEW_FP_CACHE[cs_id] = fp
+        weakref.finalize(cs, _PURVIEW_FP_CACHE.pop, cs_id, None)
+    return fp
 
 
 def potential_purviews(

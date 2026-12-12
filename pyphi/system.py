@@ -1468,6 +1468,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         formalism: Any = None,
         sia: Any = None,
         distinctions: Any = None,
+        scope: Any = None,
     ) -> Any:
         """Return the cause-effect structure of this system (Eq. 57).
 
@@ -1484,6 +1485,10 @@ class System(Displayable, ToPandasMixin, Serializable):
             state resolves the distinctions' congruence.
         distinctions : Distinctions, optional
             The system's distinctions, when already computed.
+        scope : CESScope, optional
+            Restrict which mechanisms and purviews are evaluated (see
+            :class:`~pyphi.campaign.scope.CESScope`). Cannot be combined with
+            precomputed ``distinctions``.
 
         Returns
         -------
@@ -1499,7 +1504,8 @@ class System(Displayable, ToPandasMixin, Serializable):
             the system or its mechanism state differs from the system's
             state. Only the system's own units and their state are checked:
             an analysis of the same units in another substrate, or with the
-            other units of the substrate in another state, is accepted.
+            other units of the substrate in another state, is accepted. Also
+            raised if both ``distinctions`` and ``scope`` are given.
         ~pyphi.exceptions.StateUnreachableForwardsError
             If the state is unreachable under the background conditioning of
             the formalism in effect for the call, as :func:`pyphi.analyze`
@@ -1516,8 +1522,11 @@ class System(Displayable, ToPandasMixin, Serializable):
         from pyphi.cache.disk import maybe_disk_cached
         from pyphi.conf import presets
 
+        resolved_scope = self._normalize_scope(scope)
+        if resolved_scope is not None and distinctions is not None:
+            raise ValueError("cannot pass both distinctions and scope")
         self._check_precomputed(sia=sia, distinctions=distinctions)
-        options = _given(sia=sia, distinctions=distinctions)
+        options = _given(sia=sia, distinctions=distinctions, scope=resolved_scope)
 
         def _compute() -> Any:
             from pyphi.conf import config as _config
@@ -1545,7 +1554,20 @@ class System(Displayable, ToPandasMixin, Serializable):
             self._recheck_state()
             return maybe_disk_cached(self, "ces", options, _compute)
 
-    def distinctions(self, *, congruent: bool = False) -> Any:
+    def _normalize_scope(self, scope: Any) -> Any:
+        if scope is None:
+            return None
+        from pyphi.campaign.scope import CESScope
+        from pyphi.campaign.scope import resolve_scope
+
+        if not isinstance(scope, CESScope):
+            raise TypeError(
+                f"scope must be a CESScope or None; got {type(scope).__name__}"
+            )
+        resolved = resolve_scope(scope, self.node_labels)
+        return None if resolved.is_unconstrained else resolved
+
+    def distinctions(self, *, congruent: bool = False, scope: Any = None) -> Any:
         """Return the :class:`Distinctions` of this system.
 
         The set of irreducible cause-effect distinctions specified by
@@ -1564,6 +1586,9 @@ class System(Displayable, ToPandasMixin, Serializable):
             :class:`~pyphi.models.distinctions.UnresolvedDistinctions` when it
             ties (see
             :func:`~pyphi.formalism.iit4.congruent_distinctions`).
+        scope : CESScope, optional
+            Restrict which mechanisms and purviews are evaluated (see
+            :class:`~pyphi.campaign.scope.CESScope`).
 
         Notes
         -----
@@ -1578,12 +1603,15 @@ class System(Displayable, ToPandasMixin, Serializable):
         """
         from pyphi.conf import config as _config
 
+        resolved_scope = self._normalize_scope(scope)
+        scope_kw = {"scope": resolved_scope} if resolved_scope is not None else {}
+
         formalism_name = _config.formalism.iit.version
         if formalism_name == "IIT_3_0":
             from pyphi.formalism.iit3 import _compute_distinctions as _distinctions
             from pyphi.models.distinctions import ResolvedDistinctions
 
-            distinctions = _distinctions(self)
+            distinctions = _distinctions(self, **scope_kw)
             return ResolvedDistinctions(distinctions) if congruent else distinctions
         if congruent:
             from pyphi.formalism.iit4 import congruent_distinctions
@@ -1594,10 +1622,11 @@ class System(Displayable, ToPandasMixin, Serializable):
                 specification_measure=resolve_mechanism_measure(
                     _config.formalism.iit.specification_measure
                 ),
+                **scope_kw,
             )
         from pyphi.formalism import all_distinctions as _all_distinctions
 
-        return _all_distinctions(self)
+        return _all_distinctions(self, **scope_kw)
 
     def find_mip(
         self, direction: Any, mechanism: Any, purview: Any, **kwargs: Any

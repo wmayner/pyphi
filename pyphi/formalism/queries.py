@@ -585,12 +585,18 @@ def _truthy_distinctions(items: Iterable[Any]) -> list[Any]:
     return [item for item in items if item]
 
 
-def all_distinctions(cs: System, **kwargs: Any) -> Any:
+def all_distinctions(cs: System, *, scope: Any | None = None, **kwargs: Any) -> Any:
     """Iterate non-empty mechanisms and return the resulting Distinctions.
 
     Respects ``config.infrastructure.parallel_distinction_evaluation`` (and
-    any parallel keyword overrides passed via ``**kwargs``).
+    any parallel keyword overrides passed via ``**kwargs``). When ``scope``
+    (a :class:`~pyphi.campaign.scope.CESScope`) is supplied, evaluates only the
+    scoped mechanisms and purviews.
     """
+    if scope is not None:
+        from pyphi.formalism import iit3
+
+        return iit3._compute_distinctions(cs, scope=scope, **kwargs)
     mechanisms = list(_utils.powerset(cs.node_indices, nonempty=True))
     parallel_kwargs = _conf.parallel_kwargs(
         dict(config.infrastructure.parallel_distinction_evaluation), **kwargs

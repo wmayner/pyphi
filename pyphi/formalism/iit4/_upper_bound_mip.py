@@ -1402,6 +1402,48 @@ def _effect_specification_factored(
     return spec, sel_e, best_lp, i_diff_e, certified
 
 
+def factored_system_intrinsic_specification(
+    system: Any,
+    *,
+    specification_measure: Any,
+    directions: Sequence[Direction] = (Direction.CAUSE, Direction.EFFECT),
+) -> tuple[SystemStateSpecification, bool] | None:
+    """Compute system specified state without materializing ``∏ k_u`` arrays.
+
+    Uses exact log-space top-2 max-sum + log-sum-exp elimination on the cause
+    side and 3-child Lawler A* with Larissa's optimality bound on the effect
+    side. Returns ``(system_state, certified)`` where ``certified=True`` means
+    both directions are mathematically proved exact global optima, or ``None``
+    when the system's treewidth exceeds the elimination limit or the measure is
+    not supported.
+    """
+    spec_dist = getattr(specification_measure, "partition_measure", None)
+    if (spec_dist or specification_measure) is not generalized_intrinsic_difference:
+        return None
+    if not (_kernels.enabled() and _kernels.supports(system)):
+        return None
+    units = tuple(system.node_indices)
+    tables = _kernels.factor_tables(system)
+    node_labels = system.node_labels
+    specs: dict[Direction, StateSpecification] = {}
+    all_certified = True
+    for direction in directions:
+        if direction == Direction.CAUSE:
+            res = _exact_cause_specification_factored(units, tables, node_labels)
+        else:
+            res = _effect_specification_factored(units, tables, node_labels)
+        if res is None:
+            return None
+        spec, _, _, _, cert = res
+        specs[direction] = spec
+        all_certified = all_certified and cert
+    system_state = SystemStateSpecification(
+        cause=specs.get(Direction.CAUSE),  # pyright: ignore[reportArgumentType]
+        effect=specs.get(Direction.EFFECT),  # pyright: ignore[reportArgumentType]
+    )
+    return system_state, all_certified
+
+
 def factored_sia_applicable(
     system: Any,
     partition_scheme: str,

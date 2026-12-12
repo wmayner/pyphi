@@ -10,14 +10,17 @@ provenance. Partition sweeps cannot be scoped: a partial sweep would turn
 
 from __future__ import annotations
 
+import itertools
 from collections.abc import Iterable
 from collections.abc import Iterator
 from dataclasses import dataclass
 from dataclasses import field
+from typing import Any
 
+from pyphi import connectivity as _connectivity
 from pyphi.direction import Direction
 
-__all__ = ["AxisScope", "CESScope", "resolve_scope"]
+__all__ = ["AxisScope", "CESScope", "enumerate_scoped_mechanisms", "resolve_scope"]
 
 
 @dataclass(frozen=True)
@@ -125,6 +128,127 @@ class CESScope:
         if any(m < 1 or p < 1 for m, p in table):
             raise ValueError("cap table orders must be positive")
 
+    @classmethod
+    def up_to_order(
+        cls,
+        max_mechanism_order: int,
+        *,
+        max_purview_order: int | None = None,
+        min_mechanism_order: int | None = None,
+    ) -> CESScope:
+        """Build a scope capping mechanism order (and optionally purview order).
+
+        Parameters
+        ----------
+        max_mechanism_order : int
+            Largest mechanism size ``|M|`` to evaluate (must be positive).
+        max_purview_order : int, optional
+            Largest purview size ``|Z|`` to evaluate in both cause and effect
+            directions (must be positive when given). Leaving this ``None``
+            evaluates every candidate purview for each included mechanism, so
+            exact MIPs guarantee a strict lower bound on structure Φ.
+        min_mechanism_order : int, optional
+            Smallest mechanism size ``|M|`` to evaluate.
+        """
+        if max_mechanism_order < 1:
+            raise ValueError(
+                f"max_mechanism_order must be positive; got {max_mechanism_order!r}"
+            )
+        if min_mechanism_order is not None and (
+            min_mechanism_order < 1 or min_mechanism_order > max_mechanism_order
+        ):
+            raise ValueError(
+                "min_mechanism_order must satisfy "
+                f"1 <= min_mechanism_order <= {max_mechanism_order}; "
+                f"got {min_mechanism_order!r}"
+            )
+        if max_purview_order is not None and max_purview_order < 1:
+            raise ValueError(
+                f"max_purview_order must be positive; got {max_purview_order!r}"
+            )
+        purview_axis = (
+            AxisScope()
+            if max_purview_order is None
+            else AxisScope(max_order=max_purview_order)
+        )
+        return cls(
+            mechanisms=AxisScope(
+                min_order=min_mechanism_order, max_order=max_mechanism_order
+            ),
+            cause_purviews=purview_axis,
+            effect_purviews=purview_axis,
+        )
+
+    @property
+    def is_unconstrained(self) -> bool:
+        """Whether every axis and cap table is completely unconstrained."""
+        return (
+            self.mechanisms.unconstrained
+            and self.cause_purviews.unconstrained
+            and self.effect_purviews.unconstrained
+            and self.max_purview_order_by_mechanism_order is None
+        )
+
+    @property
+    def purviews_unconstrained(self) -> bool:
+        """Whether both cause and effect purviews are unconstrained.
+
+        When true (and MIPs are exact), every evaluated mechanism finds its
+        exact MIC and MIE, so the scoped structure's distinctions and relations
+        are exact subsets of the full structure's and Φ is a strict lower bound.
+        """
+        return (
+            self.cause_purviews.unconstrained
+            and self.effect_purviews.unconstrained
+            and self.max_purview_order_by_mechanism_order is None
+        )
+
+    def summary(self) -> str:
+        """Concise human-readable description of the scope constraints."""
+        parts: list[str] = []
+
+        def _fmt_axis(name: str, axis: AxisScope) -> str | None:
+            if axis.unconstrained:
+                return None
+            if axis.explicit is not None:
+                return f"{len(axis.explicit)} explicit {name}"
+            bits: list[str] = []
+            if axis.min_order is not None and axis.max_order is not None:
+                if axis.min_order == axis.max_order:
+                    bits.append(f"|{name}| = {axis.min_order}")
+                else:
+                    bits.append(f"{axis.min_order} ≤ |{name}| ≤ {axis.max_order}")
+            elif axis.max_order is not None:
+                bits.append(f"|{name}| ≤ {axis.max_order}")
+            elif axis.min_order is not None:
+                bits.append(f"|{name}| ≥ {axis.min_order}")
+            if axis.containing is not None:
+                bits.append(f"{name} ⊇ {axis.containing}")
+            if axis.within is not None:
+                bits.append(f"{name} ⊆ {axis.within}")
+            return ", ".join(bits)
+
+        mech_str = _fmt_axis("M", self.mechanisms)
+        if mech_str:
+            parts.append(mech_str)
+        if self.cause_purviews == self.effect_purviews:
+            purv_str = _fmt_axis("Z", self.cause_purviews)
+            if purv_str:
+                parts.append(purv_str)
+        else:
+            c_str = _fmt_axis("Z_c", self.cause_purviews)
+            e_str = _fmt_axis("Z_e", self.effect_purviews)
+            if c_str:
+                parts.append(c_str)
+            if e_str:
+                parts.append(e_str)
+        if self.max_purview_order_by_mechanism_order is not None:
+            caps = ", ".join(
+                f"{m}→≤{p}" for m, p in self.max_purview_order_by_mechanism_order
+            )
+            parts.append(f"|Z| by |M|: {caps}")
+        return "; ".join(parts) if parts else "unconstrained"
+
     def purviews(self, direction: Direction) -> AxisScope:
         if direction == Direction.CAUSE:
             return self.cause_purviews
@@ -186,3 +310,283 @@ def resolve_scope(scope: CESScope, node_labels) -> CESScope:
             scope.max_purview_order_by_mechanism_order
         ),
     )
+
+
+def _is_connected_bitmask(mask: int, adj: list[int]) -> bool:
+    """Return whether the vertices in ``mask`` induce a connected subgraph."""
+    lsb = mask & -mask
+    visited = lsb
+    frontier = lsb
+    while frontier:
+        nxt = 0
+        f = frontier
+        while f:
+            bit = f & -f
+            nxt |= adj[bit.bit_length() - 1]
+            f ^= bit
+        frontier = (nxt & mask) & ~visited
+        visited |= frontier
+        if visited == mask:
+            return True
+    return visited == mask
+
+
+def _enumerate_connected_subgraphs(
+    adj: list[int],
+    lo: int,
+    hi: int,
+    *,
+    secondary_adj: list[int] | None = None,
+    req_mask: int = 0,
+) -> list[int]:
+    """Enumerate all connected induced subgraphs of ``adj`` of size in ``[lo, hi]``.
+
+    Uses Wernicke's (2006) exact ESU neighbor-expansion over local vertex
+    indices ``0 .. m - 1``: each connected induced subgraph is visited once
+    without duplicates and without touching disconnected subsets. When
+    ``secondary_adj`` is given, only subgraphs also connected in
+    ``secondary_adj`` are emitted; when ``req_mask`` is nonzero, only
+    supersets of ``req_mask`` are emitted.
+    """
+    m = len(adj)
+    results: list[int] = []
+    bits = [1 << i for i in range(m)]
+    above = [((1 << m) - 1) ^ ((1 << (i + 1)) - 1) for i in range(m)]
+
+    # If required vertices are fixed, the minimum vertex of any valid subgraph
+    # cannot exceed the smallest required vertex.
+    max_root = (req_mask & -req_mask).bit_length() - 1 if req_mask else m - 1
+
+    def _emit_if_valid(sub_mask: int, sub_size: int) -> None:
+        if sub_size < lo:
+            return
+        if req_mask and (sub_mask & req_mask) != req_mask:
+            return
+        if (
+            secondary_adj is not None
+            and sub_size > 1
+            and not _is_connected_bitmask(sub_mask, secondary_adj)
+        ):
+            return
+        results.append(sub_mask)
+
+    def _extend(
+        sub_mask: int,
+        sub_size: int,
+        ext_mask: int,
+        closed_nbrs: int,
+        higher: int,
+    ) -> None:
+        _emit_if_valid(sub_mask, sub_size)
+        if sub_size == hi:
+            return
+        remaining_slots = hi - sub_size
+        if req_mask:
+            missing_req = (req_mask & ~sub_mask).bit_count()
+            if missing_req > remaining_slots:
+                return
+        cur_ext = ext_mask
+        while cur_ext:
+            w_bit = cur_ext & -cur_ext
+            cur_ext ^= w_bit
+            w = w_bit.bit_length() - 1
+            excl = (adj[w] & ~closed_nbrs) & higher
+            _extend(
+                sub_mask | w_bit,
+                sub_size + 1,
+                cur_ext | excl,
+                closed_nbrs | w_bit | adj[w],
+                higher,
+            )
+
+    for root in range(max_root + 1):
+        r_bit = bits[root]
+        higher = above[root]
+        _extend(
+            r_bit,
+            1,
+            adj[root] & higher,
+            r_bit | adj[root],
+            higher,
+        )
+    return results
+
+
+def _enumerate_unpruned_combinations(
+    pool: tuple[int, ...],
+    lo: int,
+    hi: int,
+    req_units: tuple[int, ...],
+) -> tuple[tuple[int, ...], ...]:
+    """Enumerate all size-bounded combinations of ``pool`` containing ``req_units``."""
+    if not req_units:
+        return tuple(
+            m for k in range(lo, hi + 1) for m in itertools.combinations(pool, k)
+        )
+    req_set = frozenset(req_units)
+    rest = tuple(u for u in pool if u not in req_set)
+    mechs: list[tuple[int, ...]] = []
+    for k in range(max(lo, len(req_units)), hi + 1):
+        extra = k - len(req_units)
+        mechs.extend(
+            tuple(sorted((*req_units, *tail)))
+            for tail in itertools.combinations(rest, extra)
+        )
+    mechs.sort(key=lambda m: (len(m), m))
+    return tuple(mechs)
+
+
+def _connected_mechanism_adjacencies(
+    system: Any,
+    pool: tuple[int, ...],
+    req_units: tuple[int, ...],
+    *,
+    need_cause: bool,
+    need_effect: bool,
+) -> tuple[tuple[int, ...], list[int], list[int] | None, int] | None:
+    """Build primary/secondary co-neighbor bitmask graphs for ``pool``."""
+    sys_units = tuple(sorted(system.node_indices))
+    rows, unit_bits = _connectivity._cm_masks(system.cm)
+    sys_mask = 0
+    for u in sys_units:
+        sys_mask |= unit_bits[u]
+
+    out_mask: dict[int, int] = {}
+    in_mask: dict[int, int] = dict.fromkeys(sys_units, 0)
+    for u in sys_units:
+        om = rows[u] & sys_mask
+        out_mask[u] = om
+        m_bits = om
+        while m_bits:
+            lsb = m_bits & -m_bits
+            in_mask[lsb.bit_length() - 1] |= unit_bits[u]
+            m_bits ^= lsb
+
+    active_pool = tuple(
+        u
+        for u in pool
+        if (not need_cause or in_mask[u] != 0) and (not need_effect or out_mask[u] != 0)
+    )
+    if not active_pool or (
+        req_units and not frozenset(req_units) <= frozenset(active_pool)
+    ):
+        return None
+
+    m = len(active_pool)
+    local_idx = {u: i for i, u in enumerate(active_pool)}
+    local_bits = [1 << i for i in range(m)]
+    req_mask = 0
+    for u in req_units:
+        req_mask |= local_bits[local_idx[u]]
+
+    def _build_shared_adj(neighbor_masks: dict[int, int]) -> tuple[list[int], int]:
+        by_shared: dict[int, int] = {}
+        for i, u in enumerate(active_pool):
+            nb = neighbor_masks[u]
+            while nb:
+                lsb = nb & -nb
+                v = lsb.bit_length() - 1
+                by_shared[v] = by_shared.get(v, 0) | local_bits[i]
+                nb ^= lsb
+        adj = [0] * m
+        edges = 0
+        for i, u in enumerate(active_pool):
+            nb = neighbor_masks[u]
+            mask = 0
+            while nb:
+                lsb = nb & -nb
+                mask |= by_shared[lsb.bit_length() - 1]
+                nb ^= lsb
+            mask &= ~local_bits[i]
+            adj[i] = mask
+            edges += mask.bit_count()
+        return adj, edges
+
+    adj_in, edges_in = _build_shared_adj(in_mask) if need_cause else ([], 0)
+    adj_out, edges_out = _build_shared_adj(out_mask) if need_effect else ([], 0)
+    if need_cause and need_effect:
+        primary, secondary = (
+            (adj_in, adj_out) if edges_in <= edges_out else (adj_out, adj_in)
+        )
+    elif need_cause:
+        primary, secondary = adj_in, None
+    else:
+        primary, secondary = adj_out, None
+    return active_pool, primary, secondary, req_mask
+
+
+def enumerate_scoped_mechanisms(
+    system: Any,
+    scope: CESScope,
+    *,
+    directions: Iterable[Direction] | None = None,
+    only_positive_phi: bool = True,
+) -> tuple[tuple[int, ...], ...]:
+    """Return every mechanism admitted by ``scope`` that can specify a distinction.
+
+    When ``only_positive_phi`` is true, mechanisms that are guaranteed to have
+    no irreducible purview in a required direction (disconnected in the
+    co-input graph for cause or co-output graph for effect) are never
+    generated: on sparse substrates this enumerates only connected induced
+    subgraphs in ``O(1)`` amortized time per surviving mechanism, avoiding
+    ``C(n, k)`` enumeration of disconnected combinations.
+
+    Returns mechanisms in canonical order ``(len(m), m)``.
+    """
+    mech_axis = scope.mechanisms
+    sys_units = tuple(sorted(system.node_indices))
+    sys_set = frozenset(sys_units)
+
+    if mech_axis.explicit is not None:
+        return tuple(
+            sorted(
+                (m for m in mech_axis.explicit if m and sys_set.issuperset(m)),
+                key=lambda m: (len(m), m),
+            )
+        )
+
+    within_set = None if mech_axis.within is None else frozenset(mech_axis.within)
+    pool = tuple(u for u in sys_units if within_set is None or u in within_set)
+    lo = max(1, mech_axis.min_order or 1)
+    max_ord = mech_axis.max_order
+    hi = len(pool) if max_ord is None else min(len(pool), max_ord)
+    req_units = (
+        () if mech_axis.containing is None else tuple(sorted(mech_axis.containing))
+    )
+    if lo > hi or not pool:
+        return ()
+    if req_units and (
+        not frozenset(req_units) <= frozenset(pool) or len(req_units) > hi
+    ):
+        return ()
+    if not only_positive_phi:
+        return _enumerate_unpruned_combinations(pool, lo, hi, req_units)
+
+    req_dirs = tuple(Direction.both()) if directions is None else tuple(directions)
+    need_cause = Direction.CAUSE in req_dirs
+    need_effect = Direction.EFFECT in req_dirs
+    graph = (
+        _connected_mechanism_adjacencies(
+            system, pool, req_units, need_cause=need_cause, need_effect=need_effect
+        )
+        if (need_cause or need_effect)
+        else None
+    )
+    if graph is None:
+        return ()
+
+    active_pool, primary_adj, secondary_adj, req_mask = graph
+    masks = _enumerate_connected_subgraphs(
+        primary_adj, lo, hi, secondary_adj=secondary_adj, req_mask=req_mask
+    )
+    decoded: list[tuple[int, ...]] = []
+    for mask in masks:
+        mech: list[int] = []
+        bits_rem = mask
+        while bits_rem:
+            lsb = bits_rem & -bits_rem
+            mech.append(active_pool[lsb.bit_length() - 1])
+            bits_rem ^= lsb
+        decoded.append(tuple(mech))
+    decoded.sort(key=lambda mech: (len(mech), mech))
+    return tuple(decoded)

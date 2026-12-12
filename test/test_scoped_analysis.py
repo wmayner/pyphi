@@ -1,0 +1,387 @@
+"""Tests for scoped CES analysis, connected-mechanism enumeration, and >63u compact repertoires."""
+
+from __future__ import annotations
+
+import itertools
+
+import numpy as np
+import pytest
+
+import pyphi
+from pyphi.campaign.scope import AxisScope
+from pyphi.campaign.scope import CESScope
+from pyphi.campaign.scope import enumerate_scoped_mechanisms
+from pyphi.core import repertoire_algebra as ra
+from pyphi.direction import Direction
+from pyphi.relations import AnalyticalRelations
+
+
+def _make_ring(n: int, eps: float = 0.0005) -> tuple[pyphi.Substrate, tuple[int, ...]]:
+    parents = [tuple(sorted({(i - 1) % n, i, (i + 1) % n})) for i in range(n)]
+    factors = []
+    for i, ps in enumerate(parents):
+        k = len(ps)
+        self_pos = ps.index(i)
+        arr = np.zeros((2,) * k + (2,), dtype=float)
+        for flat in range(1 << k):
+            bits = tuple((flat >> b) & 1 for b in range(k))
+            other = [bits[b] for b in range(k) if b != self_pos]
+            nf = sum(other) / len(other)
+            p1 = (
+                (1.0 - eps * (1.0 + 4.0 * (1.0 - nf)))
+                if bits[self_pos] == 1
+                else (eps * (1.0 + 4.0 * nf))
+            )
+            arr[bits] = [1.0 - p1, p1]
+        factors.append(arr)
+    return pyphi.Substrate.from_factors(factors, parents=parents), (1,) * n
+
+
+def _make_grid(
+    rows: int, cols: int, eps: float = 0.0005
+) -> tuple[pyphi.Substrate, tuple[int, ...]]:
+    def idx(r: int, c: int) -> int:
+        return r * cols + c
+
+    parents = []
+    factors = []
+    for r in range(rows):
+        for c in range(cols):
+            u = idx(r, c)
+            nbrs = {u}
+            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < rows and 0 <= nc < cols:
+                    nbrs.add(idx(nr, nc))
+            ps = tuple(sorted(nbrs))
+            parents.append(ps)
+            k = len(ps)
+            self_pos = ps.index(u)
+            arr = np.zeros((2,) * k + (2,), dtype=float)
+            for flat in range(1 << k):
+                bits = tuple((flat >> b) & 1 for b in range(k))
+                other = [bits[b] for b in range(k) if b != self_pos]
+                nf = sum(other) / len(other)
+                p1 = (
+                    (1.0 - eps * (1.0 + 4.0 * (1.0 - nf)))
+                    if bits[self_pos] == 1
+                    else (eps * (1.0 + 4.0 * nf))
+                )
+                arr[bits] = [1.0 - p1, p1]
+            factors.append(arr)
+    return pyphi.Substrate.from_factors(factors, parents=parents), (1,) * (rows * cols)
+
+
+class TestCESScopeHelpers:
+    def test_top_level_exports(self):
+        assert pyphi.CESScope is CESScope
+        assert pyphi.AxisScope is AxisScope
+
+    def test_up_to_order_and_summary(self):
+        sc = CESScope.up_to_order(2)
+        assert sc == CESScope(mechanisms=AxisScope(max_order=2))
+        assert not sc.is_unconstrained
+        assert sc.purviews_unconstrained
+        assert sc.summary() == "|M| ≤ 2"
+
+        sc_both = CESScope.up_to_order(2, max_purview_order=4, min_mechanism_order=2)
+        assert not sc_both.purviews_unconstrained
+        assert "|M| = 2" in sc_both.summary()
+        assert "|Z| ≤ 4" in sc_both.summary()
+
+        assert CESScope().is_unconstrained
+        assert CESScope().summary() == "unconstrained"
+
+    def test_up_to_order_validation(self):
+        with pytest.raises(ValueError, match="max_mechanism_order"):
+            CESScope.up_to_order(0)
+        with pytest.raises(ValueError, match="min_mechanism_order"):
+            CESScope.up_to_order(2, min_mechanism_order=3)
+        with pytest.raises(ValueError, match="max_purview_order"):
+            CESScope.up_to_order(2, max_purview_order=0)
+
+
+class TestCompactRepertoireParity:
+    def test_compact_matches_canonical_across_substrates(self):
+        rng = np.random.default_rng(7)
+        with pyphi.config.override(validate_connectivity=False):
+            n = 5
+            tpm = rng.uniform(0.05, 0.95, size=(1 << n, n))
+            cm = np.array(
+                [
+                    [1, 1, 0, 0, 1],
+                    [1, 1, 1, 0, 0],
+                    [0, 1, 1, 1, 0],
+                    [0, 0, 1, 1, 1],
+                    [1, 0, 0, 1, 1],
+                ]
+            )
+            sub_bin = pyphi.Substrate(tpm, cm=cm)
+            ks = (2, 3, 2, 2)
+            parents = [(0, 1), (0, 1, 2), (1, 2, 3), (2, 3)]
+            factors = [
+                rng.dirichlet(np.ones(ks[u]), size=tuple(ks[p] for p in ps))
+                for u, ps in enumerate(parents)
+            ]
+            sub_kary = pyphi.Substrate.from_factors(factors, parents=parents)
+
+            cases = [
+                pyphi.System(sub_bin, (1, 0, 1, 1, 0)),
+                pyphi.System(
+                    sub_bin,
+                    (1, 0, 1, 1, 0),
+                    subset=(0, 1, 2, 3),
+                    background_conditioning="CONDITION_CURRENT_STATE",
+                ),
+                pyphi.System(pyphi.examples.iit4_2023_fig1a_substrate(), (1, 0, 0)),
+                pyphi.System(sub_kary, (1, 2, 0, 1)),
+            ]
+
+            for sys_obj in cases:
+                units = sys_obj.node_indices
+                for m_k in range(1, min(3, len(units)) + 1):
+                    for mech in list(itertools.combinations(units, m_k))[:5]:
+                        for p_k in range(1, min(3, len(units)) + 1):
+                            for purv in list(itertools.combinations(units, p_k))[:5]:
+                                c_fwd, c_rep, c_ue = ra.compact_cause_repertoire_bundle(
+                                    sys_obj, mech, purv
+                                )
+                                assert np.allclose(
+                                    c_fwd,
+                                    ra.forward_cause_repertoire(
+                                        sys_obj, mech, purv, None
+                                    ).squeeze(),
+                                    atol=1e-13,
+                                    rtol=1e-13,
+                                )
+                                assert np.allclose(
+                                    c_rep,
+                                    ra.cause_repertoire(sys_obj, mech, purv).squeeze(),
+                                    atol=1e-13,
+                                    rtol=1e-13,
+                                )
+                                assert np.allclose(
+                                    c_ue,
+                                    ra.unconstrained_forward_cause_repertoire(
+                                        sys_obj, mech, purv
+                                    ).squeeze(),
+                                    atol=1e-13,
+                                    rtol=1e-13,
+                                )
+                                assert np.allclose(
+                                    ra.compact_effect_repertoire(sys_obj, mech, purv),
+                                    ra.effect_repertoire(sys_obj, mech, purv).squeeze(),
+                                    atol=1e-13,
+                                    rtol=1e-13,
+                                )
+                                assert np.allclose(
+                                    ra.compact_unconstrained_forward_effect_repertoire(
+                                        sys_obj, mech, purv
+                                    ),
+                                    ra.unconstrained_forward_effect_repertoire(
+                                        sys_obj, mech, purv
+                                    ).squeeze(),
+                                    atol=1e-13,
+                                    rtol=1e-13,
+                                )
+
+
+class TestConnectedMechanismEnumeration:
+    def test_exact_no_valid_mechanism_missed_on_random_graphs(self):
+        rng = np.random.default_rng(42)
+        with pyphi.config.override(validate_connectivity=False):
+            for _ in range(25):
+                n = int(rng.integers(4, 7))
+                cm = (rng.random((n, n)) < float(rng.uniform(0.15, 0.55))).astype(int)
+                tpm = rng.uniform(0.1, 0.9, size=(1 << n, n))
+                sys_obj = pyphi.System(pyphi.Substrate(tpm, cm=cm), (0,) * n)
+                for max_ord in (1, 2, 3, n):
+                    scope = CESScope.up_to_order(max_ord)
+                    got = set(
+                        enumerate_scoped_mechanisms(
+                            sys_obj, scope, only_positive_phi=True
+                        )
+                    )
+                    for k in range(1, max_ord + 1):
+                        for mech in itertools.combinations(range(n), k):
+                            if sys_obj.potential_purviews(
+                                Direction.CAUSE, mech
+                            ) and sys_obj.potential_purviews(Direction.EFFECT, mech):
+                                assert mech in got
+
+                # Single-direction and containing/within filters
+                sc_cw = CESScope(
+                    mechanisms=AxisScope(
+                        min_order=2, max_order=3, containing=(0,), within=(0, 1, 2, 3)
+                    )
+                )
+                got_cw = set(
+                    enumerate_scoped_mechanisms(
+                        sys_obj,
+                        sc_cw,
+                        directions=(Direction.CAUSE,),
+                        only_positive_phi=True,
+                    )
+                )
+                for k in (2, 3):
+                    for mech in itertools.combinations((0, 1, 2, 3), k):
+                        if 0 in mech and sys_obj.potential_purviews(
+                            Direction.CAUSE, mech
+                        ):
+                            assert mech in got_cw
+
+
+class TestScopedAnalyzeAPI:
+    def test_scoped_iit4_exact_subset_and_lower_bound(self):
+        sub, state = _make_ring(5, eps=0.02)
+        with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
+            full = pyphi.analyze(sub, state)
+            scope = CESScope.up_to_order(2)
+            scoped = pyphi.analyze(sub, state, scope=scope)
+
+        assert scoped.ces.scope == scope
+        assert full.ces.scope is None
+        assert scoped.ces != full.ces
+        assert {d.mechanism for d in scoped.distinctions} == {
+            d.mechanism for d in full.distinctions if len(d.mechanism) <= 2
+        }
+        assert scoped.big_phi <= full.big_phi + 1e-9
+        assert "Φ (scoped LB)" in str(scoped.ces)
+        assert "|M| ≤ 2" in str(scoped.ces)
+        findings = {f.kind: f for f in scoped.explain().findings}
+        assert "scope" in findings
+        assert dict(findings["scope"].detail)["certified_lower_bound"] is True
+
+        # Congruent distinctions shortcut matches ces distinctions
+        with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
+            dists = pyphi.analyze(sub, state, compute="distinctions", scope=scope)
+        assert dists == scoped.distinctions
+
+        # Serialization JSON + msgpack round-trip preserves scope
+        for fmt in ("json", "msgpack"):
+            loaded = pyphi.serialize.loads(
+                pyphi.serialize.dumps(scoped.ces, format=fmt), format=fmt
+            )
+            assert loaded == scoped.ces
+            assert loaded.scope == scope
+
+        # Relabeling preserves remapped scope
+        label_scope = CESScope(mechanisms=AxisScope(within=(0, 1, 2), max_order=2))
+        with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
+            within_ces = pyphi.analyze(sub, state, compute="ces", scope=label_scope)
+        perm = {0: 4, 1: 3, 2: 2, 3: 1, 4: 0}
+        relabeled = within_ces.relabel(perm)
+        assert relabeled.scope.mechanisms.within == (2, 3, 4)
+
+    def test_purview_capped_scope_and_cap_table(self):
+        sub, state = _make_ring(5, eps=0.02)
+        scope = CESScope(
+            mechanisms=AxisScope(max_order=2),
+            max_purview_order_by_mechanism_order=((1, 1), (2, 2)),
+        )
+        with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
+            ces = pyphi.analyze(sub, state, compute="ces", scope=scope)
+        assert ces.scope == scope
+        assert all(len(d.mechanism) <= 2 for d in ces.distinctions)
+        for d in ces.distinctions:
+            cap = 1 if len(d.mechanism) == 1 else 2
+            assert len(d.cause.purview) <= cap
+            assert len(d.effect.purview) <= cap
+        assert "Φ (scoped)" in str(ces)
+        findings = {f.kind: f for f in ces.explain().findings}
+        assert dict(findings["scope"].detail)["certified_lower_bound"] is False
+
+    def test_scoped_iit3(self):
+        sub = pyphi.examples.basic_substrate()
+        state = (1, 0, 0)
+        scope = CESScope.up_to_order(1)
+        with pyphi.config.override(**pyphi.conf.presets.iit3, progress_bars=False):
+            ces = pyphi.analyze(sub, state, compute="ces", scope=scope)
+        assert ces.scope == scope
+        assert all(len(d.mechanism) == 1 for d in ces.distinctions)
+
+    def test_scope_validation_errors(self):
+        sub = pyphi.examples.basic_substrate()
+        state = (1, 0, 0)
+        scope = CESScope.up_to_order(1)
+        with pytest.raises(TypeError, match="CESScope"):
+            pyphi.analyze(sub, state, scope={"max_order": 1})
+        with pytest.raises(ValueError, match="compute='sia'"):
+            pyphi.analyze(sub, state, compute="sia", scope=scope)
+        with pytest.raises(ValueError, match="grains"):
+            pyphi.analyze(sub, state, grains=True, scope=scope)
+        with pytest.raises(ValueError, match="callable"):
+            pyphi.analyze(sub, state, compute=lambda s: s.sia(), scope=scope)
+
+    def test_mcp_analyze_with_scope(self):
+        from pyphi.mcp import server
+
+        server._substrates.reset()
+        server._results.reset()
+        handle = server.load_example("basic")["handle"]
+        full = server.analyze(handle, [1, 0, 0], compute="ces")
+        scoped = server.analyze(
+            handle,
+            [1, 0, 0],
+            compute="ces",
+            scope={"mechanisms": {"max_order": 1}},
+        )
+        assert scoped["result_ref"] != full["result_ref"]
+        assert scoped["summary"]["scope"] == "|M| ≤ 1"
+        assert (
+            scoped["summary"]["num_distinctions"] <= full["summary"]["num_distinctions"]
+        )
+
+
+class TestPast64UnitsPartialPhiStructure:
+    def test_70u_ring_exact_congruent_distinctions_and_upper_bound_ces(self):
+        sub, state = _make_ring(70)
+        scope = CESScope.up_to_order(2)
+        with pyphi.config.override(
+            **pyphi.conf.presets.iit4_2026,
+            parallel=False,
+            progress_bars=False,
+        ):
+            # 100% exact congruent distinctions (certified exact factored s* + exact MIPs)
+            dists = pyphi.analyze(sub, state, compute="distinctions", scope=scope)
+        assert len(dists) > 0
+        assert all(len(d.mechanism) <= 2 for d in dists)
+        # Compact repertoire to_pandas works cleanly past 64 units
+        df = dists[0].cause.specified_state.to_pandas()
+        assert len(df) == 2 * (2 ** len(dists[0].cause.purview))
+
+        # Full analyze with UPPER_BOUND SIA + exact scoped distinctions + relations
+        with pyphi.config.override(
+            **pyphi.conf.presets.iit4_2026,
+            mip_search="UPPER_BOUND",
+            parallel=False,
+            progress_bars=False,
+        ):
+            res = pyphi.analyze(sub, state, scope=scope)
+        assert res.sia.specified_state_certified is True
+        assert res.phi > 0
+        assert res.big_phi > 0
+        assert res.ces.scope == scope
+        loaded = pyphi.serialize.loads(pyphi.serialize.dumps(res.ces))
+        assert loaded == res.ces
+
+    def test_9x9_81u_2d_grid_exact_distinctions_and_relations(self):
+        sub, state = _make_grid(9, 9)
+        # Scope mechanisms to a 3x3 neighborhood inside the 81-unit grid so the
+        # test exercises the >64-axis compact repertoire & connected enumeration
+        # pipeline cleanly in ~1 s.
+        patch = (0, 1, 2, 9, 10, 11, 18, 19, 20)
+        scope = CESScope(mechanisms=AxisScope(max_order=2, within=patch))
+        with pyphi.config.override(
+            **pyphi.conf.presets.iit4_2026,
+            parallel=False,
+            progress_bars=False,
+        ):
+            dists = pyphi.System(sub, state).distinctions(scope=scope)
+        assert len(dists) > len(patch)
+        assert all(
+            len(d.mechanism) <= 2 and set(d.mechanism) <= set(patch) for d in dists
+        )
+        rels = AnalyticalRelations(dists)
+        assert rels.num_relations() > 0
+        assert rels.sum_phi() > 0

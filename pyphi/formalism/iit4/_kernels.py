@@ -167,9 +167,6 @@ class FactorTables:
     """
 
     def __init__(self, system: Any) -> None:
-        from pyphi.core.tpm.factored import FactoredTPM
-        from pyphi.system import System
-
         self.units: tuple[int, ...] = tuple(system.node_indices)
         self.alphabet_sizes: tuple[int, ...] = tuple(
             int(k) for k in system.substrate.factored_tpm.alphabet_sizes
@@ -186,36 +183,16 @@ class FactorTables:
         self._averaged: dict[
             tuple[tuple[int, ...], tuple[int, ...], bool], NDArray[np.intp]
         ] = {}
-        typed_tpm = getattr(system, "_typed_tpm", None)
-        if (
-            type(system) is System
-            and not system.is_partitioned
-            and not system.external_indices
-            and isinstance(typed_tpm, FactoredTPM)
-            and self.units == tuple(range(typed_tpm.n_nodes))
-        ):
-            # Full-substrate micro system: compact factors avoid NumPy's
-            # 64-axis limit so sparse systems scale past 63 units. Marginalize
-            # out any parent absent from ``system.cm`` so input tuples match
-            # ``node.effect_marginal`` / ``node.cause_marginal`` identically.
-            cm = system.cm
+        from pyphi.core import repertoire_algebra as ra
+
+        extracted = ra.compact_unit_factors(system)
+        if extracted is not None:
+            # Compact per-unit factors avoid NumPy's 64-axis limit so sparse
+            # systems scale past 63 units (full-substrate or conditioned bg).
+            tables, inputs = extracted
             for unit in self.units:
-                compact = typed_tpm.compact_factor(unit)
-                parents = typed_tpm.parents(unit)
-                drop_axes = tuple(
-                    ax
-                    for ax, (parent, sz) in enumerate(
-                        zip(parents, compact.shape[:-1], strict=True)
-                    )
-                    if sz == 1 or not cm[parent, unit]
-                )
-                inps = tuple(
-                    parent for ax, parent in enumerate(parents) if ax not in drop_axes
-                )
-                eff = np.asarray(
-                    compact.mean(axis=drop_axes) if drop_axes else compact,
-                    dtype=np.float64,
-                )
+                eff = tables[unit]
+                inps = inputs[unit]
                 self.effect_inputs[unit] = inps
                 self.cause_inputs[unit] = inps
                 self._effect[unit] = eff

@@ -110,6 +110,8 @@ if TYPE_CHECKING:
     from .analysis import TrajectoryAnalysis as TrajectoryAnalysis
     from .analysis import analyze as analyze
     from .analysis import analyze_trajectory as analyze_trajectory
+    from .campaign.scope import AxisScope as AxisScope
+    from .campaign.scope import CESScope as CESScope
     from .core.tpm import FactoredTPM as FactoredTPM
     from .core.tpm import JointTPM as JointTPM
     from .cost import AnalysisEstimate as AnalysisEstimate
@@ -141,6 +143,8 @@ _EXPORT_MODULES = {
     "TrajectoryAnalysis": ".analysis",
     "analyze": ".analysis",
     "analyze_trajectory": ".analysis",
+    "AxisScope": ".campaign.scope",
+    "CESScope": ".campaign.scope",
     "FactoredTPM": ".core.tpm",
     "JointTPM": ".core.tpm",
     "AnalysisEstimate": ".cost",
@@ -240,6 +244,8 @@ _RENAMED = {
 __all__ = [
     "Analysis",
     "AnalysisEstimate",
+    "AxisScope",
+    "CESScope",
     "Direction",
     "FactoredTPM",
     "JointTPM",

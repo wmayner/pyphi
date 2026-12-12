@@ -100,7 +100,10 @@ def distribution_rows(
     repertoire = np.asarray(repertoire)
     if repertoire.ndim == 0:
         return []
-    alphabet = [repertoire.shape[i] for i in purview]
+    if repertoire.ndim == len(purview):
+        alphabet = list(repertoire.shape)
+    else:
+        alphabet = [repertoire.shape[i] for i in purview]
     flat = distribution.flatten(repertoire)
     assert flat is not None
     states = list(all_states(alphabet)) if alphabet else [()]

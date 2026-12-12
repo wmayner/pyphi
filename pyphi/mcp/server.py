@@ -884,6 +884,7 @@ def analyze(
     subset: list[UnitIndex | str] | None = None,
     formalism: str | None = None,
     compute: str = "full",
+    scope: dict[str, Any] | None = None,
     detail: str = "summary",
     confirm_large: bool = False,
     parallel: bool | list[str] | None = None,
@@ -920,6 +921,11 @@ def analyze(
         the congruent subset is undetermined — the counts then come back
         under ``_upper_bound`` names and must not be reported as the
         structure's.
+    scope : dict, optional
+        Declarative mechanism/purview scope using the same JSON shape as
+        ``estimate_cost`` (e.g. ``{"mechanisms": {"max_order": 2}}``).
+        Incompatible with ``compute="sia"``. With unconstrained purviews and
+        exact MIPs, the resulting Φ is a certified lower bound on full Φ.
     detail : str
         ``"summary"`` (default: a readable card plus scalar values) or
         ``"full"`` (also embeds the complete serialized result, which can be
@@ -955,8 +961,8 @@ def analyze(
         ``requirement_binding``).
 
         ``reused`` is true when the same analysis (substrate, state, subset,
-        ``compute`` and formalism, under the same configuration) is still
-        held: the call then returns the earlier ``result_ref`` without
+        ``compute``, ``scope`` and formalism, under the same configuration) is
+        still held: the call then returns the earlier ``result_ref`` without
         computing anything. When Σφ_r is too large for a float, the summary
         reports ``sum_phi_relations`` and ``big_phi`` as ``"inf"`` and adds
         ``log2_sum_phi_relations``.
@@ -967,6 +973,9 @@ def analyze(
     substrate = _get_substrate(handle)
     indices = _subset_indices(substrate, subset)
     formalism = presets.canonical(formalism)
+    resolved_scope = _scope_from_json(scope, substrate)
+    if resolved_scope is not None and resolved_scope.is_unconstrained:
+        resolved_scope = None
     state = [int(value) for value in state]
     # Parallelism never changes a result, so it is no part of what identifies
     # one; the formalism and numerics settings in force are.
@@ -977,6 +986,7 @@ def analyze(
         indices,
         compute,
         formalism,
+        resolved_scope,
         pyphi.config.formalism,
         pyphi.config.numerics,
     )
@@ -990,6 +1000,7 @@ def analyze(
                     substrate,
                     subset=indices,
                     compute=compute_arg,
+                    scope=resolved_scope,
                     limit=_GUARD_COUNT_BUDGET,
                 )
             _refuse_if_large(
@@ -1005,11 +1016,14 @@ def analyze(
                 subset=indices,
                 formalism=formalism,
                 compute=compute_arg,
+                scope=resolved_scope,
             )
         summary = _result_summary(
             result, formalism or pyphi.config.formalism.iit.version
         )
         summary["subset"] = None if subset is None else list(subset)
+        if resolved_scope is not None:
+            summary["scope"] = resolved_scope.summary()
         origin = _call_text(
             "analyze",
             handle=handle,
@@ -1017,6 +1031,7 @@ def analyze(
             subset=None if subset is None else list(subset),
             formalism=formalism,
             compute=None if compute == "full" else compute,
+            scope=scope,
         )
         ref = _register_result(result, origin, key, substrate=handle, summary=summary)
     entry = _results.entry(ref)

@@ -246,6 +246,47 @@ def relabel_sia(sia, mapping, node_labels=None):
     )
 
 
+def _relabel_axis_scope(axis, mapping):
+    from pyphi.campaign.scope import AxisScope
+
+    return AxisScope(
+        explicit=(
+            None
+            if axis.explicit is None
+            else tuple(
+                tuple(sorted(mapping[u] for u in units)) for units in axis.explicit
+            )
+        ),
+        min_order=axis.min_order,
+        max_order=axis.max_order,
+        containing=(
+            None
+            if axis.containing is None
+            else tuple(sorted(mapping[u] for u in axis.containing))
+        ),
+        within=(
+            None
+            if axis.within is None
+            else tuple(sorted(mapping[u] for u in axis.within))
+        ),
+    )
+
+
+def _relabel_scope(scope, mapping):
+    if scope is None:
+        return None
+    from pyphi.campaign.scope import CESScope
+
+    return CESScope(
+        mechanisms=_relabel_axis_scope(scope.mechanisms, mapping),
+        cause_purviews=_relabel_axis_scope(scope.cause_purviews, mapping),
+        effect_purviews=_relabel_axis_scope(scope.effect_purviews, mapping),
+        max_purview_order_by_mechanism_order=(
+            scope.max_purview_order_by_mechanism_order
+        ),
+    )
+
+
 def relabel_ces(ces, mapping, node_labels=None) -> CauseEffectStructure:
     """Return ``ces`` rewritten through the node-index bijection ``mapping``.
 
@@ -281,4 +322,5 @@ def relabel_ces(ces, mapping, node_labels=None) -> CauseEffectStructure:
         distinctions=ResolvedDistinctions(new_by_old.values()),
         relations=_relabel_relations(ces.relations, new_by_old),
         config=ces.config,
+        scope=_relabel_scope(getattr(ces, "scope", None), mapping),
     )

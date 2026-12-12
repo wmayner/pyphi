@@ -732,7 +732,7 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
     _require_positive(n)
     if bound == "I":
         return UpperBound(
-            value=sum(k * n * math.comb(n, k) for k in range(1, n + 1)),
+            value=n * n * (1 << (n - 1)),
             certified=True,
             assumptions=_CORE_ASSUMPTIONS,
             citation="Eq 6",
@@ -857,13 +857,19 @@ def sum_phi_relations_upper_bound(n: int, bound: str = "I") -> UpperBound:
     _require_valid_domain()
     _require_positive(n)
     if bound == "GENERAL":
+        # From n >= 11, num_relata = 2**n - 1 >= 2047 so 2**num_relata / num_relata
+        # exceeds float64 range (> 10**600); avoid materializing 2**(2**n - 1).
+        if n >= 11:
+            return UpperBound(
+                value=math.inf,
+                certified=True,
+                assumptions=_CORE_ASSUMPTIONS,
+                citation="Eq 16",
+            )
         budget = Fraction(n * 2**n, 2)  # S(o) <= n 2**(n-1)
         num_relata = 2**n - 1  # |Z(o)| <= number of distinctions
         per_unit_state = budget * (Fraction(2**num_relata - 1, num_relata) - 1)
-        exact = (
-            Fraction(sum(k * n * math.comb(n, k) for k in range(1, n + 1)))
-            + 2 * n * per_unit_state
-        )
+        exact = Fraction(n * n * (1 << (n - 1))) + 2 * n * per_unit_state
         value = int(exact) if exact.denominator == 1 else _float_or_inf(exact)
         return UpperBound(
             value=value,

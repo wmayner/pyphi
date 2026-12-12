@@ -274,7 +274,7 @@ def _check_compute(compute: Any) -> None:
     )
 
 
-def _run_compute(system: System, compute: Any) -> Any:
+def _run_compute(system: System, compute: Any, *, scope: Any = None) -> Any:
     """Compute what ``compute`` selects for ``system``; see :func:`analyze`."""
     compute = _normalize_compute(compute)
     if callable(compute):
@@ -282,10 +282,10 @@ def _run_compute(system: System, compute: Any) -> Any:
     if compute == "sia":
         return system.sia()
     if compute == "ces":
-        return system.ces()
+        return system.ces(scope=scope)
     if compute == "distinctions":
-        return system.distinctions(congruent=True)
-    ces = system.ces()
+        return system.distinctions(congruent=True, scope=scope)
+    ces = system.ces(scope=scope)
     return Analysis(system=system, sia=ces.sia, ces=ces)
 
 
@@ -296,6 +296,7 @@ def analyze(
     subset: Any = None,
     formalism: str | None = None,
     compute: Any = None,
+    scope: Any = None,
     grains: Any = None,
     parallel: bool | None = None,
     progress: bool | None = None,
@@ -338,6 +339,13 @@ def analyze(
         :meth:`System.distinctions(congruent=True)
         <pyphi.system.System.distinctions>`, whose own default is the
         unfiltered set.
+    scope : CESScope or None, optional
+        Restrict which mechanisms and purviews are evaluated for ``compute``
+        in ``(None, "full", "ces", "distinctions")`` (see
+        :class:`~pyphi.campaign.scope.CESScope`). Incompatible with
+        ``grains``, ``compute="sia"``, or a callable ``compute``. With
+        unconstrained purviews and exact MIPs, the resulting Φ is a certified
+        lower bound on the full structure's Φ.
     grains : optional
         ``None`` or ``False`` analyzes the single candidate system. ``True``
         runs the bounded intrinsic-unit search with default
@@ -369,14 +377,29 @@ def analyze(
         If ``formalism`` is not a known version name; if ``compute`` is not
         ``"sia"``, ``"ces"``, ``"distinctions"``, a callable, or ``None``; if
         ``grains`` is not a bool, a :class:`~pyphi.macro.SearchBounds`, or
-        ``None``; or if ``grains`` is combined with ``subset`` or
-        ``compute``.
+        ``None``; if ``grains`` is combined with ``subset``, ``compute``, or
+        ``scope``; or if ``scope`` is combined with ``compute="sia"`` or a
+        callable ``compute``.
+    TypeError
+        If ``scope`` is neither ``None`` nor a :class:`~pyphi.campaign.scope.CESScope`.
     """
     from pyphi.conf import config
     from pyphi.conf._helpers import parallel_overrides
 
     formalism = presets.canonical(formalism)
     compute = _normalize_compute(compute)
+
+    if scope is not None:
+        from pyphi.campaign.scope import CESScope
+
+        if not isinstance(scope, CESScope):
+            raise TypeError(
+                f"scope must be a CESScope or None; got {type(scope).__name__}"
+            )
+        if compute == "sia":
+            raise ValueError("scope cannot be combined with compute='sia'")
+        if callable(compute):
+            raise ValueError("scope cannot be combined with a callable compute")
 
     bounds: Any = None
     if grains is not None and grains is not False:
@@ -391,6 +414,11 @@ def analyze(
             raise ValueError(
                 "grains cannot be combined with compute: the grain search "
                 "returns its ComplexesResult"
+            )
+        if scope is not None:
+            raise ValueError(
+                "grains cannot be combined with scope: the grain search "
+                "evaluates candidate systems at the SIA level"
             )
         if grains is True:
             bounds = SearchBounds()
@@ -413,7 +441,9 @@ def analyze(
                 substrate, state, bounds=bounds, parallel=parallel, progress=progress
             )
         with config.override(**parallel_overrides(parallel)):
-            return _run_compute(System(substrate, state, subset=subset), compute)
+            return _run_compute(
+                System(substrate, state, subset=subset), compute, scope=scope
+            )
 
 
 @dataclass(frozen=True, eq=False, repr=False)

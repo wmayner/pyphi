@@ -1147,10 +1147,12 @@ def irreducible_purviews(
         If ``direction`` is invalid.
     """
 
+    rows, bits = connectivity._cm_masks(cm)
+
     def reducible(purview: Purview) -> bool:
         """Return ``True`` if purview is trivially reducible."""
         _from, to = direction.order(mechanism, purview)
-        return connectivity.block_reducible(cm, _from, to)
+        return connectivity._block_reducible_masks(rows, bits, _from, to)
 
     # TODO: use generator?
     return [purview for purview in purviews if not reducible(purview)]

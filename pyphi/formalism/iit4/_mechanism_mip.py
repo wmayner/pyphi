@@ -1019,6 +1019,8 @@ def _full_union_effect_repertoires(
     mechanism: tuple[int, ...],
     purviews: Sequence[tuple[int, ...]],
     all_sizes: tuple[int, ...],
+    *,
+    compact: bool = False,
 ) -> tuple[tuple[int, ...], Any, Any] | None:
     """Build union effect and unconstrained repertoires when smaller than purviews."""
     if len(purviews) < 2:
@@ -1031,9 +1033,96 @@ def _full_union_effect_repertoires(
     total_purview_states = sum(math.prod(all_sizes[u] for u in p) for p in purviews)
     if union_states > total_purview_states:
         return None
-    full_eff = ra.effect_repertoire(system, mechanism, union_z)
-    full_ue = ra.unconstrained_forward_effect_repertoire(system, mechanism, union_z)
+    if compact:
+        full_eff = ra.compact_effect_repertoire(system, mechanism, union_z)
+        full_ue = ra.compact_unconstrained_forward_effect_repertoire(
+            system, mechanism, union_z
+        )
+    else:
+        full_eff = ra.effect_repertoire(system, mechanism, union_z)
+        full_ue = ra.unconstrained_forward_effect_repertoire(system, mechanism, union_z)
     return union_z, full_eff, full_ue
+
+
+def _purview_repertoires_and_states(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    *,
+    composite: CompositeMeasure | None,
+    specification_measure: Any,
+    union_effect: tuple[tuple[int, ...], Any, Any] | None,
+    use_compact: bool,
+) -> tuple[Any, Any, Any | None]:
+    """Return ``(rep, fwd, spec_states)`` for one candidate purview.
+
+    ``spec_states`` is ``None`` when the cause repertoire is identically zero
+    (unreachable current state over this purview).
+    """
+    fwd: Any = None
+    ue: Any = None
+    if composite is not None and direction == Direction.EFFECT:
+        if union_effect is not None:
+            union_z, full_eff, full_ue = union_effect
+            if use_compact:
+                excl = tuple(i for i, u in enumerate(union_z) if u not in purview)
+                rep = ra._freeze(full_eff.sum(axis=excl)) if excl else full_eff
+                ue = ra._freeze(full_ue.sum(axis=excl)) if excl else full_ue
+            else:
+                excl = tuple(u for u in union_z if u not in purview)
+                rep = (
+                    ra._freeze(full_eff.sum(axis=excl, keepdims=True))
+                    if excl
+                    else full_eff
+                )
+                ue = (
+                    ra._freeze(full_ue.sum(axis=excl, keepdims=True))
+                    if excl
+                    else full_ue
+                )
+        elif use_compact:
+            rep = ra.compact_effect_repertoire(system, mechanism, purview)
+            ue = ra.compact_unconstrained_forward_effect_repertoire(
+                system, mechanism, purview
+            )
+        else:
+            rep = ra.effect_repertoire(system, mechanism, purview)
+            ue = ra.unconstrained_forward_effect_repertoire(system, mechanism, purview)
+        fwd = rep
+    elif composite is not None and direction == Direction.CAUSE:
+        if use_compact:
+            fwd, rep, ue = ra.compact_cause_repertoire_bundle(system, mechanism, purview)
+            if np.all(rep == 0):
+                return rep, fwd, None
+        else:
+            fwd = ra.forward_cause_repertoire(system, mechanism, purview, None)
+            total = float(fwd.sum())
+            if total >= ra._SMALLEST_NORMAL:
+                rep = ra._freeze(fwd / total)
+                ue = ra._freeze(np.full(fwd.shape, fwd.mean()))
+            else:
+                rep = ra.cause_repertoire(system, mechanism, purview)
+                fwd = None
+                if np.all(rep == 0):
+                    return rep, None, None
+    else:
+        rep = ra.repertoire(system, direction, mechanism, purview)
+        if direction == Direction.CAUSE and np.all(rep == 0):
+            return rep, None, None
+
+    if composite is not None and ue is not None:
+        spec_states = ra.intrinsic_specification_from_repertoires(
+            direction, purview, rep, fwd, ue, specification_measure=composite
+        ).ties
+    else:
+        spec_states = system.intrinsic_specification(
+            direction,
+            mechanism,
+            purview,
+            specification_measure=specification_measure,
+        ).ties
+    return rep, fwd, spec_states
 
 
 def _prepare_purviews(
@@ -1077,13 +1166,14 @@ def _prepare_purviews(
     else:
         applicable_flags = [False] * len(purviews)
     has_applicable = any(applicable_flags)
+    use_compact = len(all_sizes) > ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
     union_effect: tuple[tuple[int, ...], Any, Any] | None = None
     if direction == Direction.EFFECT and composite is not None and has_applicable:
         applicable_purviews = [
             p for p, ok in zip(purviews, applicable_flags, strict=True) if ok
         ]
         union_effect = _full_union_effect_repertoires(
-            system, mechanism, applicable_purviews, all_sizes
+            system, mechanism, applicable_purviews, all_sizes, compact=use_compact
         )
 
     cause_p_total = (
@@ -1110,60 +1200,23 @@ def _prepare_purviews(
             prepared.append(_PreparedPurview(orig_idx, purview, math.inf, 0.0))
             continue
 
-        fwd: Any = None
-        if composite is not None and direction == Direction.EFFECT:
-            if union_effect is not None:
-                union_z, full_eff, full_ue = union_effect
-                excl = tuple(u for u in union_z if u not in purview)
-                if excl:
-                    rep = ra._freeze(full_eff.sum(axis=excl, keepdims=True))
-                    ue = ra._freeze(full_ue.sum(axis=excl, keepdims=True))
-                else:
-                    rep = full_eff
-                    ue = full_ue
-            else:
-                rep = ra.effect_repertoire(system, mechanism, purview)
-                ue = ra.unconstrained_forward_effect_repertoire(
-                    system, mechanism, purview
+        rep, fwd, spec_states = _purview_repertoires_and_states(
+            system,
+            direction,
+            mechanism,
+            purview,
+            composite=composite,
+            specification_measure=specification_measure,
+            union_effect=union_effect,
+            use_compact=use_compact,
+        )
+        if spec_states is None:
+            prepared.append(
+                _PreparedPurview(
+                    orig_idx, purview, math.inf, 0.0, rep, () if use_compact else None
                 )
-            fwd = rep
-            spec_states = ra.intrinsic_specification_from_repertoires(
-                direction, purview, rep, fwd, ue, specification_measure=composite
-            ).ties
-        elif composite is not None and direction == Direction.CAUSE:
-            fwd = ra.forward_cause_repertoire(system, mechanism, purview, None)
-            total = float(fwd.sum())
-            if total >= ra._SMALLEST_NORMAL:
-                rep = ra._freeze(fwd / total)
-                ue = ra._freeze(np.full(fwd.shape, fwd.mean()))
-                spec_states = ra.intrinsic_specification_from_repertoires(
-                    direction, purview, rep, fwd, ue, specification_measure=composite
-                ).ties
-            else:
-                rep = ra.cause_repertoire(system, mechanism, purview)
-                if np.all(rep == 0):
-                    prepared.append(
-                        _PreparedPurview(orig_idx, purview, math.inf, 0.0, rep)
-                    )
-                    continue
-                fwd = None
-                spec_states = system.intrinsic_specification(
-                    direction,
-                    mechanism,
-                    purview,
-                    specification_measure=specification_measure,
-                ).ties
-        else:
-            rep = ra.repertoire(system, direction, mechanism, purview)
-            if direction == Direction.CAUSE and np.all(rep == 0):
-                prepared.append(_PreparedPurview(orig_idx, purview, math.inf, 0.0, rep))
-                continue
-            spec_states = system.intrinsic_specification(
-                direction,
-                mechanism,
-                purview,
-                specification_measure=specification_measure,
-            ).ties
+            )
+            continue
 
         labels = system.node_labels
         if labels is not None:
@@ -1239,7 +1292,22 @@ def _score_prepared_purview(
     from pyphi.formalism.queries import find_mip as general_find_mip
 
     purview = item.purview
-    if item.states is None or not item.states:
+    if item.states == ():
+        from pyphi import utils as _utils
+        from pyphi.models import NullResultReason
+        from pyphi.models import _null_ria
+
+        return mice_class(
+            _null_ria(
+                direction,
+                mechanism,
+                purview,
+                reasons=(NullResultReason.UNREACHABLE_STATE,),
+                node_labels=system.node_labels,
+                mechanism_state=_utils.state_of(mechanism, system.state),
+            )
+        )
+    if item.states is None:
         return mice_class(general_find_mip(system, direction, mechanism, purview))
     tables = _kernels.factor_tables(system)
     all_sizes = tables.alphabet_sizes

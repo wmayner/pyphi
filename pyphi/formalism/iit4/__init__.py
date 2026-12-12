@@ -131,8 +131,31 @@ def system_intrinsic_specification(
     # Ensure directions is not None before converting to tuple
     if directions is None:
         directions = Direction.both()
+    from pyphi.core import repertoire_algebra as ra
+
     directions = tuple(directions)
     validate.directions(directions)
+    alphabet_sizes = system.substrate.factored_tpm.alphabet_sizes
+    n_states = math.prod(int(alphabet_sizes[u]) for u in system.node_indices)
+    if (
+        len(alphabet_sizes) > ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
+        or n_states > ra._MAX_FORWARD_ARRAY_ENTRIES
+    ):
+        from . import _upper_bound_mip
+
+        factored = _upper_bound_mip.factored_system_intrinsic_specification(
+            system,
+            specification_measure=specification_measure,
+            directions=directions,
+        )
+        if factored is not None and factored[1]:
+            return factored[0]
+        raise ValueError(
+            f"exact system-level specified state over {len(system.node_indices)} "
+            f"units ({n_states:,} states) exceeds dense and bounded-treewidth "
+            "elimination limits; call System(substrate, state).distinctions("
+            "scope=..., congruent=False) for unfiltered exact distinctions"
+        )
     ii = {
         direction: system.intrinsic_specification(
             direction,
@@ -2250,6 +2273,7 @@ def ces(
     sia: SystemIrreducibilityAnalysis | None = None,
     distinctions: Distinctions | None = None,
     relations: Relations | None = None,
+    scope: Any | None = None,
     sia_kwargs: dict | None = None,
     ces_kwargs: dict | None = None,
     relations_kwargs: dict | None = None,
@@ -2258,7 +2282,8 @@ def ces(
 
     ``system_measure`` and ``specification_measure`` are Protocol-typed
     measure callables passed explicitly by the active formalism (no
-    config fallback).
+    config fallback). Pass ``scope`` (a :class:`~pyphi.campaign.scope.CESScope`)
+    to compute a scoped subset of mechanisms and purviews.
     """
     import time
 
@@ -2266,8 +2291,23 @@ def ces(
 
     start = time.perf_counter()
     sia_kwargs = sia_kwargs or {}
-    ces_kwargs = ces_kwargs or {}
+    ces_kwargs = dict(ces_kwargs or {})
     relations_kwargs = relations_kwargs or {}
+
+    resolved_scope: Any = None
+    if scope is not None:
+        from pyphi.campaign.scope import CESScope
+        from pyphi.campaign.scope import resolve_scope
+
+        if not isinstance(scope, CESScope):
+            raise TypeError(
+                f"scope must be a CESScope or None; got {type(scope).__name__}"
+            )
+        if distinctions is not None:
+            raise ValueError("cannot pass both distinctions and scope")
+        resolved = resolve_scope(scope, system.node_labels)
+        if not resolved.is_unconstrained:
+            resolved_scope = resolved
 
     # Analyze irreducibility if not provided
     if sia is None:
@@ -2283,6 +2323,8 @@ def ces(
         # CES building dispatches find_mice through the active formalism;
         # the iit3 helper is reused because the outer mechanism x purview
         # iteration is the same in both formalisms.
+        if resolved_scope is not None:
+            ces_kwargs["scope"] = resolved_scope
         distinctions = iit3._compute_distinctions(system, **ces_kwargs)
     # Resolve tied specified states against a SIA system_state. When the
     # SIA is null (degenerate substrate, e.g., not strongly connected)
@@ -2304,6 +2346,7 @@ def ces(
         sia=sia,
         distinctions=resolved_distinctions,
         relations=relations,
+        scope=resolved_scope,
     )
 
     if config.infrastructure.validate_phi_bounds:

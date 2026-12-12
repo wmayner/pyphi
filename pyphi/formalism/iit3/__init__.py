@@ -129,10 +129,11 @@ def _compute_distinctions(
     effect_purviews: Iterable[Purview] | None = None,
     directions: Iterable[Direction] | None = None,
     only_positive_phi: bool = True,
+    scope: Any | None = None,
     **kwargs: Any,
 ) -> Distinctions:
     """Compute the bag of distinctions for a system, restricted by the
-    given mechanism / purview / direction filters.
+    given mechanism / purview / direction filters or a :class:`CESScope`.
 
     Distinctions are computed over the mechanisms via
     :func:`pyphi.parallel.map_reduce`, so the ``parallel`` keyword and the
@@ -158,6 +159,10 @@ def _compute_distinctions(
     only_positive_phi : bool
         Whether to only return distinctions with positive φ (default
         ``True``).
+    scope : CESScope, optional
+        Declarative mechanism and purview scope. Cannot be combined with
+        explicit ``mechanisms``, ``purviews``, ``cause_purviews``, or
+        ``effect_purviews``.
     parallel : bool, optional
         Whether to compute distinctions in parallel. If given, overrides
         :data:`config.infrastructure.parallel_distinction_evaluation`.
@@ -170,8 +175,36 @@ def _compute_distinctions(
         may return tied specified states; IIT 3.0 callers route through
         ``ces_distance``, which accepts the base distinctions unchanged.
     """
+    purview_scope: Any = None
     total = None
-    if mechanisms is None:
+    if scope is not None:
+        from pyphi.campaign.scope import CESScope
+        from pyphi.campaign.scope import enumerate_scoped_mechanisms
+        from pyphi.campaign.scope import resolve_scope
+
+        if not isinstance(scope, CESScope):
+            raise TypeError(
+                f"scope must be a CESScope or None; got {type(scope).__name__}"
+            )
+        if any(
+            arg is not None
+            for arg in (mechanisms, purviews, cause_purviews, effect_purviews)
+        ):
+            raise ValueError(
+                "scope cannot be combined with explicit mechanisms, purviews, "
+                "cause_purviews, or effect_purviews"
+            )
+        resolved_scope = resolve_scope(scope, system.node_labels)
+        mechanisms = enumerate_scoped_mechanisms(
+            system,
+            resolved_scope,
+            directions=directions,
+            only_positive_phi=only_positive_phi,
+        )
+        total = len(mechanisms)
+        if not resolved_scope.purviews_unconstrained:
+            purview_scope = resolved_scope
+    elif mechanisms is None:
         mechanisms = list(utils.powerset(system.node_indices, nonempty=True))
         total = len(mechanisms)
     else:
@@ -179,8 +212,42 @@ def _compute_distinctions(
             # ``mechanisms`` may be a generator; the TypeError is suppressed.
             total = len(mechanisms)  # pyright: ignore[reportArgumentType]
 
-    def compute_concept(*args, **kwargs):
-        return concept(system, *args, **kwargs, progress=False)
+    def compute_concept(mechanism: Mechanism, **kw: Any) -> Any:
+        p_scope = kw.pop("purview_scope", None)
+        if p_scope is not None:
+            raw_dirs = kw.get("directions")
+            dirs = tuple(Direction.both()) if raw_dirs is None else tuple(raw_dirs)
+            if Direction.CAUSE in dirs:
+                c_axis = p_scope.purview_axis(Direction.CAUSE, mechanism)
+                if not c_axis.unconstrained:
+                    c_purvs = tuple(
+                        c_axis.select(
+                            system.potential_purviews(
+                                Direction.CAUSE,
+                                mechanism,
+                                max_order=c_axis.order_bound(),
+                            )
+                        )
+                    )
+                    if only_positive_phi and not c_purvs:
+                        return None
+                    kw["cause_purviews"] = c_purvs
+            if Direction.EFFECT in dirs:
+                e_axis = p_scope.purview_axis(Direction.EFFECT, mechanism)
+                if not e_axis.unconstrained:
+                    e_purvs = tuple(
+                        e_axis.select(
+                            system.potential_purviews(
+                                Direction.EFFECT,
+                                mechanism,
+                                max_order=e_axis.order_bound(),
+                            )
+                        )
+                    )
+                    if only_positive_phi and not e_purvs:
+                        return None
+                    kw["effect_purviews"] = e_purvs
+        return concept(system, mechanism, **kw, progress=False)
 
     reduce_func = _only_positive_phi if only_positive_phi else _any_phi
     parallel_kwargs = conf.parallel_kwargs(
@@ -194,6 +261,7 @@ def _compute_distinctions(
             "cause_purviews": cause_purviews,
             "effect_purviews": effect_purviews,
             "directions": directions,
+            "purview_scope": purview_scope,
         },
         reduce_func=reduce_func,
         desc="Computing distinctions",
@@ -216,6 +284,7 @@ def ces(
     *,
     sia: IIT3SystemIrreducibilityAnalysis | None = None,
     distinctions: Distinctions | None = None,
+    scope: Any | None = None,
     sia_kwargs: dict | None = None,
     distinctions_kwargs: dict | None = None,
 ) -> CauseEffectStructure:
@@ -225,7 +294,9 @@ def ces(
     distinctions, and an empty :class:`NullRelations` (IIT 3.0 does not
     define relations between distinctions).
 
-    Pass ``sia=`` or ``distinctions=`` to reuse pre-computed values.
+    Pass ``sia=`` or ``distinctions=`` to reuse pre-computed values, or
+    ``scope=`` (a :class:`~pyphi.campaign.scope.CESScope`) to compute a scoped
+    subset of mechanisms and purviews.
     """
     import time
 
@@ -234,15 +305,32 @@ def ces(
     _check_active_version()
     start = time.perf_counter()
     sia_kwargs = sia_kwargs or {}
-    distinctions_kwargs = distinctions_kwargs or {}
+    distinctions_kwargs = dict(distinctions_kwargs or {})
+
+    resolved_scope: Any = None
+    if scope is not None:
+        from pyphi.campaign.scope import CESScope
+        from pyphi.campaign.scope import resolve_scope
+
+        if not isinstance(scope, CESScope):
+            raise TypeError(
+                f"scope must be a CESScope or None; got {type(scope).__name__}"
+            )
+        if distinctions is not None:
+            raise ValueError("cannot pass both distinctions and scope")
+        resolved = resolve_scope(scope, system.node_labels)
+        if not resolved.is_unconstrained:
+            resolved_scope = resolved
 
     if sia is None:
         sia = _sia(system, **sia_kwargs)
     if distinctions is None:
         cached = sia.distinctions
-        if cached is not None and not distinctions_kwargs:
+        if cached is not None and not distinctions_kwargs and resolved_scope is None:
             distinctions = cached
         else:
+            if resolved_scope is not None:
+                distinctions_kwargs["scope"] = resolved_scope
             distinctions = _compute_distinctions(system, **distinctions_kwargs)
 
     if not isinstance(distinctions, ResolvedDistinctions):
@@ -252,6 +340,7 @@ def ces(
         sia=sia,
         distinctions=distinctions,
         relations=NullRelations(),
+        scope=resolved_scope,
     )
     return stamp_wall_time(result, time.perf_counter() - start)
 

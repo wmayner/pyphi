@@ -160,6 +160,7 @@ class CauseEffectStructure(
     relations: Relations
     config: Any = None  # ConfigSnapshot from pyphi.conf.snapshot
     provenance: Any = None  # Provenance from pyphi.provenance
+    scope: Any = None  # CESScope from pyphi.campaign.scope, or None if complete
 
     def __post_init__(self) -> None:
         if self.config is None:
@@ -170,6 +171,8 @@ class CauseEffectStructure(
             from pyphi.provenance import Provenance
 
             object.__setattr__(self, "provenance", Provenance.capture())
+        if self.scope is not None and getattr(self.scope, "is_unconstrained", False):
+            object.__setattr__(self, "scope", None)
 
     @property
     def components(self) -> Iterator[Any]:
@@ -343,7 +346,7 @@ class CauseEffectStructure(
         # The relations are a function of the distinctions, and equality does
         # not depend on the form in which they are stored, so they are left
         # out of the hash.
-        return hash((self.sia, self.distinctions))
+        return hash((self.sia, self.distinctions, self.scope))
 
     def __bool__(self) -> bool:
         """Whether the structure has at least one distinction."""
@@ -357,6 +360,8 @@ class CauseEffectStructure(
         # another kind), even when their contents coincide.
         if type(other) is not type(self):
             return NotImplemented
+        if self.scope != other.scope:
+            return False
         if self.sia != other.sia:
             return False
         if self.distinctions != other.distinctions:
@@ -366,6 +371,25 @@ class CauseEffectStructure(
             other.relations,
             seeds=None if self.relation_closed else self.distinctions,
         )
+
+    def _is_certified_phi_lower_bound(self) -> bool:
+        """Whether a scoped structure's Φ is a strict lower bound on full Φ.
+
+        Holds when purviews are unconstrained (so every evaluated mechanism
+        finds its exact MIC/MIE, making distinctions and relations exact
+        subsets of the full structure) and mechanism MIPs were searched
+        exhaustively (not ``UPPER_BOUND``).
+        """
+        if self.scope is None or not getattr(
+            self.scope, "purviews_unconstrained", False
+        ):
+            return False
+        mip_search = getattr(
+            getattr(getattr(self.config, "formalism", None), "iit", None),
+            "mip_search",
+            "EXACT",
+        )
+        return mip_search == "EXACT"
 
     def _to_pandas(self):
         return self.distinctions.to_pandas()
@@ -393,7 +417,15 @@ class CauseEffectStructure(
             if phi_label != "Φ":
                 # Under IIT 4.0, Φ is the structure integrated information —
                 # the sum of the two rows above it — and is distinct from φₛ.
-                summary_rows.insert(0, Row("Φ", sum_phi_d + sum_phi_r))
+                if self.scope is None:
+                    big_phi_label = "Φ"
+                elif self._is_certified_phi_lower_bound():
+                    big_phi_label = "Φ (scoped LB)"
+                else:
+                    big_phi_label = "Φ (scoped)"
+                summary_rows.insert(0, Row(big_phi_label, sum_phi_d + sum_phi_r))
+        if self.scope is not None:
+            summary_rows.append(Row("Scope", self.scope.summary()))
 
         distinctions_body = (
             capped_table(
@@ -680,7 +712,27 @@ class CauseEffectStructure(
             findings.append(
                 Finding("sum_phi_r", "Sum of relation φ", self.relations.sum_phi())
             )
-            findings.append(Finding("big_phi", "Structure Φ", self.big_phi))
+            big_phi_label = (
+                "Structure Φ"
+                if self.scope is None
+                else (
+                    "Structure Φ (certified lower bound)"
+                    if self._is_certified_phi_lower_bound()
+                    else "Structure Φ (scoped)"
+                )
+            )
+            findings.append(Finding("big_phi", big_phi_label, self.big_phi))
+        if self.scope is not None:
+            findings.append(
+                Finding(
+                    "scope",
+                    "Scope",
+                    self.scope.summary(),
+                    detail=(
+                        ("certified_lower_bound", self._is_certified_phi_lower_bound()),
+                    ),
+                )
+            )
         return replace(system, findings=(*system.findings, *findings))
 
     def _changes(self, other) -> tuple[Change, ...]:

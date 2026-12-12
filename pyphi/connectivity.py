@@ -197,23 +197,16 @@ def _cm_masks(cm: ArrayLike) -> tuple[list[int], list[int]]:
     return _row_masks(matrix.shape, matrix.dtype, matrix.tobytes())
 
 
-def block_reducible(
-    cm: ArrayLike, nodes1: tuple[int, ...], nodes2: tuple[int, ...]
+def _block_reducible_masks(
+    rows: list[int],
+    bits: list[int],
+    nodes1: tuple[int, ...],
+    nodes2: tuple[int, ...],
 ) -> bool:
-    """Return whether connections from ``nodes1`` to ``nodes2`` are reducible.
-
-    Parameters
-    ----------
-    cm : np.ndarray
-        The substrate's connectivity matrix.
-    nodes1 : tuple[int]
-        Source nodes.
-    nodes2 : tuple[int]
-        Sink nodes.
-    """
+    """Return whether connections from ``nodes1`` to ``nodes2`` are reducible
+    using precomputed ``(rows, bits)`` from :func:`_cm_masks`."""
     if not nodes1 or not nodes2:
         return True
-    rows, bits = _cm_masks(cm)
     targets = 0
     for j in nodes2:
         targets |= bits[j]
@@ -235,6 +228,26 @@ def block_reducible(
         if reached == previous or all_sources:
             return reached != targets or not all_sources
     return True
+
+
+def block_reducible(
+    cm: ArrayLike, nodes1: tuple[int, ...], nodes2: tuple[int, ...]
+) -> bool:
+    """Return whether connections from ``nodes1`` to ``nodes2`` are reducible.
+
+    Parameters
+    ----------
+    cm : np.ndarray
+        The substrate's connectivity matrix.
+    nodes1 : tuple[int]
+        Source nodes.
+    nodes2 : tuple[int]
+        Sink nodes.
+    """
+    if not nodes1 or not nodes2:
+        return True
+    rows, bits = _cm_masks(cm)
+    return _block_reducible_masks(rows, bits, nodes1, nodes2)
 
 
 def _reaches_all(adj: list[int], n: int) -> bool:
