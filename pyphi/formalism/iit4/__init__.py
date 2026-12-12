@@ -131,18 +131,14 @@ def system_intrinsic_specification(
     # Ensure directions is not None before converting to tuple
     if directions is None:
         directions = Direction.both()
-    from pyphi.core import repertoire_algebra as ra
-
     directions = tuple(directions)
     validate.directions(directions)
     alphabet_sizes = system.substrate.factored_tpm.alphabet_sizes
     n_states = math.prod(int(alphabet_sizes[u]) for u in system.node_indices)
     if (
-        len(alphabet_sizes) > ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
-        or n_states > ra._MAX_FORWARD_ARRAY_ENTRIES
+        len(alphabet_sizes) > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE
+        or n_states > repertoire._MAX_FORWARD_ARRAY_ENTRIES
     ):
-        from . import _upper_bound_mip
-
         factored = _upper_bound_mip.factored_system_intrinsic_specification(
             system,
             specification_measure=specification_measure,
@@ -152,9 +148,10 @@ def system_intrinsic_specification(
             return factored[0]
         raise ValueError(
             f"exact system-level specified state over {len(system.node_indices)} "
-            f"units ({n_states:,} states) exceeds dense and bounded-treewidth "
-            "elimination limits; call System(substrate, state).distinctions("
-            "scope=..., congruent=False) for unfiltered exact distinctions"
+            f"units ({n_states:,} states) is infeasible: it exceeds dense and "
+            "bounded-treewidth elimination limits; call "
+            "System(substrate, state).distinctions(scope=..., congruent=False) "
+            "for unfiltered exact distinctions"
         )
     ii = {
         direction: system.intrinsic_specification(
@@ -1414,6 +1411,14 @@ def sia(
     )
     if factored_result is not None:
         return factored_result
+
+    # Full SIA evaluation below materializes full-rank node factors and
+    # repertoires (one NumPy axis per substrate unit), which hits NumPy's
+    # 64-axis limit past 63 substrate units. Fail early with the shared
+    # ``subtpm`` guard rather than deep inside ``factor(0)``.
+    n_substrate_units = len(system.substrate.factored_tpm.alphabet_sizes)
+    if n_substrate_units > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE:
+        repertoire._raise_repertoire_ndim_error(n_substrate_units)
 
     if partitions is None:
         filter_func = None
