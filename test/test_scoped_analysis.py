@@ -385,3 +385,16 @@ class TestPast64UnitsPartialPhiStructure:
         rels = AnalyticalRelations(dists)
         assert rels.num_relations() > 0
         assert rels.sum_phi() > 0
+
+    def test_direct_find_mip_and_small_parallel_scope_past_64_units(self):
+        sub, state = _make_ring(70)
+        sys_obj = pyphi.System(sub, state)
+        with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
+            ria = sys_obj.find_mip(Direction.CAUSE, (0, 1), (0, 1))
+            assert ria.phi > 0
+            # Fewer mechanisms than parallel_distinction_evaluation threshold
+            # with parallel=True must still take the compact path cleanly.
+            sc = CESScope(mechanisms=AxisScope(explicit=((0,), (0, 1))))
+            with pyphi.config.override(parallel=True, parallel_workers=2):
+                dists = sys_obj.distinctions(scope=sc)
+        assert len(dists) == 2

@@ -2024,11 +2024,30 @@ def intrinsic_specification(
 
     if satisfies_composite_measure(specification_measure):
         composite = cast(CompositeMeasure, specification_measure)
-        selectivity_repertoire = repertoire(cs, direction, mechanism, purview)
-        rep = forward_repertoire(cs, direction, mechanism, purview, None)
-        unconstrained_rep = unconstrained_forward_repertoire(
-            cs, direction, mechanism, purview
-        )
+        if (
+            len(cs.substrate.factored_tpm.alphabet_sizes)
+            > _MAX_REPERTOIRE_SUBSTRATE_SIZE
+        ):
+            if direction == Direction.CAUSE:
+                rep, selectivity_repertoire, unconstrained_rep = (
+                    compact_cause_repertoire_bundle(cs, mechanism, purview)
+                )
+            elif direction == Direction.EFFECT:
+                selectivity_repertoire = rep = compact_effect_repertoire(
+                    cs, mechanism, purview
+                )
+                unconstrained_rep = compact_unconstrained_forward_effect_repertoire(
+                    cs, mechanism, purview
+                )
+            else:
+                _validate.direction(direction)
+                raise AssertionError("unreachable")
+        else:
+            selectivity_repertoire = repertoire(cs, direction, mechanism, purview)
+            rep = forward_repertoire(cs, direction, mechanism, purview, None)
+            unconstrained_rep = unconstrained_forward_repertoire(
+                cs, direction, mechanism, purview
+            )
         if full_state_space:
             return intrinsic_specification_from_repertoires(
                 direction,

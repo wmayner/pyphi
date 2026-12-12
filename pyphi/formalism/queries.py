@@ -238,7 +238,20 @@ def find_mip(
     if not purview:
         return null_mip(reasons=(NullResultReason.EMPTY_PURVIEW,))
 
-    rep = _ra.repertoire(cs, direction, mechanism, purview)
+    if (
+        len(cs.substrate.factored_tpm.alphabet_sizes)
+        > _ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
+        and config.formalism.iit.version != "IIT_3_0"
+    ):
+        if direction == Direction.CAUSE:
+            _, rep, _ = _ra.compact_cause_repertoire_bundle(cs, mechanism, purview)
+        elif direction == Direction.EFFECT:
+            rep = _ra.compact_effect_repertoire(cs, mechanism, purview)
+        else:
+            _validate.direction(direction)
+            raise AssertionError("unreachable")
+    else:
+        rep = _ra.repertoire(cs, direction, mechanism, purview)
 
     if direction == Direction.CAUSE and np.all(rep == 0):
         return null_mip(reasons=(NullResultReason.UNREACHABLE_STATE,))
@@ -387,7 +400,12 @@ def find_mice(
                 "specification_measure",
             )
         )
-        and (not parallel_kwargs.get("parallel", False) or _in_worker.get())
+        and (
+            not parallel_kwargs.get("parallel", False)
+            or _in_worker.get()
+            or len(cs.substrate.factored_tpm.alphabet_sizes)
+            > _ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
+        )
         and _sequential_map_observer.get() is None
     ):
         from pyphi.formalism.iit4 import _mechanism_mip
