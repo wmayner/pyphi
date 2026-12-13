@@ -2,9 +2,19 @@
 
 ## Performance regressions the φ goldens cannot see
 
-Correctness tests are blind to cost, so two other gates carry it, and a change
-that touches caching, hashing, or a full-state sweep should be checked against
-both.
+`uv run pytest -m perf` runs the wall-time checks in
+`test/integration/test_perf_budget.py`. Default CI runs them in each
+untraced job. The coverage job excludes `perf` because tracing changes
+the timing. The golden cases check every stored layer using the same
+comparator as the regression suite. The SIA cases pin state ties, the
+eight-unit black-box example and the exact and factored ring searches.
+Two preflight cases guard the capped and scoped estimates separately.
+
+Measure the timed callable on fresh systems, warm up once, then record the
+median of seven runs in milliseconds. Keep the output checks independent
+of calibration. Investigate a regression before changing a reference.
+The budget is six times the reference with a 100 ms minimum. Only a
+missed budget triggers retries, and three misses fail the test.
 
 `test/integration/test_perf_counters.py` pins deterministic cProfile call
 counts for the frames in `test/golden/perf.py::FRAMES`, which cover two
@@ -21,7 +31,7 @@ misses of module-level `functools` caches. A coarse performance gate also
 counts all calls into `pyphi/`, allowing 5% above each baseline, including
 macro search, complexes, and `analyze()`.
 
-Neither gate sees memory. Cache *occupancy* is asserted directly in
+Check memory separately. Cache *occupancy* is asserted directly in
 `test/cache/test_transient_repertoires.py`: a full-state sweep must admit a
 number of entries that scales with the unit count, not the state count.
 
@@ -52,8 +62,7 @@ Flipping the default from IIT 4.0 (2026) to IIT 4.0 (2023) changes both
 partially pinned cases now use complete presets or were duplicate bounds
 cases removed with their unreachable measure/version combination.
 
-A full-suite flip found 36 cases that still depend on the shipping default.
-Recheck them when changing it.
+Recheck the following configuration tests when changing the shipping default.
 
 - In `conf/test_config_layers.py`, five tests read the default directly:
   `TestIITConfig.test_defaults`, `TestFormalismConfig.test_iit_defaults_visible_through_formalism`,
@@ -67,15 +76,6 @@ Recheck them when changing it.
 - In `conf/test_presets.py`,
   `TestPresetsKeepComputationStrategy.test_a_replaced_iit_config_equal_to_a_preset_applies_as_given`
   compares a replacement built from the default with a complete preset.
-- In `formalism/test_formalism_measure_threading.py`,
-  `test_2023_omitted_metric_uses_default` computes φ using the ambient system measure.
-- In `integration/test_a17_indexed_state_roundtrip.py`,
-  `test_all_state_sweep_does_not_double_decode_reversed_alphabet` compares an
-  explicitly 2026 sweep with an expected SIA computed under the ambient default.
-- In `serialize/test_serialize_config.py`,
-  `test_every_config_carrier_loads_a_config_snapshot` requires the ambient
-  version to differ from the serialized version. Twelve carriers use 2023,
-  affecting 24 cases across JSON and MessagePack.
 
 Regenerate tutorial examples that demonstrate default behavior and run the
 suite, including doctests, after changing the default.

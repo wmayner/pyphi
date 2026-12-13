@@ -15,6 +15,7 @@ from pyphi.cost import partition_sweep_count
 from pyphi.partition import mechanism_partitions
 from pyphi.partition import system_partitions
 from test.conftest import IIT_3_CONFIG
+from test.example_substrates import majority_ring_substrate
 
 
 @pytest.fixture(autouse=True)
@@ -27,64 +28,61 @@ def _dense3():
     return examples.basic_substrate(cm=np.ones((3, 3)))
 
 
+# Mark individual enumerations so the inexpensive sizes run on every change.
+SYSTEM_SIZES = {
+    "DIRECTED_SET_PARTITION": 8,
+    "DIRECTED_BIPARTITION": 6,
+    "DIRECTED_BIPARTITION_CUT_ONE": 6,
+    "DIRECTED_BIPARTITION_SEQUENTIAL": 6,
+    "EDGE_CUT_ALL": 3,
+    "EDGE_CUT_BIDIRECTIONAL": 5,
+}
+
+
 @pytest.mark.parametrize(
-    ("scheme", "max_n"),
+    "scheme,n",
     [
-        ("DIRECTED_SET_PARTITION", 6),
-        ("DIRECTED_BIPARTITION", 6),
-        ("DIRECTED_BIPARTITION_CUT_ONE", 6),
-        ("DIRECTED_BIPARTITION_SEQUENTIAL", 6),
-        ("EDGE_CUT_ALL", 3),
-        ("EDGE_CUT_BIDIRECTIONAL", 5),
+        pytest.param(scheme, n, marks=pytest.mark.slow if n == 8 else ())
+        for scheme, maximum in SYSTEM_SIZES.items()
+        for n in range(1, maximum + 1)
     ],
 )
-def test_system_formulas_match_generator(scheme, max_n):
+def test_system_formulas_match_generator(scheme, n):
     with pyphi.config.override(system_partition_scheme=scheme):
-        for n in range(1, max_n + 1):
-            assert _system_partition_count(n, _Counter(0)) == sum(
-                1 for _ in system_partitions(tuple(range(n)))
-            )
-
-
-@pytest.mark.parametrize(
-    "scheme", ["JOINT_PARTITION_ALL", "JOINT_BIPARTITION", "WEDGE_TRIPARTITION"]
-)
-def test_mechanism_formulas_match_generator(scheme):
-    with pyphi.config.override(**{"iit.mechanism_partition_scheme": scheme}):
-        for m in range(1, 7):
-            for p in range(1, 7):
-                if scheme == "JOINT_PARTITION_ALL" and m + p > 9:
-                    continue  # expensive rectangles are covered in the slow lane
-                assert partition_sweep_count(m, p) == sum(
-                    1 for _ in mechanism_partitions(tuple(range(m)), tuple(range(p)))
-                )
-
-
-@pytest.mark.slow
-def test_large_joint_formulas_match_generator():
-    for m in range(1, 7):
-        for p in range(1, 7):
-            if m + p > 9:
-                assert partition_sweep_count(m, p) == sum(
-                    1 for _ in mechanism_partitions(tuple(range(m)), tuple(range(p)))
-                )
-
-
-@pytest.mark.slow
-def test_large_system_formulas_match_generator():
-    for n in (7, 8):
         assert _system_partition_count(n, _Counter(0)) == sum(
             1 for _ in system_partitions(tuple(range(n)))
         )
 
 
-@pytest.mark.slow
-def test_seven_unit_mechanism_or_purview_matches_generator():
-    for small in range(1, 6):
-        for m, p in ((small, 7), (7, small)):
-            assert partition_sweep_count(m, p) == sum(
-                1 for _ in mechanism_partitions(tuple(range(m)), tuple(range(p)))
-            )
+MECHANISM_SIZES = {
+    "JOINT_PARTITION_ALL": 7,
+    "JOINT_BIPARTITION": 6,
+    "WEDGE_TRIPARTITION": 6,
+}
+
+
+@pytest.mark.parametrize(
+    "scheme,m,p",
+    [
+        pytest.param(
+            scheme,
+            m,
+            p,
+            marks=pytest.mark.slow
+            if scheme == "JOINT_PARTITION_ALL" and (m, p) in {(6, 6), (7, 5)}
+            else (),
+        )
+        for scheme, maximum in MECHANISM_SIZES.items()
+        for m in range(1, maximum + 1)
+        for p in range(1, maximum + 1)
+        if m + p <= 12
+    ],
+)
+def test_mechanism_formulas_match_generator(scheme, m, p):
+    with pyphi.config.override(**{"iit.mechanism_partition_scheme": scheme}):
+        assert partition_sweep_count(m, p) == sum(
+            1 for _ in mechanism_partitions(tuple(range(m)), tuple(range(p)))
+        )
 
 
 class TestCounts:
@@ -392,14 +390,10 @@ def test_scoped_walks_bound_the_purview_enumeration(monkeypatch):
 
 
 def test_sparse_ring_estimate_is_bounded():
-    from time import perf_counter
-
     from test.golden.perf_fixtures import noisy_ring
 
     ring = noisy_ring(12, seed=0)
-    started = perf_counter()
     estimate = estimate_analysis(ring)
-    assert perf_counter() - started < 0.1
     assert estimate.capped
     assert estimate.system_partitions == 3_779_988_570
     assert estimate.purview_evaluations == 2 * 12 * (2**3 - 1) + 2
@@ -617,19 +611,11 @@ def test_estimate_analysis_dp_solver_and_full_alias():
 
 
 def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
-    """UPPER_BOUND solver detection, factored elimination cost, and >63u scoped
-    connected enumeration finish quickly with exact walk counts."""
-    from time import perf_counter
-
+    """Choose local or factored search and count the scoped walk exactly."""
     from pyphi.campaign.scope import CESScope
 
-    def _ring(n: int) -> pyphi.Substrate:
-        t = np.full((2, 2, 2, 2), 0.5)
-        parents = [tuple(sorted({(i - 1) % n, i, (i + 1) % n})) for i in range(n)]
-        return pyphi.Substrate.from_factors([t] * n, parents)
-
     # 14u ring under UPPER_BOUND uses local search (state space <= 2**24).
-    ring14 = _ring(14)
+    ring14 = majority_ring_substrate(14, beta=0.0)
     with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
         est14 = estimate_analysis(ring14, compute="sia")
     assert est14.system_solver == "upper_bound"
@@ -638,12 +624,10 @@ def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
     assert est14.specified_state_evaluations == 2 * (1 << 14)
 
     # 100u ring under UPPER_BOUND uses factored elimination and exact scoped walk.
-    ring100 = _ring(100)
+    ring100 = majority_ring_substrate(100, beta=0.0)
     scope = CESScope.up_to_order(3)
-    started = perf_counter()
     with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
         est100 = estimate_analysis(ring100, compute="full", scope=scope)
-    assert perf_counter() - started < 1.0
     assert est100.system_solver == "upper_bound_factored"
     assert "factored elimination" in str(est100)
     assert est100.walk_capped is False
@@ -652,18 +636,11 @@ def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
     assert est100.specified_state_evaluations is not None
     assert est100.specified_state_evaluations < 20_000
 
-    # High-treewidth 26u dense clique exceeds elimination ceiling even under
-    # UPPER_BOUND, so specified_state_evaluations stays at 2 * 2**26.
-    n_dense = 26
-    sub_clique = pyphi.Substrate.from_factors(
-        [np.full((2,) * 2, 0.5)] * n_dense,
-        [(i,) for i in range(n_dense)],
-    )
-    # Build a 26u substrate whose parents form a dense graph without allocating
-    # a 2**26 factor array by mocking parents on a tiny stand-in — or test a
-    # 5x5 grid vs 15x15 grid: here a 25u 5x5 grid fits while 25u with deg=24
-    # doesn't. We verify a 15x15 (225u) 2D grid has large elimination cost.
-    assert sub_clique.size == n_dense
+
+def test_high_treewidth_grid_exceeds_the_factored_search_limit():
+    """A 15×15 grid exceeds the elimination budget despite its small factors."""
+    from pyphi.campaign.scope import CESScope
+
     rows, cols = 15, 15
     grid_parents = []
     grid_factors = []
@@ -683,7 +660,7 @@ def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
         est_grid_dists = estimate_analysis(
             grid225, compute="distinctions", scope=CESScope.up_to_order(2)
         )
-    assert est_grid_sia.specified_state_evaluations is not None
-    assert est_grid_sia.specified_state_evaluations > 2 * (1 << 18)
+    assert est_grid_sia.system_solver == "upper_bound"
+    assert est_grid_sia.specified_state_evaluations == 2 * (1 << grid225.size)
     assert est_grid_dists.walk_capped is False
     assert est_grid_dists.mechanisms == comb(225, 1) + comb(225, 2)

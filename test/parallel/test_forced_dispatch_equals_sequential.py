@@ -130,7 +130,7 @@ def _account_form(account):
 @pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize(
     ("seed", "alphabet"),
-    [(102, None), pytest.param(312, (3, 2, 2), marks=pytest.mark.slow)],
+    [(102, None), (312, (3, 2, 2))],
 )
 def test_actual_causation(seed, alphabet, backend):
     """The transition's α, its partition and the account's links are the same

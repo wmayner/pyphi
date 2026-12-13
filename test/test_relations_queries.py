@@ -14,9 +14,6 @@ from pyphi import config
 from pyphi import examples
 from pyphi import numerics
 from pyphi import relations
-from pyphi.formalism import iit4 as new_big_phi
-from pyphi.measures.distribution import resolve_mechanism_measure
-from pyphi.measures.distribution import resolve_system_measure
 
 NETWORKS = ["xor", "basic", "rule110", "iit3_2014_fig4", "grid3"]
 
@@ -32,15 +29,7 @@ def structures(request):
 
     with IIT_4_CONFIG, config.override(parallel=False):
         system = getattr(examples, f"{name}_system")()
-        distinctions = new_big_phi.ces(
-            system,
-            system_measure=resolve_system_measure(
-                config.formalism.iit.system_phi_measure
-            ),
-            specification_measure=resolve_mechanism_measure(
-                config.formalism.iit.specification_measure
-            ),
-        ).distinctions
+        distinctions = system.ces().distinctions
         concrete = relations.ConcreteRelations(relations.all_relations(distinctions))
         analytical = relations.AnalyticalRelations(distinctions)
     # Non-vacuity: each fixture must actually exercise the parity comparisons.

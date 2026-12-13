@@ -33,7 +33,6 @@ TOL = 1e-10
 
 IIT4 = ("IIT_4_0_2026", "IIT_4_0_2023")
 IIT3 = pytest.param("IIT_3_0", marks=skip_if_no_emd_backend)
-SLOW_EMD = [pytest.mark.slow, skip_if_no_emd_backend]
 FORMALISMS = (*IIT4, IIT3)
 
 
@@ -78,11 +77,6 @@ CASES = {
         (0, 1, 2),
         (3, 1, 0, 2),
     ),
-}
-
-# Wider coverage for the slow lane: more 3-unit seeds, 4-unit substrates and
-# 5-unit substrates (where three-part system partitions occur).
-SLOW_CASES = {
     "binary-58": ({"seed": 58, "n": 3}, (0, 1, 1), None, (1, 2, 0)),
     "binary-98": ({"seed": 98, "n": 3}, (1, 1, 1), None, (2, 1, 0)),
     "labelled-12": ({"seed": 12, "n": 3, "labels": True}, (1, 1, 1), None, (2, 0, 1)),
@@ -313,15 +307,6 @@ def test_analysis_is_invariant_under_unit_permutation(name, formalism):
     _check_analysis_permutation(CASES[name], formalism)
 
 
-@pytest.mark.slow
-@pytest.mark.parametrize("formalism", FORMALISMS)
-@pytest.mark.parametrize("name", list(SLOW_CASES))
-def test_analysis_is_invariant_under_unit_permutation_wide(name, formalism):
-    """The permutation relation on more seeds, 4-unit and k-ary substrates."""
-    _check_analysis_permutation(SLOW_CASES[name], formalism)
-
-
-@pytest.mark.slow
 @pytest.mark.parametrize("name", list(FIVE_UNIT_CASES))
 def test_five_unit_analysis_is_invariant_under_unit_permutation(name):
     """At five units, where three-part system partitions occur."""
@@ -363,8 +348,8 @@ QUERY_CASES = [
     pytest.param("IIT_4_0_2026", "kary-18"),
     pytest.param("IIT_4_0_2023", "subset-81"),
     pytest.param("IIT_3_0", "binary-52", marks=skip_if_no_emd_backend),
-    pytest.param("IIT_4_0_2026", "binary4-125", marks=pytest.mark.slow),
-    pytest.param("IIT_3_0", "binary4-125", marks=SLOW_EMD),
+    pytest.param("IIT_4_0_2026", "binary4-125"),
+    pytest.param("IIT_3_0", "binary4-125", marks=skip_if_no_emd_backend),
 ]
 
 
@@ -373,9 +358,7 @@ def test_system_queries_are_invariant_under_unit_permutation(formalism, name):
     """Repertoires (with their axes permuted), find_mip, phi,
     intrinsic_specification, mic, mie and distinction map onto the permuted
     System's answers for every mechanism and purview."""
-    substrate, state, subset, permuted, pstate, psubset, p = _build(
-        {**CASES, **SLOW_CASES}[name]
-    )
+    substrate, state, subset, permuted, pstate, psubset, p = _build(CASES[name])
     inverse = tuple(np.argsort(p))
     iit3 = formalism == "IIT_3_0"
     identity = _identity(substrate.size)
@@ -592,13 +575,18 @@ BRUTE_FORCE_CASES = [
         "IIT_4_0_2026",
         {"seed": 125, "n": 4, "extreme": 0.3},
         (0, 1, 1, 0),
-        marks=pytest.mark.slow,
     ),
     pytest.param(
-        "IIT_3_0", {"seed": 125, "n": 4, "extreme": 0.3}, (0, 1, 1, 0), marks=SLOW_EMD
+        "IIT_3_0",
+        {"seed": 125, "n": 4, "extreme": 0.3},
+        (0, 1, 1, 0),
+        marks=skip_if_no_emd_backend,
     ),
     pytest.param(
-        "IIT_3_0", {"seed": 123, "n": 4, "extreme": 0.3}, (0, 0, 1, 0), marks=SLOW_EMD
+        "IIT_3_0",
+        {"seed": 123, "n": 4, "extreme": 0.3},
+        (0, 0, 1, 0),
+        marks=skip_if_no_emd_backend,
     ),
 ]
 
@@ -764,7 +752,6 @@ GRAIN_CASES = [
         ((1, 1, 0), (0, 0, 1)),
         (2, 0, 1),
         {"max_constituents": 2, "max_update_grain": 2},
-        marks=pytest.mark.slow,
         id="seed52-grain2",
     ),
     pytest.param(
@@ -772,7 +759,6 @@ GRAIN_CASES = [
         ((0, 1, 1),),
         (1, 2, 0),
         {"max_constituents": 2, "apportionment": "ENUMERATE", "max_background": 1},
-        marks=pytest.mark.slow,
         id="seed58-apportioned",
     ),
 ]

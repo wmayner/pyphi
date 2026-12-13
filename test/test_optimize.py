@@ -370,7 +370,7 @@ def test_a_result_saved_by_a_release_candidate_loads_with_current_partitions(
     [
         "IIT_4_0_2026",
         "IIT_4_0_2023",
-        pytest.param("IIT_3_0", marks=[pytest.mark.slow, skip_if_no_emd_backend]),
+        pytest.param("IIT_3_0", marks=skip_if_no_emd_backend),
     ],
 )
 def test_every_trajectory_row_matches_a_direct_analysis(formalism):
@@ -506,7 +506,9 @@ def _counting(builder):
 
 
 @pytest.mark.parametrize(
-    "seed", [None, np.random.default_rng(7), [1, 2], 7.0, "7"], ids=repr
+    "seed",
+    [None, np.random.default_rng(7), [1, 2], 7.0, "7"],
+    ids=lambda seed: type(seed).__name__,
 )
 def test_a_seed_that_cannot_be_recorded_is_rejected_before_the_search(seed):
     builder, calls = _counting(_fig1a_axis())

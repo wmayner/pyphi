@@ -37,8 +37,7 @@ def _text_outputs(cell) -> list[str]:
     return [line for line in text.splitlines() if not timing.search(line)]
 
 
-@pytest.mark.slow
-def test_stored_outputs_match_a_fresh_execution():
+def test_stored_outputs_match_a_fresh_execution(local_tcp):
     """Library changes that alter a printed value must be caught before release."""
     nbformat = pytest.importorskip("nbformat")
     NotebookClient = pytest.importorskip("nbclient").NotebookClient

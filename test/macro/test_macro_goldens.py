@@ -11,7 +11,6 @@ goldens of their own.
 """
 
 import itertools
-import os
 import re
 from pathlib import Path
 
@@ -112,7 +111,12 @@ class TestParser:
         assert tuple(sorted(expected - present)) == BBX_MISSING
 
 
+def bbx_substrate():
+    return Substrate(_bbx_micro_tpm(), node_labels=tuple("ABCDEFGH"))
+
+
 MICRO_SUBSTRATES = {
+    "bbx_micro": bbx_substrate,
     "cg_micro": lambda: Substrate(CG_TPM, node_labels=tuple("ABCD")),
     "min_micro": min_substrate,
     "sfn_micro": lambda: dancing_couples(0.0),
@@ -121,24 +125,20 @@ MICRO_SUBSTRATES = {
 }
 
 
-def _micro_cases(names):
-    return [
-        pytest.param(name, label, value, id=f"{name}-{label}")
-        for name in names
-        for label, value in load_summary(name).items()
-    ]
-
-
 class TestFastMicroSweeps:
-    """Every committed value of the cheap micro sets, at 1e-13."""
+    """Reproduce every committed value under the authors' 2023 preset."""
 
     @pytest.mark.parametrize(
         "name,label,value",
-        _micro_cases(["cg_micro", "min_micro", "sfn_micro", "sfnn_micro", "sfs_micro"]),
+        [
+            pytest.param(name, label, value, id=f"{name}-{label}")
+            for name in MICRO_SUBSTRATES
+            for label, value in load_summary(name).items()
+        ],
     )
     def test_committed_value_reproduces(self, name, label, value):
         substrate = MICRO_SUBSTRATES[name]()
-        state = (0,) * substrate.size
+        state = (1 if name == "bbx_micro" else 0,) * substrate.size
         with config.override(**presets.iit4_2023):
             phi = System(substrate, state, subset=indices_of(name, label)).sia().phi
         assert phi == pytest.approx(value, abs=1e-13)
@@ -176,71 +176,6 @@ class TestBuDocumentedDeviation:
             )
 
 
-def _bbx_substrate():
-    return Substrate(_bbx_micro_tpm(), node_labels=tuple("ABCDEFGH"))
-
-
-def _bbx_cases(predicate):
-    return [
-        pytest.param(label, value, id=label)
-        for label, value in load_summary("bbx_micro").items()
-        if predicate(label, value)
-    ]
-
-
-def _assert_bbx_value(label, value):
-    substrate = _bbx_substrate()
-    ones = (1,) * 8
-    with config.override(**presets.iit4_2023):
-        phi = System(substrate, ones, subset=indices_of("bbx_micro", label)).sia().phi
-    assert phi == pytest.approx(value, abs=1e-13)
-
-
-@pytest.mark.slow
-class TestBbxSweepSmall:
-    """Sizes 1-4: all 162 committed values (~20 s total)."""
-
-    @pytest.mark.parametrize(
-        "label,value", _bbx_cases(lambda label, _value: len(label) <= 4)
-    )
-    def test_committed_value_reproduces(self, label, value):
-        _assert_bbx_value(label, value)
-
-
-@pytest.mark.slow
-class TestBbxSweepLargeReducible:
-    """Sizes 5-8 with committed value zero at precision (60 values).
-
-    These short-circuit as reducible in seconds. The committed values
-    include unclamped float noise (~1e-17, some negative); at 1e-13
-    they are zeros.
-    """
-
-    @pytest.mark.parametrize(
-        "label,value",
-        _bbx_cases(lambda label, value: len(label) >= 5 and abs(value) < 1e-13),
-    )
-    def test_committed_value_reproduces(self, label, value):
-        _assert_bbx_value(label, value)
-
-
-@pytest.mark.slow
-@pytest.mark.skipif(
-    not os.environ.get("PYPHI_MACRO_FULL_SWEEP"),
-    reason="irreducible large bbx subsystems cost minutes-to-tens-of-"
-    "minutes each (hours total); set PYPHI_MACRO_FULL_SWEEP=1 to run",
-)
-class TestBbxSweepLargeIrreducible:
-    """Sizes 5-8 with genuinely nonzero committed values (29 values)."""
-
-    @pytest.mark.parametrize(
-        "label,value",
-        _bbx_cases(lambda label, value: len(label) >= 5 and abs(value) >= 1e-13),
-    )
-    def test_committed_value_reproduces(self, label, value):
-        _assert_bbx_value(label, value)
-
-
 def _authors_cg_macro_substrate():
     """The authors' hand-entered cg macro TPM (see data README, item 1)."""
     tpm = np.array(
@@ -269,7 +204,7 @@ def _bbx_macro_substrate():
     """Macro network from the exact construction's effect TPM (equal to
     the authors' computed TPM to ~1e-16; SP1)."""
     ones = (1,) * 8
-    _, effect = macro_tpms(_bbx_substrate(), BBX_UNITS, (ones, ones))
+    _, effect = macro_tpms(bbx_substrate(), BBX_UNITS, (ones, ones))
     return Substrate.from_factored(effect, node_labels=("a", "b"))
 
 
@@ -330,7 +265,7 @@ class TestFormalismCandidateGoldens:
         ones = (1,) * 8
         with config.override(**presets.iit4_2023):
             for unit in BBX_UNITS:
-                system = MacroSystem.from_micro(_bbx_substrate(), (unit,), (ones, ones))
+                system = MacroSystem.from_micro(bbx_substrate(), (unit,), (ones, ones))
                 assert system.sia().phi == pytest.approx(
                     3.867619951750597e-05, abs=1e-13
                 )
@@ -349,7 +284,7 @@ class TestFormalismCandidateGoldens:
         )
         ones = (1,) * 8
         with config.override(**presets.iit4_2023):
-            system = MacroSystem.from_micro(_bbx_substrate(), (unit,), (ones, ones))
+            system = MacroSystem.from_micro(bbx_substrate(), (unit,), (ones, ones))
             assert system.sia().phi == pytest.approx(3.8676199517666156e-05, abs=1e-13)
 
     def test_cg_exact_construction_network_singletons(self):

@@ -1,71 +1,47 @@
 """Value-based tests for pyphi.dynamics."""
 
 import itertools
+from collections import Counter
 
 import numpy as np
 import pandas as pd
 import pytest
 
+import pyphi
 from pyphi import convert
 from pyphi import utils
 from pyphi.dynamics import apply_clamp
 from pyphi.dynamics import insert_clamp
 from pyphi.dynamics import mean_dynamics
+from pyphi.dynamics import most_probable_next_state
 from pyphi.dynamics import number_of_units
+from pyphi.dynamics import settle
 from pyphi.dynamics import simulate
 from pyphi.exceptions import NonConvergenceError
 
 
-def test_simulate_reproduces_ising_stationary_distribution():
-    """``simulate`` reproduces the analytical Ising stationary distribution.
+@pytest.mark.parametrize("layout,seed", [("state-by-node", 42), ("state-by-state", 0)])
+def test_simulate_reproduces_ising_stationary_distribution(layout, seed):
+    """Both independent binary draws and joint inverse-CDF draws must
+    reproduce the saved analytical distribution of this Ising system."""
+    joint = np.load("test/data/ising_tpm.npy")
+    expected = np.load("test/data/ising_stationary_distribution.npy")
+    states = list(utils.all_states(int(np.log2(len(joint)))))
+    if layout == "state-by-state":
+        labels = pd.MultiIndex.from_tuples(states)
+        tpm = pd.DataFrame(joint, index=labels, columns=labels)
+    else:
+        tpm = convert.state_by_state2state_by_node(joint)
 
-    The Ising TPM is conditionally independent, so the state-by-node path
-    samples each unit independently from its marginal and still reproduces the
-    joint stationary distribution. Validates the public simulator against a
-    saved analytical ground truth.
-    """
-    rng = np.random.default_rng(42)
-    sbs = np.load("test/data/ising_tpm.npy")
-    analytical = np.load("test/data/ising_stationary_distribution.npy")
-    sbn = convert.state_by_state2state_by_node(sbs)  # multidimensional state-by-node
-    n = sbn.shape[-1]
-    # 2e6 steps puts the Monte-Carlo error floor (~1/sqrt(N_eff), with a
-    # mixing time of ~3 steps here) safely under the 1e-3 tolerance at this
-    # fixed seed.
-    timesteps = 2_000_000
-    path = simulate(sbn, initial_state=(0,) * n, timesteps=timesteps, rng=rng)
-    # Map each state-vector to its little-endian decimal index (the row order
-    # of the saved TPM / stationary distribution) and histogram the occupancy.
-    index_of = {state: i for i, state in enumerate(utils.all_states(n))}
-    counts = np.bincount([index_of[state] for state in path], minlength=sbs.shape[0])
-    empirical = counts / timesteps
-    assert np.allclose(empirical, analytical, atol=1e-3, rtol=0)
-
-
-def test_simulate_state_by_state_reproduces_ising_stationary_distribution():
-    """The full-joint state-by-state path (a pandas DataFrame) reproduces the
-    analytical Ising stationary distribution.
-
-    Complements the state-by-node test: this exercises the inverse-CDF sampler
-    that draws each next state from the full joint next-state distribution.
-    """
-    import pandas as pd
-
-    rng = np.random.default_rng(0)
-    sbs = np.load("test/data/ising_tpm.npy")
-    analytical = np.load("test/data/ising_stationary_distribution.npy")
-    states = list(utils.all_states(int(np.log2(sbs.shape[0]))))
-    labels = pd.MultiIndex.from_tuples(states)
-    df = pd.DataFrame(sbs, index=labels, columns=labels)
-    timesteps = 2_000_000
-    path = simulate(df, initial_state=states[0], timesteps=timesteps, rng=rng)
-    index_of = {state: i for i, state in enumerate(states)}
-    counts = np.bincount(
-        [index_of[tuple(int(x) for x in state)] for state in path],
-        minlength=sbs.shape[0],
-    )
-    empirical = counts / timesteps
-    assert np.allclose(empirical, analytical, atol=1e-3, rtol=0)
+    # At these seeds, two million steps keep sampling noise below 1e-3.
+    steps = 2_000_000
+    path = simulate(tpm, initial_state=states[0], timesteps=steps, seed=seed)
+    assert len(path) == steps
+    # The saved distribution uses little-endian state order.
+    counts = Counter(path)
+    assert counts.keys() <= set(states)
+    empirical = np.array([counts[state] for state in states]) / steps
+    np.testing.assert_allclose(empirical, expected, atol=1e-3, rtol=0)
 
 
 def test_apply_clamp():
@@ -96,13 +72,8 @@ def test_simulate_deterministic_tpm():
 
 def test_simulate_rejects_wrong_length_initial_state():
     tpm = np.ones((2, 2, 2))
-    rng = np.random.default_rng(0)
-    try:
-        simulate(tpm, initial_state=(0, 0, 0), timesteps=2, rng=rng)
-    except ValueError as e:
-        assert "initial_state" in str(e)
-    else:
-        raise AssertionError("expected ValueError for wrong-length initial_state")
+    with pytest.raises(ValueError, match="initial_state"):
+        simulate(tpm, initial_state=(0, 0, 0), timesteps=2, seed=0)
 
 
 def test_mean_dynamics_deterministic():
@@ -117,60 +88,40 @@ def test_mean_dynamics_deterministic():
     assert np.allclose(mean[1:], 1.0)
 
 
-def _sbn_from_sbs(sbs):
-    from pyphi import convert
-
-    # state-by-state (rows=current, cols=next) -> multidim state-by-node
-    return convert.state_by_state2state_by_node(sbs)
-
-
 def test_settle_reaches_fixed_point():
-    from pyphi.dynamics import settle
-
     # 2-unit system: deterministic map driving any state to (1, 1) (le-index 3)
     sbs = np.zeros((4, 4))
     sbs[:, 3] = 1.0
-    tpm = _sbn_from_sbs(sbs)
+    tpm = convert.state_by_state2state_by_node(sbs)
     trajectory = settle(tpm, initial_state=(0, 0))
     assert trajectory[-1] == (1, 1)
     assert isinstance(trajectory, list)
 
 
 def test_settle_already_fixed_returns_length_one():
-    from pyphi.dynamics import settle
-
     sbs = np.zeros((4, 4))
     sbs[:, 3] = 1.0
-    tpm = _sbn_from_sbs(sbs)
+    tpm = convert.state_by_state2state_by_node(sbs)
     assert settle(tpm, initial_state=(1, 1)) == [(1, 1)]
 
 
 def test_settle_raises_on_limit_cycle():
-    import pytest
-
-    from pyphi.dynamics import settle
-    from pyphi.exceptions import NonConvergenceError
-
     # 1-unit system that flips every step: (0,)->(1,)->(0,)->...
     sbs = np.array([[0.0, 1.0], [1.0, 0.0]])
-    tpm = _sbn_from_sbs(sbs)
+    tpm = convert.state_by_state2state_by_node(sbs)
     with pytest.raises(NonConvergenceError, match="cycle"):
         settle(tpm, initial_state=(0,))
 
 
 def test_settle_clamp_holds_units_fixed():
-    from pyphi.dynamics import settle
-
     # both units flip toward all-ON, but clamp unit 0 OFF -> fixed point (0, 1)
     sbs = np.zeros((4, 4))
     sbs[:, 3] = 1.0
-    tpm = _sbn_from_sbs(sbs)
+    tpm = convert.state_by_state2state_by_node(sbs)
     assert settle(tpm, initial_state=(0, 0), clamp={0: 0})[-1] == (0, 1)
 
 
 def test_settle_in_exactly_max_steps_returns():
-    from pyphi.dynamics import settle
-
     # Every state maps to (1, 1): a one-step settle from (0, 0).
     sbs = np.zeros((4, 4))
     sbs[:, 3] = 1
@@ -181,11 +132,6 @@ def test_settle_in_exactly_max_steps_returns():
 
 
 def test_settle_raises_when_settling_time_exceeds_max_steps():
-    import pytest
-
-    from pyphi.dynamics import settle
-    from pyphi.exceptions import NonConvergenceError
-
     # Chain (0,0) -> (1,0) -> (1,1) -> (1,1): settling time 2.
     # Little-endian state indices: (0,0)=0, (1,0)=1, (0,1)=2, (1,1)=3.
     sbs = np.zeros((4, 4))
@@ -200,14 +146,9 @@ def test_settle_raises_when_settling_time_exceeds_max_steps():
 
 
 def test_simulate_timesteps_none_with_mapping_clamp_raises():
-    import numpy as np
-    import pytest
-
-    from pyphi import dynamics
-
-    tpm = np.ones((4, 2)) * 0.5
+    tpm = np.full((2, 2, 2), 0.5)
     with pytest.raises(ValueError, match="timesteps=None"):
-        dynamics.simulate(
+        simulate(
             tpm,
             timesteps=None,
             initial_state=(0, 0),
@@ -280,8 +221,6 @@ def test_simulate_explicit_alphabet_heterogeneous_padding():
 
 
 def test_settle_explicit_alphabet():
-    from pyphi.dynamics import settle
-
     # Every state maps deterministically to (2, 2): a fixed point.
     joint = np.zeros((3, 3, 2, 3))
     joint[..., 0, 2] = 1.0
@@ -291,10 +230,6 @@ def test_settle_explicit_alphabet():
 
 
 def test_settle_rejects_wrong_length_initial_state():
-    import pytest
-
-    from pyphi.dynamics import settle
-
     with pytest.raises(ValueError, match="initial_state"):
         settle(_ternary_cycle_joint(), (0, 0, 0))
 
@@ -312,7 +247,6 @@ def test_mean_dynamics_explicit_alphabet():
 def test_simulate_state_by_state_initial_state_covers_full_alphabet():
     """The random initial state must be drawn from the TPM's own state
     labels, so non-binary units can start in states >= 2."""
-    import pandas as pd
 
     states = [(0,), (1,), (2,)]
     tpm = pd.DataFrame(
@@ -400,8 +334,6 @@ def _shift_register_tpm():
 def test_state_by_node_form_accepts_any_state_sequence(state):
     """A list or array state must select one row of the binary state-by-node
     form, not be read as a NumPy advanced index."""
-    from pyphi.dynamics import most_probable_next_state
-    from pyphi.dynamics import settle
 
     tpm = _shift_register_tpm()
     assert most_probable_next_state(tpm, state) == (1, 1, 1)
@@ -528,9 +460,6 @@ def test_mean_dynamics_rejects_per_step_clamps_and_dataframes():
 def test_dynamics_accepts_substrate_and_factored_tpm():
     """simulate, most_probable_next_state, settle, and mean_dynamics accept
     Substrate and FactoredTPM directly, matching joint_tpm() bit-for-bit."""
-    import pyphi
-    from pyphi.dynamics import most_probable_next_state
-    from pyphi.dynamics import settle
 
     sub = pyphi.examples.basic_substrate()
     expected = simulate(sub.joint_tpm(), (1, 0, 0), timesteps=25, seed=11)

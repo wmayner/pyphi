@@ -4,39 +4,40 @@ from dataclasses import replace
 import pytest
 
 from pyphi import examples
+from pyphi.campaign import collect
 from pyphi.campaign import prepare_ces
+from pyphi.campaign import shards
 from pyphi.campaign.runner import _shard_config
-from pyphi.campaign.runner import run_task
 from pyphi.serialize import load
-
-BASIC_STATE = (1, 0, 0)
-
-
-def _run_all(directory):
-    for task_file in sorted((directory / "tasks").glob("task-*.json.gz")):
-        rc = run_task(
-            task_file,
-            substrates_dir=directory / "substrates",
-            outputs_dir=directory / "outputs",
-        )
-        assert rc == 0
+from test.campaign.helpers import BASIC_STATE
+from test.campaign.helpers import SPLIT_BUDGET
+from test.campaign.helpers import _run_all
 
 
-def test_shard_outputs_align_with_items(tmp_path):
+@pytest.mark.parametrize(
+    "budget, expected",
+    [
+        (SPLIT_BUDGET, {"purview_range", "partition_stride"}),
+        (500.0, {"mechanisms", "purview_range"}),
+    ],
+    ids=["split", "packed"],
+)
+def test_shard_outputs_align_with_items(tmp_path, budget, expected):
     directory = tmp_path / "camp"
     prepare_ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
         directory=directory,
-        units_per_job=5.0,
+        units_per_job=budget,
     )
     _run_all(directory)
     manifest = json.loads((directory / "manifest.json").read_text())
-    saw_stride_aux = False
+    seen = set()
     for row in manifest["tasks"]:
         task = load(directory / "tasks" / f"task-{row['task_id']:04d}.json.gz")
         out = load(directory / "outputs" / f"task-{row['task_id']:04d}.json.gz")
+        seen.add("sia" if row["kind"] == "sia_shard" else task.spec.payload_kind)
         if row["kind"] == "sia_shard":
             # One entry per (cause, effect) specified-state pair; a single
             # entry for an untied cell or a short-circuited analysis.
@@ -57,8 +58,7 @@ def test_shard_outputs_align_with_items(tmp_path):
                 aux = entry.aux
                 assert aux is not None and "tie_indices" in aux
                 assert "pin_key" in aux and "pin_winner_index" in aux
-            saw_stride_aux = True
-    assert saw_stride_aux
+    assert seen == expected | {"sia"}
 
 
 def test_shard_execution_bounds_caches_by_its_memory_request(tmp_path):
@@ -71,7 +71,7 @@ def test_shard_execution_bounds_caches_by_its_memory_request(tmp_path):
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
         directory=directory,
-        units_per_job=5.0,
+        units_per_job=SPLIT_BUDGET,
     )
     seen = 0
     for task_file in sorted((directory / "tasks").glob("task-*.json.gz")):
@@ -112,7 +112,7 @@ def test_granted_memory_sets_the_cache_ceiling(tmp_path, monkeypatch):
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
         directory=directory,
-        units_per_job=5.0,
+        units_per_job=SPLIT_BUDGET,
         request_memory="1GB",
     )
     task = next(
@@ -143,7 +143,7 @@ def test_shard_results_are_unchanged_by_a_binding_cache_ceiling(tmp_path):
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
         directory=directory,
-        units_per_job=5.0,
+        units_per_job=SPLIT_BUDGET,
     )
     _run_all(directory)
     unbounded = {
@@ -156,7 +156,7 @@ def test_shard_results_are_unchanged_by_a_binding_cache_ceiling(tmp_path):
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
         directory=bounded_dir,
-        units_per_job=5.0,
+        units_per_job=SPLIT_BUDGET,
     )
     repertoire_algebra.clear_caches()
     real_memory_full = cache_utils.memory_full
@@ -189,7 +189,7 @@ def test_a_shard_allowed_too_little_memory_to_cache_still_runs(tmp_path, monkeyp
             states=BASIC_STATE,
             formalisms="IIT_4_0_2026",
             directory=directory,
-            units_per_job=5.0,
+            units_per_job=SPLIT_BUDGET,
         )
         if granted is not None:
             monkeypatch.setattr(cache_utils, "_cgroup_memory_limit", lambda: None)
@@ -205,7 +205,17 @@ def test_a_shard_allowed_too_little_memory_to_cache_still_runs(tmp_path, monkeyp
         ]
 
 
-def test_bottleneck_ordering_gives_same_results(tmp_path):
+def test_bottleneck_ordering_gives_same_results(tmp_path, monkeypatch):
+    original = shards.bottleneck_order
+    changed = False
+
+    def track_order(parts, indices, cm, direction):
+        nonlocal changed
+        result = original(parts, indices, cm, direction)
+        changed |= result[1] != indices
+        return result
+
+    monkeypatch.setattr(shards, "bottleneck_order", track_order)
     a = tmp_path / "plain"
     b = tmp_path / "ordered"
     for directory, ordering in ((a, None), (b, "bottleneck_first")):
@@ -214,22 +224,23 @@ def test_bottleneck_ordering_gives_same_results(tmp_path):
             states=BASIC_STATE,
             formalisms="IIT_4_0_2026",
             directory=directory,
-            units_per_job=5.0,
+            units_per_job=SPLIT_BUDGET,
             ordering=ordering,
         )
         _run_all(directory)
+        assert changed is (ordering is not None)
+    assert collect(a) == collect(b)
     manifest = json.loads((a / "manifest.json").read_text())
     for row in manifest["tasks"]:
         oa = load(a / "outputs" / f"task-{row['task_id']:04d}.json.gz")
         ob = load(b / "outputs" / f"task-{row['task_id']:04d}.json.gz")
         for ea, eb in zip(oa.entries, ob.entries, strict=True):
-            if ea.result is not None and hasattr(ea.result, "phi"):
-                assert float(ea.result.phi) == float(eb.result.phi)
+            assert ea.status == eb.status == "ok"
+            assert float(ea.result.phi) == float(eb.result.phi)
 
 
 def test_order_cap_agrees_between_planning_and_execution(tmp_path):
     """Every collected distinction's purviews obey the per-order cap."""
-    from pyphi.campaign import collect
     from pyphi.campaign.scope import CESScope
 
     directory = tmp_path / "camp"

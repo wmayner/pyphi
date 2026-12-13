@@ -5,16 +5,12 @@ PyPhi computations and comparing them against pinned reference values across
 refactors. The format is intentionally independent of ``pyphi.serialize`` so
 that fixtures survive any future serialization rewrite.
 
-Usage::
-
-    @pytest.mark.golden
-    @pytest.mark.parametrize("fixture", ALL_FIXTURES, ids=lambda f: f.name)
-    def test_golden_regression(fixture):
-        fixture.assert_matches(fixture.compute())
+The regression and performance suites both run ``compute_all_layers`` under
+the fixture's preset and check the result with ``compare.assert_matches_golden``.
 
 To add a new fixture, edit ``test/golden/zoo.py`` and run::
 
-    uv run pytest test/test_golden_regression.py --regenerate-golden -k <name>
+    uv run pytest test/integration/test_golden_regression.py --regenerate-golden -k <name>
 
 Fixture data layout::
 

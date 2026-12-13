@@ -197,7 +197,6 @@ def map_reduce_kwargs_sequences(draw):
     args=arglists(anything_pickleable_and_hashable()),
     kwargs=map_reduce_kwargs_iterators(),
 )
-@pytest.mark.slow
 def test_map_with_iterators_parallel(
     func,
     args,

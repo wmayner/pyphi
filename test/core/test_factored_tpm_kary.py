@@ -6,7 +6,6 @@ Exercises the alphabet-generic internals against k in {2, 3, 4, 5}.
 from __future__ import annotations
 
 import numpy as np
-import pytest
 from hypothesis import HealthCheck
 from hypothesis import given
 from hypothesis import settings
@@ -37,21 +36,17 @@ def _factored_strategy(draw: st.DrawFn, max_nodes: int = 4) -> FactoredTPM:
     )
 
 
-FAST_LANE = settings(
+KARY_SETTINGS = settings(
     max_examples=50,
     deadline=None,
     suppress_health_check=[HealthCheck.too_slow],
 )
 
-SLOW_LANE = settings(
-    max_examples=500,
-    deadline=None,
-    suppress_health_check=[HealthCheck.too_slow],
-)
 
-
-def _assert_round_trip(factored: FactoredTPM) -> None:
-    """Core round-trip assertion shared by fast and slow tests."""
+@settings(parent=KARY_SETTINGS, max_examples=500)
+@given(_factored_strategy())
+def test_kary_to_joint_from_joint_round_trip(factored: FactoredTPM) -> None:
+    """Reconstruct every factor, including unequal alphabet sizes."""
     joint = factored.to_joint()
     n = factored.n_nodes
     a = factored.alphabet_sizes
@@ -69,14 +64,7 @@ def _assert_round_trip(factored: FactoredTPM) -> None:
         )
 
 
-@FAST_LANE
-@given(_factored_strategy())
-def test_kary_to_joint_from_joint_round_trip(factored: FactoredTPM) -> None:
-    """to_joint then reconstruct factors via from_joint should yield equal factors."""
-    _assert_round_trip(factored)
-
-
-@FAST_LANE
+@KARY_SETTINGS
 @given(_factored_strategy(max_nodes=3))
 def test_kary_condition_commutes_with_reconstruction(factored: FactoredTPM) -> None:
     """condition(fixed).to_joint()[0] agrees with the equivalent slice on the joint."""
@@ -93,21 +81,13 @@ def test_kary_condition_commutes_with_reconstruction(factored: FactoredTPM) -> N
     np.testing.assert_allclose(reconstructed[0], sliced, atol=1e-10)
 
 
-@FAST_LANE
+@KARY_SETTINGS
 @given(_factored_strategy(max_nodes=3))
 def test_kary_factors_each_sum_to_one(factored: FactoredTPM) -> None:
     """Validation invariant — sums must be exactly 1 along the last dim."""
     for i in range(factored.n_nodes):
         sums = factored.factor(i).sum(axis=-1)
         np.testing.assert_allclose(sums, 1.0, atol=1e-12)
-
-
-@pytest.mark.slow
-@SLOW_LANE
-@given(_factored_strategy())
-def test_kary_round_trip_slow(factored: FactoredTPM) -> None:
-    """Slow-lane variant of round-trip with max_examples=500."""
-    _assert_round_trip(factored)
 
 
 def test_k3_explicit_round_trip() -> None:

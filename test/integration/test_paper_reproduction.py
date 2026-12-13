@@ -250,7 +250,6 @@ def test_iit4_2023_fig4_relation_a_aB(_iit4_2023):
 # k = 4. Each unit copies the state of the unit before it ... with some
 # indeterminism." (The other panels are reproduced from the authors' weight
 # matrices in test_iit4_2023_fig6a/b/d/e below.)
-@pytest.mark.slow
 def test_iit4_2023_fig6C_copy_ring(_iit4_2023):
     """Fig 6C: the copy-ring's system phi and structure phi (Phi).
 
@@ -551,7 +550,6 @@ def test_iit4_2023_fig6e_near_maximal(_iit4_2023):
     assert full_phi < float(abef.sia.phi)
 
 
-@pytest.mark.slow
 def test_iit4_2023_fig6d_specialized(_iit4_2023):
     """Fig 6D (specialized lattice).
 
@@ -598,7 +596,6 @@ _FIG7_PANELS = [
 ]
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize(("state", "phi_s", "n_d", "n_r", "big_phi"), _FIG7_PANELS)
 def test_iit4_2023_fig7_state_dependence(_iit4_2023, state, phi_s, n_d, n_r, big_phi):
     """Fig 7: state-dependence of the cause-effect structure.
@@ -622,7 +619,6 @@ def test_iit4_2023_fig7_state_dependence(_iit4_2023, state, phi_s, n_d, n_r, big
     assert float(sum_phi_d + sum_phi_r) == pytest.approx(big_phi, abs=0.02)
 
 
-@pytest.mark.slow
 def test_iit4_2023_fig7C_inactivated(_iit4_2023):
     """Fig 7C: unit E *inactivated*, the complex shrinking to {A, B, C, D}.
 
@@ -765,7 +761,6 @@ def test_mayner_2026_fig2_monad_terms(_iit4_2026, p):
 _FIG3_STATE = (1, 0, 0, 0, 0, 0)
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize(("k", "expected_size"), [(0.95, 6), (0.90, 1)])
 def test_mayner_2026_fig3_complex_size_crossover(_iit4_2026, k, expected_size):
     """Fig 3D-G / Section 3.2, claim (1): the largest complex is the whole
@@ -799,7 +794,6 @@ def test_mayner_2026_fig3_differentiation_binds_above_threshold(
     assert binds == binds_on_differentiation
 
 
-@pytest.mark.slow
 def test_mayner_2026_fig3g_interior_maximum(_iit4_2026):
     """Fig 3G, claim (3): phi_s of the full system is maximized at an
     intermediate K -- integration limits it at low K, differentiation at high K."""
@@ -988,7 +982,6 @@ def test_marshall_2023_fig2a_two_equivalent_mips(_iit4_2023_current_state_backgr
 _MARSHALL_FIG3_STATE = (0,) * 8
 
 
-@pytest.mark.slow
 def test_marshall_2023_fig3_condensation(_iit4_2023_current_state_background):
     substrate = examples.marshall_2023_fig3_substrate()
     found = {
@@ -998,7 +991,6 @@ def test_marshall_2023_fig3_condensation(_iit4_2023_current_state_background):
     assert found == {(5,): 0.49, (0, 1, 2, 3, 4): 0.12, (6, 7): 0.06}
 
 
-@pytest.mark.slow
 def test_marshall_2023_fig3_nested_sequence(_iit4_2023_current_state_background):
     """Fig 3E-F: ii_c and ii_e increase along the nested sequence; phi_s of the
     five-unit system exceeds every proper prefix."""

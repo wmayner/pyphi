@@ -355,7 +355,6 @@ class TestPaperExample2:
                 1.1183776016500528, abs=1e-13
             )
 
-    @pytest.mark.slow
     def test_micro_panel(self):
         with config.override(**presets.iit4_2023):
             substrate = Substrate(_bbx_micro_tpm(), node_labels=tuple("ABCDEFGH"))

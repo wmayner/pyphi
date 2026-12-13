@@ -24,12 +24,15 @@ Python command through `uv run`.
 
 ## Tests
 
-`uv run pytest` runs the fast suite together with the doctests in the
-package; run it without a path argument before calling a change done, since
-a path argument skips the doctests. Tests marked slow run separately with
-`uv run pytest -m slow --slow`. A test that asserts a φ value pins its
-formalism with a preset (`IIT_3_CONFIG` or `IIT_4_CONFIG` from
-`test/conftest.py`) rather than relying on the default.
+Run `uv run pytest` without a path so the default suite includes package
+doctests. Use `uv run pytest -m slow --slow` for the remaining expensive
+checks. Pin φ values to a complete formalism preset, for example
+`IIT_3_CONFIG` or `IIT_4_CONFIG` from `test/conftest.py`.
+
+Run `uv run pytest -m perf` without coverage to isolate the default
+wall-time checks. They also verify the computed results. See
+`test/CLAUDE.md` for the measurement procedure and the separate
+deterministic call-count checks.
 
 To add a reproduction of a published figure, follow the pattern in
 `test/integration/test_paper_reproduction.py`: quote the figure and the

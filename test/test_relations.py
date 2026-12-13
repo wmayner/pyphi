@@ -10,9 +10,6 @@ from pyphi import examples
 from pyphi import relations
 from pyphi import serialize
 from pyphi.formalism import iit3
-from pyphi.formalism import iit4 as new_big_phi
-from pyphi.measures.distribution import resolve_mechanism_measure
-from pyphi.measures.distribution import resolve_system_measure
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
 
@@ -35,14 +32,6 @@ def test_only_nonsubsets():
         {0, 2, 3, 4},
     ]
     assert set(map(frozenset, result)) == set(map(frozenset, answer))
-
-
-# NOTE: The following tests were removed because they tested IIT 3.0 functions
-# that no longer exist:
-# - test_overlap_states: relations.overlap_states was removed
-# - test_congruent_overlap_empty: relations.congruent_overlap was removed
-# - test_congruent_overlap: relations.congruent_overlap was removed
-# - test_maximally_irreducible_relation: uses old relations API
 
 
 def test_null_relations_is_empty():
@@ -92,29 +81,12 @@ NETWORKS = ["grid3", "basic", "xor", "rule110", "iit3_2014_fig4"]
 def test_all_relations(case_name):
     with open(f"test/data/relations/ces_{case_name}.json") as f:
         answer_ces = serialize.load(f)
-    # Compute and check CES
     system = getattr(examples, f"{case_name}_system")()
-    ces = iit3._compute_distinctions(system)
-    assert ces == answer_ces
+    assert system.distinctions() == answer_ces
 
     with open(f"test/data/relations/relations_{case_name}.json") as f:
         answers = serialize.load(f)
-    # Compute and check relations
-    # TODO(4.0) config.override doesn't seem to work with joblib parallel?
-    results = list(
-        relations.relations(
-            new_big_phi.ces(
-                system,
-                system_measure=resolve_system_measure(
-                    config.formalism.iit.system_phi_measure
-                ),
-                specification_measure=resolve_mechanism_measure(
-                    config.formalism.iit.specification_measure
-                ),
-            ).distinctions
-        )
-    )
-    assert set(results) == set(answers)
+    assert set(system.ces().relations) == set(answers)
 
 
 @pytest.mark.parametrize("case_name", ["basic", "xor"])
@@ -129,15 +101,9 @@ def test_analytical_relations_sum_matches_concrete(case_name):
     routes agree.
     """
     system = getattr(examples, f"{case_name}_system")()
-    distinctions = new_big_phi.ces(
-        system,
-        system_measure=resolve_system_measure(config.formalism.iit.system_phi_measure),
-        specification_measure=resolve_mechanism_measure(
-            config.formalism.iit.specification_measure
-        ),
-    ).distinctions
-    concrete_sum = sum(float(r.phi) for r in relations.relations(distinctions))
-    analytical_sum = float(relations.AnalyticalRelations(distinctions).sum_phi())
+    ces = system.ces()
+    concrete_sum = sum(float(r.phi) for r in ces.relations)
+    analytical_sum = float(relations.AnalyticalRelations(ces.distinctions).sum_phi())
     assert analytical_sum == pytest.approx(concrete_sum)
 
 
@@ -145,13 +111,7 @@ def test_analytical_relations_sum_matches_concrete(case_name):
 def test_analytical_relations_iteration_raises_guided_error():
     """Iterating or indexing ``AnalyticalRelations`` raises a ``TypeError`` that
     points to the enumerable alternatives, instead of a bare "not iterable"."""
-    distinctions = new_big_phi.ces(
-        examples.basic_system(),
-        system_measure=resolve_system_measure(config.formalism.iit.system_phi_measure),
-        specification_measure=resolve_mechanism_measure(
-            config.formalism.iit.specification_measure
-        ),
-    ).distinctions
+    distinctions = examples.basic_system().ces().distinctions
     rels = relations.AnalyticalRelations(distinctions)
 
     for op in (lambda: list(rels), lambda: iter(rels), lambda: rels[0]):

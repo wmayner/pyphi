@@ -249,15 +249,14 @@ def test_parallelization_topic_covers_the_gates():
     assert "relations" in doc
 
 
-def test_analyze_parallel_matches_sequential(basic_handle):
-    # Parallelism never changes a result. (This small system falls below
-    # every sequential_threshold, so the test exercises the override
-    # plumbing and result invariance, not worker-pool spin-up.)
-    result = srv.analyze(basic_handle, BASIC_STATE, parallel=True, workers=2)
+def test_analyze_parallel_matches_sequential(basic_handle, forced_dispatch):
+    # Force the small fixture through workers. The MCP argument must
+    # enable parallelism inside the override and restore it on return.
+    with forced_dispatch("parallel_distinction_evaluation", via_argument=True):
+        result = srv.analyze(basic_handle, BASIC_STATE, parallel=True, workers=2)
+        assert pyphi.config.infrastructure.parallel is False
     assert result["summary"]["system_phi"] == pytest.approx(BASIC_PHI_S)
     assert result["summary"]["big_phi"] == pytest.approx(BASIC_BIG_PHI)
-    # The per-call override is scoped: the configuration is restored.
-    assert pyphi.config.infrastructure.parallel is False
 
 
 def test_analyze_parallel_unknown_level_errors(basic_handle):

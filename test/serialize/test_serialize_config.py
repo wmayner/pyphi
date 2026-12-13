@@ -323,11 +323,13 @@ def _carrier_params():
 @pytest.mark.parametrize("name", _carrier_params())
 def test_every_config_carrier_loads_a_config_snapshot(name, fmt):
     build, configs, version = CARRIERS[name]
-    assert pyphi.config.formalism.iit.version != version
     obj = build()
     originals = configs(obj)
     assert originals, "the carrier holds no config to check"
-    loaded = configs(round_trip(obj, fmt))
+    # Deserialize under a different preset to catch reads of the ambient config.
+    with pyphi.config.override(**presets.iit4_2026):
+        assert pyphi.config.formalism.iit.version != version
+        loaded = configs(round_trip(obj, fmt))
     assert len(loaded) == len(originals)
     for before, after in zip(originals, loaded, strict=True):
         assert isinstance(before, ConfigSnapshot)

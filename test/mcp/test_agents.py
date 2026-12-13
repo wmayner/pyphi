@@ -637,7 +637,6 @@ class TestShippedSkills:
             assert topic in content.topics()
 
 
-@pytest.mark.slow
 def test_the_skills_reach_a_built_wheel(tmp_path):
     """A wheel built from this tree carries the skill files.
 
@@ -656,10 +655,7 @@ def test_the_skills_reach_a_built_wheel(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     (wheel,) = tmp_path.glob("*.whl")
-    shipped = {
-        name
-        for name in zipfile.ZipFile(wheel).namelist()
-        if name.startswith("pyphi/mcp/skills/")
-    }
+    with zipfile.ZipFile(wheel) as archive:
+        shipped = archive.namelist()
     assert not any(name.startswith("pyphi/mcp/skills/iit/") for name in shipped)
     assert "pyphi/mcp/skills/pyphi/SKILL.md" in shipped

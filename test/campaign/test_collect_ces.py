@@ -11,10 +11,13 @@ from pyphi.campaign.scope import AxisScope
 from pyphi.campaign.scope import CESScope
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.serialize import load
 from pyphi.system import System
 from pyphi.warnings import PyPhiWarning
+from test.campaign.helpers import BASIC_STATE
+from test.campaign.helpers import SPLIT_BUDGET
+from test.campaign.helpers import _run_all
 
-BASIC_STATE = (1, 0, 0)
 PIN = {"parallel": False, "progress_bars": False}
 
 
@@ -31,35 +34,30 @@ def _resolution_state(system):
     )
 
 
-def _run_all(directory):
-    for task_file in sorted((directory / "tasks").glob("task-*.json.gz")):
-        assert (
-            run_task(
-                task_file,
-                substrates_dir=directory / "substrates",
-                outputs_dir=directory / "outputs",
-            )
-            == 0
-        )
-
-
-def _campaign(tmp_path, formalism, **kwargs):
+def _campaign(tmp_path, formalism, *, budget=SPLIT_BUDGET, **kwargs):
     directory = tmp_path / "camp"
     prepare_ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms=formalism,
         directory=directory,
-        units_per_job=5.0,  # tiny: forces all three ladder rungs
+        units_per_job=budget,
         **kwargs,
     )
     _run_all(directory)
     return directory
 
 
-@pytest.mark.parametrize("formalism", ["IIT_4_0_2026", "IIT_4_0_2023"])
-def test_sharded_equals_unsharded(tmp_path, formalism):
-    directory = _campaign(tmp_path, formalism)
+@pytest.mark.parametrize(
+    "formalism, budget",
+    [
+        ("IIT_4_0_2026", 5.0),  # Keep one end-to-end check below the cost floor.
+        ("IIT_4_0_2026", SPLIT_BUDGET),
+        ("IIT_4_0_2023", SPLIT_BUDGET),
+    ],
+)
+def test_sharded_equals_unsharded(tmp_path, formalism, budget):
+    directory = _campaign(tmp_path, formalism, budget=budget)
     result = collect(directory)
     with config.override(**presets.by_name[formalism], **PIN):
         reference = System(examples.basic_substrate(), BASIC_STATE).ces()
@@ -106,7 +104,7 @@ def test_iit3_partial_collect_before_the_sia_finishes(tmp_path):
         states=BASIC_STATE,
         formalisms="IIT_3_0",
         directory=directory,
-        units_per_job=5.0,
+        units_per_job=SPLIT_BUDGET,
     )
     manifest = json.loads((directory / "manifest.json").read_text())
     sia_tasks = {
@@ -145,7 +143,7 @@ def test_resolution_state_is_rejected_under_iit3(tmp_path):
             states=BASIC_STATE,
             formalisms="IIT_3_0",
             directory=tmp_path / "camp",
-            units_per_job=5.0,
+            units_per_job=SPLIT_BUDGET,
             resolution_state=state,
         )
     assert not (tmp_path / "camp").exists()
@@ -190,7 +188,7 @@ def test_no_sia_mode_carries_no_phi_s(tmp_path):
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
         directory=directory,
-        units_per_job=5.0,
+        units_per_job=SPLIT_BUDGET,
         resolution_state=state,
     )
     _run_all(directory)
@@ -210,18 +208,24 @@ def test_version_guard_refuses_mismatched_outputs(tmp_path):
 
 def test_partial_collect_reports_missing_groups(tmp_path):
     directory = _campaign(tmp_path, "IIT_4_0_2026")
-    manifest = json.loads((directory / "manifest.json").read_text())
-    victim = next(
-        row["task_id"] for row in manifest["tasks"] if row["kind"] == "ces_shard"
+    # Removing the sole cause purview of (1,) must exclude that
+    # distinction while leaving the other contributing mechanism intact.
+    assert {d.mechanism for d in collect(directory).distinctions} == {(1,), (2,)}
+    (victim,) = (
+        path.name
+        for path in (directory / "tasks").glob("task-*.json.gz")
+        if (task := load(path)).kind == "ces_shard"
+        and task.spec.mechanism == (1,)
+        and task.spec.direction == "CAUSE"
     )
-    (directory / "outputs" / f"task-{victim:04d}.json.gz").unlink()
+    (directory / "outputs" / victim).unlink()
     with pytest.raises(RuntimeError, match="incomplete"):
         collect(directory)
     with pytest.warns(PyPhiWarning):
         partial = collect(directory, partial=True)
     report = scope_report(directory)
-    assert report.missing_groups
-    assert len(partial.distinctions) >= 0
+    assert "range:(1,):CAUSE" in report.missing_groups
+    assert {d.mechanism for d in partial.distinctions} == {(2,)}
 
 
 def test_multi_state_collect_returns_sweep_result(tmp_path):
@@ -364,7 +368,7 @@ def test_multi_state_per_cell_resolution_matches_single_cell_campaigns(tmp_path)
         states=states,
         formalisms="IIT_4_0_2026",
         directory=multi_dir,
-        units_per_job=5.0,
+        units_per_job=SPLIT_BUDGET,
         resolution_state=resolution,
     )
     _run_all(multi_dir)
@@ -383,7 +387,7 @@ def test_multi_state_per_cell_resolution_matches_single_cell_campaigns(tmp_path)
             states=s,
             formalisms="IIT_4_0_2026",
             directory=single_dir,
-            units_per_job=5.0,
+            units_per_job=SPLIT_BUDGET,
             resolution_state=resolution[tuple(s)],
         )
         _run_all(single_dir)

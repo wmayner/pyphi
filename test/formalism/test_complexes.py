@@ -120,7 +120,6 @@ class TestComplexesIIT30:
         assert float(major.phi) == pytest.approx(2.3125, rel=1e-6)
         assert major.node_indices == (0, 1, 2)
 
-    @pytest.mark.slow
     def test_all_complexes_parallelization(self, s):
         """Parallel and serial ``all_sias`` must produce identical results."""
         with config.override(parallel=False, progress_bars=False):

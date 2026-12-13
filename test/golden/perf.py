@@ -19,6 +19,10 @@ from pathlib import Path
 
 import pyphi
 from pyphi import System
+from pyphi import actual
+from pyphi import config
+from pyphi import examples
+from pyphi.conf import presets
 
 from .compute import _compute_mechanism_mips
 from .compute import _compute_repertoires
@@ -68,6 +72,26 @@ FRAMES: list[tuple[str, str]] = [
 ]
 
 
+# The gate's coverage scope, stated independently of the pins file: deleting a
+# pin must fail here rather than silently shrinking the gate.
+GATE_SUBSET = frozenset(
+    {
+        "actual_causation::account",
+        "basic_iit3_emd::sia",
+        "basic_iit4_2023::mechanism_mips",
+        "basic_iit4_2023::phi_structure",
+        "basic_iit4_2023::repertoires",
+        "basic_iit4_2023::sia",
+        "basic_iit4_2026::sia",
+        "multivalued_k3_tiny_iit4_2023::sia",
+        "rule110_iit4_2023::phi_structure",
+        # A ten-unit system: the only entry whose cost is driven by the size
+        # of the system rather than of a mechanism.
+        "ring10_iit4_2026::specified_state",
+    }
+)
+
+
 def count_calls(
     thunk: Callable[[], object],
     frames: list[tuple[str, str]],
@@ -76,9 +100,7 @@ def count_calls(
 ) -> dict[str, int]:
     """Run ``thunk`` under cProfile; return total call counts for ``frames``."""
     profiler = cProfile.Profile()
-    profiler.enable()
-    thunk()
-    profiler.disable()
+    profiler.runcall(thunk)
     stats = pstats.Stats(profiler)
     counts = {f"{sub}:{func}": 0 for sub, func in frames}
     package_dir = Path(pyphi.__file__).resolve().parent.as_posix() + "/"
@@ -98,13 +120,6 @@ def count_calls(
     return counts
 
 
-def _is_iit3(fixture) -> bool:
-    iit = fixture.config_overrides.get("iit")
-    if iit is not None and hasattr(iit, "version"):
-        return iit.version == "IIT_3_0"
-    return fixture.config_overrides.get("FORMALISM") == "IIT_3_0"
-
-
 def build_system(fixture) -> System:
     substrate = fixture.build_substrate()
     nodes = fixture.node_indices or substrate.node_indices
@@ -114,7 +129,7 @@ def build_system(fixture) -> System:
 def applies(fixture, grain: str) -> bool:
     if grain in fixture.skip_layers:
         return False
-    if _is_iit3(fixture):
+    if fixture.config_overrides["iit"].version == "IIT_3_0":
         # IIT 3.0 defines neither relations nor a specified state.
         return grain not in ("phi_structure", "specified_state")
     return True
@@ -127,7 +142,6 @@ def _compute_specified_state(system: System) -> None:
     cost grows with the size of the whole system rather than with any
     mechanism's size — the one layer here that does.
     """
-    from pyphi.conf import config
     from pyphi.formalism.iit4 import system_intrinsic_specification
     from pyphi.measures.distribution import resolve_mechanism_measure
 
@@ -150,8 +164,29 @@ def run_grain(fixture, grain: str) -> None:
         elif grain == "phi_structure":
             system.ces()
         elif grain == "sia":
-            _compute_sia(system, lambda _a: "", 3.0 if _is_iit3(fixture) else 4.0)
+            _compute_sia(system)
         elif grain == "specified_state":
             _compute_specified_state(system)
         else:
             raise ValueError(f"unknown grain {grain!r}")
+
+
+def _run_ac():
+    transition = actual.Transition(
+        examples.actual_causation_substrate(), (1, 0), (1, 0), (0, 1), (0, 1)
+    )
+    actual.account(transition)
+
+
+def pinned_counts(key: str, *, include_total: bool = False) -> dict[str, int]:
+    """Profile the same bounded workloads when verifying and updating the pins."""
+    if key == "actual_causation::account":
+        with config.override(**presets.iit3, parallel=False):
+            return count_calls(_run_ac, FRAMES, include_total=include_total)
+
+    name, grain = key.split("::")
+    fixture = FIXTURES_BY_NAME[name]
+    with config.override(parallel=False):
+        return count_calls(
+            lambda: run_grain(fixture, grain), FRAMES, include_total=include_total
+        )

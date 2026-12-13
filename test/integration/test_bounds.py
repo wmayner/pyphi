@@ -751,8 +751,7 @@ class TestMeasuredBounds:
                 bounds.sum_phi_relations_upper_bound(3, bound="GENERAL")
 
 
-@pytest.mark.slow
-class TestMeasuredBoundPropertySlow:
+class TestMeasuredBoundProperty:
     """Soundness of the measured certificate on random small systems."""
 
     @settings(

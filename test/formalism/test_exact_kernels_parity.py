@@ -246,7 +246,6 @@ def test_system_search_matches_under_other_tie_strategies(strategy):
         )
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize(("preset", "shortcircuit", "total"), SIA_VARIANTS)
 def test_system_search_matches_on_four_units(preset, shortcircuit, total):
     _assert_sia_parity(
@@ -309,7 +308,6 @@ def test_mechanism_search_matches_under_other_tie_strategies(strategy):
     )
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize("name", ["binary4", "mixed_with_background", "rule110"])
 @pytest.mark.parametrize("shortcircuit", [True, False])
 def test_mechanism_search_matches_on_every_pair(name, shortcircuit):
@@ -567,7 +565,6 @@ def test_search_matches_the_table_on_every_pair_of_five_units(shortcircuit, monk
     _assert_search_matches_table(system, list(pairs(system)), monkeypatch, shortcircuit)
 
 
-@pytest.mark.slow
 def test_search_matches_the_general_search_on_a_pair_too_large_to_tabulate(monkeypatch):
     """Five mechanism units over six purview units: 245,491 partitions."""
     spy = Spy(monkeypatch, _mechanism_mip, "_searched")
@@ -669,7 +666,6 @@ def test_streamed_search_matches_the_tabulated_search(
     assert streamed == tabulated
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize("n_units", [5, 6])
 @pytest.mark.parametrize("shortcircuit", [True, False])
 def test_streamed_search_matches_on_larger_systems(n_units, shortcircuit, monkeypatch):
@@ -680,7 +676,9 @@ def test_streamed_search_matches_on_larger_systems(n_units, shortcircuit, monkey
         _disable_system_dp(monkeypatch)
         monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
         monkeypatch.setattr(_system_mip, "_SET_PARTITIONS_PER_BLOCK", 17)
+        spy = Spy(monkeypatch, _system_mip, "_streamed_rows")
         streamed = sia_summary(System(substrate, state).sia())
+    assert spy.calls == 1 and spy.declined == 0
     assert streamed == tabulated
 
 
@@ -841,7 +839,6 @@ def test_dp_search_declines_to_streamed_on_overflow(monkeypatch):
     assert result == tabulated
 
 
-@pytest.mark.slow
 @pytest.mark.parametrize("n_units", [5, 6])
 @pytest.mark.parametrize("shortcircuit", [True, False])
 def test_dp_search_matches_on_larger_systems(n_units, shortcircuit, monkeypatch):
@@ -850,7 +847,9 @@ def test_dp_search_matches_on_larger_systems(n_units, shortcircuit, monkeypatch)
     with config.override(**_settings("iit4_2023", shortcircuit)):
         tabulated = sia_summary(System(substrate, state).sia())
         monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+        spy = Spy(monkeypatch, _system_dp, "search_rows")
         dp_result = sia_summary(System(substrate, state).sia())
+    assert spy.calls == 1 and spy.declined == 0
     assert dp_result == tabulated
 
 
@@ -980,6 +979,7 @@ def test_streamed_search_accepts_up_to_max_streamed_units(monkeypatch):
         # Exercise the streamed search end-to-end at 11 units and at 17 units
         # (past the former 16-bit uint16 ceiling), including the reference
         # evaluate_partition cross-check of the winning partition.
+        _disable_system_dp(monkeypatch)
         for n_units in (11, 17):
             spy = Spy(monkeypatch, _system_mip, "_streamed_rows")
             sub = _sparse_reducible_ring(n_units)

@@ -13,6 +13,7 @@ import pytest
 
 from pyphi import Substrate
 from pyphi import System
+from pyphi import config
 from pyphi.conf import presets
 from pyphi.formalism.iit4.formalism import IIT4_2023Formalism
 from pyphi.formalism.iit4.formalism import IIT4_2026Formalism
@@ -62,48 +63,21 @@ def test_2026_explicit_gid_skips_cap(noisy_copy_system):
     assert float(result.phi) == pytest.approx(0.868, abs=0.001)
 
 
-def test_2026_omitted_metric_uses_config(noisy_copy_system):
-    """Omitting ``system_measure`` -> falls back to config -> cap fires.
-
-    With ``config.formalism.iit.system_phi_measure="INTRINSIC_INFORMATION"``
-    the cap binds: phi = min(GID(MIP), ii_s) = ii_s ~ 0.644.
-    """
-    from pyphi import config
-
-    formalism = IIT4_2026Formalism()
-    spec_metric = composite_measures["INTRINSIC_SPECIFICATION"]
-
-    with config.override(
-        **presets.iit4_2026,
-        specification_measure="INTRINSIC_SPECIFICATION",
-    ):
-        result = formalism.evaluate_system(
+@pytest.mark.parametrize("formalism", [IIT4_2023Formalism, IIT4_2026Formalism])
+@pytest.mark.parametrize(
+    "preset,expected",
+    [("iit4_2023", 0.868), ("iit4_2026", 0.644)],
+)
+def test_omitted_system_measure_uses_config(
+    noisy_copy_system, formalism, preset, expected
+):
+    """Both evaluators read the active measure. The 2026 preset caps GID at ii."""
+    with config.override(**getattr(presets, preset)):
+        result = formalism().evaluate_system(
             noisy_copy_system,
-            specification_measure=spec_metric,
+            specification_measure=composite_measures["INTRINSIC_SPECIFICATION"],
         )
-
-    # With cap: phi = min(GID(MIP), ii_s) = ii_s ~ 0.644
-    assert float(result.phi) == pytest.approx(0.644, abs=0.001)
-
-
-def test_2023_omitted_metric_uses_default(noisy_copy_system):
-    """IIT 4.0 (2023) formalism inherits the config default system measure.
-
-    The library default ``system_phi_measure`` is ``INTRINSIC_INFORMATION``
-    (the 2026 cap). With the metric omitted, the 2023 formalism reads that
-    default and applies the ii(s) cap — ``IIT_4_0_2023`` paired with
-    ``INTRINSIC_INFORMATION`` is a valid, cap-applying combination (the cap is
-    keyed on the measure, not the version): phi = min(GID(MIP), ii) ~ 0.644.
-    """
-    formalism = IIT4_2023Formalism()
-    spec_metric = composite_measures["INTRINSIC_SPECIFICATION"]
-
-    result = formalism.evaluate_system(
-        noisy_copy_system,
-        specification_measure=spec_metric,
-    )
-
-    assert float(result.phi) == pytest.approx(0.644, abs=0.001)
+    assert float(result.phi) == pytest.approx(expected, abs=0.001)
 
 
 def test_2026_explicit_system_measure_immune_to_config_mechanism_measure(
@@ -118,8 +92,6 @@ def test_2026_explicit_system_measure_immune_to_config_mechanism_measure(
     under IIT 4.0, so the configuration is installed with validation off,
     the opt-out for studying an unsupported combination.
     """
-    from pyphi import System
-    from pyphi.conf import config
 
     formalism = IIT4_2026Formalism()
     gid = composite_measures["GENERALIZED_INTRINSIC_DIFFERENCE"]
@@ -175,7 +147,6 @@ def test_configured_intrinsic_information_mechanism_measure_rejected_at_dispatch
     from dataclasses import replace
 
     from pyphi.conf import ConfigurationError
-    from pyphi.conf import config
     from pyphi.formalism.iit4.formalism import _resolve_mechanism_measure
 
     formalism = formalism_class()
@@ -212,7 +183,6 @@ def test_iit3_module_functions_require_iit3_pin():
 
     import pyphi
     from pyphi import examples
-    from pyphi.conf import presets
     from pyphi.conf._field_routing import ConfigurationError
     from pyphi.formalism import iit3
 

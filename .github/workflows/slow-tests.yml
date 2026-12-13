@@ -1,22 +1,11 @@
 name: slow-tests
 
-# Nightly run of the full suite with the slow tier enabled (--slow). The
-# merge-blocking Tests workflow runs only the fast tier; this lane covers the
-# heavy paper-reproduction pins (IIT 4.0 Figs 6C/6D/7A/7B/7C), the demo
-# notebook's re-execution check, and the other slow-marked invariants so a
-# regression there cannot pass silently.
+# Exercise the remaining exhaustive cases alongside the default suite.
 
 on:
   schedule:
     - cron: "0 6 * * *"  # nightly, 06:00 UTC
   workflow_dispatch:     # manual trigger for verification
-    inputs:
-      macro_full_sweep:
-        description: >-
-          Also run the 29 large macro goldens (TestBbxSweepLargeIrreducible),
-          which no scheduled lane runs; they take hours.
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -25,8 +14,7 @@ permissions:
 # names the release the SHA belongs to.
 
 jobs:
-  # A scheduled run on a commit whose latest completed run passed repeats more
-  # than an hour of work and learns nothing new, so it is skipped. Mondays
+  # Skip a scheduled run when the latest run on this commit passed. Mondays
   # always run: the runner image and the Python patch release still change
   # underneath an unchanged commit. Manual runs always proceed, and so does
   # every scheduled run while the latest completed run is a failure or a
@@ -88,33 +76,3 @@ jobs:
       # -rs lists every skipped test with its reason at the end of the log.
       - name: Run full suite with slow tests
         run: uv run --all-extras pytest --slow --tb=short -v -rs
-
-  # The 29 golden values of TestBbxSweepLargeIrreducible are skipped unless
-  # PYPHI_MACRO_FULL_SWEEP is set, which no scheduled lane does. This job
-  # runs them on request (Actions tab, "Run workflow", tick the box).
-  macro-full-sweep:
-    if: github.event_name == 'workflow_dispatch' && inputs.macro_full_sweep
-    runs-on: ubuntu-latest
-    timeout-minutes: 350
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Set up uv
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-          cache-dependency-glob: "uv.lock"
-
-      - name: Set up Python 3.13
-        run: uv python install 3.13
-
-      - name: Install dependencies
-        run: uv sync --python 3.13 --group dev --all-extras
-
-      - name: Run the large macro goldens
-        env:
-          PYPHI_MACRO_FULL_SWEEP: "1"
-        run: >
-          uv run --all-extras pytest test/macro/test_macro_goldens.py
-          -k TestBbxSweepLargeIrreducible --slow --tb=short -v -rs

@@ -454,7 +454,6 @@ def test_top_level_exports():
     assert pyphi.phi_posterior is phi_posterior
 
 
-@pytest.mark.slow
 def test_grid3_mixture_acceptance(grid3_posterior):
     """From five perturbational samples per state, the Φ posterior over
     grid3 at (0,0,0) is a genuine mixture: substantial mass on

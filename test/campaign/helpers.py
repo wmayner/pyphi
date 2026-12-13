@@ -1,0 +1,22 @@
+"""Small real campaigns shared by the runner and collection tests."""
+
+from pyphi.campaign.runner import run_task
+
+BASIC_STATE = (1, 0, 0)
+
+# On basic_substrate, this splits mechanisms into purview ranges and the
+# most expensive purviews into partition strides. Assert both paths in
+# test_shard_outputs_align_with_items so a change in the cost model is visible.
+SPLIT_BUDGET = 110.0
+
+
+def _run_all(directory):
+    tasks = sorted((directory / "tasks").glob("task-*.json.gz"))
+    assert tasks
+    for task_file in tasks:
+        rc = run_task(
+            task_file,
+            substrates_dir=directory / "substrates",
+            outputs_dir=directory / "outputs",
+        )
+        assert rc == 0, task_file

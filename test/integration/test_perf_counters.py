@@ -11,87 +11,52 @@ of regression (e.g. config.override per partition) that wall-time budgets miss.
 from __future__ import annotations
 
 import json
-from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 import pyphi
-from pyphi import actual
 from pyphi import config
 from pyphi import examples
+from pyphi.cache import cache_utils
 from pyphi.conf import presets
-from test.golden.perf import FIXTURES_BY_NAME
-from test.golden.perf import FRAMES
+from test.golden.perf import GATE_SUBSET
 from test.golden.perf import count_calls
-from test.golden.perf import run_grain
+from test.golden.perf import pinned_counts
 
 _PINS = json.loads(
     (Path(__file__).parent.parent / "data" / "perf" / "call_counts.json").read_text()
 )
-
-# The gate's coverage scope, stated independently of the pins file: deleting a
-# pin must fail here rather than silently shrinking the gate.
-GATE_SUBSET = frozenset(
-    {
-        "actual_causation::account",
-        "basic_iit3_emd::sia",
-        "basic_iit4_2023::mechanism_mips",
-        "basic_iit4_2023::phi_structure",
-        "basic_iit4_2023::repertoires",
-        "basic_iit4_2023::sia",
-        "basic_iit4_2026::sia",
-        "multivalued_k3_tiny_iit4_2023::sia",
-        "rule110_iit4_2023::phi_structure",
-        # A ten-unit system: the only entry whose cost is driven by the size
-        # of the system rather than of a mechanism.
-        "ring10_iit4_2026::specified_state",
-    }
-)
-_GOLDEN_KEYS = sorted(GATE_SUBSET - {"actual_causation::account"})
-
-
-def test_pins_file_covers_the_declared_gate():
-    assert set(_PINS) == GATE_SUBSET
 
 
 def _helper(i: int) -> int:
     return i * 2
 
 
-def test_count_calls_counts_a_known_frame():
+def test_count_calls_releases_profiler_after_failure():
+    def fail():
+        raise RuntimeError("workload failed")
+
+    # Keep the traceback alive so collecting it cannot hide a profiler leak.
+    with pytest.raises(RuntimeError, match="workload failed") as failure:
+        count_calls(fail, [])
+
     def thunk():
         return [_helper(i) for i in range(5)]
 
     counts = count_calls(thunk, [("test_perf_counters", "_helper")])
+    assert failure.traceback
     assert counts["test_perf_counters:_helper"] == 5
 
 
-@pytest.mark.parametrize("key", _GOLDEN_KEYS)
+@pytest.mark.parametrize("key", sorted(GATE_SUBSET))
 def test_call_counts_pinned(key: str) -> None:
-    name, grain = key.split("::")
-    fixture = FIXTURES_BY_NAME[name]
-    counts = count_calls(lambda: run_grain(fixture, grain), FRAMES)
+    counts = pinned_counts(key)
     assert counts == _PINS[key], (
         f"{key} call counts changed from the pins. If this is a deliberate "
         f"algorithm change, regenerate: uv run python scripts/gen_perf_counts.py"
     )
-
-
-def _run_ac():
-    transition = actual.Transition(
-        examples.actual_causation_substrate(), (1, 0), (1, 0), (0, 1), (0, 1)
-    )
-    actual.account(transition)
-
-
-def test_call_counts_pinned_actual_causation() -> None:
-    with config.override(**presets.iit3):
-        counts = count_calls(_run_ac, FRAMES)
-        assert counts == _PINS["actual_causation::account"], (
-            "AC account call counts changed from the pins. If deliberate, "
-            "regenerate: uv run python scripts/gen_perf_counts.py"
-        )
 
 
 def _run_macro_search():
@@ -112,39 +77,43 @@ _ENTRY_POINTS = {
 # warm-up and platform differences. A reduction in work is always welcome.
 _TOTAL_CALLS = {
     "actual_causation::account": 6067,
-    "basic::analyze": 25652,
+    "basic::analyze": 18556,
     "basic::complexes": 9595,
-    "basic_iit3_emd::sia": 46081,
+    "basic_iit3_emd::sia": 39230,
     "basic_iit4_2023::mechanism_mips": 103739,
-    "basic_iit4_2023::phi_structure": 20459,
+    "basic_iit4_2023::phi_structure": 18707,
     "basic_iit4_2023::repertoires": 10017,
     "basic_iit4_2023::sia": 3342,
     "basic_iit4_2026::sia": 3403,
     "macro::search": 13455,
     "multivalued_k3_tiny_iit4_2023::sia": 2658,
     "ring10_iit4_2026::specified_state": 6604,
-    "rule110_iit4_2023::phi_structure": 101246,
+    "rule110_iit4_2023::phi_structure": 38883,
 }
 
 
+def test_pins_file_covers_the_declared_gate():
+    assert set(_PINS) == GATE_SUBSET
+    assert set(_TOTAL_CALLS) == GATE_SUBSET | _ENTRY_POINTS.keys()
+
+
 def _total_calls(key):
-    pyphi.cache.clear_all()
-    if key in _GOLDEN_KEYS:
-        name, grain = key.split("::")
-        workload = partial(run_grain, FIXTURES_BY_NAME[name], grain)
-    elif key == "actual_causation::account":
-        workload = _run_ac
-    else:
-        workload = _ENTRY_POINTS[key]
-    preset = presets.iit3 if key == "actual_causation::account" else presets.iit4_2026
-    with config.override(**preset, parallel=False):
-        return count_calls(workload, [], include_total=True)["pyphi_total"]
+    if key in GATE_SUBSET:
+        return pinned_counts(key, include_total=True)["pyphi_total"]
+    with config.override(**presets.iit4_2026, parallel=False):
+        return count_calls(_ENTRY_POINTS[key], [], include_total=True)["pyphi_total"]
 
 
-@pytest.mark.parametrize("key", sorted(GATE_SUBSET | _ENTRY_POINTS.keys()))
-def test_total_pyphi_calls(key, caplog):
+@pytest.mark.parametrize("key", sorted(_TOTAL_CALLS))
+def test_total_pyphi_calls(key, caplog, monkeypatch):
     # Formatting an INFO record can traverse an entire System.
     caplog.set_level("WARNING", logger="pyphi.formalism.iit3")
+    pyphi.cache.clear_all()
+    # The 50 ms memory poll visits every live cache. Account for it once
+    # outside the profile, then hold only the cache sampler's clock fixed.
+    now = cache_utils.time.monotonic()
+    monkeypatch.setattr(cache_utils, "time", SimpleNamespace(monotonic=lambda: now))
+    cache_utils._governor.make_room(0)
     count = _total_calls(key)
     assert 0 < count <= _TOTAL_CALLS[key] * 1.05, (key, count, _TOTAL_CALLS[key])
 

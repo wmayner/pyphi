@@ -1,3 +1,4 @@
+import socket
 from contextlib import contextmanager
 
 import numpy as np
@@ -7,7 +8,6 @@ import pyphi
 from pyphi import Substrate
 from pyphi import actual
 from pyphi import config
-from pyphi import serialize
 from pyphi.conf import presets
 
 from . import example_substrates
@@ -60,26 +60,54 @@ IIT_3_CONFIG = config.override(**presets.iit3)
 IIT_4_CONFIG = config.override(**presets.iit4_2023)
 
 
-@contextmanager
-def _forced_dispatch(level="parallel_partition_evaluation", *, via_argument=False):
-    """Run the partition or distinction sweep on two local worker processes."""
-    from joblib.externals.loky import ProcessPoolExecutor
+@pytest.fixture(scope="session")
+def local_tcp():
+    """Jupyter and Dask both require permission to bind a loopback socket."""
+    try:
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+    except PermissionError:
+        pytest.skip("local TCP sockets are unavailable")
 
+
+@contextmanager
+def _forced_dispatch(
+    level="parallel_partition_evaluation",
+    *,
+    backend="local",
+    via_argument=False,
+    chunksize=1,
+):
+    """Require the chosen backend to submit work at the requested level."""
     from pyphi.formalism.iit4 import _kernels
 
+    if backend == "thread":
+        from concurrent.futures import ThreadPoolExecutor as pool
+    elif backend == "dask":
+        from distributed import Client as pool
+    else:
+        from joblib.externals.loky import ProcessPoolExecutor as pool
+
+    # A tied SIA can also submit concept work. Do not count those tasks
+    # as evidence that partition evaluation reached the workers.
+    operation = {
+        "parallel_partition_evaluation": "evaluate_partition",
+        "parallel_distinction_evaluation": "compute_concept",
+    }[level]
     tasks = 0
-    submit = ProcessPoolExecutor.submit
+    submit = pool.submit
 
     def counted_submit(executor, *args, **kwargs):
         nonlocal tasks
         result = submit(executor, *args, **kwargs)
-        tasks += 1
+        if any(getattr(arg, "__name__", None) == operation for arg in args):
+            tasks += 1
         return result
 
     options = {
         **getattr(config.infrastructure, level),
         "parallel": not via_argument,
-        "chunksize": 1,
+        "chunksize": chunksize,
         "sequential_threshold": 1,
     }
     # Table kernels evaluate all partitions in one process. Exercise the
@@ -89,32 +117,19 @@ def _forced_dispatch(level="parallel_partition_evaluation", *, via_argument=Fals
         _kernels.disabled(),
         config.override(
             parallel=not via_argument,
-            parallel_backend="local",
+            parallel_backend=backend,
             parallel_workers=2,
             **{level: options},
         ),
     ):
-        patch.setattr(ProcessPoolExecutor, "submit", counted_submit)
+        patch.setattr(pool, "submit", counted_submit)
         yield
-    assert tasks > 0, f"{level} submitted no work"
+    assert tasks > 0, f"{backend} submitted no {operation} work"
 
 
 @pytest.fixture
 def forced_dispatch():
     return _forced_dispatch
-
-
-@pytest.hookimpl(wrapper=True)
-def pytest_runtest_call(item):
-    # The MCP entry point itself must turn parallelism on and restore the
-    # ambient setting. Observe its submissions for the duration of this case.
-    if (
-        item.nodeid
-        == "test/mcp/test_server.py::test_analyze_parallel_matches_sequential"
-    ):
-        with _forced_dispatch("parallel_distinction_evaluation", via_argument=True):
-            return (yield)
-    return (yield)
 
 
 # Pytest configuration
@@ -136,22 +151,14 @@ def pytest_addoption(parser):
 
 
 def pytest_configure(config):
-    """Register custom markers for test categorization.
-
-    Markers:
-    - golden: Golden reference test comparing full structure against JSON fixture
-    - slow: Tier-2 test (skipped by default; opt in with the root conftest's
-      ``--slow`` flag). Used by the golden suite to gate IIT 4.0 (2026) and
-      large-substrate fixtures.
-    - perf: Wall-time floor assertion on a hot-path fixture.
-    """
+    """Register the golden and performance markers."""
     config.addinivalue_line(
         "markers",
         "golden: Golden reference test comparing full structure against JSON fixture",
     )
     config.addinivalue_line(
         "markers",
-        "perf: Wall-time floor assertion on a hot-path fixture",
+        "perf: Check wall time and outputs without coverage instrumentation",
     )
 
 
@@ -243,29 +250,8 @@ def subsys_n1n2():
 
 
 @pytest.fixture
-def s_expected_sia():
-    with open("./test/data/sia/s.json") as f:
-        expected = serialize.load(f)
-    return expected
-
-
-@pytest.fixture
-def basic_iit3_s_expected_sia():
-    with open("./test/data/sia/basic_iit3_s.json") as f:
-        expected = serialize.load(f)
-    return expected
-
-
-@pytest.fixture
 def xor_iit3_s():
     return pyphi.examples.xor_system()
-
-
-@pytest.fixture
-def xor_iit3_s_expected_sia():
-    with open("./test/data/sia/xor_iit3_s.json") as f:
-        expected = serialize.load(f)
-    return expected
 
 
 # Noised standard example and systems
@@ -282,13 +268,6 @@ def noisy_selfloop_single():
     return example_substrates.noisy_selfloop_single()
 
 
-@pytest.fixture
-def s_noised_expected_sia():
-    with open("./test/data/sia/s_noised.json") as f:
-        expected = serialize.load(f)
-    return expected
-
-
 # Big substrate and systems
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -301,13 +280,6 @@ def big_subsys_all():
 @pytest.fixture()
 def big_subsys_0_thru_3():
     return example_substrates.big_subsys_0_thru_3()
-
-
-@pytest.fixture
-def big_subsys_0_thru_3_expected_sia():
-    with open("./test/data/sia/big_subsys_0_thru_3.json") as f:
-        expected = serialize.load(f)
-    return expected
 
 
 # Trivially reducible substrate
@@ -329,13 +301,6 @@ def rule152_s():
     return example_substrates.rule152_s()
 
 
-@pytest.fixture
-def rule152_s_expected_sia():
-    with open("./test/data/sia/rule152_s.json") as f:
-        expected = serialize.load(f)
-    return expected
-
-
 # Systems with complete graphs
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -350,13 +315,6 @@ def big_subsys_all_complete():
     return example_substrates.big_subsys_all_complete()
 
 
-@pytest.fixture
-def big_subsys_all_complete_expected_sia():
-    with open("./test/data/sia/big_subsys_all_complete.json") as f:
-        expected = serialize.load(f)
-    return expected
-
-
 # Macro/Micro substrates
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -366,23 +324,9 @@ def macro_s():
     return example_substrates.macro_s()
 
 
-@pytest.fixture
-def macro_s_expected_sia():
-    with open("./test/data/sia/macro_s.json") as f:
-        expected = serialize.load(f)
-    return expected
-
-
 @pytest.fixture()
 def micro_s():
     return example_substrates.micro_s()
-
-
-@pytest.fixture
-def micro_s_expected_sia():
-    with open("./test/data/sia/micro_s.json") as f:
-        expected = serialize.load(f)
-    return expected
 
 
 # Actual causation fixtures

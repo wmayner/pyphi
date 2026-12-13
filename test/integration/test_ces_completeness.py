@@ -18,7 +18,7 @@ isomorphism") is empty or a genuine distinct case.
 
 * *Restricted to irreducible systems (Phi_s > 0) -- the complexes a CES is
   properly the structure of -- no counterexample is found* (n=2 exhaustive:
-  every complex has a distinct CES fingerprint; see the slow test).  Every
+  every complex has a distinct CES fingerprint).  Every
   pinned counterexample is reducible (Phi_s = 0).
 
 The label-independent fingerprint matches the roadmap's case-(b) definition:
@@ -81,8 +81,8 @@ def _tie_states(specified_state):
     return {t.state for t in specified_state.ties} or {specified_state.state}
 
 
-def _raw_ces(tpm, state):
-    """(distinctions, relations) of the system as plain, label-bearing records."""
+def _fingerprint_and_phi(tpm, state):
+    """Compute the CES once and return its canonical fingerprint and system φ."""
     system = System(
         Substrate(
             np.asarray(tpm, dtype=float), cm=np.ones((len(state),) * 2, dtype=int)
@@ -113,7 +113,7 @@ def _raw_ces(tpm, state):
         }
         for r in ces.relations
     ]
-    return dists, rels, float(ces.sia.phi)
+    return _ces_fingerprint(dists, rels, len(state)), float(ces.sia.phi)
 
 
 def _states_relabeled(states, nodes, perm):
@@ -125,11 +125,10 @@ def _states_relabeled(states, nodes, perm):
     )
 
 
-def _ces_fingerprint(tpm, state):
-    """Canonical (relabeling-invariant) fingerprint of the CES of (tpm, state)."""
-    dists, rels, _phi = _raw_ces(tpm, state)
+def _ces_fingerprint(dists, rels, n):
+    """Canonical fingerprint under all relabelings of the same CES."""
     best = None
-    for perm in itertools.permutations(range(len(state))):
+    for perm in itertools.permutations(range(n)):
         d_recs = sorted(
             (
                 tuple(sorted(perm[i] for i in d["mech"])),
@@ -209,12 +208,12 @@ def test_ces_not_complete_invariant(name):
     assert not _substrate_state_iso(tpm_a, state_a, tpm_b, state_b), (
         f"{name}: substrates must be non-isomorphic for a valid counterexample"
     )
-    fp_a = _ces_fingerprint(tpm_a, state_a)
-    fp_b = _ces_fingerprint(tpm_b, state_b)
+    fp_a, phi_a = _fingerprint_and_phi(tpm_a, state_a)
+    fp_b, phi_b = _fingerprint_and_phi(tpm_b, state_b)
     assert fp_a == fp_b, f"{name}: CESes differ, not a counterexample"
     # Both members are reducible: the incompleteness lives outside the complexes.
-    assert _raw_ces(tpm_a, state_a)[2] <= 1e-9
-    assert _raw_ces(tpm_b, state_b)[2] <= 1e-9
+    assert phi_a <= 1e-9
+    assert phi_b <= 1e-9
 
 
 def test_fingerprint_isomorphism_sanity():
@@ -224,45 +223,35 @@ def test_fingerprint_isomorphism_sanity():
     tpm_swapped = _relabel_tpm(tpm, perm)
     state, state_swapped = (1, 0), _relabel_state((1, 0), perm)
     assert _substrate_state_iso(tpm, state, tpm_swapped, state_swapped)
-    assert _ces_fingerprint(tpm, state) == _ces_fingerprint(tpm_swapped, state_swapped)
+    assert _fingerprint_and_phi(tpm, state) == _fingerprint_and_phi(
+        tpm_swapped, state_swapped
+    )
 
 
-def _exhaustive_n2(irreducible_only):
-    """Group all valid n=2 deterministic (substrate, state) by CES fingerprint."""
-    from pyphi import exceptions
-
-    groups: dict = {}
+def test_exhaustive_n2_irreducible_systems_appear_complete():
+    """Compare all nonempty structures and their irreducible subset in one pass."""
+    irreducible = {}
+    all_systems = {}
     for flat in itertools.product((0.0, 1.0), repeat=8):
         tpm = np.array(flat, dtype=float).reshape(4, 2)
-        for r in range(4):
-            state = le_index2state(r, 2)
-            try:
-                dists, _rels, phi = _raw_ces(tpm, state)
-            except exceptions.StateUnreachableError:
+        # For a deterministic TPM the distinct rows are exactly the reachable
+        # states. This visits 4 * (4**4 - 3**4) = 700 substrate-state pairs.
+        for state in sorted(set(map(tuple, tpm.astype(int)))):
+            fp, phi = _fingerprint_and_phi(tpm, state)
+            if not fp[0]:  # No distinctions.
                 continue
-            except Exception:  # unreachable-backwards et al.
-                continue
-            if not dists or (irreducible_only and phi <= 1e-9):
-                continue
-            fp = _ces_fingerprint(tpm, state)
             iso_key = min(
                 (np.round(_relabel_tpm(tpm, p), 12).tobytes(), _relabel_state(state, p))
                 for p in itertools.permutations(range(2))
             )
-            groups.setdefault(fp, set()).add(iso_key)
-    return groups
-
-
-@pytest.mark.slow
-def test_exhaustive_n2_irreducible_systems_appear_complete():
-    """n=2 exhaustive: among complexes (Phi_s > 0) no two non-iso substrates
-    share a CES, but among all systems they do."""
-    irreducible = _exhaustive_n2(irreducible_only=True)
+            all_systems.setdefault(fp, set()).add(iso_key)
+            if phi > 1e-9:
+                irreducible.setdefault(fp, set()).add(iso_key)
+    assert irreducible
     irreducible_cex = [fp for fp, iso in irreducible.items() if len(iso) > 1]
     assert irreducible_cex == [], (
         f"unexpected counterexample among irreducible n=2 systems: {irreducible_cex}"
     )
 
-    all_systems = _exhaustive_n2(irreducible_only=False)
     all_cex = [fp for fp, iso in all_systems.items() if len(iso) > 1]
     assert all_cex, "expected CES counterexamples among reducible n=2 systems"

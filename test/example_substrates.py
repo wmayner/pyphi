@@ -695,6 +695,20 @@ def micro_s_all_off():
     return System(net, state, subset=range(net.size))
 
 
+def majority_ring_substrate(n: int, beta: float = 4.0) -> pyphi.Substrate:
+    """Binary ring with logistic majority updates over three adjacent inputs."""
+    parents = [tuple(sorted({(i - 1) % n, i, (i + 1) % n})) for i in range(n)]
+    factors = []
+    for ps in parents:
+        k = len(ps)
+        idx = np.arange(1 << k, dtype=np.uint32)
+        bits = ((idx[:, None] >> np.arange(k, dtype=np.uint32)) & 1).astype(float)
+        spins = 2.0 * bits - 1.0
+        p1 = 1.0 / (1.0 + np.exp(-beta * spins.sum(axis=1)))
+        factors.append(np.stack([1.0 - p1, p1], axis=-1).reshape((2,) * k + (2,)))
+    return pyphi.Substrate.from_factors(factors, parents=parents)
+
+
 # Permutation-equivalent pair for symmetry tests
 # ================================================
 

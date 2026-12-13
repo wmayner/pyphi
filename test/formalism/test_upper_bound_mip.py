@@ -21,19 +21,7 @@ from pyphi.measures.distribution import resolve_system_measure
 from pyphi.models.partitions import DirectedSetPartition
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import TotalCut
-
-
-def _majority_ring_substrate(n: int, beta: float = 4.0) -> pyphi.Substrate:
-    parents = [tuple(sorted({(i - 1) % n, i, (i + 1) % n})) for i in range(n)]
-    factors = []
-    for ps in parents:
-        k = len(ps)
-        idx = np.arange(1 << k, dtype=np.uint32)
-        bits = ((idx[:, None] >> np.arange(k, dtype=np.uint32)) & 1).astype(float)
-        spins = 2.0 * bits - 1.0
-        p1 = 1.0 / (1.0 + np.exp(-beta * spins.sum(axis=1)))
-        factors.append(np.stack([1.0 - p1, p1], axis=-1).reshape((2,) * k + (2,)))
-    return pyphi.Substrate.from_factors(factors, parents=parents)
+from test.example_substrates import majority_ring_substrate as _majority_ring_substrate
 
 
 def _dense_ising(

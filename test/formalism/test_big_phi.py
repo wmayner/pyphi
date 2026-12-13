@@ -1,49 +1,28 @@
+"""Full SIA references for IIT 3.0 and 4.0, including tied partitions.
+
+The 2023 cases compare the entire result. The symmetric IIT 3.0 XOR and
+Rule 152 examples allow any member of the stored set of co-optimal MIPs.
 """
-Golden end-to-end tests for System Irreducibility Analysis (SIA).
 
-These are "golden reference tests" that validate complete SIA computations
-against JSON fixtures stored in test/data/sia/. They ensure that the entire
-computation pipeline produces results matching historical validated outputs.
-
-Test Substrates:
-- s: Standard 3-node substrate (OR, COPY, XOR gates)
-- s_noised: Standard substrate with noise added to TPM
-- micro_s: 4-node highly connected substrate
-- macro_s: 2-node stochastic/macro-level substrate
-- big_subsys_0_thru_3: 4-node subset of 5-node substrate
-- big_subsys_all_complete: 5-node complete graph
-- rule152_s: 5-node cellular automaton (rule 152)
-
-Each test compares the full SIA object against a JSON fixture. These tests
-are comprehensive but brittle to serialization format changes. For
-component-level tests, see test_iit4_sia_components.py.
-
-Test Organization:
-- Configuration tests: Verify config-dependent behavior
-- Golden tests: Compare full SIA against JSON fixtures (both sequential and parallel)
-- Edge case tests: Empty systems, single nodes, disconnected substrates
-
-Historical Note:
-These tests represent validated computational results from the PyPhi
-implementation of IIT 4.0. When refactoring, these tests ensure that
-algorithmic behavior remains unchanged.
-"""
+from pathlib import Path
 
 import pytest
 
 from pyphi import cache as pyphi_cache
 from pyphi import config
+from pyphi import serialize
 from pyphi.conf import presets
 from pyphi.formalism import iit3
-from pyphi.formalism import iit4 as new_big_phi
+from pyphi.formalism import iit4
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
 from test.conftest import skip_if_no_emd_backend
 
-# pylint: disable=unused-argument
+DATA = Path(__file__).parents[1] / "data" / "sia"
 
-# Tests
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+def _expected(name):
+    return serialize.load(DATA / f"{name}.json")
 
 
 @pytest.fixture(autouse=True)
@@ -55,9 +34,13 @@ def _pin_iit4_2023():
         yield
 
 
-def test_clear_system_caches_after_computing_sia_config_option(s):
+@pytest.mark.parametrize(
+    "preset", [presets.iit4_2023, presets.iit4_2026], ids=["2023", "2026"]
+)
+def test_clear_system_caches_after_computing_sia_config_option(s, preset):
     pyphi_cache.clear_all()
     with config.override(
+        **preset,
         clear_system_caches_after_computing_sia=False,
         parallel=False,
         cache_repertoires=True,
@@ -66,6 +49,7 @@ def test_clear_system_caches_after_computing_sia_config_option(s):
         assert any(stats["size"] > 0 for stats in s.cache_info().values())
 
     with config.override(
+        **preset,
         clear_system_caches_after_computing_sia=True,
         parallel=False,
         cache_repertoires=True,
@@ -83,14 +67,14 @@ def test_conceptual_info(s):
 
 
 def test_sia_empty_system(s_empty):
-    assert s_empty.sia() == new_big_phi.NullSystemIrreducibilityAnalysis(
+    assert s_empty.sia() == iit4.NullSystemIrreducibilityAnalysis(
         node_indices=s_empty.node_indices,
         current_state=s_empty.proper_state,
     )
 
 
 def test_sia_disconnected_substrate(reducible):
-    assert reducible.sia() == new_big_phi.NullSystemIrreducibilityAnalysis(
+    assert reducible.sia() == iit4.NullSystemIrreducibilityAnalysis(
         node_indices=reducible.node_indices,
         current_state=reducible.proper_state,
     )
@@ -117,7 +101,7 @@ def test_sia_edge_cut_all_filters_non_disconnecting_partitions(s, monkeypatch):
         seen.extend(partitions)
         return iter(partitions)
 
-    monkeypatch.setattr(new_big_phi, "system_partitions", capture)
+    monkeypatch.setattr(iit4, "system_partitions", capture)
 
     with config.override(
         iit=replace(
@@ -149,191 +133,82 @@ def test_sia_single_micro_node_selfloops_have_phi(noisy_selfloop_single):
     assert noisy_selfloop_single.sia().phi == pytest.approx(0.2736, rel=1e-6)
 
 
-@config.override(single_micro_nodes_with_selfloops_have_phi=False)
-def test_sia_single_micro_node_selfloops_dont_have_phi(noisy_selfloop_single):
-    assert noisy_selfloop_single.sia().phi == 0.0
+@pytest.mark.parametrize(
+    "preset",
+    [presets.iit3, presets.iit4_2023, presets.iit4_2026],
+    ids=["3.0", "2023", "2026"],
+)
+def test_sia_single_micro_node_selfloops_dont_have_phi(noisy_selfloop_single, preset):
+    with config.override(**preset, single_micro_nodes_with_selfloops_have_phi=False):
+        assert noisy_selfloop_single.sia().phi == 0.0
 
 
 def test_sia_single_micro_nodes_without_selfloops_dont_have_phi(s_single):
     assert s_single.sia().phi == 0.0
 
 
-# s ======================================================
+@pytest.mark.parametrize(
+    "fixture",
+    [
+        "s",
+        "s_complete",
+        "s_noised",
+        "micro_s",
+        "macro_s",
+        "big_subsys_all_complete",
+        "big_subsys_0_thru_3",
+    ],
+)
+def test_iit4_sia_matches_golden(fixture, request):
+    """The standard and fully connected versions share the same SIA."""
+    system = request.getfixturevalue(fixture)
+    with config.override(parallel=False):
+        assert system.sia() == _expected("s" if fixture == "s_complete" else fixture)
 
 
-@config.override(parallel=False)
-@pytest.mark.parametrize("system_fixture", ["s", "s_complete"])
-def test_sia_standard_example_sequential(system_fixture, request, s_expected_sia):
-    assert request.getfixturevalue(system_fixture).sia() == s_expected_sia
+@pytest.mark.emd
+@skip_if_no_emd_backend
+def test_sia_basic_iit3_sequential(s):
+    with IIT_3_CONFIG, config.override(parallel=False):
+        assert s.sia() == _expected("basic_iit3_s")
 
 
-# s_noised ======================================================
+def _matches_tied_fixture(live, name):
+    expected = _expected(name)
+    return live in (expected.ties or (expected,))
 
 
-@config.override(parallel=False)
-def test_sia_noised_example_sequential(s_noised, s_noised_expected_sia):
-    assert s_noised.sia() == s_noised_expected_sia
+@pytest.mark.emd
+@skip_if_no_emd_backend
+def test_sia_xor_iit3_sequential(xor_iit3_s):
+    with IIT_3_CONFIG, config.override(parallel=False):
+        assert _matches_tied_fixture(xor_iit3_s.sia(), "xor_iit3_s")
 
 
-# micro_s ======================================================
-
-
-@config.override(parallel=False)
-def test_sia_micro_sequential(micro_s, micro_s_expected_sia):
-    assert micro_s.sia() == micro_s_expected_sia
-
-
-# big_subsys_all_complete ======================================================
-
-
-@config.override(parallel=False)
-def test_sia_big_subsys_all_complete_sequential(
-    big_subsys_all_complete, big_subsys_all_complete_expected_sia
-):
-    assert big_subsys_all_complete.sia() == big_subsys_all_complete_expected_sia
-
-
-# big_subsys_0_thru_3 ======================================================
-
-
-@config.override(parallel=False)
-def test_sia_big_substrate_0_thru_3_sequential(
-    big_subsys_0_thru_3, big_subsys_0_thru_3_expected_sia
-):
-    assert big_subsys_0_thru_3.sia() == big_subsys_0_thru_3_expected_sia
-
-
-# basic_iit3_s ======================================================
-# IIT 3.0 full-object golden for the canonical 3-node basic substrate
-# (Φ = 2.3125). Small enough to run in the fast lane, so the IIT 3.0 SIA
-# serialization round-trip and populated distinctions are exercised without
-# the slow ``rule152_s`` case (the only other full-object IIT 3.0 golden).
-
-
-@config.override(parallel=False)
-def test_sia_basic_iit3_sequential(s, basic_iit3_s_expected_sia):
-    """Basic substrate full-object SIA, sequential (IIT 3.0)."""
-    with IIT_3_CONFIG:
-        live = s.sia()
-    assert live == basic_iit3_s_expected_sia
-
-
-def _live_sia_matches_tied_fixture(live, expected):
-    """Whether ``live`` SIA matches any partition in ``expected``'s tie set."""
-    candidates = expected.ties or [expected]
-    return any(live == candidate for candidate in candidates)
-
-
-# xor_iit3_s ======================================================
-# IIT 3.0 tie-set regression: the symmetric 3-node XOR substrate has six
-# partitions tied at the maximum phi (Φ = 1.875). It is the fast-lane
-# counterpart to the slow ``rule152_s`` case: the live winner must match
-# one of the recorded co-optimal MIPs, exercising the full tie set (every
-# peer carries the unpartitioned distinctions) and serialization round-trip.
-
-
-@config.override(parallel=False)
-def test_sia_xor_iit3_sequential(xor_iit3_s, xor_iit3_s_expected_sia):
-    """XOR substrate tied-MIP computation, sequential (IIT 3.0)."""
-    with IIT_3_CONFIG:
-        live = xor_iit3_s.sia()
-    assert _live_sia_matches_tied_fixture(live, xor_iit3_s_expected_sia)
-
-
-# rule152_s ======================================================
-# IIT 3.0 regression: 5-node cellular automaton (rule 152). The substrate
-# has multiple partitions tied at the maximum phi; the fixture stores the
-# full tie set via ``_tie_peers`` so the live winner is verified to be
-# one of the semantically valid MIPs (the cascade's lex tiebreaker may
-# pick different winners across code versions, all of which are correct).
-
-
+@pytest.mark.emd
 @pytest.mark.slow
-@config.override(parallel=False)
-def test_sia_rule152_s_sequential(rule152_s, rule152_s_expected_sia):
-    """Rule 152 cellular automaton sequential computation (IIT 3.0)."""
-    with IIT_3_CONFIG:
-        live = rule152_s.sia()
-    assert _live_sia_matches_tied_fixture(live, rule152_s_expected_sia)
+@skip_if_no_emd_backend
+@pytest.mark.parametrize("parallel", [False, True], ids=["sequential", "parallel"])
+def test_sia_rule152_s(rule152_s, parallel, forced_dispatch):
+    """The IIT 3.0 winner must be one of the recorded co-optimal partitions."""
+    mode = forced_dispatch() if parallel else config.override(parallel=False)
+    with IIT_3_CONFIG, mode:
+        assert _matches_tied_fixture(rule152_s.sia(), "rule152_s")
 
 
-@pytest.mark.slow
-def test_sia_rule152_s_parallel(rule152_s, rule152_s_expected_sia):
-    """Rule 152 cellular automaton parallel computation (IIT 3.0)."""
-    with IIT_3_CONFIG:
-        live = rule152_s.sia()
-    assert _live_sia_matches_tied_fixture(live, rule152_s_expected_sia)
-
-
-# macro_s ======================================================
-
-
-@config.override(parallel=False)
-def test_sia_macro_sequential(macro_s, macro_s_expected_sia):
-    assert macro_s.sia() == macro_s_expected_sia
-
-
-# ======================================================
-
-# sia_bipartitions no longer exists
-"""def test_sia_bipartitions():
-    with config.override(CUT_ONE_APPROXIMATION=False):
-        answer = [
-            DirectedBipartition(Direction.EFFECT, (1,), (2, 3, 4)),
-            DirectedBipartition(Direction.EFFECT, (2,), (1, 3, 4)),
-            DirectedBipartition(Direction.EFFECT, (1, 2), (3, 4)),
-            DirectedBipartition(Direction.EFFECT, (3,), (1, 2, 4)),
-            DirectedBipartition(Direction.EFFECT, (1, 3), (2, 4)),
-            DirectedBipartition(Direction.EFFECT, (2, 3), (1, 4)),
-            DirectedBipartition(Direction.EFFECT, (1, 2, 3), (4,)),
-            DirectedBipartition(Direction.EFFECT, (4,), (1, 2, 3)),
-            DirectedBipartition(Direction.EFFECT, (1, 4), (2, 3)),
-            DirectedBipartition(Direction.EFFECT, (2, 4), (1, 3)),
-            DirectedBipartition(Direction.EFFECT, (1, 2, 4), (3,)),
-            DirectedBipartition(Direction.EFFECT, (3, 4), (1, 2)),
-            DirectedBipartition(Direction.EFFECT, (1, 3, 4), (2,)),
-            DirectedBipartition(Direction.EFFECT, (2, 3, 4), (1,)),
-        ]
-        assert iit3.sia_bipartitions((1, 2, 3, 4)) == answer
-
-    with config.override(CUT_ONE_APPROXIMATION=True):
-        answer = [
-            DirectedBipartition(Direction.EFFECT, (1,), (2, 3, 4)),
-            DirectedBipartition(Direction.EFFECT, (2,), (1, 3, 4)),
-            DirectedBipartition(Direction.EFFECT, (3,), (1, 2, 4)),
-            DirectedBipartition(Direction.EFFECT, (4,), (1, 2, 3)),
-            DirectedBipartition(Direction.EFFECT, (2, 3, 4), (1,)),
-            DirectedBipartition(Direction.EFFECT, (1, 3, 4), (2,)),
-            DirectedBipartition(Direction.EFFECT, (1, 2, 4), (3,)),
-            DirectedBipartition(Direction.EFFECT, (1, 2, 3), (4,)),
-        ]
-        assert iit3.sia_bipartitions((1, 2, 3, 4)) == answer
-"""
-
-
-# Not relevant anymore because ces concepts do not store system
-"""@pytest.mark.parametrize("parallel", [False, True])
-def test_ces_concepts_share_the_same_system(parallel, s):
-    with config.override(parallel=parallel):
-        ces = iit3.ces(s)
-        for concept in ces:
-            assert concept.system is ces.system
-"""
-
-
-def test_parallel_and_sequential_ces_are_equal(s, micro_s, macro_s, forced_dispatch):
+@pytest.mark.emd
+@skip_if_no_emd_backend
+@pytest.mark.parametrize("fixture", ["micro_s", "macro_s"])
+def test_iit3_parallel_distinctions_match_ces(fixture, request, forced_dispatch):
+    system = request.getfixturevalue(fixture)
     with config.override(**presets.iit3, parallel=False):
-        c = iit3.ces(s).distinctions
-        c_micro = iit3.ces(micro_s).distinctions
-        c_macro = iit3.ces(macro_s).distinctions
-
+        expected = system.ces().distinctions
     with (
         config.override(**presets.iit3),
         forced_dispatch("parallel_distinction_evaluation"),
     ):
-        assert set(c) == set(iit3.ces(s).distinctions)
-        assert set(c_micro) == set(iit3.ces(micro_s).distinctions)
-        assert set(c_macro) == set(iit3.ces(macro_s).distinctions)
+        actual = system.distinctions()
+    assert actual == expected
 
 
 def test_runner_up_ranked_by_selection_quantity(s):

@@ -14,7 +14,7 @@ Three layers, each independently useful as a regression target:
   CauseEffectStructure with distinctions and relations.
 
 Each layer can be skipped via ``GoldenFixture.skip_layers`` for fixtures
-where it doesn't apply (e.g., IIT 3.0 doesn't have CauseEffectStructure).
+where it doesn't apply (e.g., IIT 3.0 has no relations).
 """
 
 from __future__ import annotations
@@ -26,8 +26,7 @@ import numpy as np
 from pyphi import Direction
 from pyphi import System
 from pyphi import utils as pyphi_utils
-from pyphi.measures.distribution import resolve_mechanism_measure
-from pyphi.measures.distribution import resolve_system_measure
+from pyphi.models.sia import IIT3SystemIrreducibilityAnalysis
 
 from .canonicalize import canonical_mechanism
 from .canonicalize import canonical_partition
@@ -76,20 +75,10 @@ def compute_all_layers(
         )
 
     if "sia" not in fixture.skip_layers:
-        # Detect IIT version from the nested iit config override (if present),
-        # falling back to the flat FORMALISM key for older-style fixtures.
-        iit_override = fixture.config_overrides.get("iit")
-        if iit_override is not None and hasattr(iit_override, "version"):
-            iit_version = 3.0 if iit_override.version == "IIT_3_0" else 4.0
-        else:
-            formalism_name = fixture.config_overrides.get("FORMALISM", "IIT_4_0_2023")
-            iit_version = 3.0 if formalism_name == "IIT_3_0" else 4.0
-        structured["sia"] = _compute_sia(
-            system, stash, iit_version, capture_ties=fixture.capture_ties
-        )
+        structured["sia"] = _compute_sia(system, capture_ties=fixture.capture_ties)
 
     if "phi_structure" not in fixture.skip_layers:
-        structured["phi_structure"] = _compute_ces(system, stash)
+        structured["phi_structure"] = _compute_ces(system)
 
     return structured, arrays
 
@@ -135,19 +124,7 @@ def _compute_mechanism_mips(
     for mechanism in pyphi_utils.powerset(nodes, nonempty=True):
         for purview in pyphi_utils.powerset(nodes, nonempty=True):
             for direction in [Direction.CAUSE, Direction.EFFECT]:
-                try:
-                    mip = system.find_mip(direction, mechanism, purview)
-                except Exception as e:
-                    out.append(
-                        {
-                            "mechanism": canonical_mechanism(mechanism),
-                            "purview": canonical_purview(purview),
-                            "direction": direction.name,
-                            "error": f"{type(e).__name__}: {e}",
-                        }
-                    )
-                    continue
-
+                mip = system.find_mip(direction, mechanism, purview)
                 entry: dict[str, Any] = {
                     "mechanism": canonical_mechanism(mechanism),
                     "purview": canonical_purview(purview),
@@ -202,30 +179,9 @@ def _compute_mechanism_mips(
 # ============== Layer 3: SIA ==============
 
 
-def _compute_sia(
-    system: System, stash: Any, iit_version: float, *, capture_ties: bool = False
-) -> dict[str, Any]:
-    """Capture the system-level irreducibility analysis.
-
-    Dispatches on IIT version because ``System.sia()`` is hardcoded to call
-    ``new_big_phi.sia()`` regardless of ``config.IIT_VERSION``
-    (``pyphi/system.py:1391``). The genuine IIT 3.0 SIA path is reachable
-    only via ``pyphi.formalism.iit3.sia(s)``. Without this dispatch, IIT 3.0
-    fixtures would silently test the IIT 4.0 SIA framework with EMD as the
-    measure — not the actual IIT 3.0 SIA algorithm. P4 (formalism split) is
-    expected to make the entry-point dispatch consistent; until then we route
-    explicitly here so the harness covers both code paths.
-    """
-    try:
-        if iit_version == 3.0:
-            from pyphi.formalism import iit3 as _iit3
-
-            sia = _iit3.sia(system)
-        else:
-            sia = system.sia()
-    except Exception as e:
-        return {"error": f"{type(e).__name__}: {e}"}
-
+def _compute_sia(system: System, *, capture_ties: bool = False) -> dict[str, Any]:
+    """Capture the analysis returned by the configured public entry point."""
+    sia = system.sia()
     out: dict[str, Any] = {
         "phi": float(sia.phi) if sia.phi is not None else None,
     }
@@ -236,29 +192,12 @@ def _compute_sia(
     if hasattr(sia, "signed_phi") and sia.signed_phi is not None:
         out["signed_phi"] = float(sia.signed_phi)
 
-    if iit_version != 3.0:
+    # The v1 fixtures store a system partition only for IIT 4.0.
+    if not isinstance(sia, IIT3SystemIrreducibilityAnalysis):
         out["normalized_phi"] = float(sia.normalized_phi)
         out["signed_normalized_phi"] = float(sia.signed_normalized_phi)
-
-    # IIT 3.0 SIA cut capture is skipped: the IIT 3.0 SIA selects a MIP via
-    # ``map_reduce(reduce_func=min, ...)`` over ``OrderableByPhi`` analyses,
-    # and ``min()`` breaks ties by first-occurrence. When multiple cuts hit
-    # the same minimum phi (a frequent case on small substrates), which one
-    # ``min()`` picks depends on the iteration order of ``sia_partitions``
-    # — and that interacts with cross-test state in a way that makes the
-    # picked cut order-dependent across fixture runs (verified empirically:
-    # running ``basic_iit3_emd_tri`` before ``basic_iit3_emd`` produces a
-    # different cut for ``basic_iit3_emd`` than running it alone). The phi
-    # value itself is deterministic, as are the CES summary stats below.
-    #
-    # Resolving this requires either (a) extending the IIT 3.0 SIA to
-    # capture all tied minima as a set, or (b) adding a structural
-    # tie-breaker to ``OrderableByPhi`` so ``min()`` picks a canonical
-    # winner. Both are code changes outside P6's type-system cleanup
-    # scope; tracked for a follow-up. IIT 4.0 SIAs always expose
-    # ``partition`` (a DirectedSetPartition / EdgeCut), captured below.
-    if iit_version != 3.0 and hasattr(sia, "partition") and sia.partition is not None:
-        out["partition"] = canonical_partition(sia.partition)
+        if sia.partition is not None:
+            out["partition"] = canonical_partition(sia.partition)
 
     if hasattr(sia, "system_state") and sia.system_state is not None:
         ss = sia.system_state
@@ -289,27 +228,9 @@ def _compute_sia(
 # ============== Layer 3b: Phi-structure (IIT 4.0 only) ==============
 
 
-def _compute_ces(system: System, stash: Any) -> dict[str, Any]:
+def _compute_ces(system: System) -> dict[str, Any]:
     """Capture the IIT 4.0 CauseEffectStructure."""
-    try:
-        from pyphi import config as _config
-        from pyphi.formalism.iit4 import ces
-    except ImportError:
-        return {"error": "phi_structure not available"}
-
-    try:
-        ps = ces(
-            system,
-            system_measure=resolve_system_measure(
-                _config.formalism.iit.system_phi_measure
-            ),
-            specification_measure=resolve_mechanism_measure(
-                _config.formalism.iit.specification_measure
-            ),
-        )
-    except Exception as e:
-        return {"error": f"{type(e).__name__}: {e}"}
-
+    ps = system.ces()
     out: dict[str, Any] = {
         "big_phi": float(ps.big_phi) if ps.big_phi is not None else None,
     }

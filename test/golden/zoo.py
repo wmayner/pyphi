@@ -5,7 +5,7 @@ regression testing. To add a new fixture, define a ``GoldenFixture`` and append
 to ``ALL_FIXTURES``. To regenerate the stored data after adding or modifying a
 fixture::
 
-    uv run pytest test/test_golden_regression.py --regenerate-golden -k <name>
+    uv run pytest test/integration/test_golden_regression.py --regenerate-golden -k <name>
 
 Naming convention: ``<substrate>_<formalism>``.
 
@@ -19,10 +19,8 @@ Three formalisms are tested:
   ``papers/2026__mayner-et-al__intrinsic-cause-effect-power.pdf``). Adds the
   intrinsic-differentiation requirement: ``ii(s) = min(i_diff, i_spec)``,
   capping system phi by the requirement that a system must provide itself
-  with alternative cause-effect states. Dispatched via
-  ``REPERTOIRE_DISTANCE=INTRINSIC_INFORMATION`` which the recent commit
-  ``c61d95d9`` re-purposed as a system-level mode flag (still uses GID for
-  partition integration, but applies the ii(s) cap on phi).
+  with alternative cause-effect states. The preset sets
+  ``system_phi_measure="INTRINSIC_INFORMATION"``.
 
 All five reference substrates (basic, xor, rule110, grid3, disjunction_conjunction)
 get a fixture under each of iit4_2023 and iit4_2026 — even where SIA phi

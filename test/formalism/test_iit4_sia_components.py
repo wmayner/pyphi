@@ -24,7 +24,6 @@ from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 from pyphi.models.partitions import NullCut
 from test.conftest import IIT_4_CONFIG
-from test.conftest import skip_if_no_emd_backend
 
 # Expected phi values extracted from JSON fixtures in test/data/sia/
 # These values serve as golden references, extracted once to avoid
@@ -40,349 +39,37 @@ EXPECTED_PHI_VALUES = {
 }
 
 
-# ============================================================================
-# Phi Value Tests (Serialization-Independent)
-# ============================================================================
+@pytest.mark.parametrize("fixture,expected", EXPECTED_PHI_VALUES.items())
+def test_phi_value(fixture, expected, request):
+    """Keep a scalar oracle independent of the SIA serialization format."""
+    with IIT_4_CONFIG:
+        result = request.getfixturevalue(fixture).sia()
+        assert float(result.phi) == pytest.approx(expected, rel=1e-13, abs=1e-13)
+        if expected > 0:
+            assert result.partition is not None
+            assert not isinstance(result.partition, NullCut)
 
 
-class TestPhiValues:
-    """Test phi values independently of object serialization.
+@pytest.mark.parametrize("fixture", ["s_empty", "reducible"])
+def test_null_partition(fixture, request):
+    with IIT_4_CONFIG:
+        result = request.getfixturevalue(fixture).sia()
+        assert isinstance(result, NullSystemIrreducibilityAnalysis)
+        assert isinstance(result.partition, NullCut)
+        assert result.phi == 0
 
-    These tests verify that core phi computations produce expected values
-    without depending on how SIA objects are serialized. They're fast and
-    provide clear regression detection.
-    """
 
-    @pytest.fixture(autouse=True)
-    def _pin_iit4_2023(self):
-        with IIT_4_CONFIG:
-            yield
-
-    def test_sia_standard_example_phi_value(self, s):
-        """Standard example computes correct phi value.
-
-        Substrate: 3-node standard substrate (OR, COPY, XOR gates)
-        State: (1, 0, 0)
-        Expected: phi = 0.415...
-
-        If this fails, the core integration computation has changed.
-        Check partition finding and repertoire distance calculation.
-        """
+def test_directional_results(s):
+    """Each directional analysis describes the full system and chosen state."""
+    with config.override(**presets.iit4_2026):
         result = s.sia()
-        expected_phi = EXPECTED_PHI_VALUES["s"]
-        actual_phi = float(result.phi)
-        assert actual_phi == pytest.approx(expected_phi, rel=1e-13), (
-            f"Standard example phi changed:\n"
-            f"  Expected: {expected_phi}\n"
-            f"  Got:      {actual_phi}\n"
-            f"  Diff:     {abs(actual_phi - expected_phi)}"
-        )
-
-    def test_sia_noised_example_phi_value(self, s_noised):
-        """Noised example computes correct phi value.
-
-        Substrate: Standard substrate with noise added to TPM
-        Expected: phi = 1.523...
-
-        Noise affects repertoire distributions and thus phi values.
-        """
-        result = s_noised.sia()
-        expected_phi = EXPECTED_PHI_VALUES["s_noised"]
-        assert float(result.phi) == pytest.approx(expected_phi, rel=1e-13)
-
-    def test_sia_micro_phi_value(self, micro_s):
-        """Micro substrate computes correct phi value.
-
-        Substrate: 4-node highly connected substrate
-        Expected: phi = 1.331...
-
-        Tests computation on denser substrate topology.
-        """
-        result = micro_s.sia()
-        expected_phi = EXPECTED_PHI_VALUES["micro_s"]
-        assert float(result.phi) == pytest.approx(expected_phi, rel=1e-13)
-
-    def test_sia_macro_phi_value(self, macro_s):
-        """Macro substrate computes correct phi value.
-
-        Substrate: 2-node stochastic/macro-level substrate
-        Expected: phi = 1.656...
-
-        Tests computation with probabilistic transitions.
-        """
-        result = macro_s.sia()
-        expected_phi = EXPECTED_PHI_VALUES["macro_s"]
-        assert float(result.phi) == pytest.approx(expected_phi, rel=1e-13)
-
-    def test_sia_big_substrate_0_thru_3_phi_value(self, big_subsys_0_thru_3):
-        """Big substrate system (nodes 0-3) computes correct phi value.
-
-        Substrate: 4-node subset of 5-node substrate
-        Expected: phi = 0.0 (this particular system is reducible)
-        """
-        result = big_subsys_0_thru_3.sia()
-        expected_phi = EXPECTED_PHI_VALUES["big_subsys_0_thru_3"]
-        assert float(result.phi) == pytest.approx(expected_phi, abs=1e-13)
-
-    def test_sia_big_substrate_complete_phi_value(self, big_subsys_all_complete):
-        """Big substrate all nodes (complete graph) phi value.
-
-        Substrate: 5-node complete graph
-        Expected: phi = 0.0
-
-        This is marked @slow because it's computationally expensive.
-        """
-        result = big_subsys_all_complete.sia()
-        expected_phi = EXPECTED_PHI_VALUES["big_subsys_all_complete"]
-        assert float(result.phi) == pytest.approx(expected_phi, abs=1e-13)
-
-    def test_sia_rule152_phi_value(self, rule152_s):
-        """Rule 152 cellular automaton computes correct phi value.
-
-        Substrate: 5-node cellular automaton (rule 152)
-        Expected: phi = 0.830...
-
-        Note: Full SIA comparison has ties in partitions, so golden test
-        only checks phi value. This test does the same.
-
-        """
-        result = rule152_s.sia()
-        expected_phi = EXPECTED_PHI_VALUES["rule152_s"]
-        assert float(result.phi) == pytest.approx(expected_phi, rel=1e-13)
-
-
-# ============================================================================
-# Component Structure Tests
-# ============================================================================
-
-
-class TestSIAComponentStructure:
-    """Test that SIA components have expected structure.
-
-    These tests verify that SIA objects contain the expected components
-    (repertoires, partitions, etc.) without checking full object equality.
-    This catches missing or incorrectly constructed components.
-    """
-
-    def test_sia_standard_example_has_repertoires(self, s):
-        """Standard example SIA includes cause/effect repertoires.
-
-        Validates that repertoire computation occurred and results
-        were stored in the SIA object.
-
-        If this fails, repertoire computation may have been skipped
-        or RIA storage was modified.
-        """
-        result = s.sia()
-
-        # Check cause repertoire exists and has required attributes
-        assert result.cause is not None, "SIA missing cause repertoire"
-        assert hasattr(result.cause, "phi"), "Cause RIA missing phi attribute"
-        assert hasattr(result.cause, "mechanism"), (
-            "Cause RIA missing mechanism attribute"
-        )
-        assert hasattr(result.cause, "purview"), "Cause RIA missing purview attribute"
-
-        # Check effect repertoire exists and has required attributes
-        assert result.effect is not None, "SIA missing effect repertoire"
-        assert hasattr(result.effect, "phi"), "Effect RIA missing phi attribute"
-        assert hasattr(result.effect, "mechanism"), (
-            "Effect RIA missing mechanism attribute"
-        )
-        assert hasattr(result.effect, "purview"), "Effect RIA missing purview attribute"
-
-    def test_sia_standard_example_has_system_state(self, s):
-        """Standard example SIA includes system state specification.
-
-        The system state specification captures the cause/effect states
-        specified by the full system.
-        """
-        result = s.sia()
-
-        assert result.system_state is not None, "SIA missing system_state attribute"
-        assert hasattr(result.system_state, "cause"), "SystemState missing cause"
-        assert hasattr(result.system_state, "effect"), "SystemState missing effect"
-
-    def test_sia_has_partition_info(self, s, micro_s):
-        """SIA includes partition information.
-
-        For irreducible systems (phi > 0), partition information describes
-        the minimum partition (MIP).
-        """
-        for system in [s, micro_s]:
-            result = system.sia()
-
-            # All SIAs should have partition attribute
-            assert hasattr(result, "partition"), "SIA missing partition attribute"
-
-            # Non-null SIAs should have non-null partitions
-            if not isinstance(result, NullSystemIrreducibilityAnalysis):
-                assert result.partition is not None, "Non-null SIA has None partition"
-
-
-# ============================================================================
-# Partition Type Tests
-# ============================================================================
-
-
-class TestPartitionTypes:
-    """Test partition types are appropriate for each system.
-
-    Different systems should have different kinds of partitions depending
-    on their reducibility and structure.
-    """
-
-    @pytest.fixture(autouse=True)
-    def _pin_iit4_2023(self):
-        with IIT_4_CONFIG:
-            yield
-
-    def test_sia_standard_example_partition_type(self, s):
-        """Standard example uses expected partition type.
-
-        The standard example is irreducible (phi > 0), so it should
-        have a real partition (not NullCut).
-
-        If this fails, partition scheme or reducibility detection
-        may have changed.
-        """
-        result = s.sia()
-
-        # System has phi > 0, so should have non-null partition
-        assert result.phi > 0, "Standard example should have phi > 0"
-        assert not isinstance(result.partition, NullCut), (
-            "Irreducible system has NullCut partition"
-        )
-
-    def test_reducible_system_has_null_partition(self, reducible):
-        """Reducible system should have null partition.
-
-        Reducible/disconnected systems have phi=0 and should return
-        NullSystemIrreducibilityAnalysis with NullCut partition.
-        """
-        result = reducible.sia()
-
-        assert isinstance(result, NullSystemIrreducibilityAnalysis), (
-            "Reducible system should return NullSIA"
-        )
-        assert isinstance(result.partition, NullCut), (
-            "Reducible system should have NullCut partition"
-        )
-        assert result.phi == 0.0, "Reducible system should have phi=0"
-
-    def test_empty_system_has_null_partition(self, s_empty):
-        """Empty system should have null partition.
-
-        Empty systems (no nodes) cannot have integration and should
-        return NullSystemIrreducibilityAnalysis.
-        """
-        result = s_empty.sia()
-
-        assert isinstance(result, NullSystemIrreducibilityAnalysis), (
-            "Empty system should return NullSIA"
-        )
-        assert isinstance(result.partition, NullCut), (
-            "Empty system should have NullCut partition"
-        )
-        assert result.phi == 0.0, "Empty system should have phi=0"
-
-
-# ============================================================================
-# Configuration-Dependent Tests
-# ============================================================================
-
-
-class TestConfigurationDependentValues:
-    """Test configuration-dependent phi values.
-
-    Some phi values depend on specific configuration settings.
-    These tests document those dependencies and verify the values
-    are correct under each configuration.
-    """
-
-    @pytest.mark.emd
-    @skip_if_no_emd_backend
-    @config.override(**presets.iit3, single_micro_nodes_with_selfloops_have_phi=True)
-    def test_sia_selfloop_node_phi_with_emd(self, noisy_selfloop_single):
-        """Single node with self-loop has nonzero phi under canonical IIT 3.0.
-
-        The value 0.2736 is the EMD CES distance between the one-concept
-        unpartitioned CES and the empty partitioned CES, under the
-        canonical IIT 3.0 preset.
-        """
-        expected = 0.2736
-        result = noisy_selfloop_single.sia()
-        assert result.phi == pytest.approx(expected, rel=1e-6), (
-            f"Single node with self-loop phi changed under IIT 3.0:\n"
-            f"  Expected: {expected}\n"
-            f"  Got:      {result.phi}\n"
-            f"  Diff:     {abs(result.phi - expected)}"
-        )
-
-    @config.override(single_micro_nodes_with_selfloops_have_phi=False)
-    def test_sia_selfloop_node_no_phi_when_disabled(self, noisy_selfloop_single):
-        """Single node with self-loop has phi=0 when config disabled.
-
-        Configuration: ``single_micro_nodes_with_selfloops_have_phi=False``
-
-        When this configuration is disabled, single micro-nodes should
-        not have phi even if they have self-loops.
-        """
-        result = noisy_selfloop_single.sia()
-
-        assert result.phi == 0.0, (
-            "Single node should have phi=0 when "
-            "single_micro_nodes_with_selfloops_have_phi=False"
-        )
-
-
-# ============================================================================
-# Sequential vs Parallel Consistency
-# ============================================================================
-
-
-class TestSequentialParallelConsistency:
-    """Test that sequential and parallel execution produce identical SIAs.
-
-    These tests duplicate some coverage from test_invariants.py but are
-    specific to SIA computation. They verify that parallelization doesn't
-    change results for specific test substrates.
-    """
-
-    @pytest.mark.parametrize(
-        "system_fixture",
-        ["s", "micro_s", "macro_s", "s_noised"],
-    )
-    def test_sia_sequential_equals_parallel_phi(
-        self, system_fixture, request, forced_dispatch
-    ):
-        """Verify sequential and parallel SIA have same phi value.
-
-        This is a quick check that parallelization doesn't change phi.
-        For full equality checking, see test_invariants.py.
-
-        Args:
-            system_fixture: Name of system fixture
-            request: Pytest request object
-        """
-        system = request.getfixturevalue(system_fixture)
-
-        # Sequential computation
-        with config.override(parallel=False):
-            seq_result = system.sia()
-
-        # Parallel computation
-        with forced_dispatch():
-            par_result = system.sia()
-
-        # Phi values must match exactly
-        assert seq_result.phi == par_result.phi, (
-            f"Sequential and parallel phi differ for "
-            f"{system_fixture}:\n"
-            f"  Sequential: {seq_result.phi}\n"
-            f"  Parallel:   {par_result.phi}\n"
-            f"  Diff:       {abs(seq_result.phi - par_result.phi)}"
-        )
+        for ria, state in (
+            (result.cause, result.system_state.cause),
+            (result.effect, result.system_state.effect),
+        ):
+            assert ria.phi > 0
+            assert ria.mechanism == ria.purview == s.node_indices
+            assert ria.specified_state.state == state.state
 
 
 # ============================================================================
@@ -729,7 +416,7 @@ def test_sia_single_direction_with_shortcircuit():
     from pyphi import examples
     from pyphi.formalism import FORMALISM_REGISTRY
 
-    with config.override(shortcircuit_sia=True):
+    with config.override(**presets.iit4_2026, shortcircuit_sia=True):
         system = examples.basic_system()
         formalism = FORMALISM_REGISTRY["IIT_4_0_2026"]
         for direction in Direction.both():

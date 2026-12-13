@@ -62,7 +62,7 @@ def test_all_state_sweep_does_not_double_decode_reversed_alphabet() -> None:
     )
     assert len(res.results) == 4
     for row, sia in zip(res.df.itertuples(index=False), res.results, strict=True):
-        expected = System.from_indices(sub, row.state).sia()
+        expected = System.from_indices(sub, row.state).sia(formalism="IIT_4_0_2026")
         assert sia.phi == pytest.approx(expected.phi)
 
 
@@ -70,7 +70,7 @@ def test_campaign_preserves_reversed_integer_alphabet_state(tmp_path) -> None:
     from pyphi.campaign.runner import run_task
 
     sub = _reversed_alphabet_substrate()
-    expected = System.from_indices(sub, (0, 0)).sia()
+    expected = System.from_indices(sub, (0, 0)).sia(formalism="IIT_4_0_2026")
     # Pass the label (1, 1) which resolves to positional index (0, 0).
     campaign_dir = tmp_path / "rev_alpha"
     campaign.prepare(

@@ -1021,7 +1021,6 @@ class TestActualCausationIIT30:
         assert cause_link.mechanism == (2,)
         assert cause_link.purview == (0, 1)
 
-    @pytest.mark.slow
     def test_true_events(self, standard):
         """Major-complex selection at current_state=(0,0,1) is indeterminate at
         the top tier and falls through to (0,1,2).

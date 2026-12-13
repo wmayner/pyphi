@@ -678,7 +678,6 @@ class TestTiePath:
         assert float(winner.phi) == pytest.approx(0.08449862433339383, abs=1e-13)
 
 
-@pytest.mark.slow
 class TestCostGuard:
     """Battery 6: the full default-bounds driver on the cg substrate
     terminates and its record reproduces the SP1-anchored micro panel."""
@@ -922,7 +921,6 @@ class TestParallelGating:
         assert len(result.complexes) == 1
 
 
-@pytest.mark.slow
 class TestParallelCostGuard:
     """The default-bounds cg driver under the parallel option matches
     the sequential SP2 golden exactly."""
@@ -1494,7 +1492,6 @@ class TestCertifiedParallelEquivalence:
             _complexes_equal(seq, par)
 
 
-@pytest.mark.slow
 @settings(max_examples=15, deadline=None)
 @given(data=st.data())
 def test_certified_equals_off_on_random_substrates(data):

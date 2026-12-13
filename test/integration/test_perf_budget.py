@@ -1,108 +1,122 @@
-"""Wall-time floor assertions on hot-path fixtures.
+"""Time representative computations against recorded outputs.
 
-A 4x margin over typical wall time, with a 3-second floor, catches
-catastrophic regressions (e.g., a previously-shipped 60-300x slowdown
-from defensive config.override calls per partition) without being
-brittle on slow CI runners. This is a smoke gate, not a benchmark
-suite — per-fixture micro-budgets and trend tracking belong in the
-wider benchmark rewrite.
-
-State-tie substrates (AND-XOR class) get dedicated entries below.
-These exercise the per-state max-min cascade path that the goldens
-deliberately exclude (per ``test/golden/zoo.py:32-33`` — tied-state
-fixtures excluded pending the tie-resolution overhaul). Without these
-budgets, a regression in the cascade's per-state recomputation —
-e.g., an O(|ties|^2) blow-up or an unintended Composition-level
-escalation that pulls CES into the inner loop — could ship
-undetected.
+Reference milliseconds are medians of seven warm Linux x86-64 runs on
+CPython 3.13 with coverage off. Run with `uv run pytest -m perf`.
 """
 
 from __future__ import annotations
 
-import time
+from time import perf_counter
 
 import pytest
 
-from test.golden import ALL_FIXTURES
+from pyphi import CESScope
+from pyphi import System
+from pyphi import config
+from pyphi import estimate_analysis
+from pyphi.conf import presets
+from test.example_substrates import and_xor_substrate
+from test.example_substrates import majority_ring_substrate
+from test.golden.compare import assert_matches_golden
 from test.golden.compute import compute_all_layers
+from test.golden.perf import FIXTURES_BY_NAME
+from test.golden.perf_fixtures import noisy_ring
+from test.macro.test_macro_goldens import bbx_substrate
+from test.macro.test_macro_goldens import load_summary
 
-_FIXTURES_BY_NAME = {f.name: f for f in ALL_FIXTURES}
+pytestmark = pytest.mark.perf
 
-PERF_BUDGETS_S: dict[str, float] = {
-    "basic_iit3_emd": 8.0,
-    "basic_iit4_2023": 3.0,
-    "basic_iit4_2026": 3.0,
-    "xor_iit4_2026": 3.0,
-    "logistic3_k8_iit4_2026": 3.0,
+
+def _timed(reference_ms, compute):
+    """Retry only a missed budget so a single busy runner cannot fail CI."""
+    limit_ms = max(100, 6 * reference_ms)
+    samples = []
+    for _ in range(3):
+        start = perf_counter()
+        result = compute()
+        elapsed_ms = 1000 * (perf_counter() - start)
+        if elapsed_ms <= limit_ms:
+            return result
+        samples.append(round(elapsed_ms, 1))
+    pytest.fail(
+        f"All three runs exceeded {limit_ms} ms (reference {reference_ms} ms). "
+        f"Measured {samples} ms. Profile the regression before updating timings."
+    )
+
+
+GOLDEN_MS = {
+    "basic_iit3_emd": 154,
+    "basic_iit4_2023": 216,
+    "basic_iit4_2026": 218,
+    "xor_iit4_2026": 366,
+    "logistic3_k8_iit4_2026": 765,
 }
 
 
-@pytest.mark.perf
-@pytest.mark.parametrize("name", list(PERF_BUDGETS_S))
-def test_perf_budget(name: str) -> None:
-    budget_s = PERF_BUDGETS_S[name]
-    fixture = _FIXTURES_BY_NAME[name]
-    start = time.perf_counter()
+@pytest.mark.parametrize("name", GOLDEN_MS)
+def test_golden_budget(name):
+    fixture = FIXTURES_BY_NAME[name]
     with fixture.config_context():
-        compute_all_layers(fixture)
-    elapsed = time.perf_counter() - start
-    assert elapsed < budget_s, (
-        f"{name} took {elapsed:.2f}s, exceeded perf budget {budget_s}s. "
-        f"4x margin over typical suggests catastrophic regression — "
-        f"profile the hot path before retuning."
-    )
+        actual = _timed(GOLDEN_MS[name], lambda: compute_all_layers(fixture))
+    assert_matches_golden(fixture, *actual)
 
 
-# ----- State-tie substrate perf budgets -----
-#
-# These substrates produce tied specified states at the system level;
-# they exercise the per-state max-min cascade. Budget is generous (4x
-# typical) to act as a smoke gate, not a regression detector.
+def test_state_tie_budget():
+    substrate = and_xor_substrate()
+    with config.override(**presets.iit4_2026, parallel=False):
+        sia = _timed(7, lambda: System(substrate, (0, 1)).sia())
+    assert sia.phi == 0.0
+    assert {spec.state for spec in sia.system_state.cause.ties} == {(1, 0), (0, 1)}
+    assert sia.system_state.cause.state == (1, 0)
+    assert sia.system_state.effect.state == (0, 1)
 
 
-@pytest.mark.perf
-def test_perf_and_xor_sia_state_tie() -> None:
-    """AND-XOR substrate has tied specified states for state (0, 1).
-
-    Exercises the per-state max-min cascade on a small substrate. Typical
-    sia() wall time is well under 1s; the 5s budget tolerates 5-10x
-    slowdown without flaking on a slow CI runner.
-    """
-    from pyphi import System
-    from test import example_substrates
-
-    substrate = example_substrates.and_xor_substrate()
-    system = System(substrate, state=(0, 1))
-    start = time.perf_counter()
-    sia = system.sia()
-    elapsed = time.perf_counter() - start
-    assert sia is not None
-    assert elapsed < 5.0, (
-        f"and_xor sia() took {elapsed:.2f}s on a 2-node substrate — "
-        f"the per-state cascade should be near-instant. Check for an "
-        f"unintended Composition-level escalation invoking CES per tie."
-    )
+def test_bbx_budget():
+    substrate = bbx_substrate()
+    with config.override(**presets.iit4_2023, parallel=False):
+        sia = _timed(226, lambda: System(substrate, (1,) * 8).sia())
+    expected = load_summary("bbx_micro")["ABCDEFGH"]
+    assert sia.phi == pytest.approx(expected, abs=1e-13)
+    assert sia.partition.num_connections_cut() == 24
 
 
-@pytest.mark.perf
-def test_perf_no_state_tie_path_unchanged() -> None:
-    """Substrates *without* state ties should pay no measurable overhead.
+@pytest.mark.parametrize(
+    "n,search,reference_ms,phi,cut",
+    [
+        (10, "EXACT", 425, 8.8641974605822e-05, 50),
+        (26, "UPPER_BOUND", 110, 3.1669616583847325e-06, 338),
+    ],
+    ids=["exact-10", "factored-26"],
+)
+def test_ring_budget(n, search, reference_ms, phi, cut):
+    """Exercise the exact DP solver and the factored specified-state search."""
+    substrate = majority_ring_substrate(n)
+    state = (1,) * n
+    with config.override(**presets.iit4_2026, mip_search=search, parallel=False):
+        sia = _timed(reference_ms, lambda: System(substrate, state).sia())
+    assert sia.system_state.cause.state == sia.system_state.effect.state == state
+    assert sia.partition.num_connections_cut() == cut
+    assert sia.phi == pytest.approx(phi, abs=1e-13)
+    assert sia.normalized_phi == pytest.approx(phi / cut, abs=1e-13)
+    if search == "UPPER_BOUND":
+        assert sia.specified_state_certified is True
 
-    The cascade primitive has a constant per-call cost; the no-tie
-    case (single-spec input) walks the cascade and resolves
-    immediately at level 1. Asserting that a typical IIT 4.0 (2026)
-    basic SIA stays under its baseline budget guards against the
-    cascade infrastructure leaking cost into the common path.
-    """
-    fixture = _FIXTURES_BY_NAME["basic_iit4_2026"]
-    start = time.perf_counter()
-    with fixture.config_context():
-        compute_all_layers(fixture)
-    elapsed = time.perf_counter() - start
-    # Tighter than the catastrophic 3s budget above; if the cascade
-    # adds even 30% overhead this trips.
-    assert elapsed < 2.0, (
-        f"basic_iit4_2026 (no-tie path) took {elapsed:.2f}s — "
-        f"cascade infrastructure may be leaking constant cost into "
-        f"the common path. Profile sia()."
-    )
+
+def test_sparse_estimate_budget():
+    ring = noisy_ring(12, seed=0)
+    with config.override(**presets.iit4_2026, parallel=False):
+        estimate = _timed(0.2, lambda: estimate_analysis(ring))
+    assert estimate.walk_capped
+    assert estimate.purview_evaluations == 170
+
+
+def test_scoped_estimate_budget():
+    ring = majority_ring_substrate(100, beta=0.0)
+    scope = CESScope.up_to_order(3)
+    with config.override(**presets.iit4_2026, mip_search="UPPER_BOUND", parallel=False):
+        estimate = _timed(
+            427, lambda: estimate_analysis(ring, compute="full", scope=scope)
+        )
+    assert not estimate.walk_capped
+    assert estimate.purview_evaluations == 27_000
+    assert estimate.specified_state_evaluations == 6_204

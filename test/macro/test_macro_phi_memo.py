@@ -260,34 +260,10 @@ def _units_record(result):
     )
 
 
-# The fast lane takes one configuration per search; the slow lane the rest.
-# ``prune=None`` is the certified prune under IIT 4.0 (2026).
-FAST_CONFIGURATIONS = {
-    ("exchangeable pair", "iit4_2023", "off"),
-    ("exchangeable pair", "iit4_2023", None),
-    ("exchangeable pair", "iit4_2026", "off"),
-    ("exchangeable pair", "iit4_2026", None),
-    ("dancing couples", "iit4_2023", "off"),
-    ("dancing couples", "iit4_2026", None),
-    ("example 1", "iit4_2026", None),
-    ("tie", "iit4_2026", None),
-    ("min", "iit4_2023", "off"),
-    ("min at grain 2", "iit4_2026", None),
-}
-CONFIGURATIONS = [
-    pytest.param(
-        name,
-        preset,
-        prune,
-        marks=() if (name, preset, prune) in FAST_CONFIGURATIONS else pytest.mark.slow,
-    )
-    for name in sorted(SEARCHES)
-    for preset in ("iit4_2023", "iit4_2026")
-    for prune in ("off", None)
-]
-
-
-@pytest.mark.parametrize(("name", "preset", "prune"), CONFIGURATIONS)
+# The default (None) uses certified pruning under IIT 4.0 (2026).
+@pytest.mark.parametrize("prune", ["off", None])
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+@pytest.mark.parametrize("name", sorted(SEARCHES))
 def test_results_identical_with_and_without_sharing(name, preset, prune, monkeypatch):
     factory, history, bounds = SEARCHES[name]
 
