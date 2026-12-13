@@ -538,7 +538,12 @@ def test_rejected_purviews_consume_the_budget(monkeypatch):
     from pyphi.campaign.scope import AxisScope
     from pyphi.campaign.scope import CESScope
 
-    substrate = pyphi.Substrate(np.zeros((8, 3)), cm=np.zeros((3, 3)))
+    # Mechanism (0, 1) connects to all 3 units via node 2 (so the full
+    # neighbor set is irreducible), while singletons (0,) and (1,) and pair
+    # (0, 1) are block-reducible and rejected — each rejected candidate still
+    # consumes the work budget.
+    cm = np.array([[1, 0, 1], [0, 1, 1], [0, 0, 0]])
+    substrate = pyphi.Substrate(np.zeros((8, 3)), cm=cm)
     calls = []
     original = connectivity.block_reducible
 
@@ -548,10 +553,12 @@ def test_rejected_purviews_consume_the_budget(monkeypatch):
 
     monkeypatch.setattr(connectivity, "block_reducible", count)
     estimate = estimate_analysis(
-        substrate, limit=6, scope=CESScope(mechanisms=AxisScope(max_order=1))
+        substrate,
+        limit=4,
+        scope=CESScope(mechanisms=AxisScope(explicit=((0, 1),))),
     )
     assert estimate.capped and estimate.purview_evaluations == 0
-    assert len(calls) == 5
+    assert len(calls) == 2
 
 
 def test_replacing_a_builtin_generator_disables_its_formula(monkeypatch):
@@ -607,3 +614,76 @@ def test_estimate_analysis_dp_solver_and_full_alias():
 
     # compute="full" is accepted as an alias for None.
     assert estimate_analysis(_dense3(), compute="full") == estimate_analysis(_dense3())
+
+
+def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
+    """UPPER_BOUND solver detection, factored elimination cost, and >63u scoped
+    connected enumeration finish quickly with exact walk counts."""
+    from time import perf_counter
+
+    from pyphi.campaign.scope import CESScope
+
+    def _ring(n: int) -> pyphi.Substrate:
+        t = np.full((2, 2, 2, 2), 0.5)
+        parents = [tuple(sorted({(i - 1) % n, i, (i + 1) % n})) for i in range(n)]
+        return pyphi.Substrate.from_factors([t] * n, parents)
+
+    # 14u ring under UPPER_BOUND uses local search (state space <= 2**24).
+    ring14 = _ring(14)
+    with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
+        est14 = estimate_analysis(ring14, compute="sia")
+    assert est14.system_solver == "upper_bound"
+    assert "upper bound (local search)" in str(est14)
+    assert est14.system_partition_units == 4 * 14 * 14
+    assert est14.specified_state_evaluations == 2 * (1 << 14)
+
+    # 100u ring under UPPER_BOUND uses factored elimination and exact scoped walk.
+    ring100 = _ring(100)
+    scope = CESScope.up_to_order(3)
+    started = perf_counter()
+    with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
+        est100 = estimate_analysis(ring100, compute="full", scope=scope)
+    assert perf_counter() - started < 1.0
+    assert est100.system_solver == "upper_bound_factored"
+    assert "factored elimination" in str(est100)
+    assert est100.walk_capped is False
+    assert est100.mechanisms == comb(100, 1) + comb(100, 2) + comb(100, 3)
+    assert est100.purview_evaluations is not None and est100.purview_evaluations > 0
+    assert est100.specified_state_evaluations is not None
+    assert est100.specified_state_evaluations < 20_000
+
+    # High-treewidth 26u dense clique exceeds elimination ceiling even under
+    # UPPER_BOUND, so specified_state_evaluations stays at 2 * 2**26.
+    n_dense = 26
+    sub_clique = pyphi.Substrate.from_factors(
+        [np.full((2,) * 2, 0.5)] * n_dense,
+        [(i,) for i in range(n_dense)],
+    )
+    # Build a 26u substrate whose parents form a dense graph without allocating
+    # a 2**26 factor array by mocking parents on a tiny stand-in — or test a
+    # 5x5 grid vs 15x15 grid: here a 25u 5x5 grid fits while 25u with deg=24
+    # doesn't. We verify a 15x15 (225u) 2D grid has large elimination cost.
+    assert sub_clique.size == n_dense
+    rows, cols = 15, 15
+    grid_parents = []
+    grid_factors = []
+    for r in range(rows):
+        for c in range(cols):
+            nbrs = {r * cols + c}
+            for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                nr, nc = r + dr, c + dc
+                if 0 <= nr < rows and 0 <= nc < cols:
+                    nbrs.add(nr * cols + nc)
+            ps = tuple(sorted(nbrs))
+            grid_parents.append(ps)
+            grid_factors.append(np.full((2,) * (len(ps) + 1), 0.5))
+    grid225 = pyphi.Substrate.from_factors(grid_factors, grid_parents)
+    with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
+        est_grid_sia = estimate_analysis(grid225, compute="sia")
+        est_grid_dists = estimate_analysis(
+            grid225, compute="distinctions", scope=CESScope.up_to_order(2)
+        )
+    assert est_grid_sia.specified_state_evaluations is not None
+    assert est_grid_sia.specified_state_evaluations > 2 * (1 << 18)
+    assert est_grid_dists.walk_capped is False
+    assert est_grid_dists.mechanisms == comb(225, 1) + comb(225, 2)

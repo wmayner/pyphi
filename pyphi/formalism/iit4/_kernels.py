@@ -199,6 +199,17 @@ class FactorTables:
                 self._cause[unit] = eff[..., self.state[unit]]
             return
 
+        if len(self.alphabet_sizes) > ra._MAX_REPERTOIRE_SUBSTRATE_SIZE:
+            directional = ra.compact_directional_unit_factors(system)
+            if directional is not None:
+                eff_tables, eff_inputs, cause_tables, cause_inputs = directional
+                for unit in self.units:
+                    self.effect_inputs[unit] = eff_inputs[unit]
+                    self.cause_inputs[unit] = cause_inputs[unit]
+                    self._effect[unit] = eff_tables[unit]
+                    self._cause[unit] = cause_tables[unit][..., self.state[unit]]
+                return
+
         nodes = system._index2node
         for unit in self.units:
             node = nodes[unit]

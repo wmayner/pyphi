@@ -314,6 +314,7 @@ class TestScopedAnalyzeAPI:
             pyphi.analyze(sub, state, compute=lambda s: s.sia(), scope=scope)
 
     def test_mcp_analyze_with_scope(self):
+        pytest.importorskip("mcp")
         from pyphi.mcp import server
 
         server._substrates.reset()
@@ -398,3 +399,56 @@ class TestPast64UnitsPartialPhiStructure:
             with pyphi.config.override(parallel=True, parallel_workers=2):
                 dists = sys_obj.distinctions(scope=sc)
         assert len(dists) == 2
+
+    def test_compact_subset_sia_and_ces_past_63_units_matches_small_oracle(self):
+        from pyphi.core.tpm.marginalization import _cause_marginal_factored
+        from pyphi.core.tpm.marginalization import cause_marginal_compact
+
+        rng = np.random.default_rng(123)
+        ks = (2, 3, 2, 2, 3)
+        parents = [(0, 1, 3), (0, 1, 2, 4), (1, 2, 3), (2, 3, 4), (0, 3, 4)]
+        factors = [
+            rng.dirichlet(np.ones(ks[u]), size=tuple(ks[p] for p in ps))
+            for u, ps in enumerate(parents)
+        ]
+        sub5 = pyphi.Substrate.from_factors(factors, parents)
+        state5 = (1, 2, 0, 1, 1)
+        subset = (0, 1, 2)
+
+        # Direct Eq. 4 parity on compact cause marginalization.
+        ref = _cause_marginal_factored(sub5.factored_tpm, state5, subset)
+        ct, ci = cause_marginal_compact(sub5.factored_tpm, state5, subset)
+        for u in subset:
+            drop = tuple(ax for ax in range(5) if ax not in ci[u])
+            assert np.allclose(
+                ct[u], np.squeeze(ref.factor(u), axis=drop), atol=1e-13, rtol=1e-13
+            )
+
+        # Embed sub5 into a 70u substrate and verify exact parity of full
+        # analyze() (SIA + CES + relations) under both background conventions
+        # and both MIP search modes.
+        pad_f = [np.array([[0.8, 0.2], [0.2, 0.8]]) for _ in range(65)]
+        pad_p = [(5 + i,) for i in range(65)]
+        sub70 = pyphi.Substrate.from_factors(factors + pad_f, parents + pad_p)
+        state70 = state5 + (0,) * 65
+        for bg_conv in ("CAUSAL_MARGINALIZATION", "CONDITION_CURRENT_STATE"):
+            for mip_mode in ("EXACT", "UPPER_BOUND"):
+                with pyphi.config.override(
+                    **pyphi.conf.presets.iit4_2026,
+                    background_conditioning=bg_conv,
+                    mip_search=mip_mode,
+                    progress_bars=False,
+                ):
+                    r5 = pyphi.analyze(sub5, state5, subset=subset)
+                    r70 = pyphi.analyze(sub70, state70, subset=subset)
+                assert abs(r5.phi - r70.phi) < 1e-12
+                assert abs(r5.big_phi - r70.big_phi) < 1e-12
+                assert len(r5.distinctions) == len(r70.distinctions)
+
+        # Indices > 63 (e.g. (65, 66, 67)) on a 70u ring match (0, 1, 2).
+        ring70, ring_state = _make_ring(70, eps=0.05)
+        with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
+            r_low = pyphi.analyze(ring70, ring_state, subset=(0, 1, 2))
+            r_high = pyphi.analyze(ring70, ring_state, subset=(65, 66, 67))
+        assert abs(r_low.phi - r_high.phi) < 1e-12
+        assert abs(r_low.big_phi - r_high.big_phi) < 1e-12

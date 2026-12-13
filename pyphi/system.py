@@ -572,7 +572,12 @@ class System(Displayable, ToPandasMixin, Serializable):
         on this instance and shared with the new one rather than re-derived.
 
         """
-        _ = self.cause_marginal
+        from pyphi.core.repertoire_algebra import _MAX_REPERTOIRE_SUBSTRATE_SIZE
+
+        if self._typed_tpm.n_nodes <= _MAX_REPERTOIRE_SUBSTRATE_SIZE:
+            _ = self.cause_marginal
+        else:
+            _ = self.proper_cause_marginal
         _ = self.effect_marginal
         new = replace(self, subset=self.node_indices, partition=partition)
         for name in (
@@ -746,22 +751,55 @@ class System(Displayable, ToPandasMixin, Serializable):
         Substrate units neither in the system nor external are marginalized
         uniformly (the noise-background convention).
         """
+        from pyphi.core.repertoire_algebra import _MAX_REPERTOIRE_SUBSTRATE_SIZE
+
         convention = self._resolved_background_conditioning()
         if convention not in self._proper_cause_marginals:
-            marginals = self.cause_marginal
-            self._proper_cause_marginals[convention] = FactoredTPM(
-                factors=[
-                    self._restrict_to_system_inputs(marginals.factor(i))
-                    for i in self.node_indices
-                ],
-                state_space=(
-                    tuple(self.substrate.state_space[i] for i in self.node_indices)
-                    if self.node_indices
-                    else None
-                ),
-                node_labels=self._unit_labels(),
-            )
+            if self._typed_tpm.n_nodes > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
+                self._proper_cause_marginals[convention] = (
+                    self._proper_cause_marginal_compact(convention)
+                )
+            else:
+                marginals = self.cause_marginal
+                self._proper_cause_marginals[convention] = FactoredTPM(
+                    factors=[
+                        self._restrict_to_system_inputs(marginals.factor(i))
+                        for i in self.node_indices
+                    ],
+                    state_space=(
+                        tuple(self.substrate.state_space[i] for i in self.node_indices)
+                        if self.node_indices
+                        else None
+                    ),
+                    node_labels=self._unit_labels(),
+                )
         return self._proper_cause_marginals[convention]
+
+    def _proper_cause_marginal_compact(self, convention: str) -> FactoredTPM:
+        """Build ``proper_cause_marginal`` via compact factors past 63 units."""
+        if convention == "CONDITION_CURRENT_STATE":
+            return self.proper_effect_marginal
+
+        from pyphi.core.tpm.marginalization import cause_marginal_compact
+
+        position = {node: slot for slot, node in enumerate(self.node_indices)}
+        compact_tables, compact_inputs = cause_marginal_compact(
+            self._typed_tpm, self.state, self.node_indices
+        )
+        tables = [compact_tables[i] for i in self.node_indices]
+        parents = [
+            tuple(position[p] for p in compact_inputs[i]) for i in self.node_indices
+        ]
+        return FactoredTPM.from_factors(
+            tables,
+            parents,
+            state_space=(
+                tuple(self.substrate.state_space[i] for i in self.node_indices)
+                if self.node_indices
+                else None
+            ),
+            node_labels=self._unit_labels(),
+        )
 
     @cached_property
     def cm(self) -> Any:

@@ -136,7 +136,7 @@ def system_intrinsic_specification(
     alphabet_sizes = system.substrate.factored_tpm.alphabet_sizes
     n_states = math.prod(int(alphabet_sizes[u]) for u in system.node_indices)
     if (
-        len(alphabet_sizes) > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE
+        len(system.node_indices) > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE
         or n_states > repertoire._MAX_FORWARD_ARRAY_ENTRIES
     ):
         factored = _upper_bound_mip.factored_system_intrinsic_specification(
@@ -932,12 +932,24 @@ def _integration_value_for_state(
     """Compute the integration value for a single specified state."""
     mechanism = purview = system.node_indices
     if satisfies_composite_measure(repertoire_distance):
-        partitioned_repertoire = cut_system.forward_repertoire(
-            direction,
-            mechanism,
-            purview,
-            specified.state,
-        ).squeeze()[specified.state]
+        if (
+            len(system.substrate.factored_tpm.alphabet_sizes)
+            > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE
+        ):
+            partitioned_repertoire = repertoire.forward_probability(
+                cut_system,
+                direction,
+                mechanism,
+                purview,
+                specified.state,
+            )
+        else:
+            partitioned_repertoire = cut_system.forward_repertoire(
+                direction,
+                mechanism,
+                purview,
+                specified.state,
+            ).squeeze()[specified.state]
     else:
         partitioned_repertoire = cut_system.repertoire(
             direction, system.node_indices, system.node_indices
@@ -1006,18 +1018,31 @@ def intrinsic_differentiation_value(
     """
     mechanism = purview = system.node_indices
 
-    unpartitioned_repertoire = repertoire.forward_repertoire(
-        system,
-        direction,
-        mechanism,
-        purview,
-    )
-    if direction == Direction.CAUSE:
-        # Eq. 11: Bayes-normalize the cause likelihoods into p←_c(s̄ | s).
-        # Divide into a fresh array — the repertoire is a shared cache entry.
-        unpartitioned_repertoire = (
-            unpartitioned_repertoire / unpartitioned_repertoire.sum()
+    if (
+        len(system.substrate.factored_tpm.alphabet_sizes)
+        > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE
+    ):
+        if direction == Direction.CAUSE:
+            unpartitioned_repertoire = repertoire.compact_cause_repertoire_bundle(
+                system, mechanism, purview
+            )[1]
+        else:
+            unpartitioned_repertoire = repertoire.compact_effect_repertoire(
+                system, mechanism, purview
+            )
+    else:
+        unpartitioned_repertoire = repertoire.forward_repertoire(
+            system,
+            direction,
+            mechanism,
+            purview,
         )
+        if direction == Direction.CAUSE:
+            # Eq. 11: Bayes-normalize the cause likelihoods into p←_c(s̄ | s).
+            # Divide into a fresh array — the repertoire is a shared cache entry.
+            unpartitioned_repertoire = (
+                unpartitioned_repertoire / unpartitioned_repertoire.sum()
+            )
 
     return measures.distribution.intrinsic_differentiation(
         unpartitioned_repertoire,
@@ -1412,13 +1437,12 @@ def sia(
     if factored_result is not None:
         return factored_result
 
-    # Full SIA evaluation below materializes full-rank node factors and
-    # repertoires (one NumPy axis per substrate unit), which hits NumPy's
-    # 64-axis limit past 63 substrate units. Fail early with the shared
-    # ``subtpm`` guard rather than deep inside ``factor(0)``.
-    n_substrate_units = len(system.substrate.factored_tpm.alphabet_sizes)
-    if n_substrate_units > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE:
-        repertoire._raise_repertoire_ndim_error(n_substrate_units)
+    # Full SIA evaluation below requires compact or full-rank arrays over the
+    # system's units; when the system itself exceeds 63 units (NumPy's 64-axis
+    # limit) without taking the factored UPPER_BOUND path above, fail early
+    # with the shared ``subtpm`` guard.
+    if len(system.node_indices) > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE:
+        repertoire._raise_repertoire_ndim_error(len(system.node_indices))
 
     if partitions is None:
         filter_func = None

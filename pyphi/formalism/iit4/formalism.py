@@ -79,7 +79,12 @@ def _evaluate_partition_iit4(
     # The kernel directly: units here are already sorted index tuples, so
     # the System methods' coercion would only cost time in this inner loop.
     if repertoire is None:
-        repertoire = ra.repertoire(system, direction, mechanism, purview)
+        repertoire = (
+            ra.compact_repertoire(system, direction, mechanism, purview)
+            if len(system.substrate.factored_tpm.alphabet_sizes)
+            > ra.MAX_REPERTOIRE_SUBSTRATE_SIZE
+            else ra.repertoire(system, direction, mechanism, purview)
+        )
 
     assert not isinstance(repertoire, (int, float)), "GID requires full repertoire"
 

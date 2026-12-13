@@ -394,11 +394,103 @@ def _effect_repertoire_inner(
 
 
 _MAX_REPERTOIRE_SUBSTRATE_SIZE = 63
+MAX_REPERTOIRE_SUBSTRATE_SIZE = _MAX_REPERTOIRE_SUBSTRATE_SIZE
 
 
 _COMPACT_FACTORS_CACHE: dict[
     int, tuple[dict[int, np.ndarray], dict[int, tuple[int, ...]]]
 ] = {}
+_COMPACT_DIR_FACTORS_CACHE: dict[
+    int,
+    tuple[
+        dict[int, np.ndarray],
+        dict[int, tuple[int, ...]],
+        dict[int, np.ndarray],
+        dict[int, tuple[int, ...]],
+    ],
+] = {}
+
+
+def _extract_compact_from_proper_tpm(
+    proper_tpm: Any,
+    node_indices: tuple[int, ...],
+    cm: Any,
+) -> tuple[dict[int, np.ndarray], dict[int, tuple[int, ...]]]:
+    """Extract per-unit ``(tables, inputs)`` in global node indices from a proper TPM."""
+    tables: dict[int, np.ndarray] = {}
+    inputs: dict[int, tuple[int, ...]] = {}
+    for slot, unit in enumerate(node_indices):
+        compact = proper_tpm.compact_factor(slot)
+        local_parents = proper_tpm.parents(slot)
+        global_parents = tuple(node_indices[p] for p in local_parents)
+        drop_axes = tuple(
+            ax
+            for ax, (parent, sz) in enumerate(
+                zip(global_parents, compact.shape[:-1], strict=True)
+            )
+            if sz == 1 or not cm[parent, unit]
+        )
+        inps = tuple(
+            parent for ax, parent in enumerate(global_parents) if ax not in drop_axes
+        )
+        arr = np.asarray(
+            compact.mean(axis=drop_axes) if drop_axes else compact,
+            dtype=np.float64,
+        )
+        arr.setflags(write=False)
+        tables[unit] = arr
+        inputs[unit] = inps
+    return tables, inputs
+
+
+def compact_directional_unit_factors(
+    cs: Any,
+) -> (
+    tuple[
+        dict[int, np.ndarray],
+        dict[int, tuple[int, ...]],
+        dict[int, np.ndarray],
+        dict[int, tuple[int, ...]],
+    ]
+    | None
+):
+    """Return ``(eff_tables, eff_inputs, cause_tables, cause_inputs)`` without
+    NumPy's 64-axis limit.
+
+    Extends :func:`compact_unit_factors` to partitioned systems and proper
+    subsets under ``CAUSAL_MARGINALIZATION`` (IIT 4.0 Eq. 4) by reading
+    ``proper_effect_marginal`` and ``proper_cause_marginal`` directly in
+    compact form and averaging out severed ``cs.cm`` edges.
+    """
+    shared = compact_unit_factors(cs)
+    if shared is not None:
+        tables, inputs = shared
+        return tables, inputs, tables, inputs
+
+    from pyphi.core.tpm.factored import FactoredTPM
+    from pyphi.system import System
+
+    typed_tpm = getattr(cs, "_typed_tpm", None)
+    if type(cs) is not System or not isinstance(typed_tpm, FactoredTPM):
+        return None
+
+    cs_id = id(cs)
+    cached = _COMPACT_DIR_FACTORS_CACHE.get(cs_id)
+    if cached is not None:
+        return cached
+
+    units = tuple(cs.node_indices)
+    cm = cs.cm
+    eff_tables, eff_inputs = _extract_compact_from_proper_tpm(
+        cs.proper_effect_marginal, units, cm
+    )
+    cause_tables, cause_inputs = _extract_compact_from_proper_tpm(
+        cs.proper_cause_marginal, units, cm
+    )
+    result = (eff_tables, eff_inputs, cause_tables, cause_inputs)
+    _COMPACT_DIR_FACTORS_CACHE[cs_id] = result
+    weakref.finalize(cs, _COMPACT_DIR_FACTORS_CACHE.pop, cs_id, None)
+    return result
 
 
 def compact_unit_factors(
@@ -504,11 +596,11 @@ def compact_cause_repertoire_bundle(
     without allocating one NumPy axis per substrate unit (so sparse substrates
     scale past NumPy's 64-axis limit).
     """
-    extracted = compact_unit_factors(cs)
+    extracted = compact_directional_unit_factors(cs)
     if extracted is None:
         _raise_repertoire_ndim_error(len(cs.substrate.factored_tpm.alphabet_sizes))
     assert extracted is not None
-    tables, inputs = extracted
+    _, _, tables, inputs = extracted
     ordered_purview = tuple(sorted(purview))
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
     p_shape = tuple(int(alphabet_sizes[u]) for u in ordered_purview)
@@ -555,11 +647,11 @@ def compact_effect_repertoire(
     purview: tuple[int, ...],
 ) -> np.ndarray:
     """Compute the effect repertoire in compact purview-only shape."""
-    extracted = compact_unit_factors(cs)
+    extracted = compact_directional_unit_factors(cs)
     if extracted is None:
         _raise_repertoire_ndim_error(len(cs.substrate.factored_tpm.alphabet_sizes))
     assert extracted is not None
-    tables, inputs = extracted
+    tables, inputs, _, _ = extracted
     ordered_purview = tuple(sorted(purview))
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
     p_shape = tuple(int(alphabet_sizes[u]) for u in ordered_purview)
@@ -579,17 +671,32 @@ def compact_effect_repertoire(
     return _freeze(np.ascontiguousarray(product, dtype=np.float64))
 
 
+def compact_repertoire(
+    cs: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+) -> np.ndarray:
+    """Compute cause or effect repertoire in compact purview-only shape."""
+    if direction == Direction.CAUSE:
+        return compact_cause_repertoire_bundle(cs, mechanism, purview)[1]
+    if direction == Direction.EFFECT:
+        return compact_effect_repertoire(cs, mechanism, purview)
+    _validate.direction(direction)
+    raise AssertionError("unreachable")
+
+
 def compact_unconstrained_forward_effect_repertoire(
     cs: Any,
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
 ) -> np.ndarray:
     """Compute unconstrained forward effect repertoire in compact purview shape."""
-    extracted = compact_unit_factors(cs)
+    extracted = compact_directional_unit_factors(cs)
     if extracted is None:
         _raise_repertoire_ndim_error(len(cs.substrate.factored_tpm.alphabet_sizes))
     assert extracted is not None
-    tables, inputs = extracted
+    tables, inputs, _, _ = extracted
     ordered_purview = tuple(sorted(purview))
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
     p_shape = tuple(int(alphabet_sizes[u]) for u in ordered_purview)
@@ -1007,6 +1114,7 @@ and 18 binary dense units finish in ~10-20 s; above this bound it raises
 instead of grinding for minutes or hours."""
 
 _MAX_FORWARD_ARRAY_ENTRIES = 2**24
+MAX_FORWARD_ARRAY_ENTRIES = _MAX_FORWARD_ARRAY_ENTRIES
 """Largest array, in entries, that a forward repertoire computation builds.
 
 Bounds the output of :func:`forward_cause_repertoire` and every intermediate
@@ -1238,6 +1346,48 @@ def _sum_out(
     ]
 
 
+def _elimination_order_with_cost(
+    scopes: Sequence[tuple[Any, ...]],
+    sizes: dict[Any, int],
+    max_entries: int,
+    *,
+    eliminate: frozenset[Any] | None = None,
+) -> tuple[list[Any], int] | None:
+    """Choose a greedy min-fill elimination order and count its total table entries.
+
+    Returns ``(order, total_entries)``, or ``None`` if any intermediate or final
+    product exceeds ``max_entries``.
+    """
+    remaining = [frozenset(scope) for scope in scopes]
+    all_m = {v for scope in remaining for v in scope if v[0] == "m"}
+    pending = sorted(all_m if eliminate is None else (all_m & eliminate))
+    order: list[Any] = []
+    total_entries = 0
+    while pending:
+        best: tuple[int, Any] | None = None
+        for variable in pending:
+            merged = frozenset().union(*(s for s in remaining if variable in s))
+            entries = math.prod(sizes[v] for v in merged)
+            if best is None or entries < best[0]:
+                best = (entries, variable)
+        assert best is not None
+        entries, variable = best
+        if entries > max_entries:
+            return None
+        total_entries += entries
+        merged = frozenset().union(*(s for s in remaining if variable in s))
+        remaining = [s for s in remaining if variable not in s] + [merged - {variable}]
+        pending.remove(variable)
+        order.append(variable)
+    final = frozenset().union(*remaining) if remaining else frozenset()
+    final_entries = math.prod(sizes[v] for v in final)
+    if final_entries > max_entries:
+        return None
+    if final:
+        total_entries += final_entries
+    return order, total_entries
+
+
 def _elimination_order(
     scopes: Sequence[tuple[Any, ...]],
     sizes: dict[Any, int],
@@ -1274,29 +1424,20 @@ def _elimination_order(
     largest product is NP-hard; this heuristic is the standard choice and
     is optimal for chains, rings and trees.
     """
-    remaining = [frozenset(scope) for scope in scopes]
-    all_m = {v for scope in remaining for v in scope if v[0] == "m"}
-    pending = sorted(all_m if eliminate is None else (all_m & eliminate))
-    order: list[Any] = []
-    while pending:
-        best: tuple[int, Any] | None = None
-        for variable in pending:
-            merged = frozenset().union(*(s for s in remaining if variable in s))
-            entries = math.prod(sizes[v] for v in merged)
-            if best is None or entries < best[0]:
-                best = (entries, variable)
-        assert best is not None
-        entries, variable = best
-        if entries > max_entries:
-            return None
-        merged = frozenset().union(*(s for s in remaining if variable in s))
-        remaining = [s for s in remaining if variable not in s] + [merged - {variable}]
-        pending.remove(variable)
-        order.append(variable)
-    final = frozenset().union(*remaining) if remaining else frozenset()
-    if math.prod(sizes[v] for v in final) > max_entries:
-        return None
-    return order
+    result = _elimination_order_with_cost(
+        scopes, sizes, max_entries, eliminate=eliminate
+    )
+    return None if result is None else result[0]
+
+
+def elimination_work_entries(
+    scopes: Sequence[tuple[Any, ...]],
+    sizes: dict[Any, int],
+    max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
+) -> int | None:
+    """Total table entries across the greedy min-fill elimination order, or ``None``."""
+    result = _elimination_order_with_cost(scopes, sizes, max_entries)
+    return None if result is None else result[1]
 
 
 def _split_purview_halves(
@@ -1816,9 +1957,9 @@ def forward_effect_probability(
         len(cs.substrate.factored_tpm.alphabet_sizes) > _MAX_REPERTOIRE_SUBSTRATE_SIZE
         and not kwargs
     ):
-        extracted = compact_unit_factors(cs)
+        extracted = compact_directional_unit_factors(cs)
         if extracted is not None:
-            tables, inputs = extracted
+            tables, inputs, _, _ = extracted
             fixed = {m: int(cs.state[m]) for m in mechanism}
             prob = 1.0
             for unit, s_u in zip(purview, purview_state, strict=True):
@@ -1840,9 +1981,9 @@ def forward_cause_probability(
     if mechanism_state is None:
         mechanism_state = _utils.state_of(mechanism, cs.state)
     if len(cs.substrate.factored_tpm.alphabet_sizes) > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
-        extracted = compact_unit_factors(cs)
+        extracted = compact_directional_unit_factors(cs)
         if extracted is not None:
-            tables, inputs = extracted
+            _, _, tables, inputs = extracted
             fixed = {u: int(s_u) for u, s_u in zip(purview, purview_state, strict=True)}
             prob = 1.0
             for unit, s_m in zip(mechanism, mechanism_state, strict=True):

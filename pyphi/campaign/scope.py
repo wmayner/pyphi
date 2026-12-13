@@ -338,6 +338,7 @@ def _enumerate_connected_subgraphs(
     *,
     secondary_adj: list[int] | None = None,
     req_mask: int = 0,
+    on_step: Any | None = None,
 ) -> list[int]:
     """Enumerate all connected induced subgraphs of ``adj`` of size in ``[lo, hi]``.
 
@@ -346,7 +347,8 @@ def _enumerate_connected_subgraphs(
     without duplicates and without touching disconnected subsets. When
     ``secondary_adj`` is given, only subgraphs also connected in
     ``secondary_adj`` are emitted; when ``req_mask`` is nonzero, only
-    supersets of ``req_mask`` are emitted.
+    supersets of ``req_mask`` are emitted. When ``on_step`` is provided, it
+    is called once per visited search node so budgeted callers can cap the walk.
     """
     m = len(adj)
     results: list[int] = []
@@ -377,6 +379,8 @@ def _enumerate_connected_subgraphs(
         closed_nbrs: int,
         higher: int,
     ) -> None:
+        if on_step is not None:
+            on_step()
         _emit_if_valid(sub_mask, sub_size)
         if sub_size == hi:
             return
@@ -437,7 +441,8 @@ def _enumerate_unpruned_combinations(
 
 
 def _connected_mechanism_adjacencies(
-    system: Any,
+    cm: Any,
+    sys_units: tuple[int, ...],
     pool: tuple[int, ...],
     req_units: tuple[int, ...],
     *,
@@ -445,8 +450,7 @@ def _connected_mechanism_adjacencies(
     need_effect: bool,
 ) -> tuple[tuple[int, ...], list[int], list[int] | None, int] | None:
     """Build primary/secondary co-neighbor bitmask graphs for ``pool``."""
-    sys_units = tuple(sorted(system.node_indices))
-    rows, unit_bits = _connectivity._cm_masks(system.cm)
+    rows, unit_bits = _connectivity._cm_masks(cm)
     sys_mask = 0
     for u in sys_units:
         sys_mask |= unit_bits[u]
@@ -515,6 +519,98 @@ def _connected_mechanism_adjacencies(
     return active_pool, primary, secondary, req_mask
 
 
+def enumerate_scoped_mechanisms_from_cm(
+    cm: Any,
+    node_indices: Iterable[int],
+    scope: CESScope,
+    *,
+    directions: Iterable[Direction] | None = None,
+    only_positive_phi: bool = True,
+    on_step: Any | None = None,
+) -> tuple[tuple[int, ...], ...]:
+    """Return mechanisms admitted by ``scope`` given a connectivity matrix.
+
+    Shared by :func:`enumerate_scoped_mechanisms` and :mod:`pyphi.cost` so
+    workload estimation and analysis evaluate the exact same connected
+    mechanism set without building a :class:`~pyphi.system.System`.
+    """
+    mech_axis = scope.mechanisms
+    sys_units = tuple(sorted(node_indices))
+    sys_set = frozenset(sys_units)
+
+    if mech_axis.explicit is not None:
+        explicit = tuple(
+            sorted(
+                (m for m in mech_axis.explicit if m and sys_set.issuperset(m)),
+                key=lambda m: (len(m), m),
+            )
+        )
+        if on_step is not None:
+            for _ in explicit:
+                on_step()
+        return explicit
+
+    within_set = None if mech_axis.within is None else frozenset(mech_axis.within)
+    pool = tuple(u for u in sys_units if within_set is None or u in within_set)
+    lo = max(1, mech_axis.min_order or 1)
+    max_ord = mech_axis.max_order
+    hi = len(pool) if max_ord is None else min(len(pool), max_ord)
+    req_units = (
+        () if mech_axis.containing is None else tuple(sorted(mech_axis.containing))
+    )
+    if lo > hi or not pool:
+        return ()
+    if req_units and (
+        not frozenset(req_units) <= frozenset(pool) or len(req_units) > hi
+    ):
+        return ()
+    if not only_positive_phi:
+        mechs = _enumerate_unpruned_combinations(pool, lo, hi, req_units)
+        if on_step is not None:
+            for _ in mechs:
+                on_step()
+        return mechs
+
+    req_dirs = tuple(Direction.both()) if directions is None else tuple(directions)
+    need_cause = Direction.CAUSE in req_dirs
+    need_effect = Direction.EFFECT in req_dirs
+    graph = (
+        _connected_mechanism_adjacencies(
+            cm,
+            sys_units,
+            pool,
+            req_units,
+            need_cause=need_cause,
+            need_effect=need_effect,
+        )
+        if (need_cause or need_effect)
+        else None
+    )
+    if graph is None:
+        return ()
+
+    active_pool, primary_adj, secondary_adj, req_mask = graph
+    masks = _enumerate_connected_subgraphs(
+        primary_adj,
+        lo,
+        hi,
+        secondary_adj=secondary_adj,
+        req_mask=req_mask,
+        on_step=on_step,
+    )
+    decoded: list[tuple[int, ...]] = []
+    for mask in masks:
+        mech: list[int] = []
+        bits_rem = mask
+        while bits_rem:
+            lsb = bits_rem & -bits_rem
+            mech.append(active_pool[lsb.bit_length() - 1])
+            bits_rem ^= lsb
+        decoded.append(tuple(mech))
+    decoded.sort(key=lambda mech: (len(mech), mech))
+    return tuple(decoded)
+
+
 def enumerate_scoped_mechanisms(
     system: Any,
     scope: CESScope,
@@ -533,60 +629,10 @@ def enumerate_scoped_mechanisms(
 
     Returns mechanisms in canonical order ``(len(m), m)``.
     """
-    mech_axis = scope.mechanisms
-    sys_units = tuple(sorted(system.node_indices))
-    sys_set = frozenset(sys_units)
-
-    if mech_axis.explicit is not None:
-        return tuple(
-            sorted(
-                (m for m in mech_axis.explicit if m and sys_set.issuperset(m)),
-                key=lambda m: (len(m), m),
-            )
-        )
-
-    within_set = None if mech_axis.within is None else frozenset(mech_axis.within)
-    pool = tuple(u for u in sys_units if within_set is None or u in within_set)
-    lo = max(1, mech_axis.min_order or 1)
-    max_ord = mech_axis.max_order
-    hi = len(pool) if max_ord is None else min(len(pool), max_ord)
-    req_units = (
-        () if mech_axis.containing is None else tuple(sorted(mech_axis.containing))
+    return enumerate_scoped_mechanisms_from_cm(
+        system.cm,
+        system.node_indices,
+        scope,
+        directions=directions,
+        only_positive_phi=only_positive_phi,
     )
-    if lo > hi or not pool:
-        return ()
-    if req_units and (
-        not frozenset(req_units) <= frozenset(pool) or len(req_units) > hi
-    ):
-        return ()
-    if not only_positive_phi:
-        return _enumerate_unpruned_combinations(pool, lo, hi, req_units)
-
-    req_dirs = tuple(Direction.both()) if directions is None else tuple(directions)
-    need_cause = Direction.CAUSE in req_dirs
-    need_effect = Direction.EFFECT in req_dirs
-    graph = (
-        _connected_mechanism_adjacencies(
-            system, pool, req_units, need_cause=need_cause, need_effect=need_effect
-        )
-        if (need_cause or need_effect)
-        else None
-    )
-    if graph is None:
-        return ()
-
-    active_pool, primary_adj, secondary_adj, req_mask = graph
-    masks = _enumerate_connected_subgraphs(
-        primary_adj, lo, hi, secondary_adj=secondary_adj, req_mask=req_mask
-    )
-    decoded: list[tuple[int, ...]] = []
-    for mask in masks:
-        mech: list[int] = []
-        bits_rem = mask
-        while bits_rem:
-            lsb = bits_rem & -bits_rem
-            mech.append(active_pool[lsb.bit_length() - 1])
-            bits_rem ^= lsb
-        decoded.append(tuple(mech))
-    decoded.sort(key=lambda mech: (len(mech), mech))
-    return tuple(decoded)

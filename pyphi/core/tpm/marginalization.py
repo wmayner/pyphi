@@ -173,6 +173,160 @@ def _cause_marginal_factored(
     return CauseMarginals(out_factors)
 
 
+def _align_and_multiply_compact(
+    factors: list[tuple[NDArray[np.float64], tuple[int, ...]]],
+    alphabet_sizes: tuple[int, ...],
+) -> tuple[NDArray[np.float64], tuple[int, ...]]:
+    """Multiply compact ``(array, var_indices)`` factors without full-ndim padding."""
+    all_vars = tuple(sorted({v for _, vs in factors for v in vs}))
+    shape = tuple(int(alphabet_sizes[v]) for v in all_vars)
+    _check_intermediate(int(np.prod(shape)) if shape else 1)
+    pos = {v: ax for ax, v in enumerate(all_vars)}
+    acc: NDArray[np.float64] = np.ones(shape, dtype=np.float64)
+    for arr, vs in factors:
+        if not vs:
+            acc = acc * float(arr)
+            continue
+        order = tuple(sorted(range(len(vs)), key=lambda i: pos[vs[i]]))
+        ordered = np.transpose(arr, order) if order != tuple(range(len(vs))) else arr
+        vs_set = frozenset(vs)
+        view_shape = tuple(
+            int(alphabet_sizes[v]) if v in vs_set else 1 for v in all_vars
+        )
+        acc = acc * ordered.reshape(view_shape)
+    return acc, all_vars
+
+
+def _compact_sum_product(
+    factors: list[tuple[NDArray[np.float64], tuple[int, ...]]],
+    keep_vars: frozenset[int],
+    alphabet_sizes: tuple[int, ...],
+) -> tuple[NDArray[np.float64], tuple[int, ...]]:
+    """Marginal of ``∏ factors`` over ``keep_vars`` via compact greedy elimination.
+
+    Rescales each intermediate product by its maximum so multiplying factors
+    across hundreds of units never underflows float64 (the positive scalar
+    cancels identically in ``weight = pr_bg / pr_bg.sum()``).
+    """
+    active: list[tuple[NDArray[np.float64], tuple[int, ...]]] = []
+    for arr, vs in factors:
+        peak = float(np.max(arr)) if arr.size else 0.0
+        if peak <= 0.0:
+            shape = tuple(int(alphabet_sizes[v]) for v in sorted(keep_vars))
+            return np.zeros(shape, dtype=np.float64), tuple(sorted(keep_vars))
+        if vs:
+            active.append((np.asarray(arr, dtype=np.float64) / peak, vs))
+
+    all_vars = {v for _, vs in active for v in vs}
+    remaining = sorted(all_vars - keep_vars)
+    while remaining:
+        best_var = -1
+        best_size = -1
+        for var in remaining:
+            merged: set[int] = set()
+            for _, vs in active:
+                if var in vs:
+                    merged.update(vs)
+            size = 1
+            for v in merged:
+                size *= int(alphabet_sizes[v])
+            if best_size < 0 or size < best_size:
+                best_var, best_size = var, size
+        _check_intermediate(best_size)
+        remaining.remove(best_var)
+        involved = [f for f in active if best_var in f[1]]
+        rest = [f for f in active if best_var not in f[1]]
+        if involved:
+            prod, prod_vars = _align_and_multiply_compact(involved, alphabet_sizes)
+            axis = prod_vars.index(best_var)
+            summed = prod.sum(axis=axis)
+            peak = float(np.max(summed)) if summed.size else 0.0
+            if peak <= 0.0:
+                shape = tuple(int(alphabet_sizes[v]) for v in sorted(keep_vars))
+                return np.zeros(shape, dtype=np.float64), tuple(sorted(keep_vars))
+            kept_vars = tuple(v for v in prod_vars if v != best_var)
+            if kept_vars:
+                rest.append((summed / peak, kept_vars))
+        active = rest
+
+    if not active:
+        shape = tuple(int(alphabet_sizes[v]) for v in sorted(keep_vars))
+        return np.ones(shape, dtype=np.float64), tuple(sorted(keep_vars))
+    out, out_vars = _align_and_multiply_compact(active, alphabet_sizes)
+    if frozenset(out_vars) != keep_vars:
+        missing = sorted(keep_vars - frozenset(out_vars))
+        extras = [
+            (np.ones(int(alphabet_sizes[v]), dtype=np.float64), (v,)) for v in missing
+        ]
+        out, out_vars = _align_and_multiply_compact(
+            [(out, out_vars), *extras], alphabet_sizes
+        )
+    return out, out_vars
+
+
+def cause_marginal_compact(
+    factored: FactoredTPM,
+    state: tuple[int, ...],
+    node_indices: tuple[int, ...],
+) -> tuple[dict[int, NDArray[np.float64]], dict[int, tuple[int, ...]]]:
+    """Compact cause factors for ``node_indices`` without NumPy's 64-axis cap.
+
+    Computes the exact IIT 4.0 Eq. 4 background-marginalized cause factor for
+    each unit ``i`` in ``node_indices`` directly over compact parent-only
+    arrays, returning ``(tables, inputs)`` where ``tables[i]`` has shape
+    ``(*(alphabet[p] for p in inputs[i]), alphabet[i])`` and ``inputs[i]``
+    contains only system parents in ascending unit order.
+    """
+    n = factored.n_nodes
+    alphabet = factored.alphabet_sizes
+    system = frozenset(node_indices)
+
+    slices: list[tuple[NDArray[np.float64], tuple[int, ...]]] = [
+        (factored.compact_factor(j)[..., state[j]], factored.parents(j))
+        for j in range(n)
+    ]
+    relevant = frozenset(
+        p for i in node_indices for p in factored.parents(i) if p not in system
+    )
+    pr_bg, bg_vars = _compact_sum_product(slices, relevant, alphabet)
+    norm = float(pr_bg.sum())
+    if norm <= 0.0:
+        raise exceptions.StateUnreachableBackwardsError(state)
+    weight = pr_bg / norm
+
+    tables: dict[int, NDArray[np.float64]] = {}
+    inputs: dict[int, tuple[int, ...]] = {}
+    for i in node_indices:
+        forward_i = factored.compact_factor(i)
+        parents_i = factored.parents(i)
+        sys_parents = tuple(p for p in parents_i if p in system)
+        bg_parents = tuple(p for p in parents_i if p not in system)
+        if not bg_parents:
+            tables[i] = np.asarray(forward_i, dtype=np.float64)
+            inputs[i] = sys_parents
+            continue
+        # Marginalize ``weight`` to just the background parents of unit ``i``
+        # before multiplying so intermediates never carry unrelated bg axes.
+        bg_parent_set = frozenset(bg_parents)
+        sum_axes = tuple(ax for ax, v in enumerate(bg_vars) if v not in bg_parent_set)
+        w_i = weight.sum(axis=sum_axes) if sum_axes else weight
+        w_vars = tuple(v for v in bg_vars if v in bg_parent_set)
+        w_pos = {v: ax for ax, v in enumerate(w_vars)}
+        # Align ``w_i`` onto the background axes of ``forward_i``.
+        if tuple(bg_parents) != w_vars:
+            perm = tuple(w_pos[p] for p in bg_parents)
+            w_i = np.transpose(w_i, perm)
+        view_shape = (
+            *(int(alphabet[p]) if p in bg_parent_set else 1 for p in parents_i),
+            1,
+        )
+        weighted = forward_i * w_i.reshape(view_shape)
+        bg_axes = tuple(ax for ax, p in enumerate(parents_i) if p in bg_parent_set)
+        tables[i] = np.asarray(weighted.sum(axis=bg_axes), dtype=np.float64)
+        inputs[i] = sys_parents
+    return tables, inputs
+
+
 def cause_marginal(
     tpm: TPM,
     state: tuple[int, ...],

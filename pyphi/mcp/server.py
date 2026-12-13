@@ -800,9 +800,13 @@ def _refuse_if_large(estimate: Any, compute: str, n_nodes: int) -> None:
     """
     # (name, count, limit, exact) — ``exact`` marks an axis whose count does
     # not depend on the counting walk, so capping never makes it a lower bound.
-    if getattr(estimate, "system_solver", None) == "dp":
+    solver = getattr(estimate, "system_solver", None)
+    if solver in ("dp", "upper_bound", "upper_bound_factored"):
+        axis_label = (
+            "system DP work units" if solver == "dp" else "upper-bound system work units"
+        )
         sia_axis = (
-            "system DP work units",
+            axis_label,
             estimate.system_partition_units,
             _SIA_DP_UNIT_LIMIT,
             True,
@@ -834,7 +838,13 @@ def _refuse_if_large(estimate: Any, compute: str, n_nodes: int) -> None:
     system_level = (
         "system partitions",
         "system DP work units",
+        "upper-bound system work units",
         "specified-state evaluations",
+    )
+    walk_capped = (
+        estimate.capped
+        if getattr(estimate, "walk_capped", None) is None
+        else estimate.walk_capped
     )
     over = [
         (axis, count, limit, exact)
@@ -844,10 +854,10 @@ def _refuse_if_large(estimate: Any, compute: str, n_nodes: int) -> None:
     if over:
         # Report the axis that overshoots its limit by the widest margin.
         axis, count, limit, exact = max(over, key=lambda item: item[1] / item[2])
-        qualifier = "" if exact or not estimate.capped else "at least "
+        qualifier = "" if exact or not walk_capped else "at least "
         estimated = f"{qualifier}{count:,} {axis} (soft limit {limit:,})"
         blames_sia = axis in system_level
-    elif estimate.capped:
+    elif walk_capped or (estimate.capped and estimate.relations_closed_form is False):
         estimated = "more work than the guard's own counting budget could measure"
         # The walk counts system partitions first, so a cap that left the
         # distinction axis uncounted was reached on the system-level axis.
@@ -885,6 +895,7 @@ def analyze(
     formalism: str | None = None,
     compute: str = "full",
     scope: dict[str, Any] | None = None,
+    mip_search: str | None = None,
     detail: str = "summary",
     confirm_large: bool = False,
     parallel: bool | list[str] | None = None,
@@ -926,6 +937,12 @@ def analyze(
         ``estimate_cost`` (e.g. ``{"mechanisms": {"max_order": 2}}``).
         Incompatible with ``compute="sia"``. With unconstrained purviews and
         exact MIPs, the resulting Φ is a certified lower bound on full Φ.
+    mip_search : str, optional
+        MIP search mode for this call (IIT 4.0 only): ``"EXACT"`` (default)
+        or ``"UPPER_BOUND"`` (certified upper-bound local search for system
+        φₛ — including factored log-space elimination on large sparse systems
+        past 24 units — and 2-block + greedy mechanism MIPs). ``None`` uses
+        the active configuration.
     detail : str
         ``"summary"`` (default: a readable card plus scalar values) or
         ``"full"`` (also embeds the complete serialized result, which can be
@@ -977,25 +994,29 @@ def analyze(
     if resolved_scope is not None and resolved_scope.is_unconstrained:
         resolved_scope = None
     state = [int(value) for value in state]
+    formalism_overrides: dict[str, Any] = (
+        dict(presets.by_name[formalism]) if formalism else {}
+    )
+    if mip_search is not None:
+        formalism_overrides["mip_search"] = mip_search
     # Parallelism never changes a result, so it is no part of what identifies
     # one; the formalism and numerics settings in force are.
-    key = (
-        "analyze",
-        handle,
-        tuple(state),
-        indices,
-        compute,
-        formalism,
-        resolved_scope,
-        pyphi.config.formalism,
-        pyphi.config.numerics,
-    )
-    ref = _results.find(key)
-    reused = ref is not None
-    if ref is None:
-        if not confirm_large:
-            overrides = presets.by_name[formalism] if formalism else {}
-            with pyphi.config.override(**overrides):
+    with pyphi.config.override(**formalism_overrides):
+        key = (
+            "analyze",
+            handle,
+            tuple(state),
+            indices,
+            compute,
+            formalism,
+            resolved_scope,
+            pyphi.config.formalism,
+            pyphi.config.numerics,
+        )
+        ref = _results.find(key)
+        reused = ref is not None
+        if ref is None:
+            if not confirm_large:
                 estimate = estimate_analysis(
                     substrate,
                     subset=indices,
@@ -1003,37 +1024,39 @@ def analyze(
                     scope=resolved_scope,
                     limit=_GUARD_COUNT_BUDGET,
                 )
-            _refuse_if_large(
-                estimate,
-                compute,
-                substrate.size if indices is None else len(indices),
-            )
+                _refuse_if_large(
+                    estimate,
+                    compute,
+                    substrate.size if indices is None else len(indices),
+                )
 
-        with pyphi.config.override(**_parallel_overrides(parallel, workers)):
-            result = pyphi.analyze(
-                substrate,
-                tuple(state),
-                subset=indices,
-                formalism=formalism,
-                compute=compute_arg,
-                scope=resolved_scope,
+            with pyphi.config.override(**_parallel_overrides(parallel, workers)):
+                result = pyphi.analyze(
+                    substrate,
+                    tuple(state),
+                    subset=indices,
+                    compute=compute_arg,
+                    scope=resolved_scope,
+                )
+            summary = _result_summary(
+                result, formalism or pyphi.config.formalism.iit.version
             )
-        summary = _result_summary(
-            result, formalism or pyphi.config.formalism.iit.version
-        )
-        summary["subset"] = None if subset is None else list(subset)
-        if resolved_scope is not None:
-            summary["scope"] = resolved_scope.summary()
-        origin = _call_text(
-            "analyze",
-            handle=handle,
-            state=state,
-            subset=None if subset is None else list(subset),
-            formalism=formalism,
-            compute=None if compute == "full" else compute,
-            scope=scope,
-        )
-        ref = _register_result(result, origin, key, substrate=handle, summary=summary)
+            summary["subset"] = None if subset is None else list(subset)
+            if resolved_scope is not None:
+                summary["scope"] = resolved_scope.summary()
+            origin = _call_text(
+                "analyze",
+                handle=handle,
+                state=state,
+                subset=None if subset is None else list(subset),
+                formalism=formalism,
+                compute=None if compute == "full" else compute,
+                scope=scope,
+                mip_search=mip_search,
+            )
+            ref = _register_result(
+                result, origin, key, substrate=handle, summary=summary
+            )
     entry = _results.entry(ref)
     result = entry.value
 
@@ -1056,6 +1079,7 @@ def estimate_cost(
     compute: str = "full",
     formalism: str | None = None,
     scope: dict[str, Any] | None = None,
+    mip_search: str | None = None,
 ) -> dict[str, Any]:
     """Count the workload of an analysis before running it.
 
@@ -1103,6 +1127,8 @@ def estimate_cost(
         purview directions. Units may be labels or indices. An unknown key
         raises an error. Example: ``{"mechanisms": {"max_order": 2,
         "containing": ["A"]}, "cause_purviews": {"within": ["A", "B"]}}``.
+    mip_search : str, optional
+        As in ``analyze`` (``"EXACT"`` or ``"UPPER_BOUND"``).
 
     Returns
     -------
@@ -1118,7 +1144,11 @@ def estimate_cost(
     compute_arg = _compute_arg(compute)
     substrate = _get_substrate(handle)
     formalism = presets.canonical(formalism)
-    overrides = presets.by_name[formalism] if formalism is not None else {}
+    overrides: dict[str, Any] = (
+        dict(presets.by_name[formalism]) if formalism is not None else {}
+    )
+    if mip_search is not None:
+        overrides["mip_search"] = mip_search
     with pyphi.config.override(**overrides):
         estimate = estimate_analysis(
             substrate,

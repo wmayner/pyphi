@@ -1107,7 +1107,12 @@ def _purview_repertoires_and_states(
                 if np.all(rep == 0):
                     return rep, None, None
     else:
-        rep = ra.repertoire(system, direction, mechanism, purview)
+        rep = (
+            ra.compact_repertoire(system, direction, mechanism, purview)
+            if len(system.substrate.factored_tpm.alphabet_sizes)
+            > ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
+            else ra.repertoire(system, direction, mechanism, purview)
+        )
         if direction == Direction.CAUSE and np.all(rep == 0):
             return rep, None, None
 

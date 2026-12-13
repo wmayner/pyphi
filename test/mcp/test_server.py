@@ -1037,3 +1037,36 @@ def test_guard_admits_dp_sia_up_to_16_and_refuses_17_while_enumerated_refuses_9(
                 srv._refuse_if_large(estimate, "sia", n)
         else:
             srv._refuse_if_large(estimate, "sia", n)
+
+
+def test_guard_admits_upper_bound_factored_and_scoped_past_63u():
+    """UPPER_BOUND factored SIA and scoped >63u runs are admitted when tractable
+    and refused when elimination or exact bounds exceed soft limits."""
+    import pyphi
+    from pyphi.campaign.scope import CESScope
+
+    n = 70
+    t = np.full((2, 2, 2, 2), 0.5)
+    parents = [tuple(sorted({(i - 1) % n, i, (i + 1) % n})) for i in range(n)]
+    ring70 = pyphi.Substrate.from_factors([t] * n, parents)
+
+    # Exact SIA on 70u is refused; UPPER_BOUND factored SIA + scoped CES is admitted.
+    with pyphi.config.override(**pyphi.iit4_2026):
+        est_exact = pyphi.estimate_analysis(ring70, compute="sia")
+    with pytest.raises(ValueError, match=r"specified-state|system partitions"):
+        srv._refuse_if_large(est_exact, "sia", n)
+
+    with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
+        est_ub = pyphi.estimate_analysis(
+            ring70, compute="full", scope=CESScope.up_to_order(2)
+        )
+    assert est_ub.system_solver == "upper_bound_factored"
+    assert est_ub.walk_capped is False
+    srv._refuse_if_large(est_ub, "full", n)
+
+    # Tool-level mip_search parameter routes cleanly through estimate_cost & analyze.
+    handle = srv.load_example("basic")["handle"]
+    cost_ub = srv.estimate_cost(handle, compute="sia", mip_search="UPPER_BOUND")
+    assert cost_ub["estimate"]["system_solver"] == "upper_bound"
+    res_ub = srv.analyze(handle, [1, 0, 0], compute="sia", mip_search="UPPER_BOUND")
+    assert res_ub["summary"]["system_phi"] >= 0.0

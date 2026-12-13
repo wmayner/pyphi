@@ -662,9 +662,19 @@ class _Evaluator:
         units = tuple(system.node_indices)
         tables = _kernels.factor_tables(system)
         self._alphabet_sizes = _system_alphabet_sizes(system)
+        use_compact = (
+            len(system.substrate.factored_tpm.alphabet_sizes)
+            > ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
+        )
         self._directions = [
             (
-                float(ra.repertoire(system, direction, units, units).squeeze()[state]),
+                float(
+                    (
+                        ra.compact_repertoire(system, direction, units, units)
+                        if use_compact
+                        else ra.repertoire(system, direction, units, units).squeeze()
+                    )[state]
+                ),
                 float(ra.forward_probability(system, direction, units, units, state)),
                 tables.severed_factors(direction, state),
             )

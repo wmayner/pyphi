@@ -525,5 +525,9 @@ def test_repertoire_computation_on_over_63_unit_substrate_fails_clearly():
         sys_obj.cause_repertoire((0,), (1,))
     with pytest.raises(ValueError, match=r"at most 63 substrate units.*subtpm"):
         sys_obj.effect_repertoire((0,), (1,))
+    # Whole-system exact SIA over >63 units still fails early with the 63-unit
+    # guard, while a <=63-unit subset uses compact Eq. 4 factors cleanly.
+    full_sys = pyphi.System(sub, (0,) * 70)
     with pytest.raises(ValueError, match=r"at most 63 substrate units.*subtpm"):
-        sys_obj.sia()
+        full_sys.sia()
+    assert sys_obj.sia().phi >= 0.0

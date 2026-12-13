@@ -130,6 +130,72 @@ def system_applicable(
     return bool(directions) and set(directions) <= set(Direction.both())
 
 
+def config_uses_upper_bound(n_units: int) -> bool:
+    """Whether the active configuration routes an ``n_units`` plain system
+    to the IIT 4.0 upper-bound system MIP solver rather than exact DP or
+    partition enumeration.
+
+    Used by :mod:`pyphi.cost` and the MCP workload guard without needing to
+    construct a :class:`~pyphi.system.System`. Shares its eligibility checks
+    with :func:`system_applicable`.
+    """
+    from pyphi.measures.distribution import composite_measures
+    from pyphi.measures.distribution import state_aware_measures
+
+    iit = config.formalism.iit
+    if not (
+        n_units >= 2
+        and iit.version.startswith("IIT_4_0")
+        and iit.mip_search == "UPPER_BOUND"
+        and _kernels.enabled()
+        and iit.system_partition_scheme == "DIRECTED_SET_PARTITION"
+        and system_partition_types.get("DIRECTED_SET_PARTITION")
+        is directed_set_partitions
+    ):
+        return False
+    name = iit.system_phi_measure
+    measure = composite_measures.get(name) or state_aware_measures.get(name)
+    partition_measure = getattr(measure, "partition_measure", None)
+    return (partition_measure or measure) is generalized_intrinsic_difference
+
+
+def estimate_factored_spec_entries(
+    substrate: Any,
+    indices: Sequence[int],
+) -> int | None:
+    """Estimate elimination table entries for factored ``s*`` on ``indices``.
+
+    Runs the same greedy min-fill elimination order as
+    :func:`factored_system_intrinsic_specification` over the substrate's
+    parent scopes restricted to ``indices``, without allocating any factor
+    arrays. Returns the total elimination table entries if the factor graph
+    fits within :data:`~pyphi.core.repertoire_algebra._MAX_FORWARD_ARRAY_ENTRIES`,
+    or ``None`` when the treewidth exceeds the limit or the active
+    specification measure is unsupported.
+    """
+    from pyphi.measures.distribution import composite_measures
+    from pyphi.measures.distribution import state_aware_measures
+
+    if not _kernels.enabled():
+        return None
+    spec_name = config.formalism.iit.specification_measure
+    spec_measure = composite_measures.get(spec_name) or state_aware_measures.get(
+        spec_name
+    )
+    spec_dist = getattr(spec_measure, "partition_measure", None)
+    if (spec_dist or spec_measure) is not generalized_intrinsic_difference:
+        return None
+
+    ftpm = substrate.factored_tpm
+    index_set = frozenset(indices)
+    alphabet = ftpm.alphabet_sizes
+    sizes: dict[Any, int] = {("m", u): int(alphabet[u]) for u in indices}
+    scopes = [
+        tuple(("m", p) for p in ftpm.parents(u) if p in index_set) for u in indices
+    ]
+    return ra.elimination_work_entries(scopes, sizes, ra.MAX_FORWARD_ARRAY_ENTRIES)
+
+
 _LN2 = math.log(2.0)
 
 DENSE_STATE_LIMIT = 2**24
@@ -329,23 +395,28 @@ class _SparseSystemEvaluator:
             elif direction == Direction.EFFECT:
                 sel = math.exp(log_prob) if math.isfinite(log_prob) else 0.0
             elif n_states <= _DENSE_CAUSE_CACHE_LIMIT:
-                sel = float(
-                    ra.repertoire(system, direction, self.units, self.units).squeeze()[
-                        state
-                    ]
+                sel_rep = (
+                    ra.compact_repertoire(system, direction, self.units, self.units)
+                    if len(tables.alphabet_sizes) > ra.MAX_REPERTOIRE_SUBSTRATE_SIZE
+                    else ra.repertoire(
+                        system, direction, self.units, self.units
+                    ).squeeze()
                 )
+                sel = float(sel_rep[state])
             else:
                 prob = math.exp(log_prob) if math.isfinite(log_prob) else 0.0
                 factored_sel = _cause_selectivity_factored(self.units, tables, prob)
-                sel = (
-                    factored_sel
-                    if factored_sel is not None
-                    else float(
-                        ra.repertoire(
+                if factored_sel is not None:
+                    sel = factored_sel
+                else:
+                    sel_rep = (
+                        ra.compact_repertoire(system, direction, self.units, self.units)
+                        if len(tables.alphabet_sizes) > ra.MAX_REPERTOIRE_SUBSTRATE_SIZE
+                        else ra.repertoire(
                             system, direction, self.units, self.units
-                        ).squeeze()[state]
+                        ).squeeze()
                     )
-                )
+                    sel = float(sel_rep[state])
             entry = (sel, log_prob, unit_tables, log_tables, unit_in_bits)
             self._dir_data.append(entry)
             self._dir_map[direction] = entry
