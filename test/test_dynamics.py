@@ -400,6 +400,37 @@ def test_state_by_state_single_precision_rows_never_sample_zero_probability(draw
     assert row[nxt] > 0
 
 
+@pytest.mark.parametrize("layout", ["state-by-state", "explicit"])
+@pytest.mark.parametrize(
+    "scale",
+    [np.finfo(float).max, np.nextafter(0.0, 1.0)],
+    ids=["largest-finite", "smallest-positive"],
+)
+def test_common_row_scale_keeps_the_seeded_sample_path(layout, scale):
+    """Equal weights stay equiprobable even when their sum would overflow."""
+    normal = np.tile([1.0, 1.0, 0.0], (3, 1))
+    weights = normal.copy()
+    weights[0] *= scale
+    original = weights.copy()
+
+    def simulate_rows(rows):
+        model = _ternary_frame(rows) if layout == "state-by-state" else rows[:, None, :]
+        return simulate(model, (0,), timesteps=256, seed=8)
+
+    with np.errstate(over="raise", invalid="raise"):
+        np.testing.assert_array_equal(simulate_rows(weights), simulate_rows(normal))
+    np.testing.assert_array_equal(weights, original)
+
+
+@pytest.mark.parametrize("draw,expected", [(0.0, 0), (0.5, 2), (1.0, 2)])
+def test_joint_sampler_skips_empty_intervals_and_trailing_zeros(draw, expected):
+    from pyphi.dynamics import _state_by_state_stepper
+
+    states = pd.Index([(0,), (1,), (2,), (3,)])
+    frame = pd.DataFrame([[1.0, 0.0, 1.0, 0.0]], index=states[:1], columns=states)
+    assert _state_by_state_stepper(frame, _FixedDraw(draw))((0,)) == (expected,)
+
+
 @pytest.mark.parametrize(
     "rows",
     [

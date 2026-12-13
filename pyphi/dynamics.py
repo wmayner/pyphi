@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import sys
+from bisect import bisect_right
 from collections.abc import Iterable
 from collections.abc import Mapping
 from itertools import repeat
@@ -69,7 +70,7 @@ def _sample_row(
     nxt = []
     for i, a in enumerate(alphabet_sizes):
         cumulative = np.cumsum(dists[i, :a])
-        j = int(np.searchsorted(cumulative, rng.random() * cumulative[-1], "right"))
+        j = bisect_right(cumulative, rng.random() * cumulative[-1])
         if j >= a:
             # Rounding placed the draw past the end: take the last value with
             # positive probability.
@@ -362,29 +363,33 @@ def _as_state(state) -> tuple[int, ...]:
     return tuple(int(x) for x in state)
 
 
-def _validate_distributions(probabilities, description: str) -> None:
-    """Raise unless every row along the last axis can be sampled from.
-
-    Each row must be finite and non-negative and have a positive total.
-    """
-    if (
-        not np.all(np.isfinite(probabilities))
-        or np.any(probabilities < 0)
-        or np.any(probabilities.sum(axis=-1) <= 0)
-    ):
+def _sampling_weights(probabilities: np.ndarray, description: str) -> np.ndarray:
+    """Validate the last axis and rescale only rows at risk of overflow or underflow."""
+    peak = probabilities.max(axis=-1, keepdims=True, initial=0.0)
+    if np.any(probabilities < 0) or not np.all(np.isfinite(peak)) or np.any(peak <= 0):
         raise ValueError(
             f"every {description} must be a finite, non-negative vector "
             "with a positive total"
         )
 
+    # Leave room to sum the row and multiply by a 53-bit uniform draw.
+    # Normal inputs keep the exact same cumulative sums and draw sequence.
+    limits = np.finfo(float)
+    extreme = (peak < limits.tiny * 2**53) | (
+        peak > limits.max / (2 * probabilities.shape[-1])
+    )
+    if not np.any(extreme):
+        return probabilities
+    with np.errstate(under="ignore"):
+        return probabilities / np.where(extreme, peak, 1.0)
+
 
 def _state_by_state_stepper(tpm, rng):
     """Build a one-step sampler for a state-by-state DataFrame.
 
-    Precomputes the per-row cumulative distribution once, so each step samples
-    the next state in ``O(log K)`` via inverse-CDF (``numpy.searchsorted``)
-    rather than re-normalizing and drawing per call. Samples the full joint
-    next state, so correlations between units at ``t+1`` are preserved.
+    Precompute cumulative probabilities for each row. A binary search
+    samples the full joint next state in ``O(log K)`` per step, preserving
+    correlations between units at ``t+1``.
 
     The uniform draw is scaled by the row's total, so a row is sampled in
     proportion to its entries whatever its total (a row normalized in single
@@ -398,20 +403,24 @@ def _state_by_state_stepper(tpm, rng):
     ValueError
         If a row has a negative or non-finite entry, or a total of zero.
     """
-    probabilities = np.asarray(tpm.to_numpy(), dtype=float)
-    _validate_distributions(probabilities, "row of a state-by-state TPM")
+    probabilities = _sampling_weights(
+        np.asarray(tpm.to_numpy(), dtype=float), "row of a state-by-state TPM"
+    )
     cumulative = probabilities.cumsum(axis=1)
-    totals = cumulative[:, -1]
     labels = list(tpm.columns)
-    row_of = {label: i for i, label in enumerate(tpm.index)}
-    n_columns = probabilities.shape[1]
-    # Index of the last column with positive probability in each row.
-    last_positive = n_columns - 1 - np.argmax(probabilities[:, ::-1] > 0, axis=1)
+    last_positive = (
+        probabilities.shape[1] - 1 - np.argmax(probabilities[:, ::-1] > 0, axis=1)
+    )
+    rows = {
+        label: (row, float(row[-1]), int(last))
+        for label, row, last in zip(tpm.index, cumulative, last_positive, strict=True)
+    }
 
     def step(state):
-        i = row_of[state]
-        j = int(np.searchsorted(cumulative[i], rng.random() * totals[i], side="right"))
-        return labels[min(j, int(last_positive[i]))]
+        row, total, last = rows[state]
+        # The right insertion point skips zero-mass intervals. Exclude
+        # the final positive column so it is the fallback on rounding.
+        return labels[bisect_right(row, rng.random() * total, 0, last)]
 
     return step
 
@@ -456,13 +465,19 @@ def _explicit_alphabet_stepper(tpm, alphabet_sizes, rng):
         If a unit's next-state distribution has a negative or non-finite
         entry, or a total of zero.
     """
+    weights = tpm
     for i, a in enumerate(alphabet_sizes):
-        _validate_distributions(
-            tpm[..., i, :a], "next-state distribution of an explicit-alphabet TPM"
+        rows = tpm[..., i, :a]
+        checked = _sampling_weights(
+            rows, "next-state distribution of an explicit-alphabet TPM"
         )
+        if checked is not rows:
+            if weights is tpm:
+                weights = tpm.copy()
+            weights[..., i, :a] = checked
 
     def step(state):
-        return _sample_row(tpm[tuple(state)], alphabet_sizes, rng)
+        return _sample_row(weights[tuple(state)], alphabet_sizes, rng)
 
     return step
 
