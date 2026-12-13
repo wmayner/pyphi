@@ -508,3 +508,30 @@ def test_every_subset_row_matches_a_direct_analysis(name, kwargs, state, compute
             if name != "IIT_3_0":
                 assert row["big_phi"] == approx(analysis.big_phi)
                 assert row["sum_phi_r"] == approx(ces.sum_phi_relations)
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_explicit_index_states_remain_positional_in_sweeps_and_campaigns(
+    index, tmp_path
+):
+    import numpy as np
+
+    import pyphi
+    from pyphi import campaign
+    from test.campaign.helpers import _run_all
+
+    sub = pyphi.Substrate(np.array([[0.2], [0.65]]), state_space=(1, 2))
+    state = sub.state_from_indices((index,))
+    with config.override(**presets.iit4_2026, progress_bars=False, parallel=False):
+        direct = pyphi.analyze(sub, state, compute="sia")
+        assert list(sweep(sub, states=state).df.state) == [(index,)]
+        many = sweep(sub, states=iter([state, state, (index + 1,)]))
+        assert list(many.df.state) == [(index,)] * 3
+        assert all(r == direct for r in many.results)
+
+        directory = tmp_path / "plan"
+        campaign.prepare(sub, states=[state], directory=directory, jobs=1)
+        _run_all(directory)
+        collected = campaign.collect(directory)
+        assert list(collected.df.state) == [(index,)]
+        assert collected.results[0] == direct

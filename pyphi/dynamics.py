@@ -42,6 +42,26 @@ def _coerce_clamp_for_substrate(substrate: Any, clamp: Mapping) -> dict[int, int
     return substrate._fixed_indices(clamp)
 
 
+def _state_sequence(state):
+    """Materialize iterable inputs while preserving explicitly indexed tuples."""
+    return state if isinstance(state, tuple) else tuple(state)
+
+
+def _state_type(substrate):
+    """Preserve positional meaning when returning a state to the same substrate."""
+    if substrate is not None:
+        for labels in substrate.state_space:
+            # Standard integer alphabets and text labels already accept
+            # positional tuples. Preserve their ordinary tuple outputs.
+            if all(isinstance(label, str) for label in labels):
+                continue
+            if any(i != label for i, label in enumerate(labels)):
+                from .substrate import _StateIndices
+
+                return _StateIndices
+    return tuple
+
+
 def _sample_row(
     dists: np.ndarray, alphabet_sizes: tuple[int, ...], rng
 ) -> tuple[int, ...]:
@@ -205,10 +225,11 @@ def simulate(
 
     Parameters
     ----------
-    tpm : pandas.DataFrame or numpy.ndarray
-        A state-by-state DataFrame (rows indexed by state tuples), a
-        state-by-node multidimensional binary TPM, or an explicit-alphabet
-        TPM of shape ``(*alphabet_sizes, n_units, max_alphabet)`` (as
+    tpm : Substrate, FactoredTPM, pandas.DataFrame or numpy.ndarray
+        A substrate, its factored TPM, a state-by-state DataFrame (rows
+        indexed by state tuples), a state-by-node multidimensional binary
+        TPM, or an explicit-alphabet TPM of shape
+        ``(*alphabet_sizes, n_units, max_alphabet)`` (as
         produced by :meth:`~pyphi.substrate.Substrate.joint_tpm`).
     initial_state : Iterable[int], optional
         The starting state: a tuple, a list, or a one-dimensional array. If
@@ -236,6 +257,8 @@ def simulate(
     -------
     list[tuple[int, ...]]
         The trajectory of states, starting with the (clamped) initial state.
+        With a substrate, the positional tuples can be passed directly to
+        ``analyze_trajectory``, including when state labels are integers.
 
     Raises
     ------
@@ -265,14 +288,12 @@ def simulate(
         elif substrate is not None:
             from .substrate import _coerce_state_to_indices
 
-            state_seq = tuple(initial_state)
+            state_seq = _state_sequence(initial_state)
             if len(state_seq) != N:
                 raise ValueError(
                     "initial_state must have length equal to the number of units"
                 )
-            initial_state = tuple(
-                _coerce_state_to_indices(state_seq, substrate.state_space)
-            )
+            initial_state = _coerce_state_to_indices(state_seq, substrate.state_space)
     elif _is_dataframe(tpm):
         df: Any = tpm
         N = len(df.index[0])
@@ -328,10 +349,11 @@ def simulate(
     else:
         clamps = iter(clamp)
 
+    state_type = _state_type(substrate)
     states: list[tuple[int, ...]] = []
     for current_clamp in clamps:
         state = step(states[-1]) if states else initial_state
-        states.append(apply_clamp(current_clamp, state))
+        states.append(state_type(apply_clamp(current_clamp, state)))
     return states
 
 
@@ -474,8 +496,9 @@ def most_probable_next_state(tpm, state):
     if substrate is not None:
         from .substrate import _coerce_state_to_indices
 
-        state = tuple(_coerce_state_to_indices(tuple(state), substrate.state_space))
-    return _deterministic_stepper(tpm)(state)
+        state = _coerce_state_to_indices(_state_sequence(state), substrate.state_space)
+    next_state = _deterministic_stepper(tpm)(state)
+    return _state_type(substrate)(next_state)
 
 
 def settle(tpm, initial_state, *, clamp=None, max_steps=None):
@@ -516,20 +539,21 @@ def settle(tpm, initial_state, *, clamp=None, max_steps=None):
         clamp = {}
     substrate, _ = _unwrap_factored(tpm)
     n_units = number_of_units(tpm)
-    start = tuple(initial_state)
+    start = _state_sequence(initial_state)
     if len(start) != n_units:
         raise ValueError("initial_state must have length equal to the number of units")
     if substrate is not None:
         from .substrate import _coerce_state_to_indices
 
-        start = tuple(_coerce_state_to_indices(start, substrate.state_space))
+        start = _coerce_state_to_indices(start, substrate.state_space)
         clamp = _coerce_clamp_for_substrate(substrate, clamp)
     step = _deterministic_stepper(tpm)
-    state = apply_clamp(clamp, start)
+    state_type = _state_type(substrate)
+    state = state_type(apply_clamp(clamp, start))
     trajectory = [state]
     seen = {state}
     while True:
-        nxt = apply_clamp(clamp, step(state))
+        nxt = state_type(apply_clamp(clamp, step(state)))
         if nxt == state:
             return trajectory
         if nxt in seen:

@@ -1102,7 +1102,10 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         Delegates to :func:`pyphi.dynamics.simulate`, sampling each step in
         ``O(N)`` from the factored TPM without materializing the joint TPM.
         ``initial_state`` and ``clamp`` accept unit labels and state labels;
-        returned states are positional index tuples.
+        returned states are positional index tuples. They can be passed
+        directly to ``analyze_trajectory`` and ``sweep``. If you convert them
+        to plain tuples or lists, use ``state_from_indices`` to restore their
+        meaning when state labels are integers.
         """
         from pyphi.dynamics import simulate
 

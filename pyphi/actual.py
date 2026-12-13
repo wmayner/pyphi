@@ -43,6 +43,8 @@ from .models import fmt
 from .models.partitions import DirectedBipartition
 from .serializable import Serializable
 from .substrate import Substrate
+from .substrate import _coerce_state_to_indices
+from .substrate import _StateIndices
 from .system import System
 
 if TYPE_CHECKING:
@@ -186,6 +188,10 @@ class TransitionSystem(Serializable):
         alphabet_sizes = self.substrate.factored_tpm.alphabet_sizes
         validate.node_states(self.before_state, alphabet_sizes)
         validate.node_states(self.after_state, alphabet_sizes)
+        # A directional view takes positional states, including when decoded.
+        # System interprets an untagged tuple as labels.
+        object.__setattr__(self, "before_state", _StateIndices(self.before_state))
+        object.__setattr__(self, "after_state", _StateIndices(self.after_state))
         coerce = self.substrate.node_labels.coerce_to_indices
         object.__setattr__(self, "cause_indices", coerce(self.cause_indices))
         object.__setattr__(self, "effect_indices", coerce(self.effect_indices))
@@ -499,15 +505,9 @@ class Transition(Serializable):
     noise_background: bool = False
 
     def __post_init__(self) -> None:
-        from .substrate import _coerce_state_to_indices
-
         unpartitioned = self.partition is None
-        before = tuple(
-            _coerce_state_to_indices(self.before_state, self.substrate.state_space)
-        )
-        after = tuple(
-            _coerce_state_to_indices(self.after_state, self.substrate.state_space)
-        )
+        before = _coerce_state_to_indices(self.before_state, self.substrate.state_space)
+        after = _coerce_state_to_indices(self.after_state, self.substrate.state_space)
         object.__setattr__(self, "before_state", before)
         object.__setattr__(self, "after_state", after)
         coerce = self.substrate.node_labels.coerce_to_indices
@@ -1118,6 +1118,8 @@ def transitions(substrate, before_state, after_state):
         If ``p(after_state | before_state) = 0`` under the substrate
         dynamics (Albantakis et al. 2019, Realization).
     """
+    before_state = _coerce_state_to_indices(before_state, substrate.state_space)
+    after_state = _coerce_state_to_indices(after_state, substrate.state_space)
     validate.transition_states(substrate, before_state, after_state)
 
     def _generate():
@@ -1149,7 +1151,6 @@ def nexus(substrate, before_state, after_state, direction=Direction.BIDIRECTIONA
         dynamics.
     """
     validate.is_substrate(substrate)
-    validate.transition_states(substrate, before_state, after_state)
 
     sias = (
         sia(transition, direction)
@@ -1169,9 +1170,6 @@ def causal_nexus(
         If the observed state pair is impossible under the substrate
         dynamics.
     """
-    validate.is_substrate(substrate)
-    validate.transition_states(substrate, before_state, after_state)
-
     log.info("Calculating causal nexus...")
     result = nexus(substrate, before_state, after_state, direction)
     if result:
@@ -1251,6 +1249,9 @@ def events(
         ``next_state``) is impossible under the substrate dynamics.
     """
     nodes = substrate.node_indices if subset is None else subset
+    previous_state = _coerce_state_to_indices(previous_state, substrate.state_space)
+    current_state = _coerce_state_to_indices(current_state, substrate.state_space)
+    next_state = _coerce_state_to_indices(next_state, substrate.state_space)
     validate.transition_states(substrate, previous_state, current_state)
     validate.transition_states(substrate, current_state, next_state)
     actual_causes = _actual_causes(

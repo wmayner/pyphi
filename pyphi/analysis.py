@@ -570,8 +570,9 @@ def analyze_trajectory(
         The substrate shared by every time step.
     states : iterable of sequences
         One full state per time step, using the same state labels as System.
-        For simulations returning indices on integer-labelled substrates,
-        pass ``(substrate.state_from_indices(s) for s in path)``.
+        States from ``substrate.simulate(...)`` can be passed directly.
+        For plain positional tuples on integer-labelled substrates, pass
+        ``(substrate.state_from_indices(s) for s in path)``.
     subset : sequence, optional
         Unit indices or names of the candidate system. Defaults to all units.
     formalism : optional

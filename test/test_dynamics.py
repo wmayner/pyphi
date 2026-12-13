@@ -466,6 +466,7 @@ def test_dynamics_accepts_substrate_and_factored_tpm():
     assert simulate(sub, (1, 0, 0), timesteps=25, seed=11) == expected
     assert simulate(sub.tpm, (1, 0, 0), timesteps=25, seed=11) == expected
     assert sub.simulate((1, 0, 0), timesteps=25, seed=11) == expected
+    assert type(sub.simulate((1, 0, 0), timesteps=1)[0]) is tuple
 
     # Custom state labels and label-keyed clamps on a Substrate.
     labeled = pyphi.Substrate(
@@ -479,7 +480,36 @@ def test_dynamics_accepts_substrate_and_factored_tpm():
         (1, 1),
         (1, 1),
     ]
+    assert type(labeled.simulate(("off", "off"), timesteps=1)[0]) is tuple
     assert most_probable_next_state(labeled, ("on", "off")) == (0, 1)
     assert settle(labeled, ("off", "off"), clamp={"A": "on"}) == [(1, 0), (1, 1)]
     assert mean_dynamics(labeled, repetitions=2, timesteps=3, seed=0).shape == (3, 2)
     assert number_of_units(labeled) == 2 and number_of_units(labeled.tpm) == 2
+
+
+@pytest.mark.parametrize("index", [0, 1])
+def test_explicit_index_states_keep_their_positions_in_dynamics(index):
+    sub = pyphi.Substrate(np.array([[0.0], [1.0]]), state_space=(1, 2))
+    state = sub.state_from_indices((index,))
+    for initial in (state, (index + 1,)):
+        path = sub.simulate(initial, timesteps=2, seed=1)
+        assert path == [(index,), (index,)]
+        step = most_probable_next_state(sub, initial)
+        settled = settle(sub, initial)
+        assert step == (index,)
+        assert settled == [(index,)]
+        for generated in (*path, step, *settled):
+            assert pyphi.System(sub, generated).state == (index,)
+
+
+def test_trajectory_from_integer_labels_round_trips_through_analysis():
+    from pyphi.conf import presets
+
+    sub = pyphi.Substrate(np.array([[1.0], [0.0]]), state_space=(1, 0))
+    path = sub.simulate((1,), timesteps=4, seed=1)
+    expected = [(0,), (1,), (0,), (1,)]
+    assert path == expected
+    with pyphi.config.override(**presets.iit4_2026, progress_bars=False, parallel=False):
+        trajectory = pyphi.analyze_trajectory(sub, path, compute="sia")
+        assert list(trajectory.states) == expected
+        assert list(pyphi.sweep(sub, states=path).df.state) == expected

@@ -1366,6 +1366,7 @@ def _register_system() -> None:
 
 def _register_transition() -> None:
     from pyphi.actual import Transition
+    from pyphi.substrate import _StateIndices
 
     _ENCODERS[Transition] = lambda t: schema.TransitionSchema(
         substrate=to_schema(t.substrate),
@@ -1378,8 +1379,8 @@ def _register_transition() -> None:
     )
     _DECODERS[schema.TransitionSchema] = lambda t: Transition(
         substrate=from_schema(t.substrate),
-        before_state=tuple(t.before_state),
-        after_state=tuple(t.after_state),
+        before_state=_StateIndices(t.before_state),
+        after_state=_StateIndices(t.after_state),
         cause_indices=tuple(t.cause_indices),
         effect_indices=tuple(t.effect_indices),
         partition=from_schema(t.partition),

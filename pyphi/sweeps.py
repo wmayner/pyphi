@@ -45,6 +45,7 @@ from pyphi.models.ces import CauseEffectStructure
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
 from pyphi.substrate import _coerce_state_to_indices
+from pyphi.substrate import _StateIndices
 from pyphi.system import System
 
 # A dynamically-unreachable state has no defined cause/effect repertoire, so its
@@ -171,6 +172,10 @@ def _explicit_axis(values: Any, axis: str) -> list[tuple[Any, ...]]:
     as ``analyze(subset=...)`` reads it; anything else is an iterable of
     entries, such as the rows of a 2-D array.
     """
+    # Coercion to a plain tuple would reinterpret these positions as
+    # labels before the per-substrate state space is available.
+    if axis == "states" and isinstance(values, _StateIndices):
+        return [values]
     values = list(values)
     if values and not any(_is_entry(x) for x in values):
         values = [values]
@@ -189,7 +194,9 @@ def _explicit_axis(values: Any, axis: str) -> list[tuple[Any, ...]]:
             )
     # Numpy scalars become Python scalars, so entries serialize to JSON.
     return [
-        tuple(x.item() if isinstance(x, np.generic) else x for x in entry)
+        entry
+        if axis == "states" and isinstance(entry, _StateIndices)
+        else tuple(x.item() if isinstance(x, np.generic) else x for x in entry)
         for entry in values
     ]
 
@@ -555,7 +562,9 @@ def sweep(
         A state tuple, an iterable of states (such as the rows of a 2-D
         array or an iterator), or ``"all"``. Explicit states apply to every
         substrate; ``"all"`` enumerates per substrate. The ``state`` column
-        holds each state as unit-state indices. A state given more than once
+        holds each state as unit-state indices. Use
+        :meth:`Substrate.state_from_indices` for positional inputs when
+        labels are integers. A state given more than once
         gives one row each time, so states sampled with replacement can be
         averaged over the rows.
     subsets
