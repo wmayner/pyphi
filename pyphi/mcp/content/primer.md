@@ -38,15 +38,18 @@ reference.
 - `describe_substrate(handle)` — inspect a substrate: units, connectivity, its
   TPM as state-by-node rows (up to 256 states), and the PyPhi version serving
   it.
-- `analyze(handle, state, subset?, formalism?, compute?, detail?,
-  confirm_large?, parallel?, workers?)` — the workhorse. Returns a readable
-  card, scalar values, and a `result_ref`. `subset` names the candidate
-  system (indices or labels); the rest of the substrate is background.
+- `analyze(handle, state, subset?, formalism?, compute?, scope?, mip_search?,
+  detail?, confirm_large?, parallel?, workers?)` — the workhorse. Returns a
+  readable card, scalar values, and a `result_ref`. `subset` names the
+  candidate system (indices or labels); the rest of the substrate is
+  background. `scope` restricts candidate mechanisms/purviews (e.g.
+  `{"mechanisms": {"max_order": 2}}`), `mip_search="UPPER_BOUND"` opts into
+  certified upper-bound MIP search on large IIT 4.0 systems, and
   `parallel=true` runs that call on multiple cores; see
-  `get_iit_reference("parallelization")`.
-- `estimate_cost(handle, subset?, compute?, formalism?, scope?)` — count the
-  work an `analyze` call would do, without computing any φ. `analyze` refuses
-  a run whose count is too large unless you pass `confirm_large=true`.
+  `get_iit_reference("parallelization")` and `get_iit_reference("performance")`.
+- `estimate_cost(handle, subset?, compute?, formalism?, scope?, mip_search?)` —
+  count the work an `analyze` call would do, without computing any φ. `analyze`
+  refuses a run whose count is too large unless you pass `confirm_large=true`.
 - `configure_parallel(enable?, levels?, workers?, reset?)` — read or
   persistently set the server's parallelization configuration.
 - `inspect(result_ref, path?)` — with no path, the result's summary and the
@@ -94,10 +97,11 @@ into a project's notes or scripts propagates into every later answer.
   (what is computed), `infrastructure` (parallelism, caching, progress), and
   `numerics` (precision). Read `get_iit_reference("configuration")` before
   changing options in a script.
-- **To use multiple cores**, read `get_iit_reference("parallelization")` first
-  — the global `parallel` flag alone does nothing; each level of the
-  computation must also be enabled, and the tools' `parallel` controls handle
-  this for you.
+- **To use multiple cores**, setting `pyphi.config.parallel = True` enables the
+  five recommended parallel levels and batch workflows uniformly (workers
+  automatically disable nested parallelism); read
+  `get_iit_reference("parallelization")` for per-level thresholds and the
+  tools' `parallel` controls.
 - **Expensive runs can hang the machine, and PyPhi has no built-in
   checkpointing** — a run that hangs or is killed loses everything in progress.
   Exact Φ for all distinctions is practical to about 10–12 units depending on

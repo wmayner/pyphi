@@ -31,10 +31,40 @@ calibrated to seconds, so a `compute="sia"` estimate reports counts but no
 time, and a `"full"` estimate is a lower bound. Compare axes by their counts:
 the system-partition count grows fastest with the number of units.
 
-Besides the caching and checkpointing covered here, the other lever for
-expensive work is running on multiple cores. That has its own topic and its
-own pitfalls — in particular, the global `parallel` flag alone does nothing —
-so read `get_iit_reference("parallelization")` before reaching for it.
+Besides the caching and checkpointing covered here, the other levers for
+expensive work are running on multiple cores (`pyphi.config.parallel = True`;
+see `get_iit_reference("parallelization")`) and scoping or upper-bounding large
+IIT 4.0 systems (below).
+
+## Scaling past exact limits
+
+Three opt-in tools scale well beyond the default exact ceilings while keeping
+explicit formal guarantees:
+
+- **`mip_search="UPPER_BOUND"` (IIT 4.0 only):** sensitivity-guided local search
+  for system φₛ plus 2-block Dinkelbach + greedy multi-block mechanism MIPs up
+  to 16 units per side. Every selected partition is re-evaluated through the
+  exact reference evaluator, so normalized φ is a certified upper bound (with
+  `partition_margin=None`). Reaches **18u dense** / **24u sparse** with dense
+  exact $s^*$, and switches automatically to log-space factored elimination past
+  $2^{24}$ states to reach **64u `8×8` square grids and 100–200+ sparse rings
+  and strips** (recording `sia.specified_state_certified`). Available via
+  `with pyphi.config.override(mip_search="UPPER_BOUND"):` or the MCP
+  `analyze(..., mip_search="UPPER_BOUND")` / `estimate_cost(..., mip_search="UPPER_BOUND")`
+  parameters.
+- **Scoped partial Φ-structures (`pyphi.CESScope.up_to_order(k)`):** pass
+  `scope=` to `pyphi.analyze`, `System.ces`, `System.distinctions`, or the MCP
+  `analyze` tool. Enumerates only connected candidate mechanisms and uses
+  compact purview-only local repertoires past NumPy's 64-axis cap. With
+  unconstrained purviews and exact MIPs, the resulting Φ is a certified lower
+  bound on full Φ, reaching **200u rings / 204u strips** with `analyze()` and
+  **225–400u `15×15`–`20×20` 2D grids** with
+  `System(sub, state).distinctions(scope=..., congruent=False)` +
+  `AnalyticalRelations`.
+- **Small subsets inside >63-unit sparse substrates:** passing `subset=` with
+  `<= 63` units on a `>63`-unit sparse `FactoredTPM` runs exact Eq. 4 causal
+  marginalization directly over compact factors — no manual `subtpm()` call
+  required.
 
 ## Caching
 

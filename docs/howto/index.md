@@ -5,6 +5,7 @@ I want to…
 - analyze my own network: {doc}`build-substrate`
 - understand what a result means: {doc}`read-result`
 - know whether a run will finish: {doc}`estimate-cost`
+- scale past exact limits (upper bounds, scoped $\Phi$, >63u substrates): {doc}`large-systems`
 - compute over every state: {doc}`sweep`
 - save, export, or plot a result: {doc}`save-load`, {doc}`export`, {doc}`visualize`
 - reproduce a published number: {doc}`../tutorials/worked-example` and
@@ -39,6 +40,7 @@ visualize
 :maxdepth: 1
 :caption: Scale up
 
+large-systems
 parallel
 cache
 chtc

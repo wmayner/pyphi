@@ -667,8 +667,8 @@ complexity class. The base is fixed by the formalism.
 - **Keep `ANALYTICAL` relations** unless you need the individual relations of
   a structure small enough to enumerate. The closed forms give the relation
   count and summed φ without the $2^D$ enumeration.
-- **Compute only what the question needs.** `compute="sia"` reaches ten
-  units; the full structure reaches about eight.
+- **Compute only what the question needs.** Exact `compute="sia"` reaches 18
+  units (fast DP kernel up to 20); the full structure reaches 7–9 units.
 - **Parallelize** (`pyphi.config.parallel = True`) and keep **repertoire caching** on
   (the default).
 - **For IIT 4.0 past the exact ceiling, opt into `mip_search="UPPER_BOUND"`**
@@ -681,8 +681,15 @@ complexity class. The base is fixed by the formalism.
   rigorous upper bound on the exact MIP (with `partition_margin=None`). Above
   $2^{24}$ states, sparse systems switch automatically to factored log-space
   elimination (exact top-2 max-sum on cause, best-first A\* with Larissa's
-  optimality certificate on effect), reaching **60–100+ sparse units** and
-  recording whether $s^*$ was certified exact on `sia.specified_state_certified`.
+  optimality certificate on effect), reaching **64-unit `8×8` square grids and
+  100–200+ unit sparse rings and strips** and recording whether $s^*$ was
+  certified exact on `sia.specified_state_certified`.
+- **Use `CESScope` for large sparse $\Phi$-structures.** Passing
+  `scope=pyphi.CESScope.up_to_order(k)` to `pyphi.analyze` or
+  `System.distinctions` enumerates only connected candidate mechanisms and
+  evaluates compact purview-only repertoires past NumPy's 64-axis cap, giving
+  certified lower bounds on $\Phi$ up to 200–400 sparse units (see
+  {doc}`/howto/large-systems`).
 - **For IIT 3.0, use cut-one** when an upper bound on Φ suffices; its advantage
   over the full sweep grows with $n$. No-new-concepts only helps on sparse systems.
 

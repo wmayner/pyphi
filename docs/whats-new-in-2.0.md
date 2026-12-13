@@ -43,10 +43,10 @@ $k$-ary units, compact `FactoredTPM`, landscapes, posteriors, upper bounds, and 
 One-call `pyphi.analyze`, frozen results, five plot views, and `pyphi-mcp`.
 :::
 
-:::{grid-item-card} Exact speedups
+:::{grid-item-card} Exact speedups & scale
 :link: whats-new-exact-searches
 :link-type: ref
-Up to 1,040× faster at 7 units; exact SIA reaches 16u in 20 s and 18u (8Q cuts) in 4.5 min.
+Up to 1,040× faster exact searches (18u SIA in 4.5 min); opt-in `UPPER_BOUND` and `CESScope` reach 100–400 sparse units.
 :::
 ::::
 
@@ -111,6 +111,23 @@ from pyphi.matching import PerceptualSystem, exact_matching
 # PerceptualSystem.exact_matching(environment, k=...) computes the
 # exact expected differentiation gap over all stimulus sequences of
 # length k, with no Monte Carlo sampling error.
+```
+:::
+
+:::{tab-item} Large systems
+```python
+import pyphi
+
+# Scoped exact partial Φ-structure (certified lower bound on Φ) +
+# opt-in certified upper-bound system MIP search on sparse 100+ unit nets
+with pyphi.config.override(mip_search="UPPER_BOUND"):
+    res = pyphi.analyze(
+        large_ring, state, scope=pyphi.CESScope.up_to_order(2)
+    )
+
+res.phi                           # certified upper bound on φₛ
+res.sia.specified_state_certified # True when factored s* is proved exact
+res.big_phi                       # certified lower bound on Φ (exact MIPs)
 ```
 :::
 
@@ -299,12 +316,48 @@ state-count limit with an array-size guard. Implemented in
 `pyphi.core.repertoire_algebra`.
 ::::
 
-::::{dropdown} Compact parent-only `FactoredTPM` — 157× lookups, 100-unit storage
+::::{dropdown} Certified upper-bound MIP search (`mip_search="UPPER_BOUND"`) — 18u dense, 100–200u sparse
+Opting into `config.formalism.iit.mip_search = "UPPER_BOUND"` replaces
+exhaustive MIP enumeration with sensitivity-guided seeding and $O(\text{deg})$
+incremental-delta local search for system $\varphi_s$, plus vectorized 2-block
+Dinkelbach and greedy multi-block refinement for mechanism MIPs up to 16 units
+per side. Every selected partition is re-evaluated through the exact reference
+evaluator (so normalized $\varphi$ is a certified upper bound on the exact MIP,
+with `partition_margin=None`). Up to $2^{24}$ states (~18 dense units, ~24
+sparse units) specified states $s^*$ are computed densely; above $2^{24}$ states,
+sparse systems switch automatically to log-space factored elimination (exact
+top-2 max-sum on cause and best-first A\* with Larissa's optimality certificate
+on effect), reaching **64-unit 2D square grids (`8×8`) and 100–200+ unit sparse
+rings and grid strips** with explicit `sia.specified_state_certified`
+provenance. See {doc}`howto/large-systems`. Implemented in
+`pyphi.formalism.iit4._upper_bound_mip`.
+::::
+
+::::{dropdown} Scoped partial $\Phi$-structures & >63u compact repertoires — exact lower bounds up to 200–400 sparse units
+`pyphi.CESScope` (with `CESScope.up_to_order(...)`) is wired directly into
+`pyphi.analyze(..., scope=...)`, `System.ces(scope=...)`,
+`System.distinctions(scope=...)`, serialization, display, `.explain()`, and the
+MCP `analyze` tool. Exact connected-induced-subgraph mechanism enumeration
+(`enumerate_scoped_mechanisms`) visits only mechanisms capable of specifying a
+distinction, compact purview-only local repertoires bypass NumPy's 64-axis
+limit, and compact Eq. 4 causal marginalization (`cause_marginal_compact`)
+unlocks exact `sia()` and `ces()` on small subsets of arbitrarily large
+substrates without manual `subtpm` calls. Combined with `AnalyticalRelations`,
+exact order-capped partial $\Phi$-structures (strict lower bounds on $\Phi$)
+reach **200-unit rings in ~4.6 s**, **204-unit (`6×34`) grid strips in ~47 s**
+(full `analyze()` with certified $s^*$), and **`15×15`–`20×20` (225–400u) 2D
+grids** via `System.distinctions(scope=..., congruent=False)`. See
+{doc}`howto/large-systems`.
+::::
+
+::::{dropdown} Compact parent-only `FactoredTPM` — 157× lookups, 100–400+ unit substrates
 Previously every unit's factor sat in an $n$-dimensional array padded with
 singleton axes, hitting NumPy's 64-dimension limit and bloating indexing.
 Storing each unit strictly over its parents in owned read-only buffers lifts
-the 64-unit storage cap (100-unit build in 10.6 ms; analysis remains up to 63
-units) and speeds 63-unit row lookups $157\times$ (6.65 ms → 42.4 µs).
+the 64-unit storage cap (100-unit build in 10.6 ms; 63-unit row lookups $157\times$
+faster, 6.65 ms → 42.4 µs) and pairs with compact local repertoires and compact
+Eq. 4 causal marginalization to analyze `<= 63`-unit subsets, factored
+`UPPER_BOUND` SIAs, and scoped partial $\Phi$-structures well past 63 units.
 ::::
 
 ::::{dropdown} Boolean variable elimination (`state_reachable`) — 6,680× at 26 units

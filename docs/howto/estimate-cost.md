@@ -93,10 +93,14 @@ pyphi.cost.estimate_analysis(substrate, compute="sia").system_partitions
 - **Settings.** The cost-reduction table in
   {doc}`../theory/computational-complexity` lists the partition schemes and
   short-circuit options and what each gives up.
+- **Scope and upper bounds.** Pass `scope=pyphi.CESScope.up_to_order(k)` for
+  exact partial $\Phi$-structures or opt into `mip_search="UPPER_BOUND"` past
+  the exact ceiling — see {doc}`large-systems`.
 - **Cores and clusters.** {doc}`parallel` divides the constants;
   {doc}`campaigns` shards one analysis across machines.
 
 ## Where to go next
 
+- {doc}`large-systems` for upper-bound MIP search, `CESScope`, and >63-unit sparse substrates.
 - {doc}`../theory/computational-complexity` derives the scaling.
 - {doc}`grain-search` has its own pre-flight estimate.

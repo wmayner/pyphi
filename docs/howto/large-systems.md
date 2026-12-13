@@ -1,0 +1,141 @@
+---
+jupytext:
+  text_representation:
+    extension: .md
+    format_name: myst
+kernelspec:
+  display_name: Python 3
+  language: python
+  name: python3
+---
+
+# Analyze large systems
+
+PyPhi's default IIT 4.0 kernels compute exact $\varphi_s$ up to **18–20 units**
+and exact full cause–effect structures up to **7–9 units** (depending on
+sparsity). Past those exact ceilings, three opt-in tools push substantially
+further while preserving formal guarantees:
+
+| Goal | Tool | Practical reach | Guarantee |
+| --- | --- | --- | --- |
+| System $\varphi_s$ past 18–20u (or 8u dense CES) | `mip_search="UPPER_BOUND"` | 18u dense, 24u sparse (dense $s^*$); 64u `8×8` grids & 100–200u sparse rings/strips (factored $s^*$) | Certified upper bound on normalized $\varphi$ (exact reference eval; `specified_state_certified` marks exact $s^*$) |
+| Partial $\Phi$-structure on large sparse systems | `scope=pyphi.CESScope.up_to_order(k)` | 200u rings, 204u `6×34` strips (`analyze()`); 225–400u `15×15`–`20×20` 2D grids (`distinctions(..., congruent=False)`) | Certified lower bound on $\Phi$ when purviews are unconstrained and MIPs are exact |
+| Exact analysis of a local region inside a >63u substrate | `pyphi.analyze(sub, state, subset=...)` | Any `<= 63`-unit subset of a 100–1000u sparse `FactoredTPM` | Exact Eq. 4 causal marginalization via compact factors (no manual `subtpm`) |
+
+```{code-cell} python
+import numpy as np
+import pyphi
+
+pyphi.config.progress_bars = False
+```
+
+## Build a sparse substrate past 63 units
+
+Build large sparse substrates directly from compact per-unit parent tables with
+`pyphi.Substrate.from_factors(...)`, which stores each unit over its own parents
+instead of allocating an $n$-dimensional joint array:
+
+```{code-cell} python
+def make_noisy_ring(n: int, eps: float = 0.002) -> tuple[pyphi.Substrate, tuple[int, ...]]:
+    parents = [tuple(sorted({(i - 1) % n, i, (i + 1) % n})) for i in range(n)]
+    factors = []
+    for i, ps in enumerate(parents):
+        self_pos = ps.index(i)
+        table = np.zeros((2, 2, 2, 2), dtype=float)
+        for flat in range(8):
+            bits = tuple((flat >> b) & 1 for b in range(3))
+            nbr_frac = sum(bits[b] for b in range(3) if b != self_pos) / 2.0
+            p1 = (
+                1.0 - eps * (1.0 + 4.0 * (1.0 - nbr_frac))
+                if bits[self_pos] == 1
+                else eps * (1.0 + 4.0 * nbr_frac)
+            )
+            table[bits] = [1.0 - p1, p1]
+        factors.append(table)
+    return pyphi.Substrate.from_factors(factors, parents=parents), (1,) * n
+
+ring70, state70 = make_noisy_ring(70)
+ring70.size
+```
+
+## Price the scoped upper-bound run first
+
+`pyphi.estimate_analysis` recognizes both `mip_search="UPPER_BOUND"` (including
+factored elimination width) and `CESScope` connected-mechanism pruning:
+
+```{code-cell} python
+scope = pyphi.CESScope.up_to_order(2)
+
+with pyphi.config.override(mip_search="UPPER_BOUND"):
+    est = pyphi.estimate_analysis(ring70, state70, scope=scope)
+
+est
+```
+
+## Certified upper-bound $\varphi_s$ + exact partial $\Phi$-structure
+
+Combine `mip_search="UPPER_BOUND"` with `scope=pyphi.CESScope.up_to_order(2)`
+in a single `pyphi.analyze` call. System $\varphi_s$ runs log-space factored
+elimination plus sensitivity-guided local search; the scoped distinctions and
+closed-form `AnalyticalRelations` use compact purview-only repertoires:
+
+```{code-cell} python
+with pyphi.config.override(mip_search="UPPER_BOUND"):
+    res = pyphi.analyze(ring70, state70, scope=scope)
+
+(
+    round(res.phi, 4),
+    res.sia.specified_state_certified,
+    len(res.distinctions),
+    round(res.big_phi, 2),
+    res.ces.scope.summary(),
+)
+```
+
+Because `scope` leaves purviews unconstrained, every evaluated mechanism finds
+its true cause and effect purview over its local neighborhood. Keep
+`mip_search="EXACT"` (the default) when calling `System.distinctions(scope=...)`
+for a **100% exact** subset of the full structure's distinctions and a strict
+lower bound on $\Phi$:
+
+```{code-cell} python
+dists = pyphi.analyze(ring70, state70, compute="distinctions", scope=scope)
+rels = pyphi.relations.AnalyticalRelations(dists)
+len(dists), rels.num_relations(), round(sum(d.phi for d in dists) + rels.sum_phi(), 2)
+```
+
+## Past the system-$s^*$ treewidth ceiling
+
+Factored system specified-state search is bounded by the factor graph's
+elimination treewidth (exact up to `8×8` square 2D grids and arbitrary-length
+rings or `6×L` grid strips). On wider high-treewidth graphs such as a `15×15`
+or `20×20` 2D grid, system-level $s^*$ exceeds exact elimination limits, but
+**unfiltered exact distinctions** (`congruent=False`) still scale cleanly with
+`CESScope` because each mechanism's repertoires stay local to its neighborhood:
+
+```{code-cell} python
+patch = (0, 1, 2, 3, 4)
+patch_scope = pyphi.CESScope(mechanisms=pyphi.AxisScope(max_order=2, within=patch))
+unfiltered = pyphi.System(ring70, state70).distinctions(
+    scope=patch_scope, congruent=False
+)
+len(unfiltered)
+```
+
+## Analyze a local subset inside a >63-unit substrate
+
+Passing `subset=` on a `>63`-unit sparse `FactoredTPM` runs exact IIT 4.0 Eq. 4
+causal marginalization directly over compact factors — no manual
+`substrate.tpm.subtpm(...)` preprocessing required:
+
+```{code-cell} python
+local = pyphi.analyze(ring70, state70, subset=(0, 1, 2))
+round(local.phi, 4), len(local.distinctions), round(local.big_phi, 4)
+```
+
+## Where to go next
+
+- {doc}`estimate-cost` for interpreting `AnalysisEstimate` axes and budgets.
+- {doc}`parallel` to spread scoped distinctions across CPU cores (`pyphi.config.parallel = True`).
+- {doc}`campaigns` to shard large scoped structures across an HTCondor cluster.
+- {doc}`../theory/computational-complexity` for the exact scaling derivations.

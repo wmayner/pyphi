@@ -132,7 +132,11 @@ degree. Σφ_r itself outgrows floating point once about a thousand distinctions
 share a unit in one state: `relations.sum_phi()` and `big_phi` are then `inf`,
 and `relations.log2_sum_phi()` gives log₂ Σφ_r (the `analyze` summary reports
 it as `log2_sum_phi_relations`). The `analyze` tool refuses large full/CES
-requests unless `confirm_large=True`.
+requests unless `confirm_large=True`. Past these exact ceilings, opt into
+`mip_search="UPPER_BOUND"` for certified upper-bound system φₛ (18u dense /
+64–200u low-treewidth sparse) and `scope=pyphi.CESScope.up_to_order(k)` for
+certified lower-bound partial Φ-structures (200–400u sparse); see
+`get_iit_reference("performance")`.
 
 ## 11. Actual causation answers a different question
 
