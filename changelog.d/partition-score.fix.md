@@ -1,0 +1,1 @@
+Preserve factored state certification across save and load. IIT 4.0 system results now expose the normalized score before the intrinsic-information cap as `partition_score`. The upper-bound guarantee applies to the minimum of this score for the reported specified state.

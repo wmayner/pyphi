@@ -326,6 +326,8 @@ class IIT4SIASchema(msgspec.Struct, frozen=True, tag="iit4_sia"):
     config: dict[str, Any] | None
     provenance: ProvenanceSchema | None
     tie_peers: tuple["IIT4SIASchema", ...] = ()
+    specified_state_certified: bool | None = None
+    partition_score: float | None = None
     partition_margin: PhiSchema | None = None
     runner_up: RunnerUpSchema | None = None
 

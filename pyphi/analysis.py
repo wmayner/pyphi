@@ -177,6 +177,10 @@ class Analysis(Displayable, Serializable):
                 rows.append(Row("Specified cause state", state.cause.state))
             if state.effect is not None:
                 rows.append(Row("Specified effect state", state.effect.state))
+        if self.formalism != "IIT_3_0" and self.sia._is_upper_bound_search():
+            rows.append(Row("Search", self.sia._upper_bound_search_label()))
+            if self.sia.partition_score is not None:
+                rows.append(Row("Pre-cap partition score", self.sia.partition_score))
         rows.append(Row("MIP", concise_partition(self.sia.partition)))
         # A null result records why φₛ is zero without evaluating partitions.
         rows.extend(

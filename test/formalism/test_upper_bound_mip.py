@@ -651,3 +651,35 @@ def test_incremental_delta_scoring_matches_full_eval_severed():
                     ck_ref = _upper_bound_mip._cut_key(sn_ref, sp_ref)
                     for a, b in zip(ck, ck_ref, strict=True):
                         assert math.isclose(a, b, rel_tol=1e-11, abs_tol=1e-11)
+
+
+@pytest.mark.parametrize("fmt", ["json", "msgpack"])
+@pytest.mark.parametrize(("beta", "expected"), [(0.2, True), (0.02, False)])
+def test_factored_search_metadata_survives_save_load(beta, expected, fmt):
+    from dataclasses import replace
+
+    sub = _majority_ring_substrate(25, beta=beta)
+    with config.override(
+        **presets.iit4_2026, mip_search="UPPER_BOUND", progress_bars=False
+    ):
+        sia = pyphi.analyze(sub, (1,) * 25, compute="sia")
+    assert sia.specified_state_certified is expected
+    loaded = pyphi.serialize.loads(pyphi.serialize.dumps(sia, format=fmt), format=fmt)
+    assert loaded.specified_state_certified is expected
+    assert replace(sia).specified_state_certified is expected
+    assert loaded.partition_score == sia.partition_score
+    assert str(loaded.explain()) == str(sia.explain())
+
+
+def test_partition_score_precedes_the_requirement():
+    sub = examples.iit4_2023_fig1a_substrate()
+    with config.override(
+        **presets.iit4_2026, mip_search="UPPER_BOUND", progress_bars=False
+    ):
+        result = pyphi.analyze(sub, (0, 1, 1), subset=(0, 1))
+    sia = result.sia
+    target = min(sia.cause.phi, sia.effect.phi) / sia.partition.max_possible_phi()
+    assert sia.partition_score == pytest.approx(target)
+    assert sia.partition_score > sia.normalized_phi
+    assert "UPPER_BOUND" in str(result)
+    assert "pre-cap" in str(sia.explain())

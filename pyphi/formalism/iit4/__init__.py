@@ -273,6 +273,21 @@ class SystemIrreducibilityAnalysis(
     signed_normalized_phi: float | DistanceResult | None = None
     config: ConfigSnapshot | None = None
     provenance: Provenance | None = None
+    specified_state_certified: bool | None = None
+    """Whether the factored search certified a unique specified state.
+
+    False indicates an unresolved tie or an exhausted search budget. None
+    indicates no recorded certificate, including dense searches and results
+    saved before the certificate was recorded.
+    """
+    partition_score: float | None = None
+    """Normalized partition φ before applying the intrinsic information cap.
+
+    For a fixed cause and effect state, any legal cut supplies an upper
+    bound on the minimum of this score. The reported φₛ and normalized φₛ
+    can both be lower than their values at the true minimum partition.
+    None for a null analysis or an older result with no recorded score.
+    """
 
     def __post_init__(self):
         if not _DEFER_PROVENANCE.get():
@@ -609,6 +624,8 @@ class SystemIrreducibilityAnalysis(
         mip_body: tuple[Any, ...] = ()
         if self._is_upper_bound_search():
             mip_rows.append(Row("Search", self._upper_bound_search_label()))
+            if self.partition_score is not None:
+                mip_rows.append(Row("Pre-cap partition score", self.partition_score))
         if self.partition is not None:
             mip_rows.append(Row("Partition", concise_partition(self.partition)))
             if self.partition.num_connections_cut():
@@ -746,17 +763,6 @@ class SystemIrreducibilityAnalysis(
             and self.config.formalism.iit.mip_search == "UPPER_BOUND"
         )
 
-    @property
-    def specified_state_certified(self) -> bool | None:
-        """Whether factored specified-state search proved exact ``s*``.
-
-        ``None`` when specified states were enumerated densely (always exact),
-        ``True`` when factored elimination/A* proved unique exact ``s*``, and
-        ``False`` when the effect A* budget or a cause tie left ``s*``
-        heuristic.
-        """
-        return getattr(self, "_specified_state_certified", None)
-
     def _upper_bound_search_label(self) -> str:
         cert = self.specified_state_certified
         if cert is True:
@@ -766,18 +772,18 @@ class SystemIrreducibilityAnalysis(
         return "UPPER_BOUND (heuristic)"
 
     def _upper_bound_search_finding(self) -> str:
-        cert = self.specified_state_certified
-        if cert is True:
-            return (
-                "UPPER_BOUND (heuristic upper bound on normalized φ; "
-                "factored s* certified exact)"
-            )
-        if cert is False:
-            return (
-                "UPPER_BOUND (heuristic MIP and heuristic specified state s*; "
-                "upper bound holds for the reported s*)"
-            )
-        return "UPPER_BOUND (heuristic upper bound on normalized φ)"
+        if self.partition_score is None:
+            return self._upper_bound_search_label()
+        state = {
+            True: "factored s* certified exact",
+            False: "heuristic specified state s*",
+            None: "no factored certificate recorded",
+        }[self.specified_state_certified]
+        return (
+            f"UPPER_BOUND ({state}). For the reported s*, the pre-cap partition "
+            f"score {self.partition_score:.8g} bounds the minimum score from above. "
+            "This guarantee does not extend to φₛ or capped normalized φₛ."
+        )
 
     def _applies_requirement(self) -> bool:
         """Whether the result's own configuration applies the
@@ -1077,8 +1083,8 @@ def evaluate_partition(
     system level; passed explicitly by the caller (no config fallback).
     Partition integration uses ``system_measure.partition_measure`` if
     set (otherwise ``system_measure`` itself), and the intrinsic-information
-    requirement (Mayner et al. 2026, Eq. 23) is applied when
-    ``system_measure.applies_intrinsic_information_requirement`` is True.
+    requirement (Mayner et al. 2026, Eq. 23) is applied by
+    :func:`sia` after selecting the minimum partition.
 
     ``intrinsic_differentiation`` depends only on ``(direction, system)``,
     not the partition; a caller evaluating many partitions of the same
@@ -1154,6 +1160,7 @@ def evaluate_partition(
         return SystemIrreducibilityAnalysis(
             phi=phi,
             normalized_phi=normalized_phi,
+            partition_score=float(utils.positive_part(normalized_phi)),
             cause=integration.get(Direction.CAUSE),
             effect=integration.get(Direction.EFFECT),
             partition=partition,

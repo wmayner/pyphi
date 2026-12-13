@@ -1055,6 +1055,8 @@ def _encode_iit4_sia(sia: Any, *, include_peers: bool) -> Any:
         reasons=_enc_reasons(sia.reasons),
         signed_phi=_enc_optional(sia.signed_phi),
         signed_normalized_phi=_enc_optional(sia.signed_normalized_phi),
+        specified_state_certified=sia.specified_state_certified,
+        partition_score=sia.partition_score,
         config=_enc_config(sia.config),
         provenance=_enc_optional(sia.provenance),
         tie_peers=_enc_peers(
@@ -1085,6 +1087,8 @@ def _decode_iit4_sia(struct: Any) -> Any:
         "reasons": _dec_reasons(struct.reasons),
         "signed_phi": _dec_optional(struct.signed_phi),
         "signed_normalized_phi": _dec_optional(struct.signed_normalized_phi),
+        "specified_state_certified": struct.specified_state_certified,
+        "partition_score": struct.partition_score,
         "config": _dec_config(struct.config),
         "provenance": _dec_optional(struct.provenance),
         "partition_margin": _dec_optional(struct.partition_margin),

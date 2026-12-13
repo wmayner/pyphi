@@ -121,9 +121,11 @@ class IITConfig:
     exact per-unit factor tables, and large mechanism MIPs
     (``JOINT_PARTITION_ALL``) use 2-block Dinkelbach search with greedy
     multi-block refinement (up to 16 units per side). Every selected partition
-    is re-evaluated exactly, so its normalized φ is a rigorous upper bound on
-    the exact MIP's normalized φ (and equals the exact value whenever the true
-    MIP is reached). Above the dense ``2**24``-state repertoire limit, sparse
+    is evaluated exactly. For a fixed specified state the normalized cut
+    score before the intrinsic-information requirement bounds the minimum
+    of that score from above. See ``sia.partition_score``. Neither ``sia.phi``
+    nor the capped ``sia.normalized_phi`` has that guarantee.
+    Above the dense ``2**24``-state repertoire limit, sparse
     systems automatically switch to factored log-space variable elimination
     (exact top-2 max-sum on cause, best-first A* with the exact
     ``p_e(s'|s) log₂|Ω|`` optimality certificate on effect), scaling to

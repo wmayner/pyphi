@@ -373,6 +373,14 @@ def _result_summary(
     )
     if version is not None:
         summary["formalism"] = version.version
+        if version.mip_search == "UPPER_BOUND":
+            summary["mip_search"] = version.mip_search
+            summary["specified_state_certified"] = sia.specified_state_certified
+            add_float("partition_score", sia, "partition_score")
+            if sia.partition_score is not None:
+                summary["bound_target"] = (
+                    "minimum pre-cap partition score for the reported s*"
+                )
     add_float("system_phi", sia, "phi")
     add_float("cause_phi", getattr(sia, "cause", None), "phi")
     add_float("effect_phi", getattr(sia, "effect", None), "phi")

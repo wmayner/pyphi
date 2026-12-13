@@ -22,6 +22,10 @@ the true value of a genuine valid partition of the configured scheme:
   Lifts the 9-unit exact separable-MIP cap up to :data:`MAX_MECHANISM_UNITS`
   units per side.
 
+For a fixed specified state, the system partition score bounds the
+minimum normalized score before the intrinsic-information requirement
+from above. The requirement can change the ordering of normalized values.
+
 Because the searches are not exhaustive, ``partition_margin`` is left unset
 (``None``) and tie families are omitted.
 """
@@ -1603,8 +1607,8 @@ def factored_sia(
                 node_indices=units,
                 node_labels=node_labels,
                 reasons=reasons,
+                specified_state_certified=all_certified,
             )
-            object.__setattr__(null_sia, "_specified_state_certified", all_certified)
             return null_sia
 
     specified_states = {d: tuple(specs[d].state) for d in directions}
@@ -1665,6 +1669,8 @@ def factored_sia(
     sia_result = SystemIrreducibilityAnalysis(
         phi=raw_sys_val,
         normalized_phi=raw_sys_val * norm,
+        partition_score=float(utils.positive_part(raw_sys_val * norm)),
+        specified_state_certified=all_certified,
         cause=integration.get(Direction.CAUSE),
         effect=integration.get(Direction.EFFECT),
         partition=winner_part,  # pyright: ignore[reportArgumentType]
@@ -1674,7 +1680,6 @@ def factored_sia(
         node_labels=node_labels,
         intrinsic_differentiation=i_diff,
     )
-    object.__setattr__(sia_result, "_specified_state_certified", all_certified)
     return sia_result
 
 
