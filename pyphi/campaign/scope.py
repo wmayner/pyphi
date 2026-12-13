@@ -30,7 +30,8 @@ class AxisScope:
     Constraint fields combine by intersection. ``explicit`` is exclusive:
     an explicit list *is* the axis, so combining it with any other field
     raises :class:`ValueError`. The default (all fields ``None``) admits
-    every candidate.
+    every candidate. Repeated explicit sets count once, including sets that
+    name the same units in a different order or by label and index.
     """
 
     explicit: tuple[tuple[int, ...], ...] | None = None
@@ -87,6 +88,19 @@ class AxisScope:
             if b is not None
         ]
         return min(bounds, default=None)
+
+    def _potential_purviews(
+        self, system: Any, direction: Direction, mechanism: tuple[int, ...]
+    ) -> tuple[tuple[int, ...], ...]:
+        """Apply this resolved axis to the system's irreducible purviews."""
+        if self.explicit is not None:
+            return system.potential_purviews(
+                direction, mechanism, purviews=self.explicit
+            )
+        candidates = system.potential_purviews(
+            direction, mechanism, max_order=self.order_bound()
+        )
+        return candidates if self.unconstrained else tuple(self.select(candidates))
 
     def select(self, candidates: Iterable[tuple[int, ...]]) -> Iterator[tuple[int, ...]]:
         """Yield the candidates this scope admits, preserving their order."""
@@ -280,28 +294,23 @@ class CESScope:
         )
 
 
-def _units_to_indices(units: tuple, node_labels) -> tuple[int, ...]:
-    return tuple(sorted(node_labels.coerce_to_indices(units)))
-
-
 def _resolve_axis(scope: AxisScope, node_labels) -> AxisScope:
+    coerce = node_labels.coerce_to_indices
     return AxisScope(
         explicit=None
         if scope.explicit is None
-        else tuple(_units_to_indices(e, node_labels) for e in scope.explicit),
+        else tuple(dict.fromkeys(coerce(e) for e in scope.explicit)),
         min_order=scope.min_order,
         max_order=scope.max_order,
-        containing=None
-        if scope.containing is None
-        else _units_to_indices(scope.containing, node_labels),
-        within=None
-        if scope.within is None
-        else _units_to_indices(scope.within, node_labels),
+        containing=None if scope.containing is None else coerce(scope.containing),
+        within=None if scope.within is None else coerce(scope.within),
     )
 
 
 def resolve_scope(scope: CESScope, node_labels) -> CESScope:
     """Return the scope with every unit reference normalized to indices."""
+    if not isinstance(scope, CESScope):
+        raise TypeError(f"scope must be a CESScope or None; got {type(scope).__name__}")
     return CESScope(
         mechanisms=_resolve_axis(scope.mechanisms, node_labels),
         cause_purviews=_resolve_axis(scope.cause_purviews, node_labels),
@@ -310,6 +319,14 @@ def resolve_scope(scope: CESScope, node_labels) -> CESScope:
             scope.max_purview_order_by_mechanism_order
         ),
     )
+
+
+def _normalize_scope(scope: Any, node_labels: Any) -> CESScope | None:
+    """Normalize optional user scopes for estimation, planning and analysis."""
+    if scope is None:
+        return None
+    resolved = resolve_scope(scope, node_labels)
+    return None if resolved.is_unconstrained else resolved
 
 
 def _is_connected_bitmask(mask: int, adj: list[int]) -> bool:
@@ -536,15 +553,11 @@ def enumerate_scoped_mechanisms_from_cm(
     """
     mech_axis = scope.mechanisms
     sys_units = tuple(sorted(node_indices))
-    sys_set = frozenset(sys_units)
 
     if mech_axis.explicit is not None:
-        explicit = tuple(
-            sorted(
-                (m for m in mech_axis.explicit if m and sys_set.issuperset(m)),
-                key=lambda m: (len(m), m),
-            )
-        )
+        from pyphi.utils import explicit_subsets
+
+        explicit = explicit_subsets(sys_units, mech_axis.explicit)
         if on_step is not None:
             for _ in explicit:
                 on_step()

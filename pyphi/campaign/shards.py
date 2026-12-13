@@ -209,13 +209,7 @@ def plan_ces_shards(
         # Rung 2: split this mechanism's (direction, purview) list.
         for direction in (Direction.CAUSE, Direction.EFFECT):
             axis = scope.purview_axis(direction, mechanism)
-            purviews = list(
-                axis.select(
-                    system.potential_purviews(
-                        direction, mechanism, max_order=axis.order_bound()
-                    )
-                )
-            )
+            purviews = axis._potential_purviews(system, direction, mechanism)
             if not purviews:
                 continue
             triples = [

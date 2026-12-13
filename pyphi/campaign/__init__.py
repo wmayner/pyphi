@@ -1668,11 +1668,7 @@ def _merge_cell(
             continue
         dir_ = Direction[direction]
         axis = scope.purview_axis(dir_, tuple(mechanism))
-        canonical = list(
-            axis.select(
-                system.potential_purviews(dir_, mechanism, max_order=axis.order_bound())
-            )
-        )
+        canonical = list(axis._potential_purviews(system, dir_, mechanism))
         if set(map(tuple, canonical)) - set(by_purview):
             missing_groups.add(f"range:{mechanism}:{direction}")
             continue

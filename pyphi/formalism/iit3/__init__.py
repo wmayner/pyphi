@@ -178,14 +178,10 @@ def _compute_distinctions(
     purview_scope: Any = None
     total = None
     if scope is not None:
-        from pyphi.campaign.scope import CESScope
         from pyphi.campaign.scope import enumerate_scoped_mechanisms
         from pyphi.campaign.scope import resolve_scope
 
-        if not isinstance(scope, CESScope):
-            raise TypeError(
-                f"scope must be a CESScope or None; got {type(scope).__name__}"
-            )
+        resolved_scope = resolve_scope(scope, system.node_labels)
         if any(
             arg is not None
             for arg in (mechanisms, purviews, cause_purviews, effect_purviews)
@@ -194,7 +190,6 @@ def _compute_distinctions(
                 "scope cannot be combined with explicit mechanisms, purviews, "
                 "cause_purviews, or effect_purviews"
             )
-        resolved_scope = resolve_scope(scope, system.node_labels)
         mechanisms = enumerate_scoped_mechanisms(
             system,
             resolved_scope,
@@ -217,36 +212,19 @@ def _compute_distinctions(
         if p_scope is not None:
             raw_dirs = kw.get("directions")
             dirs = tuple(Direction.both()) if raw_dirs is None else tuple(raw_dirs)
-            if Direction.CAUSE in dirs:
-                c_axis = p_scope.purview_axis(Direction.CAUSE, mechanism)
-                if not c_axis.unconstrained:
-                    c_purvs = tuple(
-                        c_axis.select(
-                            system.potential_purviews(
-                                Direction.CAUSE,
-                                mechanism,
-                                max_order=c_axis.order_bound(),
-                            )
-                        )
-                    )
-                    if only_positive_phi and not c_purvs:
-                        return None
-                    kw["cause_purviews"] = c_purvs
-            if Direction.EFFECT in dirs:
-                e_axis = p_scope.purview_axis(Direction.EFFECT, mechanism)
-                if not e_axis.unconstrained:
-                    e_purvs = tuple(
-                        e_axis.select(
-                            system.potential_purviews(
-                                Direction.EFFECT,
-                                mechanism,
-                                max_order=e_axis.order_bound(),
-                            )
-                        )
-                    )
-                    if only_positive_phi and not e_purvs:
-                        return None
-                    kw["effect_purviews"] = e_purvs
+            for direction, key in (
+                (Direction.CAUSE, "cause_purviews"),
+                (Direction.EFFECT, "effect_purviews"),
+            ):
+                if direction not in dirs:
+                    continue
+                axis = p_scope.purview_axis(direction, mechanism)
+                if axis.unconstrained:
+                    continue
+                candidates = axis._potential_purviews(system, direction, mechanism)
+                if only_positive_phi and not candidates:
+                    return None
+                kw[key] = candidates
         return concept(system, mechanism, **kw, progress=False)
 
     reduce_func = _only_positive_phi if only_positive_phi else _any_phi
@@ -309,18 +287,11 @@ def ces(
 
     resolved_scope: Any = None
     if scope is not None:
-        from pyphi.campaign.scope import CESScope
-        from pyphi.campaign.scope import resolve_scope
+        from pyphi.campaign.scope import _normalize_scope
 
-        if not isinstance(scope, CESScope):
-            raise TypeError(
-                f"scope must be a CESScope or None; got {type(scope).__name__}"
-            )
+        resolved_scope = _normalize_scope(scope, system.node_labels)
         if distinctions is not None:
             raise ValueError("cannot pass both distinctions and scope")
-        resolved = resolve_scope(scope, system.node_labels)
-        if not resolved.is_unconstrained:
-            resolved_scope = resolved
 
     if sia is None:
         sia = _sia(system, **sia_kwargs)

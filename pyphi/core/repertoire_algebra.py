@@ -2354,12 +2354,9 @@ def potential_purviews(
 
     Notes
     -----
-    Only subsets of the system's own units are enumerated, so the cost
-    depends on the size of the system and not on the size of the substrate
-    it is embedded in. The enumeration is bounded by ``max_order`` and,
-    when an explicit ``purviews`` list is given, by the largest purview in
-    it: no candidate above the bound can survive the intersection, so
-    bounding the enumeration is exact.
+    Only subsets of the system's own units are enumerated. An explicit
+    list restricts connectivity checks to the named purviews, intersected
+    with the system and any order cap, without enumerating other subsets.
 
     The search for a maximally irreducible cause or effect reports the first
     of several purviews tied at the maximum, so the order of the candidates
@@ -2368,16 +2365,18 @@ def potential_purviews(
     small ones the lexicographically first) rather than an accident of set
     iteration order.
 
-    The result is an immutable tuple because it is shared: with
-    ``cache_potential_purviews`` set, every system with the same
-    connectivity and units receives the same object.
+    With ``cache_potential_purviews`` set, systems with the same connectivity
+    and units share the immutable tuple of unrestricted candidates at each
+    order cap. Explicit requests bypass this cache.
     """
     if purviews is not None:
-        # Materialize first: the bound scan below would otherwise exhaust a
-        # one-shot iterable, leaving the intersection empty.
-        purviews = tuple(purviews)
-        given_bound = max((len(p) for p in purviews), default=0)
-        max_order = given_bound if max_order is None else min(max_order, given_bound)
+        candidates = _utils.explicit_subsets(
+            cs.node_indices, purviews, max_size=max_order
+        )
+        if not candidates or not mechanism:
+            return ()
+        _validate.direction(direction)
+        return tuple(irreducible_purviews(cs.cm, direction, mechanism, candidates))
 
     def compute() -> tuple[tuple[int, ...], ...]:
         if not mechanism or (max_order is not None and max_order <= 0):
@@ -2420,16 +2419,12 @@ def potential_purviews(
 
     fingerprint = _purview_fingerprint(cs)
     _PURVIEW_CACHE.observe(cs, fingerprint)
-    candidates = _PURVIEW_CACHE.get_or_compute(
+    return _PURVIEW_CACHE.get_or_compute(
         fingerprint,
         (direction, mechanism, max_order),
         compute,
         store=config.infrastructure.cache_potential_purviews,
     )
-    if purviews is None:
-        return candidates
-    given = set(purviews)
-    return tuple(purview for purview in candidates if purview in given)
 
 
 def null_distinction(cs: Any) -> Any:

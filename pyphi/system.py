@@ -1619,15 +1619,9 @@ class System(Displayable, ToPandasMixin, Serializable):
     def _normalize_scope(self, scope: Any) -> Any:
         if scope is None:
             return None
-        from pyphi.campaign.scope import CESScope
-        from pyphi.campaign.scope import resolve_scope
+        from pyphi.campaign.scope import _normalize_scope
 
-        if not isinstance(scope, CESScope):
-            raise TypeError(
-                f"scope must be a CESScope or None; got {type(scope).__name__}"
-            )
-        resolved = resolve_scope(scope, self.node_labels)
-        return None if resolved.is_unconstrained else resolved
+        return _normalize_scope(scope, self.node_labels)
 
     def distinctions(
         self,

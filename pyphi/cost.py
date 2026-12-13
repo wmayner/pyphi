@@ -675,19 +675,20 @@ def estimate_analysis(
 
 
 def _axis_candidates(indices, axis, counter):
-    """Charge every candidate examined, including ones excluded by a scope."""
+    """Charge each candidate visited, generating explicit sets directly."""
     from pyphi import utils
 
-    candidates = utils.powerset(
-        indices, nonempty=True, max_size=axis.order_bound() if axis else None
-    )
-
-    def charged():
-        for candidate in candidates:
-            counter.charge(1)
+    explicit = axis is not None and axis.explicit is not None
+    if explicit:
+        candidates = utils.explicit_subsets(indices, axis.explicit)
+    else:
+        candidates = utils.powerset(
+            indices, nonempty=True, max_size=axis.order_bound() if axis else None
+        )
+    for candidate in candidates:
+        counter.charge(1)
+        if axis is None or explicit or axis.admits(candidate):
             yield candidate
-
-    return axis.select(charged()) if axis else charged()
 
 
 def _reachable_purview_units(
@@ -899,6 +900,7 @@ def _estimate_analysis(
     scope: Any | None,
 ) -> AnalysisEstimate:
     """Count the workload of one analysis under the active configuration."""
+    from pyphi.campaign.scope import _normalize_scope
     from pyphi.conf import config
 
     indices = (
@@ -911,12 +913,7 @@ def _estimate_analysis(
     state_space_size = 1
     for i in indices:
         state_space_size *= int(alphabet[i])
-    unit_scope = scope
-    if unit_scope is not None:
-        from pyphi.campaign.scope import CESScope
-
-        if unit_scope == CESScope():
-            unit_scope = None
+    unit_scope = _normalize_scope(scope, substrate.node_labels)
     scope = "full" if compute is None else compute
     version = config.formalism.iit.version
 
@@ -1071,6 +1068,7 @@ def mechanism_workloads(
         If the counting walk exceeds ``limit`` — the workload is then too
         large to plan; narrow the scope or raise the limit.
     """
+    from pyphi.campaign.scope import _normalize_scope
     from pyphi.direction import Direction
 
     indices = (
@@ -1084,6 +1082,7 @@ def mechanism_workloads(
     formula = _mechanism_formula(scheme)
     workloads: dict[tuple[int, ...], MechanismWorkload] = {}
     cm_masks = connectivity._cm_masks(substrate.cm)
+    scope = _normalize_scope(scope, substrate.node_labels)
     mechanism_iter = _axis_candidates(
         indices, scope.mechanisms if scope else None, counter
     )

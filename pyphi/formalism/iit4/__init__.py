@@ -2336,18 +2336,11 @@ def ces(
 
     resolved_scope: Any = None
     if scope is not None:
-        from pyphi.campaign.scope import CESScope
-        from pyphi.campaign.scope import resolve_scope
+        from pyphi.campaign.scope import _normalize_scope
 
-        if not isinstance(scope, CESScope):
-            raise TypeError(
-                f"scope must be a CESScope or None; got {type(scope).__name__}"
-            )
+        resolved_scope = _normalize_scope(scope, system.node_labels)
         if distinctions is not None:
             raise ValueError("cannot pass both distinctions and scope")
-        resolved = resolve_scope(scope, system.node_labels)
-        if not resolved.is_unconstrained:
-            resolved_scope = resolved
 
     # Analyze irreducibility if not provided
     if sia is None:

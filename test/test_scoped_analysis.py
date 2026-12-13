@@ -232,6 +232,85 @@ class TestConnectedMechanismEnumeration:
 
 
 class TestScopedAnalyzeAPI:
+    @pytest.mark.parametrize("mode", ["ANALYTICAL", "CONCRETE"])
+    def test_explicit_is_a_set_after_label_resolution(self, mode):
+        sub = pyphi.examples.iit4_2023_fig1a_substrate()
+        state = (0, 1, 1)
+        with pyphi.config.override(
+            **pyphi.conf.presets.iit4_2026,
+            relation_computation=mode,
+            progress_bars=False,
+        ):
+            full = pyphi.analyze(sub, state)
+            requested = full.distinctions.mechanisms
+            once = CESScope(mechanisms=AxisScope(explicit=requested))
+            repeated = CESScope(
+                mechanisms=AxisScope(explicit=requested * 2 + (("A",), (1, 0)))
+            )
+            scoped = pyphi.analyze(sub, state, scope=repeated)
+            assert scoped.ces.scope == once
+            assert scoped.distinctions == full.distinctions
+            assert scoped.big_phi == pytest.approx(full.big_phi)
+            assert pyphi.estimate_analysis(
+                sub, scope=repeated
+            ) == pyphi.estimate_analysis(sub, scope=once)
+
+    def test_estimate_resolves_labels_on_both_axes(self):
+        sub = pyphi.examples.iit4_2023_fig1a_substrate()
+
+        def estimate(unit):
+            axis = AxisScope(within=(unit,))
+            return pyphi.estimate_analysis(
+                sub, scope=CESScope(mechanisms=axis, cause_purviews=axis)
+            )
+
+        with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
+            assert estimate("A") == estimate(0)
+            by_name = CESScope(mechanisms=AxisScope(explicit=(("A",), (0,))))
+            assert set(pyphi.cost.mechanism_workloads(sub, scope=by_name)) == {(0,)}
+            with pytest.raises(ValueError, match="unknown node labels"):
+                estimate("absent")
+
+    def test_explicit_mechanism_workload_skips_the_powerset(self):
+        sub, _ = _make_ring(5)
+        whole = sub.node_indices
+        cap = AxisScope(max_order=1)
+        scope = CESScope(
+            mechanisms=AxisScope(explicit=(whole, tuple(reversed(whole)), (0,))),
+            cause_purviews=cap,
+            effect_purviews=cap,
+        )
+        # Allow two mechanisms and up to five purviews per direction each.
+        # Walking every nonempty subset would require 31 mechanisms alone.
+        with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
+            plan = pyphi.cost.mechanism_workloads(sub, scope=scope, limit=22)
+            assert tuple(plan) == ((0,), whole)
+            assert plan[(0,)].units > 0
+            assert plan == pyphi.cost.mechanism_workloads(sub, scope=scope)
+            with pytest.raises(ValueError, match="exceeded limit"):
+                pyphi.cost.mechanism_workloads(sub, scope=scope, limit=1)
+
+    def test_explicit_purviews_skip_unrequested_subsets(self):
+        sub, _ = _make_ring(5)
+        # Only (0, 1, 4) is reachable from 0. Check repetitions, the empty
+        # set and a purview outside the neighborhood in both directions.
+        nearby = (0, 1, 4)
+        axis = AxisScope(explicit=(nearby, (1, 0, 4), (), (2,)))
+        scope = CESScope(
+            mechanisms=AxisScope(explicit=((0,),)),
+            cause_purviews=axis,
+            effect_purviews=axis,
+        )
+        with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
+            estimate = pyphi.estimate_analysis(
+                sub, scope=scope, compute="distinctions", limit=4
+            )
+            assert not estimate.walk_capped
+            assert estimate.purview_evaluations == 2
+            plan = pyphi.cost.mechanism_workloads(sub, scope=scope, limit=3)
+            assert plan[(0,)].max_repertoire_cells == 8
+            assert plan[(0,)].units == estimate.distinction_units
+
     def test_scoped_iit4_exact_subset_and_lower_bound(self):
         sub, state = _make_ring(5, eps=0.02)
         with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):

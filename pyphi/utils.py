@@ -168,6 +168,30 @@ def positive_part(x: float) -> float:
     return max(0.0, float(x))
 
 
+def explicit_subsets(
+    indices: Iterable[int],
+    requested: Iterable[tuple[int, ...]],
+    *,
+    max_size: int | None = None,
+) -> tuple[tuple[int, ...], ...]:
+    """Return the requested nonempty subsets in canonical order.
+
+    Keep only subsets of ``indices`` no larger than ``max_size`` (unlimited
+    by default). Each subset appears once, sorted by size and then by its
+    unit indices, just as in a filtered powerset of the sorted units.
+    """
+    pool = frozenset(indices)
+    selected = {
+        tuple(sorted(units))
+        for units in requested
+        if units
+        and (max_size is None or len(units) <= max_size)
+        and pool.issuperset(units)
+        and len(set(units)) == len(units)
+    }
+    return tuple(sorted(selected, key=lambda units: (len(units), units)))
+
+
 # see http://stackoverflow.com/questions/16003217
 
 

@@ -181,40 +181,29 @@ def test_phi_max(computed, cut, mechanism):
 # vim: set foldmarker={{{,}}} foldlevel=0  foldmethod=marker :
 
 
-def test_explicit_purviews_bound_the_enumeration(s, monkeypatch):
-    """An explicit purview list bounds the purview enumeration to the
-    largest given purview; the result still equals the unbounded result
-    intersected with the given list."""
+@pytest.mark.parametrize("direction", Direction.both())
+def test_explicit_purviews_skip_the_powerset(s, direction, monkeypatch):
+    """An explicit list has the same order as the filtered full search."""
     from pyphi.core import repertoire_algebra as ra
-    from pyphi.direction import Direction
 
-    system = s
     mechanism = (0,)
-    given = [(1,), (2,)]
-    unbounded = ra.potential_purviews(system, Direction.CAUSE, mechanism)
-    expected = {p for p in unbounded if p in set(given)}
+    given = [(2,), (1,), (0, 2), (1,), (), (0, 1, 2)]
+    reference = s.potential_purviews(direction, mechanism)
+    expected = tuple(p for p in reference if p in given and len(p) <= 2)
+    assert expected
 
-    calls = []
-    orig = ra._utils.powerset
+    def unexpected_walk(*args, **kwargs):
+        pytest.fail("explicit purviews should not enumerate subsets")
 
-    def spy(iterable, nonempty=False, max_size=None):
-        calls.append(max_size)
-        return orig(iterable, nonempty=nonempty, max_size=max_size)
-
-    monkeypatch.setattr(ra._utils, "powerset", spy)
-    with config.override(cache_potential_purviews=False):
-        result = ra.potential_purviews(
-            system, Direction.CAUSE, mechanism, purviews=given
-        )
-    assert set(result) == expected
-    assert calls == [1]
+    monkeypatch.setattr(ra._utils, "powerset", unexpected_walk)
+    result = s.potential_purviews(direction, mechanism, purviews=given, max_order=2)
+    assert result == expected
 
 
 def test_explicit_purviews_accepts_one_shot_iterable(s):
     """A generator of purviews gives the same result as the equivalent list.
 
-    The bound scan over ``purviews`` must not exhaust a one-shot iterable
-    before the intersection, which would silently discard every candidate.
+    The one-shot iterable must be consumed only once.
     """
     from pyphi.core import repertoire_algebra as ra
 
@@ -227,7 +216,7 @@ def test_explicit_purviews_accepts_one_shot_iterable(s):
     from_iter = ra.potential_purviews(
         s, Direction.CAUSE, mechanism, purviews=iter(list(given))
     )
-    assert set(from_iter) == set(from_list) == set(given)
+    assert from_iter == from_list == given
 
 
 def test_mic_accepts_one_shot_purviews_iterable(s):

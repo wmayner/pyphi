@@ -410,24 +410,12 @@ def _run_ces_shard(task: Any, substrates: dict) -> tuple[list[CellOutput], bool]
             if spec.payload_kind == "mechanisms":
                 for mechanism in spec.mechanisms:
                     cause_axis = task.scope.purview_axis(Direction.CAUSE, mechanism)
-                    cause_purviews = list(
-                        cause_axis.select(
-                            system.potential_purviews(
-                                Direction.CAUSE,
-                                mechanism,
-                                max_order=cause_axis.order_bound(),
-                            )
-                        )
+                    cause_purviews = cause_axis._potential_purviews(
+                        system, Direction.CAUSE, mechanism
                     )
                     effect_axis = task.scope.purview_axis(Direction.EFFECT, mechanism)
-                    effect_purviews = list(
-                        effect_axis.select(
-                            system.potential_purviews(
-                                Direction.EFFECT,
-                                mechanism,
-                                max_order=effect_axis.order_bound(),
-                            )
-                        )
+                    effect_purviews = effect_axis._potential_purviews(
+                        system, Direction.EFFECT, mechanism
                     )
                     result = _distinction(
                         system,
