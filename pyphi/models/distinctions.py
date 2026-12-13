@@ -480,24 +480,21 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         information Φ (Σφ_d is invariant across readings, so the
         comparison is over the analytical Σφ_r) — with residual Φ-ties
         closed by the Determinism convention (lexicographic purviews and
-        states). Beyond :data:`_JOINT_READING_BOUND` combinations, a
-        greedy per-distinction pass approximates the joint maximum and a
+        states). Readings with identical contributions to every relation
+        sum share one representative. Beyond :data:`_JOINT_READING_BOUND`
+        distinct combinations a greedy pass approximates the maximum and a
         :class:`~pyphi.warnings.PyPhiWarning` is emitted.
 
         Returns a :class:`ResolvedDistinctions` regardless of the input
         subtype — calling on an already-resolved bag is well-defined and
         just refilters.
         """
-        return ResolvedDistinctions(
-            _resolve_congruence_jointly(list(self), system_state)
-        )
+        readings, method = _choose_congruent_readings(list(self), system_state)
+        return ResolvedDistinctions(readings, resolution_method=method)
 
 
-# Exhaustive joint resolution is exact up to this many reading
-# combinations; beyond it, a greedy per-distinction pass approximates the
-# joint maximum. Ties are symmetry artifacts of small toy models (S1: they
-# are "unlikely to occur in realistic systems"), so the bound is far above
-# anything seen in practice.
+# Limit the product of distinct contributions to the joint score.
+# A symmetric system can have many readings with the same contribution.
 _JOINT_READING_BOUND = 4096
 
 
@@ -565,6 +562,28 @@ def _build_reading_stats(
             stats_for_entry.append((union, density, self_phi))
         result.append(stats_for_entry)
     return result
+
+
+def _merge_equivalent_readings(
+    entries: list[tuple[Any, list[tuple[Any, Any]]]],
+    reading_stats: list[list[tuple[frozenset[Any], float, float]]],
+    variable: Sequence[int],
+) -> list[int]:
+    """Keep canonical representatives in place and return the variable indices."""
+    # Every cross-relation term depends only on atom membership and
+    # density. The remaining term is the self-relation. Equal triples
+    # therefore give equal scores in every context. Pairs are sorted by
+    # the determinism key, so keep the first member of each exact class.
+    # A tolerance comparison here would be unsafe across many relations.
+    for i in variable:
+        distinct: dict[tuple[frozenset[Any], float, float], int] = {}
+        for pos, stats in enumerate(reading_stats[i]):
+            distinct.setdefault(stats, pos)
+        if len(distinct) < len(reading_stats[i]):
+            d, pairs = entries[i]
+            entries[i] = (d, [pairs[pos] for pos in distinct.values()])
+            reading_stats[i] = list(distinct)
+    return [i for i in variable if len(entries[i][1]) > 1]
 
 
 def _atom_scaled(densities: Sequence[float]) -> tuple[float, int]:
@@ -668,6 +687,13 @@ def _resolve_greedy_incremental(
 def _resolve_congruence_jointly(
     distinctions: Sequence, system_state: SystemStateSpecification
 ) -> list:
+    """Return the chosen readings in input order."""
+    return _choose_congruent_readings(distinctions, system_state)[0]
+
+
+def _choose_congruent_readings(
+    distinctions: Sequence, system_state: SystemStateSpecification
+) -> tuple[list, str]:
     """Select each distinction's reading by the Composition appeal.
 
     Ties in φ_d (and thus in the cause-effect state of a distinction) "may
@@ -693,6 +719,8 @@ def _resolve_congruence_jointly(
     list
         One distinction per input distinction that has a congruent reading
         in both directions, in the order of ``distinctions``.
+    str
+        The resolution method retained on the output collection.
 
     Notes
     -----
@@ -725,7 +753,7 @@ def _resolve_congruence_jointly(
         causes, effects = options
         entries.append((distinction, [(c, e) for c in causes for e in effects]))
     if not entries:
-        return []
+        return [], "unique"
 
     def build(choice_list: list, order: Sequence[int] | None = None) -> list:
         indices = range(len(entries)) if order is None else order
@@ -749,7 +777,7 @@ def _resolve_congruence_jointly(
     canonical = sorted(range(len(entries)), key=mechanism_key)
     variable = [i for i in canonical if len(entries[i][1]) > 1]
     if not variable:
-        return build(choices)
+        return build(choices), "unique"
 
     from pyphi import combinatorics
     from pyphi.relations import AnalyticalRelations
@@ -775,6 +803,10 @@ def _resolve_congruence_jointly(
         )
     )
     reading_stats = _build_reading_stats(entries) if use_direct else []
+    if use_direct:
+        variable = _merge_equivalent_readings(entries, reading_stats, variable)
+        if not variable:
+            return build(choices), "equivalent"
 
     def score_indices(choice_indices: Sequence[int]) -> float:
         if use_direct:
@@ -812,11 +844,10 @@ def _resolve_congruence_jointly(
             stacklevel=4,
         )
         if use_direct:
-            return build(
-                _resolve_greedy_incremental(
-                    entries, reading_stats, canonical, variable, choices
-                )
+            greedy = _resolve_greedy_incremental(
+                entries, reading_stats, canonical, variable, choices
             )
+            return build(greedy), "greedy"
         for i in variable:
             pairs = entries[i][1]
             values = []
@@ -831,7 +862,7 @@ def _resolve_congruence_jointly(
             win_idx = min(tied_indices, key=lambda r_idx: pair_key(pairs[r_idx]))
             choice_indices[i] = win_idx
             choices[i] = pairs[win_idx]
-        return build(choices)
+        return build(choices), "greedy"
 
     def combo_key(combo: tuple[int, ...]) -> tuple:
         return tuple(
@@ -851,7 +882,7 @@ def _resolve_congruence_jointly(
     winner = min(tied, key=combo_key)
     for i, r_idx in zip(variable, winner, strict=True):
         choices[i] = entries[i][1][r_idx]
-    return build(choices)
+    return build(choices), "exhaustive"
 
 
 class UnresolvedDistinctions(Distinctions):
@@ -874,7 +905,22 @@ class ResolvedDistinctions(Distinctions):
     system-level ``system_state``. Required for
     :func:`pyphi.relations.relations` and the ``distinctions`` field of
     :class:`~pyphi.models.ces.CauseEffectStructure`.
+
+    ``resolution_method`` records whether the readings were unique,
+    equivalent in every relation score, searched exhaustively, or selected
+    greedily. Direct construction and older files default to ``None``.
     """
+
+    def __init__(
+        self, distinctions: Iterable = (), *, resolution_method: str | None = None
+    ):
+        super().__init__(distinctions)
+        self._resolution_method = resolution_method
+
+    @property
+    def resolution_method(self) -> str | None:
+        """One of unique, equivalent, exhaustive, greedy, or None if unknown."""
+        return self._resolution_method
 
 
 def _null_ces(system=None) -> ResolvedDistinctions:  # noqa: ARG001 - retained for backward-compatible signature

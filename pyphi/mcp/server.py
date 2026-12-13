@@ -395,6 +395,11 @@ def _result_summary(
     if ces is not None:
         add_float("sum_phi_distinctions", ces, "sum_phi_distinctions")
         summary["num_distinctions"] = len(ces.distinctions)
+        if ces.distinctions.resolution_method == "greedy":
+            summary["reading_selection"] = "greedy"
+        if ces.scope is not None:
+            summary["scope"] = ces.scope.summary()
+            summary["certified_lower_bound"] = ces.big_phi_is_lower_bound
         # IIT 3.0 has no relations, so its structure has no Φ; the sum of
         # distinction φ is not that formalism's big phi.
         if not isinstance(ces.relations, NullRelations):

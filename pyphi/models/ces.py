@@ -343,14 +343,24 @@ class CauseEffectStructure(
             seeds=None if self.relation_closed else self.distinctions,
         )
 
-    def _is_certified_phi_lower_bound(self) -> bool:
-        """Whether a scoped structure's Φ is a strict lower bound on full Φ.
+    @property
+    def big_phi_is_lower_bound(self) -> bool:
+        """Whether scoped Φ bounds full Φ for the same system and specified state.
 
-        Holds when purviews are unconstrained (so every evaluated mechanism
-        finds its exact MIC/MIE, making distinctions and relations exact
-        subsets of the full structure) and mechanism MIPs were searched
-        exhaustively (not ``UPPER_BOUND``).
+        False for a full structure and when the recorded scope or resolution
+        method is insufficient to certify a bound. The bound requires exact
+        mechanism partitions, all purviews, and readings whose contributions
+        cannot change when additional mechanisms are included.
+        Even if this subset was searched exhaustively, joint resolution on
+        the full set can change a reading or fall back to a greedy pass.
         """
+        from pyphi.relations import AnalyticalRelations
+        from pyphi.relations import ConcreteRelations
+
+        if not isinstance(self.relations, (AnalyticalRelations, ConcreteRelations)):
+            return False
+        if self.distinctions.resolution_method not in ("unique", "equivalent"):
+            return False
         if self.scope is None or not getattr(
             self.scope, "purviews_unconstrained", False
         ):
@@ -358,7 +368,7 @@ class CauseEffectStructure(
         mip_search = getattr(
             getattr(getattr(self.config, "formalism", None), "iit", None),
             "mip_search",
-            "EXACT",
+            None,
         )
         return mip_search == "EXACT"
 
@@ -390,11 +400,13 @@ class CauseEffectStructure(
                 # the sum of the two rows above it — and is distinct from φₛ.
                 if self.scope is None:
                     big_phi_label = "Φ"
-                elif self._is_certified_phi_lower_bound():
+                elif self.big_phi_is_lower_bound:
                     big_phi_label = "Φ (scoped LB)"
                 else:
                     big_phi_label = "Φ (scoped)"
                 summary_rows.insert(0, Row(big_phi_label, sum_phi_d + sum_phi_r))
+        if self.distinctions.resolution_method == "greedy":
+            summary_rows.append(Row("Reading selection", "Greedy (Φ may be suboptimal)"))
         if self.scope is not None:
             summary_rows.append(Row("Scope", self.scope.summary()))
 
@@ -688,11 +700,19 @@ class CauseEffectStructure(
                 if self.scope is None
                 else (
                     "Structure Φ (certified lower bound)"
-                    if self._is_certified_phi_lower_bound()
+                    if self.big_phi_is_lower_bound
                     else "Structure Φ (scoped)"
                 )
             )
             findings.append(Finding("big_phi", big_phi_label, self.big_phi))
+        if self.distinctions.resolution_method == "greedy":
+            findings.append(
+                Finding(
+                    "reading_selection",
+                    "Reading selection",
+                    "Greedy (Φ may be suboptimal)",
+                )
+            )
         if self.scope is not None:
             findings.append(
                 Finding(
@@ -700,7 +720,8 @@ class CauseEffectStructure(
                     "Scope",
                     self.scope.summary(),
                     detail=(
-                        ("certified_lower_bound", self._is_certified_phi_lower_bound()),
+                        ("certified_lower_bound", self.big_phi_is_lower_bound),
+                        ("reading_selection", self.distinctions.resolution_method),
                     ),
                 )
             )

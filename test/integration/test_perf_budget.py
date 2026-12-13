@@ -51,7 +51,7 @@ GOLDEN_MS = {
     "basic_iit4_2023": 216,
     "basic_iit4_2026": 218,
     "xor_iit4_2026": 366,
-    "logistic3_k8_iit4_2026": 765,
+    "logistic3_k8_iit4_2026": 268,
 }
 
 

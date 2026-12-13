@@ -242,6 +242,7 @@ class ResolvedDistinctionsSchema(
     msgspec.Struct, frozen=True, tag="resolved_distinctions"
 ):
     concepts: tuple[DistinctionSchema, ...]
+    resolution_method: str | None = None
 
 
 DistinctionsAnySchema = (

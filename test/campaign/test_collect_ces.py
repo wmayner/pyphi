@@ -159,11 +159,31 @@ def test_scope_report_written_and_certified(tmp_path):
     report = scope_report(directory)
     assert report.mechanisms_possible == 7
     assert report.mechanisms_admitted == 4
+    # Mechanism (0, 2) has no effect purview and therefore no effect tasks.
+    assert not report.missing_groups
+    assert report.mechanisms_computed == 4
+    assert result.scope == scope
+    assert report.resolved_distinctions == len(result.distinctions)
+    assert report.sum_phi_r_observed == float(result.relations.sum_phi())
     assert report.sum_phi_r_lower == float(result.relations.sum_phi())
     assert report.sum_phi_r_upper is None or (
         report.sum_phi_r_upper >= report.sum_phi_r_lower
     )
     assert (directory / "scope_report.json").exists()
+
+    # Delete one real output and ensure collection narrows the saved scope.
+    manifest = json.loads((directory / "manifest.json").read_text())
+    victim = next(
+        row["task_id"] for row in manifest["tasks"] if row["kind"] == "ces_shard"
+    )
+    (directory / "outputs" / f"task-{victim:04d}.json.gz").unlink()
+    with pytest.warns(PyPhiWarning):
+        partial = collect(directory, partial=True)
+    report = scope_report(directory)
+    assert report.missing_groups
+    assert partial.scope is not None
+    assert partial.scope.mechanisms.explicit is not None
+    assert report.sum_phi_r_lower is None
 
 
 def test_precomputed_sia_mode(tmp_path):
@@ -440,3 +460,51 @@ def test_unsharded_by_default(tmp_path, formalism):
         (d.mechanism, d.cause.purview, d.effect.purview, float(d.phi))
         for d in reference.distinctions
     )
+
+
+def test_capped_purviews_do_not_certify_an_observed_sum(tmp_path):
+    import pyphi
+
+    directory = tmp_path / "capped"
+    sub = examples.iit4_2023_fig1a_substrate()
+    state = (0, 0, 0)
+    scope = CESScope.up_to_order(3, max_purview_order=1)
+    with config.override(**presets.iit4_2026, **PIN):
+        prepare_ces(
+            sub, states=state, scope=scope, directory=directory, units_per_job=1000
+        )
+        _run_all(directory)
+        result = collect(directory)
+        direct = pyphi.analyze(sub, state, scope=scope)
+        full = pyphi.analyze(sub, state)
+    report = scope_report(directory)
+    assert result.scope == scope
+    assert result.big_phi == pytest.approx(direct.big_phi)
+    assert report.sum_phi_r_observed > full.ces.sum_phi_relations
+    assert report.sum_phi_r_lower is None
+    assert report.upper_target == "computed_distinctions"
+    assert report.mechanisms_computed == 7
+    assert report.resolved_distinctions == 3
+    assert "Collected" in str(report)
+    for fmt in ("json", "msgpack"):
+        saved = pyphi.serialize.dumps(result, format=fmt)
+        assert pyphi.serialize.loads(saved, format=fmt).scope == scope
+
+
+def test_legacy_reports_have_unknown_bound_status(tmp_path):
+    old = {
+        "mechanisms_computed": 3,
+        "mechanisms_admitted": 7,
+        "mechanisms_possible": 7,
+        "missing_groups": [],
+        "sum_phi_r_lower": 0.42,
+        "sum_phi_r_upper": 0.73,
+        "big_phi_upper": 1.67,
+        "sia_mode": "shards",
+    }
+    (tmp_path / "scope_report.json").write_text(json.dumps(old))
+    report = scope_report(tmp_path)
+    assert report.sum_phi_r_observed == old["sum_phi_r_lower"]
+    assert report.sum_phi_r_lower is None
+    assert report.resolved_distinctions == 3
+    assert report.mechanisms_computed is None

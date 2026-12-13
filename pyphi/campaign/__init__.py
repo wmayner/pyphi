@@ -1387,22 +1387,28 @@ def _collect_sweep(directory: Path, manifest: dict, partial: bool) -> SweepResul
 class ScopeReport(Displayable, ToPandasMixin):
     """What a scoped campaign computed, excluded, and certifies.
 
-    ``sum_phi_r_lower`` is the Σφ_r of the computed relations — an exact
-    lower bound for the full structure, since partial structures are exact
-    substructures. ``sum_phi_r_upper`` and ``big_phi_upper`` are the
-    measured certificates from :mod:`pyphi.formalism.iit4.bounds`, or None
-    when no distinction was computed or the formalism (IIT 3.0) has no
-    relations.
+    ``sum_phi_r_observed`` is the sum of the collected relations.
+    ``sum_phi_r_lower`` is present only when it also bounds the full
+    result for the same system and specified state. Capping purviews
+    or reselecting tied readings can otherwise invalidate this claim.
+
+    ``sum_phi_r_upper`` and ``big_phi_upper`` apply only to the measured
+    distinctions. Both are None for empty sets or IIT 3.0. Older reports
+    recorded only the number of resolved distinctions and left the number
+    of completed mechanisms unknown.
     """
 
-    mechanisms_computed: int
+    mechanisms_computed: int | None
     mechanisms_admitted: int
     mechanisms_possible: int
     missing_groups: tuple[str, ...]
-    sum_phi_r_lower: float
+    sum_phi_r_lower: float | None
     sum_phi_r_upper: float | None
     big_phi_upper: float | None
     sia_mode: str
+    sum_phi_r_observed: float | None = None
+    resolved_distinctions: int | None = None
+    upper_target: str = "computed_distinctions"
 
     def _pandas_record(self) -> dict:
         return {
@@ -1410,7 +1416,10 @@ class ScopeReport(Displayable, ToPandasMixin):
             "mechanisms_admitted": self.mechanisms_admitted,
             "mechanisms_possible": self.mechanisms_possible,
             "missing_groups": len(self.missing_groups),
+            "resolved_distinctions": self.resolved_distinctions,
+            "sum_phi_r_observed": self.sum_phi_r_observed,
             "sum_phi_r_lower": self.sum_phi_r_lower,
+            "upper_target": self.upper_target,
             "sum_phi_r_upper": self.sum_phi_r_upper,
             "big_phi_upper": self.big_phi_upper,
             "sia_mode": self.sia_mode,
@@ -1422,21 +1431,28 @@ class ScopeReport(Displayable, ToPandasMixin):
             Row("Mechanisms admitted by scope", str(self.mechanisms_admitted)),
             Row("Mechanisms possible", str(self.mechanisms_possible)),
             Row("Missing groups", str(len(self.missing_groups))),
-            Row("Σφ_r lower bound", f"{self.sum_phi_r_lower:.6g}"),
+            Row("Resolved distinctions", self.resolved_distinctions),
+            Row("Σφ_r collected", self.sum_phi_r_observed),
             Row(
-                "Σφ_r upper bound",
+                "Full Σφ_r lower bound",
+                "—" if self.sum_phi_r_lower is None else f"{self.sum_phi_r_lower:.6g}",
+            ),
+            Row(
+                "Collected Σφ_r upper bound",
                 "—" if self.sum_phi_r_upper is None else f"{self.sum_phi_r_upper:.6g}",
             ),
             Row(
-                "Φ upper bound",
+                "Collected Φ upper bound",
                 "—" if self.big_phi_upper is None else f"{self.big_phi_upper:.6g}",
             ),
             Row("SIA mode", self.sia_mode),
         ]
+        computed = self.mechanisms_computed
         return Description(
             title="ScopeReport",
             subtitle=(
-                f"{self.mechanisms_computed}/{self.mechanisms_admitted} admitted "
+                f"{computed if computed is not None else '?'}/"
+                f"{self.mechanisms_admitted} admitted "
                 "mechanisms computed"
             ),
             sections=(Section(rows=tuple(rows)),),
@@ -1445,6 +1461,19 @@ class ScopeReport(Displayable, ToPandasMixin):
                 f"admitted={self.mechanisms_admitted})"
             ),
         )
+
+
+def _decode_scope_report(data: dict) -> ScopeReport:
+    fields = dict(data)
+    fields["missing_groups"] = tuple(fields["missing_groups"])
+    if "sum_phi_r_observed" not in fields:
+        # Legacy reports stored the measured value under the lower-bound
+        # name even for constrained purviews and greedy tie resolution.
+        fields["sum_phi_r_observed"] = fields["sum_phi_r_lower"]
+        fields["sum_phi_r_lower"] = None
+        fields["resolved_distinctions"] = fields["mechanisms_computed"]
+        fields["mechanisms_computed"] = None
+    return ScopeReport(**fields)
 
 
 def scope_report(directory: Any) -> Any:
@@ -1459,14 +1488,13 @@ def scope_report(directory: Any) -> Any:
         raise FileNotFoundError(f"{path} does not exist; collect the campaign first")
     data = json.loads(path.read_text())
     if "cells" not in data:
-        data["missing_groups"] = tuple(data["missing_groups"])
-        return ScopeReport(**data)
+        return _decode_scope_report(data)
     reports = {}
     for entry in data["cells"]:
         label, formalism_, subset, state = entry["cell"]
-        report = dict(entry["report"])
-        report["missing_groups"] = tuple(report["missing_groups"])
-        reports[(label, formalism_, tuple(subset), tuple(state))] = ScopeReport(**report)
+        reports[(label, formalism_, tuple(subset), tuple(state))] = _decode_scope_report(
+            entry["report"]
+        )
     return reports
 
 
@@ -1542,6 +1570,7 @@ def _build_scope_report(
     result: Any,
     missing_groups: set,
     sia_mode: str,
+    mechanisms_computed: int,
 ) -> ScopeReport:
     from pyphi.formalism.iit4 import bounds
     from pyphi.relations import NullRelations
@@ -1555,12 +1584,22 @@ def _build_scope_report(
     else:
         upper_r = None
         upper_phi = None
+    observed = float(result.relations.sum_phi())
+    can_bound = (
+        not isinstance(result.relations, NullRelations)
+        and not missing_groups
+        and sia_mode == "shards"
+        and result.config.formalism.iit.mip_search == "EXACT"
+        and (result.scope is None or result.big_phi_is_lower_bound)
+    )
     return ScopeReport(
-        mechanisms_computed=len(resolved),
+        mechanisms_computed=mechanisms_computed,
+        resolved_distinctions=len(resolved),
+        sum_phi_r_observed=observed,
         mechanisms_admitted=len(group["mechanism_workloads"]),
         mechanisms_possible=2**n - 1,
         missing_groups=tuple(sorted(missing_groups)),
-        sum_phi_r_lower=float(result.relations.sum_phi()),
+        sum_phi_r_lower=observed if can_bound else None,
         sum_phi_r_upper=upper_r,
         big_phi_upper=upper_phi,
         sia_mode=sia_mode,
@@ -1682,7 +1721,15 @@ def _merge_cell(
                 mechanism, mice_by_dir["CAUSE"], mice_by_dir["EFFECT"]
             )
         else:
-            missing_groups.add(f"mechanism:{mechanism}")
+            # The planner emits no jobs for a direction with no candidate
+            # purviews. Such a mechanism cannot specify a distinction. It
+            # is complete, even though only one direction has results.
+            absent = Direction.EFFECT if "CAUSE" in mice_by_dir else Direction.CAUSE
+            axis = scope.purview_axis(absent, mechanism)
+            if not axis._potential_purviews(system, absent, mechanism):
+                whole_distinctions[mechanism] = None
+            else:
+                missing_groups.add(f"mechanism:{mechanism}")
 
     distinctions = UnresolvedDistinctions(
         tuple(d for d in whole_distinctions.values() if d)
@@ -1706,7 +1753,19 @@ def _merge_cell(
     else:
         result = _assemble_without_sia(system, distinctions, resolution_state)
 
-    report = _build_scope_report(group, system, result, missing_groups, sia_mode)
+    if missing_groups:
+        from pyphi.campaign.scope import AxisScope
+
+        # Restrict the scope to fully reconstructed mechanisms while
+        # retaining the original purview limits. The manifest still holds
+        # the requested scope and the report identifies missing work.
+        completed = tuple(sorted(whole_distinctions, key=lambda m: (len(m), m)))
+        scope = dataclasses.replace(scope, mechanisms=AxisScope(explicit=completed))
+    if not scope.is_unconstrained:
+        result = dataclasses.replace(result, scope=scope)
+    report = _build_scope_report(
+        group, system, result, missing_groups, sia_mode, len(whole_distinctions)
+    )
     return result, report
 
 

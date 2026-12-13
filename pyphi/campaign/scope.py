@@ -159,8 +159,9 @@ class CESScope:
         max_purview_order : int, optional
             Largest purview size ``|Z|`` to evaluate in both cause and effect
             directions (must be positive when given). Leaving this ``None``
-            evaluates every candidate purview for each included mechanism, so
-            exact MIPs guarantee a strict lower bound on structure Φ.
+            evaluates every candidate purview for each included mechanism.
+            A bound on the full result additionally requires exact MIPs
+            and readings that remain fixed as mechanisms are added.
         min_mechanism_order : int, optional
             Smallest mechanism size ``|M|`` to evaluate.
         """
@@ -207,9 +208,8 @@ class CESScope:
     def purviews_unconstrained(self) -> bool:
         """Whether both cause and effect purviews are unconstrained.
 
-        When true (and MIPs are exact), every evaluated mechanism finds its
-        exact MIC and MIE, so the scoped structure's distinctions and relations
-        are exact subsets of the full structure's and Φ is a strict lower bound.
+        With exact MIPs, all optimal readings are available per mechanism.
+        Joint resolution can still change a reading when the scope expands.
         """
         return (
             self.cause_purviews.unconstrained

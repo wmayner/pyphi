@@ -763,10 +763,16 @@ def _register_distinctions() -> None:
 
     _ENCODERS[Distinctions] = encoder(schema.DistinctionsSchema)
     _ENCODERS[UnresolvedDistinctions] = encoder(schema.UnresolvedDistinctionsSchema)
-    _ENCODERS[ResolvedDistinctions] = encoder(schema.ResolvedDistinctionsSchema)
+    _ENCODERS[ResolvedDistinctions] = lambda d: schema.ResolvedDistinctionsSchema(
+        concepts=tuple(to_schema(c) for c in d),
+        resolution_method=d.resolution_method,
+    )
     _DECODERS[schema.DistinctionsSchema] = decoder(Distinctions)
     _DECODERS[schema.UnresolvedDistinctionsSchema] = decoder(UnresolvedDistinctions)
-    _DECODERS[schema.ResolvedDistinctionsSchema] = decoder(ResolvedDistinctions)
+    _DECODERS[schema.ResolvedDistinctionsSchema] = lambda s: ResolvedDistinctions(
+        (from_schema(c) for c in s.concepts),
+        resolution_method=s.resolution_method,
+    )
 
 
 def _register_provenance() -> None:

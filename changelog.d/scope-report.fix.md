@@ -1,0 +1,1 @@
+Retain the effective scope on collected structures. Separate evaluated mechanisms from resolved distinctions and measured relation sums from lower bounds. The report's upper bounds describe the collected profile. The field `sum_phi_r_lower` may now be `None`, including on legacy reports.

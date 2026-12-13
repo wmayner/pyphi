@@ -319,7 +319,9 @@ def relabel_ces(ces, mapping, node_labels=None) -> CauseEffectStructure:
     }
     return CauseEffectStructure(
         sia=relabel_sia(ces.sia, mapping, node_labels),
-        distinctions=ResolvedDistinctions(new_by_old.values()),
+        distinctions=ResolvedDistinctions(
+            new_by_old.values(), resolution_method=ces.distinctions.resolution_method
+        ),
         relations=_relabel_relations(ces.relations, new_by_old),
         config=ces.config,
         scope=_relabel_scope(getattr(ces, "scope", None), mapping),

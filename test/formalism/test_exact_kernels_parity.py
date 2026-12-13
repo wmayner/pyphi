@@ -39,6 +39,7 @@ from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import directed_set_partitions
 from pyphi.utils import powerset
+from test.example_substrates import majority_ring_substrate
 
 SEED = 20261208
 
@@ -1142,8 +1143,21 @@ def test_resolve_congruence_direct_matches_analytical():
         assert chosen_phi == pytest.approx(max(ref_scores), rel=1e-12, abs=1e-12)
 
 
-def test_incremental_greedy_congruence_matches_analytical():
+def test_reading_equivalence_restores_exact_joint_optimum():
+    """10,077,696 tuples on this ring reduce to 1,280 different score inputs."""
+    with config.override(**_settings("iit4_2026", True)):
+        system = System(majority_ring_substrate(4, beta=0.3), (0,) * 4)
+        result = system.ces()
+        # Confirmed by an independent integer branch-and-bound calculation
+        # and by enumeration after reducing equivalent choices.
+        assert float(result.relations.sum_phi()) == pytest.approx(
+            40.76703905787193, rel=1e-12
+        )
+
+
+def test_incremental_greedy_congruence_matches_analytical(monkeypatch):
     """Incremental greedy congruence matches full AnalyticalRelations scoring."""
+    from pyphi.models import distinctions
     from pyphi.models.distinctions import ResolvedDistinctions
     from pyphi.models.distinctions import _congruent_reading_options
     from pyphi.models.distinctions import _reading_key
@@ -1151,17 +1165,9 @@ def test_incremental_greedy_congruence_matches_analytical():
     from pyphi.relations import AnalyticalRelations
     from pyphi.resolve_ties import _tied_with_extremum
 
-    # 4-unit symmetric ring has 31,104 tied reading combos (> 4096 greedy bound).
-    n = 4
-    idx = np.arange(1 << n, dtype=np.uint32)
-    bits = ((idx[:, None] >> np.arange(n, dtype=np.uint32)[None, :]) & 1).astype(float)
-    spins = 2.0 * bits - 1.0
-    total = np.roll(spins, 1, axis=1) + spins + np.roll(spins, -1, axis=1)
-    tpm = 1.0 / (1.0 + np.exp(-4.0 * total))
-    cm = np.zeros((n, n), dtype=int)
-    for u in range(n):
-        cm[(u - 1) % n, u] = cm[u, u] = cm[(u + 1) % n, u] = 1
-    sys = System(Substrate(tpm, cm=cm), (0,) * n)
+    # Force the fallback on a ring with several distinct score inputs.
+    monkeypatch.setattr(distinctions, "_JOINT_READING_BOUND", 1)
+    sys = System(majority_ring_substrate(4, beta=0.3), (0,) * 4)
 
     with config.override(**_settings("iit4_2026", True)):
         sia = sys.sia()

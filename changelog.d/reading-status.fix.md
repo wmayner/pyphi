@@ -1,0 +1,1 @@
+Record how tied readings were selected and preserve that information when saving a structure. Read `ces.big_phi_is_lower_bound` to check whether a scoped result certifies a lower bound for the same specified state. Structure cards flag greedy resolution.

@@ -329,6 +329,7 @@ class TestScopedAnalyzeAPI:
         assert "|M| ≤ 2" in str(scoped.ces)
         findings = {f.kind: f for f in scoped.explain().findings}
         assert "scope" in findings
+        assert scoped.ces.big_phi_is_lower_bound
         assert dict(findings["scope"].detail)["certified_lower_bound"] is True
 
         # Congruent distinctions shortcut matches ces distinctions
@@ -531,3 +532,39 @@ class TestPast64UnitsPartialPhiStructure:
             r_high = pyphi.analyze(ring70, ring_state, subset=(65, 66, 67))
         assert abs(r_low.phi - r_high.phi) < 1e-12
         assert abs(r_low.big_phi - r_high.big_phi) < 1e-12
+
+
+def test_greedy_structure_can_fall_below_a_subset_without_duplicate_mechanisms():
+    """A scoped result may exceed a full result under greedy resolution."""
+    from pyphi.warnings import PyPhiWarning
+
+    bits = (np.arange(16)[:, None] >> np.arange(4)) % 2
+    local_count = bits + np.roll(bits, 1, axis=1) + np.roll(bits, -1, axis=1)
+    sub = pyphi.Substrate(np.array([20, 22, 23, 25])[local_count] / 32)
+    mechanisms = tuple(
+        units
+        for r in range(1, 5)
+        for units in itertools.combinations(range(4), r)
+        if units != (0, 3)
+    )
+    scope = CESScope(mechanisms=AxisScope(explicit=mechanisms))
+    with pyphi.config.override(
+        **pyphi.conf.presets.iit4_2026, progress_bars=False, parallel=False
+    ):
+        with pytest.warns(PyPhiWarning, match="resolving greedily"):
+            full = pyphi.analyze(sub, (0,) * 4)
+        with pytest.warns(PyPhiWarning, match="resolving greedily"):
+            part = pyphi.analyze(sub, (0,) * 4, scope=scope)
+
+    assert part.sia.system_state == full.sia.system_state
+    assert part.big_phi > full.big_phi
+    assert part.distinctions.resolution_method == "greedy"
+    assert not part.ces.big_phi_is_lower_bound
+    assert "Greedy" in str(full)
+    assert "scoped LB" not in str(part)
+    for fmt in ("json", "msgpack"):
+        copy = pyphi.serialize.loads(
+            pyphi.serialize.dumps(part.ces, format=fmt), format=fmt
+        )
+        assert copy.distinctions.resolution_method == "greedy"
+        assert not copy.big_phi_is_lower_bound
