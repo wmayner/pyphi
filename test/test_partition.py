@@ -17,6 +17,7 @@ from pyphi.partition import directed_tripartition_indices
 from pyphi.partition import joint_bipartitions
 from pyphi.partition import k_partitions
 from pyphi.partition import partition_types
+from pyphi.partition import system_partition_types
 from pyphi.partition import wedge_tripartitions
 
 
@@ -429,7 +430,6 @@ def test_system_partition_schemes_yield_unique_cuts(scheme, n):
     """No system scheme may yield the same induced edge cut twice: the
     evaluation depends only on the cut, so a repeated cut is the same
     physical partition evaluated again."""
-    from pyphi.partition import system_partition_types
 
     parts = list(system_partition_types[scheme](tuple(range(n))))
     keys = [p.lex_key() for p in parts]
@@ -447,8 +447,6 @@ def test_directed_bipartition_of_one_single_element_yields_nothing():
 
 
 def test_directed_bipartition_cut_one_scheme_empty_for_single_node():
-    from pyphi.partition import system_partition_types
-
     parts = list(system_partition_types["DIRECTED_BIPARTITION_CUT_ONE"]((0,)))
     assert parts == []
 
@@ -457,7 +455,6 @@ def test_edge_cut_schemes_marked_as_possibly_non_disconnecting():
     """Both edge-cut schemes can yield cuts that leave the system strongly
     connected, so SIA searches key the Eq. 14 disconnection filter on this
     attribute."""
-    from pyphi.partition import system_partition_types
 
     for scheme in ("EDGE_CUT_ALL", "EDGE_CUT_BIDIRECTIONAL"):
         assert getattr(
@@ -523,45 +520,70 @@ def test_edge_cut_equal_cuts_hash_equal_across_dtypes():
 
 
 class TestSchemeRegistrationValidation:
-    """Wrong-shape partition schemes must fail at registration, not at the
-    bottom of a phi computation."""
+    """Validate both direct calls and dispatch with labels before search."""
 
-    def test_system_registry_rejects_mechanism_shaped_scheme(self):
-        from pyphi.partition import system_partition_types
+    @pytest.mark.parametrize(
+        ("registry", "scheme"),
+        [
+            (partition_types, lambda: ()),
+            (partition_types, lambda _m, _p: ()),
+            (partition_types, lambda _m, _p, *, node_labels=None: (node_labels,)),
+            (system_partition_types, lambda _m, _p: ()),
+            (system_partition_types, lambda _nodes: ()),
+            (system_partition_types, lambda _nodes, labels=None: (labels,)),
+        ],
+        ids=[
+            "mechanism-no-arguments",
+            "mechanism-short",
+            "mechanism-keyword-only",
+            "system-mechanism-shaped",
+            "system-short",
+            "system-wrong-keyword",
+        ],
+    )
+    def test_rejects_incompatible_signatures(self, registry, scheme):
+        local = type(registry)()
+        with pytest.raises(TypeError, match=r"does not accept.*node_labels"):
+            local.register("INVALID")(scheme)
+        assert not local
 
-        with pytest.raises(TypeError, match="does not accept"):
-
-            @system_partition_types.register("___TEST_BAD_SYSTEM")
-            def mechanism_shaped(mechanism, purview):  # pragma: no cover
-                return []
-
-        assert "___TEST_BAD_SYSTEM" not in system_partition_types.store
-
-    def test_mechanism_registry_rejects_zero_arg_scheme(self):
-        from pyphi.partition import partition_types
-
-        with pytest.raises(TypeError, match="does not accept"):
-
-            @partition_types.register("___TEST_BAD_MECH")
-            def zero_arg():  # pragma: no cover
-                return []
-
-        assert "___TEST_BAD_MECH" not in partition_types.store
-
-    def test_registries_reject_non_callables(self):
-        from pyphi.partition import partition_types
-        from pyphi.partition import system_partition_types
-
+    @pytest.mark.parametrize("registry", [partition_types, system_partition_types])
+    def test_rejects_non_callables(self, registry):
         with pytest.raises(TypeError):
-            partition_types.register("___TEST_NC")(object())
-        with pytest.raises(TypeError):
-            system_partition_types.register("___TEST_NC")(object())
+            type(registry)().register("INVALID")(object())
 
-    def test_valid_schemes_still_register(self):
-        from pyphi.partition import system_partition_types
+    def test_registered_schemes_receive_labels(self, monkeypatch):
+        from pyphi.partition import mechanism_partitions
+        from pyphi.partition import system_partitions
+        from test.conftest import IIT_4_CONFIG
 
-        @system_partition_types.register("___TEST_OK")
-        def fine(nodes, node_labels=None):  # pragma: no cover
-            return []
+        for registry in (partition_types, system_partition_types):
+            monkeypatch.setattr(registry, "store", registry.store.copy())
+        calls = []
 
-        assert system_partition_types.store.pop("___TEST_OK") is fine
+        @partition_types.register("TEST_LABELS")
+        def mechanism(m, p, labels=None):
+            calls.append((m, p, labels))
+            return ()
+
+        @system_partition_types.register("TEST_LABELS")
+        def system(nodes, *, node_labels=None):
+            calls.append((nodes, node_labels))
+            return ()
+
+        assert not calls
+        assert partition_types["TEST_LABELS"] is mechanism
+        assert system_partition_types["TEST_LABELS"] is system
+        labels = object()
+        with (
+            IIT_4_CONFIG,
+            config.override(
+                {
+                    "iit.mechanism_partition_scheme": "TEST_LABELS",
+                    "iit.system_partition_scheme": "TEST_LABELS",
+                }
+            ),
+        ):
+            assert not list(mechanism_partitions((1,), (0,), labels))
+            assert not list(system_partitions((0, 1), labels))
+        assert calls == [((1,), (0,), labels), ((0, 1), labels)]

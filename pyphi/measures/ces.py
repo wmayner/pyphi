@@ -44,9 +44,12 @@ class CESMeasureRegistry(Registry):
 
     Examples
     --------
-    >>> @measures.register('ALWAYS_ZERO')  # doctest: +SKIP
+    >>> registry = CESMeasureRegistry()
+    >>> @registry.register('ALWAYS_ZERO')
     ... def always_zero(a, b, system=None):
-    ...    return 0
+    ...     return 0
+    >>> registry['ALWAYS_ZERO']([], [], system=None)
+    0
     """
 
     # pylint: disable=arguments-differ

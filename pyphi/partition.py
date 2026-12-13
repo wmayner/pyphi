@@ -432,7 +432,12 @@ def k_partitions(collection, k):
 
 
 def _check_scheme_signature(
-    func: Any, dummy_args: tuple, what: str, expected: str
+    func: Any,
+    dummy_args: tuple,
+    what: str,
+    expected: str,
+    *,
+    labels_by_keyword: bool = False,
 ) -> None:
     """Reject a scheme whose signature cannot accept the registry's call shape.
 
@@ -442,10 +447,17 @@ def _check_scheme_signature(
     """
     try:
         sig = inspect.signature(func)
+        # A bipartition wrapper consumes node_labels before calling the
+        # underlying generator. Its public signature hides that keyword.
+        dispatch = inspect.signature(func, follow_wrapped=False)
     except (TypeError, ValueError):
         return
     try:
         sig.bind(*dummy_args)
+        if labels_by_keyword:
+            dispatch.bind(*dummy_args, node_labels=None)
+        else:
+            dispatch.bind(*dummy_args, None)
     except TypeError as err:
         raise TypeError(
             f"Cannot register {func!r} as {what}: its signature {sig} does "
@@ -461,19 +473,19 @@ class PartitionRegistry(Registry):
     (mechanism, purview) pair. Used by ``System.find_mip`` to enumerate
     partitions during MIP search.
 
-    Users can define custom partitions and use them by setting
-    ``pyphi.config["iit.mechanism_partition_scheme"] = 'NONE'``.
-
-    Registered objects are validated at registration: they must be callable
-    and their signature must accept a ``(mechanism, purview)`` call, so
-    wrong-shape registrations fail at import rather than at the bottom of a
-    phi computation.
+    A scheme accepts ``(mechanism, purview)`` with an optional third
+    positional argument for node labels. Try a local registry before
+    registering the scheme on ``partition_types`` and selecting it with
+    ``pyphi.config["iit.mechanism_partition_scheme"]``.
 
     Examples
     --------
-    >>> @partition_types.register('NONE')  # doctest: +SKIP
-    ... def no_partitions(mechanism, purview):
-    ...    return []
+    >>> registry = PartitionRegistry()
+    >>> @registry.register('NONE')
+    ... def no_partitions(mechanism, purview, node_labels=None):
+    ...     return []
+    >>> registry['NONE']((0,), (1,), None)
+    []
     """
 
     desc = "distinction partitions"
@@ -493,7 +505,7 @@ class PartitionRegistry(Registry):
                 func,
                 ((0,), (0,)),
                 f"partition scheme {name!r}",
-                "(mechanism, purview)",
+                "(mechanism, purview, node_labels=None)",
             )
             self.store[name] = func
             return func
@@ -785,20 +797,19 @@ class SystemPartitionRegistry(Registry):
     (:class:`pyphi.protocols.SystemPartitionLike` instances) for a set of
     nodes. Used by SIA computations to enumerate cuts of the full system.
 
-    Users can define custom partitions and use them by setting
-    ``pyphi.config.system_partition_scheme = 'NONE'``.
-
-    Registered objects are validated at registration: they must be callable
-    and their signature must accept a ``(nodes,)`` call, so wrong-shape
-    registrations (e.g. a mechanism-level scheme, which requires a second
-    positional argument) fail at import rather than at the bottom of a SIA
-    computation.
+    A scheme accepts a sequence of nodes and an optional ``node_labels``
+    keyword. Try a local registry before registering the scheme on
+    ``system_partition_types`` and selecting it with
+    ``pyphi.config["iit.system_partition_scheme"]``.
 
     Examples
     --------
-    >>> @system_partition_types.register('NONE')  # doctest: +SKIP
-    ... def no_partitions(nodes):
-    ...    return []
+    >>> registry = SystemPartitionRegistry()
+    >>> @registry.register('NONE')
+    ... def no_partitions(nodes, node_labels=None):
+    ...     return []
+    >>> registry['NONE']((0, 1), node_labels=None)
+    []
     """
 
     desc = "system partitions"
@@ -818,7 +829,8 @@ class SystemPartitionRegistry(Registry):
                 func,
                 ((0, 1),),
                 f"system partition scheme {name!r}",
-                "(nodes,)",
+                "(nodes, node_labels=None)",
+                labels_by_keyword=True,
             )
             self.store[name] = func
             return func

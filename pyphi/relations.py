@@ -2063,14 +2063,18 @@ def relations(
 class RelationComputationsRegistry(Registry):
     """Storage for functions for computing relations.
 
-    Users can define custom schemes and use them by setting
-    ``pyphi.config.relation_computation = 'NONE'``.
+    A computation accepts resolved distinctions and any keyword
+    arguments forwarded by :func:`relations`. Use a local registry to
+    try a computation before registering it on ``relation_computations``.
 
     Examples
     --------
-    >>> @relation_computations.register('NONE')  # doctest: +SKIP
-    ... def no_relations(system, ces):
-    ...    return Relations([])
+    >>> registry = RelationComputationsRegistry()
+    >>> @registry.register('NONE')
+    ... def no_relations(distinctions, **kwargs):
+    ...     return ConcreteRelations([])
+    >>> registry['NONE'](ResolvedDistinctions()).num_relations()
+    0
     """
 
     desc = "methods for computing relations"

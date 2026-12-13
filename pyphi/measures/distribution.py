@@ -183,15 +183,15 @@ class DistanceResult(float):
         ...     DistanceResult(0.5, method='EMD', system='ABC'),
         ...     DistanceResult(0.3, method='L1', system='ABC'),
         ...     DistanceResult(0.7, method='GID', system='DEF')
-        ... ]  # doctest: +SKIP
+        ... ]
         >>> # Find maximum
-        >>> max_phi = max(phi_values)  # doctest: +SKIP
-        >>> print(f"Max φ = {max_phi:.3f} using {max_phi.method}")  # doctest: +SKIP
+        >>> max_phi = max(phi_values)
+        >>> print(f"Max φ = {max_phi:.3f} using {max_phi.method}")
         Max φ = 0.700 using GID
         >>> # Statistical analysis
         >>> # Explicitly extract floats for statistics (metadata dropped):
-        >>> phi_array = DistanceResult.values_array(phi_values)  # doctest: +SKIP
-        >>> np.mean(phi_array)  # doctest: +SKIP
+        >>> phi_array = DistanceResult.values_array(phi_values)
+        >>> float(np.mean(phi_array))
         0.5
     """
 
@@ -334,9 +334,12 @@ class DistributionMeasureRegistry(Registry):
 
     Examples
     --------
-        >>> @distribution_measures.register('ALWAYS_ZERO')  # doctest: +SKIP
+        >>> registry = DistributionMeasureRegistry()
+        >>> @registry.register('ALWAYS_ZERO')
         ... def always_zero(p, q):
-        ...    return 0
+        ...     return 0
+        >>> registry['ALWAYS_ZERO']([1.0], [1.0])
+        0
     """
 
     # pylint: disable=arguments-differ
@@ -551,9 +554,12 @@ class ActualCausationMeasureRegistry(Registry):
 
     Examples
     --------
-        >>> @actual_causation_measures.register('ALWAYS_ZERO')  # doctest: +SKIP
+        >>> registry = ActualCausationMeasureRegistry()
+        >>> @registry.register('ALWAYS_ZERO')
         ... def always_zero(a, b):
-        ...    return 0
+        ...     return 0
+        >>> registry['ALWAYS_ZERO'](0.5, 0.5)
+        0
 
     ``config.formalism.actual_causation.alpha_measure`` accepts only the
     measures that the active actual-causation formalism defines (``PMI`` and
