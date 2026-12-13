@@ -16,6 +16,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from dataclasses import field
 from typing import Any
+from typing import cast
 
 from pyphi import connectivity as _connectivity
 from pyphi.direction import Direction
@@ -27,6 +28,9 @@ __all__ = ["AxisScope", "CESScope", "enumerate_scoped_mechanisms", "resolve_scop
 class AxisScope:
     """A constraint on one axis of unit sets (mechanisms or purviews).
 
+    Unit references can be labels or indices. Campaigns preserve labels
+    and resolve them separately for each substrate.
+
     Constraint fields combine by intersection. ``explicit`` is exclusive:
     an explicit list *is* the axis, so combining it with any other field
     raises :class:`ValueError`. The default (all fields ``None``) admits
@@ -34,11 +38,11 @@ class AxisScope:
     name the same units in a different order or by label and index.
     """
 
-    explicit: tuple[tuple[int, ...], ...] | None = None
+    explicit: tuple[tuple[int | str, ...], ...] | None = None
     min_order: int | None = None
     max_order: int | None = None
-    containing: tuple[int, ...] | None = None
-    within: tuple[int, ...] | None = None
+    containing: tuple[int | str, ...] | None = None
+    within: tuple[int | str, ...] | None = None
 
     def __post_init__(self) -> None:
         others = (self.min_order, self.max_order, self.containing, self.within)
@@ -547,6 +551,9 @@ def enumerate_scoped_mechanisms_from_cm(
 ) -> tuple[tuple[int, ...], ...]:
     """Return mechanisms admitted by ``scope`` given a connectivity matrix.
 
+    Pass the output of :func:`resolve_scope`. A connectivity matrix has
+    no labels, so the unit references here are already indices.
+
     Shared by :func:`enumerate_scoped_mechanisms` and :mod:`pyphi.cost` so
     workload estimation and analysis evaluate the exact same connected
     mechanism set without building a :class:`~pyphi.system.System`.
@@ -557,7 +564,8 @@ def enumerate_scoped_mechanisms_from_cm(
     if mech_axis.explicit is not None:
         from pyphi.utils import explicit_subsets
 
-        explicit = explicit_subsets(sys_units, mech_axis.explicit)
+        requested = cast(tuple[tuple[int, ...], ...], mech_axis.explicit)
+        explicit = explicit_subsets(sys_units, requested)
         if on_step is not None:
             for _ in explicit:
                 on_step()
@@ -568,9 +576,7 @@ def enumerate_scoped_mechanisms_from_cm(
     lo = max(1, mech_axis.min_order or 1)
     max_ord = mech_axis.max_order
     hi = len(pool) if max_ord is None else min(len(pool), max_ord)
-    req_units = (
-        () if mech_axis.containing is None else tuple(sorted(mech_axis.containing))
-    )
+    req_units = cast(tuple[int, ...], tuple(sorted(mech_axis.containing or ())))
     if lo > hi or not pool:
         return ()
     if req_units and (

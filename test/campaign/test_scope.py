@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 from pyphi import examples
@@ -48,13 +49,17 @@ def test_resolve_scope_coerces_labels():
     assert resolved.mechanisms.containing == (0,)
 
 
-def test_scope_roundtrips(tmp_path):
+@pytest.mark.parametrize("extension", ["json.gz", "msgpack.gz"])
+def test_scope_roundtrips(tmp_path, extension):
     scope = CESScope(
-        mechanisms=AxisScope(explicit=((0, 1), (2,))),
-        effect_purviews=AxisScope(max_order=2, within=(0, 1, 2)),
+        mechanisms=AxisScope(explicit=((0, np.int64(1)), ("C",))),
+        cause_purviews=AxisScope(containing=(np.str_("A"),)),
+        effect_purviews=AxisScope(max_order=np.int64(2), within=("A", 1, "C")),
+        max_purview_order_by_mechanism_order=((np.int64(1), 2),),
     )
-    save(scope, tmp_path / "scope.json.gz")
-    assert load(tmp_path / "scope.json.gz") == scope
+    path = tmp_path / f"scope.{extension}"
+    save(scope, path)
+    assert load(path) == scope
 
 
 def test_purview_axis_applies_order_cap():

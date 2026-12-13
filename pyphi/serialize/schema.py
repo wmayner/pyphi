@@ -700,11 +700,11 @@ class CampaignTaskOutputSchema(msgspec.Struct, frozen=True, tag="campaign_task_o
 
 
 class AxisScopeSchema(msgspec.Struct, frozen=True, tag="axis_scope"):
-    explicit: tuple[tuple[int, ...], ...] | None
+    explicit: tuple[tuple[int | str, ...], ...] | None
     min_order: int | None
     max_order: int | None
-    containing: tuple[int, ...] | None
-    within: tuple[int, ...] | None
+    containing: tuple[int | str, ...] | None
+    within: tuple[int | str, ...] | None
 
 
 class CESScopeSchema(msgspec.Struct, frozen=True, tag="ces_scope"):

@@ -2064,12 +2064,21 @@ def _register_campaign() -> None:
     from pyphi.campaign.scope import AxisScope
     from pyphi.campaign.scope import CESScope
 
+    def _scope_value(value: Any) -> Any:
+        # The original campaign scope can contain NumPy indices and labels.
+        # Preserve the distinction so each substrate resolves its own scope.
+        if isinstance(value, np.generic):
+            return value.item()
+        if isinstance(value, (tuple, list)):
+            return tuple(_scope_value(item) for item in value)
+        return value
+
     _ENCODERS[AxisScope] = lambda a: schema.AxisScopeSchema(
-        explicit=a.explicit,
-        min_order=a.min_order,
-        max_order=a.max_order,
-        containing=a.containing,
-        within=a.within,
+        explicit=_scope_value(a.explicit),
+        min_order=_scope_value(a.min_order),
+        max_order=_scope_value(a.max_order),
+        containing=_scope_value(a.containing),
+        within=_scope_value(a.within),
     )
 
     def _decode_axis_scope(s: schema.AxisScopeSchema) -> Any:
@@ -2087,7 +2096,9 @@ def _register_campaign() -> None:
         mechanisms=to_schema(c.mechanisms),
         cause_purviews=to_schema(c.cause_purviews),
         effect_purviews=to_schema(c.effect_purviews),
-        max_purview_order_by_mechanism_order=c.max_purview_order_by_mechanism_order,
+        max_purview_order_by_mechanism_order=_scope_value(
+            c.max_purview_order_by_mechanism_order
+        ),
     )
 
     def _decode_ces_scope(s: schema.CESScopeSchema) -> Any:

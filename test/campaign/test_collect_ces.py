@@ -336,13 +336,27 @@ def test_multi_subset_sweep_collects_each_cell(tmp_path):
         )
 
 
-def test_two_substrate_sweep_collects_per_label(tmp_path):
+@pytest.mark.parametrize("labeled_scope", [False, True])
+def test_two_substrate_sweep_collects_per_label(tmp_path, labeled_scope):
+    from pyphi import Substrate
     from pyphi.sweeps import SweepResult
 
+    # The same request must resolve to different indices on each substrate.
+    first = examples.iit4_2023_fig1a_substrate()
+    second = Substrate(first.tpm, cm=first.cm, node_labels=("C", "B", "A"))
+    state = (0, 1, 1)
+    scope = None
+    if labeled_scope:
+        scope = CESScope(
+            mechanisms=AxisScope(explicit=(("C",), ("A", "B"))),
+            cause_purviews=AxisScope(within=("A", "B", "C")),
+            effect_purviews=AxisScope(containing=("C",)),
+        )
     directory = tmp_path / "camp"
     prepare_ces(
-        {"a": examples.basic_substrate(), "b": examples.basic_substrate()},
-        states=BASIC_STATE,
+        {"a": first, "b": second},
+        states=state,
+        scope=scope,
         formalisms="IIT_4_0_2026",
         directory=directory,
         units_per_job=1e9,
@@ -353,6 +367,12 @@ def test_two_substrate_sweep_collects_per_label(tmp_path):
     result = collect(directory)
     assert isinstance(result, SweepResult)
     assert len(result.results) == 2
+    with config.override(**presets.iit4_2026, **PIN):
+        for substrate, ces in zip((first, second), result.results, strict=True):
+            direct = System(substrate, state).ces(scope=scope)
+            assert ces == direct
+            assert ces.scope == direct.scope
+            assert ces.big_phi > 0
 
 
 def test_assemble_without_sia_warns_when_resolution_state_missing(monkeypatch):
