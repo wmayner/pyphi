@@ -322,7 +322,7 @@ state-count limit with an array-size guard. Implemented in
 `pyphi.core.repertoire_algebra`.
 ::::
 
-::::{dropdown} Certified upper-bound MIP search (`mip_search="UPPER_BOUND"`) — 18u dense, 100–200u sparse
+::::{dropdown} Heuristic upper-bound MIP search (`mip_search="UPPER_BOUND"`) — 18u dense, 100–200u sparse
 Opting into `config.formalism.iit.mip_search = "UPPER_BOUND"` replaces
 exhaustive MIP enumeration with sensitivity-guided seeding and $O(\text{deg})$
 incremental-delta local search for system $\varphi_s$, plus vectorized 2-block
@@ -438,7 +438,7 @@ measurements live in `docs/_static/pyphi-2.0-metrics.json`.
 ## Papers & verification
 
 PyPhi 2.0 implements ten IIT papers across four formalisms (231 distinct
-paper-reproduction test cases passing), backed by 9,061 collected tests, 53
+paper-reproduction test cases passing), backed by 9,113 collected tests, 53
 `# pyright: strict` modules (0 pyright errors), empirically verified Python
 3.13+ dependency floors in CI, and a compact ~1.09 MB wheel (14% smaller than
 earlier 2.0 release candidates).

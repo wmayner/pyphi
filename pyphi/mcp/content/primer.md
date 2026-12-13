@@ -45,8 +45,9 @@ reference.
   background. `scope` restricts candidate mechanisms/purviews (e.g.
   `{"mechanisms": {"max_order": 2}}`), `congruent=false` (with
   `compute="distinctions"`) skips system-level specified-state search past
-  the treewidth ceiling, `mip_search="UPPER_BOUND"` opts into
-  certified upper-bound MIP search on large IIT 4.0 systems, and
+  the treewidth ceiling, `mip_search="UPPER_BOUND"` opts into heuristic
+  upper-bound MIP search on large IIT 4.0 systems (its `partition_score`
+  bounds the minimum pre-cap score at the reported specified state), and
   `parallel=true` runs that call on multiple cores; see
   `get_iit_reference("parallelization")` and `get_iit_reference("performance")`.
 - `estimate_cost(handle, subset?, compute?, formalism?, scope?, mip_search?, congruent?)` —

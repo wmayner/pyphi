@@ -378,9 +378,10 @@ def analyze(
         Restrict which mechanisms and purviews are evaluated for ``compute``
         in ``(None, "full", "ces", "distinctions")`` (see
         :class:`~pyphi.campaign.scope.CESScope`). Incompatible with
-        ``grains``, ``compute="sia"``, or a callable ``compute``. With
-        unconstrained purviews and exact MIPs, the resulting Φ is a certified
-        lower bound on the full structure's Φ.
+        ``grains``, ``compute="sia"``, or a callable ``compute``. Check
+        :attr:`~pyphi.models.ces.CauseEffectStructure.big_phi_is_lower_bound`
+        to test whether a scoped structure certifies a lower bound on full Φ
+        for the same specified state.
     congruent : bool, optional
         Only used with ``compute="distinctions"`` (default ``True``). When
         ``True``, filters distinctions for congruence with the system's

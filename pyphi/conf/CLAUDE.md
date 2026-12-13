@@ -154,13 +154,14 @@ documentation for it is the `pyphi/conf/__init__.py` module docstring and
 - **`mechanism_partition_scheme`**: Default `"JOINT_PARTITION_ALL"`
 - **`system_partition_scheme`**: Default `"DIRECTED_SET_PARTITION"`
 - **`mip_search`**: Default `"EXACT"` (guaranteed exact over every partition).
-  Set to `"UPPER_BOUND"` under IIT 4.0 for heuristic certified upper-bound
-  MIP search: sensitivity-guided min-cut + greedy local search for system
-  $\varphi_s$ (reaching 18u dense / 24u sparse with dense exact $s^*$, and
-  60–100+ sparse units via factored log-space elimination + best-first A\*
-  effect $s^*$ with `specified_state_certified` provenance) and 2-block
-  Dinkelbach + greedy multi-block refinement for mechanism MIPs (lifts the
-  9-unit pair cap to 16u). Leaves `partition_margin=None`; rejected under
+  Set to `"UPPER_BOUND"` under IIT 4.0 for heuristic upper-bound MIP search
+  (`sia.partition_score` bounds the minimum pre-cap normalized partition score
+  for the reported specified state): sensitivity-guided min-cut + greedy local
+  search for system $\varphi_s$ (reaching 18u dense / 24u sparse with dense
+  exact $s^*$, and 60–200+ sparse units via factored log-space elimination +
+  best-first A\* effect $s^*$ with `specified_state_certified` provenance) and
+  2-block Dinkelbach + greedy multi-block refinement for mechanism MIPs (lifts
+  the 9-unit pair cap to 16u). Leaves `partition_margin=None`; rejected under
   IIT 3.0.
 - **`distinction_phi_normalization`**: Default `"NUM_CONNECTIONS_CUT"`: φ over
   a partition is divided by the maximum φ the partition could have. Over

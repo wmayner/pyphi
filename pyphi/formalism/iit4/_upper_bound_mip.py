@@ -1,5 +1,5 @@
 # pyright: strict
-"""Heuristic certified upper-bound MIP searches for IIT 4.0.
+"""Heuristic upper-bound MIP searches for IIT 4.0.
 
 Selected when ``config.formalism.iit.mip_search == "UPPER_BOUND"``. Both
 searches evaluate a structured subset of partitions directly from the exact
