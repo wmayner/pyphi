@@ -38,12 +38,14 @@ reference.
 - `describe_substrate(handle)` — inspect a substrate: units, connectivity, its
   TPM as state-by-node rows (up to 256 states), and the PyPhi version serving
   it.
-- `analyze(handle, state, subset?, formalism?, compute?, scope?, mip_search?,
-  detail?, confirm_large?, parallel?, workers?)` — the workhorse. Returns a
+- `analyze(handle, state, subset?, formalism?, compute?, scope?, congruent?,
+  mip_search?, detail?, confirm_large?, parallel?, workers?)` — the workhorse. Returns a
   readable card, scalar values, and a `result_ref`. `subset` names the
   candidate system (indices or labels); the rest of the substrate is
   background. `scope` restricts candidate mechanisms/purviews (e.g.
-  `{"mechanisms": {"max_order": 2}}`), `mip_search="UPPER_BOUND"` opts into
+  `{"mechanisms": {"max_order": 2}}`), `congruent=false` (with
+  `compute="distinctions"`) skips system-level specified-state search past
+  the treewidth ceiling, `mip_search="UPPER_BOUND"` opts into
   certified upper-bound MIP search on large IIT 4.0 systems, and
   `parallel=true` runs that call on multiple cores; see
   `get_iit_reference("parallelization")` and `get_iit_reference("performance")`.

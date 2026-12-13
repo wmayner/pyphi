@@ -62,7 +62,8 @@ explicit formal guarantees:
   unconstrained purviews and exact MIPs, the resulting Φ is a certified lower
   bound on full Φ, reaching **200u rings / 204u strips** with `analyze()` and
   **225–400u `15×15`–`20×20` 2D grids** with
-  `System(sub, state).distinctions(scope=..., congruent=False)` +
+  `pyphi.analyze(..., compute="distinctions", scope=..., congruent=False)`
+  (or MCP `analyze(..., compute="distinctions", scope=..., congruent=False)`) +
   `AnalyticalRelations`.
 - **Small subsets inside >63-unit sparse substrates:** passing `subset=` with
   `<= 63` units on a `>63`-unit sparse `FactoredTPM` runs exact Eq. 4 causal

@@ -639,6 +639,27 @@ def test_analyze_distinctions_flags_an_unresolved_count_as_an_upper_bound(
     assert "upper bounds" in summary["note"]
 
 
+def test_analyze_distinctions_congruent_false(basic_handle):
+    # Explicit congruent=False skips system-level specified-state search,
+    # caches separately from congruent=True, and explains why congruence
+    # is unresolved rather than claiming the system state tied.
+    resolved = srv.analyze(basic_handle, [1, 0, 0], compute="distinctions")
+    unfiltered = srv.analyze(
+        basic_handle, [1, 0, 0], compute="distinctions", congruent=False
+    )
+    assert resolved["result_ref"] != unfiltered["result_ref"]
+    summary = unfiltered["summary"]
+    assert summary["congruence"] == "unresolved"
+    assert "congruent=False" in summary["note"]
+    assert (
+        summary["num_distinctions_upper_bound"]
+        >= resolved["summary"]["num_distinctions"]
+    )
+
+    with pytest.raises(ValueError, match="congruent=False"):
+        srv.analyze(basic_handle, [1, 0, 0], compute="full", congruent=False)
+
+
 def test_analyze_distinctions_under_iit3_reports_the_structure(basic_handle):
     # IIT 3.0 has no congruence filter, so the key would name a step that
     # formalism never takes.

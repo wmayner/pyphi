@@ -27,6 +27,7 @@ from pyphi import utils
 from pyphi.analysis import _normalize_compute
 from pyphi.analysis import _run_compute
 from pyphi.analysis import _structure_record
+from pyphi.analysis import _validate_congruent
 from pyphi.analysis import _validate_scope
 from pyphi.conf import config
 from pyphi.conf import fallback
@@ -317,6 +318,7 @@ def _run_cell(
     compute: Any,
     skip: bool,
     scope: Any = None,
+    congruent: bool = True,
 ) -> Any:
     """Build the system for one (label, subset, state) cell and run its computation.
 
@@ -328,7 +330,7 @@ def _run_cell(
     label, subset, state = cell
     try:
         system = System.from_indices(substrates[label], state, subset=subset)
-        return _run_compute(system, compute, scope=scope)
+        return _run_compute(system, compute, scope=scope, congruent=congruent)
     except _UNREACHABLE:
         if skip:
             return _Skipped(cell)
@@ -442,6 +444,7 @@ def _run_cells_sequential(
     progress: Any = None,
     *,
     scope: Any = None,
+    congruent: bool = True,
 ) -> list[Any]:
     resolved_progress = (
         config.infrastructure.progress_bars if progress is None else progress
@@ -453,7 +456,14 @@ def _run_cells_sequential(
         progress_bars=resolved_progress,
     ):
         results = [
-            _run_cell(c, substrates=substrates, compute=compute, skip=skip, scope=scope)
+            _run_cell(
+                c,
+                substrates=substrates,
+                compute=compute,
+                skip=skip,
+                scope=scope,
+                congruent=congruent,
+            )
             for c in cells
         ]
     return results
@@ -468,6 +478,7 @@ def _run_cells_parallel(
     progress: Any,
     *,
     scope: Any = None,
+    congruent: bool = True,
 ) -> list[Any]:
     from functools import partial
 
@@ -477,7 +488,12 @@ def _run_cells_parallel(
     # partial binds the per-cell args into a picklable callable (a module-level
     # function + picklable args) for the process backend.
     cell_fn = partial(
-        _run_cell, substrates=substrates, compute=compute, skip=skip, scope=scope
+        _run_cell,
+        substrates=substrates,
+        compute=compute,
+        skip=skip,
+        scope=scope,
+        congruent=congruent,
     )
     results: list[Any] = []
     # Install the formalism and disable inner parallelism in the worker config
@@ -522,6 +538,7 @@ def sweep(
     formalisms: Any = None,
     compute: Any = "sia",
     scope: Any = None,
+    congruent: bool = True,
     on_unreachable: str | None = None,
     parallel: bool | None = None,
     progress: bool | None = None,
@@ -570,6 +587,10 @@ def sweep(
         Restrict which mechanisms and purviews are evaluated for ``compute``
         in ``(None, "full", "ces", "distinctions")``, as in :func:`analyze`.
         Incompatible with ``compute="sia"`` or a callable ``compute``.
+    congruent : bool, optional
+        Only used with ``compute="distinctions"`` (default ``True``); pass
+        ``False`` to skip system-level congruence filtering, as in
+        :func:`pyphi.analyze`.
     on_unreachable : {"skip", "raise"} or None, optional
         How to handle dynamically unreachable cells. ``None`` (the default)
         skips unreachable cells when an axis is enumerated via ``"all"`` and
@@ -614,6 +635,7 @@ def sweep(
     """
     compute = _normalize_compute(compute)
     _validate_scope(scope, compute)
+    congruent = _validate_congruent(congruent, compute)
     on_unreachable_mode = check_on_unreachable(on_unreachable, allow_none=True)
     progress = check_progress_flag(progress)
     parallel_flag = check_parallel_flag(parallel)
@@ -647,6 +669,7 @@ def sweep(
                 skip_uncomputable,
                 progress,
                 scope=scope,
+                congruent=congruent,
             )
         else:
             results = _run_cells_sequential(
@@ -657,6 +680,7 @@ def sweep(
                 skip_uncomputable,
                 progress,
                 scope=scope,
+                congruent=congruent,
             )
         # The ambient sentinel executes with no preset applied but is
         # reported under the active version name in the results table.

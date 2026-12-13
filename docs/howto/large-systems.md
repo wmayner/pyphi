@@ -19,7 +19,7 @@ further while preserving formal guarantees:
 | Goal | Tool | Practical reach | Guarantee |
 | --- | --- | --- | --- |
 | System $\varphi_s$ past 18–20u (or 8u dense CES) | `mip_search="UPPER_BOUND"` | 18u dense, 24u sparse (dense $s^*$); 64u `8×8` grids & 100–200u sparse rings/strips (factored $s^*$) | Certified upper bound on normalized $\varphi$ (exact reference eval; `specified_state_certified` marks exact $s^*$) |
-| Partial $\Phi$-structure on large sparse systems | `scope=pyphi.CESScope.up_to_order(k)` | 200u rings, 204u `6×34` strips (`analyze()`); 225–400u `15×15`–`20×20` 2D grids (`distinctions(..., congruent=False)`) | Certified lower bound on $\Phi$ when purviews are unconstrained and MIPs are exact |
+| Partial $\Phi$-structure on large sparse systems | `scope=pyphi.CESScope.up_to_order(k)` | 200u rings, 204u `6×34` strips (`analyze()`); 225–400u `15×15`–`20×20` 2D grids (`analyze(..., compute="distinctions", congruent=False)`) | Certified lower bound on $\Phi$ when purviews are unconstrained and MIPs are exact |
 | Exact analysis of a local region inside a >63u substrate | `pyphi.analyze(sub, state, subset=...)` | Any `<= 63`-unit subset of a 100–1000u sparse `FactoredTPM` | Exact Eq. 4 causal marginalization via compact factors (no manual `subtpm`) |
 
 ```{code-cell} python
@@ -125,8 +125,8 @@ or `20×20` 2D grid, system-level $s^*$ exceeds exact elimination limits, but
 ```{code-cell} python
 patch = (0, 1, 2, 3, 4)
 patch_scope = pyphi.CESScope(mechanisms=pyphi.AxisScope(max_order=2, within=patch))
-unfiltered = pyphi.System(ring70, state70).distinctions(
-    scope=patch_scope, congruent=False
+unfiltered = pyphi.analyze(
+    ring70, state70, compute="distinctions", scope=patch_scope, congruent=False
 )
 len(unfiltered)
 ```

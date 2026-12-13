@@ -398,3 +398,120 @@ class TestBatchResultContainersAndScopeForwarding:
                 [sub], states=[s0], compute="ces", scope=scope, parallel=False
             )
             assert sw[0] == ref
+
+    def test_analyze_unfiltered_distinctions_and_high_treewidth_grid(self, monkeypatch):
+        """congruent=False unlocks single-call analyze/sweep/trajectory on >63u grids."""
+        from pyphi.formalism import iit3 as _iit3
+        from pyphi.models.distinctions import UnresolvedDistinctions
+
+        # Build a 15x15 (225-unit) 2D grid past the exact system-s* treewidth ceiling.
+        rows, cols = 15, 15
+        n = rows * cols
+        parents: list[tuple[int, ...]] = []
+        factors: list[np.ndarray] = []
+        for r in range(rows):
+            for c in range(cols):
+                i = r * cols + c
+                ps = tuple(
+                    sorted(
+                        {
+                            i,
+                            ((r - 1) % rows) * cols + c,
+                            ((r + 1) % rows) * cols + c,
+                            r * cols + ((c - 1) % cols),
+                            r * cols + ((c + 1) % cols),
+                        }
+                    )
+                )
+                k = len(ps)
+                self_pos = ps.index(i)
+                table = np.zeros((2,) * k + (2,), dtype=float)
+                for flat in range(1 << k):
+                    bits = tuple((flat >> b) & 1 for b in range(k))
+                    nbr_sum = sum(bits[b] for b in range(k) if b != self_pos)
+                    p1 = (
+                        0.99 - 0.02 * (4 - nbr_sum)
+                        if bits[self_pos]
+                        else 0.01 + 0.02 * nbr_sum
+                    )
+                    table[bits] = [1.0 - p1, p1]
+                parents.append(ps)
+                factors.append(table)
+        grid225 = pyphi.Substrate.from_factors(factors, parents=parents)
+        state = (1,) * n
+        patch_scope = pyphi.CESScope(
+            mechanisms=pyphi.AxisScope(max_order=2, within=(0, 1, cols))
+        )
+
+        with config.override(**pyphi.iit4_2026, progress_bars=False):
+            # Single-call analyze/sweep/trajectory with congruent=False match System.distinctions.
+            expected = pyphi.System(grid225, state).distinctions(
+                scope=patch_scope, congruent=False
+            )
+            got = pyphi.analyze(
+                grid225,
+                state,
+                compute="distinctions",
+                scope=patch_scope,
+                congruent=False,
+            )
+            assert isinstance(got, UnresolvedDistinctions)
+            assert got == expected
+            assert len(got) > 0
+
+            traj = pyphi.analyze_trajectory(
+                grid225,
+                [state],
+                compute="distinctions",
+                scope=patch_scope,
+                congruent=False,
+                parallel=False,
+            )
+            assert traj[0] == expected
+            assert traj.df.loc[0, "congruence"] == "unresolved"
+
+            sw = pyphi.sweep(
+                grid225,
+                states=[state],
+                compute="distinctions",
+                scope=patch_scope,
+                congruent=False,
+                parallel=False,
+            )
+            assert sw[0] == expected
+            assert sw.df.loc[0, "congruence"] == "unresolved"
+
+            # Default congruent=True fails fast BEFORE evaluating distinctions.
+            calls = 0
+            orig = _iit3._compute_distinctions
+
+            def spy(*args, **kwargs):
+                nonlocal calls
+                calls += 1
+                return orig(*args, **kwargs)
+
+            monkeypatch.setattr(_iit3, "_compute_distinctions", spy)
+            with pytest.raises(ValueError, match=r"infeasible.*congruent=False"):
+                pyphi.analyze(grid225, state, compute="distinctions", scope=patch_scope)
+            assert calls == 0
+
+            # Validation errors for congruent=False with non-distinctions compute or non-bool.
+            sub = examples.basic_substrate()
+            for bad_compute in (None, "full", "sia", "ces", lambda s: s.sia()):
+                with pytest.raises(ValueError, match="congruent=False"):
+                    pyphi.analyze(sub, (1, 0, 0), compute=bad_compute, congruent=False)
+            with pytest.raises(ValueError, match="congruent=False"):
+                pyphi.analyze(sub, (1, 0, 0), grains=True, congruent=False)
+            with pytest.raises(ValueError, match="congruent=False"):
+                pyphi.sweep(sub, states=[(1, 0, 0)], compute="sia", congruent=False)
+            with pytest.raises(ValueError, match="congruent=False"):
+                pyphi.analyze_trajectory(
+                    sub, [(1, 0, 0)], compute="ces", congruent=False
+                )
+            with pytest.raises(TypeError, match="bool"):
+                pyphi.analyze(
+                    sub,
+                    (1, 0, 0),
+                    compute="distinctions",
+                    congruent="no",  # type: ignore[arg-type]
+                )

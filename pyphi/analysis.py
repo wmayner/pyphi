@@ -289,7 +289,22 @@ def _validate_scope(scope: Any, compute: Any) -> None:
         raise ValueError("scope cannot be combined with a callable compute")
 
 
-def _run_compute(system: System, compute: Any, *, scope: Any = None) -> Any:
+def _validate_congruent(congruent: Any, compute: Any) -> bool:
+    """Validate ``congruent`` against normalized ``compute``."""
+    if not isinstance(congruent, bool):
+        raise TypeError(f"congruent must be a bool; got {type(congruent).__name__}")
+    if not congruent and compute != "distinctions":
+        raise ValueError("congruent=False can only be used with compute='distinctions'")
+    return congruent
+
+
+def _run_compute(
+    system: System,
+    compute: Any,
+    *,
+    scope: Any = None,
+    congruent: bool = True,
+) -> Any:
     """Compute what ``compute`` selects for ``system``; see :func:`analyze`."""
     compute = _normalize_compute(compute)
     if callable(compute):
@@ -299,7 +314,7 @@ def _run_compute(system: System, compute: Any, *, scope: Any = None) -> Any:
     if compute == "ces":
         return system.ces(scope=scope)
     if compute == "distinctions":
-        return system.distinctions(congruent=True, scope=scope)
+        return system.distinctions(congruent=congruent, scope=scope)
     ces = system.ces(scope=scope)
     return Analysis(system=system, sia=ces.sia, ces=ces)
 
@@ -312,6 +327,7 @@ def analyze(
     formalism: str | None = None,
     compute: Any = None,
     scope: Any = None,
+    congruent: bool = True,
     grains: Any = None,
     parallel: bool | None = None,
     progress: bool | None = None,
@@ -361,6 +377,15 @@ def analyze(
         ``grains``, ``compute="sia"``, or a callable ``compute``. With
         unconstrained purviews and exact MIPs, the resulting Φ is a certified
         lower bound on the full structure's Φ.
+    congruent : bool, optional
+        Only used with ``compute="distinctions"`` (default ``True``). When
+        ``True``, filters distinctions for congruence with the system's
+        specified state. Pass ``congruent=False`` to skip system-level
+        specified-state search and return the unfiltered
+        :class:`~pyphi.models.distinctions.UnresolvedDistinctions` — useful
+        past the exact system specified-state treewidth ceiling (for example,
+        15×15 to 20×20 2D grids with a ``scope``). Passing ``congruent=False``
+        with any other ``compute`` value raises ``ValueError``.
     grains : optional
         ``None`` or ``False`` analyzes the single candidate system. ``True``
         runs the bounded intrinsic-unit search with default
@@ -404,6 +429,7 @@ def analyze(
     formalism = presets.canonical(formalism)
     compute = _normalize_compute(compute)
     _validate_scope(scope, compute)
+    congruent = _validate_congruent(congruent, compute)
 
     bounds: Any = None
     if grains is not None and grains is not False:
@@ -446,7 +472,10 @@ def analyze(
             )
         with config.override(**parallel_overrides(parallel)):
             return _run_compute(
-                System(substrate, state, subset=subset), compute, scope=scope
+                System(substrate, state, subset=subset),
+                compute,
+                scope=scope,
+                congruent=congruent,
             )
 
 
@@ -528,6 +557,7 @@ def analyze_trajectory(
     formalism: Any = None,
     compute: Any = "sia",
     scope: Any = None,
+    congruent: bool = True,
     on_unreachable: str = "raise",
     parallel: bool | None = None,
     progress: bool | None = None,
@@ -552,6 +582,10 @@ def analyze_trajectory(
     scope : CESScope or None, optional
         Restrict which mechanisms and purviews are evaluated for ``compute``
         in ``(None, "full", "ces", "distinctions")``, as in :func:`analyze`.
+    congruent : bool, optional
+        Only used with ``compute="distinctions"`` (default ``True``); pass
+        ``False`` to skip system-level congruence filtering, as in
+        :func:`analyze`.
     on_unreachable : {"raise", "skip"}, optional
         Raise on an unreachable state (the explicit-state sweep convention),
         or keep its time steps with ``reachable=False`` and missing quantities.
@@ -576,6 +610,7 @@ def analyze_trajectory(
 
     compute = _normalize_compute(compute)
     _validate_scope(scope, compute)
+    congruent = _validate_congruent(congruent, compute)
     on_unreachable_mode = check_on_unreachable(on_unreachable)
     progress = check_progress_flag(progress)
     parallel = check_parallel_flag(parallel)
@@ -595,6 +630,7 @@ def analyze_trajectory(
             on_unreachable_mode == "skip",
             progress,
             scope=scope,
+            congruent=congruent,
         )
         if cells
         else []

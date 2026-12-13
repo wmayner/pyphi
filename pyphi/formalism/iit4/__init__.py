@@ -149,8 +149,9 @@ def system_intrinsic_specification(
         raise ValueError(
             f"exact system-level specified state over {len(system.node_indices)} "
             f"units ({n_states:,} states) is infeasible: it exceeds dense and "
-            "bounded-treewidth elimination limits; call "
-            "System(substrate, state).distinctions(scope=..., congruent=False) "
+            "bounded-treewidth elimination limits; pass congruent=False to "
+            "pyphi.analyze(..., compute='distinctions', scope=..., congruent=False) "
+            "or System(substrate, state).distinctions(scope=..., congruent=False) "
             "for unfiltered exact distinctions"
         )
     ii = {
@@ -2286,10 +2287,10 @@ def congruent_distinctions(
         distinctions are congruent is not determined here. Their number and
         Σφ_d are upper bounds on the cause-effect structure's.
     """
-    distinctions = iit3._compute_distinctions(system, **kwargs)
     system_state = system_intrinsic_specification(
         system, specification_measure=specification_measure
     )
+    distinctions = iit3._compute_distinctions(system, **kwargs)
     tied = (
         len(_spec_candidates(system_state.cause)) > 1
         or len(_spec_candidates(system_state.effect)) > 1

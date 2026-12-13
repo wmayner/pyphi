@@ -322,7 +322,12 @@ def _requirement_binding(sia: Any) -> tuple[float, dict[str, str] | None] | None
     }
 
 
-def _result_summary(result: Any, formalism: str | None = None) -> dict[str, Any]:
+def _result_summary(
+    result: Any,
+    formalism: str | None = None,
+    *,
+    congruent: bool = True,
+) -> dict[str, Any]:
     """Build a compact, JSON-safe summary of an analysis result.
 
     Reads only the scalar fields (φ, φₛ, counts) so the summary stays small
@@ -354,7 +359,7 @@ def _result_summary(result: Any, formalism: str | None = None) -> dict[str, Any]
     if isinstance(result, Distinctions):
         if formalism is not None:
             summary["formalism"] = formalism
-        summary.update(_distinctions_summary(result, formalism))
+        summary.update(_distinctions_summary(result, formalism, congruent=congruent))
         return summary
 
     def add_float(key: str, obj: Any, attr: str) -> None:
@@ -433,7 +438,10 @@ def _report_saturation(summary: dict[str, Any], relations: Any) -> None:
 
 
 def _distinctions_summary(
-    distinctions: Any, formalism: str | None = None
+    distinctions: Any,
+    formalism: str | None = None,
+    *,
+    congruent: bool = True,
 ) -> dict[str, Any]:
     """Summarize a bare distinctions result, flagging unresolved congruence.
 
@@ -451,11 +459,14 @@ def _distinctions_summary(
     if formalism == "IIT_3_0":
         return {"num_distinctions": count, "sum_phi_distinctions": total}
     if isinstance(distinctions, UnresolvedDistinctions):
-        return {
-            "congruence": "unresolved",
-            "num_distinctions_upper_bound": count,
-            "sum_phi_distinctions_upper_bound": total,
-            "note": (
+        note = (
+            "Congruence filtering was skipped (congruent=False), so the "
+            "system-level specified state was not computed. These "
+            "distinctions have not been filtered for congruence, so the count "
+            "and φ sum are upper bounds on the cause-effect structure's — "
+            "filtering can remove any number of them, including all."
+            if not congruent
+            else (
                 "The system's specified state is tied, and the tie is broken "
                 "by the φₛ cascade over the tied cause/effect pairs, which "
                 "needs the system-partition search. These distinctions have "
@@ -463,7 +474,13 @@ def _distinctions_summary(
                 "upper bounds on the cause-effect structure's — filtering can "
                 "remove any number of them, including all. Run "
                 "compute='ces' for the congruent set."
-            ),
+            )
+        )
+        return {
+            "congruence": "unresolved",
+            "num_distinctions_upper_bound": count,
+            "sum_phi_distinctions_upper_bound": total,
+            "note": note,
         }
     return {
         "congruence": "resolved",
@@ -895,6 +912,7 @@ def analyze(
     formalism: str | None = None,
     compute: str = "full",
     scope: dict[str, Any] | None = None,
+    congruent: bool = True,
     mip_search: str | None = None,
     detail: str = "summary",
     confirm_large: bool = False,
@@ -937,6 +955,13 @@ def analyze(
         ``estimate_cost`` (e.g. ``{"mechanisms": {"max_order": 2}}``).
         Incompatible with ``compute="sia"``. With unconstrained purviews and
         exact MIPs, the resulting Φ is a certified lower bound on full Φ.
+    congruent : bool, optional
+        Only used with ``compute="distinctions"`` (default ``True``). Pass
+        ``False`` to skip system-level specified-state congruence filtering
+        and return unfiltered distinctions — useful past the exact
+        system-specified-state treewidth ceiling (for example, 15×15 to 20×20 2D
+        grids with ``scope``). Passing ``False`` with any other ``compute``
+        raises ``ValueError``.
     mip_search : str, optional
         MIP search mode for this call (IIT 4.0 only): ``"EXACT"`` (default)
         or ``"UPPER_BOUND"`` (certified upper-bound local search for system
@@ -987,6 +1012,9 @@ def analyze(
     if detail not in ("summary", "full"):
         raise ValueError(f"unknown detail: {detail!r}; expected 'summary' or 'full'")
     compute_arg = _compute_arg(compute)
+    from pyphi.analysis import _validate_congruent
+
+    congruent = _validate_congruent(congruent, compute_arg)
     substrate = _get_substrate(handle)
     indices = _subset_indices(substrate, subset)
     formalism = presets.canonical(formalism)
@@ -1010,6 +1038,7 @@ def analyze(
             compute,
             formalism,
             resolved_scope,
+            congruent,
             pyphi.config.formalism,
             pyphi.config.numerics,
         )
@@ -1037,9 +1066,12 @@ def analyze(
                     subset=indices,
                     compute=compute_arg,
                     scope=resolved_scope,
+                    congruent=congruent,
                 )
             summary = _result_summary(
-                result, formalism or pyphi.config.formalism.iit.version
+                result,
+                formalism or pyphi.config.formalism.iit.version,
+                congruent=congruent,
             )
             summary["subset"] = None if subset is None else list(subset)
             if resolved_scope is not None:
@@ -1052,6 +1084,7 @@ def analyze(
                 formalism=formalism,
                 compute=None if compute == "full" else compute,
                 scope=scope,
+                congruent=None if congruent else False,
                 mip_search=mip_search,
             )
             ref = _register_result(
