@@ -92,10 +92,12 @@ print(pyphi.estimate_analysis(substrate))
 ```
 
 Past exact ceilings (~18u exact φₛ, ~7–9u exact full CES), opt into
-`pyphi.config.override(mip_search="UPPER_BOUND")` for certified upper-bound
-system φₛ and `scope=pyphi.CESScope.up_to_order(k)` for partial Φ-structures
-(certified lower bound on Φ when purviews are unconstrained and mechanism MIPs
-run under default `"EXACT"`). See `references/performance.md`.
+`pyphi.config.override(mip_search="UPPER_BOUND")` for heuristic partition
+search. `sia.partition_score` bounds the minimum score before the cap at
+the reported specified state. Use `scope=pyphi.CESScope.up_to_order(k)`
+for partial Φ-structures and check `ces.big_phi_is_lower_bound` before
+claiming a lower bound.
+See `references/performance.md`.
 
 ## Building a substrate
 

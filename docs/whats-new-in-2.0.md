@@ -118,18 +118,20 @@ from pyphi.matching import PerceptualSystem, exact_matching
 ```python
 import pyphi
 
-# 1. Opt-in certified upper-bound system MIP search on sparse 100+ unit nets
+# 1. Search for a system partition on a large sparse network.
 with pyphi.config.override(mip_search="UPPER_BOUND"):
     sia = pyphi.analyze(large_ring, state, compute="sia")
 
-sia.phi                        # certified upper bound on φₛ
+sia.phi                        # φₛ for the selected partition
+sia.partition_score            # upper bound on the minimum score before the cap at fixed s*
 sia.specified_state_certified  # True when factored s* is proved exact
 
-# 2. Exact order-capped partial Φ-structure (certified lower bound on Φ)
+# 2. Unfold a partial Φ-structure using exact mechanism MIPs.
 ces = pyphi.System(large_ring, state).ces(
     sia=sia, scope=pyphi.CESScope.up_to_order(2)
 )
-ces.big_phi                    # certified lower bound on Φ (exact MIPs)
+ces.big_phi                    # Φ of the scoped structure
+ces.big_phi_is_lower_bound     # whether this bounds full Φ at the same s*
 ```
 :::
 
@@ -326,8 +328,11 @@ exhaustive MIP enumeration with sensitivity-guided seeding and $O(\text{deg})$
 incremental-delta local search for system $\varphi_s$, plus vectorized 2-block
 Dinkelbach and greedy multi-block refinement for mechanism MIPs up to 16 units
 per side. Every selected partition is re-evaluated through the exact reference
-evaluator (so normalized $\varphi$ is a certified upper bound on the exact MIP,
-with `partition_margin=None`). Up to $2^{24}$ states (~18 dense units, ~24
+evaluator. For the reported $s^*$, `sia.partition_score` bounds the minimum
+normalized partition score before the intrinsic-information cap. The
+resulting $\varphi_s$ and its capped normalized value can be smaller than
+their values under exact search. `partition_margin` stays unset.
+Up to $2^{24}$ states (~18 dense units, ~24
 sparse units) specified states $s^*$ are computed densely; above $2^{24}$ states,
 sparse systems switch automatically to log-space factored elimination (exact
 top-2 max-sum on cause and best-first A\* with the exact
@@ -338,7 +343,7 @@ strips** with explicit `sia.specified_state_certified` provenance. See
 `pyphi.formalism.iit4._upper_bound_mip`.
 ::::
 
-::::{dropdown} Scoped partial $\Phi$-structures & >63u compact repertoires — exact lower bounds up to 200–400 sparse units
+::::{dropdown} Scoped partial $\Phi$-structures and compact repertoires past 63 units
 `pyphi.CESScope` (with `CESScope.up_to_order(...)`) is wired directly into
 `pyphi.analyze(..., scope=...)`, `System.ces(scope=...)`,
 `System.distinctions(scope=...)`, serialization, display, `.explain()`, and the
@@ -348,11 +353,14 @@ distinction, compact purview-only local repertoires bypass NumPy's 64-axis
 limit, and compact Eq. 4 causal marginalization (`cause_marginal_compact`)
 unlocks exact `sia()` and `ces()` on small subsets of arbitrarily large
 substrates without manual `subtpm` calls. Combined with `AnalyticalRelations`,
-exact order-capped partial $\Phi$-structures (strict lower bounds on $\Phi$)
-reach **200-unit rings in 14.0 s on 1 core (~4.6 s on 8 cores)**, **204-unit
-(`6×34`) grid strips in ~47 s** (full `analyze()` with certified $s^*$), and
-**`15×15`–`20×20` (225–400u) 2D grids** via
-`pyphi.analyze(..., compute="distinctions", scope=..., congruent=False)`. See
+scoped structures reach **200-unit rings in 14.0 s on 1 core (~4.6 s on
+8 cores)** and **204-unit (`6×34`) grid strips in ~47 s**. A lower bound
+on full $\Phi$ at the same specified state requires exact mechanism MIPs,
+unrestricted purviews and readings whose contributions stay fixed as
+mechanisms are added. For **`15×15`–`20×20` (225–400u) grids**, the
+measured runs computed unfiltered distinctions via
+`pyphi.analyze(..., compute="distinctions", scope=..., congruent=False)`.
+See
 {doc}`howto/large-systems`.
 ::::
 

@@ -319,13 +319,18 @@ report = campaign.scope_report("ces-campaign")
 print(report)
 ```
 
-The **scope report** ({class}`~pyphi.campaign.ScopeReport`) records what was
-computed and what the scope excluded, with certificates: the computed
-$\Sigma\varphi_r$ is an exact lower bound for
-the full structure (partial structures are exact substructures), and the
-measured upper bounds on $\Sigma\varphi_r$ and Φ come from the certified bound
-machinery. Missing shard groups (from failed or pending tasks collected
-with `partial=True`) are listed separately from scope exclusions.
+The **scope report** ({class}`~pyphi.campaign.ScopeReport`) separates the
+work completed (`mechanisms_computed`) from the number of retained
+distinctions (`resolved_distinctions`). A completed mechanism can contribute
+no distinction. Missing shard groups are listed separately from exclusions
+requested by the scope.
+
+Use `sum_phi_r_observed` for the measured $\Sigma\varphi_r$. The report sets
+`sum_phi_r_lower` only when it can certify a lower bound for the full result
+at the same specified state. Check for `None`, including when reading older
+reports. The measured upper bounds `sum_phi_r_upper` and `big_phi_upper`
+apply to the **collected distinctions** (`upper_target`). They give no
+ceiling for the contribution of omitted mechanisms.
 
 ## When one fat node beats a sharded campaign
 

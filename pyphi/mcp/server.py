@@ -966,8 +966,10 @@ def analyze(
     scope : dict, optional
         Declarative mechanism/purview scope using the same JSON shape as
         ``estimate_cost`` (e.g. ``{"mechanisms": {"max_order": 2}}``).
-        Incompatible with ``compute="sia"``. With unconstrained purviews and
-        exact MIPs, the resulting Φ is a certified lower bound on full Φ.
+        Incompatible with ``compute="sia"``. A scoped structure reports
+        ``certified_lower_bound`` when its purviews are unrestricted, mechanism
+        MIPs are exact, and adding mechanisms preserves the contributions
+        of the included readings at the same specified state.
     congruent : bool, optional
         Only used with ``compute="distinctions"`` (default ``True``). Pass
         ``False`` to skip system-level specified-state congruence filtering
@@ -976,11 +978,11 @@ def analyze(
         grids with ``scope``). Passing ``False`` with any other ``compute``
         raises ``ValueError``.
     mip_search : str, optional
-        MIP search mode for this call (IIT 4.0 only): ``"EXACT"`` (default)
-        or ``"UPPER_BOUND"`` (certified upper-bound local search for system
-        φₛ — including factored log-space elimination on large sparse systems
-        past 24 units — and 2-block + greedy mechanism MIPs). ``None`` uses
-        the active configuration.
+        IIT 4.0 accepts ``"EXACT"`` (default) or ``"UPPER_BOUND"``.
+        The latter uses heuristic partition searches. For the reported
+        specified state, ``partition_score`` bounds the minimum normalized
+        score before the intrinsic-information cap from above. The guarantee
+        does not extend to ``system_phi``. ``None`` uses the active configuration.
     detail : str
         ``"summary"`` (default: a readable card plus scalar values) or
         ``"full"`` (also embeds the complete serialized result, which can be

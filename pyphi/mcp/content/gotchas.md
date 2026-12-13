@@ -133,9 +133,11 @@ share a unit in one state: `relations.sum_phi()` and `big_phi` are then `inf`,
 and `relations.log2_sum_phi()` gives log₂ Σφ_r (the `analyze` summary reports
 it as `log2_sum_phi_relations`). The `analyze` tool refuses large full/CES
 requests unless `confirm_large=True`. Past these exact ceilings, opt into
-`mip_search="UPPER_BOUND"` for certified upper-bound system φₛ (18u dense /
-64–200u low-treewidth sparse) and `scope=pyphi.CESScope.up_to_order(k)` for
-certified lower-bound partial Φ-structures (200–400u sparse); see
+`mip_search="UPPER_BOUND"` for a heuristic system partition search
+(18u dense / 64–200u low-treewidth sparse). Its upper bound applies to
+the minimum partition score before the cap at the reported specified state.
+For partial structures, use `scope=pyphi.CESScope.up_to_order(k)` and check
+`ces.big_phi_is_lower_bound` before claiming a bound. See
 `get_iit_reference("performance")`.
 
 ## 11. Actual causation answers a different question

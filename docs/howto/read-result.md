@@ -29,9 +29,12 @@ analysis
 - **Φ**: the structure integrated information, the sum of φ over every
   distinction and every relation. It measures how much structure the system
   specifies. It is `analysis.big_phi`. On a scoped partial structure
-  ({doc}`large-systems`), the row reads **Φ (scoped LB)** when purviews are
-  unconstrained and mechanism MIPs are exact (certifying a strict lower bound
-  on full Φ), or **Φ (scoped)** otherwise, alongside a **Scope** row.
+  ({doc}`large-systems`), check `analysis.ces.big_phi_is_lower_bound`.
+  **Φ (scoped LB)** certifies a lower bound for the same specified state.
+  This requires exact mechanism MIPs, unrestricted purviews and readings
+  whose contributions cannot change when mechanisms are added. Otherwise
+  the card shows **Φ (scoped)**. A greedy choice among tied readings can
+  make even a smaller scope score higher than the full run.
 - **$\varphi_s$**: the system integrated information: whether the system exists as
   one whole, and how irreducibly. It is `analysis.phi`. Zero means
   *reducible*, not "no structure": a system can have $\varphi_s = 0$ and a nonzero Φ.

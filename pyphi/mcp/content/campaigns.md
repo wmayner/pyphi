@@ -92,9 +92,11 @@ not held for exceeding a uniform request. The SIA is sharded too, or
 supplied precomputed via `sia_ref`. Collection (`collect_campaign`)
 merges shards exactly (tie sets preserved), assembles the
 `CauseEffectStructure` through the standard path, and returns a **scope
-report**: the computed Σφ_r is an exact lower bound for the full
-structure, with certified measured upper bounds on Σφ_r and Φ for what
-the scope excluded. Within the scope every value is exact — a scope
-narrows the computation, never approximates it. Sweeps of many states or
+report**. Use `sum_phi_r_observed` for the measured Σφ_r. Only a non-null
+`sum_phi_r_lower` certifies a lower bound for the full result at the same
+specified state. The upper bounds on Σφ_r and Φ cover only the collected
+distinctions. `mechanisms_computed` counts completed mechanisms, including
+those that produced no distinction. `resolved_distinctions` counts the
+retained distinctions. Sweeps of many states or
 substrates under one scope, collected as a single `SweepResult`, are a
 library-level feature of `pyphi.campaign.prepare_ces`.

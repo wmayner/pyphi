@@ -18,8 +18,8 @@ further while preserving formal guarantees:
 
 | Goal | Tool | Practical reach | Guarantee |
 | --- | --- | --- | --- |
-| System $\varphi_s$ past 18–20u (or 8u dense CES) | `mip_search="UPPER_BOUND"` | 18u dense, 24u sparse (dense $s^*$); 64u `8×8` grids & 100–200u sparse rings/strips (factored $s^*$) | Certified upper bound on normalized $\varphi$ (exact reference eval; `specified_state_certified` marks exact $s^*$) |
-| Partial $\Phi$-structure on large sparse systems | `scope=pyphi.CESScope.up_to_order(k)` | 200u rings, 204u `6×34` strips (`analyze()`); 225–400u `15×15`–`20×20` 2D grids (`analyze(..., compute="distinctions", congruent=False)`) | Certified lower bound on $\Phi$ when purviews are unconstrained and MIPs are exact |
+| System $\varphi_s$ past 18–20u (or 8u dense CES) | `mip_search="UPPER_BOUND"` | 18u dense, 24u sparse (dense $s^*$); 64u `8×8` grids & 100–200u sparse rings/strips (factored $s^*$) | `sia.partition_score` bounds the minimum score before the cap for the reported $s^*$ |
+| Partial $\Phi$-structure on large sparse systems | `scope=pyphi.CESScope.up_to_order(k)` | 200u rings, 204u `6×34` strips (`analyze()`); 225–400u `15×15`–`20×20` 2D grids (`analyze(..., compute="distinctions", congruent=False)`) | Check `ces.big_phi_is_lower_bound` for the same specified state |
 | Exact analysis of a local region inside a >63u substrate | `pyphi.analyze(sub, state, subset=...)` | Any `<= 63`-unit subset of a 100–1000u sparse `FactoredTPM` | Exact Eq. 4 causal marginalization via compact factors (no manual `subtpm`) |
 
 ```{code-cell} python
@@ -72,12 +72,15 @@ with pyphi.config.override(mip_search="UPPER_BOUND"):
 est
 ```
 
-## Certified upper-bound $\varphi_s$ + exact partial $\Phi$-structure
+## Interpret a partition search and a scoped structure separately
 
-To get **both** a certified upper bound on $\varphi_s$ and a **certified lower
-bound** on $\Phi$ (`Φ (scoped LB)`), run the system SIA under
-`mip_search="UPPER_BOUND"` and then unfold the scoped cause–effect structure
-under the default exact mechanism MIP search (`mip_search="EXACT"`):
+Run the system search under `mip_search="UPPER_BOUND"` and then use
+the default exact mechanism search to unfold the scoped structure.
+For a fixed specified state, `sia.partition_score` gives an upper bound on
+the minimum normalized partition score before applying the intrinsic
+information requirement. The cap can change the ordering of normalized
+scores. Read `sia.phi` and `sia.normalized_phi` as results for the selected
+partition. A certificate for the specified state concerns only that state.
 
 ```{code-cell} python
 with pyphi.config.override(mip_search="UPPER_BOUND"):
@@ -87,25 +90,27 @@ ces = pyphi.System(ring70, state70).ces(sia=sia, scope=scope)
 
 (
     round(float(sia.phi), 4),
+    sia.partition_score,
     sia.specified_state_certified,
+    ces.big_phi_is_lower_bound,
     len(ces.distinctions),
     round(float(ces.big_phi), 2),
     ces.scope.summary(),
 )
 ```
 
-Passing `scope=` directly to `pyphi.analyze(ring70, state70, scope=scope)`
-inside `with pyphi.config.override(mip_search="UPPER_BOUND"):` is a convenient
-one-call shorthand when you do not need a certified lower bound on $\Phi$;
-because large mechanism–purview pairs (>10,000 joint partitions) then use
-heuristic upper-bound mechanism MIPs, its card reports `Φ (scoped)` rather than
-`Φ (scoped LB)`.
+When `ces.big_phi_is_lower_bound` is true, `Φ (scoped LB)` bounds the full
+$\Phi$ from below for the **same specified state**. The scope must leave
+purviews unrestricted. Mechanism MIPs must be exact, and the included
+readings must have fixed contributions when other mechanisms are added.
+Even an exhaustive tie search on the subset can choose different readings
+when the scope grows. The `Φ (scoped)` label reports the measured value
+without certifying a bound.
 
-Because `scope` leaves purviews unconstrained, every evaluated mechanism finds
-its true cause and effect purview over its local neighborhood. Keep
-`mip_search="EXACT"` (the default) when calling `System.distinctions(scope=...)`
-for a **100% exact** subset of the full structure's distinctions and a strict
-lower bound on $\Phi$:
+Passing `scope=` directly to `pyphi.analyze` under `mip_search="UPPER_BOUND"`
+also permits heuristic mechanism searches. Use the two calls above to keep
+mechanism searches exact. To inspect just the contributions, compute the
+distinctions and their relation sum separately.
 
 ```{code-cell} python
 dists = pyphi.analyze(ring70, state70, compute="distinctions", scope=scope)

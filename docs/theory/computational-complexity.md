@@ -553,8 +553,8 @@ into three kinds, and the distinction matters for how a result should be read:
 | {attr}`~pyphi.conf.formalism.IITConfig.shortcircuit_sia` | `True` | exact early-exit | returns before the sweep when a system has no cause or effect; constant factor |
 | `shortcircuit_distinctions` | `True` | exact early-exit | skips a distinction's remaining search for its maximally irreducible cause and effect (MICE) once one direction is found reducible; on reducible mechanisms this saves an entire purview sweep |
 | `parallel` | `False` → `True` | exact | constant factor set by the number of cores |
-| `mip_search` (4.0) | `"EXACT"` → `"UPPER_BOUND"` | approximation (certified upper bound on normalized $\varphi$) | replaces exhaustive partition sweeps with sensitivity-guided local search / 2-block Dinkelbach + factored $s^*$ elimination past $2^{24}$ states; reaches 18u dense and 64–200+ sparse units |
-| `scope` (4.0) | `None` → `CESScope.up_to_order(k)` | exact partial structure (certified lower bound on $\Phi$ under exact MIPs) | enumerates only connected mechanisms up to order $k$ with compact local repertoires; reaches 200–400 sparse units |
+| `mip_search` (4.0) | `"EXACT"` → `"UPPER_BOUND"` | approximation (upper bound on the minimum partition score before the cap at fixed $s^*$) | replaces exhaustive partition sweeps with sensitivity-guided local search / 2-block Dinkelbach + factored $s^*$ elimination past $2^{24}$ states; reaches 18u dense and 64–200+ sparse units |
+| `scope` (4.0) | `None` → `CESScope.up_to_order(k)` | partial structure (check `ces.big_phi_is_lower_bound` for the reported state) | enumerates only connected mechanisms up to order $k$ with compact local repertoires; reaches 200–400 sparse units |
 | `system_partition_scheme` (3.0) | `DIRECTED_BIPARTITION` → `…_CUT_ONE` | approximation (upper bound on Φ) | system cuts $2^n \to 2n$ |
 | `assume_partitions_cannot_create_new_concepts` (3.0) | `False` → `True` | approximation (no guaranteed bound) | reuses the unpartitioned distinctions across cuts |
 
@@ -688,8 +688,10 @@ complexity class. The base is fixed by the formalism.
   Dinkelbach + greedy multi-block refinement for mechanism MIPs (lifting the
   9-unit pair cap to 16 units). Up to $2^{24}$ states (~18 dense units, ~24
   sparse units) specified states $s^*$ are enumerated densely and every
-  selected partition is re-evaluated exactly, so normalized $\varphi$ is a
-  rigorous upper bound on the exact MIP (with `partition_margin=None`). Above
+  selected partition is re-evaluated exactly. For fixed $s^*$,
+  `sia.partition_score` bounds the minimum normalized score before the
+  intrinsic-information cap from above. The displayed $\varphi_s$ and its
+  capped normalized value can move in either direction. Above
   $2^{24}$ states, sparse systems switch automatically to factored log-space
   elimination (exact top-2 max-sum on cause, best-first A\* with the exact
   $p_e(s'\mid s)\log_2|\Omega|$ optimality certificate on effect), reaching
@@ -698,8 +700,10 @@ complexity class. The base is fixed by the formalism.
 - **Use `CESScope` for large sparse $\Phi$-structures.** Passing
   `scope=pyphi.CESScope.up_to_order(k)` to `pyphi.analyze` or
   `System.distinctions` enumerates only connected candidate mechanisms and
-  evaluates compact purview-only repertoires past NumPy's 64-axis cap, giving
-  certified lower bounds on $\Phi$ up to 200–400 sparse units (see
+  evaluates compact purview-only repertoires past NumPy's 64-axis cap.
+  A scoped $\Phi$ bounds the full result for the same specified state when
+  mechanism MIPs are exact, purviews are unrestricted and included readings
+  keep their contributions as mechanisms are added (see
   {doc}`/howto/large-systems`).
 - **For IIT 3.0, use cut-one** when an upper bound on Φ suffices; its advantage
   over the full sweep grows with $n$. No-new-concepts only helps on sparse systems.

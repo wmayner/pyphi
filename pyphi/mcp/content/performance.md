@@ -47,8 +47,10 @@ explicit formal guarantees:
 - **`mip_search="UPPER_BOUND"` (IIT 4.0 only):** sensitivity-guided local search
   for system φₛ plus 2-block Dinkelbach + greedy multi-block mechanism MIPs up
   to 16 units per side. Every selected partition is re-evaluated through the
-  exact reference evaluator, so normalized φ is a certified upper bound (with
-  `partition_margin=None`). Reaches **18u dense** / **24u sparse** with dense
+  exact reference evaluator. For a fixed specified state, `sia.partition_score`
+  bounds the minimum normalized partition score before the cap from above.
+  The guarantee does not extend to φₛ or capped normalized φₛ.
+  Reaches **18u dense** / **24u sparse** with dense
   exact s*, and switches automatically to log-space factored elimination past
   2²⁴ states to reach **64u `8×8` square grids and 100–200+ sparse rings
   and strips** (recording `sia.specified_state_certified`). Available via
@@ -58,13 +60,14 @@ explicit formal guarantees:
 - **Scoped partial Φ-structures (`pyphi.CESScope.up_to_order(k)`):** pass
   `scope=` to `pyphi.analyze`, `System.ces`, `System.distinctions`, or the MCP
   `analyze` tool. Enumerates only connected candidate mechanisms and uses
-  compact purview-only local repertoires past NumPy's 64-axis cap. With
-  unconstrained purviews and exact MIPs, the resulting Φ is a certified lower
-  bound on full Φ, reaching **200u rings / 204u strips** with `analyze()` and
-  **225–400u `15×15`–`20×20` 2D grids** with
-  `pyphi.analyze(..., compute="distinctions", scope=..., congruent=False)`
-  (or MCP `analyze(..., compute="distinctions", scope=..., congruent=False)`) +
-  `AnalyticalRelations`.
+  compact purview-only local repertoires past NumPy's 64-axis cap. For
+  the same specified state, `ces.big_phi_is_lower_bound` requires exact
+  mechanism MIPs, unrestricted purviews and readings whose contributions
+  stay fixed as mechanisms are added. Scoped analysis reaches **200u rings
+  and 204u strips**. The **225–400u grids** use unfiltered distinctions
+  via `pyphi.analyze(..., compute="distinctions", scope=..., congruent=False)`
+  or MCP `analyze(..., compute="distinctions", scope=..., congruent=False)`.
+  Resolve congruence before interpreting these as a Φ-structure.
 - **Small subsets inside >63-unit sparse substrates:** passing `subset=` with
   `<= 63` units on a `>63`-unit sparse `FactoredTPM` runs exact Eq. 4 causal
   marginalization directly over compact factors — no manual `subtpm()` call
