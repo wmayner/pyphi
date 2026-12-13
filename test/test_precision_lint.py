@@ -359,7 +359,8 @@ def test_allowlisted_lines_are_still_present_in_source():
     removed rather than silently shielding future code."""
     for relpath, stripped in ALLOWLIST:
         source_lines = [
-            line.strip() for line in (PYPHI.parent / relpath).read_text().splitlines()
+            line.strip()
+            for line in (PYPHI.parent / relpath).read_text(encoding="utf-8").splitlines()
         ]
         assert stripped in source_lines, (
             f"allowlist entry no longer matches any line in {relpath}: {stripped!r}"

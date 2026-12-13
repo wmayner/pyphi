@@ -728,7 +728,9 @@ class TestAgentsWithoutTheServer:
         assert note.startswith(
             "note: Codex and Cursor got the PyPhi skill but no server registration"
         )
-        assert note.endswith(f"{sys.executable} -m pyphi.mcp")
+        import shlex
+
+        assert note.endswith(f"{shlex.quote(sys.executable)} -m pyphi.mcp")
 
     def test_claude_code_alone_needs_no_note(self, tmp_path, capsys):
         assert (

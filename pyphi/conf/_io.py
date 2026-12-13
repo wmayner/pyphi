@@ -34,7 +34,7 @@ def _yaml_error_message(path: str | Path, error: yaml.YAMLError) -> str:
     if context:
         problem = f"{context}, {problem}"
     problem = problem.rstrip(".")
-    return f"Config file {str(path)!r} is not valid YAML{where}: {problem}."
+    return f"Config file '{path}' is not valid YAML{where}: {problem}."
 
 
 def _require_option_names(path: str | Path, section: str, options: Any) -> None:
@@ -49,7 +49,7 @@ def _require_option_names(path: str | Path, section: str, options: Any) -> None:
     bad = [key for key in options if not isinstance(key, str)]
     if bad:
         raise ConfigurationError(
-            f"Config file {str(path)!r} names an option under {section!r} with "
+            f"Config file '{path}' names an option under {section!r} with "
             f"something other than a string: {', '.join(map(repr, bad))}."
         )
 
@@ -106,13 +106,13 @@ def load_yaml(path: str | Path) -> dict[str, dict[str, Any]]:
         raise ConfigurationError(_yaml_error_message(path, error)) from None
     except UnicodeDecodeError as error:
         raise ConfigurationError(
-            f"Config file {str(path)!r} is not UTF-8 text: {error}."
+            f"Config file '{path}' is not UTF-8 text: {error}."
         ) from None
     if data is None:
         return {}
     if not isinstance(data, dict):
         raise ConfigurationError(
-            f"Config file {str(path)!r} must map the layer names "
+            f"Config file '{path}' must map the layer names "
             f"{sorted(KNOWN_LAYERS)} to their options; it parses to "
             f"{type(data).__name__}."
         )
@@ -123,7 +123,7 @@ def load_yaml(path: str | Path) -> dict[str, dict[str, Any]]:
             for key in upper_keys
         ]
         raise ConfigurationError(
-            f"Config file {str(path)!r} uses the PyPhi 1.x flat format. In 2.0, "
+            f"Config file '{path}' uses the PyPhi 1.x flat format. In 2.0, "
             "options are grouped by layer (formalism / infrastructure / "
             "numerics); its options are now:\n"
             + "\n".join(lines)
@@ -133,7 +133,7 @@ def load_yaml(path: str | Path) -> dict[str, dict[str, Any]]:
     unknown = [key for key in data if key not in KNOWN_LAYERS]
     if unknown:
         raise ConfigurationError(
-            f"Unknown top-level YAML key(s) in {str(path)!r}: "
+            f"Unknown top-level YAML key(s) in '{path}': "
             f"{sorted(unknown, key=repr)}. Expected one of: {sorted(KNOWN_LAYERS)}."
         )
     for section, options in data.items():

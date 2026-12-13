@@ -626,12 +626,18 @@ def test_deferred_find_mice_matches_exhaustive(name, purview_strategy, monkeypat
         assert fast.purview == general.purview
         assert fast.phi == pytest.approx(general.phi, rel=1e-12, abs=1e-12)
         assert fast.partition == general.partition
-        assert fast.partition_margin == pytest.approx(
-            general.partition_margin, rel=1e-12, abs=1e-12
-        )
-        assert fast.purview_margin == pytest.approx(
-            general.purview_margin, rel=1e-12, abs=1e-12
-        )
+        if general.partition_margin is None:
+            assert fast.partition_margin is None
+        else:
+            assert fast.partition_margin == pytest.approx(
+                general.partition_margin, rel=1e-12, abs=1e-12
+            )
+        if general.purview_margin is None:
+            assert fast.purview_margin is None
+        else:
+            assert fast.purview_margin == pytest.approx(
+                general.purview_margin, rel=1e-12, abs=1e-12
+            )
         assert len(fast.purview_ties or ()) == len(general.purview_ties or ())
 
 

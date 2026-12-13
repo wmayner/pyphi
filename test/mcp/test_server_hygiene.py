@@ -885,7 +885,9 @@ def test_a_collected_campaign_records_the_call_that_collects_it(basic_handle, tm
     collected = srv.collect_campaign(str(directory), partial=True)
     listed = srv.list_results()["results"][0]
     assert listed["result_ref"] == collected["result_ref"]
-    assert listed["from"] == (f"collect_campaign(directory='{directory}', partial=True)")
+    assert listed["from"] == (
+        f"collect_campaign(directory={str(directory)!r}, partial=True)"
+    )
 
 
 def test_the_guard_points_to_the_campaign_tools():

@@ -1,3 +1,4 @@
+import contextvars
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier
 
@@ -37,9 +38,15 @@ def test_root_write_is_visible_to_new_threads_and_survives_scoped_override():
     root = config.snapshot()
     try:
         config.progress_bars = False
-        with config.override(progress_bars=True), ThreadPoolExecutor() as executor:
+        # Spawn the worker thread before entering the override so the test
+        # works identically on Python 3.14t (where new threads spawned inside
+        # a context inherit a copy of the caller's ContextVar state by default).
+        with ThreadPoolExecutor(max_workers=1) as executor:
             assert executor.submit(lambda: config.progress_bars).result() is False
-            assert config.progress_bars is True
+            with config.override(progress_bars=True):
+                assert executor.submit(lambda: config.progress_bars).result() is False
+                assert contextvars.Context().run(lambda: config.progress_bars) is False
+                assert config.progress_bars is True
         assert config.progress_bars is False
     finally:
         config.install_snapshot(root)

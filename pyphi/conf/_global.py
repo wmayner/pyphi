@@ -360,8 +360,7 @@ class _GlobalConfig:
                 raise
             except (ValueError, TypeError) as exc:
                 raise ConfigurationError(
-                    f"Config file {str(path)!r} sets {option_path} to an "
-                    f"invalid value: {exc}"
+                    f"Config file '{path}' sets {option_path} to an invalid value: {exc}"
                 ) from None
 
         data = _load(path)
