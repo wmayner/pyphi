@@ -1854,8 +1854,18 @@ def _register_phi_posterior() -> None:
     )
 
 
+def _restore_state_column(frame: Any) -> Any:
+    """Mark the positional states stored as ordinary tuples in result tables."""
+    from pyphi.substrate import _StateIndices
+
+    if len(frame) and "state" in frame:
+        frame["state"] = frame["state"].map(_StateIndices)
+    return frame
+
+
 def _register_sweep_result() -> None:
     from pyphi.sweeps import SweepResult
+    from pyphi.sweeps import _cell_key
     from pyphi.sweeps import _long_format
 
     _ENCODERS[SweepResult] = lambda r: schema.SweepResultSchema(
@@ -1873,13 +1883,11 @@ def _register_sweep_result() -> None:
         results = [
             obj if isinstance(obj, float) else from_schema(obj) for obj in s.results
         ]
+        frame = _long_format(frames.schema_to_dataframe(s.df), results)
         return SweepResult(
-            df=_long_format(frames.schema_to_dataframe(s.df), results),
+            df=_restore_state_column(frame),
             results=results,
-            skipped=[
-                (label, formalism, tuple(subset), tuple(state))
-                for label, formalism, subset, state in s.skipped
-            ],
+            skipped=[_cell_key(cell) for cell in s.skipped],
         )
 
     _DECODERS[schema.SweepResultSchema] = _decode_sweep_result
@@ -1889,6 +1897,7 @@ def _register_trajectory_analysis() -> None:
     from types import MappingProxyType
 
     from pyphi.analysis import TrajectoryAnalysis
+    from pyphi.substrate import _StateIndices
 
     def _encode_item(obj: Any) -> Any:
         if obj is None or isinstance(obj, (bool, int, float, str)):
@@ -1917,15 +1926,15 @@ def _register_trajectory_analysis() -> None:
         )
 
     def _decode_trajectory(s: schema.TrajectoryAnalysisSchema) -> TrajectoryAnalysis:
-        unique = {
-            tuple(state): _decode_item(val)
+        unique: dict[tuple[int, ...], Any] = {
+            _StateIndices(state): _decode_item(val)
             for state, val in zip(s.unique_states, s.unique_results, strict=True)
         }
         return TrajectoryAnalysis(
-            states=tuple(tuple(state) for state in s.states),
+            states=tuple(map(_StateIndices, s.states)),
             unique_results=MappingProxyType(unique),
-            skipped=tuple(tuple(state) for state in s.skipped),
-            _frame=frames.schema_to_dataframe(s.df),
+            skipped=tuple(map(_StateIndices, s.skipped)),
+            _frame=_restore_state_column(frames.schema_to_dataframe(s.df)),
         )
 
     _ENCODERS[TrajectoryAnalysis] = _encode_trajectory
@@ -1997,6 +2006,8 @@ def _register_campaign() -> None:
     from pyphi.campaign import CampaignTask
     from pyphi.campaign import CampaignTaskOutput
     from pyphi.campaign import CellOutput
+    from pyphi.substrate import _StateIndices
+    from pyphi.sweeps import _cell_key
 
     _ENCODERS[CampaignTask] = lambda t: schema.CampaignTaskSchema(
         task_id=t.task_id,
@@ -2018,10 +2029,7 @@ def _register_campaign() -> None:
             compute=s.compute,
             compute_ref=s.compute_ref,
             config_overrides=dict(s.config_overrides),
-            cells=tuple(
-                (label, formalism, tuple(subset), tuple(state))
-                for label, formalism, subset, state in s.cells
-            ),
+            cells=tuple(map(_cell_key, s.cells)),
             skip_uncomputable=s.skip_uncomputable,
         )
 
@@ -2164,7 +2172,7 @@ def _register_campaign() -> None:
             task_id=s.task_id,
             kind=s.kind,
             substrate_label=s.substrate_label,
-            state=tuple(s.state),
+            state=_StateIndices(s.state),
             subset=None if s.subset is None else tuple(s.subset),
             scope=from_schema(s.scope),
             config_overrides=dict(s.config_overrides),
@@ -2191,7 +2199,7 @@ def _register_campaign() -> None:
             task_id=s.task_id,
             kind=s.kind,
             substrate_label=s.substrate_label,
-            state=tuple(s.state),
+            state=_StateIndices(s.state),
             subset=None if s.subset is None else tuple(s.subset),
             config_overrides=dict(s.config_overrides),
             formalism=s.formalism,

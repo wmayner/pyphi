@@ -534,4 +534,5 @@ def test_explicit_index_states_remain_positional_in_sweeps_and_campaigns(
         _run_all(directory)
         collected = campaign.collect(directory)
         assert list(collected.df.state) == [(index,)]
+        assert pyphi.System(sub, collected.df.state.iloc[0]).state == state
         assert collected.results[0] == direct

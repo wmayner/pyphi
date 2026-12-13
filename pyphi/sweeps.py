@@ -219,7 +219,10 @@ def _axis_values(axis: Any, name: str) -> Any:
 def _normalize_states(substrate: Any, states: Any) -> list[tuple[int, ...]]:
     if isinstance(states, str):
         _check_mode("states", states, ("all",))
-        return list(utils.all_states(substrate.factored_tpm.alphabet_sizes))
+        return [
+            _StateIndices(state)
+            for state in utils.all_states(substrate.factored_tpm.alphabet_sizes)
+        ]
     # Repeats are kept: states drawn at random with replacement give one row
     # per draw.
     return [
@@ -291,6 +294,12 @@ def _normalize_substrates(substrates: Any) -> list[tuple[Any, Any]]:
     if not labeled:
         raise ValueError("substrates is empty")
     return labeled
+
+
+def _cell_key(cell: Any) -> tuple:
+    """Restore the subset and positional state from a stored sweep cell."""
+    label, formalism, subset, state = cell
+    return label, formalism, tuple(subset), _StateIndices(state)
 
 
 def _enumerate_cells(

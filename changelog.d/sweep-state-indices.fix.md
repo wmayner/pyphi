@@ -1,1 +1,1 @@
-Preserve positional states in dynamics, sweeps and campaign plans. Pass the output of `substrate.simulate(...)` straight to `analyze_trajectory` or `sweep`, including when integer labels differ from their positions.
+Preserve positional states in dynamics, sweeps and campaigns, including when replaying saved trajectories and sweep tables. Pass these states directly to `analyze_trajectory` or `sweep` even when integer labels differ from their positions.

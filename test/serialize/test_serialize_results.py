@@ -78,8 +78,7 @@ class TestDataFrameCodec:
 
 @pytest.fixture(scope="module")
 def multi_axis_sweep():
-    # subsets x states vary -> MultiIndex with tuple-valued levels; states="all"
-    # auto-enumerates, so unreachable cells populate .skipped.
+    # Enumerating all states includes unreachable cells in .skipped.
     substrate = examples.basic_substrate()
     with config.override(**presets.iit4_2023, progress_bars=False):
         return sweep(
@@ -92,10 +91,35 @@ def multi_axis_sweep():
 
 @pytest.fixture(scope="module")
 def single_axis_sweep():
-    # Only states vary -> single named index of tuples (tupleize_cols=False).
     substrate = examples.basic_substrate()
     with config.override(**presets.iit4_2023, progress_bars=False):
         return sweep(substrate, states="all", parallel=False)
+
+
+@pytest.mark.parametrize("fmt", ["json", "msgpack"])
+def test_sweep_and_trajectory_states_replay_as_positions(fmt):
+    # Label 1 is index 0, the only reachable state. Tuple equality alone
+    # misses a lost positional marker, so feed each state back to the model.
+    sub = pyphi.Substrate(np.zeros((2, 1)), state_space=(1, 0))
+    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
+        batch = sweep(sub, states="all")
+        path = pyphi.analyze_trajectory(
+            sub, [(0,), (1,), (0,)], compute="sia", on_unreachable="skip"
+        )
+    assert batch.skipped and path.skipped == ((1,),)
+    for original in (batch, path):
+        loaded = serialize.loads(serialize.dumps(original, format=fmt), format=fmt)
+        assert loaded == original
+        for result in (original, loaded):
+            states = list(result.df.state)
+            if isinstance(result, SweepResult):
+                states.extend(row[-1] for row in result.skipped)
+            else:
+                states.extend(result.states)
+                states.extend(result.unique_results)
+                states.extend(result.skipped)
+            for state in states:
+                assert sub.simulate(state, timesteps=1) == [state]
 
 
 def _assert_sweep_equal(a, b):

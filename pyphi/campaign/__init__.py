@@ -44,6 +44,7 @@ from pyphi.sweeps import _UNREACHABLE
 from pyphi.sweeps import SweepResult
 from pyphi.sweeps import _axis_values
 from pyphi.sweeps import _build_df
+from pyphi.sweeps import _cell_key
 from pyphi.sweeps import _enumerate_cells
 from pyphi.sweeps import _enumerates
 from pyphi.sweeps import _explicit_axis
@@ -1056,12 +1057,6 @@ def _load_manifest(directory: Path) -> dict:
     return json.loads((directory / "manifest.json").read_text())
 
 
-def _cell_key(cell: Any) -> tuple:
-    """A cell in canonical key form: subset and state as tuples."""
-    label, formalism_, subset, state = cell
-    return (label, formalism_, tuple(subset), tuple(state))
-
-
 def _validate_resolution_spec(spec: Any, cell: tuple) -> None:
     from pyphi.direction import Direction
 
@@ -1165,10 +1160,7 @@ def _label_formalism(cells: Any, manifest: dict) -> list:
 
 
 def _manifest_cells(manifest: dict) -> list[tuple[Any, str | None, tuple, tuple]]:
-    return [
-        (label, formalism, tuple(subset), tuple(state))
-        for label, formalism, subset, state in manifest["cells"]
-    ]
+    return [_cell_key(cell) for cell in manifest["cells"]]
 
 
 def _validate_output(output: Any, task_id: int, manifest: dict) -> None:
@@ -1489,13 +1481,10 @@ def scope_report(directory: Any) -> Any:
     data = json.loads(path.read_text())
     if "cells" not in data:
         return _decode_scope_report(data)
-    reports = {}
-    for entry in data["cells"]:
-        label, formalism_, subset, state = entry["cell"]
-        reports[(label, formalism_, tuple(subset), tuple(state))] = _decode_scope_report(
-            entry["report"]
-        )
-    return reports
+    return {
+        _cell_key(entry["cell"]): _decode_scope_report(entry["report"])
+        for entry in data["cells"]
+    }
 
 
 def _group_name(task: Any) -> str:
@@ -1898,10 +1887,7 @@ def _collect_ces(
     labeled_cells = _label_formalism(cells, manifest)
     df = _build_df(labeled_cells, rows)
     skipped = _label_formalism(
-        [
-            (label, formalism_, tuple(subset), tuple(state))
-            for label, formalism_, subset, state in manifest.get("skipped_cells", [])
-        ],
+        [_cell_key(cell) for cell in manifest.get("skipped_cells", [])],
         manifest,
     )
     return SweepResult(df=df, results=structures, skipped=skipped)
