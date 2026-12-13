@@ -438,7 +438,7 @@ measurements live in `docs/_static/pyphi-2.0-metrics.json`.
 ## Papers & verification
 
 PyPhi 2.0 implements ten IIT papers across four formalisms (231 distinct
-paper-reproduction test cases passing), backed by 9,115 collected tests, 53
+paper-reproduction test cases passing), backed by 9,116 collected tests, 53
 `# pyright: strict` modules (0 pyright errors), empirically verified Python
 3.13+ dependency floors in CI, and a compact ~1.09 MB wheel (14% smaller than
 earlier 2.0 release candidates).

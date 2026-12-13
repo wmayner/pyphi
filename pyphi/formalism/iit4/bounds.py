@@ -944,6 +944,44 @@ _MEASURED_ASSUMPTIONS = (
 )
 
 
+def _measured_bounds(distinctions: Iterable[Any]) -> tuple[float, float]:
+    """Return the relation and structure ceilings, rounding each upward once."""
+    # Express the measured densities in common integer units. This keeps
+    # every per-atom addition exact without a Fraction per incidence.
+    scale = 1
+    rows = []
+    for distinction in distinctions:
+        union = distinction.purview_union
+        phi = float(distinction.phi)
+        if phi == math.inf:
+            return math.inf, math.inf
+        numerator, denominator = phi.as_integer_ratio()
+        # A distinction without a purview contributes only to the sum of φ_d.
+        denominator *= len(union) or 1
+        scale = math.lcm(scale, denominator)
+        shared = len(distinction.purview_intersection) if union else 0
+        rows.append((union, shared, numerator, denominator))
+
+    groups: dict[Any, tuple[int, int]] = {}
+    sum_d = self_sum = 0
+    for union, shared, numerator, denominator in rows:
+        density = numerator * (scale // denominator)
+        sum_d += (len(union) or 1) * density
+        self_sum += shared * density
+        for atom in union:
+            count, total = groups.get(atom, (0, 0))
+            groups[atom] = count + 1, total + density
+
+    # Eq. 14 uses the mean density. Its product with the exact subset
+    # count can fit in a float even when the count itself overflows.
+    relations = Fraction(self_sum)
+    for k, total in groups.values():
+        if k > 1 and total:
+            weight = combinatorics.num_subsets_larger_than_one_element(k)
+            relations += Fraction(total * weight, k)
+    return _float_or_inf(relations / scale), _float_or_inf((relations + sum_d) / scale)
+
+
 def sum_phi_relations_measured_bound(distinctions: Iterable[Any]) -> UpperBound:
     """Certified upper bound on Σφ_r from a measured distinction set.
 
@@ -985,33 +1023,13 @@ def sum_phi_relations_measured_bound(distinctions: Iterable[Any]) -> UpperBound:
     value is the auditable certificate, directly comparable to the
     worst-case ceiling of :func:`sum_phi_relations_upper_bound`.
 
-    A group of more than 1023 distinctions sharing an atom overflows the
-    2^k weight to ``inf``, a valid (if uninformative) ceiling.
+    The bound uses exact arithmetic on the measured φ values. Only the
+    final ceiling is rounded up to a float, or to ``inf`` if it exceeds
+    float64 range.
     """
-    self_terms: list[float] = []
-    groups: dict[Any, list[float]] = {}
-    for distinction in distinctions:
-        union = distinction.purview_union
-        if not union:
-            continue
-        density = float(distinction.phi) / len(union)
-        self_terms.append(len(distinction.purview_intersection) * density)
-        for atom in union:
-            groups.setdefault(atom, []).append(density)
-    cross_terms = []
-    for densities in groups.values():
-        k = len(densities)
-        if k <= 1:
-            continue
-        total = math.fsum(densities)
-        if total == 0.0:
-            continue  # weight may be inf below; 0 * inf would be nan
-        # 2^k - 1 - k, the per-atom weight, under the shared saturation
-        # policy: inf past float64 range, a valid uninformative ceiling.
-        weight = float(combinatorics.saturating_pow2(k)) - 1.0 - k
-        cross_terms.append(total * weight / k)
+    relations, _ = _measured_bounds(distinctions)
     return UpperBound(
-        value=math.fsum(self_terms) + math.fsum(cross_terms),
+        value=relations,
         certified=True,
         assumptions=_MEASURED_ASSUMPTIONS,
         citation="Eqs 9, 14",
@@ -1037,14 +1055,12 @@ def big_phi_measured_bound(distinctions: Iterable[Any]) -> UpperBound:
         Certified; same assumptions as
         :func:`sum_phi_relations_measured_bound`.
     """
-    distinctions = tuple(distinctions)
-    sum_phi_d = math.fsum(float(d.phi) for d in distinctions)
-    relations = sum_phi_relations_measured_bound(distinctions)
+    _, structure = _measured_bounds(distinctions)
     return UpperBound(
-        value=sum_phi_d + relations.value,
+        value=structure,
         certified=True,
-        assumptions=relations.assumptions,
-        citation=f"exact Σφ_d + {relations.citation}",
+        assumptions=_MEASURED_ASSUMPTIONS,
+        citation="exact Σφ_d + Eqs 9, 14",
     )
 
 

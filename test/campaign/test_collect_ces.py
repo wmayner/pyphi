@@ -152,6 +152,33 @@ def test_resolution_state_is_rejected_under_iit3(tmp_path):
         collect(directory, resolution_state=state)
 
 
+def test_scope_report_includes_the_rounded_self_relation():
+    """The analytical density rounds before multiplication by the overlap."""
+    from types import SimpleNamespace
+
+    from pyphi.campaign import _build_scope_report
+    from pyphi.models.ces import CauseEffectStructure
+    from pyphi.relations import AnalyticalRelations
+    from test.conftest import IIT_4_CONFIG
+    from test.relations.oracle import make_distinctions
+
+    with IIT_4_CONFIG:
+        atoms = dict.fromkeys(range(11), 1)
+        ds = make_distinctions([((0,), 0.1, atoms, atoms)], n_units=11)
+        ces = CauseEffectStructure(None, ds, AnalyticalRelations(ds))
+        assert ces.sum_phi_relations == (0.1 / 11) * 11 > 0.1
+        report = _build_scope_report(
+            {"mechanism_workloads": [(0,)]},
+            SimpleNamespace(node_indices=tuple(atoms)),
+            ces,
+            set(),
+            "shards",
+            1,
+        )
+    assert report.sum_phi_r_upper >= report.sum_phi_r_observed
+    assert report.big_phi_upper >= ces.big_phi
+
+
 def test_scope_report_written_and_certified(tmp_path):
     scope = CESScope(mechanisms=AxisScope(containing=(0,)))
     directory = _campaign(tmp_path, "IIT_4_0_2026", scope=scope)

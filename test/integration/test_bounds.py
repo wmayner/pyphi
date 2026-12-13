@@ -918,27 +918,25 @@ class TestConstructionParity:
         assert achieved <= bound_iii + 1e-9
 
 
-def test_measured_bound_saturates_on_large_shared_atom_group():
-    """A single-unit purview atom shared by >1023 distinctions makes the 2^k
-    cross-term weight overflow CPython float ** (OverflowError). The fix
-    saturates it to the intended +inf ceiling instead of crashing collect."""
-    import math
+def test_measured_bounds_round_up_only_after_weighting():
+    """All subsets overlap in exactly one atom, so the certificate is tight."""
     from types import SimpleNamespace
 
-    from pyphi.formalism.iit4.bounds import sum_phi_relations_measured_bound
-
-    def mk(union, inter, phi):
-        return SimpleNamespace(
-            purview_union=frozenset(union),
-            purview_intersection=frozenset(inter),
-            phi=phi,
-        )
-
-    big = [mk({0, i + 1}, {0}, 0.1) for i in range(1100)]
-    result = sum_phi_relations_measured_bound(big)
-    assert result.value == math.inf and result.certified
-    small = [mk({0, 1}, {0}, 0.2), mk({0, 2}, {0}, 0.3)]
-    assert math.isfinite(sum_phi_relations_measured_bound(small).value)
+    # The first two products can round down. At 1,024 the count overflows
+    # float64 but the weighted sum still fits. At 1,100 only +inf works.
+    for k, phi in ((1, 0.3), (4, 0.1), (1024, 1.0), (1100, 0.1)):
+        distinctions = [
+            SimpleNamespace(purview_union={0, i + 1}, purview_intersection={0}, phi=phi)
+            for i in range(k)
+        ]
+        relations = ((1 << k) - 1) * Fraction(phi) / 2
+        for fn, expected in (
+            (bounds.sum_phi_relations_measured_bound, relations),
+            (bounds.big_phi_measured_bound, relations + k * Fraction(phi)),
+        ):
+            bound = fn(iter(distinctions))
+            assert bound.certified
+            assert math.nextafter(bound.value, -math.inf) < expected <= bound.value
 
 
 # The ceiling on intrinsic information (Mayner et al. 2026)

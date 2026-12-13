@@ -1566,14 +1566,17 @@ def _build_scope_report(
 
     n = len(system.node_indices)
     resolved = result.distinctions
+    observed = float(result.relations.sum_phi())
     # The certificates bound IIT 4.0 relations; an IIT 3.0 structure has none.
     if len(resolved) and not isinstance(result.relations, NullRelations):
-        upper_r = float(bounds.sum_phi_relations_measured_bound(resolved).value)
-        upper_phi = float(bounds.big_phi_measured_bound(resolved).value)
+        upper_r, upper_phi = bounds._measured_bounds(resolved)
+        # The backend rounds densities before summing. Include its displayed
+        # values even when they round just above a tight mathematical bound.
+        upper_r = max(upper_r, observed)
+        upper_phi = max(upper_phi, float(result.big_phi))
     else:
         upper_r = None
         upper_phi = None
-    observed = float(result.relations.sum_phi())
     can_bound = (
         not isinstance(result.relations, NullRelations)
         and not missing_groups
