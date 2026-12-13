@@ -44,12 +44,12 @@ purviews. {doc}`/theory/computational-complexity` has the measurements.
 
 ## Count the work
 
-{func}`pyphi.cost.estimate_analysis` walks the same enumerations the
-analysis would, without computing any φ. It needs no state.
+{func}`pyphi.estimate_analysis <pyphi.cost.estimate_analysis>` walks the same
+enumerations the analysis would, without computing any φ. It needs no state.
 
 ```{code-cell} python
 substrate = pyphi.examples.iit4_2023_fig6d_substrate()
-pyphi.cost.estimate_analysis(substrate)
+pyphi.estimate_analysis(substrate)
 ```
 
 On a fully connected substrate every count has a closed form, and the
@@ -57,30 +57,33 @@ estimate takes milliseconds at any size. On a sparsely connected substrate
 the estimate walks the purview sets that the connectivity leaves, and that
 walk has its own budget, `limit` (one million steps by default). When the
 count would exceed the budget, as it does for a ring of ten units, the
-estimate returns at once with `capped=True`; the counts are then lower
-bounds. A small budget shows what that looks like on this six-unit substrate:
+estimate returns at once (in milliseconds) with `capped=True`; the counts are
+then lower bounds. A small budget shows what that looks like on this six-unit
+substrate:
 
 ```{code-cell} python
-estimate = pyphi.cost.estimate_analysis(substrate, limit=1_000)
+estimate = pyphi.estimate_analysis(substrate, limit=1_000)
 estimate.capped, estimate.mechanism_partition_sweeps
 ```
 
-Raise the budget for an exact count when you need one. The walk then runs
-to the end, which for the ten-unit ring takes about 14 seconds and for a
-twelve-unit ring about four minutes:
+Raise the budget for an exact count when you need one. For the ten-unit ring
+an uncapped exact walk takes about five seconds:
 
 ```{code-cell} python
-estimate = pyphi.cost.estimate_analysis(substrate, limit=10_000_000)
+estimate = pyphi.estimate_analysis(substrate, limit=10_000_000)
 estimate.capped, estimate.mechanism_partition_sweeps
 ```
 
 `compute="sia"` counts only the system-partition search; `"distinctions"`
 only the distinction axis; the default counts everything. The
 system-partition count grows fastest with the number of units and is the
-axis to watch for $\varphi_s$.
+axis to watch for $\varphi_s$. Passing `scope=` (a {class}`~pyphi.campaign.scope.CESScope`)
+prices a scoped partial $\Phi$-structure, and running under
+`pyphi.config.override(mip_search="UPPER_BOUND")` prices the upper-bound search
+including its factored elimination width:
 
 ```{code-cell} python
-pyphi.cost.estimate_analysis(substrate, compute="sia").system_partitions
+pyphi.estimate_analysis(substrate, compute="sia").system_partitions
 ```
 
 ## What to reduce

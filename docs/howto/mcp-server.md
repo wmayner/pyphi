@@ -246,11 +246,14 @@ below are the only files the server writes.
   (up to 256 states), and the PyPhi version serving it.
 - `analyze` — compute system integrated information φₛ and the Φ-structure of a
   substrate in a state, optionally on multiple cores for that call
-  (`parallel`, `workers`). `compute` narrows the work to φₛ alone (`"sia"`),
+  (`parallel`, `workers`), with an optional `scope` (for partial
+  Φ-structures) or `mip_search="UPPER_BOUND"` (for large IIT 4.0 systems; see
+  {doc}`large-systems`). `compute` narrows the work to φₛ alone (`"sia"`),
   the cause-effect structure (`"ces"`), or the distinctions alone
   (`"distinctions"`, the only one that skips the system-partition search).
 - `estimate_cost` — count the work an `analyze` call would do, for the whole
-  substrate or a `subset`, without computing any φ.
+  substrate or a `subset` (respecting `scope` and `mip_search`), without
+  computing any φ.
 - `configure_parallel` — read or persistently set the server's parallelization
   configuration; a per-call `analyze` setting takes precedence.
 - `inspect` — with no path, a result's summary and the parts that can be
@@ -293,10 +296,12 @@ system, step by step).
   as one whole, confusing φₛ with Φ — are in front of the assistant before its
   first tool call rather than waiting behind one. If you are new to IIT,
   asking it to read `get_iit_reference("theory")` as well is worthwhile.
-- **Big analyses are guarded.** Φ is combinatorially expensive (the practical
-  ceiling for an exact analysis is about 10–12 units), so `analyze` counts the
+- **Big analyses are guarded.** Φ is combinatorially expensive (exact ceilings
+  on one core are ~18 units for $\varphi_s$ and ~7–9 units for a full IIT 4.0
+  Φ-structure, depending on connectivity), so `analyze` counts the
   work first, with the same count `estimate_cost` reports, and refuses a large
-  run unless you confirm it. A full Φ-structure can serialize to megabytes, so
+  run unless you confirm it (or narrow it with `scope=` / `mip_search="UPPER_BOUND"`).
+  A full Φ-structure can serialize to megabytes, so
   `analyze` returns a compact summary by default and `inspect` reads a
   specific part in full on request. Parallelism divides the constants, not
   the exponents, so the guard applies regardless of the `parallel` setting;

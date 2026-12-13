@@ -133,7 +133,7 @@ source = "https://github.com/wmayner/pyphi"
 changelog = "https://github.com/wmayner/pyphi/blob/main/CHANGELOG.md"
 bugs = "https://github.com/wmayner/pyphi/issues"
 homepage = "https://integratedinformationtheory.org/"
-discussion = "https://groups.google.com/forum/#!forum/pyphi-users"
+discussion = "https://github.com/wmayner/pyphi/discussions"
 
 [tool.hatch.version]
 source = "vcs"

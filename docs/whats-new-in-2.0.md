@@ -46,7 +46,7 @@ One-call `pyphi.analyze`, frozen results, five plot views, and `pyphi-mcp`.
 :::{grid-item-card} Exact speedups & scale
 :link: whats-new-exact-searches
 :link-type: ref
-Up to 1,040× faster exact searches (18u SIA in 4.5 min); opt-in `UPPER_BOUND` and `CESScope` reach 100–400 sparse units.
+Orders-of-magnitude faster exact searches (18u SIA in 4.5 min); opt-in `UPPER_BOUND` and `CESScope` reach 100–400 sparse units.
 :::
 ::::
 
@@ -97,7 +97,7 @@ import pyphi
 from pyphi.macro import SearchBounds
 
 substrate = pyphi.examples.iit4_2023_fig1a_substrate()
-bounds = SearchBounds(max_macro_units=2, max_update_grain=1)
+bounds = SearchBounds(max_constituents=2, max_update_grain=1)
 result = pyphi.analyze(substrate, (0, 1, 1), grains=bounds)
 
 result.complexes  # winning complexes across micro & macro grains
@@ -118,16 +118,18 @@ from pyphi.matching import PerceptualSystem, exact_matching
 ```python
 import pyphi
 
-# Scoped exact partial Φ-structure (certified lower bound on Φ) +
-# opt-in certified upper-bound system MIP search on sparse 100+ unit nets
+# 1. Opt-in certified upper-bound system MIP search on sparse 100+ unit nets
 with pyphi.config.override(mip_search="UPPER_BOUND"):
-    res = pyphi.analyze(
-        large_ring, state, scope=pyphi.CESScope.up_to_order(2)
-    )
+    sia = pyphi.analyze(large_ring, state, compute="sia")
 
-res.phi                           # certified upper bound on φₛ
-res.sia.specified_state_certified # True when factored s* is proved exact
-res.big_phi                       # certified lower bound on Φ (exact MIPs)
+sia.phi                        # certified upper bound on φₛ
+sia.specified_state_certified  # True when factored s* is proved exact
+
+# 2. Exact order-capped partial Φ-structure (certified lower bound on Φ)
+ces = pyphi.System(large_ring, state).ces(
+    sia=sia, scope=pyphi.CESScope.up_to_order(2)
+)
+ces.big_phi                    # certified lower bound on Φ (exact MIPs)
 ```
 :::
 
@@ -326,10 +328,11 @@ evaluator (so normalized $\varphi$ is a certified upper bound on the exact MIP,
 with `partition_margin=None`). Up to $2^{24}$ states (~18 dense units, ~24
 sparse units) specified states $s^*$ are computed densely; above $2^{24}$ states,
 sparse systems switch automatically to log-space factored elimination (exact
-top-2 max-sum on cause and best-first A\* with Larissa's optimality certificate
-on effect), reaching **64-unit 2D square grids (`8×8`) and 100–200+ unit sparse
-rings and grid strips** with explicit `sia.specified_state_certified`
-provenance. See {doc}`howto/large-systems`. Implemented in
+top-2 max-sum on cause and best-first A\* with the exact
+$p_e(s'\mid s)\log_2|\Omega|$ optimality certificate on effect), reaching
+**64-unit 2D square grids (`8×8`) and 100–200+ unit sparse rings and grid
+strips** with explicit `sia.specified_state_certified` provenance. See
+{doc}`howto/large-systems`. Implemented in
 `pyphi.formalism.iit4._upper_bound_mip`.
 ::::
 
@@ -371,7 +374,8 @@ over sparse parent scopes solves 26-unit reachability in 2.2 ms instead of
 Instead of enumerating `all_joint_partitions` just to count them, built-in
 schemes now compute exact partition counts via closed-form sums over Stirling
 numbers and stop early with certified lower bounds when a connectivity walk
-reaches its budget (10-unit ring: 67.9 s → 2.8 ms).
+reaches its budget (10-unit ring with `compute="distinctions"`, `limit=10_000`:
+67.9 s → 2.8 ms).
 ::::
 
 ::::{dropdown} Closed-form matching, richness & differentiation — up to 2,130×
@@ -407,23 +411,26 @@ imports on unchanged YAML removed constant-factor drag across the codebase.
 ::::
 
 ::::{dropdown} Benchmark methodology & reproducibility
-All timings above were collected single-threaded (`OMP_NUM_THREADS=1`,
-`parallel=False`) in fresh subprocesses comparing `main` (`134a8f31`, 10
-commits post-`v2.0.0rc4`) against the 2.0 release branch on a shared Intel Xeon
-Gold 6138, reporting the median of three processes. Across every system size
-both versions ran (3–7 units), $\varphi_s$ agrees to $2.2 \times 10^{-16}$;
-where `2.0.0rc4` was extrapolated (8–10 units), the per-partition sample
-estimator matched measured runs within 3%. Re-run locally with
-`scripts/benchmark_2_0_release.py`; raw measurements live in
+All timings in the figure above were collected single-threaded
+(`OMP_NUM_THREADS=1`, `parallel=False`) in fresh subprocesses comparing
+pre-optimization `2.0.0rc4` (`134a8f31`) against the exact-kernel 2.0
+implementation on a shared Intel Xeon Gold 6138, reporting the median of three
+processes (the later Dinkelbach–DP, CES-kernel, `UPPER_BOUND`, and `CESScope`
+timings in the dropdowns above were measured on the same host). Across every
+system size both versions ran (3–7 units), $\varphi_s$ agrees to
+$2.2 \times 10^{-16}$; where `2.0.0rc4` was extrapolated (8–10 units), the
+per-partition sample estimator matched measured runs within 3%. Re-run locally
+with `scripts/benchmark_2_0_release.py`; raw measurements live in
 `docs/_static/pyphi-2.0-metrics.json`.
 ::::
 
 ## Papers & verification
 
 PyPhi 2.0 implements ten IIT papers across four formalisms (231 distinct
-paper-reproduction test cases passing), backed by 8,628 collected tests, 51
+paper-reproduction test cases passing), backed by 8,904 collected tests, 52
 `# pyright: strict` modules (0 pyright errors), empirically verified Python
-3.13+ dependency floors in CI, and a 21% smaller wheel (1.25 MB → 0.99 MB).
+3.13+ dependency floors in CI, and a compact ~1.08 MB wheel (14% smaller than
+earlier 2.0 release candidates).
 
 ::::{dropdown} Implemented papers (10 papers, 231 passing test cases)
 | Year | Paper | Topic | Passing tests |

@@ -75,10 +75,10 @@ PyPhi 2.0 is a rework of the library around IIT 4.0. Among the changes:
 - **Results that explain, display, save and export themselves**, and an MCP
   server for AI assistants.
 - **Faster exact partition searches & large-system scaling**: exact system
-  $\varphi_s$ reaches 10 units in 0.45 s and 18 units (8.05 quadrillion cuts)
-  in 4.5 min via $O(4^n)$ Dinkelbach–DP, and full cause–effect structures
+  φ_s reaches 10 units in 0.45 s and 18 units (8.05 quadrillion cuts)
+  in 4.5 min via O(4ⁿ) Dinkelbach–DP, and full cause–effect structures
   reach 7–9 units in seconds; opt-in `mip_search="UPPER_BOUND"` and scoped
-  partial $\Phi$-structures (`CESScope.up_to_order(...)`) scale to 18 dense
+  partial Φ-structures (`CESScope.up_to_order(...)`) scale to 18 dense
   units and 100–400 sparse units.
 
 See [What's new in PyPhi 2.0](https://pyphi.readthedocs.io/en/latest/whats-new-in-2.0.html)

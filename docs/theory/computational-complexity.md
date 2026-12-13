@@ -257,7 +257,7 @@ The timing runs are precomputed, not executed at documentation-build time, and
 they come from two sets of measurements. The figures on this page, and the
 IIT 3.0 and actual-causation numbers, are the benchmark's stored results in
 `benchmarks/complexity/results/`. The IIT 4.0 numbers in the tables were
-measured on the same systems with the same timing calls at PyPhi 2.0.0rc5, on
+measured on the same systems with the same timing calls on PyPhi 2.0, on
 one core of a shared Linux server (Intel Xeon Gold 6138, 2.0 GHz) that other
 users were loading at the time. Compare times within a table, not between the
 two sets. The IIT 4.0 curves in the figures were measured before the table
@@ -384,8 +384,13 @@ is stored as one table per unit over that unit's inputs, so its size grows
 with the number of connections and not with $2^n$. A ring of 100 units, each
 with two inputs, builds in about 15 ms, and testing whether a state of a
 26-unit ring is reachable takes under a millisecond. The ceilings on this page
-are those of the searches. One limit of a different kind applies: a system can
-be analyzed only in a substrate of at most 63 units.
+are those of the searches. One limit of a different kind applies: dense
+whole-system exact `sia()` and full-substrate joint arrays hit NumPy's 64-axis
+limit past 63 units. Sparse substrates larger than 63 units remain fully
+analyzable for `<= 63`-unit subsets (`subset=`, via compact Eq. 4 causal
+marginalization), factored `mip_search="UPPER_BOUND"` system $\varphi_s$, and
+`CESScope` partial $\Phi$-structures via compact per-unit factors (see
+{doc}`/howto/large-systems`).
 
 ## Estimating a workload before running it
 
@@ -408,9 +413,9 @@ the per-evaluation cost scale); it never predicts wall time, which is
 machine- and configuration-dependent. It computes no φ. On a fully connected
 substrate every count has a closed form and the estimate takes milliseconds.
 On a sparsely connected one it walks the pruned purview sets, which is itself
-work: the exact count for a 10-unit ring takes about 14 s. The walk therefore
-has a `limit` budget, and when the count would exceed it the estimate returns
-at once with `capped=True`, reporting lower bounds; see
+work: the default `limit` budget returns in milliseconds with `capped=True`
+(reporting lower bounds), while raising `limit` for an uncapped exact walk on a
+10-unit ring takes about 5 s; see
 {doc}`../howto/estimate-cost` for raising the budget. The
 counterpart for grain searches is
 `SearchBounds.estimate`, described in the next section.
@@ -548,6 +553,8 @@ into three kinds, and the distinction matters for how a result should be read:
 | {attr}`~pyphi.conf.formalism.IITConfig.shortcircuit_sia` | `True` | exact early-exit | returns before the sweep when a system has no cause or effect; constant factor |
 | `shortcircuit_distinctions` | `True` | exact early-exit | skips a distinction's remaining search for its maximally irreducible cause and effect (MICE) once one direction is found reducible; on reducible mechanisms this saves an entire purview sweep |
 | `parallel` | `False` → `True` | exact | constant factor set by the number of cores |
+| `mip_search` (4.0) | `"EXACT"` → `"UPPER_BOUND"` | approximation (certified upper bound on normalized $\varphi$) | replaces exhaustive partition sweeps with sensitivity-guided local search / 2-block Dinkelbach + factored $s^*$ elimination past $2^{24}$ states; reaches 18u dense and 64–200+ sparse units |
+| `scope` (4.0) | `None` → `CESScope.up_to_order(k)` | exact partial structure (certified lower bound on $\Phi$ under exact MIPs) | enumerates only connected mechanisms up to order $k$ with compact local repertoires; reaches 200–400 sparse units |
 | `system_partition_scheme` (3.0) | `DIRECTED_BIPARTITION` → `…_CUT_ONE` | approximation (upper bound on Φ) | system cuts $2^n \to 2n$ |
 | `assume_partitions_cannot_create_new_concepts` (3.0) | `False` → `True` | approximation (no guaranteed bound) | reuses the unpartitioned distinctions across cuts |
 
@@ -565,8 +572,11 @@ partition scheme and relation computation) predate the table searches; the
 table below gives the current timings.
 ```
 
-The IIT 4.0 rows time a cause–effect structure under the `iit4_2023` preset,
-with analytical relations in the three scheme rows.
+The IIT 4.0 rows below compare options on the same ring under the `iit4_2023`
+preset (with analytical relations in the three scheme rows), timed before the
+final CES-kernel pass that cut the default row to 0.68 / 2.2 / 6.8 s at
+$n=5/6/7$ in the scaling table above; the relative advantage of the default
+scheme and analytical relations is even larger now.
 
 | Option | Setting | Median at $n=5$ | Median at $n=6$ | Largest $n$ under a 45 s/eval budget |
 |---|---|---|---|---|
@@ -601,10 +611,11 @@ Reading the table, one option at a time:
   system cuts with $2n$. It returns an upper bound on Φ rather than the exact
   value.
 
-For IIT 4.0, then, the fastest configuration is the default one, and no option
-in the table extends its reach. What extends it is a more sparsely connected
-system, more cores, or computing less: `compute="sia"` gives $\varphi_s$
-alone, for up to ten units.
+For exact IIT 4.0, then, the fastest configuration is the default one, and
+neither a restricted mechanism scheme nor concrete relations extends its reach.
+What extends reach is a more sparsely connected system, more cores, computing
+$\varphi_s$ alone (`compute="sia"`, exact up to 18 units), or opting into
+`mip_search="UPPER_BOUND"` and `CESScope` (see *Practical guidance* below).
 
 ### Stacking settings
 
@@ -680,10 +691,10 @@ complexity class. The base is fixed by the formalism.
   selected partition is re-evaluated exactly, so normalized $\varphi$ is a
   rigorous upper bound on the exact MIP (with `partition_margin=None`). Above
   $2^{24}$ states, sparse systems switch automatically to factored log-space
-  elimination (exact top-2 max-sum on cause, best-first A\* with Larissa's
-  optimality certificate on effect), reaching **64-unit `8×8` square grids and
-  100–200+ unit sparse rings and strips** and recording whether $s^*$ was
-  certified exact on `sia.specified_state_certified`.
+  elimination (exact top-2 max-sum on cause, best-first A\* with the exact
+  $p_e(s'\mid s)\log_2|\Omega|$ optimality certificate on effect), reaching
+  **64-unit `8×8` square grids and 100–200+ unit sparse rings and strips** and
+  recording whether $s^*$ was certified exact on `sia.specified_state_certified`.
 - **Use `CESScope` for large sparse $\Phi$-structures.** Passing
   `scope=pyphi.CESScope.up_to_order(k)` to `pyphi.analyze` or
   `System.distinctions` enumerates only connected candidate mechanisms and

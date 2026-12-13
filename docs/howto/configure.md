@@ -149,9 +149,10 @@ with pyphi.config.override(background_conditioning="CONDITION_CURRENT_STATE"):
 round(float(replaced.phi), 4), replaced.config.formalism.iit.background_conditioning
 ```
 
-The same holds for `shortcircuit_sia` and the tie-resolution options. Settings
-outside the `formalism` group, such as `parallel` and `progress_bars`, are kept,
-as is `precision` except under `"IIT_3_0"`, whose preset sets it to 6.
+The same holds for `shortcircuit_sia`, `mip_search`, and the tie-resolution
+options. Settings outside the `formalism` group, such as `parallel` and
+`progress_bars`, are kept, as is `precision` except under `"IIT_3_0"`, whose
+preset sets it to 6.
 
 To compute under a version with one of its settings changed, leave `formalism`
 unset and apply the preset and the change in a single `override`, with the
@@ -190,8 +191,9 @@ numerics:
 
 The file is only consulted from the working directory at import time. If you
 change directories before importing PyPhi, or run from a directory without
-the file, the built-in defaults apply. To change options after import, use
-the assignment and `override` forms shown above.
+the file, the built-in defaults apply. To load a YAML file explicitly after
+import, call `pyphi.config.load_yaml(path)`; to change individual options at
+runtime, use the assignment and `override` forms shown above.
 
 The `formalism` layer takes its settings as a complete set. To reproduce an
 earlier version of IIT from a configuration file, write out every field its
@@ -202,10 +204,12 @@ preset sets; see {doc}`earlier-versions`.
 | Option | Layer | Effect |
 | --- | --- | --- |
 | `precision` | numerics | Decimal places used to compare $\varphi$ values. |
+| `mip_search` | formalism.iit | `"EXACT"` (default) or `"UPPER_BOUND"` for large IIT 4.0 systems ({doc}`large-systems`). |
 | `parallel` | infrastructure | Global switch for parallel computation. |
 | `cache_repertoires` | infrastructure | Cache repertoire computations. |
 | `progress_bars` | infrastructure | Show progress bars during long computations. |
 | `repr_verbosity` | infrastructure | Detail level of `repr()` output for result objects. |
+| `repr_max_table_rows` | infrastructure | Row cap for large distinction/result tables in cards (`50` by default; `None` for all rows). |
 
 For every option with its layer, default, and meaning, see the
 {doc}`configuration reference </reference/configuration>`.

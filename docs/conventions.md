@@ -58,7 +58,9 @@ substrate.tpm.to_pandas().loc[(1, 0)]
 The same matrix reshaped to $n + 1$ dimensions: the first $n$ index the
 current state of each unit and the last holds the probabilities of each
 unit being ON next. A state then indexes the array directly. Accepted as
-input, and the shape of the per-unit factors PyPhi stores:
+input, and the expanded view returned by `substrate.tpm.factor(i)` (up to 63
+units; internally `FactoredTPM` stores each unit strictly over its parent axes,
+accessible at any size via `substrate.tpm.compact_factor(i)`):
 
 ```{code-cell} python
 factor_a = substrate.tpm.factor(0)  # unit A's conditional distribution
@@ -106,7 +108,12 @@ ternary.tpm.state_space
 
 `state_space` lists each unit's states; `alphabet=3` would instead give
 every unit three states. Multi-valued states are written in result cards
-with the state as a subscript, `P₂`.
+with the state as a subscript, `P₂`. For large sparse substrates (including
+more than 63 units, where a full `(*alphabet_sizes, k_i)` array exceeds
+NumPy's 64-axis limit), pass parent-only factor tables to
+`pyphi.Substrate.from_factors(factors, parents=...)` or
+`pyphi.FactoredTPM.from_factors(factors, parents=...)` (see
+{doc}`howto/large-systems`).
 
 ```{tip}
 {mod}`pyphi.convert` converts between the joint forms

@@ -52,7 +52,8 @@ axis = pyphi.weight_axis([ising.probability] * 3, weights, (0, 1), temperature=0
 ## A section through the landscape
 
 `landscape_section` analyzes the substrate at every grid point and returns a
-tidy table:
+tidy table (pass `parallel=True` to evaluate grid points across CPU cores, and
+`on_unreachable="skip"` if some parameter values make the state unreachable):
 
 ```{code-cell} python
 section = pyphi.landscape_section(axis, (1, 0, 0), np.linspace(0.40, 0.75, 15))

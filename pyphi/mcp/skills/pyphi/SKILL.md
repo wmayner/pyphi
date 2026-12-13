@@ -43,12 +43,15 @@ analysis = pyphi.analyze(substrate, state)
 
 analysis.phi           # φₛ, system integrated information
 analysis.ces           # the Φ-structure
-analysis.ces.big_phi   # Φ, structure integrated information
+analysis.big_phi       # Φ, structure integrated information (same as analysis.ces.big_phi)
 ```
 
 `pyphi.Network` is now `pyphi.Substrate`, `pyphi.Subsystem` is now
 `pyphi.System`, and the whole `pyphi.compute` module is replaced by
-`pyphi.analyze`.
+`pyphi.analyze`. For state time series with repeated states, use
+`pyphi.analyze_trajectory`; to enable multi-core parallelism uniformly, set
+`pyphi.config.parallel = True`. For sparse substrates above 63 units, build
+with `pyphi.Substrate.from_factors(factors, parents=...)`.
 
 **One rename is silent.** The old `CauseEffectStructure` is now
 `pyphi.models.Distinctions`, and the old `PhiStructure` is now
@@ -87,6 +90,12 @@ before any run over more than a handful of units.
 ```python
 print(pyphi.estimate_analysis(substrate))
 ```
+
+Past exact ceilings (~18u exact φₛ, ~7–9u exact full CES), opt into
+`pyphi.config.override(mip_search="UPPER_BOUND")` for certified upper-bound
+system φₛ and `scope=pyphi.CESScope.up_to_order(k)` for partial Φ-structures
+(certified lower bound on Φ when purviews are unconstrained and mechanism MIPs
+run under default `"EXACT"`). See `references/performance.md`.
 
 ## Building a substrate
 

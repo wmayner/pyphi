@@ -171,6 +171,26 @@ margins, the margin columns hold `NaN` for the IIT 3.0 cells and
 `effectively_tied` holds `None`. Use `isna()` to select them, which matches
 both; the `astype(bool)` filter above leaves them out.
 
+## Analyzing a trajectory
+
+When you have a time series of states — from a simulation or recorded data —
+states often repeat. {func}`pyphi.analyze_trajectory` evaluates each distinct
+reachable state only once and aligns the cached results back onto the original
+time axis as a {class}`~pyphi.TrajectoryAnalysis`:
+
+```{code-cell} python
+trajectory_states = [(0, 1, 1), (1, 0, 1), (0, 1, 1), (0, 1, 1), (1, 0, 1)]
+traj = pyphi.analyze_trajectory(substrate, trajectory_states, compute="sia")
+traj
+```
+
+`traj.to_pandas()` gives one row per time step (with a zero-based `time` column
+and a `reachable` flag), `traj.summary()` computes visit-weighted descriptive
+statistics, and `traj.results` returns the aligned result objects in visit
+order. It accepts `subset=`, `formalism=`, `compute=`, `on_unreachable=`
+(`"raise"` by default, or `"skip"`), and `parallel=`, and round-trips through
+{func}`pyphi.save` and {func}`pyphi.load`.
+
 ## Running in parallel
 
 Set `parallel=True` to spread the cells across worker processes. Each cell is a

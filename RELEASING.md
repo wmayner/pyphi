@@ -61,9 +61,10 @@ defect at least once; skipping one is how regressions ship.
      `/en/stable/` (they point at `latest` because the `stable` site is the
      1.x documentation until a 2.x release exists), and restore the two
      entries of the Documentation list to "latest stable release" and
-     "latest development version";
-   - check that the figure under "What's new in 2.0" loads from the `main`
-     branch URL.
+     "latest development version"; also switch the `/en/latest/` URLs in
+     `pyphi/__init__.py`, `pyphi/constants.py`, and `pyphi/substrate.py` to
+     `/en/stable/`;
+   - check that the logo URLs in `README.md` load from the `main` branch URL.
 9. **Documentation banner and landing page**: the same pre-release wording
    is in three places in `docs/`. Change or remove all three together:
    - `html_theme_options["announcement"]` in `docs/conf.py`;

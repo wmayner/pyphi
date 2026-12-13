@@ -226,9 +226,7 @@ candidate cause state, a likelihood, so its bars need not sum to 1. The
 function draws IIT 4.0 results:
 
 ```{code-cell} python
-from pyphi.formalism import queries
-
-sia = queries.sia(system)
+sia = system.sia()
 fig, axes = viz.plot_repertoires(system, sia)
 ```
 

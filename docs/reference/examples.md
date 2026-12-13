@@ -51,11 +51,9 @@ for name, func in EXAMPLES["substrate"].items():
     try:
         substrate = func()
         display(substrate)
-        system = pyphi.System(substrate, (0,) * substrate.size)
-        plt.figure(figsize=(4, 4))
-        plot_system(system)
+        fig, _ = plot_system(substrate)
         plt.show()
-        plt.close()
+        plt.close(fig)
     except Exception as exc:  # noqa: BLE001
         display(Markdown(f"*Could not render:* `{type(exc).__name__}: {exc}`"))
 ```

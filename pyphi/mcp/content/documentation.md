@@ -9,7 +9,7 @@ that site root.
 - `llms.txt` lists every narrative page with a one-line summary and a link to
   its markdown source. Fetch it first to find the page you need.
 - `llms-full.txt` is the whole narrative site as one markdown file (roughly
-  370 KB). The generated API pages are left out of it.
+  440 KB). The generated API pages are left out of it.
 - `_sources/<path>.md.txt` is the markdown source of any page, where `<path>`
   is the page's path without `.html`; the how-to on building substrates, for
   example, is `_sources/howto/build-substrate.md.txt`.
@@ -24,9 +24,12 @@ that site root.
 - **Tutorials**: worked, executed examples: a complete IIT analysis, macro
   units and grains, recursive exclusion, actual causation, causal reductionism.
 - **How-to guides**: one task each: build a substrate, read a result, estimate
-  cost, configure, run in parallel, sweep, run a cluster campaign, cache,
-  export, query relations, search across grains, visualize, use this MCP
-  server, and reproduce results from earlier versions of IIT.
+  cost, analyze large systems (`mip_search="UPPER_BOUND"`, `CESScope`, >63u
+  sparse substrates), configure, run in parallel, sweep states and trajectories,
+  explore parameter landscapes, run a cluster campaign, cache, save and load,
+  export, query relations, search across grains, control tie-breaking,
+  visualize, use AI assistants and this MCP server, reproduce results from
+  earlier versions of IIT, and FAQ/troubleshooting.
 - **Theory**: how IIT's mathematics maps onto PyPhi's objects: substrate and
   system, conditional independence, the intrinsic-information requirement,
   distinctions and relations, the Φ-structure, macro units, and computational

@@ -1333,7 +1333,7 @@ def _effect_specification_factored(
     *,
     max_pops: int = _MAX_EFFECT_ASTAR_POPS,
 ) -> tuple[StateSpecification, float, float, float, bool] | None:
-    """Compute effect ``s*`` via best-first A* with Larissa's optimality certificate."""
+    """Compute effect ``s*`` via best-first A* with the exact optimality bound."""
     sizes: dict[Any, int] = {("m", u): int(tables.alphabet_sizes[u]) for u in units}
     log_omega = sum(math.log(int(tables.alphabet_sizes[u])) for u in units)
     log2_omega = log_omega / _LN2
@@ -1360,7 +1360,7 @@ def _effect_specification_factored(
     for popped, (lp, cand) in enumerate(gen):
         cand_ub = (math.exp(lp) * log2_omega) if math.isfinite(lp) else 0.0
         if popped >= max_pops:
-            # Peek at the next unvisited state's Larissa upper bound:
+            # Peek at the next unvisited state's universal upper bound:
             # i_spec(s') <= p_e(s'|s) * log2(|Ω|).
             last_unvisited_ub = cand_ub
             if best_state is not None and numerics.lt(cand_ub, best_score):
@@ -1368,7 +1368,7 @@ def _effect_specification_factored(
             break
 
         # Early certificate before evaluating ``cand``: if even ``cand`` cannot
-        # beat or tie the incumbent under Larissa's universal bound, we are done.
+        # beat or tie the incumbent under the universal bound, we are done.
         if best_state is not None and numerics.lt(cand_ub, best_score):
             last_unvisited_ub = cand_ub
             certified = tied_count == 1
@@ -1482,8 +1482,9 @@ def factored_system_intrinsic_specification(
     """Compute system specified state without materializing ``∏ k_u`` arrays.
 
     Uses exact log-space top-2 max-sum + log-sum-exp elimination on the cause
-    side and 3-child Lawler A* with Larissa's optimality bound on the effect
-    side. Returns ``(system_state, certified)`` where ``certified=True`` means
+    side and 3-child Lawler A* with the exact ``p_e(s'|s) log₂|Ω|`` optimality
+    certificate on the effect side. Returns ``(system_state, certified)`` where
+    ``certified=True`` means
     both directions are mathematically proved exact global optima, or ``None``
     when the system's treewidth exceeds the elimination limit or the measure is
     not supported.
@@ -1539,8 +1540,9 @@ def factored_sia(
     """Compute IIT 4.0 upper-bound SIA without materializing ``∏ k_u`` arrays.
 
     Uses exact log-space top-2 max-sum + log-sum-exp elimination on the cause
-    side and best-first A* (with Larissa's exact optimality certificate) on the
-    effect side, followed by :func:`find_system_mip` and exact per-unit factor
+    side and best-first A* (with the exact ``p_e(s'|s) log₂|Ω|`` optimality
+    certificate) on the effect side, followed by :func:`find_system_mip` and
+    exact per-unit factor
     partition evaluation. Returns ``None`` when the system's treewidth exceeds
     the elimination limit.
     """

@@ -104,8 +104,10 @@ into a project's notes or scripts propagates into every later answer.
   tools' `parallel` controls.
 - **Expensive runs can hang the machine, and PyPhi has no built-in
   checkpointing** — a run that hangs or is killed loses everything in progress.
-  Exact Φ for all distinctions is practical to about 10–12 units depending on
-  the sparsity of the substrate topology. Before starting any analysis large
+  On one core, exact IIT 4.0 system φₛ is practical to ~18 units and an exact
+  full cause–effect structure to ~7–9 units depending on connectivity (~10–12
+  units under IIT 3.0); past those ceilings, opt into `mip_search="UPPER_BOUND"`
+  and `CESScope`. Before starting any analysis large
   enough to plausibly thrash, consider enabling the opt-in disk result cache
   (`pyphi.config.disk_cache_results = True`) so completed results survive, and
   for a sweep over many systems save progress as it goes so a restart resumes

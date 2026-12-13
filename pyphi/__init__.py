@@ -39,10 +39,17 @@ see `Reproduce results from earlier versions of IIT
 
 :meth:`Substrate.complexes <pyphi.substrate.Substrate.complexes>` finds the
 complexes of a substrate in a state. :func:`~pyphi.sweep` runs one
-computation over many states or subsets.
+computation over many states or subsets, and
+:func:`~pyphi.analyze_trajectory` deduplicates states along a time series.
 :func:`~pyphi.cost.estimate_analysis` counts the work of an analysis before
-it runs. :func:`~pyphi.serialize.save` and :func:`~pyphi.serialize.load`
-persist results. To search across macro grains, pass ``grains=True`` to
+it runs. :class:`~pyphi.campaign.scope.CESScope` restricts distinctions to a
+tractable subset on large sparse systems, and
+:class:`~pyphi.core.tpm.factored.FactoredTPM` stores sparse and multi-valued
+TPMs over per-unit parents. :func:`~pyphi.landscape.landscape_section`,
+:func:`~pyphi.optimize`, and :func:`~pyphi.estimate.estimate_substrate` support
+parameter sweeps, optimization, and Bayesian estimation from data.
+:func:`~pyphi.serialize.save` and :func:`~pyphi.serialize.load` persist
+results. To search across macro grains, pass ``grains=True`` to
 :func:`~pyphi.analyze` or use :mod:`pyphi.macro`.
 
 Configuration
@@ -51,10 +58,13 @@ Configuration
 Options are read from a ``pyphi_config.yml`` in the working directory, with
 the layers ``formalism``, ``infrastructure``, and ``numerics``; without one,
 the defaults apply. At runtime, assign an option (``pyphi.config.precision =
-6``) or scope a change with ``pyphi.config.override(...)``. The shipped
-defaults are in the repository's `pyphi_config.yml
-<https://raw.githubusercontent.com/wmayner/pyphi/main/pyphi_config.yml>`_;
-:mod:`pyphi.conf` documents every option.
+6``) or scope a change with ``pyphi.config.override(...)``. The repository's
+`pyphi_config.yml
+<https://raw.githubusercontent.com/wmayner/pyphi/main/pyphi_config.yml>`_
+shows the override file structure; :mod:`pyphi.conf` and the
+`Configuration options reference
+<https://pyphi.readthedocs.io/en/latest/reference/configuration.html>`_
+document every option and its default.
 
 Citation and support
 ~~~~~~~~~~~~~~~~~~~~

@@ -1825,8 +1825,6 @@ return different numbers without an error.
   tie are reported.
 - A migration guide for pre-2.0 code ships as an MCP reference topic with a
   matching `migrate_code` prompt.
-
-- `ConfigSnapshot.as_kwargs()` documentation now states that the flat form cannot reproduce a snapshot whose formalism differs from the ambient default (colliding fields like `version` are excluded); use `as_overrides()` to reproduce a snapshot.
 - Documentation accuracy sweep with an executed build: theory pages, the worked
   example, and the getting-started guide no longer narrate 2023-formalism φₛ
   values over cells executing under the 2026 default (the worked example now

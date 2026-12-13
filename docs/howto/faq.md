@@ -50,12 +50,14 @@ reduce the work: {doc}`estimate-cost`.
 
 ## The analysis is taking hours
 
-It is probably past the practical ceiling: about 10–12 units for $\varphi_s$ and
-6–8 for the full Φ-structure on a fully connected substrate. Stop it,
-count the work with `pyphi.cost.estimate_analysis`, and reduce it
-({doc}`estimate-cost`). PyPhi has no checkpointing; a killed run loses its
-progress, so for long sweeps turn on the disk result cache
-({doc}`cache`).
+It is probably past the exact practical ceiling: about 18 units for exact
+$\varphi_s$ and 7–9 units for the full Φ-structure (higher when sparse, lower
+when densely connected). Stop it, count the work with `pyphi.estimate_analysis`,
+and reduce it ({doc}`estimate-cost`). Past the exact ceilings, opt into
+`mip_search="UPPER_BOUND"` and `CESScope` ({doc}`large-systems`). PyPhi has no
+in-process checkpointing; a killed run loses its progress, so for long sweeps
+turn on the disk result cache ({doc}`cache`) or shard across a cluster with
+{doc}`campaigns`.
 
 ## The result says "effectively tied"
 

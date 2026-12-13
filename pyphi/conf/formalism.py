@@ -125,8 +125,9 @@ class IITConfig:
     the exact MIP's normalized φ (and equals the exact value whenever the true
     MIP is reached). Above the dense ``2**24``-state repertoire limit, sparse
     systems automatically switch to factored log-space variable elimination
-    (exact top-2 max-sum on cause, best-first A* with Larissa's optimality
-    certificate on effect), scaling to 60-100+ sparse units and recording
+    (exact top-2 max-sum on cause, best-first A* with the exact
+    ``p_e(s'|s) log₂|Ω|`` optimality certificate on effect), scaling to
+    64-unit 8×8 grids and 100-200+ sparse units and recording
     whether ``s*`` was certified exact on
     :attr:`~pyphi.formalism.iit4.SystemIrreducibilityAnalysis.specified_state_certified`.
     ``partition_margin`` is omitted (``None``) because the search is not

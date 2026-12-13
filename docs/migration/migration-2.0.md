@@ -16,7 +16,7 @@ topic is tagged with who it affects:
 - **[1.x]** — released PyPhi 1.x (the PyPhi-paper / IIT 3.0 era).
 - **[4.0-branch]** — the IIT 4.0 feature branch.
 - **[both]** — everyone.
-- **[rc]** — the 2.0 release candidates (rc1 to rc3). If you are upgrading from
+- **[rc]** — the 2.0 release candidates (rc1 to rc4). If you are upgrading from
   one of those, read {ref}`upgrading-from-rc`
   first: some calls that ran without error under a release candidate now
   compute different numbers.
@@ -190,7 +190,7 @@ value such as `"TRI"` is rejected when it is written, with a
 | `PARTITION_TYPE = "ALL"` | `mechanism_partition_scheme = "JOINT_PARTITION_ALL"` |
 | `PICK_SMALLEST_PURVIEW = False` (the 1.x default) | `purview_tie_resolution = ["PHI", "PURVIEW_SIZE"]`, which keeps the largest of the tied purviews |
 | `PICK_SMALLEST_PURVIEW = True` | `purview_tie_resolution = ["PHI", "NEGATIVE_PURVIEW_SIZE"]`, which keeps the smallest |
-| `PARALLEL_COMPLEX_EVALUATION = True` | `parallel_complex_evaluation = {"parallel": True}`; the other keys of the mapping (`chunksize`, `sequential_threshold`, `progress`) keep their defaults |
+| `PARALLEL_COMPLEX_EVALUATION = True` | `pyphi.config.parallel = True` (the five recommended levels — `complex`, `distinction`, `partition`, `purview`, `macro_system` — already default to `{"parallel": True}`; set `parallel_complex_evaluation = {"parallel": False}` only to turn a level off or tune `chunksize`/`sequential_threshold`/`progress`) |
 
 ### The quantities
 
@@ -467,12 +467,12 @@ paper in 2023. See
 
 ## Upgrading from a 2.0 release candidate
 
-**[rc]** The 2.0 release candidates (rc1 to rc3) were pre-releases, so the
+**[rc]** The 2.0 release candidates (rc1 to rc4) were pre-releases, so the
 names they introduced were changed without aliases, and most of the old names
 fail with an ordinary `AttributeError` or `TypeError` that does not give the
-replacement. Files saved by rc1, rc2 or rc3 still load; a sweep table saved by
+replacement. Files saved by rc1–rc4 still load; a sweep table saved by
 a release candidate loads in the long format described below. Everything else
-that changed between rc3 and 2.0.0 is in the tables here.
+that changed between the release candidates and 2.0.0 is in the tables here.
 
 ### Results that change without an error
 
@@ -678,6 +678,9 @@ different numbers. Recompute results from any of these.
 | `pyphi.sweep(compute=...)` accepted `"sia"`, `"ces"` or a callable | also `"distinctions"` and `None` (the full analysis), as in `analyze` |
 | `pyphi.estimate_analysis`, `pyphi.phi_posterior` | take `formalism=`; `phi_posterior` also takes `progress=` |
 | `dynamics.simulate(tpm, initial_state, timesteps, clamp, rng, seed)` and `dynamics.mean_dynamics(tpm, repetitions, seed)` with `seed` or `rng` positional; `rng` won when both were given | `seed=` and `rng=` are keyword-only on both, and giving both raises a `TypeError` |
+| `ConfigSnapshot.as_kwargs()` and `FormalismConfig.as_kwargs()` (rc1–rc4) | removed (flat kwargs dropped colliding fields like `version`); pass `config.override(snapshot)` directly or use `snapshot.as_overrides()` |
+| `analyze_trajectory(..., unreachable=...)` and `phi_posterior(..., on_unreachable="record")` | unified as `on_unreachable="raise"` / `"skip"` (and `"nan"` on `phi_posterior`) across workflows |
+| Per-level parallel defaults `parallel_*_evaluation["parallel"] = False` (rc1–rc4) | the five recommended levels (`complex`, `distinction`, `partition`, `purview`, `macro_system`) now default to `True`, so setting `pyphi.config.parallel = True` enables parallelism uniformly |
 
 The IIT 3.0 and actual-causation methods that took `**kwargs` and ignored what
 they did not use (`Transition.find_*`, `actual.sia`, `actual.account`,

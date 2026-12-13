@@ -7,10 +7,21 @@ protocols, type aliases, utilities) are not listed.
 
 ## The top-level namespace
 
-`import pyphi` gives the everyday API in one place: `Substrate`, `System`,
-`analyze`, `sweep`, `examples`, and `config`. The analysis entry points and
-their result classes appear below under their top-level names; the modules
-that define them are listed under Analysis.
+`import pyphi` gives the everyday API in one place:
+{class}`~pyphi.substrate.Substrate`, {class}`~pyphi.system.System`,
+{class}`~pyphi.core.tpm.factored.FactoredTPM`,
+{class}`~pyphi.core.tpm.joint.JointTPM`, {func}`~pyphi.analyze`,
+{func}`~pyphi.analyze_trajectory`, {func}`~pyphi.sweep`,
+{class}`~pyphi.campaign.scope.CESScope`,
+{class}`~pyphi.campaign.scope.AxisScope`,
+{func}`~pyphi.cost.estimate_analysis`,
+{func}`~pyphi.landscape.landscape_section`, {func}`~pyphi.landscape.perturb`,
+{func}`~pyphi.optimize`, {func}`~pyphi.estimate.estimate_substrate`,
+{func}`~pyphi.estimate.phi_posterior`, {func}`~pyphi.serialize.save`,
+{func}`~pyphi.serialize.load`, {class}`~pyphi.actual.Transition`, `examples`,
+`config`, and the formalism presets (`iit4_2026`, `iit4_2023`, `iit3`). The
+analysis entry points and their result classes appear below under their
+top-level names; the modules that define them are listed under Analysis.
 
 The [example networks](examples.md) page shows every registered example
 rendered from the objects themselves.
@@ -22,6 +33,8 @@ rendered from the objects themselves.
    pyphi
    pyphi.analyze
    pyphi.Analysis
+   pyphi.analyze_trajectory
+   pyphi.TrajectoryAnalysis
    pyphi.sweep
    pyphi.SweepResult
    pyphi.optimize

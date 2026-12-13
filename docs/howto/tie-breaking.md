@@ -69,9 +69,11 @@ Each value is a **strategy**: either a single strategy name (a string) or a
 list of names forming a *cascade*. A cascade is applied left to right — the
 first strategy narrows the field, the next breaks any remaining ties among the
 survivors, and so on. The default for `sia_tie_resolution`, for example,
-prefers the smallest normalized $\varphi$, then the largest raw $\varphi$ (the
-rule IIT 4.0 states after its Eq. 23), then a lexicographic ordering of the
-partition as a final deterministic tiebreak:
+prefers the smallest normalized $\varphi$, then the smallest signed normalized
+$\varphi$ (keeping `signed_phi` permutation-invariant when `shortcircuit_sia`
+is disabled), then the largest raw $\varphi$ (the rule IIT 4.0 states after its
+Eq. 23), then a lexicographic ordering of the partition as a final deterministic
+tiebreak:
 
 ```{code-cell} python
 pyphi.config.formalism.iit.sia_tie_resolution
@@ -92,6 +94,7 @@ largest; for the two options that select the maximum, the reverse holds.
 | `PHI` | raw $\varphi$ |
 | `NEGATIVE_PHI` | raw $\varphi$ with its sign reversed |
 | `NORMALIZED_PHI` | $\varphi$ normalized by the number of cut connections |
+| `SIGNED_NORMALIZED_PHI` | unclamped (signed) normalized $\varphi$, preserving tie symmetry when $\varphi_s = 0$ |
 | `NEGATIVE_NORMALIZED_PHI` | normalized $\varphi$ with its sign reversed |
 | `PURVIEW_SIZE` | number of units in the purview |
 | `NEGATIVE_PURVIEW_SIZE` | number of units in the purview, with its sign reversed |

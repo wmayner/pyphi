@@ -158,7 +158,10 @@ The state-by-node and state-by-state inputs are for binary units. A unit
 with more states is given in factored form: `marginals=`, one array per
 unit of shape `(*alphabet_sizes, k_i)` holding the unit's next-state
 distribution for every current state, together with `alphabet=` (one size
-for every unit) or `state_space=` (a tuple of state labels per unit). The
+for every unit) or `state_space=` (a tuple of state labels per unit). For
+large sparse substrates (including more than 63 units), build directly from
+per-unit parent tables with `pyphi.Substrate.from_factors(factors, parents=...)`
+so each factor is stored only over its inputs (see {doc}`large-systems`). The
 {ref}`TPM conventions <tpm-conventions>` page has a worked example.
 
 ## Check the substrate before analyzing it

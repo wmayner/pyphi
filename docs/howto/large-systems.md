@@ -74,23 +74,32 @@ est
 
 ## Certified upper-bound $\varphi_s$ + exact partial $\Phi$-structure
 
-Combine `mip_search="UPPER_BOUND"` with `scope=pyphi.CESScope.up_to_order(2)`
-in a single `pyphi.analyze` call. System $\varphi_s$ runs log-space factored
-elimination plus sensitivity-guided local search; the scoped distinctions and
-closed-form `AnalyticalRelations` use compact purview-only repertoires:
+To get **both** a certified upper bound on $\varphi_s$ and a **certified lower
+bound** on $\Phi$ (`Φ (scoped LB)`), run the system SIA under
+`mip_search="UPPER_BOUND"` and then unfold the scoped cause–effect structure
+under the default exact mechanism MIP search (`mip_search="EXACT"`):
 
 ```{code-cell} python
 with pyphi.config.override(mip_search="UPPER_BOUND"):
-    res = pyphi.analyze(ring70, state70, scope=scope)
+    sia = pyphi.analyze(ring70, state70, compute="sia")
+
+ces = pyphi.System(ring70, state70).ces(sia=sia, scope=scope)
 
 (
-    round(res.phi, 4),
-    res.sia.specified_state_certified,
-    len(res.distinctions),
-    round(res.big_phi, 2),
-    res.ces.scope.summary(),
+    round(float(sia.phi), 4),
+    sia.specified_state_certified,
+    len(ces.distinctions),
+    round(float(ces.big_phi), 2),
+    ces.scope.summary(),
 )
 ```
+
+Passing `scope=` directly to `pyphi.analyze(ring70, state70, scope=scope)`
+inside `with pyphi.config.override(mip_search="UPPER_BOUND"):` is a convenient
+one-call shorthand when you do not need a certified lower bound on $\Phi$;
+because large mechanism–purview pairs (>10,000 joint partitions) then use
+heuristic upper-bound mechanism MIPs, its card reports `Φ (scoped)` rather than
+`Φ (scoped LB)`.
 
 Because `scope` leaves purviews unconstrained, every evaluated mechanism finds
 its true cause and effect purview over its local neighborhood. Keep

@@ -149,7 +149,7 @@ To budget by runtime instead of by work, convert the deadline:
 ```python
 from pyphi.cost import units_for_runtime
 
-prepare_ces(..., units_per_job=units_for_runtime(3600))  # ~1 h per shard
+campaign.prepare_ces(..., units_per_job=units_for_runtime(3600))  # ~1 h per shard
 ```
 
 `SECONDS_PER_UNIT` is calibrated on reference hardware, so treat it as an
@@ -168,16 +168,22 @@ per-cell estimate and packing decision is recorded in `manifest.json`.
 
 For large systems the full distinction computation is combinatorially out of
 reach; a **scope** declares which part of it you compute. A scope changes *what* is computed; within the scope every value is exact,
-and the exclusions are recorded and certified.
+and the exclusions are recorded and certified. The same
+{class}`~pyphi.campaign.scope.CESScope` also runs directly in-process via
+`pyphi.analyze(..., scope=...)` and `System.ces(scope=...)` (see
+{doc}`large-systems`); use a campaign when the scoped structure still needs
+multiple machines.
 
 ```python
-from pyphi.campaign.scope import AxisScope, CESScope
+# Convenience helper for all mechanisms up to a fixed order:
+low_order = pyphi.CESScope.up_to_order(2)
 
-scope = CESScope(
+# Or compose per-axis constraints explicitly:
+scope = pyphi.CESScope(
     # Mechanisms up to order 3 that involve unit A:
-    mechanisms=AxisScope(containing=("A",), max_order=3),
+    mechanisms=pyphi.AxisScope(containing=("A",), max_order=3),
     # Purviews of any order, but only within these units:
-    cause_purviews=AxisScope(within=("A", "B", "C")),
+    cause_purviews=pyphi.AxisScope(within=("A", "B", "C")),
 )
 ```
 
@@ -246,6 +252,12 @@ plans once and resolves each state's structure against its own specified
 state:
 
 ```python
+from pyphi.formalism.iit4 import system_intrinsic_specification
+from pyphi.measures.distribution import resolve_mechanism_measure
+
+measure = resolve_mechanism_measure(
+    pyphi.config.formalism.iit.specification_measure
+)
 resolution = {
     state: system_intrinsic_specification(
         pyphi.System(substrate, state), specification_measure=measure
@@ -307,8 +319,9 @@ report = campaign.scope_report("ces-campaign")
 print(report)
 ```
 
-The **scope report** records what was computed and what the scope
-excluded, with certificates: the computed $\Sigma\varphi_r$ is an exact lower bound for
+The **scope report** ({class}`~pyphi.campaign.ScopeReport`) records what was
+computed and what the scope excluded, with certificates: the computed
+$\Sigma\varphi_r$ is an exact lower bound for
 the full structure (partial structures are exact substructures), and the
 measured upper bounds on $\Sigma\varphi_r$ and Φ come from the certified bound
 machinery. Missing shard groups (from failed or pending tasks collected

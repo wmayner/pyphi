@@ -17,18 +17,21 @@ anything (in Python, `pyphi.estimate_analysis`). The `analyze` guard itself
 runs on these counts, so `confirm_large` is requested exactly when the workload
 is actually large under the active formalism, scheme, and connectivity.
 
-Watch the specified-state axis in particular on a sparse substrate. The other
-axes shrink as connectivity thins, because pruning leaves fewer purviews to
-evaluate; that one does not. Searching for the system's specified cause and
-effect states (Eqs. 12–13) evaluates one forward repertoire per system state per
-direction, over an array of that same size, so it grows fourfold per unit added
-no matter how the units are wired. It is the axis that dominates a large
-sparse system, and the only one whose cost follows from the unit count alone.
+Watch the specified-state axis in particular on a sparse substrate under the
+default exact (dense s*) search. The other axes shrink as connectivity thins,
+because pruning leaves fewer purviews to evaluate; dense s* does not. Searching
+for the system's specified cause and effect states (Eqs. 12–13) evaluates one
+forward repertoire per system state per direction, over an array of that same
+size, so it grows fourfold per unit added no matter how the units are wired
+(until `mip_search="UPPER_BOUND"` switches to factored elimination past 2²⁴
+states on sparse systems). It is the axis that dominates a large exact sparse
+system, and the only one whose cost follows from the unit count alone.
 
 `estimated_cpu_seconds` converts only the distinction axis (mechanisms,
 purviews, mechanism partitions) to time. The system-partition axis is not
 calibrated to seconds, so a `compute="sia"` estimate reports counts but no
-time, and a `"full"` estimate is a lower bound. Compare axes by their counts:
+time, and a full estimate (`compute="full"` in MCP, `compute=None` in Python)
+is a lower bound. Compare axes by their counts:
 the system-partition count grows fastest with the number of units.
 
 Besides the caching and checkpointing covered here, the other levers for
@@ -46,8 +49,8 @@ explicit formal guarantees:
   to 16 units per side. Every selected partition is re-evaluated through the
   exact reference evaluator, so normalized φ is a certified upper bound (with
   `partition_margin=None`). Reaches **18u dense** / **24u sparse** with dense
-  exact $s^*$, and switches automatically to log-space factored elimination past
-  $2^{24}$ states to reach **64u `8×8` square grids and 100–200+ sparse rings
+  exact s*, and switches automatically to log-space factored elimination past
+  2²⁴ states to reach **64u `8×8` square grids and 100–200+ sparse rings
   and strips** (recording `sia.specified_state_certified`). Available via
   `with pyphi.config.override(mip_search="UPPER_BOUND"):` or the MCP
   `analyze(..., mip_search="UPPER_BOUND")` / `estimate_cost(..., mip_search="UPPER_BOUND")`

@@ -39,6 +39,16 @@ How to read an analysis result and explain it in plain language.
   float. `sum_phi_relations` and `big_phi` then read `"inf"`, and this key is
   log₂ Σφ_r (in Python: `ces.relations.log2_sum_phi()`). Report the logarithm;
   Φ is not infinite.
+- **Scoped and upper-bound runs**: When `scope` is passed, `summary.scope`
+  describes the evaluated slice. On the result card, `Φ (scoped LB)` means
+  purviews were unconstrained and mechanism MIPs were exact, so `big_phi` is a
+  certified lower bound on the full Φ; `Φ (scoped)` means purviews were
+  restricted or `mip_search="UPPER_BOUND"` ran heuristic mechanism MIPs, so
+  `big_phi` is not a certified lower bound. Under `mip_search="UPPER_BOUND"`,
+  the SIA card shows a `Search` row: `system_phi` is a certified upper bound
+  on the exact φₛ (re-evaluated through the reference partition evaluator),
+  `partition_margin` is `None`, and on large sparse systems `specified_state_certified`
+  indicates whether factored specified-state search proved `s*` exact.
 - `card` — a ready-made human-readable summary.
 
 ## What `compute="distinctions"` gives back

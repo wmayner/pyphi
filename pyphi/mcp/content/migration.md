@@ -4,7 +4,7 @@ PyPhi 2.0 is a breaking release. **There are no deprecation shims:** every
 pre-2.0 name below is gone, not aliased, so old code raises `ImportError` or
 `AttributeError` until it is updated. When helping someone port their code,
 change every occurrence — a partial rename will not run.
-If the code was written against a 2.0 release candidate (rc1–rc3), go to
+If the code was written against a 2.0 release candidate (rc1–rc4), go to
 section 8 first: some of its calls now return different numbers without an error.
 
 (The full guide is at
@@ -126,7 +126,7 @@ lists the registered scheme names.
 | `PARTITION_TYPE = "BI"` / `"TRI"` / `"ALL"` | `mechanism_partition_scheme = "JOINT_BIPARTITION"` / `"WEDGE_TRIPARTITION"` / `"JOINT_PARTITION_ALL"` |
 | `PICK_SMALLEST_PURVIEW = False` (the 1.x default) | `purview_tie_resolution = ["PHI", "PURVIEW_SIZE"]`, which keeps the largest tied purview |
 | `PICK_SMALLEST_PURVIEW = True` | `purview_tie_resolution = ["PHI", "NEGATIVE_PURVIEW_SIZE"]`, which keeps the smallest |
-| `PARALLEL_*_EVALUATION = True` (a boolean) | `parallel_*_evaluation = {"parallel": True}`; the other keys keep their defaults |
+| `PARALLEL_*_EVALUATION = True` (a boolean) | `pyphi.config.parallel = True` (the five recommended levels already default to `{"parallel": True}`; set `parallel_*_evaluation = {"parallel": False}` only to opt a level out or tune its other keys) |
 
 ### The quantities
 
@@ -351,7 +351,7 @@ reproduce old numbers:
 
 See the `gotchas` and `theory` references for what the requirement is.
 
-## 8. Upgrading from a 2.0 release candidate (rc1 to rc3)
+## 8. Upgrading from a 2.0 release candidate (rc1 to rc4)
 
 Names that existed only in a release candidate were renamed without aliases,
 and most of the old ones fail with a plain `AttributeError` or `TypeError`.
@@ -496,6 +496,9 @@ read this section before anything else.
 | `sweep(compute=)` of `"sia"`, `"ces"` or a callable | also `"distinctions"` and `None` (full analysis) |
 | `estimate_analysis`, `phi_posterior` without `formalism=` | both take `formalism=`; `phi_posterior` also takes `progress=` |
 | `dynamics.simulate` / `mean_dynamics` with positional `seed` or `rng` (`rng` won when both were given) | `seed=` and `rng=` keyword-only; giving both raises `TypeError` |
+| `ConfigSnapshot.as_kwargs()` / `FormalismConfig.as_kwargs()` (rc1–rc4) | removed; pass `config.override(snapshot)` directly or use `snapshot.as_overrides()` |
+| `analyze_trajectory(..., unreachable=...)` / `phi_posterior(..., on_unreachable="record")` | unified as `on_unreachable="raise"` / `"skip"` (and `"nan"` on `phi_posterior`) |
+| per-level `parallel_*_evaluation["parallel"] = False` defaults (rc1–rc4) | five recommended levels default to `True`, so `pyphi.config.parallel = True` works uniformly |
 
 The IIT 3.0 and actual-causation methods that dropped unknown keywords
 (`Transition.find_*`, `actual.sia`, `actual.account`, `System.find_mice`,

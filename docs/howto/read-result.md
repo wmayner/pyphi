@@ -28,7 +28,10 @@ analysis
 
 - **Φ**: the structure integrated information, the sum of φ over every
   distinction and every relation. It measures how much structure the system
-  specifies. It is `analysis.big_phi`.
+  specifies. It is `analysis.big_phi`. On a scoped partial structure
+  ({doc}`large-systems`), the row reads **Φ (scoped LB)** when purviews are
+  unconstrained and mechanism MIPs are exact (certifying a strict lower bound
+  on full Φ), or **Φ (scoped)** otherwise, alongside a **Scope** row.
 - **$\varphi_s$**: the system integrated information: whether the system exists as
   one whole, and how irreducibly. It is `analysis.phi`. Zero means
   *reducible*, not "no structure": a system can have $\varphi_s = 0$ and a nonzero Φ.
@@ -44,7 +47,9 @@ analysis
   `analysis.formalism`.
 - **The distinction table**: one row per distinction: its mechanism, $\varphi_d$,
   and its cause and effect purviews, each written in the *state* the
-  distinction specifies. An uppercase letter is a unit ON, lowercase is OFF,
+  distinction specifies. Large tables are truncated for readability to
+  `pyphi.config.repr_max_table_rows` rows (default 50; set to `None` to print
+  every row). An uppercase letter is a unit ON, lowercase is OFF,
   and a unit with more than two states carries its state as a subscript
   (`A₂`). A cause purview `a` means the mechanism specifies unit A being OFF
   in the past. In code, a distinction's specified cause state is
@@ -82,7 +87,10 @@ sia
   it severs (the grid shows the same connections); "Tied MIPs" counts
   other partitions tied with it. When a tie keeps the same partition and
   differs only in a specified state, the card counts it under "Tied
-  specified states" instead.
+  specified states" instead. When computed under `mip_search="UPPER_BOUND"`,
+  the card also shows a **Search** row noting the heuristic upper-bound MIP
+  search and whether factored specified-state search was certified exact
+  (`sia.specified_state_certified`), and `partition_margin` is `None`.
 
 $\varphi_s$ is the smallest of three terms: the cause-side integration
 $\varphi_c$, the effect-side integration $\varphi_e$, and the intrinsic

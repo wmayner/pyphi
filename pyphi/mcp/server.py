@@ -1115,8 +1115,9 @@ def estimate_cost(
     formalism : str, optional
         As in ``analyze``.
     scope : dict, optional
-        Restricts the counted mechanisms and purviews, as a scoped campaign
-        does; it affects only the distinction axis. Keys: ``"mechanisms"``,
+        Restricts the counted mechanisms and purviews, matching the ``scope``
+        argument of ``analyze`` and scoped campaigns; it affects only the
+        distinction axis. Keys: ``"mechanisms"``,
         ``"cause_purviews"`` and ``"effect_purviews"``, each a mapping with
         any of ``"explicit"`` (a list of unit lists, which cannot combine
         with the other keys), ``"min_order"``, ``"max_order"``,

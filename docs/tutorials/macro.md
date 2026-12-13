@@ -159,10 +159,12 @@ verdict.valid, round(verdict.phi, 6), verdict.num_competitors
 ```
 
 The candidate's two competitors (the single-unit systems over `A` and over
-`B`) both have $\varphi_s = 0$, so the pair wins. The verdict depends only on
-the candidate's constituents and background apportionment — not on its
-mapping or grain — so every variant of the same grouping, whatever its
-mapping, shares it. Micro units themselves are exempt (they are the base
+`B`) both have $\varphi_s = 0$, so the pair wins. At a given update grain, the
+verdict depends only on the candidate's constituents and background
+apportionment — not on its mapping — so every mapped variant of the same
+grouping at that grain shares it (the update grain itself enters Eq. 17, which
+compares a candidate only against competitors whose units update at least as
+fast). Micro units themselves are exempt (they are the base
 case of the recursion), even when their own $\varphi_s$ is zero:
 
 ```{code-cell} python
@@ -419,13 +421,11 @@ does not bound $\varphi_s$ this way, so here every candidate is evaluated.)
 
 A search reduces to many independent `MacroSystem.sia()` evaluations, which
 can run across processes. Pass `parallel=True` to a driver for a one-off, or
-turn on the global switch and the search's own per-level option:
+turn on the global switch (which enables `parallel_macro_system_evaluation`
+automatically alongside the other recommended levels):
 
 ```python
-with config.override(
-    parallel=True,
-    parallel_macro_system_evaluation={"parallel": True},
-):
+with config.override(parallel=True):
     result = complexes(substrate4, (0, 0, 0, 0))
 ```
 
