@@ -953,7 +953,7 @@ def _measured_bounds(distinctions: Iterable[Any]) -> tuple[float, float]:
     for distinction in distinctions:
         union = distinction.purview_union
         phi = float(distinction.phi)
-        if phi == math.inf:
+        if math.isinf(phi):
             return math.inf, math.inf
         numerator, denominator = phi.as_integer_ratio()
         # A distinction without a purview contributes only to the sum of φ_d.

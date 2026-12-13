@@ -1573,6 +1573,7 @@ def _build_scope_report(
         # The backend rounds densities before summing. Include its displayed
         # values even when they round just above a tight mathematical bound.
         upper_r = max(upper_r, observed)
+        # numerics: exact — the ceiling must cover even a one-ulp difference.
         upper_phi = max(upper_phi, float(result.big_phi))
     else:
         upper_r = None
