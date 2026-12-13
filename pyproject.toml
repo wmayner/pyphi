@@ -108,6 +108,7 @@ dev = [
     "pyright>=1.1.407",
     "pytest>=9.0.3",
     "pytest-cov",
+    "pytest-timeout>=2.4",
     "ruff",
     "towncrier>=24.8.0",
     "twine",

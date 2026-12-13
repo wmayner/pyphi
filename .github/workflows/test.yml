@@ -15,11 +15,17 @@ concurrency:
 permissions:
   contents: read
 
+# Dump all thread stacks on a hung test, including on Windows. Keep this
+# limit out of local runs and the separate slow-test workflow.
+env:
+  PYTEST_ADDOPTS: --timeout=300 --timeout-method=thread
+
 # Third-party actions are pinned to a full commit SHA; the trailing comment
 # names the release the SHA belongs to.
 
 jobs:
   test:
+    timeout-minutes: 45
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -64,6 +70,7 @@ jobs:
           fail_ci_if_error: false
 
   test-no-xarray:
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -90,6 +97,7 @@ jobs:
   # PyPhi's own dependencies. The test tools are installed afterwards at
   # current versions: only PyPhi's floors are under test.
   test-lowest-direct:
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -111,13 +119,14 @@ jobs:
           uv venv --python 3.13 .venv-lowest
           uv pip install --python .venv-lowest --resolution lowest-direct \
             -e ".[cluster,visualize,emd,xarray,parquet,mcp]"
-          uv pip install --python .venv-lowest pytest hypothesis
+          uv pip install --python .venv-lowest pytest pytest-timeout hypothesis
           uv pip list --python .venv-lowest
 
       - name: Run tests
         run: .venv-lowest/bin/python -m pytest --tb=short
 
   test-free-threaded:
+    timeout-minutes: 45
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
@@ -139,7 +148,7 @@ jobs:
         run: |
           uv venv --python 3.14t .venv-ft
           uv pip install --python .venv-ft \
-            -e ".[visualize,emd,xarray,parquet]" pytest hypothesis
+            -e ".[visualize,emd,xarray,parquet]" pytest pytest-timeout hypothesis
 
       - name: Assert the GIL stays disabled after import
         run: |
