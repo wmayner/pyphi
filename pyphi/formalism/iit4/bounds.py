@@ -51,6 +51,7 @@ range, from ``n = 10`` for the general bound.
 from __future__ import annotations
 
 import math
+import operator
 import sys
 from collections.abc import Callable
 from collections.abc import Iterable
@@ -110,7 +111,7 @@ class UpperBound:
 
 
 def _float_or_inf(value: Any) -> float:
-    """Convert an exact bound to ``float``, or ``math.inf`` if it is too
+    """Round an exact bound upward to ``float``, or ``math.inf`` if it is too
     large for float64.
 
     Infinity is a valid, uninformative ceiling; an ``OverflowError`` from
@@ -118,14 +119,20 @@ def _float_or_inf(value: Any) -> float:
     checked against.
     """
     try:
-        return float(value)
+        rounded = float(value)
     except OverflowError:
         return math.inf
+    if rounded < value:
+        return math.nextafter(rounded, math.inf)
+    return rounded
 
 
-def _require_positive(n: int) -> None:
+def _positive_size(n: int) -> int:
+    """Use Python integers before exponentiation, even for NumPy dimensions."""
+    n = operator.index(n)
     if n < 1:
         raise ValueError(f"n must be a positive integer; got {n!r}")
+    return n
 
 
 ##############################################################################
@@ -136,15 +143,15 @@ def _require_positive(n: int) -> None:
 def number_of_possible_distinctions(n: int) -> int:
     """Number of candidate distinctions in a system of n units.
 
-    One per nonempty mechanism: 2**n - 1.
+    The ``2**n - 1`` candidates correspond to the nonempty mechanisms.
     """
-    _require_positive(n)
-    return 2**n - 1
+    return (1 << _positive_size(n)) - 1
 
 
 def number_of_possible_distinctions_of_order(n: int, k: int) -> int:
     """Number of candidate distinctions with mechanism size k."""
-    _require_positive(n)
+    n = _positive_size(n)
+    k = operator.index(k)
     if not 1 <= k <= n:
         raise ValueError(f"order must satisfy 1 <= k <= {n}; got {k}")
     return math.comb(n, k)
@@ -153,11 +160,12 @@ def number_of_possible_distinctions_of_order(n: int, k: int) -> int:
 def number_of_possible_relations(n: int) -> int:
     """Number of candidate relations in a system of n units.
 
-    One per nonempty subset of the candidate distinctions (Sec 2.2):
-    2**(2**n - 1) - 1.
+    Every nonempty subset of the candidate distinctions gives a candidate
+    relation (Sec. 2.2). The exact count ``2**(2**n - 1) - 1`` needs
+    ``2**n - 1`` bits. Call :func:`number_of_possible_distinctions` to
+    obtain that bit length without constructing the count.
     """
-    _require_positive(n)
-    return 2 ** (2**n - 1) - 1
+    return (1 << number_of_possible_distinctions(n)) - 1
 
 
 def _f(n: int, j: int) -> int:
@@ -167,8 +175,8 @@ def _f(n: int, j: int) -> int:
     containing the fixed set, each contributing a cause slot and an
     effect slot: 2**(n - j + 1) slots in total.
     """
-    slots = 2 ** (n - j + 1)
-    return 2**slots - 1 - slots
+    slots = 1 << (n - j + 1)
+    return (1 << slots) - 1 - slots
 
 
 def number_of_possible_relation_faces_with_unique_purviews_of_order(
@@ -182,7 +190,8 @@ def number_of_possible_relation_faces_with_unique_purviews_of_order(
     cause and one effect purview. Computed by inclusion-exclusion over
     the overlap set.
     """
-    _require_positive(n)
+    n = _positive_size(n)
+    k = operator.index(k)
     if not 1 <= k <= n:
         raise ValueError(f"order must satisfy 1 <= k <= {n}; got {k}")
     return math.comb(n, k) * sum(
@@ -192,11 +201,10 @@ def number_of_possible_relation_faces_with_unique_purviews_of_order(
 
 def number_of_possible_relation_faces_with_unique_purviews(n: int) -> int:
     """Number of candidate relation faces in the unique-purview scenario."""
-    _require_positive(n)
-    return sum(
-        number_of_possible_relation_faces_with_unique_purviews_of_order(n, k)
-        for k in range(1, n + 1)
-    )
+    n = _positive_size(n)
+    # Inclusion-exclusion over the units shared by the whole face.
+    # Count the union directly, without computing all exact overlap orders.
+    return sum((-1) ** (j + 1) * math.comb(n, j) * _f(n, j) for j in range(1, n + 1))
 
 
 ##############################################################################
@@ -452,7 +460,7 @@ def system_phi_upper_bound(
         requirement (Mayner et al. 2026).
     """
     _require_valid_system_domain()
-    _require_positive(n)
+    n = _positive_size(n)
     if alphabet_sizes is not None and len(alphabet_sizes) != n:
         raise ValueError(
             f"alphabet_sizes must have one entry per unit; got "
@@ -550,9 +558,11 @@ def _solve_intrinsic_information_ceiling(total_bits: float) -> float:
 
     Notes
     -----
-    Bisection on ``[0, N/2]`` (the root is at most ``N/2`` because
-    ``2**g + 1 ≥ 2``) until the bracket is two adjacent floats, keeping the
-    end at which the left-hand side is at least ``N``. Evaluating the
+    The root is at most ``N/2``. Also, if ``N = m * 2**e`` with
+    ``0.5 <= m < 1``, then at ``g = max(1, e)`` the left-hand side
+    exceeds ``N``. Use the smaller upper endpoint so the interior
+    powers of two stay representable even when ``N >= 4096``.
+    Bisect until the endpoints are adjacent floats. Evaluating the
     left-hand side in floating point has a relative error of a few units
     in the last place, and the root is no more sensitive than that, so the
     upper end is raised by four units in the last place to keep the result
@@ -560,7 +570,8 @@ def _solve_intrinsic_information_ceiling(total_bits: float) -> float:
     """
     if total_bits <= 0:
         return 0.0
-    lower, upper = 0.0, total_bits / 2
+    lower = 0.0
+    upper = min(total_bits / 2, max(1, math.frexp(total_bits)[1]))
     while True:
         middle = lower + (upper - lower) / 2
         if middle <= lower or middle >= upper:
@@ -634,7 +645,7 @@ def intrinsic_information_upper_bound(
         raise ValueError("provide exactly one of n or alphabet_sizes")
     if alphabet_sizes is None:
         assert n is not None
-        _require_positive(n)
+        n = _positive_size(n)
         total_bits = float(n)
     else:
         total_bits = _summed_log2(range(len(alphabet_sizes)), alphabet_sizes)
@@ -729,7 +740,7 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
         If ``bound`` is not ``"I"``, ``"II"``, or ``"III"``.
     """
     _require_valid_domain()
-    _require_positive(n)
+    n = _positive_size(n)
     if bound == "I":
         return UpperBound(
             value=n * n * (1 << (n - 1)),
@@ -784,7 +795,7 @@ def _grouped_subset_min_sum(groups: list[tuple[float, int]]) -> float:
     position = 0  # number of elements strictly below the current group
     for ratio, multiplicity in groups:
         after = total_count - position - multiplicity
-        weight = 2**after * (2**multiplicity - 1) - multiplicity
+        weight = (((1 << multiplicity) - 1) << after) - multiplicity
         try:
             result += ratio * weight
         except OverflowError:
@@ -804,8 +815,6 @@ def _relation_profile(
     The profiles realize the corresponding sum-of-distinction-phi
     scenarios (Table 3):
 
-    - ``"I"``: every purview is the whole system in a congruent maximal
-      state, so every distinction relates over every unit; ratio ``|M|``.
     - ``"II"``: every purview is the mechanism itself; a unit relates the
       mechanisms containing it; ratio ``|M|``.
     - ``"III"``: the high-selectivity construction profile as implemented
@@ -814,11 +823,9 @@ def _relation_profile(
       the system (ratio phi*_K / n); the implemented profile dominates
       both readings.
     """
-    if bound == "I":
-        groups: list[tuple[float, int]] = [(k, math.comb(n, k)) for k in range(1, n + 1)]
-        self_term: float = sum(k * n * math.comb(n, k) for k in range(1, n + 1))
-        extra = ("Bound I extremal purview profile (all purviews span the system)",)
-    elif bound == "II":
+    groups: list[tuple[float, int]]
+    self_term: float
+    if bound == "II":
         groups = [(k, math.comb(n - 1, k - 1)) for k in range(1, n + 1)]
         self_term = sum(k * k * math.comb(n, k) for k in range(1, n + 1))
         extra = (
@@ -843,11 +850,18 @@ def _relation_profile(
 def sum_phi_relations_upper_bound(n: int, bound: str = "I") -> UpperBound:
     """Upper bound on the sum of relation phi (self-relations included).
 
-    For ``bound`` in ``"I"``, ``"II"``, ``"III"``: the exact Eq 11
-    evaluation of the corresponding extremal purview profile (the Table 3
-    closed forms plus the self-relation term). These are scenario
-    bounds: they assume the system's distinction profile matches the
-    scenario, so they are not certified for arbitrary systems.
+    Bound I in Table 3 also bounds any resolved binary structure with
+    at most one distinction per mechanism. A distinction over mechanism
+    M has φ at most ``n |M|`` by Theorem 1 of Zaeemzadeh and Tononi (2024).
+    Each relation contributes at most the smallest φ among its relata
+    (Eqs. 8 and 9). Extend the sum to all nonempty sets of mechanisms.
+    A set with minimum mechanism order k contributes n at each level
+    from one to k. If D is the number of mechanisms at or above a
+    level, that level contributes n times ``2**D - 1``.
+
+    This exact integer has at least ``2**n - 1`` bits. For large systems,
+    ``bound="GENERAL"`` avoids materializing that integer. Bounds II and
+    III assume their respective extremal purview profiles from Table 3.
 
     For ``bound="GENERAL"``: the certified growth bound of Eq 16, built
     from ``S(o) <= n 2**(n-1)`` (Theorem 1) and ``|Z(o)| <= 2**n - 1`` via
@@ -855,7 +869,19 @@ def sum_phi_relations_upper_bound(n: int, bound: str = "I") -> UpperBound:
     the Eq 6 ceiling on self-relations.
     """
     _require_valid_domain()
-    _require_positive(n)
+    n = _positive_size(n)
+    if bound == "I":
+        count = 0
+        layers = 0
+        for k in range(n, 0, -1):
+            count += math.comb(n, k)
+            layers += (1 << count) - 1
+        return UpperBound(
+            value=n * layers,
+            certified=True,
+            assumptions=(*_CORE_ASSUMPTIONS, "at most one distinction per mechanism"),
+            citation="Theorem 1 and Eqs 8-9 (derived ceiling equal to Table 3, I)",
+        )
     if bound == "GENERAL":
         # From n >= 11, num_relata = 2**n - 1 >= 2047 so 2**num_relata / num_relata
         # exceeds float64 range (> 10**600); avoid materializing 2**(2**n - 1).
@@ -890,9 +916,8 @@ def sum_phi_relations_upper_bound(n: int, bound: str = "I") -> UpperBound:
 def big_phi_upper_bound(n: int, bound: str = "I") -> UpperBound:
     """Upper bound on big phi: the sum of all distinction and relation phi.
 
-    For ``bound`` in ``"I"``, ``"II"``, ``"III"``: the profile-consistent
-    pair of sum bounds. For ``bound="GENERAL"``: the certified pair
-    (Eq 6 + Eq 16).
+    Bounds I and GENERAL hold for resolved structures under the stated
+    assumptions. Bounds II and III require their respective profiles.
     """
     distinctions = sum_phi_distinctions_upper_bound(
         n, bound="I" if bound == "GENERAL" else bound
@@ -1037,7 +1062,8 @@ def _construction_tpm(n: int, k: int) -> NDArray[np.float64]:
     mechanism specifies itself (all-OFF) with probability 1. Rows are in
     little-endian state order.
     """
-    _require_positive(n)
+    n = _positive_size(n)
+    k = operator.index(k)
     if not 1 <= k <= n:
         raise ValueError(f"order must satisfy 1 <= k <= {n}; got {k}")
     rows = []
@@ -1080,7 +1106,9 @@ def _candidate_partitions(n: int, k: int):
 def report(n: int | None = None, substrate: Substrate | None = None) -> dict[str, Any]:
     """All size-based bounds for a system of n binary units, in one call.
 
-    Exactly one of ``n`` or ``substrate`` must be given.
+    Exactly one of ``n`` or ``substrate`` must be given. The report
+    constructs the exact relation count. At 40 units, representing
+    this count alone takes about 128 GiB.
 
     Parameters
     ----------
@@ -1112,7 +1140,7 @@ def report(n: int | None = None, substrate: Substrate | None = None) -> dict[str
             )
         n = substrate.size
     assert n is not None
-    _require_positive(n)
+    n = _positive_size(n)
     _require_valid_domain()
     _require_valid_system_domain()
     result: dict[str, Any] = {

@@ -11,6 +11,7 @@ import dataclasses
 import itertools
 import math
 import warnings
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -47,6 +48,13 @@ class TestUpperBound:
         assert float(bound) == 6.0
         assert isinstance(float(bound), float)
 
+    def test_float_conversion_rounds_an_exact_ceiling_up(self):
+        with config.override(**presets.iit4_2026):
+            integer = bounds.sum_phi_relations_upper_bound(6, bound="I")
+            general = bounds.sum_phi_relations_upper_bound(2, bound="GENERAL")
+        for bound, exact in [(integer, integer.value), (general, Fraction(88, 3))]:
+            assert math.nextafter(float(bound), -math.inf) < exact <= float(bound)
+
     def test_frozen(self):
         bound = bounds.UpperBound(
             value=6, certified=True, assumptions=(), citation="Eq 6"
@@ -77,6 +85,17 @@ class TestCounts:
     def test_number_of_possible_relations(self, n, expected):
         # 2 ** (2 ** n - 1) - 1: nonempty subsets of candidate distinctions.
         assert bounds.number_of_possible_relations(n) == expected
+
+    def test_numpy_sizes_use_unbounded_integer_arithmetic(self):
+        n = np.int64(7)
+        assert bounds.number_of_possible_relations(n) == (1 << 127) - 1
+        faces = bounds.number_of_possible_relation_faces_with_unique_purviews_of_order
+        assert faces(n, np.int64(1)) == faces(7, 1)
+        with config.override(**presets.iit4_2026):
+            assert bounds.report(n=n) == bounds.report(n=7)
+
+    def test_numpy_size_does_not_wrap_distinction_count(self):
+        assert bounds.number_of_possible_distinctions(np.int64(70)) == (1 << 70) - 1
 
     def test_invalid_n_raises(self):
         with pytest.raises(ValueError, match="positive"):
@@ -349,7 +368,18 @@ class TestSumPhiRelations:
         self_term = n * n * 2 ** (n - 1)
         assert bound.value == _table3_bound_i_nonself(n) + self_term
         assert isinstance(bound.value, int)
-        assert not bound.certified
+        assert bound.certified
+
+    @pytest.mark.parametrize("n", range(1, 5))
+    def test_bound_i_matches_direct_mechanism_subset_ceiling(self, n):
+        orders = [mask.bit_count() for mask in range(1, 2**n)]
+        total = sum(
+            n * min(combo)
+            for k in range(1, len(orders) + 1)
+            for combo in itertools.combinations(orders, k)
+        )
+        assert bounds.sum_phi_relations_upper_bound(n, "I").value == total
+        assert bounds.big_phi_upper_bound(n, "I").certified
 
     @pytest.mark.parametrize("n", range(1, 11))
     def test_bound_ii_matches_table3_verbatim(self, n):
@@ -368,7 +398,7 @@ class TestSumPhiRelations:
         assert general.certified
 
     def test_profile_bounds_are_conditional(self):
-        for bound_id in ("I", "II", "III"):
+        for bound_id in ("II", "III"):
             bound = bounds.sum_phi_relations_upper_bound(3, bound=bound_id)
             assert not bound.certified
             assert any("profile" in a for a in bound.assumptions)
@@ -418,7 +448,7 @@ class TestBigPhi:
         assert float(bound) == pytest.approx(expected)
 
     def test_profile_bounds_are_conditional(self):
-        for bound_id in ("I", "II", "III"):
+        for bound_id in ("II", "III"):
             assert not bounds.big_phi_upper_bound(3, bound=bound_id).certified
 
 
@@ -560,6 +590,8 @@ def _assert_certified_bounds_hold(system):
             float(relation.phi)
             <= float(bounds.relation_phi_upper_bound(relata_phis)) + TOL
         )
+    assert sum_phi_r <= float(bounds.sum_phi_relations_upper_bound(n, "I")) + TOL
+    assert sum_phi_d + sum_phi_r <= float(bounds.big_phi_upper_bound(n, "I")) + TOL
     # Eq 6 + Eq 16.
     assert (
         sum_phi_d + sum_phi_r
@@ -944,7 +976,9 @@ class TestIntrinsicInformationCeiling:
         assert bound.value == pytest.approx(root, rel=0, abs=1e-13)
         assert bound.value >= root
 
-    @pytest.mark.parametrize("n", [1, 2, 3, 5, 8, 13, 20, 64, 1000])
+    @pytest.mark.parametrize(
+        "n", [1, 2, 3, 5, 8, 13, 20, 64, 1000, 4096, 10000, 10**100]
+    )
     def test_value_is_a_ceiling_and_within_rounding_of_the_root(self, n):
         g = bounds.intrinsic_information_upper_bound(n).value
         # Not below the exact root ...

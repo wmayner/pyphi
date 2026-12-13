@@ -1,0 +1,1 @@
+Certify the existing Bound I value for summed relation φ and Φ in resolved binary structures. The derivation uses one distinction per mechanism, the individual φ ceiling and the minimum over relata. Count relation faces with a single inclusion–exclusion sum.
