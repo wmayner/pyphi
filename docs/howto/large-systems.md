@@ -130,9 +130,10 @@ or `20×20` 2D grid, system-level $s^*$ exceeds exact elimination limits, but
 ```{code-cell} python
 patch = (0, 1, 2, 3, 4)
 patch_scope = pyphi.CESScope(mechanisms=pyphi.AxisScope(max_order=2, within=patch))
-unfiltered = pyphi.analyze(
-    ring70, state70, compute="distinctions", scope=patch_scope, congruent=False
-)
+request = {"compute": "distinctions", "scope": patch_scope, "congruent": False}
+work = pyphi.estimate_analysis(ring70, state70, **request)
+assert work.specified_state_evaluations is None
+unfiltered = pyphi.analyze(ring70, state70, **request)
 len(unfiltered)
 ```
 

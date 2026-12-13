@@ -709,8 +709,36 @@ def test_guard_charges_an_iit3_ces_analysis_the_system_partition_axis(
 
 def test_estimate_cost_distinctions_scope(basic_handle):
     est = srv.estimate_cost(basic_handle, compute="distinctions")["estimate"]
+    assert est["specified_state_evaluations"] == 16
     assert est["system_partitions"] is None
     assert est["mechanism_partition_sweeps"] > 0
+
+
+def test_scoped_distinctions_guard_tracks_congruence(monkeypatch, basic_handle):
+    request = {"compute": "distinctions", "scope": {"mechanisms": {"explicit": [[0]]}}}
+    monkeypatch.setattr(srv, "_SPECIFIED_STATE_LIMIT", 15)
+    with pytest.raises(
+        ValueError, match=r"16 specified-state evaluations.*congruent=False"
+    ):
+        srv.analyze(basic_handle, [1, 0, 0], **request)
+
+    estimate = srv.estimate_cost(basic_handle, **request, congruent=False)["estimate"]
+    assert estimate["specified_state_evaluations"] is None
+    assert estimate["mechanisms"] == 1
+    result = srv.analyze(basic_handle, [1, 0, 0], **request, congruent=False)
+    assert result["summary"]["congruence"] == "unresolved"
+
+
+def test_estimate_cost_validates_scope_and_congruence(basic_handle):
+    with pytest.raises(ValueError, match="congruent=False"):
+        srv.estimate_cost(basic_handle, compute="ces", congruent=False)
+    with pytest.raises(ValueError, match="compute='sia'"):
+        srv.estimate_cost(
+            basic_handle, compute="sia", scope={"mechanisms": {"max_order": 1}}
+        )
+    assert srv.estimate_cost(basic_handle, compute="sia", scope={}) == srv.estimate_cost(
+        basic_handle, compute="sia"
+    )
 
 
 def _estimate(**overrides):
@@ -746,11 +774,12 @@ def test_guard_checks_the_specified_state_axis_on_its_own():
         srv._refuse_if_large(estimate, "ces", 19)
 
 
-def test_guard_offers_the_distinction_sweep_when_the_search_is_the_problem():
-    """A bare distinction sweep performs no specified-state search."""
-    estimate = _estimate(specified_state_evaluations=2 * 2**19)
-    with pytest.raises(ValueError, match="compute='distinctions'"):
-        srv._refuse_if_large(estimate, "ces", 19)
+def test_guard_compares_large_state_spaces_without_float_overflow():
+    estimate = _estimate(specified_state_evaluations=2**2049)
+    with pytest.raises(
+        ValueError, match=r"specified-state evaluations.*congruent=False"
+    ):
+        srv._refuse_if_large(estimate, "ces", 2048)
 
 
 def test_guard_admits_a_specified_state_search_within_the_limit():

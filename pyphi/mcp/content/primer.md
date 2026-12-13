@@ -49,7 +49,7 @@ reference.
   certified upper-bound MIP search on large IIT 4.0 systems, and
   `parallel=true` runs that call on multiple cores; see
   `get_iit_reference("parallelization")` and `get_iit_reference("performance")`.
-- `estimate_cost(handle, subset?, compute?, formalism?, scope?, mip_search?)` —
+- `estimate_cost(handle, subset?, compute?, formalism?, scope?, mip_search?, congruent?)` —
   count the work an `analyze` call would do, without computing any φ. `analyze`
   refuses a run whose count is too large unless you pass `confirm_large=true`.
 - `configure_parallel(enable?, levels?, workers?, reset?)` — read or

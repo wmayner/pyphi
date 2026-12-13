@@ -45,6 +45,7 @@ from pyphi.conf import presets
 from pyphi.conf._helpers import PARALLEL_LEVELS
 from pyphi.conf._helpers import parallel_overrides
 from pyphi.conf.infrastructure import InfrastructureConfig
+from pyphi.cost import _fmt as _format_count
 from pyphi.cost import estimate_analysis
 from pyphi.cost import runtime_seconds
 from pyphi.models.ces import CauseEffectStructure
@@ -823,10 +824,9 @@ def _refuse_if_large(estimate: Any, compute: str, n_nodes: int) -> None:
     substrate the first can dominate the second by orders of magnitude. An
     axis the estimate left uncounted is not checked.
 
-    The specified-state axis follows from the state space alone rather than
-    from the counting walk, so it is exact even for a capped estimate — and
-    reportable when the walk gave up before reaching any other axis, which is
-    precisely the case of a large system whose cost the search dominates.
+    The specified-state axis is independent of the counting walk. It
+    remains available when that walk reaches its budget, including for
+    a distinctions-only analysis that filters for congruence.
     """
     # (name, count, limit, exact) — ``exact`` marks an axis whose count does
     # not depend on the counting walk, so capping never makes it a lower bound.
@@ -863,8 +863,7 @@ def _refuse_if_large(estimate: Any, compute: str, n_nodes: int) -> None:
             True,
         ),
     )
-    # Axes a bare distinction sweep does not walk; overshooting one of them
-    # leaves ``compute='distinctions'`` as a cheaper answer.
+    # Unfiltered distinctions skip both system searches.
     system_level = (
         "system partitions",
         "system DP work units",
@@ -882,10 +881,14 @@ def _refuse_if_large(estimate: Any, compute: str, n_nodes: int) -> None:
         if count is not None and count > limit
     ]
     if over:
-        # Report the axis that overshoots its limit by the widest margin.
-        axis, count, limit, exact = max(over, key=lambda item: item[1] / item[2])
+        # Compare ratios without converting a large state space to float.
+        from fractions import Fraction
+
+        axis, count, limit, exact = max(
+            over, key=lambda item: Fraction(item[1], item[2])
+        )
         qualifier = "" if exact or not walk_capped else "at least "
-        estimated = f"{qualifier}{count:,} {axis} (soft limit {limit:,})"
+        estimated = f"{qualifier}{_format_count(count)} {axis} (soft limit {limit:,})"
         blames_sia = axis in system_level
     elif walk_capped or (estimate.capped and estimate.relations_closed_form is False):
         estimated = "more work than the guard's own counting budget could measure"
@@ -899,8 +902,8 @@ def _refuse_if_large(estimate: Any, compute: str, n_nodes: int) -> None:
 
     if blames_sia and compute != "sia":
         cheaper = (
-            ", or use compute='distinctions' for the distinctions alone, which "
-            "skips the system-level search"
+            ", or use compute='distinctions', congruent=False for unfiltered "
+            "distinctions without the system-level searches"
         )
     elif compute in ("full", "ces"):
         cheaper = ", or use compute='sia' for a cheaper system-level result"
@@ -1034,8 +1037,6 @@ def analyze(
     indices = _subset_indices(substrate, subset)
     formalism = presets.canonical(formalism)
     resolved_scope = _scope_from_json(scope, substrate)
-    if resolved_scope is not None and resolved_scope.is_unconstrained:
-        resolved_scope = None
     state = [int(value) for value in state]
     formalism_overrides: dict[str, Any] = (
         dict(presets.by_name[formalism]) if formalism else {}
@@ -1066,6 +1067,7 @@ def analyze(
                     subset=indices,
                     compute=compute_arg,
                     scope=resolved_scope,
+                    congruent=congruent,
                     limit=_GUARD_COUNT_BUDGET,
                 )
                 _refuse_if_large(
@@ -1128,6 +1130,7 @@ def estimate_cost(
     formalism: str | None = None,
     scope: dict[str, Any] | None = None,
     mip_search: str | None = None,
+    congruent: bool = True,
 ) -> dict[str, Any]:
     """Count the workload of an analysis before running it.
 
@@ -1178,6 +1181,10 @@ def estimate_cost(
         "containing": ["A"]}, "cause_purviews": {"within": ["A", "B"]}}``.
     mip_search : str, optional
         As in ``analyze`` (``"EXACT"`` or ``"UPPER_BOUND"``).
+    congruent : bool, optional
+        Pass ``False`` with ``compute="distinctions"`` to estimate the
+        unfiltered distinctions. The default includes the system-level
+        specified-state search under IIT 4.0.
 
     Returns
     -------
@@ -1203,6 +1210,7 @@ def estimate_cost(
             substrate,
             subset=_subset_indices(substrate, subset),
             compute=compute_arg,
+            congruent=congruent,
             scope=_scope_from_json(scope, substrate),
         )
     units = estimate.distinction_units
@@ -1274,7 +1282,9 @@ def _scope_from_json(scope: dict[str, Any] | None, substrate: Any) -> Any:
         if table is None
         else tuple((int(m), int(p)) for m, p in table),
     )
-    return resolve_scope(built, substrate.node_labels)
+    return (
+        None if built.is_unconstrained else resolve_scope(built, substrate.node_labels)
+    )
 
 
 def _campaign_directory(directory: str, existing: bool = False) -> str:

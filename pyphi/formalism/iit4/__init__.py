@@ -95,6 +95,14 @@ its ``config`` and ``provenance`` unset, to be filled in by
 
 
 # TODO: refactor
+def _requires_factored_specification(n_units: int, n_states: int) -> bool:
+    """Whether dense repertoires exceed the rank or state-space limit."""
+    return (
+        n_units > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE
+        or n_states > repertoire._MAX_FORWARD_ARRAY_ENTRIES
+    )
+
+
 def system_intrinsic_specification(
     system: System,
     *,
@@ -135,10 +143,7 @@ def system_intrinsic_specification(
     validate.directions(directions)
     alphabet_sizes = system.substrate.factored_tpm.alphabet_sizes
     n_states = math.prod(int(alphabet_sizes[u]) for u in system.node_indices)
-    if (
-        len(system.node_indices) > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE
-        or n_states > repertoire._MAX_FORWARD_ARRAY_ENTRIES
-    ):
+    if _requires_factored_specification(len(system.node_indices), n_states):
         factored = _upper_bound_mip.factored_system_intrinsic_specification(
             system,
             specification_measure=specification_measure,

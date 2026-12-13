@@ -10,22 +10,21 @@ tool guards a large substrate behind `confirm_large` for this reason. When you
 write PyPhi code in a shell, the responsibility is yours — plan for cost
 *before* starting a run, not after it hangs.
 
-Cost is countable before you commit: the `estimate_cost` tool reports the
-workload of an `analyze` call — system partitions, purview evaluations,
-mechanism-partition sweeps, specified-state evaluations — without computing
-anything (in Python, `pyphi.estimate_analysis`). The `analyze` guard itself
-runs on these counts, so `confirm_large` is requested exactly when the workload
-is actually large under the active formalism, scheme, and connectivity.
+Use `estimate_cost` (Python `pyphi.estimate_analysis`) to check the system
+partitions, specified-state search, purview evaluations and mechanism
+partitions for the same request you plan to give `analyze`. These counts
+also drive the server's decision to ask for `confirm_large`.
 
-Watch the specified-state axis in particular on a sparse substrate under the
-default exact (dense s*) search. The other axes shrink as connectivity thins,
-because pruning leaves fewer purviews to evaluate; dense s* does not. Searching
-for the system's specified cause and effect states (Eqs. 12–13) evaluates one
-forward repertoire per system state per direction, over an array of that same
-size, so it grows fourfold per unit added no matter how the units are wired
-(until `mip_search="UPPER_BOUND"` switches to factored elimination past 2²⁴
-states on sparse systems). It is the axis that dominates a large exact sparse
-system, and the only one whose cost follows from the unit count alone.
+Under IIT 4.0, `compute="distinctions"` skips the partition search for the
+system. By default it still finds the system's specified cause and effect
+states to filter for congruence. Narrowing the mechanisms in `scope` leaves
+this work unchanged. Use `congruent=false` in both tools to count and run
+the unfiltered distinctions only.
+
+Dense specified-state search scores each state in both directions. Sparse
+systems past the dense limit can use factored elimination for congruence.
+The estimate then uses elimination table entries. If elimination exceeds
+its budget, the dense count indicates the size of the infeasible search.
 
 `estimated_cpu_seconds` converts only the distinction axis (mechanisms,
 purviews, mechanism partitions) to time. The system-partition axis is not

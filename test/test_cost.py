@@ -168,6 +168,15 @@ class TestScope:
         assert est.possible_relations is None
         assert est.possible_distinctions == 2**3 - 1
 
+    def test_preflight_rejects_the_same_combinations_as_analyze(self):
+        sub = _dense3()
+        with pytest.raises(ValueError, match="congruent=False"):
+            estimate_analysis(sub, compute="full", congruent=False)
+        with pytest.raises(TypeError, match="congruent must be a bool"):
+            estimate_analysis(sub, compute="distinctions", congruent=0)
+        with pytest.raises(ValueError, match="compute='sia'"):
+            estimate_analysis(sub, compute="sia", scope=pyphi.CESScope.up_to_order(1))
+
     def test_unknown_compute_raises(self):
         with pytest.raises(ValueError, match="compute"):
             estimate_analysis(_dense3(), compute="everything")
@@ -417,21 +426,23 @@ class TestSpecifiedStateAxis:
     """
 
     def test_counted_for_analyses_that_search_for_a_specified_state(self):
-        for compute in (None, "sia", "ces"):
+        for compute in (None, "sia", "ces", "distinctions"):
             est = estimate_analysis(_dense3(), compute=compute)
             assert est.specified_state_evaluations == 2 * est.state_space_size
 
     def test_not_counted_for_a_bare_distinction_sweep(self):
         assert (
             estimate_analysis(
-                _dense3(), compute="distinctions"
+                _dense3(), compute="distinctions", congruent=False
             ).specified_state_evaluations
             is None
         )
 
     def test_not_counted_under_iit_3(self):
         with IIT_3_CONFIG:
-            assert estimate_analysis(_dense3()).specified_state_evaluations is None
+            for compute in (None, "distinctions"):
+                est = estimate_analysis(_dense3(), compute=compute)
+                assert est.specified_state_evaluations is None
 
     def test_appears_in_the_record_and_the_card(self):
         est = estimate_analysis(_dense3())
@@ -629,6 +640,13 @@ def test_estimate_analysis_upper_bound_and_past_63u_scoped_ring():
     assert est100.specified_state_evaluations is not None
     assert est100.specified_state_evaluations < 20_000
 
+    # Congruence uses the same elimination tables even without a MIP search.
+    dists = estimate_analysis(
+        ring100, compute="distinctions", scope=CESScope.up_to_order(1)
+    )
+    assert dists.system_solver is dists.system_partitions is None
+    assert dists.specified_state_evaluations == est100.specified_state_evaluations
+
 
 def test_high_treewidth_grid_exceeds_the_factored_search_limit():
     """A 15×15 grid exceeds the elimination budget despite its small factors."""
@@ -655,5 +673,9 @@ def test_high_treewidth_grid_exceeds_the_factored_search_limit():
         )
     assert est_grid_sia.system_solver == "upper_bound"
     assert est_grid_sia.specified_state_evaluations == 2 * (1 << grid225.size)
+    assert (
+        est_grid_dists.specified_state_evaluations
+        == est_grid_sia.specified_state_evaluations
+    )
     assert est_grid_dists.walk_capped is False
     assert est_grid_dists.mechanisms == comb(225, 1) + comb(225, 2)

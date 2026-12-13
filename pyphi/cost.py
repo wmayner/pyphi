@@ -391,17 +391,12 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         whose cause-effect structure embeds a system irreducibility
         analysis.
     specified_state_evaluations : int or None
-        Forward-repertoire evaluations the specified-state search performs
-        (Albantakis et al. 2023, Eqs. 12-13). The search maximizes intrinsic
-        information over the whole system as both mechanism and purview, so
-        it evaluates one repertoire per system state per direction: twice
-        the state space, each evaluation over an array of that same size.
-        Unlike the other axes this one grows with the size of the system
-        rather than of any mechanism. Counted for a ``"sia"``, ``"ces"``, or
-        full analysis. A ``"distinctions"`` analysis performs no search,
-        though filtering those distinctions for congruence
-        (:meth:`~pyphi.system.System.distinctions` with ``congruent=True``)
-        performs one.
+        Work of the IIT 4.0 specified-state search. Dense searches score
+        each state in both directions. Factored searches use an estimate
+        of elimination table entries in both directions. If elimination
+        exceeds its budget, the dense count indicates the size of the
+        infeasible search. A distinctions-only analysis needs the specified
+        state for congruence filtering unless ``congruent=False``.
     mechanisms : int or None
         Candidate mechanisms: 2ⁿ − 1 for n units.
     purview_evaluations : int or None
@@ -570,6 +565,7 @@ def estimate_analysis(
     subset: Any = None,
     formalism: str | None = None,
     compute: str | None = None,
+    congruent: bool = True,
     limit: int = 1_000_000,
     scope: Any | None = None,
 ) -> AnalysisEstimate:
@@ -595,13 +591,15 @@ def estimate_analysis(
         counts the analysis that ``analyze(..., formalism=...)`` would run;
         it applies to this call only.
     compute : str or None, optional
-        ``None`` estimates the full analysis; ``"sia"`` only the
-        system-partition axis; ``"distinctions"`` only the distinction
-        axis; ``"ces"`` the distinction axis plus the system-partition
-        axis, since unfolding a cause-effect structure computes a system
-        irreducibility analysis first. A callable is not accepted, since
-        its cost is whatever the callable does; estimate the computation it
-        runs instead.
+        ``None`` and ``"full"`` estimate the full analysis. ``"sia"``
+        includes the system search, ``"distinctions"`` skips system
+        partitions, and ``"ces"`` includes both the system search and
+        distinctions. To estimate a callable, name the computation it runs.
+    congruent : bool, optional
+        As in :func:`~pyphi.analyze`. Under IIT 4.0 a distinctions-only
+        analysis includes the specified-state search by default. Pass
+        ``False`` with ``compute="distinctions"`` to estimate unfiltered
+        distinctions without this search.
     limit : int, optional
         Candidate mechanisms, candidate purviews (including rejected ones),
         and partitions enumerated by extension schemes each cost one unit.
@@ -625,9 +623,9 @@ def estimate_analysis(
     Raises
     ------
     ValueError
-        If ``compute`` is not ``"sia"``, ``"ces"``, ``"distinctions"``, or
-        ``None``, if ``formalism`` names no known version, or if ``state``
-        does not have one entry per unit.
+        If the computation is unknown, is a callable, or conflicts with
+        ``scope`` or ``congruent``. Also raised for an unknown formalism
+        or a state without one entry per unit.
 
     Examples
     --------
@@ -638,6 +636,8 @@ def estimate_analysis(
     >>> est.system_partitions
     22
     """
+    from pyphi.analysis import _validate_congruent
+    from pyphi.analysis import _validate_scope
     from pyphi.substrate import Substrate as _Substrate
     from pyphi.system import System as _System
 
@@ -662,6 +662,8 @@ def estimate_analysis(
             f"unknown compute: {compute!r}; expected 'sia', 'ces', "
             "'distinctions', 'full', or None for the full analysis"
         )
+    _validate_scope(scope, compute)
+    _validate_congruent(congruent, compute)
     if state is not None and len(state) != substrate.size:
         raise ValueError(
             f"state {state!r} has {len(state)} entries but the substrate has "
@@ -671,7 +673,9 @@ def estimate_analysis(
     from pyphi.conf import presets
 
     with presets.use(formalism):
-        return _estimate_analysis(substrate, subset, compute, limit, scope)
+        return _estimate_analysis(
+            substrate, subset, compute, limit, scope, congruent=congruent
+        )
 
 
 def _axis_candidates(indices, axis, counter):
@@ -898,6 +902,8 @@ def _estimate_analysis(
     compute: str | None,
     limit: int,
     scope: Any | None,
+    *,
+    congruent: bool,
 ) -> AnalysisEstimate:
     """Count the workload of one analysis under the active configuration."""
     from pyphi.campaign.scope import _normalize_scope
@@ -932,12 +938,19 @@ def _estimate_analysis(
             substrate, indices, state_space_size
         )
 
-    # The specified-state search runs wherever a system irreducibility
-    # analysis does, and only under IIT 4.0. Dense searches score every
-    # state per direction (``2 * state_space_size``); factored upper-bound
-    # SIA contracts the sparse factor graph via log-space elimination
-    # (``2 * factored_spec_entries`` total elimination table entries).
-    if counts_system_partitions and version.startswith("IIT_4_0"):
+    # Congruence needs the system state even without a partition search.
+    # The distinctions path can use elimination independently of mip_search.
+    if version.startswith("IIT_4_0") and congruent:
+        if not counts_system_partitions:
+            from pyphi.formalism.iit4 import _requires_factored_specification
+            from pyphi.formalism.iit4._upper_bound_mip import (
+                estimate_factored_spec_entries,
+            )
+
+            if _requires_factored_specification(m, state_space_size):
+                factored_spec_entries = estimate_factored_spec_entries(
+                    substrate, indices
+                )
         specified_state_evaluations: int | None = (
             2 * factored_spec_entries
             if factored_spec_entries is not None
