@@ -730,13 +730,7 @@ class Transition(Serializable):
         float
             A single probability.
         """
-        if type(purview) is not tuple:
-            purview = self._coerce_units(purview)
-        else:
-            for _n in purview:
-                if type(_n) is not int:
-                    purview = self._coerce_units(purview)
-                    break
+        purview = self._coerce_units(purview)
         purview_state = self.purview_state(direction)
         system = self.system[direction]
 

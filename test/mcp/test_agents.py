@@ -637,6 +637,7 @@ class TestShippedSkills:
             assert topic in content.topics()
 
 
+@pytest.mark.slow
 def test_the_skills_reach_a_built_wheel(tmp_path):
     """A wheel built from this tree carries the skill files.
 

@@ -2705,10 +2705,9 @@ test inventory — that a deliberate re-ordering pass is in order.
       as regression goldens in ``test/macro/test_macro_goldens.py``:
       fast micro sweeps (cg/min/sfn/sfnn/sfs, 63 values), the bu
       documented-deviation battery (pins both the stale committed
-      zeros and the consistent convention's values), the bbx sweep
-      tiered by measured cost (sizes 1-4 and the 60 reducible large
-      subsystems in the slow lane; the 29 irreducible large values
-      opt-in via ``PYPHI_MACRO_FULL_SWEEP`` -- hours), and the
+      zeros and the consistent convention's values), the complete bbx
+      sweep (all 251 committed values, including the 29 irreducible
+      large subsystems, now fast enough to run by default), and the
       macro-network goldens from the authors' macro TPMs. The
       committed ``*_macro`` values are subsystems of standalone macro
       *networks* (macro-level background conditioning), a different
