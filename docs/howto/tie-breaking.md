@@ -225,12 +225,18 @@ congruent reading remains for some distinctions, PyPhi selects the
 combination of readings that maximizes the structure integrated information
 $\Phi$, following the S1 supplement's rule for distinction ties. The
 selection is joint across distinctions, because how much relation structure
-a reading supports depends on which readings the *other* distinctions adopt;
-the relation sum is computed in closed form, and any residual exact $\Phi$
-tie is closed deterministically. (Past a few thousand tied combinations,
-PyPhi falls back to a greedy per-distinction pass and warns.) This step is
-part of the formalism rather than a preference, so it has no configuration
-option.
+a reading supports depends on which readings the *other* distinctions adopt.
+PyPhi computes the relation sum in closed form and resolves residual
+$\Phi$ ties deterministically.
+
+The standard search groups readings with the same purview union of
+unit-state pairs, density and self-relation contribution. These readings
+give the same relation sum for every choice of the other distinctions.
+PyPhi keeps the first reading in deterministic order from each group.
+If more than 4,096 combinations remain, it selects greedily, warns and
+records `ces.distinctions.resolution_method == "greedy"`. This choice
+can fall short of the maximum. Check `ces.big_phi_is_lower_bound` before
+using scoped $\Phi$ as a lower bound for the same specified state.
 
 ## Changing the rules
 

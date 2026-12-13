@@ -150,7 +150,7 @@ The file is consulted only from the working directory, only at import time.
 | `cache_repertoires` | infrastructure | Memoize repertoire computations (on by default). |
 | `disk_cache_results` | infrastructure | Persist whole results to disk (off by default). |
 | `version` | formalism.iit | The version of IIT; set it through a preset (see above). |
-| `mip_search` | formalism.iit | `"EXACT"` (default) or `"UPPER_BOUND"` (IIT 4.0 heuristic upper-bound MIP search: sensitivity-guided local search reaching 18u dense / 24u sparse with dense exact s* and 64–200+ sparse units via factored log-space elimination, plus 2-block + greedy multi-block mechanism MIPs up to 16u; sets `partition_margin=None`). |
+| `mip_search` | formalism.iit | `"EXACT"` (default) or `"UPPER_BOUND"` (IIT 4.0 only). The latter searches a subset of partitions and leaves `partition_margin=None`. For the same specified state, `sia.partition_score` bounds the minimum score before the cap from above. This guarantee does not extend to φₛ or its capped normalization. See `get_iit_reference("performance")`. |
 | `ces_measure` | formalism.iit | Distance measure for cause-effect structures. |
 | `shortcircuit_distinctions` | formalism.iit | Skip the remaining MICE search when a distinction is already known reducible (on by default; `False` gives exhaustive sweeps with exact margins). |
 

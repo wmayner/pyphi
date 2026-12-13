@@ -368,12 +368,11 @@ def analyze(
         ``None`` returns an :class:`Analysis` bundle; ``"sia"``, ``"ces"``,
         or ``"distinctions"`` returns the raw result object; a callable
         returns ``compute(system)``. Incompatible with ``grains``.
-        ``"distinctions"`` skips the system-partition search, which is the
-        whole cost of a cause-effect structure over a sparse substrate, and
-        returns the congruent distinctions:
-        :meth:`System.distinctions(congruent=True)
-        <pyphi.system.System.distinctions>`, whose own default is the
-        unfiltered set.
+        ``"distinctions"`` skips the system-partition search. Under IIT 4.0
+        it still searches for the system's specified state by default,
+        as in :meth:`System.distinctions(congruent=True)
+        <pyphi.system.System.distinctions>`. Calling that method directly
+        defaults to the unfiltered set.
     scope : CESScope or None, optional
         Restrict which mechanisms and purviews are evaluated for ``compute``
         in ``(None, "full", "ces", "distinctions")`` (see

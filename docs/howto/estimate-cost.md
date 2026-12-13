@@ -74,10 +74,13 @@ estimate = pyphi.estimate_analysis(substrate, limit=10_000_000)
 estimate.capped, estimate.mechanism_partition_sweeps
 ```
 
-`compute="sia"` counts only the system-partition search; `"distinctions"`
-only the distinction axis; the default counts everything. The
-system-partition count grows fastest with the number of units and is the
-axis to watch for $\varphi_s$. Passing `scope=` (a {class}`~pyphi.campaign.scope.CESScope`)
+Under IIT 4.0, `compute="sia"` counts the system search, including the
+specified state and the partitions. `compute="distinctions"` skips system
+partitions but still finds the system's specified state to check congruence.
+Restricting mechanisms cannot reduce that search. To price and compute
+unfiltered distinctions, pass `congruent=False` with `compute="distinctions"`
+to both `estimate_analysis` and `analyze`. The default counts the full
+analysis. Passing `scope=` (a {class}`~pyphi.campaign.scope.CESScope`)
 prices a scoped partial $\Phi$-structure, and running under
 `pyphi.config.override(mip_search="UPPER_BOUND")` prices the upper-bound search
 including its factored elimination width:
@@ -96,9 +99,9 @@ pyphi.estimate_analysis(substrate, compute="sia").system_partitions
 - **Settings.** The cost-reduction table in
   {doc}`../theory/computational-complexity` lists the partition schemes and
   short-circuit options and what each gives up.
-- **Scope and upper bounds.** Pass `scope=pyphi.CESScope.up_to_order(k)` for
-  exact partial $\Phi$-structures or opt into `mip_search="UPPER_BOUND"` past
-  the exact ceiling — see {doc}`large-systems`.
+- **Scope and upper bounds.** Pass `scope=pyphi.CESScope.up_to_order(k)` to
+  restrict the mechanisms or opt into `mip_search="UPPER_BOUND"` to restrict
+  the partition search. See {doc}`large-systems` for the guarantees.
 - **Cores and clusters.** {doc}`parallel` divides the constants;
   {doc}`campaigns` shards one analysis across machines.
 

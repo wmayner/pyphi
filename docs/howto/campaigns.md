@@ -166,9 +166,10 @@ per-cell estimate and packing decision is recorded in `manifest.json`.
 
 ## Declare the feasible surface (scope)
 
-For large systems the full distinction computation is combinatorially out of
-reach; a **scope** declares which part of it you compute. A scope changes *what* is computed; within the scope every value is exact,
-and the exclusions are recorded and certified. The same
+For large systems a **scope** declares which mechanisms and purviews to
+compute. Restricting the purviews can change the winning distinction.
+Even when all purviews are allowed, adding mechanisms can change the choice
+among tied readings. Check the scope report before claiming a bound. The same
 {class}`~pyphi.campaign.scope.CESScope` also runs directly in-process via
 `pyphi.analyze(..., scope=...)` and `System.ces(scope=...)` (see
 {doc}`large-systems`); use a campaign when the scoped structure still needs

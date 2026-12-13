@@ -253,16 +253,13 @@ construction is deterministic in $(n, \beta)$, so the systems reproduce exactly.
 For each size it records several timing trials and saves the raw values.
 
 ```{note}
-The timing runs are precomputed, not executed at documentation-build time, and
-they come from two sets of measurements. The figures on this page, and the
-IIT 3.0 and actual-causation numbers, are the benchmark's stored results in
-`benchmarks/complexity/results/`. The IIT 4.0 numbers in the tables were
-measured on the same systems with the same timing calls on PyPhi 2.0, on
-one core of a shared Linux server (Intel Xeon Gold 6138, 2.0 GHz) that other
-users were loading at the time. Compare times within a table, not between the
-two sets. The IIT 4.0 curves in the figures were measured before the table
-searches of the previous section existed, and no longer describe the default
-configuration.
+The figures, IIT 3.0 timings and actual-causation timings come from
+`benchmarks/complexity/results/`. The IIT 4.0 curves in the figures predate
+the table searches described above. The tables give newer measurements on
+the same systems using PyPhi 2.0 on one core of a shared Linux server
+(Intel Xeon Gold 6138, 2.0 GHz). We remeasured the CES columns after the
+change to tie resolution described below. Compare the two routes for a
+given stage, as server load varied between runs.
 ```
 
 ```{figure} ../_static/complexity/scaling.png
@@ -276,22 +273,21 @@ IIT 3.0 is shown for comparison. The IIT 4.0 curves predate the table
 searches; the table below gives the current timings.
 ```
 
-Median wall-clock seconds on the ring family, under the default settings
-(`IIT_4_0_2026`; the times of the 2023 version are within 6% of these from
-three units up). The
+Wall-clock seconds for the all-on ring with $\beta=4$ under
+`IIT_4_0_2026`. The
 general route is the same computation with the table searches turned off, so
 that each partition is evaluated on a partitioned system.
 
 | $n$ | $\varphi_s$ | $\varphi_s$, general route | CES | CES, general route | distinctions | relations |
 |---|---|---|---|---|---|---|
-| 2 | 0.010 | 0.007 | 0.04 | 0.04 | 3 | 5 |
-| 3 | 0.011 | 0.038 | 0.65 | 1.8 | 7 | 127 |
-| 4 | 0.019 | 0.30 | 0.24 | 5.4 | 15 | 6 879 |
-| 5 | 0.051 | 2.5 | 0.68 | 147 | 31 | 2 535 103 |
+| 2 | 0.010 | 0.007 | 0.023 | 0.028 | 3 | 5 |
+| 3 | 0.011 | 0.038 | 0.096 | 0.28 | 7 | 127 |
+| 4 | 0.019 | 0.30 | 0.23 | 4.7 | 15 | 6 879 |
+| 5 | 0.051 | 2.5 | 0.78 | 128 | 31 | 2 535 103 |
 | 6 | 0.045 | 23 | 2.2 | — | 60 | $3.0 \times 10^{10}$ |
-| 7 | 0.17 | 228 | 6.8 | — | 113 | $1.6 \times 10^{19}$ |
-| 8 | 0.28 | — | 20 | — | 207 | $5.2 \times 10^{34}$ |
-| 9 | 0.53 | — | 71 | — | 373 | $2.7 \times 10^{63}$ |
+| 7 | 0.17 | 228 | 6.6 | — | 113 | $1.6 \times 10^{19}$ |
+| 8 | 0.28 | — | 19 | — | 207 | $5.2 \times 10^{34}$ |
+| 9 | 0.53 | — | 64 | — | 373 | $2.7 \times 10^{63}$ |
 | 10 | 0.45 | — | — | — | | |
 | 11 | 1.4 | — | — | — | | |
 | 12 | 1.4 | — | — | — | | |
@@ -302,8 +298,8 @@ that each partition is evaluated on a partitioned system.
 | 17 | 100 | — | — | — | | |
 | 18 | 272 | — | — | — | | |
 
-Each entry is the median of three runs, except the slowest runs (147, 228,
-6.8–71 s for 7–9 unit CES, and 4.3–272 s for 14–18 unit $\varphi_s$), which
+Each entry is the median of three runs, except the slowest runs (128, 228,
+6.6–64 s for 7–9 unit CES, and 4.3–272 s for 14–18 unit $\varphi_s$), which
 are single runs. A dash means not measured.
 
 **System $\varphi_s$** now scales purely exponentially ($O(4^n)$ worst case,
@@ -319,24 +315,22 @@ single core (732 MB RSS).
 certified candidate filtering, full-union per-mechanism effect marginalization,
 single-pass cause preparation with column-0 deferred factor tables, cached
 binary normalizers, deferred partition/margin materialization, and direct
-atom-level congruence scoring brings 8-unit ring CES down to 20 s and 9-unit
-ring CES (373 distinctions, $2.7 \times 10^{63}$ relations) to 71 s on one
-core (6 units in 2.2 s, 7 units in 6.8 s; 7-unit fully connected CES in
-14 s). The relations, although their number is doubly exponential, add almost
-nothing to this: under the default `ANALYTICAL` setting their count and summed
-φ come from closed forms.
+atom-level congruence scoring brings the eight-unit ring CES down to 19 s
+and the nine-unit ring CES (373 distinctions, $2.7 \times 10^{63}$ relations)
+to 64 s on one core. Under the default `ANALYTICAL` setting, closed forms
+give the relation count and summed φ without enumerating the relations.
 
-Two details of the table need explaining. The three-unit structure takes
-longer than the four-unit one because of how tied specified states are
-resolved. The ring is symmetric, so many of its distinctions have several
-equally good states, and the choice among them changes which relations exist.
-When there are at most 4,096 combinations of tied states, PyPhi scores every
-combination and keeps the one that maximizes Φ; the three-unit ring has 2,187
-combinations, and scoring them takes most of its 0.65 s. Above 4,096
-combinations, which is every larger size here, PyPhi resolves the ties one
-distinction at a time and warns that the structure may not attain the largest
-Φ. The relation counts from four units up are therefore those of that greedy
-resolution.
+Ring symmetry gives many distinctions several equally good specified
+states. Choosing among these readings can change which relations exist.
+PyPhi groups readings that contribute identically to the score for every
+choice of the other distinctions. On the three-unit ring, all 2,187
+combinations reduce to one. The same holds for the 31,104 combinations
+on the four-unit ring. On the five-unit ring, 39,813,120 combinations
+reduce to 243, so PyPhi can score them all and maximize Φ exactly.
+From six units up on these rings, more than 4,096 combinations remain.
+PyPhi then selects readings greedily, warns that Φ may fall short of
+the maximum, and records the choice in
+`ces.distinctions.resolution_method`. See {doc}`../howto/tie-breaking`.
 
 ### Connectivity matters as much as size
 
@@ -369,7 +363,7 @@ $2^{\,2^n-1}-1$ worst case.
 A fully connected substrate shows the difference. With every unit an input
 to every unit (a transition probability matrix drawn uniformly at random, one
 substrate timed once), the seven-unit cause–effect structure took 14 s against
-6.8 s for the seven-unit ring, whose units have three inputs each.
+6.6 s for the seven-unit ring, whose units have three inputs each.
 
 These effects bound the *realized* cost, not the asymptotic worst case, which is
 attained at complete connectivity and is unchanged. This qualification matters
@@ -573,10 +567,9 @@ table below gives the current timings.
 ```
 
 The IIT 4.0 rows below compare options on the same ring under the `iit4_2023`
-preset (with analytical relations in the three scheme rows), timed before the
-final CES-kernel pass that cut the default row to 0.68 / 2.2 / 6.8 s at
-$n=5/6/7$ in the scaling table above; the relative advantage of the default
-scheme and analytical relations is even larger now.
+preset (with analytical relations in the three scheme rows). These timings
+predate the CES optimizations and the change to tie resolution measured
+in the scaling table above.
 
 | Option | Setting | Median at $n=5$ | Median at $n=6$ | Largest $n$ under a 45 s/eval budget |
 |---|---|---|---|---|

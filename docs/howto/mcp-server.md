@@ -251,8 +251,10 @@ below are the only files the server writes.
   {doc}`large-systems`). `compute` narrows the work to φₛ alone (`"sia"`),
   the cause-effect structure (`"ces"`), or the distinctions alone
   (`"distinctions"`, the only one that skips the system-partition search).
+  Under IIT 4.0 this still searches for the system's specified state by
+  default. Use `congruent=false` for unfiltered distinctions.
 - `estimate_cost` — count the work an `analyze` call would do, for the whole
-  substrate or a `subset` (respecting `scope` and `mip_search`), without
+  substrate or a `subset` (respecting `scope`, `mip_search` and `congruent`), without
   computing any φ.
 - `configure_parallel` — read or persistently set the server's parallelization
   configuration; a per-call `analyze` setting takes precedence.

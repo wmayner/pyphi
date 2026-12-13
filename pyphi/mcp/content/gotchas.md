@@ -44,8 +44,10 @@ matrix**, and they are frequent in small, deterministic toy models — exactly
 the networks a newcomer reaches for first. IIT resolves them by appealing to
 the subsequent postulates: tied system states are compared on φₛ and then on
 the structure integrated information Φ; a distinction's tied readings are
-filtered to those congruent with the system's cause–effect state, and any
-remaining choice is the combination of readings that maximizes Φ. If candidate
+filtered to those congruent with the system's cause–effect state. PyPhi
+maximizes Φ over the remaining choices when the distinct combinations fit
+the search budget. A warning and `summary.reading_selection="greedy"` indicate
+that the selected combination may fall short of the maximum. If candidate
 systems or system states still tie in Φ, the system does not qualify as a
 complex, unless the tied cause–effect structures are identical from the
 intrinsic perspective (Albantakis et al. 2023, S1 Text). PyPhi's tie-resolution

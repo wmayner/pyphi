@@ -1,11 +1,10 @@
-"""Declarative feasibility surfaces for scoped cause-effect analyses.
+"""Mechanism and purview constraints for cause-effect analyses.
 
 A scope states which mechanisms and purviews a computation considers.
-Exclusions are explicit and certified — scope changes *what* is computed;
-it never silently approximates. Constraint fields are named data (no
-callables), so scopes serialize, ship to batch jobs, and land in
-provenance. Partition sweeps cannot be scoped: a partial sweep would turn
-φ into an upper bound.
+The constraints are data, so a scope can be saved with a result and
+shared across batch jobs. Partition search and tie resolution are
+separate from these constraints. Check ``ces.big_phi_is_lower_bound``
+before using a scoped result as a bound.
 """
 
 from __future__ import annotations

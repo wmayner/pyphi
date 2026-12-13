@@ -92,7 +92,7 @@ def _counts(result: object) -> tuple[int, int]:
     distinctions = getattr(result, "distinctions", None)
     n_d = len(distinctions) if distinctions is not None else -1
     relations = getattr(result, "relations", None)
-    n_r = len(relations) if relations is not None else -1
+    n_r = relations.num_relations() if relations is not None else -1
     return n_d, n_r
 
 
