@@ -20,7 +20,6 @@ and display, not for computation.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from collections.abc import Sequence
 from typing import Any
 
@@ -38,7 +37,9 @@ from pyphi.utils import all_states
 from pyphi.utils import np_hash
 
 from . import _display
+from ._node_ops import FixedStates
 from ._node_ops import condition as _condition
+from ._node_ops import resolve_fixed_map as _resolve_fixed_map
 
 
 class JointTPM(Displayable, ToPandasMixin):
@@ -71,6 +72,14 @@ class JointTPM(Displayable, ToPandasMixin):
         # Explicit-alphabet layout: the second-to-last axis is the unit axis.
         return int(self._array.shape[-2])
 
+    def __len__(self) -> int:
+        return self.n_nodes
+
+    @property
+    def node_labels(self) -> tuple[str, ...] | None:
+        """Per-unit display labels (node names), or ``None`` for integer indices."""
+        return self._node_labels
+
     @property
     def alphabet_sizes(self) -> tuple[int, ...]:
         """The per-unit output alphabet sizes.
@@ -95,15 +104,18 @@ class JointTPM(Displayable, ToPandasMixin):
     def __getitem__(self, key: Any) -> Any:
         return self._array[key]
 
-    def condition(self, fixed: Mapping[int, int]) -> JointTPM:
+    def condition(self, fixed: FixedStates) -> JointTPM:
         """Return the joint view with the given input units fixed to a state.
 
-        The conditioned axes collapse to singletons; the number of dimensions
-        is unchanged, and :attr:`alphabet_sizes` still reports the true
-        per-unit output alphabets.
+        Keys may be integer unit indices or string unit labels (when
+        :attr:`node_labels` is set). The conditioned axes collapse to
+        singletons; the number of dimensions is unchanged, and
+        :attr:`alphabet_sizes` still reports the true per-unit output
+        alphabets.
         """
+        checked = _resolve_fixed_map(fixed, self._alphabet_sizes, self._node_labels)
         return JointTPM(
-            _condition(self._array, dict(fixed)),
+            _condition(self._array, checked),
             self._node_labels,
             alphabet_sizes=self._alphabet_sizes,
         )

@@ -10,6 +10,7 @@ from .matching import ExactMatchingResult
 from .matching import MatchingAnalysis
 from .perception import Perception
 from .triggered_tpm import TriggeredTPM
+from .triggered_tpm import _coerce_ordered_indices
 from .triggered_tpm import _full_state
 from .triggered_tpm import _validate_sensory_interface
 from .triggered_tpm import _validate_sorted_indices
@@ -65,6 +66,14 @@ class PerceptualSystem:
     sensory_indices: tuple[int, ...]
 
     def __post_init__(self):
+        system_indices = _coerce_ordered_indices(
+            self.substrate.node_labels, "system_indices", self.system_indices
+        )
+        sensory_indices = _coerce_ordered_indices(
+            self.substrate.node_labels, "sensory_indices", self.sensory_indices
+        )
+        object.__setattr__(self, "system_indices", system_indices)
+        object.__setattr__(self, "sensory_indices", sensory_indices)
         node_indices = set(self.substrate.node_indices)
         system = set(self.system_indices)
         sensory = set(self.sensory_indices)

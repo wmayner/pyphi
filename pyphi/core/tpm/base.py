@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import Protocol
 from typing import runtime_checkable
 
 import numpy as np
 from numpy.typing import NDArray
+
+from ._node_ops import FixedStates
 
 
 @runtime_checkable
@@ -31,6 +32,6 @@ class TPM(Protocol):
     @property
     def alphabet_sizes(self) -> tuple[int, ...]: ...
 
-    def condition(self, fixed: Mapping[int, int]) -> TPM: ...
+    def condition(self, fixed: FixedStates) -> TPM: ...
 
     def to_array(self) -> NDArray[np.float64]: ...

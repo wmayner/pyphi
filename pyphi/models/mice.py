@@ -73,9 +73,19 @@ class MaximallyIrreducibleCauseOrEffect(
         return self._ria.phi
 
     @property
+    def signed_phi(self):
+        """float or DistanceResult: Raw φ before the ``|·|+`` clamp."""
+        return self._ria.signed_phi
+
+    @property
     def normalized_phi(self):
         """float: Normalized φ value."""
         return self._ria.normalized_phi
+
+    @property
+    def signed_normalized_phi(self):
+        """float: Raw normalized φ before the ``|·|+`` clamp."""
+        return self._ria.signed_normalized_phi
 
     @property
     def direction(self):
@@ -354,6 +364,10 @@ class MaximallyIrreducibleCauseOrEffect(
 
     def __hash__(self):
         return hash(self._ria)
+
+    def __bool__(self) -> bool:
+        """A MICE is ``True`` if φ > 0."""
+        return numerics.is_positive(self.phi)
 
     _dict_attrs = _ria_dict_attrs
 

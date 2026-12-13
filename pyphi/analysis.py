@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
+from collections.abc import Iterator
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -274,6 +275,20 @@ def _check_compute(compute: Any) -> None:
     )
 
 
+def _validate_scope(scope: Any, compute: Any) -> None:
+    """Validate ``scope`` against normalized ``compute``."""
+    if scope is None:
+        return
+    from pyphi.campaign.scope import CESScope
+
+    if not isinstance(scope, CESScope):
+        raise TypeError(f"scope must be a CESScope or None; got {type(scope).__name__}")
+    if compute == "sia":
+        raise ValueError("scope cannot be combined with compute='sia'")
+    if callable(compute):
+        raise ValueError("scope cannot be combined with a callable compute")
+
+
 def _run_compute(system: System, compute: Any, *, scope: Any = None) -> Any:
     """Compute what ``compute`` selects for ``system``; see :func:`analyze`."""
     compute = _normalize_compute(compute)
@@ -388,18 +403,7 @@ def analyze(
 
     formalism = presets.canonical(formalism)
     compute = _normalize_compute(compute)
-
-    if scope is not None:
-        from pyphi.campaign.scope import CESScope
-
-        if not isinstance(scope, CESScope):
-            raise TypeError(
-                f"scope must be a CESScope or None; got {type(scope).__name__}"
-            )
-        if compute == "sia":
-            raise ValueError("scope cannot be combined with compute='sia'")
-        if callable(compute):
-            raise ValueError("scope cannot be combined with a callable compute")
+    _validate_scope(scope, compute)
 
     bounds: Any = None
     if grains is not None and grains is not False:
@@ -474,9 +478,23 @@ class TrajectoryAnalysis(Displayable, Serializable):
         )
 
     @property
+    def df(self) -> pd.DataFrame:
+        """One row per time step, including skipped visits."""
+        return self._frame
+
+    @property
     def results(self) -> tuple[Any, ...]:
         """Cached results in visit order, with None for skipped time steps."""
         return tuple(self.unique_results.get(state) for state in self.states)
+
+    def __len__(self) -> int:
+        return len(self.states)
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self.results)
+
+    def __getitem__(self, index: Any) -> Any:
+        return self.results[index]
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         steps = len(self.states)
@@ -509,6 +527,7 @@ def analyze_trajectory(
     subset: Any = None,
     formalism: Any = None,
     compute: Any = "sia",
+    scope: Any = None,
     on_unreachable: str = "raise",
     parallel: bool | None = None,
     progress: bool | None = None,
@@ -530,6 +549,9 @@ def analyze_trajectory(
     compute : str, callable or None, optional
         The sweep computation. A callable is evaluated once per distinct state,
         so each visit to that state shares the same result.
+    scope : CESScope or None, optional
+        Restrict which mechanisms and purviews are evaluated for ``compute``
+        in ``(None, "full", "ces", "distinctions")``, as in :func:`analyze`.
     on_unreachable : {"raise", "skip"}, optional
         Raise on an unreachable state (the explicit-state sweep convention),
         or keep its time steps with ``reachable=False`` and missing quantities.
@@ -553,6 +575,7 @@ def analyze_trajectory(
     from pyphi.sweeps import _Skipped
 
     compute = _normalize_compute(compute)
+    _validate_scope(scope, compute)
     on_unreachable_mode = check_on_unreachable(on_unreachable)
     progress = check_progress_flag(progress)
     parallel = check_parallel_flag(parallel)
@@ -571,6 +594,7 @@ def analyze_trajectory(
             compute,
             on_unreachable_mode == "skip",
             progress,
+            scope=scope,
         )
         if cells
         else []

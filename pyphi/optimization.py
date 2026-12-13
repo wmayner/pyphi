@@ -306,6 +306,12 @@ class OptimizationResult(Displayable, Serializable):
             and self.n_unreachable == other.n_unreachable
         )
 
+    @property
+    def df(self) -> pd.DataFrame:
+        """Alias for :attr:`trajectory`, matching :attr:`SweepResult.df`,
+        :attr:`LandscapeSection.df`, and :attr:`TrajectoryAnalysis.df`."""
+        return self.trajectory
+
     def to_pandas(self) -> pd.DataFrame:
         return self.trajectory.copy()
 

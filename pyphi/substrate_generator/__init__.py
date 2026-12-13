@@ -426,6 +426,8 @@ def _node_function(spec: Mapping[str, Any]) -> Callable:
 
 def create_substrate(
     node_params: Mapping[int, Mapping[str, Any]] | Sequence[Mapping[str, Any]],
+    node_labels: Sequence[str] | NodeLabels | None = None,
+    *,
     labels: Sequence[str] | NodeLabels | None = None,
 ) -> Substrate:
     """Build a :class:`~pyphi.substrate.Substrate` from per-node specifications.
@@ -448,8 +450,11 @@ def create_substrate(
         - ``"inputs"`` (tuple[int]): the unit's input indices;
         - ``"params"`` (dict): mechanism parameters (e.g. ``input_weights``,
           ``determinism``, ``threshold``, ``weight_scale_mapping``).
-    labels : Sequence[str] or NodeLabels, optional
+    node_labels : Sequence[str] or NodeLabels, optional
         Node labels. Defaults to ``A, B, C, ...``.
+    labels : Sequence[str] or NodeLabels, optional
+        Alias for ``node_labels`` (retained for compatibility). Cannot be
+        combined with ``node_labels``.
 
     Returns
     -------
@@ -508,19 +513,22 @@ def create_substrate(
             cm[j, j] = 1
         functions.append(_node_function(spec))
 
-    if labels is None:
-        labels = _default_labels(n)
-    elif not isinstance(labels, NodeLabels):
-        labels = NodeLabels(tuple(labels), range(n))
+    if node_labels is not None and labels is not None:
+        raise TypeError("pass node_labels, not both node_labels and labels")
+    resolved_labels = node_labels if node_labels is not None else labels
+    if resolved_labels is None:
+        resolved_labels = _default_labels(n)
+    elif not isinstance(resolved_labels, NodeLabels):
+        resolved_labels = NodeLabels(tuple(resolved_labels), range(n))
     # The matrix handed to the unit functions carries a weight of 1 on every
     # connection. Only a weighted mechanism without ``input_weights`` reads it.
     weight_matrix = cm.astype(float)
     is_sparse = any(int(cm[:, j].sum()) < n for j in range(n))
     if is_sparse and all(_spec_uses_only_builtins(spec) for spec in specs):
         factored = _build_factored_tpm(functions, weight_matrix, cm, {})
-        return Substrate.from_factored(factored, cm=cm, node_labels=labels)
+        return Substrate.from_factored(factored, cm=cm, node_labels=resolved_labels)
     tpm = build_tpm(functions, weight_matrix)
-    return Substrate(tpm, cm=cm, node_labels=labels)
+    return Substrate(tpm, cm=cm, node_labels=resolved_labels)
 
 
 def random_substrate(

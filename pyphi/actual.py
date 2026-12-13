@@ -556,6 +556,11 @@ class Transition(Serializable):
     def __len__(self) -> int:
         return len(self.node_indices)
 
+    @property
+    def size(self) -> int:
+        """int: Number of units in this transition."""
+        return len(self.node_indices)
+
     def __bool__(self) -> bool:
         return len(self) > 0
 
@@ -667,6 +672,20 @@ class Transition(Serializable):
             ``mechanism`` is not a subset of the mechanism indices, for the
             given direction.
         """
+        if type(mechanism) is not tuple:
+            mechanism = self._coerce_units(mechanism)
+        else:
+            for _n in mechanism:
+                if type(_n) is not int:
+                    mechanism = self._coerce_units(mechanism)
+                    break
+        if type(purview) is not tuple:
+            purview = self._coerce_units(purview)
+        else:
+            for _n in purview:
+                if type(_n) is not int:
+                    purview = self._coerce_units(purview)
+                    break
         system = self.system[direction]
         node_labels = system.node_labels
 
@@ -703,14 +722,21 @@ class Transition(Serializable):
             The temporal direction (CAUSE or EFFECT).
         repertoire : numpy.ndarray
             The repertoire array to index into.
-        purview : tuple[int]
-            The purview nodes.
+        purview : tuple[int | str]
+            The purview nodes, as indices or labels.
 
         Returns
         -------
         float
             A single probability.
         """
+        if type(purview) is not tuple:
+            purview = self._coerce_units(purview)
+        else:
+            for _n in purview:
+                if type(_n) is not int:
+                    purview = self._coerce_units(purview)
+                    break
         purview_state = self.purview_state(direction)
         system = self.system[direction]
 
@@ -732,6 +758,8 @@ class Transition(Serializable):
         """Probability that the purview is in its current state given the
         state of the mechanism.
         """
+        if type(purview) is not tuple:
+            purview = self._coerce_units(purview)
         repertoire = self.repertoire(direction, mechanism, purview)
 
         return self.state_probability(direction, repertoire, purview)
@@ -776,6 +804,10 @@ class Transition(Serializable):
         # Use the pointwise mutual information
         from pyphi.formalism.actual_causation.compute import probability_distance
 
+        if type(mechanism) is not tuple:
+            mechanism = self._coerce_units(mechanism)
+        if type(purview) is not tuple:
+            purview = self._coerce_units(purview)
         return probability_distance(
             self.probability(direction, mechanism, purview),
             self.unconstrained_probability(direction, purview),
@@ -846,6 +878,15 @@ class Transition(Serializable):
                 "expected a sequence of node indices or labels, such as (0, 1) "
                 "or ('A', 'B'); got None"
             )
+        if type(nodes) is tuple:
+            prev = -1
+            size = self.substrate.size
+            for n in nodes:
+                if type(n) is not int or n <= prev or n >= size:
+                    break
+                prev = n
+            else:
+                return nodes
         return self.substrate.node_labels.coerce_to_indices(nodes)
 
     # MIP methods

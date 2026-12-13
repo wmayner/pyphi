@@ -502,6 +502,16 @@ class SystemIrreducibilityAnalysis(
         """Whether φ_s > 0."""
         return numerics.is_positive(self.phi)
 
+    __iter__ = None  # non-iterable: supports Direction lookup via __getitem__
+
+    def __getitem__(self, direction: Direction) -> Any:
+        """Return the cause or effect repertoire analysis for ``direction``."""
+        if direction is Direction.CAUSE:
+            return self.cause
+        if direction is Direction.EFFECT:
+            return self.effect
+        raise KeyError(f"Invalid direction: {direction!r}")
+
     def __hash__(self) -> int:
         return hash(
             (

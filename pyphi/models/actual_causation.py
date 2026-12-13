@@ -4,8 +4,11 @@
 from __future__ import annotations
 
 from collections import namedtuple
+from collections.abc import Iterable
 from collections.abc import Sequence
 from typing import Any
+
+import numpy as np
 
 from pyphi import numerics
 from pyphi.direction import Direction
@@ -174,6 +177,18 @@ class AcRepertoireIrreducibilityAnalysis(
         """Alias for α for PyPhi utility functions."""
         return self.alpha
 
+    @property
+    def mechanism_label(self) -> str:
+        """str: Formatted node labels of this analysis's mechanism."""
+        return fmt.fmt_nodes(self.mechanism, node_labels=self.node_labels)
+
+    @property
+    def purview_label(self) -> str:
+        """str: Formatted node labels of this analysis's purview."""
+        if self.purview is None:
+            return fmt.EMPTY_SET
+        return fmt.fmt_nodes(self.purview, node_labels=self.node_labels)
+
     def explain(self) -> Explanation:
         """A typed account of why this actual cause/effect link's α came
         out as it did."""
@@ -195,6 +210,29 @@ class AcRepertoireIrreducibilityAnalysis(
             subject=f"α = {format_value(self.alpha)}",
             level="mechanism",
             findings=tuple(findings),
+        )
+
+    def diff(self, other: object) -> ResultDiff:
+        """Structured delta from this analysis to ``other`` (``a.diff(b)``)."""
+        if not isinstance(other, AcRepertoireIrreducibilityAnalysis):
+            raise TypeError(
+                f"cannot diff {type(self).__name__} against {type(other).__name__}"
+            )
+        common = _diff_common(self, other)
+        changes = []
+        if self.purview != other.purview:
+            changes.append(
+                Change("purview_changed", self.mechanism, self.purview, other.purview)
+            )
+        return ResultDiff(
+            subject=f"Δα = {format_value(common['delta_phi'])}",
+            level="mechanism",
+            delta_phi=common["delta_phi"],
+            mip_changed=common["mip_changed"],
+            changes=tuple(changes),
+            config_diff=common["config_diff"],
+            substrate_note=common["substrate_note"],
+            delta_phi_label="Δα",
         )
 
     def __hash__(self) -> int:
@@ -306,15 +344,25 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
 
     @property
     def mechanism(self):
-        """list[int]: The mechanism for which the action is evaluated."""
+        """tuple[int, ...]: The mechanism for which the action is evaluated."""
         return self._ria.mechanism
 
     @property
+    def mechanism_label(self) -> str:
+        """str: Formatted node labels of this causal link's mechanism."""
+        return self._ria.mechanism_label
+
+    @property
     def purview(self):
-        """list[int]: The purview over which this mechanism's α is
+        """tuple[int, ...]: The purview over which this mechanism's α is
         maximal.
         """
         return self._ria.purview
+
+    @property
+    def purview_label(self) -> str:
+        """str: Formatted node labels of this causal link's purview."""
+        return self._ria.purview_label
 
     def _pandas_record(self):
         labels = self.node_labels
@@ -366,6 +414,13 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
         """A typed account of why this causal link's α came out as it
         did, delegated to the underlying AcRIA."""
         return self._ria.explain()
+
+    def diff(self, other: object) -> ResultDiff:
+        """Structured delta from this causal link to ``other`` (``a.diff(b)``),
+        delegated to the underlying :class:`AcRepertoireIrreducibilityAnalysis`.
+        """
+        other_ria = other.ria if isinstance(other, CausalLink) else other
+        return self._ria.diff(other_ria)
 
     @property
     def node_labels(self):
@@ -445,6 +500,9 @@ class Account(Displayable, Sequence, ToPandasMixin, Serializable):
 
     def __init__(self, causal_links):
         self.causal_links = tuple(causal_links)
+        self._by_key_cache: (
+            dict[tuple[Direction, tuple[int, ...]], CausalLink] | None
+        ) = None
 
     def _to_pandas(self):
         rows = [link._pandas_record() for link in self]
@@ -452,14 +510,103 @@ class Account(Displayable, Sequence, ToPandasMixin, Serializable):
             rows, columns=["alpha", "direction", "mechanism", "purview"]
         )
 
+    def _unit_labels(self) -> Any:
+        if self.causal_links:
+            return getattr(self.causal_links[0], "node_labels", None)
+        return None
+
+    def _mechanism_indices(
+        self, mechanism: Any, *, container_name: str
+    ) -> tuple[int, ...]:
+        from ._lookup import coerce_mechanism_key
+
+        return coerce_mechanism_key(
+            mechanism,
+            self._unit_labels(),
+            container_name=container_name,
+            empty_reason="it has no causal links",
+            has_items=bool(self.causal_links),
+        )
+
+    def _by_key(self) -> dict[tuple[Direction, tuple[int, ...]], CausalLink]:
+        if self._by_key_cache is None:
+            self._by_key_cache = {
+                (link.direction, tuple(link.mechanism)): link
+                for link in self.causal_links
+            }
+        return self._by_key_cache
+
+    def _is_directed_key(self, key: Any) -> bool:
+        return isinstance(key, tuple) and len(key) == 2 and isinstance(key[0], Direction)
+
     def __len__(self):
         return len(self.causal_links)
 
     def __iter__(self):
         return iter(self.causal_links)
 
-    def __getitem__(self, i):
-        return self.causal_links[i]
+    def __getitem__(self, i: Any) -> Any:
+        if isinstance(i, slice):
+            return self.__class__(self.causal_links[i])
+        if isinstance(i, (int, np.integer)) and not isinstance(i, bool):
+            return self.causal_links[i]
+        if isinstance(i, tuple) and self._is_directed_key(i):
+            direction, mech = i
+            from ._lookup import format_missing_mechanism
+
+            try:
+                indices = self._mechanism_indices(mech, container_name="account")
+            except ValueError as error:
+                raise KeyError(
+                    format_missing_mechanism(
+                        mech,
+                        self._unit_labels(),
+                        container_name="account",
+                        absent_reason=f"it has no {direction} causal link",
+                        error=error,
+                    )
+                ) from None
+            try:
+                return self._by_key()[(direction, indices)]
+            except KeyError:
+                raise KeyError(
+                    format_missing_mechanism(
+                        indices,
+                        self._unit_labels(),
+                        container_name="account",
+                        absent_reason=f"it has no {direction} causal link",
+                    )
+                ) from None
+        raise TypeError(
+            "Account indices must be an int, slice, or (Direction, mechanism) "
+            f"pair; got {i!r}"
+        )
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        """Return the causal link for ``(direction, mechanism)``, or ``default``."""
+        if not self._is_directed_key(key):
+            raise TypeError(
+                "Account.get() expects a (Direction, mechanism) pair, such as "
+                f"(Direction.CAUSE, 'A'); got {key!r}"
+            )
+        direction, mech = key
+        try:
+            indices = self._mechanism_indices(mech, container_name="account")
+        except ValueError:
+            return default
+        return self._by_key().get((direction, indices), default)
+
+    def __contains__(self, item: object) -> bool:
+        if isinstance(item, CausalLink):
+            return item in self.causal_links
+        if self._is_directed_key(item):
+            direction, mech = item  # type: ignore[misc]
+            try:
+                indices = self._mechanism_indices(mech, container_name="account")
+            except (TypeError, ValueError):
+                return False
+            return (direction, indices) in self._by_key()
+        return item in self.causal_links
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Account):
@@ -591,7 +738,80 @@ class Account(Displayable, Sequence, ToPandasMixin, Serializable):
 class DirectedAccount(Account):
     """The set of :class:`CausalLink` instances with α > 0 for one direction
     of a transition.
+
+    Supports positional indexing, slicing, and mechanism lookup by unit
+    labels or indices (``account["A"]``, ``account["A", "B"]``,
+    ``account[(0, 1)]``, ``account.get("A")``, ``"A" in account``), matching
+    :class:`~pyphi.models.distinctions.Distinctions`.
     """
+
+    def __init__(self, causal_links):
+        super().__init__(causal_links)
+        self._by_mechanism_cache: dict[tuple[int, ...], CausalLink] | None = None
+
+    def _by_mechanism(self) -> dict[tuple[int, ...], CausalLink]:
+        if self._by_mechanism_cache is None:
+            self._by_mechanism_cache = {
+                tuple(link.mechanism): link for link in self.causal_links
+            }
+        return self._by_mechanism_cache
+
+    def __getitem__(self, i: Any) -> Any:
+        if isinstance(i, slice):
+            return self.__class__(self.causal_links[i])
+        if isinstance(i, (int, np.integer)) and not isinstance(i, bool):
+            return self.causal_links[i]
+        if self._is_directed_key(i):
+            return super().__getitem__(i)
+        from ._lookup import format_missing_mechanism
+
+        try:
+            indices = self._mechanism_indices(i, container_name="directed account")
+        except ValueError as error:
+            raise KeyError(
+                format_missing_mechanism(
+                    i,
+                    self._unit_labels(),
+                    container_name="directed account",
+                    absent_reason="it has no causal link",
+                    error=error,
+                )
+            ) from None
+        try:
+            return self._by_mechanism()[indices]
+        except KeyError:
+            raise KeyError(
+                format_missing_mechanism(
+                    indices,
+                    self._unit_labels(),
+                    container_name="directed account",
+                    absent_reason="it has no causal link",
+                )
+            ) from None
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        """Return the causal link for ``key``, or ``default``.
+
+        Accepts unit labels, unit indices, or a ``(Direction, mechanism)`` pair.
+        """
+        if self._is_directed_key(key):
+            return super().get(key, default)
+        try:
+            indices = self._mechanism_indices(key, container_name="directed account")
+        except ValueError:
+            return default
+        return self._by_mechanism().get(indices, default)
+
+    def __contains__(self, item: object) -> bool:
+        if isinstance(item, CausalLink) or not isinstance(item, (str, Iterable)):
+            return item in self.causal_links
+        if self._is_directed_key(item):
+            return super().__contains__(item)
+        try:
+            indices = self._mechanism_indices(item, container_name="directed account")
+        except (TypeError, ValueError):
+            return False
+        return indices in self._by_mechanism()
 
 
 # TODO(slipperyhank): Check if we do the same, i.e. take the bigger system, or

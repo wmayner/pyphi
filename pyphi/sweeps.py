@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable
+from collections.abc import Iterator
 from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import product
@@ -26,6 +27,7 @@ from pyphi import utils
 from pyphi.analysis import _normalize_compute
 from pyphi.analysis import _run_compute
 from pyphi.analysis import _structure_record
+from pyphi.analysis import _validate_scope
 from pyphi.conf import config
 from pyphi.conf import fallback
 from pyphi.conf import presets
@@ -93,6 +95,15 @@ class SweepResult(Displayable, Serializable):
 
     def to_pandas(self) -> pd.DataFrame:
         return self.df.copy()
+
+    def __len__(self) -> int:
+        return len(self.results)
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self.results)
+
+    def __getitem__(self, index: Any) -> Any:
+        return self.results[index]
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         df = self.df
@@ -300,7 +311,12 @@ def _enumerate_cells(
 
 
 def _run_cell(
-    cell: tuple[Any, Any, Any], *, substrates: dict, compute: Any, skip: bool
+    cell: tuple[Any, Any, Any],
+    *,
+    substrates: dict,
+    compute: Any,
+    skip: bool,
+    scope: Any = None,
 ) -> Any:
     """Build the system for one (label, subset, state) cell and run its computation.
 
@@ -312,7 +328,7 @@ def _run_cell(
     label, subset, state = cell
     try:
         system = System.from_indices(substrates[label], state, subset=subset)
-        return _run_compute(system, compute)
+        return _run_compute(system, compute, scope=scope)
     except _UNREACHABLE:
         if skip:
             return _Skipped(cell)
@@ -424,6 +440,8 @@ def _run_cells_sequential(
     compute: Any,
     skip: bool,
     progress: Any = None,
+    *,
+    scope: Any = None,
 ) -> list[Any]:
     resolved_progress = (
         config.infrastructure.progress_bars if progress is None else progress
@@ -435,7 +453,7 @@ def _run_cells_sequential(
         progress_bars=resolved_progress,
     ):
         results = [
-            _run_cell(c, substrates=substrates, compute=compute, skip=skip)
+            _run_cell(c, substrates=substrates, compute=compute, skip=skip, scope=scope)
             for c in cells
         ]
     return results
@@ -448,6 +466,8 @@ def _run_cells_parallel(
     compute: Any,
     skip: bool,
     progress: Any,
+    *,
+    scope: Any = None,
 ) -> list[Any]:
     from functools import partial
 
@@ -456,7 +476,9 @@ def _run_cells_parallel(
     show = config.infrastructure.progress_bars if progress is None else progress
     # partial binds the per-cell args into a picklable callable (a module-level
     # function + picklable args) for the process backend.
-    cell_fn = partial(_run_cell, substrates=substrates, compute=compute, skip=skip)
+    cell_fn = partial(
+        _run_cell, substrates=substrates, compute=compute, skip=skip, scope=scope
+    )
     results: list[Any] = []
     # Install the formalism and disable inner parallelism in the worker config
     # snapshot the process backend captures; the outer map_reduce parallelizes
@@ -499,6 +521,7 @@ def sweep(
     subsets: Any = "full",
     formalisms: Any = None,
     compute: Any = "sia",
+    scope: Any = None,
     on_unreachable: str | None = None,
     parallel: bool | None = None,
     progress: bool | None = None,
@@ -543,6 +566,10 @@ def sweep(
         value is stored in ``results``; the table gets a ``value`` column
         when it is a scalar, or the columns of its ``to_pandas()`` when that
         is one row.
+    scope : CESScope or None, optional
+        Restrict which mechanisms and purviews are evaluated for ``compute``
+        in ``(None, "full", "ces", "distinctions")``, as in :func:`analyze`.
+        Incompatible with ``compute="sia"`` or a callable ``compute``.
     on_unreachable : {"skip", "raise"} or None, optional
         How to handle dynamically unreachable cells. ``None`` (the default)
         skips unreachable cells when an axis is enumerated via ``"all"`` and
@@ -586,6 +613,7 @@ def sweep(
     so the count and the sum are upper bounds on the structure's.
     """
     compute = _normalize_compute(compute)
+    _validate_scope(scope, compute)
     on_unreachable_mode = check_on_unreachable(on_unreachable, allow_none=True)
     progress = check_progress_flag(progress)
     parallel_flag = check_parallel_flag(parallel)
@@ -612,11 +640,23 @@ def sweep(
         ]
         if use_parallel:
             results = _run_cells_parallel(
-                substrate_map, formalism, cells, compute, skip_uncomputable, progress
+                substrate_map,
+                formalism,
+                cells,
+                compute,
+                skip_uncomputable,
+                progress,
+                scope=scope,
             )
         else:
             results = _run_cells_sequential(
-                substrate_map, formalism, cells, compute, skip_uncomputable, progress
+                substrate_map,
+                formalism,
+                cells,
+                compute,
+                skip_uncomputable,
+                progress,
+                scope=scope,
             )
         # The ambient sentinel executes with no preset applied but is
         # reported under the active version name in the results table.

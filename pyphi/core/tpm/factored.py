@@ -722,6 +722,9 @@ class FactoredTPM(Displayable, ToPandasMixin):
     def n_nodes(self) -> int:
         return len(self._compact)
 
+    def __len__(self) -> int:
+        return len(self._compact)
+
     def parents(self, i: int) -> tuple[int, ...]:
         """The units that unit ``i``'s factor is stored over, ascending.
 
@@ -1057,27 +1060,16 @@ class FactoredTPM(Displayable, ToPandasMixin):
         return tuple(range(self.n_nodes))
 
     def _checked_unit(self, unit: Any) -> int:
-        """A unit index as an ``int``, checked to be in range."""
-        index = int(unit)
-        if index != unit or not 0 <= index < self.n_nodes:
-            raise IndexError(
-                f"unit {unit!r} is out of range for a TPM of {self.n_nodes} units"
-            )
-        return index
+        """A unit index or label resolved to an ``int`` in range."""
+        from ._node_ops import resolve_unit_index
 
-    def _checked_fixed(self, fixed: Mapping[int, int]) -> dict[int, int]:
+        return resolve_unit_index(unit, self.n_nodes, self._node_labels)
+
+    def _checked_fixed(self, fixed: Any) -> dict[int, int]:
         """A conditioning map with its units and states checked to be in range."""
-        checked: dict[int, int] = {}
-        for unit, value in fixed.items():
-            index = self._checked_unit(unit)
-            state = int(value)
-            if state != value or not 0 <= state < self._alphabet_sizes[index]:
-                raise IndexError(
-                    f"state {value!r} is out of range for unit {index}, which "
-                    f"has {self._alphabet_sizes[index]} states"
-                )
-            checked[index] = state
-        return checked
+        from ._node_ops import resolve_fixed_map
+
+        return resolve_fixed_map(fixed, self._alphabet_sizes, self._node_labels)
 
     def _conditioned(
         self, i: int, fixed: Mapping[int, int]
@@ -1087,13 +1079,15 @@ class FactoredTPM(Displayable, ToPandasMixin):
         table = self._compact[i][tuple(fixed.get(p, slice(None)) for p in unit_parents)]
         return table, tuple(p for p in unit_parents if p not in fixed)
 
-    def condition(self, fixed: Mapping[int, int]) -> FactoredTPM:
+    def condition(
+        self, fixed: Mapping[int, int] | Mapping[str, int] | Mapping[int | str, int]
+    ) -> FactoredTPM:
         """The TPM with some input units held in given states.
 
         Parameters
         ----------
-        fixed : Mapping[int, int]
-            Unit index → the state it is held in.
+        fixed : Mapping[int | str, int]
+            Unit index or label → the state it is held in.
 
         Returns
         -------
@@ -1106,6 +1100,8 @@ class FactoredTPM(Displayable, ToPandasMixin):
         ------
         IndexError
             If a unit or one of the states is out of range.
+        ValueError
+            If a unit label is unknown or the TPM has no ``node_labels``.
         """
         checked = self._checked_fixed(fixed)
         conditioned = [self._conditioned(i, checked) for i in range(self.n_nodes)]
@@ -1114,7 +1110,11 @@ class FactoredTPM(Displayable, ToPandasMixin):
             [unit_parents for _, unit_parents in conditioned],
         )
 
-    def condition_factor(self, i: int, fixed: Mapping[int, int]) -> NDArray[np.float64]:
+    def condition_factor(
+        self,
+        i: int,
+        fixed: Mapping[int, int] | Mapping[str, int] | Mapping[int | str, int],
+    ) -> NDArray[np.float64]:
         """Unit ``i``'s factor at fixed input states, in the full-rank layout.
 
         The axes of the fixed units have size 1, as in
@@ -1127,7 +1127,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         self._full_shape(i)  # raises when the full-rank layout does not exist
         return table.reshape((*shape, self._alphabet_sizes[i]))
 
-    def marginalize_out(self, units: Iterable[int]) -> FactoredTPM:
+    def marginalize_out(self, units: Iterable[int | str]) -> FactoredTPM:
         """The TPM with some input units causally marginalized.
 
         Each factor is averaged over the states of the given input units,
@@ -1136,8 +1136,8 @@ class FactoredTPM(Displayable, ToPandasMixin):
 
         Parameters
         ----------
-        units : Iterable[int]
-            The input units to marginalize out.
+        units : Iterable[int | str]
+            The input units (indices or labels) to marginalize out.
 
         Returns
         -------
@@ -1149,6 +1149,8 @@ class FactoredTPM(Displayable, ToPandasMixin):
         ------
         IndexError
             If a unit is out of range.
+        ValueError
+            If a unit label is unknown or the TPM has no ``node_labels``.
 
         Notes
         -----

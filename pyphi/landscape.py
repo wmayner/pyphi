@@ -87,6 +87,7 @@ import re
 import warnings
 from collections.abc import Callable
 from collections.abc import Iterable
+from collections.abc import Iterator
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -590,6 +591,21 @@ class LandscapeSection(Displayable, Serializable):
 
     def to_pandas(self) -> pd.DataFrame:
         return self.df.copy()
+
+    @property
+    def results(self) -> list[Any]:
+        """Alias for :attr:`sias`, matching :attr:`SweepResult.results` and
+        :attr:`TrajectoryAnalysis.results`."""
+        return self.sias
+
+    def __len__(self) -> int:
+        return len(self.sias)
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self.sias)
+
+    def __getitem__(self, index: Any) -> Any:
+        return self.sias[index]
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         df = self.df

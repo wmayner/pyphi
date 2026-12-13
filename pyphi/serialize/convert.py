@@ -35,6 +35,10 @@ def to_schema(obj: Any) -> Any:
         # it), so it needs no schema Struct.
         if type(obj) is float:
             return obj
+        from pyphi.models.ces import StructureView
+
+        if isinstance(obj, StructureView):
+            raise NotImplementedError(obj._not_serializable_message())
         raise TypeError(f"No serializer registered for {type(obj).__name__}")
     return encode(obj)
 

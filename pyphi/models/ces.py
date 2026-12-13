@@ -37,8 +37,6 @@ from dataclasses import field
 from typing import TYPE_CHECKING
 from typing import Any
 
-import numpy as np
-
 from pyphi import numerics
 from pyphi.display import FULL
 from pyphi.display import PROVENANCE
@@ -200,8 +198,8 @@ class CauseEffectStructure(
     def _unit_labels(self) -> Any:
         """The node labels of the structure's units, or ``None``."""
         labels = getattr(self.sia, "node_labels", None)
-        if labels is None and len(self.distinctions):
-            labels = getattr(self.distinctions[0], "node_labels", None)
+        if labels is None:
+            labels = self.distinctions._unit_labels()
         return labels
 
     def _mechanism_indices(self, mechanism: Any) -> tuple[int, ...]:
@@ -220,31 +218,14 @@ class CauseEffectStructure(
             If it names an unknown unit, or names a unit by label when the
             structure has no node labels.
         """
-        if isinstance(mechanism, str):
-            mechanism = (mechanism,)
-        elif isinstance(mechanism, (int, np.integer)) or not isinstance(
-            mechanism, Iterable
-        ):
-            raise TypeError(
-                f"a mechanism is a unit label or a sequence of unit labels or "
-                f"indices, such as 'A', ('A', 'B') or (0, 1); got {mechanism!r}"
-            )
-        units = tuple(mechanism)
-        labels = self._unit_labels()
-        if labels is not None:
-            return tuple(labels.coerce_to_indices(units))
-        if not all(
-            isinstance(unit, (int, np.integer)) and not isinstance(unit, bool)
-            for unit in units
-        ):
-            raise ValueError(
-                f"this cause-effect structure has no node labels; give the "
-                f"mechanism as unit indices, not {units!r}"
-            )
-        return tuple(sorted(int(unit) for unit in units))
+        return self.distinctions._mechanism_indices(
+            mechanism,
+            unit_labels=self._unit_labels(),
+            container_name="cause-effect structure",
+        )
 
     def _by_mechanism(self) -> dict[tuple[int, ...], Distinction]:
-        return {tuple(d.mechanism): d for d in self.distinctions}
+        return self.distinctions._by_mechanism()
 
     def __len__(self) -> int:
         return len(self.distinctions)
@@ -253,16 +234,11 @@ class CauseEffectStructure(
         return iter(self.distinctions)
 
     def __getitem__(self, key: Any) -> Any:
-        if isinstance(key, (slice, int, np.integer)) and not isinstance(key, bool):
-            return self.distinctions[key]
-        try:
-            mechanism = self._mechanism_indices(key)
-        except ValueError as error:
-            raise KeyError(self._not_a_member(key, error)) from None
-        try:
-            return self._by_mechanism()[mechanism]
-        except KeyError:
-            raise KeyError(self._not_a_member(mechanism)) from None
+        return self.distinctions._lookup(
+            key,
+            unit_labels=self._unit_labels(),
+            container_name="cause-effect structure",
+        )
 
     def get(self, mechanism: Any, default: Any = None) -> Any:
         """Return the distinction specified by ``mechanism``, or ``default``.
@@ -280,20 +256,19 @@ class CauseEffectStructure(
         Distinction or Any
             The distinction, or ``default``.
         """
-        try:
-            return self._by_mechanism().get(self._mechanism_indices(mechanism), default)
-        except ValueError:
-            return default
+        return self.distinctions._get_mechanism(
+            mechanism,
+            default,
+            unit_labels=self._unit_labels(),
+            container_name="cause-effect structure",
+        )
 
     def __contains__(self, item: object) -> bool:
-        from .distinction import Distinction
-
-        if isinstance(item, Distinction):
-            return item in self.distinctions
-        try:
-            return self._mechanism_indices(item) in self._by_mechanism()
-        except (TypeError, ValueError):
-            return False
+        return self.distinctions._contains_item(
+            item,
+            unit_labels=self._unit_labels(),
+            container_name="cause-effect structure",
+        )
 
     def _not_a_member(self, mechanism: Any, error: ValueError | None = None) -> str:
         """The message for a mechanism that has no distinction here.
@@ -301,15 +276,11 @@ class CauseEffectStructure(
         ``mechanism`` is a sorted index tuple, or, with ``error``, the
         argument whose units could not be resolved.
         """
-        if error is not None:
-            return f"mechanism {mechanism!r} not in this cause-effect structure: {error}"
-        labels = self._unit_labels()
-        shown = str(mechanism)
-        if labels is not None:
-            shown += " (" + ", ".join(labels.coerce_to_labels(mechanism)) + ")"
-        return (
-            f"mechanism {shown} not in this cause-effect structure: it specifies "
-            f"no distinction"
+        return self.distinctions._not_a_member(
+            mechanism,
+            error,
+            unit_labels=self._unit_labels(),
+            container_name="cause-effect structure",
         )
 
     def plot(self, **kwargs: Any) -> Any:
@@ -869,13 +840,16 @@ class StructureView(CauseEffectStructure):
 
     parent: CauseEffectStructure = field(kw_only=True)
 
-    def save(self, target: Any, **kwargs: Any) -> None:
-        """Views have no serialized form; save the parent structure."""
-        raise NotImplementedError(
+    def _not_serializable_message(self) -> str:
+        return (
             f"{type(self).__name__} is a view into its parent structure and "
             f"has no serialized form; save the parent CauseEffectStructure "
             f"instead"
         )
+
+    def save(self, target: Any, **kwargs: Any) -> None:
+        """Views have no serialized form; save the parent structure."""
+        raise NotImplementedError(self._not_serializable_message())
 
 
 @dataclass(frozen=True, eq=False, repr=False)
@@ -901,13 +875,32 @@ class PhiFold(StructureView):
     fold was taken from, available as ``parent``. A fold is not a self-contained
     cause-effect structure — its relations may reference distinctions outside
     ``distinctions`` — so it is not accepted by ``plot_ces``/``project_ces``;
-    use ``highlight_phi_fold`` to visualize it.
+    use :meth:`plot` or :func:`~pyphi.visualize.highlight_phi_fold` to
+    visualize it against its parent structure.
     """
 
     @property
     def relation_closed(self) -> bool:
         """False: incident relations may reference non-seed distinctions."""
         return False
+
+    def plot(self, **kwargs: Any) -> Any:
+        """Plot this Φ-fold against its parent structure with
+        :func:`pyphi.visualize.highlight_phi_fold`.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Passed to :func:`pyphi.visualize.highlight_phi_fold`.
+
+        Returns
+        -------
+        Any
+            The figure that :func:`pyphi.visualize.highlight_phi_fold` returns.
+        """
+        from pyphi.visualize import highlight_phi_fold
+
+        return highlight_phi_fold(self, **kwargs)
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__

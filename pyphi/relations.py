@@ -1027,6 +1027,11 @@ class NullRelations(Relations):
     def __len__(self):
         return 0
 
+    @property
+    def self_relations(self) -> tuple:
+        """Empty tuple: IIT 3.0 defines no relations."""
+        return ()
+
     # NullRelations carries no state (it is always empty), so all instances
     # are interchangeable: value equality, constant hash.
     def __eq__(self, other: object) -> bool:
@@ -1049,6 +1054,16 @@ class ConcreteRelations(frozenset, Relations):
 
     def _num_relations(self):
         return len(self)
+
+    @property
+    def self_relations(self) -> tuple:
+        """Tuple of degree-1 (self) relations in this set, ordered by mechanism."""
+        return tuple(
+            sorted(
+                (relation for relation in self if len(relation) == 1),
+                key=lambda r: tuple(next(iter(r)).mechanism),
+            )
+        )
 
     def filter(self, predicate) -> ConcreteRelations:
         """Return relations satisfying ``predicate``."""

@@ -97,9 +97,9 @@ class TriggeredTPM:
         Sums out the system units not in ``mechanism``. Requires ``mechanism``
         to be a subset of ``system_indices`` (without duplicates) and ``state``
         to match its length; the (mechanism, state) pairs may be given in any
-        order.
+        order. Unit labels are accepted alongside integer indices.
         """
-        mechanism = tuple(mechanism)
+        mechanism = _coerce_ordered_indices(self.node_labels, "mechanism", mechanism)
         if len(set(mechanism)) != len(mechanism):
             raise ValueError(f"duplicate units in mechanism {mechanism}")
         if not set(mechanism) <= set(self.system_indices):
@@ -157,6 +157,27 @@ def _full_state(sensory_indices, system_indices, x, s_sys, n):
     for i, si in zip(system_indices, s_sys, strict=True):
         full[i] = si
     return tuple(full)
+
+
+def _coerce_ordered_indices(node_labels, name: str, indices) -> tuple[int, ...]:
+    """Resolve unit labels or indices to an integer tuple, preserving order."""
+    if isinstance(indices, str):
+        raise TypeError(
+            f"{name} must be a sequence of unit indices or labels, such as "
+            f"(0, 1) or ('A', 'B'); got {indices!r}"
+        )
+    resolved: list[int] = []
+    for item in indices:
+        if isinstance(item, str):
+            try:
+                resolved.append(int(node_labels.label2index(item)))
+            except (KeyError, ValueError):
+                raise ValueError(
+                    f"{name} {tuple(indices)!r} contains unknown unit label {item!r}"
+                ) from None
+        else:
+            resolved.append(int(item))
+    return tuple(resolved)
 
 
 def _validate_sorted_indices(name: str, indices) -> None:
@@ -340,6 +361,12 @@ def build_triggered_tpm(
     one row per pair of stimulus and system state; the joint TPM of the
     substrate is never built.
     """
+    sensory_indices = _coerce_ordered_indices(
+        substrate.node_labels, "sensory_indices", sensory_indices
+    )
+    system_indices = _coerce_ordered_indices(
+        substrate.node_labels, "system_indices", system_indices
+    )
     _validate_sorted_indices("sensory_indices", sensory_indices)
     _validate_sorted_indices("system_indices", system_indices)
     _validate_sensory_interface(substrate, sensory_indices, system_indices)

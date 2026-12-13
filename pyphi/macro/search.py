@@ -1465,6 +1465,15 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
             node_indices=(),
         )
 
+    def __len__(self) -> int:
+        return len(self.complexes)
+
+    def __iter__(self):
+        return iter(self.complexes)
+
+    def __getitem__(self, index: Any) -> Any:
+        return self.complexes[index]
+
     def _to_pandas(self):
         """One row per complex: its micro footprint, each unit's micro
         constituents and micro grain, and the complex's own record."""

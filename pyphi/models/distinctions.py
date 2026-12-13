@@ -41,6 +41,8 @@ from collections.abc import Sequence
 from itertools import chain
 from typing import Any
 
+import numpy as np
+
 from pyphi import utils
 from pyphi.conf import fallback
 from pyphi.direction import Direction
@@ -124,6 +126,9 @@ def distinction_table_row(d: Any) -> tuple[Any, ...]:
     )
 
 
+_UNSET: Any = object()
+
+
 class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializable):
     """Base class for a collection of distinctions.
 
@@ -141,6 +146,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         self._specifiers = None
         self._purview_inclusion_by_order = defaultdict(defaultdict_set)
         self._sum_phi = None
+        self._by_mechanism_cache: dict[tuple[int, ...], Any] | None = None
 
     def __len__(self):
         return len(self._distinctions)
@@ -148,10 +154,176 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
     def __iter__(self):
         return iter(self._distinctions)
 
-    def __getitem__(self, value):
-        if isinstance(value, slice):
-            return type(self)(self._distinctions[value])
-        return self._distinctions[value]
+    def _unit_labels(self) -> Any:
+        """The node labels carried by the distinctions, or ``None``."""
+        if self._distinctions:
+            return getattr(self._distinctions[0], "node_labels", None)
+        return None
+
+    def _mechanism_indices(
+        self,
+        mechanism: Any,
+        *,
+        unit_labels: Any = _UNSET,
+        container_name: str = "collection of distinctions",
+    ) -> tuple[int, ...]:
+        """Return a mechanism, given as unit labels or indices, as its sorted
+        index tuple.
+
+        A string is a single unit label. Labels and indices are converted by
+        :meth:`pyphi.labels.NodeLabels.coerce_to_indices`, the conversion
+        every unit argument in the library goes through.
+
+        Raises
+        ------
+        TypeError
+            If ``mechanism`` is not a label or a sequence of units.
+        ValueError
+            If it names an unknown unit, or names a unit by label when no
+            node labels are available.
+        """
+        from ._lookup import coerce_mechanism_key
+
+        labels = self._unit_labels() if unit_labels is _UNSET else unit_labels
+        return coerce_mechanism_key(
+            mechanism,
+            labels,
+            container_name=container_name,
+            empty_reason="it has no distinctions",
+            has_items=bool(self._distinctions),
+        )
+
+    def _by_mechanism(self) -> dict[tuple[int, ...], Any]:
+        if self._by_mechanism_cache is None:
+            self._by_mechanism_cache = {
+                tuple(d.mechanism): d for d in self._distinctions
+            }
+        return self._by_mechanism_cache
+
+    def _not_a_member(
+        self,
+        mechanism: Any,
+        error: ValueError | None = None,
+        *,
+        unit_labels: Any = _UNSET,
+        container_name: str = "collection of distinctions",
+    ) -> str:
+        """The message for a mechanism that has no distinction here.
+
+        ``mechanism`` is a sorted index tuple, or, with ``error``, the
+        argument whose units could not be resolved.
+        """
+        from ._lookup import format_missing_mechanism
+
+        labels = self._unit_labels() if unit_labels is _UNSET else unit_labels
+        return format_missing_mechanism(
+            mechanism,
+            labels,
+            container_name=container_name,
+            absent_reason="it specifies no distinction",
+            error=error,
+        )
+
+    def _lookup(
+        self,
+        key: Any,
+        *,
+        unit_labels: Any = _UNSET,
+        container_name: str = "collection of distinctions",
+    ) -> Any:
+        if isinstance(key, slice):
+            return type(self)(self._distinctions[key])
+        if isinstance(key, (int, np.integer)) and not isinstance(key, bool):
+            return self._distinctions[key]
+        try:
+            mechanism = self._mechanism_indices(
+                key, unit_labels=unit_labels, container_name=container_name
+            )
+        except ValueError as error:
+            raise KeyError(
+                self._not_a_member(
+                    key, error, unit_labels=unit_labels, container_name=container_name
+                )
+            ) from None
+        try:
+            return self._by_mechanism()[mechanism]
+        except KeyError:
+            raise KeyError(
+                self._not_a_member(
+                    mechanism, unit_labels=unit_labels, container_name=container_name
+                )
+            ) from None
+
+    def _get_mechanism(
+        self,
+        mechanism: Any,
+        default: Any = None,
+        *,
+        unit_labels: Any = _UNSET,
+        container_name: str = "collection of distinctions",
+    ) -> Any:
+        try:
+            return self._by_mechanism().get(
+                self._mechanism_indices(
+                    mechanism, unit_labels=unit_labels, container_name=container_name
+                ),
+                default,
+            )
+        except ValueError:
+            return default
+
+    def _contains_item(
+        self,
+        item: object,
+        *,
+        unit_labels: Any = _UNSET,
+        container_name: str = "collection of distinctions",
+    ) -> bool:
+        from .distinction import Distinction
+
+        if isinstance(item, Distinction) or not isinstance(item, (str, Iterable)):
+            return item in self._distinctions
+        try:
+            return (
+                self._mechanism_indices(
+                    item, unit_labels=unit_labels, container_name=container_name
+                )
+                in self._by_mechanism()
+            )
+        except (TypeError, ValueError):
+            return False
+
+    def __getitem__(self, value: Any) -> Any:
+        """Index by position, slice, or mechanism (unit labels or indices).
+
+        An integer selects by position in the collection; a slice returns a
+        new collection of the same subtype. A string or a sequence of unit
+        labels or indices (such as ``"A"``, ``("A", "B")``, or ``(0, 1)``)
+        looks up the distinction specified by that mechanism, matching
+        :class:`~pyphi.models.ces.CauseEffectStructure`.
+        """
+        return self._lookup(value)
+
+    def get(self, mechanism: Any, default: Any = None) -> Any:
+        """Return the distinction specified by ``mechanism``, or ``default``.
+
+        Parameters
+        ----------
+        mechanism : str or Sequence[str or int]
+            The mechanism, as unit labels or unit indices.
+        default : Any, optional
+            Returned when the mechanism specifies no distinction in this
+            collection, including when it names no unit of the collection.
+
+        Returns
+        -------
+        Distinction or Any
+            The distinction, or ``default``.
+        """
+        return self._get_mechanism(mechanism, default)
+
+    def __contains__(self, item: object) -> bool:
+        return self._contains_item(item)
 
     def __getattr__(self, name: str):
         # Called only when normal attribute lookup fails.
@@ -249,14 +421,9 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
     @property
     def labeled_mechanisms(self):
         """The labeled mechanism of each concept."""
-        # Get node_labels from the first concept if available
-        if (
-            self._distinctions
-            and hasattr(self._distinctions[0], "node_labels")
-            and self._distinctions[0].node_labels is not None
-        ):
-            label = self._distinctions[0].node_labels.indices2labels
-            return tuple(list(label(mechanism)) for mechanism in self.mechanisms)
+        labels = self._unit_labels()
+        if labels is not None:
+            return tuple(list(labels.indices2labels(m)) for m in self.mechanisms)
         # Fallback to numeric indices as strings
         return tuple(list(map(str, mechanism)) for mechanism in self.mechanisms)
 

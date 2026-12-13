@@ -90,3 +90,153 @@ def test_macro_system_never_equals_plain_system():
         assert plain != macro
         assert len({macro, plain}) == 2
         assert plain not in [macro]
+
+
+@pytest.fixture(scope="module")
+def basic_analysis():
+    import pyphi
+    from test.conftest import IIT_4_CONFIG
+
+    # Under IIT 4.0 (2023), basic_substrate in (0, 0, 0) specifies
+    # B=(1,), C=(2,), AB=(0, 1), ABC=(0, 1, 2).
+    with IIT_4_CONFIG, pyphi.config.override(progress_bars=False):
+        return pyphi.analyze(examples.basic_substrate(), (0, 0, 0))
+
+
+@pytest.fixture(scope="module")
+def basic_distinctions(basic_analysis):
+    return basic_analysis.distinctions
+
+
+class TestDistinctionsMechanismLookup:
+    """Mechanism lookup, ``get``, and ``in`` on ``Distinctions`` match ``CES``."""
+
+    @pytest.mark.parametrize(
+        ("key", "mechanism"),
+        [
+            ("B", (1,)),
+            (("B",), (1,)),
+            ((1,), (1,)),
+            (("A", "B"), (0, 1)),
+            ((0, 1), (0, 1)),
+            ([0, 1], (0, 1)),
+            (("A", 1), (0, 1)),
+            (("B", "A"), (0, 1)),
+            ((1, 0), (0, 1)),
+            (("C", "A", "B"), (0, 1, 2)),
+        ],
+    )
+    def test_lookup_by_mechanism_matches_ces(
+        self, basic_analysis, basic_distinctions, key, mechanism
+    ):
+        d = basic_distinctions[key]
+        assert d.mechanism == mechanism
+        assert d is basic_analysis.ces[key]
+
+    def test_lookup_multi_label_and_numpy_indices(
+        self, basic_analysis, basic_distinctions
+    ):
+        import numpy as np
+
+        assert basic_distinctions["A", "B"] is basic_analysis.ces["A", "B"]
+        assert basic_distinctions["A", "B", "C"] is basic_analysis.ces["A", "B", "C"]
+        assert basic_distinctions[(np.int64(0), np.int64(1))] is basic_analysis.ces[0, 1]
+        assert basic_distinctions[np.int64(1)] is basic_distinctions[1]
+
+    def test_positional_and_slice_preserved(self, basic_distinctions):
+        assert basic_distinctions[0].mechanism == (1,)
+        assert basic_distinctions[-1].mechanism == (0, 1, 2)
+        with pytest.raises(IndexError):
+            basic_distinctions[len(basic_distinctions)]
+        head = basic_distinctions[:2]
+        assert isinstance(head, ResolvedDistinctions)
+        assert [d.mechanism for d in head] == [(1,), (2,)]
+
+    def test_lookup_on_unresolved_distinctions(self, basic_distinctions):
+        unresolved = UnresolvedDistinctions(basic_distinctions)
+        assert unresolved["A", "B"] is basic_distinctions["A", "B"]
+        assert isinstance(unresolved[:2], UnresolvedDistinctions)
+        assert ("A", "B") in unresolved
+        assert unresolved.get("B") is basic_distinctions["B"]
+
+    @pytest.mark.parametrize(
+        ("key", "message"),
+        [
+            ("A", "specifies no distinction"),
+            ((0,), "specifies no distinction"),
+            (("B", "C"), "specifies no distinction"),
+            ("Z", "unknown node labels"),
+            (("A", "Z"), "unknown node labels"),
+            ((9,), "out of range"),
+            (("A", "A"), "more than once"),
+        ],
+    )
+    def test_absent_or_unknown_mechanism_raises_key_error(
+        self, basic_distinctions, key, message
+    ):
+        with pytest.raises(KeyError, match="collection of distinctions") as info:
+            basic_distinctions[key]
+        assert message in str(info.value)
+
+    @pytest.mark.parametrize("key", [1.5, True, None, object()])
+    def test_non_mechanism_key_raises_type_error(self, basic_distinctions, key):
+        with pytest.raises(TypeError, match="a mechanism is a unit label or a sequence"):
+            basic_distinctions[key]
+
+    def test_get(self, basic_distinctions):
+        assert basic_distinctions.get("B") is basic_distinctions["B"]
+        assert basic_distinctions.get(("A", "B")) is basic_distinctions["A", "B"]
+        assert basic_distinctions.get((0, 1, 2)) is basic_distinctions[0, 1, 2]
+        assert basic_distinctions.get("A") is None
+        assert basic_distinctions.get(("B", "C"), "missing") == "missing"
+        assert basic_distinctions.get("Z") is None
+        assert basic_distinctions.get((9,), 0) == 0
+        with pytest.raises(TypeError):
+            basic_distinctions.get(1)
+
+    def test_contains(self, basic_distinctions):
+        assert "B" in basic_distinctions
+        assert ("A", "B") in basic_distinctions
+        assert (0, 1) in basic_distinctions
+        assert ["A", "B", "C"] in basic_distinctions
+        assert "A" not in basic_distinctions
+        assert ("B", "C") not in basic_distinctions
+        assert "Z" not in basic_distinctions
+        assert (9,) not in basic_distinctions
+        assert 3 not in basic_distinctions
+        assert None not in basic_distinctions
+        assert basic_distinctions[0] in basic_distinctions
+        assert basic_distinctions["A", "B"] in basic_distinctions
+
+    def test_empty_distinctions_lookup(self):
+        empty = ResolvedDistinctions(())
+        with pytest.raises(IndexError):
+            empty[0]
+        with pytest.raises(TypeError):
+            empty[1.5]
+        with pytest.raises(TypeError):
+            empty[True]
+        with pytest.raises(KeyError, match="no distinctions"):
+            empty["A"]
+        with pytest.raises(KeyError, match="specifies no distinction"):
+            empty[(0,)]
+        assert empty.get("A") is None
+        assert empty.get((0,), "missing") == "missing"
+        assert "A" not in empty
+        assert (0,) not in empty
+
+    def test_unlabeled_distinctions_takes_indices_only(
+        self, basic_distinctions, monkeypatch
+    ):
+        from pyphi.models.distinctions import Distinctions
+
+        monkeypatch.setattr(Distinctions, "_unit_labels", lambda _self: None)
+        assert basic_distinctions[(0, 1)].mechanism == (0, 1)
+        assert basic_distinctions[(1, 0)].mechanism == (0, 1)
+        assert (0, 1) in basic_distinctions
+        assert "B" not in basic_distinctions
+        assert basic_distinctions.get("B") is None
+        with pytest.raises(KeyError, match="no node labels"):
+            basic_distinctions["B"]
+        with pytest.raises(KeyError, match=r"\(1, 2\) not in this collection"):
+            basic_distinctions[(1, 2)]

@@ -18,6 +18,8 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+FixedStates = Mapping[int, int] | Mapping[str, int] | Mapping[int | str, int]
+
 
 def marginalize_out(
     array: NDArray[np.float64], node_indices: Iterable[int]
@@ -58,6 +60,68 @@ def marginalize_out(
     for axis in indices:
         array = array.mean(axis=axis, keepdims=True)
     return array
+
+
+def resolve_unit_index(
+    unit: Any, n_nodes: int, node_labels: tuple[str, ...] | None
+) -> int:
+    """Resolve a unit index or label to an integer index in ``range(n_nodes)``.
+
+    Raises
+    ------
+    ValueError
+        If ``unit`` is a label and the TPM has no ``node_labels`` or does not
+        contain that label.
+    IndexError
+        If ``unit`` is a non-label outside ``range(n_nodes)`` (or a ``bool``).
+    """
+    if isinstance(unit, str):
+        if node_labels is None:
+            raise ValueError(
+                f"TPM has no node_labels; give unit as an integer index, not {unit!r}"
+            )
+        try:
+            return node_labels.index(unit)
+        except ValueError:
+            raise ValueError(
+                f"unknown unit label {unit!r}; available labels: {node_labels}"
+            ) from None
+    if isinstance(unit, bool):
+        raise IndexError(f"unit {unit!r} is out of range for a TPM of {n_nodes} units")
+    index = int(unit)
+    if index != unit or not 0 <= index < n_nodes:
+        raise IndexError(f"unit {unit!r} is out of range for a TPM of {n_nodes} units")
+    return index
+
+
+def resolve_fixed_map(
+    fixed: FixedStates,
+    alphabet_sizes: tuple[int, ...],
+    node_labels: tuple[str, ...] | None,
+) -> dict[int, int]:
+    """Validate and resolve a ``{unit: state}`` conditioning mapping."""
+    n_nodes = len(alphabet_sizes)
+    checked: dict[int, int] = {}
+    for unit, value in fixed.items():
+        index = resolve_unit_index(unit, n_nodes, node_labels)
+        if isinstance(value, bool):
+            raise IndexError(
+                f"state {value!r} is out of range for unit {index}, which "
+                f"has {alphabet_sizes[index]} states"
+            )
+        state = int(value)
+        if state != value or not 0 <= state < alphabet_sizes[index]:
+            raise IndexError(
+                f"state {value!r} is out of range for unit {index}, which "
+                f"has {alphabet_sizes[index]} states"
+            )
+        if index in checked and checked[index] != state:
+            raise ValueError(
+                f"conflicting fixed states for unit {index}: "
+                f"{checked[index]} and {state}"
+            )
+        checked[index] = state
+    return checked
 
 
 def condition(

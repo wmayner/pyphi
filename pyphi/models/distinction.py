@@ -236,6 +236,16 @@ class Distinction(
         validate.direction(direction)
         return None
 
+    __iter__ = None  # non-iterable: supports Direction lookup via __getitem__
+
+    def __getitem__(self, direction: Direction) -> Any:
+        """Return the cause or effect MICE for ``direction``."""
+        if direction is Direction.CAUSE:
+            return self.cause
+        if direction is Direction.EFFECT:
+            return self.effect
+        raise KeyError(f"Invalid direction: {direction!r}")
+
     @property
     def cause_purview(self):
         """tuple[int]: The cause purview."""

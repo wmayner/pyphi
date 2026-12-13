@@ -1031,14 +1031,14 @@ class System(Displayable, ToPandasMixin, Serializable):
         )
 
     def expand_cause_repertoire(
-        self, repertoire_array: Any, *, new_purview: Any | None = None
+        self, repertoire_array: Any, new_purview: Any | None = None
     ) -> Any:
         from pyphi.direction import Direction
 
         return self.expand_repertoire(Direction.CAUSE, repertoire_array, new_purview)
 
     def expand_effect_repertoire(
-        self, repertoire_array: Any, *, new_purview: Any | None = None
+        self, repertoire_array: Any, new_purview: Any | None = None
     ) -> Any:
         from pyphi.direction import Direction
 
@@ -1500,6 +1500,22 @@ class System(Displayable, ToPandasMixin, Serializable):
             self._recheck_state()
             return maybe_disk_cached(self, "sia", options, _compute)
 
+    @staticmethod
+    def _runtime_context(parallel: bool | None, progress: bool | None) -> Any:
+        import contextlib
+
+        from pyphi.conf import config as _config
+        from pyphi.conf._helpers import check_progress_flag
+        from pyphi.conf._helpers import parallel_overrides
+
+        if parallel is None and progress is None:
+            return contextlib.nullcontext()
+        resolved_progress = check_progress_flag(progress)
+        overrides: dict[str, Any] = parallel_overrides(parallel)
+        if resolved_progress is not None:
+            overrides["progress_bars"] = resolved_progress
+        return _config.override(**overrides) if overrides else contextlib.nullcontext()
+
     def ces(
         self,
         *,
@@ -1507,6 +1523,8 @@ class System(Displayable, ToPandasMixin, Serializable):
         sia: Any = None,
         distinctions: Any = None,
         scope: Any = None,
+        parallel: bool | None = None,
+        progress: bool | None = None,
     ) -> Any:
         """Return the cause-effect structure of this system (Eq. 57).
 
@@ -1527,6 +1545,12 @@ class System(Displayable, ToPandasMixin, Serializable):
             Restrict which mechanisms and purviews are evaluated (see
             :class:`~pyphi.campaign.scope.CESScope`). Cannot be combined with
             precomputed ``distinctions``.
+        parallel : bool or None, optional
+            Run the computation in parallel; ``None`` follows the
+            configuration.
+        progress : bool or None, optional
+            Show progress bars; ``None`` follows
+            ``config.infrastructure.progress_bars``.
 
         Returns
         -------
@@ -1558,17 +1582,17 @@ class System(Displayable, ToPandasMixin, Serializable):
         :class:`~pyphi.relations.NullRelations`.
         """
         from pyphi.cache.disk import maybe_disk_cached
+        from pyphi.conf import config as _config
         from pyphi.conf import presets
 
         resolved_scope = self._normalize_scope(scope)
         if resolved_scope is not None and distinctions is not None:
             raise ValueError("cannot pass both distinctions and scope")
         self._check_precomputed(sia=sia, distinctions=distinctions)
+        runtime_ctx = self._runtime_context(parallel, progress)
         options = _given(sia=sia, distinctions=distinctions, scope=resolved_scope)
 
         def _compute() -> Any:
-            from pyphi.conf import config as _config
-
             if _config.formalism.iit.version == "IIT_3_0":
                 from pyphi.formalism.iit3 import ces as _iit3_ces
 
@@ -1588,7 +1612,7 @@ class System(Displayable, ToPandasMixin, Serializable):
                 **options,
             )
 
-        with presets.use(formalism):
+        with presets.use(formalism), runtime_ctx:
             self._recheck_state()
             return maybe_disk_cached(self, "ces", options, _compute)
 
@@ -1605,7 +1629,14 @@ class System(Displayable, ToPandasMixin, Serializable):
         resolved = resolve_scope(scope, self.node_labels)
         return None if resolved.is_unconstrained else resolved
 
-    def distinctions(self, *, congruent: bool = False, scope: Any = None) -> Any:
+    def distinctions(
+        self,
+        *,
+        congruent: bool = False,
+        scope: Any = None,
+        parallel: bool | None = None,
+        progress: bool | None = None,
+    ) -> Any:
         """Return the :class:`Distinctions` of this system.
 
         The set of irreducible cause-effect distinctions specified by
@@ -1627,6 +1658,12 @@ class System(Displayable, ToPandasMixin, Serializable):
         scope : CESScope, optional
             Restrict which mechanisms and purviews are evaluated (see
             :class:`~pyphi.campaign.scope.CESScope`).
+        parallel : bool or None, optional
+            Evaluate distinctions in parallel; ``None`` follows the
+            configuration.
+        progress : bool or None, optional
+            Show progress bars; ``None`` follows
+            ``config.infrastructure.progress_bars``.
 
         Notes
         -----
@@ -1644,27 +1681,28 @@ class System(Displayable, ToPandasMixin, Serializable):
         resolved_scope = self._normalize_scope(scope)
         scope_kw = {"scope": resolved_scope} if resolved_scope is not None else {}
 
-        formalism_name = _config.formalism.iit.version
-        if formalism_name == "IIT_3_0":
-            from pyphi.formalism.iit3 import _compute_distinctions as _distinctions
-            from pyphi.models.distinctions import ResolvedDistinctions
+        with self._runtime_context(parallel, progress):
+            formalism_name = _config.formalism.iit.version
+            if formalism_name == "IIT_3_0":
+                from pyphi.formalism.iit3 import _compute_distinctions as _distinctions
+                from pyphi.models.distinctions import ResolvedDistinctions
 
-            distinctions = _distinctions(self, **scope_kw)
-            return ResolvedDistinctions(distinctions) if congruent else distinctions
-        if congruent:
-            from pyphi.formalism.iit4 import congruent_distinctions
-            from pyphi.measures.distribution import resolve_mechanism_measure
+                distinctions = _distinctions(self, **scope_kw)
+                return ResolvedDistinctions(distinctions) if congruent else distinctions
+            if congruent:
+                from pyphi.formalism.iit4 import congruent_distinctions
+                from pyphi.measures.distribution import resolve_mechanism_measure
 
-            return congruent_distinctions(
-                self,
-                specification_measure=resolve_mechanism_measure(
-                    _config.formalism.iit.specification_measure
-                ),
-                **scope_kw,
-            )
-        from pyphi.formalism import all_distinctions as _all_distinctions
+                return congruent_distinctions(
+                    self,
+                    specification_measure=resolve_mechanism_measure(
+                        _config.formalism.iit.specification_measure
+                    ),
+                    **scope_kw,
+                )
+            from pyphi.formalism import all_distinctions as _all_distinctions
 
-        return _all_distinctions(self, **scope_kw)
+            return _all_distinctions(self, **scope_kw)
 
     def find_mip(
         self, direction: Any, mechanism: Any, purview: Any, **kwargs: Any
@@ -1945,10 +1983,24 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         return _distinction(self, self._coerce_units(mechanism))
 
-    def all_distinctions(self) -> Any:
+    def all_distinctions(
+        self,
+        *,
+        scope: Any = None,
+        parallel: bool | None = None,
+        progress: bool | None = None,
+    ) -> Any:
+        """Return all irreducible distinctions of this system (unfiltered).
+
+        Accepts the same ``scope``, ``parallel``, and ``progress`` options as
+        :meth:`distinctions`.
+        """
         from pyphi.formalism import all_distinctions as _all_distinctions
 
-        return _all_distinctions(self)
+        resolved_scope = self._normalize_scope(scope)
+        scope_kw = {"scope": resolved_scope} if resolved_scope is not None else {}
+        with self._runtime_context(parallel, progress):
+            return _all_distinctions(self, **scope_kw)
 
     def evaluate_partition(
         self,
