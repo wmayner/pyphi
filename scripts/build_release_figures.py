@@ -4,11 +4,12 @@ Reads ``docs/_static/pyphi-2.0-metrics.json`` (produced by
 ``scripts/benchmark_2_0_release.py``) and emits:
 
 1. ``docs/_static/whats-new-performance.svg`` and ``.png``:
-   A two-panel scientific figure matching ``docs/matplotlib.rc`` (system SIA
-   scaling frontier and measured workload speedups). The SVG is transparent
-   with mid-grey text for both light and dark documentation themes; the PNG is
-   rendered on an opaque white ground (``#ffffff``) with print-contrast ink for
-   standalone sharing.
+   A three-panel scientific figure matching ``docs/matplotlib.rc`` (exact
+   system SIA scaling through 16 units, measured workload speedups over
+   2.0.0rc4, and opt-in large-system scaling through 225 units). The SVG is
+   transparent with mid-grey text for both light and dark documentation
+   themes; the PNG is rendered on an opaque white ground (``#ffffff``) with
+   print-contrast ink for standalone sharing.
 2. ``docs/_static/pyphi-social-card.png``:
    An evergreen 1280 x 640 OpenGraph / GitHub social preview card on the
    documentation's warm paper ground (``#fbfaf7``), pairing the PyPhi wordmark
@@ -113,6 +114,12 @@ def _fmt_speedup(x: float) -> str:
 
 
 def _fmt_count(n: int) -> str:
+    if n >= 1_000_000_000_000:
+        val = n / 1_000_000_000_000
+        return f"{val:.0f}T" if val >= 10 else f"{val:.1f}T"
+    if n >= 1_000_000_000:
+        val = n / 1_000_000_000
+        return f"{val:.0f}B" if val >= 10 else f"{val:.1f}B"
     if n >= 1_000_000:
         val = n / 1_000_000
         return f"{val:.0f}M" if val >= 10 else f"{val:.1f}M"
@@ -122,10 +129,137 @@ def _fmt_count(n: int) -> str:
     return str(n)
 
 
+FRONTIER_LABELS = {
+    "ub_sia_ring_100": "UPPER_BOUND φₛ, 100u ring",
+    "ub_sia_grid_64": "UPPER_BOUND φₛ, 8×8 (64u) grid",
+    "ub_sia_ring_200": "UPPER_BOUND φₛ, 200u ring",
+    "scoped_ces_ring_200": "CESScope |M|≤2 full Φ, 200u ring",
+    "scoped_dists_grid_225": "CESScope |M|≤2 partial Φ, 15×15 grid",
+}
+
+
+def _frontier_note(item: dict[str, Any]) -> str:
+    info = item.get("info", {})
+    sec = _fmt_time(float(item["seconds"]))
+    if item["id"] == "scoped_ces_ring_200":
+        return f"{sec}  ({info['distinctions']:,} dist., certified LB)"
+    if item["id"] == "scoped_dists_grid_225":
+        return f"{sec}  ({info['distinctions']:,} dist., {info['num_relations']:,} rel.)"
+    if info.get("certified"):
+        return f"{sec}  (certified s*)"
+    return sec
+
+
+def _draw_workloads_panel(
+    ax2: Any,
+    w_rows: list[tuple[str, float, float, float]],
+    *,
+    title_col: str,
+    label_col: str,
+    curve_col: str,
+    grid_alpha: float,
+) -> None:
+    """Draw Panel B: measured exact speedups across 10 workloads."""
+    y_pos = np.arange(len(w_rows))[::-1]
+    ax2.set_xscale("log")
+    ax2.set_xlim(1.0, 9.0e4)
+    ax2.set_ylim(-0.65, len(w_rows) - 0.35)
+    for spine in ("top", "right", "left"):
+        ax2.spines[spine].set_visible(False)
+    ax2.spines["bottom"].set_linewidth(0.8)
+    ax2.xaxis.grid(True, color=curve_col, alpha=grid_alpha, linewidth=0.6)
+    ax2.set_axisbelow(True)
+
+    for y, (_label, sp, before_s, after_s) in zip(y_pos, w_rows, strict=True):
+        ax2.hlines(y, 1.0, sp, color=BLUE, alpha=0.45, linewidth=1.7, zorder=2)
+        ax2.scatter([sp], [y], color=BLUE, s=36, zorder=3)
+        ax2.text(
+            1.35e5,
+            y,
+            _fmt_speedup(sp),
+            fontsize=8.9,
+            fontweight="semibold",
+            color=title_col,
+            va="center",
+            ha="left",
+            clip_on=False,
+        )
+        ax2.text(
+            1.65e6,
+            y,
+            f"{_fmt_time(before_s)} to {_fmt_time(after_s)}",
+            fontsize=8.5,
+            color=label_col,
+            va="center",
+            ha="left",
+            clip_on=False,
+        )
+
+    ax2.set_yticks(y_pos)
+    ax2.set_yticklabels([r[0] for r in w_rows], fontsize=8.9, color=label_col)
+    ax2.tick_params(axis="y", length=0, pad=6)
+    ax2.set_xticks([1, 10, 100, 1000, 10000])
+    ax2.set_xticklabels(["1×", "10×", "100×", "1,000×", "10,000×"], fontsize=8.6)
+    ax2.minorticks_off()
+    ax2.set_xlabel(
+        "Speedup over 2.0.0rc4 (1 core, exact outputs)", fontsize=9.1, labelpad=5
+    )
+
+
+def _draw_frontier_panel(
+    ax3: Any,
+    frontier_sorted: list[dict[str, Any]],
+    *,
+    title_col: str,
+    label_col: str,
+    curve_col: str,
+    grid_alpha: float,
+) -> None:
+    """Draw Panel C: opt-in large-system frontier milestones."""
+    fy_pos = np.arange(len(frontier_sorted))[::-1]
+    ax3.set_xscale("log")
+    ax3.set_xlim(0.5, 600.0)
+    ax3.set_ylim(-0.65, len(frontier_sorted) - 0.35)
+    for spine in ("top", "right", "left"):
+        ax3.spines[spine].set_visible(False)
+    ax3.spines["bottom"].set_linewidth(0.8)
+    ax3.xaxis.grid(True, color=curve_col, alpha=grid_alpha, linewidth=0.6)
+    ax3.set_axisbelow(True)
+
+    for y, item in zip(fy_pos, frontier_sorted, strict=True):
+        sec = float(item["seconds"])
+        ax3.hlines(y, 0.5, sec, color=TEAL, alpha=0.45, linewidth=1.7, zorder=2)
+        ax3.scatter([sec], [y], color=TEAL, s=36, zorder=3)
+        ax3.text(
+            780.0,
+            y,
+            _frontier_note(item),
+            fontsize=8.5,
+            color=title_col,
+            va="center",
+            ha="left",
+            clip_on=False,
+        )
+
+    ax3.set_yticks(fy_pos)
+    ax3.set_yticklabels(
+        [FRONTIER_LABELS.get(item["id"], item["label"]) for item in frontier_sorted],
+        fontsize=8.9,
+        color=label_col,
+    )
+    ax3.tick_params(axis="y", length=0, pad=6)
+    ax3.set_xticks([1, 10, 60, 300])
+    ax3.set_xticklabels(["1 s", "10 s", "1 min", "5 min"], fontsize=8.6)
+    ax3.minorticks_off()
+    ax3.set_xlabel(
+        "Wall time (1 core; opt-in UPPER_BOUND / CESScope)", fontsize=9.1, labelpad=5
+    )
+
+
 def _draw_performance_figure(
     metrics: dict[str, Any], sans: str, *, transparent: bool
 ) -> Figure:
-    """Render the two-panel performance figure for transparent or white ground."""
+    """Render the three-panel performance figure for transparent or white ground."""
     face = "none" if transparent else "#ffffff"
     title_col = MID_GREY if transparent else INK
     label_col = MID_GREY if transparent else MUTED
@@ -152,9 +286,23 @@ def _draw_performance_figure(
     sia = metrics["sia_scaling"]
     units = np.array([r["units"] for r in sia], dtype=float)
     parts = [int(r["partitions"]) for r in sia]
-    rc4_s = np.array([r["baseline_seconds"] for r in sia], dtype=float)
     v20_s = np.array([r["candidate_seconds"] for r in sia], dtype=float)
-    measured_mask = np.array([r["provenance"] == "measured_live" for r in sia])
+
+    # Split baseline series into live-measured (<= 7u) and extrapolated (8..10u)
+    rc4_live = [
+        (r["units"], r["baseline_seconds"])
+        for r in sia
+        if r["provenance"] == "measured_live"
+    ]
+    rc4_ext = [
+        (r["units"], r["baseline_seconds"])
+        for r in sia
+        if r["provenance"] == "measured_extrapolated_baseline"
+    ]
+    rc4_live_x = np.array([u for u, _ in rc4_live], dtype=float)
+    rc4_live_y = np.array([s for _, s in rc4_live], dtype=float)
+    rc4_ext_x = np.array([u for u, _ in rc4_ext], dtype=float)
+    rc4_ext_y = np.array([s for _, s in rc4_ext], dtype=float)
 
     workloads_by_id = {w["id"]: w for w in metrics["workloads"]}
     w_rows = []
@@ -168,11 +316,19 @@ def _draw_performance_figure(
                 float(w["candidate_seconds"]),
             )
         )
+    w_rows.sort(key=lambda r: r[1], reverse=True)
 
-    fig = plt.figure(figsize=(7.6, 6.75), facecolor=face)
-    gs = fig.add_gridspec(2, 1, height_ratios=[1.0, 1.12], hspace=0.48)
+    frontier = metrics.get("large_system_frontier", [])
+    frontier_sorted = sorted(frontier, key=lambda r: float(r["seconds"]))
 
-    # --- Panel A: Exact system SIA scaling frontier ---------------------------
+    has_frontier = bool(frontier_sorted)
+    fig = plt.figure(figsize=(7.6, 8.75 if has_frontier else 6.75), facecolor=face)
+    if has_frontier:
+        gs = fig.add_gridspec(3, 1, height_ratios=[1.15, 1.25, 0.62], hspace=0.52)
+    else:
+        gs = fig.add_gridspec(2, 1, height_ratios=[1.0, 1.12], hspace=0.48)
+
+    # --- Panel A: Exact system SIA scaling frontier (3..16 units) -------------
     ax = fig.add_subplot(gs[0, 0])
     ax.set_yscale("log")
     ax.spines["top"].set_visible(False)
@@ -180,229 +336,234 @@ def _draw_performance_figure(
     ax.grid(axis="y", color=curve_col, alpha=grid_alpha, linewidth=0.6)
     ax.set_axisbelow(True)
 
-    # Subtle shaded band for extrapolated baseline region
-    ax.axvspan(7.5, 10.42, color=curve_col, alpha=0.07, zorder=0)
+    # Subtle shaded band past rc4's live measurement ceiling (7u)
+    x_max = float(units[-1]) + 0.65
+    ax.axvspan(7.5, x_max, color=curve_col, alpha=0.06, zorder=0)
 
     # rc4 measured & extrapolated
-    m_idx = np.where(measured_mask)[0]
-    e_idx = np.where(~measured_mask)[0]
     ax.plot(
-        units[m_idx],
-        rc4_s[m_idx],
+        rc4_live_x,
+        rc4_live_y,
         color=curve_col,
         linewidth=1.9,
         marker="o",
-        markersize=5.4,
+        markersize=5.2,
         zorder=3,
     )
-    ext_x = np.concatenate(([units[m_idx[-1]]], units[e_idx]))
-    ext_y = np.concatenate(([rc4_s[m_idx[-1]]], rc4_s[e_idx]))
-    ax.plot(
-        ext_x,
-        ext_y,
-        color=curve_col,
-        linewidth=1.6,
-        linestyle="--",
-        zorder=2,
-    )
-    ax.scatter(
-        units[e_idx],
-        rc4_s[e_idx],
-        facecolors="none",
-        edgecolors=curve_col,
-        s=30,
-        linewidths=1.4,
-        zorder=3,
-    )
+    if len(rc4_ext_x):
+        ext_x = np.concatenate(([rc4_live_x[-1]], rc4_ext_x))
+        ext_y = np.concatenate(([rc4_live_y[-1]], rc4_ext_y))
+        ax.plot(
+            ext_x,
+            ext_y,
+            color=curve_col,
+            linewidth=1.6,
+            linestyle="--",
+            zorder=2,
+        )
+        ax.scatter(
+            rc4_ext_x,
+            rc4_ext_y,
+            facecolors="none",
+            edgecolors=curve_col,
+            s=28,
+            linewidths=1.4,
+            zorder=3,
+        )
 
-    # PyPhi 2.0 measured
+    # PyPhi 2.0 exact measured (table/streamed <= 9u, exact Dinkelbach-DP >= 10u)
     ax.plot(
         units,
         v20_s,
         color=BLUE,
         linewidth=2.4,
         marker="o",
-        markersize=5.8,
+        markersize=5.4,
         zorder=4,
     )
 
-    # Subtle reference hairline linking rc4 6u (35.5 s) and 2.0 10u (31.4 s)
-    y_6_rc4 = rc4_s[units == 6][0]
-    y_6_20 = v20_s[units == 6][0]
+    # Callouts on Panel A
+    y_6_rc4 = rc4_live_y[rc4_live_x == 6][0]
+    y_10_rc4 = rc4_ext_y[rc4_ext_x == 10][0]
     y_10_20 = v20_s[units == 10][0]
+    y_16_20 = v20_s[-1]
+
+    # Vertical speedup bracket at 10u (0.69s vs ~3.66d)
     ax.plot(
-        [6, 10],
-        [y_6_rc4, y_10_20],
-        color=curve_col,
-        alpha=0.42,
-        linewidth=0.9,
-        zorder=1,
-    )
-    ax.plot(
-        [6, 6],
-        [y_6_20 * 1.4, y_6_rc4 * 0.72],
+        [10, 10],
+        [y_10_20 * 1.9, y_10_rc4 * 0.55],
         color=BLUE,
         linestyle=":",
         linewidth=1.15,
         alpha=0.85,
+        zorder=2,
     )
     ax.text(
-        6.14,
-        np.sqrt(y_6_rc4 * y_6_20),
-        f"{round(y_6_rc4 / y_6_20):.0f}×",
+        10.22,
+        np.sqrt(y_10_20 * y_10_rc4),
+        f"{_fmt_speedup(y_10_rc4 / y_10_20)}",
         color=BLUE,
-        fontsize=9.2,
+        fontsize=9.0,
         fontweight="semibold",
         va="center",
+        ha="left",
     )
 
-    # Direct endpoint & series labels
     ax.text(
         5.82,
         y_6_rc4 * 1.65,
         f"{y_6_rc4:.1f} s",
         color=label_col,
-        fontsize=9.0,
+        fontsize=8.8,
         ha="right",
         fontweight="semibold",
     )
     ax.text(
-        10.02,
-        y_10_20 * 2.25,
-        f"{y_10_20:.1f} s",
-        color=BLUE,
-        fontsize=9.2,
-        ha="right",
-        fontweight="semibold",
-    )
-    ax.text(
-        9.92,
-        rc4_s[-1] * 2.15,
-        f"~{rc4_s[-1] / 86400:.2f} d",
+        9.85,
+        y_10_rc4 * 1.65,
+        f"~{y_10_rc4 / 86400:.2f} d",
         color=label_col,
         fontsize=8.6,
         ha="right",
     )
     ax.text(
-        3.08, 9.0, "2.0.0rc4\n(measured)", color=label_col, fontsize=8.6, va="bottom"
+        10.0,
+        y_10_20 * 0.34,
+        f"{y_10_20:.2f} s",
+        color=BLUE,
+        fontsize=8.8,
+        ha="center",
+        fontweight="semibold",
     )
     ax.text(
-        7.48,
-        6800,
-        "extrapolated",
+        float(units[-1]) - 0.15,
+        y_16_20 * 2.1,
+        f"{_fmt_time(y_16_20)}\n({_fmt_count(parts[-1])} cuts)",
+        color=BLUE,
+        fontsize=8.8,
+        ha="right",
+        va="bottom",
+        fontweight="semibold",
+    )
+    ax.text(
+        3.05, 8.5, "2.0.0rc4\n(measured)", color=label_col, fontsize=8.4, va="bottom"
+    )
+    ax.text(
+        8.6,
+        1.1e4,
+        "rc4 extrapolated",
         color=label_col,
-        fontsize=8.4,
+        fontsize=8.2,
         ha="right",
         style="italic",
     )
     ax.text(
-        8.85,
-        0.22,
-        "PyPhi 2.0",
+        12.9,
+        0.55,
+        "PyPhi 2.0 exact (Dinkelbach\u2013DP)",
         color=BLUE,
-        fontsize=9.5,
+        fontsize=9.0,
         fontweight="semibold",
         ha="center",
     )
     ax.text(
-        9.0, 0.042, "rc4 not run", color=label_col, fontsize=8.2, alpha=0.85, ha="center"
+        13.2,
+        0.042,
+        "rc4 infeasible (>7u)",
+        color=label_col,
+        fontsize=8.0,
+        alpha=0.85,
+        ha="center",
     )
 
-    ax.set_xlim(2.7, 10.42)
+    ax.set_xlim(2.6, x_max)
     ax.set_ylim(0.03, 2.2e6)
     ax.set_xticks(units)
-    ax.set_xticklabels([str(int(u)) for u in units], fontsize=9.2)
+    ax.set_xticklabels([str(int(u)) for u in units], fontsize=8.9)
     ax.set_yticks([0.1, 1, 10, 60, 600, 3600, 86400, 604800])
     ax.set_yticklabels(
-        ["0.1 s", "1 s", "10 s", "1 min", "10 min", "1 h", "1 d", "1 wk"], fontsize=8.8
+        ["0.1 s", "1 s", "10 s", "1 min", "10 min", "1 h", "1 d", "1 wk"], fontsize=8.6
     )
     ax.minorticks_off()
-    ax.set_xlabel("Units in the system (ring, 1 core)", fontsize=9.2, labelpad=5)
-    ax.set_ylabel("Wall time per System.sia()", fontsize=9.2, labelpad=6)
+    ax.set_xlabel(
+        "Units in the system (noisy-majority ring, 1 core)", fontsize=9.1, labelpad=5
+    )
+    ax.set_ylabel("Wall time per System.sia()", fontsize=9.1, labelpad=6)
     ax.set_title(
-        "Exact system analysis scaling",
-        fontsize=10.8,
+        "Exact system analysis scaling (3\u201316 units)",
+        fontsize=10.6,
         fontweight="semibold",
         color=title_col,
         loc="left",
-        pad=26,
+        pad=32,
     )
 
     # Top axis: exact partition counts
     ax_top = ax.twiny()
     ax_top.set_xlim(ax.get_xlim())
     ax_top.set_xticks(units)
-    ax_top.set_xticklabels([_fmt_count(p) for p in parts], fontsize=8.2, color=label_col)
-    ax_top.tick_params(axis="x", length=0, pad=3)
+    ax_top.set_xticklabels([_fmt_count(p) for p in parts], fontsize=7.9, color=label_col)
+    ax_top.tick_params(axis="x", length=0, pad=4)
     for spine in ax_top.spines.values():
         spine.set_visible(False)
     ax_top.set_xlabel(
-        "Directed set partitions evaluated", fontsize=8.4, color=label_col, labelpad=4
+        "Exact directed set partitions covered",
+        fontsize=8.3,
+        color=label_col,
+        labelpad=7,
     )
 
     # --- Panel B: Speedup across 10 measured workloads ------------------------
     ax2 = fig.add_subplot(gs[1, 0])
-    y_pos = np.arange(len(w_rows))[::-1]
-
-    ax2.set_xscale("log")
-    ax2.set_xlim(1.0, 9.0e4)
-    ax2.set_ylim(-0.65, len(w_rows) - 0.35)
-    for spine in ("top", "right", "left"):
-        ax2.spines[spine].set_visible(False)
-    ax2.spines["bottom"].set_linewidth(0.8)
-    ax2.xaxis.grid(True, color=curve_col, alpha=grid_alpha, linewidth=0.6)
-    ax2.set_axisbelow(True)
-
-    for y, (_label, sp, before_s, after_s) in zip(y_pos, w_rows, strict=True):
-        ax2.hlines(y, 1.0, sp, color=BLUE, alpha=0.45, linewidth=1.7, zorder=2)
-        ax2.scatter([sp], [y], color=BLUE, s=36, zorder=3)
-        ax2.text(
-            1.35e5,
-            y,
-            _fmt_speedup(sp),
-            fontsize=9.0,
-            fontweight="semibold",
-            color=title_col,
-            va="center",
-            ha="left",
-            clip_on=False,
-        )
-        ax2.text(
-            1.65e6,
-            y,
-            f"{_fmt_time(before_s)} to {_fmt_time(after_s)}",
-            fontsize=8.6,
-            color=label_col,
-            va="center",
-            ha="left",
-            clip_on=False,
-        )
-
-    ax2.set_yticks(y_pos)
-    ax2.set_yticklabels([r[0] for r in w_rows], fontsize=9.1, color=label_col)
-    ax2.tick_params(axis="y", length=0, pad=6)
-    ax2.set_xticks([1, 10, 100, 1000, 10000])
-    ax2.set_xticklabels(["1×", "10×", "100×", "1,000×", "10,000×"], fontsize=8.8)
-    ax2.minorticks_off()
-    ax2.set_xlabel(
-        "Speedup over 2.0.0rc4 (median first call, 1 core)", fontsize=9.2, labelpad=5
+    _draw_workloads_panel(
+        ax2,
+        w_rows,
+        title_col=title_col,
+        label_col=label_col,
+        curve_col=curve_col,
+        grid_alpha=grid_alpha,
     )
 
-    # Align Panel A across the full visual width while giving Panel B room for
-    # workload labels on the left and speedup/timing annotations on the right.
-    fig.subplots_adjust(left=0.10, right=0.96, top=0.90, bottom=0.07)
+    # --- Panel C: Opt-in large-system frontier (64-225 units, 1 core) --------
+    ax3 = None
+    if has_frontier:
+        ax3 = fig.add_subplot(gs[2, 0])
+        _draw_frontier_panel(
+            ax3,
+            frontier_sorted,
+            title_col=title_col,
+            label_col=label_col,
+            curve_col=curve_col,
+            grid_alpha=grid_alpha,
+        )
+
+    # Align Panel A across full width; leave room in B & C for labels and notes.
+    fig.subplots_adjust(left=0.10, right=0.96, top=0.92, bottom=0.055)
     pos_b = ax2.get_position()
-    ax2.set_position((0.32, pos_b.y0, 0.37, pos_b.height))
+    ax2.set_position((0.33, pos_b.y0, 0.36, pos_b.height))
     fig.text(
         0.10,
-        pos_b.y1 + 0.018,
-        "Speedup across 10 measured workloads",
-        fontsize=10.8,
+        pos_b.y1 + 0.014,
+        "Speedup across 10 measured exact workloads",
+        fontsize=10.6,
         fontweight="semibold",
         color=title_col,
         ha="left",
         va="bottom",
     )
+    if ax3 is not None:
+        pos_c = ax3.get_position()
+        ax3.set_position((0.38, pos_c.y0, 0.31, pos_c.height))
+        fig.text(
+            0.10,
+            pos_c.y1 + 0.014,
+            "Opt-in scaling beyond exact ceilings (64\u2013225 units)",
+            fontsize=10.6,
+            fontweight="semibold",
+            color=title_col,
+            ha="left",
+            va="bottom",
+        )
     return fig
 
 

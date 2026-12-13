@@ -11,17 +11,18 @@ defect at least once; skipping one is how regressions ship.
    path-scoped run silently skips it. Never take a piped exit code as the
    verdict.
 2. **Slow lane**: `uv run pytest -m slow --slow -q > log 2>&1`, read the
-   summary. This runs the paper-reproduction acceptance suite (the published
-   figures) and the large-fixture tests the fast lane never sees.
+   summary. This runs the remaining opt-in tests (large Hypothesis sweeps,
+   the wheel-packaging skill check, and high-order partition-enumeration
+   checks) not included in the default suite.
 3. **Executed docs build**: `just docs` (sphinx with `-W`; every code cell
    executes at build). CI also runs this build on every push, but run it
    locally at the cut so a failure is diagnosed before tagging rather than
    after.
 4. **Demo notebook**: `docs/examples/IIT_4.0_demo.ipynb` renders from its
-   stored outputs, guarded by `test/docs/test_demo_notebook.py` (a fast
-   code-hash check in the default suite, and a full re-execution diff in
-   the slow lane). To refresh the outputs after a change, run
-   `just notebook-outputs` and commit the notebook.
+   stored outputs, guarded by `test/docs/test_demo_notebook.py` (both the
+   code-hash check and full re-execution diff run in the default suite). To
+   refresh the outputs after a change, run `just notebook-outputs` and commit
+   the notebook.
 5. **Packaging**: `uv build` (both sdist and wheel — the sdist→wheel path
    has failed while `uv build --wheel` passed), then install the wheel into
    a fresh venv and `python -c "import pyphi"` with a clean `PATH`.

@@ -247,14 +247,16 @@ partitions, then re-evaluate them through the reference `evaluate_partition`
 (falling back automatically if they ever disagree by more than $10^{-11}$).
 
 ```{figure} _static/whats-new-performance.svg
-:alt: Two-panel scientific plot. Top: log-scale wall time of exact System.sia() for 3 to 10 units on one core, comparing PyPhi 2.0 against 2.0.0rc4. Bottom: measured speedups across 10 workloads from 7.8x to 24,400x.
+:alt: Three-panel scientific plot. Top: log-scale wall time of exact System.sia() for 3 to 16 units on one core, comparing PyPhi 2.0 (reaching 54 trillion cuts in 1.6 min) against 2.0.0rc4. Middle: measured exact speedups across 10 workloads from 20x to 30,200x. Bottom: opt-in UPPER_BOUND and CESScope milestones from 64 to 225 units.
 :class: dark-light
 :width: 100%
 
-Single-core wall time of exact `System.sia()` on a ring of units (top; dashed
-line extrapolates `2.0.0rc4` past 7 units to ~3.66 days at 10 units) and
-measured speedups across 10 workloads (bottom). Times are the median first call
-of up to three fresh processes on one core.
+Single-core wall time of exact `System.sia()` on a noisy-majority ring (top;
+dashed line extrapolates `2.0.0rc4` past 7 units to ~3.66 days at 10 units
+while PyPhi 2.0 reaches 16 units / 54 trillion cuts in 1.6 min), measured exact
+speedups across 10 workloads (middle), and opt-in `UPPER_BOUND` / `CESScope`
+milestones from 64 to 225 units (bottom). Exact timings are medians of up to
+three fresh single-core processes.
 ```
 
 Expand any item below for the intuition behind each speedup (see
@@ -266,7 +268,7 @@ Any partitioned repertoire factors into one term per unit depending only on
 which of that unit's inputs are cut. Precomputing each unit's $2^m$ factors
 once lets vectorized table lookups score millions of partitions instead of
 rebuilding repertoires from scratch (6-unit Fig. 6D SIA: 35.4 s → 0.10 s first
-call, 17 ms warm; 7-unit ring: 5.15 min → 298 ms). Implemented in
+call, 17 ms warm; 7-unit ring: 5.15 min → 306 ms). Implemented in
 `pyphi.formalism.iit4._kernels` and `_system_mip`.
 ::::
 
@@ -280,12 +282,12 @@ subset-partition dynamic programming to purely exponential $O(4^n)$ worst-case
 time — while a certified per-unit lower bound prunes over 90% of emitting
 subsets $E$ upfront and high-bit slice factoring bounds split memory across
 `uint32` masks up to 20 units (with flat ~40 MB row-budgeted streaming as
-fallback). On one core of the complexity ring family: 10 units in 0.45 s, 12
+fallback). On one core of the sparse ring family: 10 units in 0.45 s, 12
 units (3.78B cuts) in 1.4 s, 14 units (420B cuts) in 4.3 s, 16 units (54.3T
 cuts) in 20 s, 17 units (650T cuts) in 100 s, and 18 units (8.05Q cuts) in
-4.5 min at 732 MB RSS (the chart above reflects the earlier `rc4` vs `2.0`
-sweep before this final DP pass). Implemented in
-`pyphi.formalism.iit4._system_dp` and `_system_mip`.
+4.5 min at 732 MB RSS (on the 3-neighbor noisy-majority ring in the chart
+above: 10 units in 0.69 s, 12 in 2.05 s, 14 in 10.4 s, 16 in 1.6 min).
+Implemented in `pyphi.formalism.iit4._system_dp` and `_system_mip`.
 ::::
 
 ::::{dropdown} Separable Dinkelbach bounds, 2-block pruning & deferred CES — 8u ring in 20 s, 9u in 71 s, Fig. 6D in 4.6 s
@@ -347,63 +349,65 @@ limit, and compact Eq. 4 causal marginalization (`cause_marginal_compact`)
 unlocks exact `sia()` and `ces()` on small subsets of arbitrarily large
 substrates without manual `subtpm` calls. Combined with `AnalyticalRelations`,
 exact order-capped partial $\Phi$-structures (strict lower bounds on $\Phi$)
-reach **200-unit rings in ~4.6 s**, **204-unit (`6×34`) grid strips in ~47 s**
-(full `analyze()` with certified $s^*$), and **`15×15`–`20×20` (225–400u) 2D
-grids** via `System.distinctions(scope=..., congruent=False)`. See
+reach **200-unit rings in 14.0 s on 1 core (~4.6 s on 8 cores)**, **204-unit
+(`6×34`) grid strips in ~47 s** (full `analyze()` with certified $s^*$), and
+**`15×15`–`20×20` (225–400u) 2D grids** via
+`pyphi.analyze(..., compute="distinctions", scope=..., congruent=False)`. See
 {doc}`howto/large-systems`.
 ::::
 
-::::{dropdown} Compact parent-only `FactoredTPM` — 157× lookups, 100–400+ unit substrates
+::::{dropdown} Compact parent-only `FactoredTPM` — 158× lookups, 100–400+ unit substrates
 Previously every unit's factor sat in an $n$-dimensional array padded with
 singleton axes, hitting NumPy's 64-dimension limit and bloating indexing.
 Storing each unit strictly over its parents in owned read-only buffers lifts
-the 64-unit storage cap (100-unit build in 10.6 ms; 63-unit row lookups $157\times$
-faster, 6.65 ms → 42.4 µs) and pairs with compact local repertoires and compact
+the 64-unit storage cap (100-unit build in 10.6 ms; 63-unit row lookups $158\times$
+faster, 6.65 ms → 42.0 µs) and pairs with compact local repertoires and compact
 Eq. 4 causal marginalization to analyze `<= 63`-unit subsets, factored
 `UPPER_BOUND` SIAs, and scoped partial $\Phi$-structures well past 63 units.
 ::::
 
-::::{dropdown} Boolean variable elimination (`state_reachable`) — 6,680× at 26 units
+::::{dropdown} Boolean variable elimination (`state_reachable`) — 6,950× at 26 units
 Checking whether a state has a positive-probability predecessor no longer
 expands an $O(2^n)$ joint distribution. Contracting boolean support indicators
-over sparse parent scopes solves 26-unit reachability in 2.2 ms instead of
+over sparse parent scopes solves 26-unit reachability in 2.12 ms instead of
 14.8 s while avoiding floating-point underflow.
 ::::
 
-::::{dropdown} Closed-form partition counting (`estimate_analysis`) — 24,400×
+::::{dropdown} Closed-form partition counting (`estimate_analysis`) — 30,200×
 Instead of enumerating `all_joint_partitions` just to count them, built-in
 schemes now compute exact partition counts via closed-form sums over Stirling
 numbers and stop early with certified lower bounds when a connectivity walk
 reaches its budget (10-unit ring with `compute="distinctions"`, `limit=10_000`:
-67.9 s → 2.8 ms).
+67.9 s → 2.25 ms).
 ::::
 
-::::{dropdown} Closed-form matching, richness & differentiation — up to 2,130×
+::::{dropdown} Closed-form matching, richness & differentiation — up to 2,290×
 `Perception.richness` and `analytical_differentiation` previously enumerated
 relations or ran $2^K$ inclusion–exclusion. Closed-form distinction algebra,
 overlap-only $D_p$ corrections, and cancellation-free subset-count tables speed
-differentiation $2{,}130\times$ (20.1 s → 9.4 ms at $K=16$) and richness
-$386\times$, and unlock closed-form `exact_matching` (314 ms at 256 stimuli).
+differentiation $2{,}290\times$ (20.1 s → 8.77 ms at $K=16$) and richness
+$468\times$ (799 ms → 1.71 ms), and unlock closed-form `exact_matching`
+(314 ms at 256 stimuli).
 ::::
 
-::::{dropdown} Step-by-step macro contraction & memoization — 277×, 58× less RAM
+::::{dropdown} Step-by-step macro contraction & memoization — 659×, 58× less RAM
 Computing multi-step ($\tau > 1$) macro sequence distributions previously
 formed large joint trajectory arrays. Contracting one timestep at a time cuts
-10-unit contraction from 17.6 s / 554 MB to 63.5 ms / 9.5 MB, while
+10-unit contraction from 17.6 s / 554 MB to 26.7 ms / 9.5 MB, while
 content-fingerprint memoization avoids recomputing identical macro kernels.
 ::::
 
-::::{dropdown} Lazy projection & DFS relation faces (`visualize`) — 54×, exact views
+::::{dropdown} Lazy projection & DFS relation faces (`visualize`) — 43×, exact views
 `CESProjection` previously materialized faces of the top 1,000 relations via
 brute-force $3^k$ Cartesian products even for edge-free views. Making faces
 lazy, pruning empty purview intersections depth-first in `Relation._faces`, and
 computing `matrix`/`scatter` pair sums in closed form makes Figure 7 matrix
-plots $54\times$ faster (12.3 s → 229 ms) and exact regardless of
+plots $43\times$ faster (12.3 s → 283 ms) and exact regardless of
 `max_relations`.
 ::::
 
-::::{dropdown} Cached provenance & hot-path trimming — 108× capture
-Caching `Provenance` environment lookups (1.12 ms → 10.4 µs per call) and
+::::{dropdown} Cached provenance & hot-path trimming — 106× capture
+Caching `Provenance` environment lookups (1.12 ms → 10.6 µs per call) and
 capturing provenance only for winners, deduplicating repeated states in
 `pyphi.analyze_trajectory`, replacing graph checks in `block_reducible` with
 bitmasks, amortizing cache eviction checks, and skipping startup registry
@@ -412,24 +416,23 @@ imports on unchanged YAML removed constant-factor drag across the codebase.
 
 ::::{dropdown} Benchmark methodology & reproducibility
 All timings in the figure above were collected single-threaded
-(`OMP_NUM_THREADS=1`, `parallel=False`) in fresh subprocesses comparing
-pre-optimization `2.0.0rc4` (`134a8f31`) against the exact-kernel 2.0
-implementation on a shared Intel Xeon Gold 6138, reporting the median of three
-processes (the later Dinkelbach–DP, CES-kernel, `UPPER_BOUND`, and `CESScope`
-timings in the dropdowns above were measured on the same host). Across every
-system size both versions ran (3–7 units), $\varphi_s$ agrees to
-$2.2 \times 10^{-16}$; where `2.0.0rc4` was extrapolated (8–10 units), the
-per-partition sample estimator matched measured runs within 3%. Re-run locally
-with `scripts/benchmark_2_0_release.py`; raw measurements live in
-`docs/_static/pyphi-2.0-metrics.json`.
+(`OMP_NUM_THREADS=1`, `parallel=False`) in fresh subprocesses on a shared Intel
+Xeon Gold 6138, comparing pre-optimization `2.0.0rc4` (`134a8f31`) against the
+current PyPhi 2.0 exact kernels (including exact Dinkelbach–DP and separable
+CES kernels) plus five opt-in `UPPER_BOUND` / `CESScope` frontier runs (median
+of up to three fresh processes). Across every system size both versions ran
+(3–7 units), $\varphi_s$ agrees to $2.2 \times 10^{-16}$; where `2.0.0rc4` was
+extrapolated (8–10 units), the per-partition sample estimator matched measured
+runs within 3%. Re-run locally with `scripts/benchmark_2_0_release.py`; raw
+measurements live in `docs/_static/pyphi-2.0-metrics.json`.
 ::::
 
 ## Papers & verification
 
 PyPhi 2.0 implements ten IIT papers across four formalisms (231 distinct
-paper-reproduction test cases passing), backed by 8,904 collected tests, 52
+paper-reproduction test cases passing), backed by 9,061 collected tests, 53
 `# pyright: strict` modules (0 pyright errors), empirically verified Python
-3.13+ dependency floors in CI, and a compact ~1.08 MB wheel (14% smaller than
+3.13+ dependency floors in CI, and a compact ~1.09 MB wheel (14% smaller than
 earlier 2.0 release candidates).
 
 ::::{dropdown} Implemented papers (10 papers, 231 passing test cases)

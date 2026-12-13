@@ -9,16 +9,24 @@ protocols, type aliases, utilities) are not listed.
 
 `import pyphi` gives the everyday API in one place:
 {class}`~pyphi.substrate.Substrate`, {class}`~pyphi.system.System`,
+{class}`~pyphi.direction.Direction`,
 {class}`~pyphi.core.tpm.factored.FactoredTPM`,
 {class}`~pyphi.core.tpm.joint.JointTPM`, {func}`~pyphi.analyze`,
 {func}`~pyphi.analyze_trajectory`, {func}`~pyphi.sweep`,
 {class}`~pyphi.campaign.scope.CESScope`,
 {class}`~pyphi.campaign.scope.AxisScope`,
 {func}`~pyphi.cost.estimate_analysis`,
-{func}`~pyphi.landscape.landscape_section`, {func}`~pyphi.landscape.perturb`,
+{class}`~pyphi.cost.AnalysisEstimate`,
+{func}`~pyphi.landscape.landscape_section`,
+{class}`~pyphi.landscape.LandscapeSection`,
+{func}`~pyphi.landscape.perturb`,
+{class}`~pyphi.landscape.Perturbation`,
+{func}`~pyphi.landscape.weight_axis`,
+{func}`~pyphi.landscape.weight_axes`,
 {func}`~pyphi.optimize`, {func}`~pyphi.estimate.estimate_substrate`,
 {func}`~pyphi.estimate.phi_posterior`, {func}`~pyphi.serialize.save`,
-{func}`~pyphi.serialize.load`, {class}`~pyphi.actual.Transition`, `examples`,
+{func}`~pyphi.serialize.load`, {func}`~pyphi.log.enable_logging`,
+{class}`~pyphi.actual.Transition`, `examples`,
 `config`, and the formalism presets (`iit4_2026`, `iit4_2023`, `iit3`). The
 analysis entry points and their result classes appear below under their
 top-level names; the modules that define them are listed under Analysis.

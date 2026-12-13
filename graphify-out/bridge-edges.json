@@ -74,6 +74,15 @@
     },
     {
       "confidence": "INFERRED",
+      "confidence_score": 0.9,
+      "relation": "implements",
+      "source": "campaign_scope",
+      "source_file": "pyphi/campaign/scope.py",
+      "target": "papers_2023_iit_4_0_s4_unfolding",
+      "weight": 1.0
+    },
+    {
+      "confidence": "INFERRED",
       "confidence_score": 0.85,
       "relation": "implements",
       "source": "core_repertoire_algebra",
@@ -529,6 +538,168 @@
       "source": "iit4_init_systemirreducibilityanalysis",
       "source_file": "pyphi/formalism/iit4/__init__.py",
       "target": "papers_2026_intrinsic_cause_effect_power_system_integrated_information",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "cites",
+      "source": "iit4_kernels",
+      "source_file": "pyphi/formalism/iit4/_kernels.py",
+      "target": "papers_2024_upper_bounds_cite_iit40",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.95,
+      "relation": "implements",
+      "source": "iit4_kernels_factor_tables",
+      "source_file": "pyphi/formalism/iit4/_kernels.py",
+      "target": "papers_cause_effect_repertoire",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "cites",
+      "source": "iit4_mechanism_mip",
+      "source_file": "pyphi/formalism/iit4/_mechanism_mip.py",
+      "target": "papers_2024_upper_bounds_cite_iit40",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "implements",
+      "source": "iit4_mechanism_mip_find_mice_from_tables",
+      "source_file": "pyphi/formalism/iit4/_mechanism_mip.py",
+      "target": "papers_mice",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "implements",
+      "source": "iit4_mechanism_mip_find_mip",
+      "source_file": "pyphi/formalism/iit4/_mechanism_mip.py",
+      "target": "papers_2021_mechanism_integrated_information_phi",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "implements",
+      "source": "iit4_separable_mip",
+      "source_file": "pyphi/formalism/iit4/_separable_mip.py",
+      "target": "papers_2021_mechanism_integrated_information_phi",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "cites",
+      "source": "iit4_separable_mip",
+      "source_file": "pyphi/formalism/iit4/_separable_mip.py",
+      "target": "papers_2024_upper_bounds_cite_iit40",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "cites",
+      "source": "iit4_system_dp",
+      "source_file": "pyphi/formalism/iit4/_system_dp.py",
+      "target": "papers_2024_upper_bounds_cite_iit40",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "implements",
+      "source": "iit4_system_dp_search_rows",
+      "source_file": "pyphi/formalism/iit4/_system_dp.py",
+      "target": "papers_2023_system_integrated_information_phi_s",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "implements",
+      "source": "iit4_system_dp_search_rows",
+      "source_file": "pyphi/formalism/iit4/_system_dp.py",
+      "target": "papers_2026_intrinsic_cause_effect_power_directed_partition",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "cites",
+      "source": "iit4_system_mip",
+      "source_file": "pyphi/formalism/iit4/_system_mip.py",
+      "target": "papers_2023_system_integrated_information_paper",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "implements",
+      "source": "iit4_system_mip_find_minimum_partition",
+      "source_file": "pyphi/formalism/iit4/_system_mip.py",
+      "target": "papers_2023_system_integrated_information_phi_s",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "implements",
+      "source": "iit4_system_mip_find_minimum_partition",
+      "source_file": "pyphi/formalism/iit4/_system_mip.py",
+      "target": "papers_2026_intrinsic_cause_effect_power_directed_partition",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "cites",
+      "source": "iit4_upper_bound_mip",
+      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
+      "target": "papers_2024_upper_bounds_cite_iit40",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.95,
+      "relation": "implements",
+      "source": "iit4_upper_bound_mip_factored_sia",
+      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
+      "target": "papers_2026_intrinsic_cause_effect_power_system_integrated_information",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "implements",
+      "source": "iit4_upper_bound_mip_factored_spec",
+      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
+      "target": "papers_2026_intrinsic_cause_effect_power_intrinsic_specification",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.95,
+      "relation": "implements",
+      "source": "iit4_upper_bound_mip_find_system_mip",
+      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
+      "target": "papers_2023_system_integrated_information_phi_s",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 0.95,
+      "relation": "implements",
+      "source": "iit4_upper_bound_mip_search_mechanism_mip",
+      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
+      "target": "papers_2021_mechanism_integrated_information_phi",
       "weight": 1.0
     },
     {
@@ -2130,6 +2301,24 @@
       "source_file": "pyphi/core/tpm/joint.py",
       "target": "papers_2023_iit_4_0_s2_background_conditions",
       "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "implements",
+      "source": "tpm_marginalization_cause_marginal_compact",
+      "source_file": "pyphi/core/tpm/marginalization.py",
+      "target": "papers_2021_mechanism_integrated_information_causal_marginalization",
+      "weight": 1.0
+    },
+    {
+      "confidence": "EXTRACTED",
+      "confidence_score": 1.0,
+      "relation": "implements",
+      "source": "tpm_marginalization_cause_marginal_compact",
+      "source_file": "pyphi/core/tpm/marginalization.py",
+      "target": "papers_2023_iit_4_0_s4_effect_tpm",
+      "weight": 1.0
     }
   ],
   "nodes": [
@@ -2202,6 +2391,15 @@
       "norm_label": "_sia()",
       "source_file": "pyphi/formalism/actual_causation/compute.py",
       "source_location": "L623"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "campaign_scope",
+      "label": "scope.py",
+      "norm_label": "scope.py",
+      "source_file": "pyphi/campaign/scope.py",
+      "source_location": "L1"
     },
     {
       "_origin": "ast",
@@ -2642,6 +2840,141 @@
       "norm_label": "systemirreducibilityanalysis",
       "source_file": "pyphi/formalism/iit4/__init__.py",
       "source_location": "L192"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "iit4_kernels",
+      "label": "_kernels.py",
+      "norm_label": "_kernels.py",
+      "source_file": "pyphi/formalism/iit4/_kernels.py",
+      "source_location": "L1"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "iit4_kernels_factor_tables",
+      "label": "factor_tables()",
+      "norm_label": "factor_tables()",
+      "source_file": "pyphi/formalism/iit4/_kernels.py",
+      "source_location": "L499"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "iit4_mechanism_mip",
+      "label": "_mechanism_mip.py",
+      "norm_label": "_mechanism_mip.py",
+      "source_file": "pyphi/formalism/iit4/_mechanism_mip.py",
+      "source_location": "L1"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "iit4_mechanism_mip_find_mice_from_tables",
+      "label": "find_mice_from_tables()",
+      "norm_label": "find_mice_from_tables()",
+      "source_file": "pyphi/formalism/iit4/_mechanism_mip.py",
+      "source_location": "L1361"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "iit4_mechanism_mip_find_mip",
+      "label": "find_mip()",
+      "norm_label": "find_mip()",
+      "source_file": "pyphi/formalism/iit4/_mechanism_mip.py",
+      "source_location": "L753"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "iit4_separable_mip",
+      "label": "_separable_mip.py",
+      "norm_label": "_separable_mip.py",
+      "source_file": "pyphi/formalism/iit4/_separable_mip.py",
+      "source_location": "L1"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "iit4_system_dp",
+      "label": "_system_dp.py",
+      "norm_label": "_system_dp.py",
+      "source_file": "pyphi/formalism/iit4/_system_dp.py",
+      "source_location": "L1"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "iit4_system_dp_search_rows",
+      "label": "search_rows()",
+      "norm_label": "search_rows()",
+      "source_file": "pyphi/formalism/iit4/_system_dp.py",
+      "source_location": "L1043"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "iit4_system_mip",
+      "label": "_system_mip.py",
+      "norm_label": "_system_mip.py",
+      "source_file": "pyphi/formalism/iit4/_system_mip.py",
+      "source_location": "L1"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "iit4_system_mip_find_minimum_partition",
+      "label": "find_minimum_partition()",
+      "norm_label": "find_minimum_partition()",
+      "source_file": "pyphi/formalism/iit4/_system_mip.py",
+      "source_location": "L771"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "iit4_upper_bound_mip",
+      "label": "_upper_bound_mip.py",
+      "norm_label": "_upper_bound_mip.py",
+      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
+      "source_location": "L1"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "iit4_upper_bound_mip_factored_sia",
+      "label": "factored_sia()",
+      "norm_label": "factored_sia()",
+      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
+      "source_location": "L1533"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "iit4_upper_bound_mip_factored_spec",
+      "label": "factored_system_intrinsic_specification()",
+      "norm_label": "factored_system_intrinsic_specification()",
+      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
+      "source_location": "L1476"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "iit4_upper_bound_mip_find_system_mip",
+      "label": "find_system_mip()",
+      "norm_label": "find_system_mip()",
+      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
+      "source_location": "L1117"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "iit4_upper_bound_mip_search_mechanism_mip",
+      "label": "search_mechanism_mip()",
+      "norm_label": "search_mechanism_mip()",
+      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
+      "source_location": "L1986"
     },
     {
       "_origin": "ast",
@@ -4445,20 +4778,20 @@
       "community": 201,
       "file_type": "code",
       "id": "pyphi_partition_directed_set_partitions",
-      "label": "_directed_set_partitions()",
-      "norm_label": "_directed_set_partitions()",
+      "label": "directed_set_partitions()",
+      "norm_label": "directed_set_partitions()",
       "source_file": "pyphi/partition.py",
-      "source_location": "L958"
+      "source_location": "L1040"
     },
     {
       "_origin": "ast",
       "community": 201,
       "file_type": "rationale",
       "id": "pyphi_partition_rationale_962",
-      "label": "Yield every directed set partition of the given nodes.      Each set partition i",
-      "norm_label": "yield every directed set partition of the given nodes.      each set partition i",
+      "label": "Yield each distinct directed set partition in first-occurrence order.",
+      "norm_label": "yield each distinct directed set partition in first-occurrence order.",
       "source_file": "pyphi/partition.py",
-      "source_location": "L962"
+      "source_location": "L1044"
     },
     {
       "_origin": "ast",
@@ -4939,6 +5272,15 @@
       "norm_label": ".condition()",
       "source_file": "pyphi/core/tpm/joint.py",
       "source_location": "L98"
+    },
+    {
+      "_origin": "ast",
+      "file_type": "code",
+      "id": "tpm_marginalization_cause_marginal_compact",
+      "label": "cause_marginal_compact()",
+      "norm_label": "cause_marginal_compact()",
+      "source_file": "pyphi/core/tpm/marginalization.py",
+      "source_location": "L267"
     }
   ]
 }
