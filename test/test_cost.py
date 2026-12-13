@@ -28,7 +28,7 @@ def _dense3():
     return examples.basic_substrate(cm=np.ones((3, 3)))
 
 
-# Mark individual enumerations so the inexpensive sizes run on every change.
+# Exercise every supported reference size in the default suite.
 SYSTEM_SIZES = {
     "DIRECTED_SET_PARTITION": 8,
     "DIRECTED_BIPARTITION": 6,
@@ -42,7 +42,7 @@ SYSTEM_SIZES = {
 @pytest.mark.parametrize(
     "scheme,n",
     [
-        pytest.param(scheme, n, marks=pytest.mark.slow if n == 8 else ())
+        (scheme, n)
         for scheme, maximum in SYSTEM_SIZES.items()
         for n in range(1, maximum + 1)
     ],
@@ -64,14 +64,7 @@ MECHANISM_SIZES = {
 @pytest.mark.parametrize(
     "scheme,m,p",
     [
-        pytest.param(
-            scheme,
-            m,
-            p,
-            marks=pytest.mark.slow
-            if scheme == "JOINT_PARTITION_ALL" and (m, p) in {(6, 6), (7, 5)}
-            else (),
-        )
+        (scheme, m, p)
         for scheme, maximum in MECHANISM_SIZES.items()
         for m in range(1, maximum + 1)
         for p in range(1, maximum + 1)

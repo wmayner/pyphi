@@ -9,6 +9,7 @@ the timing. The golden cases check every stored layer using the same
 comparator as the regression suite. The SIA cases pin state ties, the
 eight-unit black-box example and the exact and factored ring searches.
 Two preflight cases guard the capped and scoped estimates separately.
+Two generator cases time directed and joint partitions and pin their counts.
 
 Measure the timed callable on fresh systems, warm up once, then record the
 median of seven runs in milliseconds. Keep the output checks independent

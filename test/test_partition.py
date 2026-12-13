@@ -12,6 +12,7 @@ from pyphi.models import JointTripartition
 from pyphi.models import Part
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import directed_bipartition
+from pyphi.partition import directed_set_partitions
 from pyphi.partition import directed_tripartition_indices
 from pyphi.partition import joint_bipartitions
 from pyphi.partition import k_partitions
@@ -281,6 +282,59 @@ def test_tripartitions_choses_smallest_purview(s):
         mie = s.mie(mechanism)
         assert mie.phi == 2.0
         assert mie.purview == (0,)
+
+
+@pytest.mark.parametrize("include_total", [False, True])
+def test_first_representative_of_each_directed_cut(include_total):
+    """An independent scalar enumerator also checks nonconsecutive, unsorted units."""
+    units = (4, 0, 5, 1)
+    expected = {}
+    if include_total:
+        expected[frozenset(itertools.product(units, repeat=2))] = None
+    for blocks in partitions(units, nontrivial=True):
+        parts = tuple(sorted(tuple(sorted(block)) for block in blocks))
+        for assignment in itertools.product(Direction.all(), repeat=len(blocks)):
+            removed = set()
+            for block, direction in zip(blocks, assignment, strict=True):
+                outside = set(units) - set(block)
+                if direction != Direction.EFFECT:
+                    removed.update(itertools.product(outside, block))
+                if direction != Direction.CAUSE:
+                    removed.update(itertools.product(block, outside))
+            expected.setdefault(frozenset(removed), parts)
+
+    with config.override(system_partition_include_total=include_total):
+        actual = [
+            (cut.removed_edges(), getattr(cut, "parts", None))
+            for cut in directed_set_partitions(units)
+        ]
+    assert actual == list(expected.items())
+
+
+def test_joint_partition_order_and_labels():
+    """Compare every small block assignment, including both empty slots."""
+    from pyphi.labels import NodeLabels
+
+    units = (0, 1, 2, 3)
+    labels = NodeLabels(("A", "B", "C", "D"), units)
+    mechanism, purview = (2, 0, 1), (3, 0, 2)
+    expected = []
+    for grouping in partitions(mechanism):
+        blocks = (*map(tuple, grouping), ())
+        for r in range(1, min(len(blocks), len(purview)) + 1):
+            for split in k_partitions(purview, r):
+                slots = tuple(map(tuple, split)) + ((),) * (len(blocks) - r)
+                for assignment in sorted(set(itertools.permutations(slots))):
+                    if blocks[0] == mechanism and assignment[0]:
+                        continue
+                    if assignment[:-1].count(()) > 1:
+                        continue
+                    expected.append(tuple(zip(blocks, assignment, strict=True)))
+
+    results = list(all_joint_partitions(mechanism, purview, node_labels=labels))
+    assert [tuple((p.mechanism, p.purview) for p in cut) for cut in results] == expected
+    assert all(cut.node_labels is labels for cut in results)
+    assert all(part.node_labels is labels for cut in results for part in cut)
 
 
 def test_all_joint_partitions():

@@ -11,8 +11,7 @@ from itertools import chain, product
 from typing import Any
 
 import numpy as np
-from more_itertools import distinct_permutations
-from more_itertools import unique_everseen
+from numpy.typing import NDArray
 
 from . import combinatorics
 from .cache import cache
@@ -696,41 +695,39 @@ def all_joint_partitions(
         partition and produce the same partitioned repertoire, so only
         the first-generated form is yielded.
     """
-    # TODO: yield complete partition directly, then use nontrivial set partitions
-    for mechanism_partition in combinatorics.set_partitions(mechanism):
-        mechanism_partition.append([])
-        n_mechanism_parts = len(mechanism_partition)
-        max_purview_partition = min(len(purview), n_mechanism_parts)
-        for n_purview_parts in range(1, max_purview_partition + 1):
-            n_empty = n_mechanism_parts - n_purview_parts
-            for purview_partition in k_partitions(purview, n_purview_parts):
-                purview_partition = [tuple(part) for part in purview_partition]
-                # Extend with empty tuples so purview partition has same size
-                # as mechanism purview
-                purview_partition.extend([()] * n_empty)
-                # Unique permutations to avoid duplicate empties
-                for purview_permutation in distinct_permutations(purview_partition):
-                    parts = [
-                        Part(tuple(m), tuple(p), node_labels=node_labels)
-                        for m, p in zip(mechanism_partition, purview_permutation)
-                    ]
-                    # Must partition the mechanism, unless the purview is fully
-                    # cut away from the mechanism.
-                    # TODO: find a way to avoid generating these in the first place
-                    if parts[0].mechanism == mechanism and parts[0].purview:
-                        continue
-                    # Mechanism parts over an empty purview have every edge
-                    # severed, so splitting or merging them yields the same
-                    # induced cut; keep only the merged representative (at
-                    # most one such part). Equivalent to deduplicating by
-                    # ``lex_key()`` while preserving generation order, but
-                    # with O(1) memory.
-                    if (
-                        sum(1 for part in parts if part.mechanism and not part.purview)
-                        > 1
-                    ):
-                        continue
-                    yield JointPartition(*parts, node_labels=node_labels)
+    mechanism, purview = tuple(mechanism), tuple(purview)
+    if not mechanism or not purview:
+        return
+
+    # The same immutable blocks occur in many permutations. Keep the
+    # cache local to this enumeration so it can never mix node labels.
+    @functools.lru_cache(maxsize=1024)
+    def pair(m, p):
+        return Part(m, p, node_labels=node_labels)
+
+    # An unsplit mechanism can only occur in the complete cut.
+    yield JointPartition(pair(mechanism, ()), pair((), purview), node_labels=node_labels)
+    for partition in combinatorics.set_partitions(mechanism, nontrivial=True):
+        k = len(partition)
+        blocks = (*map(tuple, partition), ())
+        # At most one nonempty mechanism block can have no purview.
+        # The extra empty mechanism block can take at most one purview
+        # block. Thus only k-1, k and k+1 purview blocks are possible.
+        for r in range(k - 1, min(k + 1, len(purview)) + 1):
+            for grouping in k_partitions(purview, r):
+                # Nonempty blocks are disjoint. Sorting them before
+                # permuting preserves the original lexicographic order.
+                choices = sorted(map(tuple, grouping))
+                if r <= k:
+                    choices.insert(0, ())
+                for assignment in itertools.permutations(choices):
+                    if r < k:
+                        # Both empty purviews are needed. One must be
+                        # paired with the final empty mechanism.
+                        assignment += ((),)
+                    yield JointPartition(
+                        *map(pair, blocks, assignment), node_labels=node_labels
+                    )
 
 
 class CompleteJointPartition(JointPartition):
@@ -967,46 +964,113 @@ def bidirectional_edge_cuts(
 bidirectional_edge_cuts.may_yield_non_disconnecting_cuts = True  # pyright: ignore[reportAttributeAccessIssue]
 
 
-def _directed_set_partitions(
-    node_indices: tuple[int, ...],
-    node_labels: Any = None,
-) -> Iterable[EdgeCut]:
-    """Yield every directed set partition of the given nodes.
+_MAX_CACHED_PART_DIRECTIONS = 11
+"""Largest block count whose direction tables are cached in full (~15 MB total)."""
 
-    Each set partition is yielded once per assignment of a direction
-    (``CAUSE``, ``EFFECT``, or ``BIDIRECTIONAL``) to each part.
+
+def _part_directions_chunk(n_parts: int, start: int, stop: int) -> NDArray[np.int8]:
+    """Decode raw base-3 direction assignments in ``[start, stop)`` and filter.
+
+    Raw indices follow the exact lexicographic order of
+    ``itertools.product((0, 1, 2), repeat=n_parts)``, so concatenating chunks
+    covering ``[0, 3**n_parts)`` reproduces :func:`_part_directions` in order.
     """
-    if len(node_indices) == 1 or config.formalism.iit.system_partition_include_total:
-        yield TotalCut(node_indices, node_labels=node_labels)
-    _node_indices = set(range(len(node_indices)))
-    # Convert set to list for set_partitions which expects Sequence
-    for partition in combinatorics.set_partitions(list(_node_indices), nontrivial=True):
-        for directions in product(Direction.all(), repeat=len(partition)):
-            cut_matrix = np.zeros([len(_node_indices), len(_node_indices)], dtype=int)
-            for part, direction in zip(partition, directions):
-                nonpart = list(_node_indices - set(part))
-                if direction == Direction.CAUSE:
-                    source, target = nonpart, part
-                else:
-                    source, target = part, nonpart
-                cut_matrix[np.ix_(source, target)] = 1
-                if direction == Direction.BIDIRECTIONAL:
-                    cut_matrix[np.ix_(target, source)] = 1
-            yield DirectedSetPartition(
-                node_indices,
-                cut_matrix,
-                node_labels=node_labels,
-                set_partition=partition,
-            )
+    n_raw = stop - start
+    if n_raw <= 0:
+        return np.empty((0, n_parts), dtype=np.int8)
+    assignments = np.empty((n_raw, n_parts), dtype=np.int8)
+    rem = np.arange(start, stop, dtype=np.int64)
+    for col in range(n_parts - 1, -1, -1):
+        rem, digit = np.divmod(rem, 3)
+        assignments[:, col] = digit
+    keep = (assignments == Direction.CAUSE).any(axis=1) & (
+        assignments == Direction.EFFECT
+    ).any(axis=1)
+    if start == 0:
+        keep[0] = True
+    return assignments[keep]
+
+
+@functools.cache
+def _part_directions(n_parts: int) -> NDArray[np.int8]:
+    """Return the direction assignments that sever distinct connections.
+
+    Parameters
+    ----------
+    n_parts : int
+        The number of parts of a set partition.
+
+    Returns
+    -------
+    numpy.ndarray
+        An array of shape ``(3**k − 2**(k + 1) + 2, k)`` of direction codes,
+        in the order of ``itertools.product(Direction.all(), repeat=k)``.
+
+    Notes
+    -----
+    A connection from a unit in part a to a unit in part b stays intact only
+    when a's inputs alone are severed and b's outputs alone are severed. An
+    assignment without both kinds of part therefore severs every connection
+    between parts. The first such assignment (every part's inputs severed)
+    stands for all of them; the assignments with both kinds of part sever
+    pairwise different sets of connections.
+    """
+    result = _part_directions_chunk(n_parts, 0, 3**n_parts)
+    result.setflags(write=False)
+    return result
+
+
+def _direction_chunks(
+    n_parts: int, max_rows: int, *, cache_limit: int = _MAX_CACHED_PART_DIRECTIONS
+) -> Iterator[NDArray[np.int8]]:
+    """Yield distinct direction assignments for ``n_parts`` in bounded chunks."""
+    if n_parts <= cache_limit:
+        directions = _part_directions(n_parts)
+        for offset in range(0, len(directions), max_rows):
+            yield directions[offset : offset + max_rows]
+        return
+    total_raw = 3**n_parts
+    for start in range(0, total_raw, max_rows):
+        chunk = _part_directions_chunk(n_parts, start, min(start + max_rows, total_raw))
+        if len(chunk):
+            yield chunk
 
 
 @system_partition_types.register("DIRECTED_SET_PARTITION")
-@functools.wraps(_directed_set_partitions)
-def directed_set_partitions(node_indices, node_labels=None):
-    # TODO: generate properly without using set
-    yield from unique_everseen(
-        _directed_set_partitions(node_indices, node_labels=node_labels)
-    )
+def directed_set_partitions(
+    node_indices: tuple[int, ...],
+    node_labels: Any = None,
+) -> Iterable[EdgeCut]:
+    """Yield each distinct directed set partition in first-occurrence order.
+
+    A pair retains both directions exactly when it belongs to the same
+    block, so different set partitions never duplicate one another.
+    Within each partition, use the same distinct assignments as the
+    vectorized system search. Generate a bounded batch of matrices at
+    a time, without retaining the cuts already yielded.
+    """
+    n = len(node_indices)
+    if n == 1 or config.formalism.iit.system_partition_include_total:
+        yield TotalCut(node_indices, node_labels=node_labels)
+    if n < 2:
+        return
+
+    # Keep about 2 MiB of integer matrices, or one matrix if larger.
+    batch = max(1, 2**18 // (n * n))
+    for blocks in combinatorics.set_partitions(range(n), nontrivial=True):
+        owner = np.empty(n, dtype=np.intp)
+        for i, block in enumerate(blocks):
+            owner[block] = i
+        separate = owner[:, None] != owner[None, :]
+        for directions in _direction_chunks(len(blocks), batch):
+            by_unit = directions[:, owner]
+            outputs = by_unit != Direction.CAUSE
+            inputs = by_unit != Direction.EFFECT
+            matrices = separate & (outputs[:, :, None] | inputs[:, None, :])
+            for matrix in matrices.astype(int):
+                yield DirectedSetPartition(
+                    node_indices, matrix, set_partition=blocks, node_labels=node_labels
+                )
 
 
 def system_partitions(nodes, node_labels=None, partition_scheme=None, filter_func=None):

@@ -51,6 +51,9 @@ from pyphi.direction import Direction
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.models.partitions import DirectedSetPartition
 from pyphi.models.partitions import TotalCut
+from pyphi.partition import _MAX_CACHED_PART_DIRECTIONS
+from pyphi.partition import _direction_chunks
+from pyphi.partition import _part_directions
 from pyphi.partition import directed_set_partitions
 from pyphi.partition import system_partition_types
 
@@ -90,9 +93,6 @@ _MAX_ROWS_PER_BLOCK = 262_144
 Bounding blocks by directed-partition rows (rather than set partitions alone)
 keeps peak temporary memory flat (~30 MB) even for large ``k``-part partitions
 whose direction counts grow as ``3**k``."""
-
-_MAX_CACHED_PART_DIRECTIONS = 11
-"""Largest block count whose direction tables are cached in full (~15 MB total)."""
 
 _SUPPORTED_STRATEGIES = frozenset(
     {
@@ -210,56 +210,6 @@ def _directed_set_partition_count(n_units: int, include_total: bool) -> int:
     )
 
 
-def _part_directions_chunk(n_parts: int, start: int, stop: int) -> NDArray[np.int8]:
-    """Decode raw base-3 direction assignments in ``[start, stop)`` and filter.
-
-    Raw indices follow the exact lexicographic order of
-    ``itertools.product((0, 1, 2), repeat=n_parts)``, so concatenating chunks
-    covering ``[0, 3**n_parts)`` reproduces :func:`_part_directions` in order.
-    """
-    n_raw = stop - start
-    if n_raw <= 0:
-        return np.empty((0, n_parts), dtype=np.int8)
-    assignments = np.empty((n_raw, n_parts), dtype=np.int8)
-    rem = np.arange(start, stop, dtype=np.int64)
-    for col in range(n_parts - 1, -1, -1):
-        rem, digit = np.divmod(rem, 3)
-        assignments[:, col] = digit
-    keep = (assignments == _CAUSE).any(axis=1) & (assignments == _EFFECT).any(axis=1)
-    if start == 0:
-        keep[0] = True
-    return assignments[keep]
-
-
-@functools.cache
-def _part_directions(n_parts: int) -> NDArray[np.int8]:
-    """Return the direction assignments that sever distinct connections.
-
-    Parameters
-    ----------
-    n_parts : int
-        The number of parts of a set partition.
-
-    Returns
-    -------
-    numpy.ndarray
-        An array of shape ``(3**k − 2**(k + 1) + 2, k)`` of direction codes,
-        in the order of ``itertools.product(Direction.all(), repeat=k)``.
-
-    Notes
-    -----
-    A connection from a unit in part a to a unit in part b stays intact only
-    when a's inputs alone are severed and b's outputs alone are severed. An
-    assignment without both kinds of part therefore severs every connection
-    between parts. The first such assignment (every part's inputs severed)
-    stands for all of them; the assignments with both kinds of part sever
-    pairwise different sets of connections.
-    """
-    result = _part_directions_chunk(n_parts, 0, 3**n_parts)
-    result.setflags(write=False)
-    return result
-
-
 @functools.cache
 def _part_direction_masks(
     n_parts: int,
@@ -284,17 +234,7 @@ def _part_direction_masks(
 def _iter_part_direction_chunks(
     n_parts: int, max_rows: int
 ) -> Iterator[NDArray[np.int8]]:
-    """Yield distinct direction assignments for ``n_parts`` in bounded chunks."""
-    if n_parts <= _MAX_CACHED_PART_DIRECTIONS:
-        directions = _part_directions(n_parts)
-        for offset in range(0, len(directions), max_rows):
-            yield directions[offset : offset + max_rows]
-        return
-    total_raw = 3**n_parts
-    for start in range(0, total_raw, max_rows):
-        chunk = _part_directions_chunk(n_parts, start, min(start + max_rows, total_raw))
-        if len(chunk):
-            yield chunk
+    return _direction_chunks(n_parts, max_rows, cache_limit=_MAX_CACHED_PART_DIRECTIONS)
 
 
 def _severed_for_single_partition(

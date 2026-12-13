@@ -15,6 +15,8 @@ from pyphi import System
 from pyphi import config
 from pyphi import estimate_analysis
 from pyphi.conf import presets
+from pyphi.partition import all_joint_partitions
+from pyphi.partition import directed_set_partitions
 from test.example_substrates import and_xor_substrate
 from test.example_substrates import majority_ring_substrate
 from test.golden.compare import assert_matches_golden
@@ -120,3 +122,17 @@ def test_scoped_estimate_budget():
     assert not estimate.walk_capped
     assert estimate.purview_evaluations == 27_000
     assert estimate.specified_state_evaluations == 6_204
+
+
+@pytest.mark.parametrize(
+    "generate,args,reference_ms,expected",
+    [
+        (directed_set_partitions, (tuple(range(6)),), 154, 7_896),
+        (all_joint_partitions, (tuple(range(6)), tuple(range(4))), 159, 40_341),
+    ],
+    ids=["directed", "joint"],
+)
+def test_generator_budget(generate, args, reference_ms, expected):
+    with config.override(**presets.iit4_2026, parallel=False):
+        count = _timed(reference_ms, lambda: sum(1 for _ in generate(*args)))
+    assert count == expected
