@@ -1078,6 +1078,40 @@ def test_guard_admits_dp_sia_up_to_16_and_refuses_17_while_enumerated_refuses_9(
             srv._refuse_if_large(estimate, "sia", n)
 
 
+@pytest.mark.parametrize("route", ["stream", "overflow", "general"])
+def test_guard_limits_dp_fallback_before_caching(basic_handle, monkeypatch, route):
+    from pyphi.formalism import iit4
+    from pyphi.formalism.iit4 import _system_dp
+    from pyphi.formalism.iit4 import _system_mip
+
+    # Exercise both fallback paths on a tiny system, even if the guard breaks.
+    monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+    monkeypatch.setattr(_system_dp, "search_rows", lambda *_: None)
+    monkeypatch.setattr(srv, "_SIA_PARTITION_LIMIT", 7)
+    if route == "overflow":
+        monkeypatch.setattr(_system_mip, "_MAX_ROWS_PER_BLOCK", 3)
+        monkeypatch.setattr(_system_mip, "MAX_KEPT_ROWS", 0)
+    elif route == "general":
+        monkeypatch.setattr(iit4, "_make_fast_mip_finder", lambda *_a, **_kw: None)
+
+    def analyze(**kwargs):
+        return srv.analyze(basic_handle, BASIC_STATE, compute="sia", **kwargs)
+
+    def no_partitions(*args, **kwargs):
+        pytest.fail("materialized the general search before confirmation")
+        yield
+
+    with pyphi.config.override(shortcircuit_sia=False):
+        with monkeypatch.context() as check:
+            check.setattr(iit4, "system_partitions", no_partitions)
+            with pytest.raises(ValueError, match=r"fallback.*confirm_large=true"):
+                analyze()
+        assert not list(srv._results.items())
+        result = analyze(confirm_large=True)
+        assert result["summary"]["system_phi"] == pytest.approx(BASIC_PHI_S)
+        assert analyze()["result_ref"] == result["result_ref"]
+
+
 def test_guard_admits_upper_bound_factored_and_scoped_past_63u():
     """UPPER_BOUND factored SIA and scoped >63u runs are admitted when tractable
     and refused when elimination or exact bounds exceed soft limits."""

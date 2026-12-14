@@ -40,6 +40,7 @@ from pyphi.partition import all_joint_partitions
 from pyphi.partition import directed_set_partitions
 from pyphi.utils import powerset
 from test.example_substrates import majority_ring_substrate
+from test.example_substrates import noisy_copy_ring
 
 SEED = 20261208
 
@@ -190,6 +191,41 @@ class Spy:
             return result
 
         monkeypatch.setattr(module, name, wrapper)
+
+
+def test_margin_stops_on_exact_zero():
+    def values():
+        yield 1.5
+        yield 1.0
+        pytest.fail("The margin cannot decrease further.")
+
+    assert _kernels.partition_margin(1.0, values()) == 0
+
+
+def test_margin_retains_a_positive_gap_smaller_than_tie_tolerance():
+    closest = np.nextafter(1.0, 2.0)
+    assert _kernels.partition_margin(1.0, [1.25, closest]) == closest - 1.0
+    assert _kernels.partition_margin(1.0, []) is None
+
+
+@pytest.mark.parametrize("total", [False, True])
+def test_lazy_competitors_preserve_system_selection(monkeypatch, total):
+    substrate, state = noisy_copy_ring(4, 1e-13)
+    with config.override(
+        **presets.iit4_2026,
+        system_partition_include_total=total,
+        parallel=False,
+        progress_bars=False,
+    ):
+        with _kernels.disabled():
+            reference = System(substrate, state).sia()
+        evaluate = Spy(monkeypatch, iit4, "evaluate_partition")
+        create = Spy(monkeypatch, _system_mip, "cut_matrix")
+        fast = System(substrate, state).sia()
+    assert fast.partition_margin == 0
+    assert sia_summary(fast) == sia_summary(reference)
+    assert 0 < evaluate.calls < 10
+    assert 0 < create.calls < 10
 
 
 # ---- the system search against the general search ----
@@ -683,6 +719,29 @@ def test_streamed_search_matches_on_larger_systems(n_units, shortcircuit, monkey
     assert streamed == tabulated
 
 
+@pytest.mark.parametrize("path", ["table", "stream", "dp"])
+def test_runner_up_uses_the_configured_precision(path, monkeypatch):
+    # The nearest two eligible scores are about 4.7e-5 apart. The second
+    # has the smaller partition key and wins their tie at precision four.
+    from test.conftest import IIT_4_CONFIG
+
+    substrate = random_substrate(3, (2, 2, 2))
+    with IIT_4_CONFIG, config.override(precision=4, shortcircuit_sia=False):
+        with _kernels.disabled():
+            expected = System(substrate, (0, 0, 0)).sia()
+        if path != "table":
+            monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+        if path == "stream":
+            _disable_system_dp(monkeypatch)
+            monkeypatch.setattr(_system_mip, "_MAX_ROWS_PER_BLOCK", 5)
+        spy = Spy(monkeypatch, _system_mip, "_streamed_rows")
+        actual = System(substrate, (0, 0, 0)).sia()
+    assert spy.calls == (path == "stream")
+    assert actual.partition == expected.partition
+    assert actual.partition_margin == expected.partition_margin
+    assert actual.runner_up == expected.runner_up
+
+
 def test_streamed_search_gives_up_rather_than_keep_too_many(monkeypatch):
     """Under a strategy with no tie-breaking order, every partition of a
     reducible system ties and none can be dropped."""
@@ -960,6 +1019,31 @@ def _sparse_reducible_ring(n_units: int) -> Substrate:
                 table[(*idx, 1)] = p_one
         factors.append(table)
     return Substrate.from_factored(FactoredTPM(factors=factors), cm=cm)
+
+
+def test_fallback_limit_includes_the_total_and_allows_an_exact_early_stop(monkeypatch):
+    # The total cut is irreducible here. The next cut establishes zero.
+    _disable_system_dp(monkeypatch)
+    monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+    sub = _sparse_reducible_ring(3)
+
+    def solve():
+        return System(sub, (0, 0, 0)).sia()
+
+    with config.override(
+        **_settings("iit4_2026", True, system_partition_include_total=True)
+    ):
+        expected = sia_summary(solve())
+        with (
+            _system_mip.fallback_limit(1),
+            pytest.raises(_system_mip.FallbackLimitReached),
+        ):
+            solve()
+        with _system_mip.fallback_limit(2):
+            assert sia_summary(solve()) == expected
+            with pytest.raises(_system_mip.FallbackLimitReached):
+                solve()
+        assert sia_summary(solve()) == expected
 
 
 def test_streamed_search_accepts_up_to_max_streamed_units(monkeypatch):

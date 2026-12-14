@@ -10,12 +10,16 @@ retained at MIP selection.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from enum import auto
 from enum import unique
 from typing import Any
+
+import numpy as np
+from numpy.typing import NDArray
 
 from pyphi import numerics
 from pyphi.display import Description
@@ -137,6 +141,22 @@ def sia_runner_up_key(strategy: Any) -> tuple[Any, bool]:
     return (lambda m: m.phi), False
 
 
+def _runner_up_index(
+    values: NDArray[np.float64], mip: float, lex_key: Callable[[int], bytes]
+) -> int | None:
+    """Break ties against the minimum eligible score, then by partition key."""
+    # A sequence of pairwise close values need not tie at its endpoints.
+    # Compare each eligible row with the same extremum, as resolve_ties does.
+    eligible = np.flatnonzero((values > mip) & ~numerics.eq_mask(values, mip))
+    if not eligible.size:
+        return None
+    scores = values[eligible]
+    tied = eligible[numerics.eq_mask(scores, float(scores.min()))]
+    if tied.size == 1:
+        return int(tied[0])
+    return min(map(int, tied), key=lex_key)
+
+
 def runner_up_from_candidates(
     candidates: Any,
     mip_value: Any,
@@ -151,8 +171,8 @@ def runner_up_from_candidates(
     MIP's own key value. Candidates that tie the MIP (within
     :func:`pyphi.numerics.eq`) are tied peers, not runners-up, so they are
     excluded. Returns ``None`` when no candidate exceeds the MIP. Candidates
-    tied for next-best are ordered by ``partition.lex_key()`` so the choice
-    does not depend on iteration order. Each candidate must expose
+    tied with the minimum remaining score are ordered by
+    ``partition.lex_key()``. Each candidate must expose
     ``.partition`` and whatever ``key`` reads (``.phi`` by default). The
     returned record's ``gap`` is the runner-up's key value minus
     ``mip_value``.
@@ -160,27 +180,20 @@ def runner_up_from_candidates(
     if key is None:
         key = lambda c: c.phi  # noqa: E731
     mip = float(mip_value)
-    best = None
-    for candidate in candidates:
-        value = float(key(candidate))
-        if value <= mip or numerics.eq(value, mip):
-            continue  # the MIP itself or a tied peer, not a runner-up
-        if best is None:
-            best = candidate
-            continue
-        best_value = float(key(best))
-        if numerics.eq(value, best_value):
-            if candidate.partition.lex_key() < best.partition.lex_key():
-                best = candidate
-        elif value < best_value:
-            best = candidate
-    if best is None:
+    if not isinstance(candidates, (list, tuple)):
+        candidates = tuple(candidates)
+    values = np.fromiter(
+        (key(c) for c in candidates), dtype=float, count=len(candidates)
+    )
+    row = _runner_up_index(values, mip, lambda i: candidates[i].partition.lex_key())
+    if row is None:
         return None
+    best = candidates[row]
     return RunnerUp(
         partition=best.partition,
         phi=best.phi,
         normalized_phi=getattr(best, "normalized_phi", None) if normalized else None,
-        gap=float(key(best)) - mip,
+        gap=float(values[row]) - mip,
     )
 
 

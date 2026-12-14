@@ -1768,13 +1768,7 @@ class System(Displayable, ToPandasMixin, Serializable):
                 "specification_measure",
                 resolve_mechanism_measure(_config.formalism.iit.specification_measure),
             )
-        return _find_mip(
-            self,
-            direction,
-            self._coerce_units(mechanism),
-            self._coerce_units(purview),
-            **kwargs,
-        )
+        return _find_mip(self, direction, mechanism, purview, **kwargs)
 
     def cause_mip(self, mechanism: Any, purview: Any, **kwargs: Any) -> Any:
         """Return the minimum partition of a mechanism's cause over a purview.
@@ -1838,7 +1832,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         """
         from pyphi.formalism import phi as _phi
 
-        return _phi(self, self._coerce_units(mechanism), self._coerce_units(purview))
+        return _phi(self, mechanism, purview)
 
     def _coerce_units(self, nodes: Any) -> tuple[int, ...]:
         """Sorted node indices for ``nodes``, given as indices or labels.
@@ -1971,7 +1965,7 @@ class System(Displayable, ToPandasMixin, Serializable):
     def phi_max(self, mechanism: Any) -> float:
         from pyphi.formalism import phi_max as _phi_max
 
-        return _phi_max(self, self._coerce_units(mechanism))
+        return _phi_max(self, mechanism)
 
     def distinction(self, mechanism: Any) -> Any:
         from pyphi.formalism import distinction as _distinction

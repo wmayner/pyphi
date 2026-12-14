@@ -291,6 +291,26 @@ class TestRunnerUpTieBreak:
         out_b = runner_up_from_candidates([mip, r2, r1], mip.phi)
         assert out_a.partition == out_b.partition == P(b"\x01")
 
+    def test_approximate_tie_chain_uses_one_anchor_in_every_order(self):
+        from itertools import permutations
+        from types import SimpleNamespace
+
+        from pyphi import config
+
+        def rival(value, key):
+            return SimpleNamespace(
+                phi=value, partition=SimpleNamespace(lex_key=lambda: key)
+            )
+
+        # Adjacent scores tie but the endpoints differ. The last partition
+        # has the smallest key and lies outside the minimum's tie group.
+        candidates = (rival(0.1, b"z"), rival(0.100075, b"m"), rival(0.10015, b"a"))
+        with config.override(precision=4):
+            for order in permutations(candidates):
+                result = runner_up_from_candidates(iter(order), 0.0)
+                assert result.partition is candidates[1].partition
+                assert result.gap == candidates[1].phi
+
 
 class TestRunnerUpRankingKey:
     """The runner-up must be ranked by the same quantity that selects the

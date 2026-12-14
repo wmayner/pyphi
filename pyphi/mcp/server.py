@@ -48,6 +48,7 @@ from pyphi.conf.infrastructure import InfrastructureConfig
 from pyphi.cost import _fmt as _format_count
 from pyphi.cost import estimate_analysis
 from pyphi.cost import runtime_seconds
+from pyphi.formalism.iit4 import _system_mip
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.distinctions import Distinctions
 from pyphi.relations import NullRelations
@@ -995,8 +996,10 @@ def analyze(
         unless this is set, to avoid accidentally starting an hours-long
         computation. The workload is counted by the same machinery as the
         ``estimate_cost`` tool, so the partition schemes, connectivity, and
-        alphabet all inform the guard. Parallelism does not lift the
-        threshold — it divides the constants, not the exponents.
+        alphabet all inform the guard. If dynamic programming falls back
+        to enumeration, the system-partition limit also applies during
+        the call. Confirmation lifts both checks. Parallelism leaves
+        these limits unchanged.
     parallel : bool or list of str, optional
         Parallelism for this call only. ``None`` (default) uses the server's
         current configuration (see ``configure_parallel``); ``true`` runs on
@@ -1061,6 +1064,7 @@ def analyze(
         ref = _results.find(key)
         reused = ref is not None
         if ref is None:
+            fallback_rows = None
             if not confirm_large:
                 estimate = estimate_analysis(
                     substrate,
@@ -1075,16 +1079,29 @@ def analyze(
                     compute,
                     substrate.size if indices is None else len(indices),
                 )
+                if estimate.system_solver == "dp":
+                    fallback_rows = _SIA_PARTITION_LIMIT
 
-            with pyphi.config.override(**_parallel_overrides(parallel, workers)):
-                result = pyphi.analyze(
-                    substrate,
-                    tuple(state),
-                    subset=indices,
-                    compute=compute_arg,
-                    scope=resolved_scope,
-                    congruent=congruent,
-                )
+            try:
+                with (
+                    pyphi.config.override(**_parallel_overrides(parallel, workers)),
+                    _system_mip.fallback_limit(fallback_rows),
+                ):
+                    result = pyphi.analyze(
+                        substrate,
+                        tuple(state),
+                        subset=indices,
+                        compute=compute_arg,
+                        scope=resolved_scope,
+                        congruent=congruent,
+                    )
+            except _system_mip.FallbackLimitReached as exc:
+                raise ValueError(
+                    "Dynamic programming fell back to enumerating system partitions. "
+                    f"This exceeds the soft limit of {_SIA_PARTITION_LIMIT:,} "
+                    "fallback rows. Pass confirm_large=true to allow the additional "
+                    "work, which may take a long time and exhaust memory."
+                ) from exc
             summary = _result_summary(
                 result,
                 formalism or pyphi.config.formalism.iit.version,

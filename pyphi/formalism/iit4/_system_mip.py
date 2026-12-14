@@ -37,6 +37,8 @@ from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -110,6 +112,37 @@ _SUPPORTED_STRATEGIES = frozenset(
 _CAUSE, _EFFECT = 0, 1
 """Codes of the part directions that sever a part's inputs and its outputs;
 any other code severs both. They follow the order of ``Direction.all()``."""
+
+
+# The solver can decline independently for each tied pair of specified
+# states. Count their combined fallback work in the caller's context.
+_FALLBACK_ROWS: ContextVar[int | None] = ContextVar("pyphi_fallback_rows", default=None)
+
+
+class FallbackLimitReached(RuntimeError):
+    """Completing a fallback would exceed the caller's partition budget."""
+
+
+@contextmanager
+def fallback_limit(rows: int | None) -> Iterator[None]:
+    """Limit fallback enumeration across one call, with ``None`` for no limit."""
+    token = _FALLBACK_ROWS.set(rows)
+    try:
+        yield
+    finally:
+        _FALLBACK_ROWS.reset(token)
+
+
+def charge_general_fallback(n_units: int) -> None:
+    """Reserve a full sweep before the general search materializes its cuts."""
+    if (remaining := _FALLBACK_ROWS.get()) is None:
+        return
+    count = _directed_set_partition_count(
+        n_units, bool(config.formalism.iit.system_partition_include_total)
+    )
+    if count > remaining:
+        raise FallbackLimitReached
+    _FALLBACK_ROWS.set(remaining - count)
 
 
 def _strategy_components(strategy: str | Sequence[str]) -> tuple[str, ...]:
@@ -689,15 +722,16 @@ def _streamed_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
     - the minimum partition and its ties have the least normalized φ, up to
       the tolerance;
     - the runner-up has the least normalized φ among the rows that exceed
-      the minimum partition's beyond the tolerance, up to a relative 10⁻⁶
+      the minimum partition's beyond the configured tolerance
       (:func:`pyphi.formalism.iit4._kernels.runner_up_row`);
     - the partition margin is measured to the least normalized φ among the
       other rows.
 
     So, writing v for the least normalized φ seen that exceeds the least by
-    more than four times the tolerance, every row at or below
-    v · (1 + 2 · 10⁻⁶) is kept. The bound only falls as rows arrive, so a
-    row dropped under an earlier bound is never needed later.
+    more than four times the tolerance scaled by one plus the least score,
+    keep all rows up to :func:`._system_dp.runner_up_ceiling` applied to v.
+    The bound only falls as rows arrive, so a row dropped under an earlier
+    bound is never needed later.
     """
     tolerance = 10.0 ** -int(config.numerics.precision)
     shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
@@ -722,6 +756,14 @@ def _streamed_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
                 severed = np.concatenate([total, severed])
                 owner = np.concatenate([np.array([-1], dtype=np.int32), owner])
             first = False
+            # Include the total cut in the charge. An ordered early stop in
+            # the permitted prefix is a valid answer, even on its last row.
+            remaining = _FALLBACK_ROWS.get()
+            if remaining is not None:
+                if not remaining:
+                    raise FallbackLimitReached
+                severed, owner = severed[:remaining], owner[:remaining]
+                _FALLBACK_ROWS.set(remaining - len(severed))
             signed_phi = evaluator.signed_phi(severed)
             stop = None
             if shortcircuit:
@@ -731,6 +773,8 @@ def _streamed_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
                     signed_phi = signed_phi[: stop + 1]
             step = len(signed_phi)
             evaluated += step
+            if stop is None and evaluated < total_rows and _FALLBACK_ROWS.get() == 0:
+                raise FallbackLimitReached
             bar.update(step)
             normalized = np.maximum(
                 evaluator.signed_normalized_phi(signed_phi, severed), 0.0
@@ -745,7 +789,11 @@ def _streamed_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
                 for values in (normalized, normalized_kept)
                 if np.any(values > clear)
             ]
-            bound = min(above) * (1 + 2e-6) + 1e-12 if above else math.inf
+            bound = (
+                _system_dp.runner_up_ceiling(min(above), tolerance)
+                if above
+                else math.inf
+            )
             old = np.flatnonzero(normalized_kept <= bound)
             new = np.flatnonzero(normalized <= bound)
             if len(old) + len(new) > MAX_KEPT_ROWS:
@@ -766,6 +814,20 @@ def _streamed_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
                     complete=evaluated == total_rows,
                 )
     return _Rows(severed_kept, phi_kept, blocks_kept.__getitem__, complete=True)
+
+
+@dataclass(frozen=True, eq=False)
+class _Neighbors:
+    """Re-iterable view of margin candidates from the current search."""
+
+    rows: NDArray[np.intp]
+    partition: Callable[[int], Any]
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    def __iter__(self) -> Iterator[Any]:
+        return (self.partition(int(row)) for row in self.rows)
 
 
 def find_minimum_partition(
@@ -830,8 +892,13 @@ def find_minimum_partition(
             node_labels=system.node_labels,
         )
 
+    # Compare in ascending global unit order. Outside the subsystem all
+    # matrices contain the same zeros, so we can omit those positions.
+    order = np.argsort(units)
+    sources = (np.uint32(1) << order.astype(np.uint32))[:, None]
+
     def lex_key(row: int) -> bytes:
-        return partition(int(row)).lex_key()
+        return ((sources & severed[int(row), order]) != 0).tobytes()
 
     keys = {
         "NORMALIZED_PHI": lambda rows: normalized[rows],
@@ -846,14 +913,11 @@ def find_minimum_partition(
     winner = int(ties[0])
 
     runner_up = None
-    nearest: tuple[Any, ...] = ()
+    nearest: Iterable[Any] = ()
     if rows.complete:
         ranking = _runner_up_values(strategy, keys, n_evaluated)
         runner_up = _kernels.runner_up_row(ranking, float(ranking[winner]), lex_key)
-        nearest = tuple(
-            partition(int(row))
-            for row in _kernels.nearest_rows(signed_normalized, winner)
-        )
+        nearest = _Neighbors(_kernels.nearest_rows(signed_normalized, winner), partition)
     return Selection(
         ties=tuple(partition(int(row)) for row in ties),
         signed_phi=tuple(float(signed_phi[row]) for row in ties),

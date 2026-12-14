@@ -1,24 +1,28 @@
 """Tests for relabeling cause-effect structures through index bijections."""
 
+import numpy as np
 import pytest
 
 import pyphi
 from pyphi import examples
 from pyphi.automorphism import structure_signature
+from pyphi.labels import NodeLabels
+from pyphi.relabel import relabel_sia
 from test import example_substrates as es
+from test.conftest import IIT_4_CONFIG
 
 PERM = (2, 0, 1)  # new index i holds old node PERM[i]
 
 
 @pytest.fixture(scope="module")
 def grid3_ces():
-    with pyphi.config.override(progress_bars=False):
+    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
         return examples.grid3_system().ces()
 
 
 @pytest.fixture(scope="module")
 def permuted_ces():
-    with pyphi.config.override(progress_bars=False):
+    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
         return es.permuted_system(examples.grid3_system(), PERM).ces()
 
 
@@ -116,7 +120,7 @@ def test_relabel_reorders_runner_up_state():
         return tuple(out)
 
     saw_asymmetric = False
-    with pyphi.config.override(progress_bars=False):
+    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
         original = examples.xor_system().ces()
         relabeled = original.relabel(mapping)
 
@@ -139,7 +143,9 @@ def test_relabel_rewrites_the_runner_up_partition(perm):
     # The runner-up partition is relabeled with the minimum partition: it
     # severs the image of the connections it severed before.
     system = examples.basic_system()
-    with pyphi.config.override(progress_bars=False, shortcircuit_sia=False):
+    with pyphi.config.override(
+        **pyphi.iit4_2026, progress_bars=False, shortcircuit_sia=False
+    ):
         ces = system.ces()
         permuted = es.permuted_system(system, perm).ces()
     assert ces.sia.runner_up is not None
@@ -155,3 +161,63 @@ def test_relabel_rewrites_the_runner_up_partition(perm):
     assert runner_up.normalized_phi == original.normalized_phi
     assert runner_up.gap == original.gap
     assert runner_up.partition.node_labels is permuted.sia.node_labels
+
+
+def test_relabel_null_analysis(reducible):
+    with IIT_4_CONFIG:
+        original = reducible.ces()
+        renamed = original.relabel({0: 1, 1: 0})
+    assert type(renamed.sia) is type(original.sia)
+    assert renamed.sia.reasons == original.sia.reasons
+    assert renamed.sia.reasons
+    assert renamed.sia.partition.indices == renamed.sia.node_indices
+    assert renamed.sia.config is original.sia.config
+    assert renamed.sia.provenance is original.sia.provenance
+
+
+@pytest.mark.parametrize("direction", pyphi.Direction.both())
+def test_relabel_one_direction(direction):
+    system = examples.basic_system()
+    mapping = {old: PERM.index(old) for old in range(3)}
+    with IIT_4_CONFIG:
+        original = system.sia(directions=(direction,))
+        renamed = relabel_sia(original, mapping)
+    assert renamed.node_labels is original.node_labels
+    assert renamed.system_state[direction].node_labels is original.node_labels
+    assert renamed.system_state[direction.flip()] is None
+    assert getattr(renamed, direction.flip().name.lower()) is None
+    assert renamed.partition_score == original.partition_score
+    assert renamed.system_state[direction].state == tuple(
+        original.system_state[direction].state[i] for i in PERM
+    )
+    assert renamed.partition.removed_edges() == {
+        (mapping[a], mapping[b]) for a, b in original.partition.removed_edges()
+    }
+
+
+@pytest.mark.parametrize("perm", [(1, 0, 2), (1, 2, 0)])
+def test_relabel_subsystem_keeps_background_axes(perm):
+    full = pyphi.System(examples.grid3_substrate(), (0, 1, 0))
+    permuted = es.permuted_system(full, perm)
+    mapping = {i: perm.index(i) for i in (0, 1)}
+    labels = NodeLabels(("X", "Y", "Z"), range(3))
+    with IIT_4_CONFIG:
+        original = pyphi.System(full.substrate, full.state, subset=(0, 1)).ces()
+        renamed = original.relabel(mapping, node_labels=labels)
+        direct = pyphi.System(
+            permuted.substrate, permuted.state, subset=sorted(mapping.values())
+        ).ces()
+        restored = renamed.relabel({new: old for old, new in mapping.items()})
+        assert structure_signature(renamed) == structure_signature(direct)
+        assert structure_signature(restored) == structure_signature(original)
+    assert renamed.sia.current_state == direct.sia.current_state
+    for direction in pyphi.Direction.both():
+        actual = renamed.sia.system_state[direction]
+        expected = direct.sia.system_state[direction]
+        assert actual.node_labels is labels
+        for distinction in renamed.distinctions:
+            assert distinction[direction].specified_state.node_labels is labels
+        np.testing.assert_allclose(actual.repertoire, expected.repertoire)
+        np.testing.assert_allclose(
+            actual.unconstrained_repertoire, expected.unconstrained_repertoire
+        )

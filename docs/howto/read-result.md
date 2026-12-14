@@ -110,7 +110,11 @@ for finding in sia.explain().findings:
 Here the effect-side differentiation is the smallest term, so it is $\varphi_s$.
 The `runner_up` and `gap` findings compare the minimum partition with the
 next-best partition using the normalized value that decided the choice,
-before ii(s) enters; `gap` is how much larger the runner-up's value is.
+before ii(s) enters. `gap` is how much larger the runner-up's value is.
+After excluding the winner and its peers at the configured precision,
+PyPhi groups the remaining scores that tie with the smallest remaining
+score. The partition with the smallest canonical key wins this tie.
+Its gap can exceed the margin to the nearest other partition.
 
 ## When φₛ is zero
 

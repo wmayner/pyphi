@@ -16,6 +16,7 @@ from pyphi.models.partitions import NullCut
 from pyphi.models.sia import IIT3SystemIrreducibilityAnalysis
 from pyphi.provenance import Provenance
 from test.conftest import IIT_3_CONFIG
+from test.conftest import IIT_4_CONFIG
 
 FORMATS = ["json", "msgpack"]
 
@@ -152,6 +153,22 @@ def test_iit4_sia_preserves_tie_peers(fmt):
     assert restored == a
     peers = [t for t in restored.ties if t is not restored]
     assert len(peers) == 1
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("direction", Direction.both())
+def test_iit4_one_direction_round_trip(direction, fmt):
+    from pyphi import examples
+
+    with IIT_4_CONFIG:
+        sia = examples.grid3_system().sia(directions=(direction,))
+        restored = round_trip(sia, fmt)
+    assert restored == sia
+    assert restored.system_state.require(direction) == sia.system_state[direction]
+    assert restored.system_state[direction.flip()] is None
+    with pytest.raises(ValueError, match="no specified system state"):
+        restored.system_state.require(direction.flip())
+    assert restored.partition_score == sia.partition_score
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

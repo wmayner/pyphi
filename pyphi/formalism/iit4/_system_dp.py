@@ -968,6 +968,20 @@ def _shortcircuit_near_zero(
     )
 
 
+def runner_up_ceiling(above: float, tolerance: float) -> float:
+    """Cover every score tied with the least eligible nonnegative score.
+
+    Its value is at most ``above``. A larger tied value y satisfies
+    y − above ≤ tolerance · max(1, y). For tolerance below one
+    (at most 0.1), doubling the tolerance covers the relative term.
+    Keep the separate rounding allowance for the two evaluation routes.
+    At precision zero all finite nonnegative scores can tie.
+    """
+    if tolerance >= 1.0:
+        return math.inf
+    return above + max(2e-6 * above, 2 * tolerance * (1.0 + above)) + 1e-12
+
+
 def _collect_with_runner_up(
     search: Search,
     evaluator: _Evaluator,
@@ -1030,7 +1044,7 @@ def _collect_with_runner_up(
         else:
             return None
 
-    target = above_min * (1.0 + 2e-6) + 1e-12
+    target = runner_up_ceiling(above_min, tolerance)
     if threshold < target:
         candidates = search.collect(target)
         bar.update(1)

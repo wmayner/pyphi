@@ -45,6 +45,7 @@ import math
 import sys
 import weakref
 from collections.abc import Callable
+from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -60,6 +61,7 @@ from pyphi.conf import config
 from pyphi.core.repertoire_algebra import _SMALLEST_NORMAL
 from pyphi.direction import Direction
 from pyphi.measures.distribution import pointwise_mutual_information_vector
+from pyphi.models.explanation import _runner_up_index
 from pyphi.system import System
 
 _ENABLED: ContextVar[bool] = ContextVar("pyphi_iit4_exact_kernels", default=True)
@@ -770,7 +772,7 @@ class Selection:
     runner_up : partition or None
         The partition ranked next after the minimum partition, when every
         partition was evaluated and one exists.
-    nearest : tuple
+    nearest : iterable
         The partitions, other than the reported one, whose normalized φ is
         least, up to rounding in the tables; the least of their evaluated
         values is the one the partition margin is measured to. Empty unless
@@ -783,8 +785,20 @@ class Selection:
     ties: tuple[Any, ...]
     signed_phi: tuple[float, ...]
     runner_up: Any | None
-    nearest: tuple[Any, ...]
+    nearest: Iterable[Any]
     complete: bool
+
+
+def partition_margin(winner: float, others: Iterable[float]) -> float | None:
+    """Measure a nonnegative margin, stopping at any exact witness of zero."""
+    nearest = None
+    for value in others:
+        # Selection is complete. A nonpositive gap fixes the margin at zero.
+        if value <= winner:
+            return 0.0
+        if nearest is None or value < nearest:
+            nearest = value
+    return None if nearest is None else max(0.0, nearest - winner)
 
 
 def first_reducible(phi: NDArray[np.float64]) -> int | None:
@@ -919,27 +933,5 @@ def runner_up_row(
     -------
     int or None
         The row, or ``None`` when no row exceeds the winner.
-
-    Notes
-    -----
-    The reference implementation scans every candidate in order. Only rows
-    close to the smallest eligible value can ever be chosen or change the
-    choice, so the scan here runs over those rows alone, in the same order.
     """
-    eligible = np.flatnonzero(
-        (values > winner_value) & ~numerics.eq_mask(values, winner_value)
-    )
-    if eligible.size == 0:
-        return None
-    smallest = float(values[eligible].min())
-    near = eligible[values[eligible] <= smallest + 1e-6 * max(1.0, abs(smallest))]
-    best = int(near[0])
-    for row in near[1:]:
-        value = float(values[row])
-        best_value = float(values[best])
-        if numerics.eq(value, best_value):
-            if lex_key(int(row)) < lex_key(best):
-                best = int(row)
-        elif value < best_value:
-            best = int(row)
-    return best
+    return _runner_up_index(values, winner_value, lex_key)

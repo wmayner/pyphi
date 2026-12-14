@@ -34,7 +34,6 @@ from pyphi.direction import Direction
 from pyphi.models import Distinction
 from pyphi.models import MaximallyIrreducibleCause
 from pyphi.models import MaximallyIrreducibleEffect
-from pyphi.models import UnresolvedDistinctions
 from pyphi.models import _null_ria
 from pyphi.models.explanation import NullResultReason
 from pyphi.parallel import map_reduce
@@ -44,6 +43,9 @@ from .base import FORMALISM_REGISTRY
 
 if TYPE_CHECKING:
     from pyphi.system import System
+    from pyphi.types import Mechanism
+    from pyphi.types import NodeIndices
+    from pyphi.types import Purview
 
 
 def _never_shortcircuit(_result: Any) -> bool:
@@ -132,7 +134,7 @@ def _find_mip_single_state(
         partitions = mechanism_partitions(mechanism, purview, cs.node_labels)
         n_partitions = None
     else:
-        partitions = list(partitions)
+        partitions = tuple(partitions)
         n_partitions = len(partitions)
 
     def _eval(partition: Any) -> Any:
@@ -194,15 +196,31 @@ def _find_mip_single_state(
     return winner
 
 
-def _units(cs: Any, nodes: Any) -> Any:
+def _units(cs: Any, nodes: Any) -> NodeIndices:
     """``nodes`` as sorted node indices of ``cs``, given in any order and,
     for a System, as indices or labels."""
     coerce = getattr(cs, "_coerce_units", None)
     return coerce(nodes) if coerce is not None else tuple(sorted(nodes))
 
 
+def _unit_pair(cs: Any, mechanism: Any, purview: Any) -> tuple[Mechanism, Purview]:
+    """Coerce both arguments, consuming a shared iterator just once."""
+    units = _units(cs, mechanism)
+    return units, units if purview is mechanism else _units(cs, purview)
+
+
 def _purview_list(cs: Any, purviews: Any) -> Any:
     return None if purviews is None else [_units(cs, p) for p in purviews]
+
+
+def _directional_purviews(
+    cs: Any, purviews: Any, cause_purviews: Any, effect_purviews: Any
+) -> tuple[Any, Any]:
+    """Resolve a shared iterable once, keeping direction-specific overrides."""
+    cause = purviews if cause_purviews is None else cause_purviews
+    effect = purviews if effect_purviews is None else effect_purviews
+    causes = _purview_list(cs, cause)
+    return causes, causes if effect is cause else _purview_list(cs, effect)
 
 
 # ---- mechanism MIP search ----
@@ -223,7 +241,7 @@ def find_mip(
     :class:`~pyphi.system.System`, as labels; the result is that of the
     sorted indices. The same holds for the other mechanism queries here.
     """
-    mechanism, purview = _units(cs, mechanism), _units(cs, purview)
+    mechanism, purview = _unit_pair(cs, mechanism, purview)
 
     def null_mip(**kw: Any) -> Any:  # noqa: ARG001
         return _null_ria(
@@ -257,7 +275,7 @@ def find_mip(
         return null_mip(reasons=(NullResultReason.UNREACHABLE_STATE,))
 
     if partitions is not None:
-        partitions = list(partitions)
+        partitions = tuple(partitions)
 
     parallel_kwargs = _conf.parallel_kwargs(
         dict(config.infrastructure.parallel_mechanism_partition_evaluation),
@@ -317,13 +335,17 @@ def phi_effect_mip(
 
 def phi(
     cs: System,
-    mechanism: tuple[int, ...],
-    purview: tuple[int, ...],
+    mechanism: Iterable[int | str],
+    purview: Iterable[int | str],
     **kwargs: Any,
 ) -> float:
     """Return the φ of a mechanism over a purview: the minimum of the cause
     and effect MIP φ values. The effect MIP is not evaluated when the cause
     MIP's φ is already 0, since φ values are non-negative."""
+    # Both directions must see the same inputs, including one-shot iterators.
+    mechanism, purview = _unit_pair(cs, mechanism, purview)
+    if purview and (partitions := kwargs.get("partitions")) is not None:
+        kwargs["partitions"] = tuple(partitions)
     cause_phi = phi_cause_mip(cs, mechanism, purview, **kwargs)
     if not numerics.is_positive(float(cause_phi)):
         return cause_phi
@@ -484,7 +506,8 @@ def mie(cs: System, mechanism: tuple[int, ...], **kwargs: Any) -> Any:
     return find_mice(cs, Direction.EFFECT, mechanism, **kwargs)
 
 
-def phi_max(cs: System, mechanism: tuple[int, ...]) -> float:
+def phi_max(cs: System, mechanism: Iterable[int | str]) -> float:
+    mechanism = _units(cs, mechanism)
     # numerics: exact — φ is the minimum of the MIC and MIE φ.
     return min(mic(cs, mechanism).phi, mie(cs, mechanism).phi)
 
@@ -549,10 +572,9 @@ def distinction(
     if not mechanism:
         return _ra.null_distinction(cs)
     mechanism = _units(cs, mechanism)
-    cause_purviews = cause_purviews if cause_purviews is not None else purviews
-    effect_purviews = effect_purviews if effect_purviews is not None else purviews
-    cause_purviews = _purview_list(cs, cause_purviews)
-    effect_purviews = _purview_list(cs, effect_purviews)
+    cause_purviews, effect_purviews = _directional_purviews(
+        cs, purviews, cause_purviews, effect_purviews
+    )
     shortcircuit = config.formalism.iit.shortcircuit_distinctions
 
     if shortcircuit and not _ra.potential_purviews(
@@ -595,45 +617,20 @@ def distinction(
     return Distinction(mechanism=mechanism, cause=cause, effect=effect)
 
 
-def _compute_distinction(mechanism: tuple[int, ...], *, cs: System) -> Any:
-    return distinction(cs, mechanism, progress=False)
-
-
-def _truthy_distinctions(items: Iterable[Any]) -> list[Any]:
-    return [item for item in items if item]
-
-
 def all_distinctions(cs: System, *, scope: Any | None = None, **kwargs: Any) -> Any:
-    """Iterate non-empty mechanisms and return the resulting Distinctions.
+    """Return the distinctions over all nonempty mechanisms or a given scope.
 
-    Respects ``config.infrastructure.parallel_distinction_evaluation`` (and
-    any parallel keyword overrides passed via ``**kwargs``). When ``scope``
-    (a :class:`~pyphi.campaign.scope.CESScope`) is supplied, evaluates only the
-    scoped mechanisms and purviews.
+    Use a :class:`~pyphi.campaign.scope.CESScope` to restrict mechanisms or
+    purviews. Keyword overrides for parallel distinction evaluation follow
+    ``config.infrastructure.parallel_distinction_evaluation``.
     """
-    if scope is not None:
-        from pyphi.formalism import iit3
+    from pyphi.formalism import iit3
 
-        return iit3._compute_distinctions(cs, scope=scope, **kwargs)
-    mechanisms = list(_utils.powerset(cs.node_indices, nonempty=True))
-    parallel_kwargs = _conf.parallel_kwargs(
-        dict(config.infrastructure.parallel_distinction_evaluation), **kwargs
-    )
-    distinctions = map_reduce(
-        _compute_distinction,
-        mechanisms,
-        map_kwargs={"cs": cs},
-        reduce_func=_truthy_distinctions,
-        desc="Computing distinctions",
-        total=len(mechanisms),
-        size_func=lambda mechanism: 2 ** len(mechanism),
-        **parallel_kwargs,
-    )
-    # The active formalism's find_mice may return tied specified states
-    # (IIT 4.0). Conservative default: return UnresolvedDistinctions; the
-    # caller resolves against a SIA system_state if it needs to flow into
-    # relations() or CauseEffectStructure.
-    return UnresolvedDistinctions(distinctions)
+    # Individual mechanism and purview filters belong to the lower-level
+    # computation. Without a scope this query always covers the full system.
+    if scope is None and kwargs:
+        _conf.reject_unknown_kwargs("all_distinctions", kwargs)
+    return iit3._compute_distinctions(cs, scope=scope, **kwargs)
 
 
 # ---- system irreducibility ----

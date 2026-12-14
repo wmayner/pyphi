@@ -91,8 +91,12 @@ jobs:
           fi
           "$PY" -c "
           import math
+          from importlib.resources import files
           import pyphi
           assert pyphi.__file__ is not None, 'installed as a namespace package: wheel has no source'
+          skills = files('pyphi.mcp') / 'skills'
+          assert (skills / 'pyphi' / 'SKILL.md').is_file(), 'wheel is missing the PyPhi skill'
+          assert not (skills / 'iit').is_dir(), 'wheel includes the retired IIT skill'
           substrate = pyphi.examples.iit4_2023_fig1a_substrate()
           analysis = pyphi.analyze(substrate, (0, 1, 1), subset=(0, 1))
           phi, big_phi = float(analysis.phi), float(analysis.big_phi)

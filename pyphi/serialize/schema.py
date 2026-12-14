@@ -70,8 +70,8 @@ class StateSpecificationSchema(msgspec.Struct, frozen=True, tag="state_specifica
 class SystemStateSpecificationSchema(
     msgspec.Struct, frozen=True, tag="system_state_specification"
 ):
-    cause: StateSpecificationSchema
-    effect: StateSpecificationSchema
+    cause: StateSpecificationSchema | None
+    effect: StateSpecificationSchema | None
 
 
 StateSpecSchema = StateSpecificationSchema | SystemStateSpecificationSchema

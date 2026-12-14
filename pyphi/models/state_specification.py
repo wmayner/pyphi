@@ -350,13 +350,27 @@ class SystemStateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializ
     """A pair of cause/effect ``StateSpecification`` instances.
 
     Used at the system level (IIT 4.0 ``SIA`` and ``CauseEffectStructure``) to
-    bundle the maximally-specifying cause and effect states.
+    bundle the maximally-specifying cause and effect states. A single-direction
+    analysis leaves the other direction unset.
     """
 
-    cause: StateSpecification
-    effect: StateSpecification
+    cause: StateSpecification | None
+    effect: StateSpecification | None
 
-    def __getitem__(self, direction: Direction) -> StateSpecification:
+    def require(self, direction: Direction) -> StateSpecification:
+        """Return the specified state in the requested direction.
+
+        Raises
+        ------
+        ValueError
+            If the analysis omitted this direction.
+        """
+        spec = self[direction]
+        if spec is None:
+            raise ValueError(f"no specified system state for {direction}")
+        return spec
+
+    def __getitem__(self, direction: Direction) -> StateSpecification | None:
         if direction == Direction.CAUSE:
             return self.cause
         if direction == Direction.EFFECT:

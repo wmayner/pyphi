@@ -35,7 +35,6 @@ from pyphi.models.partitions import NullCut
 from pyphi.models.partitions import Part
 from pyphi.models.ria import RepertoireIrreducibilityAnalysis
 from pyphi.models.state_specification import StateSpecification
-from pyphi.models.state_specification import SystemStateSpecification
 from pyphi.relations import AnalyticalRelations
 from pyphi.relations import ConcreteRelations
 from pyphi.relations import NullRelations
@@ -59,11 +58,10 @@ def _reorder(aligned, order):
 def _transpose(array, purview_order, mapping):
     """Reorder the axes of a repertoire array to the re-sorted index order.
 
-    Handles both array conventions: one axis per purview node
-    (``ndim == len(purview_order)``) and one axis per system node in
-    ascending index order (``ndim == len(mapping)``; off-purview axes have
-    size 1). Scalar (0-d) arrays and ``None`` pass through. ``mapping``
-    must cover exactly the system's node indices.
+    Compact arrays use one axis per purview or system unit, in ascending
+    index order. Substrate-shaped arrays retain a singleton axis for each
+    background unit. Scalars and ``None`` pass through. ``mapping`` covers
+    exactly the system's node indices.
     """
     if array is None:
         return None
@@ -76,13 +74,23 @@ def _transpose(array, purview_order, mapping):
         old_indices = sorted(mapping)
         axes = sorted(range(len(old_indices)), key=lambda k: mapping[old_indices[k]])
         return np.transpose(array, axes=axes)
+    if (
+        array.ndim > len(mapping)
+        and all(0 <= i < array.ndim for i in (*mapping, *mapping.values()))
+        and all(size == 1 or i in mapping for i, size in enumerate(array.shape))
+    ):
+        # Place each system axis at its new substrate index. The remaining
+        # slots are interchangeable singleton axes for the background.
+        return np.moveaxis(array, tuple(mapping), tuple(mapping.values()))
     raise NotImplementedError(
         f"cannot relabel an array of ndim {array.ndim} over a purview of "
         f"size {len(purview_order)} in a system of {len(mapping)} units"
     )
 
 
-def relabel_state_specification(spec, mapping):
+def relabel_state_specification(spec, mapping, node_labels=None):
+    if spec is None:
+        return None
     purview, order = _argsorted_map(spec.purview, mapping)
     return StateSpecification(
         direction=spec.direction,
@@ -95,13 +103,17 @@ def relabel_state_specification(spec, mapping):
         ),
         runner_up_state=_reorder(spec.runner_up_state, order),
         runner_up_intrinsic_specification=spec.runner_up_intrinsic_specification,
+        _node_labels=node_labels,
     )
 
 
-def relabel_system_state(system_state, mapping):
-    return SystemStateSpecification(
-        cause=relabel_state_specification(system_state.cause, mapping),
-        effect=relabel_state_specification(system_state.effect, mapping),
+def relabel_system_state(system_state, mapping, node_labels=None):
+    if system_state is None:
+        return None
+    return dataclasses.replace(
+        system_state,
+        cause=relabel_state_specification(system_state.cause, mapping, node_labels),
+        effect=relabel_state_specification(system_state.effect, mapping, node_labels),
     )
 
 
@@ -134,7 +146,6 @@ def _relabel_partition(partition, mapping, node_labels=None):
 def relabel_ria(ria, mapping, node_labels=None):
     mechanism, mechanism_order = _argsorted_map(ria.mechanism, mapping)
     purview, purview_order = _argsorted_map(ria.purview, mapping)
-    specified_state = ria.specified_state
     return RepertoireIrreducibilityAnalysis(
         phi=ria.signed_phi,
         direction=ria.direction,
@@ -145,10 +156,8 @@ def relabel_ria(ria, mapping, node_labels=None):
         partitioned_repertoire=_transpose(
             ria.partitioned_repertoire, purview_order, mapping
         ),
-        specified_state=(
-            None
-            if specified_state is None
-            else relabel_state_specification(specified_state, mapping)
+        specified_state=relabel_state_specification(
+            ria.specified_state, mapping, node_labels
         ),
         mechanism_state=_reorder(ria.mechanism_state, mechanism_order),
         current_state=_reorder(ria.current_state, purview_order),
@@ -213,6 +222,7 @@ def _relabel_runner_up(runner_up, mapping, node_labels=None):
 
 
 def relabel_sia(sia, mapping, node_labels=None):
+    from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
     from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
 
     if not isinstance(sia, SystemIrreducibilityAnalysis):
@@ -220,7 +230,24 @@ def relabel_sia(sia, mapping, node_labels=None):
             "relabel supports IIT 4.0 system irreducibility analyses; got "
             f"{type(sia).__name__}"
         )
+    if node_labels is None:
+        node_labels = sia.node_labels
     node_indices, order = _argsorted_map(sia.node_indices, mapping)
+    frame = {
+        "system_state": relabel_system_state(sia.system_state, mapping, node_labels),
+        "current_state": _reorder(sia.current_state, order),
+        "node_indices": node_indices,
+        "node_labels": node_labels,
+    }
+    if isinstance(sia, NullSystemIrreducibilityAnalysis):
+        # The null constructor supplies its own zero, cut and empty directions.
+        return NullSystemIrreducibilityAnalysis(
+            **frame,
+            reasons=sia.reasons,
+            specified_state_certified=sia.specified_state_certified,
+            config=sia.config,
+            provenance=sia.provenance,
+        )
     return dataclasses.replace(
         sia,
         phi=sia.signed_phi,
@@ -234,15 +261,8 @@ def relabel_sia(sia, mapping, node_labels=None):
         effect=(
             None if sia.effect is None else relabel_ria(sia.effect, mapping, node_labels)
         ),
-        system_state=(
-            None
-            if sia.system_state is None
-            else relabel_system_state(sia.system_state, mapping)
-        ),
-        current_state=_reorder(sia.current_state, order),
-        node_indices=node_indices,
-        node_labels=node_labels,
         runner_up=_relabel_runner_up(sia.runner_up, mapping, node_labels),
+        **frame,
     )
 
 

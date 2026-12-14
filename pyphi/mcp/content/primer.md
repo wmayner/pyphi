@@ -53,6 +53,8 @@ reference.
 - `estimate_cost(handle, subset?, compute?, formalism?, scope?, mip_search?, congruent?)` —
   count the work an `analyze` call would do, without computing any φ. `analyze`
   refuses a run whose count is too large unless you pass `confirm_large=true`.
+  The same confirmation covers a large fallback to partition enumeration
+  if dynamic programming cannot settle the result.
 - `configure_parallel(enable?, levels?, workers?, reset?)` — read or
   persistently set the server's parallelization configuration.
 - `inspect(result_ref, path?)` — with no path, the result's summary and the

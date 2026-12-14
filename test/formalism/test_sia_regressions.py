@@ -100,6 +100,35 @@ def test_single_direction_sia_resolves_ties_within_that_direction(preset_name, e
     assert float(sia.phi) == pytest.approx(expected)
 
 
+@pytest.mark.parametrize("search", ["EXACT", "UPPER_BOUND"])
+def test_sia_reuses_direction_iterators(search):
+    from test.conftest import IIT_4_CONFIG
+
+    with IIT_4_CONFIG, pyphi.config.override(mip_search=search):
+        system = pyphi.System(examples.basic_substrate(), (1, 1, 0))
+        expected = system.sia()
+        assert system.sia(directions=iter(Direction.both())) == expected
+
+
+def test_stride_reuses_direction_iterator_across_tied_states():
+    from pyphi.formalism.iit4 import sia_stride_search
+    from pyphi.partition import system_partitions
+    from test.conftest import IIT_4_CONFIG
+
+    with IIT_4_CONFIG:
+        system = pyphi.System(examples.xor_substrate(), (0, 0, 0))
+
+        def search(directions):
+            return sia_stride_search(
+                system, system_partitions(system.node_indices), directions=directions
+            )
+
+        cause = (Direction.CAUSE,)
+        expected = search(cause)
+        assert expected[0] == "pairs" and len(expected[1]) > 1
+        assert search(iter(cause)) == expected
+
+
 def test_single_direction_sia_is_deterministic():
     with pyphi.config.override(**presets.iit4_2026):
         system = pyphi.System(examples.xor_substrate(), (0, 0, 0), subset=(0, 1, 2))

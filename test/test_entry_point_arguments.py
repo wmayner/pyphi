@@ -168,6 +168,25 @@ def test_system_mechanism_queries_reject_unknown_keywords(call):
         call(system)
 
 
+@pytest.mark.parametrize(
+    "options", [{"mechanisms": ()}, {"purviews": ()}, {"scpoe": None}]
+)
+def test_all_distinctions_rejects_silent_filters(options):
+    from pyphi.formalism import all_distinctions
+
+    system = pyphi.System(examples.basic_substrate(), (1, 1, 0))
+    with pytest.raises(TypeError, match=next(iter(options))):
+        all_distinctions(system, **options)
+
+
+def test_all_distinctions_rejects_unknown_options_with_a_scope():
+    from pyphi.formalism import all_distinctions
+
+    system = pyphi.System(examples.basic_substrate(), (1, 1, 0))
+    with pytest.raises(TypeError, match="directionz"):
+        all_distinctions(system, scope=pyphi.CESScope.up_to_order(1), directionz=())
+
+
 def test_system_mechanism_queries_keep_their_options():
     with pyphi.config.override(**pyphi.iit4_2026):
         system = pyphi.System(examples.iit4_2023_fig1a_substrate(), (1, 0, 0))

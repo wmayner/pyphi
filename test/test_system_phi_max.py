@@ -200,6 +200,51 @@ def test_explicit_purviews_skip_the_powerset(s, direction, monkeypatch):
     assert result == expected
 
 
+@pytest.mark.parametrize("argument", ["mechanism", "purview", "partitions"])
+def test_phi_reuses_inputs_in_both_directions(argument):
+    from pyphi import examples
+    from pyphi.formalism import phi
+    from pyphi.partition import mechanism_partitions
+    from test.conftest import IIT_4_CONFIG
+
+    with IIT_4_CONFIG:
+        system = System(examples.basic_substrate(), (1, 1, 0))
+        args = {
+            "mechanism": ("B",),
+            "purview": ("C", "A"),
+            "partitions": tuple(mechanism_partitions((1,), (0, 2))),
+        }
+        expected = system.phi((1,), (0, 2))
+        assert expected > 0
+        args[argument] = iter(args[argument])
+        assert phi(system, **args) == expected
+
+
+def test_mechanism_and_purview_can_share_an_iterator():
+    from pyphi import examples
+    from test.conftest import IIT_4_CONFIG
+
+    with IIT_4_CONFIG:
+        system = System(examples.xor_substrate(), (0, 0, 0))
+        units = (0, 1, 2)
+        for query in (system.phi, system.phi_cause_mip, system.phi_effect_mip):
+            expected = query(units, units)
+            assert expected > 0
+            shared = iter(units)
+            assert query(shared, shared) == expected
+
+
+def test_phi_max_reuses_the_mechanism_in_both_directions():
+    from pyphi import examples
+    from test.conftest import IIT_3_CONFIG
+
+    with IIT_3_CONFIG:
+        system = System(examples.basic_substrate(), (1, 1, 0))
+        expected = system.phi_max((1,))
+        assert expected > 0
+        assert phi_max(system, iter(("B",))) == expected
+
+
 def test_explicit_purviews_accepts_one_shot_iterable(s):
     """A generator of purviews gives the same result as the equivalent list.
 
@@ -232,3 +277,33 @@ def test_mic_accepts_one_shot_purviews_iterable(s):
     assert from_iter.purview == from_list.purview
     assert from_iter.phi == from_list.phi
     assert from_iter.purview != ()
+
+
+def test_distinction_reuses_a_shared_purview_iterator():
+    from pyphi import examples
+    from pyphi.formalism import distinction
+    from test.conftest import IIT_4_CONFIG
+
+    with IIT_4_CONFIG:
+        system = System(examples.basic_substrate(), (1, 1, 0))
+        candidates = (("C",), ("A",))
+        expected = distinction(system, (1,), purviews=candidates)
+        assert expected.cause.purview == (2,)
+        assert expected.effect.purview == (0,)
+        assert distinction(system, (1,), purviews=iter(candidates)) == expected
+
+
+def test_ces_reuses_purviews_across_mechanisms():
+    from pyphi import examples
+    from pyphi.formalism import iit3
+    from test.conftest import IIT_3_CONFIG
+
+    with IIT_3_CONFIG:
+        system = System(examples.basic_substrate(), (1, 1, 0))
+        candidates = ((0,), (1,), (2,), (0, 1))
+        expected = iit3.ces(system, distinctions_kwargs={"purviews": candidates})
+        actual = iit3.ces(
+            system, sia=expected.sia, distinctions_kwargs={"purviews": iter(candidates)}
+        )
+        assert len(expected.distinctions) >= 2
+        assert actual.distinctions == expected.distinctions

@@ -79,6 +79,7 @@ from pyphi.relations import relations as compute_relations
 from pyphi.serializable import Serializable
 from pyphi.system import System
 
+from . import _kernels
 from . import _system_mip
 from . import _upper_bound_mip
 
@@ -101,6 +102,15 @@ def _requires_factored_specification(n_units: int, n_states: int) -> bool:
         n_units > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE
         or n_states > repertoire._MAX_FORWARD_ARRAY_ENTRIES
     )
+
+
+def _resolve_directions(directions: Iterable[Direction] | None) -> tuple[Direction, ...]:
+    """Keep one ordered selection across state specification and partition search."""
+    if directions is None:
+        return Direction.both()
+    selected = tuple(directions)
+    validate.directions(selected)
+    return selected
 
 
 def system_intrinsic_specification(
@@ -135,12 +145,7 @@ def system_intrinsic_specification(
         evaluates every tied (cause, effect) pair and selects among them
         (Albantakis et al. 2023, S1 Text).
     """
-    directions = fallback(directions, Direction.both())
-    # Ensure directions is not None before converting to tuple
-    if directions is None:
-        directions = Direction.both()
-    directions = tuple(directions)
-    validate.directions(directions)
+    directions = _resolve_directions(directions)
     alphabet_sizes = system.substrate.factored_tpm.alphabet_sizes
     n_states = math.prod(int(alphabet_sizes[u]) for u in system.node_indices)
     if _requires_factored_specification(len(system.node_indices), n_states):
@@ -168,12 +173,9 @@ def system_intrinsic_specification(
         )
         for direction in directions
     }
-    # Get the state specifications
-    # SystemStateSpecification's constructor should handle None values
-    # if that's the expected behavior when a direction is not present
     return SystemStateSpecification(
-        cause=ii.get(Direction.CAUSE),  # pyright: ignore[reportArgumentType] - Constructor handles Optional
-        effect=ii.get(Direction.EFFECT),  # pyright: ignore[reportArgumentType] - Constructor handles Optional
+        cause=ii.get(Direction.CAUSE),
+        effect=ii.get(Direction.EFFECT),
     )
 
 
@@ -1013,7 +1015,7 @@ def integration_value(
     """
     if cut_system is None:
         cut_system = system.apply_partition(partition)
-    specified = system_state[direction]
+    specified = system_state.require(direction)
     return _integration_value_for_state(
         direction,
         system,
@@ -1100,11 +1102,7 @@ def evaluate_partition(
     ``config`` or ``provenance``; a search that evaluates many partitions
     attaches them to the analyses it keeps (:func:`_attach_provenance`).
     """
-    directions = fallback(directions, Direction.both())
-    if directions is None:
-        directions = Direction.both()
-    directions = tuple(directions)
-    validate.directions(directions)
+    directions = _resolve_directions(directions)
 
     # Eqs. 19-20: partition integration uses the composite measure's
     # ``partition_measure`` (GID for II; self for GID). The intrinsic-
@@ -1131,7 +1129,7 @@ def evaluate_partition(
     if intrinsic_differentiation is None:
         intrinsic_differentiation = {
             direction: intrinsic_differentiation_value(
-                direction, system, system_state[direction].state
+                direction, system, system_state.require(direction).state
             )
             for direction in directions
         }
@@ -1298,7 +1296,7 @@ def _try_factored_upper_bound_sia(
     partition_scheme: str,
     system_measure: CompositeMeasure,
     specification_measure: Any,
-    directions: Iterable[Direction] | None,
+    directions: tuple[Direction, ...],
     system_state: SystemStateSpecification | None,
 ) -> SystemIrreducibilityAnalysis | None:
     """Use factored ``s*`` + upper-bound MIP when state space exceeds the dense limit."""
@@ -1312,9 +1310,8 @@ def _try_factored_upper_bound_sia(
     n_states = math.prod(int(sizes[u]) for u in system.node_indices)
     if n_states <= _upper_bound_mip.DENSE_STATE_LIMIT:
         return None
-    resolved = Direction.both() if directions is None else tuple(directions)
     if not _upper_bound_mip.factored_sia_applicable(
-        system, partition_scheme, system_measure, specification_measure, resolved
+        system, partition_scheme, system_measure, specification_measure, directions
     ):
         return None
     apply_cap = getattr(
@@ -1324,7 +1321,7 @@ def _try_factored_upper_bound_sia(
         system,
         system_measure=system_measure,
         specification_measure=specification_measure,
-        directions=resolved,
+        directions=directions,
     )
     if result is not None:
         if apply_cap and not isinstance(result, NullSystemIrreducibilityAnalysis):
@@ -1342,15 +1339,14 @@ def _make_fast_mip_finder(
     scheme_partitions: bool,
     partition_scheme: str,
     system_measure: CompositeMeasure,
-    directions: Iterable[Direction] | None,
+    directions: tuple[Direction, ...],
 ):
     """Return a fast single-state MIP finder (upper-bound or exact tables), or None."""
     if not scheme_partitions:
         return None
-    resolved = Direction.both() if directions is None else tuple(directions)
     if config.formalism.iit.mip_search == "UPPER_BOUND":
         if not _upper_bound_mip.system_applicable(
-            system, partition_scheme, system_measure, resolved
+            system, partition_scheme, system_measure, directions
         ):
             return None
 
@@ -1358,9 +1354,9 @@ def _make_fast_mip_finder(
             pair_state: SystemStateSpecification,
         ) -> SystemIrreducibilityAnalysis | None:
             specified_states = {
-                d: tuple(pair_state[d].state)
-                for d in resolved
-                if pair_state[d] is not None
+                d: tuple(spec.state)
+                for d in directions
+                if (spec := pair_state[d]) is not None
             }
             if not specified_states:
                 return None
@@ -1376,7 +1372,7 @@ def _make_fast_mip_finder(
 
         return _upper_bound
 
-    if not _system_mip.applicable(system, partition_scheme, system_measure, resolved):
+    if not _system_mip.applicable(system, partition_scheme, system_measure, directions):
         return None
 
     def _from_tables(
@@ -1447,6 +1443,7 @@ def sia(
         return _null_sia(reasons=[degenerate_reason])
     # =========================================================================
 
+    directions = _resolve_directions(directions)
     scheme_partitions = partitions is None
     factored_result = _try_factored_upper_bound_sia(
         system,
@@ -1536,6 +1533,7 @@ def sia(
             found = fast_finder(pair_state)
             if found is not None:
                 return found
+        _system_mip.charge_general_fallback(len(system))
         if not isinstance(remaining, (list, tuple)):
             remaining = list(remaining)
         return _find_mip_for_fixed_state(
@@ -1826,6 +1824,7 @@ def sia_stride_search(
                     reasons=[NullResultReason.MONAD_WITH_SELFLOOP_DEFINED_TO_BE_ZERO_PHI]
                 ),
             )
+    directions = _resolve_directions(directions)
     system_state = system_intrinsic_specification(
         system,
         specification_measure=specification_measure,
@@ -1992,8 +1991,8 @@ def _build_untied_system_state(
     cause_untied = replace(cause, _ties=()) if cause is not None else None
     effect_untied = replace(effect, _ties=()) if effect is not None else None
     return SystemStateSpecification(
-        cause=cause_untied,  # pyright: ignore[reportArgumentType]
-        effect=effect_untied,  # pyright: ignore[reportArgumentType]
+        cause=cause_untied,
+        effect=effect_untied,
     )
 
 
@@ -2052,7 +2051,7 @@ def _find_mip_for_fixed_state(
     system_state: SystemStateSpecification,
     partitions: Iterable,
     system_measure: CompositeMeasure,
-    directions: Iterable[Direction] | None,
+    directions: tuple[Direction, ...],
     parallel_kwargs: dict,
     default_sia: SystemIrreducibilityAnalysis,
 ) -> SystemIrreducibilityAnalysis:
@@ -2062,11 +2061,6 @@ def _find_mip_for_fixed_state(
     selects the MIP via :func:`resolve_ties.sias`, and back-propagates
     the chosen state onto each tied MIP's ``system_state``.
     """
-    resolved_directions = fallback(directions, Direction.both())
-    if resolved_directions is None:
-        resolved_directions = Direction.both()
-    resolved_directions = tuple(resolved_directions)
-
     if not isinstance(partitions, (list, tuple)):
         partitions = list(partitions)
 
@@ -2076,9 +2070,9 @@ def _find_mip_for_fixed_state(
     # ``evaluate_partition`` call.
     precomputed_intrinsic_differentiation = {
         direction: intrinsic_differentiation_value(
-            direction, system, system_state[direction].state
+            direction, system, system_state.require(direction).state
         )
-        for direction in resolved_directions
+        for direction in directions
     }
 
     sias = map_reduce(
@@ -2088,7 +2082,7 @@ def _find_mip_for_fixed_state(
             "system": system,
             "system_state": system_state,
             "system_measure": system_measure,
-            "directions": resolved_directions,
+            "directions": directions,
             "intrinsic_differentiation": precomputed_intrinsic_differentiation,
             # Only the analyses that are kept record the configuration and
             # environment; see ``_attach_provenance``.
@@ -2150,7 +2144,7 @@ def _find_mip_from_tables(
     system: System,
     system_state: SystemStateSpecification,
     system_measure: CompositeMeasure,
-    directions: Iterable[Direction] | None,
+    directions: tuple[Direction, ...],
 ) -> SystemIrreducibilityAnalysis | None:
     """Find the MIP for a given (fixed) system state from factor tables.
 
@@ -2168,25 +2162,20 @@ def _find_mip_from_tables(
         and :func:`evaluate_partition` disagree about a selected partition,
         in which case the caller runs the general search.
     """
-    resolved_directions = fallback(directions, Direction.both())
-    if resolved_directions is None:
-        resolved_directions = Direction.both()
-    resolved_directions = tuple(resolved_directions)
-
     selection = _system_mip.find_minimum_partition(
         system,
         {
-            direction: tuple(system_state[direction].state)
-            for direction in resolved_directions
+            direction: tuple(system_state.require(direction).state)
+            for direction in directions
         },
     )
     if selection is None:
         return None
     intrinsic_differentiation = {
         direction: intrinsic_differentiation_value(
-            direction, system, system_state[direction].state
+            direction, system, system_state.require(direction).state
         )
-        for direction in resolved_directions
+        for direction in directions
     }
     evaluated: dict[int, SystemIrreducibilityAnalysis] = {}
 
@@ -2197,7 +2186,7 @@ def _find_mip_from_tables(
                 system,
                 system_state,
                 system_measure=system_measure,
-                directions=resolved_directions,
+                directions=directions,
                 intrinsic_differentiation=intrinsic_differentiation,
                 capture_provenance=False,
             )
@@ -2239,13 +2228,14 @@ def _find_mip_from_tables(
                 ),
             )
         if selection.nearest:
-            # numerics: exact — reported margin, not a selection.
-            nearest = min(
-                float(evaluate(partition).normalized_phi)
-                for partition in selection.nearest
+            margin = _kernels.partition_margin(
+                float(mip_sia.normalized_phi),
+                (
+                    float(evaluate(partition).normalized_phi)
+                    for partition in selection.nearest
+                ),
             )
-            gap = nearest - float(mip_sia.normalized_phi)
-            _set(mip_sia, "partition_margin", max(0.0, gap))
+            _set(mip_sia, "partition_margin", margin)
     for tied_mip in ties:
         _attach_provenance(tied_mip)
         tied_mip.resolve_system_state()

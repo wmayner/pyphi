@@ -175,6 +175,10 @@ def _compute_distinctions(
         may return tied specified states; IIT 3.0 callers route through
         ``ces_distance``, which accepts the base distinctions unchanged.
     """
+    # Reuse the same filters for mechanism enumeration and every worker.
+    directions = Direction.both() if directions is None else tuple(directions)
+    if kwargs:
+        conf.reject_unknown_kwargs("distinctions", kwargs)
     purview_scope: Any = None
     total = None
     if scope is not None:
@@ -207,16 +211,21 @@ def _compute_distinctions(
             # ``mechanisms`` may be a generator; the TypeError is suppressed.
             total = len(mechanisms)  # pyright: ignore[reportArgumentType]
 
+    if purviews is not None or cause_purviews is not None or effect_purviews is not None:
+        from pyphi.formalism.queries import _directional_purviews
+
+        cause_purviews, effect_purviews = _directional_purviews(
+            system, purviews, cause_purviews, effect_purviews
+        )
+
     def compute_concept(mechanism: Mechanism, **kw: Any) -> Any:
         p_scope = kw.pop("purview_scope", None)
         if p_scope is not None:
-            raw_dirs = kw.get("directions")
-            dirs = tuple(Direction.both()) if raw_dirs is None else tuple(raw_dirs)
             for direction, key in (
                 (Direction.CAUSE, "cause_purviews"),
                 (Direction.EFFECT, "effect_purviews"),
             ):
-                if direction not in dirs:
+                if direction not in directions:
                     continue
                 axis = p_scope.purview_axis(direction, mechanism)
                 if axis.unconstrained:
@@ -235,10 +244,8 @@ def _compute_distinctions(
         compute_concept,
         mechanisms,
         map_kwargs={
-            "purviews": purviews,
             "cause_purviews": cause_purviews,
             "effect_purviews": effect_purviews,
-            "directions": directions,
             "purview_scope": purview_scope,
         },
         reduce_func=reduce_func,

@@ -14,27 +14,8 @@ from pyphi.campaign.scope import enumerate_scoped_mechanisms
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
 from pyphi.relations import AnalyticalRelations
-
-
-def _make_ring(n: int, eps: float = 0.0005) -> tuple[pyphi.Substrate, tuple[int, ...]]:
-    parents = [tuple(sorted({(i - 1) % n, i, (i + 1) % n})) for i in range(n)]
-    factors = []
-    for i, ps in enumerate(parents):
-        k = len(ps)
-        self_pos = ps.index(i)
-        arr = np.zeros((2,) * k + (2,), dtype=float)
-        for flat in range(1 << k):
-            bits = tuple((flat >> b) & 1 for b in range(k))
-            other = [bits[b] for b in range(k) if b != self_pos]
-            nf = sum(other) / len(other)
-            p1 = (
-                (1.0 - eps * (1.0 + 4.0 * (1.0 - nf)))
-                if bits[self_pos] == 1
-                else (eps * (1.0 + 4.0 * nf))
-            )
-            arr[bits] = [1.0 - p1, p1]
-        factors.append(arr)
-    return pyphi.Substrate.from_factors(factors, parents=parents), (1,) * n
+from test.example_substrates import noisy_copy_ring
+from test.example_substrates import noisy_copy_substrate
 
 
 def _make_grid(
@@ -44,7 +25,6 @@ def _make_grid(
         return r * cols + c
 
     parents = []
-    factors = []
     for r in range(rows):
         for c in range(cols):
             u = idx(r, c)
@@ -53,23 +33,8 @@ def _make_grid(
                 nr, nc = r + dr, c + dc
                 if 0 <= nr < rows and 0 <= nc < cols:
                     nbrs.add(idx(nr, nc))
-            ps = tuple(sorted(nbrs))
-            parents.append(ps)
-            k = len(ps)
-            self_pos = ps.index(u)
-            arr = np.zeros((2,) * k + (2,), dtype=float)
-            for flat in range(1 << k):
-                bits = tuple((flat >> b) & 1 for b in range(k))
-                other = [bits[b] for b in range(k) if b != self_pos]
-                nf = sum(other) / len(other)
-                p1 = (
-                    (1.0 - eps * (1.0 + 4.0 * (1.0 - nf)))
-                    if bits[self_pos] == 1
-                    else (eps * (1.0 + 4.0 * nf))
-                )
-                arr[bits] = [1.0 - p1, p1]
-            factors.append(arr)
-    return pyphi.Substrate.from_factors(factors, parents=parents), (1,) * (rows * cols)
+            parents.append(tuple(sorted(nbrs)))
+    return noisy_copy_substrate(parents, eps), (1,) * (rows * cols)
 
 
 class TestCESScopeHelpers:
@@ -272,7 +237,7 @@ class TestScopedAnalyzeAPI:
                 estimate("absent")
 
     def test_explicit_mechanism_workload_skips_the_powerset(self):
-        sub, _ = _make_ring(5)
+        sub, _ = noisy_copy_ring(5)
         whole = sub.node_indices
         cap = AxisScope(max_order=1)
         scope = CESScope(
@@ -291,7 +256,7 @@ class TestScopedAnalyzeAPI:
                 pyphi.cost.mechanism_workloads(sub, scope=scope, limit=1)
 
     def test_explicit_purviews_skip_unrequested_subsets(self):
-        sub, _ = _make_ring(5)
+        sub, _ = noisy_copy_ring(5)
         # Only (0, 1, 4) is reachable from 0. Check repetitions, the empty
         # set and a purview outside the neighborhood in both directions.
         nearby = (0, 1, 4)
@@ -312,7 +277,7 @@ class TestScopedAnalyzeAPI:
             assert plan[(0,)].units == estimate.distinction_units
 
     def test_scoped_iit4_exact_subset_and_lower_bound(self):
-        sub, state = _make_ring(5, eps=0.02)
+        sub, state = noisy_copy_ring(5, eps=0.02)
         with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
             full = pyphi.analyze(sub, state)
             scope = CESScope.up_to_order(2)
@@ -354,7 +319,7 @@ class TestScopedAnalyzeAPI:
         assert relabeled.scope.mechanisms.within == (2, 3, 4)
 
     def test_purview_capped_scope_and_cap_table(self):
-        sub, state = _make_ring(5, eps=0.02)
+        sub, state = noisy_copy_ring(5, eps=0.02)
         scope = CESScope(
             mechanisms=AxisScope(max_order=2),
             max_purview_order_by_mechanism_order=((1, 1), (2, 2)),
@@ -393,6 +358,26 @@ class TestScopedAnalyzeAPI:
         with pytest.raises(ValueError, match="callable"):
             pyphi.analyze(sub, state, compute=lambda s: s.sia(), scope=scope)
 
+    def test_scope_applies_explicit_purviews_to_each_requested_direction(self):
+        from pyphi.formalism import all_distinctions
+        from test.conftest import IIT_4_CONFIG
+
+        axis = AxisScope(explicit=(("C",), (2,)))
+        scope = CESScope(
+            mechanisms=AxisScope(max_order=2),
+            cause_purviews=axis,
+            effect_purviews=axis,
+        )
+        with IIT_4_CONFIG:
+            system = pyphi.System(pyphi.examples.basic_substrate(), (1, 1, 0))
+            expected = system.all_distinctions(scope=scope)
+            assert expected.mechanisms == ((0, 1),)
+            assert all(side.purview == (2,) for side in expected.flat)
+            assert (
+                all_distinctions(system, scope=scope, directions=iter(Direction.both()))
+                == expected
+            )
+
     def test_mcp_analyze_with_scope(self):
         pytest.importorskip("mcp")
         from pyphi.mcp import server
@@ -416,7 +401,7 @@ class TestScopedAnalyzeAPI:
 
 class TestPast64UnitsPartialPhiStructure:
     def test_70u_ring_exact_congruent_distinctions_and_upper_bound_ces(self):
-        sub, state = _make_ring(70)
+        sub, state = noisy_copy_ring(70)
         scope = CESScope.up_to_order(2)
         with pyphi.config.override(
             **pyphi.conf.presets.iit4_2026,
@@ -468,7 +453,7 @@ class TestPast64UnitsPartialPhiStructure:
         assert rels.sum_phi() > 0
 
     def test_direct_find_mip_and_small_parallel_scope_past_64_units(self):
-        sub, state = _make_ring(70)
+        sub, state = noisy_copy_ring(70)
         sys_obj = pyphi.System(sub, state)
         with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
             ria = sys_obj.find_mip(Direction.CAUSE, (0, 1), (0, 1))
@@ -526,7 +511,7 @@ class TestPast64UnitsPartialPhiStructure:
                 assert len(r5.distinctions) == len(r70.distinctions)
 
         # Indices > 63 (e.g. (65, 66, 67)) on a 70u ring match (0, 1, 2).
-        ring70, ring_state = _make_ring(70, eps=0.05)
+        ring70, ring_state = noisy_copy_ring(70, eps=0.05)
         with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
             r_low = pyphi.analyze(ring70, ring_state, subset=(0, 1, 2))
             r_high = pyphi.analyze(ring70, ring_state, subset=(65, 66, 67))

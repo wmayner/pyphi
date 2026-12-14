@@ -15,6 +15,14 @@ partitions, specified-state search, purview evaluations and mechanism
 partitions for the same request you plan to give `analyze`. These counts
 also drive the server's decision to ask for `confirm_large`.
 
+The exact dynamic program can fall back to enumeration when many
+partitions tie. Unless you confirm the analysis, the server limits that
+fallback to 510,313 system partitions across all tied specified states.
+It can return an exact early result within this allowance. Otherwise it
+stops without saving a partial result. Before confirming, check the full
+`system_partitions` count in `estimate_cost`, since the fallback can
+require substantially more time and memory than the dynamic program.
+
 Under IIT 4.0, `compute="distinctions"` skips the partition search for the
 system. By default it still finds the system's specified cause and effect
 states to filter for congruence. Narrowing the mechanisms in `scope` leaves

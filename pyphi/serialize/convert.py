@@ -386,14 +386,14 @@ def _register_system_state_specification() -> None:
 
     _ENCODERS[SystemStateSpecification] = lambda s: (
         schema.SystemStateSpecificationSchema(
-            cause=to_schema(s.cause),
-            effect=to_schema(s.effect),
+            cause=_enc_optional(s.cause),
+            effect=_enc_optional(s.effect),
         )
     )
     _DECODERS[schema.SystemStateSpecificationSchema] = lambda s: (
         SystemStateSpecification(
-            cause=from_schema(s.cause),
-            effect=from_schema(s.effect),
+            cause=_dec_optional(s.cause),
+            effect=_dec_optional(s.effect),
         )
     )
 

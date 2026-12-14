@@ -1514,8 +1514,8 @@ def factored_system_intrinsic_specification(
         specs[direction] = spec
         all_certified = all_certified and cert
     system_state = SystemStateSpecification(
-        cause=specs.get(Direction.CAUSE),  # pyright: ignore[reportArgumentType]
-        effect=specs.get(Direction.EFFECT),  # pyright: ignore[reportArgumentType]
+        cause=specs.get(Direction.CAUSE),
+        effect=specs.get(Direction.EFFECT),
     )
     return system_state, all_certified
 
@@ -1586,8 +1586,8 @@ def factored_sia(
         all_certified = all_certified and cert
 
     system_state = SystemStateSpecification(
-        cause=specs.get(Direction.CAUSE),  # pyright: ignore[reportArgumentType]
-        effect=specs.get(Direction.EFFECT),  # pyright: ignore[reportArgumentType]
+        cause=specs.get(Direction.CAUSE),
+        effect=specs.get(Direction.EFFECT),
     )
 
     if config.formalism.iit.shortcircuit_sia:

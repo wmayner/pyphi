@@ -303,6 +303,11 @@ system, step by step).
   Φ-structure, depending on connectivity), so `analyze` counts the
   work first, with the same count `estimate_cost` reports, and refuses a large
   run unless you confirm it (or narrow it with `scope=` / `mip_search="UPPER_BOUND"`).
+  If the exact dynamic program falls back to partition enumeration, the
+  server also checks the work as it runs. The default allowance spans all
+  tied specified states. A refused call leaves no partial result. Check
+  `system_partitions` in `estimate_cost` before retrying with
+  `confirm_large=true`, which lifts both checks.
   A full Φ-structure can serialize to megabytes, so
   `analyze` returns a compact summary by default and `inspect` reads a
   specific part in full on request. Parallelism divides the constants, not

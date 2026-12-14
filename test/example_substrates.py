@@ -695,6 +695,30 @@ def micro_s_all_off():
     return System(net, state, subset=range(net.size))
 
 
+def noisy_copy_substrate(parents: list[tuple[int, ...]], eps: float) -> Substrate:
+    """Units copy themselves with noise proportional to neighbor disagreement."""
+    factors = []
+    for i, inputs in enumerate(parents):
+        own = inputs.index(i)
+        shape = (2,) * len(inputs)
+        factor = np.empty((*shape, 2))
+        for bits in np.ndindex(shape):
+            fraction_on = (sum(bits) - bits[own]) / (len(inputs) - 1)
+            if bits[own]:
+                p_on = 1.0 - eps * (1.0 + 4.0 * (1.0 - fraction_on))
+            else:
+                p_on = eps * (1.0 + 4.0 * fraction_on)
+            factor[bits] = (1.0 - p_on, p_on)
+        factors.append(factor)
+    return Substrate.from_factors(factors, parents=parents)
+
+
+def noisy_copy_ring(n: int, eps: float = 0.0005) -> tuple[Substrate, tuple[int, ...]]:
+    """A ring of noisy copies in the all-on state."""
+    parents = [tuple(sorted({(i - 1) % n, i, (i + 1) % n})) for i in range(n)]
+    return noisy_copy_substrate(parents, eps), (1,) * n
+
+
 def majority_ring_substrate(n: int, beta: float = 4.0) -> pyphi.Substrate:
     """Binary ring with logistic majority updates over three adjacent inputs."""
     parents = [tuple(sorted({(i - 1) % n, i, (i + 1) % n})) for i in range(n)]
