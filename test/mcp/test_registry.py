@@ -2,8 +2,6 @@
 
 import pytest
 
-pytest.importorskip("mcp")
-
 from pyphi.mcp import registry
 from pyphi.mcp.registry import EVICTED
 from pyphi.mcp.registry import Registry

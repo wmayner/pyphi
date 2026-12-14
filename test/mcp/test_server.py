@@ -16,7 +16,8 @@ pytest.importorskip("mcp")
 
 from pyphi.mcp import content
 from pyphi.mcp import server as srv
-from test.conftest import IIT_4_CONFIG
+
+pytestmark = pytest.mark.usefixtures("fresh_server_state")
 
 HAS_EMD = importlib.util.find_spec("ot") is not None
 HAS_VIZ = importlib.util.find_spec("matplotlib") is not None and (
@@ -29,17 +30,6 @@ HAS_VIZ = importlib.util.find_spec("matplotlib") is not None and (
 BASIC_STATE = [1, 1, 0]
 BASIC_PHI_S = 0.20751874963942188
 BASIC_BIG_PHI = 2.0501249975961455
-
-
-@pytest.fixture(autouse=True)
-def _quiet():
-    with IIT_4_CONFIG, pyphi.config.override(progress_bars=False):
-        yield
-
-
-@pytest.fixture
-def basic_handle():
-    return srv.load_example("basic")["handle"]
 
 
 def test_list_examples_descriptions_are_whole_sentences():

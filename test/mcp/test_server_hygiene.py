@@ -23,7 +23,8 @@ pytest.importorskip("mcp")
 
 from pyphi import examples
 from pyphi.mcp import server as srv
-from test.conftest import IIT_4_CONFIG
+
+pytestmark = pytest.mark.usefixtures("fresh_server_state")
 
 HAS_EMD = importlib.util.find_spec("ot") is not None
 HAS_VIZ = importlib.util.find_spec("matplotlib") is not None and (
@@ -32,17 +33,6 @@ HAS_VIZ = importlib.util.find_spec("matplotlib") is not None and (
 needs_viz = pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")
 
 BASIC_STATE = [1, 1, 0]
-
-
-@pytest.fixture(autouse=True)
-def _quiet():
-    with IIT_4_CONFIG, pyphi.config.override(progress_bars=False):
-        yield
-
-
-@pytest.fixture
-def basic_handle():
-    return srv.load_example("basic")["handle"]
 
 
 @pytest.fixture

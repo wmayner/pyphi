@@ -34,9 +34,9 @@ def no_agent_commands(monkeypatch):
     monkeypatch.setattr(agents, "_execute", refuse)
 
 
-@pytest.fixture(autouse=True)
+@pytest.fixture
 def fresh_server_state(tmp_path_factory, monkeypatch):
-    """Start every test with empty registries and its own plot folder.
+    """Give each server test empty registries, a plot folder and the IIT 4.0 preset.
 
     The server holds substrates, results and its plot folder in module
     state. Left alone, a test would see the handles of the tests before it,
@@ -45,9 +45,18 @@ def fresh_server_state(tmp_path_factory, monkeypatch):
     import tempfile
 
     pytest.importorskip("mcp")
+    from pyphi import config
     from pyphi.mcp import server
+    from test.conftest import IIT_4_CONFIG
 
     server._substrates.reset()
     server._results.reset()
     monkeypatch.setattr(server, "_plot_directories", {})
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path_factory.mktemp("plots")))
+    with IIT_4_CONFIG, config.override(progress_bars=False):
+        yield server
+
+
+@pytest.fixture
+def basic_handle(fresh_server_state):
+    return fresh_server_state.load_example("basic")["handle"]

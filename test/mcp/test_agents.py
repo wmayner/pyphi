@@ -352,23 +352,13 @@ class TestExecute:
         monkeypatch.setenv("PATH", str(tmp_path))
         assert "not on PATH" in real_execute(("claude", "plugin", "list"))
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell script")
-    def test_a_failing_command_is_reported_with_its_status(self, monkeypatch, tmp_path):
-        script = tmp_path / "claude"
-        script.write_text("#!/bin/sh\necho boom >&2\nexit 3\n", encoding="utf-8")
-        script.chmod(0o755)
-        monkeypatch.setenv("PATH", str(tmp_path))
-        error = real_execute(("claude", "plugin", "list"))
-        assert "status 3" in error
-        assert "boom" in error
+    def test_a_failing_command_is_reported_with_its_status(self):
+        script = "import sys\nprint('boom', file=sys.stderr)\nsys.exit(3)"
+        error = real_execute((sys.executable, "-I", "-c", script))
+        assert error is not None and error.endswith("status 3: boom")
 
-    @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell script")
-    def test_a_succeeding_command_returns_none(self, monkeypatch, tmp_path):
-        script = tmp_path / "claude"
-        script.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        script.chmod(0o755)
-        monkeypatch.setenv("PATH", str(tmp_path))
-        assert real_execute(("claude", "plugin", "list")) is None
+    def test_a_succeeding_command_returns_none(self):
+        assert real_execute((sys.executable, "-I", "-c", "pass")) is None
 
     def test_a_command_cannot_wait_on_hidden_input(self, monkeypatch):
         monkeypatch.setattr(mod.shutil, "which", lambda name: f"/bin/{name}")
