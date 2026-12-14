@@ -12,6 +12,7 @@ from pyphi import exceptions
 
 from .base import TPM
 from .factored import FactoredTPM
+from .factored import sum_axes_pairwise
 
 # Cap on any single intermediate array in the sum-product contraction
 # (~1 GiB of float64). Densely coupled substrates whose cheapest elimination
@@ -168,7 +169,7 @@ def _cause_marginal_factored(
         _check_intermediate(_merged_elements([forward_i.shape, (*weight.shape, 1)]))
         weighted = forward_i * weight[..., np.newaxis]
         if background_axes:
-            weighted = weighted.sum(axis=background_axes, keepdims=True)
+            weighted = sum_axes_pairwise(weighted, background_axes, keepdims=True)
         out_factors[i] = weighted
     return CauseMarginals(out_factors)
 
@@ -309,7 +310,7 @@ def cause_marginal_compact(
         # before multiplying so intermediates never carry unrelated bg axes.
         bg_parent_set = frozenset(bg_parents)
         sum_axes = tuple(ax for ax, v in enumerate(bg_vars) if v not in bg_parent_set)
-        w_i = weight.sum(axis=sum_axes) if sum_axes else weight
+        w_i = sum_axes_pairwise(weight, sum_axes) if sum_axes else weight
         w_vars = tuple(v for v in bg_vars if v in bg_parent_set)
         w_pos = {v: ax for ax, v in enumerate(w_vars)}
         # Align ``w_i`` onto the background axes of ``forward_i``.
@@ -322,7 +323,7 @@ def cause_marginal_compact(
         )
         weighted = forward_i * w_i.reshape(view_shape)
         bg_axes = tuple(ax for ax, p in enumerate(parents_i) if p in bg_parent_set)
-        tables[i] = np.asarray(weighted.sum(axis=bg_axes), dtype=np.float64)
+        tables[i] = sum_axes_pairwise(weighted, bg_axes)
         inputs[i] = sys_parents
     return tables, inputs
 

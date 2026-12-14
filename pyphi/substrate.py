@@ -36,6 +36,7 @@ from .core.tpm import _display
 from .core.tpm.factored import FactoredTPM
 from .core.tpm.factored import StateSpace
 from .core.tpm.factored import first_improbable_entry
+from .core.tpm.factored import format_nonunit_sum
 from .core.tpm.factored import probability_tolerance
 from .core.tpm.joint import JointTPM
 from .direction import Direction
@@ -355,8 +356,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                 row = int(off[0])
                 raise exceptions.InvalidTPM(
                     f"state-by-state TPM {row_label(row)} sums to "
-                    f"{float(sums[row]):.6g}, not 1; each row is the distribution "
-                    "of next states given that input state"
+                    f"{format_nonunit_sum(float(sums[row]), tol)}, not 1; each row "
+                    "is the distribution of next states given that input state"
                 )
             sbn = convert.state_by_state2state_by_node(arr)
             check_independence = _config.infrastructure.validate_conditional_independence

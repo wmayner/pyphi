@@ -205,3 +205,16 @@ def test_no_array_spans_the_full_sequence_and_the_universe_state(n, micro, tau):
     dense_joint_bytes = num_states * num_classes ** (tau - 1) * num_states * 8
     peak = _peak_bytes(lambda: _unit_sequence_distributions(transition, unit))
     assert peak < dense_joint_bytes
+
+
+def test_large_class_transition_avoids_strided_summation_drift():
+    """Fancy-indexing axis 1 yields an F-contiguous copy whose axis-1 sum
+    falls back to sequential accumulation; np.take preserves pairwise accuracy."""
+    n = 12
+    num_states = 2**n
+    p0 = 0.026596993576865856
+    cols = np.arange(num_states)
+    row = np.where((cols & 1) == 1, p0, 1.0 - p0) * (0.5 ** (n - 1))
+    transition = np.broadcast_to(row, (num_states, num_states)).copy()
+    result = _unit_sequence_distributions(transition, _unit((0,), 1))
+    assert np.abs(result.sum(axis=1) - 1.0).max() < 1e-14

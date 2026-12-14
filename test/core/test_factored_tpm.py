@@ -447,3 +447,47 @@ def test_out_of_range_probabilities_rejected():
     negative = np.array([[-0.2, 0.5], [0.9, 0.5], [0.5, 0.2], [0.1, 0.9]])
     with pytest.raises(InvalidTPM, match=r"not a probability in \[0, 1\]"):
         Substrate(negative)
+
+
+def test_nonunit_sum_error_never_prints_sum_to_1_not_1() -> None:
+    """Sums off from 1 by between tol and 5e-7 must show the actual offset."""
+    from pyphi import Substrate
+    from pyphi.conf import config
+
+    eps = 1e-10
+    bad = np.array([[[0.5, 0.5 - eps], [0.5, 0.5]], [[0.5, 0.5], [0.5, 0.5]]])
+    good = np.full((2, 2, 2), 0.5)
+    with config.override(precision=13):
+        with pytest.raises(InvalidTPM) as raised:
+            FactoredTPM(factors=[bad, good])
+        msg = str(raised.value)
+        assert "sum to 1, not 1" not in msg
+        assert "off by" in msg
+        assert "tolerance" in msg
+
+        sbs = np.array([[0.5, 0.5 - eps], [0.5, 0.5]])
+        with pytest.raises(InvalidTPM) as raised_sbs:
+            Substrate(sbs)
+        msg_sbs = str(raised_sbs.value)
+        assert "sums to 1, not 1" not in msg_sbs
+        assert "off by" in msg_sbs
+
+
+def test_proper_cause_marginal_large_background_avoids_strided_sum_drift() -> None:
+    """Summing 2**14 background states before a trailing output axis must
+    stay within probability_tolerance (pairwise summation, not strided)."""
+    from pyphi import Substrate
+    from pyphi import System
+
+    n = 15
+    p0 = 0.026596993576865856
+    f0 = np.empty((2,) * n + (2,), dtype=np.float64)
+    f0[..., 1] = p0
+    f0[..., 0] = 1.0 - p0
+    factors = [f0] + [np.array([0.5, 0.5])] * (n - 1)
+    parents = [tuple(range(n))] + [()] * (n - 1)
+    ftpm = FactoredTPM.from_factors(factors, parents=parents)
+    pcm = System(
+        Substrate.from_factored(ftpm), (0,) * n, subset=(0,)
+    ).proper_cause_marginal
+    np.testing.assert_allclose(pcm.factor(0).sum(axis=-1), 1.0, rtol=0, atol=1e-14)

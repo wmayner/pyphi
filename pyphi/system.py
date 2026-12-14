@@ -44,6 +44,7 @@ from pyphi.substrate import Substrate
 from pyphi.substrate import _coerce_state_to_indices
 
 from .core.tpm.factored import FactoredTPM
+from .core.tpm.factored import mean_axes_pairwise
 from .core.tpm.marginalization import CauseMarginals
 from .core.tpm.marginalization import _effect_marginal_factored
 from .core.tpm.marginalization import cause_conditioned as _condition_cause
@@ -705,7 +706,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             # background units were already dropped from ``parents``.
             free = tuple(axis for axis, p in enumerate(unit_parents) if p not in system)
             if free:
-                table = table.mean(axis=free)
+                table = mean_axes_pairwise(table, free)
             tables.append(table)
             parents.append(tuple(position[p] for p in unit_parents if p in system))
         return FactoredTPM.from_factors(
@@ -734,7 +735,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             return factor
         free = tuple(j for j in drop if factor.shape[j] != 1)
         if free:
-            factor = factor.mean(axis=free, keepdims=True)
+            factor = mean_axes_pairwise(factor, free, keepdims=True)
         return np.squeeze(factor, axis=drop)
 
     @property

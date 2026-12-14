@@ -505,3 +505,71 @@ def test_mixed_update_grain_anchor_uses_each_units_trailing_window():
         cause.factor(0)[..., 1], [[14 / 15, 1], [14 / 15, 1]], atol=1e-12
     )
     np.testing.assert_allclose(cause.factor(1)[..., 1], [[0, 0], [0, 0]], atol=1e-12)
+
+
+def _pair_ring_substrate(n: int, k: float = 4.0) -> Substrate:
+    """Ring of ``n // 2`` strongly coupled pairs with weak inter-pair links."""
+    factors = []
+    parents_list = []
+    for i in range(n):
+        partner = i ^ 1
+        neighbor = (i + 2) % n if i % 2 == 1 else (i - 2) % n
+        parents = tuple(sorted({i, partner, neighbor}))
+        parents_list.append(parents)
+        table = np.zeros((2,) * len(parents) + (2,), dtype=np.float64)
+        for idx in np.ndindex((2,) * len(parents)):
+            state_map = dict(zip(parents, idx, strict=True))
+            logit = k * (
+                state_map[partner] + 0.5 * state_map[i] + 0.3 * state_map[neighbor] - 0.9
+            )
+            p1 = 1.0 / (1.0 + np.exp(-logit))
+            table[(*idx, 0)] = 1.0 - p1
+            table[(*idx, 1)] = p1
+        factors.append(table)
+    return Substrate.from_factored(
+        FactoredTPM.from_factors(factors, parents=parents_list)
+    )
+
+
+@pytest.mark.parametrize("n", [14, 16])
+def test_large_universe_tau1_macro_tpms_stay_stochastic(n):
+    """Regression: 14- and 16-unit pair rings must not drift past 1e-13
+    (nor allocate a 2**n x 2**n transition matrix) at tau = 1."""
+    substrate = _pair_ring_substrate(n)
+    state = (0,) * n
+
+    # 1-unit micro candidate: previously crashed with
+    # InvalidTPM("unit 0 at input state (0,): ... sum to 1, not 1").
+    cause_1, effect_1 = macro_tpms(substrate, (micro_unit(0),), (state,))
+    for tpm in (cause_1, effect_1):
+        np.testing.assert_allclose(tpm.factor(0).sum(axis=-1), 1.0, rtol=0, atol=1e-14)
+
+    # Full n // 2 macro pairs covering all n micro units: exercises the
+    # factored state-weight contraction without O(2**n) dot-product drift.
+    pairs = tuple(
+        MacroUnit((2 * i, 2 * i + 1), 1, coarse_grain(2, on_counts={2}))
+        for i in range(n // 2)
+    )
+    cause_p, effect_p = macro_tpms(substrate, pairs, (state,))
+    for tpm in (cause_p, effect_p):
+        for k in range(n // 2):
+            np.testing.assert_allclose(
+                tpm.factor(k).sum(axis=-1), 1.0, rtol=0, atol=1e-14
+            )
+
+
+def test_background_weights_cause_leading_system_axes_and_tiny_likelihood():
+    """Leading system axes and near-subnormal likelihoods stay normalized."""
+    n = 16
+    p0 = 0.026596993576865856
+    factors = [np.array([1.0 - p0, p0])] + [np.array([0.5, 0.5])] * (n - 1)
+    ftpm = FactoredTPM.from_factors(factors, parents=[()] * n)
+    weights = _background_weights_cause(ftpm, tuple(range(14)), (1,) + (0,) * (n - 1))
+    assert abs(float(weights.sum()) - 1.0) < 1e-14
+
+    # Product (1e-25)**16 = 1e-400 would underflow float64 without rescaling.
+    tiny = [np.array([1.0 - 1e-25, 1e-25]) for _ in range(n)]
+    ftpm_tiny = FactoredTPM.from_factors(tiny, parents=[()] * n)
+    weights_tiny = _background_weights_cause(ftpm_tiny, (0, 1), (1,) * n)
+    assert abs(float(weights_tiny.sum()) - 1.0) < 1e-14
+    np.testing.assert_allclose(weights_tiny, 1.0 / (2 ** (n - 2)), rtol=0, atol=1e-15)

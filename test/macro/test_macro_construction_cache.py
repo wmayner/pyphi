@@ -58,10 +58,31 @@ class TestReuse:
         substrate = Substrate(CG_TPM)
         with config.override(**presets.iit4_2023):
             macro_tpms(substrate, CG_UNITS, (CG_STATE,))
-            # 2 units, each: sequence miss + transition miss.
+            # At tau = 1, the (2**n, 2**n) transition matrix is bypassed:
+            # 2 units, each caches its sequence distribution directly.
+            assert (cache.misses, cache.hits) == (2, 0)
+            assert cache.size == 2
+            macro_tpms(substrate, CG_VARIANT_UNITS, (CG_STATE,))
+            # Same footprints and grain: both sequence lookups hit.
+            assert (cache.misses, cache.hits) == (2, 2)
+
+    def test_tau_gt_1_mapped_variants_share_transition_and_sequence(self):
+        cache = macro_tpm_module._CONSTRUCTION_CACHE
+        substrate = Substrate(_bbx_micro_tpm())
+        flipped = tuple(
+            MacroUnit(
+                unit.constituents,
+                unit.update_grain,
+                tuple(1 - v for v in unit.mapping),
+            )
+            for unit in BBX_UNITS
+        )
+        with config.override(**presets.iit4_2023):
+            macro_tpms(substrate, BBX_UNITS, (BBX_ONES, BBX_ONES))
+            # 2 units at tau = 2, each: sequence miss + transition miss.
             assert (cache.misses, cache.hits) == (4, 0)
             assert cache.size == 4
-            macro_tpms(substrate, CG_VARIANT_UNITS, (CG_STATE,))
+            macro_tpms(substrate, flipped, (BBX_ONES, BBX_ONES))
             # Same footprints and grain: both sequence lookups hit;
             # Step 1 never reruns.
             assert (cache.misses, cache.hits) == (4, 2)
@@ -104,13 +125,13 @@ class TestSweepReuse:
         from pyphi.macro.search import complexes
 
         calls = {"n": 0}
-        real = macro_tpm_module._discounted_on_probabilities
+        real = macro_tpm_module._class_transition_from_factors
 
         def counting(*args, **kwargs):
             calls["n"] += 1
             return real(*args, **kwargs)
 
-        monkeypatch.setattr(macro_tpm_module, "_discounted_on_probabilities", counting)
+        monkeypatch.setattr(macro_tpm_module, "_class_transition_from_factors", counting)
         with config.override(**presets.iit4_2023, progress_bars=False):
             with config.override(cache_macro_construction=False):
                 result_off = complexes(

@@ -72,6 +72,64 @@ def probability_tolerance() -> float:
     return max(10 ** (-config.numerics.precision), 1e-15)
 
 
+def format_nonunit_sum(total: float, tol: float) -> str:
+    """Format a row sum that failed the unit-sum check without rounding to ``1``."""
+    shown = f"{total:.6g}"
+    if shown == "1":
+        return f"{total:.17g} (off by {total - 1.0:+.3e}, tolerance {tol:.3g})"
+    return shown
+
+
+def sum_axes_pairwise(
+    array: NDArray[np.float64],
+    axes: tuple[int, ...],
+    *,
+    keepdims: bool = False,
+) -> NDArray[np.float64]:
+    """Sum ``array`` over ``axes`` along a C-contiguous trailing axis.
+
+    NumPy uses pairwise summation (O(log N) error) only when the reduced axis
+    is contiguous; strided reductions fall back to sequential accumulation
+    (O(N) error), which drifts past :func:`probability_tolerance` once ``axes``
+    span ~2^14 states (for example when a trailing output-state axis follows
+    many background axes).
+    """
+    if not axes:
+        return array
+    ndim = array.ndim
+    norm = tuple(a % ndim for a in axes)
+    sum_set = set(norm)
+    reduce_size = math.prod(int(array.shape[a]) for a in norm)
+    if reduce_size == 1:
+        return np.asarray(array.sum(axis=norm, keepdims=keepdims), dtype=np.float64)
+    kept = tuple(a for a in range(ndim) if a not in sum_set)
+    perm = (*kept, *norm)
+    moved = np.transpose(array, perm) if perm != tuple(range(ndim)) else array
+    contiguous = np.ascontiguousarray(moved, dtype=np.float64)
+    kept_shape = tuple(int(array.shape[a]) for a in kept)
+    summed = contiguous.reshape(*kept_shape, reduce_size).sum(axis=-1)
+    if keepdims:
+        out_shape = tuple(
+            1 if a in sum_set else int(array.shape[a]) for a in range(ndim)
+        )
+        return np.asarray(summed.reshape(out_shape), dtype=np.float64)
+    return np.asarray(summed, dtype=np.float64)
+
+
+def mean_axes_pairwise(
+    array: NDArray[np.float64],
+    axes: tuple[int, ...],
+    *,
+    keepdims: bool = False,
+) -> NDArray[np.float64]:
+    """Mean of ``array`` over ``axes`` using pairwise summation."""
+    if not axes:
+        return array
+    ndim = array.ndim
+    reduce_size = math.prod(int(array.shape[a % ndim]) for a in axes)
+    return sum_axes_pairwise(array, axes, keepdims=keepdims) / reduce_size
+
+
 def first_improbable_entry(array: NDArray[Any], tol: float) -> tuple[int, ...] | None:
     """The index of the first entry of ``array`` that is not a probability.
 
@@ -319,8 +377,8 @@ def _checked_table(
         worst = np.unravel_index(np.abs(sums - 1.0).argmax(), sums.shape)
         raise exceptions.InvalidTPM(
             f"unit {i} at input state {_input_state(worst, parents, n)}: the "
-            f"probabilities of its next states sum to {float(sums[worst]):.6g}, "
-            "not 1"
+            f"probabilities of its next states sum to "
+            f"{format_nonunit_sum(float(sums[worst]), tol)}, not 1"
         )
     return _repair_roundoff(table)
 
