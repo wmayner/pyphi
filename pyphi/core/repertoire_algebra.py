@@ -245,13 +245,14 @@ _SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
 subnormal and has lost some or all of its significant bits."""
 
 
-def _rescaled_product(shape: tuple[int, ...], factors: list[Any]) -> Any:
-    """Product of non-negative arrays, rescaled by a power of two so that
-    its largest entry lies in ``[0.5, 1)``.
+def _rescaled_product(
+    shape: tuple[int, ...], factors: list[Any], *, max_exponent: int = 0
+) -> Any:
+    """Product of non-negative arrays rescaled by a common power of two.
 
-    A product whose entries are all below the float range keeps their
-    ratios. An entry is zero exactly where some factor is zero; where every
-    entry is zero, the array of zeros is returned.
+    The default places the largest positive entry in ``[0.5, 1)``. The
+    product can be normalized even when every entry would underflow at
+    its original scale. An entirely zero product stays zero.
 
     Parameters
     ----------
@@ -259,12 +260,15 @@ def _rescaled_product(shape: tuple[int, ...], factors: list[Any]) -> Any:
         The shape the factors broadcast to.
     factors : list[numpy.ndarray]
         Non-negative arrays that broadcast to ``shape``.
+    max_exponent : int, optional
+        Binary exponent of the largest rescaled entry. Raising it keeps
+        small terms representable when summing before normalization.
 
     Returns
     -------
     numpy.ndarray
-        The product of ``factors`` times ``2**-e``, where ``e`` is the
-        binary exponent of its largest entry.
+        The product of ``factors`` times ``2**(max_exponent - e)``,
+        where ``e`` is the binary exponent of its largest entry.
 
     Notes
     -----
@@ -286,7 +290,7 @@ def _rescaled_product(shape: tuple[int, ...], factors: list[Any]) -> Any:
     if not positive.any():
         return np.zeros(shape)
     largest = exponent[positive].max()
-    return np.ldexp(mantissa, np.where(positive, exponent - largest, 0))
+    return np.ldexp(mantissa, np.where(positive, exponent - largest + max_exponent, 0))
 
 
 def _probability_product(probabilities: list[Any]) -> float:

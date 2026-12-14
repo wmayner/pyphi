@@ -366,14 +366,23 @@ def _background_weights_cause(
         ``(2**|W|,)`` over little-endian background states.
     """
     n = factored.n_nodes
+    factors = [factored.factor(i)[..., earliest[i]] for i in range(n)]
     likelihood = np.ones((2,) * n, dtype=np.float64)
-    for i in range(n):
-        likelihood = likelihood * factored.factor(i)[..., earliest[i]]
-        peak = float(likelihood.max())
-        if peak <= 0.0:
-            raise exceptions.StateUnreachableBackwardsError(tuple(earliest))
-        if peak < 1e-100:
-            likelihood = likelihood / peak
+    try:
+        with np.errstate(under="raise"):
+            for factor in factors:
+                likelihood *= factor
+    except FloatingPointError:
+        from pyphi.core.repertoire_algebra import _rescaled_product
+
+        # An individual state can underflow while another still has unit
+        # likelihood. Restore all relative weights before marginalizing.
+        # Leave 53 bits for the smallest normalized tail and n bits
+        # for adding up to 2**n terms. Even the sum stays in range.
+        with np.errstate(under="ignore"):
+            likelihood = _rescaled_product(
+                likelihood.shape, factors, max_exponent=n + 54
+            )
     system_set = set(system_indices)
     system_axes = tuple(sorted(system_set))
     background_axes = tuple(i for i in range(n) if i not in system_set)

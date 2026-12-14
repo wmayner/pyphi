@@ -532,9 +532,17 @@ def _pair_ring_substrate(n: int, k: float = 4.0) -> Substrate:
 
 
 @pytest.mark.parametrize("n", [14, 16])
-def test_large_universe_tau1_macro_tpms_stay_stochastic(n):
+def test_large_universe_tau1_macro_tpms_stay_stochastic(n, monkeypatch):
     """Regression: 14- and 16-unit pair rings must not drift past 1e-13
     (nor allocate a 2**n x 2**n transition matrix) at tau = 1."""
+
+    # Fail before a regression can allocate a 32 GiB matrix at n = 16.
+    def forbid_dense_transition(*args, **kwargs):
+        pytest.fail("one micro update must bypass the dense transition matrix")
+
+    monkeypatch.setattr(
+        "pyphi.macro.tpm._full_transition_matrix", forbid_dense_transition
+    )
     substrate = _pair_ring_substrate(n)
     state = (0,) * n
 
@@ -556,6 +564,35 @@ def test_large_universe_tau1_macro_tpms_stay_stochastic(n):
             np.testing.assert_allclose(
                 tpm.factor(k).sum(axis=-1), 1.0, rtol=0, atol=1e-14
             )
+
+
+@pytest.mark.parametrize("order", [(0, 1, 2, 3), (0, 2, 1, 3), (2, 3, 0, 1)])
+def test_background_weights_keep_both_rare_causes(order):
+    # Each background value gives the same likelihood p². One can be
+    # lost before the other becomes small, depending on the factor order.
+    p = 1e-200
+    on = [(p, 1.0), (p, 1.0), (1.0, p), (1.0, p)]
+    factors = [np.array([[1.0 - x, x] for x in on[i]]) for i in order]
+    tpm = FactoredTPM.from_factors(factors, parents=[(3,)] * 4)
+    weights = _background_weights_cause(tpm, (0, 1, 2), (1,) * 4)
+    np.testing.assert_array_equal(weights, [0.5, 0.5])
+
+
+def test_background_weights_distinguish_underflow_from_impossibility():
+    factors = [np.array([1.0 - p, p]) for p in (1e-90, 1e-250)]
+    tpm = FactoredTPM.from_factors(factors, parents=[(), ()])
+    np.testing.assert_array_equal(
+        _background_weights_cause(tpm, (0,), (1, 1)), [0.5, 0.5]
+    )
+
+
+def test_background_weights_preserve_the_smallest_representable_tail():
+    # Likelihoods 2**-1574 and 2**-500 give posterior odds of 2**-1074.
+    factors = [np.array([[1.0, 2.0**-k], [0.0, 1.0]]) for k in (800, 274)]
+    factors.append(np.array([1.0, 2.0**-500]))
+    tpm = FactoredTPM.from_factors(factors, parents=[(2,), (2,), ()])
+    weights = _background_weights_cause(tpm, (0, 1), (1,) * 3)
+    np.testing.assert_array_equal(weights, [2.0**-1074, 1.0])
 
 
 def test_background_weights_cause_leading_system_axes_and_tiny_likelihood():
