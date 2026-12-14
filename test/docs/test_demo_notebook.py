@@ -2,16 +2,15 @@
 
 import json
 import re
-import sys
 from pathlib import Path
 
 import pytest
 
+from scripts.execute_notebook import code_hash
+from scripts.execute_notebook import execute
+
 ROOT = Path(__file__).resolve().parents[2]
 NOTEBOOK = ROOT / "docs" / "examples" / "IIT_4.0_demo.ipynb"
-sys.path.insert(0, str(ROOT / "scripts"))
-
-from execute_notebook import code_hash  # noqa: E402
 
 
 def test_stored_outputs_match_the_code():
@@ -40,16 +39,11 @@ def _text_outputs(cell) -> list[str]:
 def test_stored_outputs_match_a_fresh_execution(local_tcp):
     """Library changes that alter a printed value must be caught before release."""
     nbformat = pytest.importorskip("nbformat")
-    NotebookClient = pytest.importorskip("nbclient").NotebookClient
+    pytest.importorskip("nbclient")
 
     stored = nbformat.read(NOTEBOOK, as_version=4)
     fresh = nbformat.read(NOTEBOOK, as_version=4)
-    NotebookClient(
-        fresh,
-        timeout=1800,
-        kernel_name="python3",
-        resources={"metadata": {"path": str(NOTEBOOK.parent)}},
-    ).execute()
+    execute(fresh, NOTEBOOK)
     for i, (a, b) in enumerate(zip(stored.cells, fresh.cells, strict=True)):
         if a.cell_type != "code" or "skip-execution" in a.metadata.get("tags", []):
             continue

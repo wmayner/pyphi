@@ -5,6 +5,7 @@ code edits made without re-executing. Cells tagged ``skip-execution`` are
 left untouched.
 """
 
+import asyncio
 import hashlib
 import sys
 from pathlib import Path
@@ -26,19 +27,27 @@ def code_hash(nb) -> str:
     return h.hexdigest()
 
 
-def main(path: str) -> None:
-    import nbformat
+def execute(nb, path: Path) -> None:
+    """Execute the notebook in its own directory and close the client loop."""
     from nbclient import NotebookClient
 
-    file = Path(path)
-    nb = nbformat.read(file, as_version=4)
     client = NotebookClient(
         nb,
         timeout=1800,
         kernel_name="python3",
-        resources={"metadata": {"path": str(file.parent)}},
+        resources={"metadata": {"path": str(path.parent)}},
     )
-    client.execute()
+    # ZeroMQ needs add_reader, which the default Windows event loop lacks.
+    # Keep the selector local to this execution and close it after kernel cleanup.
+    asyncio.run(client.async_execute(), loop_factory=asyncio.SelectorEventLoop)
+
+
+def main(path: str) -> None:
+    import nbformat
+
+    file = Path(path)
+    nb = nbformat.read(file, as_version=4)
+    execute(nb, file)
     nb.metadata.setdefault("pyphi", {})["code_hash"] = code_hash(nb)
     nbformat.write(nb, file)
     n = sum(c.cell_type == "code" for c in nb.cells)
