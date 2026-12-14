@@ -3,6 +3,7 @@
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -31,9 +32,26 @@ def _text_outputs(cell) -> list[str]:
             text += o.text
         elif o.output_type in ("execute_result", "display_data"):
             text += o.data.get("text/plain", "") + "\n"
-    text = re.sub(r"<[^>]+ at 0x[0-9a-f]+>", "<obj>", text)  # object addresses
+    text = re.sub(r"(<[^<>\n]+) at 0x[0-9a-fA-F]+>", r"\1>", text)
     timing = re.compile(r"\b\d+(\.\d+)?\s*(s|ms|it/s)\b")
     return [line for line in text.splitlines() if not timing.search(line)]
+
+
+def test_text_outputs_ignore_only_the_address_in_object_reprs():
+    # Windows uses uppercase hex digits, while the stored notebook uses lowercase.
+    text = (
+        "<generator object directed_set_partitions at 0x7ef60ff92e40>\n"
+        "<generator object directed_set_partitions at 0x00000169B02FCBC0>\n"
+        "<generator object other at 0x000002049FFDD010>\n"
+        "result = 0xCAFE"
+    )
+    output = SimpleNamespace(output_type="execute_result", data={"text/plain": text})
+    assert _text_outputs({"outputs": [output]}) == [
+        "<generator object directed_set_partitions>",
+        "<generator object directed_set_partitions>",
+        "<generator object other>",
+        "result = 0xCAFE",
+    ]
 
 
 def test_stored_outputs_match_a_fresh_execution(local_tcp):
