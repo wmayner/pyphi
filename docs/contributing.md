@@ -34,6 +34,11 @@ wall-time checks. They also verify the computed results. See
 `test/CLAUDE.md` for the measurement procedure and the separate
 deterministic call-count checks.
 
+For a bug fix, reproduce the failure on the old version and keep a fast
+regression test in the default suite. The checklist in `test/CLAUDE.md`
+covers numerical boundaries, equivalent inputs, certificates, optional
+dependencies and cost estimates.
+
 To add a reproduction of a published figure, follow the pattern in
 `test/integration/test_paper_reproduction.py`: quote the figure and the
 paper, pin the formalism the paper used, build the substrate from the

@@ -91,6 +91,20 @@ jobs:
       - name: Run tests
         run: uv run pytest test/core/test_factored_tpm.py -v
 
+      - name: Run installer and registry tests without the MCP extra
+        run: |
+          uv run pytest -m "not slow" -rs --junitxml=base.xml \
+            test/mcp/test_agents.py test/mcp/test_install.py test/mcp/test_registry.py
+          uv run python - <<'PY'
+          from importlib.util import find_spec
+          from xml.etree import ElementTree
+          if find_spec("mcp") is not None:
+              raise SystemExit("The base install unexpectedly includes the MCP server")
+          skips = ElementTree.parse("base.xml").findall(".//skipped")
+          if skips:
+              raise SystemExit(f"{len(skips)} base-install MCP checks skipped")
+          PY
+
   # Every direct dependency at the lowest version pyproject.toml allows, so the
   # declared floors stay true. Packages that PyPhi does not depend on directly
   # resolve to their newest versions, as they would for a user who pins only

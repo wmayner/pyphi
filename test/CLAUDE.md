@@ -1,5 +1,42 @@
 # test/
 
+## Regression checks for scientific results
+
+Choose the checks that exercise what changed. Reproduce the failure on the
+old code, then keep the smallest fast example in the default suite. Include
+a case that would expose a shortcut returning zero, an empty result or an
+uncertified answer for every input.
+
+- **Numerical boundaries.** Sweep sizes on both sides of the first failure
+  or algorithm switch. Vary axis order, memory layout and factor order.
+  Try exact zeros, tiny positive likelihoods and a mixture of both. Compare
+  with direct enumeration on small systems, using `math.fsum` or
+  `Fraction.from_float` for a reference independent of the optimized path.
+  At large sizes check invariants such as row sums. Block an unintended
+  dense allocation *before* calling the code, as in `test/macro/test_macro_tpm.py`.
+- **Valid inputs.** Compare equivalent calls using indices, labels and
+  objects where supported. For iterable arguments, try a tuple, a fresh
+  generator and one iterator shared across arguments. Use asymmetric data
+  and check the individual answers in both directions. Exercise real
+  worker dispatch with `forced_dispatch` when execution crosses a process
+  boundary. See `test/test_system_phi_max.py`.
+- **Bounds and certificates.** Check the flag and the promised inequality
+  against the same quantity on the same system, state and formalism. A
+  certified upper bound must be `>=` the reference, a certified lower
+  bound `<=`, with no tolerance. For a tight outward rounding guarantee,
+  show that the adjacent float toward the interior would fail, as in
+  `test/integration/test_bounds.py`. Include a counterexample where the
+  certificate must be withheld, as in `test/test_scoped_analysis.py`.
+- **Coverage with optional dependencies.** Run `uv run pytest -rs` with
+  and without the relevant extra. Check the collected test names and
+  skip reasons. Keep optional imports local to the tests or fixtures
+  that need them so independent checks still run.
+- **Cost estimates.** Count work in the executing code independently of
+  the estimator. For example, `test/test_cost.py` counts states scored,
+  even when one vectorized call scores many states. Test the limit and
+  just over it, including fallback paths. Make expensive work fail if
+  reached after refusal, as in `test/mcp/test_server.py`.
+
 ## Performance regressions the φ goldens cannot see
 
 `uv run pytest -m perf` runs the wall-time checks in
@@ -44,6 +81,29 @@ goldens, absent from `ALL_FIXTURES`).
 
 When adding a guard here, verify it fails against the reverted defect. A pin
 that cannot move is not a gate.
+
+## Cross-cutting scale and contract invariants
+
+`test/integration/test_scale_and_contract_invariants.py` codifies five
+cross-cutting regression gates that small-N unit tests routinely miss:
+
+- **Large-N numerical stability (`N = 14-16`, `precision = 13`)**: non-dyadic
+  sums and extreme probability scales in marginalizers, macro TPMs, and
+  dynamics must stay within `1e-14` without strided-sum drift or underflow.
+- **Boundary sizes (`N ∈ {33, 63, 64, 100}`)**: exercises sparse rings across
+  the `uint32` mask cliff (`32 → 33`) and NumPy's 64-axis cliff (`63 → 64`),
+  checking compact parity and early guard errors.
+- **Adversarial-but-valid inputs**: non-positional integer alphabets (`(1, 0)`,
+  `(-1, 1)`), one-shot iterators (including shared iterators), NumPy scalars,
+  and duplicate explicit scopes across `analyze`, `sweep`, `simulate`,
+  `macro_tpms`, `Campaign`, and `save`/`load`.
+- **Zero-tolerance bound and certificate soundness**: `exact <= upper_bound`
+  and certified `scoped <= exact` with zero slack, plus persistence of
+  `specified_state_certified` and `partition_score`.
+- **Estimator parity and base-install gates**: ensures `estimate_analysis`
+  accounts for congruent specified-state search, scopes, and `UPPER_BOUND`,
+  while `.github/workflows/test.yml` (`test-no-xarray`) enforces zero skips
+  across the server-free MCP test modules on a base install without `mcp`.
 
 ## Formalism pinning (tests that assert φ values)
 
