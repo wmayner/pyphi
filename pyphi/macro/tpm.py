@@ -80,25 +80,29 @@ def _class_transition_from_factors(
     factored: FactoredTPM,
     micro_constituents: tuple[int, ...],
 ) -> np.ndarray:
-    """One-step ``U^J`` state-class distribution ``(2**n, 2**m)`` at ``tau = 1``.
+    """Return the one-step class distribution on the union of the inputs.
+
+    Each input has its own axis, singleton for an unused input. The
+    trailing axis enumerates constituent states in little-endian order.
 
     At ``tau = 1``, Step 1 leaves each constituent's own factor intact
     (Eq. 27) and summing the remaining ``n - m`` conditionally independent
     units over ``{0, 1}`` yields 1 identically, so neither Step 1 discounting
     nor the ``(2**n, 2**n)`` transition matrix is needed.
     """
-    n = factored.n_nodes
-    num_states = 2**n
-    num_classes = 2 ** len(micro_constituents)
-    out = np.ones((num_states, num_classes), dtype=np.float64)
-    class_bits = np.arange(num_classes)
-    for k, u in enumerate(micro_constituents):
-        bit = (class_bits >> k) & 1
-        p_on = np.broadcast_to(
-            factored.factor(u)[..., 1], factored.alphabet_sizes
-        ).reshape(-1, order="F")
-        p = p_on[:, np.newaxis]
-        out *= np.where(bit[np.newaxis, :] == 1, p, 1.0 - p)
+    factors = [factored.factor(u)[..., 1] for u in micro_constituents]
+    shape = np.broadcast_shapes(*(p.shape for p in factors))
+    num_classes = 1 << len(factors)
+    out = np.empty((*shape, num_classes), dtype=np.float64, order="F")
+    out[..., 0] = 1.0
+    for k, p_on in enumerate(factors):
+        # Each little-endian class so far has two extensions. Write its
+        # on branch before replacing the prefix with its off branch.
+        width = 1 << k
+        prefix = out[..., :width]
+        p = p_on[..., np.newaxis]
+        np.multiply(prefix, p, out=out[..., width : 2 * width])
+        prefix *= 1.0 - p
     return out
 
 
@@ -114,7 +118,8 @@ def _sequence_distributions_of(substrate, units, j, patron) -> np.ndarray:
     so different grains share it — and reused by every unit variant with
     the same key. At ``micro_grain == 1`` the remaining ``n - m`` units sum
     out analytically, so the ``(2**n, 2**n)`` transition matrix is bypassed
-    and apportionment has no effect. Entries are evicted when the last live
+    and only the constituents' input axes have extent two. The last axis
+    indexes the sequence class. Entries are evicted when the last live
     substrate carrying the fingerprint is garbage-collected. Cached arrays
     are immutable. Disabled (no reads or writes) when
     ``config.infrastructure.cache_macro_construction`` is off.
@@ -149,8 +154,12 @@ def _sequence_distributions_of(substrate, units, j, patron) -> np.ndarray:
             )
         )
 
+    def sequences(transition):
+        table = _unit_sequence_distributions(transition, unit)
+        return table.reshape(*factored.alphabet_sizes, -1, order="F")
+
     if not _config.infrastructure.cache_macro_construction:
-        return _unit_sequence_distributions(compute_transition(), unit)
+        return sequences(compute_transition())
 
     fingerprint = substrate._fingerprint
     app_key = _apportionment_key(units)
@@ -162,7 +171,7 @@ def _sequence_distributions_of(substrate, units, j, patron) -> np.ndarray:
             ("transition", unit.micro_constituents, app_key),
             compute_transition,
         )
-        return utils.np_immutable(_unit_sequence_distributions(transition, unit))
+        return utils.np_immutable(sequences(transition))
 
     return _CONSTRUCTION_CACHE.get_or_compute(
         fingerprint,
@@ -320,17 +329,17 @@ def _unit_macro_probabilities(sequence_dist: np.ndarray, unit: MacroUnit) -> np.
     Returns
     -------
     np.ndarray
-        ``(2**n, 2)``.
+        One axis per input and a final binary macro-state axis.
     """
     table = np.asarray(unit.micro_mapping)
     cols0 = np.flatnonzero(table == 0)
     cols1 = np.flatnonzero(table == 1)
     return np.stack(
         [
-            np.take(sequence_dist, cols0, axis=1).sum(axis=1),
-            np.take(sequence_dist, cols1, axis=1).sum(axis=1),
+            np.take(sequence_dist, cols0, axis=-1).sum(axis=-1),
+            np.take(sequence_dist, cols1, axis=-1).sum(axis=-1),
         ],
-        axis=1,
+        axis=-1,
     )
 
 
@@ -367,6 +376,12 @@ def _background_weights_cause(
     """
     n = factored.n_nodes
     factors = [factored.factor(i)[..., earliest[i]] for i in range(n)]
+    system_set = set(system_indices)
+    # Without a background the posterior is a point mass whenever any
+    # predecessor is possible. Try the all-zero input before constructing
+    # the joint likelihood. Check factors separately to avoid underflow.
+    if len(system_set) == n and all(f.flat[0] > 0 for f in factors):
+        return np.ones(1)
     likelihood = np.ones((2,) * n, dtype=np.float64)
     try:
         with np.errstate(under="raise"):
@@ -383,7 +398,6 @@ def _background_weights_cause(
             likelihood = _rescaled_product(
                 likelihood.shape, factors, max_exponent=n + 54
             )
-    system_set = set(system_indices)
     system_axes = tuple(sorted(system_set))
     background_axes = tuple(i for i in range(n) if i not in system_set)
     # Reversed background axes flatten to little-endian order in C layout;
@@ -402,15 +416,37 @@ def _background_weights_cause(
     return posterior / total
 
 
+def _group_inputs(probabilities, blocks, background) -> np.ndarray:
+    """Group micro inputs by macro unit, with background states last.
+
+    An unused group can stay singleton until its own contraction. The
+    background always expands in full for the posterior-weighted sum.
+    Reversing each block makes a C-order reshape index it little-endian.
+    """
+    order = [-1]  # the binary outcome
+    shape = [2]
+    widths = [2]
+    for block in blocks:
+        size = max(probabilities.shape[i] for i in block)
+        order.extend(reversed(block))
+        shape.extend([size] * len(block))
+        widths.append(size ** len(block))
+    order.extend(reversed(background))
+    shape.extend([2] * len(background))
+    widths.append(1 << len(background))
+    aligned = np.broadcast_to(probabilities.transpose(order), shape)
+    return aligned.reshape(widths)
+
+
 def _contract_state_weights(
     prob_by_unit_micro: np.ndarray,
     unit_proportions: list[np.ndarray],
 ) -> np.ndarray:
     """Contract per-unit micro-state axes with ``r(u^J, s_J)`` (Eqs. 37-40).
 
-    ``prob_by_unit_micro`` has shape ``(2, 2**m_0, ..., 2**m_{K-1})`` where
-    axis 0 is the next macro state and axis ``1 + k`` indexes unit ``k``'s
-    micro constituent states in little-endian order. Each contraction sums
+    Axis 0 is the next macro state and axis ``1 + k`` indexes unit ``k``'s
+    micro constituent states in little-endian order. An unused unit can
+    keep a singleton axis until its own contraction. Each contraction sums
     along a C-contiguous trailing axis of size ``2**m_k`` so rounding error
     stays O(K * m_k * eps) regardless of ``|U^S|``.
     """
@@ -579,13 +615,13 @@ def _macro_tpms(substrate, units, micro_history):
     factored = substrate.factored_tpm
     n = factored.n_nodes
     system_indices = _system_micro_indices(units)
-    background_indices = tuple(i for i in range(n) if i not in set(system_indices))
+    system_set = set(system_indices)
+    background_indices = tuple(i for i in range(n) if i not in system_set)
     current_state = micro_history[-1]
     factors_cause = []
     factors_effect = []
 
-    # Per-unit final-state proportions r(u^J, s_J) and tensor axis maps depend
-    # only on (units, system_indices, n), not on the updating unit ``j``.
+    # All updating units use the same proportions r(u^J, s_J).
     patron = _patron_units(units)
     unit_proportions = [
         np.stack(
@@ -597,38 +633,16 @@ def _macro_tpms(substrate, units, micro_history):
         )
         for unit in units
     ]
-    unit_block_sizes = tuple(2 ** len(unit.micro_constituents) for unit in units)
-    num_bg_states = 2 ** len(background_indices)
-
-    # For mp_grid of shape (2, *(2,)*n), axis 0 is the next macro state and
-    # axis ``n - i`` is micro unit ``i`` (since little-endian index bits place
-    # unit n-1 slowest and unit 0 fastest in C order).
-    cause_perm = (
-        0,
-        *(n - u for unit in units for u in reversed(unit.micro_constituents)),
-        *(n - w for w in reversed(background_indices)),
-    )
-    effect_slice: list[slice | int] = [slice(None)] * (n + 1)
-    for w in background_indices:
-        effect_slice[n - w] = current_state[w]
-    effect_slice_tuple = tuple(effect_slice)
-    background_set = set(background_indices)
-    remaining_desc = tuple(i for i in range(n - 1, -1, -1) if i not in background_set)
-    effect_axis_of = {u: 1 + pos for pos, u in enumerate(remaining_desc)}
-    effect_perm = (
-        0,
-        *(
-            effect_axis_of[u]
-            for unit in units
-            for u in reversed(unit.micro_constituents)
-        ),
+    blocks = [unit.micro_constituents for unit in units]
+    background_state = sum(
+        int(current_state[w]) << k for k, w in enumerate(background_indices)
     )
 
     cause_weights_by_earliest: dict[tuple[int, ...], np.ndarray] = {}
     for j, unit in enumerate(units):
         sequence_dist = _sequence_distributions_of(substrate, units, j, patron)
-        macro_prob_full = _unit_macro_probabilities(sequence_dist, unit)
-        mp_grid = np.ascontiguousarray(macro_prob_full.T).reshape(2, *(2,) * n)
+        probabilities = _unit_macro_probabilities(sequence_dist, unit)
+        by_unit = _group_inputs(probabilities, blocks, background_indices)
 
         earliest = tuple(micro_history[len(micro_history) - unit.micro_grain])
         cause_weights = cause_weights_by_earliest.get(earliest)
@@ -636,18 +650,18 @@ def _macro_tpms(substrate, units, micro_history):
             cause_weights = _background_weights_cause(factored, system_indices, earliest)
             cause_weights_by_earliest[earliest] = cause_weights
 
-        # Cause side (Eq. 34): C-contiguous pairwise weighted sum over background.
-        mp_cause = np.ascontiguousarray(np.transpose(mp_grid, cause_perm)).reshape(
-            2, *unit_block_sizes, num_bg_states
+        # Effects condition on today's background. With no background its
+        # sole posterior weight is one, so causes use the same contraction.
+        effect = _contract_state_weights(
+            by_unit[..., background_state], unit_proportions
         )
-        prob_cause = (mp_cause * cause_weights).sum(axis=-1)
-        factors_cause.append(_contract_state_weights(prob_cause, unit_proportions))
-
-        # Effect side (Eq. 33): direct slice at the current background state.
-        mp_effect = np.ascontiguousarray(
-            np.transpose(mp_grid[effect_slice_tuple], effect_perm)
-        ).reshape(2, *unit_block_sizes)
-        factors_effect.append(_contract_state_weights(mp_effect, unit_proportions))
+        factors_effect.append(effect)
+        if background_indices:
+            # Sum over a contiguous last axis for pairwise accumulation.
+            marginal = np.multiply(by_unit, cause_weights, order="C").sum(axis=-1)
+            factors_cause.append(_contract_state_weights(marginal, unit_proportions))
+        else:
+            factors_cause.append(effect)
     return (
         FactoredTPM(factors=factors_cause),
         FactoredTPM(factors=factors_effect),

@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from pyphi import config
 from pyphi import exceptions
 from pyphi.convert import state_by_node2state_by_state
 from pyphi.core.tpm.factored import FactoredTPM
@@ -17,6 +18,7 @@ from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
 from pyphi.substrate import Substrate
 from pyphi.system import System
+from test.macro.test_macro_sequence_distributions import _peak_bytes
 
 MIN_TPM = np.array(
     [
@@ -235,13 +237,14 @@ class TestBackgroundWeights:
         assert np.allclose(q, expected, atol=1e-15)
         assert q.sum() == pytest.approx(1.0)
 
-    def test_unreachable_earliest_state_raises(self):
+    @pytest.mark.parametrize("system", [(), (0,)])
+    def test_unreachable_earliest_state_raises(self, system):
         # A deterministic substrate where state (0,) cannot be reached:
         tpm = np.array([[1.0], [1.0]])  # always ON
         substrate = Substrate(tpm, node_labels=("A",))
         with pytest.raises(exceptions.StateUnreachableBackwardsError):
             _background_weights_cause(
-                substrate.factored_tpm, system_indices=(), earliest=(0,)
+                substrate.factored_tpm, system_indices=system, earliest=(0,)
             )
 
 
@@ -441,7 +444,15 @@ class TestSparseFactors:
         on_probs = _discounted_on_probabilities(factored, (unit,), 0)
         assert on_probs.shape == (8, 3)
 
-    def test_macro_tpms_match_dense_control(self):
+    @pytest.mark.parametrize(
+        "units,state",
+        [
+            ((MacroUnit((0, 1), 1, coarse_grain(2, (1, 2))),), (0, 0, 0)),
+            ((micro_unit(2), micro_unit(0), micro_unit(1)), (1, 0, 1)),
+            ((MacroUnit((2, 0), 1, (0, 1, 0, 0)), micro_unit(1)), (1, 1, 0)),
+        ],
+    )
+    def test_macro_tpms_match_dense_control(self, units, state):
         factors = self._sparse_factors()
         sparse_sub = Substrate.from_factored(FactoredTPM(factors=factors))
         dense_sub = Substrate.from_factored(
@@ -449,18 +460,14 @@ class TestSparseFactors:
                 factors=[np.broadcast_to(f, (2, 2, 2, 2)).copy() for f in factors]
             )
         )
-        unit = MacroUnit((0, 1), 1, coarse_grain(2, (1, 2)))
-        history = [(0, 0, 0)]
-        cause_sparse, effect_sparse = macro_tpms(sparse_sub, (unit,), history)
-        cause_dense, effect_dense = macro_tpms(dense_sub, (unit,), history)
+        cause_sparse, effect_sparse = macro_tpms(sparse_sub, units, (state,))
+        cause_dense, effect_dense = macro_tpms(dense_sub, units, (state,))
         for got, expected in [
             (cause_sparse, cause_dense),
             (effect_sparse, effect_dense),
         ]:
             for i in range(got.n_nodes):
-                np.testing.assert_allclose(
-                    got.factor(i), expected.factor(i), rtol=0, atol=1e-12
-                )
+                np.testing.assert_array_equal(got.factor(i), expected.factor(i))
 
 
 class TestPreconditionValidation:
@@ -531,6 +538,12 @@ def _pair_ring_substrate(n: int, k: float = 4.0) -> Substrate:
     )
 
 
+def _pair_units(n):
+    return tuple(
+        MacroUnit((i, i + 1), 1, coarse_grain(2, on_counts={2})) for i in range(0, n, 2)
+    )
+
+
 @pytest.mark.parametrize("n", [14, 16])
 def test_large_universe_tau1_macro_tpms_stay_stochastic(n, monkeypatch):
     """Regression: 14- and 16-unit pair rings must not drift past 1e-13
@@ -554,16 +567,20 @@ def test_large_universe_tau1_macro_tpms_stay_stochastic(n, monkeypatch):
 
     # Full n // 2 macro pairs covering all n micro units: exercises the
     # factored state-weight contraction without O(2**n) dot-product drift.
-    pairs = tuple(
-        MacroUnit((2 * i, 2 * i + 1), 1, coarse_grain(2, on_counts={2}))
-        for i in range(n // 2)
-    )
+    pairs = _pair_units(n)
     cause_p, effect_p = macro_tpms(substrate, pairs, (state,))
     for tpm in (cause_p, effect_p):
         for k in range(n // 2):
             np.testing.assert_allclose(
                 tpm.factor(k).sum(axis=-1), 1.0, rtol=0, atol=1e-14
             )
+
+    if n == 16:
+        # Even one binary macro outcome table over all starting states
+        # would exceed this budget. Measure a fresh construction.
+        with config.override(cache_macro_construction=False):
+            peak = _peak_bytes(lambda: macro_tpms(substrate, pairs, (state,)))
+        assert peak < (1 << n) * 2 * np.dtype(np.float64).itemsize
 
 
 @pytest.mark.parametrize("order", [(0, 1, 2, 3), (0, 2, 1, 3), (2, 3, 0, 1)])
