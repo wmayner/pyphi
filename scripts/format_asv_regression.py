@@ -169,7 +169,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--github-output", default="")
     args = parser.parse_args(argv)
 
-    log = Path(args.log).read_text(encoding="utf-8")
+    log = Path(args.log).read_bytes().decode("utf-8", errors="replace")
     verdict, rows = parse_asv_log(log)
     if verdict == "incomplete":
         sys.stderr.write(

@@ -68,7 +68,8 @@ def test_format_asv_regression_extracts_worsened_rows_and_honors_last_sentinel(
     ]
 
     log_file = tmp_path / "asv.log"
-    log_file.write_text(log, encoding="utf-8")
+    # Write raw bytes so Windows text mode does not turn \r\n into \r\r\n.
+    log_file.write_bytes(log.encode("utf-8"))
     body_out = tmp_path / "body.md"
     gh_out = tmp_path / "gh.out"
     rc = fmt.main(
