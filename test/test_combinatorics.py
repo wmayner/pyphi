@@ -1,14 +1,26 @@
 import itertools
 import math
 import random
-from itertools import chain
 
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
 from pyphi import combinatorics
-from pyphi import utils
+
+
+def test_dividing_a_density_does_not_erase_its_subset_contribution():
+    n = 1024
+    values = [math.ulp(0.0)] * n
+    total = combinatorics.ScaledSum()
+    combinatorics.accumulate_marked_share_of_minimum_among_subsets(
+        total, values, [True] + [False] * (n - 1)
+    )
+    # Symmetry gives each element one nth of all non-singleton minima.
+    expected = ((1 << n) - 1 - n) / (n << 1074)
+    assert combinatorics.scaled_to_float(*total.result()) == expected
+    assert combinatorics.sum_of_minimum_over_size_among_subsets(values) > 0
+
 
 pair_indices_answers = [
     (
@@ -67,85 +79,30 @@ def test_pairs(args, kwargs, answer):
         assert list(combinatorics.pairs(*args, **kwargs)) == answer
 
 
-@pytest.fixture
-def sets():
-    return [
+@pytest.mark.parametrize(
+    "min_size, max_size",
+    [(0, None), (2, None), (4, None), (999, None), (0, 4), (3, 4), (0, 999)],
+)
+def test_combinations_with_nonempty_intersection(min_size, max_size):
+    # Equal sets in different positions are different inputs.
+    sets = [
         frozenset(x)
-        for x in [
-            [5],
-            [5, 6],
-            [8, 9],
-            [7, 8, 9],
-            [6, 7],
-            [5, 9],
-            [7, 9],
-            [5, 6, 7, 9],
-        ]
-    ]
-
-
-@pytest.fixture
-def nonempty_intersection_answer_by_order(sets):
-    # Find answer with naive algorithm
-    answer = [
-        frozenset(sets.index(x) for x in combination)
-        for combination in utils.powerset(sets, nonempty=True, max_size=None)
-        if len(combination) >= 2 and frozenset.intersection(*combination)
-    ]
-    return {i: {x for x in answer if len(x) == i} for i in set(map(len, answer))}
-
-
-@pytest.fixture
-def nonempty_intersection_answer(nonempty_intersection_answer_by_order):
-    return list(chain.from_iterable(nonempty_intersection_answer_by_order.values()))
-
-
-size_args = [(0, None), (2, None), (4, None), (999, None), (0, 4), (3, 4), (0, 999)]
-
-
-@pytest.mark.parametrize("min_size, max_size", size_args)
-def test_combinations_with_nonempty_intersection(
-    sets, nonempty_intersection_answer_by_order, min_size, max_size
-):
-    result = set(
-        combinatorics.combinations_with_nonempty_intersection(
-            sets, min_size=min_size, max_size=max_size
+        for x in (
+            {5},
+            {5, 6},
+            {8, 9},
+            {7, 8, 9},
+            {6, 7},
+            {5, 9},
+            {7, 9},
+            {5, 6, 7, 9},
+            {5, 6},
         )
-    )
-    if max_size is None:
-        max_size = max(nonempty_intersection_answer_by_order)
-    answer = {
-        combination
-        for k, v in nonempty_intersection_answer_by_order.items()
-        if min_size <= k <= max_size
-        for combination in v
-    }
-    assert answer == result
-
-
-@pytest.mark.parametrize("min_size, max_size", size_args)
-def test_explicit_combinations_with_nonempty_intersection(
-    sets, nonempty_intersection_answer, min_size, max_size
-):
-    result = list(
-        combinatorics.combinations_with_nonempty_intersection(
-            sets, min_size=min_size, max_size=max_size
-        )
-    )
-    if max_size is None:
-        max_size = max(map(len, nonempty_intersection_answer))
-    answer = [
-        combination
-        for combination in nonempty_intersection_answer
-        if min_size <= len(combination) <= max_size
     ]
-    # The enumerator yields unique combinations; order is not part of its
-    # contract (the lazy DFS yields depth-first, not grouped by size).
-    assert set(answer) == set(result)
-    assert len(answer) == len(result)
+    _check_nonempty_intersection(sets, min_size, max_size)
 
 
-def _bruteforce_nonempty_intersection(sets, min_size, max_size):
+def _check_nonempty_intersection(sets, min_size, max_size):
     n = len(sets)
     upper = n if max_size is None else min(max_size, n)
     expected = set()
@@ -156,7 +113,14 @@ def _bruteforce_nonempty_intersection(sets, min_size, max_size):
                 inter = inter & sets[i]
             if inter:
                 expected.add(frozenset(combo))
-    return expected
+    result = list(
+        combinatorics.combinations_with_nonempty_intersection(
+            sets, min_size=min_size, max_size=max_size
+        )
+    )
+    # Compare positions and multiplicity. Traversal order is unspecified.
+    assert set(result) == expected
+    assert len(result) == len(expected)
 
 
 @given(
@@ -171,15 +135,7 @@ def _bruteforce_nonempty_intersection(sets, min_size, max_size):
 def test_combinations_with_nonempty_intersection_matches_bruteforce(
     sets, min_size, max_size
 ):
-    result = list(
-        combinatorics.combinations_with_nonempty_intersection(
-            sets, min_size=min_size, max_size=max_size
-        )
-    )
-    expected = _bruteforce_nonempty_intersection(sets, min_size, max_size)
-    # Yields each combination exactly once, and exactly the oracle's set.
-    assert set(result) == expected
-    assert len(result) == len(expected)
+    _check_nonempty_intersection(sets, min_size, max_size)
 
 
 def _brute_force_min_over_size(values):

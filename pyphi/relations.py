@@ -780,15 +780,15 @@ class Relations(Displayable, ToPandasMixin, Serializable):
                 "pass the structure's distinctions: concrete relations do not "
                 "record the distinctions that no relation reaches"
             )
-        position = {tuple(d.mechanism): i for i, d in enumerate(distinctions)}
-        sums = [0.0] * len(position)
+        keys = tuple(tuple(d.mechanism) for d in distinctions)
+        sums = dict.fromkeys(keys, 0.0)
         for relation in self:  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
             phi = float(relation.phi)
             for mechanism in relation.mechanisms:
-                index = position.get(tuple(mechanism))
-                if index is not None:
-                    sums[index] += phi
-        return tuple(sums)
+                key = tuple(mechanism)
+                if key in sums:
+                    sums[key] += phi
+        return tuple(sums[key] for key in keys)
 
     def max_phi(self) -> float:
         """Return the maximum φ_r over all relations, or ``0.0`` if empty."""

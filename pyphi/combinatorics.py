@@ -507,9 +507,12 @@ def _accumulate_inverse_size_weights(
     if not positive.any():
         return
     count = above[positive]
-    weights = sign * values[positive] / (count + 1)
-    total.add(weights, shifts=count + 1)
-    total.add(weights, coefficients=(-(count + 2)).tolist())
+    # Dividing a subnormal density before multiplying by the count can
+    # erase a representable sum. Divide the mantissa and carry the scale.
+    mantissas, exponents = np.frexp(values[positive])
+    weights = sign * mantissas / (count + 1)
+    total.add(weights, shifts=exponents + count + 1)
+    total.add(weights, shifts=exponents, coefficients=(-(count + 2)).tolist())
 
 
 def accumulate_minimum_over_size_among_subsets(
@@ -586,10 +589,15 @@ def accumulate_marked_share_of_minimum_among_subsets(
     if not shared.any():
         return
     count = above[shared]
-    weights = ordered[shared] / (count * (count + 1))
+    mantissas, exponents = np.frexp(ordered[shared])
+    weights = mantissas / (count * (count + 1))
     multiplicity = marked_above[shared]
-    total.add(weights, shifts=count, coefficients=(multiplicity * (count - 1)).tolist())
-    total.add(weights, coefficients=multiplicity.tolist())
+    total.add(
+        weights,
+        shifts=exponents + count,
+        coefficients=(multiplicity * (count - 1)).tolist(),
+    )
+    total.add(weights, shifts=exponents, coefficients=multiplicity.tolist())
 
 
 def accumulate_minimum_among_subsets_containing(

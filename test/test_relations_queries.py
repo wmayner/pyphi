@@ -494,6 +494,14 @@ def test_sum_phi_by_distinction_parity(structures):
     assert sum(conc) == pytest.approx(sum(float(r.phi) * len(r) for r in concrete))
 
 
+def test_incident_sum_keeps_repeated_query_positions(structures):
+    _, distinctions, concrete, analytical = structures
+    for backend in (concrete, analytical):
+        expected = backend.sum_phi_by_distinction(distinctions)
+        repeated = iter([*distinctions, *distinctions])
+        assert backend.sum_phi_by_distinction(repeated) == expected * 2
+
+
 def test_analytical_sum_phi_by_distinction_defaults_to_its_distinctions(structures):
     _, _, concrete, analytical = structures
     assert analytical.sum_phi_by_distinction() == analytical.sum_phi_by_distinction(
