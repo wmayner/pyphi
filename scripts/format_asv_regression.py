@@ -17,11 +17,11 @@ from typing import Literal
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _SEP_CELL = re.compile(r":?-{3,}:?")
 _PLAIN_ROW = re.compile(r"^\s*([+!])\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S.*?)\s*$")
-_SENTINELS: tuple[tuple[Literal["decreased", "improved", "unchanged"], str], ...] = (
-    ("decreased", "PERFORMANCE DECREASED"),
-    ("improved", "PERFORMANCE INCREASED"),
-    ("unchanged", "BENCHMARKS NOT SIGNIFICANTLY CHANGED"),
-)
+_SENTINEL_BY_LINE: dict[str, Literal["decreased", "improved", "unchanged"]] = {
+    "PERFORMANCE DECREASED": "decreased",
+    "PERFORMANCE INCREASED": "improved",
+    "BENCHMARKS NOT SIGNIFICANTLY CHANGED": "unchanged",
+}
 _WORSE_MARKS = frozenset({"+", "!"})
 _MAX_ROWS = 40
 _MAX_EXCERPT = 2500
@@ -59,15 +59,17 @@ def parse_asv_log(log: str) -> tuple[Verdict, list[WorsenedRow]]:
     """Return ``(verdict, worsened_rows)`` from combined ``asv continuous`` output."""
     text = _ANSI.sub("", log).replace("\r\n", "\n").replace("\r", "\n")
 
-    # Use the last completion sentinel so benchmark stderr cannot mask a clean run.
-    matches: list[tuple[int, Verdict]] = [
-        (pos, label) for label, s in _SENTINELS if (pos := text.rfind(s)) >= 0
-    ]
-    verdict: Verdict = max(matches)[1] if matches else "incomplete"
+    lines = text.splitlines()
+
+    # Match standalone completion lines so error messages or stderr containing
+    # the sentinel text as a substring cannot spoof a completed comparison.
+    verdict: Verdict = "incomplete"
+    for line in lines:
+        if matched := _SENTINEL_BY_LINE.get(line.strip().rstrip(".")):
+            verdict = matched
 
     rows: list[WorsenedRow] = []
     found_table = False
-    lines = text.splitlines()
     i = 0
     while i < len(lines) - 1:
         header = _split_md_row(lines[i])

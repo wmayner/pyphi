@@ -96,11 +96,14 @@ def test_format_asv_regression_extracts_worsened_rows_and_honors_last_sentinel(
     assert r"macro \| pairs" in body
     assert "micro.Emd.time_emd" not in body
 
-    # Last completion sentinel wins over earlier stderr mentions.
-    noisy_clean = (
-        "stderr: PERFORMANCE DECREASED.\nBENCHMARKS NOT SIGNIFICANTLY CHANGED.\n"
-    )
+    # Last standalone completion line wins; substrings in errors do not match.
+    noisy_clean = "PERFORMANCE DECREASED.\nBENCHMARKS NOT SIGNIFICANTLY CHANGED.\n"
     assert fmt.parse_asv_log(noisy_clean)[0] == "unchanged"
+    assert (
+        fmt.parse_asv_log("RuntimeError: BENCHMARKS NOT SIGNIFICANTLY CHANGED.\n")[0]
+        == "incomplete"
+    )
+    assert fmt.parse_asv_log("RuntimeError: PERFORMANCE DECREASED.\n")[0] == "incomplete"
 
 
 def test_format_asv_regression_fails_loud_on_incomplete_and_keeps_excerpt(tmp_path):
