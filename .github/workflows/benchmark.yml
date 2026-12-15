@@ -102,26 +102,28 @@ jobs:
         working-directory: benchmarks
         env:
           BASE: ${{ needs.changed.outputs.base }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [[ -z $BASE ]] || ! git merge-base --is-ancestor "$BASE" HEAD; then
             BASE=$(git rev-parse HEAD~1)
           fi
-          echo "Comparing $BASE with $(git rev-parse HEAD)"
+          HEAD_SHA=$(git rev-parse HEAD)
+          echo "Comparing $BASE with $HEAD_SHA"
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
           # `asv continuous` exits non-zero for BOTH a real regression and a
           # benchmark build/run failure, so the exit code alone can't tell them
-          # apart. Parse the sentinel line, which asv prints only after a
-          # comparison actually completes.
-          out=$(uv run asv continuous --factor 1.5 "$BASE" HEAD --show-stderr 2>&1) || true
-          echo "$out"
-          if grep -q "PERFORMANCE DECREASED" <<<"$out"; then
-            echo "regressed=true" >> "$GITHUB_OUTPUT"
-          elif grep -qE "BENCHMARKS NOT SIGNIFICANTLY CHANGED|PERFORMANCE INCREASED" <<<"$out"; then
-            echo "regressed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::asv continuous did not complete a comparison; benchmark build/run failure (not a regression)"
-            exit 1
-          fi
+          # apart. Parse the final completion sentinel and extract worsened rows
+          # so alerts stay readable after workflow logs expire.
+          uv run asv continuous --factor 1.5 "$BASE" HEAD --show-stderr \
+            > "$RUNNER_TEMP/asv-continuous.log" 2>&1 || true
+          cat "$RUNNER_TEMP/asv-continuous.log"
+          uv run python ../scripts/format_asv_regression.py \
+            --log "$RUNNER_TEMP/asv-continuous.log" \
+            --base "$BASE" \
+            --head "$HEAD_SHA" \
+            --run-url "$RUN_URL" \
+            --body-out "$RUNNER_TEMP/asv-regression.md" \
+            --github-output "$GITHUB_OUTPUT"
 
       - name: Save accumulated ASV results
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -133,13 +135,12 @@ jobs:
         if: steps.detect.outputs.regressed == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
-          BASE: ${{ steps.detect.outputs.base }}
+          BODY_FILE: ${{ runner.temp }}/asv-regression.md
         with:
           script: |
+            const fs = require("fs");
             const title = "Nightly benchmark regression detected";
-            const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const range = `${process.env.BASE}...${context.sha}`;
-            const body = `ASV flagged a wall-time regression across ${range}. [Workflow run](${url})`;
+            const body = fs.readFileSync(process.env.BODY_FILE, "utf8");
             const existing = await github.rest.issues.listForRepo({
               owner: context.repo.owner,
               repo: context.repo.repo,
