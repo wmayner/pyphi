@@ -158,7 +158,8 @@ class CauseEffectStructure(
     relations: Relations
     config: Any = None  # ConfigSnapshot from pyphi.conf.snapshot
     provenance: Any = None  # Provenance from pyphi.provenance
-    scope: Any = None  # CESScope from pyphi.campaign.scope, or None if complete
+    scope: Any = None  # CESScope or None when no restrictions are recorded
+    _scope_inherited: bool = field(default=False, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.config is None:
@@ -171,6 +172,16 @@ class CauseEffectStructure(
             object.__setattr__(self, "provenance", Provenance.capture())
         if self.scope is not None and getattr(self.scope, "is_unconstrained", False):
             object.__setattr__(self, "scope", None)
+        source_scope = getattr(self.distinctions, "scope", None)
+        if self.scope is None and source_scope is not None:
+            # Reuse checks mechanism states, but the substrate, background
+            # and search settings can differ from the original calculation.
+            object.__setattr__(self, "scope", source_scope)
+            object.__setattr__(self, "_scope_inherited", True)
+        elif source_scope is not None and source_scope != self.scope:
+            raise ValueError(
+                "the structure and its distinctions have conflicting scopes"
+            )
 
     @property
     def components(self) -> Iterator[Any]:
@@ -353,11 +364,15 @@ class CauseEffectStructure(
         cannot change when additional mechanisms are included.
         Even if this subset was searched exhaustively, joint resolution on
         the full set can change a reading or fall back to a greedy pass.
+        A scope inherited from precomputed distinctions describes their
+        selection. It cannot establish a bound for the receiving system.
         """
         from pyphi.relations import AnalyticalRelations
         from pyphi.relations import ConcreteRelations
 
         if not isinstance(self.relations, (AnalyticalRelations, ConcreteRelations)):
+            return False
+        if self._scope_inherited:
             return False
         if self.distinctions.resolution_method not in ("unique", "equivalent"):
             return False
@@ -485,7 +500,7 @@ class CauseEffectStructure(
             )
         return self.sum_phi_distinctions + self.sum_phi_relations
 
-    def _resolve_members(self, items) -> list:
+    def _resolve_members(self, items) -> ResolvedDistinctions:
         """Resolve an iterable of distinctions or mechanisms to this
         structure's own distinction objects.
 
@@ -497,7 +512,7 @@ class CauseEffectStructure(
         from .distinction import Distinction
 
         by_mechanism = self._by_mechanism()
-        members = []
+        members = {}
         for item in items:
             if isinstance(item, Distinction):
                 mechanism = tuple(item.mechanism)
@@ -508,8 +523,10 @@ class CauseEffectStructure(
                     raise ValueError(self._not_a_member(item, error)) from None
             if mechanism not in by_mechanism:
                 raise ValueError(self._not_a_member(mechanism))
-            members.append(by_mechanism[mechanism])
-        return members
+            # A label, an index tuple and a distinction can all name the
+            # same member. A view includes it once.
+            members[mechanism] = by_mechanism[mechanism]
+        return self.distinctions._selection(tuple(members.values()))
 
     def fold(self, distinctions) -> PhiFold:
         """Return the Φ-fold seeded by the given distinctions.
@@ -518,7 +535,7 @@ class CauseEffectStructure(
         mechanisms drawn from this structure, each mechanism given as unit
         labels or unit indices (``("A", "B")``, ``"A"`` or ``(0, 1)``). The
         fold contains those distinctions and every relation incident to at
-        least one of them.
+        least one of them. Each mechanism counts once.
         """
         from pyphi.relations import AnalyticalRelations
         from pyphi.relations import ConcreteRelations
@@ -531,24 +548,24 @@ class CauseEffectStructure(
                 "folding requires relations; this cause-effect structure has "
                 "none (e.g. IIT 3.0)"
             )
-        seed_set = set(seeds)
         if isinstance(self.relations, ConcreteRelations):
+            seed_set = set(seeds)
             incident = ConcreteRelations(
                 r for r in self.relations if not seed_set.isdisjoint(r)
             )
         elif isinstance(self.relations, AnalyticalRelations):
             from pyphi.relations import AnalyticalFoldRelations
 
-            incident = AnalyticalFoldRelations(
-                self.distinctions, ResolvedDistinctions(seeds)
-            )
+            # A fold stores only its seeds in self.distinctions. Its
+            # relations still refer to the entire source structure.
+            incident = AnalyticalFoldRelations(self.relations.distinctions, seeds)
         else:
             raise TypeError(
                 f"cannot fold a structure with {type(self.relations).__name__} relations"
             )
         return PhiFold(
             sia=self.sia,
-            distinctions=ResolvedDistinctions(seeds),
+            distinctions=seeds,
             relations=incident,
             config=self.config,
             parent=self,
@@ -594,10 +611,10 @@ class CauseEffectStructure(
         ``distinctions`` is an iterable of :class:`Distinction` objects or
         mechanisms drawn from this structure, each mechanism given as unit
         labels or unit indices (``("A", "B")``, ``"A"`` or ``(0, 1)``).
-        Because a relation's φ depends only on its relata, the induced
-        relation set
-        equals what computing relations over the subset from scratch would
-        produce. The result is relation-closed (no dangling relata), so it
+        Each mechanism counts once. Because a relation's φ depends only on
+        its relata, the induced relation set equals what computing relations
+        over the subset from scratch would produce. The result is
+        relation-closed (no dangling relata), so it
         can be displayed, aggregated, and projected as a self-contained
         object — but it is a view of this structure, not the cause-effect
         structure of any system.
@@ -606,12 +623,11 @@ class CauseEffectStructure(
         from pyphi.relations import ConcreteRelations
         from pyphi.relations import NullRelations
 
-        members = self._resolve_members(distinctions)
-        member_set = set(members)
-        bag = ResolvedDistinctions(members)
+        bag = self._resolve_members(distinctions)
         if isinstance(self.relations, NullRelations):
             relations = self.relations
         elif isinstance(self.relations, ConcreteRelations):
+            member_set = set(bag)
             relations = ConcreteRelations(
                 r for r in self.relations if member_set.issuperset(r)
             )

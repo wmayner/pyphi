@@ -139,7 +139,8 @@ requests unless `confirm_large=True`. Past these exact ceilings, opt into
 (18u dense / 64–200u low-treewidth sparse). Its upper bound applies to
 the minimum partition score before the cap at the reported specified state.
 For partial structures, use `scope=pyphi.CESScope.up_to_order(k)` and check
-`ces.big_phi_is_lower_bound` before claiming a bound. See
+`ces.big_phi_is_lower_bound` before claiming a bound. A structure built
+from precomputed distinctions keeps their scope for reporting only. See
 `get_iit_reference("performance")`.
 
 ## 11. Actual causation answers a different question

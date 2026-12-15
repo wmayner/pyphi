@@ -39,7 +39,9 @@ from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Sequence
 from itertools import chain
+from typing import TYPE_CHECKING
 from typing import Any
+from typing import Self
 
 import numpy as np
 
@@ -58,6 +60,9 @@ from . import cmp
 from .pandas import ToPandasMixin
 from .pandas import records_to_frame
 from .state_specification import SystemStateSpecification
+
+if TYPE_CHECKING:
+    from pyphi.campaign.scope import CESScope
 
 _DISTINCTION_COLUMNS = [
     "phi",
@@ -140,13 +145,24 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
     checked at the type level.
     """
 
-    def __init__(self, distinctions: Iterable = ()):
+    def __init__(self, distinctions: Iterable = (), *, scope: CESScope | None = None):
+        if scope is None and isinstance(distinctions, Distinctions):
+            scope = distinctions.scope
+        self._scope = None if scope is not None and scope.is_unconstrained else scope
         # Normalize the order of the distinctions.
         self._distinctions = tuple(sorted(distinctions, key=_concept_sort_key))
         self._specifiers = None
         self._purview_inclusion_by_order = defaultdict(defaultdict_set)
         self._sum_phi = None
         self._by_mechanism_cache: dict[tuple[int, ...], Any] | None = None
+
+    @property
+    def scope(self) -> CESScope | None:
+        """Mechanism and purview restrictions, or ``None`` if none are recorded.
+
+        Scope is metadata. Equality and hashing compare the distinctions.
+        """
+        return self._scope
 
     def __len__(self):
         return len(self._distinctions)
@@ -232,7 +248,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         container_name: str = "collection of distinctions",
     ) -> Any:
         if isinstance(key, slice):
-            return type(self)(self._distinctions[key])
+            return self._selection(self._distinctions[key])
         if isinstance(key, (int, np.integer)) and not isinstance(key, bool):
             return self._distinctions[key]
         try:
@@ -335,13 +351,30 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
             )
         raise AttributeError(message)
 
+    def _selection(self, selected: Sequence) -> Self:
+        """Narrow the mechanism axis while keeping the original purview limits."""
+        scope = self.scope
+        if len(selected) != len(self):
+            from dataclasses import replace
+
+            from pyphi.campaign.scope import AxisScope
+            from pyphi.campaign.scope import CESScope
+
+            axis = AxisScope(
+                explicit=tuple(
+                    d.mechanism for d in sorted(selected, key=_concept_sort_key)
+                )
+            )
+            scope = replace(scope or CESScope(), mechanisms=axis)
+        return type(self)(selected, scope=scope)
+
     def filter(self, predicate) -> Distinctions:
         """Return the distinctions satisfying ``predicate``.
 
-        Preserves the runtime subtype, so filtering a
-        :class:`ResolvedDistinctions` yields a :class:`ResolvedDistinctions`.
+        Preserves the runtime subtype. A proper subset records the retained
+        mechanisms explicitly and keeps the original purview restrictions.
         """
-        return type(self)(d for d in self if predicate(d))
+        return self._selection(tuple(d for d in self if predicate(d)))
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
@@ -490,7 +523,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         just refilters.
         """
         readings, method = _choose_congruent_readings(list(self), system_state)
-        return ResolvedDistinctions(readings, resolution_method=method)
+        return ResolvedDistinctions(readings, resolution_method=method, scope=self.scope)
 
 
 # Limit the product of distinct contributions to the joint score.
@@ -912,9 +945,13 @@ class ResolvedDistinctions(Distinctions):
     """
 
     def __init__(
-        self, distinctions: Iterable = (), *, resolution_method: str | None = None
+        self,
+        distinctions: Iterable = (),
+        *,
+        resolution_method: str | None = None,
+        scope: CESScope | None = None,
     ):
-        super().__init__(distinctions)
+        super().__init__(distinctions, scope=scope)
         self._resolution_method = resolution_method
 
     @property

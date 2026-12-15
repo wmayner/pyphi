@@ -1541,7 +1541,10 @@ class System(Displayable, ToPandasMixin, Serializable):
             The system's analysis, when already computed. Its specified
             state resolves the distinctions' congruence.
         distinctions : Distinctions, optional
-            The system's distinctions, when already computed.
+            The system's distinctions, when already computed. The result
+            retains any scope they record. Reuse checks units and states
+            only, so an inherited scope cannot certify a lower bound.
+            Use ``scope=`` directly for a calculation that can certify one.
         scope : CESScope, optional
             Restrict which mechanisms and purviews are evaluated (see
             :class:`~pyphi.campaign.scope.CESScope`). Cannot be combined with

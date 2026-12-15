@@ -228,21 +228,26 @@ class DistinctionSchema(msgspec.Struct, frozen=True, tag="distinction"):
 ConceptSchema = DistinctionSchema
 
 
-class DistinctionsSchema(msgspec.Struct, frozen=True, tag="distinctions"):
+class DistinctionsSchema(
+    msgspec.Struct, frozen=True, tag="distinctions", omit_defaults=True
+):
     concepts: tuple[DistinctionSchema, ...]
+    scope: "CESScopeSchema | None" = None
 
 
 class UnresolvedDistinctionsSchema(
-    msgspec.Struct, frozen=True, tag="unresolved_distinctions"
+    msgspec.Struct, frozen=True, tag="unresolved_distinctions", omit_defaults=True
 ):
     concepts: tuple[DistinctionSchema, ...]
+    scope: "CESScopeSchema | None" = None
 
 
 class ResolvedDistinctionsSchema(
-    msgspec.Struct, frozen=True, tag="resolved_distinctions"
+    msgspec.Struct, frozen=True, tag="resolved_distinctions", omit_defaults=True
 ):
     concepts: tuple[DistinctionSchema, ...]
     resolution_method: str | None = None
+    scope: "CESScopeSchema | None" = None
 
 
 DistinctionsAnySchema = (
@@ -399,13 +404,20 @@ RelationsRefSchema = (
 )
 
 
-class CESSchema(msgspec.Struct, frozen=True, tag="ces"):
+class PrecomputedReadingsSchema(msgspec.Struct, frozen=True):
+    """The reading method for a scope inherited from precomputed input."""
+
+    resolution_method: str | None
+
+
+class CESSchema(msgspec.Struct, frozen=True, tag="ces", omit_defaults=True):
     sia: SIASchema
     distinctions: DistinctionsAnySchema
     relations: RelationsRefSchema
     config: dict[str, Any] | None = None
     provenance: ProvenanceSchema | None = None
     scope: "CESScopeSchema | None" = None
+    precomputed: PrecomputedReadingsSchema | None = None
 
 
 class NullCESSchema(CESSchema, frozen=True, tag="null_ces"):
