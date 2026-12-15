@@ -781,14 +781,39 @@ class Relations(Displayable, ToPandasMixin, Serializable):
                 "record the distinctions that no relation reaches"
             )
         keys = tuple(tuple(d.mechanism) for d in distinctions)
-        sums = dict.fromkeys(keys, 0.0)
+        if not keys:
+            return ()
+        buckets = {key: [] for key in keys}
         for relation in self:  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
-            phi = float(relation.phi)
-            for mechanism in relation.mechanisms:
-                key = tuple(mechanism)
-                if key in sums:
-                    sums[key] += phi
-        return tuple(sums[key] for key in keys)
+            value = float(relation.phi)
+            for d in relation:
+                if (bucket := buckets.get(d.mechanism)) is not None:
+                    bucket.append(value)
+        totals = {}
+        for key, values in buckets.items():
+            try:
+                totals[key] = math.fsum(values)
+            except OverflowError:
+                # The strengths are nonnegative, so overflow is final.
+                totals[key] = math.inf
+        return tuple(totals[key] for key in keys)
+
+    def _share_totals(self, keys):
+        """Return each seed's unrounded contribution and their common divisor."""
+        raise NotImplementedError
+
+    def _shares_by_distinction(self, keys):
+        """Round each seed's share after summing all incident relations."""
+        totals, divisor = self._share_totals(keys)
+        return {
+            key: combinatorics._rounded_total(value, divisor)
+            for key, value in totals.items()
+        }
+
+    def _sum_shares(self, keys):
+        """Sum the shares of a group of seeds before rounding to a float."""
+        totals, divisor = self._share_totals(keys)
+        return combinatorics._rounded_total(sum(totals.values()), divisor)
 
     def max_phi(self) -> float:
         """Return the maximum φ_r over all relations, or ``0.0`` if empty."""
@@ -1049,8 +1074,35 @@ class ConcreteRelations(frozenset, Relations):
     def _sum_phi(self):
         return math.fsum(float(relation.phi) for relation in self)
 
+    def _degree_denominator(self):
+        return math.lcm(*{len(r) for r in self})
+
+    def _apportioned_terms(self, divisor):
+        """Yield each stored relation and its exact share in common units."""
+        # A degree filter may leave gaps. Many relations still have the
+        # same minimum density and overlap, so reuse converted strengths.
+        weights = {}
+        for relation in self:
+            phi = float(relation.phi)
+            units = weights.get(phi)
+            if units is None:
+                units = weights[phi] = combinatorics._density_units(phi)
+            yield relation, units * (divisor // len(relation))
+
     def _apportioned_sum_phi(self):
-        return math.fsum(float(relation.phi) / len(relation) for relation in self)
+        divisor = self._degree_denominator()
+        total = sum(value for _, value in self._apportioned_terms(divisor))
+        return combinatorics._rounded_total(total, divisor)
+
+    def _share_totals(self, keys):
+        totals = dict.fromkeys(keys, 0)
+        divisor = self._degree_denominator()
+        for relation, value in self._apportioned_terms(divisor):
+            for d in relation:
+                key = d.mechanism
+                if key in totals:
+                    totals[key] += value
+        return totals, divisor
 
     def _num_relations(self):
         return len(self)
@@ -1466,7 +1518,6 @@ class AnalyticalRelations(Relations):
         that contain it, including its self-relation. It is computed per
         atom of the distinction's purview union as a sum of subset minima
         over the subsets that contain the distinction
-        (:func:`pyphi.combinatorics.accumulate_minimum_among_subsets_containing`),
         with non-negative coefficients, so a distinction whose relations
         are few is not obscured by the size of the rest of the structure.
         No relations are enumerated. The result is parallel to
@@ -1475,30 +1526,58 @@ class AnalyticalRelations(Relations):
         """
         if distinctions is None:
             distinctions = self.distinctions
-        own = {tuple(d.mechanism): d for d in self.distinctions}
-        self_phi = {
-            tuple(d.mechanism): float(relation.phi)
-            for relation in self.self_relations
-            for d in relation
-        }
-        groups = {}
-        for atom, group in self._atom_index.items():
-            values, seeds = self._group_values(group)
-            position = {tuple(d.mechanism): i for i, d in enumerate(group)}
-            groups[atom] = (values, seeds, position)
-        result = []
-        for distinction in distinctions:
-            mechanism = tuple(distinction.mechanism)
-            total = combinatorics.ScaledSum()
-            if mechanism in own:
-                for atom in own[mechanism].purview_union:
-                    values, seeds, position = groups[atom]
-                    combinatorics.accumulate_minimum_among_subsets_containing(
-                        total, values, position[mechanism], seeds
-                    )
-                total.add([self_phi.get(mechanism, 0.0)])
-            result.append(combinatorics.scaled_to_float(*total.result()))
-        return tuple(result)
+        keys = tuple(tuple(d.mechanism) for d in distinctions)
+        if not keys:
+            return ()
+        totals, divisor = self._distinction_totals(keys, apportioned=False)
+        return tuple(combinatorics._rounded_total(totals[key], divisor) for key in keys)
+
+    def _share_totals(self, keys):
+        # Every relation containing a seed is incident, even in a fold.
+        return self._distinction_totals(keys, apportioned=True)
+
+    def _distinction_totals(self, keys, *, apportioned):
+        """Accumulate unrounded integer totals over all atoms and self-relations."""
+        totals = dict.fromkeys(keys, 0)
+        own = self.distinctions._by_mechanism()
+        requested = Counter()
+        for key in totals:
+            d = own.get(key)
+            if d is None:
+                continue
+            requested.update(d.purview_union)
+            if self._seed_mechanisms is None or key in self._seed_mechanisms:
+                # A self-relation uses the intersection of the two purviews.
+                phi = self._density(d) * len(d.purview_intersection)
+                totals[key] = combinatorics._density_units(phi)
+
+        groups = [(self._atom_index[a], count) for a, count in requested.items()]
+        denominator = None
+        if apportioned:
+            denominator = combinatorics._share_denominator(
+                max((len(group) for group, _ in groups), default=0)
+            )
+            for key in totals:
+                totals[key] *= denominator
+        for group, count in groups:
+            if len(group) < 2:
+                continue
+            values = [self._density(d) for d in group]
+            marked = None
+            if not apportioned and self._seed_mechanisms is not None:
+                marked = [tuple(d.mechanism) in self._seed_mechanisms for d in group]
+            contributions = combinatorics._subset_totals(
+                values, marked, denominator=denominator
+            )
+            pending = count
+            for i, contribution in contributions:
+                key = tuple(group[i].mechanism)
+                if key in totals:
+                    totals[key] += contribution
+                    pending -= 1
+                    if pending == 0:
+                        break
+        return totals, denominator or 1
 
     def max_phi(self) -> float:
         """Return the maximum φ_r, scanning only pairs and self-relations.
@@ -1879,20 +1958,12 @@ class AnalyticalFoldRelations(AnalyticalRelations):
         is the seed set.
 
         Computed without enumeration, per atom, as a sum of subset minima
-        weighted by the fraction of each subset that is a seed
-        (:func:`pyphi.combinatorics.accumulate_marked_share_of_minimum_among_subsets`);
-        every coefficient is non-negative. The self-relation of a seed
-        enters at its full φ_r.
+        weighted by the fraction of each subset that is a seed. Each seed
+        receives the same share it would get in the full structure. The
+        self-relation of a seed enters at its full φ_r.
         """
         if self._share_weighted_cached is None:
-            total = combinatorics.ScaledSum()
-            for group in self._atom_index.values():
-                values, seeds = self._group_values(group)
-                combinatorics.accumulate_marked_share_of_minimum_among_subsets(
-                    total, values, seeds
-                )
-            total.add([float(relation.phi) for relation in self.self_relations])
-            self._share_weighted_cached = combinatorics.scaled_to_float(*total.result())
+            self._share_weighted_cached = self._sum_shares(self._seed_mechanisms)
         return self._share_weighted_cached
 
     def _difference(self, query, *args, **kwargs):

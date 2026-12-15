@@ -581,8 +581,11 @@ class CauseEffectStructure(
 
         Each distinction's importance is its single-distinction Φ-fold
         contribution: its own φ plus its share of each incident relation's
-        φ (``φ_r / |r|`` per bound seed). These contributions tile Φ —
-        summing over all distinctions recovers ``big_phi`` exactly.
+        φ (``φ_r / |r|`` per bound seed). These contributions sum to
+        ``big_phi`` up to floating-point rounding. The analytical backend
+        sorts each overlap group once and accumulates the shares for all
+        distinctions in the group together. The concrete backend visits
+        each stored relation to apportion its strength to all its members.
 
         Returns
         -------
@@ -593,12 +596,17 @@ class CauseEffectStructure(
             not just its share) is the ``big_phi`` of its fold:
             ``self.fold([distinction]).big_phi``.
         """
-        pairs = [
-            (distinction, fold.big_phi_contribution)
-            for distinction, fold in zip(
-                self.distinctions, self.distinction_folds(), strict=True
-            )
-        ]
+        from pyphi.relations import AnalyticalRelations
+        from pyphi.relations import ConcreteRelations
+
+        if isinstance(self.relations, (AnalyticalRelations, ConcreteRelations)):
+            shares = self.relations._shares_by_distinction(self.distinctions.mechanisms)
+            pairs = [(d, d.phi + shares[d.mechanism]) for d in self.distinctions]
+        else:
+            pairs = [
+                (fold.distinctions[0], fold.big_phi_contribution)
+                for fold in self.distinction_folds()
+            ]
         # numerics: exact — deterministic total order for a ranking display;
         # selection among near-ties is the caller's concern.
         return sorted(pairs, key=lambda pair: (-pair[1], tuple(pair[0].mechanism)))
@@ -998,11 +1006,7 @@ class PhiFold(StructureView):
 
         if isinstance(self.relations, AnalyticalFoldRelations):
             return self.relations.share_weighted_sum_phi()
-        seeds = set(self.distinctions)
-        return sum(
-            relation.phi * len(seeds & set(relation)) / len(relation)
-            for relation in self.relations  # pyright: ignore[reportGeneralTypeIssues]  # Relations base lacks __iter__; folds hold ConcreteRelations here
-        )
+        return self.relations._sum_shares(self.distinctions.mechanisms)
 
     @property
     def big_phi_contribution(self):

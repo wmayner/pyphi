@@ -180,3 +180,32 @@ def test_generator_budget(generate, args, reference_ms, expected):
     with config.override(**presets.iit4_2026, parallel=False):
         count = _timed(reference_ms, lambda: sum(1 for _ in generate(*args)))
     assert count == expected
+
+
+def test_relation_queries_budget():
+    """Every subset shares one atom and contributes exactly one bit."""
+    from pyphi.models.ces import CauseEffectStructure
+    from pyphi.models.distinctions import ResolvedDistinctions
+    from pyphi.relations import AnalyticalRelations
+    from test.relations.oracle import make_distinctions
+    from test.relations.oracle import mechanisms
+
+    n = 512
+    names = mechanisms(n, n_units=10)
+
+    def queries():
+        ds = ResolvedDistinctions(source)
+        relations = AnalyticalRelations(ds)
+        ces = CauseEffectStructure(None, ds, relations)
+        return ces.distinction_importance(), relations.sum_phi_by_distinction()
+
+    with config.override(**presets.iit4_2026, parallel=False):
+        source = make_distinctions([(m, 1.0, {0: 1}, {0: 1}) for m in names], n_units=10)
+        ranking, incident = _timed(15, queries)
+
+    # Symmetry splits every nonempty subset equally in aggregate.
+    expected = 1.0 + ((1 << n) - 1) / n
+    assert [(d.mechanism, v) for d, v in ranking] == [
+        (m, expected) for m in sorted(names)
+    ]
+    assert incident == (float(1 << (n - 1)),) * n

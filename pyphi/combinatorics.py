@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import sys
 from collections import Counter
 from collections.abc import Generator
 from collections.abc import Iterable
@@ -655,6 +656,94 @@ def accumulate_minimum_among_subsets_containing(
     if marked_above[position] > 0:
         total.add(ordered[own], shifts=above[own])
         total.add(-ordered[own], shifts=(above - marked_above)[own])
+
+
+# Every finite binary64 density is an integer multiple of 2**-1074.
+_BINARY_SCALE = sys.float_info.mant_dig - sys.float_info.min_exp
+# For larger suffixes, the least nonzero increment times 2**(t-2)
+# overflows even after division by sys.maxsize. All terms are nonnegative.
+_MAX_SUFFIX = _BINARY_SCALE + sys.float_info.max_exp + sys.maxsize.bit_length() + 2
+
+
+def _share_denominator(size: int) -> int:
+    """Return a common denominator for every possible suffix size."""
+    return math.lcm(*range(2, min(size, _MAX_SUFFIX) + 1))
+
+
+def _density_units(value: float) -> int:
+    """Express a finite density in exact binary64 units."""
+    if not math.isfinite(value):
+        raise ValueError("a scaled sum requires finite values")
+    mantissa, exponent = math.frexp(value)
+    # Shift the significand in integer arithmetic. A subnormal needs
+    # fewer than 53 bits to reach the same binary scale.
+    shift = exponent - sys.float_info.min_exp
+    if shift < 0:
+        return int(math.ldexp(value, _BINARY_SCALE))
+    return int(math.ldexp(mantissa, sys.float_info.mant_dig)) << shift
+
+
+def _rounded_total(units: int, divisor: int) -> float:
+    """Round once after combining all contributions across atoms."""
+    try:
+        return units / (divisor << _BINARY_SCALE)
+    except OverflowError:
+        return math.inf
+
+
+def _subset_totals(
+    values: Sequence[float],
+    marked: Sequence[bool] | None = None,
+    *,
+    denominator: int | None = None,
+) -> Generator[tuple[int, int]]:
+    """Yield each member index and incident sum or share of all subset minima.
+
+    Sort the densities in ascending order. The increment from the previous
+    density contributes to every non-singleton subset of the remaining
+    suffix of size ``t``. Each member belongs to ``2**(t-1) - 1`` such subsets.
+    If a mark is required, an unmarked member must select at least one
+    of the remaining marks.
+
+    With a common denominator, split each minimum equally among its
+    recipients. By symmetry each receives ``(2**t - 1 - t) / t`` times the
+    increment. Accumulating exact multiples of these increments keeps ties
+    independent of the order in which equally dense members were visited.
+    """
+    n = len(values)
+    remaining = 0 if marked is None else int(sum(marked))
+    if marked is not None and not remaining:
+        return
+    previous = prefix = restricted = 0
+    overflow = (denominator or 1) << (_BINARY_SCALE + sys.float_info.max_exp)
+    order = sorted(range(n), key=values.__getitem__)
+    for pos, i in enumerate(order):
+        # Group only identical binary64 densities.
+        if pos == 0 or values[i] != values[order[pos - 1]]:
+            current = _density_units(values[i])
+            delta = current - previous
+            previous = current
+            t = min(n - pos, _MAX_SUFFIX)
+            if denominator is not None:
+                share = delta * (denominator // t)
+                prefix += (share << t) - share * (t + 1)
+            else:
+                inclusive = delta << (t - 1)
+                prefix += inclusive - delta
+                if remaining:
+                    restricted += inclusive - (delta << max(0, t - 1 - remaining))
+            # Subsequent increments are nonnegative. Once every remaining
+            # answer is infinite we need no more products for this group.
+            if prefix >= overflow and (marked is None or restricted >= overflow):
+                for j in order[pos:]:
+                    yield j, overflow
+                return
+        if marked is None or marked[i]:
+            yield i, prefix
+            if marked is not None:
+                remaining -= 1
+        else:
+            yield i, restricted
 
 
 def sum_of_minimum_among_subsets(values: Sequence[float] | np.ndarray) -> float:

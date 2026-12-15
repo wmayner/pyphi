@@ -57,6 +57,9 @@ of calibration. Investigate a regression before changing a reference.
 The budget is six times the reference with a 100 ms minimum. Only a
 missed budget triggers retries, and three misses fail the test.
 
+A symmetric 512-distinction case checks the exact analytical rankings and
+incident sums on a single overlapping group.
+
 `test/integration/test_perf_counters.py` pins deterministic cProfile call
 counts for the frames in `test/golden/perf.py::FRAMES`, which cover two
 regression classes. *Redundant work* — the same operation performed more often

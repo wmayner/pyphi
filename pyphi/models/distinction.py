@@ -165,9 +165,8 @@ class Distinction(
             compact=f"{cls}({mechanism_label}, φ_d={format_value(self.phi)})",
         )
 
-    # TODO use cached_property
-    @property
-    # ``OrderableByPhi`` declares ``phi`` as an attribute; here a property.
+    @cached_property
+    # ``OrderableByPhi`` declares ``phi`` as an attribute.
     def phi(self) -> float:  # pyright: ignore[reportIncompatibleVariableOverride]
         """float: The size of the distinction.
 
