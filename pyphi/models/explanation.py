@@ -51,6 +51,8 @@ class NullResultReason(Enum):
     UNREACHABLE_STATE = auto()
     REDUCIBLE_OVER_PARTITION = auto()
     OTHER_DIRECTION_REDUCIBLE = auto()
+    # Appended so existing auto() values stay stable for any integer payload.
+    CONNECTIVITY_REDUCIBLE = auto()
 
     @property
     def level(self) -> str:
@@ -75,6 +77,10 @@ _DESCRIPTIONS: dict[NullResultReason, str] = {
     NullResultReason.NONUNIQUE_SYSTEM_STATE: (
         "its tied specified states give different Φ-structures"
     ),
+    NullResultReason.NO_PURVIEWS: "no candidate purview is available",
+    NullResultReason.CONNECTIVITY_REDUCIBLE: (
+        "a connectivity shortcut showed every candidate purview is reducible"
+    ),
 }
 
 
@@ -87,6 +93,7 @@ _MECHANISM_REASONS = frozenset(
         NullResultReason.UNREACHABLE_STATE,
         NullResultReason.REDUCIBLE_OVER_PARTITION,
         NullResultReason.OTHER_DIRECTION_REDUCIBLE,
+        NullResultReason.CONNECTIVITY_REDUCIBLE,
     }
 )
 

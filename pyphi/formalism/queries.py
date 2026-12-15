@@ -213,6 +213,24 @@ def _purview_list(cs: Any, purviews: Any) -> Any:
     return None if purviews is None else [_units(cs, p) for p in purviews]
 
 
+def _null_mice_reason(
+    cs: Any, mechanism: tuple[int, ...], purviews: Any
+) -> NullResultReason:
+    """Why a MICE search found nothing to evaluate.
+
+    An empty mechanism, or an explicit list that names no purview of this
+    system, is :attr:`NullResultReason.NO_PURVIEWS`. Every other empty
+    result is the connectivity shortcut: no unit is linked to the mechanism
+    in this direction, or every linked purview is block-reducible, so φ is
+    0 and no repertoire is computed.
+    """
+    if not mechanism:
+        return NullResultReason.NO_PURVIEWS
+    if purviews is not None and not _utils.explicit_subsets(cs.node_indices, purviews):
+        return NullResultReason.NO_PURVIEWS
+    return NullResultReason.CONNECTIVITY_REDUCIBLE
+
+
 def _directional_purviews(
     cs: Any, purviews: Any, cause_purviews: Any, effect_purviews: Any
 ) -> tuple[Any, Any]:
@@ -369,7 +387,10 @@ def find_mice(
 
     Over the given ``direction``, searches the candidate purviews for the one
     whose φ (irreducibility) is maximal, resolving ties via
-    :mod:`pyphi.resolve_ties`. When ``config.infrastructure.validate_phi_bounds``
+    :mod:`pyphi.resolve_ties`. When connectivity leaves no irreducible
+    purview, the returned MICE has φ = 0, an empty purview, and reason
+    :attr:`~pyphi.models.explanation.NullResultReason.CONNECTIVITY_REDUCIBLE`.
+    When ``config.infrastructure.validate_phi_bounds``
     is set and a purview is found, the winning φ is checked against the
     distinction and partition upper bounds. The bounds are certified for
     binary units under IIT 4.0 with the generalized intrinsic difference;
@@ -386,12 +407,16 @@ def find_mice(
         _validate.direction(direction)
         mice_class = MaximallyIrreducibleCause  # unreachable
 
+    if purviews_list:
+        null_reason = NullResultReason.NO_PURVIEWS
+    else:
+        null_reason = _null_mice_reason(cs, mechanism, purviews)
     no_purviews = mice_class(
         _null_ria(
             direction,
             mechanism,
             (),
-            reasons=(NullResultReason.NO_PURVIEWS,),
+            reasons=(null_reason,),
             node_labels=cs.node_labels,
             mechanism_state=_utils.state_of(mechanism, cs.state),
         )

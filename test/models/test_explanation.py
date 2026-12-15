@@ -43,6 +43,7 @@ def test_level_partition_is_correct():
         NullResultReason.UNREACHABLE_STATE,
         NullResultReason.REDUCIBLE_OVER_PARTITION,
         NullResultReason.OTHER_DIRECTION_REDUCIBLE,
+        NullResultReason.CONNECTIVITY_REDUCIBLE,
     }
     assert {r for r in NullResultReason if r.level == "system"} == system
     assert {r for r in NullResultReason if r.level == "mechanism"} == mechanism

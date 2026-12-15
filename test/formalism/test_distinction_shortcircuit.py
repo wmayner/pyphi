@@ -85,7 +85,7 @@ def test_cause_search_skipped_when_effect_trivially_reducible(sink_system, monke
     d = queries.distinction(sink_system, (2,))
     assert Direction.CAUSE not in calls
     assert not numerics.is_positive(d.phi)
-    assert tuple(d.effect.reasons) == (NullResultReason.NO_PURVIEWS,)
+    assert tuple(d.effect.reasons) == (NullResultReason.CONNECTIVITY_REDUCIBLE,)
     assert tuple(d.cause.reasons) == (NullResultReason.OTHER_DIRECTION_REDUCIBLE,)
 
 
@@ -121,7 +121,7 @@ def test_flag_off_evaluates_both_directions(sink_system, monkeypatch):
     assert Direction.CAUSE in calls
     assert Direction.EFFECT in calls
     assert NullResultReason.OTHER_DIRECTION_REDUCIBLE not in (d.cause.reasons or ())
-    assert tuple(d.effect.reasons) == (NullResultReason.NO_PURVIEWS,)
+    assert tuple(d.effect.reasons) == (NullResultReason.CONNECTIVITY_REDUCIBLE,)
 
 
 def test_ces_identical_with_and_without_shortcircuit():
@@ -215,3 +215,40 @@ class TestNullMiceCarrySystemContext:
             distinction = system.distinction((0, 1))
         expected = state_of((0, 1), system.state)
         assert distinction.mechanism_state == expected
+
+
+def test_connectivity_shortcut_is_named_on_the_mice(sink_system):
+    """A mechanism with no linked purview reports the connectivity shortcut.
+
+    φ stays 0 and the purview stays empty; the reason is what tells a caller
+    that the search was skipped because of connectivity rather than because
+    the mechanism itself was empty.
+    """
+    effect = sink_system.find_mice(Direction.EFFECT, (2,))
+    assert float(effect.phi) == 0.0
+    assert effect.purview == ()
+    assert tuple(effect.reasons) == (NullResultReason.CONNECTIVITY_REDUCIBLE,)
+    text = str(effect.explain())
+    assert "connectivity shortcut" in text
+    assert "NullResultReason" not in text
+
+    # An explicit purview that connectivity rules out is the same shortcut.
+    ruled_out = sink_system.find_mice(Direction.EFFECT, (2,), purviews=[(0,)])
+    assert tuple(ruled_out.reasons) == (NullResultReason.CONNECTIVITY_REDUCIBLE,)
+
+    # An explicit list with no purview in it is not a connectivity decision.
+    absent = sink_system.find_mice(Direction.EFFECT, (2,), purviews=[()])
+    assert tuple(absent.reasons) == (NullResultReason.NO_PURVIEWS,)
+
+    # An empty mechanism has no purview to judge by connectivity.
+    empty = sink_system.find_mice(Direction.EFFECT, ())
+    assert tuple(empty.reasons) == (NullResultReason.NO_PURVIEWS,)
+    assert "no candidate purview" in str(empty.explain())
+
+    # A mechanism that does have an effect purview is not labeled this way.
+    linked = sink_system.find_mice(Direction.EFFECT, (0,))
+    assert linked.purview == (1,)
+    assert linked.reasons is None
+
+    restored = pyphi.serialize.loads(pyphi.serialize.dumps(effect))
+    assert tuple(restored.reasons) == (NullResultReason.CONNECTIVITY_REDUCIBLE,)
