@@ -23,13 +23,17 @@ from test.golden.perf import applies
 from test.golden.perf import build_system
 from test.golden.perf import count_calls
 from test.golden.perf import run_grain
+from test.golden.scale import SCALE_CASES
+from test.golden.scale import scale_case
 
 __all__ = [
     "FIXTURES_BY_NAME",
     "FRAMES",
     "GRAINS",
+    "SCALE_CASES",
     "applies",
     "build_system",
     "count_calls",
     "run_grain",
+    "scale_case",
 ]

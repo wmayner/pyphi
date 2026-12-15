@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from time import perf_counter
 
+import numpy as np
 import pytest
 
 from pyphi import CESScope
@@ -23,6 +24,7 @@ from test.golden.compare import assert_matches_golden
 from test.golden.compute import compute_all_layers
 from test.golden.perf import FIXTURES_BY_NAME
 from test.golden.perf_fixtures import noisy_ring
+from test.golden.scale import scale_case
 from test.macro.test_macro_goldens import bbx_substrate
 from test.macro.test_macro_goldens import load_summary
 
@@ -102,6 +104,48 @@ def test_ring_budget(n, search, reference_ms, phi, cut):
     assert sia.normalized_phi == pytest.approx(phi / cut, abs=1e-13)
     if search == "UPPER_BOUND":
         assert sia.specified_state_certified is True
+
+
+def test_macro_pair_budget():
+    cause, effect = _timed(12, scale_case("macro_pairs"))
+    assert cause == effect
+    assert cause.n_nodes == 8
+    # Average the two logistic probabilities' product over the three
+    # OFF preimages and the one ON preimage of each adjacent pair.
+    local = np.array(
+        [
+            [
+                [0.1115200249115253, 0.1599099500083553],
+                [0.875508049460558, 0.910799440040286],
+            ],
+            [
+                [0.1599099500083553, 0.2249053957923929],
+                [0.910799440040286, 0.9475134129135959],
+            ],
+        ]
+    )
+    for i in range(8):
+        axes = ((i - 1) % 8, i, (i + 1) % 8)
+        on = np.moveaxis(cause.factor(i)[..., 1], axes, (-3, -2, -1))
+        np.testing.assert_allclose(
+            on, np.broadcast_to(local, (2,) * 8), rtol=0, atol=1e-14
+        )
+
+
+def test_compact_scope_budget():
+    distinctions = _timed(346, scale_case("compact_scope"))
+    assert [
+        (d.mechanism, d.cause.purview, d.effect.purview, d.phi) for d in distinctions
+    ] == [((i,), ((i - 1) % 64,), ((i + 1) % 64,), 1.0) for i in range(64)]
+
+
+def test_near_tie_budget():
+    sia = _timed(12, scale_case("near_tie"))
+    assert sia.system_state.cause.state == sia.system_state.effect.state == (1,) * 5
+    assert sia.partition.num_connections_cut() == 16
+    assert sia.partition_margin == 0.0
+    assert sia.runner_up is None
+    assert sia.phi == pytest.approx(7.215718199844907e-13, rel=0, abs=1e-15)
 
 
 def test_sparse_estimate_budget():

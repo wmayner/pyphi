@@ -18,6 +18,9 @@ from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
 from pyphi.substrate import Substrate
 from pyphi.system import System
+from test.golden.scale import one_step_tpms
+from test.golden.scale import pair_ring_substrate
+from test.golden.scale import pair_units
 from test.macro.test_macro_sequence_distributions import _peak_bytes
 
 MIN_TPM = np.array(
@@ -514,61 +517,24 @@ def test_mixed_update_grain_anchor_uses_each_units_trailing_window():
     np.testing.assert_allclose(cause.factor(1)[..., 1], [[0, 0], [0, 0]], atol=1e-12)
 
 
-def _pair_ring_substrate(n: int, k: float = 4.0) -> Substrate:
-    """Ring of ``n // 2`` strongly coupled pairs with weak inter-pair links."""
-    factors = []
-    parents_list = []
-    for i in range(n):
-        partner = i ^ 1
-        neighbor = (i + 2) % n if i % 2 == 1 else (i - 2) % n
-        parents = tuple(sorted({i, partner, neighbor}))
-        parents_list.append(parents)
-        table = np.zeros((2,) * len(parents) + (2,), dtype=np.float64)
-        for idx in np.ndindex((2,) * len(parents)):
-            state_map = dict(zip(parents, idx, strict=True))
-            logit = k * (
-                state_map[partner] + 0.5 * state_map[i] + 0.3 * state_map[neighbor] - 0.9
-            )
-            p1 = 1.0 / (1.0 + np.exp(-logit))
-            table[(*idx, 0)] = 1.0 - p1
-            table[(*idx, 1)] = p1
-        factors.append(table)
-    return Substrate.from_factored(
-        FactoredTPM.from_factors(factors, parents=parents_list)
-    )
-
-
-def _pair_units(n):
-    return tuple(
-        MacroUnit((i, i + 1), 1, coarse_grain(2, on_counts={2})) for i in range(0, n, 2)
-    )
-
-
 @pytest.mark.parametrize("n", [14, 16])
-def test_large_universe_tau1_macro_tpms_stay_stochastic(n, monkeypatch):
+def test_large_universe_tau1_macro_tpms_stay_stochastic(n):
     """Regression: 14- and 16-unit pair rings must not drift past 1e-13
     (nor allocate a 2**n x 2**n transition matrix) at tau = 1."""
 
-    # Fail before a regression can allocate a 32 GiB matrix at n = 16.
-    def forbid_dense_transition(*args, **kwargs):
-        pytest.fail("one micro update must bypass the dense transition matrix")
-
-    monkeypatch.setattr(
-        "pyphi.macro.tpm._full_transition_matrix", forbid_dense_transition
-    )
-    substrate = _pair_ring_substrate(n)
+    substrate = pair_ring_substrate(n)
     state = (0,) * n
 
     # 1-unit micro candidate: previously crashed with
     # InvalidTPM("unit 0 at input state (0,): ... sum to 1, not 1").
-    cause_1, effect_1 = macro_tpms(substrate, (micro_unit(0),), (state,))
+    cause_1, effect_1 = one_step_tpms(substrate, (micro_unit(0),), (state,))
     for tpm in (cause_1, effect_1):
         np.testing.assert_allclose(tpm.factor(0).sum(axis=-1), 1.0, rtol=0, atol=1e-14)
 
     # Full n // 2 macro pairs covering all n micro units: exercises the
     # factored state-weight contraction without O(2**n) dot-product drift.
-    pairs = _pair_units(n)
-    cause_p, effect_p = macro_tpms(substrate, pairs, (state,))
+    pairs = pair_units(n)
+    cause_p, effect_p = one_step_tpms(substrate, pairs, (state,))
     for tpm in (cause_p, effect_p):
         for k in range(n // 2):
             np.testing.assert_allclose(
@@ -579,7 +545,7 @@ def test_large_universe_tau1_macro_tpms_stay_stochastic(n, monkeypatch):
         # Even one binary macro outcome table over all starting states
         # would exceed this budget. Measure a fresh construction.
         with config.override(cache_macro_construction=False):
-            peak = _peak_bytes(lambda: macro_tpms(substrate, pairs, (state,)))
+            peak = _peak_bytes(lambda: one_step_tpms(substrate, pairs, (state,)))
         assert peak < (1 << n) * 2 * np.dtype(np.float64).itemsize
 
 

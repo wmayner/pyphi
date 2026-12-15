@@ -45,6 +45,9 @@ untraced job. The coverage job excludes `perf` because tracing changes
 the timing. The golden cases check every stored layer using the same
 comparator as the regression suite. The SIA cases pin state ties, the
 eight-unit black-box example and the exact and factored ring searches.
+Three cases shared with ASV in `test/golden/scale.py` cover one-step macro
+TPMs on a 16-unit pair ring, singleton distinctions on 64 units, and
+the exact margin on a near-tied five-unit ring.
 Two preflight cases guard the capped and scoped estimates separately.
 Two generator cases time directed and joint partitions and pin their counts.
 
