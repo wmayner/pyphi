@@ -17,6 +17,7 @@ The kernel never imports this module.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from collections.abc import Iterator
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -209,9 +210,19 @@ def _find_mip_single_state(
     return winner
 
 
-def _units(cs: Any, nodes: Any) -> NodeIndices:
+type _Seen = dict[int, tuple[Iterator[Any], tuple[int, ...]]]
+
+
+def _units(cs: Any, nodes: Any, seen: _Seen | None = None) -> NodeIndices:
     """``nodes`` as sorted node indices of ``cs``, given in any order and,
     for a System, as indices or labels."""
+    if seen is not None and type(nodes) is not tuple and isinstance(nodes, Iterator):
+        # Keep the iterator alive. A generator of candidates can otherwise
+        # reuse its predecessor's id for a different set of units.
+        key = id(nodes)
+        if key not in seen:
+            seen[key] = (nodes, _units(cs, nodes))
+        return seen[key][1]
     coerce = getattr(cs, "_coerce_units", None)
     return coerce(nodes) if coerce is not None else tuple(sorted(nodes))
 
@@ -222,18 +233,35 @@ def _unit_pair(cs: Any, mechanism: Any, purview: Any) -> tuple[Mechanism, Purvie
     return units, units if purview is mechanism else _units(cs, purview)
 
 
-def _purview_list(cs: Any, purviews: Any) -> Any:
-    return None if purviews is None else [_units(cs, p) for p in purviews]
+def _mechanism_and_purviews(
+    cs: Any, mechanism: Any, purviews: Any
+) -> tuple[Mechanism, Any]:
+    """Read a mechanism and any candidates with one shared iterator cache."""
+    if purviews is None:
+        return _units(cs, mechanism), None
+    seen: _Seen = {}
+    units = _units(cs, mechanism, seen)
+    return units, [_units(cs, p, seen) for p in purviews]
 
 
 def _directional_purviews(
-    cs: Any, purviews: Any, cause_purviews: Any, effect_purviews: Any
+    cs: Any,
+    purviews: Any,
+    cause_purviews: Any,
+    effect_purviews: Any,
+    *,
+    seen: _Seen | None = None,
 ) -> tuple[Any, Any]:
-    """Resolve a shared iterable once, keeping direction-specific overrides."""
+    """Resolve shared iterables once, including candidates in both lists."""
     cause = purviews if cause_purviews is None else cause_purviews
     effect = purviews if effect_purviews is None else effect_purviews
-    causes = _purview_list(cs, cause)
-    return causes, causes if effect is cause else _purview_list(cs, effect)
+    if seen is None:
+        seen = {}
+    causes = None if cause is None else [_units(cs, p, seen) for p in cause]
+    if effect is cause:
+        return causes, causes
+    effects = None if effect is None else [_units(cs, p, seen) for p in effect]
+    return causes, effects
 
 
 # ---- mechanism MIP search ----
@@ -392,7 +420,7 @@ def find_mice(
     binary units under IIT 4.0 with the generalized intrinsic difference;
     outside that domain the check is skipped.
     """
-    mechanism, purviews = _units(cs, mechanism), _purview_list(cs, purviews)
+    mechanism, purviews = _mechanism_and_purviews(cs, mechanism, purviews)
     purviews_list = _ra.potential_purviews(cs, direction, mechanism, purviews)
 
     if direction == Direction.CAUSE:
@@ -586,12 +614,17 @@ def distinction(
     reason. The distinction's φ (the minimum across directions) is
     unaffected.
     """
+    explicit = (
+        purviews is not None or cause_purviews is not None or effect_purviews is not None
+    )
+    seen: _Seen | None = {} if explicit else None
+    mechanism = _units(cs, mechanism, seen)
     if not mechanism:
         return _ra.null_distinction(cs)
-    mechanism = _units(cs, mechanism)
-    cause_purviews, effect_purviews = _directional_purviews(
-        cs, purviews, cause_purviews, effect_purviews
-    )
+    if explicit:
+        cause_purviews, effect_purviews = _directional_purviews(
+            cs, purviews, cause_purviews, effect_purviews, seen=seen
+        )
     shortcircuit = config.formalism.iit.shortcircuit_distinctions
 
     if shortcircuit and not _ra.potential_purviews(

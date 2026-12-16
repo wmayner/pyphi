@@ -1971,19 +1971,12 @@ class System(Displayable, ToPandasMixin, Serializable):
                 ordered.append(indices)
         return (units, *ordered)
 
-    def _coerce_purviews(self, purviews: Any) -> Any:
-        if purviews is None:
-            return None
-        return [self._coerce_units(purview) for purview in purviews]
-
     def find_mice(self, direction: Any, mechanism: Any, **kwargs: Any) -> Any:
         from pyphi.formalism import find_mice as _find_mice
 
         _reject_unknown("find_mice", kwargs, "purviews")
         direction = _check_direction(direction)
-        if "purviews" in kwargs:
-            kwargs["purviews"] = self._coerce_purviews(kwargs["purviews"])
-        return _find_mice(self, direction, self._coerce_units(mechanism), **kwargs)
+        return _find_mice(self, direction, mechanism, **kwargs)
 
     def mic(self, mechanism: Any, *, purviews: Any = None) -> Any:
         """Return the maximally irreducible cause of a mechanism.
@@ -2012,11 +2005,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         """
         from pyphi.formalism import mic as _mic
 
-        return _mic(
-            self,
-            self._coerce_units(mechanism),
-            purviews=self._coerce_purviews(purviews),
-        )
+        return _mic(self, mechanism, purviews=purviews)
 
     def mie(self, mechanism: Any, *, purviews: Any = None) -> Any:
         """Return the maximally irreducible effect of a mechanism.
@@ -2045,11 +2034,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         """
         from pyphi.formalism import mie as _mie
 
-        return _mie(
-            self,
-            self._coerce_units(mechanism),
-            purviews=self._coerce_purviews(purviews),
-        )
+        return _mie(self, mechanism, purviews=purviews)
 
     def phi_max(self, mechanism: Any) -> float:
         from pyphi.formalism import phi_max as _phi_max
@@ -2112,11 +2097,15 @@ class System(Displayable, ToPandasMixin, Serializable):
     def potential_purviews(self, direction: Any, mechanism: Any, **kwargs: Any) -> Any:
         from pyphi.core import repertoire_algebra as ra
 
-        if "purviews" in kwargs:
-            kwargs["purviews"] = self._coerce_purviews(kwargs["purviews"])
-        return ra.potential_purviews(
-            self, direction, self._coerce_units(mechanism), **kwargs
-        )
+        if kwargs.get("purviews") is None:
+            mechanism = self._coerce_units(mechanism)
+        else:
+            from pyphi.formalism.queries import _mechanism_and_purviews
+
+            mechanism, kwargs["purviews"] = _mechanism_and_purviews(
+                self, mechanism, kwargs["purviews"]
+            )
+        return ra.potential_purviews(self, direction, mechanism, **kwargs)
 
     def indices2nodes(self, indices: Any) -> Any:
         from pyphi.core import repertoire_algebra as ra

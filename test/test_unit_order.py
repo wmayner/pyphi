@@ -139,6 +139,56 @@ def test_restricted_specification_pairs_states_with_a_shared_iterator(direction)
             assert actual.state_margin == expected.state_margin
 
 
+@pytest.mark.parametrize("formalism", FORMALISMS_4)
+@pytest.mark.parametrize("direction", list(Direction.both()))
+def test_mechanism_can_also_supply_one_of_its_purviews(formalism, direction):
+    with config.override(**presets.by_name[formalism], parallel=False):
+        system = _fig1a_system()
+        units = (0, 2)
+        for query in (
+            system.mic if direction == Direction.CAUSE else system.mie,
+            lambda m, **kw: system.find_mice(direction, m, **kw),
+            lambda m, **kw: F.find_mice(system, direction, m, **kw),
+            lambda m, **kw: system.potential_purviews(direction, m, **kw),
+        ):
+            expected = query(units, purviews=[units])
+            shared = iter(("C", "A"))
+            assert query(shared, purviews=[shared]) == expected
+
+
+def test_distinction_accepts_one_iterator_in_separate_purview_lists():
+    with config.override(**presets.iit4_2026, parallel=False):
+        system = _fig1a_system()
+        units = (0, 2)
+        expected = F.distinction(system, units, purviews=[units])
+        for mechanism in (units, np.array([2, 0]), iter(("C", "A"))):
+            shared = iter(("C", "A")) if mechanism is units else mechanism
+            got = F.distinction(
+                system,
+                mechanism,
+                cause_purviews=[shared],
+                effect_purviews=iter([shared]),
+            )
+            assert got == expected
+            assert got.cause.purview == expected.cause.purview
+            assert got.effect.purview == expected.effect.purview
+
+
+def test_distinct_short_lived_iterators_keep_their_own_units():
+    with config.override(**presets.iit4_2026):
+        system = _fig1a_system()
+        views = [(0,), (1,), (2,), (0, 1), (0, 2), (1, 2), (0, 1, 2)]
+        for direction in Direction.both():
+            reference = system.potential_purviews(direction, (0,), purviews=views)
+            assert len(reference) > 2
+            assert (
+                system.potential_purviews(
+                    direction, (0,), purviews=(iter(v) for v in views)
+                )
+                == reference
+            )
+
+
 def test_shared_iterator_preserves_the_evaluated_partition():
     from pyphi.measures.distribution import resolve_mechanism_measure
 
