@@ -21,9 +21,9 @@ without building a repertoire for each part of each partition.
 A pair with at most :data:`SEARCH_ABOVE_PARTITIONS`
 partitions has all of them tabulated, in the order of
 :func:`pyphi.partition.all_joint_partitions`, and every one evaluated. A
-larger pair is searched by :mod:`pyphi.formalism.iit4._separable_mip`, which
-finds the partitions that can be selected without visiting the rest; where
-that search cannot decide, a pair with at most
+larger pair is searched by :mod:`pyphi.formalism.iit4._few_targets_mip`
+for one or two targets, or :mod:`pyphi.formalism.iit4._separable_mip`
+in general. Where the search cannot decide, a pair with at most
 :data:`MAX_TABULATED_PARTITIONS` partitions is tabulated after all. If too
 many candidates survive in a larger binary search, a direct call may still
 share repeated products and scores via :mod:`pyphi.formalism.iit4._mechanism_sweep`.
@@ -61,6 +61,7 @@ from pyphi.partition import all_joint_partitions
 from pyphi.partition import partition_types
 
 from . import _effect_purviews
+from . import _few_targets_mip
 from . import _kernels
 from . import _separable_mip
 from . import _upper_bound_mip
@@ -119,7 +120,7 @@ def _may_search(direction: Direction, n_mechanism: int, n_purview: int) -> bool:
         if direction == Direction.EFFECT
         else (n_purview, n_mechanism)
     )
-    return (
+    return _few_targets_mip.supports(direction, sources, targets) or (
         sources <= _separable_mip.MAX_SOURCES and targets <= _separable_mip.MAX_TARGETS
     )
 
@@ -160,10 +161,10 @@ def applicable(
     difference normalized by the number of connections cut, and when every
     component of ``mip_tie_resolution`` is a built-in strategy. A pair too
     large to tabulate also requires normalized φ first in
-    ``mip_tie_resolution``. Exact search enumerates set partitions only
-    of the sources (mechanism for effects, purview for causes). It
-    supports up to ten sources and sixteen targets. Upper-bound search
-    supports up to sixteen on each side.
+    ``mip_tie_resolution``. Exact search supports ten sources (mechanism
+    for effects, purview for causes) and sixteen targets. For one or
+    two targets a subset search supports up to sixteen sources.
+    Upper-bound search supports up to sixteen on each side.
     Anything else is left to the general search.
     """
     return (
@@ -631,25 +632,46 @@ def _tabulated(
     shared: NDArray[np.integer] = (
         table.mechanism_of if direction == Direction.EFFECT else table.purview_of
     )
+    return _score_rows(
+        values,
+        shared,
+        table.partition,
+        shortcircuit,
+        inv_max_phi=table.inv_binary_max_phi if values.source_sizes is None else None,
+    )
+
+
+def _score_rows(
+    values: MechanismFactors,
+    shared: NDArray[np.integer],
+    partition: Callable[[int], _separable_mip.PositionalPartition],
+    shortcircuit: bool,
+    *,
+    inv_max_phi: NDArray[np.float64] | None = None,
+    last: _separable_mip.PositionalPartition | None = None,
+) -> _Found | None:
+    """Score ordered rows containing the minimum and all possible rivals.
+
+    For a subset of the sweep, ``last`` identifies the final partition of
+    the full enumeration. A stop there still leaves the margin available.
+    """
     signed_phi = values.signed_phi(shared)
     if signed_phi is None:
         return None
-    n_evaluated = len(signed_phi)
+    n = len(signed_phi)
+    complete = True
     if shortcircuit:
         stop = _kernels.first_reducible(np.maximum(signed_phi, 0.0))
         if stop is not None:
-            n_evaluated = stop + 1
-    inv_max_phi: NDArray[np.float64] | None = None
-    if values.source_sizes is None:
-        inv_max_phi = table.inv_binary_max_phi[:n_evaluated]
+            n = stop + 1
+            complete = n == len(shared) and (last is None or partition(stop) == last)
     return (
-        shared[:n_evaluated],
-        signed_phi[:n_evaluated],
-        table.partition,
-        n_evaluated == len(table),
-        # A complete table with one row has no other partition.
+        shared[:n],
+        signed_phi[:n],
+        partition,
+        complete,
         lambda: (),
-        inv_max_phi,
+        inv_max_phi[:n] if inv_max_phi is not None else None,
     )
 
 
@@ -675,6 +697,17 @@ def _searched(
     ):
         return None
     tolerance = 10.0 ** -int(config.numerics.precision)
+    if _few_targets_mip.supports(direction, values.n_sources, values.n_targets):
+        subset = _few_targets_mip.candidates(values, direction, tolerance)
+        if subset is None:
+            return None
+        return _score_rows(
+            values,
+            subset.shared,
+            subset.partitions.__getitem__,
+            shortcircuit,
+            last=_separable_mip.last_partition(n_mechanism, n_purview),
+        )
     search = _separable_mip.Search(values, direction, n_mechanism, n_purview, tolerance)
     cutoff_ratio: float | None = None
     if phi_cutoff is not None:

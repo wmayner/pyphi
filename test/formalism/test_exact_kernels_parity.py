@@ -31,6 +31,7 @@ from pyphi.cost import partition_sweep_count
 from pyphi.direction import Direction
 from pyphi.formalism import iit4
 from pyphi.formalism.iit4 import _effect_purviews
+from pyphi.formalism.iit4 import _few_targets_mip
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _mechanism_mip
 from pyphi.formalism.iit4 import _mechanism_sweep
@@ -565,6 +566,12 @@ def test_search_enumerates_pyphis_partitions_in_order(
     shared = table.mechanism_of if direction == Direction.EFFECT else table.purview_of
     assert np.array_equal(found.shared, shared)
     assert _separable_mip.last_partition(n_mechanism, n_purview) == reference[-1]
+    values = search.values
+    if _few_targets_mip.supports(direction, values.n_sources, values.n_targets):
+        subset = _few_targets_mip.candidates(values, direction, 1e9)
+        assert subset is not None
+        assert list(subset.partitions) == reference
+        assert np.array_equal(subset.shared, shared)
 
 
 def test_fixed_size_partition_key_matches_knuth():
@@ -640,46 +647,68 @@ def test_ten_unit_search_keeps_the_exact_margin(monkeypatch, direction):
     assert mip.partition_margin == pytest.approx(phi / (k - 2) - phi / k, abs=1e-14)
 
 
-@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
-@pytest.mark.parametrize("n", [11, 16])
-def test_asymmetric_exact_search_preserves_winner_and_margin(n, direction, monkeypatch):
+@pytest.mark.parametrize(
+    ("direction", "s", "t"),
+    [
+        (d, s, t)
+        for d in Direction.both()
+        for s, t in [(2, 11), (2, 16), (11, 2), (16, 2)]
+    ]
+    + [(Direction.EFFECT, 16, 1)],
+)
+def test_asymmetric_exact_search_preserves_winner_and_margin(
+    direction, s, t, monkeypatch
+):
     from pyphi.formalism import queries
 
     def no_scalar(*args, **kwargs):
-        pytest.fail("The two-source search fell back to exhaustive enumeration")
+        pytest.fail("The asymmetric search fell back to exhaustive enumeration")
 
     monkeypatch.setattr(queries, "_find_mip_single_state", no_scalar)
-    # Each receiver has one stronger input. At all OFF, cutting the
-    # weaker link multiplies its probability by 7/8, the stronger by 5/8.
-    off = 0.875 * np.array([[1.0, 0.75], [0.25, 0.1875]])
-    shape = (2, 2) + (1,) * (n - 2) + (2,)
-    responses = [off if i % 2 == 0 else off.T for i in range(n)]
+    n = max(s, t)
+    sources, targets = tuple(range(s)), tuple(range(t))
+    if s > 2:
+        monkeypatch.setattr(_separable_mip, "_set_partitions", no_scalar)
+    # Only the last input is weak for one target. Otherwise same-parity
+    # links are strong. At all OFF, a cut multiplies the probability by
+    # 7/8 per weak link, 5/8 per strong one.
+    responses = []
+    for target in targets:
+        off = np.array(0.875)
+        for source in sources:
+            weak = source == s - 1 if t == 1 else source % 2 != target % 2
+            off = np.multiply.outer(off, [1.0, 0.75 if weak else 0.25])
+        responses.append(off)
+    shape = (2,) * s + (1,) * (n - s) + (2,)
     factors = [np.stack((p, 1 - p), axis=-1).reshape(shape) for p in responses]
+    factors.extend(np.full((1,) * n + (2,), 0.5) for _ in range(n - t))
     cm = np.zeros((n, n), dtype=int)
-    cm[:2] = 1
-    sources, targets = (0, 1), tuple(range(n))
+    cm[:s, :t] = 1
     cause = direction == Direction.CAUSE
     mechanism, purview = (targets, sources) if cause else (sources, targets)
     with IIT_4_CONFIG, config.override(parallel=False, precision=13):
-        assert not _mechanism_mip._may_search(direction, len(purview), len(mechanism))
-        outside = (17, 2) if cause else (2, 17)
-        assert not _mechanism_mip._may_search(direction, *outside)
+        unsupported = (3, n) if cause else (n, 3)
+        assert not _mechanism_mip._may_search(direction, *unsupported)
+        assert not _mechanism_mip._may_search(direction, 17, 2)
+        assert not _mechanism_mip._may_search(direction, 2, 17)
         sub = Substrate.from_factored(FactoredTPM(factors=factors), cm=cm)
         system = System(sub, (0,) * n)
         mip = system.find_mip(direction, mechanism, purview)
         winner = (system.mic if cause else system.mie)(mechanism, purviews=[purview])
 
     # Cutting only weak links wins. Cutting one extra strong link dilutes
-    # its penalty over n + 1 links, closer than swapping one link.
-    selectivity = 0.875**n
+    # its penalty over k + 1 links, closer than swapping one link.
+    k = 1 if t == 1 else n
+    selectivity = 0.875**t
     if cause:
         selectivity /= np.prod(responses, axis=0).sum()
-    phi = selectivity * n * np.log2(8 / 7)
-    margin = selectivity * np.log2(7 / 5) / (n + 1)
+    phi = selectivity * k * np.log2(8 / 7)
+    margin = selectivity * np.log2(7 / 5) / (k + 1)
     assert tuple(mip.specified_state.state) == (0,) * len(purview)
     assert len(mip.partition_ties) == 1
-    assert mip.partition.num_connections_cut() == n
+    assert mip.partition.num_connections_cut() == k
     assert mip.phi == pytest.approx(phi, abs=1e-13)
+    assert mip.normalized_phi == pytest.approx(phi / k, abs=1e-14)
     assert mip.partition_margin == pytest.approx(margin, abs=1e-14)
     assert winner.partition == mip.partition
     assert winner.phi == mip.phi
@@ -805,6 +834,7 @@ def _crowded(monkeypatch):
         raise _separable_mip.TooManyPartitions
 
     monkeypatch.setattr(_separable_mip.Search, "candidates", overflow)
+    monkeypatch.setattr(_few_targets_mip, "candidates", overflow)
     return Spy(monkeypatch, _mechanism_sweep, "repeated_scores")
 
 

@@ -217,6 +217,55 @@ class Candidates:
     complete: bool
 
 
+def locate_partition(
+    direction: Direction,
+    n_purview: int,
+    source_key: int | tuple[int, ...],
+    source_blocks: tuple[tuple[int, ...], ...],
+    slots: tuple[int, ...],
+) -> tuple[tuple[object, ...], PositionalPartition]:
+    """Return a partition's place in PyPhi's enumeration, and its parts.
+
+    :func:`pyphi.partition.all_joint_partitions` loops over the set
+    partitions of the mechanism; then over the number k of purview
+    parts; then over the partitions of the purview into k parts; then
+    over the distinct arrangements of those parts and the empty parts
+    against the mechanism parts, in lexicographic order. The key
+    returned orders partitions the same way.
+    """
+    mechanism_row: int | tuple[int, ...]
+    if direction == Direction.EFFECT:
+        mechanism_row = source_key
+        mechanism_blocks = source_blocks
+        members: dict[int, list[int]] = {}
+        for target, slot in enumerate(slots):
+            members.setdefault(slot, []).append(target)
+        purview_parts = [
+            tuple(members.get(column, ())) for column in range(1, len(source_blocks) + 1)
+        ]
+        purview_parts.append(tuple(members.get(0, ())))
+    else:
+        # Equal slots group mechanism units. Slot zero has no purview.
+        mechanism_row, mechanism_blocks = combinatorics._set_partition_order(slots)
+        purview_parts = []
+        for block in mechanism_blocks:
+            slot = slots[block[0]]
+            purview_parts.append(source_blocks[slot - 1] if slot else ())
+        # At most one purview block belongs to the empty mechanism.
+        used = set(slots)
+        unused = (b for i, b in enumerate(source_blocks, 1) if i not in used)
+        purview_parts.append(next(unused, ()))
+    arrangement = tuple(purview_parts)
+    nonempty = tuple(sorted(part for part in arrangement if part))
+    key = (
+        mechanism_row,
+        len(nonempty),
+        _k_partition_key(nonempty, n_purview),
+        arrangement,
+    )
+    return key, tuple(zip((*mechanism_blocks, ()), arrangement, strict=True))
+
+
 def _independent_slots(
     terms: NDArray[np.float64], direction: Direction
 ) -> tuple[NDArray[np.intp], bool]:
@@ -566,48 +615,10 @@ class Search:
     def _locate(
         self, row: int, slots: tuple[int, ...]
     ) -> tuple[tuple[object, ...], PositionalPartition]:
-        """Return a partition's place in PyPhi's enumeration, and its parts.
-
-        :func:`pyphi.partition.all_joint_partitions` loops over the set
-        partitions of the mechanism; then over the number k of purview
-        parts; then over the partitions of the purview into k parts; then
-        over the distinct arrangements of those parts and the empty parts
-        against the mechanism parts, in lexicographic order. The key
-        returned orders partitions the same way.
-        """
-        source_blocks = self.sources.blocks[row]
-        mechanism_row: int | tuple[int, ...]
-        if self.direction == Direction.EFFECT:
-            mechanism_row = row
-            mechanism_blocks = source_blocks
-            members: dict[int, list[int]] = {}
-            for target, slot in enumerate(slots):
-                members.setdefault(slot, []).append(target)
-            purview_parts = [
-                tuple(members.get(column, ()))
-                for column in range(1, len(source_blocks) + 1)
-            ]
-            purview_parts.append(tuple(members.get(0, ())))
-        else:
-            # Equal slots group mechanism units. Slot zero has no purview.
-            mechanism_row, mechanism_blocks = combinatorics._set_partition_order(slots)
-            purview_parts = []
-            for block in mechanism_blocks:
-                slot = slots[block[0]]
-                purview_parts.append(source_blocks[slot - 1] if slot else ())
-            # At most one purview block belongs to the empty mechanism.
-            used = set(slots)
-            unused = (b for i, b in enumerate(source_blocks, 1) if i not in used)
-            purview_parts.append(next(unused, ()))
-        arrangement = tuple(purview_parts)
-        nonempty = tuple(sorted(part for part in arrangement if part))
-        key = (
-            mechanism_row,
-            len(nonempty),
-            _k_partition_key(nonempty, self.n_purview),
-            arrangement,
+        """Locate a source partition and its assignment in the joint sweep."""
+        return locate_partition(
+            self.direction, self.n_purview, row, self.sources.blocks[row], slots
         )
-        return key, tuple(zip((*mechanism_blocks, ()), arrangement, strict=True))
 
     def _ordered(
         self, found: list[tuple[int, tuple[int, ...]]], *, complete: bool

@@ -228,7 +228,9 @@ partition, the ties and the margins that evaluating every partition returns.
   sixteen purview units on effect), is searched in memory-bounded batches
   without visiting most of its partitions (subject to strictly positive
   factors, supported tie-resolution strategies, and the 4,096-candidate
-  collection limit). The quantity being minimized is a ratio of
+  collection limit); pairs with one or two targets (one or two purview units on
+  effect, or two mechanism units on cause) extend this exact search up to
+  sixteen source units via $O(s 2^s)$ subset-complement minima. The quantity being minimized is a ratio of
   two sums that each have one term per unit, which gives a lower bound on the
   normalized φ of every partition built on a given grouping of the units
   (by Dinkelbach's method for minimizing a ratio). Only the groupings whose
@@ -697,7 +699,7 @@ complexity class. The base is fixed by the formalism.
   (`with pyphi.config.override(mip_search="UPPER_BOUND"):`) to run
   sensitivity-guided local search for system $\varphi_s$ and 2-block
   Dinkelbach + greedy multi-block refinement for mechanism MIPs (lifting the
-  10-source exact separable cap to 16 units per side). Up to $2^{24}$ states (~18 dense units, ~24
+  10-source general exact separable cap to 16 units per side). Up to $2^{24}$ states (~18 dense units, ~24
   sparse units) specified states $s^*$ are enumerated densely and every
   selected partition is re-evaluated exactly. For fixed $s^*$,
   `sia.partition_score` bounds the minimum normalized score before the
