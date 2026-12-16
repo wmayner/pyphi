@@ -13,6 +13,7 @@ that can split those rows and reconsider even weakly dominated readings.
 
 import math
 from collections import defaultdict
+from collections.abc import Iterable
 from collections.abc import Sequence
 from typing import Any
 
@@ -74,6 +75,14 @@ def _integers(rows: Sequence[Sequence[_Reading]]) -> tuple[_Table, int, int]:
     return table, denominator, error
 
 
+def _rank_sum(values: Iterable[int]) -> int:
+    """Sum the minimum of every subset of size at least two."""
+    return sum(
+        ((1 << rank) - 1) * value
+        for rank, value in enumerate(sorted(values, reverse=True))
+    )
+
+
 def _score(table: _Table, choice: _Choice) -> int:
     """Sum self-relations and subset minima by descending density rank."""
     by_atom: defaultdict[Any, list[int]] = defaultdict(list)
@@ -84,9 +93,7 @@ def _score(table: _Table, choice: _Choice) -> int:
         for atom in atoms:
             by_atom[atom].append(d)
     for values in by_atom.values():
-        total += sum(
-            ((1 << rank) - 1) * d for rank, d in enumerate(sorted(values, reverse=True))
-        )
+        total += _rank_sum(values)
     return total
 
 
@@ -306,9 +313,59 @@ class _Search:
         return children
 
 
+def _least_member(table: _Table, denominator: int, error: int) -> _Choice | None:
+    """Certify a canonical maximum by bounding each subset by its weakest member.
+
+    The overlap fits in each member's union. Bound each member by the
+    largest product of union size and density over its options. A subset
+    of two or more contributes at most the least such bound. Ranking
+    these bounds as in _score sums them without enumerating subsets.
+    """
+    limits = [max(len(a) * d for a, d, _ in row) for row in table]
+    upper = _rank_sum(limits)
+    # Every lexicographically earlier choice than this witness for the
+    # self terms loses at least the smallest earlier self-term deficit.
+    winner = []
+    deficit = None
+    for row in table:
+        j = max(range(len(row)), key=lambda k: row[k][2])
+        winner.append(j)
+        upper += row[j][2]
+        if j:
+            loss = row[j][2] - max(s for _, _, s in row[:j])
+            deficit = loss if deficit is None else min(deficit, loss)
+
+    first = (0,) * len(table)
+    try:
+        high = (upper + error) / denominator
+    except OverflowError:
+        # A loose ceiling can overflow even when the actual maximum fits.
+        return None
+    initial = _score(table, first)
+    choice = tuple(winner)
+    best = initial if deficit is None else max(initial, _score(table, choice))
+    low = max(0, best - error) / denominator
+    # The native maximum lies between low and high. When they are equal
+    # or adjacent, we can check every possible maximum separately.
+    if math.nextafter(low, math.inf) < high:
+        return None
+    start = max(0, initial - error) / denominator
+    if numerics.eq(start, low) and numerics.eq(start, high):
+        return first
+    if deficit is not None and numerics.eq(low, high):
+        earlier = (upper + error - deficit) / denominator
+        if numerics.lt(earlier, low) and numerics.lt(earlier, high):
+            return choice
+    return None
+
+
 def _canonical(rows: Sequence[Sequence[_Reading]]) -> _Choice:
     """Find the least prefix that extends to a tie with the global maximum."""
     table, denominator, error = _integers(rows)
+    if any(len(row) > 1 for row in table):
+        choice = _least_member(table, denominator, error)
+        if choice is not None:
+            return choice
     search = _Search(table)
     optimum = search.maximize()
     if optimum is None:

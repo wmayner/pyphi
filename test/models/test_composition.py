@@ -80,6 +80,53 @@ def test_identical_free_rows_in_opposite_option_orders(monkeypatch):
         assert _composition.select([row, row[::-1]] * 20) == (0, 1) * 20
 
 
+@pytest.mark.parametrize(("copies", "index"), [(31, 1), (63, 0)])
+def test_common_union_uses_global_tolerance(monkeypatch, copies, index):
+    # Both common choices maximize every nonself subset. Only the second
+    # has self-relations. At 63 rows these terms vanish on rounding.
+    row = [(frozenset(range(4)), 0.25, 0.0), (frozenset(range(2)), 0.5, 1.0)]
+    monkeypatch.setattr(_composition, "_MAX_NODES", 0)
+    with IIT_4_CONFIG, config.override(precision=13):
+        assert _composition.select([row] * copies) == (index,) * copies
+
+
+def test_member_bound_checks_both_adjacent_maxima():
+    # The first option ties with 1.0 but not its immediate successor.
+    # The latter bounds the score if the tiny term could overlap.
+    a, b = frozenset({0}), frozenset({1})
+    f = 1.0 - 901 * 2.0**-53
+    t = math.nextafter(2.0**-54, math.inf)
+    rows = [[(a, f, f), (a, 1.0, 1.0)], [(b, t, t)]]
+    with IIT_4_CONFIG, config.override(precision=13):
+        assert pyphi.numerics.eq(f + t, 1.0)
+        assert not pyphi.numerics.eq(f + t, 1.0 + 2 * t)
+        assert _composition._least_member(*_composition._integers(rows)) is None
+        assert _composition.select(rows) == _enumerate(rows, 1e-13) == (0, 0)
+
+
+def test_member_bound_cannot_break_a_self_tie():
+    a, b = frozenset({0}), frozenset({1})
+    row = [(a, 1.0, 1.0), (b, 1.0, 1.0)]
+    with IIT_4_CONFIG, config.override(precision=13):
+        # Two maximizers. Choose the first, even if their unions differ.
+        assert _composition.select([row, row]) == (0, 0)
+        # The first assignment now misses the overlap. The self terms
+        # alone cannot prove the canonical winner.
+        rows = [row, [row[1]]]
+        assert _composition._least_member(*_composition._integers(rows)) is None
+        assert _composition.select(rows) == (1, 0)
+
+
+def test_member_bound_may_overflow_with_finite_maximum():
+    a, b, c = (frozenset({i}) for i in range(3))
+    big = 1.4e308
+    rows = [[(a, big, big), (b, big, big)], [(c, big, 0.0)]]
+    with IIT_4_CONFIG:
+        assert _composition._least_member(*_composition._integers(rows)) is None
+        assert _composition.select(rows) == (0, 0)
+        assert _composition.select([rows[0], [(c, big, big)]]) is None
+
+
 def test_wide_exponent_range_and_rounding_ambiguity():
     def single(i, value):
         return [(frozenset({i}), value, value)]
