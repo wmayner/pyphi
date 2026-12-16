@@ -35,6 +35,7 @@ import functools
 import math
 import warnings
 from collections.abc import Callable
+from collections.abc import Iterable
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -482,10 +483,10 @@ def _select_pending(
         return partition(winner)
 
     def build_selection() -> Selection | None:
-        nearest: tuple[JointPartition, ...] = ()
+        nearest: Iterable[JointPartition] = ()
         if complete:
             rows = _kernels.nearest_rows(signed_normalized, winner)
-            nearest = tuple(partition(int(row)) for row in rows)
+            nearest = _kernels.Neighbors(rows, partition)
             if not nearest:
                 further = beyond()
                 if further is None:
@@ -741,12 +742,14 @@ def _evaluate_selection(
         tie.set_partition_ties(ties)
     winner = ties[0]
     if selection.nearest and winner.normalized_phi is not None:
-        # numerics: exact — reported margin, not a selection.
-        nearest = min(
-            float(evaluate(partition).normalized_phi) for partition in selection.nearest
+        # All selected ties have already been evaluated and checked.
+        winner.partition_margin = _kernels.partition_margin(
+            float(winner.normalized_phi),
+            (
+                float(evaluate(partition).normalized_phi)
+                for partition in selection.nearest
+            ),
         )
-        gap = nearest - float(winner.normalized_phi)
-        winner.partition_margin = max(0.0, gap)
     return winner
 
 

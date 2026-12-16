@@ -816,20 +816,6 @@ def _streamed_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
     return _Rows(severed_kept, phi_kept, blocks_kept.__getitem__, complete=True)
 
 
-@dataclass(frozen=True, eq=False)
-class _Neighbors:
-    """Re-iterable view of margin candidates from the current search."""
-
-    rows: NDArray[np.intp]
-    partition: Callable[[int], Any]
-
-    def __len__(self) -> int:
-        return len(self.rows)
-
-    def __iter__(self) -> Iterator[Any]:
-        return (self.partition(int(row)) for row in self.rows)
-
-
 def find_minimum_partition(
     system: Any,
     specified_states: dict[Direction, tuple[int, ...]],
@@ -917,7 +903,9 @@ def find_minimum_partition(
     if rows.complete:
         ranking = _runner_up_values(strategy, keys, n_evaluated)
         runner_up = _kernels.runner_up_row(ranking, float(ranking[winner]), lex_key)
-        nearest = _Neighbors(_kernels.nearest_rows(signed_normalized, winner), partition)
+        nearest = _kernels.Neighbors(
+            _kernels.nearest_rows(signed_normalized, winner), partition
+        )
     return Selection(
         ties=tuple(partition(int(row)) for row in ties),
         signed_phi=tuple(float(signed_phi[row]) for row in ties),

@@ -756,6 +756,20 @@ class MechanismFactors:
 # ---- selection among tabulated partitions ----
 
 
+@dataclass(frozen=True, eq=False)
+class Neighbors:
+    """Re-iterable view of margin candidates from the current search."""
+
+    rows: NDArray[np.intp]
+    partition: Callable[[int], Any]
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    def __iter__(self) -> Iterator[Any]:
+        return (self.partition(int(row)) for row in self.rows)
+
+
 @dataclass(frozen=True)
 class Selection:
     """The partitions that a search selects, with the values it read.

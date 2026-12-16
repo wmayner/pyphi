@@ -40,6 +40,7 @@ from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import directed_set_partitions
 from pyphi.utils import powerset
+from test.conftest import IIT_4_CONFIG
 from test.example_substrates import majority_ring_substrate
 from test.example_substrates import noisy_copy_ring
 
@@ -303,6 +304,28 @@ def test_the_system_search_is_used(monkeypatch):
 
 
 # ---- the mechanism search against the general search ----
+
+
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+@pytest.mark.parametrize("keep_ties", [False, True])
+def test_lazy_competitors_preserve_mechanism_ties(monkeypatch, direction, keep_ties):
+    """All 121 cuts tie on normalized φ. Only the complete cut wins on raw φ."""
+    units = (0, 1, 2)
+    on = np.ones((8, 3))
+    on[0] = 0.25
+    sub = Substrate(on)
+    options = {"mip_tie_resolution": ["NORMALIZED_PHI"]} if keep_ties else {}
+    with IIT_4_CONFIG, config.override(precision=13, parallel=False, **options):
+        with _kernels.disabled():
+            reference = System(sub, (0, 0, 0)).find_mip(direction, units, units)
+        evaluate = Spy(monkeypatch, _mechanism_mip, "evaluate_partition")
+        create = Spy(monkeypatch, _mechanism_mip, "_materialize")
+        fast = System(sub, (0, 0, 0)).find_mip(direction, units, units)
+    assert mip_summary(fast) == mip_summary(reference)
+    assert fast.partition_margin == 0
+    assert len(fast.partition_ties) == (121 if keep_ties else 1)
+    if not keep_ties:
+        assert evaluate.calls == create.calls == 2
 
 
 def _assert_mip_parity(name, settings, largest):
