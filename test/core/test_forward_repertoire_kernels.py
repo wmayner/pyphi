@@ -243,6 +243,41 @@ def test_potential_purviews_bitmask_prefilter_matches_bruteforce():
                 assert capped == tuple(p for p in expected if len(p) <= 2)
 
 
+def test_elimination_order_tracks_fill_and_partial_product_cost():
+    """Protect a purview and one mechanism unit across both fill steps."""
+    a, b, c, keep = (("m", i) for i in range(4))
+    z = ("z", 0)
+    sizes = {a: 2, b: 2, c: 2, keep: 3, z: 3}
+    scopes = [(keep, b), (b, c), (z, a), (a, c)]
+    eliminate = frozenset((a, b, c, z))
+
+    def plan(limit):
+        return ra._elimination_order_with_cost(scopes, sizes, limit, eliminate=eliminate)
+
+    # c has the smallest product. It connects a and b, which now tie.
+    # Removing a connects b to z. The final factor spans keep and z.
+    assert plan(18) == ([c, a, b], 8 + 12 + 18 + 9)
+    assert plan(17) is None
+
+    # With no private variables, the entire cost is the final product.
+    keep_all = frozenset()
+    assert ra._elimination_order_with_cost(scopes, sizes, 72, eliminate=keep_all) == (
+        [],
+        72,
+    )
+    assert ra._elimination_order_with_cost(scopes, sizes, 71, eliminate=keep_all) is None
+
+
+def test_elimination_order_can_shrink_an_oversized_neighborhood():
+    """Removing a leaf makes the middle variable fit the entry limit."""
+    a, b, c = (("m", i) for i in range(3))
+    sizes = {a: 2, b: 2, c: 2}
+    assert ra._elimination_order_with_cost([(b, c), (a, b)], sizes, 4) == (
+        [a, b, c],
+        4 + 4 + 2,
+    )
+
+
 def test_split_purview_elimination_matches_exact_on_permuted_ring_and_kary():
     """Balanced split-purview elimination matches direct elimination to machine epsilon,
     including when unit indices are permuted (Fiedler split) and over mixed alphabets."""

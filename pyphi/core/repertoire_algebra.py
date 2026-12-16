@@ -1476,33 +1476,61 @@ def _elimination_order_with_cost(
     Returns ``(order, total_entries)``, or ``None`` if any intermediate or final
     product exceeds ``max_entries``.
     """
-    remaining = [frozenset(scope) for scope in scopes]
-    all_m = {v for scope in remaining for v in scope if v[0] == "m"}
-    pending = sorted(all_m if eliminate is None else (all_m & eliminate))
-    order: list[Any] = []
-    total_entries = 0
-    while pending:
-        best: tuple[int, Any] | None = None
-        for variable in pending:
-            merged = frozenset().union(*(s for s in remaining if variable in s))
-            entries = math.prod(sizes[v] for v in merged)
-            if best is None or entries < best[0]:
-                best = (entries, variable)
-        assert best is not None
-        entries, variable = best
-        if entries > max_entries:
-            return None
-        total_entries += entries
-        merged = frozenset().union(*(s for s in remaining if variable in s))
-        remaining = [s for s in remaining if variable not in s] + [merged - {variable}]
-        pending.remove(variable)
-        order.append(variable)
-    final = frozenset().union(*remaining) if remaining else frozenset()
-    final_entries = math.prod(sizes[v] for v in final)
+
+    binary = all(k == 2 for k in sizes.values())
+
+    def entries(variables: set[Any]) -> int:
+        """Size of a product, stopping once it exceeds the limit."""
+        if binary:
+            return 1 << len(variables)
+        count = 1
+        for v in variables:
+            count *= sizes[v]
+            if count > max_entries:
+                break
+        return count
+
+    # Each candidate tracks the union of all scopes containing it, including
+    # itself. A single oversized factor precludes every order. Check it before
+    # copying its scope into the neighborhood of each candidate.
+    neighbors: dict[Any, set[Any]] = {}
+    final: set[Any] = set()
+    if eliminate is not None and not eliminate:
+        final.update(*scopes)
+    else:
+        for scope in scopes:
+            members = set(scope)
+            if entries(members) > max_entries:
+                return None
+            for v in members:
+                if v[0] == "m" and (eliminate is None or v in eliminate):
+                    neighbors.setdefault(v, set()).update(members)
+                else:
+                    final.add(v)
+
+    final_entries = entries(final)
     if final_entries > max_entries:
         return None
-    if final:
-        total_entries += final_entries
+    total_entries = final_entries if final else 0
+
+    # Sorted insertion breaks equal costs by unit index, including after an
+    # update. Only the other variables of the new factor change neighbors.
+    costs = {v: entries(neighbors[v]) for v in sorted(neighbors)}
+    order: list[Any] = []
+    while costs:
+        variable = min(costs, key=costs.__getitem__)
+        cost = costs.pop(variable)
+        if cost > max_entries:
+            return None
+        total_entries += cost
+        order.append(variable)
+        merged = neighbors.pop(variable)
+        merged.remove(variable)
+        for v in merged:
+            if v in neighbors:
+                neighbors[v].remove(variable)
+                neighbors[v].update(merged)
+                costs[v] = entries(neighbors[v])
     return order, total_entries
 
 
