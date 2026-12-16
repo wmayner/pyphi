@@ -20,7 +20,7 @@ the true value of a genuine valid partition of the configured scheme:
   Dinkelbach fractional programming (exact over all 2-block source partitions
   up to 14 source units, sensitivity-seeded above) followed by an all-singletons
   check and single-pass Dinkelbach-screened greedy multi-block refinement.
-  Lifts the 9-unit exact separable-MIP cap up to :data:`MAX_MECHANISM_UNITS`
+  Lifts the 10-unit exact separable-MIP cap up to :data:`MAX_MECHANISM_UNITS`
   units per side.
 
 For a fixed specified state, the system partition score bounds the

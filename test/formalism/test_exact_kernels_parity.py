@@ -537,6 +537,7 @@ def test_search_enumerates_pyphis_partitions_in_order(
 ):
     """With no threshold the search finds every partition PyPhi yields, once,
     and orders them as PyPhi does."""
+    monkeypatch.setattr(_separable_mip, "_BATCH_ROWS", 2)
     monkeypatch.setattr(_separable_mip, "MAX_COLLECTED", 10**6)
     table = _mechanism_mip.joint_partition_table(n_mechanism, n_purview)
     reference = [table.partition(row) for row in range(len(table))]
@@ -546,6 +547,68 @@ def test_search_enumerates_pyphis_partitions_in_order(
     shared = table.mechanism_of if direction == Direction.EFFECT else table.purview_of
     assert np.array_equal(found.shared, shared)
     assert _separable_mip.last_partition(n_mechanism, n_purview) == reference[-1]
+
+
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+def test_ten_unit_search_keeps_the_exact_margin(monkeypatch, direction):
+    """Noisy parity with a stronger self-connection at each unit."""
+    from pyphi.formalism import queries
+
+    def no_scalar(*args, **kwargs):
+        pytest.fail("The ten-unit pair must stay in the exact search.")
+
+    monkeypatch.setattr(queries, "_find_mip_single_state", no_scalar)
+    n = 10
+    units = tuple(range(n))
+    states = np.arange(2**n)[:, None] >> np.arange(n) & 1
+    parity = states.sum(axis=1, keepdims=True) % 2
+    off = 0.875 * 0.25**states * 0.5**parity
+    with IIT_4_CONFIG, config.override(parallel=False, precision=13):
+        system = System(Substrate(1 - off), (0,) * n)
+        mip = system.find_mip(direction, units, units)
+        assert not _mechanism_mip._may_search(n, n + 1)
+
+    # With a proper subset of inputs the OFF factor retains 3/4 of its
+    # intact value if the self-link survives, at most (3/4)**2 otherwise.
+    # Losing a self-link thus adds at least one more log loss for at most
+    # one more cut. A whole source block in the cause direction requires
+    # at least one orphan, each losing log2(32/15) for ten cuts.
+    # Singletons keeping their own links win. Merging two is next.
+    selectivity = 0.875**n
+    if direction == Direction.CAUSE:
+        selectivity /= off.prod(axis=1).sum()
+    phi = selectivity * n * np.log2(4 / 3)
+    k = n * (n - 1)
+    assert tuple(mip.specified_state.state) == (0,) * n
+    assert len(mip.partition_ties) == 1
+    assert mip.partition.num_connections_cut() == k
+    assert mip.phi == pytest.approx(phi, abs=1e-13)
+    assert mip.partition_margin == pytest.approx(phi / (k - 2) - phi / k, abs=1e-14)
+
+
+def test_complete_cut_uses_only_one_source_partition(monkeypatch):
+    # Noisy parity loses exactly the same amount at every proper subset
+    # of inputs. The complete cut wins on its denominator. Every source
+    # partition admits the all-empty assignment. Only one is legal.
+    n = 6
+    factors = np.full((n, 1 << n), 0.5)
+    factors[:, -1] = 0.75
+    values = _kernels.MechanismFactors(factors, 0.75**n, 0.75**n, None)
+    search = _separable_mip.Search(values, Direction.EFFECT, n, n, 1e-13)
+    gather = search._terms
+
+    def bounded(costs, masks):
+        assert len(masks) <= 17
+        return gather(costs, masks)
+
+    monkeypatch.setattr(_separable_mip, "_BATCH_ROWS", 17)
+    monkeypatch.setattr(search, "_terms", bounded)
+    visits = Spy(monkeypatch, search, "_descend")
+    with IIT_4_CONFIG:
+        found = search.candidates(shortcircuit=False)
+    assert found is not None and found.complete
+    np.testing.assert_array_equal(found.shared, np.zeros((1, n), dtype=int))
+    assert visits.calls == 1
 
 
 def test_search_gives_up_rather_than_gather_too_many(monkeypatch):
@@ -744,6 +807,7 @@ def test_search_matches_the_table_on_small_pairs(shortcircuit, monkeypatch):
 
 @pytest.mark.parametrize("shortcircuit", [True, False])
 def test_search_matches_the_table_on_mixed_alphabets(shortcircuit, monkeypatch):
+    monkeypatch.setattr(_separable_mip, "_BATCH_ROWS", 2)
     system = build("mixed_233")
     _assert_search_matches_table(system, list(pairs(system)), monkeypatch, shortcircuit)
 

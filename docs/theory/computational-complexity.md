@@ -223,8 +223,10 @@ partition, the ties and the margins that evaluating every partition returns.
   memory, up to 20 units); 21 or more units use the general route.
 - **Mechanism partitions.** A pair with at most 10,000 joint partitions (four
   mechanism units over five purview units have 9,195) is tabulated in full.
-  A larger pair, with up to nine units on each side, is searched without
-  visiting most of its partitions. The quantity being minimized is a ratio of
+  A larger pair, with up to ten units on each side, is searched in
+  memory-bounded batches without visiting most of its partitions (subject to
+  strictly positive factors, supported tie-resolution strategies, and the
+  4,096-candidate collection limit). The quantity being minimized is a ratio of
   two sums that each have one term per unit, which gives a lower bound on the
   normalized φ of every partition built on a given grouping of the units
   (by Dinkelbach's method for minimizing a ratio). Only the groupings whose
@@ -693,7 +695,7 @@ complexity class. The base is fixed by the formalism.
   (`with pyphi.config.override(mip_search="UPPER_BOUND"):`) to run
   sensitivity-guided local search for system $\varphi_s$ and 2-block
   Dinkelbach + greedy multi-block refinement for mechanism MIPs (lifting the
-  9-unit pair cap to 16 units). Up to $2^{24}$ states (~18 dense units, ~24
+  10-unit pair cap to 16 units). Up to $2^{24}$ states (~18 dense units, ~24
   sparse units) specified states $s^*$ are enumerated densely and every
   selected partition is re-evaluated exactly. For fixed $s^*$,
   `sia.partition_score` bounds the minimum normalized score before the
