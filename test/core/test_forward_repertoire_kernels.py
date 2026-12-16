@@ -94,6 +94,65 @@ def test_selected_forward_cause_repertoire_obeys_array_limit(system, monkeypatch
         ra.forward_cause_repertoire(system, units, units, (0,) * len(units))
 
 
+@pytest.mark.parametrize("direction", Direction.both())
+def test_dense_repertoire_limit_counts_output_entries(system, direction, monkeypatch):
+    units = system.node_indices
+    sizes = system.substrate.factored_tpm.alphabet_sizes
+    entries = math.prod(sizes[u] for u in units)
+    state = (0,) * len(units)
+    ra.clear_caches(system)
+    monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", entries - 1)
+    with pytest.raises(ValueError, match="infeasible"):
+        system.repertoire(direction, units, units)
+    with pytest.raises(ValueError, match="infeasible"):
+        system.unconstrained_repertoire(direction, units)
+    with pytest.raises(ValueError, match="infeasible"):
+        system.forward_repertoire(direction, units, units, purview_state=state)
+    # Scalar queries need no joint array. An array at the limit is allowed.
+    probability = system.forward_probability(
+        direction, units, units, purview_state=state
+    )
+    monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", entries)
+    assert system.repertoire(direction, units, units).size == entries
+    assert system.unconstrained_repertoire(direction, units).size == entries
+    full = system.forward_repertoire(direction, units, units)
+    assert full.size == entries
+    assert full.flat[0] == pytest.approx(probability)
+
+
+@pytest.mark.parametrize("direction", Direction.both())
+def test_dense_repertoire_limit_covers_broadcast_products(
+    system, direction, monkeypatch
+):
+    from pyphi.models.partitions import JointPartition
+    from pyphi.models.partitions import Part
+
+    units = system.node_indices
+    left, right = units[:1], units[1:]
+    cut = JointPartition(Part(left, left), Part(right, right))
+    sizes = system.substrate.factored_tpm.alphabet_sizes
+    entries = math.prod(sizes[u] for u in units)
+    monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", entries - 1)
+    # Both factors fit on their own.
+    small = system.repertoire(direction, left, left)
+    system.repertoire(direction, right, right)
+    with pytest.raises(ValueError, match="infeasible"):
+        system.expand_repertoire(direction, small)
+    with pytest.raises(ValueError, match="infeasible"):
+        system.partitioned_repertoire(direction, cut, mechanism_measure="L1")
+    probability = system.partitioned_repertoire(
+        direction,
+        cut,
+        mechanism_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
+        state=(0,) * len(units),
+    )
+    assert 0 <= probability <= 1
+    monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", entries)
+    assert system.expand_repertoire(direction, small).size == entries
+    result = system.partitioned_repertoire(direction, cut, mechanism_measure="L1")
+    assert result.size == entries
+
+
 def test_unconstrained_forward_effect_repertoire_matches_the_average_over_states(system):
     """Summing the mechanism units out one at a time gives the average of the
     forward effect repertoire over the mechanism's states."""

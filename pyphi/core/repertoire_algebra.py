@@ -454,11 +454,11 @@ def _cause_repertoire_inner(
     # purview nodes they do not constrain — see _single_node_cause_repertoire)
     # broadcast up correctly. Do not replace with a bare product of the
     # per-node contributions.
-    joint = np.ones(
-        repertoire_shape(
-            cs.substrate.node_indices, purview_set, alphabet_sizes=alphabet_sizes
-        )
+    shape = repertoire_shape(
+        cs.substrate.node_indices, purview_set, alphabet_sizes=alphabet_sizes
     )
+    _validate_array_size(math.prod(shape), "cause repertoire", purview)
+    joint = np.ones(shape)
     factors = [_single_node_cause_repertoire(cs, m, purview_set) for m in mechanism]
     joint *= functools.reduce(np.multiply, factors)
     total = joint.sum()
@@ -486,11 +486,11 @@ def _effect_repertoire_inner(
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
     if len(alphabet_sizes) > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
         _raise_repertoire_ndim_error(len(alphabet_sizes))
-    joint = np.ones(
-        repertoire_shape(
-            cs.substrate.node_indices, purview, alphabet_sizes=alphabet_sizes
-        )
+    shape = repertoire_shape(
+        cs.substrate.node_indices, purview, alphabet_sizes=alphabet_sizes
     )
+    _validate_array_size(math.prod(shape), "effect repertoire", purview)
+    joint = np.ones(shape)
     return joint * functools.reduce(
         np.multiply,
         [_single_node_effect_repertoire(cs, condition, p, direction) for p in purview],
@@ -918,6 +918,9 @@ def cause_repertoire(
         alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
         if len(alphabet_sizes) > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
             _raise_repertoire_ndim_error(len(alphabet_sizes))
+        _validate_array_size(
+            math.prod(alphabet_sizes[u] for u in purview), "cause repertoire", purview
+        )
         return max_entropy_distribution(
             cs.substrate.node_indices, purview, alphabet_sizes
         )
@@ -999,6 +1002,9 @@ def expand_repertoire(
     if not set(purview).issubset(expanded_purview):
         raise ValueError("Expanded purview must contain original purview.")
     non_purview_indices = tuple(set(expanded_purview) - set(purview))
+    sizes = cs.substrate.factored_tpm.alphabet_sizes
+    entries = repertoire_array.size * math.prod(sizes[u] for u in non_purview_indices)
+    _validate_array_size(entries, "expanded repertoire", expanded_purview)
     uc = unconstrained_repertoire(cs, direction, non_purview_indices)
     expanded = repertoire_array * uc
     return _dist.normalize(expanded)
@@ -1080,6 +1086,15 @@ def partitioned_repertoire(
         if underflow:
             _raise_forward_underflow()
         return _probability_product(prs)
+    # The joint can exceed the limit even when every part fits. Check
+    # before computing the parts, only on substrates large enough to matter.
+    if cs.substrate.num_states > _MAX_FORWARD_ARRAY_ENTRIES:
+        partition = tuple(partition)
+        purview = tuple(sorted({u for part in partition for u in part.purview}))
+        sizes = cs.substrate.factored_tpm.alphabet_sizes
+        _validate_array_size(
+            math.prod(sizes[u] for u in purview), "partitioned repertoire", purview
+        )
     repertoires = [
         repertoire(cs, direction, part.mechanism, part.purview, **kwargs)
         for part in partition
@@ -1233,11 +1248,10 @@ instead of grinding for minutes or hours."""
 
 _MAX_FORWARD_ARRAY_ENTRIES = 2**24
 MAX_FORWARD_ARRAY_ENTRIES = _MAX_FORWARD_ARRAY_ENTRIES
-"""Largest array, in entries, that a forward repertoire computation builds.
+"""Entry limit for a dense repertoire, including expanded and partitioned outputs.
 
-Bounds the output of :func:`forward_cause_repertoire` and every intermediate
-array of :func:`unconstrained_forward_effect_repertoire`. At eight bytes an
-entry this is 128 MiB."""
+Also bounds individual elimination tables. At eight bytes per entry the
+limit is 128 MiB per array. Scalar probabilities require no joint output."""
 
 
 def _validate_sweep_size(states: int, what: str, over: tuple[int, ...]) -> None:
