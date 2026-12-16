@@ -59,6 +59,11 @@ effect case also checks the unconstrained reference. The cause case
 checks that each receiver averages omitted inputs independently. Its
 budget measures a fresh system, including construction of the shared
 likelihoods. Separate tests exercise the allocation limits.
+A three-target effect search checks the winning cut and all eight
+runners-up for sixteen sources. The reference uses the conditional
+probabilities directly so the timing isolates the search. Removing
+the lower bound on batches of disjoint source sets makes the case
+exceed its budget without changing the answers.
 
 Measure the timed callable on fresh systems, warm up once, then record the
 median of seven runs in milliseconds. Keep the output checks independent

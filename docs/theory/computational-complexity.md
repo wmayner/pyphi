@@ -223,19 +223,26 @@ partition, the ties and the margins that evaluating every partition returns.
   memory, up to 20 units); 21 or more units use the general route.
 - **Mechanism partitions.** A pair with at most 10,000 joint partitions (four
   mechanism units over five purview units have 9,195) is tabulated in full.
-  A larger pair, with up to ten source units and sixteen target units (up to
-  ten purview and sixteen mechanism units on cause, or ten mechanism and
-  sixteen purview units on effect), is searched in memory-bounded batches
-  without visiting most of its partitions (subject to strictly positive
-  factors, supported tie-resolution strategies, and the 4,096-candidate
-  collection limit); pairs with one or two targets (one or two purview units on
-  effect, or two mechanism units on cause) extend this exact search up to
-  sixteen source units via $O(s 2^s)$ subset-complement minima. The quantity being minimized is a ratio of
-  two sums that each have one term per unit, which gives a lower bound on the
-  normalized φ of every partition built on a given grouping of the units
-  (by Dinkelbach's method for minimizing a ratio). Only the groupings whose
-  bound admits a candidate are enumerated, and the candidates are then
-  evaluated exactly. Inside `find_mice`, candidate purviews are ordered by
+  For larger pairs PyPhi searches up to ten sources and sixteen targets
+  in batches. Sources are mechanism units for effects and purview units
+  for causes. The normalized score is a ratio of two sums, each with one
+  term per target. At a trial ratio, Dinkelbach's method gives a lower
+  bound for each grouping of the sources. The search evaluates only
+  groupings that could contain a candidate.
+
+  For one to three effect targets or two to three cause targets, a subset
+  search extends the limit to sixteen sources. Each target keeps a set of
+  sources. Two such sets must be identical or disjoint. The cheapest
+  legal choice for the last target follows from a table of subset minima,
+  built in $O(s 2^s)$ time per trial for $s$ sources. With three targets,
+  the search also checks up to $3^s + 2^s - 1$ pairs of sets for the first
+  two targets. At ten sources that is 60,072 pairs for over 1.2 million
+  possible cuts. A separate pass collects candidates for ties and the
+  partition margin. These searches require positive factors, supported
+  tie rules and at most 4,096 collected candidates. If the search cannot
+  decide, PyPhi falls back to tabulation or the general search.
+
+  Inside `find_mice`, candidate purviews are ordered by
   their exact total-cut upper bound $\varphi(\theta_{\text{total}})$ so
   purviews bounded below the current runner-up skip partition searches
   altogether, binary tabulated normalizers are cached per table, and losing

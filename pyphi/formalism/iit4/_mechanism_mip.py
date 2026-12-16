@@ -22,7 +22,7 @@ A pair with at most :data:`SEARCH_ABOVE_PARTITIONS`
 partitions has all of them tabulated, in the order of
 :func:`pyphi.partition.all_joint_partitions`, and every one evaluated. A
 larger pair is searched by :mod:`pyphi.formalism.iit4._few_targets_mip`
-for one or two targets, or :mod:`pyphi.formalism.iit4._separable_mip`
+for up to three targets, or :mod:`pyphi.formalism.iit4._separable_mip`
 in general. Where the search cannot decide, a pair with at most
 :data:`MAX_TABULATED_PARTITIONS` partitions is tabulated after all. If too
 many candidates survive in a larger binary search, a direct call may still
@@ -164,8 +164,8 @@ def applicable(
     component of ``mip_tie_resolution`` is a built-in strategy. A pair too
     large to tabulate also requires normalized φ first in
     ``mip_tie_resolution``. Exact search supports ten sources (mechanism
-    for effects, purview for causes) and sixteen targets. For one or
-    two targets a subset search supports up to sixteen sources.
+    for effects, purview for causes) and sixteen targets. For up to
+    three targets a subset search supports up to sixteen sources.
     Upper-bound search supports up to sixteen on each side.
     Anything else is left to the general search.
     """
@@ -890,8 +890,23 @@ def _searched(
             review_stop(first, lambda _: whole)
         if _kernels.first_reducible(np.maximum(first, 0.0)) is not None:
             return shared, first, lambda _: whole, n_mechanism == 1, lambda: (), None
-    if _few_targets_mip.supports(direction, values.n_sources, values.n_targets):
-        subset = _few_targets_mip.candidates(values, direction, tolerance)
+    cutoff_ratio: float | None = None
+    if phi_cutoff is not None:
+        k_max = values.n_targets * (
+            values.n_sources
+            if values.source_sizes is None
+            else math.fsum(math.log2(size) for size in values.source_sizes)
+        )
+        pad = max((10.0 + k_max) * tolerance, 1e-9) * max(1.0, abs(phi_cutoff))
+        if phi_cutoff > pad:
+            cutoff_ratio = (phi_cutoff - pad) / k_max
+    # For three targets the general search is cheaper below ten sources.
+    if _few_targets_mip.supports(direction, values.n_sources, values.n_targets) and (
+        values.n_targets < 3 or values.n_sources >= _separable_mip.MAX_SOURCES
+    ):
+        subset = _few_targets_mip.candidates(
+            values, direction, tolerance, cutoff_ratio=cutoff_ratio
+        )
         if subset is None:
             return None
         return _score_rows(
@@ -903,12 +918,6 @@ def _searched(
             last=_separable_mip.last_partition(n_mechanism, n_purview),
         )
     search = _separable_mip.Search(values, direction, n_mechanism, n_purview, tolerance)
-    cutoff_ratio: float | None = None
-    if phi_cutoff is not None:
-        k_max = search.total_weight
-        pad = max((10.0 + k_max) * tolerance, 1e-9) * max(1.0, abs(phi_cutoff))
-        if phi_cutoff > pad:
-            cutoff_ratio = (phi_cutoff - pad) / k_max
     return _score_separable(search, shortcircuit, cutoff_ratio, review_stop)
 
 

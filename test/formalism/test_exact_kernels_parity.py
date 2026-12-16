@@ -781,7 +781,7 @@ def test_ten_unit_search_keeps_the_exact_margin(monkeypatch, direction):
     [
         (d, s, t)
         for d in Direction.both()
-        for s, t in [(2, 11), (2, 16), (11, 2), (16, 2)]
+        for s, t in [(2, 11), (2, 16), (11, 2), (16, 2), (11, 3)]
     ]
     + [(Direction.EFFECT, 16, 1)],
 )
@@ -816,7 +816,7 @@ def test_asymmetric_exact_search_preserves_winner_and_margin(
     cause = direction == Direction.CAUSE
     mechanism, purview = (targets, sources) if cause else (sources, targets)
     with IIT_4_CONFIG, config.override(parallel=False, precision=13):
-        unsupported = (3, n) if cause else (n, 3)
+        unsupported = (4, n) if cause else (n, 4)
         assert not _mechanism_mip._may_search(direction, *unsupported)
         assert not _mechanism_mip._may_search(direction, 17, 2)
         assert not _mechanism_mip._may_search(direction, 2, 17)
@@ -827,7 +827,7 @@ def test_asymmetric_exact_search_preserves_winner_and_margin(
 
     # Cutting only weak links wins. Cutting one extra strong link dilutes
     # its penalty over k + 1 links, closer than swapping one link.
-    k = 1 if t == 1 else n
+    k = 1 if t == 1 else sum(i % 2 != j % 2 for i in sources for j in targets)
     selectivity = 0.875**t
     if cause:
         selectivity /= np.prod(responses, axis=0).sum()
@@ -843,7 +843,66 @@ def test_asymmetric_exact_search_preserves_winner_and_margin(
     assert winner.phi == mip.phi
 
 
-@pytest.mark.parametrize("targets", [2, 4])
+@pytest.mark.parametrize("direction", Direction.both())
+def test_three_target_prefixes_match_all_cuts(monkeypatch, direction):
+    """Check pruning across batches, including two winners with a shared prefix."""
+    monkeypatch.setattr(_few_targets_mip, "_BATCH_BITS", 2)
+    effect = direction == Direction.EFFECT
+    m, z = (4, 3) if effect else (3, 4)
+    table = _mechanism_mip.joint_partition_table(m, z)
+    masks = table.mechanism_of if effect else table.purview_of
+    # A target keeps a source block, its complement or neither.
+    two_blocks = [any(set(row) <= {0, a, 15 ^ a} for a in range(8)) for row in masks]
+    rng = np.random.default_rng(SEED)
+    for i in range(8):
+        costs = rng.integers(-4, 9, size=(3, 16)).astype(float)
+        if i == 0:
+            costs[:2] = 1
+            costs[:2, 0] = 0
+            costs[2] = 0
+        if effect:
+            costs[:, -1] = np.inf
+        totals = costs[np.arange(3), masks].sum(axis=1)
+        best = _few_targets_mip._cheapest(costs, effect)
+        assert not np.array_equal(best[0], best[1])
+        np.testing.assert_array_equal(
+            np.sort(costs[np.arange(3), best].sum(axis=1)), np.sort(totals)[:2]
+        )
+        found = _few_targets_mip._collect(costs, effect)
+        assert sorted(found) == sorted(map(tuple, masks[totals <= 0]))
+
+        trial = _few_targets_mip._two_block_trial(costs, direction)[0]
+        assert np.any(np.all(masks == trial, axis=1))
+        assert costs[np.arange(3), trial].sum() == min(totals[two_blocks])
+
+
+@pytest.mark.parametrize("direction", Direction.both())
+def test_three_target_cutoff_uses_a_legal_trial(direction, monkeypatch):
+    """Only a legal cut can discard a losing purview."""
+    n = 10
+    shape = (n, 3) if direction == Direction.EFFECT else (3, n)
+    # A full block alone has no loss. Every legal cut loses exactly
+    # one bit per severed link, with selectivity 1/2.
+    weights = _kernels.binary_source_weights(n)
+    factors = np.tile(np.exp2(-weights), (3, 1))
+    values = _kernels.MechanismFactors(factors, 0.5, 1.0, None)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("A cutoff should never require every source partition")
+
+    with IIT_4_CONFIG, config.override(precision=13):
+        monkeypatch.setattr(_separable_mip, "_set_partitions", unexpected)
+        monkeypatch.setattr(_separable_mip, "MAX_COLLECTED", 1)
+        # Every normalized score is 0.5, giving an upper bound of 15.
+        with pytest.raises(_separable_mip.BelowCutoff):
+            _mechanism_mip._searched(values, direction, *shape, False, phi_cutoff=16)
+        # Below that bound even a trial with every target preferring
+        # the full source set must continue on to collect ties.
+        with pytest.raises(_separable_mip.TooManyPartitions):
+            _mechanism_mip._searched(values, direction, *shape, False, phi_cutoff=14)
+
+
+@pytest.mark.parametrize("targets", [2, 3, 4])
 def test_shortcircuit_at_complete_cut_needs_no_search(targets, monkeypatch):
     def unexpected_search(*args, **kwargs):
         pytest.fail("The complete cut already stops the sweep")
@@ -1047,6 +1106,8 @@ def test_search_gives_up_rather_than_gather_too_many(monkeypatch):
     search = _search(Direction.EFFECT, 3, 3, SEED)
     with pytest.raises(_separable_mip.TooManyPartitions):
         search.collect(0.0, 1e9)
+    with pytest.raises(_separable_mip.TooManyPartitions):
+        _few_targets_mip.candidates(search.values, Direction.EFFECT, 1e9)
 
 
 def _crowded(monkeypatch):

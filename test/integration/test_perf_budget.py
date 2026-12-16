@@ -255,6 +255,36 @@ def test_dense_cause_budget():
         np.testing.assert_array_equal(fwd.ravel(), expected)
 
 
+def test_three_target_budget():
+    """Keep the minimum and all eight runners-up among 4,423,976,379 cuts."""
+    from pyphi import Direction
+    from pyphi.formalism.iit4 import _few_targets_mip
+    from pyphi.formalism.iit4 import _kernels
+
+    # At all ON, each target needs every input of the same parity.
+    # Losing a required input halves that target's likelihood.
+    even, odd = 0x5555, 0xAAAA
+    required = np.array([even, odd, even])
+    lost = np.bitwise_count(required[:, None] & ~np.arange(1 << 16))
+    values = _kernels.MechanismFactors(np.exp2(-lost.astype(float)), 1.0, 1.0, None)
+
+    def compute():
+        return _few_targets_mip.candidates(values, Direction.EFFECT, 1e-13)
+
+    with config.override(**presets.iit4_2026, parallel=False, precision=13):
+        result = _timed(30.6, compute)
+
+    # The unique optimum cuts 24 unused links. Dropping one odd input
+    # raises the normalized loss to 1/25. Two losses cost at least 2/48.
+    expected = {(even, odd, even)}
+    expected.update((even, odd ^ (1 << i), even) for i in range(1, 16, 2))
+    assert result is not None and result.complete
+    assert set(map(tuple, result.shared.tolist())) == expected
+    scores = values.signed_phi(result.shared)
+    assert scores is not None
+    np.testing.assert_array_equal(np.sort(scores), [0] + [1] * 8)
+
+
 def test_relation_queries_budget():
     """Every subset shares one atom and contributes exactly one bit."""
     from pyphi.models.ces import CauseEffectStructure
