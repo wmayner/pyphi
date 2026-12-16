@@ -337,13 +337,13 @@ class RepertoireIrreducibilityAnalysis(
         """The gap in (clamped) normalized φ between this MIP and the best
         competing mechanism partition.
 
-        Zero when a competitor ties exactly, even when a later criterion
-        of ``mip_tie_resolution`` then decides the selection (IIT 3.0
-        breaks φ ties lexicographically); :attr:`partition_ties` lists only
-        the partitions that the whole cascade leaves tied. ``None`` when
-        there was no competitor or the partition sweep stopped early on a
-        reducible partition. Set ``shortcircuit_sia=False`` to evaluate every
-        partition and obtain an exact margin even when φ = 0. Excluded
+        Zero when a competitor's normalized φ is at or below the
+        selected value. A later rule can select a partition slightly
+        above the minimum within tolerance. :attr:`partition_ties`
+        lists only the partitions that the whole cascade leaves tied.
+        ``None`` when there is no competitor or the sweep stops early.
+        Set ``shortcircuit_sia=False`` to disable the early stop. Near
+        zero, this can change which partition wins. Excluded
         from equality and hashing.
         """
         return self._partition_margin

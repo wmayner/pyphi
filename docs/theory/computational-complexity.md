@@ -171,15 +171,23 @@ the whole system at each, with no inner mechanism loop.
 
 The intrinsic-information term of $\varphi_s$ (Mayner, Marshall & Tononi,
 2026, Eq. 23) is evaluated once, at the already-selected minimum-information
-partition, an $O(1)$ step that does not change the number of
-partitions swept; {attr}`~pyphi.conf.formalism.IITConfig.shortcircuit_sia` is a constant-factor pre-check that returns
-early when the system has no cause or effect.
+partition. This $O(1)$ step leaves the number of partitions searched
+unchanged. With {attr}`~pyphi.conf.formalism.IITConfig.shortcircuit_sia`
+enabled, a system with no specified cause or effect can return before the
+sweep. A raw $\varphi$ within tolerance of zero can also end a system or
+mechanism partition sweep. Which cuts remain available to resolve a
+normalized tie can affect the reported value. See {ref}`tie-early-stop`.
 
-The published φ *upper bounds* — as opposed to the counts — are also codified,
-with citations, in {mod}`pyphi.formalism.iit4.bounds`: distinction φ is at most
-$|M|\,|Z|$ (Theorem 1), system $\varphi_s$ at most $n(n-1)$ (Table 2), the sum of
-distinction φ grows as $\approx \tfrac{n^2}{2}2^n$ (Eq. 6), and the sum of relation
-φ grows hyper-exponentially, $O(n^2\,2^{\,2^n})$ (Zaeemzadeh & Tononi, 2024).
+For binary units with conditionally independent outputs,
+{mod}`pyphi.formalism.iit4.bounds` implements upper bounds from
+Zaeemzadeh & Tononi (2024). Distinction φ is at most $|M|\,|Z|$
+(Theorem 1) and system $\varphi_s$ is at most $n(n-1)$ for a partition
+that preserves self-connections (Table 2). The general bound on the sum
+of distinction φ is $n^2 2^{n-1}$ (Eq. 6). The bound on the sum of
+relation φ is $O(n^2\,2^{\,2^n})$. The tighter `BY_ORDER` and `JOINT`
+bounds require exact minimization of normalized effect loss. A numerical
+tie can favor a different cut.
+
 Alongside these worst-case, size-based ceilings, the same module provides
 *measured* certificates: given a computed distinction set,
 {func}`~pyphi.formalism.iit4.bounds.sum_phi_relations_measured_bound` evaluates the paper's linear-program maximum
@@ -557,21 +565,21 @@ much of the worst case the substrate actually forced.
 
 ## Reducing the cost
 
-Several options change how much of the search PyPhi actually performs. They fall
-into three kinds, and the distinction matters for how a result should be read:
+Several options change how much of the search PyPhi performs.
 
 - **Exact reformulations** compute the same answer with less work.
+- **Early exits** skip part of a search. Check which comparisons and
+  diagnostics depend on the skipped candidates.
 - **Approximations** trade exactness for speed and return a bound or an estimate.
-- **Formalism choices** change *which* quantity is computed. Their costs are not
-  comparable as speedups — a different scheme is a different definition, not a
-  faster route to the same number.
+- **Formalism choices** change *which* quantity is computed. Comparing
+  runtimes across schemes can mean comparing different definitions.
 
 | Option | Setting | Kind | Effect on cost |
 |---|---|---|---|
 | `relation_computation` | `ANALYTICAL` (default); set `CONCRETE` to enumerate | exact reformulation (yields the count and summed φ, not individual relations) | removes the $2^D$ relation enumeration; the CES then scales like its distinctions alone |
 | `mechanism_partition_scheme` | `JOINT_PARTITION_ALL` (default) / `WEDGE_TRIPARTITION` / `JOINT_BIPARTITION` | formalism choice | per-(mechanism, purview) partition count Bell-weighted $> 2^{m-1}3^p > 2^{m+p-1}$; the default is nonetheless the fastest, because only it is searched from tables |
 | `prune` (grain search) | `"certified"` (default); `"off"` evaluates everything | exact reformulation (identical complexes, ties, and verdicts; skipped candidates report their ii ceiling) | skips candidate partition sweeps certified below an overlapping accepted complex by the requirement; saves most when mapped variants dominate the candidate set; when unit-derivation evaluations dominate, the cost is unchanged |
-| {attr}`~pyphi.conf.formalism.IITConfig.shortcircuit_sia` | `True` | exact early-exit | returns before the sweep when a system has no cause or effect; constant factor |
+| {attr}`~pyphi.conf.formalism.IITConfig.shortcircuit_sia` | `True` | early exit | skips the sweep if a system has no cause or effect and can stop system and mechanism sweeps at a raw φ within tolerance of zero (see {ref}`tie-early-stop`) |
 | `shortcircuit_distinctions` | `True` | exact early-exit | skips a distinction's remaining search for its maximally irreducible cause and effect (MICE) once one direction is found reducible; on reducible mechanisms this saves an entire purview sweep |
 | `parallel` | `False` → `True` | exact | constant factor set by the number of cores |
 | `mip_search` (4.0) | `"EXACT"` → `"UPPER_BOUND"` | approximation (upper bound on the minimum partition score before the cap at fixed $s^*$) | replaces exhaustive partition sweeps with sensitivity-guided local search / 2-block Dinkelbach + factored $s^*$ elimination past $2^{24}$ states; reaches 18u dense and 64–200+ sparse units |

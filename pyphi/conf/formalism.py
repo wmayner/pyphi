@@ -170,21 +170,22 @@ class IITConfig:
     which is faster but misses concepts a partition creates. Default
     ``False``."""
     shortcircuit_sia: bool = True
-    """When ``True`` (default), IIT 4.0 analyses stop early on detected
-    reducibility: a system whose specified state has no cause or no effect
-    returns a null result without a partition search, and the system- and
-    mechanism-level partition sweeps stop at the first partition with zero
-    integrated information. Computed φ values are unchanged; early stops
-    leave the selection margins undefined, since the remaining partitions
-    were never evaluated. For the same reason the partition reported for a
-    system with φₛ = 0 is then only a witness of reducibility, the first
-    partition found with zero integrated information, and the result's
-    ``signed_phi`` and ``signed_normalized_phi`` are that witness's values,
-    not minima over all partitions; they can differ between unit orderings
-    of the same system. When ``False``, every partition is evaluated, the
-    margins are exact, and the reported partition and its signed values are
-    the ones ``sia_tie_resolution`` selects among all partitions. Does not
-    affect IIT 3.0's own early exits."""
+    """When ``True`` (default), an IIT 4.0 system with no specified cause
+    or effect can return a null result before the partition search.
+    System and mechanism partition sweeps can stop at the first raw φ
+    that counts as zero at the configured precision.
+
+    Tie resolution uses the partitions seen up to the stop. The default
+    rules compare normalized φ before preferring larger raw φ. A partition
+    that ties a zero score after normalization can therefore win with
+    positive raw φ. Near zero, the result can depend on unit order and on
+    whether the sweep stops early. A truncated sweep has no partition
+    margin. Signed values refer to the selected partition, which can
+    differ from the one that stopped the sweep.
+
+    Set ``False`` to disable these early stops. The configured tolerance
+    still applies to ties. See :doc:`/howto/tie-breaking`. This option
+    does not affect IIT 3.0's own early exits."""
     shortcircuit_distinctions: bool = True
     """When ``True`` (default), evaluating a distinction stops early on
     detected reducibility: if the effect direction has no candidate
@@ -235,18 +236,15 @@ class IITConfig:
     "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")`` keeps the
     partitions with the smallest normalized φ, then those with the smallest
     normalized φ before the positive-part clamp ``|·|⁺``, then the largest raw
-    φ, then the first in lexicographic order, so one minimum partition is
-    always selected; a ``partition_margin`` of zero on the result records
-    that it was tied. ``"SIGNED_NORMALIZED_PHI"`` separates only partitions
-    whose clamped normalized φ is zero: among partitions with positive
-    normalized φ the clamped and unclamped values are equal, so the
-    selection for a system with φₛ > 0 is the same with or without it. For
-    a system with φₛ = 0 it selects the partition whose unclamped
-    normalized φ is most negative, which makes ``signed_phi`` and
-    ``signed_normalized_phi`` independent of the order of the units when
-    every partition is evaluated (``shortcircuit_sia=False``). The
-    ``iit3`` preset uses ``("PHI", "PARTITION_LEX")``. See
-    :doc:`/howto/tie-breaking`."""
+    φ, then the first in lexicographic order. All three numerical
+    comparisons use the configured precision. The signed comparison
+    distinguishes losses that the positive-part clamp maps to zero.
+    A positive normalized loss within tolerance can also survive both
+    comparisons and win on raw φ. Even in a full search an exact tie
+    on signed normalized φ between two negative losses can leave the
+    choice to unit order. Then ``signed_phi`` can differ if the cuts
+    have different weights. The ``iit3`` preset uses
+    ``("PHI", "PARTITION_LEX")``. See :doc:`/howto/tie-breaking`."""
 
     __repr__ = yaml_repr
 

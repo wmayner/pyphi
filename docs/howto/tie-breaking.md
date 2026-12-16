@@ -31,7 +31,9 @@ purviews can support different relations and so give different $\Phi$. The
 sections below describe how each kind of tie is resolved.
 
 ```{note}
-In contrast to the examples often used in the literature, realistic systems are often noisy and lack exact symmetry, so ties are less important in empirical practice.
+Even a noisy, asymmetric substrate can have numerical ties. Near zero,
+check whether the result depends on the partition search stopping early.
+See {ref}`tie-early-stop`.
 ```
 
 For treatments of ties in the formalism, see Krohn & Ostwald (2017), Moon
@@ -68,16 +70,23 @@ iit = pyphi.config.formalism.iit
 Each value is a **strategy**: either a single strategy name (a string) or a
 list of names forming a *cascade*. A cascade is applied left to right — the
 first strategy narrows the field, the next breaks any remaining ties among the
-survivors, and so on. The default for `sia_tie_resolution`, for example,
-prefers the smallest normalized $\varphi$, then the smallest signed normalized
-$\varphi$ (keeping `signed_phi` permutation-invariant when `shortcircuit_sia`
-is disabled), then the largest raw $\varphi$ (the rule IIT 4.0 states after its
-Eq. 23), then a lexicographic ordering of the partition as a final deterministic
-tiebreak:
+survivors, and so on. At each numerical step, candidates must tie the
+best remaining value. A chain of pairwise ties does not suffice. The
+default for `sia_tie_resolution` prefers the
+smallest normalized $\varphi$, then the smallest signed normalized
+$\varphi$, then the largest raw $\varphi$ (the rule IIT 4.0 states after
+Eq. 23). All three comparisons use the configured precision. The final
+step chooses the lexicographically first remaining partition.
 
 ```{code-cell} python
 pyphi.config.formalism.iit.sia_tie_resolution
 ```
+
+Even with every partition considered, `signed_phi` can depend on unit
+order. For example, two cuts of weights two and four can have the same
+negative `signed_normalized_phi`. Both have clamped $\varphi_s=0$, so
+the order of the units can decide the tie. The second cut's `signed_phi`
+is twice the first's.
 
 ## Available strategies
 
@@ -94,7 +103,7 @@ largest; for the two options that select the maximum, the reverse holds.
 | `PHI` | raw $\varphi$ |
 | `NEGATIVE_PHI` | raw $\varphi$ with its sign reversed |
 | `NORMALIZED_PHI` | $\varphi$ normalized by the number of cut connections |
-| `SIGNED_NORMALIZED_PHI` | unclamped (signed) normalized $\varphi$, preserving tie symmetry when $\varphi_s = 0$ |
+| `SIGNED_NORMALIZED_PHI` | normalized $\varphi$ before the positive-part clamp |
 | `NEGATIVE_NORMALIZED_PHI` | normalized $\varphi$ with its sign reversed |
 | `PURVIEW_SIZE` | number of units in the purview |
 | `NEGATIVE_PURVIEW_SIZE` | number of units in the purview, with its sign reversed |
@@ -282,13 +291,12 @@ even if the block raises.
 
 ## Selection margins: how close was the call?
 
-A tie is the limiting case of a more general question: *by how much* did the
-winning candidate win? Every selection that can tie also reports its
-**margin** — the gap between the winner and the best competitor, in the units
-of the selection's own comparison key. A margin of zero is an exact tie; a
-small margin means the analysis is near a boundary where a different
-candidate would win, so the reported objects are sensitive to small changes
-in the substrate.
+The **margin** measures how far the selected candidate is from its best
+competitor in the units of the selection's comparison key. A small
+positive margin can still count as a tie at the configured precision.
+A partition margin of zero means a competitor's clamped normalized
+score was equal to or lower than the selected one. This can happen when
+a later rule favors the cut with a slightly higher normalized score.
 
 At the system level, the SIA reports the margin of the system-partition
 selection (in normalized $\varphi$) and of the specified cause and effect
@@ -334,20 +342,90 @@ Margins also appear in `explain()` findings and, at `FULL` repr verbosity
 ]
 ```
 
-One caveat: when a partition sweep stops early because it detected
-reducibility ($\varphi_s = 0$), no exact margin exists and `partition_margin`
-is `None`. Setting `shortcircuit_sia=False` evaluates every partition, which
-makes margins exact everywhere (at the cost of exhaustive evaluation on
-reducible systems) without changing any computed $\varphi$ value. The same
-applies at the mechanism level: when `shortcircuit_distinctions` (on by
-default) detects that a distinction is reducible, the remaining MICE search is
-skipped, so the skipped direction carries no margins or ties and reports the
-`OTHER_DIRECTION_REDUCIBLE` reason instead. Set it to `False` to evaluate both
-directions in full.
+A truncated partition sweep has no `partition_margin` (the value is
+`None`). The same holds if there is no competitor. At the mechanism
+level, `shortcircuit_distinctions` (on by default) can skip the remaining
+search for a maximally irreducible cause or effect when the other
+direction is reducible. The skipped direction carries no margins or
+ties and reports `OTHER_DIRECTION_REDUCIBLE`. Set this option to
+`False` to request both directions. The early stop within each
+partition sweep is controlled separately.
 
 To move from margins in value units to distances in *parameter* units — how
 far a connection weight can move before a selection switches — see
 {doc}`Explore substrate parameter landscapes <landscape>`.
+
+(tie-early-stop)=
+## When a cut counts as zero
+
+With the default IIT 4.0 settings, PyPhi can stop a system or mechanism
+partition search as soon as a cut's raw $\varphi$ after clamping is within
+tolerance of zero. It then resolves ties among the cuts seen so far. A
+different cut can win because the first comparison uses *normalized*
+$\varphi$. For example, if the tolerance is $10^{-13}$, a cut with raw
+loss $1.5\times10^{-13}$ and weight two has normalized loss
+$7.5\times10^{-14}$. Against a single cut with zero signed loss, it
+ties on both normalized comparisons and wins on raw loss.
+
+This can change which systems qualify as complexes and which distinctions
+and relations enter a structure. Even reordering units can change which
+cuts the search sees before the stop. Try the following three-unit
+substrate. The rows give ON probabilities in little-endian order.
+
+```{code-cell} python
+import numpy as np
+
+a, b, e = 0.25, 0.875, 3 * 2.0**-44
+tpm = np.array(
+    [
+        [a, a, a],
+        [a + e, a, a],
+        [a, a, a + 4 * e],
+        [a + e, a, b],
+        [a + 4 * e, a, a],
+        [a + 5 * e, b, a],
+        [b, a, a + 4 * e],
+        [b + e, b, b],
+    ]
+)
+with pyphi.config.override(**pyphi.iit4_2026, precision=13, parallel=False):
+    substrate = pyphi.Substrate(tpm)
+    for stop in (True, False):
+        with pyphi.config.override(shortcircuit_sia=stop):
+            result = pyphi.analyze(substrate, (0, 0, 0), compute="sia")
+            print(stop, result.phi, result.partition_margin)
+```
+
+At precision 13 the early stop gives $\varphi_s=0$ with no partition
+margin. With the early stop disabled, the winning cut has
+$\varphi_s\approx 1.46\times10^{-13}$ and a zero margin. The full search
+still uses the configured tolerance. At precision 14 the positive cut no
+longer ties the zero cut and both searches give zero.
+
+For results near the threshold, compare both settings of `shortcircuit_sia`
+and check sensitivity to `precision`. Keep the preset fixed as in this
+example. Passing `formalism=` directly to `analyze` reapplies the preset,
+including its early-stop setting. For mechanism searches,
+`shortcircuit_distinctions` separately controls whether to skip a direction
+after the other has ruled out the distinction.
+
+In the same example, swap the first two units, reordering both inputs
+and outputs. At precision 13 both searches give the same positive
+$\varphi_s$. The structure of the three units still changes. With early
+stopping it has 6 distinctions and 43 relations. Without it there are
+7 distinctions and 102 relations.
+
+```{code-cell} python
+# Swap the A and B bits in each row index, then swap the output columns.
+swapped = tpm[[0, 2, 1, 3, 4, 6, 5, 7]][:, [1, 0, 2]]
+with pyphi.config.override(**pyphi.iit4_2026, precision=13, parallel=False):
+    substrate = pyphi.Substrate(swapped)
+    for stop in (True, False):
+        with pyphi.config.override(shortcircuit_sia=stop):
+            result = pyphi.analyze(substrate, (0, 0, 0))
+            count = result.relations.num_relations()
+            print(stop, result.phi, len(result.distinctions), count)
+```
 
 ## Interaction with precision and presets
 
@@ -356,19 +434,13 @@ $10^{-\text{precision}}$, relatively or absolutely, where `precision` is
 `numerics.precision` (13 by default). Coarser precision produces more ties;
 finer precision produces fewer.
 
-Because the rules choose differently at a tie, reported values can change
-abruptly there. When two system partitions tie on normalized $\varphi$, the
-one with the larger raw $\varphi$ wins; when one of them is lower by any
-amount, it wins instead, even if the other has twice its raw $\varphi$. So
-$\varphi_s$ can change by a large factor under an arbitrarily small change to
-the substrate. A system within the tolerance of such a point gets the tie
-value. A difference smaller than about $10^{-16}$ relative is below the
-spacing of double-precision numbers, so the computed values usually cannot
-separate it, whatever the setting of `precision`. When
-a selection is decided by a tie, `tied_selections` lists it and
-`effectively_tied` is true (see the section on selection margins above). The EMD distance measure used by the IIT 3.0 formalism is particularly
-prone to $\varphi$ ties across purviews and, because of its numerical optimizer,
-runs at a lower default precision than the intrinsic-difference measures.
+When a small change to the substrate takes a pair of cuts outside the
+tolerance, the partition with lower normalized $\varphi$ can win even
+if the other has twice its raw $\varphi$. This can change $\varphi_s$
+abruptly. Finer precision cannot recover differences already lost to
+floating-point rounding. Check `tied_selections` and `effectively_tied`
+when margins are available. The EMD distance measure used by IIT 3.0
+runs at a lower default precision because of its numerical optimizer.
 
 The presets for earlier versions of IIT (see {doc}`earlier-versions`) set
 tie-resolution options to match their respective papers. Applying the `iit3` preset, for instance, switches

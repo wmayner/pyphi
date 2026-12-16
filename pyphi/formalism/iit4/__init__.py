@@ -236,31 +236,26 @@ class SystemIrreducibilityAnalysis(
     ``signed_phi``. ``normalized_phi`` and ``signed_normalized_phi``
     follow the same pattern.
 
-    ``partition_margin`` is the gap in (clamped) normalized φ between the
-    MIP and the best competing partition, computed at selection (before
-    the intrinsic-information requirement is applied); it is zero when
-    a competitor ties and ``None`` when there was no competitor or the
-    partition sweep stopped early on a reducible partition (in which case
-    no exact margin exists). Set ``shortcircuit_sia=False`` to evaluate
-    every partition and obtain an exact margin even when φ_s = 0.
+    ``partition_margin`` measures the gap to the best competing partition
+    in clamped normalized φ before the intrinsic-information requirement.
+    The margin is zero if the competitor scores as low as or lower than
+    the selected partition. It is ``None`` when there is no competitor or
+    the sweep stops early.
 
     Notes
     -----
-    For a system with φ_s > 0 the clamped and the raw values coincide at the
-    selected partition, so ``signed_phi`` and ``signed_normalized_phi``
-    are as well defined as ``phi`` itself.
+    With ``shortcircuit_sia=True`` (the default), the partition sweep can
+    stop at a raw φ that counts as zero. Tie resolution still applies to
+    the partitions seen so far. The selected partition can differ from
+    the one that stopped the sweep. Its signed values can depend on the
+    order of the units. Even the clamped φₛ can change if partitions tie
+    within tolerance on normalized φ but differ on raw φ.
 
-    For a system with φ_s = 0 they are well defined only when every
-    partition is evaluated (``shortcircuit_sia=False``). The selected
-    partition is then the one ``sia_tie_resolution`` picks among all
-    partitions whose clamped normalized φ is zero; under the default, the
-    partition with the most negative ``signed_normalized_phi``, which does
-    not depend on the order of the units. With ``shortcircuit_sia=True``
-    (the default) the sweep stops at the first partition with φ = 0, so
-    ``partition`` is a witness of reducibility and ``signed_phi`` and
-    ``signed_normalized_phi`` are that witness's values. They are not
-    minima over partitions, and a different unit order or partition order
-    can produce a different witness with different signed values.
+    Set ``shortcircuit_sia=False`` to disable the early stop. The exact
+    search then resolves ties over the full set of candidate partitions.
+    Even there, cuts of different weights can tie exactly on negative
+    signed normalized φ. Unit order can then determine which value of
+    ``signed_phi`` is reported. See :doc:`/howto/tie-breaking`.
     """
 
     phi: float | DistanceResult
@@ -378,7 +373,8 @@ class SystemIrreducibilityAnalysis(
         """The selections whose margin is within ``config.numerics.precision``
         of zero — a subset of ``("partition", "cause_state", "effect_state")``.
 
-        Empty when every selection has a clear winner. See also the
+        A missing margin does not count as a tie. An empty tuple can
+        therefore mean that some selections were never checked. See the
         per-direction :attr:`StateSpecification.state_margin` on
         ``system_state`` and :attr:`partition_margin`.
         """
