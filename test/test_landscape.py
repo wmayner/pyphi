@@ -343,7 +343,7 @@ def test_section_rows_match_direct_analysis_under_other_formalisms(
             assert row["effect_state"] == tuple(sia.system_state.effect.state)
 
 
-# --- Every partition is evaluated, so signed values are well defined --------
+# --- Signed scores on the reducible part of the Fig. 1A axis ----------------
 
 # On the Fig. 1A axis at θ = 0.9 the system is reducible. The minimum over all
 # 22 system partitions of the normalized integration before the clamp is
@@ -392,7 +392,7 @@ def test_signed_values_ignore_the_ambient_early_stop(axis, formalism, shortcircu
     assert perturbation.derivative == pytest.approx(-0.000402574, abs=1e-6)
 
 
-def test_signed_values_do_not_depend_on_unit_order():
+def test_fig1a_plateau_score_and_derivative_agree_across_unit_orders():
     values, derivatives = [], []
     with pyphi.config.override(**pyphi.iit4_2026):
         for order in itertools.permutations(range(3)):
