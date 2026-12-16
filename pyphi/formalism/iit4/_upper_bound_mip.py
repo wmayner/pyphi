@@ -175,10 +175,10 @@ def estimate_factored_spec_entries(
 
     Apply the same greedy rule as :func:`factored_system_intrinsic_specification`
     to the substrate's parent scopes restricted to ``indices``, without
-    allocating factor arrays. Each step eliminates the variable whose
-    product has the fewest entries. Return the total table entries, or
-    ``None`` if this order exceeds the per-table limit or the configuration
-    does not support factored specification.
+    allocating factor arrays. This includes the one-step lookahead if
+    the smallest-product order fails. Return the total table entries, or
+    ``None`` if no order is found within the per-table limit or the
+    configuration does not support factored specification.
     """
     from pyphi.measures.distribution import composite_measures
     from pyphi.measures.distribution import state_aware_measures

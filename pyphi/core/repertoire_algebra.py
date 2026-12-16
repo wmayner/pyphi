@@ -1484,11 +1484,12 @@ def _elimination_order_with_cost(
     max_entries: int,
     *,
     eliminate: frozenset[Any] | None = None,
+    _retry: bool = False,
 ) -> tuple[list[Any], int] | None:
-    """Greedily eliminate the smallest product and count total table entries.
+    """Find a bounded elimination order and count total table entries.
 
-    Returns ``(order, total_entries)``, or ``None`` if any intermediate or final
-    product exceeds ``max_entries``.
+    Return ``None`` if neither the smallest-product order nor the optional
+    retry for a full contraction fits the per-table limit.
     """
 
     binary = all(k == 2 for k in sizes.values())
@@ -1530,21 +1531,58 @@ def _elimination_order_with_cost(
     # Sorted insertion breaks equal costs by unit index, including after an
     # update. Only the other variables of the new factor change neighbors.
     costs = {v: entries(neighbors[v]) for v in sorted(neighbors)}
+
+    def retry_choice() -> Any:
+        """Minimize the peak over the next two steps, then new edges."""
+        ranked = sorted(costs, key=costs.__getitem__)
+        over = max_entries + 1
+
+        def key(v: Any) -> tuple[int, int, int]:
+            if costs[v] > max_entries:
+                return over, 0, 0
+            # Only neighbors change cost. Start with the cheapest unaffected
+            # variable, then try each affected one with its updated scope.
+            bag = neighbors[v]
+            second = next((costs[w] for w in ranked if w not in bag), over)
+            fill = 0
+            for w in bag - {v}:
+                new = bag - neighbors[w]
+                fill += sizes[w] * sum(sizes[x] for x in new)
+                scope = (neighbors[w] | new) - {v}
+                second = min(second, entries(scope))
+            return max(costs[v], second), fill, second
+
+        return min(costs, key=key)
+
+    added_edges = False
     order: list[Any] = []
     while costs:
-        variable = min(costs, key=costs.__getitem__)
+        if _retry and len(costs) > 1:
+            variable = retry_choice()
+        else:
+            variable = min(costs, key=costs.__getitem__)
         cost = costs.pop(variable)
         if cost > max_entries:
-            return None
+            # Keep split and sweep fallbacks for open axes. Without new
+            # edges the remaining graph is induced, so every order must
+            # exceed the limit on its first remaining variable.
+            if _retry or final or not added_edges:
+                return None
+            return _elimination_order_with_cost(
+                scopes, sizes, max_entries, eliminate=eliminate, _retry=True
+            )
         total_entries += cost
         order.append(variable)
         merged = neighbors.pop(variable)
         merged.remove(variable)
         for v in merged:
             if v in neighbors:
-                neighbors[v].remove(variable)
-                neighbors[v].update(merged)
-                costs[v] = entries(neighbors[v])
+                scope = neighbors[v]
+                scope.remove(variable)
+                before = len(scope)
+                scope.update(merged)
+                added_edges = added_edges or len(scope) > before
+                costs[v] = entries(scope)
     return order, total_entries
 
 
@@ -1574,15 +1612,18 @@ def _elimination_order(
     -------
     list or None
         The mechanism variables in elimination order, or ``None`` if the
-        order found forms a product of more than ``max_entries`` entries.
+        planner finds no order within the limit.
 
     Notes
     -----
     At each step, sum out the variable whose remaining factors form the
     smallest product by entry count. Break ties by lowest unit index.
-    This greedy choice can miss a feasible order. For example, on a cycle
-    with alphabet sizes (3, 2, 3, 4) it forms products of 18 and then 36
-    entries. Starting with the first variable keeps the peak at 24.
+    If a full contraction fails after introducing new edges, retry once.
+    Minimize the peak size over the next two eliminations. Break ties by
+    the total size of new pairwise tables, then the second product size
+    and finally unit index. On a cycle with alphabet sizes (3, 2, 3, 4)
+    this reduces the peak from 36 to 24 entries. Both orders are heuristic
+    and can miss a feasible solution.
     """
     result = _elimination_order_with_cost(
         scopes, sizes, max_entries, eliminate=eliminate

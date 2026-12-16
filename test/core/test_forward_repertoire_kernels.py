@@ -327,6 +327,50 @@ def test_elimination_order_tracks_fill_and_partial_product_cost():
     assert ra._elimination_order_with_cost(scopes, sizes, 71, eliminate=keep_all) is None
 
 
+def test_full_contraction_retries_a_mixed_cycle_with_a_smaller_peak():
+    """The cheapest first step later needs 36 entries. Another needs 24."""
+    a, b, c, d = (("m", i) for i in range(4))
+    scopes = [(a, b), (b, c), (c, d), (d, a)]
+    sizes = {a: 3, b: 2, c: 3, d: 4}
+    plan = ra._elimination_order_with_cost
+    assert plan(scopes, sizes, 36) == ([b, a, c, d], 18 + 36 + 12 + 4)
+    assert plan(scopes, sizes, 24) == ([a, d, c, b], 24 + 24 + 6 + 2)
+    assert ra.elimination_work_entries(scopes, sizes, 24) == 56
+    assert plan(scopes, sizes, 23) is None
+
+    arrays = [
+        np.arange(1, sizes[i] * sizes[j] + 1).reshape(sizes[i], sizes[j]) / 16
+        for i, j in scopes
+    ]
+    factors = list(zip(arrays, scopes, strict=True))
+    expected = np.einsum("ab,bc,cd,da->", *arrays) / math.prod(sizes.values())
+    actual = ra.contract_factor_mean(factors, sizes, max_entries=24)
+    assert actual == pytest.approx(expected, abs=1e-15, rel=0)
+    assert ra.contract_factor_mean(factors, sizes, max_entries=23) is None
+
+
+def test_full_contraction_looks_ahead_on_binary_inputs():
+    """Eliminating c first joins three leaves. A leaf adds only two edges."""
+    a, b, c, x, y, z = (("m", i) for i in range(6))
+    scopes = [(a, b), *itertools.product((a, b, c), (x, y, z))]
+    sizes = dict.fromkeys((a, b, c, x, y, z), 2)
+    assert ra._elimination_order_with_cost(scopes, sizes, 16) == (
+        [x, y, a, b, c, z],
+        16 + 16 + 16 + 8 + 4 + 2,
+    )
+
+
+def test_increasing_the_entry_limit_preserves_a_feasible_contraction():
+    """A larger cap can expose extra first steps that get stuck later."""
+    a, b, c, d, e, f = (("m", i) for i in range(6))
+    sizes = {a: 2, b: 3, c: 4, d: 4, e: 4, f: 4}
+    scopes = [(a, c, d), (d, e), (b, c), (a, f), (b, e, f)]
+    plan = ra._elimination_order_with_cost
+    assert plan(scopes, sizes, 95) is None
+    expected = ([f, c, d, e, b, a], 320)
+    assert plan(scopes, sizes, 96) == plan(scopes, sizes, 128) == expected
+
+
 def test_elimination_order_can_shrink_an_oversized_neighborhood():
     """Removing a leaf makes the middle variable fit the entry limit."""
     a, b, c = (("m", i) for i in range(3))
