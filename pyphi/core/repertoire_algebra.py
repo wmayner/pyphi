@@ -16,7 +16,6 @@ from __future__ import annotations
 import contextlib
 import functools
 import math
-import operator
 import weakref
 from collections.abc import Callable
 from collections.abc import Iterator
@@ -54,6 +53,7 @@ from pyphi.models import MaximallyIrreducibleEffect
 from pyphi.models import _null_ria
 from pyphi.models.state_specification import StateSpecification
 from pyphi.substrate import irreducible_purviews
+from pyphi.validate import state_index as _state_index
 
 # One ContentCache per memoized function name.
 _kernel_caches: dict[str, ContentCache] = {}
@@ -2304,15 +2304,6 @@ def unconstrained_forward_repertoire(
         return unconstrained_forward_effect_repertoire(cs, mechanism, purview)
     _validate.direction(direction)
     raise AssertionError("unreachable")
-
-
-def _state_index(value: Any) -> int:
-    """Treat a Boolean letter as 0 or 1, never as a NumPy index mask."""
-    if type(value) is int:
-        return value
-    if isinstance(value, np.bool_):
-        return int(value)
-    return operator.index(value)
 
 
 @_memoize

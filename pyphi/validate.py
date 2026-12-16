@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import operator
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -162,7 +163,60 @@ def is_substrate(substrate: object) -> None:
         )
 
 
-def node_states(state: Sequence[int], alphabet_sizes: Sequence[int]) -> None:
+def state_index(value: Any) -> int:
+    """Return the integer index of one state entry.
+
+    Parameters
+    ----------
+    value : int or bool
+        A positional index, including a NumPy integer or Boolean.
+
+    Returns
+    -------
+    int
+        The index as a Python integer. Boolean values denote positions
+        zero and one so they cannot be interpreted as NumPy masks.
+
+    Raises
+    ------
+    TypeError
+        If the entry is neither a Boolean nor an integer index.
+    """
+    if type(value) is int:
+        return value
+    if isinstance(value, np.bool_):
+        return int(value)
+    return operator.index(value)
+
+
+def state_indices(state: Sequence[int]) -> tuple[int, ...]:
+    """Return a tuple of Python integer positions, preserving native tuples.
+
+    Parameters
+    ----------
+    state : Sequence[int]
+        State entries, in the order of the corresponding units.
+
+    Returns
+    -------
+    tuple of int
+        One integer per unit. Alphabet bounds are checked by
+        :func:`node_states` when the substrate is known.
+    """
+    if type(state) is tuple:
+        for value in state:
+            if type(value) is not int:
+                break
+        else:
+            return state
+    return tuple(map(state_index, state))
+
+
+def node_states(
+    state: Sequence[int],
+    alphabet_sizes: Sequence[int],
+    units: Sequence[int] | None = None,
+) -> None:
     """Check that each state entry is a valid index into its node's alphabet.
 
     Parameters
@@ -170,19 +224,29 @@ def node_states(state: Sequence[int], alphabet_sizes: Sequence[int]) -> None:
     state : Sequence[int]
         Per-node state indices.
     alphabet_sizes : Sequence[int]
-        Per-node alphabet sizes; ``state[i]`` must satisfy
-        ``0 <= state[i] < alphabet_sizes[i]``.
+        Alphabet sizes for the whole substrate.
+    units : Sequence[int], optional
+        The units for which positions are given, in state order.
+        If omitted, the state must cover the whole substrate.
     """
-    if len(state) != len(alphabet_sizes):
+    if units is not None:
+        if len(state) != len(units):
+            raise ValueError(
+                f"a state of {len(state)} entries was given with "
+                f"{len(units)} units {units}; provide one entry per unit"
+            )
+    elif len(state) != len(alphabet_sizes):
         raise ValueError(
             f"State length {len(state)} does not match alphabet_sizes length "
             f"{len(alphabet_sizes)}."
         )
-    for i, (s, k) in enumerate(zip(state, alphabet_sizes, strict=False)):
+    for i, s in enumerate(state):
+        k = alphabet_sizes[i if units is None else units[i]]
         if not (0 <= s < k):
+            unit = i if units is None else units[i]
             raise ValueError(
                 f"Invalid state: state[{i}]={s} is not in [0, {k}) for "
-                f"alphabet size {k}."
+                f"unit {unit} with alphabet size {k}."
             )
 
 

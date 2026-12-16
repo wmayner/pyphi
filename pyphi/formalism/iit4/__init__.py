@@ -1392,6 +1392,19 @@ def _make_fast_mip_finder(
     return _from_tables
 
 
+def _check_system_state(system: System, state: SystemStateSpecification) -> None:
+    """Check each candidate against the active alphabets before scoring."""
+    if not isinstance(state, SystemStateSpecification):
+        raise TypeError("system_state must be a SystemStateSpecification")
+    sizes = system.substrate.factored_tpm.alphabet_sizes
+    for spec in (state.cause, state.effect):
+        if spec is not None:
+            validate.node_states(spec.state, sizes, system.node_indices)
+            for tie in spec.ties:
+                if tie is not spec:
+                    validate.node_states(tie.state, sizes, system.node_indices)
+
+
 def sia(
     system: System,
     *,
@@ -1425,6 +1438,9 @@ def sia(
         partition_scheme, config.formalism.iit.system_partition_scheme
     )
     assert partition_scheme is not None, "system_partition_scheme config must be set"
+
+    if system_state is not None:
+        _check_system_state(system, system_state)
 
     # Check for degenerate cases
     # =========================================================================

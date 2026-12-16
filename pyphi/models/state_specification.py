@@ -30,6 +30,7 @@ from pyphi.display import tone_of
 from pyphi.measures.distribution import DistanceResult
 from pyphi.registry import Registry
 from pyphi.serializable import Serializable
+from pyphi.validate import state_indices
 
 from . import cmp
 from .frozen import set_fields
@@ -159,12 +160,14 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
             self,
             direction=direction,
             purview=purview,
-            state=state,
+            state=state_indices(state),
             intrinsic_specification=intrinsic_specification,
             repertoire=repertoire,
             unconstrained_repertoire=unconstrained_repertoire,
             _ties=_ties,
-            runner_up_state=runner_up_state,
+            runner_up_state=(
+                None if runner_up_state is None else state_indices(runner_up_state)
+            ),
             runner_up_intrinsic_specification=runner_up_intrinsic_specification,
             _node_labels=_node_labels,
         )

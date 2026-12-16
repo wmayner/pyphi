@@ -1016,10 +1016,18 @@ class System(Displayable, ToPandasMixin, Serializable):
     ) -> Any:
         from pyphi.core import repertoire_algebra as ra
         from pyphi.measures.distribution import resolve_mechanism_measure
+        from pyphi.measures.protocols import satisfies_composite_measure
 
         mechanism_measure = _resolve_measure(
             "mechanism_measure", mechanism_measure, resolve_mechanism_measure
         )
+        if "state" in kwargs and satisfies_composite_measure(mechanism_measure):
+            # Check every unit before an impossible part can return zero.
+            state = validate.state_indices(kwargs["state"])
+            validate.node_states(
+                state, self.substrate.factored_tpm.alphabet_sizes, partition.purview
+            )
+            kwargs["state"] = state
         return ra.partitioned_repertoire(
             self, direction, partition, mechanism_measure=mechanism_measure, **kwargs
         )
@@ -1112,7 +1120,12 @@ class System(Displayable, ToPandasMixin, Serializable):
         **kwargs: Any,
     ) -> Any:
         """Return :meth:`forward_cause_repertoire` or
-        :meth:`forward_effect_repertoire`, by ``direction``."""
+        :meth:`forward_effect_repertoire`, by ``direction``.
+
+        State entries are zero-based positions in each unit's alphabet,
+        in the given unit order. Only the cause direction restricts the
+        result to ``purview_state``. Both directions check its positions.
+        """
         from pyphi.direction import Direction
 
         if direction == Direction.CAUSE:
@@ -1120,6 +1133,20 @@ class System(Displayable, ToPandasMixin, Serializable):
                 mechanism, purview, purview_state, **kwargs
             )
         if direction == Direction.EFFECT:
+            if purview_state is not None:
+                from pyphi.core import repertoire_algebra as ra
+
+                # Validate the optional position even though effects always
+                # return the entire array. Preserve shared unit iterators.
+                mechanism, purview, state, _ = self._coerce_pair(
+                    mechanism,
+                    purview,
+                    kwargs.pop("mechanism_state", None),
+                    purview_state,
+                )
+                if state is not None:
+                    kwargs["mechanism_state"] = state
+                return ra.forward_effect_repertoire(self, mechanism, purview, **kwargs)
             return self.forward_effect_repertoire(mechanism, purview, **kwargs)
         _check_direction(direction)
         raise AssertionError("unreachable")
@@ -1175,10 +1202,10 @@ class System(Displayable, ToPandasMixin, Serializable):
         purview : tuple of int or str
             The purview's units, as indices or labels, in any order.
         purview_state : tuple of int
-            The purview state, in the order of ``purview``.
+            Zero-based alphabet positions, in the order of ``purview``.
         mechanism_state : tuple of int, optional
-            The mechanism's state, in the order of ``mechanism``; the
-            system's by default.
+            Zero-based alphabet positions, in the order of ``mechanism``.
+            Defaults to its current state.
         """
         from pyphi.core import repertoire_algebra as ra
 
@@ -1205,9 +1232,9 @@ class System(Displayable, ToPandasMixin, Serializable):
         purview : tuple of int or str
             The purview's units, as indices or labels, in any order.
         purview_state : tuple of int
-            The purview state, in the order of ``purview``.
+            Zero-based alphabet positions, in the order of ``purview``.
         mechanism_state : tuple of int, optional
-            The mechanism's state, in the order of ``mechanism``.
+            Zero-based alphabet positions, in the order of ``mechanism``.
             Defaults to its current state.
         """
         from pyphi.core import repertoire_algebra as ra
@@ -1228,7 +1255,11 @@ class System(Displayable, ToPandasMixin, Serializable):
         **kwargs: Any,
     ) -> float:
         """Return :meth:`forward_cause_probability` or
-        :meth:`forward_effect_probability`, by ``direction``."""
+        :meth:`forward_effect_probability`, by ``direction``.
+
+        Supply zero-based alphabet positions in the given order of each
+        unit set, including when a unit has integer state labels.
+        """
         from pyphi.direction import Direction
 
         if direction == Direction.CAUSE:
@@ -1286,17 +1317,27 @@ class System(Displayable, ToPandasMixin, Serializable):
         )
         return kwargs
 
+    def _info(
+        self, query: Any, mechanism: Any, purview: Any, kwargs: dict[str, Any]
+    ) -> float:
+        """Pair a stateful distance's state with the given purview order."""
+        if kwargs.get("state") is None:
+            mechanism, purview = self._coerce_pair(mechanism, purview)
+        else:
+            mechanism, purview, _, kwargs["state"] = self._coerce_pair(
+                mechanism, purview, None, kwargs["state"]
+            )
+        return query(
+            self, mechanism, purview, **self._info_kwargs(query.__name__, kwargs)
+        )
+
     def cause_info(self, mechanism: Any, purview: Any, **kwargs: Any) -> float:
         """Return the distance between the cause repertoire and the
         unconstrained one. Units are given as in :meth:`cause_repertoire`;
         ``repertoire_distance`` names the distance (IIT 3.0's by default)."""
         from pyphi.core import repertoire_algebra as ra
 
-        return ra.cause_info(
-            self,
-            *self._coerce_pair(mechanism, purview),
-            **self._info_kwargs("cause_info", kwargs),
-        )
+        return self._info(ra.cause_info, mechanism, purview, kwargs)
 
     def effect_info(self, mechanism: Any, purview: Any, **kwargs: Any) -> float:
         """Return the distance between the effect repertoire and the
@@ -1304,21 +1345,13 @@ class System(Displayable, ToPandasMixin, Serializable):
         ``repertoire_distance`` names the distance (IIT 3.0's by default)."""
         from pyphi.core import repertoire_algebra as ra
 
-        return ra.effect_info(
-            self,
-            *self._coerce_pair(mechanism, purview),
-            **self._info_kwargs("effect_info", kwargs),
-        )
+        return self._info(ra.effect_info, mechanism, purview, kwargs)
 
     def cause_effect_info(self, mechanism: Any, purview: Any, **kwargs: Any) -> float:
         """Return the smaller of :meth:`cause_info` and :meth:`effect_info`."""
         from pyphi.core import repertoire_algebra as ra
 
-        return ra.cause_effect_info(
-            self,
-            *self._coerce_pair(mechanism, purview),
-            **self._info_kwargs("cause_effect_info", kwargs),
-        )
+        return self._info(ra.cause_effect_info, mechanism, purview, kwargs)
 
     def intrinsic_specification(
         self,
@@ -1351,7 +1384,10 @@ class System(Displayable, ToPandasMixin, Serializable):
         **kwargs
             Passed to
             :func:`pyphi.core.repertoire_algebra.intrinsic_specification`;
-            ``states`` restricts the candidate purview states.
+            ``states`` restricts the candidate purview states. Each entry
+            is a zero-based position in the corresponding unit's alphabet,
+            in the order of ``purview``. Integer labels are resolved only
+            when constructing a system from labels.
 
         Returns
         -------
@@ -1422,10 +1458,11 @@ class System(Displayable, ToPandasMixin, Serializable):
             this call only. ``None`` uses the active configuration.
         system_state : SystemStateSpecification, optional
             The system's specified state, when already computed. It must be
-            the specification the analysis would itself compute, since
-            nothing checks it. A call that supplies it bypasses the disk
-            result cache, so a non-canonical state can never be stored as,
-            or served for, the plain ``sia()`` result.
+            the specification the analysis would itself compute. IIT 4.0
+            checks the lengths and alphabet positions of the supplied states.
+            You remain responsible for their optimality. Supplying this
+            argument bypasses the disk result cache, so a non-canonical state
+            cannot enter the plain ``sia()`` result.
         partitions : iterable, optional
             The system partitions to evaluate, in place of those the
             partition scheme generates.
@@ -1913,25 +1950,26 @@ class System(Displayable, ToPandasMixin, Serializable):
         if nodes is not None and not isinstance(nodes, (tuple, list, np.ndarray, str)):
             nodes = tuple(nodes)  # an iterator would be consumed below
         units = self._coerce_units(nodes)
-        for state in states:
-            if state is not None and len(state) != len(units):
-                raise ValueError(
-                    f"a state of {len(state)} entries was given with "
-                    f"{len(units)} units {units}; provide one entry per unit"
-                )
-        if all(state is None for state in states) or (
-            type(nodes) is tuple and nodes == units
-        ):
+        if all(state is None for state in states):
             return (units, *states)
-        given = [self._coerce_units((node,))[0] for node in nodes]
-        order = sorted(range(len(given)), key=given.__getitem__)
-        return (
-            units,
-            *(
-                None if state is None else tuple(state[i] for i in order)
-                for state in states
-            ),
-        )
+        if type(nodes) is tuple and nodes == units:
+            given = units
+            order = None
+        else:
+            given = tuple(self._coerce_units((node,))[0] for node in nodes)
+            order = sorted(range(len(given)), key=given.__getitem__)
+        sizes = self.substrate.factored_tpm.alphabet_sizes
+        ordered = []
+        for state in states:
+            if state is None:
+                ordered.append(None)
+            else:
+                indices = validate.state_indices(state)
+                validate.node_states(indices, sizes, given)
+                if order is not None:
+                    indices = tuple(indices[i] for i in order)
+                ordered.append(indices)
+        return (units, *ordered)
 
     def _coerce_purviews(self, purviews: Any) -> Any:
         if purviews is None:
@@ -2052,7 +2090,16 @@ class System(Displayable, ToPandasMixin, Serializable):
     ) -> Any:
         from pyphi.formalism import evaluate_partition as _evaluate_partition
 
-        mechanism, purview = self._coerce_pair(mechanism, purview)
+        if isinstance(kwargs.get("state"), (tuple, list, np.ndarray)):
+            from pyphi.conf import config as _config
+
+            if _config.formalism.iit.version != "IIT_3_0":
+                raise TypeError("state must be a StateSpecification")
+            mechanism, purview, _, kwargs["state"] = self._coerce_pair(
+                mechanism, purview, None, kwargs["state"]
+            )
+        else:
+            mechanism, purview = self._coerce_pair(mechanism, purview)
         return _evaluate_partition(
             self,
             direction,

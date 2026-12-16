@@ -156,11 +156,14 @@ class IIT3Formalism:
         (resolved here from config if not provided); ``mechanism_measure``
         is threaded through to the partitioned-repertoire helper.
         """
+        from pyphi import validate
         from pyphi.measures.distribution import (
             repertoire_distance as _repertoire_distance,  # pyright: ignore[reportUnknownVariableType]
         )
         from pyphi.measures.distribution import resolve_mechanism_measure
+        from pyphi.measures.protocols import satisfies_stateful_distribution_measure
         from pyphi.models import RepertoireIrreducibilityAnalysis
+        from pyphi.models.state_specification import StateSpecification
         from pyphi.utils import state_of
 
         check_measure_compatible(self, config.formalism.iit.mechanism_phi_measure)
@@ -185,6 +188,21 @@ class IIT3Formalism:
                 mechanism_measure=mechanism_measure,
                 **partitioned_repertoire_kwargs,
             )
+        # IIT 3.0 passes a state to a stateful distance as an array index.
+        # Keep the caller's specification on the analysis when supplied.
+        state = kwargs.get("state")
+        if state is not None and satisfies_stateful_distribution_measure(
+            repertoire_distance
+        ):
+            positions = (
+                state.state
+                if isinstance(state, StateSpecification)
+                else validate.state_indices(state)
+            )
+            validate.node_states(
+                positions, system.substrate.factored_tpm.alphabet_sizes, purview
+            )
+            kwargs["state"] = positions
         phi = _repertoire_distance(
             repertoire,
             partitioned_repertoire,
@@ -202,7 +220,8 @@ class IIT3Formalism:
             partitioned_repertoire=partitioned_repertoire,
             mechanism_state=state_of(mechanism, system.state),
             current_state=state_of(purview, system.state),
-            specified_state=kwargs.get("state"),
+            # The distance's index is not a specified state in IIT 3.0.
+            specified_state=state if isinstance(state, StateSpecification) else None,
             node_labels=system.node_labels,
             selectivity=None,
         )

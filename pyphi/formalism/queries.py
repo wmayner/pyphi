@@ -36,6 +36,7 @@ from pyphi.models import MaximallyIrreducibleCause
 from pyphi.models import MaximallyIrreducibleEffect
 from pyphi.models import _null_ria
 from pyphi.models.explanation import NullResultReason
+from pyphi.models.state_specification import StateSpecification
 from pyphi.parallel import map_reduce
 from pyphi.partition import mechanism_partitions
 
@@ -61,6 +62,16 @@ def _never_shortcircuit(_result: Any) -> bool:
 # ---- mechanism partition evaluation ----
 
 
+def _check_state(cs: System, purview: Purview, state: Any) -> None:
+    """Check the supplied positions against the actual target units."""
+    if not isinstance(state, StateSpecification):
+        raise TypeError(
+            f"state must be a StateSpecification, got {type(state).__name__}"
+        )
+    sizes = cs.substrate.factored_tpm.alphabet_sizes
+    _validate.node_states(state.state, sizes, purview)
+
+
 def evaluate_partition(
     cs: System,
     direction: Direction,
@@ -79,6 +90,8 @@ def evaluate_partition(
     measure kwargs) through ``**kwargs``; the active formalism's method
     forwards them to its internal helper.
     """
+    if kwargs.get("state") is not None and config.formalism.iit.version != "IIT_3_0":
+        _check_state(cs, purview, kwargs["state"])
     formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
     return formalism.evaluate_mechanism_partition(
         cs,
@@ -242,6 +255,10 @@ def find_mip(
     sorted indices. The same holds for the other mechanism queries here.
     """
     mechanism, purview = _unit_pair(cs, mechanism, purview)
+    if state is not None:
+        if config.formalism.iit.version == "IIT_3_0":
+            raise ValueError("passing `state` is not supported with IIT 3.0")
+        _check_state(cs, purview, state)
 
     def null_mip(**kw: Any) -> Any:  # noqa: ARG001
         return _null_ria(

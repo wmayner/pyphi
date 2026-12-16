@@ -98,7 +98,9 @@ def _evaluate_partition_iit4(
     )
     forward_pr = forward(system, direction, mechanism, purview, specified_state)
     if partitioned_repertoire is None:
-        partitioned_pr = system.partitioned_repertoire(
+        # The specified state has already been checked or computed.
+        partitioned_pr = ra.partitioned_repertoire(
+            system,
             direction,
             partition,
             mechanism_measure=mechanism_measure,
