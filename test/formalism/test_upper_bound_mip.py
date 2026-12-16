@@ -16,11 +16,13 @@ from pyphi.direction import Direction
 from pyphi.formalism.iit4 import _upper_bound_mip
 from pyphi.formalism.iit4 import evaluate_partition as evaluate_system_partition
 from pyphi.formalism.queries import evaluate_partition as evaluate_mechanism_partition
+from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 from pyphi.models.partitions import DirectedSetPartition
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import TotalCut
+from test.conftest import IIT_4_CONFIG
 from test.example_substrates import majority_ring_substrate as _majority_ring_substrate
 
 
@@ -192,6 +194,55 @@ def test_system_sia_upper_bound_serialization_round_trip(tmp_path):
         assert loaded.config.formalism.iit.mip_search == "UPPER_BOUND"
 
 
+def _rare_cycle(a: int, b: int, k: int) -> pyphi.System:
+    """Unit i turns on with probability (a or b) * 2**-k given its predecessor."""
+    p = np.array([a, b]) * 2.0**-k
+    table = np.stack([1 - p, p], axis=1)
+    sub = pyphi.Substrate.from_factors([table] * 3, parents=[(2,), (0,), (1,)])
+    return pyphi.System(sub, (1, 1, 1))
+
+
+@pytest.mark.parametrize("weight", [0, 2])
+def test_sparse_cause_selectivity_preserves_positive_likelihoods(monkeypatch, weight):
+    # Use the sparse evaluation on a three-unit cycle. The likelihood of
+    # all ON is (weight * 2**-400)**3, but its posterior is order one
+    # unless an ON input actually makes the transition impossible.
+    monkeypatch.setattr(_upper_bound_mip, "_DENSE_CAUSE_CACHE_LIMIT", 0)
+    with IIT_4_CONFIG:
+        system = _rare_cycle(1, weight, 400)
+        ev = _upper_bound_mip._SparseSystemEvaluator(
+            system, {Direction.CAUSE: (1, 1, 1)}
+        )
+        cut = [0b110, 0, 0]
+        sel, _, _ = ev.eval_direction_cut(Direction.CAUSE, cut)
+        _, phi = ev.eval_severed(cut)
+    expected = (weight / (1 + weight)) ** 3
+    assert sel == pytest.approx(expected, abs=1e-13, rel=0)
+    assert phi == pytest.approx(expected * math.log2(4 / 3), abs=1e-13, rel=0)
+
+
+@pytest.mark.parametrize(("a", "b", "k"), [(0, 1, 1074), (1, 2, 359), (1, 2, 1074)])
+def test_factored_cause_score_keeps_subnormal_ratios(a, b, k):
+    # In the first cycle each severed input gives a mean of 2**-1075.
+    # In the second the intact and winning cut probabilities both round
+    # to 2**-1074, although their ratio is 16/9. In the third, the mean
+    # alone rounds to the same value as the intact factor.
+    gid = generalized_intrinsic_difference
+    with IIT_4_CONFIG, config.override(mip_search="UPPER_BOUND"):
+        system = _rare_cycle(a, b, k)
+        result = _upper_bound_mip.factored_sia(
+            system,
+            system_measure=gid,
+            specification_measure=gid,
+            directions=[Direction.CAUSE],
+        )
+    # The best directed cut severs two cycle edges among five links.
+    expected = (b / (a + b)) ** 3 * math.log2(2 * b / (a + b))
+    assert result is not None
+    assert result.partition.num_connections_cut() == 5
+    assert float(result.phi) == pytest.approx(2 * expected, abs=1e-14, rel=0)
+
+
 def test_system_mip_upper_bound_lifts_20_unit_cap_without_dense_repertoire():
     from pyphi.core import repertoire_algebra as ra
     from pyphi.formalism.iit4 import _kernels
@@ -204,13 +255,10 @@ def test_system_mip_upper_bound_lifts_20_unit_cap_without_dense_repertoire():
         sys_small = pyphi.System(sub, state)
         units = sys_small.node_indices
         tables = _kernels.factor_tables(sys_small)
-        prob = float(
-            ra.forward_probability(sys_small, Direction.CAUSE, units, units, state)
-        )
         expected = float(
             ra.repertoire(sys_small, Direction.CAUSE, units, units).squeeze()[state]
         )
-        got = _upper_bound_mip._cause_selectivity_factored(units, tables, prob)
+        got = _upper_bound_mip._cause_selectivity_factored(units, tables, state)
         assert got is not None
         assert math.isclose(got, expected, rel_tol=1e-11, abs_tol=1e-12)
 

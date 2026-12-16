@@ -40,6 +40,7 @@ from collections.abc import Callable
 from collections.abc import Iterator
 from collections.abc import Sequence
 from typing import Any
+from typing import NamedTuple
 
 import numpy as np
 from numpy.typing import NDArray
@@ -50,6 +51,7 @@ from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
 from pyphi.measures.distribution import generalized_intrinsic_difference
+from pyphi.measures.distribution import pointwise_mutual_information_vector
 from pyphi.models import NullResultReason
 from pyphi.models import RepertoireIrreducibilityAnalysis
 from pyphi.models import StateSpecification
@@ -202,6 +204,7 @@ def estimate_factored_spec_entries(
 
 
 _LN2 = math.log(2.0)
+_SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
 
 DENSE_STATE_LIMIT = 2**24
 """State-space size above which system analysis switches from dense ``∏ k_u``
@@ -214,34 +217,86 @@ _MAX_EFFECT_ASTAR_POPS = 64
 search before falling back to local coordinate-ascent polish."""
 
 
+def _cause_log_factors(
+    units: tuple[int, ...], tables: _kernels.FactorTables
+) -> tuple[dict[Any, int], list[tuple[Any, tuple[Any, ...]]], float]:
+    """Return the alphabet sizes, shifted log factors and total log shift.
+
+    Multiply each likelihood by a power of two so its largest nonzero
+    entry lies in [1, 2). The shift cancels when taking the posterior.
+    Undo it only when reporting an absolute forward probability.
+    """
+    sizes: dict[Any, int] = {("m", u): int(tables.alphabet_sizes[u]) for u in units}
+    factors: list[tuple[Any, tuple[Any, ...]]] = []
+    shift = 0
+    with np.errstate(divide="ignore"):
+        for unit in units:
+            raw = tables.cause_likelihood(unit)
+            peak = float(np.max(raw))
+            exponent = 1 - math.frexp(peak)[1] if peak else 0
+            logs = np.log(np.ldexp(raw, exponent) if exponent else raw)
+            factors.append((logs, tuple(("m", i) for i in tables.cause_inputs[unit])))
+            shift += exponent
+    return sizes, factors, shift * _LN2
+
+
 def _cause_selectivity_factored(
     units: tuple[int, ...],
     tables: _kernels.FactorTables,
-    prob: float,
+    state: tuple[int, ...],
 ) -> float | None:
-    """Compute cause selectivity ``p_c(s | s*) / Z_c`` via log-space elimination.
-
-    Avoids materializing a ``∏ k_u`` cause repertoire on large sparse systems
-    and avoids float64 underflow at large ``n``. Returns ``None`` when the
-    factor graph's treewidth exceeds the elimination array limit.
-    """
-    if prob <= 0.0:
+    """Compute the posterior at a prescribed cause state by log-space elimination."""
+    sizes, factors, _ = _cause_log_factors(units, tables)
+    values = dict(zip(units, state, strict=True))
+    log_prob = math.fsum(
+        float(logs[tuple(values[i] for _, i in scope)]) for logs, scope in factors
+    )
+    if not math.isfinite(log_prob):
         return 0.0
-    sizes: dict[Any, int] = {("m", u): int(tables.alphabet_sizes[u]) for u in units}
-    with np.errstate(divide="ignore"):
-        log_factors: list[tuple[Any, tuple[Any, ...]]] = [
-            (
-                np.log(tables.cause_likelihood(u)),
-                tuple(("m", inp) for inp in tables.cause_inputs[u]),
-            )
-            for u in units
-        ]
-    log_z = ra.contract_log_sum_exp(log_factors, sizes)
+    log_z = ra.contract_log_sum_exp(factors, sizes)
     if log_z is None:
         return None
-    if not math.isfinite(log_z):
-        return 0.0
-    return math.exp(math.log(prob) - log_z)
+    return math.exp(log_prob - log_z)
+
+
+class _SparseDirection(NamedTuple):
+    """Per-unit cut probabilities and log ratios for one specified state."""
+
+    selectivity: float
+    log_prob: float
+    log_tables: list[NDArray[np.float64]]
+    losses: list[NDArray[np.float64]]
+    inputs: list[tuple[int, ...]]
+    input_masks: list[int]
+    full_losses: list[float]
+
+    def mask(self, j: int, severed: int) -> int:
+        """Index by the severed inputs that actually reach unit j."""
+        mask = 0
+        for bit, src in enumerate(self.inputs[j]):
+            if (severed >> src) & 1:
+                mask |= 1 << bit
+        return mask
+
+    def loss(self, j: int, severed: int) -> float:
+        """Return log2(p_j / q_j) for the given cut."""
+        # Most cuts of a sparse input set keep it whole or lose it
+        # entirely. Only partial cuts need a global-to-local index.
+        inputs = self.input_masks[j]
+        removed = severed & inputs
+        if not removed:
+            return 0.0
+        if removed == inputs:
+            return self.full_losses[j]
+        return float(self.losses[j][self.mask(j, removed)])
+
+    def score(self, severed: Sequence[int]) -> float:
+        """Sum the unit log ratios before weighting by selectivity."""
+        if not math.isfinite(self.log_prob):
+            return 0.0
+        return self.selectivity * math.fsum(
+            self.loss(j, cut) for j, cut in enumerate(severed)
+        )
 
 
 class _PartitionEvalState:
@@ -255,11 +310,10 @@ class _PartitionEvalState:
         "dirs",
         "e_mask",
         "e_weight",
-        "finite_sum",
-        "inf_count",
+        "loss_sum",
         "s_diag",
         "unit_block",
-        "unit_lp",
+        "unit_loss",
     )
 
     def __init__(
@@ -307,21 +361,12 @@ class _PartitionEvalState:
         self.s_diag = s_diag
 
         severed = _blocks_to_severed(blocks, dirs, n)
-        self.unit_lp: list[list[float]] = []
-        self.finite_sum: list[float] = []
-        self.inf_count: list[int] = []
-        for d_idx in range(ev.num_directions):
-            lps = [ev.unit_log_p(d_idx, j, severed[j]) for j in range(n)]
-            fsum = 0.0
-            icnt = 0
-            for lp in lps:
-                if math.isfinite(lp):
-                    fsum += lp
-                else:
-                    icnt += 1
-            self.unit_lp.append(lps)
-            self.finite_sum.append(fsum)
-            self.inf_count.append(icnt)
+        self.unit_loss: list[list[float]] = []
+        self.loss_sum: list[float] = []
+        for data in ev.directions.values():
+            terms = [data.loss(j, cut) for j, cut in enumerate(severed)]
+            self.unit_loss.append(terms)
+            self.loss_sum.append(math.fsum(terms))
 
 
 class _SparseSystemEvaluator:
@@ -347,29 +392,11 @@ class _SparseSystemEvaluator:
             1.0 if self.is_binary else math.log2(int(all_sizes[u])) for u in self.units
         )
         self.total_bits: float = sum(self.unit_bits)
-        self._dir_data: list[
-            tuple[
-                float,
-                float,
-                list[NDArray[np.float64]],
-                list[NDArray[np.float64]],
-                list[tuple[int, ...]],
-            ]
-        ] = []
-        self._dir_map: dict[
-            Direction,
-            tuple[
-                float,
-                float,
-                list[NDArray[np.float64]],
-                list[NDArray[np.float64]],
-                list[tuple[int, ...]],
-            ],
-        ] = {}
+        self.directions: dict[Direction, _SparseDirection] = {}
         out_sets: list[set[int]] = [set() for _ in range(self.n)]
         adj_masks = [0] * self.n
         for direction, state in specified_states.items():
-            unit_tables: list[NDArray[np.float64]] = []
+            losses: list[NDArray[np.float64]] = []
             log_tables: list[NDArray[np.float64]] = []
             unit_in_bits: list[tuple[int, ...]] = []
             log_prob = 0.0
@@ -382,17 +409,45 @@ class _SparseSystemEvaluator:
                     tbl = tables.cause_table(u, kept)
                     inps = tables.cause_inputs[u]
                 arr = np.ascontiguousarray(tbl, dtype=np.float64)
-                with np.errstate(divide="ignore"):
-                    log_arr = np.ascontiguousarray(np.log(arr), dtype=np.float64)
+                p0 = float(arr[0])
+                shift = 0
+                if p0 > 0.0 and float(arr.min()) < _SMALLEST_NORMAL:
+                    # Every mean includes the positive intact cell. Scale
+                    # before averaging, then undo the shift in log space.
+                    # Even the least subnormal times 2**512 stays normal
+                    # after division by the size of any input array.
+                    shift = 512
+                    if direction == Direction.EFFECT:
+                        raw = tables.effect_likelihood(u, state[idx_u])
+                        kept = tuple(tables.state[i] for i in inps)
+                    else:
+                        raw = tables.cause_likelihood(u)
+                        kept = tuple(state[pos[i]] for i in inps)
+                    arr = _kernels.subset_table(np.ldexp(raw, shift), kept)
+                if p0 > 0.0:
+                    log_arr = np.log(arr)
+                    if shift:
+                        log_arr -= shift * _LN2
+                        loss = pointwise_mutual_information_vector(arr[0], arr)
+                    else:
+                        # Each probability lies in [tiny, 1], so every
+                        # ratio is normal and finite in either direction.
+                        loss = np.log2(p0 / arr)
+                else:
+                    with np.errstate(divide="ignore"):
+                        log_arr = np.log(arr)
+                    loss = np.zeros_like(arr)
                 in_bits = tuple(pos[inp] for inp in inps)
-                unit_tables.append(arr)
+                # A positive intact cell occurs in every averaged slice.
+                # Compute the finite ratio before summing across units,
+                # avoiding cancellation between large negative logarithms.
+                losses.append(loss)
                 log_tables.append(log_arr)
                 unit_in_bits.append(in_bits)
                 for src_pos in in_bits:
                     out_sets[src_pos].add(idx_u)
                     adj_masks[src_pos] |= 1 << idx_u
                     adj_masks[idx_u] |= 1 << src_pos
-                p0 = float(arr[0])
                 log_prob = -math.inf if p0 <= 0.0 else log_prob + math.log(p0)
 
             if precomputed is not None and direction in precomputed:
@@ -409,8 +464,7 @@ class _SparseSystemEvaluator:
                 )
                 sel = float(sel_rep[state])
             else:
-                prob = math.exp(log_prob) if math.isfinite(log_prob) else 0.0
-                factored_sel = _cause_selectivity_factored(self.units, tables, prob)
+                factored_sel = _cause_selectivity_factored(self.units, tables, state)
                 if factored_sel is not None:
                     sel = factored_sel
                 else:
@@ -422,11 +476,16 @@ class _SparseSystemEvaluator:
                         ).squeeze()
                     )
                     sel = float(sel_rep[state])
-            entry = (sel, log_prob, unit_tables, log_tables, unit_in_bits)
-            self._dir_data.append(entry)
-            self._dir_map[direction] = entry
+            self.directions[direction] = _SparseDirection(
+                sel,
+                log_prob,
+                log_tables,
+                losses,
+                unit_in_bits,
+                [sum(1 << src for src in inputs) for inputs in unit_in_bits],
+                [float(row[-1]) for row in losses],
+            )
 
-        self.num_directions: int = len(self._dir_data)
         self.out_adj: tuple[tuple[int, ...], ...] = tuple(
             tuple(sorted(s)) for s in out_sets
         )
@@ -449,41 +508,15 @@ class _SparseSystemEvaluator:
         """Exact closed-form capacity from block moments in ``O(1)``."""
         return c_eff * e_weight + (self.n - c_eff) * self.total_bits - s_diag
 
-    def unit_log_p(self, d_idx: int, j: int, sev: int) -> float:
-        """Return precomputed ``ln p_j(sev)`` for direction ``d_idx`` and unit ``j``."""
-        _, _, _, log_tables, unit_in_bits = self._dir_data[d_idx]
-        local_mask = 0
-        for bit, src_pos in enumerate(unit_in_bits[j]):
-            if (sev >> src_pos) & 1:
-                local_mask |= 1 << bit
-        return float(log_tables[j][local_mask])
-
-    def _log_cut_prob(
-        self,
-        severed: Sequence[int],
-        log_tables: list[NDArray[np.float64]],
-        unit_in_bits: list[tuple[int, ...]],
-    ) -> float:
-        log_pcut = 0.0
-        for j in range(self.n):
-            sev = severed[j]
-            local_mask = 0
-            for bit, src_pos in enumerate(unit_in_bits[j]):
-                if (sev >> src_pos) & 1:
-                    local_mask |= 1 << bit
-            lp = float(log_tables[j][local_mask])
-            if not math.isfinite(lp):
-                return -math.inf
-            log_pcut += lp
-        return log_pcut
-
     def eval_direction_cut(
         self, direction: Direction, severed: Sequence[int]
     ) -> tuple[float, float, float]:
-        """Return exact ``(selectivity, log_prob, log_prob_cut)`` for one direction."""
-        sel, log_prob, _, log_tables, unit_in_bits = self._dir_map[direction]
-        log_pcut = self._log_cut_prob(severed, log_tables, unit_in_bits)
-        return sel, log_prob, log_pcut
+        """Return (selectivity, log probability, log cut probability)."""
+        data = self.directions[direction]
+        log_q = math.fsum(
+            float(data.log_tables[j][data.mask(j, cut)]) for j, cut in enumerate(severed)
+        )
+        return data.selectivity, data.log_prob, log_q
 
     def eval_delta(
         self,
@@ -491,82 +524,46 @@ class _SparseSystemEvaluator:
         new_cap: float,
         updates: Sequence[tuple[int, int]],
     ) -> tuple[float, float]:
-        """Score a neighbor in ``O(|updates|)`` by updating only affected units."""
+        """Score a neighbor in O(|updates|) by updating only affected units."""
         if new_cap <= 0.0:
             return (math.inf, math.inf)
         best_signed = math.inf
-        for d_idx, (sel, log_prob, _, log_tables, unit_in_bits) in enumerate(
-            self._dir_data
-        ):
-            if sel <= 0.0 or not math.isfinite(log_prob):
-                val = 0.0
-            else:
-                fsum = state.finite_sum[d_idx]
-                icnt = state.inf_count[d_idx]
-                old_lps = state.unit_lp[d_idx]
-                for j, new_sev in updates:
-                    old_lp = old_lps[j]
-                    if math.isfinite(old_lp):
-                        fsum -= old_lp
-                    else:
-                        icnt -= 1
-                    local_mask = 0
-                    for bit, src_pos in enumerate(unit_in_bits[j]):
-                        if (new_sev >> src_pos) & 1:
-                            local_mask |= 1 << bit
-                    new_lp = float(log_tables[j][local_mask])
-                    if math.isfinite(new_lp):
-                        fsum += new_lp
-                    else:
-                        icnt += 1
-                val = math.inf if icnt > 0 else sel * (log_prob - fsum) / _LN2
-            best_signed = min(best_signed, val)
+        for i, data in enumerate(self.directions.values()):
+            value = 0.0
+            if math.isfinite(data.log_prob):
+                total = state.loss_sum[i]
+                old = state.unit_loss[i]
+                for j, cut in updates:
+                    total += data.loss(j, cut) - old[j]
+                value = data.selectivity * total
+            best_signed = min(best_signed, value)
         return (best_signed / new_cap, best_signed)
 
     def eval_severed(self, severed: Sequence[int]) -> tuple[float, float]:
-        """Return ``(signed_normalized_phi, signed_phi)`` for a severed mask row."""
+        """Return (signed normalized φ, signed φ) for a severed mask row."""
         cap = self._capacity(severed)
         if cap <= 0.0:
             return (math.inf, math.inf)
-        best_signed = math.inf
-        for sel, log_prob, _, log_tables, unit_in_bits in self._dir_data:
-            if sel <= 0.0 or not math.isfinite(log_prob):
-                val = 0.0
-            else:
-                log_pcut = self._log_cut_prob(severed, log_tables, unit_in_bits)
-                val = (
-                    math.inf
-                    if not math.isfinite(log_pcut)
-                    else sel * (log_prob - log_pcut) / _LN2
-                )
-            best_signed = min(best_signed, val)
-        return (best_signed / cap, best_signed)
+        best = min(data.score(severed) for data in self.directions.values())
+        return (best / cap, best)
 
     def uniform_cycle(self, successor: Sequence[int]) -> bool:
-        """Check for identical single-input channels in each direction.
-
-        Additional inputs can interact even when their single-edge
-        sensitivities vanish. Check the actual parents and factor tables.
-        """
+        """Check the actual parents and all single-input losses in each direction."""
         return all(
-            parents[dst] == (src,) and np.array_equal(tables[dst], tables[0])
-            for _, _, tables, _, parents in self._dir_data
+            data.inputs[dst] == (src,)
+            and np.array_equal(data.losses[dst], data.losses[0])
+            for data in self.directions.values()
             for src, dst in enumerate(successor)
         )
 
     def sensitivity_matrix(self) -> NDArray[np.float64]:
-        """``O(n²)`` single-edge sensitivity ``W[src, dst]``."""
+        """Return absolute single-edge changes in log probability."""
         w = np.zeros((self.n, self.n), dtype=np.float64)
-        for _sel, _log_prob, unit_tables, _log_tables, unit_in_bits in self._dir_data:
-            for dst in range(self.n):
-                p0 = float(unit_tables[dst][0])
-                for bit, src in enumerate(unit_in_bits[dst]):
-                    p1 = float(unit_tables[dst][1 << bit])
-                    if p0 > 0.0 and p1 > 0.0:
-                        w[src, dst] += abs(math.log2(p0 / p1))
-                    elif p0 > 0.0:
-                        w[src, dst] += 10.0
-        return w / max(1, len(self._dir_data))
+        for data in self.directions.values():
+            for dst, inputs in enumerate(data.inputs):
+                for bit, src in enumerate(inputs):
+                    w[src, dst] += abs(float(data.losses[dst][1 << bit]))
+        return w / max(1, len(self.directions))
 
 
 def _blocks_to_severed(blocks: Sequence[int], dirs: Sequence[int], n: int) -> list[int]:
@@ -1321,15 +1318,7 @@ def _exact_cause_specification_factored(
     node_labels: Any,
 ) -> tuple[StateSpecification, float, float, float, bool] | None:
     """Compute exact cause ``s*`` via log-space top-2 max-sum + log-sum-exp."""
-    sizes: dict[Any, int] = {("m", u): int(tables.alphabet_sizes[u]) for u in units}
-    with np.errstate(divide="ignore"):
-        log_factors: list[tuple[Any, tuple[Any, ...]]] = [
-            (
-                np.log(tables.cause_likelihood(u)),
-                tuple(("m", inp) for inp in tables.cause_inputs[u]),
-            )
-            for u in units
-        ]
+    sizes, log_factors, shift = _cause_log_factors(units, tables)
     log_z = ra.contract_log_sum_exp(log_factors, sizes)
     if log_z is None:
         return None
@@ -1339,7 +1328,7 @@ def _exact_cause_specification_factored(
     log_top1, log_top2, assign = top2
     state_c = tuple(assign[("m", u)] for u in units)
 
-    log_omega = sum(math.log(int(tables.alphabet_sizes[u])) for u in units)
+    log_omega = math.fsum(math.log(int(tables.alphabet_sizes[u])) for u in units)
     log2_omega = log_omega / _LN2
 
     if not math.isfinite(log_z) or not math.isfinite(log_top1):
@@ -1366,6 +1355,8 @@ def _exact_cause_specification_factored(
         certified = not numerics.eq(score_1, runner_upper_bound)
         reported_runner_up = score_2 if score_2 >= 0.0 else None
 
+    log_top1 -= shift
+    log_z -= shift
     rep_scalar = np.asarray(
         math.exp(log_top1) if math.isfinite(log_top1) else 0.0, dtype=np.float64
     )
@@ -1693,10 +1684,6 @@ def factored_sia(
         system, specified_states, tables=tables, precomputed=precomputed
     )
     winner_part, severed = _find_system_mip_with_evaluator(system, ev)
-
-    partition_distance = (
-        getattr(system_measure, "partition_measure", None) or system_measure
-    )
     alphabet_sizes = (
         None if all(s == 2 for s in tables.alphabet_sizes) else tables.alphabet_sizes
     )
@@ -1708,21 +1695,9 @@ def factored_sia(
         sel, log_prob, log_pcut = ev.eval_direction_cut(direction, severed)
         prob = math.exp(log_prob) if math.isfinite(log_prob) else 0.0
         prob_cut = math.exp(log_pcut) if math.isfinite(log_pcut) else 0.0
-        if prob > 0.0 and prob_cut > 0.0:
-            raw_val = float(
-                partition_distance(
-                    forward_repertoire=prob,
-                    partitioned_forward_repertoire=prob_cut,
-                    selectivity_repertoire=sel,
-                )
-            )
-        elif sel <= 0.0 or not math.isfinite(log_prob):
-            raw_val = 0.0
-        elif not math.isfinite(log_pcut):
-            raw_val = math.inf
-        else:
-            # Float64 underflow guard for very large n (n > ~500): compute in log-space.
-            raw_val = sel * (log_prob - log_pcut) / _LN2
+        # Preserve the raw probabilities as metadata even if both round
+        # to zero. The search and reported score use the same unit ratios.
+        raw_val = ev.directions[direction].score(severed)
         raw_dir_vals.append(raw_val)
         integration[direction] = RepertoireIrreducibilityAnalysis(
             phi=raw_val,
