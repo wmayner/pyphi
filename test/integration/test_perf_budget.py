@@ -191,6 +191,38 @@ def test_generator_budget(generate, args, reference_ms, expected):
     assert count == expected
 
 
+def test_dense_effect_budget():
+    """All inputs shared, with a padded product over the 32 MiB slice limit."""
+    from pyphi import Substrate
+    from pyphi.formalism.iit4 import _effect_purviews
+    from pyphi.utils import powerset
+
+    n = 9
+    units = tuple(range(n))
+    purviews = tuple(powerset(units, nonempty=True))
+    odd = np.array([i.bit_count() % 2 for i in range(1 << n)])[:, None]
+    even_on = np.arange(1, 2 * n, 2) / 32
+    substrate = Substrate(np.where(odd, 1 - even_on, even_on))
+
+    def compute():
+        system = System(substrate, (0,) * n)
+        pair = _effect_purviews.by_purview(system, units, purviews)
+        return [pair(p) for p in purviews]
+
+    with config.override(**presets.iit4_2026, parallel=False):
+        results = _timed(133, compute)
+
+    # All OFF has even parity. Half the inputs have odd parity and
+    # complement every output. These dyadic products are exact in float64.
+    assert len(results) == 511
+    for p, (rep, ue) in zip(purviews, results, strict=True):
+        states = np.indices((2,) * len(p)).reshape(len(p), -1).T
+        on = even_on[list(p)]
+        expected = np.where(states, on, 1 - on).prod(axis=1)
+        np.testing.assert_array_equal(rep.ravel(), expected)
+        np.testing.assert_array_equal(ue.ravel(), (expected + expected[::-1]) / 2)
+
+
 def test_relation_queries_budget():
     """Every subset shares one atom and contributes exactly one bit."""
     from pyphi.models.ces import CauseEffectStructure

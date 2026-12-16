@@ -51,6 +51,9 @@ the exact margin on a near-tied five-unit ring, and joint reading
 selection on a five-unit ring with 3,234,816 distinct combinations.
 Two preflight cases guard the capped and scoped estimates separately.
 Two generator cases time directed and joint partitions and pin their counts.
+The dense nine-unit effect case checks every probability in all 511
+nonempty purviews and their unconstrained references against exact dyadic
+products. The two slice-limit tests separately check the selected path.
 
 Measure the timed callable on fresh systems, warm up once, then record the
 median of seven runs in milliseconds. Keep the output checks independent
