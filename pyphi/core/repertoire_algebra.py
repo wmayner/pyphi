@@ -1060,6 +1060,7 @@ def partitioned_repertoire(
         partitioned probability can then lose significant bits or round
         to zero, making a possible event look impossible.
     """
+    mechanism_state = kwargs.get("mechanism_state")
     if satisfies_composite_measure(mechanism_measure):
         if "state" not in kwargs:
             raise ValueError(
@@ -1071,6 +1072,10 @@ def partitioned_repertoire(
         underflow = False
         for part in partition:
             state = _utils.substate(partition.purview, purview_state, part.purview)
+            if mechanism_state is not None:
+                kwargs["mechanism_state"] = _utils.substate(
+                    partition.mechanism, mechanism_state, part.mechanism
+                )
             probability = forward_probability(
                 cs,
                 direction,
@@ -1091,6 +1096,10 @@ def partitioned_repertoire(
         if underflow:
             _raise_forward_underflow()
         return _probability_product(prs)
+    # An ordinary cause distribution rejects overrides in cause_repertoire.
+    if direction != Direction.EFFECT:
+        mechanism_state = None
+    mechanism = partition.mechanism if mechanism_state is not None else ()
     # The joint can exceed the limit even when every part fits. Check
     # before computing the parts, only on substrates large enough to matter.
     if cs.substrate.num_states > _MAX_FORWARD_ARRAY_ENTRIES:
@@ -1100,10 +1109,15 @@ def partitioned_repertoire(
         _validate_array_size(
             math.prod(sizes[u] for u in purview), "partitioned repertoire", purview
         )
-    repertoires = [
-        repertoire(cs, direction, part.mechanism, part.purview, **kwargs)
-        for part in partition
-    ]
+    repertoires = []
+    for part in partition:
+        if mechanism_state is not None:
+            kwargs["mechanism_state"] = _utils.substate(
+                mechanism, mechanism_state, part.mechanism
+            )
+        repertoires.append(
+            repertoire(cs, direction, part.mechanism, part.purview, **kwargs)
+        )
     return functools.reduce(np.multiply, repertoires)
 
 

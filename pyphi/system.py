@@ -1014,6 +1014,31 @@ class System(Displayable, ToPandasMixin, Serializable):
         mechanism_measure: Any,
         **kwargs: Any,
     ) -> Any:
+        """Evaluate a joint partition with a mechanism measure.
+
+        Parameters
+        ----------
+        direction : Direction
+            Cause or effect.
+        partition : JointPartition
+            The parts of the mechanism and purview.
+        mechanism_measure : str or measure
+            Measure determining the shape of the result.
+        **kwargs
+            A composite measure requires ``state``, the purview state in
+            ``partition.purview`` order (ascending unit indices). For a
+            composite measure in either direction or an effect distribution,
+            ``mechanism_state`` overrides the system state in
+            ``partition.mechanism`` order (concatenated parts). Both states
+            use zero-based positions in each unit's alphabet. The override
+            preserves the system's background conditioning.
+
+        Returns
+        -------
+        float or numpy.ndarray
+            The product of the parts' forward probabilities for a composite
+            measure, or the product of their repertoires otherwise.
+        """
         from pyphi.core import repertoire_algebra as ra
         from pyphi.measures.distribution import resolve_mechanism_measure
         from pyphi.measures.protocols import satisfies_composite_measure
@@ -1028,6 +1053,19 @@ class System(Displayable, ToPandasMixin, Serializable):
                 state, self.substrate.factored_tpm.alphabet_sizes, partition.purview
             )
             kwargs["state"] = state
+        if kwargs.get("mechanism_state") is not None:
+            from pyphi.direction import Direction
+
+            if direction == Direction.EFFECT or satisfies_composite_measure(
+                mechanism_measure
+            ):
+                override = validate.state_indices(kwargs["mechanism_state"])
+                validate.node_states(
+                    override,
+                    self.substrate.factored_tpm.alphabet_sizes,
+                    partition.mechanism,
+                )
+                kwargs["mechanism_state"] = override
         return ra.partitioned_repertoire(
             self, direction, partition, mechanism_measure=mechanism_measure, **kwargs
         )

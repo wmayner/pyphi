@@ -190,6 +190,77 @@ def test_partitioned_repertoire_checks_the_whole_state_before_a_zero(direction):
         ).shape == (2, 2)
 
 
+@pytest.mark.parametrize("direction", list(Direction.both()))
+def test_parts_receive_their_own_mechanism_state(direction):
+    with IIT_4_CONFIG:
+        system = System(
+            Substrate.from_factors([np.eye(2)] * 3, [(0,), (1,), (2,)]),
+            (0, 1, 0),
+        )
+        part = JointPartition(Part((0, 2), (0, 2)), Part((1,), (1,)))
+        assert part.mechanism == (0, 2, 1)
+        assert part.purview == (0, 1, 2)
+
+        def probability(mechanism_state):
+            return system.partitioned_repertoire(
+                direction,
+                part,
+                state=(1, 0, 1),
+                mechanism_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
+                mechanism_state=mechanism_state,
+            )
+
+        assert probability(None) == 0
+        assert probability(iter([True, np.int64(1), 0])) == 1
+        assert probability((1, 0, 1)) == 0
+        for bad in [(0, 0, -1), (0, 0, 2), (1,), (0, 0, 1, 1)]:
+            with pytest.raises(ValueError):
+                probability(bad)
+        with pytest.raises(TypeError):
+            probability((0, 0, 0.5))
+
+
+def test_partitioned_effect_distribution_accepts_empty_mechanism_part():
+    with IIT_3_CONFIG:
+        system = System(Substrate.from_factors([np.eye(2)] * 2, [(0,), (1,)]), (0, 0))
+        part = JointPartition(Part((), (1,)), Part((0,), (0,)))
+
+        def distribution(direction, mechanism_state):
+            return system.partitioned_repertoire(
+                direction, part, mechanism_measure="L1", mechanism_state=mechanism_state
+            )
+
+        np.testing.assert_array_equal(
+            distribution(Direction.EFFECT, (1,)), [[0, 0], [0.5, 0.5]]
+        )
+        with pytest.raises(ValueError):
+            distribution(Direction.EFFECT, (-1,))
+        with pytest.raises(TypeError, match="accepts no state overrides"):
+            distribution(Direction.CAUSE, (1,))
+
+
+def test_partition_kwargs_follow_the_partition_mechanism_in_iit3():
+    with IIT_3_CONFIG:
+        system = System(
+            Substrate.from_factors([np.eye(2)] * 3, [(0,), (1,), (2,)]),
+            (0, 1, 0),
+        )
+        part = JointPartition(Part((0, 2), (0, 2)), Part((1,), (1,)))
+        override = {"mechanism_state": (1, 1, 0)}
+        units = (0, 1, 2)
+        for mechanism in (units, units[::-1]):
+            ria = system.evaluate_partition(
+                Direction.EFFECT,
+                mechanism,
+                units,
+                part,
+                partitioned_repertoire_kwargs=override,
+            )
+            assert ria.partitioned_repertoire[1, 0, 1] == 1
+            assert ria.repertoire[0, 1, 0] == 1
+            assert override == {"mechanism_state": (1, 1, 0)}
+
+
 def test_wrong_pin_type_identifies_the_expected_specification():
     with IIT_4_CONFIG:
         system = System(examples.iit4_2023_fig1a_substrate(), (0, 1, 1))
