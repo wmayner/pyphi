@@ -130,18 +130,21 @@ def _frexp_sum(
     if isinstance(axis, tuple) and not axis:
         return m, e
     pos = m > 0.0
-    masked_e = np.where(pos, e, _INT64_MIN)
-    peak_e = np.max(masked_e, axis=axis, keepdims=True)
-    has_pos = np.any(pos, axis=axis, keepdims=True)
-    safe_peak = np.where(has_pos, peak_e, 0)
-    shift = np.where(pos, np.maximum(e - safe_peak, _UNDERFLOW_SHIFT), 0).astype(
-        np.int32
-    )
+    # Reuse the masked exponents for the shifts. A zero mantissa stays
+    # zero at any shift, even on a slice with no positive entries.
+    shift = np.where(pos, e, _INT64_MIN)
+    peak = np.max(shift, axis=axis, keepdims=True)
+    np.subtract(shift, peak, out=shift, where=pos)
+    np.maximum(shift, _UNDERFLOW_SHIFT, out=shift)
+    # ldexp can use its vectorized loop with 32-bit exponents. All
+    # shifts now lie between the underflow threshold and zero.
+    offsets = shift.astype(np.int32)
+    del pos, shift  # Release both full-size arrays before aligning mantissas.
     with np.errstate(under="ignore"):
-        aligned = np.where(pos, np.ldexp(m, shift), 0.0)
+        aligned = np.ldexp(m, offsets)
     total_m = np.sum(aligned, axis=axis, keepdims=True)
     sum_m, carry = np.frexp(total_m)
-    sum_e = np.where(sum_m > 0.0, safe_peak + carry, 0)
+    sum_e = np.where(sum_m > 0.0, peak + carry, 0)
     if not keepdims:
         sum_m = np.squeeze(sum_m, axis=axis)
         sum_e = np.squeeze(sum_e, axis=axis)

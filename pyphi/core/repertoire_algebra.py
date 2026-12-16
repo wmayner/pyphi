@@ -1932,7 +1932,7 @@ def contract_log_posteriors(
     ]
 
     def conditional(variable: Any) -> tuple[Any, tuple[Any, ...]]:
-        """Return one log conditional and pass the marginal to the next step."""
+        """Pass on the marginal and return a log conditional or one entry."""
         nonlocal current
         touched = [f for f in current if variable in f[1]]
         current = [f for f in current if variable not in f[1]]
@@ -1949,6 +1949,17 @@ def contract_log_posteriors(
         m, e = combined
         mass, powers = _frexp_sum(m, e, axis, keepdims=True)
         current.append(((mass.squeeze(axis), powers.squeeze(axis)), remaining))
+        if at is not None:
+            # Sum every slice for later variables, but evaluate the log
+            # conditional only at the requested assignment.
+            index = tuple(_state_index(at[v]) for v in scope)
+            cell = m[index]
+            if not cell:
+                return -math.inf, ()
+            parent = (*index[:axis], 0, *index[axis + 1 :])
+            log_p = np.log(cell / mass[parent]) + (e[index] - powers[parent]) * ln2
+            return log_p, ()
+
         # Zero-mass slices cannot lie on a supported path. Assign them log zero.
         with np.errstate(divide="ignore"):
             logs = np.log(m / np.where(mass > 0.0, mass, 1.0)) + (e - powers) * ln2
@@ -1959,10 +1970,7 @@ def contract_log_posteriors(
             (), sizes, order, conditional=conditional
         )
     else:
-        terms = []
-        for variable in order:
-            logs, axes = conditional(variable)
-            terms.append(float(logs[tuple(at[v] for v in axes)]))
+        terms = (float(conditional(v)[0]) for v in order)
         first, second, assignment = math.fsum(terms), -math.inf, at
 
     # The remaining scalar factors are the masses of independent components.
@@ -2043,22 +2051,33 @@ def _log_max_top2_in_order(
             backpointers.append((variable, np.array(0, dtype=np.intp), ()))
             continue
         pos = {v: ax for ax, v in enumerate(variables)}
-        acc2 = np.full_like(acc1, -np.inf, dtype=np.float64)
+        acc2 = None
         for a1, a2, ls in touched:
             perm = sorted(range(len(ls)), key=lambda ax: pos[ls[ax]])
             aligned_shape = [sizes[v] if v in ls else 1 for v in variables]
             b1 = a1.transpose(perm).reshape(aligned_shape)
             b2 = a2.transpose(perm).reshape(aligned_shape)
-            next1 = acc1 + b1
-            next2 = np.maximum(acc1 + b2, acc2 + b1)
-            acc1, acc2 = next1, next2
+            next2 = acc1 + b2
+            if acc2 is not None:
+                next2 = np.maximum(next2, acc2 + b1)
+            acc1, acc2 = acc1 + b1, next2
         axis = variables.index(variable)
-        best_idx = np.argmax(acc1, axis=axis)
-        expanded = np.expand_dims(best_idx, axis=axis)
-        top1 = np.take_along_axis(acc1, expanded, axis=axis).squeeze(axis=axis)
-        acc1_masked = acc1.copy()
-        np.put_along_axis(acc1_masked, expanded, -np.inf, axis=axis)
-        top2 = np.maximum(np.max(acc1_masked, axis=axis), np.max(acc2, axis=axis))
+        if sizes[variable] == 2:
+            # Keep the first letter on a tie. The other letter competes
+            # with a different assignment in an already eliminated subtree.
+            left, right = np.moveaxis(acc1, axis, 0)
+            best_idx = right > left
+            top1 = np.where(best_idx, right, left)
+            top2 = np.where(best_idx, left, right)
+        else:
+            best_idx = np.argmax(acc1, axis=axis)
+            expanded = np.expand_dims(best_idx, axis=axis)
+            top1 = np.take_along_axis(acc1, expanded, axis=axis).squeeze(axis=axis)
+            masked = acc1.copy()
+            np.put_along_axis(masked, expanded, -np.inf, axis=axis)
+            top2 = np.max(masked, axis=axis)
+        if acc2 is not None:
+            top2 = np.maximum(top2, np.max(acc2, axis=axis))
         remaining = tuple(v for v in variables if v != variable)
         backpointers.append((variable, best_idx, remaining))
         current = [f for f in current if variable not in f[2]] + [

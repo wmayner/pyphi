@@ -545,6 +545,42 @@ def test_contract_log_sum_exp_and_top2_exact_parity():
     assert math.isclose(got_top2_3[1], vals3[1], rel_tol=1e-12, abs_tol=1e-12)
 
 
+def test_prescribed_posterior_takes_logs_only_at_the_requested_state(monkeypatch):
+    x, y = (("m", i) for i in range(2))
+    weights = np.array([[1, 2, 4], [0, 1, 0]], dtype=float) / 4
+    factors = [(weights, (x, y))]
+    sizes = {x: 2, y: 3}
+    log = np.log
+
+    def scalar_log(value):
+        assert np.size(value) == 1
+        return log(value)
+
+    monkeypatch.setattr(np, "log", scalar_log)
+    for letter in range(3):
+        at = {x: np.bool_(True), y: letter}
+        result = ra.contract_log_posteriors(factors, sizes, at=at)
+        assert result is not None
+        assert math.exp(result[0]) == pytest.approx(weights[1, letter] / weights.sum())
+        assert result[1] == -math.inf
+        assert math.exp(result[3]) == pytest.approx(weights.sum())
+
+
+@pytest.mark.parametrize("next_weight", [7, 8])
+def test_binary_top_two_can_share_the_same_last_letter(next_weight):
+    # Both leading assignments have y = 0. Keep the runner-up carried
+    # through elimination of x, including a tie for first.
+    x, y = (("m", i) for i in range(2))
+    weights = np.array([[8, 1], [next_weight, 2]], dtype=float) / 8
+    result = ra.contract_log_posteriors([(weights, (x, y))], {x: 2, y: 2})
+    assert result is not None
+    first, second, assignment, mass = result
+    assert assignment == {x: 0, y: 0}
+    assert math.exp(first) == pytest.approx(1 / weights.sum())
+    assert math.exp(second) == pytest.approx(next_weight / (8 * weights.sum()))
+    assert math.exp(mass) == pytest.approx(weights.sum())
+
+
 def test_contract_log_posteriors_mixed_axes_and_free_variable():
     """Match all 24 assignments with reversed axes and a disconnected input."""
     x, y, z, free = (("m", i) for i in range(4))
