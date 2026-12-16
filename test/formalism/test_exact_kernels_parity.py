@@ -1556,12 +1556,69 @@ def test_dp_packed_candidates_roundtrip():
             assert _system_dp._decode_blocks(packed.keys[idx], n_units) == want.blocks
 
 
-def test_dp_search_completes_crowded_nine_unit_noisy_maximizer(monkeypatch):
-    """Crowded 9-unit maximizer (511 normalized ties + 72 second-tier cuts)
-    completes in DP without falling back to streaming."""
+@pytest.mark.parametrize("n", [3, 4, 5, 6])
+@pytest.mark.parametrize("total", [False, True])
+def test_receiver_cuts_match_filtered_table(n, total):
+    """Compare every mask, block and score in ordinary partition order."""
+    state = (0,) * n
+    settings = _settings("iit4_2026", False, system_partition_include_total=total)
+    with config.override(**settings):
+        system = System(_noisy_maximizer_substrate(n), state)
+        evaluator = _system_mip._Evaluator(system, {Direction.EFFECT: state})
+        table = _system_mip._tabulated_rows(evaluator, n)
+        rows = _system_dp._receiver_cut_rows(evaluator, n, total)
+    incoming = (2**n - 1) ^ (1 << np.arange(n, dtype=np.uint32))
+    whole = ((table.severed == 0) | (table.severed == incoming)).all(axis=1)
+    spared = np.bitwise_count(incoming ^ table.severed).sum(axis=1) == 1
+    keep = whole | spared
+    if total:
+        keep[0] = True
+    np.testing.assert_array_equal(rows.severed, table.severed[keep])
+    np.testing.assert_array_equal(rows.signed_phi, table.signed_phi[keep])
+    for i, j in enumerate(np.flatnonzero(keep)):
+        assert rows.blocks(i) == table.blocks(int(j))
+
+
+def test_receiver_cuts_decline_when_one_direction_has_a_cheaper_partial_cut():
+    """All probes tie, but a cut outside both families beats them."""
+    n = 5
+    state = (0,) * n
+    with config.override(**_settings("iit4_2026", False)):
+        system = System(_noisy_maximizer_substrate(n), state)
+        states = {Direction.CAUSE: state, Direction.EFFECT: state}
+        evaluator = _system_mip._Evaluator(system, states)
+        search = _system_dp.Search(evaluator, n, 1e-13)
+        rows = _system_dp._try_receiver_cuts(search, False, False)
+        assert rows is not None
+        # Give receiver 0 its intact factor when losing only input 1.
+        # This mask occurs in neither the probes nor the direct table.
+        p, q, factors = evaluator._directions[1]
+        altered = factors.copy()
+        altered[0, 2] = altered[0, 0]
+        evaluator._directions[1] = p, q, altered
+        table = _system_mip._tabulated_rows(evaluator, n)
+
+        def minimum(result):
+            scores = evaluator.signed_normalized_phi(result.signed_phi, result.severed)
+            return scores.min()
+
+        assert minimum(table) < minimum(rows)
+        search = _system_dp.Search(evaluator, n, 1e-13)
+        assert _system_dp._try_receiver_cuts(search, False, False) is None
+        assert minimum(_system_dp.search_rows(evaluator, n)) == minimum(table)
+
+
+@pytest.mark.parametrize("n", [9, 14])
+def test_dp_search_completes_crowded_noisy_maximizer(n, monkeypatch):
+    """At 14 units the 16,565 relevant rows exceed the DP collection cap."""
     import math
 
-    n = 9
+    def unexpected_search(*args, **kwargs):
+        pytest.fail("Receiver cuts suffice for every winner and runner-up")
+
+    monkeypatch.setattr(_system_dp.Search, "minimum_ratio", unexpected_search)
+    monkeypatch.setattr(_system_mip, "_streamed_rows", unexpected_search)
+    monkeypatch.setattr(iit4, "_find_mip_for_fixed_state", unexpected_search)
     substrate = _noisy_maximizer_substrate(n)
     state = (0,) * n
     spy = Spy(monkeypatch, _system_dp, "search_rows")
@@ -1571,8 +1628,10 @@ def test_dp_search_completes_crowded_nine_unit_noisy_maximizer(monkeypatch):
     assert spy.declined == 0
     assert len(sia.ties) == 1
     assert sia.partition_margin == 0.0
-    assert len(sia.partition.removed_edges()) == 72
+    assert len(sia.partition.removed_edges()) == n * (n - 1)
     assert sia.runner_up is not None
+    severed = set(sia.partition.removed_edges())
+    assert severed - set(sia.runner_up.partition.removed_edges()) == {(0, 1)}
     g = float(bounds.intrinsic_information_upper_bound(n).value)
     a = 2.0 ** (-g / n)
     p = a**n

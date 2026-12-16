@@ -46,6 +46,11 @@ minimum normalized φ in a handful of iterations, and zero-dead-end
 backtracking collects every partition below the tie and runner-up thresholds
 in PyPhi's exact enumeration order.
 
+When many receivers tie, a separate O(n 2ⁿ) test can certify that all
+relevant partitions either disconnect whole receivers or spare a single
+external link. In that case only these two families and the optional
+total cut need scoring.
+
 References
 ----------
 .. [1] Dinkelbach W. (1967). On nonlinear fractional programming.
@@ -86,7 +91,10 @@ the streamed sweep decide."""
 _DEFAULT_MAX_COLLECTED = MAX_COLLECTED
 
 MAX_COLLECTED_HARD = 16384
-"""Hard ceiling on partitions gathered under one threshold."""
+"""Hard ceiling on partitions gathered by DP backtracking at one threshold."""
+
+_MAX_RECEIVER_UNITS = 16
+"""Limit the direct table to 65,776 rows of 16 uint32 masks (just over 4 MiB)."""
 
 _WINDOW = 1e-9
 """Relative widening margin bridging sums of logs and logs of products."""
@@ -527,6 +535,44 @@ class Search:
             abs(self._offsets[di]) + self._a_scale[di] + self.total_weight * abs(ratio)
         )
         return 1e-11 * max(1.0, scale)
+
+    def covered_by_receiver_cuts(self, ratio: float) -> bool:
+        """Certify that every cut below a ratio lies in two simple families.
+
+        Relax the partition constraints and let each receiver choose any
+        subset of its non-self inputs to cut. Relative to each receiver's
+        least cost, all excess costs are nonnegative. Outside the families
+        each cut has at least one of the following properties.
+
+        * A partly cut receiver keeps at least two external inputs.
+        * Two or more receivers are partly cut.
+        * One receiver is partly cut and another keeps every input.
+
+        The minimum excess for each of those cases bounds the cost of
+        every omitted partition, even if the minima use the same receiver.
+        Both directions must clear the ordinary DP roundoff allowance.
+        """
+        masks = self._all_masks
+        counts = np.bitwise_count(masks)
+        for di, a in enumerate(self._a):
+            lower = self._offsets[di]
+            intact = partial = several = math.inf
+            for unit, row in enumerate(a):
+                valid = (masks & (1 << unit)) == 0
+                costs = row[valid] - ratio * self._bit_weights[valid]
+                least = float(costs.min())
+                lower += least
+                # The first and last valid masks cut no inputs and all
+                # external inputs respectively.
+                intact = min(intact, float(costs[0]) - least)
+                partial = min(partial, float(costs[1:-1].min()) - least)
+                if self.n_units >= 4:
+                    sparse = counts[valid][1:-1] < self.n_units - 2
+                    several = min(several, float(costs[1:-1][sparse].min()) - least)
+            extra = min(several, 2 * partial, partial + intact)
+            if lower + extra <= self._lb_tol(di, ratio):
+                return False
+        return True
 
     def _e_lower_bounds(self, di: int, ratio: float) -> NDArray[np.float64]:
         """Certified lower bound on ``dp_e[E]`` for every emitting subset ``E``.
@@ -1088,16 +1134,99 @@ def runner_up_ceiling(above: float, tolerance: float) -> float:
     return above + max(2e-6 * above, 2 * tolerance * (1.0 + above)) + 1e-12
 
 
+def _receiver_cut_rows(evaluator: _Evaluator, n: int, include_total: bool) -> _Rows:
+    """Tabulate complete receiver cuts and cuts sparing just one external link.
+
+    A receiver either loses all external inputs or keeps all of them.
+    The intact receivers form one block, and every other block is a
+    singleton. A cut sparing just one external link has only singletons.
+    Generate both families together in directed partition order.
+    """
+    from ._system_mip import _Rows
+
+    full = (1 << n) - 1
+    bits = np.uint32(1) << np.arange(n, dtype=np.uint32)
+    incoming = full ^ bits
+    offset = int(include_total)
+    severed = np.empty((offset + full + n * (n - 1), n), dtype=np.uint32)
+    if include_total:
+        severed[0] = full
+
+    # In set_partitions order the first join, reading units backwards,
+    # puts i with j > i. Each earlier unit either joins that block or
+    # starts a singleton, in that order. Thus their cut bits count up
+    # from zero. Skip the trivial partition where every receiver is intact.
+    for i in range(n - 2, -1, -1):
+        for j in range(i + 1, n):
+            base = full ^ ((1 << (i + 1)) - 1) ^ (1 << j)
+            cut = np.arange(max(base, 1), base + (1 << i), dtype=np.uint32)
+            end = offset + len(cut)
+            severed[offset:end] = np.where(cut[:, None] & bits, incoming, 0)
+            offset = end
+
+    # The singleton partition comes last. Compare its assignments by
+    # direction, including the n choices of one intact receiver.
+    tail = [((_CAUSE,) * n, incoming)]
+    for j in range(n):
+        directions = [_CAUSE] * n
+        directions[j] = _EFFECT
+        row = incoming.copy()
+        row[j] = 0
+        tail.append((tuple(directions), row))
+        for i in range(n):
+            if i == j:
+                continue
+            directions = [_BOTH] * n
+            directions[i], directions[j] = _CAUSE, _EFFECT
+            row = incoming.copy()
+            row[j] ^= bits[i]
+            tail.append((tuple(directions), row))
+    severed[offset:] = [row for _, row in sorted(tail, key=lambda item: item[0])]
+
+    def blocks(index: int) -> tuple[tuple[int, ...], ...] | None:
+        if include_total and index == 0:
+            return None
+        labels = [u if cut else -1 for u, cut in enumerate(severed[index])]
+        return combinatorics._set_partition_order(labels)[1]
+
+    return _Rows(severed, evaluator.signed_phi(severed), blocks, complete=True)
+
+
+def _try_receiver_cuts(
+    search: Search, include_total: bool, shortcircuit: bool
+) -> _Rows | None:
+    """Use the small explicit table only after ruling out all omitted cuts."""
+    n = search.n_units
+    # Preserve a deliberately reduced collection budget.
+    if not 3 <= n <= _MAX_RECEIVER_UNITS or search._hard_limit < MAX_COLLECTED_HARD:
+        return None
+    # A feasible minimum gives an upper bound on the true minimum.
+    # A second score clearly above it bounds the runner-up as well.
+    bracket = _feasible_runner_up_bound(search.evaluator, n, search.tolerance)
+    if bracket is None or not search.covered_by_receiver_cuts(bracket[1]):
+        return None
+    rows = _receiver_cut_rows(search.evaluator, n, include_total)
+    if shortcircuit:
+        reducible = _kernels.first_reducible(np.maximum(rows.signed_phi, 0.0))
+        if reducible is not None:
+            return None
+    return rows
+
+
+def _minimum_window(floor: float, tolerance: float) -> tuple[float, float]:
+    """Return the tie allowance and the widened collection threshold."""
+    clear = floor + 4.0 * tolerance * (1.0 + floor)
+    return clear, clear * (1.0 + _WINDOW) + 1e-12
+
+
 def _feasible_runner_up_bound(
     evaluator: _Evaluator,
     n_units: int,
-    floor: float,
-    clear: float,
-    threshold: float,
     tolerance: float,
+    floor: float | None = None,
 ) -> tuple[float, float] | None:
     """Return ``(u, target)`` from single-spared-edge cuts when singletons tie."""
-    if not (n_units >= 3 and floor > 4.0 * tolerance and tolerance < 1.0):
+    if n_units < 3 or tolerance >= 1.0:
         return None
     full = np.uint32((1 << n_units) - 1)
     row = full ^ (np.uint32(1) << np.arange(n_units, dtype=np.uint32))
@@ -1108,7 +1237,13 @@ def _feasible_runner_up_bound(
         )
 
     probe_rows = np.concatenate((row[None, :], np.diag(row)), axis=0)
-    if not np.all(score(probe_rows) <= threshold):
+    scores = score(probe_rows)
+    if floor is None:
+        floor = float(scores.min())
+    if floor <= 4.0 * tolerance:
+        return None
+    clear, threshold = _minimum_window(floor, tolerance)
+    if not np.all(scores <= threshold):
         return None
 
     sources, receivers = np.nonzero(~np.eye(n_units, dtype=bool))
@@ -1129,12 +1264,8 @@ def _feasible_runner_up_bound(
 
 def _try_feasible_runner_up(
     search: Search,
-    evaluator: _Evaluator,
-    n_units: int,
     floor: float,
     clear: float,
-    threshold: float,
-    tolerance: float,
     include_total: bool,
     bar: Any,
 ) -> _Rows | None:
@@ -1149,9 +1280,9 @@ def _try_feasible_runner_up(
     tie, runner-up, and runner-up tie without running an exploratory probe
     sequence.
     """
-    bracket = _feasible_runner_up_bound(
-        evaluator, n_units, floor, clear, threshold, tolerance
-    )
+    evaluator = search.evaluator
+    n_units = search.n_units
+    bracket = _feasible_runner_up_bound(evaluator, n_units, search.tolerance, floor)
     if bracket is None:
         return None
     u, target = bracket
@@ -1177,19 +1308,8 @@ def _collect_with_runner_up(
     bar: Any,
 ) -> _Rows | None:
     """Collect the minimum, all ties, the runner-up, and all near-runner-up rows."""
-    clear = floor + 4.0 * tolerance * (1.0 + floor)
-    threshold = clear * (1.0 + _WINDOW) + 1e-12
-    hinted = _try_feasible_runner_up(
-        search,
-        evaluator,
-        n_units,
-        floor,
-        clear,
-        threshold,
-        tolerance,
-        include_total,
-        bar,
-    )
+    clear, threshold = _minimum_window(floor, tolerance)
+    hinted = _try_feasible_runner_up(search, floor, clear, include_total, bar)
     if hinted is not None:
         return hinted
     candidates, gap_hint = search._collect_with_gap(threshold)
@@ -1266,7 +1386,7 @@ def search_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
     _Rows or None
         The candidate rows (winner, ties, runner-up, and nearest neighbors) in
         PyPhi's exact enumeration order, or ``None`` if the DP search declines
-        (zero or subnormal factors, or more candidate partitions than
+        (zero or subnormal products, or more backtracked candidates than
         :data:`MAX_COLLECTED_HARD` after adaptive growth from
         :data:`MAX_COLLECTED`), in which case the caller falls back to
         streaming.
@@ -1311,6 +1431,17 @@ def search_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
             return None
 
     search = Search(evaluator, n_units, tolerance)
+    direct = _try_receiver_cuts(search, include_total, shortcircuit)
+    if direct is not None:
+        return direct
+    return _search_dp(search, include_total, shortcircuit)
+
+
+def _search_dp(search: Search, include_total: bool, shortcircuit: bool) -> _Rows | None:
+    """Use subset dynamic programming and collect all eligible partitions."""
+    evaluator = search.evaluator
+    n_units = search.n_units
+    tolerance = search.tolerance
     show_bar = bool(config.progress_bars) and n_units >= 12
     bar = tqdm(total=None, desc="Searching partitions (DP)", disable=not show_bar)
     try:
