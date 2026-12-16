@@ -514,6 +514,13 @@ _COMPACT_DIR_FACTORS_CACHE: dict[
 ] = {}
 
 
+def _compact_mean(table: np.ndarray, axes: tuple[int, ...]) -> np.ndarray:
+    """Average inputs in scalar axis order and drop only those dimensions."""
+    if not axes:
+        return table
+    return _node_ops.marginalize_out(table, axes).squeeze(axis=axes)
+
+
 def _extract_compact_from_proper_tpm(
     proper_tpm: Any,
     node_indices: tuple[int, ...],
@@ -537,7 +544,7 @@ def _extract_compact_from_proper_tpm(
             parent for ax, parent in enumerate(global_parents) if ax not in drop_axes
         )
         arr = np.asarray(
-            compact.mean(axis=drop_axes) if drop_axes else compact,
+            _compact_mean(compact, drop_axes),
             dtype=np.float64,
         )
         arr.setflags(write=False)
@@ -650,7 +657,7 @@ def compact_unit_factors(
         )
         inps = tuple(parent for ax, parent in enumerate(parents) if ax not in drop_axes)
         eff = np.asarray(
-            compact.mean(axis=drop_axes) if drop_axes else compact,
+            _compact_mean(compact, drop_axes),
             dtype=np.float64,
         )
         eff.setflags(write=False)
@@ -669,25 +676,13 @@ def _compact_unit_effect_vec(
     fixed_state: dict[int, int],
 ) -> np.ndarray:
     """Condition inputs present in ``fixed_state`` and average all others."""
-    arr = table
-    # Process inputs from highest axis down so axis indices remain valid,
-    # keeping mean order identical to ascending marginalization for binary
-    # and matching exact conditional expectation over all alphabets.
-    keep_slices: list[Any] = []
-    avg_axes: list[int] = []
-    out_ax = 0
-    for inp in inputs:
-        if inp in fixed_state:
-            keep_slices.append(fixed_state[inp])
-        else:
-            keep_slices.append(slice(None))
-            avg_axes.append(out_ax)
-            out_ax += 1
-    if any(not isinstance(s, slice) for s in keep_slices):
-        arr = arr[tuple(keep_slices)]
-    if avg_axes:
-        arr = arr.mean(axis=tuple(avg_axes))
-    return np.asarray(arr, dtype=np.float64)
+    # Conditioning removes fixed axes. Every axis left except the last
+    # is an input. A single multi-axis sum can exceed the φ tolerance
+    # even on a binary table with identical rows.
+    index = tuple(fixed_state.get(inp, slice(None)) for inp in inputs)
+    arr = table[index]
+    axes = tuple(range(arr.ndim - 1))
+    return np.asarray(_compact_mean(arr, axes), dtype=np.float64)
 
 
 def compact_cause_repertoire_bundle(
@@ -729,7 +724,7 @@ def compact_cause_repertoire_bundle(
         cause_arr = tables[m][..., state[m]]
         inps = inputs[m]
         drop = tuple(ax for ax, inp in enumerate(inps) if inp not in purview_set)
-        marg = cause_arr.mean(axis=drop) if drop else cause_arr
+        marg = _compact_mean(cause_arr, drop)
         kept_set = frozenset(inp for inp in inps if inp in purview_set)
         aligned_shape = tuple(
             int(alphabet_sizes[u]) if u in kept_set else 1 for u in ordered_purview
@@ -851,7 +846,7 @@ def compact_unconstrained_forward_effect_repertoire(
         inps = inputs[unit]
         drop = tuple(ax for ax, inp in enumerate(inps) if inp not in shared_mech)
         kept = tuple(inp for inp in inps if inp in shared_mech)
-        arr = tables[unit].mean(axis=drop) if drop else tables[unit]
+        arr = _compact_mean(tables[unit], drop)
         variables = (*(("m", inp) for inp in kept), ("z", unit))
         for inp in kept:
             sizes[("m", inp)] = int(alphabet_sizes[inp])

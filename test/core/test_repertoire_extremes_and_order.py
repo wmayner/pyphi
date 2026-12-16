@@ -375,6 +375,52 @@ def test_partition_shares_unrounded_marginals_on_convention_switch():
                 np.testing.assert_array_equal(post.squeeze(), [0.25, 0.75])
 
 
+def test_compact_averaging_cannot_give_a_reducible_effect_positive_phi():
+    # All 14 inputs affect the output. The only two perturbations cancel
+    # when averaged over the first axis. The complete cut thus has φ = 0.
+    # Summing 16,384 rows together used to give a positive value at
+    # precision 13 only on the larger substrate.
+    n = 66
+    inputs = (*range(13), n - 1)
+    p = np.broadcast_to([0.1, 0.9], (2,) * 14 + (2,)).copy()
+    p[(0,) * 14] += (1 / 16, -1 / 16)
+    p[(1,) + (0,) * 13] += (-1 / 16, 1 / 16)
+    factors = [p] + [np.array([0.0, 1.0])] * (n - 1)
+    substrate = Substrate.from_factors(factors, parents=[inputs] + [()] * (n - 1))
+    with IIT_4_CONFIG, config.override(precision=13, shortcircuit_sia=True):
+        system = System(substrate, (1,) * n, subset=inputs)
+        np.testing.assert_array_equal(
+            ra.compact_effect_repertoire(system, (), (0,)), [0.1, 0.9]
+        )
+        result = system.find_mip(Direction.EFFECT, inputs, (0,))
+        assert result.phi == 0
+        assert result.signed_phi == 0
+
+
+def test_compact_means_match_the_input_order_for_causes_and_shared_effects():
+    # Both targets take input 0. Marginalizing the other inputs before
+    # summing over 0 must match the ordinary per-unit calculation.
+    rng = np.random.default_rng(12345)
+    n = 6
+    units = tuple(range(n))
+    outputs = (0, 1)
+    p = rng.uniform(0.1, 0.9, (2,) * n)
+    first = np.stack((1.0 - p, p), axis=-1)
+    factors = [first, first] + [np.array([0.5, 0.5])] * (n - 2)
+    substrate = Substrate.from_factors(factors, parents=[units, units] + [()] * (n - 2))
+    with IIT_4_CONFIG:
+        system = System(substrate, (1,) * n)
+        means = first
+        for axis in range(1, n):
+            means = means.mean(axis=axis, keepdims=True)
+        means = means.reshape(2, 2)
+        forward, _, _ = ra.compact_cause_repertoire_bundle(system, outputs, (0,))
+        np.testing.assert_array_equal(forward, means[:, 1] ** 2)
+        expected = (np.outer(means[0], means[0]) + np.outer(means[1], means[1])) / 2
+        joint = ra.compact_unconstrained_forward_effect_repertoire(system, (0,), outputs)
+        np.testing.assert_array_equal(joint, expected)
+
+
 class TestPotentialPurviewOrder:
     """The search for a maximally irreducible cause or effect reports the
     first of several purviews tied at the maximum, so the order of the
