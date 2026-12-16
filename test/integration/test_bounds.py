@@ -338,6 +338,67 @@ def _table3_bound_ii_nonself(n):
     return n * total
 
 
+class TestByOrder:
+    """Use explicit random walks and subsets as an independent reference."""
+
+    @pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6, 9, 10, 11])
+    def test_order_means_and_subset_weights(self, n):
+        means = []
+        for k in range(1, n + 1):
+            free = n - k + 1
+            walks = itertools.product((-1, 1), repeat=free)
+            distance = sum(abs(sum(walk)) for walk in walks)
+            mean = Fraction(n * k * distance, free * 2**free)
+            means.extend([mean] * math.comb(n, k))
+
+        distinctions = sum(means)
+        relations = distinctions + _weighted_sorted_sum(means)
+        if n <= 4:
+            assert relations == distinctions + _naive_subset_min_sum(means)
+
+        with config.override(**presets.iit4_2026):
+            for compute, exact in (
+                (bounds.sum_phi_distinctions_upper_bound, distinctions),
+                (bounds.sum_phi_relations_upper_bound, relations),
+                (bounds.big_phi_upper_bound, distinctions + relations),
+            ):
+                bound = compute(n, "BY_ORDER")
+                assert bound.certified
+                assert exact <= bound.value <= math.ceil(exact)
+                assert math.nextafter(float(bound), -math.inf) < exact <= float(bound)
+                if n > 1:
+                    assert bound.value < compute(n, "I").value
+
+    def test_report_includes_all_three_ceilings(self):
+        with config.override(**presets.iit4_2023):
+            report = bounds.report(n=np.int64(4))
+        assert report["sum_phi_distinctions:BY_ORDER"].value == 70
+        assert report["sum_phi_relations:BY_ORDER"].value == 54_340
+        assert report["big_phi:BY_ORDER"].value == 54_410
+
+    @pytest.mark.parametrize(
+        "setting",
+        [
+            {"iit.mechanism_partition_scheme": "JOINT_BIPARTITION"},
+            {"distinction_phi_normalization": "NONE"},
+            {"mip_search": "UPPER_BOUND"},
+            {"mip_tie_resolution": ("NEGATIVE_PHI",)},
+        ],
+    )
+    def test_requires_normalized_effect_minimum(self, setting):
+        with config.override(**presets.iit4_2026), config.override(setting):
+            for compute in (
+                bounds.sum_phi_distinctions_upper_bound,
+                bounds.sum_phi_relations_upper_bound,
+                bounds.big_phi_upper_bound,
+            ):
+                with pytest.raises(ValueError, match="BY_ORDER"):
+                    compute(3, "BY_ORDER")
+            report = bounds.report(n=3)
+            assert report["big_phi:I"].certified
+            assert not any(key.endswith(":BY_ORDER") for key in report)
+
+
 class TestGroupedSubsetMinSum:
     @pytest.mark.parametrize("n", [2, 3, 4])
     def test_matches_brute_force_bound_i_profile(self, n):
@@ -592,6 +653,9 @@ def _assert_certified_bounds_hold(system):
         )
     assert sum_phi_r <= float(bounds.sum_phi_relations_upper_bound(n, "I")) + TOL
     assert sum_phi_d + sum_phi_r <= float(bounds.big_phi_upper_bound(n, "I")) + TOL
+    assert sum_phi_d <= bounds.sum_phi_distinctions_upper_bound(n, "BY_ORDER").value
+    assert sum_phi_r <= bounds.sum_phi_relations_upper_bound(n, "BY_ORDER").value
+    assert sum_phi_d + sum_phi_r <= bounds.big_phi_upper_bound(n, "BY_ORDER").value
     # Eq 6 + Eq 16.
     assert (
         sum_phi_d + sum_phi_r
@@ -1030,6 +1094,33 @@ class TestIntrinsicInformationCeiling:
             assert bounds.intrinsic_information_upper_bound(n).value < float(
                 bounds.system_phi_upper_bound(n)
             )
+
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    def test_noisy_permutation_attains_the_2026_ceiling(self, preset):
+        # Every output matches its target with probability a. This permutation
+        # makes 000 the unique most likely predecessor and successor of 000.
+        images = [0, 6, 5, 4, 3, 2, 1, 7]
+        targets = np.array([[(x >> i) & 1 for i in range(3)] for x in images])
+        a = 2 ** (-1 / 3)
+        substrate = Substrate(np.where(targets, a, 1 - a))
+        state = (0, 0, 0)
+        with config.override(**preset, progress_bars=False):
+            sia = substrate.sia(state)
+            ceiling = bounds.intrinsic_information_upper_bound(3)
+        assert sia.system_state.cause.state == sia.system_state.effect.state == state
+        assert len(sia.partition.removed_edges()) == 6
+        # Each disconnected output matches on one of four inputs before noise.
+        raw = 1.5 * math.log2(a / (1 - a + (2 * a - 1) / 4))
+        assert float(sia.partition_score) == pytest.approx(raw / 6, abs=1e-13)
+        if preset is presets.iit4_2026:
+            assert sia.intrinsic_information is not None
+            assert float(sia.intrinsic_information) == pytest.approx(1, abs=1e-13)
+            assert float(sia.phi) == pytest.approx(1, abs=1e-13)
+            assert ceiling.certified and ceiling.value >= 1
+            assert float(sia.phi) <= ceiling.value
+        else:
+            assert float(sia.phi) == pytest.approx(raw, abs=1e-13)
+        assert float(sia.normalized_phi) == pytest.approx(float(sia.phi) / 6, abs=1e-13)
 
     def test_report_includes_the_ceiling(self):
         result = bounds.report(n=3)

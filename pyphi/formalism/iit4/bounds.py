@@ -22,11 +22,12 @@ satisfying its ``assumptions``; ``certified=False`` means it additionally
 relies on a scenario assumption or an open conjecture, recorded in
 ``assumptions``.
 
-The mechanism-level bounds are ceilings over states and hold at any
-selected mechanism partition, so they are insensitive to the configured
-partition scheme and MIP normalization. The size-based system-level bound
-additionally assumes that the selected system partition does not sever a
-self-connection; the bound for a given partition has no such assumption.
+The per-mechanism bounds hold at any selected partition. The tighter
+``BY_ORDER`` sums require exact minimization of effect loss per severed
+potential connection, as described in :func:`sum_phi_distinctions_upper_bound`.
+The size-based system bound assumes that the selected partition does
+not sever a self-connection. The bound for a given partition has no
+such assumption.
 
 The per-object bounds (:func:`distinction_phi_upper_bound`,
 :func:`partition_phi_upper_bound`, :func:`system_phi_upper_bound`,
@@ -45,7 +46,8 @@ there. :func:`report` validates it when given a
 Relation-level sums grow like ``2**(2**n)``. They are computed as exact
 Python ints where possible; a value that is not integral is returned as a
 float, and as ``math.inf`` (a valid ceiling) once it exceeds the float64
-range, from ``n = 10`` for the general bound.
+range, from ``n = 10`` for the general bound. The ``BY_ORDER`` sums use
+the next integer if it gives a tighter ceiling.
 """
 
 from __future__ import annotations
@@ -98,7 +100,7 @@ class UpperBound:
     assumptions : tuple of str
         The assumptions under which the bound holds.
     citation : str
-        Locus in Zaeemzadeh & Tononi (2024), e.g. ``"Eq 6"``.
+        Source or derivation of the bound.
     """
 
     value: float
@@ -632,6 +634,24 @@ def intrinsic_information_upper_bound(
     g(3) = 1, g(4) ≈ 1.208, g(6) ≈ 1.537, g(10) = 2, against 1, 2, 6, 12,
     30 and 90 for :func:`system_phi_upper_bound`.
 
+    The limit is sharp for every positive binary size n. Fix the current
+    state and its bitwise complement, and invert every other state. Retain
+    each output bit independently with probability ``a = 2**(-g/n)`` and
+    flip it otherwise. This noisy permutation preserves the uniform
+    distribution. In both directions the current state has the highest
+    probability ``a**n = 2**(-g)``, so specification and differentiation
+    both equal g.
+
+    For n ≥ 2, losing b other inputs leaves each output correct with
+    probability ``q(b) = 1 − a + (2a − 1) 2**(-b)``. The loss
+    ``log₂(a/q(b))`` is concave in b and vanishes at zero, so the loss
+    per cut link is least at b = n − 1. Cutting all cross-connections
+    therefore minimizes normalized loss among directed set partitions
+    and maximizes raw loss on ties. Since q(n − 1) ≤ 1/2, the raw score
+    is at least ``a**n (n − g) = g``. Thus the 2026 scalar φₛ can attain
+    g before specificity and exclusion (``IIT4.PyPhiAudit.sharp``).
+    This does not establish that the system is a complex.
+
     The argument uses the cause side only, so it requires that the cause
     direction be part of ii(s); an analysis restricted to effects is not
     covered. It makes no use of the partition, and it holds for a proper
@@ -719,6 +739,63 @@ def _phi_e_star(n: int, k: int) -> float:
     return min(candidates, key=lambda c: (c[0] / c[1], -c[0]))[0]
 
 
+def _by_order_available() -> bool:
+    """Whether the configured mechanism search minimizes loss per cut link."""
+    iit = config.formalism.iit
+    strategy = iit.mip_tie_resolution
+    first = strategy if isinstance(strategy, str) else next(iter(strategy), None)
+    return (
+        iit.mechanism_partition_scheme == "JOINT_PARTITION_ALL"
+        and iit.distinction_phi_normalization == "NUM_CONNECTIONS_CUT"
+        and iit.mip_search == "EXACT"
+        and first == "NORMALIZED_PHI"
+    )
+
+
+def _by_order_bound(
+    n: int, *, distinctions: bool = True, relations: bool = True
+) -> UpperBound:
+    """Bound one or both sums using the mean φ at each mechanism order."""
+    _require_valid_domain()
+    n = _positive_size(n)
+    if not _by_order_available():
+        raise ValueError(
+            "BY_ORDER requires JOINT_PARTITION_ALL, NUM_CONNECTIONS_CUT, "
+            "EXACT search and NORMALIZED_PHI first in mip_tie_resolution"
+        )
+
+    # Use a common denominator of 2**n. Combining rounded bounds can
+    # underestimate Φ or overflow even when both terms are finite.
+    numerator = n * n * math.comb(2 * n, n) if distinctions else 0
+    if relations:
+        larger = 0
+        for k in range(n, 0, -1):
+            count = math.comb(n, k)
+            h = (n - k + 1) // 2
+            mean = n * k * math.comb(2 * h, h) << (n - 2 * h)
+            # Nonempty subsets of order k, plus any larger mechanisms.
+            numerator += (mean * ((1 << count) - 1)) << larger
+            larger += count
+
+    exact = Fraction(numerator, 1 << n)
+    # An integer ceiling can be tighter than rounding to the next float,
+    # especially once the relation sum exceeds the binary64 range.
+    value: float = math.ceil(exact)
+    if exact.denominator != 1:
+        value = min(value, _float_or_inf(exact))
+    return UpperBound(
+        value=value,
+        certified=True,
+        assumptions=(
+            *_CORE_ASSUMPTIONS,
+            "one current state and one effect TPM with uniform intervention",
+            "at most one distinction per nonempty mechanism",
+            "exact minimum of effect loss per severed potential connection",
+        ),
+        citation="Bound by mechanism size (IIT4.PyPhiAudit.choice_order_bound)",
+    )
+
+
 def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
     """Upper bound on the sum of distinction phi for a system of n units.
 
@@ -726,8 +803,8 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
     ----------
     n : int
         Number of binary units.
-    bound : {"I", "II", "III"}, optional
-        Which bound to compute:
+    bound : {"I", "II", "III", "BY_ORDER"}, optional
+        Which bound to compute.
 
         ``"I"``
             Eq 6 (certified, not achievable): every mechanism of size
@@ -741,11 +818,44 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
             as a scenario. Its numerical profile is
             sum over K of C(n, K) phi*_e(K).
 
+        ``"BY_ORDER"``
+            Certified ceiling ``n² C(2n, n) / 2ⁿ`` for a single structure
+            with at most one distinction per mechanism. This improves on
+            Bound I for every n ≥ 2.
+
     Raises
     ------
     ValueError
-        If ``bound`` is not ``"I"``, ``"II"``, or ``"III"``.
+        If the bound is unknown or the configuration is outside its domain.
+
+    Notes
+    -----
+    ``BY_ORDER`` bounds mathematical scores for one current state and
+    effect TPM. Inputs outside each mechanism are independently uniform.
+    The effect partition must minimize loss per severed potential link,
+    including cuts that disconnect a single input from all targets.
+    Any refinement of exact ties is valid. The certificate does not bound
+    errors from floating-point evaluation or approximate ties.
+
+    For a mechanism of size k, its distinction φ is at most its effect φ.
+    The normalized minimum implies that the latter is at most k times
+    each single-input loss, hence at most their sum. Cutting one input
+    changes each output probability p to q ≥ p/2. Convexity gives
+    ``p max(0, log₂(p/q)) ≤ 2 |p − q|``. For a product of output
+    probabilities, expand the logarithm and drop negative terms.
+
+    Fix the remaining k − 1 inputs. For each output probability f, the
+    changes from conditioning one of the s = n − k + 1 free inputs are
+    correlations E[f Xᵢ] with independent fair signs Xᵢ. Choosing their
+    signs to match the correlations bounds twice the sum of absolute
+    changes by E|T| for the sum T of s fair signs, since 0 ≤ f ≤ 1.
+    This expectation is ``s C(2h, h) / 4**h``, with h = floor(s/2).
+    Summing over outputs and retained inputs gives a bound on the mean
+    φ of order k of ``n k C(2h, h) / 4**h``, counting missing mechanisms
+    as zero. Sum over orders to obtain the stated ceiling.
     """
+    if bound == "BY_ORDER":
+        return _by_order_bound(n, relations=False)
     _require_valid_domain()
     n = _positive_size(n)
     if bound == "I":
@@ -772,7 +882,9 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
             assumptions=(*_CORE_ASSUMPTIONS, _CONSTRUCTION_NOTE),
             citation="Sec 2.1.3",
         )
-    raise ValueError(f"unknown bound id {bound!r}; expected 'I', 'II', or 'III'")
+    raise ValueError(
+        f"unknown bound id {bound!r}, expected 'I', 'II', 'III' or 'BY_ORDER'"
+    )
 
 
 ##############################################################################
@@ -849,7 +961,8 @@ def _relation_profile(
         )
     else:
         raise ValueError(
-            f"unknown bound id {bound!r}; expected 'I', 'II', 'III', or 'GENERAL'"
+            f"unknown bound id {bound!r}, expected 'I', 'II', 'III', 'GENERAL' "
+            "or 'BY_ORDER'"
         )
     return groups, self_term, extra
 
@@ -866,15 +979,25 @@ def sum_phi_relations_upper_bound(n: int, bound: str = "I") -> UpperBound:
     from one to k. If D is the number of mechanisms at or above a
     level, that level contributes n times ``2**D - 1``.
 
-    This exact integer has at least ``2**n - 1`` bits. For large systems,
-    ``bound="GENERAL"`` avoids materializing that integer. Bounds II and
-    III assume their respective extremal purview profiles from Table 3.
+    For ``bound="BY_ORDER"``, use the assumptions and order means from
+    :func:`sum_phi_distinctions_upper_bound`. Group all nonempty subsets
+    by their smallest mechanism size k. Each contribution is at most
+    the mean φ of its size-k members. By symmetry, each of the C size-k
+    mechanisms carries equal weight. With H larger mechanisms this gives
+    ``(2**C − 1) 2**H`` times the order mean, including self-relations.
+
+    Bounds I and BY_ORDER construct integers with about ``2**n`` bits.
+    For large systems, ``bound="GENERAL"`` avoids materializing that
+    integer. Bounds II and III assume their respective extremal purview
+    profiles from Table 3.
 
     For ``bound="GENERAL"``: the certified growth bound of Eq 16, built
     from ``S(o) <= n 2**(n-1)`` (Theorem 1) and ``|Z(o)| <= 2**n - 1`` via
     the Eq 14 linear-program maximum, summed over all 2n unit-states, plus
     the Eq 6 ceiling on self-relations.
     """
+    if bound == "BY_ORDER":
+        return _by_order_bound(n, distinctions=False)
     _require_valid_domain()
     n = _positive_size(n)
     if bound == "I":
@@ -925,7 +1048,13 @@ def big_phi_upper_bound(n: int, bound: str = "I") -> UpperBound:
 
     Bounds I and GENERAL hold for resolved structures under the stated
     assumptions. Bounds II and III require their respective profiles.
+    ``BY_ORDER`` combines the ceilings from
+    :func:`sum_phi_distinctions_upper_bound` and
+    :func:`sum_phi_relations_upper_bound` before rounding. It requires
+    exact normalized effect minima and constructs about ``2**n`` bits.
     """
+    if bound == "BY_ORDER":
+        return _by_order_bound(n)
     distinctions = sum_phi_distinctions_upper_bound(
         n, bound="I" if bound == "GENERAL" else bound
     )
@@ -1131,7 +1260,9 @@ def report(n: int | None = None, substrate: Substrate | None = None) -> dict[str
 
     Exactly one of ``n`` or ``substrate`` must be given. The report
     constructs the exact relation count. At 40 units, representing
-    this count alone takes about 128 GiB.
+    this count alone takes about 128 GiB. The three ``BY_ORDER`` entries
+    are included when the configuration supports exact minimization of
+    effect loss per severed connection.
 
     Parameters
     ----------
@@ -1170,7 +1301,10 @@ def report(n: int | None = None, substrate: Substrate | None = None) -> dict[str
         "system_phi": system_phi_upper_bound(n),
         "intrinsic_information": intrinsic_information_upper_bound(n),
     }
-    for bound_id in ("I", "II", "III"):
+    bound_ids = ["I", "II", "III"]
+    if _by_order_available():
+        bound_ids.append("BY_ORDER")
+    for bound_id in bound_ids:
         result[f"sum_phi_distinctions:{bound_id}"] = sum_phi_distinctions_upper_bound(
             n, bound=bound_id
         )
