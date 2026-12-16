@@ -80,10 +80,10 @@ def _normalized_factor(factored: FactoredTPM, i: int) -> np.ndarray:
     """Return unit ``i``'s compact factor with unit-sum binary rows.
 
     Returns the stored view directly when every row already sums to ``1.0``
-    (preserving rare-branch entries such as ``(2**-60, 1.0)`` with no
-    allocation). Divides non-unit rows accepted within numerical tolerance
-    by their row sum so small residuals cannot compound across multi-unit
-    products or chained temporal steps.
+    (preserving rare-branch entries such as ``(2**-60, 1.0)`` without
+    copying the factor). Divides non-unit rows accepted within numerical
+    tolerance by their row sum so small residuals cannot compound across
+    multi-unit products or chained temporal steps.
     """
     factor = factored.factor(i)
     total = factor[..., :1] + factor[..., 1:]

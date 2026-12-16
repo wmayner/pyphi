@@ -21,6 +21,7 @@ from pyphi.macro.search import _decompositions
 from pyphi.macro.search import complexes
 from pyphi.macro.search import intrinsic_units
 from pyphi.macro.search import valid_systems
+from pyphi.macro.tpm import _background_weights_cause
 from pyphi.macro.tpm import macro_tpms
 from test.conftest import IIT_4_CONFIG
 from test.macro.test_macro_tpm import MIN_TPM
@@ -102,8 +103,26 @@ def test_macro_tpms_normalizes_perturbed_rows_without_erasing_rare_off_rows():
     with IIT_4_CONFIG:
         cause, effect = macro_tpms(sub, (unit,), ((0,),))
     assert cause.factor(0)[0, 0] == effect.factor(0)[0, 0] == q
-    assert cause.factor(0)[1, 1] == pytest.approx(0.75 / (1.0 + delta), rel=1e-14)
-    assert effect.factor(0)[1, 1] == pytest.approx(0.75 / (1.0 + delta), rel=1e-14)
+    expected_on = 0.75 / (1.0 + delta)
+    np.testing.assert_allclose(
+        [cause.factor(0)[1, 1], effect.factor(0)[1, 1]],
+        expected_on,
+        rtol=1e-14,
+        atol=0.0,
+    )
+
+
+def test_background_weights_cause_normalizes_asymmetric_perturbed_rows():
+    delta = 2.0**-44
+    f0 = np.array([[0.25 + delta, 0.75], [0.25 - delta, 0.75]])
+    f1 = np.array([0.5, 0.5])
+    sub = Substrate.from_factored(FactoredTPM.from_factors([f0, f1], parents=[(1,), ()]))
+    a = (0.25 + delta) / (1.0 + delta)
+    b = (0.25 - delta) / (1.0 - delta)
+    expected = np.array([a / (a + b), b / (a + b)])
+    with IIT_4_CONFIG:
+        weights = _background_weights_cause(sub.factored_tpm, (0,), (0, 0))
+    np.testing.assert_allclose(weights, expected, rtol=0.0, atol=1e-15)
 
 
 def test_recursive_search_skips_incompatible_background_claims():
