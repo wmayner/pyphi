@@ -18,15 +18,16 @@ set of purview units that share its part. Every probability can therefore be
 read from the per-unit factor tables of :mod:`pyphi.formalism.iit4._kernels`,
 without building a repertoire for each part of each partition.
 
-Two searches use this. A pair with at most :data:`SEARCH_ABOVE_PARTITIONS`
+A pair with at most :data:`SEARCH_ABOVE_PARTITIONS`
 partitions has all of them tabulated, in the order of
 :func:`pyphi.partition.all_joint_partitions`, and every one evaluated. A
 larger pair is searched by :mod:`pyphi.formalism.iit4._separable_mip`, which
 finds the partitions that can be selected without visiting the rest; where
 that search cannot decide, a pair with at most
-:data:`MAX_TABULATED_PARTITIONS` partitions is tabulated after all. Both
-select as the general search does: they stop where the general search stops
-and break ties as it does.
+:data:`MAX_TABULATED_PARTITIONS` partitions is tabulated after all. If too
+many candidates survive in a larger binary search, a direct call may still
+share repeated products and scores via :mod:`pyphi.formalism.iit4._mechanism_sweep`.
+Each search stops where the general search stops and breaks ties as it does.
 """
 
 from __future__ import annotations
@@ -440,6 +441,7 @@ def _select_pending(
     phi_cutoff: float | None = None,
 ) -> _PendingSelection | None:
     """Select winning partitions from factor tables, deferring materialization."""
+    direct = values is None
     if values is None:
         values = mechanism_factors(
             system, direction, mechanism, purview, specified_state, repertoire
@@ -456,9 +458,39 @@ def _select_pending(
                 phi_cutoff=phi_cutoff,
             )
         else:
-            found = _searched(
-                values, direction, *sizes, shortcircuit, phi_cutoff=phi_cutoff
-            )
+            try:
+                found = _searched(
+                    values, direction, *sizes, shortcircuit, phi_cutoff=phi_cutoff
+                )
+            except _separable_mip.TooManyPartitions:
+                # A deferred effect may be a marginal of a larger purview.
+                # Preserve its ordinary fallback, which specifies the state
+                # and computes selectivity afresh. That direct call can replay.
+                if (
+                    direct
+                    and not _may_tabulate(*sizes)
+                    and values.source_sizes is None
+                    and _strategy() == ("NORMALIZED_PHI", "NEGATIVE_PHI")
+                ):
+                    from . import _mechanism_sweep
+
+                    selection = _mechanism_sweep.repeated_scores(
+                        system,
+                        direction,
+                        mechanism,
+                        purview,
+                        specified_state,
+                        values.selectivity,
+                        shortcircuit,
+                    )
+                    if selection is not None:
+                        phi = selection.signed_phi[0]
+                        return _PendingSelection(
+                            phi,
+                            phi * (1.0 / selection.ties[0].num_connections_cut()),
+                            lambda: selection.ties[0],
+                            lambda: selection,
+                        )
     if found is None and _may_tabulate(*sizes):
         found = _tabulated(values, direction, *sizes, shortcircuit)
     if found is None:
@@ -538,10 +570,9 @@ def find_minimum_partition(
     -------
     Selection or None
         The selected partitions, as partition objects, or ``None`` if the
-        search cannot decide, in which case the general search does: when a
-        partitioned probability is too small to represent, and, for a pair
-        too large to tabulate, when a probability is zero or more
-        partitions tie than the search gathers.
+        search cannot decide. The general search handles unrepresentable
+        products and large searches that exceed the limits on candidates,
+        distinct probabilities or selected ties.
 
     Notes
     -----
@@ -662,12 +693,7 @@ def _searched(
         pad = max((10.0 + k_max) * tolerance, 1e-9) * max(1.0, abs(phi_cutoff))
         if phi_cutoff > pad:
             cutoff_ratio = (phi_cutoff - pad) / k_max
-    try:
-        candidates = search.candidates(
-            shortcircuit=shortcircuit, cutoff_ratio=cutoff_ratio
-        )
-    except _separable_mip.TooManyPartitions:
-        return None
+    candidates = search.candidates(shortcircuit=shortcircuit, cutoff_ratio=cutoff_ratio)
     if candidates is None:
         return None
     signed_phi = values.signed_phi(candidates.shared)

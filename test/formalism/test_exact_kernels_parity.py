@@ -32,6 +32,7 @@ from pyphi.direction import Direction
 from pyphi.formalism import iit4
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _mechanism_mip
+from pyphi.formalism.iit4 import _mechanism_sweep
 from pyphi.formalism.iit4 import _separable_mip
 from pyphi.formalism.iit4 import _system_dp
 from pyphi.formalism.iit4 import _system_mip
@@ -551,6 +552,156 @@ def test_search_gives_up_rather_than_gather_too_many(monkeypatch):
     search = _search(Direction.EFFECT, 3, 3, SEED)
     with pytest.raises(_separable_mip.TooManyPartitions):
         search.collect(0.0, 1e9)
+
+
+def _crowded(monkeypatch):
+    """Trigger the overflow path on a small pair that can be checked exhaustively."""
+    monkeypatch.setattr(_mechanism_mip, "SEARCH_ABOVE_PARTITIONS", 0)
+    monkeypatch.setattr(_mechanism_mip, "MAX_TABULATED_PARTITIONS", 0)
+
+    def overflow(*args, **kwargs):
+        raise _separable_mip.TooManyPartitions
+
+    monkeypatch.setattr(_separable_mip.Search, "candidates", overflow)
+    return Spy(monkeypatch, _mechanism_sweep, "repeated_scores")
+
+
+@pytest.mark.parametrize("shortcircuit", [False, True])
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+def test_crowded_sweep_matches_scalar(monkeypatch, direction, shortcircuit):
+    replay = _crowded(monkeypatch)
+    pair = direction, (0, 1, 2), (0, 1, 2)
+    with IIT_4_CONFIG, config.override(shortcircuit_sia=shortcircuit, parallel=False):
+        with _kernels.disabled():
+            reference = build("binary").find_mip(*pair)
+        actual = build("binary").find_mip(*pair)
+    assert replay.calls == 1 and not replay.declined
+    assert mip_summary(actual) == mip_summary(reference)
+    if direction == Direction.CAUSE:
+        assert (actual.partition_margin is None) == shortcircuit
+    else:
+        assert actual.partition_margin > 0
+
+
+@pytest.mark.parametrize(
+    ("name", "strategy"),
+    [("mixed_233", ["NORMALIZED_PHI", "NEGATIVE_PHI"]), ("binary", ["NORMALIZED_PHI"])],
+)
+def test_crowded_sweep_respects_scope(monkeypatch, name, strategy):
+    replay = _crowded(monkeypatch)
+    pair = Direction.EFFECT, (0, 2), (0, 1, 2)
+    with IIT_4_CONFIG, config.override(mip_tie_resolution=strategy, parallel=False):
+        with _kernels.disabled():
+            reference = build(name).find_mip(*pair)
+        actual = build(name).find_mip(*pair)
+    assert not replay.calls
+    assert mip_summary(actual) == mip_summary(reference)
+
+
+@pytest.mark.parametrize(
+    ("limit", "cap"), [("_MAX_SIDE", 2), ("_MAX_PROBABILITIES", 1), ("_MAX_TIES", 0)]
+)
+def test_crowded_sweep_declines_at_its_limits(monkeypatch, limit, cap):
+    replay = _crowded(monkeypatch)
+    monkeypatch.setattr(_mechanism_sweep, limit, cap)
+    pair = Direction.EFFECT, (0, 1, 2), (0, 1, 2)
+    with IIT_4_CONFIG, config.override(parallel=False):
+        with _kernels.disabled():
+            reference = build("binary").find_mip(*pair)
+        actual = build("binary").find_mip(*pair)
+    assert replay.calls == replay.declined == 1
+    assert mip_summary(actual) == mip_summary(reference)
+
+
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+@pytest.mark.parametrize("swap", [True, False])
+def test_crowded_sweep_stops_on_last_or_penultimate_cut(monkeypatch, direction, swap):
+    # Noisy cross-COPY reaches zero on the last row, self-COPY one row earlier.
+    x = np.arange(8)
+    columns = (2, 1, 0) if swap else (0, 1, 2)
+    on = np.stack([(x >> i) & 1 for i in columns], axis=1)
+    sub = Substrate(0.125 + 0.75 * on)
+    pair = direction, (0, 2), (2,)
+    replay = _crowded(monkeypatch)
+    with IIT_4_CONFIG, config.override(shortcircuit_sia=True, parallel=False):
+        with _kernels.disabled():
+            ref = System(sub, (1, 0, 1), subset=(0, 2)).find_mip(*pair)
+        got = System(sub, (1, 0, 1), subset=(0, 2)).find_mip(*pair)
+    assert replay.calls == 1 and not replay.declined
+    assert mip_summary(got) == mip_summary(ref)
+    assert tuple(got.specified_state.state) == (1,)
+    if swap:
+        assert got.partition_margin > 0
+    else:
+        assert got.partition_margin is None
+
+
+def test_crowded_sweep_uses_the_direct_purview_selectivity(monkeypatch):
+    # The marginal of the union rounds differently from the direct repertoire.
+    # Keep the scalar fallback's specification, selectivity and margins.
+    on = (
+        np.array(
+            [
+                [7, 9, 8, 5],
+                [9, 9, 9, 1],
+                [5, 6, 3, 4],
+                [6, 8, 6, 2],
+                [7, 8, 2, 5],
+                [4, 9, 1, 5],
+                [9, 4, 2, 8],
+                [9, 9, 9, 4],
+                [7, 9, 6, 9],
+                [6, 2, 5, 6],
+                [3, 7, 4, 9],
+                [2, 6, 1, 2],
+                [5, 5, 5, 5],
+                [8, 5, 4, 9],
+                [8, 4, 2, 3],
+                [2, 5, 6, 6],
+            ]
+        )
+        / 10
+    )
+    sub = Substrate(on)
+
+    def analyze():
+        system = System(sub, (1, 0, 1, 0), subset=(0, 2, 3))
+        return system.find_mice(
+            Direction.EFFECT, (0, 2), purviews=[(0, 3), (2, 3), (0, 2, 3)]
+        )
+
+    replay = _crowded(monkeypatch)
+    with IIT_4_CONFIG, config.override(parallel=False, precision=13):
+        with _kernels.disabled():
+            ref = analyze()
+        got = analyze()
+    assert replay.calls and not replay.declined
+    assert got.purview == ref.purview == (2, 3)
+    assert got.selectivity == ref.selectivity
+    assert mip_summary(got) == mip_summary(ref)
+    assert got.purview_margin == ref.purview_margin
+
+
+def test_crowded_sweep_handles_a_real_overflow(monkeypatch):
+    # The detector gives all 245,523 cuts the same normalized effect.
+    # The complete cut is the unique largest raw loss.
+    from pyphi.formalism import queries
+
+    on = np.ones((64, 6))
+    on[0] = 0.25
+    m, z = tuple(range(6)), tuple(range(5))
+    replay = Spy(monkeypatch, _mechanism_sweep, "repeated_scores")
+
+    def no_scalar(*args, **kwargs):
+        pytest.fail("The 6 by 5 detector must fit the repeated-score sweep.")
+
+    monkeypatch.setattr(queries, "_find_mip_single_state", no_scalar)
+    with IIT_4_CONFIG, config.override(parallel=False):
+        mip = System(Substrate(on), (0,) * 6).effect_mip(m, z)
+    assert replay.calls == 1 and not replay.declined
+    assert mip.partition.num_connections_cut() == 30
+    assert len(mip.partition_ties) == 1 and mip.partition_margin == 0
+    assert mip.phi == 30 * 0.75**5
 
 
 # ---- the search for large pairs against the table ----

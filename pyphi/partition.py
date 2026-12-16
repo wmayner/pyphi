@@ -722,24 +722,30 @@ def all_joint_partitions(
     for partition in combinatorics.set_partitions(mechanism, nontrivial=True):
         k = len(partition)
         blocks = (*map(tuple, partition), ())
-        # At most one nonempty mechanism block can have no purview.
-        # The extra empty mechanism block can take at most one purview
-        # block. Thus only k-1, k and k+1 purview blocks are possible.
-        for r in range(k - 1, min(k + 1, len(purview)) + 1):
-            for grouping in k_partitions(purview, r):
-                # Nonempty blocks are disjoint. Sorting them before
-                # permuting preserves the original lexicographic order.
-                choices = sorted(map(tuple, grouping))
-                if r <= k:
-                    choices.insert(0, ())
-                for assignment in itertools.permutations(choices):
-                    if r < k:
-                        # Both empty purviews are needed. One must be
-                        # paired with the final empty mechanism.
-                        assignment += ((),)
-                    yield JointPartition(
-                        *map(pair, blocks, assignment), node_labels=node_labels
-                    )
+        for assignment in _joint_assignments(purview, k):
+            yield JointPartition(*map(pair, blocks, assignment), node_labels=node_labels)
+
+
+def _joint_assignments(
+    purview: tuple[int, ...], k: int
+) -> Iterator[tuple[tuple[int, ...], ...]]:
+    """Assign the purview to k mechanism blocks and one empty block."""
+    # At most one nonempty mechanism block can have no purview.
+    # The extra empty mechanism block can take at most one purview
+    # block. Thus only k-1, k and k+1 purview blocks are possible.
+    for r in range(k - 1, min(k + 1, len(purview)) + 1):
+        for grouping in k_partitions(purview, r):
+            # Nonempty blocks are disjoint. Sorting them before
+            # permuting preserves the original lexicographic order.
+            choices = sorted(map(tuple, grouping))
+            if r <= k:
+                choices.insert(0, ())
+            for assignment in itertools.permutations(choices):
+                if r < k:
+                    # Both empty purviews are needed. One must be
+                    # paired with the final empty mechanism.
+                    assignment += ((),)
+                yield assignment
 
 
 class CompleteJointPartition(JointPartition):
