@@ -1092,7 +1092,7 @@ def _shortcircuit_near_zero(
     include_total: bool,
     bar: Any,
 ) -> _Rows | None:
-    """Return early-stopped rows if a non-final partition has φ = 0."""
+    """Return eligible rows if raw φ counts as zero before the last cut."""
     from ._system_mip import _Rows
 
     reach = 4.0 * tolerance * search.total_weight

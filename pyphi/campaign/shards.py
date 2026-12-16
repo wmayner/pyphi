@@ -110,12 +110,11 @@ def bottleneck_order(
 ) -> tuple[list, list[int]]:
     """Reorder a partition slice so likely-reducible partitions come first.
 
-    Sorts by ascending count of severed present connections: a partition
-    that cuts no present connection yields φ = 0, so on sparse substrates
-    the sweep's zero-φ short-circuit fires within the first evaluations.
-    Ordering never affects results — the minimum is order-independent and
-    tie resolution runs on the collected set — only time to short-circuit.
-    The sort is stable, so equal-count partitions keep enumeration order.
+    Sort by the number of present connections severed, fewest first.
+    Equal counts retain their original order. The returned indices let
+    the campaign merge restore enumeration order before resolving ties.
+    This matters near zero, where a different stopping point can change
+    the winner. The IIT 4.0 runner evaluates a reordered slice in full.
     """
     keyed = sorted(
         zip(partitions, indices, strict=True),

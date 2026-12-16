@@ -213,9 +213,8 @@ class Candidates:
     partitions : tuple[PositionalPartition, ...]
         The partitions.
     complete : bool
-        Whether the candidates stand for a sweep of every partition. False
-        when they are the partitions a sweep would have evaluated before
-        stopping at the first with φ = 0, the last being that one.
+        Whether the candidates represent a full sweep. A truncated sweep
+        ends at the first partition whose clamped raw φ counts as zero.
     signed_phi : numpy.ndarray, optional
         Scores already evaluated when deciding where to stop.
     """
@@ -725,7 +724,8 @@ class Search:
         Parameters
         ----------
         shortcircuit : bool
-            Whether a sweep stops at the first partition with φ = 0.
+            Whether a sweep stops at the first clamped raw φ within
+            tolerance of zero.
         cutoff_ratio : float, optional
             When given, abort and raise :class:`BelowCutoff` as soon as a valid
             partition certifies normalized φ strictly below ``cutoff_ratio``.
@@ -735,12 +735,10 @@ class Search:
         Returns
         -------
         Candidates or None
-            If a sweep would stop early: every partition, up to and
-            including the first with φ = 0, whose φ is small enough to tie
-            with it. Otherwise: every partition whose normalized φ is within
-            tolerance of the least. In both cases a partition left out
-            cannot tie with the minimum partition on normalized φ. ``None``
-            if the search cannot decide.
+            Candidates include every partition that could tie for the
+            least normalized φ in the sweep. If a sweep would stop early,
+            only candidates up to and including the stopping partition
+            are eligible. Return ``None`` if the search cannot decide.
 
         Raises
         ------

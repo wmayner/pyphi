@@ -773,9 +773,11 @@ def prepare_ces(
         resolves no congruence, so a campaign with a cell under IIT 3.0
         raises :class:`ValueError`.
     ordering : {"bottleneck_first", None}, optional
-        Reorder each partition-stride shard's slice so likely-reducible
-        partitions are evaluated first (sparse substrates short-circuit
-        sooner). Never affects results.
+        With ``"bottleneck_first"``, try mechanism partitions that sever the
+        fewest present connections first. Under IIT 4.0, a stride whose
+        order changes runs in full so the merge can apply the early stop in
+        the original order. This can increase the work even on sparse
+        substrates.
     infeasible_threshold : float, optional
         A shard whose estimate exceeds this triggers a warning (or an
         error with ``strict``).

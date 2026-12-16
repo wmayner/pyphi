@@ -300,10 +300,13 @@ scope = CESScope(
 Mechanism orders absent from the table fall back to the static purview
 axes alone.
 
-On sparse substrates, pass `ordering="bottleneck_first"` so each stride
-evaluates partitions that sever the fewest present connections first —
-reducibility then short-circuits within the first evaluations. Ordering
-never affects results.
+Leave `ordering=None` to let an IIT 4.0 mechanism partition search stop
+early within a stride. With `ordering="bottleneck_first"`, the runner
+tries partitions that sever the fewest present connections first. If
+this changes the order of a stride, the runner evaluates the whole
+stride. The merge restores the original order and applies the
+{ref}`early stop <tie-early-stop>` there. Even on sparse substrates,
+reordering can increase the number of partitions evaluated.
 
 Submission, monitoring, and resubmission work exactly as for sweep
 campaigns. `collect()` merges the shards exactly — tie sets preserved,

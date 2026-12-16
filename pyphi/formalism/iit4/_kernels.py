@@ -985,8 +985,8 @@ class Selection:
         values is the one the partition margin is measured to. Empty unless
         every partition was evaluated and another exists.
     complete : bool
-        Whether every partition was evaluated. False when the search stopped
-        at the first partition with φ = 0.
+        Whether the selection covers a full sweep. False if a clamped
+        raw φ within tolerance of zero stopped the sweep before the end.
     """
 
     ties: tuple[Any, ...]
@@ -1011,9 +1011,9 @@ def partition_margin(winner: float, others: Iterable[float]) -> float | None:
 def first_reducible(phi: NDArray[np.float64]) -> int | None:
     """Return the index of the first partition whose φ is not positive.
 
-    A value is positive when it exceeds zero by more than
-    ``config.numerics.precision`` (:func:`pyphi.numerics.is_positive`).
-    ``None`` when every value is positive.
+    As in :func:`pyphi.numerics.is_positive`, a positive value must be
+    greater than zero and outside the configured tolerance of zero.
+    Return ``None`` if all values are positive.
     """
     reducible = numerics.eq_mask(phi, 0.0) | ~(phi > 0)
     index = int(np.argmax(reducible))
