@@ -153,8 +153,7 @@ def _set_partitions(n: int) -> _SetPartitions:
             masks[row, column] = bitmask[block]
     n_blocks = np.fromiter(map(len, blocks), dtype=np.intp, count=len(blocks))
     two_masks = np.ascontiguousarray(masks[n_blocks == 2, :3])
-    weights = np.zeros(sentinel + 1, dtype=np.float64)
-    weights[:-1] = [n - mask.bit_count() for mask in range(sentinel)]
+    weights = np.append(_kernels.binary_source_weights(n), 0.0)
     for arr in (masks, n_blocks, two_masks, weights):
         arr.setflags(write=False)
     return _SetPartitions(

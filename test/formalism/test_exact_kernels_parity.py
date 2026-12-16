@@ -520,6 +520,35 @@ def test_mechanism_table_is_pyphis_enumeration(n_mechanism, n_purview):
         assert built.parts == partition.parts
 
 
+def test_cut_weights_agree_for_severed_and_retained_inputs():
+    import math
+
+    sizes = (2, 3, 5, 2, 3, 7)
+    n = len(sizes)
+    masks = np.arange(1 << n, dtype=np.uint32)
+    # The same sources are cut at three targets, with no other cuts.
+    severed = np.zeros((len(masks), n), dtype=np.uint32)
+    severed[:, :3] = masks[:, None]
+    retained = ((1 << n) - 1) ^ severed[:, :3]
+    factors = np.full((3, len(masks)), 0.5)
+    values = _kernels.MechanismFactors(factors, 0.125, 0.125, sizes)
+
+    expected = []
+    for mask in masks.tolist():
+        cut = [size for i, size in enumerate(sizes) if mask & (1 << i)]
+        expected.append(math.fsum(3 * cut.count(k) * math.log2(k) for k in set(sizes)))
+    actual = _system_mip.maximum_possible_phi(severed, sizes)
+    np.testing.assert_array_equal(actual, expected)
+    np.testing.assert_array_equal(values.maximum_possible_phi(retained), expected)
+
+    # Reduced costs accumulate weights in source order.
+    inside = np.zeros(len(masks))
+    for unit, size in enumerate(sizes):
+        inside[(masks & (1 << unit)) != 0] += math.log2(size)
+    total = math.fsum(map(math.log2, sizes))
+    np.testing.assert_array_equal(values.source_weights(), total - inside)
+
+
 def test_single_mechanism_table_skips_subset_enumeration():
     # There is only the complete cut, even for a purview whose subsets
     # cannot be indexed by a machine integer.

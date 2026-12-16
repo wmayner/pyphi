@@ -429,8 +429,6 @@ class Search:
         max_collected: int | None = None,
         hard_limit: int | None = None,
     ) -> None:
-        from ._system_mip import _bit_counts
-
         self.evaluator = evaluator
         self.n_units = n_units
         self.full = (1 << n_units) - 1
@@ -446,20 +444,15 @@ class Search:
             self._a.append(a_table)
             self._a_scale.append(float(np.abs(a_table).max()) * n_units)
 
-        pop = _bit_counts(n_units).astype(np.int64)
         all_masks = np.arange(1 << n_units, dtype=np.int32)
+        pop = np.bitwise_count(all_masks).astype(np.int64)
         self._all_masks = all_masks
         if self.binary:
             self._bit_weights = pop.astype(np.float64)
             self._k_cause = (pop * (n_units - pop)).astype(np.float64)
         else:
             assert evaluator._alphabet_sizes is not None
-            logs = np.array(
-                [math.log2(k) for k in evaluator._alphabet_sizes], dtype=np.float64
-            )
-            bw = np.zeros(1 << n_units, dtype=np.float64)
-            for unit in range(n_units):
-                bw += ((all_masks >> unit) & 1) * logs[unit]
+            bw = _kernels.subset_weights(evaluator._alphabet_sizes)
             self._bit_weights = bw
             kc = np.zeros(1 << n_units, dtype=np.float64)
             for unit in range(n_units):
@@ -485,7 +478,7 @@ class Search:
 
         self._k_eff_binary: list[NDArray[np.float64] | None] = [None] * n_units
         for r in range(1, n_units):
-            sub_pop = _bit_counts(r).astype(np.int64)
+            sub_pop = pop[: 1 << r]
             self._k_eff_binary[r] = (sub_pop * (r - sub_pop)).astype(np.float64)
 
         self._splits_cache: dict[

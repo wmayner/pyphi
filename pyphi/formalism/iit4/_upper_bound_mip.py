@@ -2088,13 +2088,7 @@ def search_mechanism_mip(
     positive = values.factors > 0.0
     safe_factors = np.where(positive, values.factors, 1.0)
     neg_logs = np.where(positive, -values.selectivity * np.log2(safe_factors), np.inf)
-    if values.source_sizes is None:
-        pop = np.array(
-            [int(x).bit_count() for x in range(1 << n_sources)], dtype=np.float64
-        )
-        weights = float(n_sources) - pop
-    else:
-        weights = values.source_weights()
+    weights = values.source_weights()
 
     total_weight = float(weights[0] * n_targets)
     cutoff_ratio: float | None = None
