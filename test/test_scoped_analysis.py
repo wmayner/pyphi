@@ -605,10 +605,7 @@ class TestPast64UnitsPartialPhiStructure:
         assert abs(r_low.big_phi - r_high.big_phi) < 1e-12
 
 
-def test_greedy_structure_can_fall_below_a_subset_without_duplicate_mechanisms():
-    """A scoped result may exceed a full result under greedy resolution."""
-    from pyphi.warnings import PyPhiWarning
-
+def _tied_structure_and_scope():
     bits = (np.arange(16)[:, None] >> np.arange(4)) % 2
     local_count = bits + np.roll(bits, 1, axis=1) + np.roll(bits, -1, axis=1)
     sub = pyphi.Substrate(np.array([20, 22, 23, 25])[local_count] / 32)
@@ -619,6 +616,42 @@ def test_greedy_structure_can_fall_below_a_subset_without_duplicate_mechanisms()
         if units != (0, 3)
     )
     scope = CESScope(mechanisms=AxisScope(explicit=mechanisms))
+    return sub, scope
+
+
+def test_exact_resolution_alone_does_not_certify_a_scoped_lower_bound():
+    sub, scope = _tied_structure_and_scope()
+    with pyphi.config.override(
+        **pyphi.conf.presets.iit4_2026, progress_bars=False, parallel=False
+    ):
+        full = pyphi.analyze(sub, (0,) * 4)
+        part = pyphi.analyze(sub, (0,) * 4, scope=scope)
+    assert (
+        full.distinctions.resolution_method
+        == part.distinctions.resolution_method
+        == "exact"
+    )
+    assert full.big_phi == pytest.approx(10.66552880026477, rel=1e-13)
+    assert part.big_phi == pytest.approx(10.034869755990204, rel=1e-13)
+    assert "Exact joint search" in str(full)
+    assert not part.ces.big_phi_is_lower_bound
+    for fmt in ("json", "msgpack"):
+        copy = pyphi.serialize.loads(
+            pyphi.serialize.dumps(part.ces, format=fmt), format=fmt
+        )
+        assert copy.distinctions.resolution_method == "exact"
+        assert not copy.big_phi_is_lower_bound
+
+
+def test_greedy_structure_can_fall_below_a_subset_without_duplicate_mechanisms(
+    monkeypatch,
+):
+    """A scoped result may exceed a full result under greedy resolution."""
+    from pyphi.models import _composition
+    from pyphi.warnings import PyPhiWarning
+
+    sub, scope = _tied_structure_and_scope()
+    monkeypatch.setattr(_composition, "_MAX_NODES", 0)
     with pyphi.config.override(
         **pyphi.conf.presets.iit4_2026, progress_bars=False, parallel=False
     ):

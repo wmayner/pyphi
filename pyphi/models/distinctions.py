@@ -515,8 +515,9 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         closed by the Determinism convention (lexicographic purviews and
         states). Readings with identical contributions to every relation
         sum share one representative. Beyond :data:`_JOINT_READING_BOUND`
-        distinct combinations a greedy pass approximates the maximum and a
-        :class:`~pyphi.warnings.PyPhiWarning` is emitted.
+        distinct combinations, a bounded exact search attempts to certify
+        the same choice. If it cannot, a greedy pass approximates the
+        maximum and emits a :class:`~pyphi.warnings.PyPhiWarning`.
 
         Returns a :class:`ResolvedDistinctions` regardless of the input
         subtype — calling on an already-resolved bag is well-defined and
@@ -526,7 +527,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         return ResolvedDistinctions(readings, resolution_method=method, scope=self.scope)
 
 
-# Limit the product of distinct contributions to the joint score.
+# Limit exhaustive enumeration of distinct contributions to the joint score.
 # A symmetric system can have many readings with the same contribution.
 _JOINT_READING_BOUND = 4096
 
@@ -536,6 +537,12 @@ def _reading_key(reading: Any) -> tuple:
     spec = getattr(reading, "specified_state", None)
     state = getattr(spec, "state", None) if spec is not None else None
     return (tuple(reading.purview), repr(state))
+
+
+def _pair_key(pair: tuple) -> tuple:
+    """Determinism key for a congruent cause and effect."""
+    cause, effect = pair
+    return (_reading_key(cause), _reading_key(effect))
 
 
 def _congruent_reading_options(
@@ -717,6 +724,32 @@ def _resolve_greedy_incremental(
     return choices
 
 
+def _try_exact_joint(
+    entries: Sequence[tuple[Any, list[tuple[Any, Any]]]],
+    reading_stats: list[list[tuple[frozenset[Any], float, float]]],
+    canonical: Sequence[int],
+    variable: Sequence[int],
+) -> list | None:
+    """Search standard readings in canonical order and restore input order."""
+    import itertools
+
+    from . import _composition
+
+    # Prefix search works in index order. Require that this agrees
+    # strictly with the exhaustive tie key after merging representatives.
+    if not all(
+        _pair_key(a) < _pair_key(b)
+        for i in variable
+        for a, b in itertools.pairwise(entries[i][1])
+    ):
+        return None
+    selected = _composition.select([reading_stats[i] for i in canonical])
+    if selected is None:
+        return None
+    indices = dict(zip(canonical, selected, strict=True))
+    return [pairs[indices[i]] for i, (_, pairs) in enumerate(entries)]
+
+
 def _resolve_congruence_jointly(
     distinctions: Sequence, system_state: SystemStateSpecification
 ) -> list:
@@ -769,9 +802,10 @@ def _choose_congruent_readings(
     the maximum, which a family anchored on the first score encountered
     does not.
 
-    Above :data:`_JOINT_READING_BOUND` joint readings the search is a
-    single greedy pass over the distinctions in the same canonical order,
-    with the same rule applied to each distinction's readings in turn; the
+    Above :data:`_JOINT_READING_BOUND` joint readings, dominance and
+    branch and bound can establish the same maximum and canonical winner
+    without enumeration. If the search cannot certify both, a single
+    greedy pass applies the same rule to each distinction in turn. Its
     result is canonical but need not attain the maximum.
     """
     import itertools
@@ -785,8 +819,6 @@ def _choose_congruent_readings(
             continue  # no congruent reading: excluded from the structure
         causes, effects = options
         entries.append((distinction, [(c, e) for c in causes for e in effects]))
-    if not entries:
-        return [], "unique"
 
     def build(choice_list: list, order: Sequence[int] | None = None) -> list:
         indices = range(len(entries)) if order is None else order
@@ -860,19 +892,20 @@ def _choose_congruent_readings(
         resolved = ResolvedDistinctions(build(choice_pairs, canonical))
         return float(AnalyticalRelations(resolved).sum_phi())
 
-    def pair_key(pair: tuple) -> tuple:
-        cause, effect = pair
-        return (_reading_key(cause), _reading_key(effect))
-
     choice_indices = [0] * len(entries)
     n_combos = math.prod(len(entries[i][1]) for i in variable)
     if n_combos > _JOINT_READING_BOUND:
         from pyphi.warnings import PyPhiWarning
 
+        if use_direct:
+            selected = _try_exact_joint(entries, reading_stats, canonical, variable)
+            if selected is not None:
+                return build(selected), "exact"
+
         warnings.warn(
-            f"{n_combos} tied reading combinations exceed the exact joint "
-            f"resolution bound ({_JOINT_READING_BOUND}); resolving greedily "
-            f"per distinction, which may not attain the Φ-maximal structure",
+            "Exact joint resolution could not certify a choice among "
+            f"{n_combos} tied reading combinations. PyPhi is resolving greedily "
+            "per distinction, which may not attain the Φ-maximal structure",
             PyPhiWarning,
             stacklevel=4,
         )
@@ -892,14 +925,14 @@ def _choose_congruent_readings(
             tied_indices = _tied_with_extremum(
                 list(range(len(pairs))), values, max(values)
             )
-            win_idx = min(tied_indices, key=lambda r_idx: pair_key(pairs[r_idx]))
+            win_idx = min(tied_indices, key=lambda r_idx: _pair_key(pairs[r_idx]))
             choice_indices[i] = win_idx
             choices[i] = pairs[win_idx]
         return build(choices), "greedy"
 
     def combo_key(combo: tuple[int, ...]) -> tuple:
         return tuple(
-            pair_key(entries[i][1][r_idx])
+            _pair_key(entries[i][1][r_idx])
             for i, r_idx in zip(variable, combo, strict=True)
         )
 
@@ -940,8 +973,9 @@ class ResolvedDistinctions(Distinctions):
     :class:`~pyphi.models.ces.CauseEffectStructure`.
 
     ``resolution_method`` records whether the readings were unique,
-    equivalent in every relation score, searched exhaustively, or selected
-    greedily. Direct construction and older files default to ``None``.
+    equivalent in every relation score, searched exhaustively, certified
+    by the bounded exact search, or selected greedily. Direct construction
+    and older files default to ``None``.
     """
 
     def __init__(
@@ -956,7 +990,7 @@ class ResolvedDistinctions(Distinctions):
 
     @property
     def resolution_method(self) -> str | None:
-        """One of unique, equivalent, exhaustive, greedy, or None if unknown."""
+        """One of unique, equivalent, exhaustive, exact, greedy, or None if unknown."""
         return self._resolution_method
 
 

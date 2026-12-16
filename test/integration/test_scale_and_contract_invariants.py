@@ -428,6 +428,7 @@ def test_zero_tolerance_bound_ordering_and_certificates(
         assert scoped_ces.distinctions.resolution_method in (
             "unique",
             "exhaustive",
+            "exact",
             "equivalent",
             "greedy",
             "none",

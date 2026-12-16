@@ -14,6 +14,8 @@ from pyphi.conf import presets
 from pyphi.macro import MacroUnit
 from pyphi.macro import coarse_grain
 from pyphi.macro import macro_tpms
+from pyphi.relations import AnalyticalRelations
+from test.example_substrates import majority_ring_substrate
 from test.example_substrates import noisy_copy_ring
 
 
@@ -75,7 +77,7 @@ def one_step_tpms(substrate, units, history):
         return macro_tpms(substrate, units, history)
 
 
-SCALE_CASES = ("macro_pairs", "compact_scope", "near_tie")
+SCALE_CASES = ("macro_pairs", "compact_scope", "near_tie", "composition")
 
 
 def scale_case(name):
@@ -98,6 +100,21 @@ def scale_case(name):
 
         def compute():
             return System(substrate, state).sia()
+    elif name == "composition":
+        # Time resolution of 3,234,816 distinct combinations in isolation.
+        with config.override(
+            **presets.iit4_2026, parallel=False, progress_bars=False, precision=13
+        ):
+            system = System(majority_ring_substrate(5, beta=0.3), (0,) * 5)
+            specified = system.sia().system_state
+            raw = system.distinctions()
+
+        def compute():
+            with config.override(
+                **presets.iit4_2026, parallel=False, progress_bars=False, precision=13
+            ):
+                resolved = raw.resolve_congruence(specified)
+                return resolved, AnalyticalRelations(resolved).sum_phi()
     else:
         raise ValueError(name)
 

@@ -422,6 +422,8 @@ class CauseEffectStructure(
                 summary_rows.insert(0, Row(big_phi_label, sum_phi_d + sum_phi_r))
         if self.distinctions.resolution_method == "greedy":
             summary_rows.append(Row("Reading selection", "Greedy (Φ may be suboptimal)"))
+        elif self.distinctions.resolution_method == "exact":
+            summary_rows.append(Row("Reading selection", "Exact joint search"))
         if self.scope is not None:
             summary_rows.append(Row("Scope", self.scope.summary()))
 
@@ -736,6 +738,10 @@ class CauseEffectStructure(
                     "Reading selection",
                     "Greedy (Φ may be suboptimal)",
                 )
+            )
+        elif self.distinctions.resolution_method == "exact":
+            findings.append(
+                Finding("reading_selection", "Reading selection", "Exact joint search")
             )
         if self.scope is not None:
             findings.append(

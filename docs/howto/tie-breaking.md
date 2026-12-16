@@ -233,10 +233,29 @@ The standard search groups readings with the same purview union of
 unit-state pairs, density and self-relation contribution. These readings
 give the same relation sum for every choice of the other distinctions.
 PyPhi keeps the first reading in deterministic order from each group.
-If more than 4,096 combinations remain, it selects greedily, warns and
-records `ces.distinctions.resolution_method == "greedy"`. This choice
-can fall short of the maximum. Check `ces.big_phi_is_lower_bound` before
-using scoped $\Phi$ as a lower bound for the same specified state.
+
+Check `ces.distinctions.resolution_method` to see how PyPhi chose the readings.
+
+| Method | How the choice was made |
+| --- | --- |
+| `"unique"` | Only one combination was congruent, or the structure was empty. |
+| `"equivalent"` | Grouping left one combination. |
+| `"exhaustive"` | PyPhi scored every remaining combination, up to 4,096. |
+| `"exact"` | Above 4,096, PyPhi proved which reading the exhaustive rule would choose without scoring every combination. |
+| `"greedy"` | The exact search could not certify a choice. PyPhi warned and selected each distinction's reading in turn. This can fall short of the maximum. |
+| `None` | No method was recorded, for example in an older file. |
+
+The exact search first looks for a reading that performs at least as well
+as its alternatives however the other distinctions are read. When choices
+conflict, it bounds the best score still possible after fixing some readings.
+It can then skip combinations that cannot improve the score. Finally, PyPhi
+selects the first combination in deterministic order whose relation sum ties
+the global maximum at the configured precision. Even a reading set aside
+when finding the maximum can win this last comparison.
+
+The method describes only the choice of readings for this structure.
+Check `ces.big_phi_is_lower_bound` before using scoped $\Phi$ as a lower
+bound for the same specified state.
 
 ## Changing the rules
 

@@ -1,0 +1,168 @@
+"""Exact joint selection above the exhaustive reading limit."""
+
+import itertools
+import math
+import random
+import warnings
+
+import numpy as np
+import pytest
+
+import pyphi
+from pyphi import config
+from pyphi.conf import presets
+from pyphi.models import _composition
+from pyphi.models import distinctions
+from pyphi.warnings import PyPhiWarning
+from test.conftest import IIT_4_CONFIG
+from test.example_substrates import majority_ring_substrate
+
+
+def _enumerate(rows, tolerance):
+    """Enumerate both readings and relations directly, including self-relations."""
+    scores = {}
+    for choice in itertools.product(*(range(len(row)) for row in rows)):
+        selected = [row[j] for row, j in zip(rows, choice, strict=True)]
+        parts = [s for _, _, s in selected]
+        for size in range(2, len(rows) + 1):
+            for subset in itertools.combinations(selected, size):
+                shared = frozenset.intersection(*(a for a, _, _ in subset))
+                parts.extend([min(d for _, d, _ in subset)] * len(shared))
+        scores[choice] = math.fsum(parts)
+    maximum = max(scores.values())
+    return next(
+        choice
+        for choice, score in scores.items()
+        if math.isclose(score, maximum, rel_tol=tolerance, abs_tol=tolerance)
+    )
+
+
+@pytest.mark.parametrize("precision", [1, 13])
+def test_matches_direct_enumeration(precision):
+    rng = random.Random(3927)
+
+    def option():
+        atoms = frozenset(rng.sample(range(5), rng.randint(1, 4)))
+        density = rng.choice([0.0, 2.5e-14, 0.1, 0.125, 1 / 3, 1.0])
+        return atoms, density, rng.randint(0, len(atoms)) * density
+
+    with IIT_4_CONFIG, config.override(precision=precision):
+        for trial in range(48):
+            rows = [
+                list(dict.fromkeys(option() for _ in range(rng.randint(1, 3))))
+                for _ in range(rng.randint(2, 5))
+            ]
+            if trial % 3 == 0:
+                rows[-1] = rows[0][::-1]
+            assert _composition.select(rows) == _enumerate(rows, 10.0**-precision)
+
+
+def test_global_tolerance_can_split_identical_dominated_rows(monkeypatch):
+    # Each earlier choice costs 0.8 epsilon. Either one can change, never
+    # both. Reanchoring on a prefix or choosing both rows together fails.
+    atoms = frozenset({0, 1})
+    d = 8e-14
+    row = [(atoms, d, 0.0), (atoms, d, d)]
+    rows = [row, row]
+    with IIT_4_CONFIG, config.override(precision=13):
+        assert _enumerate(rows, 1e-13) == (0, 1)
+        assert _composition.select(rows) == (0, 1)
+        # A proof of the maximum alone cannot certify the canonical choice.
+        monkeypatch.setattr(_composition, "_MAX_NODES", 1)
+        assert _composition.select(rows) is None
+
+
+def test_identical_free_rows_in_opposite_option_orders(monkeypatch):
+    # Either atom alone is optimal. The first row chooses which one.
+    row = [(frozenset({i}), 1.0, 1.0) for i in range(2)]
+    monkeypatch.setattr(_composition, "_MAX_NODES", 64)
+    with IIT_4_CONFIG, config.override(precision=13):
+        assert _composition.select([row, row[::-1]] * 20) == (0, 1) * 20
+
+
+def test_wide_exponent_range_and_rounding_ambiguity():
+    def single(i, value):
+        return [(frozenset({i}), value, value)]
+
+    with IIT_4_CONFIG:
+        # ScaledSum discards the low bit in both examples. Only the second
+        # exact score is close enough to a rounding boundary to matter.
+        small = single(1, 2.0**-300)
+        assert _composition.select([single(0, 1.0), small]) == (0, 0)
+        assert _composition.select([single(0, 1.0), small, single(2, 2.0**-53)]) is None
+        assert _composition.select([single(0, 1e308), single(1, 1e308)]) is None
+        for invalid in (math.inf, math.nan, -0.01):
+            assert _composition.select([single(0, invalid)]) is None
+
+
+def test_same_winner_across_enumeration_limit_and_input_order(monkeypatch):
+    def readings(ds):
+        return [
+            (
+                d.mechanism,
+                distinctions._reading_key(d.cause),
+                distinctions._reading_key(d.effect),
+            )
+            for d in ds
+        ]
+
+    with config.override(
+        **presets.iit4_2026, precision=13, progress_bars=False, parallel=False
+    ):
+        system = pyphi.System(majority_ring_substrate(4, beta=0.3), (0,) * 4)
+        state = system.sia().system_state
+        raw = system.distinctions()
+        monkeypatch.setattr(distinctions, "_JOINT_READING_BOUND", 1280)
+        reference = raw.resolve_congruence(state)
+        assert reference.resolution_method == "exhaustive"
+        monkeypatch.setattr(distinctions, "_JOINT_READING_BOUND", 1279)
+        # The public bag constructor sorts its inputs. Supply the reverse
+        # listing directly so that restoring the caller's order is exercised.
+        selected, method = distinctions._choose_congruent_readings(
+            list(raw)[::-1], state
+        )
+        assert method == "exact"
+        assert readings(selected) == readings(reference)[::-1]
+
+
+def _repeated_and(noise, swap):
+    """Four copies of AND(A,B) feed an OR gate Z. B also drives U."""
+    order = (1, 0, *range(2, 8)) if swap else tuple(range(8))
+    states = (np.arange(256)[:, None] >> np.arange(8)) % 2
+    a, b, z, *copies, u = states[:, order].T
+    update = np.stack(
+        [z, z | u, np.maximum.reduce([a, b, *copies]), *([a & b] * 4), b], axis=1
+    )
+    tpm = np.where(update, 1 - noise, noise)[:, order]
+    cm = np.array(
+        [(tpm != tpm[np.arange(256) ^ (1 << i)]).any(axis=0) for i in range(8)]
+    )
+    return pyphi.Substrate(tpm, cm=cm)
+
+
+@pytest.mark.parametrize(
+    "noise,expected", [(0.0, 9794.691666666668), (0.01, 8605.91358081793)]
+)
+def test_relabeling_recovers_the_joint_maximum(noise, expected):
+    # The 2023 circuit has 65,536 combinations. A greedy pass gives
+    # 6124.816666666667 in one order. The 2026 noisy variant has 32,768.
+    preset = IIT_4_CONFIG if noise == 0 else config.override(**presets.iit4_2026)
+    with (
+        preset,
+        config.override(
+            parallel=False,
+            progress_bars=False,
+            precision=13,
+            relation_computation="ANALYTICAL",
+        ),
+        warnings.catch_warnings(),
+    ):
+        warnings.filterwarnings("error", ".*resolving greedily", PyPhiWarning)
+        for swap in (False, True):
+            result = pyphi.analyze(_repeated_and(noise, swap), (0,) * 8)
+            assert result.distinctions.resolution_method == "exact"
+            assert result.big_phi == pytest.approx(expected, rel=1e-13)
+            # Every nonempty subset of the copies must choose B.
+            copies = [d for d in result.distinctions if set(d.mechanism) <= {3, 4, 5, 6}]
+            assert len(copies) == 15
+            assert all(d.cause.purview == (int(not swap),) for d in copies)

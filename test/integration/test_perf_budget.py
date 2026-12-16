@@ -148,6 +148,15 @@ def test_near_tie_budget():
     assert sia.phi == pytest.approx(7.215718199844907e-13, rel=0, abs=1e-15)
 
 
+def test_composition_budget():
+    resolved, score = _timed(25, scale_case("composition"))
+    assert resolved.resolution_method == "exact"
+    assert score == pytest.approx(1796.7487222862676, rel=1e-13)
+    # Three final pairs tie at the maximum. Only the first is canonical.
+    whole = next(d for d in resolved if len(d.mechanism) == 5)
+    assert (whole.cause.purview, whole.effect.purview) == ((0, 1, 3), (0, 1, 2, 4))
+
+
 def test_sparse_estimate_budget():
     ring = noisy_ring(12, seed=0)
     with config.override(**presets.iit4_2026, parallel=False):
