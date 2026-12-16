@@ -45,6 +45,7 @@ from typing import cast
 import numpy as np
 from numpy.typing import NDArray
 
+from pyphi import numerics
 from pyphi import resolve_ties
 from pyphi._progress import tqdm
 from pyphi.conf import config
@@ -229,11 +230,11 @@ class JointPartitionTable:
         :func:`pyphi.partition.all_joint_partitions` yields at that
         position, part for part, with units named by position.
         """
-        part_of = self.part_of[row]
-        return tuple(
-            (block, tuple(int(j) for j in np.flatnonzero(part_of == index)))
-            for index, block in enumerate(self.blocks[self.blocks_of[row]])
-        )
+        blocks = self.blocks[self.blocks_of[row]]
+        purviews: list[list[int]] = [[] for _ in blocks]
+        for j, index in enumerate(self.part_of[row].tolist()):
+            purviews[index].append(j)
+        return tuple(zip(blocks, map(tuple, purviews), strict=True))
 
 
 @functools.lru_cache(maxsize=128)
@@ -345,6 +346,8 @@ def _select(
     signed_phi: NDArray[np.float64],
     lex_key: Callable[[int], bytes],
     inv_max_phi: NDArray[np.float64] | None = None,
+    reread: Callable[[int], float] | None = None,
+    roundoff: float = 0.0,
 ) -> tuple[NDArray[np.intp], NDArray[np.float64]]:
     """Apply ``mip_tie_resolution`` to evaluated partitions.
 
@@ -360,6 +363,10 @@ def _select(
         The canonical key of a row's partition.
     inv_max_phi : numpy.ndarray, optional
         Precomputed ``1.0 / maximum_possible_phi`` for binary tabulated rows.
+    reread : callable, optional
+        Evaluate a row in the general sweep's order of operations.
+    roundoff : float, optional
+        Guard band for a decision that could change with evaluation order.
 
     Returns
     -------
@@ -378,12 +385,45 @@ def _select(
     def constant(rows: NDArray[np.intp]) -> list[int]:
         return [0] * len(rows)
 
+    def numeric(
+        rows: NDArray[np.intp], data: NDArray[np.float64], sign: int = 1
+    ) -> NDArray[np.float64]:
+        nonlocal reread
+        keys = data[rows]
+        if sign < 0:
+            keys = -keys
+        if reread is None:
+            return keys
+        # Either endpoint can move slightly when the factors are grouped
+        # by part. Check the boundary of isclose, including relative ties.
+        lo = float(keys.min())
+        tol = 10.0 ** -int(config.numerics.precision)
+        limit = lo + tol * max(1.0, abs(lo), lo / (1.0 - tol) if tol < 1 else 0.0)
+        width = roundoff * max(1.0, abs(limit))
+        if not np.any(np.abs(keys - limit) <= width):
+            return keys
+
+        # Replay all plausible survivors, including the extremum itself.
+        # A changed winner can carry a different raw φ into purview selection.
+        check = rows[keys <= limit + width]
+        if len(check) == 1:
+            return keys
+        signed_phi[check] = [reread(int(row)) for row in check]
+        # Every survivor of this key has now been scored in part order.
+        reread = None
+        signed_normalized[check] = values.signed_normalized_phi(
+            signed_phi[check], shared[check]
+        )
+        phi[check] = np.maximum(signed_phi[check], 0.0)
+        normalized[check] = np.maximum(signed_normalized[check], 0.0)
+        return sign * data[rows]
+
     keys = {
-        "NORMALIZED_PHI": lambda rows: normalized[rows],
-        "NEGATIVE_NORMALIZED_PHI": lambda rows: -normalized[rows],
-        "SIGNED_NORMALIZED_PHI": lambda rows: signed_normalized[rows],
-        "PHI": lambda rows: phi[rows],
-        "NEGATIVE_PHI": lambda rows: -phi[rows],
+        "NORMALIZED_PHI": lambda rows: numeric(rows, normalized),
+        "NEGATIVE_NORMALIZED_PHI": lambda rows: numeric(rows, normalized, -1),
+        "SIGNED_NORMALIZED_PHI": lambda rows: numeric(rows, signed_normalized),
+        "PHI": lambda rows: numeric(rows, phi),
+        "NEGATIVE_PHI": lambda rows: numeric(rows, phi, -1),
         # Every partition has the same purview.
         "PURVIEW_SIZE": constant,
         "NEGATIVE_PURVIEW_SIZE": constant,
@@ -423,6 +463,76 @@ class _PendingSelection:
         return self._to_selection()
 
 
+def _ordered_scorer(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    specified_state: tuple[int, ...],
+    values: MechanismFactors,
+    *,
+    direct: bool,
+) -> Callable[[_separable_mip.PositionalPartition], float]:
+    """Score partitions in the order of operations of the general sweep.
+
+    The unpartitioned probability and selectivity are fixed. Reuse each
+    unit likelihood, part probability and score only within this call.
+    """
+    probability = (
+        values.probability
+        if direct
+        else ra.checked_forward_probability(
+            system, direction, mechanism, purview, specified_state
+        )
+    )
+    effect = direction == Direction.EFFECT
+
+    @functools.cache
+    def unit(target: int, sources: tuple[int, ...]) -> float:
+        # Binary subset means agree bit for bit with singleton likelihoods.
+        if values.source_sizes is None:
+            mask = sum(1 << i for i in sources)
+            return float(values.factors[target, mask])
+        m, z = (sources, (target,)) if effect else ((target,), sources)
+        return float(
+            ra.forward_probability(
+                system,
+                direction,
+                tuple(mechanism[i] for i in m),
+                tuple(purview[i] for i in z),
+                tuple(specified_state[i] for i in z),
+            )
+        )
+
+    @functools.cache
+    def part(m: tuple[int, ...], z: tuple[int, ...]) -> float:
+        sources, targets = (m, z) if effect else (z, m)
+        return math.prod((unit(i, sources) for i in targets), start=1.0)
+
+    @functools.cache
+    def score(q: float) -> float:
+        return float(
+            generalized_intrinsic_difference(probability, q, values.selectivity)
+        )
+
+    def evaluate(pos: _separable_mip.PositionalPartition) -> float:
+        probabilities = [part(m, z) for m, z in pos]
+        if 0.0 in probabilities:
+            # Let the general path distinguish impossible events from
+            # underflow within a part before taking the product.
+            q = system.partitioned_repertoire(
+                direction,
+                _materialize(pos, mechanism, purview, system.node_labels),
+                mechanism_measure=generalized_intrinsic_difference,
+                state=specified_state,
+            )
+        else:
+            q = ra._probability_product(probabilities)
+        return score(q)
+
+    return evaluate
+
+
 def _select_pending(
     system: Any,
     direction: Direction,
@@ -441,6 +551,48 @@ def _select_pending(
             system, direction, mechanism, purview, specified_state, repertoire
         )
     shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
+
+    # With at most two binary targets there is only one product grouping.
+    # Regrouping t factors incurs O(t) rounding steps. A nonbinary mean
+    # can also sum its inputs in a different order. Allow for both ends
+    # of a comparison, including the logarithm and normalization.
+    review = values.n_targets >= 3 or values.source_sizes is not None
+    steps = 1
+    if values.source_sizes is not None:
+        steps += sum(k for k in system.substrate.factored_tpm.alphabet_sizes if k > 2)
+    roundoff = (16 + 4 * values.n_targets * steps) * math.ulp(1.0)
+    scorer: Callable[[_separable_mip.PositionalPartition], float] | None = None
+
+    def ordered_score(pos: _separable_mip.PositionalPartition) -> float:
+        nonlocal scorer
+        if scorer is None:
+            scorer = _ordered_scorer(
+                system,
+                direction,
+                mechanism,
+                purview,
+                specified_state,
+                values,
+                direct=direct,
+            )
+        return scorer(pos)
+
+    def review_stop(
+        scores: NDArray[np.float64],
+        partition_at: Callable[[int], _separable_mip.PositionalPartition],
+    ) -> None:
+        # A different stop can remove the winning partition from the sweep.
+        tol = 10.0 ** -int(config.numerics.precision)
+        for row in np.flatnonzero(scores <= tol + roundoff):
+            # Never materialize the rest of an all-zero table.
+            if scores[row] < tol - roundoff:
+                break
+            scores[row] = ordered_score(partition_at(int(row)))
+            if not numerics.is_positive(float(scores[row])):
+                break
+
+    stop_check = review_stop if review else None
+
     sizes = (len(mechanism), len(purview))
     found = None
     if _joint_partitions(*sizes) > SEARCH_ABOVE_PARTITIONS and _may_search(
@@ -456,7 +608,12 @@ def _select_pending(
         else:
             try:
                 found = _searched(
-                    values, direction, *sizes, shortcircuit, phi_cutoff=phi_cutoff
+                    values,
+                    direction,
+                    *sizes,
+                    shortcircuit,
+                    phi_cutoff=phi_cutoff,
+                    review_stop=stop_check,
                 )
             except _separable_mip.TooManyPartitions:
                 # On a deferred search preserve the ordinary fallback through
@@ -488,7 +645,9 @@ def _select_pending(
                             lambda: selection,
                         )
     if found is None and _may_tabulate(*sizes):
-        found = _tabulated(values, direction, *sizes, shortcircuit)
+        found = _tabulated(
+            values, direction, *sizes, shortcircuit, review_stop=stop_check
+        )
     if found is None:
         return None
     shared, signed_phi, positional, complete, beyond, inv_max_phi = found
@@ -503,6 +662,8 @@ def _select_pending(
         signed_phi,
         lambda row: partition(row).lex_key(),
         inv_max_phi=inv_max_phi,
+        reread=(lambda row: ordered_score(positional(row))) if review else None,
+        roundoff=roundoff,
     )
     winner = int(ties[0])
     node_labels = system.node_labels
@@ -627,6 +788,8 @@ def _tabulated(
     n_mechanism: int,
     n_purview: int,
     shortcircuit: bool,
+    *,
+    review_stop: _separable_mip.StopReview | None = None,
 ) -> _Found | None:
     """Evaluate every partition of a pair, up to the first with φ = 0."""
     table = joint_partition_table(n_mechanism, n_purview)
@@ -638,6 +801,7 @@ def _tabulated(
         shared,
         table.partition,
         shortcircuit,
+        review_stop=review_stop,
         inv_max_phi=table.inv_binary_max_phi if values.source_sizes is None else None,
     )
 
@@ -650,6 +814,7 @@ def _score_rows(
     *,
     inv_max_phi: NDArray[np.float64] | None = None,
     last: _separable_mip.PositionalPartition | None = None,
+    review_stop: _separable_mip.StopReview | None = None,
 ) -> _Found | None:
     """Score ordered rows containing the minimum and all possible rivals.
 
@@ -662,6 +827,8 @@ def _score_rows(
     n = len(signed_phi)
     complete = True
     if shortcircuit:
+        if review_stop is not None:
+            review_stop(signed_phi, partition)
         stop = _kernels.first_reducible(np.maximum(signed_phi, 0.0))
         if stop is not None:
             n = stop + 1
@@ -696,6 +863,7 @@ def _searched(
     shortcircuit: bool,
     *,
     phi_cutoff: float | None = None,
+    review_stop: _separable_mip.StopReview | None = None,
 ) -> _Found | None:
     """Find the partitions of a large pair that a sweep could select."""
     if not (
@@ -717,8 +885,10 @@ def _searched(
         first = values.signed_phi(shared)
         if first is None:
             return None
+        whole = ((tuple(range(n_mechanism)), ()), ((), tuple(range(n_purview))))
+        if review_stop is not None:
+            review_stop(first, lambda _: whole)
         if _kernels.first_reducible(np.maximum(first, 0.0)) is not None:
-            whole = ((tuple(range(n_mechanism)), ()), ((), tuple(range(n_purview))))
             return shared, first, lambda _: whole, n_mechanism == 1, lambda: (), None
     if _few_targets_mip.supports(direction, values.n_sources, values.n_targets):
         subset = _few_targets_mip.candidates(values, direction, tolerance)
@@ -729,6 +899,7 @@ def _searched(
             subset.shared,
             subset.partitions.__getitem__,
             shortcircuit,
+            review_stop=review_stop,
             last=_separable_mip.last_partition(n_mechanism, n_purview),
         )
     search = _separable_mip.Search(values, direction, n_mechanism, n_purview, tolerance)
@@ -738,20 +909,27 @@ def _searched(
         pad = max((10.0 + k_max) * tolerance, 1e-9) * max(1.0, abs(phi_cutoff))
         if phi_cutoff > pad:
             cutoff_ratio = (phi_cutoff - pad) / k_max
-    return _score_separable(search, shortcircuit, cutoff_ratio)
+    return _score_separable(search, shortcircuit, cutoff_ratio, review_stop)
 
 
 def _score_separable(
-    search: _separable_mip.Search, shortcircuit: bool, cutoff_ratio: float | None
+    search: _separable_mip.Search,
+    shortcircuit: bool,
+    cutoff_ratio: float | None,
+    review_stop: _separable_mip.StopReview | None = None,
 ) -> _Found | None:
     """Score a separable search, deferring the runner-up probe if needed."""
     values = search.values
-    candidates = search.candidates(shortcircuit=shortcircuit, cutoff_ratio=cutoff_ratio)
+    candidates = search.candidates(
+        shortcircuit=shortcircuit, cutoff_ratio=cutoff_ratio, review_stop=review_stop
+    )
     if candidates is None:
         return None
-    signed_phi = values.signed_phi(candidates.shared)
+    signed_phi = candidates.signed_phi
     if signed_phi is None:
-        return None
+        signed_phi = values.signed_phi(candidates.shared)
+        if signed_phi is None:
+            return None
 
     def beyond() -> Sequence[_separable_mip.PositionalPartition] | None:
         further = search.beyond()

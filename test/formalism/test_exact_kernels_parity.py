@@ -415,6 +415,105 @@ def test_margin_is_measured_to_the_nearest_partition_as_evaluated(
     assert fast == general
 
 
+@pytest.mark.parametrize("search", [False, True])
+@pytest.mark.parametrize(
+    ("direction", "probs", "rates", "alphabet"),
+    [
+        # Products grouped by part and by target straddle a normalized tie.
+        (
+            Direction.EFFECT,
+            (0.91, 0.93, 0.95),
+            (0.75, 0.7499999999992456, 0.75),
+            2,
+        ),
+        (
+            Direction.CAUSE,
+            (0.87, 0.89, 0.91),
+            (0.75, 0.7499999999990548, 0.75),
+            2,
+        ),
+        # The raw loss at row 67 straddles zero tolerance. Row 72 can win.
+        (
+            Direction.EFFECT,
+            (0.872, 0.832, 0.858),
+            (0.9999999999995546, 1.0000000000005569, 1.0000000000000555),
+            2,
+        ),
+        # Even two targets can disagree when an octary mean changes order.
+        (
+            Direction.CAUSE,
+            (0.87, 0.89),
+            (0.75, 0.7499999999971778, 0.6227678571428571),
+            8,
+        ),
+    ],
+)
+def test_mechanism_decisions_near_tolerance(
+    monkeypatch, search, direction, probs, rates, alphabet
+):
+    """Match scalar arithmetic before truncation and at each tie key."""
+    a, b, c = rates
+    factors = []
+    for j, probability in enumerate(probs):
+        x = np.array(probability)
+        row = (c, b, c) if j == 1 else (0.25, a, 0.25)
+        if j == 1 and alphabet == 8:
+            row = (a, b, c)
+        for size, rate in zip((2, 2, alphabet), row, strict=True):
+            x = np.multiply.outer(x, (1.0,) + (rate,) * (size - 1))
+        factors.append(np.stack((x, 1 - x), axis=-1))
+    if len(probs) == 2:
+        factors.append(np.full((1, 1, 1, alphabet), 1.0 / alphabet))
+    cm = np.zeros((3, 3), dtype=int)
+    cm[:, : len(probs)] = 1
+    substrate = Substrate.from_factored(FactoredTPM(factors=factors), cm=cm)
+    mechanism, purview = tuple(range(len(probs))), (0, 1, 2)
+    state = (0, 0, 0)
+    with IIT_4_CONFIG, config.override(precision=13, shortcircuit_sia=True):
+        with _kernels.disabled():
+            expected = System(substrate, state).find_mip(direction, mechanism, purview)
+        if search:
+            monkeypatch.setattr(_mechanism_mip, "SEARCH_ABOVE_PARTITIONS", 0)
+        spy = Spy(monkeypatch, _mechanism_mip, "_select_pending")
+        fast = System(substrate, state).find_mip(direction, mechanism, purview)
+        system = System(substrate, state)
+        deferred = system.mie if direction == Direction.EFFECT else system.mic
+        outer = deferred(mechanism, purviews=[purview]).ria
+    assert spy.calls == 2 and spy.declined == 0
+    assert mip_summary(fast) == mip_summary(expected)
+    assert mip_summary(outer) == mip_summary(expected)
+
+
+@pytest.mark.parametrize("shortcircuit", [True, False])
+@pytest.mark.parametrize("alphabet", [2, 4])
+def test_review_reuses_likelihoods_and_stops_at_first_zero(
+    monkeypatch, shortcircuit, alphabet
+):
+    """All 2,085 partitions have the same probability and zero φ."""
+    from pyphi.core import repertoire_algebra as ra
+
+    units = tuple(range(4))
+    state = (0,) * 4
+    sizes = (2, 2, 2, alphabet)
+    factors = [np.full((*sizes, k), 1 / k) for k in sizes]
+    substrate = Substrate.from_factors(factors, parents=[units] * 4)
+    with IIT_4_CONFIG, config.override(precision=15, shortcircuit_sia=shortcircuit):
+        system = System(substrate, state)
+        rep = system.repertoire(Direction.EFFECT, units, units)
+        rows = Spy(monkeypatch, _mechanism_mip.JointPartitionTable, "partition")
+        likelihoods = Spy(monkeypatch, ra, "forward_probability")
+        scores = Spy(monkeypatch, _mechanism_mip, "generalized_intrinsic_difference")
+        result = _mechanism_mip._select_pending(
+            system, Direction.EFFECT, units, units, state, rep
+        )
+    assert result is not None and result.phi == 0
+    if shortcircuit:
+        assert rows.calls <= 1
+    # One intact likelihood and at most one per target and source mask.
+    assert likelihoods.calls <= 1 + (0 if alphabet == 2 else 4 * 2**4)
+    assert scores.calls <= 1
+
+
 def test_the_mechanism_search_is_used(monkeypatch):
     spy = Spy(monkeypatch, _mechanism_mip, "find_mip")
     with config.override(**_settings("iit4_2023", True)):
@@ -763,6 +862,53 @@ def test_shortcircuit_at_complete_cut_needs_no_search(targets, monkeypatch):
     np.testing.assert_array_equal(signed, [0.0])
     assert partition(0) == ((tuple(range(10)), ()), ((), tuple(range(targets))))
     assert not complete
+
+
+def _separable_cause_cases():
+    # Each pair gives the observed unit's ON likelihood at (1, 1) and
+    # everywhere else. Rescaling a pair leaves the posterior and all
+    # cut ratios unchanged. Only the first two units are weak.
+    eps = 2.0**-53
+    weak = (0.5, 0.5 - eps)
+    other = (0.75 - 96 * eps, 0.75 - 114 * eps)
+    strong = [(0.5, 2.0**-11)] * 7
+    yield 15, True, [weak, other, *strong], 0
+    # A large negative log at one unit can hide the stopping point.
+    yield 15, True, [weak, np.ldexp(other, -900), *strong], 0
+    # Nine smaller shifts can discard the winner even without stopping.
+    yield 16, False, np.ldexp([other, weak, *strong], -100), 1
+    # The rounded products coincide even though the first unit's own
+    # log ratio exceeds the configured tolerance.
+    yield 17, True, [(0.75 - eps, 0.75 - 2 * eps), (0.6675, 2.0**-11), *strong], 0
+
+
+@pytest.mark.parametrize(
+    ("precision", "stop", "cells", "detached"), list(_separable_cause_cases())
+)
+def test_separable_search_keeps_the_winning_cause(
+    monkeypatch, precision, stop, cells, detached
+):
+    mechanism = tuple(range(9))
+    purview = (0, 1)
+    factors = []
+    for intact, other in cells:
+        p = np.full((2, 2), other)
+        p[1, 1] = intact
+        factors.append(np.stack((1 - p, p), axis=-1))
+    substrate = Substrate.from_factors(factors, parents=[purview] * 9)
+    with IIT_4_CONFIG, config.override(precision=precision, shortcircuit_sia=stop):
+        spy = Spy(monkeypatch, _separable_mip.Search, "candidates")
+        system = System(substrate, (1,) * 9)
+        result = system.find_mip(Direction.CAUSE, mechanism, purview)
+    assert spy.calls == 1 and spy.declined == 0
+    assert result.partition.num_connections_cut() == 2
+    assert any(p.mechanism == (detached,) and not p.purview for p in result.partition)
+    if stop:
+        assert 0 <= result.phi <= 10.0**-precision
+        assert result.partition_margin is None
+    else:
+        assert 3e-16 < result.phi < 4e-16
+        assert 6e-16 < result.partition_margin < 7e-16
 
 
 def test_single_cause_receiver_can_only_take_the_complete_cut():

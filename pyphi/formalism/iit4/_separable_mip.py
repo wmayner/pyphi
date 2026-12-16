@@ -16,12 +16,13 @@ and 44) is a sum over targets,
 
 .. math::
     φ(θ) = c + \\sum_t a_t(A_t), \\qquad
-    a_t(A) = -π \\log_2 f_t(A), \\qquad c = π \\log_2 p,
+    a_t(A) = π \\log_2 \\frac{f_t(U)}{f_t(A)}, \\qquad
+    c = π \\log_2 \\frac{p}{\\prod_t f_t(U)},
 
-with π the selectivity, p the unpartitioned probability and
-:math:`f_t` the factor of target t. The maximum possible φ, by which Eq. 43
-normalizes, is a sum over targets as well: :math:`\\sum_t b(A_t)`, with
-b(A) the weight of the sources outside A.
+where π is the selectivity, p the unpartitioned probability, U the set of
+all sources and :math:`f_t` the factor of target t. The denominator in Eq. 43
+is also a sum over targets, :math:`\\sum_t b(A_t)`, where b(A) is the
+weight of the sources outside A.
 
 Fix a set partition of the sources. A partition of mechanism and purview
 with those source parts assigns every target either to one of the blocks or
@@ -49,6 +50,7 @@ from __future__ import annotations
 
 import functools
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -93,6 +95,11 @@ a partition that exact evaluation would include."""
 PositionalPartition = tuple[tuple[tuple[int, ...], tuple[int, ...]], ...]
 """A partition as ``(mechanism part, purview part)`` pairs, in the order of
 :func:`pyphi.partition.all_joint_partitions`, units named by position."""
+
+
+type StopReview = Callable[
+    [NDArray[np.float64], Callable[[int], PositionalPartition]], None
+]
 
 
 class TooManyPartitions(Exception):
@@ -209,11 +216,14 @@ class Candidates:
         Whether the candidates stand for a sweep of every partition. False
         when they are the partitions a sweep would have evaluated before
         stopping at the first with φ = 0, the last being that one.
+    signed_phi : numpy.ndarray, optional
+        Scores already evaluated when deciding where to stop.
     """
 
     shared: NDArray[np.int64]
     partitions: tuple[PositionalPartition, ...]
     complete: bool
+    signed_phi: NDArray[np.float64] | None = None
 
 
 def locate_partition(
@@ -350,14 +360,23 @@ class Search:
         self.direction = direction
         self.n_mechanism = n_mechanism
         self.n_purview = n_purview
-        self.tolerance = tolerance
+        # A tighter tie rule cannot reduce the rounding error in the
+        # log sums. Widen only candidate collection. The ordered sweep
+        # still applies the configured tolerance to the scores.
+        self._padding = 4 * max(tolerance, _kernels._ROUNDING)
         self.n_targets = values.n_targets
         self.sources = _set_partitions(values.n_sources)
 
-        self.offset = values.selectivity * math.log2(values.probability)
+        # Center each term at its intact likelihood. A rare cause can
+        # have selectivity near one, so adding logs near 1000 and -1000
+        # can erase the loss of a cut before candidate collection.
+        intact = values.factors[:, -1]
+        self.offset = values.selectivity * math.log2(
+            values.probability / math.prod(intact.tolist())
+        )
         n_sub = 1 << values.n_sources
         neg_logs = np.empty((self.n_targets, n_sub + 1), dtype=np.float64)
-        neg_logs[:, :-1] = -values.selectivity * np.log2(values.factors)
+        neg_logs[:, :-1] = values.selectivity * np.log2(intact[:, None] / values.factors)
         neg_logs[:, -1] = np.inf
         # An unsplit mechanism is legal only in the complete cut. With a
         # single receiver, even its second-cheapest block can be nonempty.
@@ -687,7 +706,11 @@ class Search:
     # -- what a sweep would select from --
 
     def candidates(
-        self, *, shortcircuit: bool, cutoff_ratio: float | None = None
+        self,
+        *,
+        shortcircuit: bool,
+        cutoff_ratio: float | None = None,
+        review_stop: StopReview | None = None,
     ) -> Candidates | None:
         """Return the partitions that can be, or tie with, the minimum partition.
 
@@ -698,6 +721,8 @@ class Search:
         cutoff_ratio : float, optional
             When given, abort and raise :class:`BelowCutoff` as soon as a valid
             partition certifies normalized φ strictly below ``cutoff_ratio``.
+        review_stop : callable, optional
+            Rescore possible stopping rows in part order before truncation.
 
         Returns
         -------
@@ -722,15 +747,17 @@ class Search:
             return None
         if cutoff_ratio is not None and least < cutoff_ratio:
             raise BelowCutoff
-        if shortcircuit and least <= 4 * self.tolerance:
+        if shortcircuit and least <= self._padding:
             # A partition whose normalized φ ties with zero has φ at most the
             # tolerance times its maximum possible φ, up to rounding.
-            reach = 4 * self.tolerance * self.total_weight
+            reach = self._padding * self.total_weight
             near_zero = self._ordered(self.collect(0.0, reach), complete=False)
             if len(near_zero.partitions):
                 phi = self.values.signed_phi(near_zero.shared)
                 if phi is None:
                     return None
+                if review_stop is not None:
+                    review_stop(phi, near_zero.partitions.__getitem__)
                 stop = _kernels.first_reducible(np.maximum(phi, 0.0))
                 # A sweep that stops at the last partition is complete, and
                 # is handled as one below.
@@ -741,9 +768,10 @@ class Search:
                         shared=near_zero.shared[: stop + 1],
                         partitions=near_zero.partitions[: stop + 1],
                         complete=False,
+                        signed_phi=phi[: stop + 1],
                     )
         self.floor = max(least, 0.0)
-        threshold = self.floor * (1 + _WINDOW) + 4 * self.tolerance
+        threshold = self.floor * (1 + _WINDOW) + self._padding
         found = self.collect(threshold)
         if not found:
             return None
@@ -793,7 +821,7 @@ class Search:
             The partitions, or ``None`` if no threshold admits between two
             and :data:`MAX_COLLECTED` of them.
         """
-        lower = self.floor * (1 + _WINDOW) + 4 * self.tolerance
+        lower = self.floor * (1 + _WINDOW) + self._padding
         step = max(
             max(self.floor, self.complete_ratio, 1e-9) * 1e-6,
             self._next_step_hint(lower),
