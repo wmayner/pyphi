@@ -354,15 +354,23 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
 
     @property
     def purview(self):
-        """tuple[int, ...]: The purview over which this mechanism's α is
-        maximal.
+        """The representative purview, or ``None`` for a null link.
+
+        When several minimal purviews tie, :attr:`extended_purview` contains
+        all alternatives. The representative has no causal priority.
         """
         return self._ria.purview
 
     @property
     def purview_label(self) -> str:
-        """str: Formatted node labels of this causal link's purview."""
+        """Formatted node labels of the representative purview."""
         return self._ria.purview_label
+
+    @property
+    def _formatted_purview(self) -> str:
+        if self.extended_purview:
+            return fmt.fmt_extended_purview(self.extended_purview, self.node_labels)
+        return fmt.fmt_mechanism(self.purview, self.node_labels)
 
     def _pandas_record(self):
         labels = self.node_labels
@@ -377,6 +385,11 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
             "direction": str(self.direction),
             "mechanism": labelled(self.mechanism),
             "purview": labelled(self.purview) if self.purview is not None else None,
+            "extended_purview": (
+                tuple(labelled(p) for p in self.extended_purview)
+                if self.extended_purview is not None
+                else None
+            ),
         }
 
     @property
@@ -411,9 +424,27 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
         return self._ria
 
     def explain(self) -> Explanation:
-        """A typed account of why this causal link's α came out as it
-        did, delegated to the underlying AcRIA."""
-        return self._ria.explain()
+        """Explain the link's α and identify any alternative purviews."""
+        explanation = self._ria.explain()
+        if not self.extended_purview or len(self.extended_purview) == 1:
+            return explanation
+        findings = [
+            Finding(kind="purview_ties", label="Purviews", value=self._formatted_purview)
+        ]
+        findings.extend(
+            Finding(
+                kind="winning_partition",
+                label=f"Partition for [{ria.purview_label}]",
+                value=concise_partition(ria.partition),
+            )
+            for ria in self.purview_ties or (self.ria,)
+            if ria.partition is not None
+        )
+        return Explanation(
+            subject=explanation.subject,
+            level=explanation.level,
+            findings=tuple(findings),
+        )
 
     def diff(self, other: object) -> ResultDiff:
         """Structured delta from this causal link to ``other`` (``a.diff(b)``),
@@ -430,10 +461,7 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
         cls = type(self).__name__
         node_labels = self.node_labels
         mechanism_str = fmt.fmt_mechanism(self.mechanism, node_labels)
-        if self._extended_purview is not None and len(self._extended_purview) > 1:
-            purview_str = fmt.fmt_extended_purview(self._extended_purview, node_labels)
-        else:
-            purview_str = fmt.fmt_mechanism(self.purview, node_labels)
+        purview_str = self._formatted_purview
         return Description(
             title=cls,
             sections=(
@@ -496,6 +524,10 @@ class Event(namedtuple("Event", ["actual_cause", "actual_effect"])):
 class Account(Displayable, Sequence, ToPandasMixin, Serializable):
     """The set of :class:`CausalLink` instances with α > 0. This includes both
     actual causes and actual effects.
+
+    In ``to_pandas()``, each link contributes one row and one α. The
+    ``purview`` column holds the representative and ``extended_purview``
+    contains all minimal alternatives as tuples of node labels.
     """
 
     def __init__(self, causal_links):
@@ -507,7 +539,8 @@ class Account(Displayable, Sequence, ToPandasMixin, Serializable):
     def _to_pandas(self):
         rows = [link._pandas_record() for link in self]
         return records_to_frame(
-            rows, columns=["alpha", "direction", "mechanism", "purview"]
+            rows,
+            columns=["alpha", "direction", "mechanism", "purview", "extended_purview"],
         )
 
     def _unit_labels(self) -> Any:
@@ -652,7 +685,7 @@ class Account(Displayable, Sequence, ToPandasMixin, Serializable):
             lambda link: (
                 str(link.direction),
                 fmt.fmt_mechanism(link.mechanism, link.node_labels),
-                fmt.fmt_mechanism(link.purview, link.node_labels),
+                link._formatted_purview,
                 link.alpha,
             ),
             total=num_links,
@@ -678,7 +711,10 @@ class Account(Displayable, Sequence, ToPandasMixin, Serializable):
         findings = [
             Finding(
                 kind="link",
-                label=f"{link.direction}: {link.mechanism} → {link.purview}",
+                label=(
+                    f"{link.direction}: [{link.mechanism_label}] → "
+                    f"{link._formatted_purview}"
+                ),
                 value=link.alpha,
                 tone=tone_of(link.direction),
             )
