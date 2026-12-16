@@ -421,7 +421,7 @@ _COMPACT_FACTORS_CACHE: dict[
     int, tuple[dict[int, np.ndarray], dict[int, tuple[int, ...]]]
 ] = {}
 _COMPACT_DIR_FACTORS_CACHE: dict[
-    int,
+    tuple[int, str],
     tuple[
         dict[int, np.ndarray],
         dict[int, tuple[int, ...]],
@@ -494,8 +494,9 @@ def compact_directional_unit_factors(
     if type(cs) is not System or not isinstance(typed_tpm, FactoredTPM):
         return None
 
-    cs_id = id(cs)
-    cached = _COMPACT_DIR_FACTORS_CACHE.get(cs_id)
+    # A partitioned system uses this path under both background conventions.
+    key = (id(cs), _background_conditioning(cs))
+    cached = _COMPACT_DIR_FACTORS_CACHE.get(key)
     if cached is not None:
         return cached
 
@@ -508,8 +509,8 @@ def compact_directional_unit_factors(
         cs.proper_cause_marginal, units, cm
     )
     result = (eff_tables, eff_inputs, cause_tables, cause_inputs)
-    _COMPACT_DIR_FACTORS_CACHE[cs_id] = result
-    weakref.finalize(cs, _COMPACT_DIR_FACTORS_CACHE.pop, cs_id, None)
+    _COMPACT_DIR_FACTORS_CACHE[key] = result
+    weakref.finalize(cs, _COMPACT_DIR_FACTORS_CACHE.pop, key, None)
     return result
 
 
@@ -538,7 +539,10 @@ def compact_unit_factors(
     ):
         return None
     has_ext = bool(cs.external_indices)
-    if has_ext and cs._resolved_background_conditioning() != "CONDITION_CURRENT_STATE":
+    # An explicit external_indices=() can still leave a proper subset.
+    # Its cause factors use Eq. 4 even when no effect inputs are fixed.
+    whole = not has_ext and len(cs.node_indices) == typed_tpm.n_nodes
+    if not whole and _background_conditioning(cs) != "CONDITION_CURRENT_STATE":
         return None
 
     cs_id = id(cs)

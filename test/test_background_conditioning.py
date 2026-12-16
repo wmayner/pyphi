@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from pyphi import config
+from pyphi.core.repertoire_algebra import compact_cause_repertoire_bundle
 from pyphi.system import System
 
 from . import example_substrates
@@ -60,6 +61,20 @@ class TestCauseRepertoireConventions:
             conditioned = System(substrate, STATE).cause_repertoire((0,), (1,))
         assert np.array_equal(baseline, conditioned)
 
+    def test_compact_subset_with_no_fixed_external_inputs(self, substrate):
+        # With no external inputs fixed, uniform averaging gives likelihoods
+        # (0.5, 0.9). Causal marginalization still uses the observed state.
+        s = _system(substrate, external_indices=())
+        for convention, expected in [
+            ("CONDITION_CURRENT_STATE", [5 / 14, 9 / 14]),
+            ("CAUSAL_MARGINALIZATION", CAUSE_REP_MARGINALIZED),
+        ]:
+            with config.override(background_conditioning=convention):
+                _, compact, _ = compact_cause_repertoire_bundle(s, (0,), (1,))
+                rep = s.cause_repertoire((0,), (1,)).squeeze()
+            assert compact == pytest.approx(expected)
+            assert rep == pytest.approx(expected)
+
 
 class TestCacheFreshness:
     def test_same_system_object_respects_config_flip(self, substrate):
@@ -76,7 +91,10 @@ class TestCacheFreshness:
         assert inside == pytest.approx(CAUSE_REP_CONDITIONED)
         assert after == pytest.approx(CAUSE_REP_MARGINALIZED)
 
-    def test_apply_partition_shares_marginals_across_conventions(self, substrate):
+    @pytest.mark.parametrize("reverse", [False, True])
+    def test_apply_partition_shares_marginals_across_conventions(
+        self, substrate, reverse
+    ):
         from pyphi.direction import Direction
         from pyphi.models.partitions import DirectedBipartition
 
@@ -85,9 +103,20 @@ class TestCacheFreshness:
         cut = s.apply_partition(
             DirectedBipartition(Direction.CAUSE, (0,), (1,), node_labels=s.node_labels)
         )
-        with config.override(background_conditioning="CONDITION_CURRENT_STATE"):
-            rep = cut.cause_repertoire((0,), (1,)).squeeze()
-        assert rep == pytest.approx(CAUSE_REP_CONDITIONED)
+        cases = [
+            ("CAUSAL_MARGINALIZATION", CAUSE_REP_MARGINALIZED),
+            ("CONDITION_CURRENT_STATE", CAUSE_REP_CONDITIONED),
+        ]
+        if reverse:
+            cases.reverse()
+        # Reuse the same cut through both switches, including the compact
+        # representation used when the substrate exceeds NumPy's axis limit.
+        for convention, expected in [*cases, cases[0]]:
+            with config.override(background_conditioning=convention):
+                _, compact, _ = compact_cause_repertoire_bundle(cut, (0,), (1,))
+                rep = cut.cause_repertoire((0,), (1,)).squeeze()
+            assert compact == pytest.approx(expected)
+            assert rep == pytest.approx(expected)
 
 
 class TestKernelOperation:
