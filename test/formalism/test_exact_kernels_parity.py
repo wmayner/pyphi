@@ -902,6 +902,58 @@ def test_three_target_cutoff_uses_a_legal_trial(direction, monkeypatch):
             _mechanism_mip._searched(values, direction, *shape, False, phi_cutoff=14)
 
 
+def test_purview_cutoff_respects_an_earlier_reducible_partition():
+    # At precision 6, each total cut has K = 42 and φ close to 62.7e-6.
+    # The next cut isolates unit 0, with K = 2 and φ = 0.995e-6.
+    # Its normalized φ ties the first cut, whose larger raw φ wins.
+    # Cutting only the weak inputs would give a much smaller ratio,
+    # but the ordinary sweep never gets past the second cut.
+    sizes = (2, 4, 4, 4, 4, 8, 8, 8, 8)
+    factors = []
+    parents = []
+    for total in (62.6, 62.7, 62.8):
+        for inputs in ((0, 1, 3, 5, 7), (0, 2, 4, 6, 8)):
+            p = np.array(0.75)
+            losses = (0.4975, (total - 0.995) / 2 - 0.009, 0.003, 0.003, 0.003)
+            for source, loss in zip(inputs, losses, strict=True):
+                k = sizes[source]
+                rate = (k * 2 ** (-loss * 1e-6 / 0.75**2) - 1) / (k - 1)
+                p = np.multiply.outer(p, [1.0] + [rate] * (k - 1))
+            table = np.zeros((*p.shape, sizes[len(factors)]))
+            table[..., 0], table[..., 1] = p, 1 - p
+            factors.append(table)
+            parents.append(inputs)
+    for size in sizes[len(factors) :]:
+        factors.append(np.full(size, 1 / size))
+        parents.append(())
+    substrate = Substrate.from_factors(factors, parents=parents)
+    mechanism = tuple(range(len(sizes)))
+    purviews = ((0, 1), (2, 3), (4, 5))
+
+    def search():
+        system = System(substrate, first_state(substrate))
+        return system.mie(mechanism, purviews=purviews)
+
+    with (
+        IIT_4_CONFIG,
+        config.override(
+            parallel=False,
+            mip_search="EXACT",
+            precision=6,
+            shortcircuit_sia=True,
+        ),
+    ):
+        with _kernels.disabled():
+            reference = search()
+        actual = search()
+    assert tuple(x.purview for x in reference.purview_ties) == purviews
+    assert tuple(x.purview for x in actual.purview_ties) == purviews
+    assert actual.purview == reference.purview == purviews[0]
+    assert actual.phi == reference.phi
+    assert actual.purview_margin == reference.purview_margin == 0.0
+    assert actual.phi == pytest.approx(62.6e-6, abs=1e-14, rel=0)
+
+
 @pytest.mark.parametrize("targets", [2, 3, 4])
 def test_shortcircuit_at_complete_cut_needs_no_search(targets, monkeypatch):
     def unexpected_search(*args, **kwargs):

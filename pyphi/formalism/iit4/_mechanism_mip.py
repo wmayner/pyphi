@@ -899,7 +899,13 @@ def _searched(
         )
         pad = max((10.0 + k_max) * tolerance, 1e-9) * max(1.0, abs(phi_cutoff))
         if phi_cutoff > pad:
-            cutoff_ratio = (phi_cutoff - pad) / k_max
+            ratio = (phi_cutoff - pad) / k_max
+            # A sweep may stop before reaching the trial cut. The stopping
+            # row has raw φ ≤ tolerance and cut weight ≥ 1, so it certifies
+            # the same bound only when the ratio exceeds tolerance. The
+            # padding above already allows for ties with that row.
+            if not shortcircuit or ratio > tolerance:
+                cutoff_ratio = ratio
     # For three targets the general search is cheaper below ten sources.
     if _few_targets_mip.supports(direction, values.n_sources, values.n_targets) and (
         values.n_targets < 3 or values.n_sources >= _separable_mip.MAX_SOURCES
