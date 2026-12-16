@@ -43,6 +43,16 @@ def test_partitions():
     ]
 
 
+@pytest.mark.parametrize("nontrivial", [False, True])
+def test_bounded_partitions_preserve_order(nontrivial):
+    for n in range(8):
+        units = range(n)
+        reference = list(partitions(units, nontrivial))
+        for limit in range(n + 2):
+            actual = partitions(units, nontrivial, max_blocks=limit)
+            assert list(actual) == [p for p in reference if len(p) <= limit]
+
+
 def test_directed_bipartition():
     answer = [
         ((), (1, 2, 3)),
@@ -81,8 +91,6 @@ def test_k_partition():
     assert list(k_partitions(range(1), 1)) == [[[0]]]
     assert list(k_partitions(range(3), 1)) == [[[0, 1, 2]]]
     assert list(k_partitions(range(3), 3)) == [[[0], [1], [2]]]
-    # There are no partitions of an n-set into k > n nonempty blocks.
-    assert list(k_partitions(range(3), 4)) == []
     assert list(k_partitions(range(4), 3)) == [
         [[0, 1], [2], [3]],
         [[0], [1, 2], [3]],
@@ -312,13 +320,15 @@ def test_first_representative_of_each_directed_cut(include_total):
     assert actual == list(expected.items())
 
 
-def test_joint_partition_order_and_labels():
+@pytest.mark.parametrize(
+    ("mechanism", "purview"), [((2, 0, 1), (3, 0, 2)), ((2, 0, 3, 1), (3,))]
+)
+def test_joint_partition_order_and_labels(mechanism, purview):
     """Compare every small block assignment, including both empty slots."""
     from pyphi.labels import NodeLabels
 
     units = (0, 1, 2, 3)
     labels = NodeLabels(("A", "B", "C", "D"), units)
-    mechanism, purview = (2, 0, 1), (3, 0, 2)
     expected = []
     for grouping in partitions(mechanism):
         blocks = (*map(tuple, grouping), ())

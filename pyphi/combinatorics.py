@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import operator
 import sys
 from collections import Counter
 from collections.abc import Generator
@@ -940,11 +941,12 @@ def _set_partition_order(
 
 
 # From stackoverflow.com/questions/19368375/set-partitions-in-python
-def _set_partitions(collection: Sequence[Any]) -> Generator[list[list[Any]]]:
+def _set_partitions(
+    collection: Sequence[Any], max_blocks: int
+) -> Generator[list[list[Any]]]:
     collection = list(collection)
 
-    # Special cases
-    if not collection:
+    if not collection or max_blocks < 1:
         return
 
     if len(collection) == 1:
@@ -952,19 +954,32 @@ def _set_partitions(collection: Sequence[Any]) -> Generator[list[list[Any]]]:
         return
 
     first = collection[0]
-    for smaller in set_partitions(collection[1:]):
+    for smaller in _set_partitions(collection[1:], max_blocks):
         for n, subset in enumerate(smaller):
             yield [*smaller[:n], [first, *subset], *smaller[n + 1 :]]
-        yield [[first], *smaller]
+        if len(smaller) < max_blocks:
+            yield [[first], *smaller]
 
 
 def set_partitions(
-    collection: Sequence[Any], nontrivial: bool = False
+    collection: Sequence[Any], nontrivial: bool = False, *, max_blocks: int | None = None
 ) -> Generator[list[list[Any]]] | itertools.islice[list[list[Any]]]:
-    """Generate all set partitions of a collection.
+    """Generate set partitions of a collection.
 
-    When ``nontrivial`` is ``True``, the single-block partition (the whole
-    collection) is omitted.
+    Parameters
+    ----------
+    collection : sequence
+        Elements to partition.
+    nontrivial : bool, optional
+        Exclude the partition with a single block.
+    max_blocks : int or None, optional
+        Generate only partitions with at most this many blocks, in their
+        usual order. By default the number of blocks is unrestricted.
+
+    Returns
+    -------
+    iterator
+        Each partition is a list of blocks, each a list of elements.
 
     Examples
     --------
@@ -975,6 +990,8 @@ def set_partitions(
      [[1], [0, 2]],
      [[0], [1], [2]]]
     """
+    limit = sys.maxsize if max_blocks is None else operator.index(max_blocks)
+    partitions = _set_partitions(collection, limit)
     if nontrivial:
-        return itertools.islice(_set_partitions(collection), 1, None)
-    return _set_partitions(collection)
+        return itertools.islice(partitions, 1, None)
+    return partitions

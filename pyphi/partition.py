@@ -750,7 +750,11 @@ def all_joint_partitions(
 
     # An unsplit mechanism can only occur in the complete cut.
     yield JointPartition(pair(mechanism, ()), pair((), purview), node_labels=node_labels)
-    for partition in combinatorics.set_partitions(mechanism, nontrivial=True):
+    # At most one mechanism block may have no purview. Prune the
+    # recursion before it generates any larger partitions.
+    for partition in combinatorics.set_partitions(
+        mechanism, nontrivial=True, max_blocks=len(purview) + 1
+    ):
         k = len(partition)
         blocks = (*map(tuple, partition), ())
         for assignment in _joint_assignments(purview, k):

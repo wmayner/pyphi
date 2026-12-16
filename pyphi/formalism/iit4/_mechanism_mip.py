@@ -205,6 +205,9 @@ class JointPartitionTable:
     part_of : numpy.ndarray
         Shape ``(rows, z)``. Entry ``[r, j]`` is the index of the part that
         holds purview unit j.
+    inv_binary_max_phi : numpy.ndarray
+        Reciprocal number of connections cut in each row, common to
+        both directions for binary units.
     """
 
     mechanism_of: NDArray[np.uint16]
@@ -212,8 +215,7 @@ class JointPartitionTable:
     blocks: tuple[tuple[tuple[int, ...], ...], ...]
     blocks_of: NDArray[np.int32]
     part_of: NDArray[np.uint8]
-    effect_inv_max_phi: NDArray[np.float64]
-    cause_inv_max_phi: NDArray[np.float64]
+    inv_binary_max_phi: NDArray[np.float64]
 
     def __len__(self) -> int:
         return len(self.blocks_of)
@@ -268,34 +270,22 @@ def joint_partition_table(n_mechanism: int, n_purview: int) -> JointPartitionTab
         part_of.append(part_row)
     mechanism_arr = np.array(mechanism_of, dtype=np.uint16).reshape(-1, n_purview)
     purview_arr = np.array(purview_of, dtype=np.uint16).reshape(-1, n_mechanism)
-
-    def _inv_binary_max_phi(
-        shared: NDArray[np.uint16], n_sources: int
-    ) -> NDArray[np.float64]:
-        counts = np.zeros(1 << n_sources, dtype=np.int64)
-        for bit in range(n_sources):
-            counts += (np.arange(1 << n_sources) >> bit) & 1
-        maximum = (shared.shape[1] * n_sources - counts[shared].sum(axis=1)).astype(
-            float
-        )
-        return 1.0 / maximum
-
+    # Each retained edge contributes once, in either direction.
+    intact = np.bitwise_count(mechanism_arr).sum(axis=1, dtype=np.int64)
     table = JointPartitionTable(
         mechanism_of=mechanism_arr,
         purview_of=purview_arr,
         blocks=tuple(blocks),
         blocks_of=np.array(blocks_of, dtype=np.int32),
         part_of=np.array(part_of, dtype=np.uint8).reshape(-1, n_purview),
-        effect_inv_max_phi=_inv_binary_max_phi(mechanism_arr, n_mechanism),
-        cause_inv_max_phi=_inv_binary_max_phi(purview_arr, n_purview),
+        inv_binary_max_phi=1.0 / (n_mechanism * n_purview - intact),
     )
     for array in (
         table.mechanism_of,
         table.purview_of,
         table.blocks_of,
         table.part_of,
-        table.effect_inv_max_phi,
-        table.cause_inv_max_phi,
+        table.inv_binary_max_phi,
     ):
         array.setflags(write=False)
     return table
@@ -651,12 +641,7 @@ def _tabulated(
             n_evaluated = stop + 1
     inv_max_phi: NDArray[np.float64] | None = None
     if values.source_sizes is None:
-        full_inv = (
-            table.effect_inv_max_phi
-            if direction == Direction.EFFECT
-            else table.cause_inv_max_phi
-        )
-        inv_max_phi = full_inv[:n_evaluated]
+        inv_max_phi = table.inv_binary_max_phi[:n_evaluated]
     return (
         shared[:n_evaluated],
         signed_phi[:n_evaluated],

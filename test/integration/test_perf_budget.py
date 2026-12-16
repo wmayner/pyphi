@@ -182,8 +182,9 @@ def test_scoped_estimate_budget():
     [
         (directed_set_partitions, (tuple(range(6)),), 154, 7_896),
         (all_joint_partitions, (tuple(range(6)), tuple(range(4))), 159, 40_341),
+        (all_joint_partitions, (tuple(range(11)), (0,)), 21.5, 2_047),
     ],
-    ids=["directed", "joint"],
+    ids=["directed", "joint", "single-purview-unit"],
 )
 def test_generator_budget(generate, args, reference_ms, expected):
     with config.override(**presets.iit4_2026, parallel=False):

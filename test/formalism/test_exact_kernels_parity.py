@@ -509,12 +509,23 @@ def test_mechanism_table_is_pyphis_enumeration(n_mechanism, n_purview):
     table = _mechanism_mip.joint_partition_table(n_mechanism, n_purview)
     reference = list(all_joint_partitions(mechanism, purview))
     assert len(table) == len(reference)
+    assert not table.inv_binary_max_phi.flags.writeable
     for row, partition in enumerate(reference):
+        assert table.inv_binary_max_phi[row] == 1.0 / partition.num_connections_cut()
         built = _mechanism_mip._materialize(
             table.partition(row), mechanism, purview, None
         )
         assert built == partition
         assert built.parts == partition.parts
+
+
+def test_single_mechanism_table_skips_subset_enumeration():
+    # There is only the complete cut, even for a purview whose subsets
+    # cannot be indexed by a machine integer.
+    table = _mechanism_mip.joint_partition_table(1, 65)
+    assert len(table) == 1
+    assert table.partition(0) == (((0,), ()), ((), tuple(range(65))))
+    assert table.inv_binary_max_phi[0] == 1.0 / 65
 
 
 def _search(direction, n_mechanism, n_purview, seed):
