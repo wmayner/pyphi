@@ -47,10 +47,11 @@ the structure integrated information Φ; a distinction's tied readings are
 filtered to those congruent with the system's cause–effect state. PyPhi
 maximizes Φ over the remaining choices when the distinct combinations fit
 the search budget. A warning and `summary.reading_selection="greedy"` indicate
-that the selected combination may fall short of the maximum. If candidate
-systems or system states still tie in Φ, the system does not qualify as a
-complex, unless the tied cause–effect structures are identical from the
-intrinsic perspective (Albantakis et al. 2023, S1 Text). PyPhi's tie-resolution
+that the selected combination may fall short of the maximum. If overlapping candidate systems tie at the top of an exclusion round in φₛ
+and then Φ, none of those tied systems qualifies as a complex. If tied
+specified cause–effect states of a single system still tie in Φ, the system
+does not qualify as a complex unless their tied cause–effect structures are
+identical from the intrinsic perspective (Albantakis et al. 2023, S1 Text). PyPhi's tie-resolution
 settings pick one reading so that the computation can proceed. If a small
 example gives a surprising or unstable result, suspect a tie. In realistic
 systems with graded connection strengths and some indeterminism, ties are less
