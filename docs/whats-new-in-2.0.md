@@ -223,10 +223,11 @@ and `exact_matching` (Mayner, Juel & Tononi 2024).
 
 ### Correctness, rigor & reliability
 
-- **Deterministic tie-breaking everywhere:** ties follow postulate cascades
-  deterministically across serial, threaded, process, and cluster backends
-  (including permutation-invariant signed $\varphi_s$ for landscapes and
-  optimization). See [Tie-breaking](howto/tie-breaking.md).
+- **Deterministic tie-breaking** uses the same rules across serial, threaded,
+  process, and cluster backends. Even in a full search, reordering units can
+  change `signed_phi` when cuts of different weights have the same negative
+  `signed_normalized_phi`. If the scores tie only within tolerance, both
+  signed values can change. See [Tie-breaking](howto/tie-breaking.md).
 - **Fail-fast configuration & formalism integrity:** incompatible measure,
   scheme, and formalism combinations are rejected at configuration time, and
   mixed-alphabet $k$-ary normalization weights severed edges by
