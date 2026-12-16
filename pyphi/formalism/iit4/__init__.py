@@ -1461,14 +1461,29 @@ def sia(
     if factored_result is not None:
         return factored_result
 
-    # Full SIA evaluation below requires compact or full-rank arrays over the
-    # system's units; when the system itself exceeds 63 units (NumPy's 64-axis
-    # limit) without taking the factored UPPER_BOUND path above, fail early
-    # with the shared ``subtpm`` guard.
-    if len(system.node_indices) > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE:
+    # A supplied state still needs the sparse cut evaluator. Keep it in the
+    # ordinary per-pair cascade below so ties and the Eq. 23 cap apply.
+    factored_replay = False
+    if (
+        system_state is not None
+        and scheme_partitions
+        and config.formalism.iit.mip_search == "UPPER_BOUND"
+    ):
+        sizes = system.substrate.factored_tpm.alphabet_sizes
+        n_states = math.prod(int(sizes[u]) for u in system.node_indices)
+        factored_replay = (
+            n_states > _upper_bound_mip.DENSE_STATE_LIMIT
+            and _upper_bound_mip.system_applicable(
+                system, partition_scheme, system_measure, directions
+            )
+        )
+    if (
+        not factored_replay
+        and len(system.node_indices) > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE
+    ):
         repertoire._raise_repertoire_ndim_error(len(system.node_indices))
 
-    if partitions is None:
+    if partitions is None and not factored_replay:
         filter_func = None
         # Edge-cut schemes can yield cuts that leave the system strongly
         # connected; Eqs. 14-16 require the MIP search to consider only
@@ -1533,6 +1548,8 @@ def sia(
 
     def find_mip(pair_state: SystemStateSpecification) -> SystemIrreducibilityAnalysis:
         nonlocal remaining
+        if factored_replay:
+            return _upper_bound_mip.factored_mip_at_state(system, pair_state, directions)
         if fast_finder is not None:
             found = fast_finder(pair_state)
             if found is not None:
@@ -1704,11 +1721,22 @@ def _resolve_pair_sias(
         # A single-direction analysis has no cause-effect structure, so Φ
         # is undefined and the tie falls through to the canonical
         # representative.
-        if (
+        composition = (
             numerics.is_positive(float(per_pair_sias[tied_keys[0]].phi))
             and system_state.cause is not None
             and system_state.effect is not None
-        ):
+        )
+        # A sparse replay can finish at Integration. The next steps still
+        # require the full structure or a canonicalized joint TPM.
+        if composition or len(system.node_indices) == system.substrate.tpm.n_nodes:
+            sizes = system.substrate.factored_tpm.alphabet_sizes
+            n_states = math.prod(int(sizes[u]) for u in system.node_indices)
+            if _requires_factored_specification(len(system.node_indices), n_states):
+                raise ValueError(
+                    "resolving tied specified states beyond system integration "
+                    "is infeasible above the dense repertoire limit"
+                )
+        if composition:
             winners, violation = _escalate_state_tie_to_composition(
                 system, per_pair_sias, tied_keys
             )

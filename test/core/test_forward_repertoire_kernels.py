@@ -86,6 +86,14 @@ def test_forward_cause_repertoire_at_one_state_fills_only_that_state(system):
     assert np.isnan(single).sum() == single.size - 1
 
 
+def test_selected_forward_cause_repertoire_obeys_array_limit(system, monkeypatch):
+    # A selected entry still needs a full array for the NaNs elsewhere.
+    units = system.node_indices
+    monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", 1)
+    with pytest.raises(ValueError, match="forward cause repertoire"):
+        ra.forward_cause_repertoire(system, units, units, (0,) * len(units))
+
+
 def test_unconstrained_forward_effect_repertoire_matches_the_average_over_states(system):
     """Summing the mechanism units out one at a time gives the average of the
     forward effect repertoire over the mechanism's states."""

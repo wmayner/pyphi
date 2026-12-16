@@ -178,6 +178,37 @@ def test_sia_ties_exclude_readings_that_lost_the_cascade(
     assert len(sia.system_state.cause.ties) == 2
 
 
+def test_replay_factored_state_tie_uses_the_integration_winner(
+    asymmetric_tied_state_substrate, monkeypatch
+):
+    from pyphi.formalism.iit4 import _upper_bound_mip
+
+    with pyphi.config.override(**presets.iit4_2026, mip_search="UPPER_BOUND"):
+        system = pyphi.System(asymmetric_tied_state_substrate, (1, 0, 1))
+        original = system.sia()
+        monkeypatch.setattr(_upper_bound_mip, "DENSE_STATE_LIMIT", 1)
+        replay = system.sia(system_state=original.system_state)
+
+    assert len(replay.system_state.cause.ties) == 2
+    assert len(replay.ties) == 1
+    assert replay.system_state.cause.state == original.system_state.cause.state
+    assert replay.phi == pytest.approx(original.phi, abs=1e-13, rel=0)
+
+
+def test_replay_factored_residual_tie_observes_the_dense_limit(monkeypatch):
+    from pyphi.core import repertoire_algebra as ra
+    from pyphi.formalism.iit4 import _upper_bound_mip
+
+    with pyphi.config.override(**presets.iit4_2026, mip_search="UPPER_BOUND"):
+        system = pyphi.System(examples.xor_substrate(), (0, 0, 0))
+        original = system.sia()
+        assert len(original.ties) == 2
+        monkeypatch.setattr(_upper_bound_mip, "DENSE_STATE_LIMIT", 1)
+        monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", 1)
+        with pytest.raises(ValueError, match="tied specified states"):
+            system.sia(system_state=original.system_state)
+
+
 def test_sia_ties_keep_genuinely_tied_readings():
     """xor at (0, 0, 0): both tied cause readings have equal φ_s and both
     remain in ``sia.ties``."""

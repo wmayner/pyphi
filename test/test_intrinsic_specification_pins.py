@@ -212,12 +212,13 @@ def test_forward_cause_repertoire_size_guard(monkeypatch):
 
 
 def test_forward_cause_repertoire_single_state_is_not_a_sweep(monkeypatch):
-    """Asking for one state walks one state, whatever the sweep bound is."""
+    """One evaluation still returns a full array with three NaN entries."""
     monkeypatch.setattr(ra, "_MAX_FORWARD_SWEEP_STATES", 2)
-    monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", 2)
-    assert (
-        ra.forward_cause_repertoire(_tiny_system(), (0, 1), (0, 2), (1, 1)) is not None
-    )
+    monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", 4)
+    result = ra.forward_cause_repertoire(_tiny_system(), (0, 1), (0, 2), (1, 1))
+    assert result.shape == (2, 1, 2)
+    assert result[1, 0, 1] == 0.25
+    assert np.isnan(result).sum() == 3
 
 
 def test_both_sweep_guards_fire_before_the_specified_state_search_runs(monkeypatch):

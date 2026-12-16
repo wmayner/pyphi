@@ -239,19 +239,38 @@ def _cause_factors(
     return factors, sizes
 
 
+_ELIMINATION_LIMIT = (
+    "the specified cause posterior is infeasible at this size because "
+    "the elimination table exceeds the entry limit"
+)
+
+
+def _cause_log_posterior_at(
+    units: tuple[int, ...],
+    tables: _kernels.FactorTables,
+    state: tuple[int, ...],
+) -> tuple[float, float] | None:
+    """Return the log posterior and log likelihood of a prescribed cause."""
+    factors, sizes = _cause_factors(units, tables)
+    at = dict(zip(sizes, state, strict=True))
+    for cells, axes in factors:
+        mantissa = cells[0] if isinstance(cells, tuple) else cells
+        if mantissa[tuple(at[v] for v in axes)] == 0.0:
+            return -math.inf, -math.inf
+    result = ra.contract_log_posteriors(factors, sizes, at=at)
+    if result is None:
+        return None
+    log_sel, _, _, log_z = result
+    return log_sel, log_sel + log_z
+
+
 def _cause_selectivity_factored(
     units: tuple[int, ...],
     tables: _kernels.FactorTables,
     state: tuple[int, ...],
 ) -> float | None:
     """Compute the posterior at a prescribed cause state by elimination."""
-    factors, sizes = _cause_factors(units, tables)
-    at = dict(zip(sizes, state, strict=True))
-    for cells, axes in factors:
-        mantissa = cells[0] if isinstance(cells, tuple) else cells
-        if mantissa[tuple(at[v] for v in axes)] == 0.0:
-            return 0.0
-    result = ra.contract_log_posteriors(factors, sizes, at=at)
+    result = _cause_log_posterior_at(units, tables, state)
     return None if result is None else math.exp(result[0])
 
 
@@ -473,17 +492,9 @@ class _SparseSystemEvaluator:
                 sel = float(sel_rep[state])
             else:
                 factored_sel = _cause_selectivity_factored(self.units, tables, state)
-                if factored_sel is not None:
-                    sel = factored_sel
-                else:
-                    sel_rep = (
-                        ra.compact_repertoire(system, direction, self.units, self.units)
-                        if len(tables.alphabet_sizes) > ra.MAX_REPERTOIRE_SUBSTRATE_SIZE
-                        else ra.repertoire(
-                            system, direction, self.units, self.units
-                        ).squeeze()
-                    )
-                    sel = float(sel_rep[state])
+                if factored_sel is None:
+                    raise ValueError(_ELIMINATION_LIMIT)
+                sel = factored_sel
             self.directions[direction] = _SparseDirection(
                 sel,
                 log_prob,
@@ -1625,8 +1636,6 @@ def factored_sia(
     the elimination limit.
     """
     from . import NullSystemIrreducibilityAnalysis
-    from . import SystemIrreducibilityAnalysis
-    from . import normalization_factor
 
     if not factored_sia_applicable(
         system,
@@ -1689,6 +1698,51 @@ def factored_sia(
     ev = _SparseSystemEvaluator(
         system, specified_states, tables=tables, precomputed=precomputed
     )
+    return _factored_cut_result(system, system_state, tables, ev, i_diff, all_certified)
+
+
+def factored_mip_at_state(
+    system: Any,
+    system_state: SystemStateSpecification,
+    directions: Sequence[Direction],
+) -> Any:
+    """Score the best cut found for one supplied state without searching for s*."""
+    tables = _kernels.factor_tables(system)
+    units = tuple(system.node_indices)
+    specified = {d: tuple(system_state.require(d).state) for d in directions}
+    precomputed: dict[Direction, tuple[float, float]] = {}
+    i_diff: dict[Direction, float] = {}
+    if Direction.CAUSE in specified:
+        result = _cause_log_posterior_at(units, tables, specified[Direction.CAUSE])
+        if result is None:
+            raise ValueError(_ELIMINATION_LIMIT)
+        log_sel, log_prob = result
+        precomputed[Direction.CAUSE] = math.exp(log_sel), log_prob
+        i_diff[Direction.CAUSE] = -log_sel / _LN2 if math.isfinite(log_sel) else 0.0
+    ev = _SparseSystemEvaluator(
+        system, specified, tables=tables, precomputed=precomputed
+    )
+    if Direction.EFFECT in specified:
+        log_sel = ev.directions[Direction.EFFECT].log_prob
+        i_diff[Direction.EFFECT] = -log_sel / _LN2 if math.isfinite(log_sel) else 0.0
+    # This call established no optimality certificate for the supplied state.
+    return _factored_cut_result(system, system_state, tables, ev, i_diff, None)
+
+
+def _factored_cut_result(
+    system: Any,
+    system_state: SystemStateSpecification,
+    tables: _kernels.FactorTables,
+    ev: _SparseSystemEvaluator,
+    i_diff: dict[Direction, float],
+    certified: bool | None,
+) -> Any:
+    """Search and report the winning cut with the same per-unit likelihood ratios."""
+    from . import SystemIrreducibilityAnalysis
+    from . import normalization_factor
+
+    units = ev.units
+    node_labels = system.node_labels
     winner_part, severed = _find_system_mip_with_evaluator(system, ev)
     alphabet_sizes = (
         None if all(s == 2 for s in tables.alphabet_sizes) else tables.alphabet_sizes
@@ -1697,7 +1751,7 @@ def factored_sia(
 
     integration: dict[Direction, RepertoireIrreducibilityAnalysis] = {}
     raw_dir_vals: list[float] = []
-    for direction in directions:
+    for direction in ev.directions:
         sel, log_prob, log_pcut = ev.eval_direction_cut(direction, severed)
         prob = math.exp(log_prob) if math.isfinite(log_prob) else 0.0
         prob_cut = math.exp(log_pcut) if math.isfinite(log_pcut) else 0.0
@@ -1715,7 +1769,7 @@ def factored_sia(
             partitioned_repertoire=prob_cut,
             mechanism_state=system.proper_state,
             current_state=system.proper_state,
-            specified_state=specs[direction],
+            specified_state=system_state.require(direction),
             node_labels=node_labels,
             selectivity=sel,
             signed_normalized_phi=(
@@ -1728,7 +1782,7 @@ def factored_sia(
         phi=raw_sys_val,
         normalized_phi=raw_sys_val * norm,
         partition_score=float(utils.positive_part(raw_sys_val * norm)),
-        specified_state_certified=all_certified,
+        specified_state_certified=certified,
         cause=integration.get(Direction.CAUSE),
         effect=integration.get(Direction.EFFECT),
         partition=winner_part,  # pyright: ignore[reportArgumentType]

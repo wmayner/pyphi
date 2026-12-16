@@ -1149,6 +1149,9 @@ def forward_cause_repertoire(
         # An empty purview constrains nothing; the repertoire is the
         # multiplicative identity, as for ``cause_repertoire``.
         return np.array([1.0]).reshape(shape)
+    _validate_array_size(
+        math.prod(shape), "forward cause repertoire over purview", purview
+    )
     purview_set = frozenset(purview)
     factors = [
         _forward_cause_factor(cs, unit, state, purview_set)
@@ -1173,9 +1176,6 @@ def forward_cause_repertoire(
             )
         result[index] = probability
         return result
-    _validate_array_size(
-        math.prod(shape), "forward cause repertoire over purview", purview
-    )
     if not factors:
         return np.ones(shape)
     # The allocation establishes the full purview shape: a per-unit factor

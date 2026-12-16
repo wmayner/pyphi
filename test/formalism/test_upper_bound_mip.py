@@ -610,6 +610,83 @@ def _noisy_copy_cycle_substrate(n: int, eps: float = 0.002) -> pyphi.Substrate:
     return pyphi.Substrate.from_factors(factors, parents=parents)
 
 
+@pytest.mark.parametrize("n", [25, 66])
+def test_replay_factored_system_state_without_dense_repertoires(monkeypatch, n):
+    """Supplying s* skips state search and keeps the sparse cut value and cap."""
+    from pyphi.core import repertoire_algebra as ra
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("a supplied state requested a joint repertoire or a new state")
+
+    sub = _noisy_copy_cycle_substrate(n)
+    state = (1,) * n
+    with IIT_4_CONFIG, config.override(mip_search="UPPER_BOUND"):
+        pyphi.estimate_analysis(sub, state, compute="sia")
+        system = pyphi.System(sub, state)
+        original = system.sia()
+        monkeypatch.setattr(
+            _upper_bound_mip, "_exact_cause_specification_factored", forbidden
+        )
+        monkeypatch.setattr(
+            _upper_bound_mip, "_effect_specification_factored", forbidden
+        )
+        monkeypatch.setattr(ra, "forward_repertoire", forbidden)
+        monkeypatch.setattr(ra, "repertoire", forbidden)
+        monkeypatch.setattr(ra, "compact_repertoire", forbidden)
+        monkeypatch.setattr(pyphi.System, "forward_repertoire", forbidden)
+        replay = system.sia(system_state=original.system_state)
+
+    assert original.specified_state_certified is True
+    assert replay.specified_state_certified is None
+    assert replay.system_state is original.system_state
+    assert replay.partition == original.partition
+    assert original.phi > 0.0
+    assert replay.phi == pytest.approx(original.phi, abs=1e-13, rel=0)
+    assert replay.normalized_phi == pytest.approx(
+        original.normalized_phi, abs=1e-13, rel=0
+    )
+    assert replay.intrinsic_differentiation == pytest.approx(
+        original.intrinsic_differentiation, abs=1e-13, rel=0
+    )
+
+
+def test_replay_factored_supplied_alternative(monkeypatch):
+    """One prescribed cause differs from the maximizer, even at very low scale."""
+    from dataclasses import replace
+
+    with IIT_4_CONFIG, config.override(mip_search="UPPER_BOUND", shortcircuit_sia=False):
+        system = _rare_cycle(1, 2, 400)
+        directions = (Direction.CAUSE,)
+        monkeypatch.setattr(_upper_bound_mip, "DENSE_STATE_LIMIT", 1)
+        best = system.sia(directions=directions).system_state
+        assert best.cause.state == (1, 1, 1)
+        other = replace(best.cause, state=(0, 1, 1), _ties=())
+        supplied = replace(best, cause=other)
+        replay = system.sia(system_state=supplied, directions=iter(directions))
+
+    assert replay.system_state.cause is other
+    assert replay.specified_state_certified is None
+    assert replay.cause.selectivity == pytest.approx(4 / 27, rel=0, abs=1e-13)
+    assert replay.intrinsic_differentiation[Direction.CAUSE] == pytest.approx(
+        -math.log2(4 / 27), rel=0, abs=1e-13
+    )
+
+
+def test_over_limit_posterior_does_not_retry_a_dense_repertoire(monkeypatch):
+    from pyphi.core import repertoire_algebra as ra
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("elimination limit led to an even larger dense array")
+
+    monkeypatch.setattr(_upper_bound_mip, "_DENSE_CAUSE_CACHE_LIMIT", 0)
+    monkeypatch.setattr(ra, "contract_log_posteriors", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(ra, "repertoire", forbidden)
+    with IIT_4_CONFIG, pytest.raises(ValueError, match="elimination"):
+        _upper_bound_mip._SparseSystemEvaluator(
+            _rare_cycle(1, 2, 400), {Direction.CAUSE: (1, 1, 1)}
+        )
+
+
 def test_iter_top_product_states_exact_descending_order_no_duplicates():
     rng = np.random.default_rng(7)
     qs = [
