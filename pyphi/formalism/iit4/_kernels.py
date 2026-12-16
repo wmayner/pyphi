@@ -66,6 +66,11 @@ from pyphi.measures.distribution import pointwise_mutual_information_vector
 from pyphi.models.explanation import _runner_up_index
 from pyphi.system import System
 
+# Regrouping a product by parts can move it across the smallest normal
+# float. Leave a factor of two for roundoff and replay such cuts in the
+# scalar sweep, including its stopping rule.
+MIN_REORDERED_PRODUCT = 2 * _SMALLEST_NORMAL
+
 _ENABLED: ContextVar[bool] = ContextVar("pyphi_iit4_exact_kernels", default=True)
 
 
@@ -844,15 +849,23 @@ class MechanismFactors:
         numpy.ndarray or None
             The product over targets of their factors (Albantakis et al.
             2023, Eq. 39), or ``None`` if some product of positive factors
-            is below the smallest normal float, which the general search
-            reports as an error
+            is close to or below the smallest normal float. The general
+            search checks for underflow in part order
             (:func:`pyphi.core.repertoire_algebra._probability_product`).
         """
         probability = self.factors[0][shared[:, 0]]
-        for target in range(1, shared.shape[1]):
-            probability *= self.factors[target][shared[:, target]]
-        tiny = probability < _SMALLEST_NORMAL
+        # A later cut may underflow after the scalar sweep would have
+        # stopped. Treat these products as provisional until checked below.
+        with np.errstate(under="ignore"):
+            for target in range(1, shared.shape[1]):
+                probability *= self.factors[target][shared[:, target]]
+        tiny = probability < MIN_REORDERED_PRODUCT
         if tiny.any():
+            # A zero intact probability and a zero marginal can have
+            # different causes. The latter might have rounded down from
+            # a positive mean. Check the original slices in the sweep.
+            if self.probability == 0.0:
+                return None
             rows = np.flatnonzero(tiny)
             has_zero = np.zeros(len(rows), dtype=bool)
             for target in range(shared.shape[1]):

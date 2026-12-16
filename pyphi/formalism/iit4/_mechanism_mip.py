@@ -70,6 +70,8 @@ from . import _upper_bound_mip
 from ._kernels import MechanismFactors
 from ._kernels import Selection
 
+_MIN_CUT_LOG2 = math.log2(_kernels.MIN_REORDERED_PRODUCT)
+
 MAX_TABULATED_PARTITIONS = 50_000
 """Largest number of partitions of a mechanism and purview that is tabulated.
 
@@ -941,9 +943,10 @@ def _searched(
         and values.selectivity > 0
         and math.isfinite(values.probability)
         and values.probability > 0
-        # No partitioned probability may fall below the smallest normal
-        # float, which the general search reports as an error.
-        and float(np.prod(values.factors.min(axis=1))) >= ra._SMALLEST_NORMAL
+        # A skipped partition can underflow even when its flat product
+        # rounds to a normal float.
+        and math.prod(values.factors.min(axis=1).tolist())
+        >= _kernels.MIN_REORDERED_PRODUCT
     ):
         return None
     # Widen only candidate collection and cutoff guards. The ordered
@@ -1330,6 +1333,10 @@ def _total_cut_phi_upper_bound(
         and math.isfinite(selectivity)
         and selectivity > 0.0
         and math.isfinite(probability)
+        # Each cut averages over at most 2**k_max assignments, including
+        # the intact one. Only prune if even this lower bound is safely
+        # normal. Two normal endpoints can hide a subnormal partial cut.
+        and math.log2(probability) - k_max >= _MIN_CUT_LOG2
     ):
         return math.inf, 0.0
     phi_total = max(0.0, selectivity * math.log2(probability / p_total))

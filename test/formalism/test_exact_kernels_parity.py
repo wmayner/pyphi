@@ -2533,6 +2533,90 @@ def test_separable_search_cutoff_is_sound(name):
                 assert np.array_equal(c_lo.shared, c_ref.shared)
 
 
+@pytest.mark.parametrize("search", [False, True])
+@pytest.mark.parametrize(
+    "reverse, early, raises",
+    [(False, False, True), (False, True, False), (True, False, False)],
+)
+def test_cut_at_normal_boundary_follows_part_order(
+    monkeypatch, search, reverse, early, raises
+):
+    # In the cut separating receiver 0, (u*b)*c and u*(b*c) straddle
+    # the smallest normal float. Only the latter follows part order.
+    if reverse:
+        u = float.fromhex("0x1.8b4eb38b5fb4dp-341")
+        b = float.fromhex("0x1.7d1e13be65268p-341")
+        c = float.fromhex("0x1.bd6fce2f2cb71p-342")
+    else:
+        u = float.fromhex("0x1.8b4eb38b5fb75p-341")
+        b = float.fromhex("0x1.7d1e13be65241p-341")
+        c = float.fromhex("0x1.bd6fce2f2cb72p-342")
+    tiny = np.finfo(float).tiny
+    assert ((u * b) * c < tiny) == reverse
+    assert (u * (b * c) >= tiny) == reverse
+    a = (1.25 if early else 1.625) * u
+    values = np.array([[2 * u - a, a], [1.25 * b, b], [1.25 * c, c]])
+    substrate = Substrate.from_factors(
+        [np.stack([1 - row, row], axis=1) for row in values], parents=[(0,)] * 3
+    )
+    if search:
+        monkeypatch.setattr(_mechanism_mip, "SEARCH_ABOVE_PARTITIONS", 0)
+    with IIT_4_CONFIG, config.override(mip_search="EXACT", shortcircuit_sia=True):
+        system = System(substrate, (1, 1, 1))
+        args = Direction.CAUSE, (0, 1, 2), (0,)
+        if raises:
+            with pytest.raises(FloatingPointError, match="smallest normal"):
+                system.find_mip(*args)
+        else:
+            # An earlier complete cut can stop the sweep before the tiny cut.
+            # In that case both intact likelihoods are normal. A speculative
+            # multiplication must not trigger even a caller's underflow trap.
+            with np.errstate(under="raise" if early else "ignore"):
+                result = system.find_mip(*args)
+            with _kernels.disabled():
+                expected = system.find_mip(*args)
+            assert mip_summary(result) == mip_summary(expected)
+
+
+def test_purview_pruning_cannot_hide_an_underflowing_cut():
+    # Purview (0,) has normal intact and complete probabilities but
+    # a positive subnormal cut. The other candidates score higher.
+    base = np.ldexp([1.25, 1.0, 1.0], [-340, -341, -341])
+    gains = [[9 / 16, -3 / 16, -3 / 16], [0.375] * 3, [0.5] * 3]
+    tpm = np.tile(base, (8, 1))
+    for unit, gain in enumerate(gains):
+        sign = 2 * ((np.arange(8) >> unit) & 1) - 1
+        tpm *= 1 + sign[:, None] * gain
+    with IIT_4_CONFIG, config.override(mip_search="EXACT"):
+        system = System(Substrate(tpm), (1, 1, 1))
+        with pytest.raises(FloatingPointError, match="smallest normal"):
+            system.mic((0, 1, 2), purviews=[(0,), (1,), (2,)])
+
+
+def test_impossible_intact_event_can_have_a_positive_cut_rounded_to_zero():
+    # At (1, 1) the first receiver has a true zero. Noising just
+    # its first input instead averages the least subnormal with zero.
+    eps = 2.0**-49
+    x = np.array([[eps, np.nextafter(0.0, 1.0)], [eps, 0.0]])
+    y = np.array([[0.5 - eps, 0.5], [0.5, 0.5 + eps]])
+    pair = (0, 1)
+    substrate = Substrate.from_factors(
+        [np.stack([1 - p, p], axis=-1) for p in (x, y)], parents=[pair, pair]
+    )
+    with (
+        IIT_4_CONFIG,
+        config.override(
+            mip_search="EXACT",
+            precision=13,
+            shortcircuit_sia=False,
+            mip_tie_resolution=["NORMALIZED_PHI", "PARTITION_LEX"],
+        ),
+    ):
+        system = System(substrate, (1, 1))
+        with pytest.raises(FloatingPointError, match="smallest normal"):
+            system.mie(pair, purviews=[pair])
+
+
 def test_tiny_intact_probability_is_checked_before_selection():
     """An underflowed likelihood must not enter tie resolution or pruning."""
     pair = (0, 1)
