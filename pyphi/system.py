@@ -1182,10 +1182,13 @@ class System(Displayable, ToPandasMixin, Serializable):
         )
 
     def forward_effect_probability(
-        self, mechanism: Any, purview: Any, purview_state: Any
+        self,
+        mechanism: Any,
+        purview: Any,
+        purview_state: Any,
+        mechanism_state: Any | None = None,
     ) -> float:
-        """Return the probability that the mechanism's state leads to a
-        purview state.
+        """Return the probability that a mechanism state leads to a purview state.
 
         Parameters
         ----------
@@ -1195,12 +1198,16 @@ class System(Displayable, ToPandasMixin, Serializable):
             The purview's units, as indices or labels, in any order.
         purview_state : tuple of int
             The purview state, in the order of ``purview``.
+        mechanism_state : tuple of int, optional
+            The mechanism's state, in the order of ``mechanism``.
+            Defaults to its current state.
         """
         from pyphi.core import repertoire_algebra as ra
 
+        mechanism, mechanism_state = self._coerce_with_states(mechanism, mechanism_state)
         purview, purview_state = self._coerce_with_states(purview, purview_state)
         return ra.forward_effect_probability(
-            self, self._coerce_units(mechanism), purview, purview_state
+            self, mechanism, purview, purview_state, mechanism_state=mechanism_state
         )
 
     def forward_probability(
@@ -1220,7 +1227,9 @@ class System(Displayable, ToPandasMixin, Serializable):
                 mechanism, purview, purview_state, **kwargs
             )
         if direction == Direction.EFFECT:
-            return self.forward_effect_probability(mechanism, purview, purview_state)
+            return self.forward_effect_probability(
+                mechanism, purview, purview_state, **kwargs
+            )
         _check_direction(direction)
         raise AssertionError("unreachable")
 

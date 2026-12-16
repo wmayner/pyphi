@@ -16,6 +16,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import math
+import operator
 import weakref
 from collections.abc import Callable
 from collections.abc import Iterator
@@ -872,7 +873,7 @@ def compact_unconstrained_forward_effect_repertoire(
     return _freeze(np.ascontiguousarray(array.transpose(ascending)).reshape(p_shape))
 
 
-def _raise_repertoire_ndim_error(n: int) -> None:
+def _raise_repertoire_ndim_error(n: int) -> Never:
     """Raise a clear error when repertoire axes exceed NumPy's 64-axis limit."""
     raise ValueError(
         f"repertoire computation requires at most "
@@ -2182,29 +2183,68 @@ def unconstrained_forward_repertoire(
     raise AssertionError("unreachable")
 
 
+def _state_index(value: Any) -> int:
+    """Treat a Boolean letter as 0 or 1, never as a NumPy index mask."""
+    if type(value) is int:
+        return value
+    if isinstance(value, np.bool_):
+        return int(value)
+    return operator.index(value)
+
+
+@_memoize
+def _forward_factors(
+    cs: Any,
+    mechanism: tuple[int, ...],
+    mechanism_state: tuple[int, ...],
+    purview: tuple[int, ...],
+    direction: Direction,
+) -> tuple[Any, ...]:
+    """Reuse the same immutable vectors for every queried outcome."""
+    fixed = FrozenMap(zip(mechanism, mechanism_state, strict=True))
+    return tuple(
+        _single_node_effect_repertoire(cs, fixed, unit, direction) for unit in purview
+    )
+
+
 def forward_effect_probability(
     cs: Any,
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
     purview_state: Any,
-    **kwargs: Any,
+    *,
+    mechanism_state: Any | None = None,
+    direction: Direction = Direction.EFFECT,
 ) -> float:
-    if (
-        len(cs.substrate.factored_tpm.alphabet_sizes) > _MAX_REPERTOIRE_SUBSTRATE_SIZE
-        and not kwargs
-    ):
+    """Multiply one entry per target in the order of the supplied units."""
+    if not purview:
+        return 1.0
+    if mechanism_state is None:
+        mechanism_state = _utils.state_of(mechanism, cs.state)
+    indices = tuple(map(_state_index, mechanism_state))
+    probability = 1.0
+    n = len(cs.substrate.factored_tpm.alphabet_sizes)
+    if n > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
         extracted = compact_directional_unit_factors(cs)
-        if extracted is not None:
-            tables, inputs, _, _ = extracted
-            fixed = {m: int(cs.state[m]) for m in mechanism}
-            prob = 1.0
-            for unit, s_u in zip(purview, purview_state, strict=True):
-                vec = _compact_unit_effect_vec(tables[unit], inputs[unit], fixed)
-                prob *= float(vec[int(s_u)])
-            return prob
-    return forward_effect_repertoire(cs, mechanism, purview, **kwargs).squeeze()[
-        _ascending(purview, purview_state)
-    ]
+        if extracted is None:
+            _raise_repertoire_ndim_error(n)
+        effects, effect_inputs, causes, cause_inputs = extracted
+        if direction == Direction.CAUSE:
+            tables, inputs = causes, cause_inputs
+        elif direction == Direction.EFFECT:
+            tables, inputs = effects, effect_inputs
+        else:
+            _validate.direction(direction)
+            raise AssertionError("unreachable")
+        condition = dict(zip(mechanism, indices, strict=True))
+        for unit, state in zip(purview, purview_state, strict=True):
+            vector = _compact_unit_effect_vec(tables[unit], inputs[unit], condition)
+            probability *= vector.item(_state_index(state))
+    else:
+        factors = _forward_factors(cs, mechanism, indices, purview, direction)
+        for factor, state in zip(factors, purview_state, strict=True):
+            probability *= factor.item(_state_index(state))
+    return probability
 
 
 def forward_cause_probability(
@@ -2214,40 +2254,17 @@ def forward_cause_probability(
     purview_state: Any,
     mechanism_state: Any | None = None,
 ) -> float:
+    """Evaluate the mechanism receivers using the cause-side input marginals."""
     if mechanism_state is None:
         mechanism_state = _utils.state_of(mechanism, cs.state)
-    if len(cs.substrate.factored_tpm.alphabet_sizes) > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
-        extracted = compact_directional_unit_factors(cs)
-        if extracted is not None:
-            _, _, tables, inputs = extracted
-            fixed = {u: int(s_u) for u, s_u in zip(purview, purview_state, strict=True)}
-            prob = 1.0
-            for unit, s_m in zip(mechanism, mechanism_state, strict=True):
-                vec = _compact_unit_effect_vec(tables[unit], inputs[unit], fixed)
-                prob *= float(vec[int(s_m)])
-            return prob
-    er = effect_repertoire(
+    return forward_effect_probability(
         cs,
-        mechanism=purview,
-        purview=mechanism,
+        purview,
+        mechanism,
+        mechanism_state,
         mechanism_state=purview_state,
         direction=Direction.CAUSE,
     )
-    return er.squeeze()[_ascending(mechanism, mechanism_state)]
-
-
-def _ascending(units: tuple[int, ...], state: Any) -> Any:
-    """``state``, given in the order of ``units``, in ascending unit order:
-    the axis order of a squeezed repertoire."""
-    order = _sorting_order(tuple(units))
-    return state if order is None else tuple(state[i] for i in order)
-
-
-@functools.cache
-def _sorting_order(units: tuple[int, ...]) -> tuple[int, ...] | None:
-    """The positions of ``units`` in ascending order, or None when sorted."""
-    order = tuple(sorted(range(len(units)), key=units.__getitem__))
-    return None if order == tuple(range(len(units))) else order
 
 
 def forward_probability(
@@ -2279,6 +2296,8 @@ def _forward_possible(
     """Check support on each conditioned unit slice before any averaging."""
     if mechanism_state is None:
         mechanism_state = _utils.state_of(mechanism, cs.state)
+    mechanism_state = map(_state_index, mechanism_state)
+    purview_state = map(_state_index, purview_state)
     if direction == Direction.CAUSE:
         fixed = dict(zip(purview, purview_state, strict=True))
         targets = zip(mechanism, mechanism_state, strict=True)

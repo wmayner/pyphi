@@ -366,3 +366,66 @@ def test_contract_log_posteriors_mixed_axes_and_free_variable():
         result = ra.contract_log_posteriors(factors, sizes, at=at)
         assert result is not None
         assert math.exp(result[0]) == pytest.approx(posterior[state])
+
+
+@pytest.mark.parametrize("n", [25, 66])
+def test_scalar_probabilities_do_not_build_joint_repertoires(monkeypatch, n):
+    """A single likelihood only needs one entry per target, in either direction."""
+    units = tuple(range(n))
+    order = units[::-1]
+    before = tuple(int(i % 3 == 0) for i in units)
+    after = tuple(int(i % 5 == 1) for i in units)
+    table = np.array([[0.75, 0.25], [0.125, 0.875]])
+    parents = [((i - 1) % n,) for i in units]
+    sub = Substrate.from_factors([table] * n, parents=parents)
+    expected = math.prod(float(table[before[i - 1], after[i]]) for i in units)
+
+    def reject(*args, **kwargs):
+        pytest.fail("A scalar probability requested a joint repertoire.")
+
+    with config.override(**presets.iit4_2026, progress_bars=False):
+        current = (0,) * n
+        pyphi.estimate_analysis(sub, current, compute="sia")
+        system = System(sub, current)
+        monkeypatch.setattr(ra, "_effect_repertoire_inner", reject)
+        cause = system.forward_cause_probability(order, units, before, after[::-1])
+        effect = system.forward_effect_probability(
+            order, units, after, mechanism_state=before[::-1]
+        )
+        generic = system.forward_probability(
+            Direction.EFFECT, units, order, after[::-1], mechanism_state=before
+        )
+        assert cause == effect == generic == expected
+
+
+def test_effect_probability_respects_the_given_mechanism_state(system):
+    mechanism = system.node_indices[::-1]
+    purview = system.node_indices
+    sizes = system.substrate.factored_tpm.alphabet_sizes
+    state = tuple(sizes[i] - 1 - system.state[i] for i in mechanism)
+    expected = system.effect_repertoire(
+        mechanism, purview, mechanism_state=state
+    ).squeeze()
+    for outcome in itertools.product(*(range(sizes[u]) for u in purview)):
+        actual = system.forward_probability(
+            Direction.EFFECT, mechanism, purview, outcome, mechanism_state=state
+        )
+        assert actual == expected[outcome]
+
+
+@pytest.mark.parametrize("n", [2, 64])
+def test_scalar_boolean_letters_are_indices(n):
+    table = np.array([[0.75, 0.25], [0.125, 0.875]])
+    sub = Substrate.from_factors([table] * n, parents=[(i,) for i in range(n)])
+    state = (0,) * n
+    unit = (0,)
+    with config.override(**presets.iit4_2026, progress_bars=False):
+        if n > 4:
+            pyphi.estimate_analysis(sub, state, compute="sia")
+        system = System(sub, state)
+        for letter in (bool, np.bool_):
+            off, on = (letter(0),), (letter(1),)
+            assert system.forward_cause_probability(unit, unit, on) == 0.125
+            assert system.forward_cause_probability(unit, unit, off, on) == 0.25
+            assert system.forward_effect_probability(unit, unit, on) == 0.25
+            assert system.forward_effect_probability(unit, unit, off, on) == 0.125
