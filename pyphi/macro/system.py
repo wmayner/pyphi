@@ -169,13 +169,12 @@ class MacroSystem(System):
         background by its posterior (Marshall et al. 2026, Eq. 34). The effect
         TPM that backs the synthetic substrate holds the background at its
         current state (Eq. 33), which would make some reachable states look
-        unreachable.
+        unreachable. Uses Boolean variable elimination so small positive factor
+        entries never underflow into a false reachability error.
         """
-        cause = self.cause_marginal
-        joint = np.ones(cause.alphabet_sizes, dtype=np.float64)
-        for i in range(cause.n_nodes):
-            joint = joint * cause.factor(i)[..., self.state[i]]
-        if joint.sum() <= 0.0:
+        from pyphi import validate
+
+        if not validate._state_in_image(self.cause_marginal, self.state):
             raise exceptions.StateUnreachableForwardsError(self.state)
 
     @property

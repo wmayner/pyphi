@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 
 import numpy as np
@@ -78,6 +79,127 @@ def _merged_elements(shapes: list[tuple[int, ...]]) -> int:
     return size
 
 
+_INT64_MIN = int(np.iinfo(np.int64).min)
+_UNDERFLOW_SHIFT = -1080
+
+
+def _frexp_from_array(
+    arr: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """Split a non-negative array into ``(mantissa, int64 exponent)``."""
+    m, e = np.frexp(np.asarray(arr, dtype=np.float64))
+    return np.asarray(m, dtype=np.float64), np.asarray(e, dtype=np.int64)
+
+
+def _frexp_mul(
+    m1: NDArray[np.float64],
+    e1: NDArray[np.int64],
+    m2: NDArray[np.float64],
+    e2: NDArray[np.int64],
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """Multiply two ``(mantissa, exponent)`` arrays without underflow."""
+    m, carry = np.frexp(m1 * m2)
+    e = np.where(m > 0.0, e1 + e2 + carry, 0)
+    return np.asarray(m, dtype=np.float64), np.asarray(e, dtype=np.int64)
+
+
+def _frexp_sum(
+    m: NDArray[np.float64],
+    e: NDArray[np.int64],
+    axis: int | tuple[int, ...],
+    *,
+    keepdims: bool = False,
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """Sum a non-negative ``(mantissa, exponent)`` array along ``axis``.
+
+    Masks zero mantissas before finding each reduction slice's maximum exponent
+    (including all-zero slices), shifts each slice relative to its own maximum,
+    and re-normalizes the summed mantissa into ``(sum_m, sum_e)``.
+    """
+    if isinstance(axis, tuple) and not axis:
+        return m, e
+    pos = m > 0.0
+    masked_e = np.where(pos, e, _INT64_MIN)
+    peak_e = np.max(masked_e, axis=axis, keepdims=True)
+    has_pos = np.any(pos, axis=axis, keepdims=True)
+    safe_peak = np.where(has_pos, peak_e, 0)
+    shift = np.where(pos, np.maximum(e - safe_peak, _UNDERFLOW_SHIFT), 0).astype(
+        np.int32
+    )
+    with np.errstate(under="ignore"):
+        aligned = np.where(pos, np.ldexp(m, shift), 0.0)
+    total_m = np.sum(aligned, axis=axis, keepdims=True)
+    sum_m, carry = np.frexp(total_m)
+    sum_e = np.where(sum_m > 0.0, safe_peak + carry, 0)
+    if not keepdims:
+        sum_m = np.squeeze(sum_m, axis=axis)
+        sum_e = np.squeeze(sum_e, axis=axis)
+    return np.asarray(sum_m, dtype=np.float64), np.asarray(sum_e, dtype=np.int64)
+
+
+def _frexp_sum_all(m: NDArray[np.float64], e: NDArray[np.int64]) -> tuple[float, int]:
+    """Sum all entries of a non-negative ``(mantissa, exponent)`` array."""
+    pos = m > 0.0
+    if not pos.any():
+        return 0.0, 0
+    peak = int(e[pos].max())
+    shift = np.where(pos, np.maximum(e - peak, _UNDERFLOW_SHIFT), 0).astype(np.int32)
+    with np.errstate(under="ignore"):
+        total = float(np.sum(np.where(pos, np.ldexp(m, shift), 0.0)))
+    sm, carry = math.frexp(total)
+    return sm, peak + carry
+
+
+def _frexp_div_scalar_to_float64(
+    num_m: NDArray[np.float64],
+    num_e: NDArray[np.int64],
+    den_m: float,
+    den_e: int,
+) -> NDArray[np.float64]:
+    """Divide ``(num_m, num_e)`` by positive scalar ``(den_m, den_e)`` into float64."""
+    pos = num_m > 0.0
+    if not pos.any():
+        return np.zeros(num_m.shape, dtype=np.float64)
+    q_m, carry = np.frexp(np.where(pos, num_m / den_m, 0.0))
+    q_e = np.where(pos, num_e - den_e + carry, 0)
+    shift = np.where(pos, np.maximum(q_e, _UNDERFLOW_SHIFT), 0).astype(np.int32)
+    with np.errstate(under="ignore"):
+        return np.asarray(np.where(pos, np.ldexp(q_m, shift), 0.0), dtype=np.float64)
+
+
+def _sum_product_frexp_raw(
+    slices: list[NDArray[np.float64]],
+    keep_axes: frozenset[int],
+) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+    """Per-cell ``(mantissa, exponent)`` greedy elimination without normalization."""
+    factors = [_frexp_from_array(s) for s in slices]
+    n = factors[0][0].ndim
+    remaining = [k for k in range(n) if k not in keep_axes]
+    while remaining:
+        best_axis = -1
+        best_size = -1
+        for k in remaining:
+            shapes = [m.shape for m, _ in factors if m.shape[k] > 1]
+            size = _merged_elements(shapes) if shapes else 0
+            if best_size < 0 or size < best_size:
+                best_axis, best_size = k, size
+        _check_intermediate(best_size)
+        remaining.remove(best_axis)
+        involved = [f for f in factors if f[0].shape[best_axis] > 1]
+        rest = [f for f in factors if f[0].shape[best_axis] == 1]
+        if involved:
+            pm, pe = involved[0]
+            for fm, fe in involved[1:]:
+                pm, pe = _frexp_mul(pm, pe, fm, fe)
+            rest.append(_frexp_sum(pm, pe, axis=best_axis, keepdims=True))
+        factors = rest
+    _check_intermediate(_merged_elements([m.shape for m, _ in factors]))
+    om, oe = factors[0]
+    for fm, fe in factors[1:]:
+        om, oe = _frexp_mul(om, oe, fm, fe)
+    return om, oe
+
+
 def _sum_product(
     slices: list[NDArray[np.float64]],
     keep_axes: frozenset[int],
@@ -91,6 +213,10 @@ def _sum_product(
     step eliminates the axis whose merged product of involved slices is
     smallest, ties breaking toward the lowest axis index — deterministic
     given shapes.
+
+    Runs in plain float64 (bit-identical to dense elimination); callers run
+    under ``np.errstate(under="raise")`` and fall back to
+    :func:`_sum_product_frexp_raw` on ``FloatingPointError``.
     """
     factors = list(slices)
     n = factors[0].ndim
@@ -118,6 +244,37 @@ def _sum_product(
     for f in factors[1:]:
         out = out * f
     return out
+
+
+def _cause_marginal_factored_frexp(
+    factored: FactoredTPM,
+    state: tuple[int, ...],
+    node_indices: tuple[int, ...],
+    slices: list[NDArray[np.float64]],
+    relevant: frozenset[int],
+    background_axes: tuple[int, ...],
+) -> CauseMarginals:
+    """Exponent-tracked ``(mantissa, exponent)`` Eq. 4 fallback delaying division.
+
+    Preserves Boolean support on the stored input factors across arbitrary
+    intermediate products and sums; final float64 output rounding can still
+    round a marginal near ``2^-1075`` down to zero.
+    """
+    pr_m, pr_e = _sum_product_frexp_raw(slices, keep_axes=relevant)
+    norm_m, norm_e = _frexp_sum_all(pr_m, pr_e)
+    if norm_m <= 0.0:
+        raise exceptions.StateUnreachableBackwardsError(state)
+
+    out_factors: dict[int, NDArray[np.float64]] = {}
+    for i in node_indices:
+        forward_i = factored.factor(i)
+        _check_intermediate(_merged_elements([forward_i.shape, (*pr_m.shape, 1)]))
+        fwd_m, fwd_e = _frexp_from_array(forward_i)
+        wm, we = _frexp_mul(fwd_m, fwd_e, pr_m[..., np.newaxis], pr_e[..., np.newaxis])
+        if background_axes:
+            wm, we = _frexp_sum(wm, we, background_axes, keepdims=True)
+        out_factors[i] = _frexp_div_scalar_to_float64(wm, we, norm_m, norm_e)
+    return CauseMarginals(out_factors)
 
 
 def _cause_marginal_factored(
@@ -157,21 +314,42 @@ def _cause_marginal_factored(
         if dim > 1 and k not in system
     )
 
-    pr_bg = _sum_product(slices, keep_axes=relevant)
-    norm = pr_bg.sum()
-    if norm <= 0.0:
-        raise exceptions.StateUnreachableBackwardsError(state)
-    weight = pr_bg / norm
+    try:
+        with np.errstate(under="raise"):
+            pr_bg = _sum_product(slices, keep_axes=relevant)
+            norm = pr_bg.sum()
+            if norm <= 0.0:
+                raise exceptions.StateUnreachableBackwardsError(state)
+            weight = pr_bg / norm
 
-    out_factors: dict[int, NDArray[np.float64]] = {}
-    for i in node_indices:
-        forward_i = factored.factor(i)
-        _check_intermediate(_merged_elements([forward_i.shape, (*weight.shape, 1)]))
-        weighted = forward_i * weight[..., np.newaxis]
-        if background_axes:
-            weighted = sum_axes_pairwise(weighted, background_axes, keepdims=True)
-        out_factors[i] = weighted
-    return CauseMarginals(out_factors)
+            out_factors: dict[int, NDArray[np.float64]] = {}
+            for i in node_indices:
+                forward_i = factored.factor(i)
+                _check_intermediate(
+                    _merged_elements([forward_i.shape, (*weight.shape, 1)])
+                )
+                weighted = forward_i * weight[..., np.newaxis]
+                if background_axes:
+                    weighted = sum_axes_pairwise(
+                        weighted, background_axes, keepdims=True
+                    )
+                out_factors[i] = weighted
+            return CauseMarginals(out_factors)
+    except FloatingPointError:
+        return _cause_marginal_factored_frexp(
+            factored, state, node_indices, slices, relevant, background_axes
+        )
+
+
+def _checked_keep_shape(
+    keep_vars: frozenset[int],
+    alphabet_sizes: tuple[int, ...],
+) -> tuple[tuple[int, ...], tuple[int, ...]]:
+    """Validate and return ``(shape, sorted_vars)`` for a kept-variable array."""
+    out_vars = tuple(sorted(keep_vars))
+    shape = tuple(int(alphabet_sizes[v]) for v in out_vars)
+    _check_intermediate(math.prod(shape))
+    return shape, out_vars
 
 
 def _align_and_multiply_compact(
@@ -181,9 +359,9 @@ def _align_and_multiply_compact(
     """Multiply compact ``(array, var_indices)`` factors without full-ndim padding."""
     all_vars = tuple(sorted({v for _, vs in factors for v in vs}))
     shape = tuple(int(alphabet_sizes[v]) for v in all_vars)
-    _check_intermediate(int(np.prod(shape)) if shape else 1)
-    pos = {v: ax for ax, v in enumerate(all_vars)}
+    _check_intermediate(math.prod(shape))
     acc: NDArray[np.float64] = np.ones(shape, dtype=np.float64)
+    pos = {v: ax for ax, v in enumerate(all_vars)}
     for arr, vs in factors:
         if not vs:
             acc = acc * float(arr)
@@ -198,6 +376,121 @@ def _align_and_multiply_compact(
     return acc, all_vars
 
 
+def _align_and_mul_frexp_compact(
+    factors: list[tuple[NDArray[np.float64], NDArray[np.int64], tuple[int, ...]]],
+    alphabet_sizes: tuple[int, ...],
+) -> tuple[NDArray[np.float64], NDArray[np.int64], tuple[int, ...]]:
+    """Multiply aligned compact ``(mantissa, exponent, var_indices)`` factors."""
+    all_vars = tuple(sorted({v for _, _, vs in factors for v in vs}))
+    shape = tuple(int(alphabet_sizes[v]) for v in all_vars)
+    _check_intermediate(math.prod(shape))
+    acc_m: NDArray[np.float64] = np.ones(shape, dtype=np.float64)
+    acc_e: NDArray[np.int64] = np.zeros(shape, dtype=np.int64)
+    pos = {v: ax for ax, v in enumerate(all_vars)}
+    for m_arr, e_arr, vs in factors:
+        if not vs:
+            acc_m, acc_e = _frexp_mul(
+                acc_m,
+                acc_e,
+                np.asarray(float(m_arr), dtype=np.float64),
+                np.asarray(int(e_arr), dtype=np.int64),
+            )
+            continue
+        order = tuple(sorted(range(len(vs)), key=lambda i: pos[vs[i]]))
+        if order != tuple(range(len(vs))):
+            m_ord = np.transpose(m_arr, order)
+            e_ord = np.transpose(e_arr, order)
+        else:
+            m_ord, e_ord = m_arr, e_arr
+        vs_set = frozenset(vs)
+        view_shape = tuple(
+            int(alphabet_sizes[v]) if v in vs_set else 1 for v in all_vars
+        )
+        acc_m, acc_e = _frexp_mul(
+            acc_m, acc_e, m_ord.reshape(view_shape), e_ord.reshape(view_shape)
+        )
+    return acc_m, acc_e, all_vars
+
+
+def _compact_sum_product_frexp_raw(
+    factors: list[tuple[NDArray[np.float64], tuple[int, ...]]],
+    keep_vars: frozenset[int],
+    alphabet_sizes: tuple[int, ...],
+) -> tuple[NDArray[np.float64], NDArray[np.int64], tuple[int, ...]]:
+    """Per-cell ``(mantissa, exponent)`` compact greedy elimination without scaling."""
+    active: list[tuple[NDArray[np.float64], NDArray[np.int64], tuple[int, ...]]] = []
+    for arr, vs in factors:
+        peak = float(np.max(arr)) if arr.size else 0.0
+        if peak <= 0.0:
+            shape, out_vars = _checked_keep_shape(keep_vars, alphabet_sizes)
+            return (
+                np.zeros(shape, dtype=np.float64),
+                np.zeros(shape, dtype=np.int64),
+                out_vars,
+            )
+        if vs:
+            fm, fe = _frexp_from_array(arr)
+            active.append((fm, fe, vs))
+
+    all_vars = {v for _, _, vs in active for v in vs}
+    remaining = sorted(all_vars - keep_vars)
+    while remaining:
+        best_var = -1
+        best_size = -1
+        for var in remaining:
+            merged: set[int] = set()
+            for _, _, vs in active:
+                if var in vs:
+                    merged.update(vs)
+            size = 1
+            for v in merged:
+                size *= int(alphabet_sizes[v])
+            if best_size < 0 or size < best_size:
+                best_var, best_size = var, size
+        _check_intermediate(best_size)
+        remaining.remove(best_var)
+        involved = [f for f in active if best_var in f[2]]
+        rest = [f for f in active if best_var not in f[2]]
+        if involved:
+            pm, pe, prod_vars = _align_and_mul_frexp_compact(involved, alphabet_sizes)
+            axis = prod_vars.index(best_var)
+            sm, se = _frexp_sum(pm, pe, axis=axis, keepdims=False)
+            if not np.any(sm > 0.0):
+                shape, out_vars = _checked_keep_shape(keep_vars, alphabet_sizes)
+                return (
+                    np.zeros(shape, dtype=np.float64),
+                    np.zeros(shape, dtype=np.int64),
+                    out_vars,
+                )
+            kept_vars = tuple(v for v in prod_vars if v != best_var)
+            if kept_vars:
+                rest.append((sm, se, kept_vars))
+        active = rest
+
+    if not active:
+        shape, out_vars = _checked_keep_shape(keep_vars, alphabet_sizes)
+        return (
+            np.ones(shape, dtype=np.float64),
+            np.zeros(shape, dtype=np.int64),
+            out_vars,
+        )
+    om, oe, out_vars = _align_and_mul_frexp_compact(active, alphabet_sizes)
+    if frozenset(out_vars) != keep_vars:
+        missing = sorted(keep_vars - frozenset(out_vars))
+        extras = [
+            (
+                np.ones(int(alphabet_sizes[v]), dtype=np.float64),
+                np.zeros(int(alphabet_sizes[v]), dtype=np.int64),
+                (v,),
+            )
+            for v in missing
+        ]
+        om, oe, out_vars = _align_and_mul_frexp_compact(
+            [(om, oe, out_vars), *extras], alphabet_sizes
+        )
+    return om, oe, out_vars
+
+
 def _compact_sum_product(
     factors: list[tuple[NDArray[np.float64], tuple[int, ...]]],
     keep_vars: frozenset[int],
@@ -207,14 +500,16 @@ def _compact_sum_product(
 
     Rescales each intermediate product by its maximum so multiplying factors
     across hundreds of units never underflows float64 (the positive scalar
-    cancels identically in ``weight = pr_bg / pr_bg.sum()``).
+    cancels identically in ``weight = pr_bg / pr_bg.sum()``). Callers run
+    under ``np.errstate(under="raise")`` and fall back to
+    :func:`_compact_sum_product_frexp_raw` on ``FloatingPointError``.
     """
     active: list[tuple[NDArray[np.float64], tuple[int, ...]]] = []
     for arr, vs in factors:
         peak = float(np.max(arr)) if arr.size else 0.0
         if peak <= 0.0:
-            shape = tuple(int(alphabet_sizes[v]) for v in sorted(keep_vars))
-            return np.zeros(shape, dtype=np.float64), tuple(sorted(keep_vars))
+            shape, out_vars = _checked_keep_shape(keep_vars, alphabet_sizes)
+            return np.zeros(shape, dtype=np.float64), out_vars
         if vs:
             active.append((np.asarray(arr, dtype=np.float64) / peak, vs))
 
@@ -243,16 +538,16 @@ def _compact_sum_product(
             summed = prod.sum(axis=axis)
             peak = float(np.max(summed)) if summed.size else 0.0
             if peak <= 0.0:
-                shape = tuple(int(alphabet_sizes[v]) for v in sorted(keep_vars))
-                return np.zeros(shape, dtype=np.float64), tuple(sorted(keep_vars))
+                shape, out_vars = _checked_keep_shape(keep_vars, alphabet_sizes)
+                return np.zeros(shape, dtype=np.float64), out_vars
             kept_vars = tuple(v for v in prod_vars if v != best_var)
             if kept_vars:
                 rest.append((summed / peak, kept_vars))
         active = rest
 
     if not active:
-        shape = tuple(int(alphabet_sizes[v]) for v in sorted(keep_vars))
-        return np.ones(shape, dtype=np.float64), tuple(sorted(keep_vars))
+        shape, out_vars = _checked_keep_shape(keep_vars, alphabet_sizes)
+        return np.ones(shape, dtype=np.float64), out_vars
     out, out_vars = _align_and_multiply_compact(active, alphabet_sizes)
     if frozenset(out_vars) != keep_vars:
         missing = sorted(keep_vars - frozenset(out_vars))
@@ -263,6 +558,64 @@ def _compact_sum_product(
             [(out, out_vars), *extras], alphabet_sizes
         )
     return out, out_vars
+
+
+def _cause_marginal_compact_frexp(
+    factored: FactoredTPM,
+    state: tuple[int, ...],
+    node_indices: tuple[int, ...],
+    slices: list[tuple[NDArray[np.float64], tuple[int, ...]]],
+    relevant: frozenset[int],
+) -> tuple[dict[int, NDArray[np.float64]], dict[int, tuple[int, ...]]]:
+    """Exponent-tracked ``(mantissa, exponent)`` compact Eq. 4 fallback.
+
+    Delays normalization until the final division, preserving Boolean support
+    on the stored input factors; final float64 output rounding can still round
+    a marginal near ``2^-1075`` down to zero.
+    """
+    alphabet = factored.alphabet_sizes
+    system = frozenset(node_indices)
+    pr_m, pr_e, bg_vars = _compact_sum_product_frexp_raw(slices, relevant, alphabet)
+    norm_m, norm_e = _frexp_sum_all(pr_m, pr_e)
+    if norm_m <= 0.0:
+        raise exceptions.StateUnreachableBackwardsError(state)
+
+    tables: dict[int, NDArray[np.float64]] = {}
+    inputs: dict[int, tuple[int, ...]] = {}
+    for i in node_indices:
+        forward_i = factored.compact_factor(i)
+        parents_i = factored.parents(i)
+        sys_parents = tuple(p for p in parents_i if p in system)
+        bg_parents = tuple(p for p in parents_i if p not in system)
+        if not bg_parents:
+            tables[i] = np.asarray(forward_i, dtype=np.float64)
+            inputs[i] = sys_parents
+            continue
+        bg_parent_set = frozenset(bg_parents)
+        sum_axes = tuple(ax for ax, v in enumerate(bg_vars) if v not in bg_parent_set)
+        if sum_axes:
+            wm, we = _frexp_sum(pr_m, pr_e, sum_axes, keepdims=False)
+        else:
+            wm, we = pr_m, pr_e
+        w_vars = tuple(v for v in bg_vars if v in bg_parent_set)
+        w_pos = {v: ax for ax, v in enumerate(w_vars)}
+        if tuple(bg_parents) != w_vars:
+            perm = tuple(w_pos[p] for p in bg_parents)
+            wm = np.transpose(wm, perm)
+            we = np.transpose(we, perm)
+        view_shape = (
+            *(int(alphabet[p]) if p in bg_parent_set else 1 for p in parents_i),
+            1,
+        )
+        fwd_m, fwd_e = _frexp_from_array(forward_i)
+        prod_m, prod_e = _frexp_mul(
+            fwd_m, fwd_e, wm.reshape(view_shape), we.reshape(view_shape)
+        )
+        bg_axes = tuple(ax for ax, p in enumerate(parents_i) if p in bg_parent_set)
+        num_m, num_e = _frexp_sum(prod_m, prod_e, bg_axes, keepdims=False)
+        tables[i] = _frexp_div_scalar_to_float64(num_m, num_e, norm_m, norm_e)
+        inputs[i] = sys_parents
+    return tables, inputs
 
 
 def cause_marginal_compact(
@@ -289,43 +642,53 @@ def cause_marginal_compact(
     relevant = frozenset(
         p for i in node_indices for p in factored.parents(i) if p not in system
     )
-    pr_bg, bg_vars = _compact_sum_product(slices, relevant, alphabet)
-    norm = float(pr_bg.sum())
-    if norm <= 0.0:
-        raise exceptions.StateUnreachableBackwardsError(state)
-    weight = pr_bg / norm
+    try:
+        with np.errstate(under="raise"):
+            pr_bg, bg_vars = _compact_sum_product(slices, relevant, alphabet)
+            norm = float(pr_bg.sum())
+            if norm <= 0.0:
+                raise exceptions.StateUnreachableBackwardsError(state)
+            weight = pr_bg / norm
 
-    tables: dict[int, NDArray[np.float64]] = {}
-    inputs: dict[int, tuple[int, ...]] = {}
-    for i in node_indices:
-        forward_i = factored.compact_factor(i)
-        parents_i = factored.parents(i)
-        sys_parents = tuple(p for p in parents_i if p in system)
-        bg_parents = tuple(p for p in parents_i if p not in system)
-        if not bg_parents:
-            tables[i] = np.asarray(forward_i, dtype=np.float64)
-            inputs[i] = sys_parents
-            continue
-        # Marginalize ``weight`` to just the background parents of unit ``i``
-        # before multiplying so intermediates never carry unrelated bg axes.
-        bg_parent_set = frozenset(bg_parents)
-        sum_axes = tuple(ax for ax, v in enumerate(bg_vars) if v not in bg_parent_set)
-        w_i = sum_axes_pairwise(weight, sum_axes) if sum_axes else weight
-        w_vars = tuple(v for v in bg_vars if v in bg_parent_set)
-        w_pos = {v: ax for ax, v in enumerate(w_vars)}
-        # Align ``w_i`` onto the background axes of ``forward_i``.
-        if tuple(bg_parents) != w_vars:
-            perm = tuple(w_pos[p] for p in bg_parents)
-            w_i = np.transpose(w_i, perm)
-        view_shape = (
-            *(int(alphabet[p]) if p in bg_parent_set else 1 for p in parents_i),
-            1,
+            tables: dict[int, NDArray[np.float64]] = {}
+            inputs: dict[int, tuple[int, ...]] = {}
+            for i in node_indices:
+                forward_i = factored.compact_factor(i)
+                parents_i = factored.parents(i)
+                sys_parents = tuple(p for p in parents_i if p in system)
+                bg_parents = tuple(p for p in parents_i if p not in system)
+                if not bg_parents:
+                    tables[i] = np.asarray(forward_i, dtype=np.float64)
+                    inputs[i] = sys_parents
+                    continue
+                # Marginalize ``weight`` to just the background parents of unit ``i``
+                # before multiplying so intermediates never carry unrelated bg axes.
+                bg_parent_set = frozenset(bg_parents)
+                sum_axes = tuple(
+                    ax for ax, v in enumerate(bg_vars) if v not in bg_parent_set
+                )
+                w_i = sum_axes_pairwise(weight, sum_axes) if sum_axes else weight
+                w_vars = tuple(v for v in bg_vars if v in bg_parent_set)
+                w_pos = {v: ax for ax, v in enumerate(w_vars)}
+                # Align ``w_i`` onto the background axes of ``forward_i``.
+                if tuple(bg_parents) != w_vars:
+                    perm = tuple(w_pos[p] for p in bg_parents)
+                    w_i = np.transpose(w_i, perm)
+                view_shape = (
+                    *(int(alphabet[p]) if p in bg_parent_set else 1 for p in parents_i),
+                    1,
+                )
+                weighted = forward_i * w_i.reshape(view_shape)
+                bg_axes = tuple(
+                    ax for ax, p in enumerate(parents_i) if p in bg_parent_set
+                )
+                tables[i] = sum_axes_pairwise(weighted, bg_axes)
+                inputs[i] = sys_parents
+            return tables, inputs
+    except FloatingPointError:
+        return _cause_marginal_compact_frexp(
+            factored, state, node_indices, slices, relevant
         )
-        weighted = forward_i * w_i.reshape(view_shape)
-        bg_axes = tuple(ax for ax, p in enumerate(parents_i) if p in bg_parent_set)
-        tables[i] = sum_axes_pairwise(weighted, bg_axes)
-        inputs[i] = sys_parents
-    return tables, inputs
 
 
 def cause_marginal(

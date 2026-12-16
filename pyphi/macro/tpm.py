@@ -388,15 +388,23 @@ def _unit_final_state_proportions(unit: MacroUnit, j: int) -> np.ndarray:
     return counts / counts.sum()
 
 
+# Leave 53 significand bits plus one bit per possible binary input axis.
+# The dense likelihood has at most 64 axes, so 128 bits suffice. Even
+# after rescaling the largest likelihood to 2**(n+54), summing 2**n of
+# them and multiplying by this power of two stays within float64 range.
+_BACKGROUND_SCALE = 2.0**128
+
+
 def _background_weights_cause(
-    factored: FactoredTPM, system_indices, earliest
+    factored: FactoredTPM, system_indices, earliest, *, scaled: bool = False
 ) -> np.ndarray:
     """``q_c`` (Eq. 34): Bayes posterior over the pre-window background.
 
     The posterior over the background state one micro update before the
     earliest state of the current window, given that earliest universe
     state, with a uniform prior over the full prior state. Computed from
-    the ORIGINAL (undiscounted) TPM.
+    the ORIGINAL (undiscounted) TPM. With ``scaled=True`` carry an extra
+    factor of ``_BACKGROUND_SCALE`` through the final weighted sum.
 
     Returns
     -------
@@ -410,7 +418,7 @@ def _background_weights_cause(
     # predecessor is possible. Try the all-zero input before constructing
     # the joint likelihood. Check factors separately to avoid underflow.
     if len(system_set) == n and all(f.flat[0] > 0 for f in factors):
-        return np.ones(1)
+        return np.full(1, _BACKGROUND_SCALE if scaled else 1.0)
     likelihood = np.ones((2,) * n, dtype=np.float64)
     try:
         with np.errstate(under="raise"):
@@ -442,6 +450,10 @@ def _background_weights_cause(
     total = float(posterior.sum())
     if total <= 0.0:
         raise exceptions.StateUnreachableBackwardsError(tuple(earliest))
+    if scaled:
+        # Individual probabilities can round to zero even though their
+        # contribution after summation is representable.
+        posterior *= _BACKGROUND_SCALE
     return posterior / total
 
 
@@ -684,7 +696,9 @@ def _macro_tpms(substrate, units, micro_history):
         earliest = tuple(micro_history[len(micro_history) - unit.micro_grain])
         cause_weights = cause_weights_by_earliest.get(earliest)
         if cause_weights is None:
-            cause_weights = _background_weights_cause(factored, system_indices, earliest)
+            cause_weights = _background_weights_cause(
+                factored, system_indices, earliest, scaled=bool(background_indices)
+            )
             cause_weights_by_earliest[earliest] = cause_weights
 
         # Effects condition on today's background. With no background its
@@ -696,7 +710,9 @@ def _macro_tpms(substrate, units, micro_history):
         if background_indices:
             # Sum over a contiguous last axis for pairwise accumulation.
             marginal = np.multiply(by_unit, cause_weights, order="C").sum(axis=-1)
-            factors_cause.append(_contract_state_weights(marginal, unit_proportions))
+            cause = _contract_state_weights(marginal, unit_proportions)
+            cause /= _BACKGROUND_SCALE
+            factors_cause.append(cause)
         else:
             factors_cause.append(effect)
     return (

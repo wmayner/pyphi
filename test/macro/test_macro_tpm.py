@@ -5,8 +5,10 @@ import pytest
 
 from pyphi import config
 from pyphi import exceptions
+from pyphi.conf import presets
 from pyphi.convert import state_by_node2state_by_state
 from pyphi.core.tpm.factored import FactoredTPM
+from pyphi.macro.system import MacroSystem
 from pyphi.macro.tpm import _background_weights_cause
 from pyphi.macro.tpm import _discounted_probabilities
 from pyphi.macro.tpm import _full_transition_matrix
@@ -576,6 +578,35 @@ def test_background_weights_preserve_the_smallest_representable_tail():
     tpm = FactoredTPM.from_factors(factors, parents=[(2,), (2,), ()])
     weights = _background_weights_cause(tpm, (0, 1), (1,) * 3)
     np.testing.assert_array_equal(weights, [2.0**-1074, 1.0])
+
+
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+def test_macro_background_average_preserves_representable_sums(preset):
+    """Carry scale through both the posterior and the weighted average."""
+    t = 2.0**-1074
+
+    def factor(on):
+        p = np.asarray(on, dtype=float)
+        return np.stack((1 - p, p), axis=-1)
+
+    def check(factors, state, expected):
+        parents = tuple(range(1, len(state)))
+        sub = Substrate.from_factors(factors, parents=[parents] * len(state))
+        unit = micro_unit(0)
+        macro = MacroSystem.from_micro(sub, (unit,), (state,))
+        assert macro.state == (state[0],)
+        np.testing.assert_array_equal(macro.cause_marginal.factor(0)[..., 1], expected)
+
+    with config.override(**preset, parallel=False, progress_bars=False):
+        # Equal posterior weights. Rounding the two products separately
+        # gives zero or 2t and can make the observed ON state unreachable.
+        check([factor([t, t]), factor([0.5, 0.5])], (1, 1), t)
+        check([factor([t, 5 * t]), factor([0.625, 0.125])], (1, 1), 3 * t)
+        # Three posterior cells round to zero individually. Their combined
+        # contribution 3t / (4 + 6t) to the ON probability rounds to t.
+        f = factor([[0.0, 0.5], [0.5, 0.5]])
+        g = factor([[1.0, t], [t, t]])
+        check([f, g, factor(np.ones((2, 2)))], (0, 1, 1), t)
 
 
 def test_background_weights_cause_leading_system_axes_and_tiny_likelihood():
