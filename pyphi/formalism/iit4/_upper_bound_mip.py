@@ -1835,17 +1835,7 @@ def _optimal_slots_at_ratio(
     red = num if not math.isfinite(ratio) else num - ratio * den[None, :]
     n_targets = num.shape[0]
     targets = np.arange(n_targets, dtype=np.intp)
-    slots = red.argmin(axis=1)
-    if (
-        direction == Direction.CAUSE
-        and slots[0] != 0
-        and bool(np.all(slots == slots[0]))
-    ):
-        order = np.argsort(red, axis=1)
-        detour = red[targets, order[:, 1]] - red[targets, slots]
-        fix_t = int(detour.argmin())
-        slots = slots.copy()
-        slots[fix_t] = order[fix_t, 1]
+    slots = _separable_mip.optimal_slots(red, direction)
     reduced_sum = float(red[targets, slots].sum())
     return reduced_sum, [int(s) for s in slots]
 
@@ -1960,18 +1950,7 @@ def _two_block_mechanism_phase(
         row = int(bounds.argmin())
         if math.isfinite(ratio) and not offset + float(bounds[row]) < -tolerance:
             break
-        terms = red[row]
-        slots_arr = terms.argmin(axis=1)
-        if (
-            direction == Direction.CAUSE
-            and slots_arr[0] != 0
-            and bool(np.all(slots_arr == slots_arr[0]))
-        ):
-            order = np.argsort(terms, axis=1)
-            detour = terms[targets, order[:, 1]] - terms[targets, slots_arr]
-            fix_t = int(detour.argmin())
-            slots_arr = slots_arr.copy()
-            slots_arr[fix_t] = order[fix_t, 1]
+        slots_arr = _separable_mip.optimal_slots(red[row], direction)
         raw = offset + float(num2[row, targets, slots_arr].sum())
         denom = float(den2[row, 0, slots_arr].sum())
         if denom <= 0.0 or not math.isfinite(raw):

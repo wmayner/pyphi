@@ -240,6 +240,47 @@ class Candidates:
     complete: bool
 
 
+def _independent_slots(
+    terms: NDArray[np.float64], direction: Direction
+) -> tuple[NDArray[np.intp], bool]:
+    """Return each target's best slot and whether the mechanism must split."""
+    slots = terms.argmin(axis=1)
+    unsplit = (
+        direction == Direction.CAUSE
+        and int(slots[0]) != 0
+        and bool(np.all(slots == slots[0]))
+    )
+    return slots, unsplit
+
+
+def _change_costs(
+    terms: NDArray[np.float64], slots: NDArray[np.intp]
+) -> NDArray[np.float64]:
+    """Extra cost of each single-target change, excluding the chosen slots."""
+    rows = np.arange(len(slots))
+    extra = terms - terms[rows, slots, None]
+    extra[rows, slots] = np.inf
+    return extra
+
+
+def optimal_slots(terms: NDArray[np.float64], direction: Direction) -> NDArray[np.intp]:
+    """Minimize reduced cost for fixed source blocks, splitting the mechanism.
+
+    A cause assignment that keeps all targets on one nonempty block must
+    change at least one target. Exclude the actual chosen slots before
+    finding the cheapest change. Equal costs can have different cut weights.
+    """
+    slots, unsplit = _independent_slots(terms, direction)
+    if unsplit:
+        if len(slots) == 1:
+            slots[0] = 0
+        else:
+            extra = _change_costs(terms, slots)
+            target, slot = divmod(int(extra.argmin()), terms.shape[1])
+            slots[target] = slot
+    return slots
+
+
 class Search:
     """The search over the partitions of one mechanism and purview.
 
@@ -366,32 +407,6 @@ class Search:
                 total[bad] += (two_least[:, :, 1] - two_least[:, :, 0]).min(axis=1)
         return total
 
-    def _assignment_and_rival(
-        self, terms: NDArray[np.float64]
-    ) -> tuple[NDArray[np.intp], float]:
-        """Return minimizing slots and a lower bound on any other assignment.
-
-        Each change from the independent minima costs a nonnegative excess.
-        If every target chose the same nonempty cause block, one change is
-        compulsory. Take the cheapest change and exclude just that change.
-        Every rival must make at least one of the remaining changes, possibly
-        at a different target. Both bounds start from the independent minima.
-        """
-        targets = np.arange(self.n_targets)
-        slots = terms.argmin(axis=1)
-        least = terms[targets, slots]
-        extra = terms - least[:, None]
-        extra[targets, slots] = np.inf
-        if (
-            self.direction == Direction.CAUSE
-            and slots[0] != 0
-            and (slots == slots[0]).all()
-        ):
-            target, slot = divmod(int(extra.argmin()), terms.shape[1])
-            slots[target] = slot
-            extra[target, slot] = np.inf
-        return slots, float(least.sum() + extra.min())
-
     def _dinkelbach_step(
         self,
         masks: NDArray[np.intp],
@@ -408,7 +423,7 @@ class Search:
         row = int(bounds.argmin())
         if not self.offset + float(bounds[row]) < 0:
             return None, bounds
-        slots, _ = self._assignment_and_rival(costs[:, masks[row]])
+        slots = optimal_slots(costs[:, masks[row]], self.direction)
         selected = masks[row, slots]
         numerator = self.offset + float(self._neg_logs[targets, selected].sum())
         denominator = float(self._source_weights[selected].sum())
@@ -723,7 +738,15 @@ class Search:
         self._cert_ratio = lower
         self._cert_bounds = bounds
         best_row = int(bounds.argmin())
-        _, rival = self._assignment_and_rival(costs[:, self.sources.masks[best_row]])
+        terms = costs[:, self.sources.masks[best_row]]
+        slots, unsplit = _independent_slots(terms, self.direction)
+        # If the cheapest change is compulsory, any rival needs some
+        # other change from the independent minima. It may change a
+        # different target instead of paying for both changes.
+        extra = _change_costs(terms, slots)
+        rank = int(unsplit)
+        change = np.partition(extra.ravel(), rank)[rank]
+        rival = float(terms.min(axis=1).sum() + change)
         if len(bounds) >= 2:
             rival = min(rival, float(np.partition(bounds, 1)[1]))
         gap = self.offset + rival
