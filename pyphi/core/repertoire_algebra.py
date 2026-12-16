@@ -426,7 +426,7 @@ def _sum_cause_inputs(array: Any, axes: Sequence[int]) -> Any:
     purview state, so these divisors cancel in the normalized product.
     """
     for axis in axes:
-        array = array.sum(axis=axis, keepdims=True)
+        array = _node_ops.sum_input(array, axis)
     return array
 
 

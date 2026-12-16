@@ -59,6 +59,7 @@ from numpy.typing import NDArray
 from pyphi import numerics
 from pyphi.conf import config
 from pyphi.core.repertoire_algebra import _SMALLEST_NORMAL
+from pyphi.core.tpm import _node_ops
 from pyphi.direction import Direction
 from pyphi.measures.distribution import pointwise_mutual_information
 from pyphi.measures.distribution import pointwise_mutual_information_vector
@@ -118,9 +119,9 @@ def subset_table(
     input axis by two slots, the conditional at the kept state and its mean
     over the axis, so an entry with several inputs averaged is a nested mean
     taken in ascending input order. This is the order in which
-    :func:`pyphi.core.tpm._node_ops.marginalize_out` averages, which makes
-    the entries equal to its results to the last bit when the inputs are
-    binary, and to within a few units in the last place otherwise.
+    :func:`pyphi.core.tpm._node_ops.marginalize_out` averages. Use the
+    same summation order within each input as well, even when a kept
+    output axis changes the strides.
 
     The largest intermediate array is no larger than ``conditional``.
     """
@@ -128,7 +129,10 @@ def subset_table(
     n_inputs = len(kept_state)
     for axis, state in enumerate(kept_state):
         kept = np.take(table, state, axis=axis)
-        averaged = table.mean(axis=axis)
+        if table.shape[axis] < _node_ops.PAIRWISE_MIN:
+            averaged = table.mean(axis=axis)
+        else:
+            averaged = _node_ops.marginalize_out(table, (axis,)).squeeze(axis=axis)
         table = np.stack([kept, averaged], axis=axis)
     # Reverse the input axes so that input ``t`` is bit ``t`` of the flat
     # index (the first input is the least significant bit).

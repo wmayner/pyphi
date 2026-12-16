@@ -20,6 +20,7 @@ from pyphi import System
 from pyphi import config
 from pyphi import examples
 from pyphi.core import repertoire_algebra as ra
+from pyphi.core.tpm import _node_ops
 from pyphi.direction import Direction
 from pyphi.formalism import iit4
 from pyphi.measures.distribution import generalized_intrinsic_difference
@@ -401,6 +402,21 @@ def test_compact_averaging_cannot_give_a_reducible_effect_positive_phi():
         result = system.find_mip(Direction.EFFECT, inputs, (0,))
         assert result.phi == 0
         assert result.signed_phi == 0
+
+
+def test_wide_mean_preserves_each_output_across_blocks(monkeypatch):
+    # Force nested blocks and a final partial block on a strided array.
+    n = 129
+    x = np.linspace(0.0, 1.0, 2 * 5 * n).reshape(2, 5, n)
+    table = np.stack([x, 1 - x], axis=-1)[:, :, ::-1]
+    table.setflags(write=False)
+    monkeypatch.setattr(_node_ops, "_SUM_BLOCK_BYTES", 3 * n * table.itemsize)
+    actual = _node_ops.marginalize_out(table, (2,))
+    for i in range(2):
+        by_letter = _node_ops.marginalize_out(table[..., i], (2,))
+        np.testing.assert_array_equal(actual[..., i], by_letter)
+        for row, mean in zip(table[..., i].reshape(-1, n), by_letter.flat, strict=True):
+            assert mean == pytest.approx(math.fsum(row) / n, rel=1e-15, abs=0)
 
 
 def test_compact_means_match_the_input_order_for_causes_and_shared_effects():

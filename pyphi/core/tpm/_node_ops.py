@@ -20,6 +20,40 @@ from numpy.typing import NDArray
 
 FixedStates = Mapping[int, int] | Mapping[str, int] | Mapping[int | str, int]
 
+# At eight terms the contiguous and strided reduction orders can diverge.
+PAIRWISE_MIN = 8
+
+# Keep at most one MiB of packed rows, or a single row if it is larger.
+_SUM_BLOCK_BYTES = 1 << 20
+
+
+def _sum_rows(rows: NDArray[np.float64], out: NDArray[np.float64]) -> None:
+    """Give NumPy a contiguous last axis for pairwise summation."""
+    if (
+        rows.flags.c_contiguous
+        or rows.nbytes <= _SUM_BLOCK_BYTES
+        or rows.size == rows.shape[-1]
+    ):
+        np.ascontiguousarray(rows).sum(axis=-1, keepdims=True, out=out)
+        return
+    # Split only between rows. Never change a sum to fit a block.
+    axis = next(i for i, size in enumerate(rows.shape) if size > 1)
+    count = rows.shape[axis]
+    step = max(1, _SUM_BLOCK_BYTES * count // rows.nbytes)
+    for start in range(0, count, step):
+        block = (slice(None),) * axis + (slice(start, start + step),)
+        _sum_rows(rows[block], out[block])
+
+
+def sum_input(array: NDArray[np.float64], axis: int) -> NDArray[np.float64]:
+    """Sum an input axis in the same order with or without the output axis."""
+    if array.shape[axis] < PAIRWISE_MIN:
+        return array.sum(axis=axis, keepdims=True)
+    rows = array.swapaxes(axis, -1)
+    out = np.empty((*rows.shape[:-1], 1), dtype=np.float64)
+    _sum_rows(rows, out)
+    return out.swapaxes(axis, -1)
+
 
 def marginalize_out(
     array: NDArray[np.float64], node_indices: Iterable[int]
@@ -44,21 +78,22 @@ def marginalize_out(
 
     Notes
     -----
-    The average is taken one axis at a time, in ascending axis order. Each
-    step averages only as many terms as the axis has states, so the rounding
-    error is of the order of the number of marginalized axes times machine
-    epsilon, independent of the number of states averaged. A single
-    reduction over all the axes at once accumulates element by element, and
-    its error grows in proportion to the number of states: about 2e-12 when
-    2²⁰ states are averaged, which is above the default comparison
-    tolerance. Averaging a constant over binary units is exact; over units
-    with other alphabet sizes it is within a few units in the last place.
+    Average one input at a time in ascending axis order. Within a large
+    input, pair terms before taking the mean. This keeps the depth of
+    the sum logarithmic in the alphabet size even when the output axis
+    makes consecutive input states noncontiguous. Selecting an output
+    before or after the mean then gives the same result.
     """
     indices = sorted(set(node_indices))
     if not indices:
         return array
     for axis in indices:
-        array = array.mean(axis=axis, keepdims=True)
+        width = array.shape[axis]
+        if width < PAIRWISE_MIN:
+            array = array.mean(axis=axis, keepdims=True)
+        else:
+            array = sum_input(array, axis)
+            array /= width
     return array
 
 

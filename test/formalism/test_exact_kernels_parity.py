@@ -418,9 +418,9 @@ def test_margin_is_measured_to_the_nearest_partition_as_evaluated(
 @pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
 @pytest.mark.parametrize("extra", [False, True])
 def test_large_input_mean_preserves_the_selected_cause(preset, extra):
-    # Reversing the two halves of the last axis changes its summation
-    # error. Each singleton has just one partition, but comparing the
-    # two table scores can reverse the winner at precision 14.
+    # Each singleton has one cut. The two off-diagonal means are
+    # 0.07 + 8e-14 and 0.07. A long sequential sum of the same numbers
+    # in opposite orders used to give the second singleton the lead.
     n = 4096
     x = np.empty((2, 2, n))
     x[0, 0] = 0.9
@@ -454,6 +454,13 @@ def test_large_input_mean_preserves_the_selected_cause(preset, extra):
             reference = search()
         if extra:
             assert reference[0] == (2,)
+        else:
+            # For posterior p, the loss is p log2(2p). Evaluating this
+            # from the four cell means puts (0,) ahead by 16 tolerances.
+            assert reference[0] == (0,)
+            assert reference[1] == ((0,),)
+            assert reference[2] == pytest.approx(0.7039027626684088, abs=1e-15, rel=0)
+            assert reference[3] == pytest.approx(1.6202356454e-13, abs=1.5e-15, rel=0)
         assert search() == reference
 
 
