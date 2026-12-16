@@ -395,7 +395,51 @@ class Search:
         # keeps the targets contiguous for the sum of the per-target minima.
         return np.take(costs.T, masks.T, axis=0).transpose(1, 2, 0)
 
+    def _block_bounds(self, costs: NDArray[np.float64]) -> NDArray[np.float64]:
+        """Bound every source partition containing a given block.
+
+        For each block A, a target either keeps A or keeps some subset
+        of its complement. Allow independent choices of those subsets.
+        For causes at least one target must choose outside A if A is
+        nonempty. When A is empty that extra cost is zero.
+
+        A single subset calculation covers all blocks, including the
+        many occurrences of a small block across different partitions.
+        """
+        same = costs[:, :-1]
+        other = _kernels.subset_minima(same)[:, ::-1]
+        least = np.minimum(same, other)
+        bound = least.sum(axis=0)
+        if self.direction == Direction.CAUSE:
+            bound += (other - least).min(axis=0)
+        # Widen for both reductions, including cancellation. The empty
+        # mask is always finite. Padding at the end never excludes a row.
+        scale = max(abs(float(least.min())), abs(float(other.max())))
+        bound -= 1e-11 * max(1.0, abs(self.offset), self.n_targets * scale)
+        return np.append(bound, -np.inf)
+
     def _row_bounds(
+        self, costs: NDArray[np.float64], masks: NDArray[np.intp]
+    ) -> NDArray[np.float64]:
+        """Refine only rows whose blocks allow a nonpositive reduced cost."""
+        if self.values.n_sources >= 8 and masks is self.sources.masks:
+            # Every row admits the empty choice in the relaxation.
+            if costs[:, 0].sum() <= -self.offset:
+                return self._batch_bounds(costs, masks)
+            by_block = self._block_bounds(costs)
+            # Skip the scan if only the single full-block row could fail.
+            if by_block[1:-2].max() <= -self.offset:
+                return self._batch_bounds(costs, masks)
+            bounds = by_block[masks[:, 1]]
+            for column in masks[:, 2:].T:
+                np.maximum(bounds, by_block[column], out=bounds)
+            active = np.flatnonzero(bounds <= -self.offset)
+            if len(active) * 2 < len(masks):
+                bounds[active] = self._batch_bounds(costs, masks[active])
+                return bounds
+        return self._batch_bounds(costs, masks)
+
+    def _batch_bounds(
         self, costs: NDArray[np.float64], masks: NDArray[np.intp]
     ) -> NDArray[np.float64]:
         """Keep one bound per row and only one batch of terms at a time."""

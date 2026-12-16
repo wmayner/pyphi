@@ -41,12 +41,7 @@ def _bounds(costs: NDArray[np.float64], effect: bool) -> NDArray[np.float64]:
     if len(costs) == 1:
         return costs[0]
     a, b = costs
-    minima = b.copy()
-    width = 1
-    while width < len(b):
-        halves = minima.reshape(-1, 2, width)
-        np.minimum(halves[:, 0], halves[:, 1], out=halves[:, 1])
-        width *= 2
+    minima = _kernels.subset_minima(b)
     # Reversing the mask order takes the complement.
     return a + (np.minimum(minima[::-1], b) if effect else minima[::-1])
 

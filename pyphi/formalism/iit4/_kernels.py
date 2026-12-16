@@ -579,6 +579,21 @@ def integrated_information(
     )
 
 
+def subset_minima(costs: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Minimize each row over all submasks of each mask on the last axis.
+
+    After processing a bit, entries with that bit set also admit
+    subsets without it. The result has the same shape as the input.
+    """
+    minima = costs.copy()
+    width = 1
+    while width < costs.shape[-1]:
+        halves = minima.reshape(-1, 2, width)
+        np.minimum(halves[:, 0], halves[:, 1], out=halves[:, 1])
+        width *= 2
+    return minima
+
+
 def binary_source_weights(n: int) -> NDArray[np.float64]:
     """Count the sources outside each mask, in increasing mask order."""
     masks = np.arange(1 << n, dtype=np.uint32)

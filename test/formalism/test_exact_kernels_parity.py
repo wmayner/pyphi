@@ -843,6 +843,33 @@ def test_tied_cause_detour_cannot_prune_the_winning_purview(preset):
     assert winner.purview_margin == pytest.approx(2.61761087859493e-6, abs=1e-13)
 
 
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+def test_block_bounds_keep_every_competitive_partition(direction):
+    """Two groups prefer complementary masks, then one preference ties."""
+    n = 8
+    factors = np.full((n, 1 << n), 0.375)
+    factors[:, -1] = 0.875
+    factors[:4, 3] = factors[4:, -4] = 0.8125
+    factors[0, -4] = 0.8125
+    values = _kernels.MechanismFactors(factors, 0.37, 0.875**n, None)
+    with IIT_4_CONFIG:
+        search = _separable_mip.Search(values, direction, n, n, 1e-13)
+        ratio = search.minimum_ratio()
+        assert ratio is not None
+        costs = search._reduced(ratio)
+        masks = search.sources.masks
+        exact = search._batch_bounds(costs, masks)
+        relaxed = search._block_bounds(costs)
+        for column in masks[:, 1:].T:
+            assert np.all(relaxed[column] <= exact)
+        refined = search._row_bounds(costs, masks)
+        near = exact + search.offset <= 1e-13
+        assert near.any()
+        np.testing.assert_array_equal(refined[near], exact[near])
+        assert np.all(refined[~near] + search.offset > 0)
+        assert np.count_nonzero(refined < exact) > len(masks) // 2
+
+
 def test_complete_cut_uses_only_one_source_partition(monkeypatch):
     # Noisy parity loses exactly the same amount at every proper subset
     # of inputs. The complete cut wins on its denominator. Every source
