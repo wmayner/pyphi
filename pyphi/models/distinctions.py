@@ -39,7 +39,9 @@ from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Sequence
 from itertools import chain
+from typing import TYPE_CHECKING
 from typing import Any
+from typing import Self
 
 import numpy as np
 
@@ -58,6 +60,9 @@ from . import cmp
 from .pandas import ToPandasMixin
 from .pandas import records_to_frame
 from .state_specification import SystemStateSpecification
+
+if TYPE_CHECKING:
+    from pyphi.campaign.scope import CESScope
 
 _DISTINCTION_COLUMNS = [
     "phi",
@@ -140,13 +145,24 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
     checked at the type level.
     """
 
-    def __init__(self, distinctions: Iterable = ()):
+    def __init__(self, distinctions: Iterable = (), *, scope: CESScope | None = None):
+        if scope is None and isinstance(distinctions, Distinctions):
+            scope = distinctions.scope
+        self._scope = None if scope is not None and scope.is_unconstrained else scope
         # Normalize the order of the distinctions.
         self._distinctions = tuple(sorted(distinctions, key=_concept_sort_key))
         self._specifiers = None
         self._purview_inclusion_by_order = defaultdict(defaultdict_set)
         self._sum_phi = None
         self._by_mechanism_cache: dict[tuple[int, ...], Any] | None = None
+
+    @property
+    def scope(self) -> CESScope | None:
+        """Mechanism and purview restrictions, or ``None`` if none are recorded.
+
+        Scope is metadata. Equality and hashing compare the distinctions.
+        """
+        return self._scope
 
     def __len__(self):
         return len(self._distinctions)
@@ -232,7 +248,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         container_name: str = "collection of distinctions",
     ) -> Any:
         if isinstance(key, slice):
-            return type(self)(self._distinctions[key])
+            return self._selection(self._distinctions[key])
         if isinstance(key, (int, np.integer)) and not isinstance(key, bool):
             return self._distinctions[key]
         try:
@@ -335,13 +351,30 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
             )
         raise AttributeError(message)
 
+    def _selection(self, selected: Sequence) -> Self:
+        """Narrow the mechanism axis while keeping the original purview limits."""
+        scope = self.scope
+        if len(selected) != len(self):
+            from dataclasses import replace
+
+            from pyphi.campaign.scope import AxisScope
+            from pyphi.campaign.scope import CESScope
+
+            axis = AxisScope(
+                explicit=tuple(
+                    d.mechanism for d in sorted(selected, key=_concept_sort_key)
+                )
+            )
+            scope = replace(scope or CESScope(), mechanisms=axis)
+        return type(self)(selected, scope=scope)
+
     def filter(self, predicate) -> Distinctions:
         """Return the distinctions satisfying ``predicate``.
 
-        Preserves the runtime subtype, so filtering a
-        :class:`ResolvedDistinctions` yields a :class:`ResolvedDistinctions`.
+        Preserves the runtime subtype. A proper subset records the retained
+        mechanisms explicitly and keeps the original purview restrictions.
         """
-        return type(self)(d for d in self if predicate(d))
+        return self._selection(tuple(d for d in self if predicate(d)))
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
@@ -482,18 +515,19 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         closed by the Determinism convention (lexicographic purviews and
         states). Readings with identical contributions to every relation
         sum share one representative. Beyond :data:`_JOINT_READING_BOUND`
-        distinct combinations a greedy pass approximates the maximum and a
-        :class:`~pyphi.warnings.PyPhiWarning` is emitted.
+        distinct combinations, a bounded exact search attempts to certify
+        the same choice. If it cannot, a greedy pass approximates the
+        maximum and emits a :class:`~pyphi.warnings.PyPhiWarning`.
 
         Returns a :class:`ResolvedDistinctions` regardless of the input
         subtype — calling on an already-resolved bag is well-defined and
         just refilters.
         """
         readings, method = _choose_congruent_readings(list(self), system_state)
-        return ResolvedDistinctions(readings, resolution_method=method)
+        return ResolvedDistinctions(readings, resolution_method=method, scope=self.scope)
 
 
-# Limit the product of distinct contributions to the joint score.
+# Limit exhaustive enumeration of distinct contributions to the joint score.
 # A symmetric system can have many readings with the same contribution.
 _JOINT_READING_BOUND = 4096
 
@@ -503,6 +537,12 @@ def _reading_key(reading: Any) -> tuple:
     spec = getattr(reading, "specified_state", None)
     state = getattr(spec, "state", None) if spec is not None else None
     return (tuple(reading.purview), repr(state))
+
+
+def _pair_key(pair: tuple) -> tuple:
+    """Determinism key for a congruent cause and effect."""
+    cause, effect = pair
+    return (_reading_key(cause), _reading_key(effect))
 
 
 def _congruent_reading_options(
@@ -684,6 +724,32 @@ def _resolve_greedy_incremental(
     return choices
 
 
+def _try_exact_joint(
+    entries: Sequence[tuple[Any, list[tuple[Any, Any]]]],
+    reading_stats: list[list[tuple[frozenset[Any], float, float]]],
+    canonical: Sequence[int],
+    variable: Sequence[int],
+) -> list | None:
+    """Search standard readings in canonical order and restore input order."""
+    import itertools
+
+    from . import _composition
+
+    # Prefix search works in index order. Require that this agrees
+    # strictly with the exhaustive tie key after merging representatives.
+    if not all(
+        _pair_key(a) < _pair_key(b)
+        for i in variable
+        for a, b in itertools.pairwise(entries[i][1])
+    ):
+        return None
+    selected = _composition.select([reading_stats[i] for i in canonical])
+    if selected is None:
+        return None
+    indices = dict(zip(canonical, selected, strict=True))
+    return [pairs[indices[i]] for i, (_, pairs) in enumerate(entries)]
+
+
 def _resolve_congruence_jointly(
     distinctions: Sequence, system_state: SystemStateSpecification
 ) -> list:
@@ -736,9 +802,10 @@ def _choose_congruent_readings(
     the maximum, which a family anchored on the first score encountered
     does not.
 
-    Above :data:`_JOINT_READING_BOUND` joint readings the search is a
-    single greedy pass over the distinctions in the same canonical order,
-    with the same rule applied to each distinction's readings in turn; the
+    Above :data:`_JOINT_READING_BOUND` joint readings, dominance and
+    branch and bound can establish the same maximum and canonical winner
+    without enumeration. If the search cannot certify both, a single
+    greedy pass applies the same rule to each distinction in turn. Its
     result is canonical but need not attain the maximum.
     """
     import itertools
@@ -752,8 +819,6 @@ def _choose_congruent_readings(
             continue  # no congruent reading: excluded from the structure
         causes, effects = options
         entries.append((distinction, [(c, e) for c in causes for e in effects]))
-    if not entries:
-        return [], "unique"
 
     def build(choice_list: list, order: Sequence[int] | None = None) -> list:
         indices = range(len(entries)) if order is None else order
@@ -827,19 +892,20 @@ def _choose_congruent_readings(
         resolved = ResolvedDistinctions(build(choice_pairs, canonical))
         return float(AnalyticalRelations(resolved).sum_phi())
 
-    def pair_key(pair: tuple) -> tuple:
-        cause, effect = pair
-        return (_reading_key(cause), _reading_key(effect))
-
     choice_indices = [0] * len(entries)
     n_combos = math.prod(len(entries[i][1]) for i in variable)
     if n_combos > _JOINT_READING_BOUND:
         from pyphi.warnings import PyPhiWarning
 
+        if use_direct:
+            selected = _try_exact_joint(entries, reading_stats, canonical, variable)
+            if selected is not None:
+                return build(selected), "exact"
+
         warnings.warn(
-            f"{n_combos} tied reading combinations exceed the exact joint "
-            f"resolution bound ({_JOINT_READING_BOUND}); resolving greedily "
-            f"per distinction, which may not attain the Φ-maximal structure",
+            "Exact joint resolution could not certify a choice among "
+            f"{n_combos} tied reading combinations. PyPhi is resolving greedily "
+            "per distinction, which may not attain the Φ-maximal structure",
             PyPhiWarning,
             stacklevel=4,
         )
@@ -859,14 +925,14 @@ def _choose_congruent_readings(
             tied_indices = _tied_with_extremum(
                 list(range(len(pairs))), values, max(values)
             )
-            win_idx = min(tied_indices, key=lambda r_idx: pair_key(pairs[r_idx]))
+            win_idx = min(tied_indices, key=lambda r_idx: _pair_key(pairs[r_idx]))
             choice_indices[i] = win_idx
             choices[i] = pairs[win_idx]
         return build(choices), "greedy"
 
     def combo_key(combo: tuple[int, ...]) -> tuple:
         return tuple(
-            pair_key(entries[i][1][r_idx])
+            _pair_key(entries[i][1][r_idx])
             for i, r_idx in zip(variable, combo, strict=True)
         )
 
@@ -907,19 +973,24 @@ class ResolvedDistinctions(Distinctions):
     :class:`~pyphi.models.ces.CauseEffectStructure`.
 
     ``resolution_method`` records whether the readings were unique,
-    equivalent in every relation score, searched exhaustively, or selected
-    greedily. Direct construction and older files default to ``None``.
+    equivalent in every relation score, searched exhaustively, certified
+    by the bounded exact search, or selected greedily. Direct construction
+    and older files default to ``None``.
     """
 
     def __init__(
-        self, distinctions: Iterable = (), *, resolution_method: str | None = None
+        self,
+        distinctions: Iterable = (),
+        *,
+        resolution_method: str | None = None,
+        scope: CESScope | None = None,
     ):
-        super().__init__(distinctions)
+        super().__init__(distinctions, scope=scope)
         self._resolution_method = resolution_method
 
     @property
     def resolution_method(self) -> str | None:
-        """One of unique, equivalent, exhaustive, greedy, or None if unknown."""
+        """One of unique, equivalent, exhaustive, exact, greedy, or None if unknown."""
         return self._resolution_method
 
 

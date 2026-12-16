@@ -687,6 +687,15 @@ def test_making_the_plot_folder_clears_stale_ones(monkeypatch):
     assert seen == [folder.parent]
 
 
+@pytest.mark.parametrize("method", ["exact", "greedy"])
+def test_summary_records_joint_reading_selection(method, basic_handle, monkeypatch):
+    out = srv.analyze(basic_handle, BASIC_STATE)
+    result = srv._get_result(out["result_ref"])
+    monkeypatch.setattr(result.distinctions, "_resolution_method", method)
+    for value in (result, result.ces, result.distinctions):
+        assert srv._result_summary(value)["reading_selection"] == method
+
+
 # --- Σφ_r beyond float range ----------------------------------------------
 
 

@@ -45,14 +45,26 @@ untraced job. The coverage job excludes `perf` because tracing changes
 the timing. The golden cases check every stored layer using the same
 comparator as the regression suite. The SIA cases pin state ties, the
 eight-unit black-box example and the exact and factored ring searches.
+Four cases shared with ASV in `test/golden/scale.py` cover one-step macro
+TPMs on a 16-unit pair ring, singleton distinctions on 64 units,
+the exact margin on a near-tied five-unit ring, and joint reading
+selection on a five-unit ring with 3,234,816 distinct combinations.
 Two preflight cases guard the capped and scoped estimates separately.
-Two generator cases time directed and joint partitions and pin their counts.
+Three generator cases pin counts for directed partitions and joint
+partitions with four purview units or just one. The single-unit case
+detects generation of mechanism blocks that cannot be paired.
+The dense nine-unit effect case checks every probability in all 511
+nonempty purviews and their unconstrained references against exact dyadic
+products. The two slice-limit tests separately check the selected path.
 
 Measure the timed callable on fresh systems, warm up once, then record the
 median of seven runs in milliseconds. Keep the output checks independent
 of calibration. Investigate a regression before changing a reference.
 The budget is six times the reference with a 100 ms minimum. Only a
 missed budget triggers retries, and three misses fail the test.
+
+A symmetric 512-distinction case checks the exact analytical rankings and
+incident sums on a single overlapping group.
 
 `test/integration/test_perf_counters.py` pins deterministic cProfile call
 counts for the frames in `test/golden/perf.py::FRAMES`, which cover two

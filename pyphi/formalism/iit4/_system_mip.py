@@ -506,16 +506,6 @@ def cut_matrix(severed: NDArray[np.integer], n_units: int) -> NDArray[np.int_]:
 # ---- evaluation ----
 
 
-@functools.cache
-def _bit_counts(n_bits: int) -> NDArray[np.uint8]:
-    counts = np.zeros(1 << n_bits, dtype=np.uint8)
-    values = np.arange(1 << n_bits, dtype=np.uint32)
-    for bit in range(n_bits):
-        counts += ((values >> bit) & 1).astype(np.uint8)
-    counts.setflags(write=False)
-    return counts
-
-
 def maximum_possible_phi(
     severed: NDArray[np.integer], alphabet_sizes: Sequence[int] | None
 ) -> NDArray[np.float64]:
@@ -544,33 +534,9 @@ def maximum_possible_phi(
     exactly: connections are counted per alphabet size and the terms are
     added in order of alphabet size with :func:`math.fsum`.
     """
-    n_units = severed.shape[1]
-    bit_counts = _bit_counts(n_units)
     if alphabet_sizes is None:
-        return bit_counts[severed].sum(axis=1, dtype=np.int64).astype(float)
-    sizes = sorted(set(alphabet_sizes))
-    counts = np.empty((len(severed), len(sizes)), dtype=np.int64)
-    for column, size in enumerate(sizes):
-        mask = sum(1 << p for p, k in enumerate(alphabet_sizes) if k == size)
-        counts[:, column] = bit_counts[severed & mask].sum(axis=1, dtype=np.int64)
-    patterns, inverse = np.unique(counts, axis=0, return_inverse=True)
-    maxima = np.array(
-        [
-            # A partition that severs only connections from binary units is
-            # normalized by their number, as an integer.
-            float(sum(pattern))
-            if all(
-                size == 2 for size, count in zip(sizes, pattern, strict=True) if count
-            )
-            else math.fsum(
-                int(count) * math.log2(size)
-                for size, count in zip(sizes, pattern, strict=True)
-                if count
-            )
-            for pattern in patterns
-        ]
-    )
-    return maxima[inverse.ravel()]
+        return np.bitwise_count(severed).sum(axis=1, dtype=np.int64).astype(float)
+    return _kernels.mixed_cut_weights(severed, alphabet_sizes, retained=False)
 
 
 def partitioned_probabilities(
@@ -816,20 +782,6 @@ def _streamed_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
     return _Rows(severed_kept, phi_kept, blocks_kept.__getitem__, complete=True)
 
 
-@dataclass(frozen=True, eq=False)
-class _Neighbors:
-    """Re-iterable view of margin candidates from the current search."""
-
-    rows: NDArray[np.intp]
-    partition: Callable[[int], Any]
-
-    def __len__(self) -> int:
-        return len(self.rows)
-
-    def __iter__(self) -> Iterator[Any]:
-        return (self.partition(int(row)) for row in self.rows)
-
-
 def find_minimum_partition(
     system: Any,
     specified_states: dict[Direction, tuple[int, ...]],
@@ -917,7 +869,9 @@ def find_minimum_partition(
     if rows.complete:
         ranking = _runner_up_values(strategy, keys, n_evaluated)
         runner_up = _kernels.runner_up_row(ranking, float(ranking[winner]), lex_key)
-        nearest = _Neighbors(_kernels.nearest_rows(signed_normalized, winner), partition)
+        nearest = _kernels.Neighbors(
+            _kernels.nearest_rows(signed_normalized, winner), partition
+        )
     return Selection(
         ties=tuple(partition(int(row)) for row in ties),
         signed_phi=tuple(float(signed_phi[row]) for row in ties),

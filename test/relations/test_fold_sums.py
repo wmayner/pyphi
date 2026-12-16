@@ -81,11 +81,8 @@ def check_fold(distinctions, listed, oracle, seeds):
     assert_close(
         fold.apportioned_sum_phi(), view.apportioned_sum_phi(), FEW_ROUNDINGS, context
     )
-    assert_close(
-        fold.share_weighted_sum_phi(),
-        view.share_weighted_sum_phi(seeds),
-        FEW_ROUNDINGS,
-        context,
+    assert fold.share_weighted_sum_phi() == float(view.share_weighted_sum_phi(seeds)), (
+        context
     )
     assert_close(fold.sum_phi_moment(2), view.sum_phi_moment(2), FEW_ROUNDINGS, context)
     for degree in range(oracle.n + 2):
@@ -98,10 +95,9 @@ def check_fold(distinctions, listed, oracle, seeds):
             ONE_ROUNDING,
             (context, degree),
         )
-    for got, exact in zip(
-        fold.sum_phi_by_distinction(), view.sum_phi_by_distinction(), strict=True
-    ):
-        assert_close(got, exact, ONE_ROUNDING, context)
+    assert fold.sum_phi_by_distinction() == tuple(
+        map(float, view.sum_phi_by_distinction())
+    ), context
 
     binding = fold.binding_matrix()
     assert list(binding.index) == list(binding.columns)
@@ -136,22 +132,19 @@ def test_sum_phi_by_distinction_matches_enumeration(phis):
     rng = random.Random(SEED + 1)
     # A distinction that is not in any of the structures below.
     (stranger,) = make_distinctions([((7,), 1.0, {0: 1}, {0: 1})])
-    worst = 0.0
     for _ in range(150):
         specs = random_specs(rng, rng.randint(1, 7), rng.randint(2, 4), phis)
         distinctions = make_distinctions(specs)
         oracle = Oracle(distinctions)
         exact = oracle.sum_phi_by_distinction()
         analytical = R.AnalyticalRelations(distinctions)
-        for got, want in zip(analytical.sum_phi_by_distinction(), exact, strict=True):
-            worst = max(worst, assert_close(got, want, ONE_ROUNDING, specs))
+        assert analytical.sum_phi_by_distinction() == tuple(map(float, exact)), specs
         enumerated = R.ConcreteRelations(R.all_relations(distinctions))
         for got, want in zip(
             enumerated.sum_phi_by_distinction(distinctions), exact, strict=True
         ):
             assert_close(got, want, FEW_ROUNDINGS, specs)
         assert analytical.sum_phi_by_distinction([stranger]) == (0.0,)
-    assert worst > 0.0
 
 
 def test_a_fold_of_every_distinction_is_the_whole_structure():
@@ -185,6 +178,70 @@ def test_single_distinction_folds_share_out_the_structure():
         )
         exact = Oracle(distinctions).sum_phi()
         assert_close(total, exact, FEW_ROUNDINGS, specs)
+
+
+@pytest.mark.parametrize("phis", [uniform_phi, wide_phi])
+def test_batched_importance_matches_single_folds_and_enumeration(phis):
+    from test.conftest import IIT_4_CONFIG
+
+    rng = random.Random(SEED + 7)
+    with IIT_4_CONFIG:
+        for n in range(1, 9):
+            specs = random_specs(rng, n, 4, phis)
+            ds = make_distinctions(specs)
+            oracle = Oracle(ds)
+            ces = CauseEffectStructure(None, ds, R.AnalyticalRelations(ds))
+            for view in (ces, ces.fold(ds[::2])):
+                ranking = view.distinction_importance()
+                assert len(ranking) == len(view)
+                for d, value in ranking:
+                    assert value == ces.fold([d]).big_phi_contribution
+                    seed = {ds.index(d)}
+                    share = oracle.incident(seed).share_weighted_sum_phi(seed)
+                    assert value == d.phi + float(share), specs
+
+
+@pytest.mark.parametrize("max_degree", [None, 3])
+def test_concrete_totals_use_stored_strengths_and_round_after_sharing(max_degree):
+    from test.conftest import IIT_4_CONFIG
+
+    # Dividing a tiny strength by any degree > 1 rounds to zero. Ordinary
+    # strengths test accumulation across a filtered set of relations.
+    tiny = math.ulp(0.0)
+    specs = [
+        (m, tiny if max_degree is None else (i + 1) / 10, {0: 1}, {0: 1})
+        for i, m in enumerate(mechanisms(8))
+    ]
+    with IIT_4_CONFIG:
+        ds = make_distinctions(specs)
+        rel = R.ConcreteRelations(R.all_relations(ds, max_degree=max_degree))
+        ces = CauseEffectStructure(None, ds, rel)
+        terms = [(r, Fraction(r.phi) / len(r)) for r in rel]
+        assert rel.apportioned_sum_phi() == float(sum(v for _, v in terms))
+        assert rel.sum_phi_by_distinction(ds) == tuple(
+            math.fsum(r.phi for r in rel if d in r) for d in ds
+        )
+        for d, score in ces.distinction_importance():
+            share = float(sum(v for r, v in terms if d in r))
+            assert score == d.phi + share
+            assert ces.fold([d]).sum_phi_relations_contribution == share
+        seeds = ds[::2]
+        expected = sum(v * len(r.intersection(seeds)) for r, v in terms)
+        assert ces.fold(seeds).sum_phi_relations_contribution == float(expected)
+
+
+def test_symmetric_rankings_break_ties_only_by_mechanism():
+    from test.conftest import IIT_4_CONFIG
+
+    names = mechanisms(64)
+    with IIT_4_CONFIG:
+        ds = make_distinctions([(m, 1.0, {0: 1}, {0: 1}) for m in names])
+        ces = CauseEffectStructure(None, ds, R.AnalyticalRelations(ds))
+        # One bit for each nonempty subset, shared equally by symmetry.
+        expected = 1.0 + ((1 << len(names)) - 1) / len(names)
+        assert [(d.mechanism, score) for d, score in ces.distinction_importance()] == [
+            (m, expected) for m in sorted(names)
+        ]
 
 
 # --- A small fold inside a structure with a huge Σφ_r ----------------------

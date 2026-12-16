@@ -231,7 +231,7 @@ def test_system_mip_upper_bound_lifts_20_unit_cap_without_dense_repertoire():
 
 
 # ---------------------------------------------------------------------------
-# Mechanism MIP & CES upper-bound soundness and >9-unit reach
+# Mechanism MIP and CES upper bounds
 # ---------------------------------------------------------------------------
 
 
@@ -279,6 +279,40 @@ def test_mechanism_mip_upper_bound_soundness_and_validity(direction):
         )
 
 
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+@pytest.mark.parametrize("n", [5, 9])
+def test_cause_upper_bound_splits_receivers_even_on_tied_blocks(preset, n):
+    x = np.arange(1 << n)
+    if n == 5:
+        # All 30 legal mixtures of masks 2 and 4 tie. Keeping mask 2
+        # everywhere would have the same score but an illegal partition.
+        on = 0.5 + (x != 0) / 64 + ((x & 6) == 6) / 4
+        mechanism = tuple(range(n))
+        minimum = 0.0005154765883176474
+    else:
+        # Of 3**9 disjoint mask pairs, only (6, 8) and (8, 6) minimize.
+        # The illegal pair (6, 6) understates the true minimum.
+        both = ((x & 8) != 0) & np.isin(x & 6, [2, 4])
+        on = np.select(
+            [x == 0, x == 8, np.isin(x, [2, 4, 6]), both],
+            [0.5, 0.5419744040113557, 0.5856670596355638, 0.5391635704451019],
+            default=0.500010576474754,
+        )
+        mechanism = (0, 1)
+        minimum = 5.297148207918032e-7
+
+    sub = pyphi.Substrate(np.tile(on[:, None], (1, n)))
+    purview = tuple(range(n))
+    with config.override(**preset, parallel=False, precision=13):
+        exact = pyphi.System(sub, (0,) * n).cause_mip(mechanism, purview)
+        with config.override(mip_search="UPPER_BOUND"):
+            mip = pyphi.System(sub, (0,) * n).cause_mip(mechanism, purview)
+
+    assert all(p.mechanism != mechanism or not p.purview for p in mip.partition)
+    assert mip.normalized_phi >= exact.normalized_phi
+    assert mip.normalized_phi == pytest.approx(minimum, abs=1e-13)
+
+
 def test_mechanism_mip_upper_bound_deterministic_zero_factors():
     """Zero-valued factors (e.g. deterministic gates where total cut gives +inf)
     must never produce NaN in Dinkelbach reduced-cost differences."""
@@ -301,11 +335,19 @@ def test_mechanism_mip_upper_bound_deterministic_zero_factors():
             assert not math.isnan(float(ria.normalized_phi))
 
 
-def test_mechanism_mip_upper_bound_reaches_ten_units():
-    """``mip_search='UPPER_BOUND'`` lifts the 9-unit separable-MIP pair limit."""
-    sub = _majority_ring_substrate(10)
-    sys_obj = pyphi.System(sub, (1,) * 10)
-    units = tuple(range(10))
+def test_mechanism_upper_bound_beyond_exact_search_limit(monkeypatch):
+    """Exercise the first size above the exact separable search limit."""
+    from pyphi.formalism import queries
+    from pyphi.formalism.iit4 import _separable_mip
+
+    def no_scalar(*args, **kwargs):
+        pytest.fail("The upper-bound search fell back to exhaustive enumeration.")
+
+    monkeypatch.setattr(queries, "_find_mip_single_state", no_scalar)
+    n = _separable_mip.MAX_SOURCES + 1
+    sub = _majority_ring_substrate(n)
+    sys_obj = pyphi.System(sub, (1,) * n)
+    units = tuple(range(n))
     with config.override(
         **presets.iit4_2026, mip_search="UPPER_BOUND", progress_bars=False
     ):

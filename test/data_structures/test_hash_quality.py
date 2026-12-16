@@ -256,6 +256,7 @@ def test_every_key_in_every_registered_cache_is_declared(monkeypatch):
 def _functools_workload():
     from pyphi.automorphism import substrate_canonical_form
     from pyphi.cache.disk import _warn_bypass
+    from pyphi.formalism.iit4 import _mechanism_sweep
     from pyphi.formalism.iit4 import _separable_mip
     from pyphi.landscape import _upgrade_part_id
     from pyphi.measures.distribution import intrinsic_differentiation
@@ -268,8 +269,9 @@ def _functools_workload():
     substrate = examples.basic_substrate()
     substrate_canonical_form(substrate)
     _upgrade_part_id("[[0], [1]]|[(0, 1)]", (0, 1), substrate.node_labels)
+    _mechanism_sweep._assignments(2, 2)
     _separable_mip.last_partition(2, 2)
-    _separable_mip._k_partition_index(2, 2)
+    _separable_mip._set_partitions(2)
     satisfies_state_aware_measure(intrinsic_differentiation)
     _warn_bypass("hash-quality probe")
     bytes_to_array(array_to_bytes(np.zeros((2, 2))))

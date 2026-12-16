@@ -52,20 +52,29 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from more_itertools import distinct_permutations
 from numpy.typing import NDArray
 
 from pyphi import combinatorics
 from pyphi.direction import Direction
-from pyphi.partition import k_partitions
+from pyphi.partition import _k_partition_key
 
 from . import _kernels
 
-MAX_UNITS = 9
-"""Largest mechanism or purview that is searched.
+MAX_SOURCES = 10
+"""Largest number of sources in the separable search.
 
-Nine units have 21,147 set partitions, each of which gets one bound per
-Dinkelbach step."""
+Ten sources have 115,975 set partitions, each of which gets one bound
+per Dinkelbach step.
+"""
+
+MAX_TARGETS = 16
+"""Largest number of targets. Each adds one row to the factor table."""
+
+_BATCH_ROWS = 4096
+"""Maximum number of set partitions gathered together.
+
+At ten sources and sixteen targets the largest batch of terms takes 5.5 MiB.
+"""
 
 MAX_COLLECTED = 4096
 """Largest number of partitions gathered below one threshold.
@@ -106,155 +115,80 @@ class _SetPartitions:
     blocks : tuple
         Per set partition, its blocks as generated.
     masks : numpy.ndarray
-        Shape ``(partitions, n + 1)``. Column 0 is the empty set; columns 1
-        onward are the blocks as bitmasks, in the order generated.
-    present : numpy.ndarray
-        Which entries of ``masks`` exist.
+        Shape ``(partitions, n + 1)``. Column 0 is the empty set, followed
+        by the blocks as bitmasks and padded with the sentinel ``2**n``.
     n_blocks : numpy.ndarray
         The number of blocks of each set partition.
-    index : dict
-        The position of each set partition, keyed by its set of blocks.
-    masks_cause, masks_effect : numpy.ndarray
-        Direction-specific gather indices into a ``(targets, 2**n + 1)`` table
-        whose final sentinel column holds ``+inf`` for disallowed slots.
-    binary_weights_cause, binary_weights_effect : numpy.ndarray
-        Cached ``(partitions, 1, n + 1)`` binary source-weight denominators
-        broadcastable across any number of targets.
+    binary_weights : numpy.ndarray
+        The number of binary sources outside each mask, zero for padding.
     two_masks : numpy.ndarray
-        Shape ``(2**(n - 1) - 1, 3)`` bitmasks of every 2-block set partition
-        (identical for cause and effect).
-    two_binary_weights : numpy.ndarray
-        Cached ``(2**(n - 1) - 1, 1, 3)`` binary denominators for 2-block rows.
+        The three choices for every two-block set partition.
     """
 
     blocks: tuple[tuple[tuple[int, ...], ...], ...]
-    masks: NDArray[np.int64]
-    present: NDArray[np.bool_]
-    n_blocks: NDArray[np.int64]
-    index: dict[frozenset[frozenset[int]], int]
-    masks_cause: NDArray[np.intp]
-    masks_effect: NDArray[np.intp]
-    binary_weights_cause: NDArray[np.float64]
-    binary_weights_effect: NDArray[np.float64]
+    masks: NDArray[np.intp]
+    n_blocks: NDArray[np.intp]
+    binary_weights: NDArray[np.float64]
     two_masks: NDArray[np.intp]
-    two_binary_weights: NDArray[np.float64]
 
 
 @functools.lru_cache(maxsize=16)
 def _set_partitions(n: int) -> _SetPartitions:
+    # Only 2**n distinct blocks occur across all Bell(n) partitions.
+    pool: dict[tuple[int, ...], tuple[int, ...]] = {}
+
+    def intern(block: tuple[int, ...]) -> tuple[int, ...]:
+        return pool.setdefault(block, block)
+
     blocks = tuple(
-        tuple(tuple(block) for block in partition)
+        tuple(intern(tuple(block)) for block in partition)
         for partition in combinatorics.set_partitions(tuple(range(n)))
     )
-    masks = np.zeros((len(blocks), n + 1), dtype=np.int64)
-    present = np.zeros((len(blocks), n + 1), dtype=bool)
-    present[:, 0] = True
+    bitmask = {block: sum(1 << unit for unit in block) for block in pool}
+    sentinel = 1 << n
+    masks = np.full((len(blocks), n + 1), sentinel, dtype=np.intp)
+    masks[:, 0] = 0
     for row, partition in enumerate(blocks):
         for column, block in enumerate(partition, start=1):
-            masks[row, column] = sum(1 << unit for unit in block)
-            present[row, column] = True
-    n_blocks = present.sum(axis=1) - 1
-    sentinel = 1 << n
-    present_eff = present.copy()
-    # For effects, a block that is the whole mechanism takes no purview unit.
-    present_eff[n_blocks == 1, 1] = False
-    masks_cause = np.where(present, masks, sentinel).astype(np.intp)
-    masks_effect = np.where(present_eff, masks, sentinel).astype(np.intp)
-
-    # Precompute binary source weights (n - popcount(mask)) once per n.
-    bit_counts = np.zeros(sentinel, dtype=np.int64)
-    for bit in range(n):
-        bit_counts += (np.arange(sentinel) >> bit) & 1
-    weights = (n - bit_counts).astype(np.float64)
-    binary_weights_cause = np.where(present, weights[masks], 0.0)[:, None, :]
-    binary_weights_effect = np.where(present_eff, weights[masks], 0.0)[:, None, :]
-    two_rows = np.flatnonzero(n_blocks == 2)
-    two_masks = (
-        np.ascontiguousarray(masks[two_rows, :3], dtype=np.intp)
-        if len(two_rows)
-        else np.empty((0, 3), dtype=np.intp)
-    )
-    two_binary_weights = (
-        np.ascontiguousarray(binary_weights_cause[two_rows, :, :3])
-        if len(two_rows)
-        else np.empty((0, 1, 3), dtype=np.float64)
-    )
-    for arr in (
-        masks,
-        present,
-        n_blocks,
-        masks_cause,
-        masks_effect,
-        binary_weights_cause,
-        binary_weights_effect,
-        two_masks,
-        two_binary_weights,
-    ):
+            masks[row, column] = bitmask[block]
+    n_blocks = np.fromiter(map(len, blocks), dtype=np.intp, count=len(blocks))
+    two_masks = np.ascontiguousarray(masks[n_blocks == 2, :3])
+    weights = np.append(_kernels.binary_source_weights(n), 0.0)
+    for arr in (masks, n_blocks, two_masks, weights):
         arr.setflags(write=False)
     return _SetPartitions(
         blocks=blocks,
         masks=masks,
-        present=present,
         n_blocks=n_blocks,
-        index={
-            frozenset(frozenset(block) for block in partition): row
-            for row, partition in enumerate(blocks)
-        },
-        masks_cause=masks_cause,
-        masks_effect=masks_effect,
-        binary_weights_cause=binary_weights_cause,
-        binary_weights_effect=binary_weights_effect,
+        binary_weights=weights,
         two_masks=two_masks,
-        two_binary_weights=two_binary_weights,
     )
 
 
 @functools.lru_cache(maxsize=128)
-def _k_partition_index(n: int, k: int) -> dict[frozenset[frozenset[int]], int]:
-    """Position of each partition of n units into k parts, as PyPhi yields them."""
-    return {
-        frozenset(frozenset(part) for part in partition): index
-        for index, partition in enumerate(k_partitions(tuple(range(n)), k))
-    }
-
-
-@functools.lru_cache(maxsize=128)
 def last_partition(n_mechanism: int, n_purview: int) -> PositionalPartition:
-    """Return the last partition that PyPhi yields for a pair of these sizes.
+    """Return the last partition in :func:`pyphi.partition.all_joint_partitions`.
 
-    A sweep that stops at this partition has evaluated every partition.
+    At most one mechanism block can lack a purview. Going backwards
+    through the units, make singletons until this limit is reached,
+    then attach the remaining units to the last block.
 
-    Notes
-    -----
-    Runs the loops of :func:`pyphi.partition.all_joint_partitions` backward
-    and returns the first partition that passes its two filters: the
-    mechanism is split unless the purview is severed from it entirely, and
-    at most one mechanism part has an empty purview part.
+    Use the most purview blocks possible. The last k-partition starts
+    with k singletons and puts all later units in block zero. Arrange
+    these blocks in descending order, followed by the empty parts.
     """
-    mechanism = tuple(range(n_mechanism))
-    purview = tuple(range(n_purview))
-    for blocks in reversed(_set_partitions(n_mechanism).blocks):
-        slots = (*blocks, ())
-        for k in range(min(n_purview, len(slots)), 0, -1):
-            for purview_partition in reversed(list(k_partitions(purview, k))):
-                parts = [tuple(part) for part in purview_partition]
-                parts.extend([()] * (len(slots) - k))
-                # Arrangements in descending order: ascending in the
-                # negated rank of each part.
-                by_rank = sorted(set(parts))
-                descending = distinct_permutations(
-                    -by_rank.index(part) for part in parts
-                )
-                for arrangement in descending:
-                    candidate = tuple(
-                        zip(slots, (by_rank[-rank] for rank in arrangement), strict=True)
-                    )
-                    whole = candidate[0][0] == mechanism and candidate[0][1]
-                    alone = sum(1 for m, z in candidate if m and not z)
-                    if not whole and alone <= 1:
-                        return candidate
-    msg = "a mechanism and purview always have a partition"
-    raise AssertionError(msg)
+    if n_mechanism == 1:
+        return (((0,), ()), ((), tuple(range(n_purview))))
+
+    k = min(n_mechanism, n_purview + 1)
+    first = n_mechanism - k
+    mechanism: list[tuple[int, ...]] = [(i,) for i in range(first, n_mechanism - 1)]
+    mechanism.extend([(*range(first), n_mechanism - 1), ()])
+    r = min(n_purview, k + 1)
+    purview: list[tuple[int, ...]] = [(i,) for i in range(r - 1, 0, -1)]
+    purview.append((0, *range(r, n_purview)))
+    purview.extend([()] * (k + 1 - r))
+    return tuple(zip(mechanism, purview, strict=True))
 
 
 # ---- the search ----
@@ -280,6 +214,96 @@ class Candidates:
     shared: NDArray[np.int64]
     partitions: tuple[PositionalPartition, ...]
     complete: bool
+
+
+def locate_partition(
+    direction: Direction,
+    n_purview: int,
+    source_key: int | tuple[int, ...],
+    source_blocks: tuple[tuple[int, ...], ...],
+    slots: tuple[int, ...],
+) -> tuple[tuple[object, ...], PositionalPartition]:
+    """Return a partition's place in PyPhi's enumeration, and its parts.
+
+    :func:`pyphi.partition.all_joint_partitions` loops over the set
+    partitions of the mechanism; then over the number k of purview
+    parts; then over the partitions of the purview into k parts; then
+    over the distinct arrangements of those parts and the empty parts
+    against the mechanism parts, in lexicographic order. The key
+    returned orders partitions the same way.
+    """
+    mechanism_row: int | tuple[int, ...]
+    if direction == Direction.EFFECT:
+        mechanism_row = source_key
+        mechanism_blocks = source_blocks
+        members: dict[int, list[int]] = {}
+        for target, slot in enumerate(slots):
+            members.setdefault(slot, []).append(target)
+        purview_parts = [
+            tuple(members.get(column, ())) for column in range(1, len(source_blocks) + 1)
+        ]
+        purview_parts.append(tuple(members.get(0, ())))
+    else:
+        # Equal slots group mechanism units. Slot zero has no purview.
+        mechanism_row, mechanism_blocks = combinatorics._set_partition_order(slots)
+        purview_parts = []
+        for block in mechanism_blocks:
+            slot = slots[block[0]]
+            purview_parts.append(source_blocks[slot - 1] if slot else ())
+        # At most one purview block belongs to the empty mechanism.
+        used = set(slots)
+        unused = (b for i, b in enumerate(source_blocks, 1) if i not in used)
+        purview_parts.append(next(unused, ()))
+    arrangement = tuple(purview_parts)
+    nonempty = tuple(sorted(part for part in arrangement if part))
+    key = (
+        mechanism_row,
+        len(nonempty),
+        _k_partition_key(nonempty, n_purview),
+        arrangement,
+    )
+    return key, tuple(zip((*mechanism_blocks, ()), arrangement, strict=True))
+
+
+def _independent_slots(
+    terms: NDArray[np.float64], direction: Direction
+) -> tuple[NDArray[np.intp], bool]:
+    """Return each target's best slot and whether the mechanism must split."""
+    slots = terms.argmin(axis=1)
+    unsplit = (
+        direction == Direction.CAUSE
+        and int(slots[0]) != 0
+        and bool(np.all(slots == slots[0]))
+    )
+    return slots, unsplit
+
+
+def _change_costs(
+    terms: NDArray[np.float64], slots: NDArray[np.intp]
+) -> NDArray[np.float64]:
+    """Extra cost of each single-target change, excluding the chosen slots."""
+    rows = np.arange(len(slots))
+    extra = terms - terms[rows, slots, None]
+    extra[rows, slots] = np.inf
+    return extra
+
+
+def optimal_slots(terms: NDArray[np.float64], direction: Direction) -> NDArray[np.intp]:
+    """Minimize reduced cost for fixed source blocks, splitting the mechanism.
+
+    A cause assignment that keeps all targets on one nonempty block must
+    change at least one target. Exclude the actual chosen slots before
+    finding the cheapest change. Equal costs can have different cut weights.
+    """
+    slots, unsplit = _independent_slots(terms, direction)
+    if unsplit:
+        if len(slots) == 1:
+            slots[0] = 0
+        else:
+            extra = _change_costs(terms, slots)
+            target, slot = divmod(int(extra.argmin()), terms.shape[1])
+            slots[target] = slot
+    return slots
 
 
 class Search:
@@ -335,55 +359,53 @@ class Search:
         neg_logs = np.empty((self.n_targets, n_sub + 1), dtype=np.float64)
         neg_logs[:, :-1] = -values.selectivity * np.log2(values.factors)
         neg_logs[:, -1] = np.inf
+        # An unsplit mechanism is legal only in the complete cut. With a
+        # single receiver, even its second-cheapest block can be nonempty.
+        if direction == Direction.EFFECT:
+            neg_logs[:, n_sub - 1] = np.inf
+        elif self.n_targets == 1:
+            neg_logs[:, 1:] = np.inf
         self._neg_logs = neg_logs
-        self._source_weights: NDArray[np.float64] | None = (
-            None if values.source_sizes is None else values.source_weights()
+        self._source_weights = (
+            self.sources.binary_weights
+            if values.source_sizes is None
+            else np.append(values.source_weights(), 0.0)
         )
-        self._full_numerator: NDArray[np.float64] | None = None
-        self._full_denominator: NDArray[np.float64] | None = None
         self._cert_ratio: float = math.inf
         self._cert_bounds: NDArray[np.float64] | None = None
-        if self._source_weights is None:
-            self.total_weight = float(values.n_sources * self.n_targets)
-        else:
-            self.total_weight = float(self._source_weights[0]) * self.n_targets
+        self.total_weight = float(self._source_weights[0]) * self.n_targets
         # Normalized φ of the partition that severs every connection.
         self.complete_ratio = (
             self.offset + float(neg_logs[:, 0].sum())
         ) / self.total_weight
         self.floor = 0.0
 
-    def _ensure_full(self) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        """Lazily build the full ``(B, T, C)`` numerator and denominator arrays."""
-        if self._full_numerator is None or self._full_denominator is None:
-            idx_masks = (
-                self.sources.masks_effect
-                if self.direction == Direction.EFFECT
-                else self.sources.masks_cause
-            )
-            self._full_numerator = np.ascontiguousarray(
-                self._neg_logs[:, idx_masks].transpose(1, 0, 2)
-            )
-            if self._source_weights is None:
-                self._full_denominator = (
-                    self.sources.binary_weights_effect
-                    if self.direction == Direction.EFFECT
-                    else self.sources.binary_weights_cause
-                )
-            else:
-                n_sub = 1 << self.values.n_sources
-                present_dir = idx_masks != n_sub
-                self._full_denominator = np.where(
-                    present_dir, self._source_weights[self.sources.masks], 0.0
-                )[:, None, :]
-        return self._full_numerator, self._full_denominator
-
     # -- bounds --
 
     def _reduced(self, ratio: float) -> NDArray[np.float64]:
-        """Each target's term of φ − ratio · (maximum possible φ), per choice."""
-        num, den = self._ensure_full()
-        return num - ratio * den
+        """Compute φ − ratio · (maximum possible φ) terms once per target and mask."""
+        return self._neg_logs - ratio * self._source_weights
+
+    @staticmethod
+    def _terms(
+        costs: NDArray[np.float64], masks: NDArray[np.intp]
+    ) -> NDArray[np.float64]:
+        """Gather one batch in (partition, target, choice) order."""
+        # Gather all targets of a block together. Moving the choice axis last
+        # keeps the targets contiguous for the sum of the per-target minima.
+        return np.take(costs.T, masks.T, axis=0).transpose(1, 2, 0)
+
+    def _row_bounds(
+        self, costs: NDArray[np.float64], masks: NDArray[np.intp]
+    ) -> NDArray[np.float64]:
+        """Keep one bound per row and only one batch of terms at a time."""
+        if len(masks) <= _BATCH_ROWS:
+            return self._bounds(self._terms(costs, masks))
+        bounds = np.empty(len(masks), dtype=np.float64)
+        for start in range(0, len(masks), _BATCH_ROWS):
+            batch = slice(start, start + _BATCH_ROWS)
+            bounds[batch] = self._bounds(self._terms(costs, masks[batch]))
+        return bounds
 
     def _bounds(self, reduced: NDArray[np.float64]) -> NDArray[np.float64]:
         """Least sum of one term per target, for every set partition.
@@ -393,60 +415,43 @@ class Search:
         when each target's least term falls on the same block, the least sum
         over the other assignments moves one target to its second choice.
         """
-        if self.direction == Direction.EFFECT:
-            return reduced.min(axis=2).sum(axis=1)
-        choice = reduced.argmin(axis=2)
-        n_rows, n_targets, n_cols = reduced.shape
-        flat_idx = np.arange(n_rows * n_targets, dtype=np.intp) * n_cols + choice.ravel()
-        least = reduced.ravel()[flat_idx].reshape(n_rows, n_targets)
+        least = reduced.min(axis=2)
         total = least.sum(axis=1)
-        same_block = (choice == choice[:, :1]).all(axis=1) & (choice[:, 0] != 0)
-        if same_block.any():
-            bad = np.flatnonzero(same_block)
-            if n_cols == 3:
-                c = choice[bad, 0]
-                alt = np.minimum(reduced[bad, :, 0], reduced[bad, :, 3 - c])
-                total[bad] += (alt - least[bad]).min(axis=1)
-            else:
-                two_least = np.partition(reduced[bad], 1, axis=2)[:, :, :2]
-                total[bad] += (two_least[:, :, 1] - two_least[:, :, 0]).min(axis=1)
+        if self.direction == Direction.CAUSE:
+            # A common minimizer must also minimize the first target. If
+            # another slot ties it at any target, the extra cost is zero.
+            first = reduced[:, 0, :].argmin(axis=1)
+            rows = np.arange(len(first))
+            same = (reduced[rows, :, first] == least).all(axis=1)
+            bad = np.flatnonzero(same & (first != 0))
+            if bad.size:
+                # Gather into a copy with a contiguous row of targets per block.
+                alternatives = np.take(reduced.transpose(2, 0, 1), bad, axis=1)
+                alternatives[first[bad], np.arange(len(bad))] = np.inf
+                extra = alternatives.min(axis=0) - least[bad]
+                total[bad] += extra.min(axis=1)
         return total
-
-    def _least_assignment(self, reduced: NDArray[np.float64], row: int) -> list[int]:
-        """The assignment that attains the bound of one set partition."""
-        terms = reduced[row]
-        slots = [int(slot) for slot in terms.argmin(axis=1)]
-        if (
-            self.direction == Direction.CAUSE
-            and slots[0] != 0
-            and all(slot == slots[0] for slot in slots)
-        ):
-            order = np.argsort(terms, axis=1)
-            detour = terms[np.arange(self.n_targets), order[:, 1]] - terms.min(axis=1)
-            target = int(detour.argmin())
-            slots[target] = int(order[target, 1])
-        return slots
 
     def _dinkelbach_step(
         self,
-        num: NDArray[np.float64],
-        den: NDArray[np.float64],
+        masks: NDArray[np.intp],
         ratio: float,
         targets: NDArray[np.intp],
     ) -> tuple[float | None, NDArray[np.float64]]:
-        """Run one Dinkelbach iteration on ``(num, den)`` at ``ratio``.
+        """Run one Dinkelbach iteration over the given masks at ``ratio``.
 
         Returns ``(improved_ratio, bounds)``, with ``improved_ratio is None``
         when ``ratio`` already certifies optimality over these rows.
         """
-        reduced = num - ratio * den
-        bounds = self._bounds(reduced)
+        costs = self._reduced(ratio)
+        bounds = self._row_bounds(costs, masks)
         row = int(bounds.argmin())
         if not self.offset + float(bounds[row]) < 0:
             return None, bounds
-        slots = self._least_assignment(reduced, row)
-        numerator = self.offset + float(num[row, targets, slots].sum())
-        denominator = float(den[row, 0, slots].sum())
+        slots = optimal_slots(costs[:, masks[row]], self.direction)
+        selected = masks[row, slots]
+        numerator = self.offset + float(self._neg_logs[targets, selected].sum())
+        denominator = float(self._source_weights[selected].sum())
         improved = numerator / denominator
         if not improved < ratio:
             return None, bounds
@@ -462,7 +467,7 @@ class Search:
         attained by one of them. ``None`` if the iteration does not settle.
 
         Warm-starts over the 2-block set partitions (3 columns, ``2**(S-1)-1``
-        rows) before constructing the full set-partition tensor, and stops as
+        rows) before scanning all set partitions in batches, and stops as
         soon as a valid partition certifies ``ratio < cutoff``.
         """
         ratio = self.complete_ratio
@@ -473,14 +478,8 @@ class Search:
         # Phase 1: exact 2-block Dinkelbach warm-start (valid upper bound on λ*).
         two_masks = self.sources.two_masks
         if len(two_masks):
-            num2 = np.ascontiguousarray(self._neg_logs[:, two_masks].transpose(1, 0, 2))
-            den2 = (
-                self.sources.two_binary_weights
-                if self._source_weights is None
-                else self._source_weights[two_masks][:, None, :]
-            )
             for _ in range(16):
-                improved, _ = self._dinkelbach_step(num2, den2, ratio, targets)
+                improved, _ = self._dinkelbach_step(two_masks, ratio, targets)
                 if improved is None:
                     break
                 ratio = improved
@@ -488,9 +487,8 @@ class Search:
                     return ratio
 
         # Phase 2: full set-partition Dinkelbach from the warm-started ratio.
-        num, den = self._ensure_full()
         for _ in range(64):
-            improved, bounds = self._dinkelbach_step(num, den, ratio, targets)
+            improved, bounds = self._dinkelbach_step(self.sources.masks, ratio, targets)
             if improved is None:
                 self._cert_ratio = ratio
                 self._cert_bounds = bounds
@@ -525,7 +523,6 @@ class Search:
         TooManyPartitions
             If there are more than :data:`MAX_COLLECTED`.
         """
-        num, den = self._ensure_full()
         limit = slack - self.offset
         found: list[tuple[int, tuple[int, ...]]] = []
         if self._cert_bounds is not None and ratio >= self._cert_ratio:
@@ -534,16 +531,42 @@ class Search:
                 1.0 + 1e-9
             ) + 1e-12 * (1.0 + abs(limit) + abs(self.offset))
             active = np.flatnonzero(self._cert_bounds <= limit + shift)
-            if not len(active):
-                return found
-            reduced = num[active] - ratio * den[active]
-            for pos in np.flatnonzero(self._bounds(reduced) <= limit):
-                self._descend(int(active[pos]), reduced[pos], limit, found)
-            return found
-        reduced = num - ratio * den
-        for row in np.flatnonzero(self._bounds(reduced) <= limit):
-            self._descend(int(row), reduced[row], limit, found)
+        else:
+            active = np.arange(len(self.sources.masks))
+        costs = self._reduced(ratio)
+        for start in range(0, len(active), _BATCH_ROWS):
+            rows = active[start : start + _BATCH_ROWS]
+            reduced = self._terms(costs, self.sources.masks[rows])
+            possible = np.flatnonzero(self._bounds(reduced) <= limit)
+            if len(possible) > 1:
+                counts = self.sources.n_blocks[rows[possible]]
+                possible = possible[self._can_assign(reduced[possible], counts, limit)]
+            for pos in possible:
+                self._descend(int(rows[pos]), reduced[pos], limit, found)
         return found
+
+    @staticmethod
+    def _can_assign(
+        terms: NDArray[np.float64], n_blocks: NDArray[np.intp], limit: float
+    ) -> NDArray[np.bool_]:
+        """Reject rows where at least two blocks must go unused.
+
+        For each block try giving it one target, letting every other target
+        take its cheapest slot. The prefix and suffix sums follow the same
+        order as the test in ``_descend``. Any assignment that passes there
+        must pass here, since no assignment can lower the prefix sum.
+        A block needs a possible target even if another block needs the
+        same one. Column zero is the empty set and padding costs infinity.
+        """
+        least = terms.min(axis=2)
+        before = np.zeros_like(least)
+        after = np.zeros_like(least)
+        before[:, 1:] = least[:, :-1].cumsum(axis=1)
+        after[:, :-1] = least[:, :0:-1].cumsum(axis=1)[:, ::-1]
+        cost = before[:, :, None] + terms[:, :, 1:]
+        cost += after[:, :, None]
+        usable = (cost <= limit).any(axis=1)
+        return usable.sum(axis=1) + 1 >= n_blocks
 
     def _descend(
         self,
@@ -591,59 +614,17 @@ class Search:
     def _locate(
         self, row: int, slots: tuple[int, ...]
     ) -> tuple[tuple[object, ...], PositionalPartition]:
-        """Return a partition's place in PyPhi's enumeration, and its parts.
-
-        :func:`pyphi.partition.all_joint_partitions` loops over the set
-        partitions of the mechanism; then over the number k of purview
-        parts; then over the partitions of the purview into k parts; then
-        over the distinct arrangements of those parts and the empty parts
-        against the mechanism parts, in lexicographic order. The key
-        returned orders partitions the same way.
-        """
-        source_blocks = self.sources.blocks[row]
-        members: dict[int, list[int]] = {}
-        for target, slot in enumerate(slots):
-            members.setdefault(slot, []).append(target)
-        if self.direction == Direction.EFFECT:
-            mechanism_row = row
-            mechanism_blocks = source_blocks
-            purview_parts = [
-                tuple(members.get(column, ()))
-                for column in range(1, len(source_blocks) + 1)
-            ]
-            purview_parts.append(tuple(members.get(0, ())))
-        else:
-            # Mechanism units that share a purview block form a mechanism
-            # part; those assigned to no purview unit form one more; a
-            # purview block no mechanism unit is assigned to goes to the
-            # empty mechanism part.
-            purview_of = {
-                frozenset(units): source_blocks[slot - 1] if slot else ()
-                for slot, units in members.items()
-            }
-            mechanism = _set_partitions(self.n_mechanism)
-            mechanism_row = mechanism.index[frozenset(purview_of)]
-            mechanism_blocks = mechanism.blocks[mechanism_row]
-            purview_parts = [purview_of[frozenset(block)] for block in mechanism_blocks]
-            unused = [
-                block
-                for column, block in enumerate(source_blocks, start=1)
-                if column not in members
-            ]
-            purview_parts.append(unused[0] if unused else ())
-        arrangement = tuple(purview_parts)
-        nonempty = frozenset(frozenset(part) for part in arrangement if part)
-        key = (
-            mechanism_row,
-            len(nonempty),
-            _k_partition_index(self.n_purview, len(nonempty))[nonempty],
-            arrangement,
+        """Locate a source partition and its assignment in the joint sweep."""
+        return locate_partition(
+            self.direction, self.n_purview, row, self.sources.blocks[row], slots
         )
-        return key, tuple(zip((*mechanism_blocks, ()), arrangement, strict=True))
 
     def _ordered(
         self, found: list[tuple[int, tuple[int, ...]]], *, complete: bool
     ) -> Candidates:
+        # A pending purview can hold this search until a winner is chosen.
+        # The runner-up search computes fresh bounds at its own threshold.
+        self._cert_bounds = None
         located = sorted(
             (
                 (*self._locate(row, slots), self.sources.masks[row, list(slots)])
@@ -725,34 +706,32 @@ class Search:
         return self._ordered(found, complete=True)
 
     def _next_step_hint(self, lower: float) -> float:
-        """Estimate the gap from ``lower`` to the second-best normalized φ.
+        """Choose a probe step toward the second-best normalized φ.
 
-        Computes the least reduced cost ``φ - lower * K`` across every
-        assignment other than the unique optimum at ``lower`` (both other set
-        partitions and single-target detours inside the winning set partition),
-        then divides by ``total_weight`` — a sound lower bound on the gap.
+        In exact arithmetic a positive lower bound on every rival's
+        reduced cost, divided by the largest cut weight, bounds its gap
+        above ``lower`` from below. Probe twice that far. The search checks
+        the whole interval and narrows it on overflow.
         """
-        reduced = self._reduced(lower)
-        bounds = self._bounds(reduced)
+        costs = self._reduced(lower)
+        bounds = self._row_bounds(costs, self.sources.masks)
+        self._cert_ratio = lower
+        self._cert_bounds = bounds
         best_row = int(bounds.argmin())
+        terms = costs[:, self.sources.masks[best_row]]
+        slots, unsplit = _independent_slots(terms, self.direction)
+        # If the cheapest change is compulsory, any rival needs some
+        # other change from the independent minima. It may change a
+        # different target instead of paying for both changes.
+        extra = _change_costs(terms, slots)
+        rank = int(unsplit)
+        change = np.partition(extra.ravel(), rank)[rank]
+        rival = float(terms.min(axis=1).sum() + change)
         if len(bounds) >= 2:
-            two = np.partition(bounds, 1)[:2]
-            other_row_gap = self.offset + float(two[1])
-        else:
-            other_row_gap = math.inf
-        terms = reduced[best_row]
-        if terms.shape[1] >= 2:
-            two_t = np.partition(terms, 1, axis=1)[:, :2]
-            detour = float((two_t[:, 1] - two_t[:, 0]).min())
-            same_row_gap = self.offset + float(bounds[best_row]) + detour
-        else:
-            same_row_gap = math.inf
-        gap = min(other_row_gap, same_row_gap)
+            rival = min(rival, float(np.partition(bounds, 1)[1]))
+        gap = self.offset + rival
         if not (math.isfinite(gap) and gap > 0.0):
             return 0.0
-        # Dividing by total_weight is a certified lower bound on the ratio gap;
-        # probing at 2x crosses the dead zone in one shot while falling back to
-        # binary search if TooManyPartitions is raised.
         return 2.0 * gap / self.total_weight
 
     def beyond(self) -> Candidates | None:

@@ -30,15 +30,20 @@ from pyphi.conf import presets
 from pyphi.cost import partition_sweep_count
 from pyphi.direction import Direction
 from pyphi.formalism import iit4
+from pyphi.formalism.iit4 import _effect_purviews
+from pyphi.formalism.iit4 import _few_targets_mip
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _mechanism_mip
+from pyphi.formalism.iit4 import _mechanism_sweep
 from pyphi.formalism.iit4 import _separable_mip
 from pyphi.formalism.iit4 import _system_dp
 from pyphi.formalism.iit4 import _system_mip
+from pyphi.formalism.iit4 import bounds
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import directed_set_partitions
 from pyphi.utils import powerset
+from test.conftest import IIT_4_CONFIG
 from test.example_substrates import majority_ring_substrate
 from test.example_substrates import noisy_copy_ring
 
@@ -304,6 +309,28 @@ def test_the_system_search_is_used(monkeypatch):
 # ---- the mechanism search against the general search ----
 
 
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+@pytest.mark.parametrize("keep_ties", [False, True])
+def test_lazy_competitors_preserve_mechanism_ties(monkeypatch, direction, keep_ties):
+    """All 121 cuts tie on normalized φ. Only the complete cut wins on raw φ."""
+    units = (0, 1, 2)
+    on = np.ones((8, 3))
+    on[0] = 0.25
+    sub = Substrate(on)
+    options = {"mip_tie_resolution": ["NORMALIZED_PHI"]} if keep_ties else {}
+    with IIT_4_CONFIG, config.override(precision=13, parallel=False, **options):
+        with _kernels.disabled():
+            reference = System(sub, (0, 0, 0)).find_mip(direction, units, units)
+        evaluate = Spy(monkeypatch, _mechanism_mip, "evaluate_partition")
+        create = Spy(monkeypatch, _mechanism_mip, "_materialize")
+        fast = System(sub, (0, 0, 0)).find_mip(direction, units, units)
+    assert mip_summary(fast) == mip_summary(reference)
+    assert fast.partition_margin == 0
+    assert len(fast.partition_ties) == (121 if keep_ties else 1)
+    if not keep_ties:
+        assert evaluate.calls == create.calls == 2
+
+
 def _assert_mip_parity(name, settings, largest):
     with config.override(**settings):
         fast_system, general_system = build(name), build(name)
@@ -411,15 +438,18 @@ def test_searches_decline_what_they_do_not_reproduce():
     system = build("binary")
     units = system.node_indices
     measure = generalized_intrinsic_difference
+    direction = Direction.EFFECT
     with config.override(**_settings("iit4_2023", True)):
-        assert _mechanism_mip.applicable(system, (0, 1), (1, 2), measure)
+        assert _mechanism_mip.applicable(system, direction, (0, 1), (1, 2), measure)
         assert _system_mip.applicable(
             system, "DIRECTED_SET_PARTITION", measure, Direction.both()
         )
         # A mechanism given out of order, or a measure that is not the
         # generalized intrinsic difference.
-        assert not _mechanism_mip.applicable(system, (1, 0), (1, 2), measure)
-        assert not _mechanism_mip.applicable(system, (0, 1), (1, 2), _another_measure)
+        assert not _mechanism_mip.applicable(system, direction, (1, 0), (1, 2), measure)
+        assert not _mechanism_mip.applicable(
+            system, direction, (0, 1), (1, 2), _another_measure
+        )
         assert not _system_mip.applicable(
             system, "DIRECTED_BIPARTITION", measure, Direction.both()
         )
@@ -427,12 +457,16 @@ def test_searches_decline_what_they_do_not_reproduce():
             system, "DIRECTED_SET_PARTITION", _another_measure, Direction.both()
         )
         with _kernels.disabled():
-            assert not _mechanism_mip.applicable(system, (0, 1), (1, 2), measure)
+            assert not _mechanism_mip.applicable(
+                system, direction, (0, 1), (1, 2), measure
+            )
             assert not _system_mip.applicable(
                 system, "DIRECTED_SET_PARTITION", measure, Direction.both()
             )
         with config.override({"iit.mechanism_partition_scheme": "JOINT_BIPARTITION"}):
-            assert not _mechanism_mip.applicable(system, (0, 1), (1, 2), measure)
+            assert not _mechanism_mip.applicable(
+                system, direction, (0, 1), (1, 2), measure
+            )
         # A partitioned system is not described by the factor tables.
         cut = next(iter(directed_set_partitions(units)))
         assert not _kernels.supports(system.apply_partition(cut))
@@ -476,12 +510,52 @@ def test_mechanism_table_is_pyphis_enumeration(n_mechanism, n_purview):
     table = _mechanism_mip.joint_partition_table(n_mechanism, n_purview)
     reference = list(all_joint_partitions(mechanism, purview))
     assert len(table) == len(reference)
+    assert not table.inv_binary_max_phi.flags.writeable
     for row, partition in enumerate(reference):
+        assert table.inv_binary_max_phi[row] == 1.0 / partition.num_connections_cut()
         built = _mechanism_mip._materialize(
             table.partition(row), mechanism, purview, None
         )
         assert built == partition
         assert built.parts == partition.parts
+
+
+def test_cut_weights_agree_for_severed_and_retained_inputs():
+    import math
+
+    sizes = (2, 3, 5, 2, 3, 7)
+    n = len(sizes)
+    masks = np.arange(1 << n, dtype=np.uint32)
+    # The same sources are cut at three targets, with no other cuts.
+    severed = np.zeros((len(masks), n), dtype=np.uint32)
+    severed[:, :3] = masks[:, None]
+    retained = ((1 << n) - 1) ^ severed[:, :3]
+    factors = np.full((3, len(masks)), 0.5)
+    values = _kernels.MechanismFactors(factors, 0.125, 0.125, sizes)
+
+    expected = []
+    for mask in masks.tolist():
+        cut = [size for i, size in enumerate(sizes) if mask & (1 << i)]
+        expected.append(math.fsum(3 * cut.count(k) * math.log2(k) for k in set(sizes)))
+    actual = _system_mip.maximum_possible_phi(severed, sizes)
+    np.testing.assert_array_equal(actual, expected)
+    np.testing.assert_array_equal(values.maximum_possible_phi(retained), expected)
+
+    # Reduced costs accumulate weights in source order.
+    inside = np.zeros(len(masks))
+    for unit, size in enumerate(sizes):
+        inside[(masks & (1 << unit)) != 0] += math.log2(size)
+    total = math.fsum(map(math.log2, sizes))
+    np.testing.assert_array_equal(values.source_weights(), total - inside)
+
+
+def test_single_mechanism_table_skips_subset_enumeration():
+    # There is only the complete cut, even for a purview whose subsets
+    # cannot be indexed by a machine integer.
+    table = _mechanism_mip.joint_partition_table(1, 65)
+    assert len(table) == 1
+    assert table.partition(0) == (((0,), ()), ((), tuple(range(65))))
+    assert table.inv_binary_max_phi[0] == 1.0 / 65
 
 
 def _search(direction, n_mechanism, n_purview, seed):
@@ -511,6 +585,7 @@ def test_search_enumerates_pyphis_partitions_in_order(
 ):
     """With no threshold the search finds every partition PyPhi yields, once,
     and orders them as PyPhi does."""
+    monkeypatch.setattr(_separable_mip, "_BATCH_ROWS", 2)
     monkeypatch.setattr(_separable_mip, "MAX_COLLECTED", 10**6)
     table = _mechanism_mip.joint_partition_table(n_mechanism, n_purview)
     reference = [table.partition(row) for row in range(len(table))]
@@ -520,6 +595,277 @@ def test_search_enumerates_pyphis_partitions_in_order(
     shared = table.mechanism_of if direction == Direction.EFFECT else table.purview_of
     assert np.array_equal(found.shared, shared)
     assert _separable_mip.last_partition(n_mechanism, n_purview) == reference[-1]
+    values = search.values
+    if _few_targets_mip.supports(direction, values.n_sources, values.n_targets):
+        subset = _few_targets_mip.candidates(values, direction, 1e9)
+        assert subset is not None
+        assert list(subset.partitions) == reference
+        assert np.array_equal(subset.shared, shared)
+
+
+def test_fixed_size_partition_key_matches_knuth():
+    from pyphi.partition import _k_partition_key
+    from pyphi.partition import k_partitions
+
+    for n in range(1, 9):
+        for k in range(1, n + 1):
+            previous = ()
+            for parts in k_partitions(range(n), k):
+                key = _k_partition_key(tuple(map(tuple, parts)), n)
+                assert previous < key
+                previous = key
+
+
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+def test_ordering_skips_target_partition_tables(direction, monkeypatch):
+    from pyphi import partition
+
+    def unexpected_enumeration(*args, **kwargs):
+        pytest.fail("Ordering a candidate must not enumerate target partitions")
+
+    sizes = (3, 10) if direction == Direction.EFFECT else (10, 3)
+    search = _search(direction, *sizes, SEED)
+    monkeypatch.setattr(_separable_mip, "_set_partitions", unexpected_enumeration)
+    monkeypatch.setattr(partition, "_visit", unexpected_enumeration)
+    slots = (1, 2, 3) + (0,) * 7
+    row = search.sources.blocks.index(((0,), (1,), (2,)))
+    _, parts = search._locate(row, slots)
+    assert parts[:3] == (((0,), (0,)), ((1,), (1,)), ((2,), (2,)))
+    remainder = tuple(range(3, 10))
+    if direction == Direction.EFFECT:
+        assert parts[3:] == (((), remainder),)
+    else:
+        assert parts[3:] == ((remainder, ()), ((), ()))
+    assert len(_separable_mip.last_partition(*sizes)) == min(sizes[0], sizes[1] + 1) + 1
+
+
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+def test_ten_unit_search_keeps_the_exact_margin(monkeypatch, direction):
+    """Noisy parity with a stronger self-connection at each unit."""
+    from pyphi.formalism import queries
+
+    def no_scalar(*args, **kwargs):
+        pytest.fail("The ten-unit pair must stay in the exact search.")
+
+    monkeypatch.setattr(queries, "_find_mip_single_state", no_scalar)
+    n = 10
+    units = tuple(range(n))
+    states = np.arange(2**n)[:, None] >> np.arange(n) & 1
+    parity = states.sum(axis=1, keepdims=True) % 2
+    off = 0.875 * 0.25**states * 0.5**parity
+    with IIT_4_CONFIG, config.override(parallel=False, precision=13):
+        system = System(Substrate(1 - off), (0,) * n)
+        mip = system.find_mip(direction, units, units)
+        assert not _mechanism_mip._may_search(direction, n + 1, n + 1)
+
+    # With a proper subset of inputs the OFF factor retains 3/4 of its
+    # intact value if the self-link survives, at most (3/4)**2 otherwise.
+    # Losing a self-link thus adds at least one more log loss for at most
+    # one more cut. A whole source block in the cause direction requires
+    # at least one orphan, each losing log2(32/15) for ten cuts.
+    # Singletons keeping their own links win. Merging two is next.
+    selectivity = 0.875**n
+    if direction == Direction.CAUSE:
+        selectivity /= off.prod(axis=1).sum()
+    phi = selectivity * n * np.log2(4 / 3)
+    k = n * (n - 1)
+    assert tuple(mip.specified_state.state) == (0,) * n
+    assert len(mip.partition_ties) == 1
+    assert mip.partition.num_connections_cut() == k
+    assert mip.phi == pytest.approx(phi, abs=1e-13)
+    assert mip.partition_margin == pytest.approx(phi / (k - 2) - phi / k, abs=1e-14)
+
+
+@pytest.mark.parametrize(
+    ("direction", "s", "t"),
+    [
+        (d, s, t)
+        for d in Direction.both()
+        for s, t in [(2, 11), (2, 16), (11, 2), (16, 2)]
+    ]
+    + [(Direction.EFFECT, 16, 1)],
+)
+def test_asymmetric_exact_search_preserves_winner_and_margin(
+    direction, s, t, monkeypatch
+):
+    from pyphi.formalism import queries
+
+    def no_scalar(*args, **kwargs):
+        pytest.fail("The asymmetric search fell back to exhaustive enumeration")
+
+    monkeypatch.setattr(queries, "_find_mip_single_state", no_scalar)
+    n = max(s, t)
+    sources, targets = tuple(range(s)), tuple(range(t))
+    if s > 2:
+        monkeypatch.setattr(_separable_mip, "_set_partitions", no_scalar)
+    # Only the last input is weak for one target. Otherwise same-parity
+    # links are strong. At all OFF, a cut multiplies the probability by
+    # 7/8 per weak link, 5/8 per strong one.
+    responses = []
+    for target in targets:
+        off = np.array(0.875)
+        for source in sources:
+            weak = source == s - 1 if t == 1 else source % 2 != target % 2
+            off = np.multiply.outer(off, [1.0, 0.75 if weak else 0.25])
+        responses.append(off)
+    shape = (2,) * s + (1,) * (n - s) + (2,)
+    factors = [np.stack((p, 1 - p), axis=-1).reshape(shape) for p in responses]
+    factors.extend(np.full((1,) * n + (2,), 0.5) for _ in range(n - t))
+    cm = np.zeros((n, n), dtype=int)
+    cm[:s, :t] = 1
+    cause = direction == Direction.CAUSE
+    mechanism, purview = (targets, sources) if cause else (sources, targets)
+    with IIT_4_CONFIG, config.override(parallel=False, precision=13):
+        unsupported = (3, n) if cause else (n, 3)
+        assert not _mechanism_mip._may_search(direction, *unsupported)
+        assert not _mechanism_mip._may_search(direction, 17, 2)
+        assert not _mechanism_mip._may_search(direction, 2, 17)
+        sub = Substrate.from_factored(FactoredTPM(factors=factors), cm=cm)
+        system = System(sub, (0,) * n)
+        mip = system.find_mip(direction, mechanism, purview)
+        winner = (system.mic if cause else system.mie)(mechanism, purviews=[purview])
+
+    # Cutting only weak links wins. Cutting one extra strong link dilutes
+    # its penalty over k + 1 links, closer than swapping one link.
+    k = 1 if t == 1 else n
+    selectivity = 0.875**t
+    if cause:
+        selectivity /= np.prod(responses, axis=0).sum()
+    phi = selectivity * k * np.log2(8 / 7)
+    margin = selectivity * np.log2(7 / 5) / (k + 1)
+    assert tuple(mip.specified_state.state) == (0,) * len(purview)
+    assert len(mip.partition_ties) == 1
+    assert mip.partition.num_connections_cut() == k
+    assert mip.phi == pytest.approx(phi, abs=1e-13)
+    assert mip.normalized_phi == pytest.approx(phi / k, abs=1e-14)
+    assert mip.partition_margin == pytest.approx(margin, abs=1e-14)
+    assert winner.partition == mip.partition
+    assert winner.phi == mip.phi
+
+
+@pytest.mark.parametrize("targets", [2, 4])
+def test_shortcircuit_at_complete_cut_needs_no_search(targets, monkeypatch):
+    def unexpected_search(*args, **kwargs):
+        pytest.fail("The complete cut already stops the sweep")
+
+    # All rows tie. The first is the same in both search methods.
+    factors = np.full((targets, 1 << 10), 0.5)
+    probability = 0.5**targets
+    values = _kernels.MechanismFactors(factors, probability, probability, None)
+    monkeypatch.setattr(_few_targets_mip, "candidates", unexpected_search)
+    monkeypatch.setattr(_separable_mip, "_set_partitions", unexpected_search)
+    with IIT_4_CONFIG:
+        result = _mechanism_mip._searched(values, Direction.EFFECT, 10, targets, True)
+    assert result is not None
+    shared, signed, partition, complete, _, _ = result
+    np.testing.assert_array_equal(shared, np.zeros((1, targets), dtype=int))
+    np.testing.assert_array_equal(signed, [0.0])
+    assert partition(0) == ((tuple(range(10)), ()), ((), tuple(range(targets))))
+    assert not complete
+
+
+def test_single_cause_receiver_can_only_take_the_complete_cut():
+    # OFF probabilities 3/4, 1/2, 1/2, 1/4. Both singleton blocks
+    # beat the empty slot, but neither splits the mechanism.
+    factors = np.array([[0.5, 0.625, 0.625, 0.75]])
+    values = _kernels.MechanismFactors(factors, 0.375, 0.75, None)
+    search = _separable_mip.Search(values, Direction.CAUSE, 1, 2, 1e-13)
+    with IIT_4_CONFIG:
+        assert search.minimum_ratio() == search.complete_ratio
+        found = search.candidates(shortcircuit=False)
+    assert found is not None
+    np.testing.assert_array_equal(found.shared, [[0]])
+
+
+def test_cause_rival_can_change_which_receiver_loses_the_best_block():
+    # OFF columns (48,16,44,12) and (49,15,45,11) in units of 1/64.
+    # Both receivers prefer source 0. The two cheapest legal cuts keep
+    # it at opposite receivers. Each cuts three links, selectivity 1/2.
+    factors = np.array([[30, 46, 32, 48], [30, 47, 32, 49]]) / 64
+    values = _kernels.MechanismFactors(factors, 0.5, 48 * 49 / 64**2, None)
+    search = _separable_mip.Search(values, Direction.CAUSE, 2, 2, 1e-13)
+    with IIT_4_CONFIG:
+        found = search.candidates(shortcircuit=False)
+        step = search._next_step_hint(search.floor)
+        rivals = search.beyond()
+    assert found is not None and rivals is not None
+    np.testing.assert_array_equal(found.shared, [[0, 1]])
+    assert 0 < step / 2 <= np.log2(47 / 46) / 6
+    assert [1, 0] in rivals.shared.tolist()
+
+
+def test_tied_detour_changes_the_shared_mask(monkeypatch):
+    """Swapping equal keys must still take one receiver off the common block."""
+    # Masks 14 and 16 tie at reduced cost zero but cut different numbers
+    # of links. A legal assignment uses both. Keeping 14 twice yields zero.
+    factors = np.full((2, 32), 5 / 32)
+    factors[:, [14, 16, 31]] = [0.5, 0.25, 0.5]
+    values = _kernels.MechanismFactors(factors, 0.5, 0.25, None)
+    search = _separable_mip.Search(values, Direction.CAUSE, 2, 5, 1e-13)
+    masks = np.array([[0, 1, 14, 16]])
+
+    def reverse_ties(a, axis):
+        # A permissible ordering with mask 16 first and argmin's mask 14 second.
+        return a.shape[axis] - 1 - np.flip(a, axis).argsort(axis=axis, kind="stable")
+
+    with IIT_4_CONFIG, monkeypatch.context() as patch:
+        patch.setattr(np, "argsort", reverse_ties)
+        ratio, _ = search._dinkelbach_step(masks, 0.25, np.arange(2))
+    assert ratio == 0.5 / 6
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+def test_tied_cause_detour_cannot_prune_the_winning_purview(preset):
+    # Averaging out unit 9 restores the same column for both receivers.
+    # At one search step the two receivers are indifferent between
+    # masks 224 and 256. Taking 224 twice gives an illegal cutoff.
+    x = np.arange(512)
+    a, b, c = (x & 31) != 0, (x & 224) != 0, (x & 256) != 0
+    base = np.select(
+        [x == 0, b & c, a, b],
+        [0.5, 0.5195702585808119, 0.5000169222522188, 0.5673508572891564],
+        default=0.53142560498733,
+    )
+    tpm = np.tile(base[:, None], (2, 10))
+    bias = 2 - 2 * (((x >> 5) & 1) + ((x >> 6) & 1))
+    tpm[:512, 1] = 1 - (0.496 + bias / 65536)
+    tpm[512:, 1] = 2 * base - tpm[:512, 1]
+    purviews = ((5, 9), (6, 9), tuple(range(9)))
+    with config.override(**getattr(presets, preset), parallel=False, precision=13):
+        system = System(Substrate(tpm), (0,) * 10)
+        winner = system.mic((0, 1), purviews=purviews)
+    # Of 3**9 legal assignments, only (224, 256) and its reverse minimize.
+    assert winner.purview == purviews[2]
+    assert len(winner.purview_ties) == 1
+    assert tuple(winner.specified_state.state) == (0,) * 9
+    assert winner.partition.num_connections_cut() == 14
+    assert winner.phi == pytest.approx(1.386856558045867e-5, abs=1e-13)
+    assert winner.purview_margin == pytest.approx(2.61761087859493e-6, abs=1e-13)
+
+
+def test_complete_cut_uses_only_one_source_partition(monkeypatch):
+    # Noisy parity loses exactly the same amount at every proper subset
+    # of inputs. The complete cut wins on its denominator. Every source
+    # partition admits the all-empty assignment. Only one is legal.
+    n = 6
+    factors = np.full((n, 1 << n), 0.5)
+    factors[:, -1] = 0.75
+    values = _kernels.MechanismFactors(factors, 0.75**n, 0.75**n, None)
+    search = _separable_mip.Search(values, Direction.EFFECT, n, n, 1e-13)
+    gather = search._terms
+
+    def bounded(costs, masks):
+        assert len(masks) <= 17
+        return gather(costs, masks)
+
+    monkeypatch.setattr(_separable_mip, "_BATCH_ROWS", 17)
+    monkeypatch.setattr(search, "_terms", bounded)
+    visits = Spy(monkeypatch, search, "_descend")
+    with IIT_4_CONFIG:
+        found = search.candidates(shortcircuit=False)
+    assert found is not None and found.complete
+    np.testing.assert_array_equal(found.shared, np.zeros((1, n), dtype=int))
+    assert visits.calls == 1
 
 
 def test_search_gives_up_rather_than_gather_too_many(monkeypatch):
@@ -527,6 +873,157 @@ def test_search_gives_up_rather_than_gather_too_many(monkeypatch):
     search = _search(Direction.EFFECT, 3, 3, SEED)
     with pytest.raises(_separable_mip.TooManyPartitions):
         search.collect(0.0, 1e9)
+
+
+def _crowded(monkeypatch):
+    """Trigger the overflow path on a small pair that can be checked exhaustively."""
+    monkeypatch.setattr(_mechanism_mip, "SEARCH_ABOVE_PARTITIONS", 0)
+    monkeypatch.setattr(_mechanism_mip, "MAX_TABULATED_PARTITIONS", 0)
+
+    def overflow(*args, **kwargs):
+        raise _separable_mip.TooManyPartitions
+
+    monkeypatch.setattr(_separable_mip.Search, "candidates", overflow)
+    monkeypatch.setattr(_few_targets_mip, "candidates", overflow)
+    return Spy(monkeypatch, _mechanism_sweep, "repeated_scores")
+
+
+@pytest.mark.parametrize("shortcircuit", [False, True])
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+def test_crowded_sweep_matches_scalar(monkeypatch, direction, shortcircuit):
+    replay = _crowded(monkeypatch)
+    pair = direction, (0, 1, 2), (0, 1, 2)
+    with IIT_4_CONFIG, config.override(shortcircuit_sia=shortcircuit, parallel=False):
+        with _kernels.disabled():
+            reference = build("binary").find_mip(*pair)
+        actual = build("binary").find_mip(*pair)
+    assert replay.calls == 1 and not replay.declined
+    assert mip_summary(actual) == mip_summary(reference)
+    if direction == Direction.CAUSE:
+        assert (actual.partition_margin is None) == shortcircuit
+    else:
+        assert actual.partition_margin > 0
+
+
+@pytest.mark.parametrize(
+    ("name", "strategy"),
+    [("mixed_233", ["NORMALIZED_PHI", "NEGATIVE_PHI"]), ("binary", ["NORMALIZED_PHI"])],
+)
+def test_crowded_sweep_respects_scope(monkeypatch, name, strategy):
+    replay = _crowded(monkeypatch)
+    pair = Direction.EFFECT, (0, 2), (0, 1, 2)
+    with IIT_4_CONFIG, config.override(mip_tie_resolution=strategy, parallel=False):
+        with _kernels.disabled():
+            reference = build(name).find_mip(*pair)
+        actual = build(name).find_mip(*pair)
+    assert not replay.calls
+    assert mip_summary(actual) == mip_summary(reference)
+
+
+@pytest.mark.parametrize(
+    ("limit", "cap"), [("_MAX_SIDE", 2), ("_MAX_PROBABILITIES", 1), ("_MAX_TIES", 0)]
+)
+def test_crowded_sweep_declines_at_its_limits(monkeypatch, limit, cap):
+    replay = _crowded(monkeypatch)
+    monkeypatch.setattr(_mechanism_sweep, limit, cap)
+    pair = Direction.EFFECT, (0, 1, 2), (0, 1, 2)
+    with IIT_4_CONFIG, config.override(parallel=False):
+        with _kernels.disabled():
+            reference = build("binary").find_mip(*pair)
+        actual = build("binary").find_mip(*pair)
+    assert replay.calls == replay.declined == 1
+    assert mip_summary(actual) == mip_summary(reference)
+
+
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+@pytest.mark.parametrize("swap", [True, False])
+def test_crowded_sweep_stops_on_last_or_penultimate_cut(monkeypatch, direction, swap):
+    # Noisy cross-COPY reaches zero on the last row, self-COPY one row earlier.
+    x = np.arange(8)
+    columns = (2, 1, 0) if swap else (0, 1, 2)
+    on = np.stack([(x >> i) & 1 for i in columns], axis=1)
+    sub = Substrate(0.125 + 0.75 * on)
+    pair = direction, (0, 2), (2,)
+    replay = _crowded(monkeypatch)
+    with IIT_4_CONFIG, config.override(shortcircuit_sia=True, parallel=False):
+        with _kernels.disabled():
+            ref = System(sub, (1, 0, 1), subset=(0, 2)).find_mip(*pair)
+        got = System(sub, (1, 0, 1), subset=(0, 2)).find_mip(*pair)
+    assert replay.calls == 1 and not replay.declined
+    assert mip_summary(got) == mip_summary(ref)
+    assert tuple(got.specified_state.state) == (1,)
+    if swap:
+        assert got.partition_margin > 0
+    else:
+        assert got.partition_margin is None
+
+
+def test_crowded_sweep_uses_the_direct_purview_selectivity(monkeypatch):
+    # The marginal of the union rounds differently from the direct repertoire.
+    # Keep the scalar fallback's specification, selectivity and margins.
+    on = (
+        np.array(
+            [
+                [7, 9, 8, 5],
+                [9, 9, 9, 1],
+                [5, 6, 3, 4],
+                [6, 8, 6, 2],
+                [7, 8, 2, 5],
+                [4, 9, 1, 5],
+                [9, 4, 2, 8],
+                [9, 9, 9, 4],
+                [7, 9, 6, 9],
+                [6, 2, 5, 6],
+                [3, 7, 4, 9],
+                [2, 6, 1, 2],
+                [5, 5, 5, 5],
+                [8, 5, 4, 9],
+                [8, 4, 2, 3],
+                [2, 5, 6, 6],
+            ]
+        )
+        / 10
+    )
+    sub = Substrate(on)
+
+    def analyze():
+        system = System(sub, (1, 0, 1, 0), subset=(0, 2, 3))
+        return system.find_mice(
+            Direction.EFFECT, (0, 2), purviews=[(0, 3), (2, 3), (0, 2, 3)]
+        )
+
+    replay = _crowded(monkeypatch)
+    with IIT_4_CONFIG, config.override(parallel=False, precision=13):
+        with _kernels.disabled():
+            ref = analyze()
+        got = analyze()
+    assert replay.calls and not replay.declined
+    assert got.purview == ref.purview == (2, 3)
+    assert got.selectivity == ref.selectivity
+    assert mip_summary(got) == mip_summary(ref)
+    assert got.purview_margin == ref.purview_margin
+
+
+def test_crowded_sweep_handles_a_real_overflow(monkeypatch):
+    # The detector gives all 245,523 cuts the same normalized effect.
+    # The complete cut is the unique largest raw loss.
+    from pyphi.formalism import queries
+
+    on = np.ones((64, 6))
+    on[0] = 0.25
+    m, z = tuple(range(6)), tuple(range(5))
+    replay = Spy(monkeypatch, _mechanism_sweep, "repeated_scores")
+
+    def no_scalar(*args, **kwargs):
+        pytest.fail("The 6 by 5 detector must fit the repeated-score sweep.")
+
+    monkeypatch.setattr(queries, "_find_mip_single_state", no_scalar)
+    with IIT_4_CONFIG, config.override(parallel=False):
+        mip = System(Substrate(on), (0,) * 6).effect_mip(m, z)
+    assert replay.calls == 1 and not replay.declined
+    assert mip.partition.num_connections_cut() == 30
+    assert len(mip.partition_ties) == 1 and mip.partition_margin == 0
+    assert mip.phi == 30 * 0.75**5
 
 
 # ---- the search for large pairs against the table ----
@@ -568,6 +1065,7 @@ def test_search_matches_the_table_on_small_pairs(shortcircuit, monkeypatch):
 
 @pytest.mark.parametrize("shortcircuit", [True, False])
 def test_search_matches_the_table_on_mixed_alphabets(shortcircuit, monkeypatch):
+    monkeypatch.setattr(_separable_mip, "_BATCH_ROWS", 2)
     system = build("mixed_233")
     _assert_search_matches_table(system, list(pairs(system)), monkeypatch, shortcircuit)
 
@@ -762,7 +1260,7 @@ def test_streamed_search_gives_up_rather_than_keep_too_many(monkeypatch):
 
 @pytest.mark.parametrize("n_units", [2, 3, 4, 5])
 def test_dp_canonical_order_matches_pyphi_enumeration(n_units):
-    """The O(n^2) set-partition order key and last-partition check match PyPhi."""
+    """The linear set-partition order key and last-partition check match PyPhi."""
     table = _system_mip.partition_table(n_units)
     last_row = len(table) - 1
     prev_key = None
@@ -911,6 +1409,241 @@ def test_dp_search_matches_on_larger_systems(n_units, shortcircuit, monkeypatch)
         dp_result = sia_summary(System(substrate, state).sia())
     assert spy.calls == 1 and spy.declined == 0
     assert dp_result == tabulated
+
+
+def _noisy_maximizer_substrate(n_units: int, *, perturb: float = 0.0) -> Substrate:
+    """Noisy complement-permutation family that crowds normalized MIP ties."""
+    g = float(bounds.intrinsic_information_upper_bound(n_units).value)
+    a = 2.0 ** (-g / n_units)
+    full = (1 << n_units) - 1
+    images = [0, *(full ^ x for x in range(1, full)), full]
+    targets = np.array(
+        [[(img >> j) & 1 for j in range(n_units)] for img in images], dtype=bool
+    )
+    accuracies = np.full(n_units, a, dtype=np.float64)
+    accuracies[0] += perturb
+    tpm = np.where(targets, accuracies[None, :], 1.0 - accuracies[None, :])
+    return Substrate(tpm)
+
+
+@pytest.mark.parametrize("n_units", [5, 6])
+@pytest.mark.parametrize(("preset", "shortcircuit", "total"), SIA_VARIANTS)
+def test_dp_search_matches_noisy_maximizer(
+    n_units, preset, shortcircuit, total, monkeypatch
+):
+    """Feasible runner-up bracketing matches tabulation across all SIA variants."""
+    substrate = _noisy_maximizer_substrate(n_units)
+    state = (0,) * n_units
+    settings = _settings(preset, shortcircuit, system_partition_include_total=total)
+    with config.override(**settings):
+        tabulated = sia_summary(System(substrate, state).sia())
+        monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+        spy = Spy(monkeypatch, _system_dp, "search_rows")
+        dp_result = sia_summary(System(substrate, state).sia())
+    assert spy.calls == 1
+    assert spy.declined == 0
+    assert dp_result == tabulated
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+@pytest.mark.parametrize("total", [False, True])
+def test_dp_search_matches_perturbed_noisy_maximizer(preset, total, monkeypatch):
+    """A slightly perturbed maximizer where the feasible hint exceeds the true
+    runner-up still matches tabulation exactly."""
+    substrate = _noisy_maximizer_substrate(5, perturb=2.0**-34)
+    state = (0,) * 5
+    settings = _settings(preset, False, system_partition_include_total=total)
+    with config.override(**settings):
+        tabulated = sia_summary(System(substrate, state).sia())
+        monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+        spy = Spy(monkeypatch, _system_dp, "search_rows")
+        dp_result = sia_summary(System(substrate, state).sia())
+    assert spy.calls == 1
+    assert spy.declined == 0
+    assert dp_result == tabulated
+
+
+def test_dp_search_adaptive_budget_growth(monkeypatch):
+    """Adaptive collection doubles up to hard_limit, declines above it, and
+    validates explicit limits."""
+    substrate = _noisy_maximizer_substrate(5)
+    state = (0,) * 5
+    original_search = _system_dp.Search
+    with config.override(**_settings("iit4_2026", False)):
+        tabulated = sia_summary(System(substrate, state).sia())
+        monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+
+        # Validate negative and inconsistent explicit limits directly.
+        sys_obj = System(substrate, state)
+        sia_ref = sys_obj.sia()
+        specified = {
+            Direction.CAUSE: sia_ref.cause.specified_state.state,
+            Direction.EFFECT: sia_ref.effect.specified_state.state,
+        }
+        evaluator = _system_mip._Evaluator(sys_obj, specified)
+        with pytest.raises(ValueError, match="non-negative"):
+            original_search(evaluator, 5, 1e-13, max_collected=-1)
+        with pytest.raises(ValueError, match="non-negative"):
+            original_search(evaluator, 5, 1e-13, hard_limit=-1)
+        with pytest.raises(ValueError, match="hard_limit must be >= max_collected"):
+            original_search(evaluator, 5, 1e-13, max_collected=64, hard_limit=32)
+
+        # 31 normalized winners + 20 second-tier cuts = 51 rows: soft=32 grows
+        # to hard=64 and succeeds inside DP.
+        monkeypatch.setattr(
+            _system_dp,
+            "Search",
+            lambda ev, n, tol: original_search(
+                ev, n, tol, max_collected=32, hard_limit=64
+            ),
+        )
+        grow_spy = Spy(monkeypatch, _system_dp, "search_rows")
+        grown = sia_summary(System(substrate, state).sia())
+        assert grow_spy.calls == 1
+        assert grow_spy.declined == 0
+        assert grown == tabulated
+
+        # With hard_limit=40 < 51 (with soft=32, soft=None, or soft=0), DP
+        # cleanly declines to streamed sweep without stalling on 0 doubling.
+        for kwargs in (
+            {"max_collected": 32, "hard_limit": 40},
+            {"hard_limit": 40},
+            {"max_collected": 0, "hard_limit": 40},
+        ):
+            monkeypatch.setattr(
+                _system_dp,
+                "Search",
+                lambda ev, n, tol, _kw=kwargs: original_search(ev, n, tol, **_kw),
+            )
+            decline_spy = Spy(monkeypatch, _system_dp, "search_rows")
+            stream_spy = Spy(monkeypatch, _system_mip, "_streamed_rows")
+            declined = sia_summary(System(substrate, state).sia())
+            assert decline_spy.calls == 1
+            assert decline_spy.declined == 1
+            assert stream_spy.calls == 1
+            assert declined == tabulated
+
+
+def test_dp_packed_candidates_roundtrip():
+    """Packed candidates preserve severed masks, order keys, and decoded blocks."""
+    for n_units in (4, 6):
+        full = (1 << n_units) - 1
+        raw_cands = [
+            _system_dp._make_candidate([1, full ^ 1], (), 0, n_units),
+            _system_dp._make_candidate(
+                [1], [(full ^ 1, _system_dp._EFFECT)], full ^ 1, n_units
+            ),
+            _system_dp._make_candidate([1 << i for i in range(n_units)], (), 0, n_units),
+            _system_dp._make_candidate(
+                [1],
+                [(2, _system_dp._EFFECT), (full ^ 3, _system_dp._BOTH)],
+                full ^ 1,
+                n_units,
+            ),
+        ]
+        seen = {
+            c.severed.tobytes(): bytes(c.order_key[0]) + bytes(c.order_key[1])
+            for c in raw_cands
+        }
+        packed = _system_dp._PackedCandidates(seen, n_units)
+        expected = sorted(raw_cands, key=lambda c: c.order_key)
+        assert len(packed) == len(expected)
+        for idx, want in enumerate(expected):
+            got = packed[idx]
+            assert np.array_equal(got.severed, want.severed)
+            assert got.blocks == want.blocks
+            assert got.order_key == want.order_key
+            assert _system_dp._decode_blocks(packed.keys[idx], n_units) == want.blocks
+
+
+@pytest.mark.parametrize("n", [3, 4, 5, 6])
+@pytest.mark.parametrize("total", [False, True])
+def test_receiver_cuts_match_filtered_table(n, total):
+    """Compare every mask, block and score in ordinary partition order."""
+    state = (0,) * n
+    settings = _settings("iit4_2026", False, system_partition_include_total=total)
+    with config.override(**settings):
+        system = System(_noisy_maximizer_substrate(n), state)
+        evaluator = _system_mip._Evaluator(system, {Direction.EFFECT: state})
+        table = _system_mip._tabulated_rows(evaluator, n)
+        rows = _system_dp._receiver_cut_rows(evaluator, n, total)
+    incoming = (2**n - 1) ^ (1 << np.arange(n, dtype=np.uint32))
+    whole = ((table.severed == 0) | (table.severed == incoming)).all(axis=1)
+    spared = np.bitwise_count(incoming ^ table.severed).sum(axis=1) == 1
+    keep = whole | spared
+    if total:
+        keep[0] = True
+    np.testing.assert_array_equal(rows.severed, table.severed[keep])
+    np.testing.assert_array_equal(rows.signed_phi, table.signed_phi[keep])
+    for i, j in enumerate(np.flatnonzero(keep)):
+        assert rows.blocks(i) == table.blocks(int(j))
+
+
+def test_receiver_cuts_decline_when_one_direction_has_a_cheaper_partial_cut():
+    """All probes tie, but a cut outside both families beats them."""
+    n = 5
+    state = (0,) * n
+    with config.override(**_settings("iit4_2026", False)):
+        system = System(_noisy_maximizer_substrate(n), state)
+        states = {Direction.CAUSE: state, Direction.EFFECT: state}
+        evaluator = _system_mip._Evaluator(system, states)
+        search = _system_dp.Search(evaluator, n, 1e-13)
+        rows = _system_dp._try_receiver_cuts(search, False, False)
+        assert rows is not None
+        # Give receiver 0 its intact factor when losing only input 1.
+        # This mask occurs in neither the probes nor the direct table.
+        p, q, factors = evaluator._directions[1]
+        altered = factors.copy()
+        altered[0, 2] = altered[0, 0]
+        evaluator._directions[1] = p, q, altered
+        table = _system_mip._tabulated_rows(evaluator, n)
+
+        def minimum(result):
+            scores = evaluator.signed_normalized_phi(result.signed_phi, result.severed)
+            return scores.min()
+
+        assert minimum(table) < minimum(rows)
+        search = _system_dp.Search(evaluator, n, 1e-13)
+        assert _system_dp._try_receiver_cuts(search, False, False) is None
+        assert minimum(_system_dp.search_rows(evaluator, n)) == minimum(table)
+
+
+@pytest.mark.parametrize("n", [9, 14])
+def test_dp_search_completes_crowded_noisy_maximizer(n, monkeypatch):
+    """At 14 units the 16,565 relevant rows exceed the DP collection cap."""
+    import math
+
+    def unexpected_search(*args, **kwargs):
+        pytest.fail("Receiver cuts suffice for every winner and runner-up")
+
+    monkeypatch.setattr(_system_dp.Search, "minimum_ratio", unexpected_search)
+    monkeypatch.setattr(_system_mip, "_streamed_rows", unexpected_search)
+    monkeypatch.setattr(iit4, "_find_mip_for_fixed_state", unexpected_search)
+    substrate = _noisy_maximizer_substrate(n)
+    state = (0,) * n
+    spy = Spy(monkeypatch, _system_dp, "search_rows")
+    with config.override(**_settings("iit4_2026", False)):
+        sia = System(substrate, state).sia()
+    assert spy.calls == 1
+    assert spy.declined == 0
+    assert len(sia.ties) == 1
+    assert sia.partition_margin == 0.0
+    assert len(sia.partition.removed_edges()) == n * (n - 1)
+    assert sia.runner_up is not None
+    severed = set(sia.partition.removed_edges())
+    assert severed - set(sia.runner_up.partition.removed_edges()) == {(0, 1)}
+    g = float(bounds.intrinsic_information_upper_bound(n).value)
+    a = 2.0 ** (-g / n)
+    p = a**n
+    # Single-spared-edge second tier: N=n-1 units lose N inputs, 1 loses N-1.
+    other = n - 1
+    loss_full = p * math.log2(a / (1.0 - a + (2.0 * a - 1.0) * 2.0 ** (-other)))
+    loss_spared = p * math.log2(a / (1.0 - a + (2.0 * a - 1.0) * 2.0 ** (-(other - 1))))
+    expected_runner = (other * loss_full + loss_spared) / (n * other - 1)
+    assert float(sia.runner_up.normalized_phi) == pytest.approx(
+        expected_runner, rel=0.0, abs=1e-13
+    )
+    assert float(sia.phi) == pytest.approx(g, abs=1e-12)
 
 
 def test_part_directions_chunked_matches_product(monkeypatch):
@@ -1241,6 +1974,7 @@ def test_reading_equivalence_restores_exact_joint_optimum():
 
 def test_incremental_greedy_congruence_matches_analytical(monkeypatch):
     """Incremental greedy congruence matches full AnalyticalRelations scoring."""
+    from pyphi.models import _composition
     from pyphi.models import distinctions
     from pyphi.models.distinctions import ResolvedDistinctions
     from pyphi.models.distinctions import _congruent_reading_options
@@ -1251,6 +1985,7 @@ def test_incremental_greedy_congruence_matches_analytical(monkeypatch):
 
     # Force the fallback on a ring with several distinct score inputs.
     monkeypatch.setattr(distinctions, "_JOINT_READING_BOUND", 1)
+    monkeypatch.setattr(_composition, "_MAX_NODES", 0)
     sys = System(majority_ring_substrate(4, beta=0.3), (0,) * 4)
 
     with config.override(**_settings("iit4_2026", True)):
@@ -1373,35 +2108,174 @@ def test_separable_search_cutoff_is_sound(name):
 
 
 @pytest.mark.parametrize("name", ["binary4", "mixed_233", "binary_with_background"])
-def test_full_union_effect_marginalization_matches_direct(name):
-    """Marginalizing union effect repertoires matches direct per-purview calls."""
+def test_shared_effect_factors_match_direct_repertoires(name):
+    """State selection needs both repertoires in direct arithmetic order."""
     from pyphi.core import repertoire_algebra as ra
 
     system = build(name)
-    all_sizes = _kernels.factor_tables(system).alphabet_sizes
     all_purviews = tuple(powerset(system.node_indices, nonempty=True))
-    for mechanism in powerset(system.node_indices, nonempty=True):
-        union = _mechanism_mip._full_union_effect_repertoires(
-            system, mechanism, all_purviews, all_sizes
-        )
-        assert union is not None
-        union_z, full_eff, full_ue = union
+    for mechanism in all_purviews:
+        pair = _effect_purviews.by_purview(system, mechanism, all_purviews)
         for purview in all_purviews:
-            excl = tuple(u for u in union_z if u not in purview)
-            eff = full_eff.sum(axis=excl, keepdims=True) if excl else full_eff
-            ue = full_ue.sum(axis=excl, keepdims=True) if excl else full_ue
-            np.testing.assert_allclose(
-                eff,
-                ra.effect_repertoire(system, mechanism, purview),
-                rtol=0.0,
-                atol=1e-14,
+            rep, ue = pair(purview)
+            assert not rep.flags.writeable and not ue.flags.writeable
+            np.testing.assert_array_equal(
+                rep, ra.effect_repertoire(system, mechanism, purview)
             )
-            np.testing.assert_allclose(
+            np.testing.assert_array_equal(
                 ue,
                 ra.unconstrained_forward_effect_repertoire(system, mechanism, purview),
-                rtol=0.0,
-                atol=1e-14,
             )
+
+
+@pytest.mark.parametrize("limit", [256, 432])
+def test_dense_binary_effect_product_in_slices(monkeypatch, limit):
+    """Fix two or one output coordinates of a 16 × 81 entry product."""
+    from pyphi.core import repertoire_algebra as ra
+
+    units = tuple(range(4))
+    system = System(random_substrate(SEED, (2,) * 4), (1, 0, 1, 0))
+    purviews = tuple(powerset(units, nonempty=True))
+    monkeypatch.setattr(_effect_purviews, "_MAX_PRODUCT_ENTRIES", limit)
+    padded = Spy(monkeypatch, _effect_purviews, "_padded")
+    pair = _effect_purviews.by_purview(system, units, purviews)
+    assert padded.calls == 1 and not padded.declined
+    for p in purviews:
+        _, ue = pair(p)
+        ref = ra.unconstrained_forward_effect_repertoire(system, units, p)
+        assert not ue.flags.writeable
+        np.testing.assert_array_equal(ue, ref)
+
+
+def _three_targets(*, partial):
+    # Input 0 feeds every target. Inputs 1 and 2 are private unless 1 also
+    # feeds target 2, in which case the shared inputs depend on the purview.
+    cm = np.array([[1, 1, 1], [1, 0, int(partial)], [0, 1, 0]])
+    x = (np.arange(8)[:, None] >> np.arange(3)) & 1
+    return System(Substrate(0.1 + (x @ cm) * 0.2, cm=cm), (1, 0, 1))
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_effect_factor_scope_and_budget(monkeypatch, partial):
+    from pyphi.core import repertoire_algebra as ra
+
+    units = (0, 1, 2)
+    purviews = tuple(powerset(units, nonempty=True))
+    system = _three_targets(partial=partial)
+    # The padded table has 2 × 3³ entries. Binary alignment uses 2⁶.
+    cap = 64 if partial else 54
+    padded = Spy(monkeypatch, _effect_purviews, "_padded")
+    aligned = Spy(monkeypatch, _effect_purviews, "_aligned_binary")
+    factors = Spy(monkeypatch, ra, "_marginalized_effect_factor")
+    monkeypatch.setattr(_effect_purviews, "_MAX_PRODUCT_ENTRIES", cap - 1)
+    fallback = _effect_purviews.by_purview(system, units, purviews)
+    assert padded.declined == aligned.declined == 1
+    assert not factors.calls
+
+    monkeypatch.setattr(_effect_purviews, "_MAX_PRODUCT_ENTRIES", cap)
+    pair = _effect_purviews.by_purview(system, units, purviews)
+    assert padded.calls == 2 and padded.declined == 1 + int(partial)
+    assert aligned.calls == 1 + int(partial) and aligned.declined == 1
+    for p in purviews:
+        rep, ue = pair(p)
+        ref, uref = fallback(p)
+        np.testing.assert_array_equal(rep, ref)
+        np.testing.assert_array_equal(ue, uref)
+        np.testing.assert_array_equal(
+            ue, ra.unconstrained_forward_effect_repertoire(system, units, p)
+        )
+
+
+@pytest.mark.parametrize("size", [63, 64])
+def test_effect_tie_at_compact_boundary(size):
+    # One shared parent and two targets. The compact and full-rank paths
+    # must both keep the unique second singleton at precision 13.
+    probabilities = (0.49994, 0.4999400000001)
+    factors = [np.array([[1 - p, p], [1.0, 0.0]]) for p in probabilities]
+    factors.extend(np.array([0.5, 0.5]) for _ in range(size - 2))
+    sub = Substrate.from_factors(factors, parents=[(0,), (0,)] + [()] * (size - 2))
+    with IIT_4_CONFIG, config.override(precision=13, parallel=False):
+        system = System(sub, (0,) * size, subset=(0, 1))
+        effect = system.mie((0,), purviews=[(0,), (1,)])
+    assert tuple(t.purview for t in effect.purview_ties) == ((1,),)
+    assert effect.selectivity == probabilities[1]
+    assert effect.purview_margin == probabilities[1] - probabilities[0]
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+@pytest.mark.parametrize(
+    ("a", "b", "low", "precision", "expected", "big_phi"),
+    [
+        (0.4972, 0.49720000000199993, 0.0, 12, ((0,), (1,)), 1.0083243331593592),
+        (0.49988, 0.49988000000020005, 0.0, 13, ((1,),), 0.5004161179312404),
+        (0.42000000000000004, 0.420000000000203, 0.07, 13, None, None),
+    ],
+)
+def test_effect_purview_boundary_preserves_composition(
+    preset, a, b, low, precision, expected, big_phi
+):
+    # Summing out a second target can add or remove a purview tie.
+    # The effect of unit 0 then changes a self-relation.
+    from pyphi import analyze
+
+    sub = Substrate(np.array([[low, low], [a, b], [low, low], [0.5, 0.5]]))
+    state = (1, 1)
+
+    def run():
+        effect = System(sub, state).mie((0,))
+        result = analyze(sub, state)
+        return (
+            tuple(t.purview for t in effect.purview_ties),
+            effect.purview_margin,
+            tuple(
+                (d.mechanism, d.cause.purview, d.effect.purview)
+                for d in result.distinctions
+            ),
+            result.phi,
+            result.ces.sum_phi_relations,
+            result.big_phi,
+        )
+
+    with config.override(
+        **getattr(presets, preset),
+        precision=precision,
+        parallel=False,
+        relation_computation="ANALYTICAL",
+    ):
+        with _kernels.disabled():
+            ref = run()
+        actual = run()
+    assert len(ref[2]) == 3
+    # The first two cases have exactly log2(2) for each singleton.
+    # In the third, the last bit of log2 can vary between platforms.
+    if expected is not None:
+        assert ref[0] == expected
+        assert ref[-1] == pytest.approx(big_phi, abs=1e-13, rel=0)
+    assert actual == ref
+
+
+@pytest.mark.parametrize("b", [0.10000000000010074, 0.10000000000010076])
+def test_unconstrained_effect_boundary_preserves_state_ties(b):
+    # Even with direct selectivity, marginalizing the unconstrained
+    # repertoire alone can reverse which states tie.
+    sub = Substrate(np.array([[0.1, b, 0.4], [0.01, 0.01, 0.4]] * 4))
+
+    def effect():
+        return System(sub, (0, 0, 0)).mie((0,), purviews=[(0, 1), (0, 2)])
+
+    with IIT_4_CONFIG, config.override(precision=13, parallel=False):
+        with _kernels.disabled():
+            ref = effect()
+        got = effect()
+    assert ref.purview == got.purview == (0, 1)
+    assert tuple(t.specified_state.state for t in got.state_ties) == tuple(
+        t.specified_state.state for t in ref.state_ties
+    )
+    assert got.phi == ref.phi
+    np.testing.assert_array_equal(
+        got.specified_state.unconstrained_repertoire,
+        ref.specified_state.unconstrained_repertoire,
+    )
 
 
 # ---- provenance is captured for the selected partitions only ----

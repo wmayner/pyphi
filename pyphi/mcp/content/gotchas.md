@@ -45,12 +45,14 @@ the networks a newcomer reaches for first. IIT resolves them by appealing to
 the subsequent postulates: tied system states are compared on φₛ and then on
 the structure integrated information Φ; a distinction's tied readings are
 filtered to those congruent with the system's cause–effect state. PyPhi
-maximizes Φ over the remaining choices when the distinct combinations fit
-the search budget. A warning and `summary.reading_selection="greedy"` indicate
-that the selected combination may fall short of the maximum. If candidate
-systems or system states still tie in Φ, the system does not qualify as a
-complex, unless the tied cause–effect structures are identical from the
-intrinsic perspective (Albantakis et al. 2023, S1 Text). PyPhi's tie-resolution
+can certify the joint choice even above 4,096 distinct combinations.
+`summary.reading_selection="exact"` records that success. A warning and
+`summary.reading_selection="greedy"` indicate that the selected combination
+may fall short of the maximum. If overlapping candidate systems tie at the top of an exclusion round in φₛ
+and then Φ, none of those tied systems qualifies as a complex. If tied
+specified cause–effect states of a single system still tie in Φ, the system
+does not qualify as a complex unless their tied cause–effect structures are
+identical from the intrinsic perspective (Albantakis et al. 2023, S1 Text). PyPhi's tie-resolution
 settings pick one reading so that the computation can proceed. If a small
 example gives a surprising or unstable result, suspect a tie. In realistic
 systems with graded connection strengths and some indeterminism, ties are less
@@ -139,7 +141,8 @@ requests unless `confirm_large=True`. Past these exact ceilings, opt into
 (18u dense / 64–200u low-treewidth sparse). Its upper bound applies to
 the minimum partition score before the cap at the reported specified state.
 For partial structures, use `scope=pyphi.CESScope.up_to_order(k)` and check
-`ces.big_phi_is_lower_bound` before claiming a bound. See
+`ces.big_phi_is_lower_bound` before claiming a bound. A structure built
+from precomputed distinctions keeps their scope for reporting only. See
 `get_iit_reference("performance")`.
 
 ## 11. Actual causation answers a different question

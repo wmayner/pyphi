@@ -185,7 +185,7 @@ def _compute_distinctions(
         from pyphi.campaign.scope import enumerate_scoped_mechanisms
         from pyphi.campaign.scope import resolve_scope
 
-        resolved_scope = resolve_scope(scope, system.node_labels)
+        scope = resolve_scope(scope, system.node_labels)
         if any(
             arg is not None
             for arg in (mechanisms, purviews, cause_purviews, effect_purviews)
@@ -196,13 +196,13 @@ def _compute_distinctions(
             )
         mechanisms = enumerate_scoped_mechanisms(
             system,
-            resolved_scope,
+            scope,
             directions=directions,
             only_positive_phi=only_positive_phi,
         )
         total = len(mechanisms)
-        if not resolved_scope.purviews_unconstrained:
-            purview_scope = resolved_scope
+        if not scope.purviews_unconstrained:
+            purview_scope = scope
     elif mechanisms is None:
         mechanisms = list(utils.powerset(system.node_indices, nonempty=True))
         total = len(mechanisms)
@@ -261,7 +261,7 @@ def _compute_distinctions(
     # ``UnresolvedDistinctions``. Callers in IIT 4.0 phi_structure
     # immediately call ``resolve_congruence``; IIT 3.0 callers route
     # through ``ces_distance`` which accepts the base ``Distinctions``.
-    return UnresolvedDistinctions(concepts)
+    return UnresolvedDistinctions(concepts, scope=scope)
 
 
 def ces(

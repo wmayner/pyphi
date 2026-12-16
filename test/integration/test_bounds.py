@@ -283,7 +283,7 @@ class TestSumPhiDistinctions:
     def test_bound_iii_certificate(self):
         bound = bounds.sum_phi_distinctions_upper_bound(4, bound="III")
         assert not bound.certified
-        assert any("conjecture" in a for a in bound.assumptions)
+        assert any("can exceed this profile" in a for a in bound.assumptions)
         assert bound.citation == "Sec 2.1.3"
 
     @pytest.mark.parametrize("n", range(2, 9))
@@ -336,6 +336,120 @@ def _table3_bound_ii_nonself(n):
         group = math.comb(n - 1, k - 1)
         total += k * (2**exponent - 2 ** (exponent - group) - group)
     return n * total
+
+
+class TestByOrder:
+    """Use explicit random walks and subsets as an independent reference."""
+
+    @pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6, 9, 10, 11])
+    def test_order_means_and_subset_weights(self, n):
+        means = []
+        for k in range(1, n + 1):
+            free = n - k + 1
+            walks = itertools.product((-1, 1), repeat=free)
+            distance = sum(abs(sum(walk)) for walk in walks)
+            mean = Fraction(n * k * distance, free * 2**free)
+            means.extend([mean] * math.comb(n, k))
+
+        distinctions = sum(means)
+        relations = distinctions + _weighted_sorted_sum(means)
+        if n <= 4:
+            assert relations == distinctions + _naive_subset_min_sum(means)
+
+        with config.override(**presets.iit4_2026):
+            for compute, exact in (
+                (bounds.sum_phi_distinctions_upper_bound, distinctions),
+                (bounds.sum_phi_relations_upper_bound, relations),
+                (bounds.big_phi_upper_bound, distinctions + relations),
+            ):
+                bound = compute(n, "BY_ORDER")
+                assert bound.certified
+                assert exact <= bound.value <= math.ceil(exact)
+                assert math.nextafter(float(bound), -math.inf) < exact <= float(bound)
+                if n > 1:
+                    assert bound.value < compute(n, "I").value
+
+    @pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6, 9, 10, 11])
+    def test_joint_effect_ceilings(self, n):
+        # Enclose 1/e by adjacent alternating sums, independently of the
+        # reciprocal used in the implementation. Apply the minimum per order.
+        low = sum(Fraction((-1) ** j, math.factorial(j)) for j in range(30))
+        high = low + Fraction(1, math.factorial(30))
+        lower = upper = Fraction()
+        levels = []
+        for k in range(1, n + 1):
+            count = math.comb(n, k)
+            free = n - k + 1
+            h = free // 2
+            walk = Fraction(n * k * math.comb(2 * h, h), 4**h)
+            level = Fraction(n * k, free)
+            lower += count * min(walk, level + k * low)
+            upper += count * min(walk, level + k * high)
+            levels.extend([level] * count)
+
+        total = sum(levels)
+        relations = total + _weighted_sorted_sum(levels)
+        with config.override(**presets.iit4_2026):
+            for compute, lo, hi in (
+                (bounds.sum_phi_distinctions_upper_bound, lower, upper),
+                (bounds.sum_phi_relations_upper_bound, relations, relations),
+                (bounds.big_phi_upper_bound, total + relations, total + relations),
+            ):
+                bound = compute(n, "JOINT")
+                assert bound.certified
+                assert hi <= bound.value <= math.ceil(lo)
+                assert math.nextafter(float(bound), -math.inf) < lo <= float(bound)
+                by_order = compute(n, "BY_ORDER").value
+                if n >= 3:
+                    assert bound.value < by_order
+                else:
+                    assert bound.value == by_order
+
+    def test_joint_large_distinction_sum(self, monkeypatch):
+        def unexpected_relations(*args, **kwargs):
+            pytest.fail("The relation count at 77 units is too large to construct")
+
+        monkeypatch.setattr(bounds, "_order_relations", unexpected_relations)
+        with config.override(**presets.iit4_2023):
+            value = bounds.sum_phi_distinctions_upper_bound(77, "JOINT").value
+        # The degree-24 rational bound crosses one more integer than 1/e here.
+        assert isinstance(value, int)
+        assert value == 13_776_217_234_427_802_071_112_319
+
+    def test_report_includes_order_ceilings(self):
+        with config.override(**presets.iit4_2023):
+            report = bounds.report(n=np.int64(4))
+        assert report["sum_phi_distinctions:BY_ORDER"].value == 70
+        assert report["sum_phi_relations:BY_ORDER"].value == 54_340
+        assert report["big_phi:BY_ORDER"].value == 54_410
+        assert report["sum_phi_distinctions:JOINT"].value == pytest.approx(
+            60 + 16 / math.e
+        )
+        assert report["sum_phi_relations:JOINT"].value == 36_292
+        assert report["big_phi:JOINT"].value == 36_352
+
+    @pytest.mark.parametrize(
+        "setting",
+        [
+            {"iit.mechanism_partition_scheme": "JOINT_BIPARTITION"},
+            {"distinction_phi_normalization": "NONE"},
+            {"mip_search": "UPPER_BOUND"},
+            {"mip_tie_resolution": ("NEGATIVE_PHI",)},
+        ],
+    )
+    @pytest.mark.parametrize("profile", ["BY_ORDER", "JOINT"])
+    def test_requires_normalized_effect_minimum(self, setting, profile):
+        with config.override(**presets.iit4_2026), config.override(setting):
+            for compute in (
+                bounds.sum_phi_distinctions_upper_bound,
+                bounds.sum_phi_relations_upper_bound,
+                bounds.big_phi_upper_bound,
+            ):
+                with pytest.raises(ValueError, match=profile):
+                    compute(3, profile)
+            report = bounds.report(n=3)
+            assert report["big_phi:I"].certified
+            assert not any(key.endswith(f":{profile}") for key in report)
 
 
 class TestGroupedSubsetMinSum:
@@ -592,6 +706,10 @@ def _assert_certified_bounds_hold(system):
         )
     assert sum_phi_r <= float(bounds.sum_phi_relations_upper_bound(n, "I")) + TOL
     assert sum_phi_d + sum_phi_r <= float(bounds.big_phi_upper_bound(n, "I")) + TOL
+    for profile in ("BY_ORDER", "JOINT"):
+        assert sum_phi_d <= bounds.sum_phi_distinctions_upper_bound(n, profile).value
+        assert sum_phi_r <= bounds.sum_phi_relations_upper_bound(n, profile).value
+        assert sum_phi_d + sum_phi_r <= bounds.big_phi_upper_bound(n, profile).value
     # Eq 6 + Eq 16.
     assert (
         sum_phi_d + sum_phi_r
@@ -815,11 +933,9 @@ class TestMeasuredBoundProperty:
 
 
 class TestConjectureProbes:
-    """Non-gating probes of the conditional/conjectured bounds.
+    """Record when sampled systems exceed the conditional profiles.
 
-    A genuine violation of Bound III on a real system would be a finding
-    about the conjecture (its generality is an open question in the
-    paper), not a test bug: report it, do not fail.
+    Neither scenario is used for pruning. Report deviations for analysis.
     """
 
     @staticmethod
@@ -1032,6 +1148,33 @@ class TestIntrinsicInformationCeiling:
             assert bounds.intrinsic_information_upper_bound(n).value < float(
                 bounds.system_phi_upper_bound(n)
             )
+
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    def test_noisy_permutation_attains_the_2026_ceiling(self, preset):
+        # Every output matches its target with probability a. This permutation
+        # makes 000 the unique most likely predecessor and successor of 000.
+        images = [0, 6, 5, 4, 3, 2, 1, 7]
+        targets = np.array([[(x >> i) & 1 for i in range(3)] for x in images])
+        a = 2 ** (-1 / 3)
+        substrate = Substrate(np.where(targets, a, 1 - a))
+        state = (0, 0, 0)
+        with config.override(**preset, progress_bars=False):
+            sia = substrate.sia(state)
+            ceiling = bounds.intrinsic_information_upper_bound(3)
+        assert sia.system_state.cause.state == sia.system_state.effect.state == state
+        assert len(sia.partition.removed_edges()) == 6
+        # Each disconnected output matches on one of four inputs before noise.
+        raw = 1.5 * math.log2(a / (1 - a + (2 * a - 1) / 4))
+        assert float(sia.partition_score) == pytest.approx(raw / 6, abs=1e-13)
+        if preset is presets.iit4_2026:
+            assert sia.intrinsic_information is not None
+            assert float(sia.intrinsic_information) == pytest.approx(1, abs=1e-13)
+            assert float(sia.phi) == pytest.approx(1, abs=1e-13)
+            assert ceiling.certified and ceiling.value >= 1
+            assert float(sia.phi) <= ceiling.value
+        else:
+            assert float(sia.phi) == pytest.approx(raw, abs=1e-13)
+        assert float(sia.normalized_phi) == pytest.approx(float(sia.phi) / 6, abs=1e-13)
 
     def test_report_includes_the_ceiling(self):
         result = bounds.report(n=3)

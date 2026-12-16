@@ -756,22 +756,28 @@ def _register_distinctions() -> None:
     from pyphi.models.distinctions import UnresolvedDistinctions
 
     def encoder(struct_cls):
-        return lambda d: struct_cls(concepts=tuple(to_schema(c) for c in d))
+        return lambda d: struct_cls(
+            concepts=tuple(to_schema(c) for c in d), scope=_enc_optional(d.scope)
+        )
 
     def decoder(domain_cls):
-        return lambda s: domain_cls(tuple(from_schema(c) for c in s.concepts))
+        return lambda s: domain_cls(
+            (from_schema(c) for c in s.concepts), scope=_dec_optional(s.scope)
+        )
 
     _ENCODERS[Distinctions] = encoder(schema.DistinctionsSchema)
     _ENCODERS[UnresolvedDistinctions] = encoder(schema.UnresolvedDistinctionsSchema)
     _ENCODERS[ResolvedDistinctions] = lambda d: schema.ResolvedDistinctionsSchema(
         concepts=tuple(to_schema(c) for c in d),
         resolution_method=d.resolution_method,
+        scope=_enc_optional(d.scope),
     )
     _DECODERS[schema.DistinctionsSchema] = decoder(Distinctions)
     _DECODERS[schema.UnresolvedDistinctionsSchema] = decoder(UnresolvedDistinctions)
     _DECODERS[schema.ResolvedDistinctionsSchema] = lambda s: ResolvedDistinctions(
         (from_schema(c) for c in s.concepts),
         resolution_method=s.resolution_method,
+        scope=_dec_optional(s.scope),
     )
 
 
@@ -1230,18 +1236,50 @@ def _decode_relations_ref(
 def _encode_ces(ces: Any, struct_cls: Any) -> Any:
     table = list(ces.distinctions)
     by_id = {id(d): i for i, d in enumerate(table)}
+    # Always put the scope on the CES so older readers still label a
+    # partial result. A reading method from precomputed input cannot
+    # certify the receiving system. Store it separately so older readers
+    # see an unknown method and withhold the certificate too.
+    distinctions = to_schema(ces.distinctions)
+    scope = distinctions.scope or _enc_optional(ces.scope)
+    precomputed = None
+    if ces._scope_inherited:
+        precomputed = schema.PrecomputedReadingsSchema(distinctions.resolution_method)
+        distinctions = msgspec.structs.replace(distinctions, resolution_method=None)
+    if distinctions.scope is not None:
+        distinctions = msgspec.structs.replace(distinctions, scope=None)
     return struct_cls(
         sia=to_schema(ces.sia),
-        distinctions=to_schema(ces.distinctions),
+        distinctions=distinctions,
         relations=_encode_relations_ref(ces.relations, table, by_id),
         config=_enc_config(ces.config),
         provenance=_enc_optional(ces.provenance),
-        scope=_enc_optional(getattr(ces, "scope", None)),
+        scope=scope,
+        precomputed=precomputed,
     )
 
 
 def _decode_ces(struct: Any, domain_cls: Any) -> Any:
-    distinctions = from_schema(struct.distinctions)
+    bag = struct.distinctions
+    if struct.precomputed is not None:
+        if struct.scope is None or not isinstance(
+            bag, schema.ResolvedDistinctionsSchema
+        ):
+            raise ValueError(
+                "precomputed readings require scoped, resolved distinctions"
+            )
+        if bag.resolution_method is not None:
+            raise ValueError("ambiguous reading method for precomputed distinctions")
+        bag = msgspec.structs.replace(
+            bag, resolution_method=struct.precomputed.resolution_method
+        )
+    if struct.scope is not None:
+        if bag.scope is not None and bag.scope != struct.scope:
+            raise ValueError(
+                "the structure and its distinctions have conflicting scopes"
+            )
+        bag = msgspec.structs.replace(bag, scope=struct.scope)
+    distinctions = from_schema(bag)
     table = list(distinctions)
     relations = _decode_relations_ref(struct.relations, table, distinctions)
     return domain_cls(
@@ -1250,7 +1288,7 @@ def _decode_ces(struct: Any, domain_cls: Any) -> Any:
         relations=relations,
         config=_dec_config(struct.config),
         provenance=_dec_optional(struct.provenance),
-        scope=_dec_optional(struct.scope),
+        scope=distinctions.scope if struct.precomputed is None else None,
     )
 
 

@@ -807,9 +807,14 @@ def test_a_system_built_without_state_validation_is_not_rechecked():
     """validate_system_states=False at construction opts the System out of
     the check, whether or not the override is still active at compute time."""
     import pyphi
-    from pyphi import examples
 
-    substrate = examples.marshall_2023_fig1_substrate()
+    # B, C, D, A XOR B. Here AC=00 is unreachable at fixed BD=01.
+    substrate = Substrate(
+        np.array(
+            [(b, c, d, a ^ b) for d, c, b, a in np.ndindex(2, 2, 2, 2)],
+            dtype=float,
+        )
+    )
     state = (0, 0, 0, 1)
     with config.override(validate_system_states=False):
         system = System(substrate, state, subset=(0, 2))

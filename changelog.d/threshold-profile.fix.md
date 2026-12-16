@@ -1,0 +1,1 @@
+The Bound III construction profile preserves small positive losses near probability one and favors the largest raw loss on equal normalized scores. Its description clarifies the limits of the profile.

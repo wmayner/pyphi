@@ -405,8 +405,8 @@ def _result_summary(
     if ces is not None:
         add_float("sum_phi_distinctions", ces, "sum_phi_distinctions")
         summary["num_distinctions"] = len(ces.distinctions)
-        if ces.distinctions.resolution_method == "greedy":
-            summary["reading_selection"] = "greedy"
+        if ces.distinctions.resolution_method in ("greedy", "exact"):
+            summary["reading_selection"] = ces.distinctions.resolution_method
         if ces.scope is not None:
             summary["scope"] = ces.scope.summary()
             summary["certified_lower_bound"] = ces.big_phi_is_lower_bound
@@ -497,11 +497,14 @@ def _distinctions_summary(
             "sum_phi_distinctions_upper_bound": total,
             "note": note,
         }
-    return {
+    summary = {
         "congruence": "resolved",
         "num_distinctions": count,
         "sum_phi_distinctions": total,
     }
+    if getattr(distinctions, "resolution_method", None) in ("greedy", "exact"):
+        summary["reading_selection"] = distinctions.resolution_method
+    return summary
 
 
 @mcp.tool()

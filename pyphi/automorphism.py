@@ -53,9 +53,9 @@ def _relabel_joint(arr: np.ndarray, perm: tuple[int, ...]) -> np.ndarray:
 def _candidate_perms(substrate: Substrate) -> tuple[tuple[int, ...], ...]:
     """Node permutations preserving connectivity and alphabet sizes.
 
-    These are the only permutations that can be substrate automorphisms or
-    isomorphisms; pruning here also avoids comparing arrays of mismatched
-    shape (a permutation across differing alphabets reshapes the TPM).
+    Every automorphism preserves these positions. A relabeling to another
+    substrate can move them, so canonicalization uses the least prefix
+    of the serialization over all relabelings.
     """
     cm = np.asarray(substrate.cm)
     alphabet = substrate.tpm.alphabet_sizes
@@ -121,13 +121,29 @@ def _canonical(
     """
     best_key = None
     achievers: list[tuple[int, ...]] = []
-    for perm in _candidate_perms(substrate):
+    cm = np.asarray(substrate.cm)
+    sizes = substrate.tpm.alphabet_sizes
+    alphabet = tuple(sorted(sizes))
+    # Minimize alphabet and connectivity first. A bijection between two
+    # substrates need not preserve the original positions of either.
+    least = None
+    candidates = []
+    for perm in permutations(range(len(sizes))):
+        if any(sizes[src] != alphabet[dst] for dst, src in enumerate(perm)):
+            continue
+        prefix = cm[np.ix_(perm, perm)].tobytes()
+        if least is None or prefix < least:
+            least = prefix
+            candidates = [perm]
+        elif prefix == least:
+            candidates.append(perm)
+    for perm in candidates:
         key = _serialization(substrate, perm, precision)
         if best_key is None or key < best_key:
             best_key, achievers = key, [perm]
         elif key == best_key:
             achievers.append(perm)
-    # The identity permutation is always a candidate, so the loop always runs.
+    # At least one permutation attains the least prefix.
     assert best_key is not None
     return best_key, tuple(achievers)
 

@@ -189,7 +189,7 @@ def test_scope_report_written_and_certified(tmp_path):
     # Mechanism (0, 2) has no effect purview and therefore no effect tasks.
     assert not report.missing_groups
     assert report.mechanisms_computed == 4
-    assert result.scope == scope
+    assert result.scope == result.distinctions.scope == scope
     assert report.resolved_distinctions == len(result.distinctions)
     assert report.sum_phi_r_observed == float(result.relations.sum_phi())
     assert report.sum_phi_r_lower == float(result.relations.sum_phi())
@@ -209,6 +209,7 @@ def test_scope_report_written_and_certified(tmp_path):
     report = scope_report(directory)
     assert report.missing_groups
     assert partial.scope is not None
+    assert partial.distinctions.scope == partial.scope
     assert partial.scope.mechanisms.explicit is not None
     assert report.sum_phi_r_lower is None
 

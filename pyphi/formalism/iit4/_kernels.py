@@ -579,6 +579,56 @@ def integrated_information(
     )
 
 
+def binary_source_weights(n: int) -> NDArray[np.float64]:
+    """Count the sources outside each mask, in increasing mask order."""
+    masks = np.arange(1 << n, dtype=np.uint32)
+    return np.bitwise_count(masks)[::-1].astype(np.float64)
+
+
+def subset_weights(alphabet_sizes: Sequence[int]) -> NDArray[np.float64]:
+    """Sum log alphabet sizes for every subset in source order.
+
+    Appending one source doubles the table. Each new entry adds its
+    weight to an existing entry, so the total work is linear in the
+    number of subsets.
+    """
+    weights = np.empty(1 << len(alphabet_sizes), dtype=np.float64)
+    weights[0] = 0.0
+    for unit, size in enumerate(alphabet_sizes):
+        bit = 1 << unit
+        weights[bit : 2 * bit] = weights[:bit] + math.log2(size)
+    return weights
+
+
+def mixed_cut_weights(
+    masks: NDArray[np.integer], alphabet_sizes: Sequence[int], *, retained: bool
+) -> NDArray[np.float64]:
+    """Sum severed weights by alphabet size, using retained or severed masks.
+
+    Count each group before multiplying by its weight. Summing groups
+    in order of alphabet size reproduces the scalar partition methods.
+    """
+    sizes = sorted(set(alphabet_sizes))
+    counts = np.empty((len(masks), len(sizes)), dtype=np.int64)
+    for column, size in enumerate(sizes):
+        mask = sum(1 << u for u, k in enumerate(alphabet_sizes) if k == size)
+        total = np.bitwise_count(masks & mask).sum(axis=1, dtype=np.int64)
+        if retained:
+            total = mask.bit_count() * masks.shape[1] - total
+        counts[:, column] = total
+    patterns, inverse = np.unique(counts, axis=0, return_inverse=True)
+    logs = [math.log2(size) for size in sizes]
+    maxima = np.array(
+        [
+            math.fsum(
+                int(count) * weight for weight, count in zip(logs, pattern, strict=True)
+            )
+            for pattern in patterns
+        ]
+    )
+    return maxima[inverse.ravel()]
+
+
 @dataclass(frozen=True)
 class MechanismFactors:
     """What determines φ over every partition of one mechanism and purview.
@@ -674,12 +724,10 @@ class MechanismFactors:
         size. Entry ``a`` is the weight a target contributes to the maximum
         possible φ when the sources in ``a`` share its part.
         """
-        n_sources = self.n_sources
-        sizes = self.source_sizes or (2,) * n_sources
-        inside = np.zeros(2**n_sources)
-        for source, size in enumerate(sizes):
-            inside += ((np.arange(2**n_sources) >> source) & 1) * math.log2(size)
-        return math.fsum(math.log2(size) for size in sizes) - inside
+        if self.source_sizes is None:
+            return binary_source_weights(self.n_sources)
+        inside = subset_weights(self.source_sizes)
+        return math.fsum(math.log2(size) for size in self.source_sizes) - inside
 
     def maximum_possible_phi(self, shared: NDArray[np.integer]) -> NDArray[np.float64]:
         """Return the maximum possible φ over each partition.
@@ -705,33 +753,10 @@ class MechanismFactors:
         exactly: connections are counted per alphabet size and the terms are
         added in order of alphabet size with :func:`math.fsum`.
         """
-        from ._system_mip import _bit_counts
-
-        n_sources = self.n_sources
-        n_targets = shared.shape[1]
-        bit_counts = _bit_counts(n_sources).astype(np.int64, copy=False)
         if self.source_sizes is None:
-            intact = bit_counts[shared].sum(axis=1)
-            return (n_targets * n_sources - intact).astype(float)
-        sizes = sorted(set(self.source_sizes))
-        counts = np.empty((len(shared), len(sizes)), dtype=np.int64)
-        for column, size in enumerate(sizes):
-            members = [u for u, k in enumerate(self.source_sizes) if k == size]
-            mask = sum(1 << u for u in members)
-            counts[:, column] = len(members) * n_targets - bit_counts[shared & mask].sum(
-                axis=1
-            )
-        patterns, inverse = np.unique(counts, axis=0, return_inverse=True)
-        maxima = np.array(
-            [
-                math.fsum(
-                    int(count) * math.log2(size)
-                    for size, count in zip(sizes, pattern, strict=True)
-                )
-                for pattern in patterns
-            ]
-        )
-        return maxima[inverse.ravel()]
+            intact = np.bitwise_count(shared).sum(axis=1, dtype=np.int64)
+            return (shared.shape[1] * self.n_sources - intact).astype(float)
+        return mixed_cut_weights(shared, self.source_sizes, retained=True)
 
     def signed_normalized_phi(
         self, signed_phi: NDArray[np.float64], shared: NDArray[np.integer]
@@ -754,6 +779,20 @@ class MechanismFactors:
 
 
 # ---- selection among tabulated partitions ----
+
+
+@dataclass(frozen=True, eq=False)
+class Neighbors:
+    """Re-iterable view of margin candidates from the current search."""
+
+    rows: NDArray[np.intp]
+    partition: Callable[[int], Any]
+
+    def __len__(self) -> int:
+        return len(self.rows)
+
+    def __iter__(self) -> Iterator[Any]:
+        return (self.partition(int(row)) for row in self.rows)
 
 
 @dataclass(frozen=True)

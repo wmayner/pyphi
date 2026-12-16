@@ -4,6 +4,7 @@ import pytest
 
 from pyphi import examples
 from pyphi.conf import config
+from pyphi.conf import presets
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.ces import PhiFold
 from pyphi.models.ces import StructureView
@@ -29,6 +30,43 @@ def xor_ces_analytical(xor_ces):
         distinctions=xor_ces.distinctions,
         relations=AnalyticalRelations(xor_ces.distinctions),
     )
+
+
+@pytest.mark.parametrize("relations", ["ANALYTICAL", "CONCRETE"])
+@pytest.mark.parametrize(
+    "preset", [presets.iit4_2023, presets.iit4_2026], ids=["2023", "2026"]
+)
+def test_view_members_are_a_set_after_label_resolution(preset, relations):
+    with config.override(**preset, relation_computation=relations):
+        system = examples.xor_system()
+        ces = system.ces()
+        first, second = ces.distinctions[:2]
+        aliases = system.node_labels.indices2labels(first.mechanism)[::-1]
+        for select in (ces.fold, ces.induce):
+            expected = select([first, second])
+            actual = select(iter([first, second, first.mechanism, aliases, second]))
+            assert actual.distinctions == expected.distinctions
+            assert actual.relations.num_relations() == expected.relations.num_relations()
+            assert actual.big_phi == expected.big_phi
+            if isinstance(actual, PhiFold):
+                assert actual.big_phi_contribution == expected.big_phi_contribution
+
+
+def test_nested_fold_keeps_relations_to_other_distinctions():
+    from test.conftest import IIT_4_CONFIG
+
+    with IIT_4_CONFIG, config.override(relation_computation="ANALYTICAL"):
+        ces = examples.xor_system().ces()
+        outer = ces.fold(ces.distinctions[:2])
+        first = ces.distinctions[0]
+        nested = outer.fold([first])
+        direct = ces.fold([first])
+        assert nested.parent is outer
+        assert nested.relations.num_relations() == direct.relations.num_relations() > 0
+        assert nested.big_phi == direct.big_phi
+        assert nested.big_phi_contribution == direct.big_phi_contribution
+        with pytest.raises(ValueError, match="not in this"):
+            outer.fold([ces.distinctions[2]])
 
 
 def test_relation_closed_flags(xor_ces):

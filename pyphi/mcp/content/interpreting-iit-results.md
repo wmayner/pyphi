@@ -45,8 +45,10 @@ How to read an analysis result and explain it in plain language.
   a lower bound on full Φ at the same specified state. It requires exact
   mechanism MIPs, unrestricted purviews and readings whose contributions
   stay fixed when mechanisms are added. `Φ (scoped)` reports the measured
-  result without a bound. Greedy selection among tied readings is flagged
-  by `summary.reading_selection`. Under `mip_search="UPPER_BOUND"`,
+  result without a bound. For large families of tied readings,
+  `summary.reading_selection` records `"exact"` for a certified joint
+  choice or `"greedy"` for an approximation. This describes only the
+  choice of readings. Under `mip_search="UPPER_BOUND"`,
   `summary.partition_score` bounds the minimum normalized partition score
   before the intrinsic-information cap for the reported state. The cap can
   reverse the order of the normalized values, and `system_phi` can also be

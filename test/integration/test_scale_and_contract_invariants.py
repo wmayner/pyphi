@@ -46,36 +46,13 @@ from test.campaign.helpers import _run_all
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
 from test.example_substrates import noisy_copy_ring
+from test.golden.scale import one_step_tpms
+from test.golden.scale import pair_units
+from test.golden.scale import sparse_ring
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _sparse_ring(n: int, noise: float = 0.05) -> Substrate:
-    """Sparse N-unit directed noisy-copy ring (in-degree 2: self + predecessor)."""
-    factors = []
-    parents_list = []
-    p_hi = 1.0 - noise
-    p_lo = noise
-    for i in range(n):
-        pred = (i - 1) % n
-        parents = tuple(sorted((pred, i)))
-        parents_list.append(parents)
-        table = np.zeros((2, 2, 2), dtype=np.float64)
-        pred_axis = parents.index(pred)
-        for s0 in (0, 1):
-            for s1 in (0, 1):
-                bit = s0 if pred_axis == 0 else s1
-                p1 = p_hi if bit == 1 else p_lo
-                table[s0, s1, 0] = 1.0 - p1
-                table[s0, s1, 1] = p1
-        factors.append(table)
-    return Substrate.from_factors(
-        factors,
-        parents=parents_list,
-        node_labels=tuple(f"u{i}" for i in range(n)),
-    )
 
 
 def _asymmetric_3u_tpm() -> np.ndarray:
@@ -116,18 +93,9 @@ def _non_dyadic_large_substrate(n: int) -> Substrate:
 
 
 @pytest.mark.parametrize("n", [14, 16])
-def test_large_n_marginalizers_and_macro_stay_normalized(
-    n: int, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_large_n_marginalizers_and_macro_stay_normalized(n: int) -> None:
     """Core marginalizers and tau=1 macro TPMs stay well inside 1e-13 at N=14,16."""
 
-    # Fail before a regression can allocate a 32 GiB dense matrix at n = 16.
-    def forbid_dense_transition(*args, **kwargs):
-        pytest.fail("tau = 1 macro construction must bypass _full_transition_matrix")
-
-    monkeypatch.setattr(
-        "pyphi.macro.tpm._full_transition_matrix", forbid_dense_transition
-    )
     sub = _non_dyadic_large_substrate(n)
     state = (0,) * n
     with config.override(precision=13, progress_bars=False):
@@ -137,17 +105,14 @@ def test_large_n_marginalizers_and_macro_stay_normalized(
                 tpm.factor(0).sum(axis=-1), 1.0, rtol=0, atol=1e-14
             )
 
-        tc1, te1 = macro_tpms(sub, (micro_unit(0),), (state,))
+        tc1, te1 = one_step_tpms(sub, (micro_unit(0),), (state,))
         for tpm in (tc1, te1):
             np.testing.assert_allclose(
                 tpm.factor(0).sum(axis=-1), 1.0, rtol=0, atol=1e-14
             )
 
-        pairs = tuple(
-            MacroUnit((2 * i, 2 * i + 1), 1, coarse_grain(2, on_counts={2}))
-            for i in range(n // 2)
-        )
-        tcp, tep = macro_tpms(sub, pairs, (state,))
+        pairs = pair_units(n)
+        tcp, tep = one_step_tpms(sub, pairs, (state,))
         for tpm in (tcp, tep):
             for k in range(n // 2):
                 np.testing.assert_allclose(
@@ -175,7 +140,7 @@ def test_extreme_scale_dynamics_stays_finite() -> None:
 @pytest.mark.parametrize("n", [33, 63, 64, 100])
 def test_sparse_ring_boundary_sizes_across_32_and_63_unit_cliffs(n: int) -> None:
     """Sparse entry points behave cleanly across uint32 and 64-axis boundaries."""
-    sub = _sparse_ring(n)
+    sub = sparse_ring(n)
     state = (0,) * n
     scope1 = CESScope.up_to_order(1)
 
@@ -221,10 +186,10 @@ def test_subset_sia_past_63_units_matches_63_unit_ring() -> None:
     """Compact proper_cause_marginal past 63u gives the same phi as full-rank 63u."""
     with config.override(**pyphi.iit4_2026, parallel=False, progress_bars=False):
         res63 = pyphi.analyze(
-            _sparse_ring(63), (0,) * 63, subset=(0, 1, 2), compute="sia"
+            sparse_ring(63), (0,) * 63, subset=(0, 1, 2), compute="sia"
         )
         res64 = pyphi.analyze(
-            _sparse_ring(64), (0,) * 64, subset=(0, 1, 2), compute="sia"
+            sparse_ring(64), (0,) * 64, subset=(0, 1, 2), compute="sia"
         )
         assert res64.phi == pytest.approx(res63.phi, rel=0, abs=1e-13)
 
@@ -463,6 +428,7 @@ def test_zero_tolerance_bound_ordering_and_certificates(
         assert scoped_ces.distinctions.resolution_method in (
             "unique",
             "exhaustive",
+            "exact",
             "equivalent",
             "greedy",
             "none",
@@ -515,7 +481,7 @@ def test_certificate_flags_separate_positive_and_negative_cases(
 
 def test_estimate_analysis_covers_all_active_phases_and_modes() -> None:
     """Cost estimates reflect congruent specified-state search, scope, and solver."""
-    sub = _sparse_ring(10)
+    sub = sparse_ring(10)
     state = (0,) * 10
     scope1 = CESScope.up_to_order(1)
 

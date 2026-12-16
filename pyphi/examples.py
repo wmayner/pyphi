@@ -1964,40 +1964,26 @@ def mayner_2026_monad_substrate(p=0.744):
 def marshall_2023_fig1_substrate(variant="deterministic"):
     """The four-unit systems of Marshall et al. (2023), Fig 1.
 
-    Four all-to-all units with distinct deterministic functions
-    (``A' = B``, ``B' = C``, ``C' = D``, ``D' = A xor B``), a bijection on
-    the state space, so the system in any state specifies a unique cause
-    and effect with ``ii_c = ii_e = 4`` (Fig 1B). ``variant="noisy"``
-    makes ``D`` go to its specified state with probability 0.6 (Fig 1C;
-    ``ii_c = ii_e = 1.95``); ``variant="degenerate"`` gives ``D`` the same
-    function as ``A`` (Fig 1D; ``ii_c = 1.5``, ``ii_e = 3.0``).
+    The deterministic table is a bijection, so each state specifies a
+    unique cause and effect with ``ii_c = ii_e = 4`` (Fig 1B). The noisy
+    variant gives D its prescribed next state with probability 0.6
+    (Fig 1C). The degenerate variant gives D the same function as A
+    (Fig 1D).
     """
     if variant not in ("deterministic", "noisy", "degenerate"):
         raise ValueError(f"unknown variant {variant!r}")
     n = 4
-
-    def d_target(a, b, c, d):
-        if variant == "degenerate":
-            return b  # A's function
-        return a ^ b
-
-    functions = (
-        lambda a, b, c, d: b,
-        lambda a, b, c, d: c,
-        lambda a, b, c, d: d,
-        d_target,
-    )
+    # Figure 1A, translated to little-endian row and output indices.
+    images = np.array([0, 14, 13, 3, 9, 10, 12, 4, 7, 5, 15, 1, 11, 6, 8, 2])
     marginals = []
-    for i, f in enumerate(functions):
-        factor = np.zeros((2,) * n + (2,))
-        for state in np.ndindex(*(2,) * n):
-            target = f(*state)
-            if i == 3 and variant == "noisy":
-                factor[(*state, target)] = 0.6
-                factor[(*state, 1 - target)] = 0.4
-            else:
-                factor[(*state, target)] = 1.0
-        marginals.append(factor)
+    for i in range(n):
+        bit = 0 if i == 3 and variant == "degenerate" else i
+        on = ((images >> bit) & 1).astype(float)
+        if i == 3 and variant == "noisy":
+            on = (2 + on) / 5
+        marginals.append(
+            np.stack((1 - on, on), axis=1).reshape((2,) * n + (2,), order="F")
+        )
     return Substrate(
         marginals=marginals,
         state_space=((0, 1),) * n,

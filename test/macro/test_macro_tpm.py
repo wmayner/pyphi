@@ -3,11 +3,14 @@
 import numpy as np
 import pytest
 
+from pyphi import config
 from pyphi import exceptions
+from pyphi.conf import presets
 from pyphi.convert import state_by_node2state_by_state
 from pyphi.core.tpm.factored import FactoredTPM
+from pyphi.macro.system import MacroSystem
 from pyphi.macro.tpm import _background_weights_cause
-from pyphi.macro.tpm import _discounted_on_probabilities
+from pyphi.macro.tpm import _discounted_probabilities
 from pyphi.macro.tpm import _full_transition_matrix
 from pyphi.macro.tpm import _unit_final_state_proportions
 from pyphi.macro.tpm import macro_tpms
@@ -17,6 +20,10 @@ from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
 from pyphi.substrate import Substrate
 from pyphi.system import System
+from test.golden.scale import one_step_tpms
+from test.golden.scale import pair_ring_substrate
+from test.golden.scale import pair_units
+from test.macro.test_macro_sequence_distributions import _peak_bytes
 
 MIN_TPM = np.array(
     [
@@ -108,7 +115,7 @@ class TestDiscounting:
             MacroUnit((2, 3), 1, coarse_grain(2, on_counts={2})),
         )
         original = _flat_on_probabilities(substrate)
-        discounted = _discounted_on_probabilities(substrate.factored_tpm, units, 0)
+        discounted = _discounted_probabilities(substrate.factored_tpm, units, 0)
         # Eq 27: units 0 and 1 keep all connections
         assert np.array_equal(discounted[:, 0], original[:, 0])
         assert np.array_equal(discounted[:, 1], original[:, 1])
@@ -120,7 +127,7 @@ class TestDiscounting:
             MacroUnit((2, 3), 1, coarse_grain(2, on_counts={2})),
         )
         original = _flat_on_probabilities(substrate)
-        discounted = _discounted_on_probabilities(substrate.factored_tpm, units, 0)
+        discounted = _discounted_probabilities(substrate.factored_tpm, units, 0)
         # Eq 28: units 2 and 3 become the uniform-average marginal
         for i in (2, 3):
             assert np.allclose(discounted[:, i], original[:, i].mean())
@@ -129,7 +136,7 @@ class TestDiscounting:
         substrate = _asymmetric_substrate()
         units = (MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2})),)
         original = _flat_on_probabilities(substrate)
-        discounted = _discounted_on_probabilities(substrate.factored_tpm, units, 0)
+        discounted = _discounted_probabilities(substrate.factored_tpm, units, 0)
         for i in (2, 3):
             assert np.allclose(discounted[:, i], original[:, i].mean())
 
@@ -148,7 +155,7 @@ class TestDiscounting:
                 background_apportionment=(2,),
             ),
         )
-        discounted = _discounted_on_probabilities(substrate.factored_tpm, units, 0)
+        discounted = _discounted_probabilities(substrate.factored_tpm, units, 0)
         n = 4
         idx = np.arange(2**n)
         s0 = (idx >> 0) & 1
@@ -162,7 +169,7 @@ class TestDiscounting:
     def test_little_endian_row_order_pinned(self):
         substrate = _asymmetric_substrate()
         units = (MacroUnit((0, 1, 2, 3), 1, coarse_grain(4, on_counts={4})),)
-        discounted = _discounted_on_probabilities(substrate.factored_tpm, units, 0)
+        discounted = _discounted_probabilities(substrate.factored_tpm, units, 0)
         # row index 1 = state (1,0,0,0): unit 1's rule = 0.2 + 0.7*s[0]
         assert discounted[1, 1] == pytest.approx(0.9)
         # row index 2 = state (0,1,0,0): unit 0's rule = 0.1 + 0.5*s[1]
@@ -173,13 +180,13 @@ class TestTransitionMatrix:
     def test_rows_stochastic(self):
         substrate = _asymmetric_substrate()
         on = _flat_on_probabilities(substrate)
-        P = _full_transition_matrix(on)
+        P = _full_transition_matrix(on, 1.0 - on)
         assert np.allclose(P.sum(axis=1), 1.0)
 
     def test_hand_checked_entry(self):
         substrate = _asymmetric_substrate()
         on = _flat_on_probabilities(substrate)
-        P = _full_transition_matrix(on)
+        P = _full_transition_matrix(on, 1.0 - on)
         # From state (1,0,0,0) (row 1) to state (1,1,0,0) (column 3):
         # at s = (1,0,0,0): pA = 0.1, pB = 0.9, pC = 0.05, pD = 0.9
         # p = pA * pB * (1 - pC) * (1 - pD)
@@ -235,13 +242,14 @@ class TestBackgroundWeights:
         assert np.allclose(q, expected, atol=1e-15)
         assert q.sum() == pytest.approx(1.0)
 
-    def test_unreachable_earliest_state_raises(self):
+    @pytest.mark.parametrize("system", [(), (0,)])
+    def test_unreachable_earliest_state_raises(self, system):
         # A deterministic substrate where state (0,) cannot be reached:
         tpm = np.array([[1.0], [1.0]])  # always ON
         substrate = Substrate(tpm, node_labels=("A",))
         with pytest.raises(exceptions.StateUnreachableBackwardsError):
             _background_weights_cause(
-                substrate.factored_tpm, system_indices=(), earliest=(0,)
+                substrate.factored_tpm, system_indices=system, earliest=(0,)
             )
 
 
@@ -435,13 +443,21 @@ class TestSparseFactors:
         f2[0, 0, 1] = [0, 1]
         return [f0, f1, f2]
 
-    def test_discounted_on_probabilities_full_universe_shape(self):
+    def test_discounted_probabilities_full_universe_shape(self):
         factored = FactoredTPM(factors=self._sparse_factors())
         unit = MacroUnit((0, 1), 1, coarse_grain(2, (1, 2)))
-        on_probs = _discounted_on_probabilities(factored, (unit,), 0)
+        on_probs = _discounted_probabilities(factored, (unit,), 0)
         assert on_probs.shape == (8, 3)
 
-    def test_macro_tpms_match_dense_control(self):
+    @pytest.mark.parametrize(
+        "units,state",
+        [
+            ((MacroUnit((0, 1), 1, coarse_grain(2, (1, 2))),), (0, 0, 0)),
+            ((micro_unit(2), micro_unit(0), micro_unit(1)), (1, 0, 1)),
+            ((MacroUnit((2, 0), 1, (0, 1, 0, 0)), micro_unit(1)), (1, 1, 0)),
+        ],
+    )
+    def test_macro_tpms_match_dense_control(self, units, state):
         factors = self._sparse_factors()
         sparse_sub = Substrate.from_factored(FactoredTPM(factors=factors))
         dense_sub = Substrate.from_factored(
@@ -449,18 +465,14 @@ class TestSparseFactors:
                 factors=[np.broadcast_to(f, (2, 2, 2, 2)).copy() for f in factors]
             )
         )
-        unit = MacroUnit((0, 1), 1, coarse_grain(2, (1, 2)))
-        history = [(0, 0, 0)]
-        cause_sparse, effect_sparse = macro_tpms(sparse_sub, (unit,), history)
-        cause_dense, effect_dense = macro_tpms(dense_sub, (unit,), history)
+        cause_sparse, effect_sparse = macro_tpms(sparse_sub, units, (state,))
+        cause_dense, effect_dense = macro_tpms(dense_sub, units, (state,))
         for got, expected in [
             (cause_sparse, cause_dense),
             (effect_sparse, effect_dense),
         ]:
             for i in range(got.n_nodes):
-                np.testing.assert_allclose(
-                    got.factor(i), expected.factor(i), rtol=0, atol=1e-12
-                )
+                np.testing.assert_array_equal(got.factor(i), expected.factor(i))
 
 
 class TestPreconditionValidation:
@@ -507,63 +519,36 @@ def test_mixed_update_grain_anchor_uses_each_units_trailing_window():
     np.testing.assert_allclose(cause.factor(1)[..., 1], [[0, 0], [0, 0]], atol=1e-12)
 
 
-def _pair_ring_substrate(n: int, k: float = 4.0) -> Substrate:
-    """Ring of ``n // 2`` strongly coupled pairs with weak inter-pair links."""
-    factors = []
-    parents_list = []
-    for i in range(n):
-        partner = i ^ 1
-        neighbor = (i + 2) % n if i % 2 == 1 else (i - 2) % n
-        parents = tuple(sorted({i, partner, neighbor}))
-        parents_list.append(parents)
-        table = np.zeros((2,) * len(parents) + (2,), dtype=np.float64)
-        for idx in np.ndindex((2,) * len(parents)):
-            state_map = dict(zip(parents, idx, strict=True))
-            logit = k * (
-                state_map[partner] + 0.5 * state_map[i] + 0.3 * state_map[neighbor] - 0.9
-            )
-            p1 = 1.0 / (1.0 + np.exp(-logit))
-            table[(*idx, 0)] = 1.0 - p1
-            table[(*idx, 1)] = p1
-        factors.append(table)
-    return Substrate.from_factored(
-        FactoredTPM.from_factors(factors, parents=parents_list)
-    )
-
-
 @pytest.mark.parametrize("n", [14, 16])
-def test_large_universe_tau1_macro_tpms_stay_stochastic(n, monkeypatch):
+def test_large_universe_tau1_macro_tpms_stay_stochastic(n):
     """Regression: 14- and 16-unit pair rings must not drift past 1e-13
     (nor allocate a 2**n x 2**n transition matrix) at tau = 1."""
 
-    # Fail before a regression can allocate a 32 GiB matrix at n = 16.
-    def forbid_dense_transition(*args, **kwargs):
-        pytest.fail("one micro update must bypass the dense transition matrix")
-
-    monkeypatch.setattr(
-        "pyphi.macro.tpm._full_transition_matrix", forbid_dense_transition
-    )
-    substrate = _pair_ring_substrate(n)
+    substrate = pair_ring_substrate(n)
     state = (0,) * n
 
     # 1-unit micro candidate: previously crashed with
     # InvalidTPM("unit 0 at input state (0,): ... sum to 1, not 1").
-    cause_1, effect_1 = macro_tpms(substrate, (micro_unit(0),), (state,))
+    cause_1, effect_1 = one_step_tpms(substrate, (micro_unit(0),), (state,))
     for tpm in (cause_1, effect_1):
         np.testing.assert_allclose(tpm.factor(0).sum(axis=-1), 1.0, rtol=0, atol=1e-14)
 
     # Full n // 2 macro pairs covering all n micro units: exercises the
     # factored state-weight contraction without O(2**n) dot-product drift.
-    pairs = tuple(
-        MacroUnit((2 * i, 2 * i + 1), 1, coarse_grain(2, on_counts={2}))
-        for i in range(n // 2)
-    )
-    cause_p, effect_p = macro_tpms(substrate, pairs, (state,))
+    pairs = pair_units(n)
+    cause_p, effect_p = one_step_tpms(substrate, pairs, (state,))
     for tpm in (cause_p, effect_p):
         for k in range(n // 2):
             np.testing.assert_allclose(
                 tpm.factor(k).sum(axis=-1), 1.0, rtol=0, atol=1e-14
             )
+
+    if n == 16:
+        # Even one binary macro outcome table over all starting states
+        # would exceed this budget. Measure a fresh construction.
+        with config.override(cache_macro_construction=False):
+            peak = _peak_bytes(lambda: one_step_tpms(substrate, pairs, (state,)))
+        assert peak < (1 << n) * 2 * np.dtype(np.float64).itemsize
 
 
 @pytest.mark.parametrize("order", [(0, 1, 2, 3), (0, 2, 1, 3), (2, 3, 0, 1)])
@@ -593,6 +578,35 @@ def test_background_weights_preserve_the_smallest_representable_tail():
     tpm = FactoredTPM.from_factors(factors, parents=[(2,), (2,), ()])
     weights = _background_weights_cause(tpm, (0, 1), (1,) * 3)
     np.testing.assert_array_equal(weights, [2.0**-1074, 1.0])
+
+
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+def test_macro_background_average_preserves_representable_sums(preset):
+    """Carry scale through both the posterior and the weighted average."""
+    t = 2.0**-1074
+
+    def factor(on):
+        p = np.asarray(on, dtype=float)
+        return np.stack((1 - p, p), axis=-1)
+
+    def check(factors, state, expected):
+        parents = tuple(range(1, len(state)))
+        sub = Substrate.from_factors(factors, parents=[parents] * len(state))
+        unit = micro_unit(0)
+        macro = MacroSystem.from_micro(sub, (unit,), (state,))
+        assert macro.state == (state[0],)
+        np.testing.assert_array_equal(macro.cause_marginal.factor(0)[..., 1], expected)
+
+    with config.override(**preset, parallel=False, progress_bars=False):
+        # Equal posterior weights. Rounding the two products separately
+        # gives zero or 2t and can make the observed ON state unreachable.
+        check([factor([t, t]), factor([0.5, 0.5])], (1, 1), t)
+        check([factor([t, 5 * t]), factor([0.625, 0.125])], (1, 1), 3 * t)
+        # Three posterior cells round to zero individually. Their combined
+        # contribution 3t / (4 + 6t) to the ON probability rounds to t.
+        f = factor([[0.0, 0.5], [0.5, 0.5]])
+        g = factor([[1.0, t], [t, t]])
+        check([f, g, factor(np.ones((2, 2)))], (0, 1, 1), t)
 
 
 def test_background_weights_cause_leading_system_axes_and_tiny_likelihood():

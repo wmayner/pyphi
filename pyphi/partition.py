@@ -423,6 +423,37 @@ def k_partitions(collection, k):
     return _f(k, n, 0, n, a, k, collection)
 
 
+def _k_partition_key(blocks: tuple[tuple[int, ...], ...], n: int) -> tuple[int, ...]:
+    """Return a lexicographic key in :func:`k_partitions` order for fixed k.
+
+    Blocks and their elements must be sorted. Read Knuth's recursion
+    from the last unit back. In the forward traversal a new block
+    comes first, then attachments to blocks k−1 down to 0. A new block
+    passes the parity of k on to the shorter prefix. An attachment
+    uses that parity and its label to pick the next traversal direction.
+    The backward traversal reverses every branch.
+    """
+    labels = [-1] * n
+    for label, block in enumerate(blocks):
+        for unit in block[1:]:
+            labels[unit] = label
+    k = len(blocks)
+    parity = 0
+    direction = 1
+    key = []
+    for label in reversed(labels):
+        if label == -1:
+            key.append(0)
+            parity ^= k % 2
+            k -= 1
+        else:
+            key.append(direction * (k - label))
+            if (label + parity) % 2:
+                direction = -direction
+            parity = 0
+    return tuple(key)
+
+
 # Concrete partitions producing PyPhi models
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -719,27 +750,37 @@ def all_joint_partitions(
 
     # An unsplit mechanism can only occur in the complete cut.
     yield JointPartition(pair(mechanism, ()), pair((), purview), node_labels=node_labels)
-    for partition in combinatorics.set_partitions(mechanism, nontrivial=True):
+    # At most one mechanism block may have no purview. Prune the
+    # recursion before it generates any larger partitions.
+    for partition in combinatorics.set_partitions(
+        mechanism, nontrivial=True, max_blocks=len(purview) + 1
+    ):
         k = len(partition)
         blocks = (*map(tuple, partition), ())
-        # At most one nonempty mechanism block can have no purview.
-        # The extra empty mechanism block can take at most one purview
-        # block. Thus only k-1, k and k+1 purview blocks are possible.
-        for r in range(k - 1, min(k + 1, len(purview)) + 1):
-            for grouping in k_partitions(purview, r):
-                # Nonempty blocks are disjoint. Sorting them before
-                # permuting preserves the original lexicographic order.
-                choices = sorted(map(tuple, grouping))
-                if r <= k:
-                    choices.insert(0, ())
-                for assignment in itertools.permutations(choices):
-                    if r < k:
-                        # Both empty purviews are needed. One must be
-                        # paired with the final empty mechanism.
-                        assignment += ((),)
-                    yield JointPartition(
-                        *map(pair, blocks, assignment), node_labels=node_labels
-                    )
+        for assignment in _joint_assignments(purview, k):
+            yield JointPartition(*map(pair, blocks, assignment), node_labels=node_labels)
+
+
+def _joint_assignments(
+    purview: tuple[int, ...], k: int
+) -> Iterator[tuple[tuple[int, ...], ...]]:
+    """Assign the purview to k mechanism blocks and one empty block."""
+    # At most one nonempty mechanism block can have no purview.
+    # The extra empty mechanism block can take at most one purview
+    # block. Thus only k-1, k and k+1 purview blocks are possible.
+    for r in range(k - 1, min(k + 1, len(purview)) + 1):
+        for grouping in k_partitions(purview, r):
+            # Nonempty blocks are disjoint. Sorting them before
+            # permuting preserves the original lexicographic order.
+            choices = sorted(map(tuple, grouping))
+            if r <= k:
+                choices.insert(0, ())
+            for assignment in itertools.permutations(choices):
+                if r < k:
+                    # Both empty purviews are needed. One must be
+                    # paired with the final empty mechanism.
+                    assignment += ((),)
+                yield assignment
 
 
 class CompleteJointPartition(JointPartition):

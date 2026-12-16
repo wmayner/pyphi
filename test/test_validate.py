@@ -185,11 +185,17 @@ def test_validate_relata_nonempty():
 @pytest.mark.parametrize("alphabets", [(2, 2, 2, 2), (2, 3, 2), (3, 3, 3)])
 @pytest.mark.parametrize("dense", [False, True])
 @pytest.mark.parametrize("stochastic", [False, True])
-def test_reachability_matches_all_predecessors(alphabets, dense, stochastic):
+@pytest.mark.parametrize("force_search", [False, True])
+def test_reachability_matches_all_predecessors(
+    monkeypatch, alphabets, dense, stochastic, force_search
+):
     from itertools import product
 
+    from pyphi.core.tpm import _support
     from pyphi.core.tpm.factored import FactoredTPM
 
+    if force_search:
+        monkeypatch.setattr(_support, "_MAX_UNION_SIZE", 1)
     rng = np.random.default_rng(42)
     factors = []
     for unit, k in enumerate(alphabets):

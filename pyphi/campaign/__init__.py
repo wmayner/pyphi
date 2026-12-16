@@ -1724,10 +1724,6 @@ def _merge_cell(
             else:
                 missing_groups.add(f"mechanism:{mechanism}")
 
-    distinctions = UnresolvedDistinctions(
-        tuple(d for d in whole_distinctions.values() if d)
-    )
-
     # SIA per mode.
     sia_mode = manifest["sia_mode"]
     sia = sia_override
@@ -1741,11 +1737,6 @@ def _merge_cell(
         else:
             missing_groups.add("sia")
 
-    if sia is not None:
-        result = system.ces(sia=sia, distinctions=distinctions)
-    else:
-        result = _assemble_without_sia(system, distinctions, resolution_state)
-
     if missing_groups:
         from pyphi.campaign.scope import AxisScope
 
@@ -1754,8 +1745,17 @@ def _merge_cell(
         # the requested scope and the report identifies missing work.
         completed = tuple(sorted(whole_distinctions, key=lambda m: (len(m), m)))
         scope = dataclasses.replace(scope, mechanisms=AxisScope(explicit=completed))
+
+    distinctions = UnresolvedDistinctions(
+        (d for d in whole_distinctions.values() if d), scope=scope
+    )
+    if sia is not None:
+        result = system.ces(sia=sia, distinctions=distinctions)
+    else:
+        result = _assemble_without_sia(system, distinctions, resolution_state)
     if not scope.is_unconstrained:
-        result = dataclasses.replace(result, scope=scope)
+        # The campaign verified the source and settings of the shards.
+        result = dataclasses.replace(result, scope=scope, _scope_inherited=False)
     report = _build_scope_report(
         group, system, result, missing_groups, sia_mode, len(whole_distinctions)
     )

@@ -2,31 +2,34 @@
 
 This module records the Wave-1 confirmation experiment for ROADMAP P11.95c case
 (b): does ``CES(S1) == CES(S2)`` (as a label-independent structure) imply that
-S1 and S2 are isomorphic (related by a single node permutation)?  The ``<-``
-direction is trivial; the ``->`` direction was the open theoretical question
-that decided whether case (b) ("structural CES coincidence without substrate
-isomorphism") is empty or a genuine distinct case.
+S1 and S2 are isomorphic (related by a single node permutation)?  (Even the
+converse need not hold for a single *selected* CES when residual reading ties
+split differently under relabeling.)  The ``->`` direction was the open
+theoretical question that decided whether case (b) ("structural CES coincidence
+without substrate isomorphism") is empty or a genuine distinct case.
 
 **Finding (brute force on small binary substrates).**
 
 * *In general the CES is NOT a complete invariant.*  Non-isomorphic substrates
   can share an identical CES -- identical down to repertoires and relations,
-  under node relabeling.  Concrete n=2 counterexamples are pinned below.  Every
-  such counterexample contains a part the CES does not constrain (a causally
-  inert unit, or a unit that specifies no distinction at the evaluated state),
-  so the residual transition probabilities are free to vary.
+  under node relabeling.  Concrete n=2 reducible counterexamples are pinned
+  below.
 
-* *Restricted to irreducible systems (Phi_s > 0) -- the complexes a CES is
-  properly the structure of -- no counterexample is found* (n=2 exhaustive:
-  every complex has a distinct CES fingerprint).  Every
-  pinned counterexample is reducible (Phi_s = 0).
+* *Even restricted to irreducible sole complexes (Phi_s > 0), the CES is NOT a
+  complete invariant.*  At n=2 deterministic (2023), the 130 nonempty-CES
+  irreducible cases (out of 134 positive-phi_s reachable cases, 4 having empty
+  CES) have no cross-class collisions, which initially suggested completeness
+  on complexes.  At n=3, explicit non-isomorphic sole complexes -- both a
+  reversible pair under 2023 and a strictly positive stochastic pair under
+  both 2023 and 2026 -- share an identical CES fingerprint and structure.
 
 The label-independent fingerprint matches the roadmap's case-(b) definition:
 each distinction is a vertex (mechanism, cause purview + specified-state *tie
 set*, effect purview + tie set, cause phi, effect phi); each relation is an edge
 (relata, purview, phi); the whole structure is minimised over all node
-permutations.  Tie *sets* (not the tie-resolved winner) are used so that
-tie-resolution labelling cannot manufacture spurious differences.
+permutations.  Tie *sets* (not the tie-resolved winner) remove the choice among
+specified states on each selected purview (without removing purview-selection
+differences).
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ import pytest
 
 from pyphi import Substrate
 from pyphi import System
+from pyphi import automorphism
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.convert import le_index2state
@@ -211,7 +215,7 @@ def test_ces_not_complete_invariant(name):
     fp_a, phi_a = _fingerprint_and_phi(tpm_a, state_a)
     fp_b, phi_b = _fingerprint_and_phi(tpm_b, state_b)
     assert fp_a == fp_b, f"{name}: CESes differ, not a counterexample"
-    # Both members are reducible: the incompleteness lives outside the complexes.
+    # Both n=2 witnesses are reducible (see n=3 sole-complex witnesses below).
     assert phi_a <= 1e-9
     assert phi_b <= 1e-9
 
@@ -255,3 +259,71 @@ def test_exhaustive_n2_irreducible_systems_appear_complete():
 
     all_cex = [fp for fp, iso in all_systems.items() if len(iso) > 1]
     assert all_cex, "expected CES counterexamples among reducible n=2 systems"
+
+
+def _reversible_3bit_tpm(images: tuple[int, ...]) -> np.ndarray:
+    return np.array([[(img >> i) & 1 for i in range(3)] for img in images], dtype=float)
+
+
+def _stochastic_3bit_tpm(delta: float) -> np.ndarray:
+    rows = []
+    for r in range(8):
+        a, b, c = le_index2state(r, 3)
+        p_a = 1 / 8 + 3 * c / 4 + delta * a * (2 * b - 1) * (2 * c - 1)
+        p_b = 1 / 8 + 3 * a / 4
+        p_c = 1 / 8 + 3 * b / 4
+        rows.append([p_a, p_b, p_c])
+    return np.array(rows, dtype=float)
+
+
+def test_ces_not_complete_on_n3_reversible_complexes_2023():
+    """Two non-isomorphic 3-bit reversible sole complexes share an identical CES."""
+    tpm_x = _reversible_3bit_tpm((0, 2, 6, 3, 7, 5, 1, 4))
+    tpm_y = _reversible_3bit_tpm((0, 2, 6, 3, 7, 4, 1, 5))
+    state = (0, 0, 0)
+    sub_x, sub_y = Substrate(tpm_x), Substrate(tpm_y)
+
+    assert not _substrate_state_iso(tpm_x, state, tpm_y, state)
+    assert not automorphism.are_substrates_isomorphic(sub_x, sub_y)
+
+    for sub in (sub_x, sub_y):
+        cs = sub.complexes(state)
+        assert len(cs) == 1
+        assert cs[0].node_indices == (0, 1, 2)
+        assert cs[0].phi > 0
+
+    fp_x, phi_x = _fingerprint_and_phi(tpm_x, state)
+    fp_y, phi_y = _fingerprint_and_phi(tpm_y, state)
+    assert phi_x > 0 and phi_y > 0
+    assert fp_x == fp_y
+    assert automorphism.are_structures_isomorphic(sub_x.ces(state), sub_y.ces(state))
+
+
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+def test_ces_not_complete_on_n3_stochastic_complexes(preset):
+    """Two non-isomorphic strictly positive 3-bit sole complexes share an identical CES."""
+    tpm_a = _stochastic_3bit_tpm(1 / 32)
+    tpm_b = _stochastic_3bit_tpm(1 / 16)
+    state = (0, 0, 0)
+    sub_a, sub_b = Substrate(tpm_a), Substrate(tpm_b)
+
+    assert not _substrate_state_iso(tpm_a, state, tpm_b, state)
+    assert not automorphism.are_substrates_isomorphic(sub_a, sub_b)
+
+    with config.override(
+        **preset,
+        relation_computation="CONCRETE",
+        validate_system_states=False,
+        progress_bars=False,
+    ):
+        for sub in (sub_a, sub_b):
+            cs = sub.complexes(state)
+            assert len(cs) == 1
+            assert cs[0].node_indices == (0, 1, 2)
+            assert cs[0].phi > 0
+
+        fp_a, phi_a = _fingerprint_and_phi(tpm_a, state)
+        fp_b, phi_b = _fingerprint_and_phi(tpm_b, state)
+        assert phi_a > 0 and phi_b > 0
+        assert fp_a == fp_b
+        assert automorphism.are_structures_isomorphic(sub_a.ces(state), sub_b.ces(state))

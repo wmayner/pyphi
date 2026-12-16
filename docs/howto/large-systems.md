@@ -107,6 +107,14 @@ Even an exhaustive tie search on the subset can choose different readings
 when the scope grows. The `Φ (scoped)` label reports the measured value
 without certifying a bound.
 
+`system.distinctions(scope=scope)` records its restrictions in
+`distinctions.scope`. A slice or filter that removes distinctions
+records the remaining mechanisms and retains the purview limits.
+`system.ces(distinctions=distinctions)` keeps these restrictions visible.
+Reuse checks the units and mechanism states only, so it cannot certify a
+bound for the receiving system. For a certificate, compute the structure
+with `system.ces(scope=scope)` and check `ces.big_phi_is_lower_bound`.
+
 Passing `scope=` directly to `pyphi.analyze` under `mip_search="UPPER_BOUND"`
 also permits heuristic mechanism searches. Use the two calls above to keep
 mechanism searches exact. To inspect just the contributions, compute the

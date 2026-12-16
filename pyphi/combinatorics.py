@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import itertools
 import math
+import operator
+import sys
 from collections import Counter
 from collections.abc import Generator
 from collections.abc import Iterable
@@ -507,9 +509,12 @@ def _accumulate_inverse_size_weights(
     if not positive.any():
         return
     count = above[positive]
-    weights = sign * values[positive] / (count + 1)
-    total.add(weights, shifts=count + 1)
-    total.add(weights, coefficients=(-(count + 2)).tolist())
+    # Dividing a subnormal density before multiplying by the count can
+    # erase a representable sum. Divide the mantissa and carry the scale.
+    mantissas, exponents = np.frexp(values[positive])
+    weights = sign * mantissas / (count + 1)
+    total.add(weights, shifts=exponents + count + 1)
+    total.add(weights, shifts=exponents, coefficients=(-(count + 2)).tolist())
 
 
 def accumulate_minimum_over_size_among_subsets(
@@ -586,10 +591,15 @@ def accumulate_marked_share_of_minimum_among_subsets(
     if not shared.any():
         return
     count = above[shared]
-    weights = ordered[shared] / (count * (count + 1))
+    mantissas, exponents = np.frexp(ordered[shared])
+    weights = mantissas / (count * (count + 1))
     multiplicity = marked_above[shared]
-    total.add(weights, shifts=count, coefficients=(multiplicity * (count - 1)).tolist())
-    total.add(weights, coefficients=multiplicity.tolist())
+    total.add(
+        weights,
+        shifts=exponents + count,
+        coefficients=(multiplicity * (count - 1)).tolist(),
+    )
+    total.add(weights, shifts=exponents, coefficients=multiplicity.tolist())
 
 
 def accumulate_minimum_among_subsets_containing(
@@ -647,6 +657,94 @@ def accumulate_minimum_among_subsets_containing(
     if marked_above[position] > 0:
         total.add(ordered[own], shifts=above[own])
         total.add(-ordered[own], shifts=(above - marked_above)[own])
+
+
+# Every finite binary64 density is an integer multiple of 2**-1074.
+_BINARY_SCALE = sys.float_info.mant_dig - sys.float_info.min_exp
+# For larger suffixes, the least nonzero increment times 2**(t-2)
+# overflows even after division by sys.maxsize. All terms are nonnegative.
+_MAX_SUFFIX = _BINARY_SCALE + sys.float_info.max_exp + sys.maxsize.bit_length() + 2
+
+
+def _share_denominator(size: int) -> int:
+    """Return a common denominator for every possible suffix size."""
+    return math.lcm(*range(2, min(size, _MAX_SUFFIX) + 1))
+
+
+def _density_units(value: float) -> int:
+    """Express a finite density in exact binary64 units."""
+    if not math.isfinite(value):
+        raise ValueError("a scaled sum requires finite values")
+    mantissa, exponent = math.frexp(value)
+    # Shift the significand in integer arithmetic. A subnormal needs
+    # fewer than 53 bits to reach the same binary scale.
+    shift = exponent - sys.float_info.min_exp
+    if shift < 0:
+        return int(math.ldexp(value, _BINARY_SCALE))
+    return int(math.ldexp(mantissa, sys.float_info.mant_dig)) << shift
+
+
+def _rounded_total(units: int, divisor: int) -> float:
+    """Round once after combining all contributions across atoms."""
+    try:
+        return units / (divisor << _BINARY_SCALE)
+    except OverflowError:
+        return math.inf
+
+
+def _subset_totals(
+    values: Sequence[float],
+    marked: Sequence[bool] | None = None,
+    *,
+    denominator: int | None = None,
+) -> Generator[tuple[int, int]]:
+    """Yield each member index and incident sum or share of all subset minima.
+
+    Sort the densities in ascending order. The increment from the previous
+    density contributes to every non-singleton subset of the remaining
+    suffix of size ``t``. Each member belongs to ``2**(t-1) - 1`` such subsets.
+    If a mark is required, an unmarked member must select at least one
+    of the remaining marks.
+
+    With a common denominator, split each minimum equally among its
+    recipients. By symmetry each receives ``(2**t - 1 - t) / t`` times the
+    increment. Accumulating exact multiples of these increments keeps ties
+    independent of the order in which equally dense members were visited.
+    """
+    n = len(values)
+    remaining = 0 if marked is None else int(sum(marked))
+    if marked is not None and not remaining:
+        return
+    previous = prefix = restricted = 0
+    overflow = (denominator or 1) << (_BINARY_SCALE + sys.float_info.max_exp)
+    order = sorted(range(n), key=values.__getitem__)
+    for pos, i in enumerate(order):
+        # Group only identical binary64 densities.
+        if pos == 0 or values[i] != values[order[pos - 1]]:
+            current = _density_units(values[i])
+            delta = current - previous
+            previous = current
+            t = min(n - pos, _MAX_SUFFIX)
+            if denominator is not None:
+                share = delta * (denominator // t)
+                prefix += (share << t) - share * (t + 1)
+            else:
+                inclusive = delta << (t - 1)
+                prefix += inclusive - delta
+                if remaining:
+                    restricted += inclusive - (delta << max(0, t - 1 - remaining))
+            # Subsequent increments are nonnegative. Once every remaining
+            # answer is infinite we need no more products for this group.
+            if prefix >= overflow and (marked is None or restricted >= overflow):
+                for j in order[pos:]:
+                    yield j, overflow
+                return
+        if marked is None or marked[i]:
+            yield i, prefix
+            if marked is not None:
+                remaining -= 1
+        else:
+            yield i, restricted
 
 
 def sum_of_minimum_among_subsets(values: Sequence[float] | np.ndarray) -> float:
@@ -816,12 +914,39 @@ def only_nonsubsets(sets: Iterable[set]) -> list[set]:
     return keep
 
 
+def _set_partition_order(
+    labels: Sequence[int],
+) -> tuple[tuple[int, ...], tuple[tuple[int, ...], ...]]:
+    """Return the order key and blocks for a partition given by unit labels.
+
+    Equal labels put units in the same block. From the last unit back,
+    :func:`set_partitions` tries existing blocks in order, then prepends
+    a new one. Store the blocks in reverse so each keeps a fixed index.
+    The first unit visited has only one choice, omitted from the key.
+    """
+    indices: dict[int, int] = {}
+    blocks: list[list[int]] = []
+    choices = []
+    for unit in range(len(labels) - 1, -1, -1):
+        label = labels[unit]
+        index = indices.get(label)
+        if index is None:
+            choices.append(len(blocks))
+            indices[label] = len(blocks)
+            blocks.append([unit])
+        else:
+            choices.append(len(blocks) - 1 - index)
+            blocks[index].append(unit)
+    return tuple(choices[1:]), tuple(tuple(reversed(b)) for b in reversed(blocks))
+
+
 # From stackoverflow.com/questions/19368375/set-partitions-in-python
-def _set_partitions(collection: Sequence[Any]) -> Generator[list[list[Any]]]:
+def _set_partitions(
+    collection: Sequence[Any], max_blocks: int
+) -> Generator[list[list[Any]]]:
     collection = list(collection)
 
-    # Special cases
-    if not collection:
+    if not collection or max_blocks < 1:
         return
 
     if len(collection) == 1:
@@ -829,19 +954,32 @@ def _set_partitions(collection: Sequence[Any]) -> Generator[list[list[Any]]]:
         return
 
     first = collection[0]
-    for smaller in set_partitions(collection[1:]):
+    for smaller in _set_partitions(collection[1:], max_blocks):
         for n, subset in enumerate(smaller):
             yield [*smaller[:n], [first, *subset], *smaller[n + 1 :]]
-        yield [[first], *smaller]
+        if len(smaller) < max_blocks:
+            yield [[first], *smaller]
 
 
 def set_partitions(
-    collection: Sequence[Any], nontrivial: bool = False
+    collection: Sequence[Any], nontrivial: bool = False, *, max_blocks: int | None = None
 ) -> Generator[list[list[Any]]] | itertools.islice[list[list[Any]]]:
-    """Generate all set partitions of a collection.
+    """Generate set partitions of a collection.
 
-    When ``nontrivial`` is ``True``, the single-block partition (the whole
-    collection) is omitted.
+    Parameters
+    ----------
+    collection : sequence
+        Elements to partition.
+    nontrivial : bool, optional
+        Exclude the partition with a single block.
+    max_blocks : int or None, optional
+        Generate only partitions with at most this many blocks, in their
+        usual order. By default the number of blocks is unrestricted.
+
+    Returns
+    -------
+    iterator
+        Each partition is a list of blocks, each a list of elements.
 
     Examples
     --------
@@ -852,6 +990,8 @@ def set_partitions(
      [[1], [0, 2]],
      [[0], [1], [2]]]
     """
+    limit = sys.maxsize if max_blocks is None else operator.index(max_blocks)
+    partitions = _set_partitions(collection, limit)
     if nontrivial:
-        return itertools.islice(_set_partitions(collection), 1, None)
-    return _set_partitions(collection)
+        return itertools.islice(partitions, 1, None)
+    return partitions

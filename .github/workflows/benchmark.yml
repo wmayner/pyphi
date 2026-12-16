@@ -17,19 +17,16 @@ permissions:
 # names the release the SHA belongs to.
 
 jobs:
-  # The comparison below is HEAD against the commit before it. Repeating it
-  # every night on the same pair of commits adds nothing, and on shared
-  # runners the noise alone can report a regression that is not there. A
-  # scheduled run is skipped when this workflow's latest completed run passed
-  # on the current commit. Manual runs always proceed, and so does every
-  # scheduled run while the latest completed run is a failure or a
-  # cancellation. A skipped run itself counts as a pass on that commit.
+  # A successful night at the same SHA needs no repeat. Retry failures
+  # and cancellations, and always honor manual runs. Compare with the most
+  # recent distinct successful SHA so earlier commits in the day count.
   changed:
     runs-on: ubuntu-latest
     permissions:
       actions: read
     outputs:
       run: ${{ steps.decide.outputs.run }}
+      base: ${{ steps.decide.outputs.base }}
     steps:
       - name: Decide whether this run has anything new to measure
         id: decide
@@ -40,20 +37,24 @@ jobs:
           SHA: ${{ github.sha }}
           WORKFLOW: benchmark.yml
         run: |
+          # A missing history still allows a comparison with HEAD's parent.
+          history=$(gh api \
+            "repos/$REPO/actions/workflows/$WORKFLOW/runs?branch=main&status=completed&per_page=100" \
+            --jq '.workflow_runs[] | [.conclusion, .head_sha] | @tsv') || history=
+          read -r status latest <<<"$history"
           run=true
-          last_sha=unknown
-          if [ "$EVENT" = "schedule" ]; then
-            # If the query fails, run the benchmarks.
-            last_sha=$(gh api \
-              "repos/$REPO/actions/workflows/$WORKFLOW/runs?branch=main&status=completed&per_page=1" \
-              --jq '.workflow_runs[0] | if .conclusion == "success" then .head_sha else "none" end' \
-              || echo unknown)
-            if [ "$last_sha" = "$SHA" ]; then
-              run=false
-            fi
+          if [[ $EVENT == schedule && $status == success && $latest == "$SHA" ]]; then
+            run=false
           fi
+          base=
+          while read -r status commit; do
+            if [[ $status == success && $commit != "$SHA" && $commit =~ ^[0-9a-f]{40}$ ]]; then
+              base=$commit
+              break
+            fi
+          done <<<"$history"
           echo "run=$run" >> "$GITHUB_OUTPUT"
-          echo "event=$EVENT head=$SHA latest completed run passed on=$last_sha -> run=$run"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
 
   asv:
     needs: changed
@@ -83,58 +84,63 @@ jobs:
       - name: Install dependencies
         run: uv sync --python 3.13 --group dev --all-extras
 
+      # Start a separate history after fixing the benchmark import path.
       - name: Restore accumulated ASV results
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: benchmarks/results
-          key: asv-results-${{ github.run_id }}
-          restore-keys: asv-results-
+          key: asv-results-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: asv-results-v2-
 
       - name: Configure ASV machine
         working-directory: benchmarks
         run: uv run asv machine --yes
 
-      # HEAD only: `NEW` means every commit since the newest cached result,
-      # and one failed save turns that into hundreds of commits that can
-      # never finish (and so never save).
-      - name: Benchmark HEAD
+      # Continuous measures and records both endpoints on this runner.
+      - name: Compare HEAD with the previous successful benchmark
+        id: detect
         working-directory: benchmarks
-        run: uv run asv run HEAD^! --skip-existing --show-stderr || true
+        env:
+          BASE: ${{ needs.changed.outputs.base }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if [[ -z $BASE ]] || ! git merge-base --is-ancestor "$BASE" HEAD; then
+            BASE=$(git rev-parse HEAD~1)
+          fi
+          HEAD_SHA=$(git rev-parse HEAD)
+          echo "Comparing $BASE with $HEAD_SHA"
+          echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          # `asv continuous` exits non-zero for BOTH a real regression and a
+          # benchmark build/run failure, so the exit code alone can't tell them
+          # apart. Parse the final completion sentinel and extract worsened rows
+          # so alerts stay readable after workflow logs expire.
+          uv run asv continuous --factor 1.5 "$BASE" HEAD --show-stderr \
+            > "$RUNNER_TEMP/asv-continuous.log" 2>&1 || true
+          cat "$RUNNER_TEMP/asv-continuous.log"
+          uv run python ../scripts/format_asv_regression.py \
+            --log "$RUNNER_TEMP/asv-continuous.log" \
+            --base "$BASE" \
+            --head "$HEAD_SHA" \
+            --run-url "$RUN_URL" \
+            --body-out "$RUNNER_TEMP/asv-regression.md" \
+            --github-output "$GITHUB_OUTPUT"
 
       - name: Save accumulated ASV results
-        if: always()
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: benchmarks/results
-          key: asv-results-${{ github.run_id }}
-
-      - name: Detect regression (HEAD vs previous commit, same runner)
-        id: detect
-        working-directory: benchmarks
-        run: |
-          # `asv continuous` exits non-zero for BOTH a real regression and a
-          # benchmark build/run failure, so the exit code alone can't tell them
-          # apart. Parse the sentinel line, which asv prints only after a
-          # comparison actually completes.
-          out=$(uv run asv continuous --factor 1.5 HEAD~1 HEAD --show-stderr 2>&1) || true
-          echo "$out"
-          if grep -q "PERFORMANCE DECREASED" <<<"$out"; then
-            echo "regressed=true" >> "$GITHUB_OUTPUT"
-          elif grep -qE "BENCHMARKS NOT SIGNIFICANTLY CHANGED|PERFORMANCE INCREASED" <<<"$out"; then
-            echo "regressed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::asv continuous did not complete a comparison; benchmark build/run failure (not a regression)"
-            exit 1
-          fi
+          key: asv-results-v2-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Open/update regression issue
         if: steps.detect.outputs.regressed == 'true'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        env:
+          BODY_FILE: ${{ runner.temp }}/asv-regression.md
         with:
           script: |
+            const fs = require("fs");
             const title = "Nightly benchmark regression detected";
-            const url = `${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId}`;
-            const body = `ASV flagged a wall-time regression on \`main\`. Workflow run: ${url}`;
+            const body = fs.readFileSync(process.env.BODY_FILE, "utf8");
             const existing = await github.rest.issues.listForRepo({
               owner: context.repo.owner,
               repo: context.repo.repo,

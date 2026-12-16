@@ -317,6 +317,92 @@ class TestScopedAnalyzeAPI:
         perm = {0: 4, 1: 3, 2: 2, 3: 1, 4: 0}
         relabeled = within_ces.relabel(perm)
         assert relabeled.scope.mechanisms.within == (2, 3, 4)
+        assert relabeled.distinctions.scope == relabeled.scope
+
+    @pytest.mark.parametrize("preset", ["iit3", "iit4_2023", "iit4_2026"])
+    def test_scope_survives_reusing_distinctions(self, preset):
+        sub = pyphi.examples.basic_substrate()
+        scope = CESScope.up_to_order(1, max_purview_order=1)
+        with pyphi.config.override(**getattr(pyphi.conf.presets, preset)):
+            system = pyphi.System(sub, (1, 1, 0))
+            direct = system.ces(scope=scope)
+            for bag in (
+                system.distinctions(scope=scope),
+                system.distinctions(congruent=True, scope=scope),
+                direct.distinctions,
+            ):
+                assert bag.scope == scope
+                for fmt in ("json", "msgpack"):
+                    saved = pyphi.serialize.dumps(bag, format=fmt)
+                    loaded = pyphi.serialize.loads(saved, format=fmt)
+                    assert loaded.scope == scope
+                    reused = system.ces(sia=direct.sia, distinctions=loaded)
+                    assert reused.scope == reused.distinctions.scope == scope
+                    assert reused.distinctions == direct.distinctions
+                    assert not reused.big_phi_is_lower_bound
+
+    def test_reuse_cannot_certify_a_different_substrate(self):
+        scope = CESScope.up_to_order(1)
+        state = (1, 1, 0)
+        with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
+            source = pyphi.System(pyphi.examples.basic_substrate(), state)
+            # Same units, state and readings. Adding noise decreases full Φ.
+            tpm = source.substrate.factored_tpm
+            noisy = pyphi.Substrate.from_factors(
+                [0.25 + tpm.compact_factor(i) / 2 for i in range(3)],
+                parents=[tpm.parents(i) for i in range(3)],
+            )
+            target = pyphi.System(noisy, state)
+            original = source.ces(scope=scope)
+            assert original.big_phi_is_lower_bound
+            reused = target.ces(distinctions=original.distinctions)
+            assert reused.big_phi > target.ces().big_phi
+            assert (
+                reused.distinctions.resolution_method
+                == original.distinctions.resolution_method
+            )
+            assert reused.scope == scope
+            assert not reused.big_phi_is_lower_bound
+            assert "Φ (scoped)" in str(reused)
+            for fmt in ("json", "msgpack"):
+                for ces in (original, reused):
+                    data = pyphi.serialize.dumps(ces, format=fmt)
+                    loaded = pyphi.serialize.loads(data, format=fmt)
+                    assert loaded.scope == loaded.distinctions.scope == scope
+                    assert (
+                        loaded.distinctions.resolution_method
+                        == ces.distinctions.resolution_method
+                    )
+                    assert loaded.big_phi_is_lower_bound == ces.big_phi_is_lower_bound
+
+    def test_filter_preserves_purview_limits_and_narrows_mechanisms(self):
+        with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
+            system = pyphi.System(pyphi.examples.basic_substrate(), (1, 1, 0))
+            axis = AxisScope(max_order=1)
+            scope = CESScope(cause_purviews=axis)
+            bag = system.all_distinctions(scope=scope)
+            assert len(bag) > 1
+            assert bag[:].scope == scope
+            for part in (bag[:1], bag.filter(lambda d: d == bag[0]), bag[:0]):
+                expected = CESScope(
+                    mechanisms=AxisScope(explicit=part.mechanisms), cause_purviews=axis
+                )
+                assert system.ces(distinctions=part).scope == expected
+            assert system.all_distinctions(scope=CESScope()).scope is None
+
+    def test_view_members_retain_their_selection_on_reuse(self):
+        with pyphi.config.override(**pyphi.conf.presets.iit4_2026):
+            system = pyphi.System(pyphi.examples.basic_substrate(), (1, 1, 0))
+            ces = system.ces(scope=CESScope(cause_purviews=AxisScope(max_order=2)))
+            assert len(ces) > 2
+            part = ces.distinctions[:2]
+            for view in (ces.fold, ces.induce):
+                selected = view(reversed(part))
+                assert selected == view(part)
+                assert selected.distinctions.scope == part.scope
+                reused = system.ces(distinctions=selected.distinctions)
+                assert reused.scope == part.scope
+                assert not reused.big_phi_is_lower_bound
 
     def test_purview_capped_scope_and_cap_table(self):
         sub, state = noisy_copy_ring(5, eps=0.02)
@@ -519,10 +605,7 @@ class TestPast64UnitsPartialPhiStructure:
         assert abs(r_low.big_phi - r_high.big_phi) < 1e-12
 
 
-def test_greedy_structure_can_fall_below_a_subset_without_duplicate_mechanisms():
-    """A scoped result may exceed a full result under greedy resolution."""
-    from pyphi.warnings import PyPhiWarning
-
+def _tied_structure_and_scope():
     bits = (np.arange(16)[:, None] >> np.arange(4)) % 2
     local_count = bits + np.roll(bits, 1, axis=1) + np.roll(bits, -1, axis=1)
     sub = pyphi.Substrate(np.array([20, 22, 23, 25])[local_count] / 32)
@@ -533,6 +616,42 @@ def test_greedy_structure_can_fall_below_a_subset_without_duplicate_mechanisms()
         if units != (0, 3)
     )
     scope = CESScope(mechanisms=AxisScope(explicit=mechanisms))
+    return sub, scope
+
+
+def test_exact_resolution_alone_does_not_certify_a_scoped_lower_bound():
+    sub, scope = _tied_structure_and_scope()
+    with pyphi.config.override(
+        **pyphi.conf.presets.iit4_2026, progress_bars=False, parallel=False
+    ):
+        full = pyphi.analyze(sub, (0,) * 4)
+        part = pyphi.analyze(sub, (0,) * 4, scope=scope)
+    assert (
+        full.distinctions.resolution_method
+        == part.distinctions.resolution_method
+        == "exact"
+    )
+    assert full.big_phi == pytest.approx(10.66552880026477, rel=1e-13)
+    assert part.big_phi == pytest.approx(10.034869755990204, rel=1e-13)
+    assert "Exact joint search" in str(full)
+    assert not part.ces.big_phi_is_lower_bound
+    for fmt in ("json", "msgpack"):
+        copy = pyphi.serialize.loads(
+            pyphi.serialize.dumps(part.ces, format=fmt), format=fmt
+        )
+        assert copy.distinctions.resolution_method == "exact"
+        assert not copy.big_phi_is_lower_bound
+
+
+def test_greedy_structure_can_fall_below_a_subset_without_duplicate_mechanisms(
+    monkeypatch,
+):
+    """A scoped result may exceed a full result under greedy resolution."""
+    from pyphi.models import _composition
+    from pyphi.warnings import PyPhiWarning
+
+    sub, scope = _tied_structure_and_scope()
+    monkeypatch.setattr(_composition, "_MAX_NODES", 0)
     with pyphi.config.override(
         **pyphi.conf.presets.iit4_2026, progress_bars=False, parallel=False
     ):
