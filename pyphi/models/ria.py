@@ -589,7 +589,19 @@ class RepertoireIrreducibilityAnalysis(
         partition_str = concise_partition(self.partition) if self.partition else "empty"
         mip_rows = [Row("Partition", partition_str)]
         if self.reasons is not None:
-            mip_rows.append(Row("Reasons", ", ".join(map(str, self.reasons))))
+            mip_rows.append(
+                Row(
+                    "Reasons",
+                    ", ".join(
+                        (
+                            reason.description
+                            if hasattr(reason, "description")
+                            else str(reason)
+                        )
+                        for reason in self.reasons
+                    ),
+                )
+            )
         if verbosity >= FULL:
             if self.partition_margin is not None:
                 mip_rows.append(Row("Selection margin", self.partition_margin))
