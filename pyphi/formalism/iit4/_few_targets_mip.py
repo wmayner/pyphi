@@ -234,8 +234,8 @@ def candidates(
     a two-block trial certifies the purview cannot win.
     """
     effect = direction == Direction.EFFECT
-    terms = -values.selectivity * np.log2(values.factors)
-    terms[0] += values.selectivity * math.log2(values.probability)
+    offset, terms = values.log_costs()
+    terms[0] += offset
     if effect:
         terms[:, -1] = np.inf
     weights = values.source_weights()

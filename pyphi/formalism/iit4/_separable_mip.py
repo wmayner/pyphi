@@ -367,16 +367,10 @@ class Search:
         self.n_targets = values.n_targets
         self.sources = _set_partitions(values.n_sources)
 
-        # Center each term at its intact likelihood. A rare cause can
-        # have selectivity near one, so adding logs near 1000 and -1000
-        # can erase the loss of a cut before candidate collection.
-        intact = values.factors[:, -1]
-        self.offset = values.selectivity * math.log2(
-            values.probability / math.prod(intact.tolist())
-        )
+        self.offset, costs = values.log_costs()
         n_sub = 1 << values.n_sources
         neg_logs = np.empty((self.n_targets, n_sub + 1), dtype=np.float64)
-        neg_logs[:, :-1] = values.selectivity * np.log2(intact[:, None] / values.factors)
+        neg_logs[:, :-1] = costs
         neg_logs[:, -1] = np.inf
         # An unsplit mechanism is legal only in the complete cut. With a
         # single receiver, even its second-cheapest block can be nonempty.

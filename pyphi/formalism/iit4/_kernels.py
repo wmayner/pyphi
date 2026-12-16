@@ -797,6 +797,34 @@ class MechanismFactors:
         """The number of sources."""
         return int(self.factors.shape[1]).bit_length() - 1
 
+    def log_costs(self) -> tuple[float, NDArray[np.float64]]:
+        """Return the offset and per-target costs for partition search.
+
+        For any partition, add the offset to the cost of each target's
+        retained mask, summed over targets. This estimates signed φ for
+        ranking candidates. Score the selected masks with :meth:`signed_phi`.
+
+        A rare cause can have selectivity near one. Center each term at
+        its intact likelihood so a common scale cancels before taking
+        logarithms. The offset accounts for any discrepancy between the
+        supplied forward probability and the product of intact factors.
+        """
+        intact = self.factors[:, -1]
+        reference = math.prod(intact.tolist())
+        if reference >= _SMALLEST_NORMAL and self.factors.min() >= _SMALLEST_NORMAL:
+            costs = intact[:, None] / self.factors
+            np.log2(costs, out=costs)
+            costs *= self.selectivity
+        else:
+            # The heuristic also admits zeros and subnormal factors.
+            # Keep its uncentered costs when a ratio could overflow.
+            reference = 1.0
+            costs = np.full_like(self.factors, -np.inf)
+            np.log2(self.factors, out=costs, where=self.factors > 0)
+            costs *= -self.selectivity
+        offset = self.selectivity * math.log2(self.probability / reference)
+        return offset, costs
+
     def partitioned_probabilities(
         self, shared: NDArray[np.integer]
     ) -> NDArray[np.float64] | None:

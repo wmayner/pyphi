@@ -483,6 +483,37 @@ def test_cause_upper_bound_can_keep_every_source_with_the_other_receivers(
     )
 
 
+@pytest.mark.parametrize(
+    ("weak", "bridge", "cut_weak"),
+    [(31 / 32, 0.73373499531999, True), (63 / 64, 0.86317043984863, False)],
+)
+def test_cause_upper_bound_is_invariant_to_a_common_likelihood_scale(
+    weak, bridge, cut_weak
+):
+    # Copies force posterior one. The split cuts nine links, isolating
+    # the weak receiver cuts two. Their normalized losses differ by
+    # 1.024 and 0.977 times the tolerance, respectively. Within tolerance
+    # the split wins on raw loss. Scaling the bridge cancels in both.
+    m = tuple(range(9))
+    z = (0, 1)
+    state = (1,) * len(m)
+    parents = [(0,), z, *((i % 2,) for i in m[2:])]
+    expected = -math.log2(weak if cut_weak else (1 + bridge) / 2)
+    with IIT_4_CONFIG, config.override(mip_search="UPPER_BOUND", precision=13):
+        for scale in (1.0, 2.0**-900):
+            on = [
+                np.array([2 * weak - 1, 1.0]) / 2,
+                np.array([[0.25, 0.25], [bridge, 1.0]]) * (scale / 2),
+                *(np.array([0.0, 0.5]) for _ in m[2:]),
+            ]
+            sub = pyphi.Substrate.from_factors(
+                [np.stack([1 - p, p], axis=-1) for p in on], parents=parents
+            )
+            pyphi.estimate_analysis(sub, state, subset=z, compute="sia")
+            result = pyphi.System(sub, state).cause_mip(m, z)
+            assert result.phi == pytest.approx(expected, rel=0, abs=1e-13)
+
+
 def test_mechanism_mip_upper_bound_deterministic_zero_factors():
     """Zero-valued factors (e.g. deterministic gates where total cut gives +inf)
     must never produce NaN in Dinkelbach reduced-cost differences."""

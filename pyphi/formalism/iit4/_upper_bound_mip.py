@@ -17,9 +17,10 @@ the true value of a genuine valid partition of the configured scheme:
   bottleneck (end-to-end ``sia()`` is then bounded only by exact system-state
   specification; direct :func:`find_system_mip` scales to 30+ sparse units).
 - **Mechanism MIP** (:func:`search_mechanism_mip`): runs vectorized 2-block
-  Dinkelbach fractional programming (exact over all 2-block source partitions
-  up to 14 source units, sensitivity-seeded above) followed by an all-singletons
-  check and single-pass Dinkelbach-screened greedy multi-block refinement.
+  Dinkelbach fractional programming (all source bipartitions up to 14
+  source units, sensitivity-seeded above), then checks all singletons and
+  refines the best candidates by greedy moves. Causes also admit cutting
+  all inputs of a single receiver while keeping the other receivers intact.
   Lifts the 10-unit exact separable-MIP cap up to :data:`MAX_MECHANISM_UNITS`
   units per side.
 
@@ -2064,10 +2065,7 @@ def search_mechanism_mip(
         return None
 
     tolerance = 10.0 ** -int(config.numerics.precision)
-    offset = values.selectivity * math.log2(values.probability)
-    positive = values.factors > 0.0
-    safe_factors = np.where(positive, values.factors, 1.0)
-    neg_logs = np.where(positive, -values.selectivity * np.log2(safe_factors), np.inf)
+    offset, neg_logs = values.log_costs()
     weights = values.source_weights()
 
     total_weight = float(weights[0] * n_targets)
@@ -2142,8 +2140,8 @@ def search_mechanism_mip(
         direction == Direction.CAUSE
         and n_targets > 1
         and best_ratio > tolerance
-        and positive[:, 0].all()
-        and positive[:, full].all()
+        and (values.factors[:, 0] > 0).all()
+        and (values.factors[:, full] > 0).all()
     ):
         # Rank by the ratio before taking logs, then multiply in the same
         # order as signed_phi to account for rounding of the intact product.
