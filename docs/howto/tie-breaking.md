@@ -245,14 +245,15 @@ Check `ces.distinctions.resolution_method` to see how PyPhi chose the readings.
 | `"greedy"` | The exact search could not certify a choice. PyPhi warned and selected each distinction's reading in turn. This can fall short of the maximum. |
 | `None` | No method was recorded, for example in an older file. |
 
-The exact search first checks whether a least-member upper bound already
-certifies the first deterministic choice or the unique self-relation
-maximizer at the configured precision. Otherwise it looks for a reading that
-performs at least as well as its alternatives however the other distinctions
-are read. When choices conflict, it bounds the best score still possible after
-fixing some readings. It can then skip combinations that cannot improve the
-score. Finally, PyPhi selects the first combination in deterministic order
-whose relation sum ties the global maximum at the configured precision. Even a
+A relation cannot be stronger than its weakest member. From this bound,
+PyPhi can sometimes certify the first combination in deterministic order or
+the first one that maximizes the sum of self-relations at the configured
+precision. Otherwise the exact search looks for a reading that performs at
+least as well as its alternatives however the other distinctions are read.
+When choices conflict, it bounds the best score still possible after fixing
+some readings. It can then skip combinations that cannot improve the score.
+Finally, PyPhi selects the first combination in deterministic order whose
+relation sum ties the global maximum at the configured precision. Even a
 reading set aside when finding the maximum can win this last comparison.
 
 The method describes only the choice of readings for this structure.
