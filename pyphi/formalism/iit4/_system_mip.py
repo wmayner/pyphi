@@ -605,20 +605,31 @@ class _Evaluator:
             len(system.substrate.factored_tpm.alphabet_sizes)
             > ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
         )
-        self._directions = [
-            (
-                float(
-                    (
-                        ra.compact_repertoire(system, direction, units, units)
-                        if use_compact
-                        else ra.repertoire(system, direction, units, units).squeeze()
-                    )[state]
-                ),
-                float(ra.forward_probability(system, direction, units, units, state)),
-                tables.severed_factors(direction, state),
+        self._directions: list[tuple[float, float, NDArray[np.float64]]] = []
+        self.requires_scalar = False
+        for direction, state in specified_states.items():
+            rep = (
+                ra.compact_repertoire(system, direction, units, units)
+                if use_compact
+                else ra.repertoire(system, direction, units, units).squeeze()
             )
-            for direction, state in specified_states.items()
-        ]
+            factors = tables.severed_factors(direction, state)
+            # Every cut averages a slice containing the intact cell. If
+            # those cells are positive, so is every partitioned product.
+            # Rescale all columns together before a product loses precision.
+            if (
+                np.all(factors[:, 0] > 0.0)
+                and float(np.prod(factors.min(axis=1))) < ra._SMALLEST_NORMAL
+            ):
+                factors = tables.severed_factors(direction, state, rescale=True)
+                if float(np.prod(factors.min(axis=1))) < ra._SMALLEST_NORMAL:
+                    self.requires_scalar = True
+                probability = float(np.prod(factors[:, 0]))
+            else:
+                probability = float(
+                    ra.forward_probability(system, direction, units, units, state)
+                )
+            self._directions.append((float(rep[state]), probability, factors))
 
     def signed_phi(self, severed: NDArray[np.integer]) -> NDArray[np.float64]:
         """Return φ over each row before the positive-part operator.
@@ -800,10 +811,9 @@ def find_minimum_partition(
     Returns
     -------
     Selection or None
-        The selected partitions, as partition objects, or ``None`` if a
-        system too large to tabulate has more partitions tied with the
-        least normalized φ than the search retains, in which case the
-        general search decides.
+        The selected partitions, or ``None`` if a positive product may
+        underflow even after rescaling or the search cannot retain all
+        ties. The general search then evaluates partitions in order.
 
     Notes
     -----
@@ -817,6 +827,8 @@ def find_minimum_partition(
     units = tuple(system.node_indices)
     n_units = len(units)
     evaluator = _Evaluator(system, specified_states)
+    if evaluator.requires_scalar:
+        return None
     if n_units <= MAX_TABULATED_UNITS:
         rows = _tabulated_rows(evaluator, n_units)
     else:

@@ -23,6 +23,7 @@ from collections.abc import Sequence
 from contextvars import ContextVar
 from functools import wraps
 from typing import Any
+from typing import Never
 from typing import cast
 
 import numpy as np
@@ -39,6 +40,7 @@ from pyphi.data_structures import FrozenMap
 from pyphi.direction import Direction
 from pyphi.distribution import max_entropy_distribution
 from pyphi.distribution import repertoire_shape
+from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import repertoire_distance as _repertoire_distance
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
@@ -324,12 +326,21 @@ def _probability_product(probabilities: list[Any]) -> float:
     product = float(np.prod(probabilities))
     if product >= _SMALLEST_NORMAL or any(p == 0.0 for p in probabilities):
         return product
-    raise FloatingPointError(
-        f"the product of the positive probabilities "
-        f"{[float(p) for p in probabilities]} is below the smallest normal "
-        f"float ({_SMALLEST_NORMAL:.3g}) and cannot be represented in double "
-        f"precision; it is not zero, so the event is possible"
+    return _raise_forward_underflow(
+        f"the product of the positive probabilities {[float(p) for p in probabilities]}"
     )
+
+
+def _sum_cause_inputs(array: Any, axes: Sequence[int]) -> Any:
+    """Sum nonnegative entries before normalizing a tiny cause likelihood.
+
+    Averaging can round half the least positive float to zero. The number
+    of assignments averaged out for each unit is independent of the
+    purview state, so these divisors cancel in the normalized product.
+    """
+    for axis in axes:
+        array = array.sum(axis=axis, keepdims=True)
+    return array
 
 
 @_memoize
@@ -367,13 +378,18 @@ def _cause_repertoire_inner(
     factors = [_single_node_cause_repertoire(cs, m, purview_set) for m in mechanism]
     joint *= functools.reduce(np.multiply, factors)
     total = joint.sum()
-    if total >= _SMALLEST_NORMAL:
+    if total >= _SMALLEST_NORMAL * joint.size:
         return joint / total
     # The likelihoods are too small for their product to be represented, or
     # the current state has no possible cause. The repertoire is the
     # normalized product, so it can be formed from a rescaled product; with
     # no possible cause that is the array of zeros, returned as it is.
-    return _dist.normalize(_rescaled_product(joint.shape, factors))
+    sums = []
+    for m in mechanism:
+        node = cs._index2node[m]
+        values = node.cause_marginal[..., node.state]
+        sums.append(_sum_cause_inputs(values, sorted(node.inputs - purview_set)))
+    return _dist.normalize(_rescaled_product(joint.shape, sums))
 
 
 @_memoize
@@ -637,10 +653,15 @@ def compact_cause_repertoire_bundle(
         np.multiply, aligned_factors
     )
     total = float(fwd.sum())
-    if total >= _SMALLEST_NORMAL:
+    if total >= _SMALLEST_NORMAL * fwd.size:
         rep = fwd / total
     else:
-        rep = _dist.normalize(_rescaled_product(p_shape, aligned_factors))
+        sums = []
+        for m, factor in zip(mechanism, aligned_factors, strict=True):
+            drop = tuple(ax for ax, u in enumerate(inputs[m]) if u not in purview_set)
+            values = _sum_cause_inputs(tables[m][..., state[m]], drop)
+            sums.append(values.reshape(factor.shape))
+        rep = _dist.normalize(_rescaled_product(p_shape, sums))
     ue = np.full(p_shape, float(fwd.mean()), dtype=np.float64)
     return _freeze(fwd), _freeze(rep), _freeze(ue)
 
@@ -942,8 +963,8 @@ def partitioned_repertoire(
     FloatingPointError
         For a composite measure, if every part's forward probability is
         positive but their product is below the smallest normal float. The
-        partitioned probability is then positive but not representable, and
-        reporting it as zero would make a possible event look impossible.
+        partitioned probability can then lose significant bits or round
+        to zero, making a possible event look impossible.
     """
     if satisfies_composite_measure(mechanism_measure):
         if "state" not in kwargs:
@@ -952,19 +973,29 @@ def partitioned_repertoire(
                 f"{mechanism_measure.name}"
             )
         purview_state = kwargs.pop("state")
-        prs = [
-            forward_probability(
+        prs: list[float] = []
+        underflow = False
+        for part in partition:
+            state = _utils.substate(partition.purview, purview_state, part.purview)
+            probability = forward_probability(
                 cs,
                 direction,
                 part.mechanism,
                 part.purview,
-                purview_state=_utils.substate(
-                    partition.purview, purview_state, part.purview
-                ),
+                purview_state=state,
                 **kwargs,
             )
-            for part in partition
-        ]
+            # A whole part may have underflowed before the product across
+            # parts. A zero factor in *any* part still makes the result zero.
+            if probability == 0.0:
+                if not _forward_possible(
+                    cs, direction, part.mechanism, part.purview, state, **kwargs
+                ):
+                    return 0.0
+                underflow = True
+            prs.append(probability)
+        if underflow:
+            _raise_forward_underflow()
         return _probability_product(prs)
     repertoires = [
         repertoire(cs, direction, part.mechanism, part.purview, **kwargs)
@@ -2036,6 +2067,82 @@ def forward_probability(
     raise AssertionError("unreachable")
 
 
+def _forward_possible(
+    cs: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    purview_state: Any,
+    mechanism_state: Any | None = None,
+) -> bool:
+    """Check support on each conditioned unit slice before any averaging."""
+    if mechanism_state is None:
+        mechanism_state = _utils.state_of(mechanism, cs.state)
+    if direction == Direction.CAUSE:
+        fixed = dict(zip(purview, purview_state, strict=True))
+        targets = zip(mechanism, mechanism_state, strict=True)
+    else:
+        fixed = dict(zip(mechanism, mechanism_state, strict=True))
+        targets = zip(purview, purview_state, strict=True)
+    if len(cs.substrate.factored_tpm.alphabet_sizes) > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
+        extracted = compact_directional_unit_factors(cs)
+        assert extracted is not None
+        effects, effect_inputs, causes, cause_inputs = extracted
+        tables, inputs = (
+            (causes, cause_inputs)
+            if direction == Direction.CAUSE
+            else (effects, effect_inputs)
+        )
+        for unit, value in targets:
+            index = tuple(fixed.get(u, slice(None)) for u in inputs[unit])
+            if not np.any(tables[unit][(*index, value)]):
+                return False
+    else:
+        for unit, value in targets:
+            node = cs._index2node[unit]
+            table = (
+                node.cause_marginal
+                if direction == Direction.CAUSE
+                else node.effect_marginal
+            )
+            if not np.any(_node_ops.condition(table, fixed)[..., value]):
+                return False
+    return True
+
+
+def _raise_forward_underflow(quantity: str = "the forward probability") -> Never:
+    """Report a supported event below the normal floating-point range."""
+    raise FloatingPointError(
+        f"{quantity} is below the smallest normal float ({_SMALLEST_NORMAL:.3g}). "
+        "The true probability is not zero. Computing a likelihood ratio "
+        "with this value can lose precision."
+    )
+
+
+def checked_forward_probability(
+    cs: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    purview_state: Any,
+) -> float:
+    """Return the forward probability for a scalar likelihood ratio.
+
+    Raises
+    ------
+    FloatingPointError
+        If the product of positive factors is below the smallest normal float.
+    """
+    probability = forward_probability(cs, direction, mechanism, purview, purview_state)
+    if probability >= _SMALLEST_NORMAL:
+        return probability
+    if probability == 0.0 and not _forward_possible(
+        cs, direction, mechanism, purview, purview_state
+    ):
+        return 0.0
+    _raise_forward_underflow()
+
+
 # ---- info / phi ----
 
 
@@ -2073,6 +2180,27 @@ def cause_effect_info(
     )
 
 
+def _composite_specification_values(
+    direction: Direction,
+    selectivity: Any,
+    forward: Any,
+    unconstrained: Any,
+    measure: CompositeMeasure,
+) -> Any:
+    """Evaluate the specification without losing the cause likelihood ratio."""
+    if (
+        direction == Direction.CAUSE
+        and measure is generalized_intrinsic_difference
+        and unconstrained.item(0) < _SMALLEST_NORMAL
+    ):
+        # With a uniform prior, f(z) / mean(f) = |Ω| π_c(z | m).
+        # The normalized cause repertoire retains this ratio even when
+        # all the raw likelihoods underflow. Keep the raw arrays on the
+        # StateSpecification and pass them unchanged to other measures.
+        return measure(selectivity, 1.0 / selectivity.size, selectivity)
+    return measure(forward, unconstrained, selectivity)
+
+
 def intrinsic_specification_from_repertoires(
     direction: Direction,
     purview: tuple[int, ...],
@@ -2087,8 +2215,12 @@ def intrinsic_specification_from_repertoires(
     Evaluates a composite ``specification_measure`` vectorized over the full
     purview state space without recomputing its three input repertoires.
     """
-    dist = specification_measure(
-        forward_repertoire, unconstrained_repertoire, selectivity_repertoire
+    dist = _composite_specification_values(
+        direction,
+        selectivity_repertoire,
+        forward_repertoire,
+        unconstrained_repertoire,
+        specification_measure,
     )
     assert not isinstance(dist, (int, float)), (
         "Distance measures should return array when state is None"
@@ -2202,7 +2334,9 @@ def intrinsic_specification(
                 unconstrained_rep,
                 specification_measure=composite,
             )
-        dist = composite(rep, unconstrained_rep, selectivity_repertoire)
+        dist = _composite_specification_values(
+            direction, selectivity_repertoire, rep, unconstrained_rep, composite
+        )
         assert not isinstance(dist, (int, float)), (
             "Distance measures should return array when state is None"
         )

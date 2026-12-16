@@ -330,7 +330,7 @@ def mechanism_factors(
         ),
         selectivity=float(np.asarray(repertoire).squeeze()[specified_state]),
         probability=float(
-            ra.forward_probability(
+            ra.checked_forward_probability(
                 system, direction, mechanism, purview, specified_state
             )
         ),
@@ -1128,7 +1128,7 @@ def _purview_repertoires_and_states(
         else:
             fwd = ra.forward_cause_repertoire(system, mechanism, purview, None)
             total = float(fwd.sum())
-            if total >= ra._SMALLEST_NORMAL:
+            if total >= ra._SMALLEST_NORMAL * fwd.size:
                 rep = ra._freeze(fwd / total)
                 ue = ra._freeze(np.full(fwd.shape, fwd.mean()))
             else:
@@ -1283,13 +1283,14 @@ def _prepare_purviews(
         for spec_state in spec_states:
             state = tuple(spec_state.state)
             selectivity = float(rep_sq[state])
-            probability = (
-                float(fwd_sq[state])
-                if fwd_sq is not None
-                else float(
-                    ra.forward_probability(system, direction, mechanism, purview, state)
+            # Check tiny intact products before pruning or ranking any purview.
+            probability = None if fwd_sq is None else float(fwd_sq[state])
+            if probability is None or probability < ra._SMALLEST_NORMAL:
+                probability = float(
+                    ra.checked_forward_probability(
+                        system, direction, mechanism, purview, state
+                    )
                 )
-            )
             states.append(_PreparedState(spec_state, selectivity, probability))
             if compute_bounds:
                 p_total = (

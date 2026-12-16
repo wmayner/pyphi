@@ -17,6 +17,7 @@ Both delegate to the algorithms in :mod:`pyphi.formalism.iit4` (the
 from __future__ import annotations
 
 from dataclasses import dataclass
+from sys import float_info
 from typing import Any
 from typing import ClassVar
 from typing import Literal
@@ -26,6 +27,7 @@ from pyphi.conf import ConfigurationError
 from pyphi.conf import config
 from pyphi.formalism.base import check_measure_compatible
 from pyphi.formalism.base import check_specification_measure_compatible
+from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
 from pyphi.measures.protocols import StateAwareMeasure
@@ -55,6 +57,7 @@ def _evaluate_partition_iit4(
     mechanism_measure: Any,
     repertoire: Any = None,
     partitioned_repertoire: Any = None,
+    system_partition: bool = False,
     **kwargs: Any,
 ) -> Any:
     """IIT 4.0 mechanism-partition integration.
@@ -90,9 +93,10 @@ def _evaluate_partition_iit4(
 
     specified_state = kwargs["state"].state
     selectivity = float(repertoire.squeeze()[specified_state])
-    forward_pr = ra.forward_probability(
-        system, direction, mechanism, purview, specified_state
+    forward = (
+        ra.forward_probability if system_partition else ra.checked_forward_probability
     )
+    forward_pr = forward(system, direction, mechanism, purview, specified_state)
     if partitioned_repertoire is None:
         partitioned_pr = system.partitioned_repertoire(
             direction,
@@ -103,11 +107,22 @@ def _evaluate_partition_iit4(
     else:
         partitioned_pr = partitioned_repertoire
 
-    phi: Any = mechanism_measure(
-        forward_repertoire=forward_pr,
-        partitioned_forward_repertoire=partitioned_pr,
-        selectivity_repertoire=selectivity,
-    )
+    if (
+        system_partition
+        and mechanism_measure is generalized_intrinsic_difference
+        and (forward_pr < float_info.min or partitioned_pr < float_info.min)
+    ):
+        from . import _kernels
+
+        phi: Any = selectivity * _kernels.system_log_ratio(
+            system, direction, specified_state, partition
+        )
+    else:
+        phi = mechanism_measure(
+            forward_repertoire=forward_pr,
+            partitioned_forward_repertoire=partitioned_pr,
+            selectivity_repertoire=selectivity,
+        )
 
     alphabet_sizes = _alphabet_sizes_unless_binary(system)
     signed_normalized_phi = (

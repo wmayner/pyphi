@@ -60,6 +60,7 @@ from pyphi import numerics
 from pyphi.conf import config
 from pyphi.core.repertoire_algebra import _SMALLEST_NORMAL
 from pyphi.direction import Direction
+from pyphi.measures.distribution import pointwise_mutual_information
 from pyphi.measures.distribution import pointwise_mutual_information_vector
 from pyphi.models.explanation import _runner_up_index
 from pyphi.system import System
@@ -380,8 +381,24 @@ class FactorTables:
         self._averaged[key] = averaged
         return averaged
 
+    def system_likelihood(
+        self, unit: int, direction: Direction, specified: dict[int, int]
+    ) -> tuple[NDArray[np.float64], tuple[int, ...], tuple[int, ...]]:
+        """Return a unit's raw likelihood, its inputs and their intact state."""
+        if direction == Direction.CAUSE:
+            inputs = self.cause_inputs[unit]
+            raw = self.cause_likelihood(unit)
+            return raw, inputs, tuple(specified[i] for i in inputs)
+        inputs = self.effect_inputs[unit]
+        raw = self.effect_likelihood(unit, specified[unit])
+        return raw, inputs, tuple(self.state[i] for i in inputs)
+
     def severed_factors(
-        self, direction: Direction, specified_state: Sequence[int]
+        self,
+        direction: Direction,
+        specified_state: Sequence[int],
+        *,
+        rescale: bool = False,
     ) -> NDArray[np.float64]:
         """Tabulate each unit's factor under a system partition.
 
@@ -392,6 +409,9 @@ class FactorTables:
         specified_state : Sequence[int]
             The specified cause or effect state of the system, one entry per
             unit in the order of ``units``.
+        rescale : bool, optional
+            Scale each unit by a power of two before averaging. Use this
+            only for ratios between columns, where the scale cancels.
 
         Returns
         -------
@@ -403,11 +423,12 @@ class FactorTables:
 
         Notes
         -----
-        The product over units of these factors is the partitioned
-        probability of Albantakis et al. (2023), Eqs. 17 and 18: for effects
-        the probability of the specified effect state given the current
-        state, for causes the probability of the current state given the
-        specified cause state.
+        By default the product over units is the partitioned probability
+        of Albantakis et al. (2023), Eqs. 17 and 18. For effects this is
+        the probability of the specified effect given the current state.
+        For causes it is the probability of the current state given the
+        specified cause. Rescaling multiplies every partitioned probability
+        and the intact probability by the same constant.
         """
         state_of = dict(zip(self.units, specified_state, strict=True))
         factors = np.empty((len(self.units), 2 ** len(self.units)))
@@ -415,7 +436,13 @@ class FactorTables:
             averaged = self.averaged_inputs(
                 unit, self.units, severed=True, direction=direction
             )
-            if direction == Direction.EFFECT:
+            if rescale:
+                raw, _, kept = self.system_likelihood(unit, direction, state_of)
+                # Bring each peak into [0.5, 1] without rounding a
+                # positive cell down. The uncut column scales with it.
+                shift = max(0, -math.frexp(float(raw.max()))[1])
+                table = subset_table(np.ldexp(raw, shift), kept)
+            elif direction == Direction.EFFECT:
                 table = self.effect_table(unit)[:, state_of[unit]]
             else:
                 kept = tuple(state_of[i] for i in self.cause_inputs[unit])
@@ -540,6 +567,37 @@ def supports(system: Any) -> bool:
         == system.substrate.size
         and tuple(system.node_indices) == tuple(sorted(system.node_indices))
     )
+
+
+def system_log_ratio(
+    system: Any, direction: Direction, state: tuple[int, ...], partition: Any
+) -> float:
+    """Sum the unit log ratios for a system cut at extreme probabilities.
+
+    A cut averages a slice containing the intact cell, so a positive
+    intact likelihood implies a positive cut likelihood. Compute
+    p/mean(slice) as (p * size)/sum(slice), preserving even half the
+    least subnormal without ever forming a product across units.
+    """
+    tables = factor_tables(system)
+    specified = dict(zip(tables.units, state, strict=True))
+    removed = partition.removed_edges()
+    terms: list[float] = []
+    for unit in tables.units:
+        raw, inputs, kept = tables.system_likelihood(unit, direction, specified)
+        p = float(raw[kept])
+        if p == 0.0:
+            return 0.0
+        index = tuple(
+            slice(None) if (i, unit) in removed else x
+            for i, x in zip(inputs, kept, strict=True)
+        )
+        if index != kept:
+            cells = raw[index]
+            terms.append(
+                pointwise_mutual_information(p * cells.size, float(cells.sum()))
+            )
+    return math.fsum(terms)
 
 
 def integrated_information(

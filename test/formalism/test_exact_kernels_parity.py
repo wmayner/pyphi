@@ -2134,6 +2134,58 @@ def test_separable_search_cutoff_is_sound(name):
                 assert np.array_equal(c_lo.shared, c_ref.shared)
 
 
+def test_tiny_intact_probability_is_checked_before_selection():
+    """An underflowed likelihood must not enter tie resolution or pruning."""
+    pair = (0, 1)
+    state = (1, 1)
+    tpm = np.full((4, 2), 2.0**-700)
+    tpm[-1] *= 2
+    cause = Direction.CAUSE
+    gid = generalized_intrinsic_difference
+    with IIT_4_CONFIG:
+        system = System(Substrate(tpm), state)
+        rep = system.cause_repertoire(pair, pair)
+        with pytest.raises(FloatingPointError, match="smallest normal"):
+            _mechanism_mip.mechanism_factors(system, cause, pair, pair, state, rep)
+        with pytest.raises(FloatingPointError, match="smallest normal"):
+            _mechanism_mip._prepare_purviews(
+                system, cause, pair, [(0,), (1,), pair], gid, gid, compute_bounds=True
+            )
+
+
+@pytest.mark.parametrize("k", [511, 700, 1074])
+def test_tiny_system_likelihoods_keep_the_table_search(k):
+    # At k=511 the intact product is normal but a single cut makes
+    # it subnormal. At k=1074 even a single mean would round to zero.
+    tpm = np.zeros((4, 2))
+    tpm[-1] = 2.0**-k
+    state = (1, 1)
+    with IIT_4_CONFIG:
+        system = System(Substrate(tpm), state)
+        specified = {Direction.CAUSE: state}
+        evaluator = _system_mip._Evaluator(system, specified)
+        assert _system_mip.find_minimum_partition(system, specified) is not None
+        cuts = np.array([[0, 0], [1, 0], [3, 3]], dtype=np.uint32)
+        np.testing.assert_array_equal(evaluator.signed_phi(cuts), [0.0, 1.0, 4.0])
+
+
+def test_extreme_dynamic_range_still_uses_the_ordered_sweep():
+    # The only possible intact state uses two tiny factors. Each row
+    # also has a unit entry, so no common scaling in [0, 1] suffices.
+    tpm = np.zeros((4, 2))
+    tpm[0, 0] = tpm[1, 1] = 1.0
+    tpm[-1] = 2.0**-1074
+    state = (1, 1)
+    with IIT_4_CONFIG, config.override(system_partition_include_total=True):
+        system = System(Substrate(tpm), state)
+        specified = {Direction.CAUSE: state}
+        assert _system_mip.find_minimum_partition(system, specified) is None
+        result = system.sia(directions=[Direction.CAUSE])
+    # The total cut averages each peak over four input states. Its
+    # signed value distinguishes this loss from a false zero.
+    assert result.cause.signed_phi == 2 * (2 - 1074)
+
+
 @pytest.mark.parametrize("name", ["binary4", "mixed_233", "binary_with_background"])
 def test_shared_effect_factors_match_direct_repertoires(name):
     """State selection needs both repertoires in direct arithmetic order."""

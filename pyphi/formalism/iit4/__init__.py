@@ -989,6 +989,7 @@ def _integration_value_for_state(
         partitioned_repertoire=partitioned_repertoire,
         mechanism_measure=repertoire_distance,
         state=specified,
+        system_partition=True,
     )
 
 
@@ -1062,10 +1063,13 @@ def intrinsic_differentiation_value(
             purview,
         )
         if direction == Direction.CAUSE:
-            # Eq. 11: Bayes-normalize the cause likelihoods into p←_c(s̄ | s).
-            # Divide into a fresh array — the repertoire is a shared cache entry.
+            # Eq. 11 uses the posterior even when the forward product
+            # cannot be represented at its original scale.
+            total = unpartitioned_repertoire.sum()
             unpartitioned_repertoire = (
-                unpartitioned_repertoire / unpartitioned_repertoire.sum()
+                unpartitioned_repertoire / total
+                if total >= repertoire._SMALLEST_NORMAL * unpartitioned_repertoire.size
+                else repertoire.cause_repertoire(system, mechanism, purview)
             )
 
     return measures.distribution.intrinsic_differentiation(
