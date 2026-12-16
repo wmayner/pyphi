@@ -19,6 +19,7 @@ prefix.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping
 from itertools import pairwise
 from typing import TYPE_CHECKING
@@ -30,6 +31,7 @@ from pyphi import exceptions
 from pyphi import utils
 from pyphi import validate
 from pyphi.cache.content import ContentCache
+from pyphi.core.tpm import _dyadic
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.labels import _is_sequence
 from pyphi.macro.units import MacroUnit
@@ -372,19 +374,23 @@ def _unit_macro_probabilities(sequence_dist: np.ndarray, unit: MacroUnit) -> np.
     )
 
 
-def _unit_final_state_proportions(unit: MacroUnit, j: int) -> np.ndarray:
-    """Per-unit factor of ``r(u^S, s)`` (Eqs. 37-39).
-
-    The proportion of ``g_J``-preimage sequences for macro state ``j``
-    that end in each final ``U^J`` state. Counting is uniform over
-    sequences (Eq. 38), not probability-weighted.
-    """
+def _unit_final_state_counts(unit: MacroUnit, j: int) -> np.ndarray:
+    """Count sequences ending in each micro state in the preimage of state j."""
     m = len(unit.micro_constituents)
     tau = unit.micro_grain
     table = np.asarray(unit.micro_mapping)
     idx = np.arange(len(table))
     final_state = idx >> (m * (tau - 1))
-    counts = np.bincount(final_state[table == j], minlength=2**m).astype(np.float64)
+    return np.bincount(final_state[table == j], minlength=2**m)
+
+
+def _unit_final_state_proportions(unit: MacroUnit, j: int) -> np.ndarray:
+    """Per-unit factor of ``r(u^S, s)`` (Eqs. 37-39).
+
+    The proportion of ``g_J``-preimage sequences for macro state ``j``
+    that end in each final ``U^J`` state. Sequences have uniform weight.
+    """
+    counts = _unit_final_state_counts(unit, j).astype(np.float64)
     return counts / counts.sum()
 
 
@@ -393,6 +399,7 @@ def _unit_final_state_proportions(unit: MacroUnit, j: int) -> np.ndarray:
 # after rescaling the largest likelihood to 2**(n+54), summing 2**n of
 # them and multiplying by this power of two stays within float64 range.
 _BACKGROUND_SCALE = 2.0**128
+_SCALED_ULP = _BACKGROUND_SCALE * 2.0**-1074
 
 
 def _background_weights_cause(
@@ -496,6 +503,41 @@ def _contract_state_weights(
         moved = np.ascontiguousarray(np.moveaxis(tensor, 1, -1))
         tensor = (moved[..., np.newaxis, :] * proportions).sum(axis=-1)
     return np.ascontiguousarray(np.moveaxis(tensor, 0, -1))
+
+
+def _unscale_cause(cause, by_unit, units, factored, system_indices, earliest) -> None:
+    """Undo background scaling and resolve ambiguous zeros in small contractions."""
+    alphabet = factored.alphabet_sizes
+    if not _dyadic.fits(alphabet, 2):
+        cause /= _BACKGROUND_SCALE
+        return
+    # Identify the two exponent ranges adjoining half a subnormal ulp
+    # before rescaling turns a possible midpoint into an actual zero.
+    near = (cause >= _SCALED_ULP / 4) & (cause < _SCALED_ULP)
+    cause /= _BACKGROUND_SCALE
+    if not np.any(near):
+        return
+
+    weights = _dyadic.background_weights(
+        (_normalized_factor(factored, i)[..., s] for i, s in enumerate(earliest)),
+        alphabet,
+        system_indices,
+    ).ravel(order="F")
+    forward, scale = _dyadic.integers(by_unit)
+    marginal = (forward * weights).sum(axis=-1)
+    divisor = scale * int(weights.sum())
+    proportions = []
+    # Rounding 1/3 before replay would make an unused OR input change
+    # the answer. Give both rows the same exact integer total.
+    for unit in units:
+        off = _unit_final_state_counts(unit, 0).astype(object)
+        on = _unit_final_state_counts(unit, 1).astype(object)
+        a, b = int(off.sum()), int(on.sum())
+        common = math.lcm(a, b)
+        proportions.append(np.stack((off * (common // a), on * (common // b))))
+        divisor *= common
+    total = _contract_state_weights(marginal, proportions)
+    _dyadic.replace(cause, near, total, divisor)
 
 
 def _validate_units(substrate: Substrate, units: tuple[MacroUnit, ...]) -> None:
@@ -711,7 +753,7 @@ def _macro_tpms(substrate, units, micro_history):
             # Sum over a contiguous last axis for pairwise accumulation.
             marginal = np.multiply(by_unit, cause_weights, order="C").sum(axis=-1)
             cause = _contract_state_weights(marginal, unit_proportions)
-            cause /= _BACKGROUND_SCALE
+            _unscale_cause(cause, by_unit, units, factored, system_indices, earliest)
             factors_cause.append(cause)
         else:
             factors_cause.append(effect)

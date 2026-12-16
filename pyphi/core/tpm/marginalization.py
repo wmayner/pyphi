@@ -11,6 +11,7 @@ from numpy.typing import NDArray
 
 from pyphi import exceptions
 
+from . import _dyadic
 from .base import TPM
 from .factored import FactoredTPM
 from .factored import sum_axes_pairwise
@@ -150,13 +151,17 @@ def _frexp_sum_all(m: NDArray[np.float64], e: NDArray[np.int64]) -> tuple[float,
     return sm, peak + carry
 
 
-def _frexp_div_scalar_to_float64(
+def _divide_cause_frexp(
     num_m: NDArray[np.float64],
     num_e: NDArray[np.int64],
     den_m: float,
     den_e: int,
+    factored: FactoredTPM,
+    state: tuple[int, ...],
+    system: tuple[int, ...],
+    unit: int,
 ) -> NDArray[np.float64]:
-    """Divide ``(num_m, num_e)`` by positive scalar ``(den_m, den_e)`` into float64."""
+    """Normalize an exponent-tracked cause factor and resolve small-system ties."""
     pos = num_m > 0.0
     if not pos.any():
         return np.zeros(num_m.shape, dtype=np.float64)
@@ -164,7 +169,27 @@ def _frexp_div_scalar_to_float64(
     q_e = np.where(pos, num_e - den_e + carry, 0)
     shift = np.where(pos, np.maximum(q_e, _UNDERFLOW_SHIFT), 0).astype(np.int32)
     with np.errstate(under="ignore"):
-        return np.asarray(np.where(pos, np.ldexp(q_m, shift), 0.0), dtype=np.float64)
+        result = np.asarray(np.where(pos, np.ldexp(q_m, shift), 0.0), dtype=np.float64)
+
+    # The midpoint between zero and the least subnormal is 2**-1075.
+    # The two adjacent exponent ranges include both possible directions
+    # of roundoff in the accumulated numerator and denominator.
+    alphabet = factored.alphabet_sizes
+    if _dyadic.fits(alphabet, alphabet[unit]):
+        near = (q_e == -1075) | (q_e == -1074)
+        if np.any(near):
+            weights = _dyadic.background_weights(
+                (factored.factor(i)[..., s] for i, s in enumerate(state)),
+                alphabet,
+                system,
+            )
+            forward, scale = _dyadic.integers(factored.factor(unit))
+            background = tuple(i for i in range(factored.n_nodes) if i not in system)
+            total = (forward * weights[..., np.newaxis]).sum(
+                axis=background, keepdims=True
+            )
+            _dyadic.replace(result, near, total, scale * int(weights.sum()))
+    return result
 
 
 def _sum_product_frexp_raw(
@@ -257,8 +282,8 @@ def _cause_marginal_factored_frexp(
     """Exponent-tracked ``(mantissa, exponent)`` Eq. 4 fallback delaying division.
 
     Preserves Boolean support on the stored input factors across arbitrary
-    intermediate products and sums; final float64 output rounding can still
-    round a marginal near ``2^-1075`` down to zero.
+    intermediate products and sums. Outside the integer replay budget,
+    final binary64 rounding can lose a marginal near 2⁻¹⁰⁷⁵.
     """
     pr_m, pr_e = _sum_product_frexp_raw(slices, keep_axes=relevant)
     norm_m, norm_e = _frexp_sum_all(pr_m, pr_e)
@@ -273,7 +298,9 @@ def _cause_marginal_factored_frexp(
         wm, we = _frexp_mul(fwd_m, fwd_e, pr_m[..., np.newaxis], pr_e[..., np.newaxis])
         if background_axes:
             wm, we = _frexp_sum(wm, we, background_axes, keepdims=True)
-        out_factors[i] = _frexp_div_scalar_to_float64(wm, we, norm_m, norm_e)
+        out_factors[i] = _divide_cause_frexp(
+            wm, we, norm_m, norm_e, factored, state, node_indices, i
+        )
     return CauseMarginals(out_factors)
 
 
@@ -570,8 +597,8 @@ def _cause_marginal_compact_frexp(
     """Exponent-tracked ``(mantissa, exponent)`` compact Eq. 4 fallback.
 
     Delays normalization until the final division, preserving Boolean support
-    on the stored input factors; final float64 output rounding can still round
-    a marginal near ``2^-1075`` down to zero.
+    on the stored input factors. Outside the integer replay budget, final
+    binary64 rounding can lose a marginal near 2⁻¹⁰⁷⁵.
     """
     alphabet = factored.alphabet_sizes
     system = frozenset(node_indices)
@@ -613,7 +640,9 @@ def _cause_marginal_compact_frexp(
         )
         bg_axes = tuple(ax for ax, p in enumerate(parents_i) if p in bg_parent_set)
         num_m, num_e = _frexp_sum(prod_m, prod_e, bg_axes, keepdims=False)
-        tables[i] = _frexp_div_scalar_to_float64(num_m, num_e, norm_m, norm_e)
+        tables[i] = _divide_cause_frexp(
+            num_m, num_e, norm_m, norm_e, factored, state, node_indices, i
+        )
         inputs[i] = sys_parents
     return tables, inputs
 

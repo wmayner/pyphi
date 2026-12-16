@@ -790,6 +790,91 @@ def test_extreme_probability_elimination_and_delayed_normalization():
     assert float(tables_post[0][1]) == t_min
 
 
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+def test_background_average_straddles_last_binary64_midpoint(preset):
+    """Unequal posterior masses round to opposite sides of the zero boundary."""
+    t = math.ulp(0.0)
+    a = math.nextafter(0.75, 0)
+    b = 0.75
+    state = (1, 1)
+    units = (micro_unit(0),)
+    on = t * np.eye(2)
+    observed = np.stack((1.0 - on, on), axis=-1)
+
+    with config.override(**preset, parallel=False, progress_bars=False):
+        for pair in ((a, b), (b, a), (b, b), (0.5, b)):
+            g = np.array(pair)
+            tpm = FactoredTPM.from_factors(
+                [observed, np.stack((1.0 - g, g), axis=-1)],
+                parents=[(0, 1), (1,)],
+            )
+            # With an observed ON, the two predecessor bits must agree.
+            # The denominator a+b rounds to 1.5, erasing the strict order.
+            norm = sum(map(Fraction, pair))
+            want = [float(Fraction(t) * x / norm) for x in map(Fraction, pair)]
+            sub = Substrate.from_factored(tpm)
+            macro, _ = macro_tpms(sub, units, (state,))
+            dense = cause_marginal(tpm, state, (0,)).factor(0)
+            compact = cause_marginal_compact(tpm, state, (0,))[0][0]
+            for table in (dense, compact, macro.factor(0)):
+                np.testing.assert_array_equal(table.reshape(-1, 2)[:, 1], want)
+            if any(want):
+                assert MacroSystem.from_micro(sub, units, (state,)).state == (1,)
+
+
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+def test_macro_midpoint_is_independent_of_unused_or_units(preset):
+    """Averaging over three equally likely inputs preserves a constant factor."""
+    t = math.ulp(0.0)
+    a, b = math.nextafter(0.75, 0), 0.75
+    # The larger posterior mass puts t * b / (a + b) just above t / 2.
+    # Two unrelated averages using rounded thirds can push it below.
+    assert float(Fraction(t) * Fraction(b) / (Fraction(a) + Fraction(b))) == t
+    f = np.array([[1.0, 0.0], [1.0, t]])
+    g = np.array([[1.0 - a, a], [1.0 - b, b]])
+    neutral = np.array([0.5, 0.5])
+    tpm = FactoredTPM.from_factors(
+        [f] + [neutral] * 4 + [g], parents=[(5,)] + [()] * 4 + [(5,)]
+    )
+    units = (
+        micro_unit(0),
+        MacroUnit((1, 2), 1, (0, 1, 1, 1)),
+        MacroUnit((3, 4), 1, (0, 1, 1, 1)),
+    )
+    with config.override(**preset, parallel=False, progress_bars=False):
+        state = (0,) * 5 + (1,)
+        cause, _ = macro_tpms(Substrate.from_factored(tpm), units, (state,))
+        np.testing.assert_array_equal(cause.factor(0)[..., 1], t)
+
+
+def test_zero_boundary_replay_is_bounded(monkeypatch):
+    """The exact replay limit includes the output axis, even on sparse TPMs."""
+    from pyphi.core.tpm import _dyadic
+
+    assert _dyadic.fits((2,) * 11, 2)
+    assert not _dyadic.fits((2,) * 12, 2)
+    assert not _dyadic.fits((2,) * 11, 3)
+    assert not _dyadic.fits((2,) * 100, 2)
+
+    def fail(*args):
+        pytest.fail("unexpected dense background replay")
+
+    monkeypatch.setattr(_dyadic, "background_weights", fail)
+    t = math.ulp(0.0)
+    table = np.array([[1.0, t], [1.0, 0.0]])
+    neutral = np.array([0.5, 0.5])
+    for n in (12, 100):
+        tpm = FactoredTPM.from_factors(
+            [table] + [neutral] * (n - 1), parents=[(1,)] + [()] * (n - 1)
+        )
+        state = (0,) * n
+        compact = cause_marginal_compact(tpm, state, (0,))[0][0]
+        assert compact[1] == 0.0
+        if n == 12:
+            dense = cause_marginal(tpm, state, (0,)).factor(0)
+            assert dense.reshape(-1, 2)[0, 1] == 0.0
+
+
 def test_compact_cause_marginal_intermediate_cap_above_63_kept_vars():
     """Compact cause marginalization enforces the intermediate-size cap even
     when 64 binary kept variables would overflow int64 np.prod(shape) to 0."""
