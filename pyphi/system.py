@@ -922,14 +922,12 @@ class System(Displayable, ToPandasMixin, Serializable):
         """
         from pyphi.core import repertoire_algebra as ra
 
-        mechanism, state = self._coerce_with_states(
-            mechanism, kwargs.pop("mechanism_state", None)
+        mechanism, purview, state = self._coerce_pair(
+            mechanism, purview, kwargs.pop("mechanism_state", None)
         )
         if state is not None:
             kwargs["mechanism_state"] = state
-        return ra.cause_repertoire(
-            self, mechanism, self._coerce_units(purview), **kwargs
-        )
+        return ra.cause_repertoire(self, mechanism, purview, **kwargs)
 
     def effect_repertoire(self, mechanism: Any, purview: Any, **kwargs: Any) -> Any:
         """Return the effect repertoire of a mechanism over a purview.
@@ -956,14 +954,12 @@ class System(Displayable, ToPandasMixin, Serializable):
         """
         from pyphi.core import repertoire_algebra as ra
 
-        mechanism, state = self._coerce_with_states(
-            mechanism, kwargs.pop("mechanism_state", None)
+        mechanism, purview, state = self._coerce_pair(
+            mechanism, purview, kwargs.pop("mechanism_state", None)
         )
         if state is not None:
             kwargs["mechanism_state"] = state
-        return ra.effect_repertoire(
-            self, mechanism, self._coerce_units(purview), **kwargs
-        )
+        return ra.effect_repertoire(self, mechanism, purview, **kwargs)
 
     def repertoire(
         self, direction: Any, mechanism: Any, purview: Any, **kwargs: Any
@@ -1085,8 +1081,9 @@ class System(Displayable, ToPandasMixin, Serializable):
         """
         from pyphi.core import repertoire_algebra as ra
 
-        mechanism, mechanism_state = self._coerce_with_states(mechanism, mechanism_state)
-        purview, purview_state = self._coerce_with_states(purview, purview_state)
+        mechanism, purview, mechanism_state, purview_state = self._coerce_pair(
+            mechanism, purview, mechanism_state, purview_state
+        )
         return ra.forward_cause_repertoire(
             self, mechanism, purview, purview_state, mechanism_state
         )
@@ -1099,14 +1096,12 @@ class System(Displayable, ToPandasMixin, Serializable):
         :meth:`effect_repertoire`."""
         from pyphi.core import repertoire_algebra as ra
 
-        mechanism, state = self._coerce_with_states(
-            mechanism, kwargs.pop("mechanism_state", None)
+        mechanism, purview, state = self._coerce_pair(
+            mechanism, purview, kwargs.pop("mechanism_state", None)
         )
         if state is not None:
             kwargs["mechanism_state"] = state
-        return ra.forward_effect_repertoire(
-            self, mechanism, self._coerce_units(purview), **kwargs
-        )
+        return ra.forward_effect_repertoire(self, mechanism, purview, **kwargs)
 
     def forward_repertoire(
         self,
@@ -1138,7 +1133,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         from pyphi.core import repertoire_algebra as ra
 
         return ra.unconstrained_forward_cause_repertoire(
-            self, self._coerce_units(mechanism), self._coerce_units(purview)
+            self, *self._coerce_pair(mechanism, purview)
         )
 
     def unconstrained_forward_effect_repertoire(
@@ -1149,7 +1144,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         from pyphi.core import repertoire_algebra as ra
 
         return ra.unconstrained_forward_effect_repertoire(
-            self, self._coerce_units(mechanism), self._coerce_units(purview)
+            self, *self._coerce_pair(mechanism, purview)
         )
 
     def unconstrained_forward_repertoire(
@@ -1160,7 +1155,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         from pyphi.core import repertoire_algebra as ra
 
         return ra.unconstrained_forward_repertoire(
-            self, direction, self._coerce_units(mechanism), self._coerce_units(purview)
+            self, direction, *self._coerce_pair(mechanism, purview)
         )
 
     def forward_cause_probability(
@@ -1187,8 +1182,9 @@ class System(Displayable, ToPandasMixin, Serializable):
         """
         from pyphi.core import repertoire_algebra as ra
 
-        mechanism, mechanism_state = self._coerce_with_states(mechanism, mechanism_state)
-        purview, purview_state = self._coerce_with_states(purview, purview_state)
+        mechanism, purview, mechanism_state, purview_state = self._coerce_pair(
+            mechanism, purview, mechanism_state, purview_state
+        )
         return ra.forward_cause_probability(
             self, mechanism, purview, purview_state, mechanism_state
         )
@@ -1216,8 +1212,9 @@ class System(Displayable, ToPandasMixin, Serializable):
         """
         from pyphi.core import repertoire_algebra as ra
 
-        mechanism, mechanism_state = self._coerce_with_states(mechanism, mechanism_state)
-        purview, purview_state = self._coerce_with_states(purview, purview_state)
+        mechanism, purview, mechanism_state, purview_state = self._coerce_pair(
+            mechanism, purview, mechanism_state, purview_state
+        )
         return ra.forward_effect_probability(
             self, mechanism, purview, purview_state, mechanism_state=mechanism_state
         )
@@ -1297,8 +1294,7 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         return ra.cause_info(
             self,
-            self._coerce_units(mechanism),
-            self._coerce_units(purview),
+            *self._coerce_pair(mechanism, purview),
             **self._info_kwargs("cause_info", kwargs),
         )
 
@@ -1310,8 +1306,7 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         return ra.effect_info(
             self,
-            self._coerce_units(mechanism),
-            self._coerce_units(purview),
+            *self._coerce_pair(mechanism, purview),
             **self._info_kwargs("effect_info", kwargs),
         )
 
@@ -1321,8 +1316,7 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         return ra.cause_effect_info(
             self,
-            self._coerce_units(mechanism),
-            self._coerce_units(purview),
+            *self._coerce_pair(mechanism, purview),
             **self._info_kwargs("cause_effect_info", kwargs),
         )
 
@@ -1372,17 +1366,18 @@ class System(Displayable, ToPandasMixin, Serializable):
         specification_measure = _resolve_measure(
             "specification_measure", specification_measure, resolve_mechanism_measure
         )
-        if kwargs.get("states") is not None:
-            if not isinstance(purview, str):
-                purview = tuple(purview)
-            kwargs["states"] = [
-                self._coerce_with_states(purview, state)[1] for state in kwargs["states"]
-            ]
+        if kwargs.get("states") is None:
+            mechanism, purview = self._coerce_pair(mechanism, purview)
+        else:
+            mechanism, purview, _, *states = self._coerce_pair(
+                mechanism, purview, None, *kwargs["states"]
+            )
+            kwargs["states"] = states
         spec = ra.intrinsic_specification(
             self,
             direction,
-            self._coerce_units(mechanism),
-            self._coerce_units(purview),
+            mechanism,
+            purview,
             specification_measure=specification_measure,
             **kwargs,
         )
@@ -1892,6 +1887,26 @@ class System(Displayable, ToPandasMixin, Serializable):
             return nodes
         return self.substrate.node_labels.coerce_to_indices(nodes)
 
+    def _coerce_pair(
+        self, mechanism: Any, purview: Any, *states: Any
+    ) -> tuple[Any, ...]:
+        """Sort both sets of units, consuming a shared iterator only once.
+
+        When states are supplied, the first goes with the mechanism and
+        the rest with the purview. Use None for an unspecified state.
+        """
+        if not states:
+            units = self._coerce_units(mechanism)
+            return units, units if mechanism is purview else self._coerce_units(purview)
+        if mechanism is purview:
+            units, *ordered = self._coerce_with_states(mechanism, *states)
+            return units, units, *ordered
+        mechanism, state = self._coerce_with_states(mechanism, states[0])
+        if len(states) == 1:
+            return mechanism, self._coerce_units(purview), state
+        purview, *ordered = self._coerce_with_states(purview, *states[1:])
+        return mechanism, purview, state, *ordered
+
     def _coerce_with_states(self, nodes: Any, *states: Any) -> tuple[Any, ...]:
         """Sorted node indices for ``nodes``, and each of ``states`` (given in
         the order of ``nodes``, or None) reordered to match them."""
@@ -2037,11 +2052,12 @@ class System(Displayable, ToPandasMixin, Serializable):
     ) -> Any:
         from pyphi.formalism import evaluate_partition as _evaluate_partition
 
+        mechanism, purview = self._coerce_pair(mechanism, purview)
         return _evaluate_partition(
             self,
             direction,
-            self._coerce_units(mechanism),
-            self._coerce_units(purview),
+            mechanism,
+            purview,
             partition,
             **kwargs,
         )

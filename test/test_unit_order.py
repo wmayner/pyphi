@@ -87,6 +87,88 @@ def test_intrinsic_specification_pairs_the_state_with_its_units(direction):
     )
 
 
+@pytest.mark.parametrize("direction", list(Direction.both()))
+def test_shared_iterator_preserves_both_unit_orders(direction):
+    with config.override(**presets.iit4_2026):
+        system = _fig1a_system()
+        units = (0, 2)
+        labels = ("C", "A")
+        present = (0, 1)
+        outcome = (1, 0)
+        for query in (
+            system.repertoire,
+            system.unconstrained_forward_repertoire,
+        ):
+            shared = iter(labels)
+            np.testing.assert_array_equal(
+                query(direction, shared, shared), query(direction, units, units)
+            )
+        for query in (system.forward_repertoire, system.forward_probability):
+            shared = iter(labels)
+            expected = query(direction, units, units, outcome, mechanism_state=present)
+            actual = query(
+                direction,
+                shared,
+                shared,
+                outcome[::-1],
+                mechanism_state=present[::-1],
+            )
+            np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("direction", list(Direction.both()))
+def test_restricted_specification_pairs_states_with_a_shared_iterator(direction):
+    with config.override(**presets.iit4_2026):
+        system = _fig1a_system()
+        units = (0, 2)
+        expected = system.intrinsic_specification(
+            direction, units, units, states=[(1, 0), (0, 1)], specification_measure=GID
+        )
+        assert expected.intrinsic_specification > 0
+        for shared, states in (
+            (iter(("C", "A")), [(0, 1), (1, 0)]),
+            (units, [np.array([True, False]), [False, True]]),
+        ):
+            actual = system.intrinsic_specification(
+                direction, shared, shared, states=iter(states), specification_measure=GID
+            )
+            assert actual.purview == expected.purview
+            assert actual.state == expected.state
+            assert actual.intrinsic_specification == expected.intrinsic_specification
+            assert actual.runner_up_state == expected.runner_up_state
+            assert actual.state_margin == expected.state_margin
+
+
+def test_shared_iterator_preserves_the_evaluated_partition():
+    from pyphi.measures.distribution import resolve_mechanism_measure
+
+    with config.override(**presets.iit4_2026):
+        system = _fig1a_system()
+        units = (0, 2)
+        mip = system.find_mip(Direction.EFFECT, units, units)
+
+        def evaluate(pair):
+            return system.evaluate_partition(
+                Direction.EFFECT,
+                pair,
+                pair,
+                mip.partition,
+                mechanism_measure=resolve_mechanism_measure(GID),
+                state=mip.specified_state,
+            )
+
+        assert evaluate(iter(("C", "A"))) == evaluate(units)
+
+
+def test_shared_iterator_preserves_the_information_query():
+    with config.override(**presets.iit3):
+        system = _fig1a_system()
+        units = (0, 2)
+        for query in (system.cause_info, system.effect_info, system.cause_effect_info):
+            shared = iter(units)
+            assert query(shared, shared) == query(units, units)
+
+
 SPELLINGS = [
     lambda units: units,
     lambda units: tuple(reversed(units)),

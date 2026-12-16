@@ -2715,6 +2715,10 @@ def intrinsic_specification(
         alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
         purview_k = tuple(alphabet_sizes[i] for i in purview)
         states = list(_utils.all_states(purview_k))
+    else:
+        # A state indexes one entry. Lists and Boolean letters would
+        # otherwise select rows or masks and can also be unhashable.
+        states = (tuple(map(_state_index, state)) for state in states)
 
     state_to_information = {state: evaluate_state(state) for state in states}
     # The raw maximum anchors the tie cluster; membership is tolerance-based,
