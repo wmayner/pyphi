@@ -1,0 +1,82 @@
+"""Forward cause likelihoods for many purviews of a single mechanism.
+
+Each binary input has three slots, for a uniform intervention or either
+fixed state. Marginalize each unit separately, then multiply the unit
+factors in mechanism order. Marginalizing a product would instead give
+the omitted inputs shared noise.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from collections.abc import Sequence
+from typing import Any
+
+import numpy as np
+
+from pyphi.core import repertoire_algebra as ra
+
+type ForwardCause = Callable[[tuple[int, ...]], Any]
+
+# The product and each padded factor fit in 8 MiB apiece.
+_MAX_ENTRIES = 1 << 20
+
+
+@ra._memoize
+def _padded_cause_factor(system: Any, unit: int) -> Any:
+    """Share one unit's padded likelihood across mechanisms."""
+    node = system._index2node[unit]
+    factor = node.cause_marginal[..., node.state]
+    # Match marginalize_out's ascending axis order. Each binary mean
+    # uses the same two terms regardless of strides or padding.
+    for axis in sorted(node.inputs):
+        mean = factor.mean(axis=axis, keepdims=True)
+        factor = np.concatenate((mean, factor), axis=axis)
+    return factor
+
+
+def by_purview(
+    system: Any,
+    mechanism: tuple[int, ...],
+    purviews: Sequence[tuple[int, ...]],
+) -> ForwardCause | None:
+    """Share likelihoods across nonempty purviews of binary inputs."""
+    sizes = system.substrate.factored_tpm.alphabet_sizes
+    sources = frozenset(u for p in purviews for u in p)
+    # Limit both peak memory and unused combinations. A hand-picked
+    # list of purviews often needs only a small part of the table.
+    entries = 3 ** len(sources)
+    if (
+        entries > min(_MAX_ENTRIES, ra._MAX_FORWARD_ARRAY_ENTRIES)
+        or entries > 2 * sum(1 << len(p) for p in purviews)
+        or any(sizes[u] != 2 for u in sources)
+    ):
+        return None
+
+    axes = range(len(sizes))
+    for unit in mechanism:
+        node = system._index2node[unit]
+        # Only pad a unit when every input has a slot in the product.
+        if not sources.issuperset(node.inputs):
+            return None
+        shape = tuple(2 if u in node.inputs else 1 for u in axes)
+        if (
+            node.cause_marginal.dtype != np.float64
+            or node.cause_marginal.shape[:-1] != shape
+        ):
+            return None
+    joint = np.ones(tuple(3 if u in sources else 1 for u in axes))
+    for unit in mechanism:
+        joint *= _padded_cause_factor(system, unit)
+
+    averaged = [slice(0, 1)] * len(sizes)
+    fixed = slice(1, None)
+
+    def forward(purview: tuple[int, ...]) -> Any:
+        # Own only this purview's cells, in the ordinary repertoire layout.
+        key = averaged.copy()
+        for unit in purview:
+            key[unit] = fixed
+        return ra._freeze(joint[tuple(key)].copy())
+
+    return forward

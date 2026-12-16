@@ -192,10 +192,8 @@ def test_generator_budget(generate, args, reference_ms, expected):
     assert count == expected
 
 
-def test_dense_effect_budget():
-    """All inputs shared, with a padded product over the 32 MiB slice limit."""
+def _dense_parity_case():
     from pyphi import Substrate
-    from pyphi.formalism.iit4 import _effect_purviews
     from pyphi.utils import powerset
 
     n = 9
@@ -203,10 +201,17 @@ def test_dense_effect_budget():
     purviews = tuple(powerset(units, nonempty=True))
     odd = np.array([i.bit_count() % 2 for i in range(1 << n)])[:, None]
     even_on = np.arange(1, 2 * n, 2) / 32
-    substrate = Substrate(np.where(odd, 1 - even_on, even_on))
+    return units, purviews, even_on, Substrate(np.where(odd, 1 - even_on, even_on))
+
+
+def test_dense_effect_budget():
+    """All inputs shared, with a padded product over the 32 MiB slice limit."""
+    from pyphi.formalism.iit4 import _effect_purviews
+
+    units, purviews, even_on, substrate = _dense_parity_case()
 
     def compute():
-        system = System(substrate, (0,) * n)
+        system = System(substrate, (0,) * len(units))
         pair = _effect_purviews.by_purview(system, units, purviews)
         return [pair(p) for p in purviews]
 
@@ -222,6 +227,32 @@ def test_dense_effect_budget():
         expected = np.where(states, on, 1 - on).prod(axis=1)
         np.testing.assert_array_equal(rep.ravel(), expected)
         np.testing.assert_array_equal(ue.ravel(), (expected + expected[::-1]) / 2)
+
+
+def test_dense_cause_budget():
+    """An omitted parity input makes every unit fair independently."""
+    from pyphi.formalism.iit4 import _cause_purviews
+
+    units, purviews, even_on, substrate = _dense_parity_case()
+    n = len(units)
+
+    def compute():
+        system = System(substrate, (1,) * n)
+        forward = _cause_purviews.by_purview(system, units, purviews)
+        assert forward is not None
+        return [forward(p) for p in purviews]
+
+    with config.override(**presets.iit4_2026, parallel=False):
+        results = _timed(21.7, compute)
+
+    # All units are ON. For the full purview only the input parity
+    # matters. These products have at most 5 * 9 significant bits.
+    parity = np.indices((2,) * n).sum(axis=0) % 2
+    full = np.where(parity, (1 - even_on).prod(), even_on.prod()).ravel()
+    assert len(results) == 511
+    for p, fwd in zip(purviews, results, strict=True):
+        expected = full if p == units else np.full(1 << len(p), 0.5**n)
+        np.testing.assert_array_equal(fwd.ravel(), expected)
 
 
 def test_relation_queries_budget():

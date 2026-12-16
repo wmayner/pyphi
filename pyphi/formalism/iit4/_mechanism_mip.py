@@ -60,6 +60,7 @@ from pyphi.models.partitions import Part
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import partition_types
 
+from . import _cause_purviews
 from . import _effect_purviews
 from . import _few_targets_mip
 from . import _kernels
@@ -1100,6 +1101,7 @@ def _purview_repertoires_and_states(
     specification_measure: Any,
     effect_pair: _effect_purviews.EffectPair | None,
     use_compact: bool,
+    cause_forward: _cause_purviews.ForwardCause | None = None,
 ) -> tuple[Any, Any, Any | None]:
     """Return ``(rep, fwd, spec_states)`` for one candidate purview.
 
@@ -1126,11 +1128,15 @@ def _purview_repertoires_and_states(
             if np.all(rep == 0):
                 return rep, fwd, None
         else:
-            fwd = ra.forward_cause_repertoire(system, mechanism, purview, None)
+            fwd = (
+                cause_forward(purview)
+                if cause_forward is not None
+                else ra.forward_cause_repertoire(system, mechanism, purview, None)
+            )
             total = float(fwd.sum())
             if total >= ra._SMALLEST_NORMAL * fwd.size:
                 rep = ra._freeze(fwd / total)
-                ue = ra._freeze(np.full(fwd.shape, fwd.mean()))
+                ue = ra._freeze(np.full(fwd.shape, total / fwd.size))
             else:
                 rep = ra.cause_repertoire(system, mechanism, purview)
                 fwd = None
@@ -1202,17 +1208,19 @@ def _prepare_purviews(
         applicable_flags = [False] * len(purviews)
     has_applicable = any(applicable_flags)
     use_compact = len(all_sizes) > ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
-    effect_pair = None
-    if (
-        direction == Direction.EFFECT
-        and composite is not None
-        and not use_compact
-        and sum(applicable_flags) > 1
-    ):
+    effect_pair = cause_forward = None
+    if composite is not None and not use_compact and sum(applicable_flags) > 1:
         applicable_purviews = [
             p for p, ok in zip(purviews, applicable_flags, strict=True) if ok
         ]
-        effect_pair = _effect_purviews.by_purview(system, mechanism, applicable_purviews)
+        if direction == Direction.EFFECT:
+            effect_pair = _effect_purviews.by_purview(
+                system, mechanism, applicable_purviews
+            )
+        else:
+            cause_forward = _cause_purviews.by_purview(
+                system, mechanism, applicable_purviews
+            )
 
     cause_p_total = (
         math.prod(tables.unconstrained_cause(m) for m in mechanism)
@@ -1247,6 +1255,7 @@ def _prepare_purviews(
             specification_measure=specification_measure,
             effect_pair=effect_pair,
             use_compact=use_compact,
+            cause_forward=cause_forward,
         )
         if spec_states is None:
             prepared.append(

@@ -30,6 +30,7 @@ from pyphi.conf import presets
 from pyphi.cost import partition_sweep_count
 from pyphi.direction import Direction
 from pyphi.formalism import iit4
+from pyphi.formalism.iit4 import _cause_purviews
 from pyphi.formalism.iit4 import _effect_purviews
 from pyphi.formalism.iit4 import _few_targets_mip
 from pyphi.formalism.iit4 import _kernels
@@ -2184,6 +2185,61 @@ def test_extreme_dynamic_range_still_uses_the_ordered_sweep():
     # The total cut averages each peak over four input states. Its
     # signed value distinguishes this loss from a false zero.
     assert result.cause.signed_phi == 2 * (2 - 1074)
+
+
+def test_shared_cause_likelihoods_match_direct_repertoires():
+    """Keep every binary mean and product in direct arithmetic order."""
+    from pyphi.core import repertoire_algebra as ra
+
+    system = System(random_substrate(SEED, (2,) * 4), (1, 0, 1, 0))
+    purviews = tuple(powerset(system.node_indices, nonempty=True))
+    with ra.transient_repertoires():
+        for mechanism in purviews:
+            forward = _cause_purviews.by_purview(system, mechanism, purviews)
+            assert forward is not None
+            for p in purviews:
+                actual = forward(p)
+                expected = ra.forward_cause_repertoire(system, mechanism, p)
+                assert actual.flags.owndata and not actual.flags.writeable
+                np.testing.assert_array_equal(actual, expected, strict=True)
+                assert actual.sum() == expected.sum()
+                assert actual.mean() == expected.mean()
+
+
+def test_shared_cause_scope():
+    """Decline unsupported alphabets, omitted inputs and sparse requests."""
+    units = (0, 1, 2)
+    purviews = tuple(powerset(units, nonempty=True))
+    by_purview = _cause_purviews.by_purview
+    assert by_purview(build("mixed_233"), units, purviews) is None
+    partial = _three_targets(partial=True)
+    assert by_purview(partial, units, [(0,), (1,), (0, 1)]) is None
+    whole = (0, 1, 2, 3)
+    assert by_purview(build("binary4"), whole, [(0,), whole]) is None
+
+
+def test_shared_cause_budget_preserves_selection(monkeypatch):
+    """Check the public result at the exact allocation limit and just below."""
+    units = (0, 1, 2)
+    sub = random_substrate(SEED, (2,) * 3)
+    purviews = tuple(powerset(units, nonempty=True))
+    spy = Spy(monkeypatch, _cause_purviews, "by_purview")
+
+    def run(limit):
+        monkeypatch.setattr(_cause_purviews, "_MAX_ENTRIES", limit)
+        cause = System(sub, (0, 1, 1)).mic(units, purviews=purviews)
+        return (
+            cause.purview,
+            cause.phi,
+            cause.purview_margin,
+            tuple((t.purview, t.partition) for t in cause.purview_ties),
+        )
+
+    with IIT_4_CONFIG, config.override(precision=13, parallel=False):
+        shared = run(3**3)
+        assert spy.calls == 1 and spy.declined == 0
+        assert run(3**3 - 1) == shared
+        assert spy.calls == 2 and spy.declined == 1
 
 
 @pytest.mark.parametrize("name", ["binary4", "mixed_233", "binary_with_background"])

@@ -53,9 +53,12 @@ Two preflight cases guard the capped and scoped estimates separately.
 Three generator cases pin counts for directed partitions and joint
 partitions with four purview units or just one. The single-unit case
 detects generation of mechanism blocks that cannot be paired.
-The dense nine-unit effect case checks every probability in all 511
-nonempty purviews and their unconstrained references against exact dyadic
-products. The two slice-limit tests separately check the selected path.
+Two dense cases use the same nine-unit parity table. They check every
+entry of all 511 nonempty purviews against exact dyadic products. The
+effect case also checks the unconstrained reference. The cause case
+checks that each receiver averages omitted inputs independently. Its
+budget measures a fresh system, including construction of the shared
+likelihoods. Separate tests exercise the allocation limits.
 
 Measure the timed callable on fresh systems, warm up once, then record the
 median of seven runs in milliseconds. Keep the output checks independent
