@@ -1515,6 +1515,48 @@ def _sum_out(
     ]
 
 
+def _small_elimination_order(
+    neighbors: dict[Any, set[Any]],
+    entries: Callable[[set[Any]], int],
+    max_entries: int,
+) -> tuple[list[Any], int] | None:
+    """Find a feasible order for a small full contraction, if one exists.
+
+    A path through eliminated vertices connects its surviving endpoints.
+    Thus the remaining vertices determine all edges, regardless of the
+    order so far. Visit each failed subset just once.
+    """
+    failed: set[frozenset[Any]] = set()
+
+    def search(graph: dict[Any, set[Any]]) -> tuple[list[Any], int] | None:
+        if not graph:
+            return [], 0
+        remaining = frozenset(graph)
+        if remaining in failed:
+            return None
+        for v, bag in graph.items():
+            cost = entries(bag)
+            if cost > max_entries:
+                continue
+            linked = bag - {v}
+            rest = graph.copy()
+            del rest[v]
+            for w in linked:
+                rest[w] = (graph[w] | linked) - {v}
+            suffix = search(rest)
+            if suffix is not None:
+                order, total = suffix
+                return [v, *order], cost + total
+            # If no edges were added, the smaller graph is induced.
+            # Any feasible order would restrict to a feasible order there.
+            if all(linked <= graph[w] for w in linked):
+                break
+        failed.add(remaining)
+        return None
+
+    return search(neighbors)
+
+
 def _elimination_order_with_cost(
     scopes: Sequence[tuple[Any, ...]],
     sizes: dict[Any, int],
@@ -1525,8 +1567,7 @@ def _elimination_order_with_cost(
 ) -> tuple[list[Any], int] | None:
     """Find a bounded elimination order and count total table entries.
 
-    Return ``None`` if neither the smallest-product order nor the optional
-    retry for a full contraction fits the per-table limit.
+    Return ``None`` if no order was found within the per-table limit.
     """
 
     binary = all(k == 2 for k in sizes.values())
@@ -1591,6 +1632,11 @@ def _elimination_order_with_cost(
 
         return min(costs, key=key)
 
+    # Only on a full retry, save a small graph for exact search.
+    # Twelve variables bound the search by 4,095 nonempty subsets.
+    initial = (
+        {v: neighbors[v].copy() for v in costs} if _retry and len(costs) <= 12 else None
+    )
     added_edges = False
     order: list[Any] = []
     while costs:
@@ -1600,11 +1646,17 @@ def _elimination_order_with_cost(
             variable = min(costs, key=costs.__getitem__)
         cost = costs.pop(variable)
         if cost > max_entries:
-            # Keep split and sweep fallbacks for open axes. Without new
-            # edges the remaining graph is induced, so every order must
-            # exceed the limit on its first remaining variable.
-            if _retry or final or not added_edges:
+            # Keep split and sweep fallbacks for open axes. With no new
+            # edges the rest is an induced subgraph. No first step fits
+            # (on retry, no first two steps), ruling out a feasible order.
+            if final or not added_edges:
                 return None
+            if _retry:
+                return (
+                    None
+                    if initial is None
+                    else _small_elimination_order(initial, entries, max_entries)
+                )
             return _elimination_order_with_cost(
                 scopes, sizes, max_entries, eliminate=eliminate, _retry=True
             )
@@ -1659,8 +1711,10 @@ def _elimination_order(
     Minimize the peak size over the next two eliminations. Break ties by
     the total size of new pairwise tables, then the second product size
     and finally unit index. On a cycle with alphabet sizes (3, 2, 3, 4)
-    this reduces the peak from 36 to 24 entries. Both orders are heuristic
-    and can miss a feasible solution.
+    this reduces the peak from 36 to 24 entries. If both heuristics
+    fail on a full contraction of at most 12 variables, check feasibility
+    by subset search. A larger problem can still have a feasible order
+    when the planner declines.
     """
     result = _elimination_order_with_cost(
         scopes, sizes, max_entries, eliminate=eliminate
@@ -1673,7 +1727,7 @@ def elimination_work_entries(
     sizes: dict[Any, int],
     max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
 ) -> int | None:
-    """Total table entries for the greedy order, or ``None`` above the limit."""
+    """Count the chosen order's entries, or return ``None`` if planning fails."""
     result = _elimination_order_with_cost(scopes, sizes, max_entries)
     return None if result is None else result[1]
 

@@ -426,6 +426,20 @@ def test_increasing_the_entry_limit_preserves_a_feasible_contraction():
     assert plan(scopes, sizes, 96) == plan(scopes, sizes, 128) == expected
 
 
+def test_full_contraction_searches_subsets_after_both_greedy_orders_fail():
+    # Both local choices start with b and reach 192 entries. Eliminating
+    # c and e first keeps the largest product at 144.
+    a, b, c, d, e, f = (("m", i) for i in range(6))
+    sizes = {a: 4, b: 3, c: 2, d: 3, e: 4, f: 4}
+    scopes = [(a, c, e), (a, d, f), (a, d, e), (b, c, e), (b, f)]
+    plan = ra._elimination_order_with_cost
+    assert plan(scopes, sizes, 143) is None
+    assert plan(scopes, sizes, 144) == ([c, e, a, b, d, f], 436)
+    # With larger alphabets the same choices straddle the default cap.
+    scaled = {v: 18 * size for v, size in sizes.items()}
+    assert ra.elimination_work_entries(scopes, scaled) == 40_524_696
+
+
 def test_elimination_order_can_shrink_an_oversized_neighborhood():
     """Removing a leaf makes the middle variable fit the entry limit."""
     a, b, c = (("m", i) for i in range(3))

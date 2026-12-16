@@ -173,10 +173,10 @@ def estimate_factored_spec_entries(
 ) -> int | None:
     """Estimate elimination table entries for factored ``s*`` on ``indices``.
 
-    Apply the same greedy rule as :func:`factored_system_intrinsic_specification`
-    to the substrate's parent scopes restricted to ``indices``, without
-    allocating factor arrays. This includes the one-step lookahead if
-    the smallest-product order fails. Return the total table entries, or
+    Use the same planner as :func:`factored_system_intrinsic_specification`
+    on the parent scopes restricted to ``indices``, without allocating
+    factor arrays. This includes the lookahead and small subset search
+    when needed. Return the total table entries, or
     ``None`` if no order is found within the per-table limit or the
     configuration does not support factored specification.
     """
