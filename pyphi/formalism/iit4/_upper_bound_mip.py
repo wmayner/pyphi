@@ -245,6 +245,30 @@ _ELIMINATION_LIMIT = (
 )
 
 
+def _cause_log_likelihood(
+    factors: Sequence[tuple[_Likelihood, tuple[Any, ...]]], at: dict[Any, int]
+) -> float:
+    """Read the forward likelihood directly at a selected cause state.
+
+    Adding the log posterior to the log normalizer can turn a certain
+    outcome into a probability above or below one. Read the same cells
+    used for elimination, including any separately stored exponents.
+    """
+    terms: list[float] = []
+    for cells, axes in factors:
+        index = tuple(at[v] for v in axes)
+        if isinstance(cells, tuple):
+            value = float(cells[0][index])
+            exponent = int(cells[1][index])
+        else:
+            value = float(cells[index])
+            exponent = 0
+        if value == 0:
+            return -math.inf
+        terms.append(math.log(value) + exponent * _LN2)
+    return math.fsum(terms)
+
+
 def _cause_log_posterior_at(
     units: tuple[int, ...],
     tables: _kernels.FactorTables,
@@ -253,15 +277,13 @@ def _cause_log_posterior_at(
     """Return the log posterior and log likelihood of a prescribed cause."""
     factors, sizes = _cause_factors(units, tables)
     at = dict(zip(sizes, state, strict=True))
-    for cells, axes in factors:
-        mantissa = cells[0] if isinstance(cells, tuple) else cells
-        if mantissa[tuple(at[v] for v in axes)] == 0.0:
-            return -math.inf, -math.inf
+    log_prob = _cause_log_likelihood(factors, at)
+    if log_prob == -math.inf:
+        return -math.inf, -math.inf
     result = ra.contract_log_posteriors(factors, sizes, at=at)
     if result is None:
         return None
-    log_sel, _, _, log_z = result
-    return log_sel, log_sel + log_z
+    return result[0], log_prob
 
 
 def _cause_selectivity_factored(
@@ -1337,11 +1359,12 @@ def _exact_cause_specification_factored(
     node_labels: Any,
 ) -> tuple[StateSpecification, float, float, float, bool] | None:
     """Find the two largest cause posteriors before restoring the absolute scale."""
-    result = ra.contract_log_posteriors(*_cause_factors(units, tables))
+    factors, sizes = _cause_factors(units, tables)
+    result = ra.contract_log_posteriors(factors, sizes)
     if result is None:
         return None
     log_sel_1, log_sel_2, assign, log_z = result
-    log_top1 = log_sel_1 + log_z
+    log_top1 = _cause_log_likelihood(factors, assign)
     state_c = tuple(assign[("m", u)] for u in units)
 
     log_omega = math.fsum(math.log(int(tables.alphabet_sizes[u])) for u in units)

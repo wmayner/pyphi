@@ -320,6 +320,30 @@ def test_factored_cause_opposing_likelihoods(delta):
             assert len(cause.ties) == 1 and cause.ties[0] is cause
 
 
+@pytest.mark.parametrize("p", [1.0, math.nextafter(1.0, 0.0)])
+def test_factored_cause_reports_the_intact_likelihood(p):
+    # The all-ON cause has one likelihood p and 24 unit likelihoods.
+    # Recovering their product from the normalized posterior and its
+    # normalizer can overshoot 1. Clipping would lose the adjacent value.
+    n = 25
+    parents = [((i - 1) % n,) for i in range(n)]
+    on = np.array([19 / 256, 1.0])
+    table = np.stack([1 - on, on], axis=-1)
+    first = table.copy()
+    first[1] = [1 - p, p]
+    sub = pyphi.Substrate.from_factors([first] + [table] * (n - 1), parents=parents)
+    state = (1,) * n
+    directions = (Direction.CAUSE,)
+    with IIT_4_CONFIG, config.override(mip_search="UPPER_BOUND"):
+        pyphi.estimate_analysis(sub, state, compute="sia")
+        system = pyphi.System(sub, state)
+        auto = system.sia(directions=directions)
+        replay = system.sia(system_state=auto.system_state, directions=directions)
+    assert auto.system_state.cause.state == state
+    assert auto.system_state.cause.repertoire.item() == p
+    assert auto.cause.repertoire == replay.cause.repertoire == p
+
+
 def test_factored_cause_without_supported_histories_is_uncertified():
     from pyphi.formalism.iit4 import _kernels
 
