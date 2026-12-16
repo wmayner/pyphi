@@ -434,7 +434,7 @@ def _find_mip_iit4(
     # for states dispatched to workers.
     find_single_state: Any = _find_mip_single_state
     if partitions is None and _mechanism_mip.applicable(
-        system, mechanism, purview, mechanism_measure
+        system, direction, mechanism, purview, mechanism_measure
     ):
         find_single_state = _find_mip_single_state_from_tables
 

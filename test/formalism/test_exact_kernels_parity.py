@@ -437,15 +437,18 @@ def test_searches_decline_what_they_do_not_reproduce():
     system = build("binary")
     units = system.node_indices
     measure = generalized_intrinsic_difference
+    direction = Direction.EFFECT
     with config.override(**_settings("iit4_2023", True)):
-        assert _mechanism_mip.applicable(system, (0, 1), (1, 2), measure)
+        assert _mechanism_mip.applicable(system, direction, (0, 1), (1, 2), measure)
         assert _system_mip.applicable(
             system, "DIRECTED_SET_PARTITION", measure, Direction.both()
         )
         # A mechanism given out of order, or a measure that is not the
         # generalized intrinsic difference.
-        assert not _mechanism_mip.applicable(system, (1, 0), (1, 2), measure)
-        assert not _mechanism_mip.applicable(system, (0, 1), (1, 2), _another_measure)
+        assert not _mechanism_mip.applicable(system, direction, (1, 0), (1, 2), measure)
+        assert not _mechanism_mip.applicable(
+            system, direction, (0, 1), (1, 2), _another_measure
+        )
         assert not _system_mip.applicable(
             system, "DIRECTED_BIPARTITION", measure, Direction.both()
         )
@@ -453,12 +456,16 @@ def test_searches_decline_what_they_do_not_reproduce():
             system, "DIRECTED_SET_PARTITION", _another_measure, Direction.both()
         )
         with _kernels.disabled():
-            assert not _mechanism_mip.applicable(system, (0, 1), (1, 2), measure)
+            assert not _mechanism_mip.applicable(
+                system, direction, (0, 1), (1, 2), measure
+            )
             assert not _system_mip.applicable(
                 system, "DIRECTED_SET_PARTITION", measure, Direction.both()
             )
         with config.override({"iit.mechanism_partition_scheme": "JOINT_BIPARTITION"}):
-            assert not _mechanism_mip.applicable(system, (0, 1), (1, 2), measure)
+            assert not _mechanism_mip.applicable(
+                system, direction, (0, 1), (1, 2), measure
+            )
         # A partitioned system is not described by the factor tables.
         cut = next(iter(directed_set_partitions(units)))
         assert not _kernels.supports(system.apply_partition(cut))
@@ -602,7 +609,7 @@ def test_ten_unit_search_keeps_the_exact_margin(monkeypatch, direction):
     with IIT_4_CONFIG, config.override(parallel=False, precision=13):
         system = System(Substrate(1 - off), (0,) * n)
         mip = system.find_mip(direction, units, units)
-        assert not _mechanism_mip._may_search(n, n + 1)
+        assert not _mechanism_mip._may_search(direction, n + 1, n + 1)
 
     # With a proper subset of inputs the OFF factor retains 3/4 of its
     # intact value if the self-link survives, at most (3/4)**2 otherwise.
@@ -620,6 +627,51 @@ def test_ten_unit_search_keeps_the_exact_margin(monkeypatch, direction):
     assert mip.partition.num_connections_cut() == k
     assert mip.phi == pytest.approx(phi, abs=1e-13)
     assert mip.partition_margin == pytest.approx(phi / (k - 2) - phi / k, abs=1e-14)
+
+
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+@pytest.mark.parametrize("n", [11, 16])
+def test_asymmetric_exact_search_preserves_winner_and_margin(n, direction, monkeypatch):
+    from pyphi.formalism import queries
+
+    def no_scalar(*args, **kwargs):
+        pytest.fail("The two-source search fell back to exhaustive enumeration")
+
+    monkeypatch.setattr(queries, "_find_mip_single_state", no_scalar)
+    # Each receiver has one stronger input. At all OFF, cutting the
+    # weaker link multiplies its probability by 7/8, the stronger by 5/8.
+    off = 0.875 * np.array([[1.0, 0.75], [0.25, 0.1875]])
+    shape = (2, 2) + (1,) * (n - 2) + (2,)
+    responses = [off if i % 2 == 0 else off.T for i in range(n)]
+    factors = [np.stack((p, 1 - p), axis=-1).reshape(shape) for p in responses]
+    cm = np.zeros((n, n), dtype=int)
+    cm[:2] = 1
+    sources, targets = (0, 1), tuple(range(n))
+    cause = direction == Direction.CAUSE
+    mechanism, purview = (targets, sources) if cause else (sources, targets)
+    with IIT_4_CONFIG, config.override(parallel=False, precision=13):
+        assert not _mechanism_mip._may_search(direction, len(purview), len(mechanism))
+        outside = (17, 2) if cause else (2, 17)
+        assert not _mechanism_mip._may_search(direction, *outside)
+        sub = Substrate.from_factored(FactoredTPM(factors=factors), cm=cm)
+        system = System(sub, (0,) * n)
+        mip = system.find_mip(direction, mechanism, purview)
+        winner = (system.mic if cause else system.mie)(mechanism, purviews=[purview])
+
+    # Cutting only weak links wins. Cutting one extra strong link dilutes
+    # its penalty over n + 1 links, closer than swapping one link.
+    selectivity = 0.875**n
+    if cause:
+        selectivity /= np.prod(responses, axis=0).sum()
+    phi = selectivity * n * np.log2(8 / 7)
+    margin = selectivity * np.log2(7 / 5) / (n + 1)
+    assert tuple(mip.specified_state.state) == (0,) * len(purview)
+    assert len(mip.partition_ties) == 1
+    assert mip.partition.num_connections_cut() == n
+    assert mip.phi == pytest.approx(phi, abs=1e-13)
+    assert mip.partition_margin == pytest.approx(margin, abs=1e-14)
+    assert winner.partition == mip.partition
+    assert winner.phi == mip.phi
 
 
 def test_single_cause_receiver_can_only_take_the_complete_cut():

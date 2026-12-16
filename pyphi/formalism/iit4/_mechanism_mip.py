@@ -108,21 +108,19 @@ def _may_tabulate(n_mechanism: int, n_purview: int) -> bool:
     return _joint_partitions(n_mechanism, n_purview) <= MAX_TABULATED_PARTITIONS
 
 
-def _may_search(n_mechanism: int, n_purview: int) -> bool:
-    """Whether the search for large pairs applies to this pair.
-
-    Under ``mip_search="EXACT"`` it gathers the partitions nearest the least
-    normalized φ up to :data:`_separable_mip.MAX_UNITS` units per side; under
-    ``mip_search="UPPER_BOUND"`` it runs the heuristic certified upper-bound
-    search up to :data:`_upper_bound_mip.MAX_MECHANISM_UNITS` units per side.
-    """
-    max_units = (
-        _upper_bound_mip.MAX_MECHANISM_UNITS
-        if config.formalism.iit.mip_search == "UPPER_BOUND"
-        else _separable_mip.MAX_UNITS
+def _may_search(direction: Direction, n_mechanism: int, n_purview: int) -> bool:
+    """Whether the configured search supports this directed pair of sizes."""
+    if _strategy()[0] != "NORMALIZED_PHI":
+        return False
+    if config.formalism.iit.mip_search == "UPPER_BOUND":
+        return max(n_mechanism, n_purview) <= _upper_bound_mip.MAX_MECHANISM_UNITS
+    sources, targets = (
+        (n_mechanism, n_purview)
+        if direction == Direction.EFFECT
+        else (n_purview, n_mechanism)
     )
     return (
-        max(n_mechanism, n_purview) <= max_units and _strategy()[0] == "NORMALIZED_PHI"
+        sources <= _separable_mip.MAX_SOURCES and targets <= _separable_mip.MAX_TARGETS
     )
 
 
@@ -149,6 +147,7 @@ def _is_ascending_within(units: Sequence[int], system: Any) -> bool:
 
 def applicable(
     system: Any,
+    direction: Direction,
     mechanism: Sequence[int],
     purview: Sequence[int],
     mechanism_measure: Any,
@@ -160,9 +159,11 @@ def applicable(
     partitions, when partitions are compared by the generalized intrinsic
     difference normalized by the number of connections cut, and when every
     component of ``mip_tie_resolution`` is a built-in strategy. A pair too
-    large to tabulate must in addition have at most
-    :data:`pyphi.formalism.iit4._separable_mip.MAX_UNITS` units on each
-    side, and ``mip_tie_resolution`` must compare normalized φ first.
+    large to tabulate also requires normalized φ first in
+    ``mip_tie_resolution``. Exact search enumerates set partitions only
+    of the sources (mechanism for effects, purview for causes). It
+    supports up to ten sources and sixteen targets. Upper-bound search
+    supports up to sixteen on each side.
     Anything else is left to the general search.
     """
     return (
@@ -173,7 +174,7 @@ def applicable(
         and _is_ascending_within(purview, system)
         and (
             _may_tabulate(len(mechanism), len(purview))
-            or _may_search(len(mechanism), len(purview))
+            or _may_search(direction, len(mechanism), len(purview))
         )
     )
 
@@ -450,7 +451,9 @@ def _select_pending(
     shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
     sizes = (len(mechanism), len(purview))
     found = None
-    if _joint_partitions(*sizes) > SEARCH_ABOVE_PARTITIONS and _may_search(*sizes):
+    if _joint_partitions(*sizes) > SEARCH_ABOVE_PARTITIONS and _may_search(
+        direction, *sizes
+    ):
         if config.formalism.iit.mip_search == "UPPER_BOUND":
             found = _upper_bound_mip.search_mechanism_mip(
                 values,
@@ -1143,7 +1146,7 @@ def _prepare_purviews(
             and system_nodes.issuperset(purview)
             and (
                 _joint_partitions(n_mech, len(purview)) <= MAX_TABULATED_PARTITIONS
-                or _may_search(n_mech, len(purview))
+                or _may_search(direction, n_mech, len(purview))
             )
             for purview in purviews
         ]

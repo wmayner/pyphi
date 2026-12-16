@@ -60,16 +60,20 @@ from pyphi.partition import _k_partition_key
 
 from . import _kernels
 
-MAX_UNITS = 10
-"""Largest mechanism or purview that is searched.
+MAX_SOURCES = 10
+"""Largest number of sources in the separable search.
 
-Ten units have 115,975 set partitions, each of which gets one bound per
-Dinkelbach step."""
+Ten sources have 115,975 set partitions, each of which gets one bound
+per Dinkelbach step.
+"""
+
+MAX_TARGETS = 16
+"""Largest number of targets. Each adds one row to the factor table."""
 
 _BATCH_ROWS = 4096
 """Maximum number of set partitions gathered together.
 
-At ten sources and ten targets the largest batch of terms takes 3.44 MiB.
+At ten sources and sixteen targets the largest batch of terms takes 5.5 MiB.
 """
 
 MAX_COLLECTED = 4096

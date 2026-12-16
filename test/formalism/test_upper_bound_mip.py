@@ -344,7 +344,7 @@ def test_mechanism_upper_bound_beyond_exact_search_limit(monkeypatch):
         pytest.fail("The upper-bound search fell back to exhaustive enumeration.")
 
     monkeypatch.setattr(queries, "_find_mip_single_state", no_scalar)
-    n = _separable_mip.MAX_UNITS + 1
+    n = _separable_mip.MAX_SOURCES + 1
     sub = _majority_ring_substrate(n)
     sys_obj = pyphi.System(sub, (1,) * n)
     units = tuple(range(n))
