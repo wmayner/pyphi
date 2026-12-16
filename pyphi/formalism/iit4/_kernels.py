@@ -180,6 +180,7 @@ class FactorTables:
         self.inputs: dict[int, tuple[int, ...]] = self.effect_inputs
         self._effect: dict[int, NDArray[np.float64]] = {}
         self._cause: dict[int, NDArray[np.float64]] = {}
+        self.cause_tails: dict[int, tuple[NDArray[np.float64], NDArray[np.int64]]] = {}
         self._effect_tables: dict[int, NDArray[np.float64]] = {}
         self._cause_tables: dict[tuple[int, tuple[int, ...]], NDArray[np.float64]] = {}
         self._unconstrained_cause: dict[int, float] = {}
@@ -200,6 +201,8 @@ class FactorTables:
                 self.cause_inputs[unit] = inps
                 self._effect[unit] = eff
                 self._cause[unit] = eff[..., self.state[unit]]
+            if not supports(system):
+                self._keep_cause_tails(system)
             return
 
         if len(self.alphabet_sizes) > ra._MAX_REPERTOIRE_SUBSTRATE_SIZE:
@@ -211,6 +214,7 @@ class FactorTables:
                     self.cause_inputs[unit] = cause_inputs[unit]
                     self._effect[unit] = eff_tables[unit]
                     self._cause[unit] = cause_tables[unit][..., self.state[unit]]
+                self._keep_cause_tails(system)
                 return
 
         nodes = system._index2node
@@ -230,6 +234,34 @@ class FactorTables:
             self.cause_inputs[unit] = cause_in
             self._effect[unit] = effect.reshape(*eff_sizes, effect.shape[-1])
             self._cause[unit] = cause.reshape(cause_sizes)
+
+        self._keep_cause_tails(system)
+
+    def _keep_cause_tails(self, system: Any) -> None:
+        """Keep unrounded likelihoods for the current cause letters."""
+        from pyphi.core import repertoire_algebra as ra
+
+        if getattr(system, "_cause_tails", None) or not supports(system):
+            for u in self.units:
+                extra = ra._cause_tail(system, u, self.state[u])
+                if extra is not None:
+                    m, e, inputs = extra
+                    assert inputs == self.cause_inputs[u]
+                    self.cause_tails[u] = m, e
+
+    def cause_subset_powers(
+        self, unit: int, kept: tuple[int, ...]
+    ) -> tuple[NDArray[np.float64], NDArray[np.int64]]:
+        """Tabulate Eq. 4 means while retaining each entry's exponent."""
+        from pyphi.core.tpm.marginalization import _frexp_sum
+
+        m, e = self.cause_tails[unit]
+        for axis, value in enumerate(kept):
+            sums, shifts = _frexp_sum(m, e, axis)
+            means, carry = np.frexp(sums / m.shape[axis])
+            m = np.stack((np.take(m, value, axis), means), axis)
+            e = np.stack((np.take(e, value, axis), shifts + carry), axis)
+        return m.ravel(order="F"), e.ravel(order="F")
 
     def effect_table(self, unit: int) -> NDArray[np.float64]:
         """Return the effect factors of a unit.
@@ -438,6 +470,11 @@ class FactorTables:
             )
             if rescale:
                 raw, _, kept = self.system_likelihood(unit, direction, state_of)
+                if direction == Direction.CAUSE and unit in self.cause_tails:
+                    m, e = self.cause_subset_powers(unit, kept)
+                    peak = int(e[m > 0.0].max()) if m.any() else 0
+                    factors[row] = np.ldexp(m, np.where(m > 0.0, e - peak, 0))[averaged]
+                    continue
                 # Bring each peak into [0.5, 1] without rounding a
                 # positive cell down. The uncut column scales with it.
                 shift = max(0, -math.frexp(float(raw.max()))[1])
@@ -585,13 +622,26 @@ def system_log_ratio(
     terms: list[float] = []
     for unit in tables.units:
         raw, inputs, kept = tables.system_likelihood(unit, direction, specified)
-        p = float(raw[kept])
-        if p == 0.0:
-            return 0.0
         index = tuple(
             slice(None) if (i, unit) in removed else x
             for i, x in zip(inputs, kept, strict=True)
         )
+        if direction == Direction.CAUSE and unit in tables.cause_tails:
+            from pyphi.core.tpm.marginalization import _frexp_sum_all
+
+            m, e = tables.cause_tails[unit]
+            if not m[kept]:
+                return 0.0
+            if index != kept:
+                total, shift = _frexp_sum_all(m[index], e[index])
+                terms.append(
+                    pointwise_mutual_information(float(m[kept]) * m[index].size, total)
+                    + (int(e[kept]) - shift)
+                )
+            continue
+        p = float(raw[kept])
+        if p == 0.0:
+            return 0.0
         if index != kept:
             cells = raw[index]
             terms.append(

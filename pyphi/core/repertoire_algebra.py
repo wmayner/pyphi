@@ -331,6 +331,89 @@ def _probability_product(probabilities: list[Any]) -> float:
     )
 
 
+def _cause_tail(
+    cs: Any, unit: int, value: int
+) -> tuple[np.ndarray, np.ndarray, tuple[int, ...]] | None:
+    """Recover a cause likelihood before a marginal rounded to binary64.
+
+    Eq. 4 can have a positive result below the least representable
+    probability. A uniform mean over severed or noisy inputs can too.
+    Start from the likelihood before each of these averages.
+    """
+    from pyphi.core.tpm.marginalization import _frexp_from_array
+    from pyphi.core.tpm.marginalization import _frexp_sum
+    from pyphi.system import System
+
+    if type(cs) is not System:
+        return None
+    conditioned = _background_conditioning(cs) == "CONDITION_CURRENT_STATE"
+    pair = None if conditioned else cs._cause_tails.get((unit, value))
+    raw = None
+    if pair is not None:
+        parents = tuple(
+            p for p in cs.substrate.factored_tpm.parents(unit) if p in cs.node_indices
+        )
+    elif conditioned:
+        source = cs.effect_marginal
+        parents = source.parents(unit)
+        raw = source.compact_factor(unit)[..., value]
+    elif cs.is_partitioned:
+        source = cs.proper_cause_marginal
+        slot = cs.node_indices.index(unit)
+        parents = tuple(cs.node_indices[j] for j in source.parents(slot))
+        raw = source.compact_factor(slot)[..., value]
+    else:
+        return None
+
+    keep = tuple(p for p in parents if p in cs.node_indices and cs.cm[p, unit])
+    drop = tuple(ax for ax, p in enumerate(parents) if p not in keep)
+    if pair is None:
+        if not drop:
+            return None
+        assert raw is not None
+        pair = _frexp_from_array(raw)
+    m, e = pair
+    if drop:
+        divisor = math.prod(m.shape[ax] for ax in drop)
+        m, e = _frexp_sum(m, e, drop)
+        m, carry = np.frexp(m / divisor)
+        e = e + carry
+    return m, e, keep
+
+
+def _cause_product(
+    cs: Any,
+    mechanism: tuple[int, ...],
+    purview: frozenset[int],
+    shape: tuple[int, ...],
+    sums: list[Any],
+) -> Any:
+    """Retain the scale of small cause factors through the final product."""
+    tails = [_cause_tail(cs, u, cs.state[u]) for u in mechanism]
+    if all(tail is None for tail in tails):
+        return _dist.normalize(_rescaled_product(shape, sums))
+
+    from pyphi.core.tpm.marginalization import _frexp_from_array
+    from pyphi.core.tpm.marginalization import _frexp_mul
+    from pyphi.core.tpm.marginalization import _frexp_sum
+
+    m, e = _frexp_from_array(np.ones(shape))
+    for tail, cells in zip(tails, sums, strict=True):
+        if tail is None:
+            fm, fe = _frexp_from_array(cells)
+        else:
+            tm, te, parents = tail
+            drop = tuple(ax for ax, p in enumerate(parents) if p not in purview)
+            fm, fe = _frexp_sum(tm, te, drop)
+            fm, fe = fm.reshape(cells.shape), fe.reshape(cells.shape)
+        m, e = _frexp_mul(m, e, fm, fe)
+    pos = m > 0.0
+    if not pos.any():
+        return np.zeros(shape)
+    with np.errstate(under="ignore"):
+        return _dist.normalize(np.ldexp(m, np.where(pos, e - e[pos].max(), 0)))
+
+
 def _sum_cause_inputs(array: Any, axes: Sequence[int]) -> Any:
     """Sum nonnegative entries before normalizing a tiny cause likelihood.
 
@@ -389,7 +472,7 @@ def _cause_repertoire_inner(
         node = cs._index2node[m]
         values = node.cause_marginal[..., node.state]
         sums.append(_sum_cause_inputs(values, sorted(node.inputs - purview_set)))
-    return _dist.normalize(_rescaled_product(joint.shape, sums))
+    return _cause_product(cs, mechanism, purview_set, joint.shape, sums)
 
 
 @_memoize
@@ -665,7 +748,7 @@ def compact_cause_repertoire_bundle(
             drop = tuple(ax for ax, u in enumerate(inputs[m]) if u not in purview_set)
             values = _sum_cause_inputs(tables[m][..., state[m]], drop)
             sums.append(values.reshape(factor.shape))
-        rep = _dist.normalize(_rescaled_product(p_shape, sums))
+        rep = _cause_product(cs, mechanism, purview_set, p_shape, sums)
     ue = np.full(p_shape, float(fwd.mean()), dtype=np.float64)
     return _freeze(fwd), _freeze(rep), _freeze(ue)
 
@@ -2088,6 +2171,19 @@ def _forward_possible(
     else:
         fixed = dict(zip(mechanism, mechanism_state, strict=True))
         targets = zip(purview, purview_state, strict=True)
+
+    def possible(unit: int, value: int, table: Any, axes: tuple[int, ...]) -> bool:
+        if direction == Direction.CAUSE:
+            tail = _cause_tail(cs, unit, value)
+            if tail is not None:
+                m, _, parents = tail
+                return bool(np.any(m[tuple(fixed.get(u, slice(None)) for u in parents)]))
+        index = tuple(
+            fixed.get(u, slice(None)) if table.shape[k] > 1 else 0
+            for k, u in enumerate(axes)
+        )
+        return bool(np.any(table[(*index, value)]))
+
     if len(cs.substrate.factored_tpm.alphabet_sizes) > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
         extracted = compact_directional_unit_factors(cs)
         assert extracted is not None
@@ -2098,8 +2194,7 @@ def _forward_possible(
             else (effects, effect_inputs)
         )
         for unit, value in targets:
-            index = tuple(fixed.get(u, slice(None)) for u in inputs[unit])
-            if not np.any(tables[unit][(*index, value)]):
+            if not possible(unit, value, tables[unit], inputs[unit]):
                 return False
     else:
         for unit, value in targets:
@@ -2109,7 +2204,7 @@ def _forward_possible(
                 if direction == Direction.CAUSE
                 else node.effect_marginal
             )
-            if not np.any(_node_ops.condition(table, fixed)[..., value]):
+            if not possible(unit, value, table, tuple(range(table.ndim - 1))):
                 return False
     return True
 

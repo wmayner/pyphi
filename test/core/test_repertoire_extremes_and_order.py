@@ -17,6 +17,7 @@ import pytest
 
 from pyphi import Substrate
 from pyphi import System
+from pyphi import config
 from pyphi import examples
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
@@ -292,6 +293,86 @@ def test_cut_rounding_a_positive_factor_to_zero_does_not_hide_underflow():
         cut = DirectedBipartition(Direction.EFFECT, (1,), (0,))
         value = iit4.integration_value(cause, system, cut, state, system_measure=gid)
     assert value.phi == pytest.approx(0.5, abs=1e-14, rel=0)
+
+
+@pytest.mark.parametrize("n", [2, 66])
+@pytest.mark.parametrize("mode", ["EXACT", "UPPER_BOUND"])
+def test_cause_ratios_survive_rounding_the_background_marginal(n, mode):
+    # Unit 0 fires with probability t on XOR. Summing its likelihood over
+    # its two past states gives t for either background. The background
+    # posterior is therefore (3/4, 1/4), by the last unit's likelihood.
+    t = 2.0**-1074
+    p = np.array([[0.0, t], [t, 0.0]])
+    factors = [np.stack((1 - p, p), axis=-1)]
+    factors.extend(np.array([0.0, 1.0]) for _ in range(n - 2))
+    factors.append(np.array([[0.25, 0.75], [0.75, 0.25]]))
+    parents = [(0, n - 1), *[() for _ in range(n - 2)], (n - 1,)]
+    substrate = Substrate.from_factors(factors, parents=parents)
+    unit = (0,)
+    cause = Direction.CAUSE
+    with (
+        IIT_4_CONFIG,
+        config.override(
+            background_conditioning="CAUSAL_MARGINALIZATION", mip_search=mode
+        ),
+    ):
+        system = System(substrate, (1,) * n, subset=unit)
+        raw = system.proper_cause_marginal.compact_factor(0)[..., 1]
+        # t/4 and 3t/4 round to 0 and t. Both events are possible.
+        np.testing.assert_array_equal(raw, [0.0, t])
+        _, compact, _ = ra.compact_cause_repertoire_bundle(system, unit, unit)
+        np.testing.assert_allclose(compact, [0.25, 0.75], atol=1e-15, rtol=0)
+        if n == 2:
+            dense = system.cause_repertoire(unit, unit)
+            np.testing.assert_allclose(dense.squeeze(), compact, atol=1e-15, rtol=0)
+        with pytest.raises(FloatingPointError, match="smallest normal"):
+            ra.checked_forward_probability(system, cause, unit, unit, (0,))
+        with pytest.raises(FloatingPointError, match="smallest normal"):
+            system.find_mip(cause, unit, unit)
+        result = system.sia(directions=[cause])
+    assert result.system_state.cause.state == (1,)
+    assert result.phi == pytest.approx(0.75 * math.log2(1.5), abs=1e-14, rel=0)
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_cause_likelihood_before_averaging_a_free_or_cut_input(cut):
+    # The two means are t/2 and 3t/2. Rounding first gives 0 and 2t.
+    tpm = np.column_stack((np.array([0, 0, 1, 3]) * 2.0**-1074, np.ones(4)))
+    unit = (0,)
+    with (
+        IIT_4_CONFIG,
+        config.override(background_conditioning="CONDITION_CURRENT_STATE"),
+    ):
+        system = System(
+            Substrate(tpm), (1, 1), subset=(0, 1) if cut else unit, external_indices=()
+        )
+        if cut:
+            system = system.apply_partition(
+                DirectedBipartition(Direction.EFFECT, (1,), (0,))
+            )
+        dense = system.cause_repertoire(unit, unit)
+        _, compact, _ = ra.compact_cause_repertoire_bundle(system, unit, unit)
+        with pytest.raises(FloatingPointError, match="smallest normal"):
+            ra.checked_forward_probability(system, Direction.CAUSE, unit, unit, (0,))
+    np.testing.assert_array_equal(dense.squeeze(), [0.25, 0.75])
+    np.testing.assert_array_equal(compact, [0.25, 0.75])
+
+
+def test_partition_shares_unrounded_marginals_on_convention_switch():
+    tpm = np.ones((8, 3))
+    tpm[:, 0] = 2.0**-1074 * np.array([0, 1, 0, 1, 1, 0, 1, 0])
+    tpm[:, 2] = [0.75] * 4 + [0.25] * 4
+    with IIT_4_CONFIG:
+        with config.override(background_conditioning="CONDITION_CURRENT_STATE"):
+            system = System(Substrate(tpm), (1, 1, 1), subset=(0, 1))
+            child = system.apply_partition(
+                DirectedBipartition(Direction.EFFECT, (0,), (1,))
+            )
+        with config.override(background_conditioning="CAUSAL_MARGINALIZATION"):
+            # Materialize the new convention on the child first.
+            for s in (child, system):
+                post = s.cause_repertoire((0,), (0,))
+                np.testing.assert_array_equal(post.squeeze(), [0.25, 0.75])
 
 
 class TestPotentialPurviewOrder:

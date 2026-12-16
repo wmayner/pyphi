@@ -617,7 +617,7 @@ class _Evaluator:
             # Every cut averages a slice containing the intact cell. If
             # those cells are positive, so is every partitioned product.
             # Rescale all columns together before a product loses precision.
-            if (
+            if (direction == Direction.CAUSE and tables.cause_tails) or (
                 np.all(factors[:, 0] > 0.0)
                 and float(np.prod(factors.min(axis=1))) < ra._SMALLEST_NORMAL
             ):

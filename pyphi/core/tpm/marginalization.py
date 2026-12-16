@@ -23,6 +23,15 @@ from .factored import sum_axes_pairwise
 _MAX_INTERMEDIATE_ELEMENTS = 2**27
 
 
+type _CauseTails = dict[tuple[int, int], tuple[NDArray[np.float64], NDArray[np.int64]]]
+"""Per-letter Eq. 4 likelihoods that lose precision when stored in binary64.
+
+Each pair holds the mantissas and exponents before final rounding. The
+axes are the in-system parents in ascending order. Only rare likelihoods
+need this extra representation. The marginal itself stays in [0, 1].
+"""
+
+
 class CauseMarginals:
     """Cause factors for a set of output units — IIT 4.0 Eq. 4.
 
@@ -161,6 +170,7 @@ def _divide_cause_frexp(
     state: tuple[int, ...],
     system: tuple[int, ...],
     unit: int,
+    tails: _CauseTails | None,
 ) -> NDArray[np.float64]:
     """Normalize an exponent-tracked cause factor and resolve small-system ties."""
     pos = num_m > 0.0
@@ -168,6 +178,16 @@ def _divide_cause_frexp(
         return np.zeros(num_m.shape, dtype=np.float64)
     q_m, carry = np.frexp(np.where(pos, num_m / den_m, 0.0))
     q_e = np.where(pos, num_e - den_e + carry, 0)
+    if tails is not None and np.any(q_e <= -1022):
+        # A subnormal cell (or a positive cell rounded to zero) can
+        # determine a posterior or a ratio. Keep the entire letter so
+        # that every comparison uses the same normalization.
+        for value in range(q_m.shape[-1]):
+            if np.any(q_e[..., value] <= -1022):
+                tails[unit, value] = (
+                    q_m[..., value].squeeze().copy(),
+                    q_e[..., value].squeeze().copy(),
+                )
     shift = np.where(pos, np.maximum(q_e, _UNDERFLOW_SHIFT), 0).astype(np.int32)
     with np.errstate(under="ignore"):
         result = np.asarray(np.where(pos, np.ldexp(q_m, shift), 0.0), dtype=np.float64)
@@ -279,6 +299,7 @@ def _cause_marginal_factored_frexp(
     slices: list[NDArray[np.float64]],
     relevant: frozenset[int],
     background_axes: tuple[int, ...],
+    tails: _CauseTails | None,
 ) -> CauseMarginals:
     """Exponent-tracked ``(mantissa, exponent)`` Eq. 4 fallback delaying division.
 
@@ -300,7 +321,7 @@ def _cause_marginal_factored_frexp(
         if background_axes:
             wm, we = _frexp_sum(wm, we, background_axes, keepdims=True)
         out_factors[i] = _divide_cause_frexp(
-            wm, we, norm_m, norm_e, factored, state, node_indices, i
+            wm, we, norm_m, norm_e, factored, state, node_indices, i, tails
         )
     return CauseMarginals(out_factors)
 
@@ -309,6 +330,8 @@ def _cause_marginal_factored(
     factored: FactoredTPM,
     state: tuple[int, ...],
     node_indices: tuple[int, ...],
+    *,
+    _tails: _CauseTails | None = None,
 ) -> CauseMarginals:
     """Cause factors for the system units — IIT 4.0 Eq. 4.
 
@@ -362,7 +385,7 @@ def _cause_marginal_factored(
             return CauseMarginals(out_factors)
     except FloatingPointError:
         return _cause_marginal_factored_frexp(
-            factored, state, node_indices, slices, relevant, background_axes
+            factored, state, node_indices, slices, relevant, background_axes, _tails
         )
 
 
@@ -591,6 +614,7 @@ def _cause_marginal_compact_frexp(
     node_indices: tuple[int, ...],
     slices: list[tuple[NDArray[np.float64], tuple[int, ...]]],
     relevant: frozenset[int],
+    tails: _CauseTails | None,
 ) -> tuple[dict[int, NDArray[np.float64]], dict[int, tuple[int, ...]]]:
     """Exponent-tracked ``(mantissa, exponent)`` compact Eq. 4 fallback.
 
@@ -639,7 +663,7 @@ def _cause_marginal_compact_frexp(
         bg_axes = tuple(ax for ax, p in enumerate(parents_i) if p in bg_parent_set)
         num_m, num_e = _frexp_sum(prod_m, prod_e, bg_axes, keepdims=False)
         tables[i] = _divide_cause_frexp(
-            num_m, num_e, norm_m, norm_e, factored, state, node_indices, i
+            num_m, num_e, norm_m, norm_e, factored, state, node_indices, i, tails
         )
         inputs[i] = sys_parents
     return tables, inputs
@@ -649,6 +673,8 @@ def cause_marginal_compact(
     factored: FactoredTPM,
     state: tuple[int, ...],
     node_indices: tuple[int, ...],
+    *,
+    _tails: _CauseTails | None = None,
 ) -> tuple[dict[int, NDArray[np.float64]], dict[int, tuple[int, ...]]]:
     """Compact cause factors for ``node_indices`` without NumPy's 64-axis cap.
 
@@ -720,7 +746,7 @@ def cause_marginal_compact(
             return tables, inputs
     except FloatingPointError:
         return _cause_marginal_compact_frexp(
-            factored, state, node_indices, slices, relevant
+            factored, state, node_indices, slices, relevant, _tails
         )
 
 
@@ -728,6 +754,8 @@ def cause_marginal(
     tpm: TPM,
     state: tuple[int, ...],
     node_indices: tuple[int, ...],
+    *,
+    _tails: _CauseTails | None = None,
 ) -> CauseMarginals:
     """Cause factors for the system units — IIT 4.0 Eq. 4.
 
@@ -739,9 +767,9 @@ def cause_marginal(
     :class:`~pyphi.core.tpm.factored.FactoredTPM` first.
     """
     if isinstance(tpm, FactoredTPM):
-        return _cause_marginal_factored(tpm, state, node_indices)
+        return _cause_marginal_factored(tpm, state, node_indices, _tails=_tails)
     factored = FactoredTPM.from_joint(tpm.to_array())
-    return cause_marginal(factored, state, node_indices)
+    return cause_marginal(factored, state, node_indices, _tails=_tails)
 
 
 def cause_conditioned(

@@ -46,6 +46,7 @@ from pyphi.substrate import _coerce_state_to_indices
 from .core.tpm.factored import FactoredTPM
 from .core.tpm.factored import mean_axes_pairwise
 from .core.tpm.marginalization import CauseMarginals
+from .core.tpm.marginalization import _CauseTails
 from .core.tpm.marginalization import _effect_marginal_factored
 from .core.tpm.marginalization import cause_conditioned as _condition_cause
 from .core.tpm.marginalization import cause_marginal as _marginalize_cause
@@ -580,10 +581,15 @@ class System(Displayable, ToPandasMixin, Serializable):
         else:
             _ = self.proper_cause_marginal
         _ = self.effect_marginal
+        # The cut can be the first caller to request causal marginalization
+        # after a background convention change. Share its unrounded data
+        # alongside the two per-convention marginal caches.
+        _ = self._cause_tails
         new = replace(self, subset=self.node_indices, partition=partition)
         for name in (
             "_typed_tpm",
             "_cause_marginals",
+            "_cause_tails",
             "_proper_cause_marginals",
             "effect_marginal",
             "proper_effect_marginal",
@@ -628,6 +634,11 @@ class System(Displayable, ToPandasMixin, Serializable):
         return _config.formalism.iit.background_conditioning
 
     @cached_property
+    def _cause_tails(self) -> _CauseTails:
+        """Unrounded low-probability letters under causal marginalization."""
+        return {}
+
+    @cached_property
     def _cause_marginals(self) -> dict[str, CauseMarginals]:
         """Per-convention cause factors, computed on demand."""
         return {}
@@ -667,6 +678,7 @@ class System(Displayable, ToPandasMixin, Serializable):
                     self._typed_tpm,
                     self.state,
                     self.node_indices,
+                    _tails=self._cause_tails,
                 )
             self._cause_marginals[convention] = marginals
         return self._cause_marginals[convention]
@@ -785,7 +797,7 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         position = {node: slot for slot, node in enumerate(self.node_indices)}
         compact_tables, compact_inputs = cause_marginal_compact(
-            self._typed_tpm, self.state, self.node_indices
+            self._typed_tpm, self.state, self.node_indices, _tails=self._cause_tails
         )
         tables = [compact_tables[i] for i in self.node_indices]
         parents = [

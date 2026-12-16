@@ -231,10 +231,15 @@ def _cause_log_factors(
     shift = 0
     with np.errstate(divide="ignore"):
         for unit in units:
-            raw = tables.cause_likelihood(unit)
-            peak = float(np.max(raw))
-            exponent = 1 - math.frexp(peak)[1] if peak else 0
-            logs = np.log(np.ldexp(raw, exponent) if exponent else raw)
+            if unit in tables.cause_tails:
+                m, e = tables.cause_tails[unit]
+                exponent = 1 - int(e[m > 0.0].max()) if m.any() else 0
+                logs = np.log(m) + (e + exponent) * _LN2
+            else:
+                raw = tables.cause_likelihood(unit)
+                peak = float(np.max(raw))
+                exponent = 1 - math.frexp(peak)[1] if peak else 0
+                logs = np.log(np.ldexp(raw, exponent) if exponent else raw)
             factors.append((logs, tuple(("m", i) for i in tables.cause_inputs[unit])))
             shift += exponent
     return sizes, factors, shift * _LN2
@@ -401,12 +406,16 @@ class _SparseSystemEvaluator:
             unit_in_bits: list[tuple[int, ...]] = []
             log_prob = 0.0
             for idx_u, u in enumerate(self.units):
+                powers = None
                 if direction == Direction.EFFECT:
                     tbl = tables.effect_table(u)[:, state[idx_u]]
                     inps = tables.effect_inputs[u]
                 else:
                     kept = tuple(state[pos[inp]] for inp in tables.cause_inputs[u])
-                    tbl = tables.cause_table(u, kept)
+                    if u in tables.cause_tails:
+                        tbl, powers = tables.cause_subset_powers(u, kept)
+                    else:
+                        tbl = tables.cause_table(u, kept)
                     inps = tables.cause_inputs[u]
                 arr = np.ascontiguousarray(tbl, dtype=np.float64)
                 p0 = float(arr[0])
@@ -426,7 +435,10 @@ class _SparseSystemEvaluator:
                     arr = _kernels.subset_table(np.ldexp(raw, shift), kept)
                 if p0 > 0.0:
                     log_arr = np.log(arr)
-                    if shift:
+                    if powers is not None:
+                        log_arr += powers * _LN2
+                        loss = np.log2(p0 / arr) + (powers[0] - powers)
+                    elif shift:
                         log_arr -= shift * _LN2
                         loss = pointwise_mutual_information_vector(arr[0], arr)
                     else:
@@ -436,6 +448,8 @@ class _SparseSystemEvaluator:
                 else:
                     with np.errstate(divide="ignore"):
                         log_arr = np.log(arr)
+                    if powers is not None:
+                        log_arr += powers * _LN2
                     loss = np.zeros_like(arr)
                 in_bits = tuple(pos[inp] for inp in inps)
                 # A positive intact cell occurs in every averaged slice.
@@ -449,6 +463,8 @@ class _SparseSystemEvaluator:
                     adj_masks[src_pos] |= 1 << idx_u
                     adj_masks[idx_u] |= 1 << src_pos
                 log_prob = -math.inf if p0 <= 0.0 else log_prob + math.log(p0)
+                if powers is not None:
+                    log_prob += int(powers[0]) * _LN2
 
             if precomputed is not None and direction in precomputed:
                 sel, log_prob = precomputed[direction]
