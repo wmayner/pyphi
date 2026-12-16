@@ -173,13 +173,12 @@ def estimate_factored_spec_entries(
 ) -> int | None:
     """Estimate elimination table entries for factored ``s*`` on ``indices``.
 
-    Runs the same greedy min-fill elimination order as
-    :func:`factored_system_intrinsic_specification` over the substrate's
-    parent scopes restricted to ``indices``, without allocating any factor
-    arrays. Returns the total elimination table entries if the factor graph
-    fits within :data:`~pyphi.core.repertoire_algebra._MAX_FORWARD_ARRAY_ENTRIES`,
-    or ``None`` when the treewidth exceeds the limit or the active
-    specification measure is unsupported.
+    Apply the same greedy rule as :func:`factored_system_intrinsic_specification`
+    to the substrate's parent scopes restricted to ``indices``, without
+    allocating factor arrays. Each step eliminates the variable whose
+    product has the fewest entries. Return the total table entries, or
+    ``None`` if this order exceeds the per-table limit or the configuration
+    does not support factored specification.
     """
     from pyphi.measures.distribution import composite_measures
     from pyphi.measures.distribution import state_aware_measures
@@ -1593,13 +1592,15 @@ def factored_system_intrinsic_specification(
 ) -> tuple[SystemStateSpecification, bool] | None:
     """Compute system specified state without materializing ``∏ k_u`` arrays.
 
-    Uses exact log-space top-2 max-sum + log-sum-exp elimination on the cause
-    side and 3-child Lawler A* with the exact ``p_e(s'|s) log₂|Ω|`` optimality
-    certificate on the effect side. Returns ``(system_state, certified)`` where
-    ``certified=True`` means
-    both directions are mathematically proved exact global optima, or ``None``
-    when the system's treewidth exceeds the elimination limit or the measure is
-    not supported.
+    For causes, eliminate variables with scaled products and use the log
+    conditionals to find the two largest posterior masses. For effects,
+    search in decreasing probability order with ``p_e(s'|s) log₂|Ω|`` as
+    an upper bound on each remaining score.
+
+    Return ``(system_state, certified)``. Certification requires a unique
+    maximizing state at the configured precision in every requested
+    direction. Return ``None`` if the chosen order exceeds the elimination
+    limit or the kernel does not support this system or measure.
     """
     spec_dist = getattr(specification_measure, "partition_measure", None)
     if (spec_dist or specification_measure) is not generalized_intrinsic_difference:
@@ -1651,12 +1652,11 @@ def factored_sia(
 ) -> Any | None:
     """Compute IIT 4.0 upper-bound SIA without materializing ``∏ k_u`` arrays.
 
-    Uses exact log-space top-2 max-sum + log-sum-exp elimination on the cause
-    side and best-first A* (with the exact ``p_e(s'|s) log₂|Ω|`` optimality
-    certificate) on the effect side, followed by :func:`find_system_mip` and
-    exact per-unit factor
-    partition evaluation. Returns ``None`` when the system's treewidth exceeds
-    the elimination limit.
+    Find specified states as in :func:`factored_system_intrinsic_specification`,
+    then search for a partition and evaluate its per-unit probability ratios.
+    The certificate covers the requested specified states. The partition
+    search remains heuristic. Return ``None`` when the kernel is inapplicable
+    or the chosen order exceeds the elimination limit.
     """
     from . import NullSystemIrreducibilityAnalysis
 

@@ -1471,7 +1471,7 @@ def _elimination_order_with_cost(
     *,
     eliminate: frozenset[Any] | None = None,
 ) -> tuple[list[Any], int] | None:
-    """Choose a greedy min-fill elimination order and count its total table entries.
+    """Greedily eliminate the smallest product and count total table entries.
 
     Returns ``(order, total_entries)``, or ``None`` if any intermediate or final
     product exceeds ``max_entries``.
@@ -1564,11 +1564,11 @@ def _elimination_order(
 
     Notes
     -----
-    Greedy: at each step the variable whose product (of all remaining
-    factors that depend on it) has the fewest entries is summed out, ties
-    going to the lowest unit index. Finding the order that minimizes the
-    largest product is NP-hard; this heuristic is the standard choice and
-    is optimal for chains, rings and trees.
+    At each step, sum out the variable whose remaining factors form the
+    smallest product by entry count. Break ties by lowest unit index.
+    This greedy choice can miss a feasible order. For example, on a cycle
+    with alphabet sizes (3, 2, 3, 4) it forms products of 18 and then 36
+    entries. Starting with the first variable keeps the peak at 24.
     """
     result = _elimination_order_with_cost(
         scopes, sizes, max_entries, eliminate=eliminate
@@ -1581,7 +1581,7 @@ def elimination_work_entries(
     sizes: dict[Any, int],
     max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
 ) -> int | None:
-    """Total table entries across the greedy min-fill elimination order, or ``None``."""
+    """Total table entries for the greedy order, or ``None`` above the limit."""
     result = _elimination_order_with_cost(scopes, sizes, max_entries)
     return None if result is None else result[1]
 
