@@ -12,7 +12,8 @@ the true value of a genuine valid partition of the configured scheme:
   cut tables), seeds from single-unit cuts, Fiedler spectral sweeps, weak-edge
   percolation components, all-singletons, and deterministic random starts, and
   refines via greedy coordinate descent (direction flips, unit relocations,
-  splits, and block merges). Removes the 20-unit / ``O(3ⁿ)`` exact SIA DP
+  splits, and block merges). On binary cycles it also tries three consecutive
+  blocks. Removes the 20-unit / ``O(3ⁿ)`` exact SIA DP
   bottleneck (end-to-end ``sia()`` is then bounded only by exact system-state
   specification; direct :func:`find_system_mip` scales to 30+ sparse units).
 - **Mechanism MIP** (:func:`search_mechanism_mip`): runs vectorized 2-block
@@ -541,6 +542,18 @@ class _SparseSystemEvaluator:
             best_signed = min(best_signed, val)
         return (best_signed / cap, best_signed)
 
+    def uniform_cycle(self, successor: Sequence[int]) -> bool:
+        """Check for identical single-input channels in each direction.
+
+        Additional inputs can interact even when their single-edge
+        sensitivities vanish. Check the actual parents and factor tables.
+        """
+        return all(
+            parents[dst] == (src,) and np.array_equal(tables[dst], tables[0])
+            for _, _, tables, _, parents in self._dir_data
+            for src, dst in enumerate(successor)
+        )
+
     def sensitivity_matrix(self) -> NDArray[np.float64]:
         """``O(n²)`` single-edge sensitivity ``W[src, dst]``."""
         w = np.zeros((self.n, self.n), dtype=np.float64)
@@ -602,6 +615,61 @@ def _build_system_partition(
         node_labels=node_labels,
         set_partition=tuple(parts),
     )
+
+
+def _cycle_trials(
+    ev: _SparseSystemEvaluator, w: NDArray[np.float64]
+) -> Iterator[list[int]]:
+    """Try three consecutive blocks along a cycle of strongest inputs.
+
+    The blocks cut inputs, outputs, and both, in that order. This breaks
+    two cycle edges. With the first two blocks spanning s units, splitting
+    them evenly maximizes the number of severed potential links at
+    2s(n − s) + floor(s²/4). A second shape isolates two adjacent units
+    to avoid cutting extra inputs within a long middle block.
+    """
+    n = len(w)
+    if n < 3:
+        return
+
+    # Ignore self-loops. Only use a cycle forced by the strongest inputs,
+    # so permuting the units cannot break an ambiguous choice arbitrarily.
+    off_diag = w.copy()
+    np.fill_diagonal(off_diag, 0.0)
+    peak = off_diag.max(axis=0)
+    if np.any(peak <= 0.0):
+        return
+    possible = off_diag == peak
+    counts = possible.sum(axis=0)
+    successor = [-1] * n
+    for _ in range(n):
+        forced = np.flatnonzero(counts == 1)
+        if not forced.size:
+            return
+        dst = int(forced[0])
+        src = int(np.argmax(possible[:, dst]))
+        successor[src] = dst
+        counts -= possible[src]
+        possible[src] = False
+
+    # The assignment is a permutation. Reject disjoint cycles.
+    order = [0]
+    while successor[order[-1]] != 0:
+        order.append(successor[order[-1]])
+    if len(order) != n:
+        return
+
+    span = max(range(n - 1, 1, -1), key=lambda s: 2 * s * (n - s) + s * s // 4)
+    bits = [1 << i for i in order] * 2
+    full = (1 << n) - 1
+    uniform = ev.uniform_cycle(successor)
+    for left, end in dict.fromkeys(((span // 2, span), (1, n - 1))):
+        for start in range(n):
+            a = sum(bits[start : start + left])
+            b = sum(bits[start + left : start + end])
+            yield [a, b, full ^ a ^ b]
+            if uniform:
+                return
 
 
 def _system_seeds(
@@ -1108,6 +1176,15 @@ def _find_system_mip_with_evaluator(
             best_key = ck
             best_blocks = cb
             best_dirs = cd
+
+    # Extra trials cannot displace a local-search start or worsen its score.
+    if ev.is_binary and best_key[0] > tol:
+        for blocks in _cycle_trials(ev, w):
+            ck = _cut_key(*score(blocks, _ALL_DIRS))
+            if ck[0] <= best_key[0] and _strictly_better(ck, best_key, tol):
+                best_key = ck
+                best_blocks = blocks
+                best_dirs = list(_ALL_DIRS)
 
     part = _build_system_partition(ev.units, system.node_labels, best_blocks, best_dirs)
     severed = (
