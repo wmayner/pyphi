@@ -7,7 +7,7 @@ name: benchmark
 
 on:
   schedule:
-    - cron: "0 7 * * *"  # nightly, 07:00 UTC
+    - cron: "43 7 * * *"  # nightly, 07:43 UTC
   workflow_dispatch: {}    # manual trigger for verification
 
 permissions:

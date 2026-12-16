@@ -4,7 +4,7 @@ name: slow-tests
 
 on:
   schedule:
-    - cron: "0 6 * * *"  # nightly, 06:00 UTC
+    - cron: "17 6 * * *"  # nightly, 06:17 UTC
   workflow_dispatch:     # manual trigger for verification
 
 permissions:
