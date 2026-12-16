@@ -452,6 +452,37 @@ def test_cause_upper_bound_splits_receivers_even_on_tied_blocks(preset, n):
     assert mip.normalized_phi == pytest.approx(minimum, abs=1e-13)
 
 
+@pytest.mark.parametrize(("receivers", "sources"), [(14, 1), (9, 2)])
+def test_cause_upper_bound_can_keep_every_source_with_the_other_receivers(
+    receivers, sources
+):
+    # Each receiver is likeliest at all ON. Only the last one depends
+    # weakly on the sources. Removing all its inputs is cheaper per link
+    # than removing even one source from the other receivers.
+    mechanism = tuple(range(receivers))
+    purview = tuple(range(sources))
+    state = (1,) * receivers
+    ratios = [0.25] * (receivers - 1) + [63 / 64]
+    factors = []
+    for ratio in ratios:
+        on = np.full((2,) * sources, 0.75 * ratio)
+        on[(1,) * sources] = 0.75
+        factors.append(np.stack([1 - on, on], axis=-1))
+    sub = pyphi.Substrate.from_factors(factors, parents=[purview] * receivers)
+    with IIT_4_CONFIG, config.override(mip_search="UPPER_BOUND", precision=13):
+        pyphi.estimate_analysis(sub, state, subset=purview, compute="sia")
+        result = pyphi.System(sub, state).cause_mip(mechanism, purview)
+
+    other = 2**sources - 1
+    posterior = 1 / (1 + other * math.prod(ratios))
+    expected = posterior * math.log2((1 + other) / (1 + other * ratios[-1]))
+    assert result.normalized_phi == pytest.approx(expected / sources, rel=0, abs=1e-13)
+    assert any(
+        part.mechanism == mechanism[:-1] and part.purview == purview
+        for part in result.partition
+    )
+
+
 def test_mechanism_mip_upper_bound_deterministic_zero_factors():
     """Zero-valued factors (e.g. deterministic gates where total cut gives +inf)
     must never produce NaN in Dinkelbach reduced-cost differences."""

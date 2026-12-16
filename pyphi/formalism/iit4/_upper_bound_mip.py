@@ -2135,6 +2135,33 @@ def search_mechanism_mip(
             if rr < best_ratio - tolerance:
                 best_ratio, best_blocks, best_slots = rr, rb, rsl
 
+    # For causes all sources may stay with the same strict subset of
+    # receivers. Disconnecting several receivers costs the mean of their
+    # individual normalized losses, so one of the single cuts is as good.
+    if (
+        direction == Direction.CAUSE
+        and n_targets > 1
+        and best_ratio > tolerance
+        and positive[:, 0].all()
+        and positive[:, full].all()
+    ):
+        # Rank by the ratio before taking logs, then multiply in the same
+        # order as signed_phi to account for rounding of the intact product.
+        intact = values.factors[:, full]
+        target = int((intact / values.factors[:, 0]).argmin())
+        factors = intact.tolist()
+        factors[target] = float(values.factors[target, 0])
+        cut = math.prod(factors)
+        if cut >= _SMALLEST_NORMAL:
+            loss = values.selectivity * math.log2(values.probability / cut)
+            ratio = loss / weights[0]
+            if ratio < best_ratio - tolerance:
+                best_blocks = [full]
+                best_slots = [1] * n_targets
+                best_slots[target] = 0
+                if cutoff_ratio is not None and ratio < cutoff_ratio:
+                    raise _separable_mip.BelowCutoff
+
     shared_row = [0 if s == 0 else best_blocks[s - 1] for s in best_slots]
     shared = np.array([shared_row], dtype=np.int64)
     signed_phi = values.signed_phi(shared)
