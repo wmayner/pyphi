@@ -423,6 +423,37 @@ def k_partitions(collection, k):
     return _f(k, n, 0, n, a, k, collection)
 
 
+def _k_partition_key(blocks: tuple[tuple[int, ...], ...], n: int) -> tuple[int, ...]:
+    """Return a lexicographic key in :func:`k_partitions` order for fixed k.
+
+    Blocks and their elements must be sorted. Read Knuth's recursion
+    from the last unit back. In the forward traversal a new block
+    comes first, then attachments to blocks k−1 down to 0. A new block
+    passes the parity of k on to the shorter prefix. An attachment
+    uses that parity and its label to pick the next traversal direction.
+    The backward traversal reverses every branch.
+    """
+    labels = [-1] * n
+    for label, block in enumerate(blocks):
+        for unit in block[1:]:
+            labels[unit] = label
+    k = len(blocks)
+    parity = 0
+    direction = 1
+    key = []
+    for label in reversed(labels):
+        if label == -1:
+            key.append(0)
+            parity ^= k % 2
+            k -= 1
+        else:
+            key.append(direction * (k - label))
+            if (label + parity) % 2:
+                direction = -direction
+            parity = 0
+    return tuple(key)
+
+
 # Concrete partitions producing PyPhi models
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

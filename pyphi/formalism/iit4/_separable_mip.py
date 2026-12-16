@@ -52,12 +52,11 @@ import math
 from dataclasses import dataclass
 
 import numpy as np
-from more_itertools import distinct_permutations
 from numpy.typing import NDArray
 
 from pyphi import combinatorics
 from pyphi.direction import Direction
-from pyphi.partition import k_partitions
+from pyphi.partition import _k_partition_key
 
 from . import _kernels
 
@@ -116,8 +115,6 @@ class _SetPartitions:
         by the blocks as bitmasks and padded with the sentinel ``2**n``.
     n_blocks : numpy.ndarray
         The number of blocks of each set partition.
-    index : dict
-        Position of each set partition keyed by its sorted blocks.
     binary_weights : numpy.ndarray
         The number of binary sources outside each mask, zero for padding.
     two_masks : numpy.ndarray
@@ -127,7 +124,6 @@ class _SetPartitions:
     blocks: tuple[tuple[tuple[int, ...], ...], ...]
     masks: NDArray[np.intp]
     n_blocks: NDArray[np.intp]
-    index: dict[tuple[tuple[int, ...], ...], int]
     binary_weights: NDArray[np.float64]
     two_masks: NDArray[np.intp]
 
@@ -161,58 +157,35 @@ def _set_partitions(n: int) -> _SetPartitions:
         blocks=blocks,
         masks=masks,
         n_blocks=n_blocks,
-        index={tuple(sorted(parts)): row for row, parts in enumerate(blocks)},
         binary_weights=weights,
         two_masks=two_masks,
     )
 
 
 @functools.lru_cache(maxsize=128)
-def _k_partition_index(n: int, k: int) -> dict[tuple[tuple[int, ...], ...], int]:
-    """Position of each partition of n units into k parts, as PyPhi yields them."""
-    return {
-        tuple(sorted(map(tuple, partition))): index
-        for index, partition in enumerate(k_partitions(tuple(range(n)), k))
-    }
-
-
-@functools.lru_cache(maxsize=128)
 def last_partition(n_mechanism: int, n_purview: int) -> PositionalPartition:
-    """Return the last partition that PyPhi yields for a pair of these sizes.
+    """Return the last partition in :func:`pyphi.partition.all_joint_partitions`.
 
-    A sweep that stops at this partition has evaluated every partition.
+    At most one mechanism block can lack a purview. Going backwards
+    through the units, make singletons until this limit is reached,
+    then attach the remaining units to the last block.
 
-    Notes
-    -----
-    Runs the loops of :func:`pyphi.partition.all_joint_partitions` backward
-    and returns the first partition that passes its two filters: the
-    mechanism is split unless the purview is severed from it entirely, and
-    at most one mechanism part has an empty purview part.
+    Use the most purview blocks possible. The last k-partition starts
+    with k singletons and puts all later units in block zero. Arrange
+    these blocks in descending order, followed by the empty parts.
     """
-    mechanism = tuple(range(n_mechanism))
-    purview = tuple(range(n_purview))
-    for blocks in reversed(_set_partitions(n_mechanism).blocks):
-        slots = (*blocks, ())
-        for k in range(min(n_purview, len(slots)), 0, -1):
-            for purview_partition in reversed(list(k_partitions(purview, k))):
-                parts = [tuple(part) for part in purview_partition]
-                parts.extend([()] * (len(slots) - k))
-                # Arrangements in descending order: ascending in the
-                # negated rank of each part.
-                by_rank = sorted(set(parts))
-                descending = distinct_permutations(
-                    -by_rank.index(part) for part in parts
-                )
-                for arrangement in descending:
-                    candidate = tuple(
-                        zip(slots, (by_rank[-rank] for rank in arrangement), strict=True)
-                    )
-                    whole = candidate[0][0] == mechanism and candidate[0][1]
-                    alone = sum(1 for m, z in candidate if m and not z)
-                    if not whole and alone <= 1:
-                        return candidate
-    msg = "a mechanism and purview always have a partition"
-    raise AssertionError(msg)
+    if n_mechanism == 1:
+        return (((0,), ()), ((), tuple(range(n_purview))))
+
+    k = min(n_mechanism, n_purview + 1)
+    first = n_mechanism - k
+    mechanism: list[tuple[int, ...]] = [(i,) for i in range(first, n_mechanism - 1)]
+    mechanism.extend([(*range(first), n_mechanism - 1), ()])
+    r = min(n_purview, k + 1)
+    purview: list[tuple[int, ...]] = [(i,) for i in range(r - 1, 0, -1)]
+    purview.append((0, *range(r, n_purview)))
+    purview.extend([()] * (k + 1 - r))
+    return tuple(zip(mechanism, purview, strict=True))
 
 
 # ---- the search ----
@@ -599,42 +572,35 @@ class Search:
         returned orders partitions the same way.
         """
         source_blocks = self.sources.blocks[row]
-        members: dict[int, list[int]] = {}
-        for target, slot in enumerate(slots):
-            members.setdefault(slot, []).append(target)
+        mechanism_row: int | tuple[int, ...]
         if self.direction == Direction.EFFECT:
             mechanism_row = row
             mechanism_blocks = source_blocks
+            members: dict[int, list[int]] = {}
+            for target, slot in enumerate(slots):
+                members.setdefault(slot, []).append(target)
             purview_parts = [
                 tuple(members.get(column, ()))
                 for column in range(1, len(source_blocks) + 1)
             ]
             purview_parts.append(tuple(members.get(0, ())))
         else:
-            # Mechanism units that share a purview block form a mechanism
-            # part; those assigned to no purview unit form one more; a
-            # purview block no mechanism unit is assigned to goes to the
-            # empty mechanism part.
-            purview_of = {
-                tuple(units): source_blocks[slot - 1] if slot else ()
-                for slot, units in members.items()
-            }
-            mechanism = _set_partitions(self.n_mechanism)
-            mechanism_row = mechanism.index[tuple(sorted(purview_of))]
-            mechanism_blocks = mechanism.blocks[mechanism_row]
-            purview_parts = [purview_of[block] for block in mechanism_blocks]
-            unused = [
-                block
-                for column, block in enumerate(source_blocks, start=1)
-                if column not in members
-            ]
-            purview_parts.append(unused[0] if unused else ())
+            # Equal slots group mechanism units. Slot zero has no purview.
+            mechanism_row, mechanism_blocks = combinatorics._set_partition_order(slots)
+            purview_parts = []
+            for block in mechanism_blocks:
+                slot = slots[block[0]]
+                purview_parts.append(source_blocks[slot - 1] if slot else ())
+            # At most one purview block belongs to the empty mechanism.
+            used = set(slots)
+            unused = (b for i, b in enumerate(source_blocks, 1) if i not in used)
+            purview_parts.append(next(unused, ()))
         arrangement = tuple(purview_parts)
         nonempty = tuple(sorted(part for part in arrangement if part))
         key = (
             mechanism_row,
             len(nonempty),
-            _k_partition_index(self.n_purview, len(nonempty))[nonempty],
+            _k_partition_key(nonempty, self.n_purview),
             arrangement,
         )
         return key, tuple(zip((*mechanism_blocks, ()), arrangement, strict=True))

@@ -913,6 +913,32 @@ def only_nonsubsets(sets: Iterable[set]) -> list[set]:
     return keep
 
 
+def _set_partition_order(
+    labels: Sequence[int],
+) -> tuple[tuple[int, ...], tuple[tuple[int, ...], ...]]:
+    """Return the order key and blocks for a partition given by unit labels.
+
+    Equal labels put units in the same block. From the last unit back,
+    :func:`set_partitions` tries existing blocks in order, then prepends
+    a new one. Store the blocks in reverse so each keeps a fixed index.
+    The first unit visited has only one choice, omitted from the key.
+    """
+    indices: dict[int, int] = {}
+    blocks: list[list[int]] = []
+    choices = []
+    for unit in range(len(labels) - 1, -1, -1):
+        label = labels[unit]
+        index = indices.get(label)
+        if index is None:
+            choices.append(len(blocks))
+            indices[label] = len(blocks)
+            blocks.append([unit])
+        else:
+            choices.append(len(blocks) - 1 - index)
+            blocks[index].append(unit)
+    return tuple(choices[1:]), tuple(tuple(reversed(b)) for b in reversed(blocks))
+
+
 # From stackoverflow.com/questions/19368375/set-partitions-in-python
 def _set_partitions(collection: Sequence[Any]) -> Generator[list[list[Any]]]:
     collection = list(collection)

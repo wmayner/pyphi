@@ -549,6 +549,42 @@ def test_search_enumerates_pyphis_partitions_in_order(
     assert _separable_mip.last_partition(n_mechanism, n_purview) == reference[-1]
 
 
+def test_fixed_size_partition_key_matches_knuth():
+    from pyphi.partition import _k_partition_key
+    from pyphi.partition import k_partitions
+
+    for n in range(1, 9):
+        for k in range(1, n + 1):
+            previous = ()
+            for parts in k_partitions(range(n), k):
+                key = _k_partition_key(tuple(map(tuple, parts)), n)
+                assert previous < key
+                previous = key
+
+
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+def test_ordering_skips_target_partition_tables(direction, monkeypatch):
+    from pyphi import partition
+
+    def unexpected_enumeration(*args, **kwargs):
+        pytest.fail("Ordering a candidate must not enumerate target partitions")
+
+    sizes = (3, 10) if direction == Direction.EFFECT else (10, 3)
+    search = _search(direction, *sizes, SEED)
+    monkeypatch.setattr(_separable_mip, "_set_partitions", unexpected_enumeration)
+    monkeypatch.setattr(partition, "_visit", unexpected_enumeration)
+    slots = (1, 2, 3) + (0,) * 7
+    row = search.sources.blocks.index(((0,), (1,), (2,)))
+    _, parts = search._locate(row, slots)
+    assert parts[:3] == (((0,), (0,)), ((1,), (1,)), ((2,), (2,)))
+    remainder = tuple(range(3, 10))
+    if direction == Direction.EFFECT:
+        assert parts[3:] == (((), remainder),)
+    else:
+        assert parts[3:] == ((remainder, ()), ((), ()))
+    assert len(_separable_mip.last_partition(*sizes)) == min(sizes[0], sizes[1] + 1) + 1
+
+
 @pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
 def test_ten_unit_search_keeps_the_exact_margin(monkeypatch, direction):
     """Noisy parity with a stronger self-connection at each unit."""
@@ -1081,7 +1117,7 @@ def test_streamed_search_gives_up_rather_than_keep_too_many(monkeypatch):
 
 @pytest.mark.parametrize("n_units", [2, 3, 4, 5])
 def test_dp_canonical_order_matches_pyphi_enumeration(n_units):
-    """The O(n^2) set-partition order key and last-partition check match PyPhi."""
+    """The linear set-partition order key and last-partition check match PyPhi."""
     table = _system_mip.partition_table(n_units)
     last_row = len(table) - 1
     prev_key = None

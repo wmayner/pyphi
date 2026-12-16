@@ -271,7 +271,7 @@ def _functools_workload():
     _upgrade_part_id("[[0], [1]]|[(0, 1)]", (0, 1), substrate.node_labels)
     _mechanism_sweep._assignments(2, 2)
     _separable_mip.last_partition(2, 2)
-    _separable_mip._k_partition_index(2, 2)
+    _separable_mip._set_partitions(2)
     satisfies_state_aware_measure(intrinsic_differentiation)
     _warn_bypass("hash-quality probe")
     bytes_to_array(array_to_bytes(np.zeros((2, 2))))

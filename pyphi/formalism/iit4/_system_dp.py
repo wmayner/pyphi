@@ -64,6 +64,7 @@ from typing import Any
 import numpy as np
 from numpy.typing import NDArray
 
+from pyphi import combinatorics
 from pyphi._progress import tqdm
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
@@ -150,15 +151,7 @@ class _EHit:
 def _canonical_partition(
     block_masks: Sequence[int], n_units: int
 ) -> tuple[tuple[int, ...], tuple[tuple[int, ...], ...]]:
-    """Return ``(order_key, blocks)`` in ``combinatorics.set_partitions`` order.
-
-    ``combinatorics.set_partitions(range(n))`` builds each partition recursively
-    from ``n - 1`` down to ``0``: for each unit ``u``, it tries inserting ``u``
-    into existing blocks ``0, 1, ..., m - 1``, and finally prepends ``[u]`` as a
-    new singleton block (choice ``m``). Recording that choice sequence from
-    ``u = n - 2`` down to ``0`` gives both the exact block ordering and an exact
-    O(n²) lexicographic key matching PyPhi's enumeration order.
-    """
+    """Order the blocks and compute the set partition key in linear time."""
     mask_of = [0] * n_units
     for mask in block_masks:
         rem = mask
@@ -167,21 +160,7 @@ def _canonical_partition(
             mask_of[lsb.bit_length() - 1] = mask
             rem ^= lsb
 
-    blocks: list[list[int]] = [[n_units - 1]]
-    block_ids: list[int] = [mask_of[n_units - 1]]
-    choices: list[int] = []
-    for unit in range(n_units - 2, -1, -1):
-        mask = mask_of[unit]
-        try:
-            idx = block_ids.index(mask)
-        except ValueError:
-            choices.append(len(blocks))
-            blocks.insert(0, [unit])
-            block_ids.insert(0, mask)
-        else:
-            choices.append(idx)
-            blocks[idx].insert(0, unit)
-    return tuple(choices), tuple(tuple(block) for block in blocks)
+    return combinatorics._set_partition_order(mask_of)
 
 
 def _decode_blocks(key: bytes, n_units: int) -> tuple[tuple[int, ...], ...]:
