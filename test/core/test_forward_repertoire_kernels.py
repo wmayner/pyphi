@@ -86,6 +86,61 @@ def test_forward_cause_repertoire_at_one_state_fills_only_that_state(system):
     assert np.isnan(single).sum() == single.size - 1
 
 
+@pytest.mark.parametrize("letter", [int, bool, np.bool_])
+def test_forward_arrays_respect_state_overrides_and_unit_order(letter):
+    """Each entry is a product of two independent transition probabilities."""
+    a = np.array([[0.75, 0.25], [0.125, 0.875]])
+    c = np.array([[0.5, 0.5], [0.625, 0.375]])
+    substrate = Substrate.from_factors([a, a, c], parents=[(0,), (1,), (2,)])
+    with config.override(**presets.iit4_2026, cache_repertoires=True):
+        system = System(substrate, (0, 0, 0))
+        units = (2, 0)
+        state = (letter(0), letter(1))
+        past = (letter(1), letter(0))
+        cause = (a[:, 1, None] * c[:, 0])[:, None, :]
+        effect = (a[1, :, None] * c[0, :])[:, None, :]
+        selected = np.full_like(cause, np.nan)
+        selected[0, 0, 1] = cause[0, 0, 1]
+
+        ra.clear_caches(system)
+        full = system.forward_repertoire(
+            Direction.CAUSE, units, units, mechanism_state=state
+        )
+        np.testing.assert_array_equal(full, cause)
+        single = system.forward_cause_repertoire(
+            units, units, past, mechanism_state=state
+        )
+        np.testing.assert_array_equal(single, selected)
+        # The same states in canonical order must also work on a warm cache.
+        canonical = (0, 2)
+        again = system.forward_repertoire(
+            Direction.CAUSE, canonical, canonical, (0, 1), mechanism_state=(1, 0)
+        )
+        np.testing.assert_array_equal(again, selected)
+        np.testing.assert_array_equal(
+            system.forward_repertoire(
+                Direction.EFFECT, units, units, mechanism_state=state
+            ),
+            effect,
+        )
+
+        ra.clear_caches(system)
+        core = ra.forward_repertoire(
+            system,
+            Direction.CAUSE,
+            canonical,
+            canonical,
+            np.array(past[::-1]),
+            mechanism_state=list(state[::-1]),
+        )
+        np.testing.assert_array_equal(core, selected)
+
+
+def test_forward_cause_dispatch_rejects_unknown_keywords(system):
+    with pytest.raises(TypeError, match="unexpected keyword"):
+        system.forward_repertoire(Direction.CAUSE, (0,), (0,), state=(1,))
+
+
 def test_selected_forward_cause_repertoire_obeys_array_limit(system, monkeypatch):
     # A selected entry still needs a full array for the NaNs elsewhere.
     units = system.node_indices

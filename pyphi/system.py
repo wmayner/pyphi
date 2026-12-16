@@ -910,8 +910,8 @@ class System(Displayable, ToPandasMixin, Serializable):
         purview : tuple of int or str
             The purview's units, as indices or labels, in any order.
         **kwargs
-            ``mechanism_state``: the mechanism's state, in the order of
-            ``mechanism``, instead of the system's.
+            State overrides are unsupported. Use :meth:`forward_cause_repertoire`
+            for the likelihood of a specified mechanism state.
 
         Returns
         -------
@@ -1058,12 +1058,17 @@ class System(Displayable, ToPandasMixin, Serializable):
         return self.expand_repertoire(Direction.EFFECT, repertoire_array, new_purview)
 
     def forward_cause_repertoire(
-        self, mechanism: Any, purview: Any, purview_state: Any | None = None
+        self,
+        mechanism: Any,
+        purview: Any,
+        purview_state: Any | None = None,
+        *,
+        mechanism_state: Any | None = None,
     ) -> Any:
         """Return the forward cause repertoire of a mechanism over a purview.
 
         For each purview state, the probability that it leads to the
-        mechanism's current state.
+        specified mechanism state.
 
         Parameters
         ----------
@@ -1073,13 +1078,18 @@ class System(Displayable, ToPandasMixin, Serializable):
             The purview's units, as indices or labels, in any order.
         purview_state : tuple of int, optional
             One purview state, in the order of ``purview``, to evaluate
-            alone; the other entries of the result are NaN.
+            alone. The other entries of the result are NaN.
+        mechanism_state : tuple of int, optional
+            The mechanism's state in the order of ``mechanism``. Defaults
+            to the current state.
         """
         from pyphi.core import repertoire_algebra as ra
 
-        mechanism = self._coerce_units(mechanism)
+        mechanism, mechanism_state = self._coerce_with_states(mechanism, mechanism_state)
         purview, purview_state = self._coerce_with_states(purview, purview_state)
-        return ra.forward_cause_repertoire(self, mechanism, purview, purview_state)
+        return ra.forward_cause_repertoire(
+            self, mechanism, purview, purview_state, mechanism_state
+        )
 
     def forward_effect_repertoire(
         self, mechanism: Any, purview: Any, **kwargs: Any
@@ -1111,7 +1121,9 @@ class System(Displayable, ToPandasMixin, Serializable):
         from pyphi.direction import Direction
 
         if direction == Direction.CAUSE:
-            return self.forward_cause_repertoire(mechanism, purview, purview_state)
+            return self.forward_cause_repertoire(
+                mechanism, purview, purview_state, **kwargs
+            )
         if direction == Direction.EFFECT:
             return self.forward_effect_repertoire(mechanism, purview, **kwargs)
         _check_direction(direction)

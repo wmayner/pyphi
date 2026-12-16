@@ -115,7 +115,7 @@ def _freeze(result: Any) -> Any:
     return result
 
 
-def _memoize(fn: Callable) -> Callable:
+def _memoize(fn: Callable, *, cache_name: str | None = None) -> Callable:
     """Memoize a function over System instances by content fingerprint.
 
     Distinct-but-equivalent Systems (re-constructed, or label-distinct) share
@@ -133,8 +133,9 @@ def _memoize(fn: Callable) -> Callable:
     duplicated per convention, which only costs anything when a process
     actually flips the option).
     """
-    cache = ContentCache(f"kernel.{fn.__name__}")
-    _kernel_caches[fn.__name__] = cache
+    name = cache_name or fn.__name__
+    cache = ContentCache(f"kernel.{name}")
+    _kernel_caches[name] = cache
 
     @wraps(fn)
     def wrapper(cs: Any, *args: Any) -> Any:
@@ -947,6 +948,8 @@ def effect_repertoire(
         return np.array([1.0])
     if mechanism_state is None:
         mechanism_state = _utils.state_of(mechanism, cs.state)
+    else:
+        mechanism_state = tuple(map(_state_index, mechanism_state))
     if len(mechanism_state) != len(mechanism):
         raise ValueError(
             f"mechanism_state has {len(mechanism_state)} entries but the "
@@ -1105,7 +1108,6 @@ def partitioned_repertoire(
 # ---- forward repertoires + probabilities ----
 
 
-@_memoize
 def forward_cause_repertoire(
     cs: Any,
     mechanism: tuple[int, ...],
@@ -1154,6 +1156,25 @@ def forward_cause_repertoire(
     and costs one multiplication per mechanism unit rather than one
     repertoire per purview state.
     """
+    # Convert Boolean letters before caching. A Boolean mask and an integer
+    # index have the same hash but select different entries in NumPy.
+    if purview_state is not None:
+        purview_state = tuple(map(_state_index, purview_state))
+    if mechanism_state is not None:
+        mechanism_state = tuple(map(_state_index, mechanism_state))
+    return _forward_cause_repertoire_inner(
+        cs, mechanism, purview, purview_state, mechanism_state
+    )
+
+
+@functools.partial(_memoize, cache_name="forward_cause_repertoire")
+def _forward_cause_repertoire_inner(
+    cs: Any,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    purview_state: tuple[int, ...] | None,
+    mechanism_state: tuple[int, ...] | None,
+) -> Any:
     if mechanism_state is None:
         mechanism_state = _utils.state_of(mechanism, cs.state)
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
