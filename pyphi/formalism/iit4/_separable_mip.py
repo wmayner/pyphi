@@ -293,9 +293,12 @@ class Search:
         neg_logs = np.empty((self.n_targets, n_sub + 1), dtype=np.float64)
         neg_logs[:, :-1] = -values.selectivity * np.log2(values.factors)
         neg_logs[:, -1] = np.inf
-        # For effects the whole mechanism cannot share a part with any target.
+        # An unsplit mechanism is legal only in the complete cut. With a
+        # single receiver, even its second-cheapest block can be nonempty.
         if direction == Direction.EFFECT:
             neg_logs[:, n_sub - 1] = np.inf
+        elif self.n_targets == 1:
+            neg_logs[:, 1:] = np.inf
         self._neg_logs = neg_logs
         self._source_weights = (
             self.sources.binary_weights
@@ -363,19 +366,31 @@ class Search:
                 total[bad] += (two_least[:, :, 1] - two_least[:, :, 0]).min(axis=1)
         return total
 
-    def _least_assignment(self, terms: NDArray[np.float64]) -> list[int]:
-        """The assignment that attains the bound of one set partition."""
-        slots = [int(slot) for slot in terms.argmin(axis=1)]
+    def _assignment_and_rival(
+        self, terms: NDArray[np.float64]
+    ) -> tuple[NDArray[np.intp], float]:
+        """Return minimizing slots and a lower bound on any other assignment.
+
+        Each change from the independent minima costs a nonnegative excess.
+        If every target chose the same nonempty cause block, one change is
+        compulsory. Take the cheapest change and exclude just that change.
+        Every rival must make at least one of the remaining changes, possibly
+        at a different target. Both bounds start from the independent minima.
+        """
+        targets = np.arange(self.n_targets)
+        slots = terms.argmin(axis=1)
+        least = terms[targets, slots]
+        extra = terms - least[:, None]
+        extra[targets, slots] = np.inf
         if (
             self.direction == Direction.CAUSE
             and slots[0] != 0
-            and all(slot == slots[0] for slot in slots)
+            and (slots == slots[0]).all()
         ):
-            order = np.argsort(terms, axis=1)
-            detour = terms[np.arange(self.n_targets), order[:, 1]] - terms.min(axis=1)
-            target = int(detour.argmin())
-            slots[target] = int(order[target, 1])
-        return slots
+            target, slot = divmod(int(extra.argmin()), terms.shape[1])
+            slots[target] = slot
+            extra[target, slot] = np.inf
+        return slots, float(least.sum() + extra.min())
 
     def _dinkelbach_step(
         self,
@@ -393,7 +408,7 @@ class Search:
         row = int(bounds.argmin())
         if not self.offset + float(bounds[row]) < 0:
             return None, bounds
-        slots = self._least_assignment(costs[:, masks[row]])
+        slots, _ = self._assignment_and_rival(costs[:, masks[row]])
         selected = masks[row, slots]
         numerator = self.offset + float(self._neg_logs[targets, selected].sum())
         denominator = float(self._source_weights[selected].sum())
@@ -696,36 +711,24 @@ class Search:
         return self._ordered(found, complete=True)
 
     def _next_step_hint(self, lower: float) -> float:
-        """Estimate the gap from ``lower`` to the second-best normalized φ.
+        """Choose a probe step toward the second-best normalized φ.
 
-        Computes the least reduced cost ``φ - lower * K`` across every
-        assignment other than the unique optimum at ``lower`` (both other set
-        partitions and single-target detours inside the winning set partition),
-        then divides by ``total_weight`` — a sound lower bound on the gap.
+        In exact arithmetic a positive lower bound on every rival's
+        reduced cost, divided by the largest cut weight, bounds its gap
+        above ``lower`` from below. Probe twice that far. The search checks
+        the whole interval and narrows it on overflow.
         """
         costs = self._reduced(lower)
         bounds = self._row_bounds(costs, self.sources.masks)
         self._cert_ratio = lower
         self._cert_bounds = bounds
         best_row = int(bounds.argmin())
+        _, rival = self._assignment_and_rival(costs[:, self.sources.masks[best_row]])
         if len(bounds) >= 2:
-            two = np.partition(bounds, 1)[:2]
-            other_row_gap = self.offset + float(two[1])
-        else:
-            other_row_gap = math.inf
-        terms = costs[:, self.sources.masks[best_row]]
-        if terms.shape[1] >= 2:
-            two_t = np.partition(terms, 1, axis=1)[:, :2]
-            detour = float((two_t[:, 1] - two_t[:, 0]).min())
-            same_row_gap = self.offset + float(bounds[best_row]) + detour
-        else:
-            same_row_gap = math.inf
-        gap = min(other_row_gap, same_row_gap)
+            rival = min(rival, float(np.partition(bounds, 1)[1]))
+        gap = self.offset + rival
         if not (math.isfinite(gap) and gap > 0.0):
             return 0.0
-        # Dividing by total_weight is a certified lower bound on the ratio gap;
-        # probing at 2x crosses the dead zone in one shot while falling back to
-        # binary search if TooManyPartitions is raised.
         return 2.0 * gap / self.total_weight
 
     def beyond(self) -> Candidates | None:

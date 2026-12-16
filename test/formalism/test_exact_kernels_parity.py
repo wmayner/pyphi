@@ -586,6 +586,85 @@ def test_ten_unit_search_keeps_the_exact_margin(monkeypatch, direction):
     assert mip.partition_margin == pytest.approx(phi / (k - 2) - phi / k, abs=1e-14)
 
 
+def test_single_cause_receiver_can_only_take_the_complete_cut():
+    # OFF probabilities 3/4, 1/2, 1/2, 1/4. Both singleton blocks
+    # beat the empty slot, but neither splits the mechanism.
+    factors = np.array([[0.5, 0.625, 0.625, 0.75]])
+    values = _kernels.MechanismFactors(factors, 0.375, 0.75, None)
+    search = _separable_mip.Search(values, Direction.CAUSE, 1, 2, 1e-13)
+    with IIT_4_CONFIG:
+        assert search.minimum_ratio() == search.complete_ratio
+        found = search.candidates(shortcircuit=False)
+    assert found is not None
+    np.testing.assert_array_equal(found.shared, [[0]])
+
+
+def test_cause_rival_can_change_which_receiver_loses_the_best_block():
+    # OFF columns (48,16,44,12) and (49,15,45,11) in units of 1/64.
+    # Both receivers prefer source 0. The two cheapest legal cuts keep
+    # it at opposite receivers. Each cuts three links, selectivity 1/2.
+    factors = np.array([[30, 46, 32, 48], [30, 47, 32, 49]]) / 64
+    values = _kernels.MechanismFactors(factors, 0.5, 48 * 49 / 64**2, None)
+    search = _separable_mip.Search(values, Direction.CAUSE, 2, 2, 1e-13)
+    with IIT_4_CONFIG:
+        found = search.candidates(shortcircuit=False)
+        step = search._next_step_hint(search.floor)
+        rivals = search.beyond()
+    assert found is not None and rivals is not None
+    np.testing.assert_array_equal(found.shared, [[0, 1]])
+    assert 0 < step / 2 <= np.log2(47 / 46) / 6
+    assert [1, 0] in rivals.shared.tolist()
+
+
+def test_tied_detour_changes_the_shared_mask(monkeypatch):
+    """Swapping equal keys must still take one receiver off the common block."""
+    # Masks 14 and 16 tie at reduced cost zero but cut different numbers
+    # of links. A legal assignment uses both. Keeping 14 twice yields zero.
+    factors = np.full((2, 32), 5 / 32)
+    factors[:, [14, 16, 31]] = [0.5, 0.25, 0.5]
+    values = _kernels.MechanismFactors(factors, 0.5, 0.25, None)
+    search = _separable_mip.Search(values, Direction.CAUSE, 2, 5, 1e-13)
+    masks = np.array([[0, 1, 14, 16]])
+
+    def reverse_ties(a, axis):
+        # A permissible ordering with mask 16 first and argmin's mask 14 second.
+        return a.shape[axis] - 1 - np.flip(a, axis).argsort(axis=axis, kind="stable")
+
+    with IIT_4_CONFIG, monkeypatch.context() as patch:
+        patch.setattr(np, "argsort", reverse_ties)
+        ratio, _ = search._dinkelbach_step(masks, 0.25, np.arange(2))
+    assert ratio == 0.5 / 6
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+def test_tied_cause_detour_cannot_prune_the_winning_purview(preset):
+    # Averaging out unit 9 restores the same column for both receivers.
+    # At one search step the two receivers are indifferent between
+    # masks 224 and 256. Taking 224 twice gives an illegal cutoff.
+    x = np.arange(512)
+    a, b, c = (x & 31) != 0, (x & 224) != 0, (x & 256) != 0
+    base = np.select(
+        [x == 0, b & c, a, b],
+        [0.5, 0.5195702585808119, 0.5000169222522188, 0.5673508572891564],
+        default=0.53142560498733,
+    )
+    tpm = np.tile(base[:, None], (2, 10))
+    bias = 2 - 2 * (((x >> 5) & 1) + ((x >> 6) & 1))
+    tpm[:512, 1] = 1 - (0.496 + bias / 65536)
+    tpm[512:, 1] = 2 * base - tpm[:512, 1]
+    purviews = ((5, 9), (6, 9), tuple(range(9)))
+    with config.override(**getattr(presets, preset), parallel=False, precision=13):
+        system = System(Substrate(tpm), (0,) * 10)
+        winner = system.mic((0, 1), purviews=purviews)
+    # Of 3**9 legal assignments, only (224, 256) and its reverse minimize.
+    assert winner.purview == purviews[2]
+    assert len(winner.purview_ties) == 1
+    assert tuple(winner.specified_state.state) == (0,) * 9
+    assert winner.partition.num_connections_cut() == 14
+    assert winner.phi == pytest.approx(1.386856558045867e-5, abs=1e-13)
+    assert winner.purview_margin == pytest.approx(2.61761087859493e-6, abs=1e-13)
+
+
 def test_complete_cut_uses_only_one_source_partition(monkeypatch):
     # Noisy parity loses exactly the same amount at every proper subset
     # of inputs. The complete cut wins on its denominator. Every source
