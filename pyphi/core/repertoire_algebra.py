@@ -297,7 +297,7 @@ def _rescaled_product(
     return np.ldexp(mantissa, np.where(positive, exponent - largest + max_exponent, 0))
 
 
-def _probability_product(probabilities: list[Any]) -> float:
+def _probability_product(probabilities: list[float]) -> float:
     """Product of probabilities, never reporting an underflow as zero.
 
     Parameters
@@ -325,7 +325,9 @@ def _probability_product(probabilities: list[Any]) -> float:
     probability by their ratio would report no difference where the true
     logarithm of the ratio is finite and can be large.
     """
-    product = float(np.prod(probabilities))
+    # Multiply Python floats in part order. A true zero may follow a tiny
+    # partial product even when NumPy raises on underflow.
+    product = math.prod(probabilities, start=1.0)
     if product >= _SMALLEST_NORMAL or any(p == 0.0 for p in probabilities):
         return product
     return _raise_forward_underflow(

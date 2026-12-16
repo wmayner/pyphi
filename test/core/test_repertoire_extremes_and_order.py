@@ -44,6 +44,12 @@ class TestProbabilityProduct:
         with pytest.raises(FloatingPointError, match="not zero"):
             ra._probability_product([1e-200, 1e-200])
 
+    def test_true_zero_after_underflowing_prefix(self) -> None:
+        with np.errstate(under="raise"):
+            assert ra._probability_product([1e-200, 1e-200, 0.0]) == 0.0
+            with pytest.raises(FloatingPointError, match="not zero"):
+                ra._probability_product([1e-200, 1e-200, 1.0])
+
     def test_subnormal_product_raises(self) -> None:
         # 1e-310 is positive but subnormal: it has lost significant bits.
         with pytest.raises(FloatingPointError):
