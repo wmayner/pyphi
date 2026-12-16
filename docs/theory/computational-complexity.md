@@ -217,7 +217,8 @@ partition, the ties and the margins that evaluating every partition returns.
   $E$ before their block tables are built and high-bit slice factoring bounds
   split-table memory. Subset-partition dynamic programming then finds the
   exact global minimum, ties, runner-up, and partition margin without visiting
-  the rest. Where a system has zero-valued factors or more than 4,096 ties, it
+  the rest. Where a system has zero-valued factors or exceeds the DP
+  collection budget (4,096 soft, growing adaptively up to 16,384 hard), it
   falls back seamlessly to row-budgeted block streaming (~40 MB working
   memory, up to 20 units); 21 or more units use the general route.
 - **Mechanism partitions.** A pair with at most 10,000 joint partitions (four
@@ -328,9 +329,22 @@ combinations reduce to one. The same holds for the 31,104 combinations
 on the four-unit ring. On the five-unit ring, 39,813,120 combinations
 reduce to 243, so PyPhi can score them all and maximize Φ exactly.
 From six units up on these rings, more than 4,096 combinations remain.
-PyPhi then selects readings greedily, warns that Φ may fall short of
-the maximum, and records the choice in
-`ces.distinctions.resolution_method`. See {doc}`../howto/tie-breaking`.
+PyPhi then tries to prove the same choice by branch and bound.
+For a given unit in a given state, let $k$ count the readings whose
+density reaches a threshold and whose purview union includes that
+unit-state pair. There are $2^k-k-1$ subsets of at least two such
+readings. Summing these counts weighted by the increments between
+successive density thresholds recovers that pair's contribution to the
+relation sum. Self-relations contribute separately.
+
+The count is convex in $k$. A straight line joining the counts at the
+smallest and largest possible $k$ therefore gives an upper bound. Summed
+over thresholds, these lines give a score that can be maximized separately
+for each distinction. If even that score is too small, the search can skip
+the entire branch. In the worst case the search is still exponential.
+PyPhi limits its work and warns before falling back to a greedy choice,
+which can miss the maximum. See {doc}`../howto/tie-breaking` for the
+methods recorded in `ces.distinctions.resolution_method`.
 
 ### Connectivity matters as much as size
 

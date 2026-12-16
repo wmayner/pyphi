@@ -35,6 +35,7 @@ from pyphi.formalism.iit4 import _mechanism_mip
 from pyphi.formalism.iit4 import _separable_mip
 from pyphi.formalism.iit4 import _system_dp
 from pyphi.formalism.iit4 import _system_mip
+from pyphi.formalism.iit4 import bounds
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import directed_set_partitions
@@ -913,6 +914,182 @@ def test_dp_search_matches_on_larger_systems(n_units, shortcircuit, monkeypatch)
     assert dp_result == tabulated
 
 
+def _noisy_maximizer_substrate(n_units: int, *, perturb: float = 0.0) -> Substrate:
+    """Noisy complement-permutation family that crowds normalized MIP ties."""
+    g = float(bounds.intrinsic_information_upper_bound(n_units).value)
+    a = 2.0 ** (-g / n_units)
+    full = (1 << n_units) - 1
+    images = [0, *(full ^ x for x in range(1, full)), full]
+    targets = np.array(
+        [[(img >> j) & 1 for j in range(n_units)] for img in images], dtype=bool
+    )
+    accuracies = np.full(n_units, a, dtype=np.float64)
+    accuracies[0] += perturb
+    tpm = np.where(targets, accuracies[None, :], 1.0 - accuracies[None, :])
+    return Substrate(tpm)
+
+
+@pytest.mark.parametrize("n_units", [5, 6])
+@pytest.mark.parametrize(("preset", "shortcircuit", "total"), SIA_VARIANTS)
+def test_dp_search_matches_noisy_maximizer(
+    n_units, preset, shortcircuit, total, monkeypatch
+):
+    """Feasible runner-up bracketing matches tabulation across all SIA variants."""
+    substrate = _noisy_maximizer_substrate(n_units)
+    state = (0,) * n_units
+    settings = _settings(preset, shortcircuit, system_partition_include_total=total)
+    with config.override(**settings):
+        tabulated = sia_summary(System(substrate, state).sia())
+        monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+        spy = Spy(monkeypatch, _system_dp, "search_rows")
+        dp_result = sia_summary(System(substrate, state).sia())
+    assert spy.calls == 1
+    assert spy.declined == 0
+    assert dp_result == tabulated
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+@pytest.mark.parametrize("total", [False, True])
+def test_dp_search_matches_perturbed_noisy_maximizer(preset, total, monkeypatch):
+    """A slightly perturbed maximizer where the feasible hint exceeds the true
+    runner-up still matches tabulation exactly."""
+    substrate = _noisy_maximizer_substrate(5, perturb=2.0**-34)
+    state = (0,) * 5
+    settings = _settings(preset, False, system_partition_include_total=total)
+    with config.override(**settings):
+        tabulated = sia_summary(System(substrate, state).sia())
+        monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+        spy = Spy(monkeypatch, _system_dp, "search_rows")
+        dp_result = sia_summary(System(substrate, state).sia())
+    assert spy.calls == 1
+    assert spy.declined == 0
+    assert dp_result == tabulated
+
+
+def test_dp_search_adaptive_budget_growth(monkeypatch):
+    """Adaptive collection doubles up to hard_limit, declines above it, and
+    validates explicit limits."""
+    substrate = _noisy_maximizer_substrate(5)
+    state = (0,) * 5
+    original_search = _system_dp.Search
+    with config.override(**_settings("iit4_2026", False)):
+        tabulated = sia_summary(System(substrate, state).sia())
+        monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 1)
+
+        # Validate negative and inconsistent explicit limits directly.
+        sys_obj = System(substrate, state)
+        sia_ref = sys_obj.sia()
+        specified = {
+            Direction.CAUSE: sia_ref.cause.specified_state.state,
+            Direction.EFFECT: sia_ref.effect.specified_state.state,
+        }
+        evaluator = _system_mip._Evaluator(sys_obj, specified)
+        with pytest.raises(ValueError, match="non-negative"):
+            original_search(evaluator, 5, 1e-13, max_collected=-1)
+        with pytest.raises(ValueError, match="non-negative"):
+            original_search(evaluator, 5, 1e-13, hard_limit=-1)
+        with pytest.raises(ValueError, match="hard_limit must be >= max_collected"):
+            original_search(evaluator, 5, 1e-13, max_collected=64, hard_limit=32)
+
+        # 31 normalized winners + 20 second-tier cuts = 51 rows: soft=32 grows
+        # to hard=64 and succeeds inside DP.
+        monkeypatch.setattr(
+            _system_dp,
+            "Search",
+            lambda ev, n, tol: original_search(
+                ev, n, tol, max_collected=32, hard_limit=64
+            ),
+        )
+        grow_spy = Spy(monkeypatch, _system_dp, "search_rows")
+        grown = sia_summary(System(substrate, state).sia())
+        assert grow_spy.calls == 1
+        assert grow_spy.declined == 0
+        assert grown == tabulated
+
+        # With hard_limit=40 < 51 (with soft=32, soft=None, or soft=0), DP
+        # cleanly declines to streamed sweep without stalling on 0 doubling.
+        for kwargs in (
+            {"max_collected": 32, "hard_limit": 40},
+            {"hard_limit": 40},
+            {"max_collected": 0, "hard_limit": 40},
+        ):
+            monkeypatch.setattr(
+                _system_dp,
+                "Search",
+                lambda ev, n, tol, _kw=kwargs: original_search(ev, n, tol, **_kw),
+            )
+            decline_spy = Spy(monkeypatch, _system_dp, "search_rows")
+            stream_spy = Spy(monkeypatch, _system_mip, "_streamed_rows")
+            declined = sia_summary(System(substrate, state).sia())
+            assert decline_spy.calls == 1
+            assert decline_spy.declined == 1
+            assert stream_spy.calls == 1
+            assert declined == tabulated
+
+
+def test_dp_packed_candidates_roundtrip():
+    """Packed candidates preserve severed masks, order keys, and decoded blocks."""
+    for n_units in (4, 6):
+        full = (1 << n_units) - 1
+        raw_cands = [
+            _system_dp._make_candidate([1, full ^ 1], (), 0, n_units),
+            _system_dp._make_candidate(
+                [1], [(full ^ 1, _system_dp._EFFECT)], full ^ 1, n_units
+            ),
+            _system_dp._make_candidate([1 << i for i in range(n_units)], (), 0, n_units),
+            _system_dp._make_candidate(
+                [1],
+                [(2, _system_dp._EFFECT), (full ^ 3, _system_dp._BOTH)],
+                full ^ 1,
+                n_units,
+            ),
+        ]
+        seen = {
+            c.severed.tobytes(): bytes(c.order_key[0]) + bytes(c.order_key[1])
+            for c in raw_cands
+        }
+        packed = _system_dp._PackedCandidates(seen, n_units)
+        expected = sorted(raw_cands, key=lambda c: c.order_key)
+        assert len(packed) == len(expected)
+        for idx, want in enumerate(expected):
+            got = packed[idx]
+            assert np.array_equal(got.severed, want.severed)
+            assert got.blocks == want.blocks
+            assert got.order_key == want.order_key
+            assert _system_dp._decode_blocks(packed.keys[idx], n_units) == want.blocks
+
+
+def test_dp_search_completes_crowded_nine_unit_noisy_maximizer(monkeypatch):
+    """Crowded 9-unit maximizer (511 normalized ties + 72 second-tier cuts)
+    completes in DP without falling back to streaming."""
+    import math
+
+    n = 9
+    substrate = _noisy_maximizer_substrate(n)
+    state = (0,) * n
+    spy = Spy(monkeypatch, _system_dp, "search_rows")
+    with config.override(**_settings("iit4_2026", False)):
+        sia = System(substrate, state).sia()
+    assert spy.calls == 1
+    assert spy.declined == 0
+    assert len(sia.ties) == 1
+    assert sia.partition_margin == 0.0
+    assert len(sia.partition.removed_edges()) == 72
+    assert sia.runner_up is not None
+    g = float(bounds.intrinsic_information_upper_bound(n).value)
+    a = 2.0 ** (-g / n)
+    p = a**n
+    # Single-spared-edge second tier: N=n-1 units lose N inputs, 1 loses N-1.
+    other = n - 1
+    loss_full = p * math.log2(a / (1.0 - a + (2.0 * a - 1.0) * 2.0 ** (-other)))
+    loss_spared = p * math.log2(a / (1.0 - a + (2.0 * a - 1.0) * 2.0 ** (-(other - 1))))
+    expected_runner = (other * loss_full + loss_spared) / (n * other - 1)
+    assert float(sia.runner_up.normalized_phi) == pytest.approx(
+        expected_runner, rel=0.0, abs=1e-13
+    )
+    assert float(sia.phi) == pytest.approx(g, abs=1e-12)
+
+
 def test_part_directions_chunked_matches_product(monkeypatch):
     """Base-3 chunked direction generation matches itertools.product in order."""
     for n_parts in range(2, 7):
@@ -1241,6 +1418,7 @@ def test_reading_equivalence_restores_exact_joint_optimum():
 
 def test_incremental_greedy_congruence_matches_analytical(monkeypatch):
     """Incremental greedy congruence matches full AnalyticalRelations scoring."""
+    from pyphi.models import _composition
     from pyphi.models import distinctions
     from pyphi.models.distinctions import ResolvedDistinctions
     from pyphi.models.distinctions import _congruent_reading_options
@@ -1251,6 +1429,7 @@ def test_incremental_greedy_congruence_matches_analytical(monkeypatch):
 
     # Force the fallback on a ring with several distinct score inputs.
     monkeypatch.setattr(distinctions, "_JOINT_READING_BOUND", 1)
+    monkeypatch.setattr(_composition, "_MAX_NODES", 0)
     sys = System(majority_ring_substrate(4, beta=0.3), (0,) * 4)
 
     with config.override(**_settings("iit4_2026", True)):

@@ -75,10 +75,17 @@ if TYPE_CHECKING:
     from ._system_mip import _Rows
 
 MAX_COLLECTED = 4096
-"""Largest number of partitions gathered under one threshold.
+"""Soft limit on partitions gathered during exploratory probes.
 
-A search that would gather more declines and lets the streamed sweep decide.
-That happens when thousands of partitions tie at the minimum or runner-up."""
+Initial, mandatory, and crowded collections may grow locally up to
+:data:`MAX_COLLECTED_HARD` (unless ``MAX_COLLECTED`` is explicitly lowered
+below its default). A search that still exceeds the cap declines and lets
+the streamed sweep decide."""
+
+_DEFAULT_MAX_COLLECTED = MAX_COLLECTED
+
+MAX_COLLECTED_HARD = 16384
+"""Hard ceiling on partitions gathered under one threshold."""
 
 _WINDOW = 1e-9
 """Relative widening margin bridging sums of logs and logs of products."""
@@ -175,6 +182,47 @@ def _canonical_partition(
             choices.append(idx)
             blocks[idx].insert(0, unit)
     return tuple(choices), tuple(tuple(block) for block in blocks)
+
+
+def _decode_blocks(key: bytes, n_units: int) -> tuple[tuple[int, ...], ...]:
+    """Invert :func:`_canonical_partition`'s choice prefix into ordered blocks."""
+    blocks: list[list[int]] = [[n_units - 1]]
+    for unit, choice in zip(range(n_units - 2, -1, -1), key[: n_units - 1], strict=True):
+        if choice == len(blocks):
+            blocks.insert(0, [unit])
+        else:
+            blocks[choice].insert(0, unit)
+    return tuple(tuple(block) for block in blocks)
+
+
+class _PackedCandidates(Sequence[_Candidate]):
+    """Compact canonical-ordered store of distinct cut rows with lazy block decoding."""
+
+    __slots__ = ("keys", "n_units", "severed")
+
+    def __init__(self, seen: dict[bytes, bytes], n_units: int) -> None:
+        order = sorted(seen, key=seen.__getitem__)
+        self.keys: tuple[bytes, ...] = tuple(seen[row] for row in order)
+        self.n_units = n_units
+        self.severed: NDArray[np.uint32] = (
+            np.frombuffer(b"".join(order), dtype=np.uint32).reshape(-1, n_units)
+            if order
+            else np.empty((0, n_units), dtype=np.uint32)
+        )
+
+    def __len__(self) -> int:
+        return len(self.keys)
+
+    def __getitem__(self, index: int | slice) -> Any:
+        if isinstance(index, slice):
+            return [self[i] for i in range(*index.indices(len(self)))]
+        key = self.keys[index]
+        n = self.n_units
+        return _Candidate(
+            order_key=(tuple(key[: n - 1]), tuple(key[n - 1 :])),
+            blocks=_decode_blocks(key, n),
+            severed=self.severed[index],
+        )
 
 
 def _is_last_directed_partition(
@@ -286,23 +334,21 @@ def _build_e_geometry(
     return bits, gmask
 
 
-def _backtrack_cause(
+def _stream_cause(
     wc: NDArray[np.float64],
     dp_c: NDArray[np.float64],
     mask: int,
     budget: float,
     full: int,
     forbid_whole: bool,
-    out: list[tuple[list[int], float]],
+    visit: Callable[[list[int], float], None],
     chosen: list[int],
     acc: float,
 ) -> None:
-    """Enumerate all CAUSE-block partitions of ``mask`` within ``budget``."""
+    """Stream all CAUSE-block partitions of ``mask`` within ``budget`` to ``visit``."""
     if mask == 0:
-        out.append((chosen.copy(), acc))
+        visit(chosen, acc)
         return
-    if len(out) > MAX_COLLECTED:
-        raise TooManyPartitions
     lsb = mask & -mask
     rest = mask ^ lsb
     sub = rest
@@ -313,8 +359,8 @@ def _backtrack_cause(
             cost = acc + float(wc[b])
             if cost + float(dp_c[rem]) <= budget:
                 chosen.append(b)
-                _backtrack_cause(
-                    wc, dp_c, rem, budget, full, forbid_whole, out, chosen, cost
+                _stream_cause(
+                    wc, dp_c, rem, budget, full, forbid_whole, visit, chosen, cost
                 )
                 chosen.pop()
         if sub == 0:
@@ -387,6 +433,12 @@ class Search:
         Number of units in the system (``2 <= n_units <= MAX_STREAMED_UNITS``).
     tolerance : float
         Numerical tie tolerance (``10 ** -precision``).
+    max_collected : int, optional
+        Initial per-probe candidate budget; defaults to ``MAX_COLLECTED``.
+    hard_limit : int, optional
+        Maximum per-probe candidate budget when adaptive growth triggers;
+        defaults to ``MAX_COLLECTED_HARD`` when ``max_collected`` is at least
+        the default soft cap, else ``max_collected``.
     """
 
     def __init__(
@@ -394,6 +446,9 @@ class Search:
         evaluator: _Evaluator,
         n_units: int,
         tolerance: float,
+        *,
+        max_collected: int | None = None,
+        hard_limit: int | None = None,
     ) -> None:
         from ._system_mip import _bit_counts
 
@@ -457,6 +512,33 @@ class Search:
         self._splits_cache: dict[
             int, list[tuple[int, NDArray[np.int32], NDArray[np.int32]]]
         ] = {}
+        if max_collected is not None and max_collected < 0:
+            raise ValueError("max_collected must be non-negative")
+        if hard_limit is not None and hard_limit < 0:
+            raise ValueError("hard_limit must be non-negative")
+        if (
+            max_collected is not None
+            and hard_limit is not None
+            and hard_limit < max_collected
+        ):
+            raise ValueError("hard_limit must be >= max_collected")
+        if hard_limit is not None:
+            soft = (
+                min(MAX_COLLECTED, hard_limit)
+                if max_collected is None
+                else max_collected
+            )
+            hard = 0 if soft == 0 else hard_limit
+        else:
+            soft = MAX_COLLECTED if max_collected is None else max_collected
+            hard = (
+                soft if soft < _DEFAULT_MAX_COLLECTED else max(soft, MAX_COLLECTED_HARD)
+            )
+        self._limit = soft
+        self._hard_limit = hard
+        self._probes = 0
+        self._last_count = 0
+        self._soft_overflows = 0
 
     def _get_splits(
         self, size: int
@@ -784,21 +866,45 @@ class Search:
     # -- zero-dead-end DP backtracking collection --
 
     def _collect_with_gap(
-        self, ratio: float, slack: float = 0.0
-    ) -> tuple[list[_Candidate], float]:
+        self, ratio: float, slack: float = 0.0, *, mandatory: bool = False
+    ) -> tuple[_PackedCandidates, float]:
         """Collect all qualifying partitions and estimate the gap to the next tier."""
         n = self.n_units
+        assert n <= 255
         full = self.full
+        # Keep exploratory probes under the soft cap while letting initial,
+        # mandatory, crowded, or repeatedly-overflowing windows grow locally
+        # up to ``self._hard_limit``.
+        grow = (
+            mandatory
+            or self._probes == 0
+            or 4 * self._last_count >= 3 * self._limit
+            or self._soft_overflows >= 2
+        )
+        if not mandatory:
+            self._probes += 1
+
         cushion = 1e-12 * max(1.0, self.total_weight * abs(ratio))
-        seen: dict[bytes, _Candidate] = {}
+        seen: dict[bytes, bytes] = {}
         min_excess = math.inf
+
+        def check_room(count: int) -> None:
+            if count < self._limit:
+                return
+            if grow and 0 < self._limit < self._hard_limit:
+                self._limit = min(2 * self._limit, self._hard_limit)
+                return
+            self._soft_overflows += 1
+            raise TooManyPartitions
 
         def record(cand: _Candidate) -> None:
             key = cand.severed.tobytes()
             if key not in seen:
-                if len(seen) >= MAX_COLLECTED:
-                    raise TooManyPartitions
-                seen[key] = cand
+                check_room(len(seen))
+                seen[key] = bytes(cand.order_key[0]) + bytes(cand.order_key[1])
+
+        def visit_all_cut(blocks_c: list[int], _cost: float) -> None:
+            record(_make_candidate(blocks_c, (), 0, n))
 
         cause_tables = [self._solve_cause_dp(di, ratio) for di in range(len(self._a))]
         e_lbs = [self._e_lower_bounds(di, ratio) for di in range(len(self._a))]
@@ -807,10 +913,7 @@ class Search:
             limit = slack + cushion - self._offsets[di]
             val = float(dp_c[full])
             if val <= limit:
-                cause_paths: list[tuple[list[int], float]] = []
-                _backtrack_cause(wc, dp_c, full, limit, full, True, cause_paths, [], 0.0)
-                for blocks_c, _ in cause_paths:
-                    record(_make_candidate(blocks_c, (), 0, n))
+                _stream_cause(wc, dp_c, full, limit, full, True, visit_all_cut, [], 0.0)
             elif val - limit < min_excess:
                 min_excess = val - limit
 
@@ -848,23 +951,23 @@ class Search:
                         )
                         comp_mask = full ^ hit.e_mask
                         min_e = float(hit.dp_e[-1])
-                        cause_paths = []
-                        _backtrack_cause(
-                            wc,
-                            dp_c,
-                            comp_mask,
-                            limit - min_e,
-                            full,
-                            False,
-                            cause_paths,
-                            [],
-                            0.0,
-                        )
-                        for blocks_c, cost_c in cause_paths:
+                        paths = 0
+
+                        def visit_effect(
+                            blocks_c: list[int],
+                            cost_c: float,
+                            *,
+                            _hit: _EHit = hit,
+                            _e_full: int = e_full,
+                            _limit: float = limit,
+                        ) -> None:
+                            nonlocal paths
+                            check_room(paths)
+                            paths += 1
                             _backtrack_effect(
-                                hit,
-                                e_full,
-                                limit - cost_c,
+                                _hit,
+                                _e_full,
+                                _limit - cost_c,
                                 False,
                                 [],
                                 0.0,
@@ -873,14 +976,28 @@ class Search:
                                 record,
                             )
 
+                        _stream_cause(
+                            wc,
+                            dp_c,
+                            comp_mask,
+                            limit - min_e,
+                            full,
+                            False,
+                            visit_effect,
+                            [],
+                            0.0,
+                        )
+
+        self._last_count = len(seen)
+        self._soft_overflows = 0
         gap_hint = (
             2.0 * min_excess / self.total_weight
             if math.isfinite(min_excess) and min_excess > 0.0
             else 0.0
         )
-        return sorted(seen.values(), key=lambda cand: cand.order_key), gap_hint
+        return _PackedCandidates(seen, n), gap_hint
 
-    def collect(self, ratio: float, slack: float = 0.0) -> list[_Candidate]:
+    def collect(self, ratio: float, slack: float = 0.0) -> _PackedCandidates:
         """Return every directed partition with ``min_d(φ_d - ratio * K) <= slack``.
 
         Results are ordered identically to
@@ -889,9 +1006,9 @@ class Search:
         Raises
         ------
         TooManyPartitions
-            If more than :data:`MAX_COLLECTED` distinct partitions qualify.
+            If more distinct partitions qualify than the collection ceiling.
         """
-        return self._collect_with_gap(ratio, slack)[0]
+        return self._collect_with_gap(ratio, slack, mandatory=True)[0]
 
 
 # ---- top-level orchestration ----
@@ -899,7 +1016,7 @@ class Search:
 
 def _assemble_rows(
     evaluator: _Evaluator,
-    candidates: list[_Candidate],
+    candidates: Sequence[_Candidate],
     n_units: int,
     *,
     include_total: bool,
@@ -908,24 +1025,41 @@ def _assemble_rows(
     """Score collected candidates exactly and wrap them in :class:`_Rows`."""
     from ._system_mip import _Rows
 
-    n_total = len(candidates) + int(include_total)
-    severed = np.empty((n_total, n_units), dtype=np.uint32)
-    blocks_list: list[tuple[tuple[int, ...], ...] | None] = []
-    offset = 0
-    if include_total:
-        severed[0] = (1 << n_units) - 1
-        blocks_list.append(None)
-        offset = 1
-    for idx, cand in enumerate(candidates):
-        severed[offset + idx] = cand.severed
-        blocks_list.append(cand.blocks)
+    if isinstance(candidates, _PackedCandidates):
+        severed = candidates.severed
+        keys = candidates.keys
+        if include_total:
+            total = np.full((1, n_units), (1 << n_units) - 1, dtype=np.uint32)
+            severed = np.concatenate((total, severed), axis=0)
+        offset = int(include_total)
+
+        def blocks(index: int) -> tuple[tuple[int, ...], ...] | None:
+            if include_total and index == 0:
+                return None
+            return _decode_blocks(keys[index - offset], n_units)
+    else:
+        n_total = len(candidates) + int(include_total)
+        severed = np.empty((n_total, n_units), dtype=np.uint32)
+        blocks_list: list[tuple[tuple[int, ...], ...] | None] = []
+        offset = 0
+        if include_total:
+            severed[0] = (1 << n_units) - 1
+            blocks_list.append(None)
+            offset = 1
+        for idx, cand in enumerate(candidates):
+            severed[offset + idx] = cand.severed
+            blocks_list.append(cand.blocks)
+
+        def blocks(index: int) -> tuple[tuple[int, ...], ...] | None:
+            return blocks_list[index]
+
     signed_phi = evaluator.signed_phi(severed)
     normalized = np.maximum(evaluator.signed_normalized_phi(signed_phi, severed), 0.0)
     return (
         _Rows(
             severed=severed,
             signed_phi=signed_phi,
-            blocks=blocks_list.__getitem__,
+            blocks=blocks,
             complete=complete,
         ),
         normalized,
@@ -982,6 +1116,84 @@ def runner_up_ceiling(above: float, tolerance: float) -> float:
     return above + max(2e-6 * above, 2 * tolerance * (1.0 + above)) + 1e-12
 
 
+def _feasible_runner_up_bound(
+    evaluator: _Evaluator,
+    n_units: int,
+    floor: float,
+    clear: float,
+    threshold: float,
+    tolerance: float,
+) -> tuple[float, float] | None:
+    """Return ``(u, target)`` from single-spared-edge cuts when singletons tie."""
+    if not (n_units >= 3 and floor > 4.0 * tolerance and tolerance < 1.0):
+        return None
+    full = np.uint32((1 << n_units) - 1)
+    row = full ^ (np.uint32(1) << np.arange(n_units, dtype=np.uint32))
+
+    def score(sev: NDArray[np.uint32]) -> NDArray[np.float64]:
+        return np.maximum(
+            0.0, evaluator.signed_normalized_phi(evaluator.signed_phi(sev), sev)
+        )
+
+    probe_rows = np.concatenate((row[None, :], np.diag(row)), axis=0)
+    if not np.all(score(probe_rows) <= threshold):
+        return None
+
+    sources, receivers = np.nonzero(~np.eye(n_units, dtype=bool))
+    spared = np.tile(row, (len(sources), 1))
+    spared[np.arange(len(sources)), receivers] ^= np.uint32(1) << sources.astype(
+        np.uint32
+    )
+    values = score(spared)
+    above = values[values > clear]
+    if above.size == 0:
+        return None
+    u = float(above.min())
+    target = max(threshold, runner_up_ceiling(u, tolerance))
+    if not (math.isfinite(target) and target <= 1.25 * floor + 16.0 * tolerance):
+        return None
+    return u, target
+
+
+def _try_feasible_runner_up(
+    search: Search,
+    evaluator: _Evaluator,
+    n_units: int,
+    floor: float,
+    clear: float,
+    threshold: float,
+    tolerance: float,
+    include_total: bool,
+    bar: Any,
+) -> _Rows | None:
+    """Bracket the runner-up in one collection when singleton cuts heavily tie.
+
+    When all singleton cuts severing non-self inputs (jointly and per receiver)
+    score inside the minimum window, each partition sparing one external link
+    ``i -> j`` (singleton ``i`` CAUSE, ``j`` EFFECT, remaining singletons BOTH)
+    is a feasible directed partition. Any rescored value ``u > clear`` is a
+    certified upper bound on the true runner-up, so collecting once to
+    ``max(threshold, runner_up_ceiling(u, tolerance))`` covers every winner,
+    tie, runner-up, and runner-up tie without running an exploratory probe
+    sequence.
+    """
+    bracket = _feasible_runner_up_bound(
+        evaluator, n_units, floor, clear, threshold, tolerance
+    )
+    if bracket is None:
+        return None
+    u, target = bracket
+    try:
+        candidates = search.collect(target)
+    except TooManyPartitions:
+        return None
+    bar.update(1)
+    rows, normalized = _assemble_rows(
+        evaluator, candidates, n_units, include_total=include_total, complete=True
+    )
+    return rows if np.any((normalized > clear) & (normalized <= u)) else None
+
+
 def _collect_with_runner_up(
     search: Search,
     evaluator: _Evaluator,
@@ -995,6 +1207,19 @@ def _collect_with_runner_up(
     """Collect the minimum, all ties, the runner-up, and all near-runner-up rows."""
     clear = floor + 4.0 * tolerance * (1.0 + floor)
     threshold = clear * (1.0 + _WINDOW) + 1e-12
+    hinted = _try_feasible_runner_up(
+        search,
+        evaluator,
+        n_units,
+        floor,
+        clear,
+        threshold,
+        tolerance,
+        include_total,
+        bar,
+    )
+    if hinted is not None:
+        return hinted
     candidates, gap_hint = search._collect_with_gap(threshold)
     bar.update(1)
     rows, normalized = _assemble_rows(
@@ -1069,8 +1294,10 @@ def search_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
     _Rows or None
         The candidate rows (winner, ties, runner-up, and nearest neighbors) in
         PyPhi's exact enumeration order, or ``None`` if the DP search declines
-        (zero or subnormal factors, or more than :data:`MAX_COLLECTED` tied
-        partitions), in which case the caller falls back to streaming.
+        (zero or subnormal factors, or more candidate partitions than
+        :data:`MAX_COLLECTED_HARD` after adaptive growth from
+        :data:`MAX_COLLECTED`), in which case the caller falls back to
+        streaming.
     """
     for selectivity, probability, factors in evaluator._directions:
         if not (
@@ -1163,6 +1390,7 @@ def search_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
 
 __all__ = [
     "MAX_COLLECTED",
+    "MAX_COLLECTED_HARD",
     "Search",
     "TooManyPartitions",
     "search_rows",
