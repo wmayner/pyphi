@@ -415,6 +415,82 @@ def test_margin_is_measured_to_the_nearest_partition_as_evaluated(
     assert fast == general
 
 
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+@pytest.mark.parametrize("extra", [False, True])
+def test_large_input_mean_preserves_the_selected_cause(preset, extra):
+    # Reversing the two halves of the last axis changes its summation
+    # error. Each singleton has just one partition, but comparing the
+    # two table scores can reverse the winner at precision 14.
+    n = 4096
+    x = np.empty((2, 2, n))
+    x[0, 0] = 0.9
+    x[1, 1] = 0.07
+    x[0, 1] = np.repeat([0.13, 0.01], n // 2) + 8e-14
+    x[1, 0] = np.repeat([0.01, 0.13], n // 2)
+    if extra:
+        # An unambiguous third winner leaves the same two close rivals
+        # to set its purview margin.
+        x = np.stack((x, np.zeros_like(x)), axis=2)
+    parents = tuple(range(x.ndim))
+    factors = [np.stack((x, 1 - x), axis=-1)]
+    factors.extend(np.full(k, 1 / k) for k in x.shape[1:])
+    substrate = Substrate.from_factors(factors, parents=[parents] + [()] * (x.ndim - 1))
+    purviews = tuple((i,) for i in parents[:-1])
+
+    def search():
+        system = System(substrate, first_state(substrate))
+        cause = system.mic((0,), purviews=purviews)
+        return (
+            cause.purview,
+            tuple(t.purview for t in cause.purview_ties),
+            cause.phi,
+            cause.purview_margin,
+        )
+
+    with config.override(
+        **getattr(presets, preset), precision=14, parallel=False, mip_search="EXACT"
+    ):
+        with _kernels.disabled():
+            reference = search()
+        if extra:
+            assert reference[0] == (2,)
+        assert search() == reference
+
+
+def test_large_input_mean_preserves_the_nearest_partition(monkeypatch):
+    # Summing the last input with or without the output axis can
+    # reverse the order of the two closest rivals at precision 13.
+    n = 16384
+    p, q = 0.73, 0.79
+    a, b = 0.95, 0.2499999999988
+    factors = []
+    for table in (
+        [[p, p * a], [p / 4, p * a / 4]],
+        [[q, q * b], [q * a, q * a * b]],
+    ):
+        x = np.broadcast_to(np.array(table)[..., None], (2, 2, n))
+        factors.append(np.stack((x, 1 - x), axis=-1))
+    factors.append(np.full(n, 1 / n))
+    substrate = Substrate.from_factors(factors, parents=[(0, 1, 2), (0, 1, 2), ()])
+    pair = (0, 1)
+
+    def search():
+        return System(substrate, first_state(substrate)).find_mip(
+            Direction.CAUSE, pair, pair
+        )
+
+    with IIT_4_CONFIG, config.override(precision=13, parallel=False, mip_search="EXACT"):
+        with _kernels.disabled():
+            reference = search()
+        assert reference.partition_margin > 0
+        expected = mip_summary(reference)
+        assert mip_summary(search()) == expected
+        monkeypatch.setattr(_mechanism_mip, "SEARCH_ABOVE_PARTITIONS", 0)
+        assert mip_summary(search()) == expected
+        monkeypatch.setattr(_few_targets_mip, "supports", lambda *_: False)
+        assert mip_summary(search()) == expected
+
+
 @pytest.mark.parametrize("search", [False, True])
 @pytest.mark.parametrize(
     ("direction", "probs", "rates", "alphabet"),

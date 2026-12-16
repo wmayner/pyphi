@@ -533,6 +533,12 @@ def _ordered_scorer(
     return evaluate
 
 
+def _score_roundoff(n_targets: int, sizes: Sequence[int]) -> float:
+    """Allow for both ends of a comparison, including log and normalization."""
+    steps = 1 + sum(k for k in sizes if k > 2)
+    return (16 + 4 * n_targets * steps) * math.ulp(1.0)
+
+
 def _select_pending(
     system: Any,
     direction: Direction,
@@ -543,6 +549,7 @@ def _select_pending(
     *,
     values: MechanismFactors | None = None,
     phi_cutoff: float | None = None,
+    compare_states: bool = False,
 ) -> _PendingSelection | None:
     """Select winning partitions from factor tables, deferring materialization."""
     direct = values is None
@@ -557,10 +564,10 @@ def _select_pending(
     # can also sum its inputs in a different order. Allow for both ends
     # of a comparison, including the logarithm and normalization.
     review = values.n_targets >= 3 or values.source_sizes is not None
-    steps = 1
+    alphabets: Sequence[int] = ()
     if values.source_sizes is not None:
-        steps += sum(k for k in system.substrate.factored_tpm.alphabet_sizes if k > 2)
-    roundoff = (16 + 4 * values.n_targets * steps) * math.ulp(1.0)
+        alphabets = system.substrate.factored_tpm.alphabet_sizes
+    roundoff = _score_roundoff(values.n_targets, alphabets)
     scorer: Callable[[_separable_mip.PositionalPartition], float] | None = None
 
     def ordered_score(pos: _separable_mip.PositionalPartition) -> float:
@@ -614,6 +621,7 @@ def _select_pending(
                     shortcircuit,
                     phi_cutoff=phi_cutoff,
                     review_stop=stop_check,
+                    roundoff=roundoff,
                 )
             except _separable_mip.TooManyPartitions:
                 # On a deferred search preserve the ordinary fallback through
@@ -666,6 +674,14 @@ def _select_pending(
         roundoff=roundoff,
     )
     winner = int(ties[0])
+    if compare_states and values.source_sizes is not None:
+        # A normalized tie across states can change the raw score used to
+        # rank this purview. Compare states in the general sweep's order.
+        signed_phi[winner] = ordered_score(positional(winner))
+        row = slice(winner, winner + 1)
+        signed_normalized[row] = values.signed_normalized_phi(
+            signed_phi[row], shared[row]
+        )
     node_labels = system.node_labels
 
     def winner_partition() -> JointPartition:
@@ -674,7 +690,7 @@ def _select_pending(
     def build_selection() -> Selection | None:
         nearest: Iterable[JointPartition] = ()
         if complete:
-            rows = _kernels.nearest_rows(signed_normalized, winner)
+            rows = _kernels.nearest_rows(signed_normalized, winner, roundoff=roundoff)
             nearest = _kernels.Neighbors(rows, partition)
             if not nearest:
                 further = beyond()
@@ -864,6 +880,7 @@ def _searched(
     *,
     phi_cutoff: float | None = None,
     review_stop: _separable_mip.StopReview | None = None,
+    roundoff: float = 0.0,
 ) -> _Found | None:
     """Find the partitions of a large pair that a sweep could select."""
     if not (
@@ -877,7 +894,9 @@ def _searched(
         and float(np.prod(values.factors.min(axis=1))) >= ra._SMALLEST_NORMAL
     ):
         return None
-    tolerance = 10.0 ** -int(config.numerics.precision)
+    # Widen only candidate collection and cutoff guards. The ordered
+    # comparison and the stopping rule use the configured precision.
+    tolerance = max(10.0 ** -int(config.numerics.precision), roundoff)
     if shortcircuit and _may_stop_at_complete_cut(values, tolerance):
         # The complete cut comes first. If it stops the sweep, even a
         # tie among all partitions requires only this row.
@@ -923,7 +942,9 @@ def _searched(
             review_stop=review_stop,
             last=_separable_mip.last_partition(n_mechanism, n_purview),
         )
-    search = _separable_mip.Search(values, direction, n_mechanism, n_purview, tolerance)
+    search = _separable_mip.Search(
+        values, direction, n_mechanism, n_purview, tolerance, roundoff=roundoff
+    )
     return _score_separable(search, shortcircuit, cutoff_ratio, review_stop)
 
 
@@ -955,7 +976,7 @@ def _score_separable(
             return None
         normalized = values.signed_normalized_phi(phi, further.shared)
         winner = further.partitions.index(candidates.partitions[0])
-        rows = _kernels.nearest_rows(normalized, winner)
+        rows = _kernels.nearest_rows(normalized, winner, roundoff=search.roundoff)
         return [further.partitions[int(row)] for row in rows]
 
     return (
@@ -1577,6 +1598,7 @@ def _score_prepared_purview(
                 item.repertoire,
                 values=vals,
                 phi_cutoff=phi_cutoff,
+                compare_states=len(item.states) > 1,
             )
         except _separable_mip.BelowCutoff:
             continue
@@ -1643,6 +1665,13 @@ def find_mice_from_tables(
         return None
 
     tolerance = 10.0 ** -int(config.numerics.precision)
+    # A large input alphabet can change the summation order of both the
+    # intact and cut probabilities. Allow for either purview moving.
+    sizes = system.substrate.factored_tpm.alphabet_sizes
+    guard = 0.0
+    if any(size > 2 for size in sizes):
+        targets = mechanism if direction == Direction.CAUSE else system.node_indices
+        guard = 2 * _score_roundoff(len(targets), sizes)
     mip_leader = _strategy()[0]
     can_prune_by_total = (
         purview_strategy[0] == "PHI"
@@ -1674,7 +1703,7 @@ def find_mice_from_tables(
     for item in iterable:
         phi_cutoff: float | None = None
         if can_prune_by_total and top2_phi > -math.inf:
-            top2_floor = top2_phi - 10.0 * tolerance * max(1.0, abs(top2_phi))
+            top2_floor = top2_phi - 10.0 * tolerance * max(1.0, abs(top2_phi)) - guard
             if math.isfinite(item.upper_bound):
                 pad = max((10.0 + item.max_k) * tolerance, 1e-9) * max(
                     1.0, abs(item.upper_bound)
@@ -1713,11 +1742,10 @@ def find_mice_from_tables(
     scored.sort(key=lambda pair: pair[0])
     entries = [entry for _, entry in scored]
 
-    # Pass 2: materialize all plausible winning purviews (surviving ties plus
-    # any entry within 10x tolerance of the leading extremum).
+    # Pass 2: materialize every plausible winner before resolving ties.
     leader = purview_strategy[0]
     extremum = max(_strategy_value(e, leader) for e in entries)
-    margin = 10.0 * tolerance * max(1.0, abs(extremum))
+    margin = 10.0 * tolerance * max(1.0, abs(extremum)) + guard
     surviving_ids = {id(e) for e in resolve_ties.purviews(entries, default=no_purviews)}
 
     materialized: dict[int, Any] = {}
@@ -1746,9 +1774,7 @@ def find_mice_from_tables(
         tie.set_purview_ties(ties)
     winner = ties[0]
 
-    # Exact purview margin: verify the single highest unmaterialized rival if it
-    # can exceed the already-materialized rivals (skipped under heuristic
-    # upper-bound search, where purview φ values are upper bounds).
+    # Verify every unmaterialized rival that can set the exact margin.
     if config.formalism.iit.mip_search != "UPPER_BOUND" and (
         len(entries) > 1 or pruned_any
     ):
@@ -1768,14 +1794,20 @@ def find_mice_from_tables(
             # numerics: exact — post-selection purview margin diagnostic.
             top_rival = max(unmaterialized, key=lambda e: e.phi)
             # numerics: exact — post-selection purview margin diagnostic.
-            if top_rival.phi + 10.0 * tolerance >= best_rival_phi:
-                # numerics: exact — post-selection purview margin diagnostic.
-                best_rival_phi = max(
-                    best_rival_phi,
-                    _verified_rival_phi(
-                        system, direction, mechanism, top_rival, mechanism_measure
-                    ),
-                )
+            if top_rival.phi + 10.0 * tolerance + guard >= best_rival_phi:
+                rivals = [top_rival]
+                if guard:
+                    floor = top_rival.phi - guard
+                    # numerics: exact — either rival may move under ordered means.
+                    rivals = [e for e in unmaterialized if e.phi >= floor]
+                for rival in rivals:
+                    verified = _verified_rival_phi(
+                        system, direction, mechanism, rival, mechanism_measure
+                    )
+                    best_rival_phi = max(best_rival_phi, verified)
+                    # numerics: exact — a nonpositive gap fixes the margin at zero.
+                    if best_rival_phi >= winner.phi:
+                        break
         # numerics: exact — post-selection purview margin diagnostic.
         winner.purview_margin = max(0.0, float(winner.phi) - best_rival_phi)
     return winner

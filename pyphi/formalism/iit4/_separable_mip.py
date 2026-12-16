@@ -330,6 +330,8 @@ class Search:
         The sizes of the mechanism and the purview.
     tolerance : float
         The tolerance within which two values of φ are equal.
+    roundoff : float, optional
+        Absolute error allowed when comparing tabulated and ordered scores.
 
     Notes
     -----
@@ -355,6 +357,8 @@ class Search:
         n_mechanism: int,
         n_purview: int,
         tolerance: float,
+        *,
+        roundoff: float = _kernels._ROUNDING,
     ) -> None:
         self.values = values
         self.direction = direction
@@ -363,7 +367,8 @@ class Search:
         # A tighter tie rule cannot reduce the rounding error in the
         # log sums. Widen only candidate collection. The ordered sweep
         # still applies the configured tolerance to the scores.
-        self._padding = 4 * max(tolerance, _kernels._ROUNDING)
+        self.roundoff = max(roundoff, _kernels._ROUNDING)
+        self._padding = 4 * max(tolerance, self.roundoff)
         self.n_targets = values.n_targets
         self.sources = _set_partitions(values.n_sources)
 
@@ -666,6 +671,15 @@ class Search:
 
         descend(0, 0.0)
 
+    def _collect_rivals(self, threshold: float) -> list[tuple[int, tuple[int, ...]]]:
+        """Include possible rivals just outside the first successful probe."""
+        found = self.collect(threshold)
+        if len(found) >= 2 and self.roundoff > _kernels._ROUNDING:
+            # Any two rows bound the second score. A large mean can move
+            # a row past the probe boundary when evaluated in part order.
+            return self.collect(threshold + 2 * self.roundoff)
+        return found
+
     # -- PyPhi's order --
 
     def _locate(
@@ -766,7 +780,7 @@ class Search:
                     )
         self.floor = max(least, 0.0)
         threshold = self.floor * (1 + _WINDOW) + self._padding
-        found = self.collect(threshold)
+        found = self._collect_rivals(threshold)
         if not found:
             return None
         return self._ordered(found, complete=True)
@@ -826,7 +840,7 @@ class Search:
             if not math.isfinite(threshold):
                 return None
             try:
-                found = self.collect(threshold)
+                found = self._collect_rivals(threshold)
             except TooManyPartitions:
                 # Too wide: look between the last threshold that admitted
                 # only the minimum partition and this one.

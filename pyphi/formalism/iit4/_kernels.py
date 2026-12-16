@@ -1062,7 +1062,7 @@ terms, whatever their size."""
 
 
 def nearest_rows(
-    signed_normalized: NDArray[np.float64], winner: int
+    signed_normalized: NDArray[np.float64], winner: int, *, roundoff: float = _ROUNDING
 ) -> NDArray[np.intp]:
     """Return the rows that may hold the least normalized φ besides the winner's.
 
@@ -1077,6 +1077,9 @@ def nearest_rows(
         Normalized φ of every partition before the positive-part operator.
     winner : int
         The row of the reported partition.
+    roundoff : float, optional
+        Absolute guard for comparing scores. Large input alphabets can
+        change the order in which the partitioned probabilities are summed.
 
     Returns
     -------
@@ -1085,16 +1088,17 @@ def nearest_rows(
         when some other row is negative beyond rounding: its normalized φ is
         then exactly zero, which no partition can undercut.
     """
+    roundoff = max(_ROUNDING, roundoff)
     others = np.ones(len(signed_normalized), dtype=bool)
     others[winner] = False
     if not others.any():
         return np.empty(0, dtype=np.intp)
-    negative = np.flatnonzero(others & (signed_normalized < -_ROUNDING))
+    negative = np.flatnonzero(others & (signed_normalized < -roundoff))
     if negative.size:
         return negative[:1]
     normalized = np.where(others, np.maximum(signed_normalized, 0.0), np.inf)
     least = float(normalized.min())
-    return np.flatnonzero(normalized <= least + _ROUNDING + 1e-12 * abs(least))
+    return np.flatnonzero(normalized <= least + roundoff + 1e-12 * abs(least))
 
 
 def runner_up_row(
