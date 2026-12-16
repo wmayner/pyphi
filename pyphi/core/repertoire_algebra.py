@@ -1770,6 +1770,106 @@ def contract_log_sum_exp(
     return total
 
 
+def contract_log_posteriors(
+    factors: Sequence[tuple[Any, tuple[Any, ...]]],
+    sizes: dict[Any, int],
+    *,
+    at: dict[Any, int] | None = None,
+    max_entries: int = _MAX_FORWARD_ARRAY_ENTRIES,
+) -> tuple[float, float, dict[Any, int], float] | None:
+    """Normalize a product of likelihoods and find its two largest posteriors.
+
+    Parameters
+    ----------
+    factors : sequence of pairs
+        Each pair contains a likelihood and its ordered ``("m", i)`` axes.
+        A likelihood is a nonnegative array or a pair of mantissa and
+        exponent arrays as returned by ``frexp``.
+    sizes : dict
+        Alphabet sizes, including those of variables absent from all factors.
+    at : dict, optional
+        A full assignment at which to evaluate the posterior instead of
+        searching for the largest two values.
+    max_entries : int, optional
+        Maximum number of entries in each intermediate table.
+
+    Returns
+    -------
+    tuple[float, float, dict, float] or None
+        The two largest log posteriors, an assignment attaining the first,
+        and the log of the total unnormalized mass. With ``at``, the first
+        value is its log posterior and the second is ``-inf``. Zero mass
+        gives ``-inf`` for all three logs. Return ``None`` when the chosen
+        elimination order exceeds the table limit.
+
+    Notes
+    -----
+    At each step, summing out a variable gives the remaining likelihood.
+    Dividing by this sum gives the conditional distribution of the variable
+    given its remaining neighbors. These conditionals multiply to the
+    posterior, with a uniform factor for each absent variable. Taking logs
+    only after division preserves small differences between likely states
+    even when every joint likelihood is tiny.
+    """
+    from pyphi.core.tpm.marginalization import _frexp_from_array
+    from pyphi.core.tpm.marginalization import _frexp_mul
+    from pyphi.core.tpm.marginalization import _frexp_sum
+
+    order = _elimination_order([axes for _, axes in factors], sizes, max_entries)
+    if order is None:
+        return None
+    present = set(order)
+    log_free = math.fsum(math.log(s) for v, s in sizes.items() if v not in present)
+    ln2 = math.log(2.0)
+    current = [
+        (cells if isinstance(cells, tuple) else _frexp_from_array(cells), axes)
+        for cells, axes in factors
+    ]
+
+    def conditional(variable: Any) -> tuple[Any, tuple[Any, ...]]:
+        """Return one log conditional and pass the marginal to the next step."""
+        nonlocal current
+        touched = [f for f in current if variable in f[1]]
+        current = [f for f in current if variable not in f[1]]
+        scope = tuple(sorted({v for _, axes in touched for v in axes}))
+        axis = scope.index(variable)
+        remaining = scope[:axis] + scope[axis + 1 :]
+        combined = None
+        for (m, e), axes in touched:
+            shape = tuple(sizes[v] if v in axes else 1 for v in scope)
+            perm = sorted(range(len(axes)), key=axes.__getitem__)
+            aligned = m.transpose(perm).reshape(shape), e.transpose(perm).reshape(shape)
+            combined = aligned if combined is None else _frexp_mul(*combined, *aligned)
+        assert combined is not None
+        m, e = combined
+        mass, powers = _frexp_sum(m, e, axis, keepdims=True)
+        current.append(((mass.squeeze(axis), powers.squeeze(axis)), remaining))
+        # Zero-mass slices cannot lie on a supported path. Assign them log zero.
+        with np.errstate(divide="ignore"):
+            logs = np.log(m / np.where(mass > 0.0, mass, 1.0)) + (e - powers) * ln2
+        return np.asarray(logs), scope
+
+    if at is None:
+        first, second, assignment = _log_max_top2_in_order(
+            (), sizes, order, conditional=conditional
+        )
+    else:
+        terms = []
+        for variable in order:
+            logs, axes = conditional(variable)
+            terms.append(float(logs[tuple(at[v] for v in axes)]))
+        first, second, assignment = math.fsum(terms), -math.inf, at
+
+    # The remaining scalar factors are the masses of independent components.
+    components = [log_free]
+    for (m, e), axes in current:
+        assert not axes
+        if not m.item():
+            return -math.inf, -math.inf, assignment, -math.inf
+        components.append(math.log(m.item()) + e.item() * ln2)
+    return first - log_free, second - log_free, assignment, math.fsum(components)
+
+
 def contract_log_max_top2(
     log_factors: Sequence[tuple[Any, tuple[Any, ...]]],
     sizes: dict[Any, int],
@@ -1803,6 +1903,22 @@ def contract_log_max_top2(
     )
     if order is None:
         return None
+    return _log_max_top2_in_order(log_factors, sizes, order)
+
+
+def _log_max_top2_in_order(
+    log_factors: Sequence[tuple[Any, tuple[Any, ...]]],
+    sizes: dict[Any, int],
+    order: Sequence[Any],
+    *,
+    conditional: Callable[[Any], tuple[Any, tuple[Any, ...]]] | None = None,
+) -> tuple[float, float, dict[Any, int]]:
+    """Reduce log scores, optionally streaming one conditional per variable.
+
+    A conditional can depend only on its own variable and later variables
+    in the supplied order. This permits joint sum and top-two elimination
+    without storing a conditional table for each intermediate clique.
+    """
     # Each factor carries (top1_arr, top2_arr, variables); raw inputs have no
     # eliminated subtree yet so their runner-up array is -inf.
     current: list[tuple[Any, Any, tuple[Any, ...]]] = [
@@ -1812,14 +1928,17 @@ def contract_log_max_top2(
     backpointers: list[tuple[Any, Any, tuple[Any, ...]]] = []
     for variable in order:
         touched = [f for f in current if variable in f[2]]
-        if not touched:
+        if conditional is not None:
+            # Its scope already contains every incoming message at this step.
+            acc1, variables = conditional(variable)
+        elif touched:
+            variables = tuple(dict.fromkeys(v for _, _, ls in touched for v in ls))
+            acc1 = np.zeros([sizes[v] for v in variables], dtype=np.float64)
+        else:
             backpointers.append((variable, np.array(0, dtype=np.intp), ()))
             continue
-        variables = tuple(dict.fromkeys(v for _, _, ls in touched for v in ls))
         pos = {v: ax for ax, v in enumerate(variables)}
-        shape = [sizes[v] for v in variables]
-        acc1 = np.zeros(shape, dtype=np.float64)
-        acc2 = np.full(shape, -np.inf, dtype=np.float64)
+        acc2 = np.full_like(acc1, -np.inf, dtype=np.float64)
         for a1, a2, ls in touched:
             perm = sorted(range(len(ls)), key=lambda ax: pos[ls[ax]])
             aligned_shape = [sizes[v] if v in ls else 1 for v in variables]

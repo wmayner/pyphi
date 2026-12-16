@@ -342,3 +342,27 @@ def test_contract_log_sum_exp_and_top2_exact_parity():
     assert got_top2_3 is not None
     assert math.isclose(got_top2_3[0], vals3[0], rel_tol=1e-12, abs_tol=1e-12)
     assert math.isclose(got_top2_3[1], vals3[1], rel_tol=1e-12, abs_tol=1e-12)
+
+
+def test_contract_log_posteriors_mixed_axes_and_free_variable():
+    """Match all 24 assignments with reversed axes and a disconnected input."""
+    x, y, z, free = (("m", i) for i in range(4))
+    sizes = {x: 2, y: 3, z: 2, free: 2}
+    a = np.array([[1.0, 0.0], [0.5, 0.125], [0.0, 0.0]])
+    b = np.array([[0.5, 0.25, 0.125], [0.25, 0.75, 1.0]])
+    factors = [(a, (y, x)), (b, (z, y)), (np.array(0.5), ())]
+    joint = np.einsum("yx,zy,f->xyzf", a, b, np.full(2, 0.5))
+    posterior = joint / joint.sum()
+    assert ra.contract_log_posteriors(factors, sizes, max_entries=5) is None
+    result = ra.contract_log_posteriors(factors, sizes, max_entries=6)
+    assert result is not None
+    first, second, assign, total = result
+    assert math.exp(total) == pytest.approx(joint.sum())
+    assert first == second
+    assert math.exp(first) == pytest.approx(posterior.max())
+    assert posterior[tuple(assign[k] for k in sizes)] == posterior.max()
+    for state in np.ndindex(joint.shape):
+        at = dict(zip(sizes, state, strict=True))
+        result = ra.contract_log_posteriors(factors, sizes, at=at)
+        assert result is not None
+        assert math.exp(result[0]) == pytest.approx(posterior[state])

@@ -207,9 +207,26 @@ def test_sparse_cause_selectivity_preserves_positive_likelihoods(monkeypatch, we
     # Use the sparse evaluation on a three-unit cycle. The likelihood of
     # all ON is (weight * 2**-400)**3, but its posterior is order one
     # unless an ON input actually makes the transition impossible.
+    from pyphi.core import repertoire_algebra as ra
+    from pyphi.formalism.iit4 import _kernels
+
     monkeypatch.setattr(_upper_bound_mip, "_DENSE_CAUSE_CACHE_LIMIT", 0)
     with IIT_4_CONFIG:
         system = _rare_cycle(1, weight, 400)
+        if weight == 0:
+            # The intact cell proves impossibility even if the normalizer
+            # would require a table beyond the elimination limit.
+            def forbidden(*args, **kwargs):
+                pytest.fail("an impossible history needs no posterior table")
+
+            monkeypatch.setattr(ra, "contract_log_posteriors", forbidden)
+            monkeypatch.setattr(ra, "repertoire", forbidden)
+            assert (
+                _upper_bound_mip._cause_selectivity_factored(
+                    system.node_indices, _kernels.factor_tables(system), (1, 1, 1)
+                )
+                == 0.0
+            )
         ev = _upper_bound_mip._SparseSystemEvaluator(
             system, {Direction.CAUSE: (1, 1, 1)}
         )
@@ -241,6 +258,80 @@ def test_factored_cause_score_keeps_subnormal_ratios(a, b, k):
     assert result is not None
     assert result.partition.num_connections_cut() == 5
     assert float(result.phi) == pytest.approx(2 * expected, abs=1e-14, rel=0)
+
+
+@pytest.mark.parametrize("delta", [0.0, 2.0**-45, 2.0**-39, -(2.0**-39)])
+def test_factored_cause_opposing_likelihoods(delta):
+    """Two histories have likelihoods 2**-739 and (1 + delta) * 2**-739."""
+    from pyphi.formalism import iit4
+    from pyphi.formalism.iit4 import _kernels
+
+    n = 25
+    # The first three units read x. An AND and the remaining copy gates
+    # pin every other input to 1. Every nonzero cell is normal.
+    pins = np.zeros((2, 2, 2))
+    pins[1, 1, 1] = 1.0
+    p = [
+        np.array([2.0**-23, 1.0]),
+        np.array([2.0**-716, 1.0]),
+        np.array([1.0, (1 + delta) * 2.0**-739]),
+        pins,
+    ]
+    factors = [np.stack([1 - f, f], axis=-1) for f in p] + [np.eye(2)] * (n - 4)
+    parents = [(0,)] * 3 + [(1, 2, 3)] + [(i,) for i in range(4, n)]
+    substrate = pyphi.Substrate.from_factors(factors, parents=parents)
+    state = (1,) * n
+    with IIT_4_CONFIG, config.override(precision=13, mip_search="UPPER_BOUND"):
+        pyphi.estimate_analysis(substrate, state, compute="sia")
+        system = pyphi.System(substrate, state)
+        units = system.node_indices
+        tables = _kernels.factor_tables(system)
+        result = _upper_bound_mip._exact_cause_specification_factored(
+            units, tables, system.node_labels
+        )
+        assert result is not None
+        spec, sel, _, _, certified = result
+        p_on = (1 + delta) / (2 + delta)
+        p_best = max(1 - p_on, p_on)
+        assert sel == pytest.approx(p_best, rel=0, abs=1e-15)
+        assert _upper_bound_mip._cause_selectivity_factored(
+            units, tables, state
+        ) == pytest.approx(p_on, rel=0, abs=1e-15)
+
+        def public():
+            return iit4.system_intrinsic_specification(
+                system,
+                directions=(Direction.CAUSE,),
+                specification_measure=generalized_intrinsic_difference,
+            ).cause
+
+        if abs(delta) <= 2.0**-45:
+            assert not certified
+            if delta == 0:
+                assert spec.intrinsic_specification == 12.0
+                assert spec.runner_up_intrinsic_specification == 12.0
+            # The exact public entry point requires the whole family.
+            with pytest.raises(ValueError, match="infeasible"):
+                public()
+        else:
+            assert certified
+            cause = public()
+            assert cause.state == (int(delta > 0), *state[1:])
+            assert len(cause.ties) == 1 and cause.ties[0] is cause
+
+
+def test_factored_cause_without_supported_histories_is_uncertified():
+    from pyphi.formalism.iit4 import _kernels
+
+    with IIT_4_CONFIG, config.override(validate_system_states=False):
+        system = _rare_cycle(0, 0, 1)
+        result = _upper_bound_mip._exact_cause_specification_factored(
+            system.node_indices, _kernels.factor_tables(system), system.node_labels
+        )
+    assert result is not None
+    spec, sel, log_p, _, certified = result
+    assert not certified and not spec.ties
+    assert sel == 0.0 and log_p == -math.inf
 
 
 def test_system_mip_upper_bound_lifts_20_unit_cap_without_dense_repertoire():
@@ -559,6 +650,8 @@ def test_end_to_end_factored_upper_bound_sia_past_64_units(tmp_path):
 
     assert isinstance(sia70.partition, DirectedSetPartition)
     assert sia70.specified_state_certified is True
+    for spec in (sia70.system_state.cause, sia70.system_state.effect):
+        assert len(spec.ties) == 1 and spec.ties[0] is spec
     assert sia70.partition_margin is None
     assert float(sia70.phi) > 0.0
     assert float(sia70.normalized_phi) > 0.0

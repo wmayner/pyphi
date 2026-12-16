@@ -217,32 +217,25 @@ _MAX_EFFECT_ASTAR_POPS = 64
 search before falling back to local coordinate-ascent polish."""
 
 
-def _cause_log_factors(
-    units: tuple[int, ...], tables: _kernels.FactorTables
-) -> tuple[dict[Any, int], list[tuple[Any, tuple[Any, ...]]], float]:
-    """Return the alphabet sizes, shifted log factors and total log shift.
+type _Likelihood = NDArray[np.float64] | tuple[NDArray[np.float64], NDArray[np.int64]]
 
-    Multiply each likelihood by a power of two so its largest nonzero
-    entry lies in [1, 2). The shift cancels when taking the posterior.
-    Undo it only when reporting an absolute forward probability.
-    """
+
+def _cause_factors(
+    units: tuple[int, ...],
+    tables: _kernels.FactorTables,
+) -> tuple[list[tuple[_Likelihood, tuple[Any, ...]]], dict[Any, int]]:
+    """Collect likelihoods of the observed letters and label their inputs."""
     sizes: dict[Any, int] = {("m", u): int(tables.alphabet_sizes[u]) for u in units}
-    factors: list[tuple[Any, tuple[Any, ...]]] = []
-    shift = 0
-    with np.errstate(divide="ignore"):
-        for unit in units:
-            if unit in tables.cause_tails:
-                m, e = tables.cause_tails[unit]
-                exponent = 1 - int(e[m > 0.0].max()) if m.any() else 0
-                logs = np.log(m) + (e + exponent) * _LN2
-            else:
-                raw = tables.cause_likelihood(unit)
-                peak = float(np.max(raw))
-                exponent = 1 - math.frexp(peak)[1] if peak else 0
-                logs = np.log(np.ldexp(raw, exponent) if exponent else raw)
-            factors.append((logs, tuple(("m", i) for i in tables.cause_inputs[unit])))
-            shift += exponent
-    return sizes, factors, shift * _LN2
+    factors: list[tuple[_Likelihood, tuple[Any, ...]]] = [
+        (
+            tables.cause_tails[unit]
+            if unit in tables.cause_tails
+            else tables.cause_likelihood(unit),
+            tuple(("m", u) for u in tables.cause_inputs[unit]),
+        )
+        for unit in units
+    ]
+    return factors, sizes
 
 
 def _cause_selectivity_factored(
@@ -250,18 +243,15 @@ def _cause_selectivity_factored(
     tables: _kernels.FactorTables,
     state: tuple[int, ...],
 ) -> float | None:
-    """Compute the posterior at a prescribed cause state by log-space elimination."""
-    sizes, factors, _ = _cause_log_factors(units, tables)
-    values = dict(zip(units, state, strict=True))
-    log_prob = math.fsum(
-        float(logs[tuple(values[i] for _, i in scope)]) for logs, scope in factors
-    )
-    if not math.isfinite(log_prob):
-        return 0.0
-    log_z = ra.contract_log_sum_exp(factors, sizes)
-    if log_z is None:
-        return None
-    return math.exp(log_prob - log_z)
+    """Compute the posterior at a prescribed cause state by elimination."""
+    factors, sizes = _cause_factors(units, tables)
+    at = dict(zip(sizes, state, strict=True))
+    for cells, axes in factors:
+        mantissa = cells[0] if isinstance(cells, tuple) else cells
+        if mantissa[tuple(at[v] for v in axes)] == 0.0:
+            return 0.0
+    result = ra.contract_log_posteriors(factors, sizes, at=at)
+    return None if result is None else math.exp(result[0])
 
 
 class _SparseDirection(NamedTuple):
@@ -468,8 +458,9 @@ class _SparseSystemEvaluator:
 
             if precomputed is not None and direction in precomputed:
                 sel, log_prob = precomputed[direction]
-            elif direction == Direction.EFFECT:
-                sel = math.exp(log_prob) if math.isfinite(log_prob) else 0.0
+            elif direction == Direction.EFFECT or log_prob == -math.inf:
+                # An impossible history needs neither elimination nor a dense fallback.
+                sel = math.exp(log_prob)
             elif n_states <= _DENSE_CAUSE_CACHE_LIMIT:
                 sel_rep = (
                     ra.compact_repertoire(system, direction, self.units, self.units)
@@ -1333,15 +1324,12 @@ def _exact_cause_specification_factored(
     tables: _kernels.FactorTables,
     node_labels: Any,
 ) -> tuple[StateSpecification, float, float, float, bool] | None:
-    """Compute exact cause ``s*`` via log-space top-2 max-sum + log-sum-exp."""
-    sizes, log_factors, shift = _cause_log_factors(units, tables)
-    log_z = ra.contract_log_sum_exp(log_factors, sizes)
-    if log_z is None:
+    """Find the two largest cause posteriors before restoring the absolute scale."""
+    result = ra.contract_log_posteriors(*_cause_factors(units, tables))
+    if result is None:
         return None
-    top2 = ra.contract_log_max_top2(log_factors, sizes)
-    if top2 is None:
-        return None
-    log_top1, log_top2, assign = top2
+    log_sel_1, log_sel_2, assign, log_z = result
+    log_top1 = log_sel_1 + log_z
     state_c = tuple(assign[("m", u)] for u in units)
 
     log_omega = math.fsum(math.log(int(tables.alphabet_sizes[u])) for u in units)
@@ -1352,14 +1340,13 @@ def _exact_cause_specification_factored(
         score_1 = 0.0
         i_diff_c = 0.0
         reported_runner_up: float | None = 0.0
-        certified = True
+        # With no supported history, a zero score cannot certify uniqueness.
+        certified = False
     else:
-        log_sel_1 = log_top1 - log_z
         sel_c = math.exp(log_sel_1)
         score_1 = sel_c * (log2_omega + log_sel_1 / _LN2)
         i_diff_c = -log_sel_1 / _LN2
-        if math.isfinite(log_top2):
-            log_sel_2 = log_top2 - log_z
+        if math.isfinite(log_sel_2):
             score_2 = math.exp(log_sel_2) * (log2_omega + log_sel_2 / _LN2)
         else:
             score_2 = 0.0
@@ -1371,8 +1358,6 @@ def _exact_cause_specification_factored(
         certified = not numerics.eq(score_1, runner_upper_bound)
         reported_runner_up = score_2 if score_2 >= 0.0 else None
 
-    log_top1 -= shift
-    log_z -= shift
     rep_scalar = np.asarray(
         math.exp(log_top1) if math.isfinite(log_top1) else 0.0, dtype=np.float64
     )
@@ -1389,6 +1374,8 @@ def _exact_cause_specification_factored(
         runner_up_intrinsic_specification=reported_runner_up,
         _node_labels=node_labels,
     )
+    if certified:
+        spec.set_ties((spec,))
     return spec, sel_c, log_top1, i_diff_c, certified
 
 
@@ -1558,6 +1545,8 @@ def _effect_specification_factored(
         runner_up_intrinsic_specification=runner_score if runner_certified else None,
         _node_labels=node_labels,
     )
+    if certified:
+        spec.set_ties((spec,))
     return spec, sel_e, best_lp, i_diff_e, certified
 
 
