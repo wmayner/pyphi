@@ -1460,27 +1460,18 @@ def _effect_specification_factored(
     best_lpu = -math.inf
     runner_score: float | None = None
     runner_state: tuple[int, ...] | None = None
-    tied_count = 0
-    certified = False
     exhausted = False
     last_unvisited_ub = math.inf
 
     gen = _iter_top_product_states(log_qs, max_yield=max_pops + 1)
     for popped, (lp, cand) in enumerate(gen):
         cand_ub = (math.exp(lp) * log2_omega) if math.isfinite(lp) else 0.0
-        if popped >= max_pops:
-            # Peek at the next unvisited state's universal upper bound:
-            # i_spec(s') <= p_e(s'|s) * log2(|Ω|).
+        # The next state's probability bounds every remaining score,
+        # including when we only peek because the budget ran out.
+        if popped >= max_pops or (
+            best_state is not None and numerics.lt(cand_ub, best_score)
+        ):
             last_unvisited_ub = cand_ub
-            if best_state is not None and numerics.lt(cand_ub, best_score):
-                certified = tied_count == 1
-            break
-
-        # Early certificate before evaluating ``cand``: if even ``cand`` cannot
-        # beat or tie the incumbent under the universal bound, we are done.
-        if best_state is not None and numerics.lt(cand_ub, best_score):
-            last_unvisited_ub = cand_ub
-            certified = tied_count == 1
             break
 
         lpu = _eval_effect_unconstrained_log(units, tables, sizes, log_omega, cand)
@@ -1493,33 +1484,32 @@ def _effect_specification_factored(
             score = math.exp(lp) * (lp - lpu) / _LN2
 
         if best_state is None or numerics.lt(best_score, score):
-            if best_state is not None:
+            # A previous competitor can exceed the incumbent within
+            # tolerance. Preserve the larger score when replacing it.
+            if best_state is not None and (
+                runner_score is None or best_score >= runner_score
+            ):
                 runner_score = best_score
                 runner_state = best_state
             best_score = score
             best_state = cand
             best_lp = lp
             best_lpu = lpu
-            tied_count = 1
-        elif numerics.eq(score, best_score):
-            tied_count += 1
-            if runner_score is None or score > runner_score:
-                runner_score = score
-                runner_state = cand
         elif runner_score is None or score > runner_score:
             runner_score = score
             runner_state = cand
     else:
-        # Exhausted all positive-probability states; skipped zero-probability
-        # states each have i_spec = 0.0, so the winner is uniquely certified
-        # unless it ties 0.0 with those skipped states.
+        # All positive-probability states were visited. Any skipped
+        # zero-probability states have exactly zero intrinsic information.
         exhausted = True
         last_unvisited_ub = 0.0
-        certified = tied_count == 1 and (
-            not has_zero_prob or not numerics.eq(best_score, 0.0)
-        )
 
     assert best_state is not None
+    # Tolerance ties are not transitive. Test the strongest alternative
+    # against the final choice, including competitors seen before it won.
+    certified = (runner_score is None or numerics.lt(runner_score, best_score)) and (
+        (exhausted and not has_zero_prob) or numerics.lt(last_unvisited_ub, best_score)
+    )
     # If A* did not prove global optimality within ``max_pops``, polish with a
     # bounded single-unit coordinate-ascent pass on exact i_spec_e.
     if not certified:
