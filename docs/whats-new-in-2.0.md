@@ -299,10 +299,11 @@ warm-starts over the $2^{S-1}-1$ three-column 2-block partitions before
 lazily constructing the full set-partition tensor, pruning losing purviews
 early via certified runner-up cutoffs and filtering `collect()` rows from the
 converged Dinkelbach bounds (`(8, 8)` irreducible pairs in 207–269 ms).
-Inside `find_mice`, purviews share per-unit effect factors with padded/aligned
-elimination in direct arithmetic order (`_effect_purviews`) and single-pass
-cause likelihoods, defer `intact_factors` behind exact column-0 total-cut upper
-bounds (pruning 49% of dense-system searches upfront), cache binary normalizers,
+Inside `find_mice`, purviews share per-unit effect factors with bounded
+sliced/padded or axis-aligned elimination in direct arithmetic order
+(`_effect_purviews`) and single-pass cause likelihoods, defer `intact_factors`
+behind exact column-0 total-cut upper bounds (pruning 49% of dense-system
+searches upfront), cache binary normalizers,
 defer `JointPartition`/`beyond()`/`evaluate_partition` on losing purviews, and
 score congruence ties directly over per-atom densities — cutting 8-unit ring CES
 from 177 s to 20 s, 9-unit ring CES (373 distinctions, $2.7 \times 10^{63}$

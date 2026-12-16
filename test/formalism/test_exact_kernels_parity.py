@@ -1811,6 +1811,25 @@ def test_shared_effect_factors_match_direct_repertoires(name):
             )
 
 
+@pytest.mark.parametrize("limit", [256, 432])
+def test_dense_binary_effect_product_in_slices(monkeypatch, limit):
+    """Fix two or one output coordinates of a 16 × 81 entry product."""
+    from pyphi.core import repertoire_algebra as ra
+
+    units = tuple(range(4))
+    system = System(random_substrate(SEED, (2,) * 4), (1, 0, 1, 0))
+    purviews = tuple(powerset(units, nonempty=True))
+    monkeypatch.setattr(_effect_purviews, "_MAX_PRODUCT_ENTRIES", limit)
+    padded = Spy(monkeypatch, _effect_purviews, "_padded")
+    pair = _effect_purviews.by_purview(system, units, purviews)
+    assert padded.calls == 1 and not padded.declined
+    for p in purviews:
+        _, ue = pair(p)
+        ref = ra.unconstrained_forward_effect_repertoire(system, units, p)
+        assert not ue.flags.writeable
+        np.testing.assert_array_equal(ue, ref)
+
+
 def _three_targets(*, partial):
     # Input 0 feeds every target. Inputs 1 and 2 are private unless 1 also
     # feeds target 2, in which case the shared inputs depend on the purview.

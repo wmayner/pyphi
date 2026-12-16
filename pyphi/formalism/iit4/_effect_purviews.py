@@ -27,21 +27,34 @@ type EffectPair = Callable[[tuple[int, ...]], tuple[Any, Any]]
 _MAX_PRODUCT_ENTRIES = 1 << 22
 
 
+def _fits_binary(
+    sizes: Sequence[int],
+    mechanism: tuple[int, ...],
+    targets: tuple[int, ...],
+    limit: int,
+) -> bool:
+    return (1 << (len(mechanism) + len(targets))) <= limit and all(
+        sizes[u] == 2 for u in mechanism + targets
+    )
+
+
 def _padded(
     system: Any,
     mechanism: tuple[int, ...],
     targets: tuple[int, ...],
     purviews: Sequence[tuple[int, ...]],
 ) -> Any | None:
-    """Evaluate several purviews with identical shared inputs in one product.
+    """Evaluate several purviews with identical shared inputs together.
 
     A leading entry of one in every output vector skips that target.
     Slicing the product at that entry preserves the direct multiplication
     order. Summing over the target's states could change the last bit.
     """
     sizes = system.substrate.factored_tpm.alphabet_sizes
-    states = math.prod(1 + sizes[u] for u in targets)
-    if states > _MAX_PRODUCT_ENTRIES or len(targets) < 2:
+    output = tuple(1 + sizes[u] for u in targets)
+    states = math.prod(output)
+    limit = min(_MAX_PRODUCT_ENTRIES, ra._MAX_FORWARD_ARRAY_ENTRIES)
+    if states > limit or len(targets) < 2:
         return None
     seen: set[int] = set()
     shared: set[int] = set()
@@ -55,25 +68,53 @@ def _padded(
     if not common or any(not common <= parents for parents in inputs):
         return None
     entries = states * math.prod(sizes[m] for m in common)
-    if entries > min(_MAX_PRODUCT_ENTRIES, ra._MAX_FORWARD_ARRAY_ENTRIES):
-        return None
+    # A binary product may fit without padding. Fixing leading output
+    # coordinates gives smaller products in exactly the same input order.
+    split = 0
+    if entries > limit:
+        if not _fits_binary(sizes, mechanism, targets, limit):
+            return None
+        while entries > limit:
+            entries //= output[split]
+            split += 1
     if states > 2 * sum(math.prod(sizes[u] for u in p) for p in purviews if len(p) > 1):
         return None
 
     # Every input has equal elimination cost, so direct elimination
     # multiplies the targets in purview order then averages successive
     # leading input axes in ascending order.
-    result: Any = None
-    for i, u in enumerate(targets):
+    factors = []
+    for u in targets:
         factor = ra._marginalized_effect_factor(system, u, common)[0]
-        shape = (*factor.shape[:-1], *((1,) * i), factor.shape[-1] + 1)
-        padded = np.empty(shape, dtype=factor.dtype)
+        padded = np.empty((*factor.shape[:-1], factor.shape[-1] + 1), dtype=factor.dtype)
         padded[..., 0] = 1
-        padded[..., 1:] = factor.reshape((*shape[:-1], -1))
-        result = padded if result is None else result[..., None] * padded
-    for _ in common:
-        result = result.mean(axis=0)
-    return ra._freeze(result)
+        padded[..., 1:] = factor
+        factors.append(padded)
+
+    def product(prefix: tuple[int, ...]) -> Any:
+        result: Any = None
+        for i, factor in enumerate(factors):
+            term = factor
+            if i < len(prefix):
+                j = prefix[i]
+                term = factor[..., j : j + 1]
+            # Prepend the new output axis so the inner loop multiplies
+            # a contiguous row of earlier outputs by a single entry.
+            if result is None:
+                result = term
+            else:
+                shape = (*term.shape[:-1], 1, -1)
+                result = result.reshape(shape) * term[..., None]
+        for _ in common:
+            result = result.mean(axis=0)
+        return result.reshape(output[len(prefix) :][::-1]).T
+
+    if not split:
+        return ra._freeze(product(()))
+    table = np.empty(output, dtype=np.result_type(*factors))
+    for prefix in np.ndindex(output[:split]):
+        table[prefix] = product(prefix)
+    return ra._freeze(table)
 
 
 def _aligned_binary(
@@ -89,9 +130,8 @@ def _aligned_binary(
     """
     sizes = system.substrate.factored_tpm.alphabet_sizes
     axes = len(mechanism) + len(targets)
-    if 1 << axes > min(_MAX_PRODUCT_ENTRIES, ra._MAX_FORWARD_ARRAY_ENTRIES):
-        return None
-    if any(sizes[u] != 2 for u in mechanism + targets):
+    limit = min(_MAX_PRODUCT_ENTRIES, ra._MAX_FORWARD_ARRAY_ENTRIES)
+    if not _fits_binary(sizes, mechanism, targets, limit):
         return None
     inputs = {
         u: sum(
