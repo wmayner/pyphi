@@ -369,12 +369,64 @@ class TestByOrder:
                 if n > 1:
                     assert bound.value < compute(n, "I").value
 
-    def test_report_includes_all_three_ceilings(self):
+    @pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6, 9, 10, 11])
+    def test_joint_effect_ceilings(self, n):
+        # Enclose 1/e by adjacent alternating sums, independently of the
+        # reciprocal used in the implementation. Apply the minimum per order.
+        low = sum(Fraction((-1) ** j, math.factorial(j)) for j in range(30))
+        high = low + Fraction(1, math.factorial(30))
+        lower = upper = Fraction()
+        levels = []
+        for k in range(1, n + 1):
+            count = math.comb(n, k)
+            free = n - k + 1
+            h = free // 2
+            walk = Fraction(n * k * math.comb(2 * h, h), 4**h)
+            level = Fraction(n * k, free)
+            lower += count * min(walk, level + k * low)
+            upper += count * min(walk, level + k * high)
+            levels.extend([level] * count)
+
+        total = sum(levels)
+        relations = total + _weighted_sorted_sum(levels)
+        with config.override(**presets.iit4_2026):
+            for compute, lo, hi in (
+                (bounds.sum_phi_distinctions_upper_bound, lower, upper),
+                (bounds.sum_phi_relations_upper_bound, relations, relations),
+                (bounds.big_phi_upper_bound, total + relations, total + relations),
+            ):
+                bound = compute(n, "JOINT")
+                assert bound.certified
+                assert hi <= bound.value <= math.ceil(lo)
+                assert math.nextafter(float(bound), -math.inf) < lo <= float(bound)
+                by_order = compute(n, "BY_ORDER").value
+                if n >= 3:
+                    assert bound.value < by_order
+                else:
+                    assert bound.value == by_order
+
+    def test_joint_large_distinction_sum(self, monkeypatch):
+        def unexpected_relations(*args, **kwargs):
+            pytest.fail("The relation count at 77 units is too large to construct")
+
+        monkeypatch.setattr(bounds, "_order_relations", unexpected_relations)
+        with config.override(**presets.iit4_2023):
+            value = bounds.sum_phi_distinctions_upper_bound(77, "JOINT").value
+        # The degree-24 rational bound crosses one more integer than 1/e here.
+        assert isinstance(value, int)
+        assert value == 13_776_217_234_427_802_071_112_319
+
+    def test_report_includes_order_ceilings(self):
         with config.override(**presets.iit4_2023):
             report = bounds.report(n=np.int64(4))
         assert report["sum_phi_distinctions:BY_ORDER"].value == 70
         assert report["sum_phi_relations:BY_ORDER"].value == 54_340
         assert report["big_phi:BY_ORDER"].value == 54_410
+        assert report["sum_phi_distinctions:JOINT"].value == pytest.approx(
+            60 + 16 / math.e
+        )
+        assert report["sum_phi_relations:JOINT"].value == 36_292
+        assert report["big_phi:JOINT"].value == 36_352
 
     @pytest.mark.parametrize(
         "setting",
@@ -385,18 +437,19 @@ class TestByOrder:
             {"mip_tie_resolution": ("NEGATIVE_PHI",)},
         ],
     )
-    def test_requires_normalized_effect_minimum(self, setting):
+    @pytest.mark.parametrize("profile", ["BY_ORDER", "JOINT"])
+    def test_requires_normalized_effect_minimum(self, setting, profile):
         with config.override(**presets.iit4_2026), config.override(setting):
             for compute in (
                 bounds.sum_phi_distinctions_upper_bound,
                 bounds.sum_phi_relations_upper_bound,
                 bounds.big_phi_upper_bound,
             ):
-                with pytest.raises(ValueError, match="BY_ORDER"):
-                    compute(3, "BY_ORDER")
+                with pytest.raises(ValueError, match=profile):
+                    compute(3, profile)
             report = bounds.report(n=3)
             assert report["big_phi:I"].certified
-            assert not any(key.endswith(":BY_ORDER") for key in report)
+            assert not any(key.endswith(f":{profile}") for key in report)
 
 
 class TestGroupedSubsetMinSum:
@@ -653,9 +706,10 @@ def _assert_certified_bounds_hold(system):
         )
     assert sum_phi_r <= float(bounds.sum_phi_relations_upper_bound(n, "I")) + TOL
     assert sum_phi_d + sum_phi_r <= float(bounds.big_phi_upper_bound(n, "I")) + TOL
-    assert sum_phi_d <= bounds.sum_phi_distinctions_upper_bound(n, "BY_ORDER").value
-    assert sum_phi_r <= bounds.sum_phi_relations_upper_bound(n, "BY_ORDER").value
-    assert sum_phi_d + sum_phi_r <= bounds.big_phi_upper_bound(n, "BY_ORDER").value
+    for profile in ("BY_ORDER", "JOINT"):
+        assert sum_phi_d <= bounds.sum_phi_distinctions_upper_bound(n, profile).value
+        assert sum_phi_r <= bounds.sum_phi_relations_upper_bound(n, profile).value
+        assert sum_phi_d + sum_phi_r <= bounds.big_phi_upper_bound(n, profile).value
     # Eq 6 + Eq 16.
     assert (
         sum_phi_d + sum_phi_r

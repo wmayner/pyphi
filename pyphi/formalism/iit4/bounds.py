@@ -23,8 +23,9 @@ relies on a scenario assumption or an open conjecture, recorded in
 ``assumptions``.
 
 The per-mechanism bounds hold at any selected partition. The tighter
-``BY_ORDER`` sums require exact minimization of effect loss per severed
-potential connection, as described in :func:`sum_phi_distinctions_upper_bound`.
+``BY_ORDER`` and ``JOINT`` sums require exact minimization of effect loss
+per severed potential connection, as described in
+:func:`sum_phi_distinctions_upper_bound`.
 The size-based system bound assumes that the selected partition does
 not sever a self-connection. The bound for a given partition has no
 such assumption.
@@ -46,8 +47,8 @@ there. :func:`report` validates it when given a
 Relation-level sums grow like ``2**(2**n)``. They are computed as exact
 Python ints where possible; a value that is not integral is returned as a
 float, and as ``math.inf`` (a valid ceiling) once it exceeds the float64
-range, from ``n = 10`` for the general bound. The ``BY_ORDER`` sums use
-the next integer if it gives a tighter ceiling.
+range, from ``n = 10`` for the general bound. The ``BY_ORDER`` and ``JOINT``
+sums use the next integer if it gives a tighter ceiling.
 """
 
 from __future__ import annotations
@@ -752,32 +753,52 @@ def _by_order_available() -> bool:
     )
 
 
+_ORDER_BOUNDS = ("BY_ORDER", "JOINT")
+# A partial sum of the positive series for e gives an upper bound on 1/e.
+_INV_E_UPPER = Fraction(1) / sum(Fraction(1, math.factorial(j)) for j in range(25))
+
+
+def _order_relations(n: int, *, joint: bool) -> Fraction:
+    """Sum subset weights exactly, using one denominator for every order."""
+    scale = math.lcm(*range(1, n + 1)) if joint else 1 << n
+    numerator = 0
+    for k in range(1, n + 1):
+        free = n - k + 1
+        if joint:
+            level = n * k * (scale // free)
+        else:
+            h = free // 2
+            level = n * k * math.comb(2 * h, h) << (n - 2 * h)
+        # Each old subset has 2**count extensions. The 2**count - 1 new
+        # nonempty subsets consisting solely of this order pay its level.
+        count = math.comb(n, k)
+        numerator = ((numerator + level) << count) - level
+    return Fraction(numerator, scale)
+
+
 def _by_order_bound(
-    n: int, *, distinctions: bool = True, relations: bool = True
+    n: int, bound: str, *, distinctions: bool = True, relations: bool = True
 ) -> UpperBound:
-    """Bound one or both sums using the mean φ at each mechanism order."""
+    """Bound one or both sums using the shared effect table."""
     _require_valid_domain()
     n = _positive_size(n)
     if not _by_order_available():
         raise ValueError(
-            "BY_ORDER requires JOINT_PARTITION_ALL, NUM_CONNECTIONS_CUT, "
+            f"{bound} requires JOINT_PARTITION_ALL, NUM_CONNECTIONS_CUT, "
             "EXACT search and NORMALIZED_PHI first in mip_tie_resolution"
         )
 
-    # Use a common denominator of 2**n. Combining rounded bounds can
-    # underestimate Φ or overflow even when both terms are finite.
-    numerator = n * n * math.comb(2 * n, n) if distinctions else 0
-    if relations:
-        larger = 0
-        for k in range(n, 0, -1):
-            count = math.comb(n, k)
-            h = (n - k + 1) // 2
-            mean = n * k * math.comb(2 * h, h) << (n - 2 * h)
-            # Nonempty subsets of order k, plus any larger mechanisms.
-            numerator += (mean * ((1 << count) - 1)) << larger
-            larger += count
+    joint = bound == "JOINT"
+    exact = _order_relations(n, joint=joint) if relations else Fraction()
+    if distinctions:
+        if joint:
+            # Φ has a joint certificate. Only the bound on S needs the extra term.
+            exact += n * ((1 << n) - 1)
+            if not relations:
+                exact += n * ((1 << (n - 1)) - n) * _INV_E_UPPER
+        else:
+            exact += Fraction(n * n * math.comb(2 * n, n), 1 << n)
 
-    exact = Fraction(numerator, 1 << n)
     # An integer ceiling can be tighter than rounding to the next float,
     # especially once the relation sum exceeds the binary64 range.
     value: float = math.ceil(exact)
@@ -792,7 +813,12 @@ def _by_order_bound(
             "at most one distinction per nonempty mechanism",
             "exact minimum of effect loss per severed potential connection",
         ),
-        citation="Bound by mechanism size (IIT4.PyPhiAudit.choice_order_bound)",
+        citation=(
+            "Joint effect bound (IIT4.PyPhiAudit.Joint.choice_rationalS, "
+            "choice_R, choice_Phi)"
+            if joint
+            else "Bound by mechanism size (IIT4.PyPhiAudit.choice_order_bound)"
+        ),
     )
 
 
@@ -803,7 +829,7 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
     ----------
     n : int
         Number of binary units.
-    bound : {"I", "II", "III", "BY_ORDER"}, optional
+    bound : {"I", "II", "III", "BY_ORDER", "JOINT"}, optional
         Which bound to compute.
 
         ``"I"``
@@ -823,6 +849,11 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
             with at most one distinction per mechanism. This improves on
             Bound I for every n ≥ 2.
 
+        ``"JOINT"``
+            Certified ceiling ``n (2ⁿ − 1) + n (2**(n−1) − n) / e``.
+            It uses the joint effect probability and improves on
+            ``BY_ORDER`` for every n ≥ 3.
+
     Raises
     ------
     ValueError
@@ -830,9 +861,9 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
 
     Notes
     -----
-    ``BY_ORDER`` bounds mathematical scores for one current state and
-    effect TPM. Inputs outside each mechanism are independently uniform.
-    The effect partition must minimize loss per severed potential link,
+    ``BY_ORDER`` and ``JOINT`` bound mathematical scores for one current
+    state and effect TPM. Inputs outside each mechanism are independently
+    uniform. The effect partition must minimize loss per severed potential link,
     including cuts that disconnect a single input from all targets.
     Any refinement of exact ties is valid. The certificate does not bound
     errors from floating-point evaluation or approximate ties.
@@ -852,10 +883,23 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
     This expectation is ``s C(2h, h) / 4**h``, with h = floor(s/2).
     Summing over outputs and retained inputs gives a bound on the mean
     φ of order k of ``n k C(2h, h) / 4**h``, counting missing mechanisms
-    as zero. Sum over orders to obtain the stated ceiling.
+    as zero. Sum over orders to obtain the ``BY_ORDER`` ceiling.
+
+    ``JOINT`` retains the intact product probability P in every loss.
+    At each order this bounds the mean by ``n k / s + k / e``, using
+    ``−P ln P ≤ 1/e``. Take the smaller of the two means. For s = 1, 2
+    the walk gives ``n k / s``. For s ≥ 3 its expected distance is at
+    least 3/2, greater than ``1 + s / (n e)``. Thus only the last two
+    orders omit the extra term.
+
+    For an outward rounding of the distinction sum, ``JOINT`` replaces
+    ``1/e`` by the reciprocal of the degree-24 Taylor sum for e.
+    The coefficient increases by less than ``10**−26``. At large n
+    the integer ceiling can therefore exceed the ceiling of the
+    real-valued formula.
     """
-    if bound == "BY_ORDER":
-        return _by_order_bound(n, relations=False)
+    if bound in _ORDER_BOUNDS:
+        return _by_order_bound(n, bound, relations=False)
     _require_valid_domain()
     n = _positive_size(n)
     if bound == "I":
@@ -883,7 +927,7 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
             citation="Sec 2.1.3",
         )
     raise ValueError(
-        f"unknown bound id {bound!r}, expected 'I', 'II', 'III' or 'BY_ORDER'"
+        f"unknown bound id {bound!r}, expected 'I', 'II', 'III', 'BY_ORDER' or 'JOINT'"
     )
 
 
@@ -961,8 +1005,8 @@ def _relation_profile(
         )
     else:
         raise ValueError(
-            f"unknown bound id {bound!r}, expected 'I', 'II', 'III', 'GENERAL' "
-            "or 'BY_ORDER'"
+            f"unknown bound id {bound!r}, expected 'I', 'II', 'III', 'GENERAL',"
+            " 'BY_ORDER' or 'JOINT'"
         )
     return groups, self_term, extra
 
@@ -986,7 +1030,14 @@ def sum_phi_relations_upper_bound(n: int, bound: str = "I") -> UpperBound:
     mechanisms carries equal weight. With H larger mechanisms this gives
     ``(2**C − 1) 2**H`` times the order mean, including self-relations.
 
-    Bounds I and BY_ORDER construct integers with about ``2**n`` bits.
+    For ``bound="JOINT"``, use the same assumptions and subset counts,
+    with level ``n k / (n − k + 1)`` in place of the order mean.
+    Within each order, group mechanisms by whether their cost in
+    the joint effect bound is below this level. The greater weight
+    of subsets meeting the lower group pays for excess in the upper
+    group. The level need not bound each mechanism's φ.
+
+    Bounds I, BY_ORDER and JOINT construct integers with about ``2**n`` bits.
     For large systems, ``bound="GENERAL"`` avoids materializing that
     integer. Bounds II and III assume their respective extremal purview
     profiles from Table 3.
@@ -996,8 +1047,8 @@ def sum_phi_relations_upper_bound(n: int, bound: str = "I") -> UpperBound:
     the Eq 14 linear-program maximum, summed over all 2n unit-states, plus
     the Eq 6 ceiling on self-relations.
     """
-    if bound == "BY_ORDER":
-        return _by_order_bound(n, distinctions=False)
+    if bound in _ORDER_BOUNDS:
+        return _by_order_bound(n, bound, distinctions=False)
     _require_valid_domain()
     n = _positive_size(n)
     if bound == "I":
@@ -1050,11 +1101,14 @@ def big_phi_upper_bound(n: int, bound: str = "I") -> UpperBound:
     assumptions. Bounds II and III require their respective profiles.
     ``BY_ORDER`` combines the ceilings from
     :func:`sum_phi_distinctions_upper_bound` and
-    :func:`sum_phi_relations_upper_bound` before rounding. It requires
-    exact normalized effect minima and constructs about ``2**n`` bits.
+    :func:`sum_phi_relations_upper_bound` before rounding.
+    ``JOINT`` bounds both sums together by its relation ceiling plus
+    ``n (2ⁿ − 1)``. Subtracting two ceilings cannot establish a bound
+    on the distinction sum alone. Both profiles require exact normalized
+    effect minima and construct about ``2**n`` bits.
     """
-    if bound == "BY_ORDER":
-        return _by_order_bound(n)
+    if bound in _ORDER_BOUNDS:
+        return _by_order_bound(n, bound)
     distinctions = sum_phi_distinctions_upper_bound(
         n, bound="I" if bound == "GENERAL" else bound
     )
@@ -1260,9 +1314,9 @@ def report(n: int | None = None, substrate: Substrate | None = None) -> dict[str
 
     Exactly one of ``n`` or ``substrate`` must be given. The report
     constructs the exact relation count. At 40 units, representing
-    this count alone takes about 128 GiB. The three ``BY_ORDER`` entries
-    are included when the configuration supports exact minimization of
-    effect loss per severed connection.
+    this count alone takes about 128 GiB. The ``BY_ORDER`` and ``JOINT``
+    entries are included when the configuration supports exact
+    minimization of effect loss per severed connection.
 
     Parameters
     ----------
@@ -1303,7 +1357,7 @@ def report(n: int | None = None, substrate: Substrate | None = None) -> dict[str
     }
     bound_ids = ["I", "II", "III"]
     if _by_order_available():
-        bound_ids.append("BY_ORDER")
+        bound_ids.extend(_ORDER_BOUNDS)
     for bound_id in bound_ids:
         result[f"sum_phi_distinctions:{bound_id}"] = sum_phi_distinctions_upper_bound(
             n, bound=bound_id
