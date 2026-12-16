@@ -76,6 +76,24 @@ def _apportionment_key(units) -> tuple:
     return tuple(sorted(key))
 
 
+def _normalized_factor(factored: FactoredTPM, i: int) -> np.ndarray:
+    """Return unit ``i``'s compact factor with unit-sum binary rows.
+
+    Returns the stored view directly when every row already sums to ``1.0``
+    (preserving rare-branch entries such as ``(2**-60, 1.0)`` with no
+    allocation). Divides non-unit rows accepted within numerical tolerance
+    by their row sum so small residuals cannot compound across multi-unit
+    products or chained temporal steps.
+    """
+    factor = factored.factor(i)
+    total = factor[..., :1] + factor[..., 1:]
+    if np.all(total == 1.0):
+        return factor
+    if np.any(total <= 0.0):
+        raise exceptions.InvalidTPM(f"unit {i} has a zero-mass transition row")
+    return factor / total
+
+
 def _class_transition_from_factors(
     factored: FactoredTPM,
     micro_constituents: tuple[int, ...],
@@ -90,19 +108,20 @@ def _class_transition_from_factors(
     units over ``{0, 1}`` yields 1 identically, so neither Step 1 discounting
     nor the ``(2**n, 2**n)`` transition matrix is needed.
     """
-    factors = [factored.factor(u)[..., 1] for u in micro_constituents]
-    shape = np.broadcast_shapes(*(p.shape for p in factors))
+    factors = [_normalized_factor(factored, u) for u in micro_constituents]
+    shape = np.broadcast_shapes(*(p.shape[:-1] for p in factors))
     num_classes = 1 << len(factors)
     out = np.empty((*shape, num_classes), dtype=np.float64, order="F")
     out[..., 0] = 1.0
-    for k, p_on in enumerate(factors):
+    for k, factor in enumerate(factors):
         # Each little-endian class so far has two extensions. Write its
         # on branch before replacing the prefix with its off branch.
         width = 1 << k
         prefix = out[..., :width]
-        p = p_on[..., np.newaxis]
-        np.multiply(prefix, p, out=out[..., width : 2 * width])
-        prefix *= 1.0 - p
+        # Both columns are stored. A positive branch can be smaller than
+        # half an ulp at one, so reconstructing it can erase a predecessor.
+        np.multiply(prefix, factor[..., 1:2], out=out[..., width : 2 * width])
+        prefix *= factor[..., :1]
     return out
 
 
@@ -150,7 +169,8 @@ def _sequence_distributions_of(substrate, units, j, patron) -> np.ndarray:
     def compute_transition():
         return utils.np_immutable(
             _full_transition_matrix(
-                _discounted_on_probabilities(factored, units, j, patron)
+                _discounted_probabilities(factored, units, j, patron, outcome=1),
+                _discounted_probabilities(factored, units, j, patron, outcome=0),
             )
         )
 
@@ -180,13 +200,15 @@ def _sequence_distributions_of(substrate, units, j, patron) -> np.ndarray:
     )
 
 
-def _discounted_on_probabilities(
+def _discounted_probabilities(
     factored: FactoredTPM,
     units: tuple[MacroUnit, ...],
     j: int,
     patron: dict[int, int] | None = None,
+    *,
+    outcome: int = 1,
 ) -> np.ndarray:
-    """Step 1 (Eqs. 26-30): modified ON probabilities for updating unit ``j``.
+    """Step 1 (Eqs. 26-30) gives modified probabilities for updating unit ``j``.
 
     ``patron`` is the ``_patron_units(units)`` map; it depends only on
     ``units`` (not ``j``), so a caller updating every unit may build it once
@@ -197,7 +219,7 @@ def _discounted_on_probabilities(
     np.ndarray
         ``(2**n, n)`` — for each universe state (little-endian row
         index) and micro unit, the modified probability that the unit is
-        ON at the next micro update.
+        in state ``outcome`` at the next micro update.
     """
     n = factored.n_nodes
     constituents = set(units[j].micro_constituents)
@@ -207,9 +229,11 @@ def _discounted_on_probabilities(
     for i in range(n):
         # Broadcast to the full universe grid: a size-1 (non-input) axis is
         # constant in that input, and the flatten below requires 2**n rows.
-        p_on = np.broadcast_to(factored.factor(i)[..., 1], factored.alphabet_sizes)
+        column = np.broadcast_to(
+            _normalized_factor(factored, i)[..., outcome], factored.alphabet_sizes
+        )
         if i in constituents:
-            out = p_on  # Eq. 27: connections among U^J kept intact
+            out = column  # Eq. 27: connections among U^J kept intact
         elif i in patron:
             k = patron[i]
             keep = set(units[k].micro_constituents) | set(
@@ -217,18 +241,22 @@ def _discounted_on_probabilities(
             )
             axes = tuple(a for a in range(n) if a not in keep)
             if axes:
-                out = np.broadcast_to(p_on.mean(axis=axes, keepdims=True), p_on.shape)
+                out = np.broadcast_to(
+                    column.mean(axis=axes, keepdims=True), column.shape
+                )
             else:
-                out = p_on  # Eq. 29 with nothing to noise
+                out = column  # Eq. 29 with nothing to noise
         else:
             # Eq. 28: other system units and unapportioned background
-            out = np.full(p_on.shape, p_on.mean())
+            out = np.full(column.shape, column.mean())
         columns.append(np.asarray(out).reshape(-1, order="F"))
     return np.stack(columns, axis=1)
 
 
-def _full_transition_matrix(on_probabilities: np.ndarray) -> np.ndarray:
-    """Row-stochastic ``(2**n, 2**n)`` matrix from ON probabilities (Eq. 30).
+def _full_transition_matrix(
+    on_probabilities: np.ndarray, off_probabilities: np.ndarray
+) -> np.ndarray:
+    """Row-stochastic ``(2**n, 2**n)`` matrix from both branches (Eq. 30).
 
     Rows and columns are little-endian universe state indices.
     """
@@ -237,8 +265,9 @@ def _full_transition_matrix(on_probabilities: np.ndarray) -> np.ndarray:
     column_bits = np.arange(num_states)
     for i in range(n):
         bit = (column_bits >> i) & 1
-        p = on_probabilities[:, i][:, np.newaxis]
-        transition *= np.where(bit[np.newaxis, :] == 1, p, 1.0 - p)
+        p = on_probabilities[:, i, np.newaxis]
+        q = off_probabilities[:, i, np.newaxis]
+        transition *= np.where(bit[np.newaxis, :] == 1, p, q)
     return transition
 
 
@@ -375,7 +404,7 @@ def _background_weights_cause(
         ``(2**|W|,)`` over little-endian background states.
     """
     n = factored.n_nodes
-    factors = [factored.factor(i)[..., earliest[i]] for i in range(n)]
+    factors = [_normalized_factor(factored, i)[..., earliest[i]] for i in range(n)]
     system_set = set(system_indices)
     # Without a background the posterior is a point mass whenever any
     # predecessor is possible. Try the all-zero input before constructing
@@ -492,8 +521,16 @@ def _validate_units(substrate: Substrate, units: tuple[MacroUnit, ...]) -> None:
 def _validate_nested_apportionment(unit: MacroUnit) -> None:
     """Eq. 13: constituents' apportionments nest within their parent's."""
     parent = set(unit.background_apportionment)
+    apportioned: set[int] = set()
     for c in unit.constituents:
         if isinstance(c, MacroUnit):
+            # Micro constituents are disjoint by construction and the
+            # parent's apportionment is outside all its constituents.
+            if not apportioned.isdisjoint(c.background_apportionment):
+                raise ValueError(
+                    "sibling apportionments must be pairwise disjoint (Eq. 19)"
+                )
+            apportioned.update(c.background_apportionment)
             if not set(c.background_apportionment) <= parent:
                 raise ValueError(
                     "a constituent's background apportionment must be a "

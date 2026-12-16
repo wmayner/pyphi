@@ -665,9 +665,9 @@ def intrinsic_information_upper_bound(
 # Sum of distinction phi
 ##############################################################################
 
-_CONJECTURE_NOTE = (
-    "conjectured: proven for reflexive selectivity-1 systems; "
-    "generality is an open question in the paper"
+_CONSTRUCTION_NOTE = (
+    "High-selectivity construction evaluated order by order. Its raw "
+    "integration need not be maximal. Binary systems can exceed this profile."
 )
 
 
@@ -678,15 +678,22 @@ def _log2_pi(n: int, k: int, a: int) -> float:
     mechanism part connected to a purview unit has size a and contains
     that unit (S3 Appendix, Sec 3).
     """
-    numerator = sum(math.comb(n - a, b) for b in range(k - a, n - a + 1))
-    return math.log2(numerator) - (n - a)
+    trials = n - a
+    need = k - a
+    if 2 * need <= trials + 1:
+        # The omitted lower tail is at most half. Subtracting almost
+        # equal logarithms can turn the loss into an apparent zero.
+        omitted = sum(math.comb(trials, b) for b in range(need))
+        return math.log1p(-omitted / (1 << trials)) / math.log(2)
+    numerator = sum(math.comb(trials, b) for b in range(need, trials + 1))
+    return math.log2(numerator) - trials
 
 
 def _log2_pi_bar(n: int, k: int, a: int) -> float:
     """log2 of pi-bar(a): as :func:`_log2_pi`, but the connected part does
     not contain the purview unit. Covers a = 0 (fully severed unit)."""
-    numerator = sum(math.comb(n - a - 1, b - 1) for b in range(k - a, n - a + 1))
-    return math.log2(numerator) - (n - a)
+    # The noised self input must be OFF. It supplies one of the k OFF bits.
+    return _log2_pi(n - 1, k - 1, a) - 1.0
 
 
 def _phi_e_star(n: int, k: int) -> float:
@@ -698,8 +705,8 @@ def _phi_e_star(n: int, k: int) -> float:
     keep self-connections intact, and the cut severing one mechanism unit
     from all purview units (the only candidate for k = 1). Candidates are
     compared by value normalized by the number of connections severed;
-    the returned phi is unnormalized. For k = n only the complete
-    partition exists and phi equals n ** 2.
+    the returned phi is unnormalized. For k = n every normalized score
+    is one. The complete partition attains the largest raw value, n ** 2.
     """
     if k == n:
         return float(n * n)
@@ -709,7 +716,7 @@ def _phi_e_star(n: int, k: int) -> float:
         candidates.append((value, 2 * j * (k - j)))
     value = -(_log2_pi_bar(n, k, k - 1) + (k - 1) * _log2_pi(n, k, k - 1))
     candidates.append((value, k))
-    return min(candidates, key=lambda c: (c[0] / c[1], c[0]))[0]
+    return min(candidates, key=lambda c: (c[0] / c[1], -c[0]))[0]
 
 
 def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
@@ -730,8 +737,8 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
             exactly one mechanism with matching sizes; equals
             (n (n+1) / 4) 2**n.
         ``"III"``
-            Sec 2.1.3 (conjectured): the numerical bound from the
-            high-selectivity reflexive construction,
+            Sec 2.1.3 evaluates the high-selectivity reflexive construction
+            as a scenario. Its numerical profile is
             sum over K of C(n, K) phi*_e(K).
 
     Raises
@@ -762,7 +769,7 @@ def sum_phi_distinctions_upper_bound(n: int, bound: str = "I") -> UpperBound:
         return UpperBound(
             value=sum(math.comb(n, k) * _phi_e_star(n, k) for k in range(1, n + 1)),
             certified=False,
-            assumptions=(*_CORE_ASSUMPTIONS, _CONJECTURE_NOTE),
+            assumptions=(*_CORE_ASSUMPTIONS, _CONSTRUCTION_NOTE),
             citation="Sec 2.1.3",
         )
     raise ValueError(f"unknown bound id {bound!r}; expected 'I', 'II', or 'III'")
@@ -837,7 +844,7 @@ def _relation_profile(
         groups = [(phi_star[k] / k, math.comb(n, k)) for k in range(1, n + 1)]
         self_term = sum(math.comb(n, k) * phi_star[k] for k in range(1, n + 1))
         extra = (
-            _CONJECTURE_NOTE,
+            _CONSTRUCTION_NOTE,
             "Bound III extremal purview profile (high-selectivity construction)",
         )
     else:
@@ -1099,9 +1106,9 @@ def _candidate_partitions(n: int, k: int):
     """Yield the k // 2 + 1 candidate MIPs for a size-k mechanism over
     itself in the size-n high-selectivity construction (S3 Appendix, Sec 3).
 
-    For k < n: the non-self-cutting bipartitions with part sizes
+    For k < n use the self-preserving bipartitions with part sizes
     (j, k - j), then the cut severing mechanism unit 0 from all purview
-    units. For k = n: only the complete partition.
+    units. For k = n the complete partition suffices by raw refinement.
     """
     mechanism = tuple(range(k))
     if k == n:

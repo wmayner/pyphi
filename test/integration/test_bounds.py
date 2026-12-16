@@ -283,7 +283,7 @@ class TestSumPhiDistinctions:
     def test_bound_iii_certificate(self):
         bound = bounds.sum_phi_distinctions_upper_bound(4, bound="III")
         assert not bound.certified
-        assert any("conjecture" in a for a in bound.assumptions)
+        assert any("can exceed this profile" in a for a in bound.assumptions)
         assert bound.citation == "Sec 2.1.3"
 
     @pytest.mark.parametrize("n", range(2, 9))
@@ -815,11 +815,9 @@ class TestMeasuredBoundProperty:
 
 
 class TestConjectureProbes:
-    """Non-gating probes of the conditional/conjectured bounds.
+    """Record when sampled systems exceed the conditional profiles.
 
-    A genuine violation of Bound III on a real system would be a finding
-    about the conjecture (its generality is an open question in the
-    paper), not a test bug: report it, do not fail.
+    Neither scenario is used for pruning. Report deviations for analysis.
     """
 
     @staticmethod

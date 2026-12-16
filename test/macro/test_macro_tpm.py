@@ -8,7 +8,7 @@ from pyphi import exceptions
 from pyphi.convert import state_by_node2state_by_state
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.macro.tpm import _background_weights_cause
-from pyphi.macro.tpm import _discounted_on_probabilities
+from pyphi.macro.tpm import _discounted_probabilities
 from pyphi.macro.tpm import _full_transition_matrix
 from pyphi.macro.tpm import _unit_final_state_proportions
 from pyphi.macro.tpm import macro_tpms
@@ -113,7 +113,7 @@ class TestDiscounting:
             MacroUnit((2, 3), 1, coarse_grain(2, on_counts={2})),
         )
         original = _flat_on_probabilities(substrate)
-        discounted = _discounted_on_probabilities(substrate.factored_tpm, units, 0)
+        discounted = _discounted_probabilities(substrate.factored_tpm, units, 0)
         # Eq 27: units 0 and 1 keep all connections
         assert np.array_equal(discounted[:, 0], original[:, 0])
         assert np.array_equal(discounted[:, 1], original[:, 1])
@@ -125,7 +125,7 @@ class TestDiscounting:
             MacroUnit((2, 3), 1, coarse_grain(2, on_counts={2})),
         )
         original = _flat_on_probabilities(substrate)
-        discounted = _discounted_on_probabilities(substrate.factored_tpm, units, 0)
+        discounted = _discounted_probabilities(substrate.factored_tpm, units, 0)
         # Eq 28: units 2 and 3 become the uniform-average marginal
         for i in (2, 3):
             assert np.allclose(discounted[:, i], original[:, i].mean())
@@ -134,7 +134,7 @@ class TestDiscounting:
         substrate = _asymmetric_substrate()
         units = (MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2})),)
         original = _flat_on_probabilities(substrate)
-        discounted = _discounted_on_probabilities(substrate.factored_tpm, units, 0)
+        discounted = _discounted_probabilities(substrate.factored_tpm, units, 0)
         for i in (2, 3):
             assert np.allclose(discounted[:, i], original[:, i].mean())
 
@@ -153,7 +153,7 @@ class TestDiscounting:
                 background_apportionment=(2,),
             ),
         )
-        discounted = _discounted_on_probabilities(substrate.factored_tpm, units, 0)
+        discounted = _discounted_probabilities(substrate.factored_tpm, units, 0)
         n = 4
         idx = np.arange(2**n)
         s0 = (idx >> 0) & 1
@@ -167,7 +167,7 @@ class TestDiscounting:
     def test_little_endian_row_order_pinned(self):
         substrate = _asymmetric_substrate()
         units = (MacroUnit((0, 1, 2, 3), 1, coarse_grain(4, on_counts={4})),)
-        discounted = _discounted_on_probabilities(substrate.factored_tpm, units, 0)
+        discounted = _discounted_probabilities(substrate.factored_tpm, units, 0)
         # row index 1 = state (1,0,0,0): unit 1's rule = 0.2 + 0.7*s[0]
         assert discounted[1, 1] == pytest.approx(0.9)
         # row index 2 = state (0,1,0,0): unit 0's rule = 0.1 + 0.5*s[1]
@@ -178,13 +178,13 @@ class TestTransitionMatrix:
     def test_rows_stochastic(self):
         substrate = _asymmetric_substrate()
         on = _flat_on_probabilities(substrate)
-        P = _full_transition_matrix(on)
+        P = _full_transition_matrix(on, 1.0 - on)
         assert np.allclose(P.sum(axis=1), 1.0)
 
     def test_hand_checked_entry(self):
         substrate = _asymmetric_substrate()
         on = _flat_on_probabilities(substrate)
-        P = _full_transition_matrix(on)
+        P = _full_transition_matrix(on, 1.0 - on)
         # From state (1,0,0,0) (row 1) to state (1,1,0,0) (column 3):
         # at s = (1,0,0,0): pA = 0.1, pB = 0.9, pC = 0.05, pD = 0.9
         # p = pA * pB * (1 - pC) * (1 - pD)
@@ -441,10 +441,10 @@ class TestSparseFactors:
         f2[0, 0, 1] = [0, 1]
         return [f0, f1, f2]
 
-    def test_discounted_on_probabilities_full_universe_shape(self):
+    def test_discounted_probabilities_full_universe_shape(self):
         factored = FactoredTPM(factors=self._sparse_factors())
         unit = MacroUnit((0, 1), 1, coarse_grain(2, (1, 2)))
-        on_probs = _discounted_on_probabilities(factored, (unit,), 0)
+        on_probs = _discounted_probabilities(factored, (unit,), 0)
         assert on_probs.shape == (8, 3)
 
     @pytest.mark.parametrize(

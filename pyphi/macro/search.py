@@ -589,10 +589,15 @@ def _decompositions(footprint, pool, *, allow_singleton: bool):
     """Sets of pool units with disjoint footprints whose union is
     ``footprint``, all sharing one micro grain."""
     remaining_all = set(footprint)
-    candidates = [unit for unit in pool if set(unit.micro_constituents) <= remaining_all]
+    candidates = [
+        unit
+        for unit in pool
+        if set(unit.micro_constituents) <= remaining_all
+        and remaining_all.isdisjoint(unit.background_apportionment)
+    ]
     out: list[tuple[MacroUnit, ...]] = []
 
-    def extend(partial, remaining):
+    def extend(partial, remaining, apportioned):
         if not remaining:
             if len(partial) == 1 and not allow_singleton:
                 return
@@ -602,10 +607,18 @@ def _decompositions(footprint, pool, *, allow_singleton: bool):
         first = min(remaining)
         for unit in candidates:
             fp = set(unit.micro_constituents)
-            if first in fp and fp <= remaining:
-                extend((*partial, unit), remaining - fp)
+            if (
+                first in fp
+                and fp <= remaining
+                and apportioned.isdisjoint(unit.background_apportionment)
+            ):
+                extend(
+                    (*partial, unit),
+                    remaining - fp,
+                    apportioned.union(unit.background_apportionment),
+                )
 
-    extend((), remaining_all)
+    extend((), remaining_all, set())
     return out
 
 
