@@ -675,6 +675,18 @@ def _score_rows(
     )
 
 
+def _may_stop_at_complete_cut(values: MechanismFactors, tolerance: float) -> bool:
+    """Screen for a possible early stop before scoring the complete cut.
+
+    For p >= q, log2(p / q) >= 1 - q / p. Allow a factor of two in
+    this lower bound. The ordinary score still decides whether to stop,
+    and skipping the probe simply sends the pair to the full search.
+    """
+    p = float(values.probability)
+    q = math.prod(values.factors[:, 0].tolist())
+    return float(values.selectivity) * (p - q) <= 2 * tolerance * p
+
+
 def _searched(
     values: MechanismFactors,
     direction: Direction,
@@ -697,6 +709,16 @@ def _searched(
     ):
         return None
     tolerance = 10.0 ** -int(config.numerics.precision)
+    if shortcircuit and _may_stop_at_complete_cut(values, tolerance):
+        # The complete cut comes first. If it stops the sweep, even a
+        # tie among all partitions requires only this row.
+        shared = np.zeros((1, values.n_targets), dtype=np.int64)
+        first = values.signed_phi(shared)
+        if first is None:
+            return None
+        if _kernels.first_reducible(np.maximum(first, 0.0)) is not None:
+            whole = ((tuple(range(n_mechanism)), ()), ((), tuple(range(n_purview))))
+            return shared, first, lambda _: whole, n_mechanism == 1, lambda: (), None
     if _few_targets_mip.supports(direction, values.n_sources, values.n_targets):
         subset = _few_targets_mip.candidates(values, direction, tolerance)
         if subset is None:
@@ -715,6 +737,14 @@ def _searched(
         pad = max((10.0 + k_max) * tolerance, 1e-9) * max(1.0, abs(phi_cutoff))
         if phi_cutoff > pad:
             cutoff_ratio = (phi_cutoff - pad) / k_max
+    return _score_separable(search, shortcircuit, cutoff_ratio)
+
+
+def _score_separable(
+    search: _separable_mip.Search, shortcircuit: bool, cutoff_ratio: float | None
+) -> _Found | None:
+    """Score a separable search, deferring the runner-up probe if needed."""
+    values = search.values
     candidates = search.candidates(shortcircuit=shortcircuit, cutoff_ratio=cutoff_ratio)
     if candidates is None:
         return None

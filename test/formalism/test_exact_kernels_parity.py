@@ -743,6 +743,27 @@ def test_asymmetric_exact_search_preserves_winner_and_margin(
     assert winner.phi == mip.phi
 
 
+@pytest.mark.parametrize("targets", [2, 4])
+def test_shortcircuit_at_complete_cut_needs_no_search(targets, monkeypatch):
+    def unexpected_search(*args, **kwargs):
+        pytest.fail("The complete cut already stops the sweep")
+
+    # All rows tie. The first is the same in both search methods.
+    factors = np.full((targets, 1 << 10), 0.5)
+    probability = 0.5**targets
+    values = _kernels.MechanismFactors(factors, probability, probability, None)
+    monkeypatch.setattr(_few_targets_mip, "candidates", unexpected_search)
+    monkeypatch.setattr(_separable_mip, "_set_partitions", unexpected_search)
+    with IIT_4_CONFIG:
+        result = _mechanism_mip._searched(values, Direction.EFFECT, 10, targets, True)
+    assert result is not None
+    shared, signed, partition, complete, _, _ = result
+    np.testing.assert_array_equal(shared, np.zeros((1, targets), dtype=int))
+    np.testing.assert_array_equal(signed, [0.0])
+    assert partition(0) == ((tuple(range(10)), ()), ((), tuple(range(targets))))
+    assert not complete
+
+
 def test_single_cause_receiver_can_only_take_the_complete_cut():
     # OFF probabilities 3/4, 1/2, 1/2, 1/4. Both singleton blocks
     # beat the empty slot, but neither splits the mechanism.
