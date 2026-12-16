@@ -313,13 +313,13 @@ single core (732 MB RSS).
 
 **The cause–effect structure** is now the main frontier bottleneck: combining
 2-block Dinkelbach warm-starts with exact runner-up cutoff pruning and
-certified candidate filtering, full-union per-mechanism effect marginalization,
-single-pass cause preparation with column-0 deferred factor tables, cached
-binary normalizers, deferred partition/margin materialization, and direct
-atom-level congruence scoring brings the eight-unit ring CES down to 19 s
-and the nine-unit ring CES (373 distinctions, $2.7 \times 10^{63}$ relations)
-to 64 s on one core. Under the default `ANALYTICAL` setting, closed forms
-give the relation count and summed φ without enumerating the relations.
+certified candidate filtering, shared per-mechanism effect factors in direct
+arithmetic order, single-pass cause preparation with column-0 deferred factor
+tables, cached binary normalizers, deferred partition/margin materialization,
+and direct atom-level congruence scoring brings the eight-unit ring CES down to
+19 s and the nine-unit ring CES (373 distinctions, $2.7 \times 10^{63}$
+relations) to 64 s on one core. Under the default `ANALYTICAL` setting, closed
+forms give the relation count and summed φ without enumerating the relations.
 
 Ring symmetry gives many distinctions several equally good specified
 states. Choosing among these readings can change which relations exist.

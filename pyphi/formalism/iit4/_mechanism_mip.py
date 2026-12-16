@@ -60,6 +60,7 @@ from pyphi.models.partitions import Part
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import partition_types
 
+from . import _effect_purviews
 from . import _kernels
 from . import _separable_mip
 from . import _upper_bound_mip
@@ -463,9 +464,9 @@ def _select_pending(
                     values, direction, *sizes, shortcircuit, phi_cutoff=phi_cutoff
                 )
             except _separable_mip.TooManyPartitions:
-                # A deferred effect may be a marginal of a larger purview.
-                # Preserve its ordinary fallback, which specifies the state
-                # and computes selectivity afresh. That direct call can replay.
+                # On a deferred search preserve the ordinary fallback through
+                # direct state specification. The direct call below can replay
+                # the scalar sweep.
                 if (
                     direct
                     and not _may_tabulate(*sizes)
@@ -992,11 +993,6 @@ def _verified_rival_phi(
     return float(ria.phi)
 
 
-_MAX_UNION_EFFECT_STATES = 4096
-"""Maximum joint state count for computing one full-union effect repertoire
-per mechanism and marginalizing it across candidate purviews."""
-
-
 def _total_cut_phi_upper_bound(
     selectivity: float,
     probability: float,
@@ -1043,36 +1039,6 @@ class _PreparedPurview:
     states: tuple[_PreparedState, ...] | None = None
 
 
-def _full_union_effect_repertoires(
-    system: Any,
-    mechanism: tuple[int, ...],
-    purviews: Sequence[tuple[int, ...]],
-    all_sizes: tuple[int, ...],
-    *,
-    compact: bool = False,
-) -> tuple[tuple[int, ...], Any, Any] | None:
-    """Build union effect and unconstrained repertoires when smaller than purviews."""
-    if len(purviews) < 2:
-        return None
-    union_z = tuple(sorted({u for p in purviews for u in p}))
-    union_states = math.prod(all_sizes[u] for u in union_z)
-    mech_states = math.prod(all_sizes[m] for m in mechanism)
-    if union_states > _MAX_UNION_EFFECT_STATES or mech_states > _MAX_UNION_EFFECT_STATES:
-        return None
-    total_purview_states = sum(math.prod(all_sizes[u] for u in p) for p in purviews)
-    if union_states > total_purview_states:
-        return None
-    if compact:
-        full_eff = ra.compact_effect_repertoire(system, mechanism, union_z)
-        full_ue = ra.compact_unconstrained_forward_effect_repertoire(
-            system, mechanism, union_z
-        )
-    else:
-        full_eff = ra.effect_repertoire(system, mechanism, union_z)
-        full_ue = ra.unconstrained_forward_effect_repertoire(system, mechanism, union_z)
-    return union_z, full_eff, full_ue
-
-
 def _purview_repertoires_and_states(
     system: Any,
     direction: Direction,
@@ -1081,7 +1047,7 @@ def _purview_repertoires_and_states(
     *,
     composite: CompositeMeasure | None,
     specification_measure: Any,
-    union_effect: tuple[tuple[int, ...], Any, Any] | None,
+    effect_pair: _effect_purviews.EffectPair | None,
     use_compact: bool,
 ) -> tuple[Any, Any, Any | None]:
     """Return ``(rep, fwd, spec_states)`` for one candidate purview.
@@ -1092,24 +1058,8 @@ def _purview_repertoires_and_states(
     fwd: Any = None
     ue: Any = None
     if composite is not None and direction == Direction.EFFECT:
-        if union_effect is not None:
-            union_z, full_eff, full_ue = union_effect
-            if use_compact:
-                excl = tuple(i for i, u in enumerate(union_z) if u not in purview)
-                rep = ra._freeze(full_eff.sum(axis=excl)) if excl else full_eff
-                ue = ra._freeze(full_ue.sum(axis=excl)) if excl else full_ue
-            else:
-                excl = tuple(u for u in union_z if u not in purview)
-                rep = (
-                    ra._freeze(full_eff.sum(axis=excl, keepdims=True))
-                    if excl
-                    else full_eff
-                )
-                ue = (
-                    ra._freeze(full_ue.sum(axis=excl, keepdims=True))
-                    if excl
-                    else full_ue
-                )
+        if effect_pair is not None:
+            rep, ue = effect_pair(purview)
         elif use_compact:
             rep = ra.compact_effect_repertoire(system, mechanism, purview)
             ue = ra.compact_unconstrained_forward_effect_repertoire(
@@ -1201,14 +1151,17 @@ def _prepare_purviews(
         applicable_flags = [False] * len(purviews)
     has_applicable = any(applicable_flags)
     use_compact = len(all_sizes) > ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
-    union_effect: tuple[tuple[int, ...], Any, Any] | None = None
-    if direction == Direction.EFFECT and composite is not None and has_applicable:
+    effect_pair = None
+    if (
+        direction == Direction.EFFECT
+        and composite is not None
+        and not use_compact
+        and sum(applicable_flags) > 1
+    ):
         applicable_purviews = [
             p for p, ok in zip(purviews, applicable_flags, strict=True) if ok
         ]
-        union_effect = _full_union_effect_repertoires(
-            system, mechanism, applicable_purviews, all_sizes, compact=use_compact
-        )
+        effect_pair = _effect_purviews.by_purview(system, mechanism, applicable_purviews)
 
     cause_p_total = (
         math.prod(tables.unconstrained_cause(m) for m in mechanism)
@@ -1241,7 +1194,7 @@ def _prepare_purviews(
             purview,
             composite=composite,
             specification_measure=specification_measure,
-            union_effect=union_effect,
+            effect_pair=effect_pair,
             use_compact=use_compact,
         )
         if spec_states is None:

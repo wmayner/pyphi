@@ -30,6 +30,7 @@ from pyphi.conf import presets
 from pyphi.cost import partition_sweep_count
 from pyphi.direction import Direction
 from pyphi.formalism import iit4
+from pyphi.formalism.iit4 import _effect_purviews
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _mechanism_mip
 from pyphi.formalism.iit4 import _mechanism_sweep
@@ -1726,35 +1727,155 @@ def test_separable_search_cutoff_is_sound(name):
 
 
 @pytest.mark.parametrize("name", ["binary4", "mixed_233", "binary_with_background"])
-def test_full_union_effect_marginalization_matches_direct(name):
-    """Marginalizing union effect repertoires matches direct per-purview calls."""
+def test_shared_effect_factors_match_direct_repertoires(name):
+    """State selection needs both repertoires in direct arithmetic order."""
     from pyphi.core import repertoire_algebra as ra
 
     system = build(name)
-    all_sizes = _kernels.factor_tables(system).alphabet_sizes
     all_purviews = tuple(powerset(system.node_indices, nonempty=True))
-    for mechanism in powerset(system.node_indices, nonempty=True):
-        union = _mechanism_mip._full_union_effect_repertoires(
-            system, mechanism, all_purviews, all_sizes
-        )
-        assert union is not None
-        union_z, full_eff, full_ue = union
+    for mechanism in all_purviews:
+        pair = _effect_purviews.by_purview(system, mechanism, all_purviews)
         for purview in all_purviews:
-            excl = tuple(u for u in union_z if u not in purview)
-            eff = full_eff.sum(axis=excl, keepdims=True) if excl else full_eff
-            ue = full_ue.sum(axis=excl, keepdims=True) if excl else full_ue
-            np.testing.assert_allclose(
-                eff,
-                ra.effect_repertoire(system, mechanism, purview),
-                rtol=0.0,
-                atol=1e-14,
+            rep, ue = pair(purview)
+            assert not rep.flags.writeable and not ue.flags.writeable
+            np.testing.assert_array_equal(
+                rep, ra.effect_repertoire(system, mechanism, purview)
             )
-            np.testing.assert_allclose(
+            np.testing.assert_array_equal(
                 ue,
                 ra.unconstrained_forward_effect_repertoire(system, mechanism, purview),
-                rtol=0.0,
-                atol=1e-14,
             )
+
+
+def _three_targets(*, partial):
+    # Input 0 feeds every target. Inputs 1 and 2 are private unless 1 also
+    # feeds target 2, in which case the shared inputs depend on the purview.
+    cm = np.array([[1, 1, 1], [1, 0, int(partial)], [0, 1, 0]])
+    x = (np.arange(8)[:, None] >> np.arange(3)) & 1
+    return System(Substrate(0.1 + (x @ cm) * 0.2, cm=cm), (1, 0, 1))
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_effect_factor_scope_and_budget(monkeypatch, partial):
+    from pyphi.core import repertoire_algebra as ra
+
+    units = (0, 1, 2)
+    purviews = tuple(powerset(units, nonempty=True))
+    system = _three_targets(partial=partial)
+    # The padded table has 2 × 3³ entries. Binary alignment uses 2⁶.
+    cap = 64 if partial else 54
+    padded = Spy(monkeypatch, _effect_purviews, "_padded")
+    aligned = Spy(monkeypatch, _effect_purviews, "_aligned_binary")
+    factors = Spy(monkeypatch, ra, "_marginalized_effect_factor")
+    monkeypatch.setattr(_effect_purviews, "_MAX_PRODUCT_ENTRIES", cap - 1)
+    fallback = _effect_purviews.by_purview(system, units, purviews)
+    assert padded.declined == aligned.declined == 1
+    assert not factors.calls
+
+    monkeypatch.setattr(_effect_purviews, "_MAX_PRODUCT_ENTRIES", cap)
+    pair = _effect_purviews.by_purview(system, units, purviews)
+    assert padded.calls == 2 and padded.declined == 1 + int(partial)
+    assert aligned.calls == 1 + int(partial) and aligned.declined == 1
+    for p in purviews:
+        rep, ue = pair(p)
+        ref, uref = fallback(p)
+        np.testing.assert_array_equal(rep, ref)
+        np.testing.assert_array_equal(ue, uref)
+        np.testing.assert_array_equal(
+            ue, ra.unconstrained_forward_effect_repertoire(system, units, p)
+        )
+
+
+@pytest.mark.parametrize("size", [63, 64])
+def test_effect_tie_at_compact_boundary(size):
+    # One shared parent and two targets. The compact and full-rank paths
+    # must both keep the unique second singleton at precision 13.
+    probabilities = (0.49994, 0.4999400000001)
+    factors = [np.array([[1 - p, p], [1.0, 0.0]]) for p in probabilities]
+    factors.extend(np.array([0.5, 0.5]) for _ in range(size - 2))
+    sub = Substrate.from_factors(factors, parents=[(0,), (0,)] + [()] * (size - 2))
+    with IIT_4_CONFIG, config.override(precision=13, parallel=False):
+        system = System(sub, (0,) * size, subset=(0, 1))
+        effect = system.mie((0,), purviews=[(0,), (1,)])
+    assert tuple(t.purview for t in effect.purview_ties) == ((1,),)
+    assert effect.selectivity == probabilities[1]
+    assert effect.purview_margin == probabilities[1] - probabilities[0]
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+@pytest.mark.parametrize(
+    ("a", "b", "low", "precision", "expected", "big_phi"),
+    [
+        (0.4972, 0.49720000000199993, 0.0, 12, ((0,), (1,)), 1.0083243331593592),
+        (0.49988, 0.49988000000020005, 0.0, 13, ((1,),), 0.5004161179312404),
+        (0.42000000000000004, 0.420000000000203, 0.07, 13, None, None),
+    ],
+)
+def test_effect_purview_boundary_preserves_composition(
+    preset, a, b, low, precision, expected, big_phi
+):
+    # Summing out a second target can add or remove a purview tie.
+    # The effect of unit 0 then changes a self-relation.
+    from pyphi import analyze
+
+    sub = Substrate(np.array([[low, low], [a, b], [low, low], [0.5, 0.5]]))
+    state = (1, 1)
+
+    def run():
+        effect = System(sub, state).mie((0,))
+        result = analyze(sub, state)
+        return (
+            tuple(t.purview for t in effect.purview_ties),
+            effect.purview_margin,
+            tuple(
+                (d.mechanism, d.cause.purview, d.effect.purview)
+                for d in result.distinctions
+            ),
+            result.phi,
+            result.ces.sum_phi_relations,
+            result.big_phi,
+        )
+
+    with config.override(
+        **getattr(presets, preset),
+        precision=precision,
+        parallel=False,
+        relation_computation="ANALYTICAL",
+    ):
+        with _kernels.disabled():
+            ref = run()
+        actual = run()
+    assert len(ref[2]) == 3
+    # The first two cases have exactly log2(2) for each singleton.
+    # In the third, the last bit of log2 can vary between platforms.
+    if expected is not None:
+        assert ref[0] == expected
+        assert ref[-1] == pytest.approx(big_phi, abs=1e-13, rel=0)
+    assert actual == ref
+
+
+@pytest.mark.parametrize("b", [0.10000000000010074, 0.10000000000010076])
+def test_unconstrained_effect_boundary_preserves_state_ties(b):
+    # Even with direct selectivity, marginalizing the unconstrained
+    # repertoire alone can reverse which states tie.
+    sub = Substrate(np.array([[0.1, b, 0.4], [0.01, 0.01, 0.4]] * 4))
+
+    def effect():
+        return System(sub, (0, 0, 0)).mie((0,), purviews=[(0, 1), (0, 2)])
+
+    with IIT_4_CONFIG, config.override(precision=13, parallel=False):
+        with _kernels.disabled():
+            ref = effect()
+        got = effect()
+    assert ref.purview == got.purview == (0, 1)
+    assert tuple(t.specified_state.state for t in got.state_ties) == tuple(
+        t.specified_state.state for t in ref.state_ties
+    )
+    assert got.phi == ref.phi
+    np.testing.assert_array_equal(
+        got.specified_state.unconstrained_repertoire,
+        ref.specified_state.unconstrained_repertoire,
+    )
 
 
 # ---- provenance is captured for the selected partitions only ----
