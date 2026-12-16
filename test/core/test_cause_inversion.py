@@ -6,10 +6,13 @@ import numpy as np
 import pytest
 
 from pyphi import exceptions
+from pyphi import validate
+from pyphi.core.tpm import _support
 from pyphi.core.tpm import marginalization
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.core.tpm.marginalization import CauseMarginals
 from pyphi.core.tpm.marginalization import _cause_marginal_factored
+from pyphi.macro.tpm import _background_weights_cause
 
 from .inversion_oracle import dense_cause_marginal_reference as _dense_factors
 
@@ -100,6 +103,155 @@ def test_unreachable_state_raises():
     factored = FactoredTPM(factors=factors)
     with pytest.raises(exceptions.StateUnreachableBackwardsError):
         _cause_marginal_factored(factored, state=(1, 1), node_indices=(0, 1))
+
+
+def _grid_parents(m=3):
+    # Each input occurs together with every other in a row-column union.
+    return [
+        tuple(j for j in range(m * m) if j // m == i // m or j % m == i % m)
+        for i in range(m * m)
+    ]
+
+
+@pytest.mark.parametrize("bit", [0, 1])
+def test_constant_predecessor_avoids_full_grid_contraction(monkeypatch, bit):
+    parents = _grid_parents()
+    on = (np.indices((2,) * 5).sum(axis=0) >= 3).astype(float)
+    tpm = FactoredTPM.from_factors(
+        [np.stack((1 - on, on), axis=-1)] * 9, parents=parents
+    )
+    state = (bit,) * 9
+    system = tuple(range(9))
+
+    def unexpected_pivot(*args, **kwargs):
+        pytest.fail("Boolean elimination should not be necessary")
+
+    monkeypatch.setattr(_support, "_eliminate", unexpected_pivot)
+    assert validate._state_in_image(tpm, state)
+    monkeypatch.setattr(marginalization, "_MAX_INTERMEDIATE_ELEMENTS", 256)
+    dense = _cause_marginal_factored(tpm, state, system)
+    tables, inputs = marginalization.cause_marginal_compact(tpm, state, system)
+    for i in system:
+        np.testing.assert_array_equal(dense.factor(i), tpm.factor(i))
+        np.testing.assert_array_equal(tables[i], tpm.compact_factor(i))
+        assert inputs[i] == parents[i]
+
+
+@pytest.mark.parametrize("majority", [False, True])
+def test_wide_grid_search(monkeypatch, majority):
+    # Each of 25 outputs has 512 input rows. The first union has 2**25.
+    parents = _grid_parents(5)
+    bits = np.indices((2,) * 9)
+    if majority:
+        tables = [np.eye(2)[(bits.sum(axis=0) >= 5).astype(int)]] * 25
+        # The strictly lower triangle produces this smaller triangle.
+        state = tuple(int(i // 5 - i % 5 >= 2) for i in range(25))
+    else:
+        # For input 0, one parity has 256 * 128**8 == 2**64 local
+        # choices. Machine-integer products would reject this witness.
+        tables = [np.eye(2)[bits[s.index(i)]] for i, s in enumerate(parents)]
+        state = (0, 1) * 12 + (0,)
+    tpm = FactoredTPM.from_factors(tables, parents=parents)
+    split = _support._split
+    visits = 0
+
+    def counted(rows, uses):
+        nonlocal visits
+        visits += 1
+        assert visits <= 2 * len(state), "excessive backtracking"
+        return split(rows, uses)
+
+    monkeypatch.setattr(_support, "_split", counted)
+    assert validate._state_in_image(tpm, state)
+    assert visits > 0
+
+
+@pytest.mark.parametrize("limit", [511, 512])
+def test_mixed_grid_predecessor_at_union_limit(monkeypatch, limit):
+    parents = _grid_parents()
+    # Unit 2 copies input 0, as does unit 0. All other units copy themselves.
+    bits = np.indices((2,) * 5)
+    tpm = FactoredTPM.from_factors(
+        [
+            np.eye(2)[bits[scope.index(0 if i == 2 else i)]]
+            for i, scope in enumerate(parents)
+        ],
+        parents=parents,
+    )
+    system = tuple(range(9))
+    state = (0, 1, 0) * 3
+    impossible = (0, 1, 1, *state[3:])
+    searches = 0
+    search = _support._search
+
+    def counted(factors):
+        nonlocal searches
+        searches += 1
+        return search(factors)
+
+    monkeypatch.setattr(_support, "_MAX_UNION_SIZE", limit)
+    monkeypatch.setattr(_support, "_search", counted)
+    monkeypatch.setattr(marginalization, "_MAX_INTERMEDIATE_ELEMENTS", 256)
+    assert validate._state_in_image(tpm, state)
+    assert not validate._state_in_image(tpm, impossible)
+    assert searches == (2 if limit < 512 else 0)
+    dense = _cause_marginal_factored(tpm, state, system)
+    tables, _ = marginalization.cause_marginal_compact(tpm, state, system)
+    for i in system:
+        np.testing.assert_array_equal(dense.factor(i), tpm.factor(i))
+        np.testing.assert_array_equal(tables[i], tpm.compact_factor(i))
+    np.testing.assert_array_equal(_background_weights_cause(tpm, system, state), [1.0])
+    for fn in (_cause_marginal_factored, marginalization.cause_marginal_compact):
+        with pytest.raises(exceptions.StateUnreachableBackwardsError):
+            fn(tpm, impossible, system)
+    with pytest.raises(exceptions.StateUnreachableBackwardsError):
+        _background_weights_cause(tpm, system, impossible)
+
+
+def test_constant_predecessor_must_be_shared():
+    # The two outputs require opposite states of the same input.
+    tpm = FactoredTPM.from_factors([np.eye(2)] * 2, parents=[(0,), (0,)])
+    state = (0, 1)
+    assert not validate._state_in_image(tpm, state)
+    for fn in (_cause_marginal_factored, marginalization.cause_marginal_compact):
+        with pytest.raises(exceptions.StateUnreachableBackwardsError):
+            fn(tpm, state, (0, 1))
+    with pytest.raises(exceptions.StateUnreachableBackwardsError):
+        _background_weights_cause(tpm, (0, 1), state)
+
+
+def test_mixed_predecessor_without_background_parents():
+    # The second unit sits outside the system but its observed output still
+    # participates in reachability. Only the mixed predecessor (0, 1) works.
+    tpm = FactoredTPM.from_factors([np.eye(2)] * 2, parents=[(0,), (1,)])
+    state = (0, 1)
+    assert validate._state_in_image(tpm, state)
+    dense = _cause_marginal_factored(tpm, state, (0,))
+    compact, inputs = marginalization.cause_marginal_compact(tpm, state, (0,))
+    np.testing.assert_array_equal(dense.factor(0), tpm.factor(0))
+    np.testing.assert_array_equal(compact[0], tpm.compact_factor(0))
+    assert inputs == {0: (0,)}
+
+
+@pytest.mark.parametrize("bit", [0, 1])
+def test_high_rank_macro_background_witness(monkeypatch, bit):
+    # A flat iterator can fail above 32 axes. The joint likelihood rounds
+    # to zero, but the input with every bit equal to bit is a witness.
+    n = 36
+    t = 2.0**-600
+    table = np.array([[t, 1.0], [0.0, 1.0]])
+    if bit:
+        table = table[::-1]
+    tpm = FactoredTPM.from_factors([table] * n, parents=[(i,) for i in range(n)])
+    state = (0,) * n
+
+    def no_dense_likelihood(*args, **kwargs):
+        pytest.fail("attempted to construct a dense likelihood")
+
+    with monkeypatch.context() as guard:
+        guard.setattr(np, "ones", no_dense_likelihood)
+        weights = _background_weights_cause(tpm, tuple(range(n)), state)
+    np.testing.assert_array_equal(weights, [1.0])
 
 
 def test_intractable_contraction_raises(monkeypatch):

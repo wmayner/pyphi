@@ -12,6 +12,7 @@ from numpy.typing import NDArray
 from pyphi import exceptions
 
 from . import _dyadic
+from ._support import require_predecessor
 from .base import TPM
 from .factored import FactoredTPM
 from .factored import sum_axes_pairwise
@@ -328,19 +329,16 @@ def _cause_marginal_factored(
     system = frozenset(node_indices)
     background_axes = tuple(k for k in range(n) if k not in system)
 
-    # Per-unit likelihood of the observed state given the past, full-ndim
-    # with size-1 non-parent axes: factor_j(s_t)[state_j].
-    slices = [factored.factor(j)[..., state[j]] for j in range(n)]
-
-    # Background axes some system factor actually depends on — the only
-    # axes on which the outputs can see the weight.
+    # An unused background contributes a scalar that cancels exactly.
+    # It still needs positive mass under the full observation.
     relevant = frozenset(
-        k
-        for i in node_indices
-        for k, dim in enumerate(factored.factor(i).shape[:-1])
-        if dim > 1 and k not in system
+        p for i in node_indices for p in factored.parents(i) if p not in system
     )
+    if not relevant:
+        require_predecessor(factored, state)
+        return CauseMarginals({i: factored.factor(i).copy() for i in node_indices})
 
+    slices = [factored.factor(j)[..., state[j]] for j in range(n)]
     try:
         with np.errstate(under="raise"):
             pr_bg = _sum_product(slices, keep_axes=relevant)
@@ -664,13 +662,19 @@ def cause_marginal_compact(
     alphabet = factored.alphabet_sizes
     system = frozenset(node_indices)
 
+    relevant = frozenset(
+        p for i in node_indices for p in factored.parents(i) if p not in system
+    )
+    if not relevant:
+        require_predecessor(factored, state)
+        return (
+            {i: factored.compact_factor(i) for i in node_indices},
+            {i: factored.parents(i) for i in node_indices},
+        )
     slices: list[tuple[NDArray[np.float64], tuple[int, ...]]] = [
         (factored.compact_factor(j)[..., state[j]], factored.parents(j))
         for j in range(n)
     ]
-    relevant = frozenset(
-        p for i in node_indices for p in factored.parents(i) if p not in system
-    )
     try:
         with np.errstate(under="raise"):
             pr_bg, bg_vars = _compact_sum_product(slices, relevant, alphabet)

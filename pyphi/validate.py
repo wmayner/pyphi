@@ -252,65 +252,10 @@ def transition_states(
 
 
 def _state_in_image(tpm: Any, state: Sequence[int]) -> bool:
-    """Whether some input gives every requested output positive probability.
+    """Whether some input gives every requested output positive probability."""
+    from .core.tpm._support import has_predecessor
 
-    Boolean variable elimination conjoins factors that share an input and
-    existentially quantifies that input with an OR reduction. Intermediate
-    arrays span only the participating inputs. The greedy minimum-degree
-    order bounds their size on sparsely coupled substrates.
-    """
-    factors = []
-    compact = getattr(tpm, "compact_factor", None)
-    parents = getattr(tpm, "parents", None)
-    if compact is None and not hasattr(tpm, "factor"):
-        # JointTPM has explicit unit and output-state axes.
-        joint = np.asarray(tpm)
-        return bool(np.all(joint[..., np.arange(len(state)), state] > 0, axis=-1).any())
-
-    for unit, outcome in enumerate(state):
-        if compact is not None:
-            scope = tuple(tpm.parents(unit))
-            support = compact(unit)[..., outcome] > 0
-        else:
-            values = tpm.factor(unit)[..., outcome]
-            scope = (
-                tuple(sorted(parents(unit)))
-                if parents is not None
-                else tuple(i for i, size in enumerate(values.shape) if size > 1)
-            )
-            indices = tuple(slice(None) if i in scope else 0 for i in range(values.ndim))
-            support = values[indices] > 0
-        if not support.any():
-            return False
-        if not support.all():
-            factors.append((scope, support))
-
-    while factors:
-        neighbors: dict[int, set[int]] = {}
-        for scope, _ in factors:
-            for var in scope:
-                neighbors.setdefault(var, set()).update(scope)
-        pivot = min(neighbors, key=lambda var: len(neighbors[var]))
-        union = sorted(neighbors[pivot])
-        rest = []
-        combined = np.array(True)
-        for scope, support in factors:
-            if pivot not in scope:
-                rest.append((scope, support))
-                continue
-            # Compact axes follow their parent order. Align them by input ID.
-            positions = [scope.index(v) for v in union if v in scope]
-            shape = tuple(
-                support.shape[scope.index(v)] if v in scope else 1 for v in union
-            )
-            combined = combined & support.transpose(positions).reshape(shape)
-        reduced = combined.any(axis=union.index(pivot))
-        if not reduced.any():
-            return False
-        if not reduced.all():
-            rest.append((tuple(v for v in union if v != pivot), reduced))
-        factors = rest
-    return True
+    return has_predecessor(tpm, state)
 
 
 def state_reachable(system: System) -> None:

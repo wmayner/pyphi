@@ -32,6 +32,7 @@ from pyphi import utils
 from pyphi import validate
 from pyphi.cache.content import ContentCache
 from pyphi.core.tpm import _dyadic
+from pyphi.core.tpm._support import require_predecessor
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.labels import _is_sequence
 from pyphi.macro.units import MacroUnit
@@ -419,13 +420,12 @@ def _background_weights_cause(
         ``(2**|W|,)`` over little-endian background states.
     """
     n = factored.n_nodes
-    factors = [_normalized_factor(factored, i)[..., earliest[i]] for i in range(n)]
     system_set = set(system_indices)
-    # Without a background the posterior is a point mass whenever any
-    # predecessor is possible. Try the all-zero input before constructing
-    # the joint likelihood. Check factors separately to avoid underflow.
-    if len(system_set) == n and all(f.flat[0] > 0 for f in factors):
+    # With no background, only the existence of a predecessor matters.
+    if len(system_set) == n:
+        require_predecessor(factored, earliest)
         return np.full(1, _BACKGROUND_SCALE if scaled else 1.0)
+    factors = [_normalized_factor(factored, i)[..., earliest[i]] for i in range(n)]
     likelihood = np.ones((2,) * n, dtype=np.float64)
     try:
         with np.errstate(under="raise"):
