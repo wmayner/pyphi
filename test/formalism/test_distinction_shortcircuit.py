@@ -228,9 +228,10 @@ def test_connectivity_shortcut_is_named_on_the_mice(sink_system):
     assert float(effect.phi) == 0.0
     assert effect.purview == ()
     assert tuple(effect.reasons) == (NullResultReason.CONNECTIVITY_REDUCIBLE,)
-    text = str(effect.explain())
-    assert "connectivity shortcut" in text
-    assert "NullResultReason" not in text
+    # The result card and its explanation both give the reason in plain words.
+    for text in (str(effect), str(effect.explain())):
+        assert "connectivity alone makes every purview reducible" in text
+        assert "NullResultReason" not in text
 
     # An explicit purview that connectivity rules out is the same shortcut.
     ruled_out = sink_system.find_mice(Direction.EFFECT, (2,), purviews=[(0,)])

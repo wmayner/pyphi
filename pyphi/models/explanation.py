@@ -79,7 +79,7 @@ _DESCRIPTIONS: dict[NullResultReason, str] = {
     ),
     NullResultReason.NO_PURVIEWS: "no candidate purview is available",
     NullResultReason.CONNECTIVITY_REDUCIBLE: (
-        "a connectivity shortcut showed every candidate purview is reducible"
+        "connectivity alone makes every purview reducible, so no purview was evaluated"
     ),
 }
 

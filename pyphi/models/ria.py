@@ -40,6 +40,7 @@ from pyphi.measures.distribution import DistanceResult
 from pyphi.models.explanation import Explanation
 from pyphi.models.explanation import Finding
 from pyphi.models.explanation import NullResultReason
+from pyphi.models.explanation import _display_value
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import _cut_grid
 from pyphi.models.partitions import concise_partition
@@ -589,19 +590,7 @@ class RepertoireIrreducibilityAnalysis(
         partition_str = concise_partition(self.partition) if self.partition else "empty"
         mip_rows = [Row("Partition", partition_str)]
         if self.reasons is not None:
-            mip_rows.append(
-                Row(
-                    "Reasons",
-                    ", ".join(
-                        (
-                            reason.description
-                            if hasattr(reason, "description")
-                            else str(reason)
-                        )
-                        for reason in self.reasons
-                    ),
-                )
-            )
+            mip_rows.append(Row("Reasons", ", ".join(map(_display_value, self.reasons))))
         if verbosity >= FULL:
             if self.partition_margin is not None:
                 mip_rows.append(Row("Selection margin", self.partition_margin))

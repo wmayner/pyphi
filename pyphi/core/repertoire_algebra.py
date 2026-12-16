@@ -2927,6 +2927,10 @@ def potential_purviews(
     and units share the immutable tuple of unrestricted candidates at each
     order cap. Explicit requests bypass this cache.
     """
+    # Apart from an empty mechanism and an explicit list with no valid
+    # purview, an empty result always comes from connectivity. The reason
+    # attached to a null MICE (``pyphi.formalism.queries._null_mice_reason``)
+    # depends on this, so a filter of any other kind must update it too.
     if purviews is not None:
         candidates = _utils.explicit_subsets(
             cs.node_indices, purviews, max_size=max_order
