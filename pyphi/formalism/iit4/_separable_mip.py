@@ -366,7 +366,9 @@ class Search:
         costs: NDArray[np.float64], masks: NDArray[np.intp]
     ) -> NDArray[np.float64]:
         """Gather one batch in (partition, target, choice) order."""
-        return np.ascontiguousarray(costs[:, masks].transpose(1, 0, 2))
+        # Gather all targets of a block together. Moving the choice axis last
+        # keeps the targets contiguous for the sum of the per-target minima.
+        return np.take(costs.T, masks.T, axis=0).transpose(1, 2, 0)
 
     def _row_bounds(
         self, costs: NDArray[np.float64], masks: NDArray[np.intp]
@@ -388,23 +390,21 @@ class Search:
         when each target's least term falls on the same block, the least sum
         over the other assignments moves one target to its second choice.
         """
-        if self.direction == Direction.EFFECT:
-            return reduced.min(axis=2).sum(axis=1)
-        choice = reduced.argmin(axis=2)
-        n_rows, n_targets, n_cols = reduced.shape
-        flat_idx = np.arange(n_rows * n_targets, dtype=np.intp) * n_cols + choice.ravel()
-        least = reduced.ravel()[flat_idx].reshape(n_rows, n_targets)
+        least = reduced.min(axis=2)
         total = least.sum(axis=1)
-        same_block = (choice == choice[:, :1]).all(axis=1) & (choice[:, 0] != 0)
-        if same_block.any():
-            bad = np.flatnonzero(same_block)
-            if n_cols == 3:
-                c = choice[bad, 0]
-                alt = np.minimum(reduced[bad, :, 0], reduced[bad, :, 3 - c])
-                total[bad] += (alt - least[bad]).min(axis=1)
-            else:
-                two_least = np.partition(reduced[bad], 1, axis=2)[:, :, :2]
-                total[bad] += (two_least[:, :, 1] - two_least[:, :, 0]).min(axis=1)
+        if self.direction == Direction.CAUSE:
+            # A common minimizer must also minimize the first target. If
+            # another slot ties it at any target, the extra cost is zero.
+            first = reduced[:, 0, :].argmin(axis=1)
+            rows = np.arange(len(first))
+            same = (reduced[rows, :, first] == least).all(axis=1)
+            bad = np.flatnonzero(same & (first != 0))
+            if bad.size:
+                # Gather into a copy with a contiguous row of targets per block.
+                alternatives = np.take(reduced.transpose(2, 0, 1), bad, axis=1)
+                alternatives[first[bad], np.arange(len(bad))] = np.inf
+                extra = alternatives.min(axis=0) - least[bad]
+                total[bad] += extra.min(axis=1)
         return total
 
     def _dinkelbach_step(
