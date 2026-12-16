@@ -457,6 +457,62 @@ def test_large_input_mean_preserves_the_selected_cause(preset, extra):
         assert search() == reference
 
 
+def _check_binary_cause(substrate, purviews, precision):
+    def search():
+        system = System(substrate, (1, 1, 1))
+        cause = system.mic((0, 1, 2), purviews=purviews)
+        return (
+            cause.purview,
+            cause.phi,
+            tuple(t.purview for t in cause.purview_ties),
+            cause.purview_margin,
+            tuple(t.specified_state.state for t in cause.state_ties),
+        )
+
+    with (
+        IIT_4_CONFIG,
+        config.override(
+            precision=precision,
+            parallel=False,
+            mip_search="EXACT",
+            state_tie_resolution="NORMALIZED_PHI",
+            purview_tie_resolution="PHI",
+        ),
+    ):
+        # Logarithm rounding can vary across platforms. Use the general
+        # search on this platform as the reference for the tie decision.
+        with _kernels.disabled():
+            reference = search()
+        assert reference[1] > 0
+        assert search() == reference
+
+
+def test_binary_state_tie_can_change_the_winning_purview():
+    # The two maximally informative histories of (0, 1) have the same
+    # intact likelihood. Their best cuts lose four and two links. A change
+    # of one bit in the cut probability can therefore halve the raw score
+    # selected under NORMALIZED_PHI, putting (2,) ahead of (0, 1).
+    off = [0.09346984627842397, 0.12471984627855837, 0.15591381553427008]
+    pair = np.array([[7 / 16, 5 / 16, 6 / 16], off, off, [5 / 16, 6 / 16, 7 / 16]])
+    gain = np.array([0.25, 0.5, 0.5])
+    substrate = Substrate(np.vstack([pair * (1 - gain), pair * (1 + gain)]))
+    _check_binary_cause(substrate, ((0, 1), (2,)), precision=13)
+
+
+@pytest.mark.parametrize(("count", "precision"), [(2, 17), (3, 13)])
+def test_binary_cause_rivals_are_compared_in_part_order(count, precision):
+    # The cut disconnects the first receiver. Grouping the last two
+    # factors reverses the ranking of (0,) and (1,). Adding (2,) turns
+    # the same comparison into a test of the winner's purview margin.
+    cells = np.tile([0.098, 0.146, 0.112], (8, 1))
+    gains = [[0.24, 0.5, 0.7], [0.24, 0.7, 0.5], [0.4, 0.6, 0.75]]
+    for i, gain in enumerate(gains):
+        sign = 2 * ((np.arange(8) >> i) & 1) - 1
+        cells *= 1 + sign[:, None] * gain
+    purviews = tuple((i,) for i in range(count))
+    _check_binary_cause(Substrate(cells), purviews, precision)
+
+
 def test_large_input_mean_preserves_the_nearest_partition(monkeypatch):
     # Summing the last input with or without the output axis can
     # reverse the order of the two closest rivals at precision 13.

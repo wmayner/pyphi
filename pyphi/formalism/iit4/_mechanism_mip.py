@@ -480,7 +480,7 @@ def _ordered_scorer(
     """
     probability = (
         values.probability
-        if direct
+        if direct or values.source_sizes is None
         else ra.checked_forward_probability(
             system, direction, mechanism, purview, specified_state
         )
@@ -531,6 +531,49 @@ def _ordered_scorer(
         return score(q)
 
     return evaluate
+
+
+def _partition_reader(
+    positional: Callable[[int], _separable_mip.PositionalPartition],
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    labels: Any,
+) -> Callable[[int], JointPartition]:
+    """Materialize each requested partition once, often none for a losing state."""
+    by_row: dict[int, JointPartition] = {}
+
+    def partition(row: int) -> JointPartition:
+        if row not in by_row:
+            by_row[row] = _materialize(positional(row), mechanism, purview, labels)
+        return by_row[row]
+
+    return partition
+
+
+def _regrouped_binary_score(
+    values: MechanismFactors,
+    direction: Direction,
+    masks: NDArray[np.integer],
+    partition: _separable_mip.PositionalPartition,
+) -> float | None:
+    """Rescore one binary cut only if grouping its factors changes the product."""
+    # Binary means and the intact product already agree with the general
+    # sweep. For a single row we need none of the multi-row scorer's caches.
+    factors = [float(values.factors[i, mask]) for i, mask in enumerate(masks)]
+    side = 0 if direction == Direction.CAUSE else 1
+    parts: list[float] = []
+    for part in partition:
+        p = 1.0
+        for i in part[side]:
+            p *= factors[i]
+        parts.append(p)
+    q = ra._probability_product(parts)
+    # An identical binary64 product gives the same score.
+    if q == math.prod(factors):
+        return None
+    return float(
+        generalized_intrinsic_difference(values.probability, q, values.selectivity)
+    )
 
 
 def _score_roundoff(n_targets: int, sizes: Sequence[int]) -> float:
@@ -660,9 +703,8 @@ def _select_pending(
         return None
     shared, signed_phi, positional, complete, beyond, inv_max_phi = found
 
-    @functools.cache
-    def partition(row: int) -> JointPartition:
-        return _materialize(positional(row), mechanism, purview, system.node_labels)
+    node_labels = system.node_labels
+    partition = _partition_reader(positional, mechanism, purview, node_labels)
 
     ties, signed_normalized = _select(
         values,
@@ -674,18 +716,28 @@ def _select_pending(
         roundoff=roundoff,
     )
     winner = int(ties[0])
-    if compare_states and values.source_sizes is not None:
-        # A normalized tie across states can change the raw score used to
-        # rank this purview. Compare states in the general sweep's order.
-        signed_phi[winner] = ordered_score(positional(winner))
-        row = slice(winner, winner + 1)
-        signed_normalized[row] = values.signed_normalized_phi(
-            signed_phi[row], shared[row]
+    # Even with just one specified state, regrouping three binary factors
+    # can change which purview wins or sets the margin. The complete cut
+    # has all targets in one part and needs no correction.
+    score = None
+    binary = values.source_sizes is None
+    if not direct and binary and review and any(shared[winner]):
+        score = _regrouped_binary_score(
+            values, direction, shared[winner], positional(winner)
         )
-    node_labels = system.node_labels
-
-    def winner_partition() -> JointPartition:
-        return partition(winner)
+    elif compare_states and not binary:
+        # Mixed purviews have a separate guard. Settle state ties before
+        # choosing the score to compare across purviews.
+        score = ordered_score(positional(winner))
+    if score is not None:
+        signed_phi[winner] = score
+        if inv_max_phi is not None:
+            signed_normalized[winner] = score * inv_max_phi[winner]
+        else:
+            row = slice(winner, winner + 1)
+            signed_normalized[row] = values.signed_normalized_phi(
+                signed_phi[row], shared[row]
+            )
 
     def build_selection() -> Selection | None:
         nearest: Iterable[JointPartition] = ()
@@ -711,7 +763,7 @@ def _select_pending(
     return _PendingSelection(
         signed_phi_0=float(signed_phi[winner]),
         signed_normalized_0=float(signed_normalized[winner]),
-        _winner_partition=winner_partition,
+        _winner_partition=lambda: partition(winner),
         _to_selection=build_selection,
     )
 
