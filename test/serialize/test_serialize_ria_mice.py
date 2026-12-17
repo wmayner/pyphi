@@ -1,9 +1,13 @@
 import json
+from pathlib import Path
 
 import numpy as np
 import pytest
 
+from pyphi import examples
 from pyphi import serialize
+from pyphi.conf import config
+from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.models.explanation import NullResultReason
 from pyphi.models.mice import MaximallyIrreducibleCause
@@ -11,8 +15,12 @@ from pyphi.models.mice import MaximallyIrreducibleEffect
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
 from pyphi.models.ria import RepertoireIrreducibilityAnalysis
+from pyphi.relabel import relabel_ria
+from test.conftest import IIT_3_CONFIG
+from test.conftest import IIT_4_CONFIG
 
 FORMATS = ["json", "msgpack"]
+DATA = Path(__file__).parents[1] / "data"
 
 
 def round_trip(obj, fmt):
@@ -66,6 +74,64 @@ def test_ria_preserves_state_tie_peers(fmt):
     assert restored == a
     peers = [t for t in restored._state_ties if t is not restored]
     assert len(peers) == 1
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_ria_overlapping_groups_keep_order_and_identity(fmt):
+    a, b, c, d = (make_ria() for _ in range(4))
+    a._state_ties = b._state_ties = c._state_ties = d._state_ties = (b, a)
+    a._partition_ties = c._partition_ties = (c, a)
+    b._partition_ties = d._partition_ties = (d, b)
+    restored = round_trip(a, fmt)
+    other, owner = restored.state_ties
+    assert owner is restored
+    assert other is not owner
+    assert other.state_ties is owner.state_ties
+    assert owner.partition_ties[1] is owner
+    assert other.partition_ties[1] is other
+    assert other.partition_ties[0] is not owner.partition_ties[0]
+    assert other.partition_ties[0].state_ties is owner.state_ties
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_xor_alternative_keeps_its_own_partitions_and_the_winning_purview(fmt):
+    with config.override(**presets.iit4_2026):
+        original = examples.xor_system().ces()[(0, 1)].cause
+    loaded = round_trip(original, fmt)
+    assert [t.specified_state.state for t in loaded.state_ties] == [(0, 0, 0), (1, 1, 1)]
+    for source, result in zip(original.state_ties, loaded.state_ties, strict=True):
+        assert result.num_purview_ties == 0
+        assert result.purview_ties[0] is loaded
+        assert result.ria.state_ties is loaded.ria.state_ties
+        assert len(result.ria.partition_ties) == 2
+        assert [p.partition for p in result.ria.partition_ties] == [
+            p.partition for p in source.ria.partition_ties
+        ]
+        for peer in result.ria.partition_ties:
+            assert peer.specified_state is result.specified_state
+            assert peer.state_ties is loaded.ria.state_ties
+        assert result.specified_state.ties is loaded.specified_state.ties
+    assert loaded.partition_ties[1].ria is loaded.ria.partition_ties[1]
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_wrappers_preserve_distinct_links_and_shared_rias(fmt):
+    a = MaximallyIrreducibleCause(make_ria())
+    b = MaximallyIrreducibleCause(a.ria)
+    c = MaximallyIrreducibleCause(make_ria())
+    c.purview_margin = 0.125
+    a._state_ties = (a, b)
+    a._partition_ties = (c, a)
+    c._purview_ties = b._purview_ties = (c,)
+    assert b._partition_ties is None
+    restored = round_trip(a, fmt)
+    assert b._partition_ties is None  # saving must not materialize lazy peers
+    peer = restored.state_ties[1]
+    assert peer is not restored and peer.ria is restored.ria
+    assert peer._partition_ties is None
+    assert peer.purview_ties[0] is restored.partition_ties[0]
+    assert peer.purview_ties[0].purview_margin == 0.125
+    assert restored.purview_ties is None
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
@@ -216,6 +282,35 @@ def test_mice_computed_no_ties_round_trip(fmt):
     restored = round_trip(obj, fmt)
     assert restored._purview_ties == (restored,)
     assert restored.num_purview_ties == 0
+    assert restored._state_ties is restored._partition_ties is None
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_mice_materialized_singletons_are_independent_of_ria_ties(fmt):
+    obj = MaximallyIrreducibleCause(make_ria())
+    obj.set_purview_ties((obj,))
+    # The wrapper has already materialized all three singleton groups.
+    # A later RIA tie must not be used to reconstruct any of them.
+    obj.ria.set_state_ties((obj.ria, make_ria()))
+    restored = round_trip(obj, fmt)
+    assert len(restored.ria.state_ties) == 2
+    for group in (
+        restored._state_ties,
+        restored._partition_ties,
+        restored._purview_ties,
+    ):
+        assert isinstance(group, tuple)
+        assert len(group) == 1 and group[0] is restored
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_mice_preserves_list_group_even_with_one_member(fmt):
+    obj = MaximallyIrreducibleCause(make_ria())
+    obj.set_purview_ties([obj])
+    assert isinstance(obj.purview_ties, list)
+    restored = round_trip(obj, fmt)
+    assert isinstance(restored.purview_ties, list)
+    assert restored.purview_ties[0] is restored
 
 
 def test_mice_loads_without_tie_field_as_not_computed():
@@ -280,3 +375,45 @@ def test_ria_normalized_phi_survives_cross_formalism_reload(fmt):
         restored = serialize.loads(blob, format=fmt)
     assert restored.normalized_phi == original
     assert restored.signed_normalized_phi == obj.signed_normalized_phi
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("reader", [IIT_3_CONFIG, IIT_4_CONFIG])
+def test_legacy_normalization_requires_a_stored_rule(fmt, reader):
+    # Both files omit normalized values. Only the full structure has the
+    # calculation's normalization rule, on the embedded system analysis.
+    with reader:
+        original = serialize.load(DATA / "relations/ces_xor.json")
+        full = serialize.load(DATA / "phi_structure/xor.json")
+        for distinctions in (original, round_trip(original, fmt)):
+            cause = distinctions[(0, 1)].cause
+            assert cause.signed_phi == 0.5
+            assert cause.normalized_phi is cause.signed_normalized_phi is None
+            assert relabel_ria(cause.ria, {0: 0, 1: 1, 2: 2}).normalized_phi is None
+        for structure in (full, round_trip(full, fmt)):
+            cause = structure[(0, 1)].cause
+            assert cause.signed_phi == 0.5
+            assert cause.normalized_phi == cause.signed_normalized_phi == 0.125
+
+
+def test_legacy_ria_uses_outer_config_when_only_the_structure_has_one():
+    doc = json.loads((DATA / "phi_structure/xor.json").read_bytes())
+    payload = doc["payload"]
+    payload["config"] = payload["sia"].pop("config")
+    with IIT_3_CONFIG:
+        ces = serialize.loads(json.dumps(doc).encode())
+        assert ces.sia.config is None
+        assert ces[(0, 1)].cause.normalized_phi == 0.125
+        assert ces.sia.cause.normalized_phi == pytest.approx(
+            ces.sia.cause.phi / ces.sia.cause.partition.num_connections_cut()
+        )
+
+
+def test_missing_legacy_normalization_cannot_be_supplied_by_a_config_default():
+    doc = json.loads((DATA / "phi_structure/xor.json").read_bytes())
+    settings = doc["payload"]["sia"]["config"]["formalism"]["iit"]
+    del settings["distinction_phi_normalization"]
+    with IIT_4_CONFIG:
+        ces = serialize.loads(json.dumps(doc).encode())
+        assert ces[(0, 1)].cause.normalized_phi is None
+        assert round_trip(ces, "json")[(0, 1)].cause.normalized_phi is None

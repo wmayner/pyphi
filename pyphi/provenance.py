@@ -15,7 +15,10 @@ import json
 import platform as _platform
 import re
 import subprocess
+from collections.abc import Callable
+from collections.abc import Iterator
 from collections.abc import Mapping
+from copy import deepcopy
 from dataclasses import asdict
 from dataclasses import dataclass
 from dataclasses import replace
@@ -24,11 +27,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import BinaryIO
 
 import numpy as np
 
+from pyphi._files import write_atomic
+
 if TYPE_CHECKING:
     import pandas as pd
+
+    from pyphi.conf.snapshot import ConfigSnapshot
 
 _PACKAGE_ROOT = Path(__file__).resolve().parent
 
@@ -93,6 +101,25 @@ def _git_info() -> tuple[str | None, bool | None]:
     return sha, bool(status.strip())
 
 
+class _EstimatorRecord(Mapping[str, Any]):
+    """A read-only snapshot whose JSON containers are detached on access."""
+
+    def __init__(self, values: Mapping[str, Any]):
+        self._values = deepcopy(dict(values))
+
+    def __getitem__(self, key: str) -> Any:
+        return deepcopy(self._values[key])
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._values)
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+    def __repr__(self) -> str:
+        return repr(self._values)
+
+
 @dataclass(frozen=True)
 class Provenance:
     """Immutable record of how, when, and by what code a result was computed."""
@@ -108,10 +135,16 @@ class Provenance:
     wall_time: float | None = None
     seed: int | None = None
     note: str | None = None
-    estimator: dict[str, Any] | None = None
+    estimator: Mapping[str, Any] | None = None
     """Structured record of how an estimated input was produced (data regime,
     estimator model, prior, sample counts). ``None`` for results computed from
-    an exactly specified substrate."""
+    an exactly specified substrate. The mapping is read-only. Nested
+    containers are returned as copies, so ``dict(record.estimator)`` gives
+    an independent dictionary for export."""
+
+    def __post_init__(self) -> None:
+        if self.estimator is not None:
+            object.__setattr__(self, "estimator", _EstimatorRecord(self.estimator))
 
     @classmethod
     def capture(
@@ -119,7 +152,7 @@ class Provenance:
         *,
         wall_time: float | None = None,
         seed: int | None = None,
-        estimator: dict[str, Any] | None = None,
+        estimator: Mapping[str, Any] | None = None,
     ) -> Provenance:
         """Capture the current environment into a :class:`Provenance`.
 
@@ -131,7 +164,7 @@ class Provenance:
         seed : int or None, optional
             The seed of the random number generator, supplied only by code
             paths that drew random numbers.
-        estimator : dict[str, Any] or None, optional
+        estimator : Mapping[str, Any] or None, optional
             How an estimated input was produced, supplied only by estimation
             entry points.
 
@@ -140,7 +173,7 @@ class Provenance:
         Provenance
             The pyphi version, source revision, current UTC time, and
             Python, numpy, scipy and platform identifiers, with the three
-            arguments stored as given. All three are ``None`` for a
+            arguments recorded by value. All three are ``None`` for a
             deterministic result constructed directly.
         """
         sha, dirty = _git_info()
@@ -246,11 +279,11 @@ def format_stem(
 
 
 def unique_path(directory: Path | str, stem: str, suffix: str) -> Path:
-    """Return a non-clobbering path: ``stem+suffix``, else ``stem_v2+suffix``, ...
+    """Suggest the first free filename in a versioned series.
 
-    Creates ``directory`` (with parents) if it does not exist. Never
-    returns a path that already exists, so earlier outputs are never
-    overwritten.
+    Creates ``directory`` (with parents) if it does not exist. The path is
+    a suggestion only. Concurrent callers can see the same free name.
+    The experiment writers check for collisions again at publication.
 
     Parameters
     ----------
@@ -272,10 +305,19 @@ def unique_path(directory: Path | str, stem: str, suffix: str) -> Path:
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"{stem}{suffix}"
     version = 2
-    while path.exists():
+    while path.exists(follow_symlinks=False):
         path = directory / f"{stem}_v{version}{suffix}"
         version += 1
     return path
+
+
+def _write_experiment(
+    directory: Path | str, stem: str, suffix: str, write: Callable[[BinaryIO], Any]
+) -> Path:
+    def choose() -> Path:
+        return unique_path(directory, stem, suffix)
+
+    return write_atomic(choose(), write, next_path=choose)
 
 
 def _json_default(obj: Any) -> Any:
@@ -286,6 +328,8 @@ def _json_default(obj: Any) -> Any:
         return obj.tolist()
     if isinstance(obj, Path):
         return str(obj)
+    if isinstance(obj, _EstimatorRecord):
+        return dict(obj)
     raise TypeError(f"Object of type {type(obj).__name__} is not JSON serializable")
 
 
@@ -353,16 +397,24 @@ def save_json(
     TypeError
         If ``data`` or ``params`` holds a value that cannot be written as
         JSON.
+    ValueError
+        If ``data`` or ``params`` contains a nonfinite number.
     """
     prov = _capture_metadata(params, seed, note)
-    path = unique_path(directory, format_stem(name, params, run_label), ".json")
     envelope = {
         "provenance": asdict(prov),
         "params": dict(params or {}),
         "data": data,
     }
-    path.write_text(json.dumps(envelope, indent=2, default=_json_default))
-    return path
+    payload = json.dumps(
+        envelope, indent=2, default=_json_default, allow_nan=False
+    ).encode()
+    return _write_experiment(
+        directory,
+        format_stem(name, params, run_label),
+        ".json",
+        lambda f: f.write(payload),
+    )
 
 
 def _metadata_json(
@@ -370,8 +422,8 @@ def _metadata_json(
 ) -> tuple[str, str]:
     """Serialize the provenance record and params as JSON strings."""
     return (
-        json.dumps(asdict(prov), default=_json_default),
-        json.dumps(dict(params or {}), default=_json_default),
+        json.dumps(asdict(prov), default=_json_default, allow_nan=False),
+        json.dumps(dict(params or {}), default=_json_default, allow_nan=False),
     )
 
 
@@ -387,7 +439,7 @@ def save_npz(
 ) -> Path:
     """Write ``arrays`` to a self-describing, non-clobbering ``.npz`` file.
 
-    The arrays are stored with :func:`numpy.savez_compressed`, plus two
+    The compressed archive holds the arrays without pickling, plus two
     reserved entries ``_provenance`` and ``_params`` holding JSON strings
     (read back with :func:`read_metadata`). Filename, versioning, and seed
     resolution follow :func:`save_json`.
@@ -419,23 +471,38 @@ def save_npz(
     Raises
     ------
     ValueError
-        If an array name begins with ``_``.
+        If an array requires pickling, a name begins with ``_`` or contains
+        a null byte, or ``params`` contains a nonfinite number.
     TypeError
         If ``params`` holds a value that cannot be written as JSON.
     """
+    from zipfile import ZIP_DEFLATED
+    from zipfile import ZipFile
+
     reserved = [key for key in arrays if key.startswith("_")]
     if reserved:
         raise ValueError(f"array names beginning with '_' are reserved: {reserved}")
+    if any("\0" in key for key in arrays):
+        raise ValueError("array names cannot contain a null byte")
     prov = _capture_metadata(params, seed, note)
     prov_json, params_json = _metadata_json(prov, params)
-    path = unique_path(directory, format_stem(name, params, run_label), ".npz")
     entries = {
         **arrays,
         "_provenance": np.array(prov_json),
         "_params": np.array(params_json),
     }
-    np.savez_compressed(path, allow_pickle=False, **entries)
-    return path
+
+    def write(stream: BinaryIO) -> None:
+        # NumPy 2.1 treats allow_pickle as an array name in savez_compressed.
+        # np.save honors it on every supported version and streams each .npy.
+        with ZipFile(stream, "w", compression=ZIP_DEFLATED) as archive:
+            for key, array in entries.items():
+                with archive.open(f"{key}.npy", "w", force_zip64=True) as entry:
+                    np.save(entry, array, allow_pickle=False)
+
+    return _write_experiment(
+        directory, format_stem(name, params, run_label), ".npz", write
+    )
 
 
 def save_dataframe(
@@ -485,6 +552,8 @@ def save_dataframe(
     ------
     MissingOptionalDependenciesError
         If ``pyarrow`` is not installed.
+    ValueError
+        If ``params`` contains a nonfinite number.
     TypeError
         If ``params`` holds a value that cannot be written as JSON.
     """
@@ -495,13 +564,16 @@ def save_dataframe(
 
     prov = _capture_metadata(params, seed, note)
     prov_json, params_json = _metadata_json(prov, params)
-    path = unique_path(directory, format_stem(name, params, run_label), ".parquet")
     table = pa.Table.from_pandas(df, preserve_index=True)
     metadata = dict(table.schema.metadata or {})
     metadata[b"pyphi_provenance"] = prov_json.encode()
     metadata[b"pyphi_params"] = params_json.encode()
-    pq.write_table(table.replace_schema_metadata(metadata), path)
-    return path
+    return _write_experiment(
+        directory,
+        format_stem(name, params, run_label),
+        ".parquet",
+        lambda f: pq.write_table(table.replace_schema_metadata(metadata), f),
+    )
 
 
 def read_metadata(path: Path | str) -> dict[str, Any]:
@@ -587,6 +659,29 @@ def stamp_wall_time(result: Any, elapsed: float) -> Any:
         return result
     _set_provenance(result, prov.with_wall_time(elapsed))
     return result
+
+
+def _recorded_formalism(sia: Any, fallback: ConfigSnapshot | None = None) -> str:
+    """Use the result's snapshot, its enclosing one, or just the known IIT family."""
+    snapshot = sia.config or fallback
+    if snapshot is None:
+        return sia._formalism_family
+    return snapshot.formalism.iit.version
+
+
+def _result_metadata(
+    snapshot: Any, provenance: Any
+) -> tuple[ConfigSnapshot | None, Provenance | None]:
+    """Capture omitted fields for new computations, preserving explicit gaps."""
+    from pyphi.utils import NO_DEFAULT
+
+    if snapshot is NO_DEFAULT:
+        from pyphi.conf import config
+
+        snapshot = config.snapshot()
+    if provenance is NO_DEFAULT:
+        provenance = Provenance.capture()
+    return snapshot, provenance
 
 
 class HasProvenance:

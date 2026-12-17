@@ -4,6 +4,7 @@ error type."""
 
 import base64
 import gzip
+import importlib.util
 import io
 import json
 import pickle
@@ -19,6 +20,7 @@ from pyphi import config
 from pyphi import examples
 from pyphi import serialize
 from pyphi.conf import presets
+from pyphi.exceptions import MissingOptionalDependenciesError
 from pyphi.measures.distribution import DistanceResult
 from pyphi.models.partitions import DirectedSetPartition
 from pyphi.models.partitions import EdgeCut
@@ -115,8 +117,102 @@ def test_every_saved_fixture_has_a_supported_version_and_loads():
     versions = {doc["format_version"] for _, doc in documents}
     # The fixtures exercise every version the reader claims to support.
     assert versions == serialize.SUPPORTED_FORMAT_VERSIONS
-    for path, _ in documents:
-        serialize.load(path)
+    has_parquet = importlib.util.find_spec("pyarrow") is not None
+    for path, doc in documents:
+        if not has_parquet and doc["payload"]["type"] in {
+            "sweep_result",
+            "optimization_result",
+            "trajectory_analysis",
+            "landscape_section",
+        }:
+            with pytest.raises(MissingOptionalDependenciesError, match="parquet"):
+                serialize.load(path)
+        else:
+            serialize.load(path)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize(
+    "corruption",
+    [
+        "negative_member",
+        "duplicate_member",
+        "unknown_group",
+        "missing_link",
+        "wrapper_ria",
+        "forward_state",
+        "state_index",
+        "conflicting_peers",
+    ],
+)
+def test_bad_tie_references_are_rejected(fmt, corruption):
+    with config.override(**presets.iit4_2026):
+        cause = examples.xor_system().ces()[(0, 1)].cause
+
+    def corrupt(doc):
+        wrapper = doc["payload"]
+        ria = wrapper["ria"]
+        ties = ria["ties"]
+        match corruption:
+            case "negative_member":
+                ties["groups"][0][0] = -1
+            case "duplicate_member":
+                ties["groups"][0] = [0, 0]
+            case "unknown_group":
+                ties["links"][0][0] = len(ties["groups"])
+            case "missing_link":
+                wrapper["ties"]["links"].pop()
+            case "wrapper_ria":
+                wrapper["ties"]["peers"][0]["ria"] = -1
+            case "forward_state":
+                ties["peers"][0]["specified_state"] = {"type": "state_ref", "ria": 1}
+            case "state_index":
+                ties["peers"][0]["specified_state"] = {
+                    "type": "state_ref",
+                    "ria": 0,
+                    "tie": -1,
+                }
+            case "conflicting_peers":
+                wrapper["purview_tie_peers"] = []
+
+    changed = _edited(cause, fmt, corrupt)
+    with pytest.raises(ValueError, match=r"ties|tie links|specified_state|tie fields"):
+        serialize.loads(changed, format=fmt)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("corruption", ["out_of_range", "nested", "mixed"])
+def test_bad_system_tie_references_are_rejected(fmt, corruption):
+    with config.override(**presets.iit4_2026):
+        sia = examples.xor_system().sia()
+
+    def corrupt(doc):
+        root = doc["payload"]
+        ties = root["ties"]
+        if corruption == "out_of_range":
+            ties["list_groups"] = [-1]
+        elif corruption == "nested":
+            ties["peers"][0]["ties"] = {"groups": [], "links": [], "peers": []}
+        else:
+            root["tie_peers"] = ties["peers"]
+
+    with pytest.raises(ValueError, match=r"ties\.list_groups|tie tables"):
+        serialize.loads(_edited(sia, fmt, corrupt), format=fmt)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("prefix", ["", "runner_up_"])
+def test_conflicting_current_and_legacy_fields_are_rejected(fmt, prefix):
+    with config.override(**presets.iit4_2026):
+        spec = examples.xor_system().ces()[(0, 1)].cause.specified_state
+
+    def corrupt(doc):
+        if prefix:
+            doc["payload"][prefix + "intrinsic_specification"] = None
+        doc["payload"][prefix + "intrinsic_information"] = 99.0
+
+    with pytest.raises(ValueError, match=f"conflicting.*{prefix}intrinsic_information"):
+        serialize.loads(_edited(spec, fmt, corrupt), format=fmt)
 
 
 # ---- arrays ----
@@ -466,6 +562,24 @@ def test_bool_and_int_cut_matrices_round_trip(fmt):
 
 
 # ---- distance results ----
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_legacy_distance_result_cannot_guess_a_null_value(version):
+    doc = json.loads(serialize.dumps(DistanceResult(0.5, method="KLD")))
+    doc["format_version"] = version
+    doc["payload"]["value"] = None
+    with pytest.raises(ValueError, match=r"payload\.value.*nonfinite.*recompute"):
+        serialize.loads(json.dumps(doc).encode())
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("key", ["bad-key", "values_array", "cls", "value"])
+def test_distance_result_rejects_unreadable_aux_keys_before_writing(fmt, key):
+    result = DistanceResult(0.5)
+    setattr(result, key, 1)
+    with pytest.raises(ValueError, match=f"aux of a distance result.*{key}"):
+        serialize.dumps(result, format=fmt)
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

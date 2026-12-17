@@ -99,7 +99,14 @@ def test_ac_link_retains_partitions_for_each_alternative_purview(fmt):
     restored = round_trip(link, fmt)
     assert groups(restored) == groups(link)
     assert any(peer is restored.ria for peer in restored.purview_ties)
-    for peer in restored.purview_ties:
+    for original, peer in zip(link.purview_ties, restored.purview_ties, strict=True):
+        assert peer.purview == original.purview
+        assert [p.partition for p in peer.partition_ties] == [
+            p.partition for p in original.partition_ties
+        ]
+        assert [p is peer for p in peer.partition_ties] == [
+            p is original for p in original.partition_ties
+        ]
         assert all(p.partition_ties is peer.partition_ties for p in peer.partition_ties)
 
 
@@ -128,7 +135,11 @@ def test_ac_nexus_preserves_each_transitions_minimum_partitions(fmt):
     restored = round_trip(nexus, fmt)
     assert groups(restored) == groups(nexus)
     assert restored.ties is restored.nexus_ties
-    for peer in restored.nexus_ties:
+    for original, peer in zip(nexus.nexus_ties, restored.nexus_ties, strict=True):
+        assert (original is nexus) == (peer is restored)
+        assert [p.partition.lex_key() for p in peer.partition_ties] == [
+            p.partition.lex_key() for p in original.partition_ties
+        ]
         assert peer.nexus_ties is restored.nexus_ties
         assert all(p.partition_ties is peer.partition_ties for p in peer.partition_ties)
         assert isinstance(peer.before_state, _StateIndices)
@@ -136,14 +147,34 @@ def test_ac_nexus_preserves_each_transitions_minimum_partitions(fmt):
 
 
 @pytest.mark.usefixtures("ac_2019")
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_ac_alternative_partition_can_reach_the_nexus_through_its_peer(fmt):
+    nexus = _tied_nexus()
+    alternative = next(p for p in nexus.partition_ties if p is not nexus)
+    restored = round_trip(alternative, fmt)
+    assert restored.nexus_ties is None
+    winner = next(p for p in restored.partition_ties if p.nexus_ties is not None)
+    assert winner.partition_ties is restored.partition_ties
+    assert [p.effect_indices for p in winner.nexus_ties] == [
+        p.effect_indices for p in nexus.nexus_ties
+    ]
+    assert sum(len(p.partition_ties) for p in winner.nexus_ties) == 8
+
+
+@pytest.mark.usefixtures("ac_2019")
 def test_ac_legacy_nexus_ties_are_recognized_by_the_transition_domains():
-    data = json.loads(serialize.dumps(_tied_nexus(), format="json"))
+    nexus = _tied_nexus()
+    data = json.loads(serialize.dumps(nexus))
+    data["format_version"] = 1
     payload = data["payload"]
     # Legacy documents carried just one group and had no nested peers.
-    payload["tie_peers"] = payload.pop("nexus_tie_peers")
-    for peer in payload["tie_peers"]:
-        peer.pop("nexus_tie_peers", None)
-        peer.pop("tie_peers", None)
+    payload.pop("ties")
+    payload["tie_peers"] = []
+    for peer in nexus.nexus_ties:
+        if peer is not nexus:
+            row = json.loads(serialize.dumps(peer))["payload"]
+            row.pop("ties")
+            payload["tie_peers"].append(row)
     restored = serialize.loads(json.dumps(data).encode(), format="json")
     assert {p.effect_indices for p in restored.nexus_ties} == {(1,), (0, 1)}
     assert restored.partition_ties == (restored,)
@@ -325,9 +356,8 @@ def test_ac_sia_loads_without_new_fields():
     restored = serialize.loads(json.dumps(data).encode(), format="json")
     assert restored.reasons == []
     assert restored.ties == (restored,)
-    # Nothing stored: the constructor still snapshots load-time context.
-    assert restored.config is not None
-    assert restored.provenance is not None
+    assert restored.config is None
+    assert restored.provenance is None
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

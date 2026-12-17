@@ -42,6 +42,26 @@ def test_ces_disk_hit_equals_recompute(tmp_path, monkeypatch):
     assert warm == cold
 
 
+def test_xor_disk_hit_preserves_alternative_partition_groups(tmp_path, monkeypatch):
+    _fresh_cache(tmp_path, monkeypatch)
+    with config.override(**presets.iit4_2026, disk_cache_results=True):
+        cold = examples.xor_system().ces()
+        hits = disk._RESULT_DISK_CACHE.hits
+        warm = examples.xor_system().ces()
+        assert disk._RESULT_DISK_CACHE.hits > hits
+    assert warm is not cold
+    assert warm.provenance == cold.provenance
+    for ces in (cold, warm):
+        cause = ces[(0, 1)].cause
+        other = next(t for t in cause.state_ties if t.specified_state.state == (1, 1, 1))
+        assert other.num_purview_ties == 0
+        assert other.purview_ties[0] is cause
+        assert len(other.ria.partition_ties) == 2
+        assert all(
+            t.specified_state.state == (1, 1, 1) for t in other.ria.partition_ties
+        )
+
+
 def test_kwargs_bypass_the_cache(tmp_path, monkeypatch):
     _fresh_cache(tmp_path, monkeypatch)
     from pyphi.measures.distribution import resolve_system_measure

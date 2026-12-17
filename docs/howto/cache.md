@@ -123,10 +123,10 @@ pyphi.config.disk_cache_results = True
 ```
 
 Results are written under a `__pyphi_cache__/` directory in the working
-directory, one file per key. The cache key incorporates the substrate, the state,
-the relevant configuration, and a code-version component, so a change to any of
-these produces a different key rather than a stale hit — you never have to clear
-the cache manually after changing the theory or the network.
+directory, one file per key. The key includes the substrate, state, relevant
+configuration, result kind, PyPhi code version, and result file format version.
+After a format change, PyPhi recomputes the result on the next request. You
+can leave older entries in place.
 
 Two conditions must hold for a result to be cached:
 

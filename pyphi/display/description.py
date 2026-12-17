@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from typing import Any
 
 
-def system_phi_label(config: Any) -> str:
+def system_phi_label(config: Any, sia: Any = None) -> str:
     """The label for a system irreducibility value under ``config``'s formalism.
 
     Under IIT 3.0 the system-level irreducibility value *is* big phi, so it is
@@ -23,8 +23,10 @@ def system_phi_label(config: Any) -> str:
     Parameters
     ----------
     config : ConfigSnapshot or None
-        The snapshot carried by the result being displayed. ``None`` falls back
-        to the IIT 4.0 label.
+        The snapshot carried by the result being displayed.
+    sia : optional
+        The system analysis identifies the formalism family when the snapshot
+        was never recorded. Without either, use the IIT 4.0 label.
 
     Returns
     -------
@@ -34,6 +36,8 @@ def system_phi_label(config: Any) -> str:
     version = getattr(
         getattr(getattr(config, "formalism", None), "iit", None), "version", None
     )
+    if version is None:
+        version = getattr(sia, "_formalism_family", None)
     return "Φ" if version == "IIT_3_0" else "φ_s"
 
 

@@ -2,6 +2,7 @@ import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 
 def test_registration_is_deferred_to_first_use():
@@ -31,6 +32,40 @@ def test_round_trip_still_works_after_lazy_registration():
 
     sia = examples.basic_system().sia()
     assert serialize.loads(serialize.dumps(sia)) == sia
+
+
+def _first_reads():
+    from pyphi import serialize
+
+    formats = ("json", "msgpack") * 4
+    data = [
+        serialize.dumps((float(i), -1.25), format=fmt) for i, fmt in enumerate(formats)
+    ]
+    ready = threading.Barrier(len(formats), timeout=15)
+
+    def read(i):
+        ready.wait()
+        for _ in range(20):
+            assert serialize.loads(data[i], format=formats[i]) == (float(i), -1.25)
+
+    # Let another reader run while the first resolves forward annotations.
+    sys.setswitchinterval(0.0001)
+    with ThreadPoolExecutor(max_workers=len(formats)) as pool:
+        list(pool.map(read, range(len(formats))))
+
+
+def test_concurrent_first_reads_share_a_complete_schema():
+    # Only a fresh interpreter has no cached schema. Racing its initialization
+    # can crash the native decoder, so isolate the readers from pytest too.
+    code = f"from {__name__} import _first_reads; _first_reads()"
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert out.returncode == 0, out.stderr
 
 
 def test_concurrent_first_use_never_sees_partial_registry(monkeypatch):

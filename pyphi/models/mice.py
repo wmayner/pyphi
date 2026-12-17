@@ -79,12 +79,12 @@ class MaximallyIrreducibleCauseOrEffect(
 
     @property
     def normalized_phi(self):
-        """float: Normalized φ value."""
+        """float or None: Normalized φ value, if known."""
         return self._ria.normalized_phi
 
     @property
     def signed_normalized_phi(self):
-        """float: Raw normalized φ before the ``|·|+`` clamp."""
+        """float or None: Raw normalized φ before the ``|·|+`` clamp, if known."""
         return self._ria.signed_normalized_phi
 
     @property

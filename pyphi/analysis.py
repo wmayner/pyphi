@@ -36,6 +36,7 @@ from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.diff import Change
 from pyphi.models.diff import ResultDiff
 from pyphi.models.explanation import Explanation
+from pyphi.provenance import _recorded_formalism
 from pyphi.relations import NullRelations
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
@@ -80,13 +81,13 @@ class Analysis(Displayable, Serializable):
     def formalism(self) -> str:
         """str: The version of IIT that produced this analysis:
         ``"IIT_4_0_2026"`` (the default), ``"IIT_4_0_2023"``, or ``"IIT_3_0"``.
-        Read from the configuration snapshot the system irreducibility analysis
-        carries."""
-        return self.sia.config.formalism.iit.version
+        An older file without a snapshot identifies only the family,
+        ``"IIT_3_0"`` or ``"IIT_4_0"``."""
+        return _recorded_formalism(self.sia, self.ces.config)
 
     @property
     def _phi_label(self) -> str:
-        return system_phi_label(self.ces.config)
+        return system_phi_label(self.ces.config, self.sia)
 
     @property
     def big_phi(self) -> float:
@@ -146,9 +147,7 @@ class Analysis(Displayable, Serializable):
         # the embedded SIA at FULL verbosity.
         desc = self.ces._describe(verbosity)
         sections = list(desc.sections)
-        # A result computed under an earlier version of IIT closes its summary
-        # with that version. The version is always recorded on ``.formalism``
-        # and in serialized results.
+        # Show a nondefault version or the family known from a legacy file.
         if self.formalism != IITConfig.version:
             first = sections[0]
             sections[0] = replace(
@@ -244,7 +243,7 @@ def _structure_record(sia: Any, ces: CauseEffectStructure) -> dict[str, Any]:
     there ``sum_phi_r`` and ``big_phi`` are NaN rather than zero.
     """
     relations = ces.relations
-    iit3 = system_phi_label(ces.config) == "Φ"
+    iit3 = system_phi_label(ces.config, sia) == "Φ"
     return {
         "phi": float(sia.phi),
         "normalized_phi": float(getattr(sia, "normalized_phi", float("nan"))),

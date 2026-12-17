@@ -14,6 +14,7 @@ import warnings
 from collections.abc import Iterable
 from contextvars import ContextVar
 from dataclasses import dataclass
+from dataclasses import field
 from dataclasses import replace
 from typing import Any
 
@@ -258,6 +259,8 @@ class SystemIrreducibilityAnalysis(
     ``signed_phi`` is reported. See :doc:`/howto/tie-breaking`.
     """
 
+    _formalism_family = "IIT_4_0"
+
     phi: float | DistanceResult
     partition: DirectedBipartition | DirectedBipartition | NullCut
     normalized_phi: float = 0
@@ -273,8 +276,12 @@ class SystemIrreducibilityAnalysis(
     partition_margin: float | None = None
     signed_phi: float | DistanceResult | None = None
     signed_normalized_phi: float | DistanceResult | None = None
-    config: ConfigSnapshot | None = None
-    provenance: Provenance | None = None
+    config: ConfigSnapshot | None = field(
+        default_factory=lambda: None if _DEFER_PROVENANCE.get() else config.snapshot()
+    )
+    provenance: Provenance | None = field(
+        default_factory=lambda: None if _DEFER_PROVENANCE.get() else Provenance.capture()
+    )
     specified_state_certified: bool | None = None
     """Whether the factored search certified a unique specified state.
 
@@ -292,8 +299,6 @@ class SystemIrreducibilityAnalysis(
     """
 
     def __post_init__(self):
-        if not _DEFER_PROVENANCE.get():
-            _attach_provenance(self)
         # Snapshot the raw signed values *before* clamping.
         signed_phi = self.phi if self.signed_phi is None else self.signed_phi
         signed_normalized_phi = (
@@ -2294,7 +2299,8 @@ def _find_mip_from_tables(
 
 class NullCauseEffectStructure(CauseEffectStructure):
     def __init__(self, **kwargs):
-        kwargs.setdefault("sia", NullSystemIrreducibilityAnalysis())
+        if "sia" not in kwargs:
+            kwargs["sia"] = NullSystemIrreducibilityAnalysis()
         kwargs.setdefault("distinctions", ResolvedDistinctions([]))
         kwargs.setdefault("relations", ConcreteRelations([]))
         super().__init__(**kwargs)

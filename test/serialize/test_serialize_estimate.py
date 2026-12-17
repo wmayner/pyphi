@@ -65,6 +65,24 @@ def mixed_posterior():
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
+def test_estimator_snapshots_own_their_nested_data(fmt):
+    from pyphi.provenance import Provenance
+
+    source = {"alphabet": [3, 2], "prior": {"counts": [1]}}
+    first = Provenance.capture(estimator=source)
+    source["alphabet"][0] = 9
+    second = Provenance.capture(estimator=first.estimator)
+    for prov in (first, second, round_trip(second, fmt)):
+        exported = dict(prov.estimator)
+        exported["alphabet"][1] = 8
+        exported["prior"]["counts"].append(2)
+        assert prov.estimator == {"alphabet": [3, 2], "prior": {"counts": [1]}}
+        with pytest.raises(TypeError):
+            prov.estimator["prior"] = {}
+    assert first.estimator["alphabet"] == [3, 2]
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
 def test_kary_substrate_posterior_round_trip(mixed_posterior, fmt):
     restored = round_trip(mixed_posterior, fmt)
     assert restored == mixed_posterior

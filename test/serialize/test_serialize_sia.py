@@ -3,7 +3,10 @@ from pathlib import Path
 
 import pytest
 
+from pyphi import config
+from pyphi import examples
 from pyphi import serialize
+from pyphi.conf import presets
 from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.direction import Direction
 from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
@@ -17,6 +20,7 @@ from pyphi.models.sia import IIT3SystemIrreducibilityAnalysis
 from pyphi.provenance import Provenance
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
+from test.conftest import skip_if_no_emd_backend
 
 FORMATS = ["json", "msgpack"]
 
@@ -156,10 +160,63 @@ def test_iit4_sia_preserves_tie_peers(fmt):
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize(
+    "preset",
+    [
+        pytest.param(IIT_3_CONFIG, marks=skip_if_no_emd_backend, id="iit3"),
+        pytest.param(IIT_4_CONFIG, id="iit4-2023"),
+        pytest.param(config.override(**presets.iit4_2026), id="iit4-2026"),
+    ],
+)
+def test_xor_system_ties_keep_the_winner_in_place_and_each_peers_own_group(fmt, preset):
+    with preset, config.override(parallel=False, progress_bars=False):
+        original = examples.xor_system().sia()
+    assert len(original.ties) > 1
+    restored = round_trip(original, fmt)
+    assert type(restored.ties) is type(original.ties)
+    for a, b in zip(original.ties, restored.ties, strict=True):
+        assert a.partition == b.partition
+        assert (a is original) == (b is restored)
+        if a is not original:
+            assert len(a.ties) == len(b.ties) == 1
+            assert b.ties[0] is b
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_sia_ties_can_lead_to_another_group_and_back(fmt):
+    with IIT_4_CONFIG:
+        a = SystemIrreducibilityAnalysis(phi=0, partition=NullCut((0, 1)))
+        b = NullSystemIrreducibilityAnalysis(node_indices=(0, 1))
+        c = NullSystemIrreducibilityAnalysis(node_indices=(0, 1))
+        a.set_ties((b, a))
+        b.set_ties([b, c])
+        c.set_ties(a.ties)
+    root = round_trip(a, fmt)
+    other, winner = root.ties
+    assert winner is root
+    assert isinstance(other, NullSystemIrreducibilityAnalysis)
+    assert isinstance(other.ties, list)
+    assert isinstance(root.ties, tuple)
+    assert other.ties[0] is other
+    assert other.ties[1] is not other
+    assert other.ties[1].ties is root.ties
+
+
+def test_legacy_sia_immediate_ties_are_still_readable():
+    with IIT_4_CONFIG:
+        sia = SystemIrreducibilityAnalysis(phi=0, partition=NullCut((0, 1)))
+    doc = json.loads(serialize.dumps(sia))
+    doc["format_version"] = 2
+    doc["payload"]["tie_peers"] = [doc["payload"].copy()]
+    restored = serialize.loads(json.dumps(doc).encode())
+    assert restored.ties[0] is restored
+    assert restored.ties[1] is not restored
+    assert restored.ties[1].ties is restored.ties
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
 @pytest.mark.parametrize("direction", Direction.both())
 def test_iit4_one_direction_round_trip(direction, fmt):
-    from pyphi import examples
-
     with IIT_4_CONFIG:
         sia = examples.grid3_system().sia(directions=(direction,))
         restored = round_trip(sia, fmt)
@@ -174,7 +231,6 @@ def test_iit4_one_direction_round_trip(direction, fmt):
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_iit4_sia_margins_round_trip(fmt):
     import pyphi
-    from pyphi import examples
 
     with pyphi.config.override(progress_bars=False):
         sia = examples.basic_system().sia()
@@ -195,7 +251,6 @@ def test_iit4_sia_loads_without_margin_fields():
     import json
 
     import pyphi
-    from pyphi import examples
     from pyphi import serialize
 
     with pyphi.config.override(progress_bars=False):
@@ -271,6 +326,21 @@ def test_iit4_sia_preserves_runner_up(fmt):
     assert restored.runner_up == obj.runner_up
 
 
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_optional_infinite_scores_do_not_become_missing(fmt):
+    infinity = float("inf")
+    with IIT_4_CONFIG:
+        obj = SystemIrreducibilityAnalysis(
+            phi=0.5,
+            partition=NullCut((0, 1)),
+            runner_up=RunnerUp(partition=NullCut((0, 1)), phi=infinity, gap=infinity),
+            partition_score=infinity,
+        )
+    restored = round_trip(obj, fmt)
+    assert restored.runner_up.gap == restored.runner_up.phi == infinity
+    assert restored.partition_score == infinity
+
+
 def test_iit3_sia_loads_without_new_fields():
     obj = IIT3SystemIrreducibilityAnalysis(
         phi=0.5,
@@ -294,9 +364,39 @@ def test_iit3_sia_loads_without_new_fields():
     restored = serialize.loads(json.dumps(data).encode(), format="json")
     assert restored.runner_up is None
     assert restored.reasons == []
-    # Nothing stored: the constructor still snapshots load-time context.
-    assert restored.config is not None
-    assert restored.provenance is not None
+    assert restored.config is None
+    assert restored.provenance is None
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("reader", [IIT_3_CONFIG, IIT_4_CONFIG])
+def test_legacy_sia_and_structure_retain_only_recorded_metadata(fmt, reader):
+    fixtures = Path(__file__).parents[1] / "data"
+    with reader:
+        sia = serialize.load(fixtures / "sia/basic_iit3_s.json")
+        structure = serialize.load(fixtures / "phi_structure/xor.json")
+        for item in (sia, round_trip(sia, fmt)):
+            assert isinstance(item, IIT3SystemIrreducibilityAnalysis)
+            assert item.config is None
+            assert item.provenance is None
+        for ces in (structure, round_trip(structure, fmt)):
+            assert ces.config == ces.sia.config
+            assert ces.config.formalism.iit.version == "IIT_4_0_2023"
+            assert ces.provenance is None
+            assert ces.sia.provenance is not None
+            assert ces.big_phi == pytest.approx(9.5)
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_iit4_missing_metadata_survives_resave(fmt):
+    with IIT_4_CONFIG:
+        obj = SystemIrreducibilityAnalysis(phi=0.5, partition=NullCut((0, 1)))
+    doc = json.loads(serialize.dumps(obj))
+    doc["payload"].update(config=None, provenance=None)
+    with IIT_3_CONFIG:
+        restored = round_trip(serialize.loads(json.dumps(doc).encode()), fmt)
+    assert restored.config is None
+    assert restored.provenance is None
 
 
 RC3_FIXTURE = (
@@ -310,7 +410,6 @@ def test_rc3_saved_state_specification_still_loads(tmp_path):
     distinctions carry ``purview_state``, loads under the current names and
     saves under them."""
     import pyphi
-    from pyphi import examples
 
     old = RC3_FIXTURE.read_text()
     assert '"runner_up_intrinsic_information"' in old
@@ -363,7 +462,6 @@ def test_round_trip_keeps_the_system_state_tie_family(fmt):
     """A tied SIA's system-state tie family holds an equal copy of the
     selected state; a round trip must not add it a second time."""
     import pyphi
-    from pyphi import examples
 
     with pyphi.config.override(**pyphi.iit4_2023):
         sia = pyphi.analyze(

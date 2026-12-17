@@ -38,6 +38,7 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 from pyphi import numerics
+from pyphi.conf import config as _config
 from pyphi.display import FULL
 from pyphi.display import PROVENANCE
 from pyphi.display import Description
@@ -48,6 +49,7 @@ from pyphi.display import system_phi_label
 from pyphi.display.numbers import format_value
 from pyphi.display.tables import capped_table
 from pyphi.provenance import HasProvenance
+from pyphi.provenance import Provenance
 from pyphi.serializable import Serializable
 
 from . import cmp
@@ -156,20 +158,13 @@ class CauseEffectStructure(
     sia: Any  # SystemIrreducibilityAnalysis of the formalism that computed it
     distinctions: ResolvedDistinctions
     relations: Relations
-    config: Any = None  # ConfigSnapshot from pyphi.conf.snapshot
-    provenance: Any = None  # Provenance from pyphi.provenance
+    # Only new computations capture metadata. An explicit None means unknown.
+    config: Any = field(default_factory=_config.snapshot)
+    provenance: Provenance | None = field(default_factory=Provenance.capture)
     scope: Any = None  # CESScope or None when no restrictions are recorded
     _scope_inherited: bool = field(default=False, kw_only=True)
 
     def __post_init__(self) -> None:
-        if self.config is None:
-            from pyphi.conf import config as _global
-
-            object.__setattr__(self, "config", _global.snapshot())
-        if self.provenance is None:
-            from pyphi.provenance import Provenance
-
-            object.__setattr__(self, "provenance", Provenance.capture())
         if self.scope is not None and getattr(self.scope, "is_unconstrained", False):
             object.__setattr__(self, "scope", None)
         source_scope = getattr(self.distinctions, "scope", None)
@@ -397,7 +392,7 @@ class CauseEffectStructure(
         num_d = len(self.distinctions)
         sum_phi_d = self.sum_phi_distinctions
         sia_phi = getattr(self.sia, "phi", None)
-        phi_label = system_phi_label(self.config)
+        phi_label = system_phi_label(self.config, self.sia)
 
         summary_rows = [
             Row(phi_label, sia_phi),
@@ -495,7 +490,7 @@ class CauseEffectStructure(
             so no structure integrated information. That version's Φ is the
             system-level value ``sia.phi``.
         """
-        if system_phi_label(self.config) == "Φ":
+        if system_phi_label(self.config, self.sia) == "Φ":
             raise AttributeError(
                 "IIT 3.0 has no structure integrated information; its Φ is the "
                 "system-level value on `.phi`."
@@ -851,8 +846,8 @@ class CauseEffectStructure(
             raise TypeError(
                 f"cannot diff {type(self).__name__} against {type(other).__name__}"
             )
-        mine = system_phi_label(self.config)
-        theirs = system_phi_label(other.config)
+        mine = system_phi_label(self.config, self.sia)
+        theirs = system_phi_label(other.config, other.sia)
         if mine != theirs:
             raise TypeError(
                 "cannot diff a cause-effect structure computed under IIT 3.0 "
@@ -967,7 +962,7 @@ class PhiFold(StructureView):
         sia_phi = getattr(self.sia, "phi", None)
 
         summary_rows = [
-            Row(system_phi_label(self.config), sia_phi),
+            Row(system_phi_label(self.config, self.sia), sia_phi),
             Row("Seed distinctions", num_d),
             Row("Σφ_d", sum_phi_d),
             Row("Incident relations", num_r),

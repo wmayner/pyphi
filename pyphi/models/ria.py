@@ -156,6 +156,8 @@ class RepertoireIrreducibilityAnalysis(
         signed_phi: float | DistanceResult | None = None,
         partition_margin: float | None = None,
         signed_normalized_phi: float | None = None,
+        *,
+        _derive_normalization: bool = True,
     ) -> None:
         # ``signed_phi`` is the raw integration value, possibly negative
         # under preventative-cause semantics. ``phi`` exposes the ``|·|+``
@@ -196,15 +198,16 @@ class RepertoireIrreducibilityAnalysis(
             None if partition_margin is None else float(partition_margin)
         )
 
-        # ``norm`` is None only for a null/unconstrained analysis (no
-        # partition); such an analysis has no normalized phi. Callers with
-        # alphabet-aware normalization (mixed k-ary units) may pass
-        # ``signed_normalized_phi`` explicitly.
+        # A new computation can derive a binary normalization from its
+        # configuration. Reconstructing or relabeling an older result must
+        # leave the value unknown if the rule was never recorded.
         if signed_normalized_phi is not None:
             self._signed_normalized_phi = float(signed_normalized_phi)
             self._normalized_phi = float(utils.positive_part(signed_normalized_phi))
         else:
-            norm = normalization_factor(self._partition)
+            norm = (
+                normalization_factor(self._partition) if _derive_normalization else None
+            )
             if norm is None:
                 self._normalized_phi = None
                 self._signed_normalized_phi = None
@@ -247,12 +250,16 @@ class RepertoireIrreducibilityAnalysis(
 
     @property
     def normalized_phi(self):
-        """float: Canonical normalized φ (``|·|+`` clamped)."""
+        """float or None: Canonical normalized φ (``|·|+`` clamped).
+
+        Absent when normalization is undefined or an older result recorded
+        neither the value nor the normalization rule.
+        """
         return self._normalized_phi
 
     @property
     def signed_normalized_phi(self):
-        """float: Raw normalized φ before the ``|·|+`` clamp."""
+        """float or None: Raw normalized φ before the ``|·|+`` clamp, if known."""
         return self._signed_normalized_phi
 
     @property

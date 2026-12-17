@@ -322,6 +322,8 @@ def _carrier_params():
 @pytest.mark.parametrize("fmt", FORMATS)
 @pytest.mark.parametrize("name", _carrier_params())
 def test_every_config_carrier_loads_a_config_snapshot(name, fmt):
+    if name in {"sweep_result", "landscape_section_", "optimization_result"}:
+        pytest.importorskip("pyarrow")
     build, configs, version = CARRIERS[name]
     obj = build()
     originals = configs(obj)
@@ -344,6 +346,7 @@ def test_every_config_carrier_loads_a_config_snapshot(name, fmt):
 
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_optimization_settings_snapshot_round_trips(fmt):
+    pytest.importorskip("pyarrow")
     # ``config_snapshot`` on an optimization result is by design a plain
     # mapping of the three settings the search fixed, not a ``ConfigSnapshot``;
     # the full snapshot is on ``best_sia``.

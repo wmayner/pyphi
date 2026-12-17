@@ -5,12 +5,15 @@ decoder. Each serializable type adds one ``_register_<type>()`` populating both
 registries, invoked on first use via ``_ensure_registered()``.
 """
 
-import ast
 import contextvars
 import math
 import threading
 from collections.abc import Callable
 from collections.abc import Iterable
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from dataclasses import replace
 from decimal import Decimal
 from decimal import InvalidOperation
 from itertools import chain
@@ -21,6 +24,8 @@ import numpy as np
 
 from pyphi.direction import Direction
 
+from . import _compat
+from . import _references
 from . import arrays
 from . import frames
 from . import schema
@@ -29,14 +34,59 @@ _ENCODERS: dict[type, Callable[[Any], Any]] = {}  # domain type   -> encode
 _DECODERS: dict[type, Callable[[Any], Any]] = {}  # schema Struct  -> decode
 
 
+def _number(value: float) -> schema.NumberSchema:
+    """Keep nonfinite numbers distinct from an absent value in both formats."""
+    if math.isfinite(value):
+        return float(value)
+    if math.isnan(value):
+        return schema.NonFiniteSchema("nan")
+    return schema.NonFiniteSchema("inf" if value > 0 else "-inf")
+
+
+def _optional_number(value: float | None) -> schema.NumberSchema | None:
+    return None if value is None else _number(value)
+
+
+def _native_scalar(value: Any) -> Any:
+    """Convert NumPy scalars only when a matching Python scalar exists."""
+    if isinstance(value, (np.bool_, np.integer, np.floating, np.str_)):
+        return value.item()
+    return value
+
+
+def _state_space(labels: Any) -> schema.StateSpaceSchema:
+    """Validate state labels at the writer, before committing a document."""
+    frame = _ENC_FRAME.get()
+    msgpack = frame is not None and frame.format == "msgpack"
+    result = []
+    for i, alphabet in enumerate(labels):
+        values = []
+        for j, label in enumerate(alphabet):
+            value = _native_scalar(label)
+            if type(value) not in (bool, int, str) and not (
+                type(value) is float and math.isfinite(value)
+            ):
+                raise ValueError(
+                    f"state_space[{i}][{j}] = {label!r} cannot be saved. "
+                    "Use a boolean, integer, finite float or string label."
+                )
+            if msgpack and type(value) is int and not -(2**63) <= value < 2**64:
+                raise ValueError(
+                    f"state_space[{i}][{j}] = {label!r} exceeds the MessagePack "
+                    "integer range. Use format='json' to preserve it."
+                )
+            values.append(value)
+        result.append(tuple(values))
+    return tuple(result)
+
+
 def to_schema(obj: Any) -> Any:
     _ensure_registered()
     encode = _ENCODERS.get(type(obj))
+    if encode is None and isinstance(obj, np.generic):
+        obj = _native_scalar(obj)
+        encode = _ENCODERS.get(type(obj))
     if encode is None:
-        # A φ value stored as a native float serializes as-is (msgspec handles
-        # it), so it needs no schema Struct.
-        if type(obj) is float:
-            return obj
         from pyphi.models.ces import StructureView
 
         if isinstance(obj, StructureView):
@@ -49,9 +99,6 @@ def from_schema(struct: Any) -> Any:
     _ensure_registered()
     decode = _DECODERS.get(type(struct))
     if decode is None:
-        # A native float decoded from a φ position round-trips unchanged.
-        if type(struct) is float:
-            return struct
         raise TypeError(f"No deserializer registered for {type(struct).__name__}")
     return decode(struct)
 
@@ -61,51 +108,69 @@ def _enc_optional(obj: Any) -> Any:
     return to_schema(obj) if obj is not None else None
 
 
-def _enc_peers(
-    owner: Any,
-    ties: Iterable[Any] | None,
-    encoder: Callable[..., Any],
-    *,
-    include_peers: bool,
-) -> tuple[Any, ...]:
-    """Encode cyclic tie peers excluding ``owner``, suppressing peer recursion."""
-    if not include_peers or not ties:
-        return ()
-    return tuple(encoder(t, include_peers=False) for t in ties if t is not owner)
-
-
 def _wire_tie_peers(
     owner: Any,
     peer_structs: Iterable[Any],
     decoder: Callable[[Any], Any],
-    attach: str | Callable[[Any, Any], None],
+    attach: str,
     *,
     as_list: bool = False,
     include_owner: bool = True,
 ) -> None:
-    """Decode tie peers and point ``owner`` and every peer at the shared tie group."""
+    """Restore the single group recorded by the earlier peer-list layout."""
     peers = tuple(decoder(p) for p in peer_structs)
     members = (owner, *peers) if include_owner else peers
     tied: Any = list(members) if as_list else members
-    if isinstance(attach, str):
-        setattr(owner, attach, tied)
-        for peer in peers:
-            setattr(peer, attach, tied)
-    else:
-        attach(owner, tied)
-        for peer in peers:
-            attach(peer, tied)
+    for item in (owner, *peers):
+        object.__setattr__(item, attach, tied)
 
 
-# Document label frame. dumps()/loads() establish these contexts; encoders
-# and decoders resolve per-object labels against them. Outside a document
-# context (a direct to_schema/from_schema call), labels stay per-object.
-_ENC_FRAME: contextvars.ContextVar[list | None] = contextvars.ContextVar(
+@dataclass(slots=True)
+class _Encoding:
+    format: str
+    labels: Any = None
+    label_source: Any = None
+
+
+@dataclass(slots=True, frozen=True)
+class _Decoding:
+    labels: Any = None
+    version: int | None = None
+    derive_normalization: bool = False
+
+
+# Outside a document, direct schema conversions keep per-object labels.
+_ENC_FRAME: contextvars.ContextVar[_Encoding | None] = contextvars.ContextVar(
     "_ENC_FRAME", default=None
 )
-_DEC_FRAME: contextvars.ContextVar[Any] = contextvars.ContextVar(
-    "_DEC_FRAME", default=None
+_NO_DOCUMENT = _Decoding()
+_DEC_FRAME: contextvars.ContextVar[_Decoding] = contextvars.ContextVar(
+    "_DEC_FRAME", default=_NO_DOCUMENT
 )
+
+
+def _metadata(values: Any, field: str) -> Any:
+    """Refuse silent nonfinite-to-null conversion in untyped JSON fields."""
+    frame = _ENC_FRAME.get()
+    if frame is not None and frame.format == "json":
+        _check_json_numbers(values, field)
+    return values
+
+
+def _check_json_numbers(value: Any, path: str) -> None:
+    if value is None or type(value) in (str, bool, int):
+        return
+    if isinstance(value, (float, np.floating)) and not math.isfinite(value):
+        raise ValueError(
+            f"nonfinite metadata at {path} cannot be saved in JSON. "
+            "Use format='msgpack' to preserve it."
+        )
+    if isinstance(value, dict):
+        for key, item in value.items():
+            _check_json_numbers(item, f"{path}.{key}")
+    elif isinstance(value, (tuple, list, set, frozenset)):
+        for index, item in enumerate(value):
+            _check_json_numbers(item, f"{path}[{index}]")
 
 
 def _enc_labels(labels: Any) -> Any:
@@ -120,13 +185,16 @@ def _enc_labels(labels: Any) -> Any:
     holder = _ENC_FRAME.get()
     if labels is None:
         return None if holder is None else schema.NoNodeLabelsSchema()
+    if holder is not None and labels is holder.label_source:
+        return None
     encoded = to_schema(labels)
     if holder is None:
         return encoded
-    if holder[0] is None:
-        holder[0] = encoded
+    if holder.labels is None:
+        holder.labels = encoded
+        holder.label_source = labels
         return None
-    if encoded == holder[0]:
+    if encoded == holder.labels:
         return None
     return encoded
 
@@ -141,21 +209,23 @@ def _dec_labels(stored: Any) -> Any:
         return None
     if stored is not None:
         return from_schema(stored)
-    return _DEC_FRAME.get()
+    return _DEC_FRAME.get().labels
 
 
-def encode_document(obj: Any) -> tuple[Any, Any]:
+def encode_document(obj: Any, *, format: str) -> tuple[Any, Any]:
     """Encode ``obj`` to a payload struct plus the claimed label frame."""
-    holder: list = [None]
+    holder = _Encoding(format)
     token = _ENC_FRAME.set(holder)
     try:
         payload = to_schema(obj)
     finally:
         _ENC_FRAME.reset(token)
-    return payload, holder[0]
+    return payload, holder.labels
 
 
-def decode_document(payload: Any, frame: Any, node_labels: Any = None) -> Any:
+def decode_document(
+    payload: Any, frame: Any, node_labels: Any = None, *, format_version: int
+) -> Any:
     """Decode ``payload`` under a document label frame.
 
     ``frame`` is the document's stored ``NodeLabelsSchema`` (or ``None``);
@@ -165,7 +235,7 @@ def decode_document(payload: Any, frame: Any, node_labels: Any = None) -> Any:
     resolved = node_labels
     if resolved is None and frame is not None:
         resolved = from_schema(frame)
-    token = _DEC_FRAME.set(resolved)
+    token = _DEC_FRAME.set(_Decoding(resolved, format_version))
     try:
         return from_schema(payload)
     finally:
@@ -175,46 +245,6 @@ def decode_document(payload: Any, frame: Any, node_labels: Any = None) -> Any:
 def _dec_optional(struct: Any) -> Any:
     """Decode a nested schema struct that may be ``None``."""
     return from_schema(struct) if struct is not None else None
-
-
-def _dec_positions(values: Iterable[Any], size: int, field: str) -> tuple[int, ...]:
-    """Check stored references into a sequence of ``size`` items.
-
-    A document refers to an item of an already decoded sequence by its
-    position. Python accepts a negative position and reads it from the end,
-    so an unchecked reference can resolve to an item other than the one the
-    writer meant, without an error.
-
-    Parameters
-    ----------
-    values : Iterable[Any]
-        The stored positions.
-    size : int
-        The length of the sequence they refer into.
-    field : str
-        The wire field that holds them, for the error message.
-
-    Returns
-    -------
-    tuple[int, ...]
-        The positions, unchanged.
-
-    Raises
-    ------
-    ValueError
-        If a value is not an integer in ``range(size)``, or a position
-        occurs more than once.
-    """
-    positions = tuple(values)
-    for position in positions:
-        if type(position) is not int or not 0 <= position < size:
-            raise ValueError(
-                f"{field} holds {position!r}, which is not a position in a "
-                f"sequence of {size} items"
-            )
-    if len(set(positions)) != len(positions):
-        raise ValueError(f"{field} repeats a position: {list(positions)}")
-    return positions
 
 
 def _dec_cut_indices(values: Any, field: str) -> tuple[int, ...]:
@@ -265,7 +295,7 @@ def _dec_set_partition(blocks: Any, n_units: int, field: str) -> list[list[int]]
     decoded = [list(block) for block in blocks]
     if not all(decoded):
         raise ValueError(f"{field} has an empty block")
-    covered = _dec_positions(chain.from_iterable(decoded), n_units, field)
+    covered = _references.positions(chain.from_iterable(decoded), n_units, field)
     if len(covered) != n_units:
         raise ValueError(
             f"{field} covers {len(covered)} of the {n_units} positions it partitions"
@@ -278,32 +308,40 @@ def _register_direction() -> None:
     _DECODERS[schema.DirectionSchema] = lambda s: Direction[s.name]
 
 
+def _register_scalars() -> None:
+    def identity(value: Any) -> Any:
+        return value
+
+    for cls in (bool, int, str, float):
+        _ENCODERS[cls] = _number if cls is float else identity
+        _DECODERS[cls] = identity
+    _DECODERS[schema.NonFiniteSchema] = lambda s: float(s.value)
+
+
 def _register_distance_result() -> None:
     from pyphi.measures.distribution import DistanceResult
 
-    _ENCODERS[DistanceResult] = lambda r: schema.DistanceResultSchema(
-        value=float(r), aux=r._public_aux_data()
-    )
-
-    def decode(s: schema.DistanceResultSchema) -> DistanceResult:
-        # Auxiliary data becomes attributes of the result. The encoder writes
-        # only public names from the instance, so any other key (a private
-        # name, or one that would replace a method or property of the class)
-        # did not come from a saved result.
-        for key in s.aux:
+    def checked_aux(aux: dict) -> dict:
+        # Each key becomes a constructor keyword and a public attribute.
+        for key in aux:
             if not key.isidentifier() or key.startswith("_"):
                 raise ValueError(
                     f"aux of a distance result has the key {key!r}, which is "
                     "not a public attribute name"
                 )
-            if hasattr(DistanceResult, key):
+            if key in ("value", "cls") or hasattr(DistanceResult, key):
                 raise ValueError(
-                    f"aux of a distance result has the key {key!r}, which "
-                    "names an attribute of the result class"
+                    f"aux of a distance result has the key {key!r}, which is "
+                    "reserved by the result class"
                 )
-        return DistanceResult(s.value, **s.aux)
+        return aux
 
-    _DECODERS[schema.DistanceResultSchema] = decode
+    _ENCODERS[DistanceResult] = lambda r: schema.DistanceResultSchema(
+        value=_number(r), aux=_metadata(checked_aux(r._public_aux_data()), "aux")
+    )
+    _DECODERS[schema.DistanceResultSchema] = lambda s: DistanceResult(
+        from_schema(s.value), **checked_aux(s.aux)
+    )
 
 
 def _register_node_labels() -> None:
@@ -315,31 +353,36 @@ def _register_node_labels() -> None:
     _DECODERS[schema.NodeLabelsSchema] = lambda s: NodeLabels(s.labels, s.node_indices)
 
 
-def _encode_state_spec(spec: Any, *, include_peers: bool) -> Any:
-    # Tie tri-state: None = ties never computed (or suppressed for a peer);
-    # () = computed with no peers (the tie family is just this spec);
-    # otherwise the peer tuple. The domain tie family always contains the
-    # spec itself, so the decoder prepends the instance. The family may hold
-    # an equal copy of the spec rather than the spec, so peers are told apart
-    # by value.
+def _encode_state_spec(spec: Any, owner: Any = None) -> Any:
+    # A state family shares two possibly very large arrays. Only share by
+    # identity, since a custom peer may carry its own values for either.
+    def array(value: Any, name: str) -> bytes | None:
+        if owner is not None and value is getattr(owner, name):
+            return None
+        return arrays.array_to_bytes(np.asarray(value))
+
     peers: tuple | None = None
-    if include_peers and spec.ties:
-        selected = (tuple(spec.purview), tuple(spec.state))
+    index = 0
+    if owner is None and spec.ties:
+        # A selected copy can carry the original's family without belonging
+        # to it. Preserve that copy's own annotations and arrays.
+        index = next((i for i, tie in enumerate(spec.ties) if tie is spec), None)
         peers = tuple(
-            _encode_state_spec(t, include_peers=False)
-            for t in spec.ties
-            if (tuple(t.purview), tuple(t.state)) != selected
+            _encode_state_spec(t, owner=spec)
+            for i, t in enumerate(spec.ties)
+            if i != index
         )
     return schema.StateSpecificationSchema(
         direction=schema.DirectionSchema(name=spec.direction.name),
         purview=tuple(spec.purview),
         state=tuple(spec.state),
         intrinsic_specification=to_schema(spec.intrinsic_specification),
-        repertoire=arrays.array_to_bytes(np.asarray(spec.repertoire)),
-        unconstrained_repertoire=arrays.array_to_bytes(
-            np.asarray(spec.unconstrained_repertoire)
+        repertoire=array(spec.repertoire, "repertoire"),
+        unconstrained_repertoire=array(
+            spec.unconstrained_repertoire, "unconstrained_repertoire"
         ),
         tie_peers=peers,
+        tie_index=index,
         runner_up_state=_opt_tuple(spec.runner_up_state),
         runner_up_intrinsic_specification=_enc_optional(
             spec.runner_up_intrinsic_specification
@@ -348,38 +391,55 @@ def _encode_state_spec(spec: Any, *, include_peers: bool) -> Any:
     )
 
 
-def _decode_state_spec(struct: Any) -> Any:
+def _decode_state_spec(struct: Any, owner: Any = None) -> Any:
     from pyphi.models.state_specification import StateSpecification
+
+    def array(name: str) -> Any:
+        data = getattr(struct, name)
+        if data is not None:
+            return arrays.bytes_to_array(data)
+        if owner is None:
+            raise ValueError(f"missing {name} on the state specification")
+        return getattr(owner, name)
 
     instance = StateSpecification(
         direction=from_schema(struct.direction),
         purview=tuple(struct.purview),
         state=tuple(struct.state),
         intrinsic_specification=from_schema(
-            _renamed(struct.intrinsic_specification, struct.intrinsic_information)
+            _compat.renamed(struct, "intrinsic_specification", "intrinsic_information")
         ),
-        repertoire=arrays.bytes_to_array(struct.repertoire),
-        unconstrained_repertoire=arrays.bytes_to_array(struct.unconstrained_repertoire),
+        repertoire=array("repertoire"),
+        unconstrained_repertoire=array("unconstrained_repertoire"),
         runner_up_state=_opt_tuple(struct.runner_up_state),
         runner_up_intrinsic_specification=_dec_optional(
-            _renamed(
-                struct.runner_up_intrinsic_specification,
-                struct.runner_up_intrinsic_information,
+            _compat.renamed(
+                struct,
+                "runner_up_intrinsic_specification",
+                "runner_up_intrinsic_information",
+                default=None,
             )
         ),
     )
     instance.node_labels = _dec_labels(struct.node_labels)
-    if struct.tie_peers is not None:
-        _wire_tie_peers(
-            instance, struct.tie_peers, _decode_state_spec, StateSpecification.set_ties
-        )
+    if owner is None and struct.tie_peers is not None:
+        peers = [_decode_state_spec(t, instance) for t in struct.tie_peers]
+        if struct.tie_index is not None:
+            _references.positions((struct.tie_index,), len(peers) + 1, "tie_index")
+            peers.insert(struct.tie_index, instance)
+        family = tuple(peers)
+        instance.set_ties(family)
+        for peer in family:
+            peer.set_ties(family)
+    elif owner is not None and struct.tie_peers:
+        raise ValueError("nested state tie_peers in the same family")
     return instance
 
 
 def _register_state_specification() -> None:
     from pyphi.models.state_specification import StateSpecification
 
-    _ENCODERS[StateSpecification] = lambda s: _encode_state_spec(s, include_peers=True)
+    _ENCODERS[StateSpecification] = _encode_state_spec
     _DECODERS[schema.StateSpecificationSchema] = _decode_state_spec
 
 
@@ -573,13 +633,9 @@ def _opt_tuple(values: Any) -> Any:
     return tuple(values) if values is not None else None
 
 
-def _renamed(value: Any, rc_value: Any) -> Any:
-    """The value of a renamed field: ``rc_value``, stored under the name
-    2.0.0rc1 to rc3 wrote, when present, else ``value``."""
-    return value if rc_value is msgspec.UNSET else rc_value
-
-
-def _encode_ria(ria: Any, *, include_peers: bool) -> Any:
+def _encode_ria_row(
+    ria: Any, reference: schema.SpecifiedStateRefSchema | None = None
+) -> schema.RIASchema:
     return schema.RIASchema(
         phi=to_schema(ria.phi),
         direction=schema.DirectionSchema(name=ria.direction.name),
@@ -590,26 +646,21 @@ def _encode_ria(ria: Any, *, include_peers: bool) -> Any:
         partition=to_schema(ria.partition),
         repertoire=_enc_array(ria.repertoire),
         partitioned_repertoire=_enc_array(ria.partitioned_repertoire),
-        specified_state=_enc_optional(ria.specified_state),
+        specified_state=reference or _enc_optional(ria.specified_state),
         node_labels=_enc_labels(ria.node_labels),
-        partition_tie_peers=_enc_peers(
-            ria, ria._partition_ties, _encode_ria, include_peers=include_peers
-        ),
-        state_tie_peers=_enc_peers(
-            ria, ria._state_ties, _encode_ria, include_peers=include_peers
-        ),
         partition_margin=_enc_optional(ria.partition_margin),
         signed_phi=_enc_optional(ria.signed_phi),
-        selectivity=ria.selectivity,
+        selectivity=_optional_number(ria.selectivity),
         reasons=_enc_reasons(ria.reasons),
-        signed_normalized_phi=ria.signed_normalized_phi,
+        signed_normalized_phi=_optional_number(ria.signed_normalized_phi),
     )
 
 
-def _decode_ria(struct: Any) -> Any:
+def _decode_ria_row(struct: Any, earlier: list[Any]) -> Any:
     from pyphi.models.ria import RepertoireIrreducibilityAnalysis
 
-    instance = RepertoireIrreducibilityAnalysis(
+    spec = struct.specified_state
+    return RepertoireIrreducibilityAnalysis(
         phi=from_schema(struct.phi),
         direction=from_schema(struct.direction),
         mechanism=tuple(struct.mechanism),
@@ -617,99 +668,82 @@ def _decode_ria(struct: Any) -> Any:
         partition=from_schema(struct.partition),
         repertoire=_dec_array(struct.repertoire),
         partitioned_repertoire=_dec_array(struct.partitioned_repertoire),
-        specified_state=_dec_optional(struct.specified_state),
+        specified_state=(
+            _references.state(spec, earlier)
+            if isinstance(spec, schema.SpecifiedStateRefSchema)
+            else _dec_optional(spec)
+        ),
         mechanism_state=_opt_tuple(struct.mechanism_state),
-        current_state=_opt_tuple(_renamed(struct.current_state, struct.purview_state)),
+        current_state=_opt_tuple(
+            _compat.renamed(struct, "current_state", "purview_state", default=None)
+        ),
         node_labels=_dec_labels(struct.node_labels),
         partition_margin=_dec_optional(struct.partition_margin),
         signed_phi=_dec_optional(struct.signed_phi),
-        selectivity=struct.selectivity,
+        signed_normalized_phi=_dec_optional(struct.signed_normalized_phi),
+        _derive_normalization=_DEC_FRAME.get().derive_normalization,
+        selectivity=_dec_optional(struct.selectivity),
         reasons=_dec_reasons(struct.reasons),
     )
-    # The constructor recomputes normalized phi from the AMBIENT config's
-    # distinction_phi_normalization, which need not be the scheme the value
-    # was computed under. Restore the stored value instead; files written
-    # before the field existed (None) keep the recomputed fallback.
-    if struct.signed_normalized_phi is not None:
-        from pyphi import utils as _utils
 
-        instance._signed_normalized_phi = float(struct.signed_normalized_phi)
-        instance._normalized_phi = float(
-            _utils.positive_part(struct.signed_normalized_phi)
-        )
-    if struct.partition_tie_peers:
-        _wire_tie_peers(
-            instance, struct.partition_tie_peers, _decode_ria, "_partition_ties"
-        )
-    if struct.state_tie_peers:
-        _wire_tie_peers(instance, struct.state_tie_peers, _decode_ria, "_state_ties")
-    return instance
+
+def _singleton(ties: Any, owner: Any, kind: type = tuple) -> bool:
+    return isinstance(ties, kind) and len(ties) == 1 and ties[0] is owner
+
+
+def _encode_rias(roots: list[Any]) -> tuple[Any, dict[int, int]]:
+    """Encode one ordered family including every RIA used by a wrapper."""
+    first = roots[0]
+    if (
+        len(roots) == 1
+        and _singleton(first._state_ties, first)
+        and _singleton(first._partition_ties, first)
+    ):
+        return _encode_ria_row(first), {id(first): 0}
+
+    table = _references.TieTable(roots)
+    links = table.links(_references.RIA_FIELDS)
+    states = _references.StateReferences()
+    rows = [
+        _encode_ria_row(ria, states.reference(ria.specified_state, i))
+        for i, ria in enumerate(table.nodes)
+    ]
+    ties = table.pack(rows[1:], links)
+    return msgspec.structs.replace(rows[0], ties=ties), table.indices
+
+
+def _decode_rias(struct: Any) -> list[Any]:
+    """Construct every RIA before resolving the cyclic state/partition links."""
+    ties = struct.ties
+    if ties is None:
+        instance = _decode_ria_row(struct, [])
+        # v1 and v2 encoded only the owner's immediate peers.
+        if struct.partition_tie_peers:
+            _wire_tie_peers(
+                instance, struct.partition_tie_peers, from_schema, "_partition_ties"
+            )
+        if struct.state_tie_peers:
+            _wire_tie_peers(instance, struct.state_tie_peers, from_schema, "_state_ties")
+        return [instance]
+
+    nodes: list[Any] = []
+    for row in (struct, *ties.peers):
+        if (
+            (nodes and row.ties is not None)
+            or row.partition_tie_peers
+            or row.state_tie_peers
+        ):
+            raise ValueError("conflicting or nested RIA tie tables")
+        nodes.append(_decode_ria_row(row, nodes))
+    _references.attach_ties(nodes, ties, _references.RIA_FIELDS)
+    return nodes
 
 
 def _register_ria() -> None:
     from pyphi.models.ria import RepertoireIrreducibilityAnalysis
 
-    _ENCODERS[RepertoireIrreducibilityAnalysis] = lambda r: _encode_ria(
-        r, include_peers=True
-    )
-    _DECODERS[schema.RIASchema] = _decode_ria
-
-
-def _mice_struct_cls(mice: Any) -> Any:
-    from pyphi.models.mice import MaximallyIrreducibleCause
-    from pyphi.models.mice import MaximallyIrreducibleEffect
-
-    if isinstance(mice, MaximallyIrreducibleCause):
-        return schema.MICECauseSchema
-    if isinstance(mice, MaximallyIrreducibleEffect):
-        return schema.MICEEffectSchema
-    return schema.MICESchema
-
-
-def _encode_mice(mice: Any, struct_cls: Any, *, include_peers: bool = True) -> Any:
-    # Purview ties are tri-state: None = never computed; () = computed with
-    # no ties; otherwise the tie tuple's members excluding this MICE, each
-    # encoded with its own tie field suppressed (a member's tie tuple
-    # contains it, so recursing into peers' ties would never terminate).
-    # A MICE need not be a member of its own tie tuple (state- and
-    # partition-tie MICE carry the winner's tuple), so membership is stored
-    # alongside the peers: the decoder prepends the instance only when it
-    # was a member.
-    peers: tuple | None = None
-    member = True
-    if mice._purview_ties is not None:
-        member = any(t is mice for t in mice._purview_ties)
-        peers = (
-            tuple(
-                _encode_mice(t, _mice_struct_cls(t), include_peers=False)
-                for t in mice._purview_ties
-                if t is not mice
-            )
-            if include_peers
-            else ()
-        )
-    return struct_cls(
-        ria=to_schema(mice.ria),
-        purview_margin=_enc_optional(mice.purview_margin),
-        purview_tie_peers=peers,
-        purview_tie_member=member,
-    )
-
-
-def _decode_mice(cls: type, struct: Any) -> Any:
-    instance = cls(from_schema(struct.ria))
-    if struct.purview_tie_peers is None:
-        instance._purview_ties = None
-    else:
-        _wire_tie_peers(
-            instance,
-            struct.purview_tie_peers,
-            from_schema,
-            "_purview_ties",
-            include_owner=struct.purview_tie_member,
-        )
-    instance.purview_margin = _dec_optional(struct.purview_margin)
-    return instance
+    _ENCODERS[RepertoireIrreducibilityAnalysis] = lambda r: _encode_rias([r])[0]
+    _DECODERS[schema.RIASchema] = lambda s: _decode_rias(s)[0]
 
 
 def _register_mice() -> None:
@@ -717,24 +751,96 @@ def _register_mice() -> None:
     from pyphi.models.mice import MaximallyIrreducibleCauseOrEffect
     from pyphi.models.mice import MaximallyIrreducibleEffect
 
-    _ENCODERS[MaximallyIrreducibleCauseOrEffect] = lambda m: _encode_mice(
-        m, schema.MICESchema
+    structs = {
+        MaximallyIrreducibleCauseOrEffect: schema.MICESchema,
+        MaximallyIrreducibleCause: schema.MICECauseSchema,
+        MaximallyIrreducibleEffect: schema.MICEEffectSchema,
+    }
+    classes = {struct: cls for cls, struct in structs.items()}
+
+    # A unique optimum has three materialized groups of one. Reuse the
+    # exact table the general traversal would build for every such MICE.
+    singletons = schema.TieTableSchema(
+        peers=(), groups=((0,), (0,), (0,)), links=((0, 1, 2),)
     )
-    _ENCODERS[MaximallyIrreducibleCause] = lambda m: _encode_mice(
-        m, schema.MICECauseSchema
-    )
-    _ENCODERS[MaximallyIrreducibleEffect] = lambda m: _encode_mice(
-        m, schema.MICEEffectSchema
-    )
-    _DECODERS[schema.MICESchema] = lambda s: _decode_mice(
-        MaximallyIrreducibleCauseOrEffect, s
-    )
-    _DECODERS[schema.MICECauseSchema] = lambda s: _decode_mice(
-        MaximallyIrreducibleCause, s
-    )
-    _DECODERS[schema.MICEEffectSchema] = lambda s: _decode_mice(
-        MaximallyIrreducibleEffect, s
-    )
+
+    def encode(mice: Any) -> Any:
+        kind = structs[type(mice)]
+        margin = _enc_optional(mice.purview_margin)
+        if (
+            _singleton(mice._state_ties, mice)
+            and _singleton(mice._partition_ties, mice)
+            and _singleton(mice._purview_ties, mice)
+        ):
+            return kind(ria=to_schema(mice.ria), purview_margin=margin, ties=singletons)
+        if (
+            mice._state_ties is None
+            and mice._partition_ties is None
+            and (mice._purview_ties is None or _singleton(mice._purview_ties, mice))
+        ):
+            return kind(
+                ria=to_schema(mice.ria),
+                purview_margin=margin,
+                purview_tie_peers=None if mice._purview_ties is None else (),
+            )
+
+        # Different wrappers can share the same RIA and still have different
+        # annotations or purview groups. Keep the two tables independent.
+        table = _references.TieTable([mice])
+        links = table.links(_references.MICE_FIELDS)
+        ria, indices = _encode_rias([m.ria for m in table.nodes])
+        peers = tuple(
+            structs[type(m)](
+                ria=indices[id(m.ria)], purview_margin=_enc_optional(m.purview_margin)
+            )
+            for m in table.nodes[1:]
+        )
+        ties = table.pack(peers, links)
+        return kind(ria=ria, purview_margin=margin, ties=ties)
+
+    def wrap(row: Any, ria: Any) -> Any:
+        obj = classes[type(row)](ria)
+        obj.purview_margin = _dec_optional(row.purview_margin)
+        return obj
+
+    def decode(struct: Any) -> Any:
+        if not isinstance(struct.ria, schema.RIASchema):
+            raise ValueError("a standalone MICE needs a full RIA")
+        rias = _decode_rias(struct.ria)
+        instance = wrap(struct, rias[0])
+        if struct.ties is None:
+            if struct.purview_tie_peers is not None:
+                _wire_tie_peers(
+                    instance,
+                    struct.purview_tie_peers,
+                    from_schema,
+                    "_purview_ties",
+                    include_owner=struct.purview_tie_member,
+                )
+            return instance
+
+        if struct.purview_tie_peers is not None or not struct.purview_tie_member:
+            raise ValueError("conflicting MICE tie fields")
+        if struct.ties == singletons:
+            for field in _references.MICE_FIELDS:
+                setattr(instance, field, (instance,))
+            return instance
+        nodes = [instance]
+        for peer in struct.ties.peers:
+            if (
+                peer.ties is not None
+                or peer.purview_tie_peers is not None
+                or not peer.purview_tie_member
+            ):
+                raise ValueError("nested MICE tie fields")
+            ria = _references.at(rias, peer.ria, "ties.peers.ria")
+            nodes.append(wrap(peer, ria))
+        _references.attach_ties(nodes, struct.ties, _references.MICE_FIELDS)
+        return instance
+
+    for cls, struct in structs.items():
+        _ENCODERS[cls] = encode
+        _DECODERS[struct] = decode
 
 
 def _register_distinction() -> None:
@@ -795,13 +901,15 @@ def _register_provenance() -> None:
         numpy_version=p.numpy_version,
         scipy_version=p.scipy_version,
         platform=p.platform,
-        wall_time=p.wall_time,
+        wall_time=_optional_number(p.wall_time),
         seed=p.seed,
         note=p.note,
-        estimator=p.estimator,
+        estimator=None
+        if p.estimator is None
+        else _metadata(dict(p.estimator), "estimator"),
     )
     _DECODERS[schema.ProvenanceSchema] = lambda s: Provenance(
-        **msgspec.structs.asdict(s)
+        **(msgspec.structs.asdict(s) | {"wall_time": _dec_optional(s.wall_time)})
     )
 
 
@@ -850,21 +958,72 @@ def _register_excluded_candidate() -> None:
 
     _ENCODERS[ExcludedCandidate] = lambda e: schema.ExcludedCandidateSchema(
         node_indices=tuple(e.node_indices),
-        phi=float(e.phi) if e.phi is not None else None,
+        phi=_optional_number(e.phi),
         units=_encode_optional_units(e.units),
-        ii_ceiling=float(e.ii_ceiling) if e.ii_ceiling is not None else None,
+        ii_ceiling=_optional_number(e.ii_ceiling),
         gated=e.gated,
     )
     _DECODERS[schema.ExcludedCandidateSchema] = lambda s: ExcludedCandidate(
         s.node_indices,
-        s.phi,
+        _dec_optional(s.phi),
         units=_decode_optional_units(s.units),
-        ii_ceiling=s.ii_ceiling,
+        ii_ceiling=_dec_optional(s.ii_ceiling),
         gated=s.gated,
     )
 
 
-def _encode_iit3_sia(sia: Any, *, include_peers: bool) -> Any:
+def _encode_tied_rows(
+    roots: list[Any], fields: tuple[str, ...], encode: Callable[[Any], Any]
+) -> tuple[Any, dict[int, int]]:
+    """Store the ordered ties reachable from one or more representatives."""
+    row = encode(roots[0])
+    table = _references.TieTable(roots)
+    links = table.links(fields)
+    if table.groups or len(table.nodes) > 1:
+        peers = (encode(node) for node in table.nodes[1:])
+        row = msgspec.structs.replace(row, ties=table.pack(peers, links))
+    return row, table.indices
+
+
+def _decode_tied_rows(
+    struct: Any, fields: tuple[str, ...], decode: Callable[[Any], Any]
+) -> list[Any]:
+    """Read flat system or actual-causation rows and reconnect their ties."""
+    if struct.ties is None:
+        return [decode(struct)]
+    nodes = []
+    for row in (struct, *struct.ties.peers):
+        if (
+            (nodes and row.ties is not None)
+            or getattr(row, "tie_peers", ())
+            or getattr(row, "partition_tie_peers", ())
+            or getattr(row, "nexus_tie_peers", None) is not None
+        ):
+            raise ValueError("conflicting or nested tie tables")
+        nodes.append(decode(row))
+    _references.attach_ties(nodes, struct.ties, fields)
+    return nodes
+
+
+def _register_sia(
+    cls: type, struct: type, encode_row: Callable, decode_row: Callable
+) -> None:
+    def encode(sia: Any) -> Any:
+        if _singleton(sia.ties, sia, list):
+            return encode_row(sia)
+        return _encode_tied_rows([sia], ("ties",), encode_row)[0]
+
+    def decode(s: Any) -> Any:
+        instance = _decode_tied_rows(s, ("_ties",), decode_row)[0]
+        if s.tie_peers:
+            _wire_tie_peers(instance, s.tie_peers, from_schema, "_ties", as_list=True)
+        return instance
+
+    _ENCODERS[cls] = encode
+    _DECODERS[struct] = decode
+
+
+def _encode_iit3_sia(sia: Any) -> Any:
     return schema.IIT3SIASchema(
         phi=_enc_optional(sia.phi),
         distinctions=_enc_optional(sia.distinctions),
@@ -873,9 +1032,6 @@ def _encode_iit3_sia(sia: Any, *, include_peers: bool) -> Any:
         node_indices=_opt_tuple(sia.node_indices),
         node_labels=_enc_labels(sia.node_labels),
         current_state=_opt_tuple(sia.current_state),
-        tie_peers=_enc_peers(
-            sia, sia.ties, _encode_iit3_sia, include_peers=include_peers
-        ),
         runner_up=_enc_runner_up(sia.runner_up),
         reasons=_enc_reasons(sia.reasons),
         config=_enc_config(sia.config),
@@ -886,33 +1042,34 @@ def _encode_iit3_sia(sia: Any, *, include_peers: bool) -> Any:
 def _decode_iit3_sia(struct: Any) -> Any:
     from pyphi.models.sia import IIT3SystemIrreducibilityAnalysis
 
-    instance = IIT3SystemIrreducibilityAnalysis(
+    snapshot = _compat.config_snapshot(struct.config)
+    with _restoring(snapshot, struct.config):
+        distinctions = _dec_optional(struct.distinctions)
+        partitioned = _dec_optional(struct.partitioned_distinctions)
+    return IIT3SystemIrreducibilityAnalysis(
         phi=_dec_optional(struct.phi),
-        distinctions=_dec_optional(struct.distinctions),
-        partitioned_distinctions=_dec_optional(struct.partitioned_distinctions),
+        distinctions=distinctions,
+        partitioned_distinctions=partitioned,
         partition=_dec_optional(struct.partition),
         node_indices=_opt_tuple(struct.node_indices),
         node_labels=_dec_labels(struct.node_labels),
         current_state=_opt_tuple(struct.current_state),
         runner_up=_dec_runner_up(struct.runner_up),
         reasons=_dec_reasons(struct.reasons),
-        config=_dec_config(struct.config),
+        config=snapshot,
         provenance=_dec_optional(struct.provenance),
     )
-    if struct.tie_peers:
-        _wire_tie_peers(
-            instance, struct.tie_peers, _decode_iit3_sia, "_ties", as_list=True
-        )
-    return instance
 
 
 def _register_iit3_sia() -> None:
     from pyphi.models.sia import IIT3SystemIrreducibilityAnalysis
 
-    _ENCODERS[IIT3SystemIrreducibilityAnalysis] = lambda s: _encode_iit3_sia(
-        s, include_peers=True
+    _register_sia(
+        IIT3SystemIrreducibilityAnalysis,
+        schema.IIT3SIASchema,
+        _encode_iit3_sia,
+        _decode_iit3_sia,
     )
-    _DECODERS[schema.IIT3SIASchema] = _decode_iit3_sia
 
 
 def _enc_intrinsic_diff(diff: Any) -> Any:
@@ -958,7 +1115,7 @@ def _enc_runner_up(runner_up: Any) -> Any:
             if runner_up.normalized_phi is None
             else to_schema(runner_up.normalized_phi)
         ),
-        gap=runner_up.gap,
+        gap=_optional_number(runner_up.gap),
     )
 
 
@@ -973,7 +1130,7 @@ def _dec_runner_up(struct: Any) -> Any:
         normalized_phi=(
             None if struct.normalized_phi is None else from_schema(struct.normalized_phi)
         ),
-        gap=struct.gap,
+        gap=_dec_optional(struct.gap),
     )
 
 
@@ -995,48 +1152,38 @@ def _enc_config(config: Any) -> Any:
         return None
     # ConfigSnapshot is a nested frozen-dataclass tree; encode to plain
     # builtins (config-as-Struct is out of scope).
-    return msgspec.to_builtins(config, enc_hook=_config_enc_hook)
+    return _metadata(msgspec.to_builtins(config, enc_hook=_config_enc_hook), "config")
 
 
-def _dec_config(data: Any) -> Any:
-    """Decode a stored configuration to a ``ConfigSnapshot``.
+@contextmanager
+def _restoring(snapshot: Any, recorded: Any = None) -> Iterator[None]:
+    """Use stored scientific settings without installing archived infrastructure.
 
-    Options that a result was saved with and that the configuration no
-    longer has are dropped, so the result still loads.
+    In particular, the reader still controls validation. Older RIAs that
+    lack a normalized value use the enclosing analysis's normalization.
     """
-    if data is None:
-        return None
-    from pyphi.conf.formalism import REMOVED_ACTUAL_CAUSATION_FIELDS
-    from pyphi.conf.snapshot import ConfigSnapshot
+    if snapshot is None:
+        yield
+        return
+    from pyphi.conf import config
 
-    formalism = data.get("formalism")
-    actual_causation = formalism.get("actual_causation") if formalism else None
-    if actual_causation and not REMOVED_ACTUAL_CAUSATION_FIELDS.isdisjoint(
-        actual_causation
-    ):
-        data = {
-            **data,
-            "formalism": {
-                **formalism,
-                "actual_causation": {
-                    name: value
-                    for name, value in actual_causation.items()
-                    if name not in REMOVED_ACTUAL_CAUSATION_FIELDS
-                },
-            },
-        }
-    # Payloads written by earlier 2.0 builds stored the FrozenMap
-    # parallel-evaluation mappings as their repr strings; recover them.
-    infra = data.get("infrastructure")
-    if infra:
-        for key, value in infra.items():
-            if (
-                isinstance(value, str)
-                and value.startswith("FrozenMap(")
-                and value.endswith(")")
-            ):
-                infra[key] = ast.literal_eval(value[len("FrozenMap(") : -1])
-    return ConfigSnapshot.from_builtins(data)
+    # ConfigSnapshot supplies defaults for absent settings. A default is
+    # insufficient evidence to reconstruct an unrecorded normalized value.
+    frame = _DEC_FRAME.get()
+    derive = (
+        frame.version in (1, 2)
+        and recorded is not None
+        and "distinction_phi_normalization"
+        in recorded.get("formalism", {}).get("iit", {})
+    )
+    token = _DEC_FRAME.set(replace(frame, derive_normalization=derive))
+    try:
+        with config._use_snapshot(
+            replace(snapshot, infrastructure=config.infrastructure)
+        ):
+            yield
+    finally:
+        _DEC_FRAME.reset(token)
 
 
 def _iit4_sia_struct_cls(sia: Any) -> Any:
@@ -1047,7 +1194,7 @@ def _iit4_sia_struct_cls(sia: Any) -> Any:
     return schema.IIT4SIASchema
 
 
-def _encode_iit4_sia(sia: Any, *, include_peers: bool) -> Any:
+def _encode_iit4_sia(sia: Any) -> Any:
     struct_cls = _iit4_sia_struct_cls(sia)
     return struct_cls(
         phi=to_schema(sia.phi),
@@ -1064,12 +1211,9 @@ def _encode_iit4_sia(sia: Any, *, include_peers: bool) -> Any:
         signed_phi=_enc_optional(sia.signed_phi),
         signed_normalized_phi=_enc_optional(sia.signed_normalized_phi),
         specified_state_certified=sia.specified_state_certified,
-        partition_score=sia.partition_score,
+        partition_score=_optional_number(sia.partition_score),
         config=_enc_config(sia.config),
         provenance=_enc_optional(sia.provenance),
-        tie_peers=_enc_peers(
-            sia, sia.ties, _encode_iit4_sia, include_peers=include_peers
-        ),
         partition_margin=_enc_optional(sia.partition_margin),
         runner_up=_enc_runner_up(sia.runner_up),
     )
@@ -1079,12 +1223,16 @@ def _decode_iit4_sia(struct: Any) -> Any:
     from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
     from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
 
+    snapshot = _compat.config_snapshot(struct.config)
+    with _restoring(snapshot, struct.config):
+        cause = _dec_optional(struct.cause)
+        effect = _dec_optional(struct.effect)
     kwargs = {
         "phi": from_schema(struct.phi),
         "partition": from_schema(struct.partition),
         "normalized_phi": from_schema(struct.normalized_phi),
-        "cause": _dec_optional(struct.cause),
-        "effect": _dec_optional(struct.effect),
+        "cause": cause,
+        "effect": effect,
         "system_state": _dec_optional(struct.system_state),
         "current_state": _opt_tuple(struct.current_state),
         "node_indices": _opt_tuple(struct.node_indices),
@@ -1096,8 +1244,8 @@ def _decode_iit4_sia(struct: Any) -> Any:
         "signed_phi": _dec_optional(struct.signed_phi),
         "signed_normalized_phi": _dec_optional(struct.signed_normalized_phi),
         "specified_state_certified": struct.specified_state_certified,
-        "partition_score": struct.partition_score,
-        "config": _dec_config(struct.config),
+        "partition_score": _dec_optional(struct.partition_score),
+        "config": snapshot,
         "provenance": _dec_optional(struct.provenance),
         "partition_margin": _dec_optional(struct.partition_margin),
         "runner_up": _dec_runner_up(struct.runner_up),
@@ -1107,14 +1255,6 @@ def _decode_iit4_sia(struct: Any) -> Any:
         SystemIrreducibilityAnalysis.__init__(instance, **kwargs)
     else:
         instance = SystemIrreducibilityAnalysis(**kwargs)
-    if struct.tie_peers:
-        _wire_tie_peers(
-            instance,
-            struct.tie_peers,
-            _decode_iit4_sia,
-            SystemIrreducibilityAnalysis.set_ties,
-            as_list=True,
-        )
     return instance
 
 
@@ -1122,14 +1262,11 @@ def _register_iit4_sia() -> None:
     from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
     from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
 
-    _ENCODERS[SystemIrreducibilityAnalysis] = lambda s: _encode_iit4_sia(
-        s, include_peers=True
-    )
-    _ENCODERS[NullSystemIrreducibilityAnalysis] = lambda s: _encode_iit4_sia(
-        s, include_peers=True
-    )
-    _DECODERS[schema.IIT4SIASchema] = _decode_iit4_sia
-    _DECODERS[schema.NullIIT4SIASchema] = _decode_iit4_sia
+    for cls, struct in (
+        (SystemIrreducibilityAnalysis, schema.IIT4SIASchema),
+        (NullSystemIrreducibilityAnalysis, schema.NullIIT4SIASchema),
+    ):
+        _register_sia(cls, struct, _encode_iit4_sia, _decode_iit4_sia)
 
 
 def _register_relation() -> None:
@@ -1148,16 +1285,34 @@ def _register_relations() -> None:
     from pyphi.relations import ConcreteRelations
     from pyphi.relations import NullRelations
 
-    _ENCODERS[ConcreteRelations] = lambda rs: schema.ConcreteRelationsSchema(
-        relations=tuple(to_schema(r) for r in rs)
-    )
+    def encode(rs: ConcreteRelations) -> schema.ConcreteRelationsSchema:
+        # Equal distinctions from separate computations can carry different
+        # annotations. Deduplicate only the very same object.
+        table = list({id(d): d for r in rs for d in r}.values())
+        by_id = {id(d): i for i, d in enumerate(table)}
+        return schema.ConcreteRelationsSchema(
+            relations=_encode_relations_ref(rs, table, by_id),
+            distinctions=tuple(to_schema(d) for d in table),
+        )
+
+    def decode(s: schema.ConcreteRelationsSchema) -> ConcreteRelations:
+        if isinstance(s.relations, tuple) and s.distinctions is None:
+            return ConcreteRelations(from_schema(r) for r in s.relations)
+        if (
+            isinstance(s.relations, schema.ConcreteRelationsRefSchema)
+            and s.distinctions is not None
+        ):
+            return _decode_relations_ref(
+                s.relations, [from_schema(d) for d in s.distinctions]
+            )
+        raise ValueError("concrete relations and their distinction table disagree")
+
+    _ENCODERS[ConcreteRelations] = encode
     _ENCODERS[NullRelations] = lambda _rs: schema.NullRelationsSchema()
     _ENCODERS[AnalyticalRelations] = lambda rs: schema.AnalyticalRelationsSchema(
         distinctions=to_schema(rs.distinctions)
     )
-    _DECODERS[schema.ConcreteRelationsSchema] = lambda s: ConcreteRelations(
-        [from_schema(r) for r in s.relations]
-    )
+    _DECODERS[schema.ConcreteRelationsSchema] = decode
     _DECODERS[schema.NullRelationsSchema] = lambda _s: NullRelations()
     _DECODERS[schema.AnalyticalRelationsSchema] = lambda s: AnalyticalRelations(
         from_schema(s.distinctions)
@@ -1222,7 +1377,7 @@ def _decode_relations_ref(
     relations = []
     for position, ref in enumerate(struct.relations):
         field = f"relations.relations[{position}].distinction_indices"
-        members = _dec_positions(ref.distinction_indices, len(table), field)
+        members = _references.positions(ref.distinction_indices, len(table), field)
         if not members:
             raise ValueError(f"{field} is empty; a relation has at least one relatum")
         if frozenset(members) in members_seen:
@@ -1281,14 +1436,28 @@ def _decode_ces(struct: Any, domain_cls: Any) -> Any:
                 "the structure and its distinctions have conflicting scopes"
             )
         bag = msgspec.structs.replace(bag, scope=struct.scope)
-    distinctions = from_schema(bag)
-    table = list(distinctions)
-    relations = _decode_relations_ref(struct.relations, table, distinctions)
+    recorded = struct.config
+    snapshot = _compat.config_snapshot(recorded)
+    if struct.sia.config is None:
+        with _restoring(snapshot, recorded):
+            sia = from_schema(struct.sia)
+    else:
+        sia = from_schema(struct.sia)
+    if snapshot is None and sia.config is not None:
+        # Older structures recorded only the embedded SIA's settings.
+        iit3 = isinstance(struct.sia, schema.IIT3SIASchema)
+        if iit3 == (sia.config.formalism.iit.version == "IIT_3_0"):
+            snapshot = sia.config
+            recorded = struct.sia.config
+    with _restoring(snapshot, recorded):
+        distinctions = from_schema(bag)
+        table = list(distinctions)
+        relations = _decode_relations_ref(struct.relations, table, distinctions)
     return domain_cls(
-        sia=from_schema(struct.sia),
+        sia=sia,
         distinctions=distinctions,
         relations=relations,
-        config=_dec_config(struct.config),
+        config=snapshot,
         provenance=_dec_optional(struct.provenance),
         scope=distinctions.scope if struct.precomputed is None else None,
     )
@@ -1340,7 +1509,7 @@ def _register_substrate() -> None:
                     arrays.array_to_bytes(ftpm.compact_factor(i))
                     for i in range(ftpm.n_nodes)
                 ),
-                state_space=tuple(tuple(labels) for labels in ftpm.state_space),
+                state_space=_state_space(ftpm.state_space),
                 cm=arrays.array_to_bytes(np.asarray(s.cm)),
                 node_labels=_enc_labels(s.node_labels),
                 parents=tuple(ftpm.parents(i) for i in range(ftpm.n_nodes)),
@@ -1348,7 +1517,7 @@ def _register_substrate() -> None:
         encoded = [_encode_factor(f) for f in ftpm.factors]
         return schema.SubstrateSchema(
             factors=tuple(data for data, _ in encoded),
-            state_space=tuple(tuple(labels) for labels in ftpm.state_space),
+            state_space=_state_space(ftpm.state_space),
             cm=arrays.array_to_bytes(np.asarray(s.cm)),
             node_labels=_enc_labels(s.node_labels),
             factors_trimmed=tuple(trimmed for _, trimmed in encoded),
@@ -1397,21 +1566,41 @@ def _register_system() -> None:
         partition=to_schema(s.partition),
         external_indices=tuple(s.external_indices),
         background_conditioning=s.background_conditioning,
+        checked_conditioning=getattr(s, "_checked_conditioning", None),
         background_state=(
             tuple(s.background_state) if s.background_state is not None else None
         ),
     )
-    _DECODERS[schema.SystemSchema] = lambda s: System.from_indices(
-        substrate=from_schema(s.substrate),
-        state=tuple(s.state),
-        subset=tuple(s.node_indices),
-        partition=from_schema(s.partition),
-        external_indices=tuple(s.external_indices),
-        background_conditioning=s.background_conditioning,
-        background_state=(
-            tuple(s.background_state) if s.background_state is not None else None
-        ),
-    )
+
+    def decode(s: schema.SystemSchema) -> System:
+        from pyphi.conf import config
+
+        # Unpinned standalone systems have no enclosing analysis snapshot.
+        # Recheck their recorded convention for construction only. A later
+        # computation revalidates if its active convention differs.
+        snapshot = None
+        if (
+            s.background_conditioning is None
+            and s.checked_conditioning is not None
+            and s.checked_conditioning != config.formalism.iit.background_conditioning
+        ):
+            active = config.snapshot()
+            iit = replace(
+                active.formalism.iit, background_conditioning=s.checked_conditioning
+            )
+            snapshot = replace(active, formalism=replace(active.formalism, iit=iit))
+        with _restoring(snapshot):
+            return System.from_indices(
+                substrate=from_schema(s.substrate),
+                state=s.state,
+                subset=s.node_indices,
+                partition=from_schema(s.partition),
+                external_indices=s.external_indices,
+                background_conditioning=s.background_conditioning,
+                background_state=s.background_state,
+            )
+
+    _DECODERS[schema.SystemSchema] = decode
 
 
 def _ac_state(indices: tuple[int, ...]) -> tuple[int, ...]:
@@ -1468,9 +1657,15 @@ def _register_transition() -> None:
 
 
 def _enc_ac_probability(value: Any) -> float | str | None:
+    if value is None:
+        return None
     if isinstance(value, Decimal):
+        if not value.is_finite() or not 0 <= value <= 1:
+            raise ValueError("AC probability must be finite and between 0 and 1")
         return str(value)
-    return None if value is None else float(value)
+    if not math.isfinite(value):
+        raise ValueError("AC probability must be finite")
+    return float(value)
 
 
 def _dec_ac_probability(value: float | str | None) -> float | Decimal | None:
@@ -1485,9 +1680,9 @@ def _dec_ac_probability(value: float | str | None) -> float | Decimal | None:
     return probability
 
 
-def _encode_ac_ria(ria: Any, *, include_peers: bool) -> Any:
+def _encode_ac_ria(ria: Any) -> Any:
     return schema.AcRIASchema(
-        alpha=float(ria.alpha),
+        alpha=_number(ria.alpha),
         state=tuple(ria.state),
         direction=schema.DirectionSchema(name=ria.direction.name),
         mechanism=tuple(ria.mechanism),
@@ -1497,19 +1692,16 @@ def _encode_ac_ria(ria: Any, *, include_peers: bool) -> Any:
         partition=_enc_optional(ria.partition),
         probability=_enc_ac_probability(ria.probability),
         partitioned_probability=_enc_ac_probability(ria.partitioned_probability),
-        partition_tie_peers=_enc_peers(
-            ria, ria._partition_ties, _encode_ac_ria, include_peers=include_peers
-        ),
         node_labels=_enc_labels(ria.node_labels),
         reasons=_enc_reasons(ria.reasons),
     )
 
 
-def _decode_ac_ria(struct: Any) -> Any:
+def _decode_ac_ria_row(struct: Any) -> Any:
     from pyphi.models.actual_causation import AcRepertoireIrreducibilityAnalysis
 
-    instance = AcRepertoireIrreducibilityAnalysis(
-        alpha=struct.alpha,
+    return AcRepertoireIrreducibilityAnalysis(
+        alpha=_dec_optional(struct.alpha),
         state=_ac_state(struct.state),
         direction=from_schema(struct.direction),
         mechanism=tuple(struct.mechanism),
@@ -1520,20 +1712,24 @@ def _decode_ac_ria(struct: Any) -> Any:
         node_labels=_dec_labels(struct.node_labels),
         reasons=_dec_reasons(struct.reasons),
     )
+
+
+def _decode_ac_rias(struct: Any) -> list[Any]:
+    nodes = _decode_tied_rows(struct, _references.AC_RIA_FIELDS, _decode_ac_ria_row)
     if struct.partition_tie_peers:
         _wire_tie_peers(
-            instance, struct.partition_tie_peers, _decode_ac_ria, "_partition_ties"
+            nodes[0], struct.partition_tie_peers, from_schema, "_partition_ties"
         )
-    return instance
+    return nodes
 
 
 def _register_ac_ria() -> None:
     from pyphi.models.actual_causation import AcRepertoireIrreducibilityAnalysis
 
-    _ENCODERS[AcRepertoireIrreducibilityAnalysis] = lambda r: _encode_ac_ria(
-        r, include_peers=True
-    )
-    _DECODERS[schema.AcRIASchema] = _decode_ac_ria
+    _ENCODERS[AcRepertoireIrreducibilityAnalysis] = lambda r: _encode_tied_rows(
+        [r], _references.AC_RIA_FIELDS, _encode_ac_ria
+    )[0]
+    _DECODERS[schema.AcRIASchema] = lambda s: _decode_ac_rias(s)[0]
 
 
 def _register_causal_link() -> None:
@@ -1542,24 +1738,33 @@ def _register_causal_link() -> None:
     def encode(link):
         peers = link.purview_ties or ()
         extended = link.extended_purview
+        ria, indices = _encode_tied_rows(
+            [link.ria, *peers], _references.AC_RIA_FIELDS, _encode_ac_ria
+        )
         return schema.CausalLinkSchema(
-            ria=_encode_ac_ria(link.ria, include_peers=True),
+            ria=ria,
             extended_purview=(
                 None if extended is None else tuple(tuple(p) for p in extended)
             ),
-            # The wire list includes the representative for compatibility.
-            # Only its partition group is already encoded in the main RIA.
-            purview_tie_peers=tuple(
-                _encode_ac_ria(p, include_peers=p is not link.ria) for p in peers
-            ),
+            purview_ties=tuple(indices[id(p)] for p in peers) or None,
         )
 
     def decode(struct):
-        representative = _decode_ac_ria(struct.ria)
-        peers = tuple(
-            representative if p.purview == struct.ria.purview else _decode_ac_ria(p)
-            for p in struct.purview_tie_peers
-        )
+        rias = _decode_ac_rias(struct.ria)
+        representative = rias[0]
+        if struct.purview_ties is not None:
+            if struct.purview_tie_peers:
+                raise ValueError("conflicting causal link purview tie fields")
+            positions = _references.positions(
+                struct.purview_ties, len(rias), "purview_ties"
+            )
+            peers = tuple(rias[i] for i in positions)
+        else:
+            # Earlier files repeated the representative at its purview.
+            peers = tuple(
+                representative if p.purview == struct.ria.purview else from_schema(p)
+                for p in struct.purview_tie_peers
+            )
         extended = struct.extended_purview
         return CausalLink(
             ria=representative,
@@ -1591,17 +1796,9 @@ def _register_account() -> None:
     )
 
 
-def _encode_ac_sia(s: Any, *, include_peers: bool, include_nexus: bool = False) -> Any:
-    # The nexus and each peer's partition group are separate cycles.
-    nexus_peers = None
-    if include_nexus and s.nexus_ties is not None:
-        nexus_peers = tuple(
-            _encode_ac_sia(peer, include_peers=True)
-            for peer in s.nexus_ties
-            if peer is not s
-        )
+def _encode_ac_sia(s: Any) -> Any:
     return schema.AcSIASchema(
-        alpha=None if s.alpha is None else float(s.alpha),
+        alpha=_optional_number(s.alpha),
         direction=_enc_optional_direction(s.direction),
         account=_enc_optional(s.account),
         partitioned_account=_enc_optional(s.partitioned_account),
@@ -1616,18 +1813,14 @@ def _encode_ac_sia(s: Any, *, include_peers: bool, include_nexus: bool = False) 
         reasons=_enc_reasons(s.reasons),
         config=_enc_config(s.config),
         provenance=_enc_optional(s.provenance),
-        tie_peers=_enc_peers(
-            s, s.partition_ties, _encode_ac_sia, include_peers=include_peers
-        ),
-        nexus_tie_peers=nexus_peers,
     )
 
 
-def _decode_ac_sia(struct: Any) -> Any:
+def _decode_ac_sia_row(struct: Any) -> Any:
     from pyphi.models.actual_causation import AcSystemIrreducibilityAnalysis
 
-    instance = AcSystemIrreducibilityAnalysis(
-        alpha=struct.alpha,
+    return AcSystemIrreducibilityAnalysis(
+        alpha=_dec_optional(struct.alpha),
         direction=_dec_optional(struct.direction),
         account=_dec_optional(struct.account),
         partitioned_account=_dec_optional(struct.partitioned_account),
@@ -1644,9 +1837,15 @@ def _decode_ac_sia(struct: Any) -> Any:
         effect_indices=_opt_tuple(struct.effect_indices),
         node_labels=_dec_labels(struct.node_labels),
         reasons=_dec_reasons(struct.reasons),
-        config=_dec_config(struct.config),
+        config=_compat.config_snapshot(struct.config),
         provenance=_dec_optional(struct.provenance),
     )
+
+
+def _decode_ac_sia(struct: Any) -> Any:
+    instance = _decode_tied_rows(struct, _references.AC_SIA_FIELDS, _decode_ac_sia_row)[
+        0
+    ]
     if struct.tie_peers:
         # Older files used one field for both comparisons. A cut never
         # changes the transition's cause or effect domain.
@@ -1669,9 +1868,9 @@ def _decode_ac_sia(struct: Any) -> Any:
 def _register_ac_sia() -> None:
     from pyphi.models.actual_causation import AcSystemIrreducibilityAnalysis
 
-    _ENCODERS[AcSystemIrreducibilityAnalysis] = lambda s: _encode_ac_sia(
-        s, include_peers=True, include_nexus=True
-    )
+    _ENCODERS[AcSystemIrreducibilityAnalysis] = lambda s: _encode_tied_rows(
+        [s], _references.AC_SIA_FIELDS, _encode_ac_sia
+    )[0]
     _DECODERS[schema.AcSIASchema] = _decode_ac_sia
 
 
@@ -1721,7 +1920,7 @@ def _register_macro_system() -> None:
             micro_history=tuple(tuple(s) for s in m.micro_history),
             cause_factors=tuple(data for data, _ in encoded),
             cause_factors_trimmed=tuple(trimmed for _, trimmed in encoded),
-            cause_state_space=tuple(tuple(labels) for labels in cause.state_space),
+            cause_state_space=_state_space(cause.state_space),
             background_conditioning=m.background_conditioning,
             background_state=(
                 tuple(m.background_state) if m.background_state is not None else None
@@ -1738,7 +1937,8 @@ def _register_macro_system() -> None:
             ),
             state_space=s.cause_state_space,
         )
-        return MacroSystem(
+        micro = from_schema(s.micro_substrate)
+        return MacroSystem.from_indices(
             substrate=from_schema(s.substrate),
             state=tuple(s.state),
             subset=tuple(s.node_indices),
@@ -1749,8 +1949,8 @@ def _register_macro_system() -> None:
                 tuple(s.background_state) if s.background_state is not None else None
             ),
             units=tuple(from_schema(u) for u in s.units),
-            micro_substrate=from_schema(s.micro_substrate),
-            micro_history=tuple(tuple(h) for h in s.micro_history),
+            micro_substrate=micro,
+            micro_history=tuple(micro.state_from_indices(h) for h in s.micro_history),
             macro_cause_marginal=cause,
         )
 
@@ -1763,14 +1963,14 @@ def _register_complexes_result() -> None:
 
     _ENCODERS[EvaluationRecord] = lambda r: schema.EvaluationRecordSchema(
         system=to_schema(r.system),
-        phi=None if r.phi is None else float(r.phi),
-        ii_ceiling=None if r.ii_ceiling is None else float(r.ii_ceiling),
+        phi=_optional_number(r.phi),
+        ii_ceiling=_optional_number(r.ii_ceiling),
         gated=bool(r.gated),
     )
     _DECODERS[schema.EvaluationRecordSchema] = lambda s: EvaluationRecord(
         system=from_schema(s.system),
-        phi=s.phi,
-        ii_ceiling=s.ii_ceiling,
+        phi=_dec_optional(s.phi),
+        ii_ceiling=_dec_optional(s.ii_ceiling),
         gated=s.gated,
     )
 
@@ -1803,33 +2003,30 @@ def _register_sequences() -> None:
 def _register_analysis() -> None:
     from pyphi.analysis import Analysis
 
-    _ENCODERS[Analysis] = lambda a: schema.AnalysisSchema(
-        system=to_schema(a.system),
-        sia=to_schema(a.sia),
-        ces=to_schema(a.ces),
-    )
+    def encode(a: Analysis) -> schema.AnalysisSchema:
+        system = to_schema(a.system)
+        ces = to_schema(a.ces)
+        if a.sia is not a.ces.sia:
+            sia = _compat.shared_sia(to_schema(a.sia), ces.sia)
+            ces = msgspec.structs.replace(ces, sia=sia)
+        return schema.AnalysisSchema(system=system, ces=ces)
+
+    _ENCODERS[Analysis] = encode
     _DECODERS[schema.AnalysisSchema] = _decode_analysis
 
 
 def _decode_analysis(struct: Any) -> Any:
     from pyphi.analysis import Analysis
-    from pyphi.models.ces import CauseEffectStructure
-    from pyphi.models.distinctions import ResolvedDistinctions
-    from pyphi.relations import NullRelations
 
-    sia = from_schema(struct.sia)
-    ces = from_schema(struct.ces)
-    if not isinstance(ces, CauseEffectStructure):
-        # The 2.0.0 release candidates stored an IIT 3.0 analysis's CES as
-        # the bare distinctions.
-        ces = CauseEffectStructure(
-            sia=sia,
-            distinctions=ResolvedDistinctions(ces),
-            relations=NullRelations(),
-            config=sia.config,
-            provenance=sia.provenance,
-        )
-    return Analysis(system=from_schema(struct.system), sia=sia, ces=ces)
+    ces = from_schema(_compat.analysis_ces(struct, _DEC_FRAME.get().version))
+    snapshot = ces.sia.config or ces.config
+    system = struct.system
+    if snapshot is not None and isinstance(system, schema.SystemSchema):
+        # The analysis's settings take precedence over a subsequent use of
+        # the same live system under a different convention.
+        system = msgspec.structs.replace(system, checked_conditioning=None)
+    with _restoring(snapshot):
+        return Analysis(system=from_schema(system), sia=ces.sia, ces=ces)
 
 
 def _register_coverage_report() -> None:
@@ -1860,7 +2057,7 @@ def _register_substrate_posterior() -> None:
                 arrays.array_to_bytes(np.asarray(p.alpha_off)) if binary else None
             ),
             regime=p.regime,
-            prior=float(p.prior),
+            prior=_number(p.prior),
             coverage=to_schema(p.coverage),
             node_labels=_opt_tuple(p.node_labels),
             provenance=to_schema(p.provenance),
@@ -1874,7 +2071,7 @@ def _register_substrate_posterior() -> None:
     def decode(s: schema.SubstratePosteriorSchema) -> Any:
         fields = {
             "regime": s.regime,
-            "prior": s.prior,
+            "prior": from_schema(s.prior),
             "coverage": from_schema(s.coverage),
             "node_labels": _opt_tuple(s.node_labels),
             "provenance": from_schema(s.provenance),
@@ -1910,10 +2107,12 @@ def _register_phi_posterior() -> None:
         regime=p.regime,
         coverage=to_schema(p.coverage),
         provenance=to_schema(p.provenance),
-        screen_margin=p.screen_margin,
+        screen_margin=_optional_number(p.screen_margin),
         screened=p.screened,
         reference_margins=(
-            None if p.reference_margins is None else dict(p.reference_margins)
+            None
+            if p.reference_margins is None
+            else {k: _optional_number(v) for k, v in p.reference_margins.items()}
         ),
         complex_phi_samples=(
             None
@@ -1921,7 +2120,9 @@ def _register_phi_posterior() -> None:
             else arrays.array_to_bytes(np.asarray(p.complex_phi_samples))
         ),
         reference_complex=_opt_tuple(p.reference_complex),
-        mean_margins=None if p.mean_margins is None else dict(p.mean_margins),
+        mean_margins=None
+        if p.mean_margins is None
+        else {k: _optional_number(v) for k, v in p.mean_margins.items()},
         config=_enc_config(p.config),
     )
     _DECODERS[schema.PhiPosteriorSchema] = lambda s: PhiPosterior(
@@ -1933,10 +2134,12 @@ def _register_phi_posterior() -> None:
         regime=s.regime,
         coverage=from_schema(s.coverage),
         provenance=from_schema(s.provenance),
-        screen_margin=s.screen_margin,
+        screen_margin=_dec_optional(s.screen_margin),
         screened=s.screened,
         reference_margins=(
-            None if s.reference_margins is None else dict(s.reference_margins)
+            None
+            if s.reference_margins is None
+            else {k: _dec_optional(v) for k, v in s.reference_margins.items()}
         ),
         complex_phi_samples=(
             None
@@ -1944,8 +2147,10 @@ def _register_phi_posterior() -> None:
             else arrays.bytes_to_array(s.complex_phi_samples)
         ),
         reference_complex=_opt_tuple(s.reference_complex),
-        mean_margins=None if s.mean_margins is None else dict(s.mean_margins),
-        config=_dec_config(s.config),
+        mean_margins=None
+        if s.mean_margins is None
+        else {k: _dec_optional(v) for k, v in s.mean_margins.items()},
+        config=_compat.config_snapshot(s.config),
     )
 
 
@@ -1965,9 +2170,7 @@ def _register_sweep_result() -> None:
 
     _ENCODERS[SweepResult] = lambda r: schema.SweepResultSchema(
         df=frames.dataframe_to_schema(r.df),
-        results=tuple(
-            obj if isinstance(obj, float) else to_schema(obj) for obj in r.results
-        ),
+        results=tuple(_enc_optional(obj) for obj in r.results),
         skipped=tuple(
             (label, formalism, tuple(subset), tuple(state))
             for label, formalism, subset, state in r.skipped
@@ -1975,10 +2178,10 @@ def _register_sweep_result() -> None:
     )
 
     def _decode_sweep_result(s: schema.SweepResultSchema) -> Any:
-        results = [
-            obj if isinstance(obj, float) else from_schema(obj) for obj in s.results
-        ]
+        results = [_dec_optional(obj) for obj in s.results]
         frame = _long_format(frames.schema_to_dataframe(s.df), results)
+        if _DEC_FRAME.get().version in (1, 2):
+            _compat.sweep_scalars(results, frame)
         return SweepResult(
             df=_restore_state_column(frame),
             results=results,
@@ -1994,42 +2197,29 @@ def _register_trajectory_analysis() -> None:
     from pyphi.analysis import TrajectoryAnalysis
     from pyphi.substrate import _StateIndices
 
-    def _encode_item(obj: Any) -> Any:
-        if obj is None or isinstance(obj, (bool, int, float, str)):
-            return obj
-        if isinstance(obj, np.bool_):
-            return bool(obj)
-        if isinstance(obj, np.integer):
-            return int(obj)
-        if isinstance(obj, np.floating):
-            return float(obj)
-        return to_schema(obj)
-
-    def _decode_item(obj: Any) -> Any:
-        if obj is None or isinstance(obj, (bool, int, float, str)):
-            return obj
-        return from_schema(obj)
-
     def _encode_trajectory(r: TrajectoryAnalysis) -> schema.TrajectoryAnalysisSchema:
         items = list(r.unique_results.items())
         return schema.TrajectoryAnalysisSchema(
             states=tuple(tuple(int(x) for x in s) for s in r.states),
             unique_states=tuple(tuple(int(x) for x in s) for s, _ in items),
-            unique_results=tuple(_encode_item(v) for _, v in items),
+            unique_results=tuple(_enc_optional(v) for _, v in items),
             skipped=tuple(tuple(int(x) for x in s) for s in r.skipped),
             df=frames.dataframe_to_schema(r._frame),
         )
 
     def _decode_trajectory(s: schema.TrajectoryAnalysisSchema) -> TrajectoryAnalysis:
         unique: dict[tuple[int, ...], Any] = {
-            _StateIndices(state): _decode_item(val)
+            _StateIndices(state): _dec_optional(val)
             for state, val in zip(s.unique_states, s.unique_results, strict=True)
         }
+        frame = _restore_state_column(frames.schema_to_dataframe(s.df))
+        if _DEC_FRAME.get().version in (1, 2):
+            _compat.trajectory_scalars(unique, frame)
         return TrajectoryAnalysis(
             states=tuple(map(_StateIndices, s.states)),
             unique_results=MappingProxyType(unique),
             skipped=tuple(map(_StateIndices, s.skipped)),
-            _frame=_restore_state_column(frames.schema_to_dataframe(s.df)),
+            _frame=frame,
         )
 
     _ENCODERS[TrajectoryAnalysis] = _encode_trajectory
@@ -2043,7 +2233,7 @@ def _register_landscape() -> None:
     _ENCODERS[LandscapeSection] = lambda r: schema.LandscapeSectionSchema(
         df=frames.dataframe_to_schema(r.df),
         sias=tuple(to_schema(sia) for sia in r.sias),
-        skipped=tuple(float(theta) for theta in r.skipped),
+        skipped=tuple(_number(theta) for theta in r.skipped),
     )
 
     def _decode_landscape_section(s: schema.LandscapeSectionSchema) -> Any:
@@ -2059,32 +2249,32 @@ def _register_landscape() -> None:
                 _part_id(sia.partition) if _is_rc_part_id(value) else value
                 for value, sia in zip(df["partition"], sias, strict=True)
             ]
-        return LandscapeSection(df=df, sias=sias, skipped=list(s.skipped))
+        return LandscapeSection(
+            df=df, sias=sias, skipped=[from_schema(t) for t in s.skipped]
+        )
 
     _DECODERS[schema.LandscapeSectionSchema] = _decode_landscape_section
 
-    def nan_to_none(value: float) -> float | None:
-        return None if math.isnan(value) else float(value)
-
-    def none_to_nan(value: float | None) -> float:
-        return math.nan if value is None else value
+    def none_to_nan(value: schema.NumberSchema | None) -> float:
+        # Legacy perturbations used a null for an unrecorded derivative.
+        return math.nan if value is None else from_schema(value)
 
     _ENCODERS[Perturbation] = lambda p: schema.PerturbationSchema(
-        theta=float(p.theta),
-        h=float(p.h),
+        theta=_number(p.theta),
+        h=_number(p.h),
         quantity=p.quantity,
-        value=nan_to_none(p.value),
-        derivative=nan_to_none(p.derivative),
-        left_derivative=nan_to_none(p.left_derivative),
-        right_derivative=nan_to_none(p.right_derivative),
-        margins={k: nan_to_none(v) for k, v in p.margins.items()},
-        margin_derivatives={k: nan_to_none(v) for k, v in p.margin_derivatives.items()},
+        value=_number(p.value),
+        derivative=_number(p.derivative),
+        left_derivative=_number(p.left_derivative),
+        right_derivative=_number(p.right_derivative),
+        margins={k: _number(v) for k, v in p.margins.items()},
+        margin_derivatives={k: _number(v) for k, v in p.margin_derivatives.items()},
         same_regime=bool(p.same_regime),
         sias=tuple(to_schema(sia) for sia in p.sias),
     )
     _DECODERS[schema.PerturbationSchema] = lambda s: Perturbation(
-        theta=s.theta,
-        h=s.h,
+        theta=from_schema(s.theta),
+        h=from_schema(s.h),
         quantity=s.quantity,
         value=none_to_nan(s.value),
         derivative=none_to_nan(s.derivative),
@@ -2109,7 +2299,7 @@ def _register_campaign() -> None:
         kind=t.kind,
         compute=t.compute,
         compute_ref=t.compute_ref,
-        config_overrides=dict(t.config_overrides),
+        config_overrides=_metadata(dict(t.config_overrides), "config_overrides"),
         cells=tuple(
             (label, formalism, tuple(subset), tuple(state))
             for label, formalism, subset, state in t.cells
@@ -2134,7 +2324,7 @@ def _register_campaign() -> None:
         status=e.status,
         result=None if e.result is None else to_schema(e.result),
         traceback=e.traceback,
-        aux=None if e.aux is None else dict(e.aux),
+        aux=None if e.aux is None else _metadata(dict(e.aux), "aux"),
     )
 
     def _decode_cell_output(s: schema.CellOutputSchema) -> Any:
@@ -2151,7 +2341,7 @@ def _register_campaign() -> None:
         task_id=o.task_id,
         pyphi_version=o.pyphi_version,
         entries=tuple(to_schema(e) for e in o.entries),
-        metrics=o.metrics,
+        metrics=_metadata(o.metrics, "metrics"),
     )
 
     def _decode_campaign_task_output(s: schema.CampaignTaskOutputSchema) -> Any:
@@ -2230,7 +2420,7 @@ def _register_campaign() -> None:
         purviews=tuple(tuple(p) for p in s.purviews),
         purview=None if s.purview is None else tuple(s.purview),
         stride=s.stride,
-        units=s.units,
+        units=_number(s.units),
         memory_bytes=s.memory_bytes,
     )
 
@@ -2243,7 +2433,7 @@ def _register_campaign() -> None:
             purviews=tuple(tuple(p) for p in s.purviews),
             purview=None if s.purview is None else tuple(s.purview),
             stride=None if s.stride is None else (s.stride[0], s.stride[1]),
-            units=s.units,
+            units=from_schema(s.units),
             memory_bytes=s.memory_bytes,
         )
 
@@ -2256,7 +2446,7 @@ def _register_campaign() -> None:
         state=tuple(t.state),
         subset=None if t.subset is None else tuple(t.subset),
         scope=to_schema(t.scope),
-        config_overrides=dict(t.config_overrides),
+        config_overrides=_metadata(dict(t.config_overrides), "config_overrides"),
         formalism=t.formalism,
         spec=to_schema(t.spec),
         ordering=t.ordering,
@@ -2284,7 +2474,7 @@ def _register_campaign() -> None:
         substrate_label=t.substrate_label,
         state=tuple(t.state),
         subset=None if t.subset is None else tuple(t.subset),
-        config_overrides=dict(t.config_overrides),
+        config_overrides=_metadata(dict(t.config_overrides), "config_overrides"),
         formalism=t.formalism,
         stride=(t.stride[0], t.stride[1]),
     )
@@ -2308,19 +2498,18 @@ def _register_optimization_result() -> None:
     from pyphi.optimization import OptimizationResult
 
     def _encode_optimization_result(r: Any) -> Any:
-        best_objective = float(r.best_objective)
         return schema.OptimizationResultSchema(
             best_params=arrays.array_to_bytes(np.asarray(r.best_params, dtype=float)),
-            best_objective=None if math.isnan(best_objective) else best_objective,
+            best_objective=_number(r.best_objective),
             best_substrate=to_schema(r.best_substrate),
             best_sia=_enc_optional(r.best_sia),
             trajectory=frames.dataframe_to_schema(r.trajectory),
-            bounds=tuple((float(lo), float(hi)) for lo, hi in r.bounds),
+            bounds=tuple((_number(lo), _number(hi)) for lo, hi in r.bounds),
             seed=int(r.seed),
             goal=r.goal,
             quantity_name=r.quantity_name,
-            settings=dict(r.settings),
-            config_snapshot=dict(r.config_snapshot),
+            settings=_metadata(dict(r.settings), "settings"),
+            config_snapshot=_metadata(dict(r.config_snapshot), "config_snapshot"),
             n_evaluations=int(r.n_evaluations),
             n_unreachable=int(r.n_unreachable),
         )
@@ -2344,14 +2533,16 @@ def _register_optimization_result() -> None:
             ]
         return OptimizationResult(
             best_params=arrays.bytes_to_array(s.best_params),
-            best_objective=math.nan if s.best_objective is None else s.best_objective,
+            best_objective=math.nan
+            if s.best_objective is None
+            else from_schema(s.best_objective),
             best_substrate=best_substrate,
             best_sia=best_sia,
             trajectory=trajectory,
-            bounds=[(lo, hi) for lo, hi in s.bounds],
+            bounds=[(from_schema(lo), from_schema(hi)) for lo, hi in s.bounds],
             seed=s.seed,
-            goal=_renamed(s.goal, s.direction),
-            quantity_name=_renamed(s.quantity_name, s.objective_name),
+            goal=_compat.renamed(s, "goal", "direction"),
+            quantity_name=_compat.renamed(s, "quantity_name", "objective_name"),
             settings=s.settings,
             config_snapshot=s.config_snapshot,
             n_evaluations=s.n_evaluations,
@@ -2388,6 +2579,7 @@ def _ensure_registered() -> None:
 
 def _do_register() -> None:
     _register_direction()
+    _register_scalars()
     _register_distance_result()
     _register_node_labels()
     _register_state_specification()

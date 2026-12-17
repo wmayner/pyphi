@@ -1,6 +1,8 @@
 """Tests for the script-facing provenance writers."""
 
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 import pandas as pd
@@ -92,7 +94,8 @@ class TestSaveNpz:
         arrays = {"phis": np.linspace(0, 1, 5), "states": np.eye(2)}
         path = provenance.save_npz(arrays, tmp_path, "study", params={"seed": 3})
         assert path == tmp_path / "study_seed3.npz"
-        with np.load(path) as npz:
+        with np.load(path, allow_pickle=False) as npz:
+            assert set(npz.files) == {*arrays, "_provenance", "_params"}
             np.testing.assert_array_equal(npz["phis"], arrays["phis"])
             np.testing.assert_array_equal(npz["states"], arrays["states"])
         metadata = provenance.read_metadata(path)
@@ -103,9 +106,25 @@ class TestSaveNpz:
         with pytest.raises(ValueError, match="reserved"):
             provenance.save_npz({"_provenance": np.zeros(1)}, tmp_path, "study")
 
+    def test_names_are_archive_entries_and_nonfinite_array_data_survives(self, tmp_path):
+        arrays = {
+            "file": np.array([-np.inf, np.nan, np.inf]),
+            "allow_pickle": np.arange(12).reshape(3, 4).T,
+        }
+        path = provenance.save_npz(arrays, tmp_path, "study")
+        with np.load(path, allow_pickle=False) as archive:
+            for name, array in arrays.items():
+                np.testing.assert_array_equal(archive[name], array)
+
+    def test_truncated_name_rejected(self, tmp_path):
+        with pytest.raises(ValueError, match="null byte"):
+            provenance.save_npz({"x\0y": np.zeros(1)}, tmp_path, "study")
+        assert not list(tmp_path.iterdir())
+
 
 class TestSaveDataframe:
     def test_round_trip_and_metadata(self, tmp_path):
+        pytest.importorskip("pyarrow")
         df = pd.DataFrame(
             {"phi": [0.1, 0.2], "n": [3, 4]},
             index=pd.Index(["a", "b"], name="system"),
@@ -145,3 +164,57 @@ def test_writers_accept_seed_none(tmp_path):
 
     path = save_json({"x": 1}, tmp_path, "out", params={"seed": None})
     assert path.exists()
+
+
+@pytest.mark.parametrize("kind", ["json", "npz", "dataframe"])
+def test_simultaneous_publication_preserves_each_run(tmp_path, monkeypatch, kind):
+    if kind == "dataframe":
+        pytest.importorskip("pyarrow")
+    # Force the first lookup in each thread to see the same free name.
+    choose = provenance.unique_path
+    ready = threading.Barrier(2)
+
+    def choose_together(*args, **kwargs):
+        path = choose(*args, **kwargs)
+        if path.stem == "run":
+            ready.wait(timeout=10)
+        return path
+
+    def write(i):
+        if kind == "json":
+            data = {"i": i}
+        elif kind == "npz":
+            data = {"i": np.array(i)}
+        else:
+            data = pd.DataFrame({"i": [i]})
+        return getattr(provenance, f"save_{kind}")(data, tmp_path, "run", note=str(i))
+
+    monkeypatch.setattr(provenance, "unique_path", choose_together)
+    with ThreadPoolExecutor(2) as workers:
+        paths = list(workers.map(write, (0, 1)))
+    assert {p.stem for p in paths} == {"run", "run_v2"}
+    assert set(tmp_path.iterdir()) == set(paths)
+    for i, path in enumerate(paths):
+        assert provenance.read_metadata(path)["provenance"]["note"] == str(i)
+        if kind == "json":
+            assert json.loads(path.read_bytes())["data"]["i"] == i
+        elif kind == "npz":
+            with np.load(path) as data:
+                assert data["i"].item() == i
+        else:
+            assert pd.read_parquet(path)["i"].tolist() == [i]
+
+
+def test_npz_error_leaves_no_partial_run(tmp_path):
+    with pytest.raises(ValueError):
+        provenance.save_npz({"data": np.array([object()])}, tmp_path, "run")
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("value", [float("nan"), np.inf, -np.inf])
+def test_experiment_json_rejects_nonfinite_data_and_metadata(value, tmp_path):
+    with pytest.raises(ValueError, match="JSON"):
+        provenance.save_json({"data": np.array([value])}, tmp_path, "run")
+    with pytest.raises(ValueError, match="JSON"):
+        provenance.save_npz({}, tmp_path, "run", params={"p": value})
+    assert list(tmp_path.iterdir()) == []

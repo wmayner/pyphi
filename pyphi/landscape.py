@@ -617,7 +617,7 @@ class LandscapeSection(Displayable, Serializable):
         rows += [Row("Regimes", n_regimes), Row("Skipped", len(self.skipped))]
         sections = [Section(rows=tuple(rows))]
         if len(df):
-            phi = system_phi_label(getattr(self.sias[0], "config", None))
+            phi = system_phi_label(getattr(self.sias[0], "config", None), self.sias[0])
             sections.append(
                 Section(
                     label="Points",
