@@ -132,6 +132,87 @@ def test_macro_pair_budget():
         )
 
 
+def test_unused_macro_background_budget():
+    """A pair drives twenty sites but receives no inputs from them."""
+    from pyphi import Substrate
+    from pyphi.macro import MacroUnit
+    from pyphi.macro.tpm import macro_tpms
+
+    n = 22
+
+    def compute():
+        p = np.array([[0.75, 0.25], [0.25, 0.75]])
+        q = np.array([[0.875, 0.125], [0.125, 0.875]])
+        sub = Substrate.from_factors(
+            [p, q, *([p] * (n - 2))],
+            parents=[(1,), (0,), *((i - 1,) for i in range(2, n))],
+        )
+        gate = MacroUnit((0, 1), 1, (0, 0, 0, 1))
+        return macro_tpms(sub, (gate,), ((0,) * n,))
+
+    with config.override(**presets.iit4_2026):
+        cause, effect = _timed(5, compute)
+    # OFF gives three equiprobable inputs with probabilities 1, 7 and
+    # 3 over 32 of next AND=1. ON has the single preimage 11.
+    for tpm in (cause, effect):
+        np.testing.assert_allclose(
+            tpm.factors[0][:, 1], [11 / 96, 21 / 32], atol=5e-16, rtol=0
+        )
+
+
+def test_correlated_macro_background_budget():
+    """Time two distant inputs constrained by nineteen observed XORs."""
+    from pyphi import Substrate
+    from pyphi.macro import MacroUnit
+    from pyphi.macro.tpm import macro_tpms
+
+    n = 22
+
+    def compute():
+        p = np.array([[0.75, 0.25], [0.25, 0.75]])
+        q = np.array([[0.875, 0.125], [0.125, 0.875]])
+        xor = np.eye(2)[[[0, 1], [1, 0]]]
+        sub = Substrate.from_factors(
+            [p, q, *([xor] * (n - 3)), np.array([0.5, 0.5])],
+            parents=[(n - 1,), (2,), *((i + 1, i) for i in range(2, n - 1)), ()],
+        )
+        gate = MacroUnit((0, 1), 1, (0, 0, 0, 1))
+        return macro_tpms(sub, (gate,), ((0,) * n,))
+
+    with config.override(**presets.iit4_2026):
+        cause, effect = _timed(8, compute)
+    # Both ends must agree. The all-OFF and all-ON pasts have odds
+    # 21:1 and give AND probabilities 1/32 and 21/32 respectively.
+    np.testing.assert_allclose(cause.factor(0)[:, 1], 21 / 352, rtol=0, atol=5e-16)
+    np.testing.assert_allclose(effect.factor(0)[:, 1], 1 / 32, rtol=0, atol=5e-16)
+
+
+def test_temporal_majority_budget():
+    """Three readings of a five-site majority on a noisy six-site copy ring."""
+    from pyphi import Substrate
+    from pyphi.macro import MacroUnit
+    from pyphi.macro.tpm import macro_tpms
+
+    # Site i copies i-1 with probability 3/4. Site 5 is background.
+    inputs = (np.arange(64)[:, None] >> np.array([5, 0, 1, 2, 3, 4])) & 1
+    history = ((0,) * 6, (0,) * 6, (1,) * 6)
+
+    def compute():
+        sub = Substrate(0.25 + inputs * 0.5)
+        majority = tuple(int(x.bit_count() >= 3) for x in range(32))
+        child = MacroUnit(tuple(range(5)), 1, majority)
+        unit = MacroUnit((child,), 3, (0, 1, 0, 0, 1, 0, 1, 1))
+        return macro_tpms(sub, (unit,), history)
+
+    with config.override(**presets.iit4_2026):
+        cause, effect = _timed(6, compute)
+    # Integer path sums. The background has cause weights (3/4, 1/4)
+    # and effect weights (0, 1). Each formal preimage has 2**14 words.
+    on = np.array([[1083607, 1149289], [1172086, 1230346]]) / 2**21
+    actual = np.stack([cause.factors[0], effect.factors[0]])
+    np.testing.assert_array_equal(actual, np.stack([1 - on, on], axis=-1))
+
+
 def test_compact_scope_budget():
     distinctions = _timed(346, scale_case("compact_scope"))
     assert [

@@ -178,6 +178,12 @@ class TestCandidateMappings:
             assert 1 in table  # surjective
         assert (0, 0, 0, 1) in tables
 
+    def test_exhaustive_numpy_dimensions(self):
+        bounds = SearchBounds(mappings="EXHAUSTIVE")
+        assert len(candidate_mappings(np.int8(3), 1, bounds)) == 127
+        with pytest.raises(ValueError, match="exhaustive_cap"):
+            candidate_mappings(1, np.uint8(8), bounds)
+
     def test_exhaustive_cap_exceeded(self):
         with pytest.raises(ValueError, match="exhaustive_cap"):
             candidate_mappings(

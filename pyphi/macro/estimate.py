@@ -141,8 +141,8 @@ class SearchEstimate(Displayable, ToPandasMixin):
     partition_sweeps_upper_bound : int
         Σ over m of systems × partitions — the SIA-cost axis.
     construction_keys_upper_bound : int
-        Distinct (footprint, grain) construction keys — the Θ(τ·4ⁿ)
-        construction-cost axis.
+        Distinct (footprint, grain) pairs. The cost per pair depends on
+        apportionment and the number of histories the mapping reads.
     is_exact : bool
         Whether the enumeration is exact rather than an upper bound
         (``max_depth == 0`` and not truncated).

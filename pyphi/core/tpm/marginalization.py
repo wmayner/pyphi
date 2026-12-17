@@ -164,6 +164,69 @@ def _frexp_sum_all(m: NDArray[np.float64], e: NDArray[np.int64]) -> tuple[float,
     return sm, peak + carry
 
 
+def _replay_binary_cause(
+    factored: FactoredTPM,
+    state: tuple[int, ...],
+    system: tuple[int, ...],
+    unit: int,
+    result: NDArray[np.float64],
+    mask: NDArray[np.bool_],
+) -> None:
+    """Round small Eq. 4 entries on the same binary law as a micro-unit.
+
+    The full observation is already known to have positive likelihood.
+    Independent components cancel in the posterior normalization. Use
+    compact parent labels so this works above NumPy's dimension limit.
+    """
+    parents = factored.parents(unit)
+    keep = tuple(i for i in parents if i not in system)
+    stored = factored.compact_factor(unit)
+    direct = stored[tuple(slice(None) if i in system else slice(0, 1) for i in parents)]
+    if not keep or np.array_equal(stored, np.broadcast_to(direct, stored.shape)):
+        # A constant exterior contributes its own stored row, just as
+        # when the redundant parents are omitted from the factor.
+        result[mask] = direct.reshape(result.shape)[mask]
+        return
+    forward = _dyadic.normalized_binary(stored, unit)
+
+    outputs = _dyadic.connected_outputs(
+        (factored.parents(i) for i in range(factored.n_nodes)), keep
+    )
+    factors: list[_dyadic.Factor] = [
+        (
+            factored.parents(i),
+            _dyadic.binary(
+                _dyadic.normalized_binary(factored.compact_factor(i), i), state[i]
+            ),
+        )
+        for i in outputs
+    ]
+    if _dyadic.fits((), forward.size):
+        posterior = _dyadic.sum_product(factors, keep)
+        if posterior is not None:
+            weights, _ = posterior
+            numerators, scale = _dyadic.integers(_dyadic.binary(forward))
+            shape = (*(2 if p in keep else 1 for p in parents), 1)
+            axes = tuple(i for i, p in enumerate(parents) if p in keep)
+            total = (numerators * weights.reshape(shape)).sum(axis=axes)
+            _dyadic.replace(result, mask, total, scale * int(weights.sum()))
+            return
+    _dyadic.average_cells(factors, keep, parents, forward, result, mask)
+
+
+def _check_binary_rounding(
+    factored: FactoredTPM,
+    state: tuple[int, ...],
+    system: tuple[int, ...],
+    unit: int,
+    result: NDArray[np.float64],
+) -> None:
+    """Include exact subnormal products that never raised an underflow."""
+    mask = (result > 0) & (result < 2.0**-1021)
+    if np.any(mask) and all(a == 2 for a in factored.alphabet_sizes):
+        _replay_binary_cause(factored, state, system, unit, result, mask)
+
+
 def _divide_cause_frexp(
     num_m: NDArray[np.float64],
     num_e: NDArray[np.int64],
@@ -175,7 +238,7 @@ def _divide_cause_frexp(
     unit: int,
     tails: _CauseTails | None,
 ) -> NDArray[np.float64]:
-    """Normalize an exponent-tracked cause factor and resolve small-system ties."""
+    """Normalize an exponent-tracked cause factor and recheck small entries."""
     pos = num_m > 0.0
     if not pos.any():
         return np.zeros(num_m.shape, dtype=np.float64)
@@ -195,11 +258,15 @@ def _divide_cause_frexp(
     with np.errstate(under="ignore"):
         result = np.asarray(np.where(pos, np.ldexp(q_m, shift), 0.0), dtype=np.float64)
 
-    # The midpoint between zero and the least subnormal is 2**-1075.
-    # The two adjacent exponent ranges include both possible directions
-    # of roundoff in the accumulated numerator and denominator.
+    # The mantissa is in [1/2, 1). For binary units match the macro
+    # screen from a quarter of one quantum through the first normal
+    # exponent. Other alphabets retry near zero on small tables.
     alphabet = factored.alphabet_sizes
-    if _dyadic.fits(alphabet, alphabet[unit]):
+    if all(a == 2 for a in alphabet):
+        near = (q_e >= -1075) & (q_e <= -1021)
+        if np.any(near):
+            _replay_binary_cause(factored, state, system, unit, result, near)
+    elif _dyadic.fits(alphabet, alphabet[unit]):
         near = (q_e == -1075) | (q_e == -1074)
         if np.any(near):
             weights = _dyadic.background_weights(
@@ -307,8 +374,8 @@ def _cause_marginal_factored_frexp(
     """Exponent-tracked ``(mantissa, exponent)`` Eq. 4 fallback delaying division.
 
     Preserves Boolean support on the stored input factors across arbitrary
-    intermediate products and sums. Outside the integer replay budget,
-    final binary64 rounding can lose a marginal near 2⁻¹⁰⁷⁵.
+    intermediate products and sums. Binary probabilities near the
+    subnormal range can then use the compact integer calculation.
     """
     pr_m, pr_e = _sum_product_frexp_raw(slices, keep_axes=relevant)
     norm_m, norm_e = _frexp_sum_all(pr_m, pr_e)
@@ -384,6 +451,7 @@ def _cause_marginal_factored(
                     weighted = sum_axes_pairwise(
                         weighted, background_axes, keepdims=True
                     )
+                _check_binary_rounding(factored, state, node_indices, i, weighted)
                 out_factors[i] = weighted
             return CauseMarginals(out_factors)
     except FloatingPointError:
@@ -622,8 +690,8 @@ def _cause_marginal_compact_frexp(
     """Exponent-tracked ``(mantissa, exponent)`` compact Eq. 4 fallback.
 
     Delays normalization until the final division, preserving Boolean support
-    on the stored input factors. Outside the integer replay budget, final
-    binary64 rounding can lose a marginal near 2⁻¹⁰⁷⁵.
+    on the stored input factors. The binary retry also uses compact
+    factors and keeps the observed and forward rows consistent.
     """
     alphabet = factored.alphabet_sizes
     system = frozenset(node_indices)
@@ -745,6 +813,7 @@ def cause_marginal_compact(
                     ax for ax, p in enumerate(parents_i) if p in bg_parent_set
                 )
                 tables[i] = sum_axes_pairwise(weighted, bg_axes)
+                _check_binary_rounding(factored, state, node_indices, i, tables[i])
                 inputs[i] = sys_parents
             return tables, inputs
     except FloatingPointError:
@@ -768,6 +837,13 @@ def cause_marginal(
     per output unit, with background units marginalized under
     ``pr_bg / norm`` weighting. Joint/array inputs are converted to
     :class:`~pyphi.core.tpm.factored.FactoredTPM` first.
+
+    Raises
+    ------
+    pyphi.exceptions.IntractableCauseInversionError
+        If an intermediate contraction exceeds the size limit or a
+        binary posterior near the subnormal range cannot be resolved
+        within the integer budget.
     """
     if isinstance(tpm, FactoredTPM):
         return _cause_marginal_factored(tpm, state, node_indices, _tails=_tails)

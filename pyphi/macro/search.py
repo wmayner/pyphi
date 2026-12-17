@@ -39,6 +39,7 @@ irreducibility analysis per distinct kernel.
 from __future__ import annotations
 
 import itertools
+import operator
 from dataclasses import dataclass
 from dataclasses import replace
 from typing import TYPE_CHECKING
@@ -223,6 +224,8 @@ def candidate_mappings(
     all-OFF sequence maps to macro state 0) and deduplicated,
     preserving first-seen order.
     """
+    num_constituents = operator.index(num_constituents)
+    update_grain = operator.index(update_grain)
     tables: list[tuple[int, ...]] = []
     seen: set[tuple[int, ...]] = set()
 

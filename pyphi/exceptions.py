@@ -76,12 +76,19 @@ class TransitionUnreachableError(StateUnreachableError):
         super().__init__(after_state, message)
 
 
+class IntractableMacroTransitionError(ValueError):
+    """A temporal macro probability exceeds the integer replay budget."""
+
+
 class IntractableCauseInversionError(ValueError):
     """The cause inversion cannot proceed within the intermediate-size cap.
 
     Raised when every remaining step of the sum-product contraction would
     materialize an intermediate array larger than the cap — the substrate's
     coupling is too dense for the reduced inversion at this size.
+    Also raised if a binary cause marginal or macro probability near
+    the subnormal range needs an integer posterior contraction that
+    exceeds the replay budget.
     """
 
 

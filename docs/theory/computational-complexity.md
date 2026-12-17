@@ -493,14 +493,133 @@ further, because the meso units' own mappings are already fixed (Marshall et
 al., 2026, Fig. 3E).
 
 **What one candidate costs.** Each candidate has two separate costs.
-Constructing its macro transition-probability matrix is $\Theta(\tau\,4^{n})$ work,
-whose dominant, mapping-independent share is paid once per distinct
-(footprint, grain, apportionment) combination rather than once per candidate:
-those intermediates are cached per substrate (the {attr}`~pyphi.conf.infrastructure.InfrastructureConfig.cache_macro_construction`
-option, on by default), so candidates that differ only in their mapping reuse
-them. The estimate's
-`construction_keys_upper_bound` counts the distinct (footprint, grain) keys; under
-the default `apportionment="NONE"` these are exactly the cached combinations.
+Constructing its macro transition-probability matrix depends on the number
+of micro units $n$, the temporal grain $\tau$ and the mappings. One update
+uses the input axes needed by the constituents. Longer histories use a
+discounted transition matrix with $4^n$ entries. A unit spanning $b$ micro
+units can have $2^{b\tau}$ histories per starting state.
+
+For one update a receiver whose factors use no background inputs
+needs only a predecessor check for the observed state. Its cause and
+effect tables then coincide. This can avoid a sum over all $2^n$ states,
+even if the receiver drives the rest of the substrate. The support
+check itself can take exponential time.
+
+On more than eleven binary sites, each one-step receiver that uses
+background inputs needs only their **joint** posterior. Conditional
+dependence matters. For example, observing an entire chain of XOR gates
+OFF forces its two endpoints to agree. Every observed output enters
+the likelihood even when it lies outside the receiver. After checking
+that a predecessor exists, any likelihood component disconnected from
+the retained inputs cancels. Variable elimination then sums out system
+inputs and the unused background. Its cost depends on the widest
+intermediate table, which can still be exponential. Receivers with the
+same inputs and observation share the posterior within a construction.
+
+Small products use integer likelihoods. Larger ones carry an exponent
+per cell. Let $\delta=2^{-1074}$ be the smallest positive binary64 value.
+PyPhi tests the estimate against the scaled endpoints of
+$[\delta/4, 2^{-1021})$ before undoing the scale. For an entry in this
+interval it can recompute the probability from the binary64 factors and
+integer counts of input states. The interval includes the first normal
+exponent because a series of rounded operations can move an estimate
+across the normal boundary. A point intervention that copies a stored
+column directly needs no second calculation.
+
+For example, an AND of independent outputs at $5\delta$ and the stored
+value of 0.1 has probability just above the midpoint between zero and
+$\delta$. Rounding the product before removing the scale can erase it.
+
+The two stored probabilities in a row can sum to one in binary64 yet
+have a different sum as rational numbers. Using those two rational
+weights directly can make a strict subset of an event more probable
+than the event itself. For the integer calculation PyPhi first applies
+the usual binary64 row normalization. It preserves the smaller branch
+and obtains the larger one by exact subtraction from one. This keeps
+a positive tail even if the larger branch was stored as one. The
+choice is symmetric under exchanging the binary labels.
+
+For normalized binary inputs the same rule applies to the system's
+cause marginal (Eq. 4) and to the corresponding macro unit. It covers
+observed likelihoods, background discounting and forward updates in
+the retry. Direct microscopic readings keep the stored row even if an
+unused exterior parent repeats it. When a row passes validation only
+within tolerance, a direct reading can therefore differ from the
+corresponding macro unit, which normalizes by the row sum. An ordinary
+floating-point result can need this check even when no arithmetic
+operation raised an underflow. The system calculation uses compact
+parent labels and needs only a posterior on the receiver's exterior
+parents. A disconnected factor cancels because the full observation
+has already been checked. Nonbinary systems keep their existing
+rounding rules.
+
+Each integer table has at most 4,096 cells. Unused macro inputs stay at
+length one through rounding. Wider one-step calculations can visit source
+and output preimages separately and divide the retained exterior inputs
+into blocks. Within each block, conditioning on extra inputs can reduce
+the width of the elimination. The relative scales of the sums must be
+restored before adding them. The number of slices times the largest
+permitted table size, rounded down to a power of two, is initially bounded
+by $2^{20}$ or the largest likelihood in that block, whichever is greater.
+
+A product of several small likelihoods can require a larger intermediate.
+A second attempt can raise this bound to the number of table entries in
+the estimated floating-point elimination, up to $2^{27}$. The size limit
+on each integer table stays the same. PyPhi can also keep shared inputs
+temporarily, contract the separated components with individual budgets,
+multiply their weights, and finally sum out those shared inputs. If
+the retained inputs occupy the entire table, smaller exterior blocks
+can free space for the shared inputs. PyPhi chooses the block size
+on the first block. Factors can be revisited many times. The time and
+the final result can still grow exponentially.
+
+If these attempts cannot resolve a flagged posterior, the cause
+calculation raises {class}`~pyphi.exceptions.IntractableCauseInversionError`.
+This signals a resource limit and leaves reachability undecided.
+
+Some mappings, including the standard black boxes, read only the last
+micro frame. When this holds through the hierarchy, each update needs only
+the distribution of that final state, with $2^b$ entries per starting state.
+In the general case the order of the frame readings can matter.
+
+If the direct constituents are $k < b$ units that each read one micro frame,
+the parent needs only $2^{k\tau}$ histories per starting state. For example,
+a temporal map of three successive majorities on five sites sees eight
+histories. Expanding all the micro histories would give 32,768. Each update
+still conditions on the full next micro state so that the calculation
+preserves correlations across time.
+
+The implementation carries an extra power of two through temporal
+products and sums to preserve contributions smaller than one subnormal
+when their sum is representable. For flagged entries, a second pass
+starts at the requested output and works backward through the same
+updates. Older prefixes with identical remaining truth tables share one
+calculation. For each distinct continuation the algorithm sums over
+successor bits using the discounted factors. It keeps the integer
+weights and their common power-of-two divisor, removing common powers
+of two after each step. Final-frame mappings need only one continuation
+per step. If this leaves a closed two-state chain with crossing
+probabilities $a,b$, its remaining updates use a geometric sum with
+ratio $1-a-b$. The number of continuations of a general mapping can
+still be exponential in the grain.
+
+The 4,096-entry limit applies per integer transition table. It does
+not bound the number of tables or the bit length of their entries,
+which can grow with every update. A temporal transition that exceeds
+the table or elimination budget raises
+{class}`~pyphi.exceptions.IntractableMacroTransitionError` and leaves
+reachability undecided. The initial screen uses floating-point arithmetic.
+Outside the replay interval, reordering sums can change the last bits
+and affect comparisons close to a tie.
+
+By default {attr}`~pyphi.conf.infrastructure.InfrastructureConfig.cache_macro_construction`
+shares the discounted transition for each footprint and apportionment.
+At a fixed grain it shares mapping-independent tables of final states
+or full histories, keeping the two kinds of table separate.
+Sequences grouped by constituent outputs depend on the inner maps and are
+computed locally. The estimate's `construction_keys_upper_bound` counts distinct
+(footprint, grain) pairs. Apportionment and the size of the history tables
+can change the work per pair.
 Evaluating its $\varphi_s$ is a full
 IIT 4.0 system analysis over the candidate's $m$ macro units, so it sweeps the same
 `DIRECTED_SET_PARTITION` system cuts as the previous section, now counted in the
