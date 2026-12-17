@@ -28,7 +28,6 @@ import time
 import types
 import uuid
 from dataclasses import asdict
-from dataclasses import fields
 from importlib import metadata
 from pathlib import Path
 from typing import Annotated
@@ -1255,10 +1254,9 @@ def estimate_cost(
 def _scope_from_json(scope: dict[str, Any] | None, substrate: Any) -> Any:
     """Build a resolved CESScope from the tools' JSON scope shape.
 
-    The keys are the fields of :class:`~pyphi.campaign.scope.CESScope`, and
-    each axis's keys are the fields of
-    :class:`~pyphi.campaign.scope.AxisScope`; ``estimate_cost`` documents the
-    shape. Units may be labels or indices.
+    The keys are the fields of :class:`~pyphi.scope.CESScope`, and each
+    axis's keys are the fields of :class:`~pyphi.scope.AxisScope`;
+    ``estimate_cost`` documents the shape. Units may be labels or indices.
 
     Raises
     ------
@@ -1267,41 +1265,10 @@ def _scope_from_json(scope: dict[str, Any] | None, substrate: Any) -> Any:
     """
     if scope is None:
         return None
-    from pyphi.campaign.scope import AxisScope
-    from pyphi.campaign.scope import CESScope
-    from pyphi.campaign.scope import resolve_scope
+    from pyphi.scope import CESScope
+    from pyphi.scope import resolve_scope
 
-    def check(d: dict[str, Any], cls: type, where: str) -> None:
-        known = [f.name for f in fields(cls)]
-        unknown = sorted(set(d) - set(known))
-        if unknown:
-            raise ValueError(
-                f"unknown {where} key(s) {unknown}; expected any of {known}"
-            )
-
-    def axis(name: str) -> AxisScope:
-        d = scope.get(name) or {}
-        check(d, AxisScope, f"scope[{name!r}]")
-        return AxisScope(
-            explicit=None
-            if d.get("explicit") is None
-            else tuple(tuple(e) for e in d["explicit"]),
-            min_order=d.get("min_order"),
-            max_order=d.get("max_order"),
-            containing=None if d.get("containing") is None else tuple(d["containing"]),
-            within=None if d.get("within") is None else tuple(d["within"]),
-        )
-
-    check(scope, CESScope, "scope")
-    table = scope.get("max_purview_order_by_mechanism_order")
-    built = CESScope(
-        mechanisms=axis("mechanisms"),
-        cause_purviews=axis("cause_purviews"),
-        effect_purviews=axis("effect_purviews"),
-        max_purview_order_by_mechanism_order=None
-        if table is None
-        else tuple((int(m), int(p)) for m, p in table),
-    )
+    built = CESScope.from_dict(scope)
     return (
         None if built.is_unconstrained else resolve_scope(built, substrate.node_labels)
     )
@@ -1408,7 +1375,7 @@ def prepare_ces_campaign(
     if limit is not None:
         kwargs["limit"] = limit
     indices = _subset_indices(substrate, subset)
-    result = campaign.prepare_ces(
+    camp = campaign.prepare_ces(
         substrate,
         states=tuple(state),
         subsets="full" if indices is None else [indices],
@@ -1420,7 +1387,8 @@ def prepare_ces_campaign(
         ordering=ordering,
         **kwargs,
     )
-    return {"card": str(result), "status": asdict(result)}
+    st = camp.status()
+    return {"card": str(st), "status": asdict(st)}
 
 
 @mcp.tool()
@@ -1471,7 +1439,7 @@ def prepare_campaign(
     from pyphi import campaign
 
     substrates = {handle: _get_substrate(handle) for handle in handles}
-    result = campaign.prepare(
+    camp = campaign.prepare(
         substrates,
         states=states,
         subsets=subsets,
@@ -1481,22 +1449,27 @@ def prepare_campaign(
         jobs=jobs,
         units_per_job=units_per_job,
     )
-    return {"card": str(result), "status": asdict(result)}
+    st = camp.status()
+    return {"card": str(st), "status": asdict(st)}
 
 
 @mcp.tool()
-def campaign_status(directory: str) -> dict[str, Any]:
-    """Report a campaign's task ledger and refresh its resubmission list.
+def campaign_status(directory: str, sync: bool = False) -> dict[str, Any]:
+    """Report a campaign's task ledger (read-only by default).
 
-    Classifies every task purely from the campaign directory's output
-    files — done, failed, or pending — and rewrites ``remaining.txt`` so
-    that resubmitting is running ``condor_submit pyphi.sub`` again.
+    Classifies every task from the campaign directory's output files — done,
+    failed, pending, and unsynced incoming transfers. Pass ``sync=true`` to
+    promote completed incoming transfers into ``outputs/`` and atomically
+    rewrite ``remaining.txt`` for resubmission.
 
     Parameters
     ----------
     directory : str
         A campaign directory written by ``prepare_campaign`` or
         ``prepare_ces_campaign``, as an absolute path.
+    sync : bool, optional
+        When true, promote incoming transfers and refresh ``remaining.txt``
+        before reporting status (default: false, strictly read-only).
 
     Returns
     -------
@@ -1505,15 +1478,73 @@ def campaign_status(directory: str) -> dict[str, Any]:
     """
     from pyphi import campaign
 
-    result = campaign.status(_campaign_directory(directory, existing=True))
+    path = _campaign_directory(directory, existing=True)
+    result = campaign.sync(path) if sync else campaign.status(path)
     return {"card": str(result), "status": asdict(result)}
 
 
 @mcp.tool()
-def collect_campaign(directory: str, partial: bool = False) -> dict[str, Any]:
-    """Reassemble a campaign's outputs into a sweep result.
+def campaign_errors(directory: str) -> dict[str, Any]:
+    """Return structured failure records and tracebacks for a campaign's failed tasks.
 
-    Returns the identical result a local sweep over the same axes would
+    Parameters
+    ----------
+    directory : str
+        A campaign directory as an absolute path.
+
+    Returns
+    -------
+    dict
+        ``n_errors`` and a list of ``errors`` (each with ``task_id``,
+        ``entry_index``, ``kind``, ``summary``, and ``traceback``).
+    """
+    from pyphi import campaign
+
+    path = _campaign_directory(directory, existing=True)
+    errs = campaign.errors(path)
+    return {
+        "n_errors": len(errs),
+        "errors": [{**asdict(err), "summary": err.summary_line} for err in errs],
+    }
+
+
+@mcp.tool()
+def campaign_metrics(directory: str) -> dict[str, Any]:
+    """Return per-task execution metrics and empirical calibration for a campaign.
+
+    Parameters
+    ----------
+    directory : str
+        A campaign directory as an absolute path.
+
+    Returns
+    -------
+    dict
+        ``n_outputs``, per-task ``tasks`` records (wall/CPU time, work units,
+        memory, cache counts), and empirical ``calibration`` when completed
+        tasks with positive work units exist.
+    """
+    from pyphi import campaign
+
+    path = _campaign_directory(directory, existing=True)
+    camp = campaign.open(path)
+    df = camp.metrics()
+    try:
+        cal = asdict(camp.calibrate())
+    except ValueError:
+        cal = None
+    return {
+        "n_outputs": len(df),
+        "tasks": df.to_dict(orient="records"),
+        "calibration": cal,
+    }
+
+
+@mcp.tool()
+def collect_campaign(directory: str, partial: bool = False) -> dict[str, Any]:
+    """Reassemble a campaign's outputs into a sweep or structure result.
+
+    Returns the identical result a local run over the same axes would
     produce, registered as a result handle for ``inspect``.
 
     Parameters
@@ -1528,35 +1559,53 @@ def collect_campaign(directory: str, partial: bool = False) -> dict[str, Any]:
     Returns
     -------
     dict
-        The ``result_ref`` handle, the number of collected ``rows``, and
-        the number of ``skipped`` cells.
+        The ``result_ref`` handle plus campaign-kind summary fields
+        (``rows``/``skipped`` for sweeps, ``type``/``summary``/``scope_report``
+        for single-cell CES campaigns, ``scope_reports`` for multi-cell CES
+        campaigns, or ``items`` for map campaigns).
     """
-    import dataclasses
-
     from pyphi import campaign
     from pyphi.sweeps import SweepResult
 
     directory = _campaign_directory(directory, existing=True)
-    result = campaign.collect(directory, partial=partial)
+    camp = campaign.open(directory)
+    if camp.kind == "ces" and camp.n_cells == 1:
+        result = camp.collect_one(partial=partial)
+    else:
+        result = camp.collect(partial=partial)
     # A campaign's outputs change as its tasks finish, so a repeated call
     # collects again and is given a new ref.
-    summary = None if isinstance(result, SweepResult) else _result_summary(result)
+    summary = (
+        None if isinstance(result, (SweepResult, list)) else _result_summary(result)
+    )
     ref = _register_result(
         result,
         _call_text("collect_campaign", directory=directory, partial=partial or None),
         summary=summary,
     )
     if isinstance(result, SweepResult):
-        return {
+        payload: dict[str, Any] = {
             "result_ref": ref,
             "rows": len(result.df),
             "skipped": len(result.skipped),
+        }
+        if camp.kind == "ces":
+            payload["scope_reports"] = {
+                str(cell): asdict(report)
+                for cell, report in camp.scope_reports().items()
+            }
+        return payload
+    if isinstance(result, list):
+        return {
+            "result_ref": ref,
+            "type": "list",
+            "items": len(result),
         }
     return {
         "result_ref": ref,
         "type": type(result).__name__,
         "summary": summary,
-        "scope_report": dataclasses.asdict(campaign.scope_report(directory)),
+        "scope_report": asdict(camp.scope_report()),
     }
 
 
