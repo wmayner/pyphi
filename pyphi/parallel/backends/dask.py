@@ -152,7 +152,12 @@ class DaskScheduler:
         materialized = [plan.items, *plan.more_items]
         total = len(plan.items)
 
-        num_workers = max(len(client.scheduler_info()["workers"]), 1)
+        worker_count = len(client.scheduler_info()["workers"])
+        # Adaptive clusters (e.g. dask-jobqueue) may start with 0 workers until
+        # tasks are submitted; fall back to at least 2 chunks when total allows
+        # so the scheduler actually scales out instead of collapsing to local
+        # sequential execution.
+        num_workers = worker_count if worker_count > 0 else min(total, 2)
 
         progress_bar = (
             LocalProgressBar(
@@ -164,7 +169,8 @@ class DaskScheduler:
         )
         try:
             if total < sequential_threshold or (
-                min(max(math.ceil(total / chunksize), num_workers), total) <= 1
+                worker_count > 0
+                and min(max(math.ceil(total / chunksize), num_workers), total) <= 1
             ):
                 return run_sequential(
                     fn,
@@ -185,6 +191,19 @@ class DaskScheduler:
                 )
             )
 
+            # Broadcast shared arguments (often containing large Substrates or
+            # Systems) once across workers as a single opaque Future instead of
+            # re-serializing them in every chunk task graph. Wrapping in a
+            # 1-element list prevents Dask's dict-scattering specialization.
+            scattered_box: Any = (
+                client.scatter([map_kwargs], broadcast=True)
+                if map_kwargs and worker_count > 0 and len(chunks) > 1
+                else None
+            )
+            shared_kwargs: Any = (
+                scattered_box[0] if scattered_box is not None else map_kwargs
+            )
+
             # pure=False: every submission is a distinct task, so repeated
             # computations are re-executed rather than deduplicated by
             # dask's content-addressed task keys.
@@ -193,7 +212,7 @@ class DaskScheduler:
                     process_chunk,
                     chunk,
                     fn,
-                    map_kwargs,
+                    shared_kwargs,
                     shortcircuit.func,
                     pure=False,
                 )
