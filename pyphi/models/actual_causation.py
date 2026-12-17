@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from collections import namedtuple
 from collections.abc import Iterable
 from collections.abc import Sequence
@@ -356,8 +357,11 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
     def purview(self):
         """The representative purview, or ``None`` for a null link.
 
-        When several minimal purviews tie, :attr:`extended_purview` contains
-        all alternatives. The representative has no causal priority.
+        When the actual cause or effect is indeterminate, several minimal
+        purviews tie (Albantakis et al. 2019, Definition 1) and
+        :attr:`extended_purview` holds all of them. The representative is then
+        the one whose sorted node indices come first lexicographically. This is
+        a convention: it gives that purview no causal priority over the others.
         """
         return self._ria.purview
 
@@ -371,6 +375,15 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
         if self.extended_purview:
             return fmt.fmt_extended_purview(self.extended_purview, self.node_labels)
         return fmt.fmt_mechanism(self.purview, self.node_labels)
+
+    @property
+    def _purview_key(self):
+        # The purview as compared across links: the representative when the
+        # actual cause or effect is unique, and every tied minimal purview,
+        # sorted, when it is indeterminate.
+        if self._extended_purview is not None and len(self._extended_purview) > 1:
+            return tuple(sorted(self._extended_purview))
+        return self.purview
 
     def _pandas_record(self):
         labels = self.node_labels
@@ -428,9 +441,15 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
         explanation = self._ria.explain()
         if not self.extended_purview or len(self.extended_purview) == 1:
             return explanation
+        # The tied purviews and their partitions replace the representative's.
         findings = [
-            Finding(kind="purview_ties", label="Purviews", value=self._formatted_purview)
+            finding
+            for finding in explanation.findings
+            if finding.kind not in {"purview", "winning_partition"}
         ]
+        findings.append(
+            Finding(kind="purview_ties", label="Purviews", value=self._formatted_purview)
+        )
         findings.extend(
             Finding(
                 kind="winning_partition",
@@ -447,11 +466,26 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
         )
 
     def diff(self, other: object) -> ResultDiff:
-        """Structured delta from this causal link to ``other`` (``a.diff(b)``),
-        delegated to the underlying :class:`AcRepertoireIrreducibilityAnalysis`.
+        """Structured delta from this causal link to ``other`` (``a.diff(b)``).
+
+        Fields are compared as in :meth:`AcRepertoireIrreducibilityAnalysis.diff`,
+        except the purview: it counts as changed when the sets of tied minimal
+        purviews differ, whichever of them is the representative.
         """
-        other_ria = other.ria if isinstance(other, CausalLink) else other
-        return self._ria.diff(other_ria)
+        if not isinstance(other, CausalLink):
+            return self._ria.diff(other)
+        result = self._ria.diff(other.ria)
+        changes = [c for c in result.changes if c.kind != "purview_changed"]
+        if self._purview_key != other._purview_key:
+            changes.append(
+                Change(
+                    "purview_changed",
+                    self.mechanism,
+                    self._purview_key,
+                    other._purview_key,
+                )
+            )
+        return dataclasses.replace(result, changes=tuple(changes))
 
     @property
     def node_labels(self):
@@ -493,10 +527,10 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, CausalLink):
             return NotImplemented
-        return self.ria == other.ria
+        return self.ria == other.ria and self._purview_key == other._purview_key
 
     def __hash__(self):
-        return hash(self._ria)
+        return hash((self._ria, self._purview_key))
 
     def __bool__(self):
         """A :class:`CausalLink` is ``True`` if α > 0."""
@@ -729,9 +763,10 @@ class Account(Displayable, Sequence, ToPandasMixin, Serializable):
     def diff(self, other) -> ResultDiff:
         """Structured delta from this account to ``other`` (``a.diff(b)``).
 
-        Causal links are keyed by direction + mechanism + purview; a link
-        present in both is *changed* when its α differs. An account
-        carries no :class:`ConfigSnapshot`, so ``config_diff`` is empty.
+        Causal links are keyed by direction, mechanism and purview, where the
+        purview of an indeterminate link is the set of its tied minimal
+        purviews. A link present in both is *changed* when its α differs. An
+        account carries no :class:`ConfigSnapshot`, so ``config_diff`` is empty.
         """
         from pyphi import numerics
 
@@ -741,7 +776,7 @@ class Account(Displayable, Sequence, ToPandasMixin, Serializable):
             )
 
         def key(link):
-            return (str(link.direction), link.mechanism, link.purview)
+            return (str(link.direction), link.mechanism, link._purview_key)
 
         a_by = {key(link): link for link in self.causal_links}
         b_by = {key(link): link for link in other.causal_links}
