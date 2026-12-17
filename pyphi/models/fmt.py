@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import math
 from fractions import Fraction
 from typing import TYPE_CHECKING
 from typing import Any
@@ -50,7 +51,7 @@ def fmt_number(p: Any) -> str:
     except (ValueError, TypeError):
         return str(p)
 
-    if not config.infrastructure.print_fractions:
+    if not config.infrastructure.print_fractions or not math.isfinite(p):
         return formatted
 
     fraction = Fraction(p)

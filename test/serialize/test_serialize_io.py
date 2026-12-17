@@ -1,5 +1,7 @@
+import gzip
 import io
 import json
+from contextlib import contextmanager
 
 import pytest
 
@@ -56,8 +58,6 @@ def test_top_level_save_load(tmp_path, sia):
     [(".json.gz", "json"), (".msgpack.gz", "msgpack"), (".mpk.gz", "msgpack")],
 )
 def test_gzip_save_load_roundtrip(tmp_path, sia, ext, fmt):
-    import gzip
-
     path = tmp_path / f"result{ext}"
     serialize.save(sia, path)  # .gz → gzip; wire format from the inner suffix
     assert serialize.load(path) == sia
@@ -67,17 +67,70 @@ def test_gzip_save_load_roundtrip(tmp_path, sia, ext, fmt):
 
 
 def test_gzip_bare_extension_defaults_to_json(tmp_path, sia):
-    import gzip
-
     path = tmp_path / "result.gz"  # no inner wire-format suffix → json
     serialize.save(sia, path)
     assert path.read_bytes()[:2] == b"\x1f\x8b"
     assert serialize.loads(gzip.decompress(path.read_bytes()), format="json") == sia
 
 
-def test_gzip_with_explicit_format_override(tmp_path, sia):
-    import gzip
+def test_interrupted_plain_write_preserves_previous_checkpoint(tmp_path, monkeypatch):
+    from pyphi import _files
 
+    path = tmp_path / "result.json"
+    serialize.save(1.0, path)
+    original = path.read_bytes()
+    fdopen = _files.os.fdopen
+
+    @contextmanager
+    def failing_stream(*args, **kwargs):
+        with fdopen(*args, **kwargs) as stream:
+
+            class Interrupted:
+                def write(self, data):
+                    stream.write(data[:20])
+                    raise OSError("interrupted write")
+
+            yield Interrupted()
+
+    monkeypatch.setattr(_files.os, "fdopen", failing_stream)
+    with pytest.raises(OSError, match="interrupted write"):
+        serialize.save(2.0, path)
+    assert path.read_bytes() == original
+    assert serialize.load(path) == 1.0
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_interrupted_gzip_write_preserves_previous_checkpoint(tmp_path, monkeypatch):
+    path = tmp_path / "result.json.gz"
+    serialize.save(1.0, path)
+    original = path.read_bytes()
+    write = gzip.GzipFile.write
+
+    def fail_after_prefix(stream, buf):
+        write(stream, buf[:8])
+        raise OSError("interrupted write")
+
+    monkeypatch.setattr(gzip.GzipFile, "write", fail_after_prefix)
+    with pytest.raises(OSError, match="interrupted write"):
+        serialize.save(2.0, path)
+    assert path.read_bytes() == original
+    assert serialize.load(path) == 1.0
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_checkpoint_replacement_preserves_mode_and_symlink(tmp_path):
+    path = tmp_path / "checkpoint.mpk"
+    serialize.save(1.0, path)
+    path.chmod(0o640)
+    link = tmp_path / "current.mpk"
+    link.symlink_to(path)
+    serialize.save(2.0, link)
+    assert link.is_symlink()
+    assert serialize.load(path) == 2.0
+    assert path.stat().st_mode & 0o777 == 0o640
+
+
+def test_gzip_with_explicit_format_override(tmp_path, sia):
     path = tmp_path / "result.json.gz"  # .json inner ...
     serialize.save(sia, path, format="msgpack")  # ... overridden to msgpack
     assert path.read_bytes()[:2] == b"\x1f\x8b"
@@ -95,6 +148,47 @@ def test_future_format_version_rejected():
 def test_current_format_version_loads():
     data = serialize.dumps(1.0, format="json")
     assert serialize.loads(data, format="json") == 1.0
+
+
+@pytest.mark.parametrize("fmt", ["json", "msgpack"])
+@pytest.mark.parametrize("labels", [(False, True), (0.5, 1.5), (1, 0), ("0", "1")])
+@pytest.mark.parametrize("numpy", [False, True])
+def test_saved_labels_are_addressable_by_value(fmt, labels, numpy):
+    import numpy as np
+
+    from pyphi import Substrate
+    from pyphi import System
+
+    values = tuple(np.asarray(labels)) if numpy else labels
+    sub = Substrate(np.array([[0.1], [0.8]]), state_space=values)
+    back = serialize.loads(serialize.dumps(sub, format=fmt), format=fmt)
+    assert back.state_space == (labels,)
+    assert tuple(map(type, back.state_space[0])) == tuple(map(type, labels))
+    for index, label in enumerate(labels):
+        assert System(back, (label,)).state == (index,)
+
+
+@pytest.mark.parametrize("label", [complex(1, 2), float("inf"), float("nan")])
+def test_nonportable_label_rejected_before_writing(tmp_path, label):
+    import numpy as np
+
+    from pyphi import Substrate
+
+    sub = Substrate(np.array([[0.1], [0.8]]), state_space=(0, label))
+    path = tmp_path / "sub.json"
+    with pytest.raises(ValueError, match=r"state_space\[0\]\[1\]"):
+        serialize.save(sub, path)
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("label", [2**64, -(2**63) - 1])
+def test_large_integer_labels_have_a_lossless_json_fallback(label):
+    from pyphi import Substrate
+
+    sub = Substrate([[0.1], [0.8]], state_space=(0, label))
+    with pytest.raises(ValueError, match=r"state_space\[0\]\[1\].*json"):
+        serialize.dumps(sub, format="msgpack")
+    assert serialize.loads(serialize.dumps(sub)).state_space == ((0, label),)
 
 
 @pytest.mark.parametrize("fmt", ["json", "msgpack"])

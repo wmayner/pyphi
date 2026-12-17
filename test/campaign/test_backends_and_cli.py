@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import subprocess
@@ -19,6 +20,7 @@ from pyphi.campaign import HTCondorBackend
 from pyphi.campaign import LocalBackend
 from pyphi.campaign import SlurmBackend
 from pyphi.campaign.__main__ import main as cli_main
+from pyphi.exceptions import MissingOptionalDependenciesError
 from pyphi.sweeps import SweepResult
 from pyphi.sweeps import sweep
 from pyphi.warnings import PyPhiWarning
@@ -359,6 +361,11 @@ def test_cli_full_lifecycle(tmp_path, capsys):
     assert cal_json["seconds_per_unit"] >= 0
 
     out_file = tmp_path / "collected_sweep"
+    if importlib.util.find_spec("pyarrow") is None:
+        with pytest.raises(MissingOptionalDependenciesError, match=r"pyphi\[parquet\]"):
+            cli_main(["collect", d, "--output", str(out_file)])
+        assert not out_file.exists()
+        return
     assert cli_main(["collect", d, "--output", str(out_file)]) == 0
     capsys.readouterr()
     assert out_file.exists()

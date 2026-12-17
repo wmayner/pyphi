@@ -370,6 +370,7 @@ def test_partial_result_preserves_none_in_export(tmp_path):
 
 
 @pytest.mark.parametrize("suffix", ["json.gz", "msgpack.gz"])
+@pytest.mark.usefixtures("parquet")
 def test_callable_sweep_export(tmp_path, suffix):
     camp = execute(
         Campaign.sweep(

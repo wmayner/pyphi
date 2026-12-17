@@ -21,6 +21,7 @@ from functools import cached_property
 from functools import wraps
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import Self
 
 import numpy as np
 
@@ -280,7 +281,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         *,
         background_state: Sequence[int] | None = None,
         **kwargs: Any,
-    ) -> System:
+    ) -> Self:
         """Build a system from positional state and background-state indices."""
         return cls(
             substrate,

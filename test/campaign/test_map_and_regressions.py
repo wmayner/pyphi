@@ -137,7 +137,7 @@ def test_campaign_map_single_item_collect_one_and_validation(tmp_path):
 # ---- Bug 1: Callable compute= returning scalars & containers ----
 
 
-def test_callable_compute_scalar_and_rich_payload_roundtrip(tmp_path):
+def test_callable_compute_scalar_roundtrip(tmp_path):
     sub = examples.basic_substrate()
     states = [(1, 0, 0), (1, 1, 0)]
 
@@ -162,15 +162,17 @@ def test_callable_compute_scalar_and_rich_payload_roundtrip(tmp_path):
     pd.testing.assert_frame_equal(got.df, ref.df)
     assert got.results == ref.results
 
-    # Rich nested container with ndarray, DataFrame, bytes, NaN, inf.
-    camp2 = Campaign.sweep(
-        sub,
+
+@pytest.mark.usefixtures("parquet")
+def test_callable_compute_rich_payload_roundtrip(tmp_path):
+    camp = Campaign.sweep(
+        examples.basic_substrate(),
         states=[(1, 0, 0)],
         formalisms=["IIT_4_0_2026"],
         compute=_return_rich_payload,
     ).write(tmp_path / "rich")
-    camp2.run(mode="sequential", progress=False)
-    payload = camp2.collect_one()
+    camp.run(mode="sequential", progress=False)
+    payload = camp.collect_one()
     assert math.isnan(payload["nan_val"])
     assert math.isinf(payload["inf_val"])
     assert payload["tag"] == "ok"

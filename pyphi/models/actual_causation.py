@@ -25,7 +25,9 @@ from pyphi.display.tables import capped_table
 from pyphi.models.explanation import Explanation
 from pyphi.models.explanation import Finding
 from pyphi.provenance import HasProvenance
+from pyphi.provenance import _result_metadata
 from pyphi.serializable import Serializable
+from pyphi.utils import NO_DEFAULT
 
 from . import cmp
 from . import fmt
@@ -960,8 +962,8 @@ class AcSystemIrreducibilityAnalysis(
         cause_indices=None,
         effect_indices=None,
         node_labels=None,
-        config=None,
-        provenance=None,
+        config=NO_DEFAULT,
+        provenance=NO_DEFAULT,
         reasons=None,
     ):
         # Declared ``float``; ``None`` is accepted at construction.
@@ -978,19 +980,7 @@ class AcSystemIrreducibilityAnalysis(
         self.effect_indices = effect_indices
         self.node_labels = node_labels
         self.reasons = reasons or []
-        # ConfigSnapshot of the layered config at construction time.
-        # Lazy-snapshot if None: callers that don't pass one still get a
-        # recorded config (matching SystemIrreducibilityAnalysis).
-        if config is None:
-            from pyphi.conf import config as _global
-
-            config = _global.snapshot()
-        self.config = config
-        if provenance is None:
-            from pyphi.provenance import Provenance
-
-            provenance = Provenance.capture()
-        self.provenance = provenance
+        self.config, self.provenance = _result_metadata(config, provenance)
         self._partition_ties: tuple[AcSystemIrreducibilityAnalysis, ...] | None = None
         self._nexus_ties: tuple[AcSystemIrreducibilityAnalysis, ...] | None = None
 

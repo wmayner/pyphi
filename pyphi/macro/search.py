@@ -71,6 +71,7 @@ from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.pandas import records_to_frame
+from pyphi.provenance import _recorded_formalism
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
 
@@ -1638,7 +1639,7 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
         # not the default. It is read from the complexes' analyses, so a
         # result with no complex has none to show.
         if self.complexes:
-            formalism = self.complexes[0].sia.config.formalism.iit.version
+            formalism = _recorded_formalism(self.complexes[0].sia)
             if formalism != IITConfig.version:
                 rows.append(Row("Formalism", formalism))
         sections = [Section(rows=tuple(rows))]

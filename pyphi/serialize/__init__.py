@@ -10,44 +10,60 @@ save and decompressed on load.
 
 import gzip
 import os
+import threading
 import zlib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from typing import BinaryIO
 
 import msgspec
+
+from pyphi._files import write_atomic
 
 from . import convert
 from . import schema
 
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
 """The ``format_version`` that :func:`dumps` writes."""
 
-SUPPORTED_FORMAT_VERSIONS = frozenset({1, 2})
-"""The ``format_version`` values that :func:`loads` reads. A version 2
-document may store a binary TPM factor as its on-probability slice alone
-(``factors_trimmed`` on a substrate); a version 1 document stores every factor
-in full. The decoder reads both."""
+SUPPORTED_FORMAT_VERSIONS = frozenset({1, 2, 3})
+"""The ``format_version`` values that :func:`loads` reads. Version 1 stores
+every TPM factor in full. Version 2 permits storing a binary factor by
+its on-probability slice alone. Version 3 adds explicit nonfinite numbers
+and shared references for repeated analyses, repertoires and ties."""
 
 
 class _Document(msgspec.Struct, frozen=True):
     format_version: int
-    # A φ value serialized on its own is a native float; every other domain
-    # object serializes to a tagged Struct in ``schema.Schema``.
-    payload: schema.Schema | float
+    payload: schema.Value
     # The document's node-labels frame: claimed once by the first labeled
     # payload object, inherited on decode by every object that carries none.
     node_labels: schema.NodeLabelsSchema | None = None
 
 
-def _encoder(fmt: str):
+def _codec(fmt: str):
     if fmt == "json":
-        return msgspec.json.encode
+        return msgspec.json
     if fmt == "msgpack":
-        return msgspec.msgpack.encode
+        return msgspec.msgpack
     raise ValueError(f"Unknown format: {fmt!r}")
 
 
-_DECODERS = {"json": msgspec.json.decode, "msgpack": msgspec.msgpack.decode}
+_DECODERS: dict[str, Callable[[bytes], _Document]] = {}
+_DECODER_LOCK = threading.Lock()
+
+
+def _document_decoder(fmt: str) -> Callable[[bytes], _Document]:
+    # Both formats populate the same msgspec annotation cache on first
+    # use. A concurrent build can observe an incomplete recursive type and
+    # crash the interpreter. Only construction needs the shared lock.
+    if fmt not in _DECODERS:
+        with _DECODER_LOCK:
+            if fmt not in _DECODERS:
+                _DECODERS[fmt] = _codec(fmt).Decoder(type=_Document).decode
+    return _DECODERS[fmt]
+
 
 _TOO_DEEP = (
     "the document nests objects too deeply to decode within Python's recursion "
@@ -56,10 +72,8 @@ _TOO_DEEP = (
 
 
 def _decode(data: bytes, fmt: str) -> _Document:
-    if fmt not in _DECODERS:
-        raise ValueError(f"Unknown format: {fmt!r}")
     try:
-        return _DECODERS[fmt](data, type=_Document)
+        return _document_decoder(fmt)(data)
     except msgspec.MsgspecError as error:
         raise ValueError(_unreadable(data, fmt, error)) from error
     except RecursionError as error:
@@ -69,7 +83,7 @@ def _decode(data: bytes, fmt: str) -> _Document:
 def _unreadable(data: bytes, fmt: str, error: Exception) -> str:
     """Say why ``data`` is not a document this version of PyPhi can read."""
     try:
-        content = _DECODERS[fmt](data)
+        content = _codec(fmt).decode(data)
     except msgspec.MsgspecError:
         hint = (
             " If it was saved as msgpack, pass format='msgpack'."
@@ -86,6 +100,18 @@ def _unreadable(data: bytes, fmt: str, error: Exception) -> str:
         )
     if not isinstance(content, dict) or "format_version" not in content:
         return "not a file saved by pyphi.save: it has no format_version."
+    version = content["format_version"]
+    if (
+        fmt == "json"
+        and type(version) is int
+        and version in (1, 2)
+        and "got `null`" in str(error)
+    ):
+        return (
+            f"the format_version {version} document has an invalid field ({error}). "
+            "Earlier JSON writers could replace a nonfinite number with null. "
+            "If the original value is unavailable, recompute the result."
+        )
     return (
         f"the file does not match this version's format ({error}); it may have "
         "been saved by a newer version of PyPhi."
@@ -93,9 +119,9 @@ def _unreadable(data: bytes, fmt: str, error: Exception) -> str:
 
 
 def dumps(obj: Any, *, format: str = "json") -> bytes:
-    payload, frame = convert.encode_document(obj)
+    payload, frame = convert.encode_document(obj, format=format)
     doc = _Document(format_version=FORMAT_VERSION, payload=payload, node_labels=frame)
-    return _encoder(format)(doc)
+    return _codec(format).encode(doc)
 
 
 def loads(data: bytes, *, format: str = "json", node_labels: Any = None) -> Any:
@@ -135,7 +161,11 @@ def loads(data: bytes, *, format: str = "json", node_labels: Any = None) -> Any:
         )
     try:
         return convert.decode_document(
-            doc.payload, doc.node_labels, node_labels=node_labels
+            doc.payload,
+            doc.node_labels,
+            node_labels=node_labels,
+            format=format,
+            format_version=doc.format_version,
         )
     except RecursionError as error:
         raise ValueError(_TOO_DEEP) from error
@@ -174,9 +204,9 @@ def save(obj: Any, target: Any, *, format: str | None = None) -> None:
     Parameters
     ----------
     obj : Any
-        A PyPhi domain object with a registered serializer (see
-        :mod:`pyphi.serialize.convert` for the supported types), or a tuple
-        or list of them, which loads back as a tuple or list.
+        A registered PyPhi object, a boolean, integer, float or string,
+        or a tuple or list of these. Corresponding NumPy scalars load as
+        Python values.
     target : str or os.PathLike or file object
         Destination path, or an open binary file object to write to.
     format : {"json", "msgpack"}, optional
@@ -187,17 +217,27 @@ def save(obj: Any, target: Any, *, format: str | None = None) -> None:
 
     Notes
     -----
+    Both formats preserve nonfinite scientific values. Free-form metadata
+    containing nonfinite numbers requires MessagePack.
+
+    Path destinations are replaced only after the new file is complete.
     A path ending in ``.gz`` is gzip-compressed, with the wire format taken
     from the inner suffix (``result.json.gz`` yields gzip-compressed JSON).
     Compression is applied only to path targets, not to file objects.
     """
     data = dumps(obj, format=_infer_format(target, format))
-    if isinstance(target, (str, os.PathLike)):
-        opener = gzip.open if _is_gzip_path(target) else open
-        with opener(target, "wb") as f:
-            f.write(data)
-    else:
+    if not isinstance(target, (str, os.PathLike)):
         target.write(data)
+        return
+
+    def write(stream: BinaryIO) -> None:
+        if _is_gzip_path(target):
+            with gzip.GzipFile(filename=target, mode="wb", fileobj=stream) as zipped:
+                zipped.write(data)
+        else:
+            stream.write(data)
+
+    write_atomic(Path(target), write)
 
 
 def load(target: Any, *, format: str | None = None) -> Any:

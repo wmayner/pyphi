@@ -2,10 +2,9 @@
 
 Persists serialized results to one file per key under
 ``DISK_CACHE_LOCATION``. Keys are opaque hex strings built by the key
-module functions; values are ``serialize``-encoded results. A truncated or
-unreadable file decodes to ``None`` (a cache miss), never an exception
-reaching the caller; staleness across code or config changes is handled by
-the cache key (its code-version component), not an in-file tag.
+module functions. Values are ``serialize``-encoded results. A truncated or
+unreadable file decodes to ``None`` (a cache miss). The key includes the
+scientific configuration, code version and serialization format version.
 """
 
 from __future__ import annotations
@@ -47,11 +46,9 @@ def _get_serialize() -> Any:
 def _decode_or_none(data: bytes, node_labels: Any = None) -> Any | None:
     """Deserialize a stored result; ``None`` on any error (a cache miss).
 
-    Staleness across code or config changes is handled entirely by the cache
-    key (it folds in a code-version component), so there is no in-file version
-    tag; this only tolerates a corrupt/truncated file. ``node_labels``
-    replaces the stored label frame, so a hit is decoded in the requesting
-    system's labels.
+    The key already accounts for code, configuration and format changes.
+    ``node_labels`` replaces the stored label frame, so a hit is decoded in
+    the requesting system's labels.
     """
     try:
         return _get_serialize().loads(data, format="msgpack", node_labels=node_labels)
@@ -202,6 +199,9 @@ def result_cache_key(
     h.update(_config_digest(snapshot))
     h.update(repr(identities).encode())
     h.update(version.encode())
+    # A readable older document can lack alternatives available on a fresh
+    # computation. Such entries must miss even under the same package version.
+    h.update(f":format:{_get_serialize().FORMAT_VERSION}".encode())
     return h.hexdigest()
 
 

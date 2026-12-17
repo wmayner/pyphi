@@ -19,6 +19,7 @@ from pyphi.models.ria import RepertoireIrreducibilityAnalysis
 from pyphi.relations import ConcreteRelations
 from pyphi.relations import NullRelations
 from pyphi.relations import Relation
+from test.conftest import IIT_4_CONFIG
 
 FORMATS = ["json", "msgpack"]
 
@@ -63,6 +64,40 @@ def test_concrete_relations_round_trips(fmt):
     restored = round_trip(obj, fmt)
     assert restored == obj
     assert type(restored) is ConcreteRelations
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_standalone_relations_share_a_table_by_identity(fmt):
+    d, separate = make_distinction(0), make_distinction(0)
+    separate.cause.purview_margin = 0.5
+    assert d == separate
+    other = make_distinction(1)
+    rs = ConcreteRelations(
+        [Relation([d]), Relation([d, other]), Relation([separate, make_distinction(2)])]
+    )
+    loaded = round_trip(rs, fmt)
+    assert loaded == rs
+    copies = [x for rel in loaded for x in rel if x.mechanism == (0,)]
+    assert len({id(x) for x in copies}) == 2
+    assert [x.cause.purview_margin for x in copies].count(0.5) == 1
+
+
+def test_concrete_relations_are_smaller_than_their_structure():
+    with IIT_4_CONFIG, pyphi.config.override(relation_computation="CONCRETE"):
+        ces = pyphi.examples.grid3_system().ces()
+    data = serialize.dumps(ces.relations, format="msgpack")
+    assert len(data) < len(serialize.dumps(ces, format="msgpack"))
+    loaded = serialize.loads(data, format="msgpack")
+    assert loaded == ces.relations
+    assert len({id(d) for r in loaded for d in r}) == len(ces.distinctions)
+
+
+def test_old_standalone_relations_with_embedded_distinctions_still_load():
+    rel = Relation([make_distinction(0), make_distinction(1)])
+    doc = json.loads(serialize.dumps(rel))
+    doc["format_version"] = 2
+    doc["payload"] = {"type": "concrete_relations", "relations": [doc["payload"]]}
+    assert serialize.loads(json.dumps(doc).encode()) == ConcreteRelations([rel])
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
@@ -130,9 +165,8 @@ def test_ces_loads_without_config_and_provenance():
     data["payload"].pop("config", None)
     data["payload"].pop("provenance", None)
     restored = serialize.loads(json.dumps(data).encode(), format="json")
-    # Nothing stored: the constructor still snapshots load-time context.
-    assert restored.config is not None
-    assert restored.provenance is not None
+    assert restored.config == obj.sia.config
+    assert restored.provenance is None
 
 
 def test_ces_analytical_relations_share_decoded_distinctions():

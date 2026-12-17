@@ -10,6 +10,7 @@ time so this module stays free of heavy imports and import cycles.
 from __future__ import annotations
 
 from typing import Any
+from typing import Self
 
 
 class Serializable:
@@ -22,7 +23,7 @@ class Serializable:
         serialize.save(self, target, format=format)
 
     @classmethod
-    def load(cls, target: Any, *, format: str | None = None) -> Any:
+    def load(cls, target: Any, *, format: str | None = None) -> Self:
         """Load an instance of this type from ``target``.
 
         Raises ``TypeError`` if the file holds a different type.

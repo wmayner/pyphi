@@ -178,6 +178,7 @@ def test_analysis_rows_line_up_with_sweep_rows_for_a_subset():
     )
 
 
+@pytest.mark.usefixtures("parquet")
 def test_callable_structure_sweep_round_trips_unchanged():
     # A callable returning structures leaves no Analysis columns to backfill.
     with config.override(**pyphi.iit4_2026):

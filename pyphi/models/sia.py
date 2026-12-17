@@ -19,7 +19,9 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display.numbers import format_value
 from pyphi.provenance import HasProvenance
+from pyphi.provenance import _result_metadata
 from pyphi.serializable import Serializable
+from pyphi.utils import NO_DEFAULT
 
 from . import cmp
 from .diff import ResultDiff
@@ -81,6 +83,8 @@ class IIT3SystemIrreducibilityAnalysis(
         substrate).
     """
 
+    _formalism_family = "IIT_3_0"
+
     phi: float  # Override parent to allow None during init
 
     def __init__(
@@ -92,8 +96,8 @@ class IIT3SystemIrreducibilityAnalysis(
         node_indices=None,
         node_labels=None,
         current_state=None,
-        config=None,
-        provenance=None,
+        config=NO_DEFAULT,
+        provenance=NO_DEFAULT,
         reasons=None,
         runner_up=None,
     ):
@@ -115,16 +119,7 @@ class IIT3SystemIrreducibilityAnalysis(
         self.current_state = current_state
         self.reasons = reasons or []
         self.runner_up = runner_up
-        if config is None:
-            from pyphi.conf import config as _global
-
-            config = _global.snapshot()
-        self.config = config
-        if provenance is None:
-            from pyphi.provenance import Provenance
-
-            provenance = Provenance.capture()
-        self.provenance = provenance
+        self.config, self.provenance = _result_metadata(config, provenance)
 
     def _system_label(self) -> str | None:
         node_indices = self.node_indices

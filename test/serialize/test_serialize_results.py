@@ -1,8 +1,12 @@
 """Round-trip serialization of SweepResult and OptimizationResult."""
 
+import json
 import math
+import sys
+import warnings
 from pathlib import Path
 
+import msgspec
 import numpy as np
 import pandas as pd
 import pytest
@@ -13,6 +17,8 @@ from pyphi import serialize
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
+from pyphi.exceptions import MissingOptionalDependenciesError
+from pyphi.measures.distribution import DistanceResult
 from pyphi.optimization import OptimizationResult
 from pyphi.optimization import optimize
 from pyphi.optimization import weight_axes
@@ -24,6 +30,7 @@ from pyphi.sweeps import sweep
 
 class TestDataFrameCodec:
     def _roundtrip(self, df):
+        pytest.importorskip("pyarrow")
         return frames.schema_to_dataframe(frames.dataframe_to_schema(df))
 
     def test_multiindex_tuple_levels(self):
@@ -97,6 +104,7 @@ def single_axis_sweep():
 
 
 @pytest.mark.parametrize("fmt", ["json", "msgpack"])
+@pytest.mark.usefixtures("parquet")
 def test_sweep_and_trajectory_states_replay_as_positions(fmt):
     # Label 1 is index 0, the only reachable state. Tuple equality alone
     # misses a lost positional marker, so feed each state back to the model.
@@ -130,6 +138,7 @@ def _assert_sweep_equal(a, b):
         assert x == y
 
 
+@pytest.mark.usefixtures("parquet")
 class TestSweepResultRoundTrip:
     @pytest.mark.parametrize("fmt", ["json", "msgpack"])
     def test_multi_axis(self, multi_axis_sweep, fmt):
@@ -166,11 +175,178 @@ class TestSweepResultRoundTrip:
         single_axis_sweep.save(path)
         _assert_sweep_equal(single_axis_sweep, SweepResult.load(path))
 
-    def test_load_wrong_type_raises(self, tmp_path):
-        path = tmp_path / "direction.json"
-        serialize.save(Direction.CAUSE, path)
-        with pytest.raises(TypeError, match="SweepResult"):
-            SweepResult.load(path)
+    @pytest.mark.parametrize("fmt", ["json", "msgpack"])
+    @pytest.mark.parametrize("fn", [pyphi.sweep, pyphi.analyze_trajectory])
+    @pytest.mark.parametrize(
+        "value",
+        [
+            None,
+            False,
+            1,
+            "inf",
+            np.bool_(True),
+            np.int64(7),
+            np.float32(1.25),
+            np.float64(1.25),
+            math.nan,
+            math.inf,
+            -math.inf,
+            DistanceResult(1.25, method="KLD"),
+            pytest.param(DistanceResult(math.inf, method="KLD"), id="infinite-kld"),
+        ],
+    )
+    def test_scalar_callbacks(self, fmt, fn, value):
+        with config.override(**presets.iit4_2026, parallel=False):
+            original = fn(
+                examples.basic_substrate(), states=[(1, 0, 0)], compute=lambda _: value
+            )
+        restored = serialize.loads(serialize.dumps(original, format=fmt), format=fmt)
+        expected = value.item() if isinstance(value, np.generic) else value
+        observed = restored.results[0]
+        assert type(observed) is type(expected)
+        if isinstance(value, float) and math.isnan(value):
+            assert math.isnan(observed)
+        else:
+            assert observed == expected
+        if isinstance(value, DistanceResult):
+            assert observed.method == value.method
+        pd.testing.assert_frame_equal(original.df, restored.df)
+
+    @pytest.mark.parametrize("fn", [pyphi.sweep, pyphi.analyze_trajectory])
+    @pytest.mark.parametrize("value", [math.inf, -math.inf, math.nan])
+    def test_legacy_json_uses_independent_scalar_table(self, fn, value):
+        with config.override(**presets.iit4_2026, parallel=False):
+            original = fn(
+                examples.basic_substrate(), states=[(1, 0, 0)], compute=lambda _: value
+            )
+        doc = json.loads(serialize.dumps(original))
+        doc["format_version"] = 2
+        field = "results" if fn is pyphi.sweep else "unique_results"
+        doc["payload"][field] = [None]
+        back = serialize.loads(json.dumps(doc).encode())
+        observed = back.results[0]
+        assert math.isnan(observed) if math.isnan(value) else observed == value
+
+    def test_legacy_missing_trajectory_value_stays_missing(self):
+        with config.override(**presets.iit4_2026, parallel=False):
+            original = pyphi.analyze_trajectory(
+                examples.basic_substrate(), states=[(1, 0, 0)], compute=lambda _: None
+            )
+        doc = json.loads(serialize.dumps(original))
+        doc["format_version"] = 2
+        assert serialize.loads(json.dumps(doc).encode()).results == (None,)
+
+    def test_mixed_legacy_null_trajectory_does_not_guess_nan(self):
+        with config.override(**presets.iit4_2026, parallel=False):
+            original = pyphi.analyze_trajectory(
+                examples.basic_substrate(),
+                states=[(1, 0, 0), (0, 0, 0)],
+                compute=lambda s: None if s.state[0] else 1.0,
+            )
+        doc = json.loads(serialize.dumps(original))
+        doc["format_version"] = 2
+        with pytest.warns(RuntimeWarning, match="None or NaN"):
+            restored = serialize.loads(json.dumps(doc).encode())
+        assert restored.results == (None, 1.0)
+
+    @pytest.mark.parametrize("fn", [pyphi.sweep, pyphi.analyze_trajectory])
+    @pytest.mark.parametrize("value", [True, b"abc", "text"])
+    def test_mixed_object_callback_preserves_missing_table_cell(self, fn, value):
+        with config.override(**presets.iit4_2026, parallel=False):
+            original = fn(
+                examples.basic_substrate(),
+                states=[(1, 0, 0), (0, 0, 0)],
+                compute=lambda s: value if s.state[0] else None,
+            )
+        restored = serialize.loads(serialize.dumps(original))
+        assert list(restored.results) == [value, None]
+        # Object columns use None. Pandas 3 infers a string dtype with NaN.
+        column = original.df["value"]
+        assert column.isna().tolist() == [False, True]
+        if column.dtype == object:
+            assert column.iloc[1] is None
+        pd.testing.assert_frame_equal(original.df, restored.df)
+
+    @pytest.mark.parametrize(
+        ("value", "stored"),
+        [
+            (None, None),
+            (1.0, {"type": "campaign_scalar", "value": 1.0}),
+            (-math.inf, {"type": "campaign_special_float", "kind": "-inf"}),
+            (b"abc", {"type": "campaign_bytes", "data": "YWJj"}),
+            (
+                DistanceResult(1.5, method="KLD"),
+                {"type": "distance_result", "value": 1.5, "aux": {"method": "KLD"}},
+            ),
+        ],
+    )
+    def test_format_2_campaign_sweep_keeps_explicit_none(self, value, stored):
+        with config.override(**presets.iit4_2026, parallel=False):
+            original = pyphi.sweep(
+                examples.basic_substrate(),
+                states=[(1, 0, 0), (0, 0, 0)],
+                compute=lambda s: value if s.state[0] else None,
+            )
+        doc = json.loads(serialize.dumps(original))
+        doc["format_version"] = 2
+        doc["payload"]["results"] = [stored, None]
+        restored = serialize.loads(json.dumps(doc).encode())
+        assert restored.results == [value, None]
+        assert type(restored.results[0]) is type(value)
+        pd.testing.assert_frame_equal(original.df, restored.df)
+
+    def test_format_2_ambiguous_sweep_warns_only_for_json(self):
+        with config.override(**presets.iit4_2026, parallel=False):
+            original = pyphi.sweep(
+                examples.basic_substrate(),
+                states=[(1, 0, 0), (0, 0, 0)],
+                compute=lambda s: Direction.CAUSE if s.state[0] else None,
+            )
+        doc = json.loads(serialize.dumps(original))
+        doc["format_version"] = 2
+        with pytest.warns(RuntimeWarning, match=r"results\[1\].*None or NaN"):
+            restored = serialize.loads(json.dumps(doc).encode())
+        assert restored.results == [Direction.CAUSE, None]
+
+        # MessagePack always had a native representation of NaN.
+        mp = msgspec.msgpack.decode(serialize.dumps(original, format="msgpack"))
+        mp["format_version"] = 2
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            restored = serialize.loads(msgspec.msgpack.encode(mp), format="msgpack")
+        assert restored.results == [Direction.CAUSE, None]
+
+    def test_missing_legacy_sweep_value_needs_independent_evidence(self):
+        with config.override(**presets.iit4_2026, parallel=False):
+            original = pyphi.sweep(
+                examples.basic_substrate(), states=[(1, 0, 0)], compute=lambda _: 0.5
+            )
+        doc = json.loads(serialize.dumps(original))
+        doc["format_version"] = 2
+        doc["payload"]["results"] = [None]
+        with pytest.raises(ValueError, match="cannot recover"):
+            serialize.loads(json.dumps(doc).encode())
+
+
+def test_load_wrong_type_raises(tmp_path):
+    path = tmp_path / "direction.json"
+    serialize.save(Direction.CAUSE, path)
+    with pytest.raises(TypeError, match="SweepResult"):
+        SweepResult.load(path)
+
+
+def test_missing_parquet_preserves_checkpoint_and_names_extra(
+    single_axis_sweep, tmp_path, monkeypatch
+):
+    path = tmp_path / "checkpoint.json"
+    serialize.save(Direction.CAUSE, path)
+    monkeypatch.setitem(sys.modules, "pyarrow", None)
+    with pytest.raises(MissingOptionalDependenciesError, match=r"pyphi\[parquet\]"):
+        serialize.save(single_axis_sweep, path)
+    assert serialize.load(path) is Direction.CAUSE
+    saved = Path(__file__).parents[1] / "data/serialize/rc3_fig1a_sia_sweep.json.gz"
+    with pytest.raises(MissingOptionalDependenciesError, match=r"pyphi\[parquet\]"):
+        serialize.load(saved)
 
 
 # The IIT 4.0 (2023) Fig. 1A substrate; (1, 0, 0) is reachable.
@@ -219,6 +395,7 @@ def _assert_optimization_equal(a, b):
     assert a.n_unreachable == b.n_unreachable
 
 
+@pytest.mark.usefixtures("parquet")
 class TestOptimizationResultRoundTrip:
     @pytest.mark.parametrize("fmt", ["json", "msgpack"])
     def test_round_trip(self, optimization_result, fmt):
@@ -234,8 +411,7 @@ class TestOptimizationResultRoundTrip:
         _assert_optimization_equal(optimization_result, OptimizationResult.load(path))
 
     def test_all_unreachable_nan_round_trips(self):
-        # NaN best_objective (no reachable candidate) maps through None in the
-        # schema and is restored as NaN; all-None and all-NaN trajectory
+        # An unreachable objective and the all-None and all-NaN trajectory
         # columns survive.
         n = 2
         trajectory = pd.DataFrame(
@@ -286,6 +462,7 @@ class TestOptimizationResultRoundTrip:
 RC3_DATA = Path(__file__).parents[1] / "data" / "serialize"
 
 
+@pytest.mark.usefixtures("parquet")
 class TestRC3Files:
     def _fresh(self, compute, subsets):
         with config.override(**presets.iit4_2026, progress_bars=False):
@@ -328,6 +505,7 @@ class TestRC3Files:
         _assert_optimization_equal(loaded, back)
 
 
+@pytest.mark.usefixtures("parquet")
 class TestTrajectoryAnalysisRoundTrip:
     @pytest.mark.parametrize("compute", ["sia", "ces", "full", "distinctions"])
     @pytest.mark.parametrize("fmt", ["json", "msgpack"])

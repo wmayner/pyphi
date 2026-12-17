@@ -39,6 +39,15 @@ def test_kind_separates_sia_from_ces():
         assert k_sia != k_ces
 
 
+def test_format_change_invalidates_entries_with_incomplete_ties(monkeypatch):
+    from pyphi import serialize
+
+    s = examples.basic_system()
+    before = disk.result_cache_key(s, "ces", config.snapshot())
+    monkeypatch.setattr(serialize, "FORMAT_VERSION", serialize.FORMAT_VERSION + 1)
+    assert before != disk.result_cache_key(s, "ces", config.snapshot())
+
+
 def test_config_separates_formalism_versions():
     s = examples.basic_system()
     with config.override(**presets.iit4_2023):

@@ -287,7 +287,7 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
         num_gated = sum(c.gated for c in self.excluded)
-        phi_label = system_phi_label(getattr(self.sia, "config", None))
+        phi_label = system_phi_label(getattr(self.sia, "config", None), self.sia)
         rows = [
             Row(phi_label, self.phi),
             Row("Nodes", str(self.node_indices)),

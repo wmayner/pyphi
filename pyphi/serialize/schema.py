@@ -7,6 +7,7 @@ here and registering its converter in :mod:`pyphi.serialize.convert`.
 """
 
 from typing import Any
+from typing import Literal
 
 import msgspec
 
@@ -18,14 +19,23 @@ class DirectionSchema(msgspec.Struct, frozen=True, tag="direction"):
 # --- Simple value types -------------------------------------------------------
 
 
+class NonFiniteSchema(msgspec.Struct, frozen=True, tag="nonfinite"):
+    """A floating-point value with no JSON numeric representation."""
+
+    value: Literal["nan", "inf", "-inf"]
+
+
+NumberSchema = float | NonFiniteSchema
+
+
 class DistanceResultSchema(msgspec.Struct, frozen=True, tag="distance_result"):
-    value: float
+    value: NumberSchema
     aux: dict[str, Any] = msgspec.field(default_factory=dict)
 
 
 # A φ value is either a native float or a distance result with auxiliary data;
 # the Struct tag distinguishes the latter, so a bare number decodes as a float.
-PhiSchema = float | DistanceResultSchema
+PhiSchema = NumberSchema | DistanceResultSchema
 
 
 class NodeLabelsSchema(msgspec.Struct, frozen=True, tag="node_labels"):
@@ -47,21 +57,27 @@ class NoNodeLabelsSchema(msgspec.Struct, frozen=True, tag="no_node_labels"):
 NodeLabelsField = NodeLabelsSchema | NoNodeLabelsSchema | None
 
 
-class StateSpecificationSchema(msgspec.Struct, frozen=True, tag="state_specification"):
+class StateSpecificationSchema(
+    msgspec.Struct, frozen=True, tag="state_specification", omit_defaults=True
+):
     direction: DirectionSchema
     purview: tuple[int, ...]
     state: tuple[int, ...]
-    repertoire: bytes
-    unconstrained_repertoire: bytes
+    # A peer inherits the owner's array when its field is None.
+    repertoire: bytes | None
+    unconstrained_repertoire: bytes | None
     # Tri-state: None = ties never computed; () = computed, no peers (the
     # tie family is just this specification); otherwise the peer tuple.
     tie_peers: tuple["StateSpecificationSchema", ...] | None = ()
+    tie_index: int | None = 0
     runner_up_state: tuple[int, ...] | None = None
     node_labels: NodeLabelsField = None
     # Always written; absent only from files saved by 2.0.0rc1 to rc3, which
     # use the field names below instead.
     intrinsic_specification: PhiSchema | msgspec.UnsetType = msgspec.UNSET
-    runner_up_intrinsic_specification: PhiSchema | None = None
+    runner_up_intrinsic_specification: PhiSchema | None | msgspec.UnsetType = (
+        msgspec.UNSET
+    )
     # Field names written by 2.0.0rc1 to rc3; read on decode, never written.
     intrinsic_information: PhiSchema | msgspec.UnsetType = msgspec.UNSET
     runner_up_intrinsic_information: PhiSchema | None | msgspec.UnsetType = msgspec.UNSET
@@ -164,7 +180,28 @@ PartitionSchema = (
 # --- RIA and MICE -------------------------------------------------------------
 
 
-class RIASchema(msgspec.Struct, frozen=True, tag="ria"):
+class SpecifiedStateRefSchema(msgspec.Struct, frozen=True, tag="state_ref"):
+    """A specification already stored in an earlier RIA or its state family."""
+
+    ria: int
+    tie: int | None = None
+
+
+class TieTableSchema[Peer, Link](msgspec.Struct, frozen=True, omit_defaults=True):
+    """Local references to ordered tie groups, with the owner at position zero.
+
+    Each link row identifies the groups for one object. Its type fixes the
+    number of groups and which of them may be absent for this result type.
+    """
+
+    peers: tuple[Peer, ...]
+    groups: tuple[tuple[int, ...], ...]
+    links: tuple[Link, ...]
+    # System analyses expose some groups as lists and others as tuples.
+    list_groups: tuple[int, ...] = ()
+
+
+class RIASchema(msgspec.Struct, frozen=True, tag="ria", omit_defaults=True):
     phi: PhiSchema
     direction: DirectionSchema
     mechanism: tuple[int, ...]
@@ -173,23 +210,31 @@ class RIASchema(msgspec.Struct, frozen=True, tag="ria"):
     partition: PartitionSchema
     repertoire: bytes | None
     partitioned_repertoire: bytes | None
-    specified_state: StateSpecificationSchema | None
+    specified_state: StateSpecificationSchema | SpecifiedStateRefSchema | None
     node_labels: NodeLabelsField
+    # State and partition groups.
+    ties: TieTableSchema["RIASchema", tuple[int, int]] | None = None
+    # Earlier layouts embedded only the first layer of each family.
     partition_tie_peers: tuple["RIASchema", ...] = ()
     state_tie_peers: tuple["RIASchema", ...] = ()
     partition_margin: PhiSchema | None = None
     signed_phi: PhiSchema | None = None
-    selectivity: float | None = None
+    selectivity: NumberSchema | None = None
     reasons: tuple[str, ...] | None = None
-    signed_normalized_phi: float | None = None
-    current_state: tuple[int, ...] | None = None
+    signed_normalized_phi: NumberSchema | None = None
+    current_state: tuple[int, ...] | None | msgspec.UnsetType = msgspec.UNSET
     # Field name written by 2.0.0rc1 to rc3; read on decode, never written.
     purview_state: tuple[int, ...] | None | msgspec.UnsetType = msgspec.UNSET
 
 
-class MICESchema(msgspec.Struct, frozen=True, tag="mice"):
-    ria: RIASchema
+class MICESchema(msgspec.Struct, frozen=True, tag="mice", omit_defaults=True):
+    # Peers reference a row in the owner's RIA table.
+    ria: RIASchema | int
     purview_margin: PhiSchema | None = None
+    # State, partition and purview groups.
+    ties: (
+        TieTableSchema["MICEAnySchema", tuple[int | None, int | None, int | None]] | None
+    ) = None
     purview_tie_peers: tuple["MICEAnySchema", ...] | None = None
     # Whether the MICE is itself a member of its purview-tie tuple (a
     # state- or partition-tie MICE carries the winner's tuple without
@@ -198,18 +243,12 @@ class MICESchema(msgspec.Struct, frozen=True, tag="mice"):
     purview_tie_member: bool = True
 
 
-class MICECauseSchema(msgspec.Struct, frozen=True, tag="mice_cause"):
-    ria: RIASchema
-    purview_margin: PhiSchema | None = None
-    purview_tie_peers: tuple["MICEAnySchema", ...] | None = None
-    purview_tie_member: bool = True
+class MICECauseSchema(MICESchema, frozen=True, tag="mice_cause"):
+    pass
 
 
-class MICEEffectSchema(msgspec.Struct, frozen=True, tag="mice_effect"):
-    ria: RIASchema
-    purview_margin: PhiSchema | None = None
-    purview_tie_peers: tuple["MICEAnySchema", ...] | None = None
-    purview_tie_member: bool = True
+class MICEEffectSchema(MICESchema, frozen=True, tag="mice_effect"):
+    pass
 
 
 MICEAnySchema = MICESchema | MICECauseSchema | MICEEffectSchema
@@ -267,7 +306,7 @@ class ProvenanceSchema(msgspec.Struct, frozen=True, tag="provenance"):
     numpy_version: str
     scipy_version: str
     platform: str
-    wall_time: float | None = None
+    wall_time: NumberSchema | None = None
     seed: int | None = None
     note: str | None = None
     estimator: dict | None = None
@@ -282,9 +321,9 @@ class MacroUnitSchema(msgspec.Struct, frozen=True, tag="macro_unit"):
 
 class ExcludedCandidateSchema(msgspec.Struct, frozen=True, tag="excluded_candidate"):
     node_indices: tuple[int, ...]
-    phi: float | None
+    phi: NumberSchema | None
     units: tuple[MacroUnitSchema, ...] | None = None
-    ii_ceiling: float | None = None
+    ii_ceiling: NumberSchema | None = None
     gated: bool = False
 
 
@@ -292,10 +331,10 @@ class RunnerUpSchema(msgspec.Struct, frozen=True, tag="runner_up"):
     partition: PartitionSchema
     phi: PhiSchema
     normalized_phi: PhiSchema | None = None
-    gap: float | None = None
+    gap: NumberSchema | None = None
 
 
-class IIT3SIASchema(msgspec.Struct, frozen=True, tag="iit3_sia"):
+class IIT3SIASchema(msgspec.Struct, frozen=True, tag="iit3_sia", omit_defaults=True):
     phi: PhiSchema | None
     distinctions: DistinctionsAnySchema | None
     partitioned_distinctions: DistinctionsAnySchema | None
@@ -303,6 +342,7 @@ class IIT3SIASchema(msgspec.Struct, frozen=True, tag="iit3_sia"):
     node_indices: tuple[int, ...] | None
     node_labels: NodeLabelsField
     current_state: tuple[int, ...] | None
+    ties: TieTableSchema["IIT3SIASchema", tuple[int]] | None = None
     tie_peers: tuple["IIT3SIASchema", ...] = ()
     runner_up: RunnerUpSchema | None = None
     reasons: tuple[str, ...] | None = None
@@ -314,7 +354,7 @@ class IIT3SIASchema(msgspec.Struct, frozen=True, tag="iit3_sia"):
 DirectionPhiPairs = tuple[tuple[DirectionSchema, PhiSchema], ...]
 
 
-class IIT4SIASchema(msgspec.Struct, frozen=True, tag="iit4_sia"):
+class IIT4SIASchema(msgspec.Struct, frozen=True, tag="iit4_sia", omit_defaults=True):
     phi: PhiSchema
     partition: PartitionSchema
     normalized_phi: PhiSchema
@@ -328,11 +368,12 @@ class IIT4SIASchema(msgspec.Struct, frozen=True, tag="iit4_sia"):
     reasons: tuple[str, ...] | None
     signed_phi: PhiSchema | None
     signed_normalized_phi: PhiSchema | None
-    config: dict[str, Any] | None
-    provenance: ProvenanceSchema | None
+    config: dict[str, Any] | None = None
+    provenance: ProvenanceSchema | None = None
+    ties: TieTableSchema["IIT4SIASchema | NullIIT4SIASchema", tuple[int]] | None = None
     tie_peers: tuple["IIT4SIASchema", ...] = ()
     specified_state_certified: bool | None = None
-    partition_score: float | None = None
+    partition_score: NumberSchema | None = None
     partition_margin: PhiSchema | None = None
     runner_up: RunnerUpSchema | None = None
 
@@ -356,7 +397,9 @@ class RelationSchema(msgspec.Struct, frozen=True, tag="relation"):
 
 
 class ConcreteRelationsSchema(msgspec.Struct, frozen=True, tag="concrete_relations"):
-    relations: tuple[RelationSchema, ...]
+    # Earlier standalone collections embedded a distinction for every use.
+    relations: "ConcreteRelationsRefSchema | tuple[RelationSchema, ...]"
+    distinctions: tuple[DistinctionSchema, ...] | None = None
 
 
 class NullRelationsSchema(msgspec.Struct, frozen=True, tag="null_relations"):
@@ -427,6 +470,9 @@ class NullCESSchema(CESSchema, frozen=True, tag="null_ces"):
 # --- Substrate, system, transition --------------------------------------------
 
 
+StateSpaceSchema = tuple[tuple[int | str | float | bool, ...], ...]
+
+
 class SubstrateSchema(msgspec.Struct, frozen=True, tag="substrate"):
     """Alphabet-general substrate encoding.
 
@@ -435,7 +481,7 @@ class SubstrateSchema(msgspec.Struct, frozen=True, tag="substrate"):
     """
 
     factors: tuple[bytes, ...]
-    state_space: tuple[tuple[int | str, ...], ...]
+    state_space: StateSpaceSchema
     cm: bytes
     node_labels: NodeLabelsField
     factors_trimmed: tuple[bool, ...] | None = None
@@ -450,6 +496,8 @@ class SystemSchema(msgspec.Struct, frozen=True, tag="system"):
     external_indices: tuple[int, ...]
     background_conditioning: str | None = None
     background_state: tuple[int, ...] | None = None
+    # Reachability at construction, separate from an explicit permanent pin.
+    checked_conditioning: str | None = None
 
 
 class TransitionSchema(msgspec.Struct, frozen=True, tag="transition"):
@@ -476,10 +524,10 @@ class TransitionSystemSchema(msgspec.Struct, frozen=True, tag="transition_system
 # --- Actual causation ---------------------------------------------------------
 
 
-class AcRIASchema(msgspec.Struct, frozen=True, tag="ac_ria"):
+class AcRIASchema(msgspec.Struct, frozen=True, tag="ac_ria", omit_defaults=True):
     # ``purview``, ``partition``, and the probabilities are None for the
     # null RIA of a reducible causal link.
-    alpha: float
+    alpha: NumberSchema
     state: tuple[int, ...]
     direction: DirectionSchema
     mechanism: tuple[int, ...]
@@ -488,14 +536,18 @@ class AcRIASchema(msgspec.Struct, frozen=True, tag="ac_ria"):
     # String form preserves positive values outside the normal float range.
     probability: float | str | None
     partitioned_probability: float | str | None
+    ties: TieTableSchema["AcRIASchema", tuple[int | None]] | None = None
     partition_tie_peers: tuple["AcRIASchema", ...] = ()
     node_labels: NodeLabelsField = None
     reasons: tuple[str, ...] | None = None
 
 
-class CausalLinkSchema(msgspec.Struct, frozen=True, tag="causal_link"):
+class CausalLinkSchema(
+    msgspec.Struct, frozen=True, tag="causal_link", omit_defaults=True
+):
     ria: AcRIASchema
     extended_purview: tuple[tuple[int, ...], ...] | None
+    purview_ties: tuple[int, ...] | None = None
     purview_tie_peers: tuple[AcRIASchema, ...] = ()
 
 
@@ -510,8 +562,8 @@ class DirectedAccountSchema(msgspec.Struct, frozen=True, tag="directed_account")
 AccountAnySchema = AccountSchema | DirectedAccountSchema
 
 
-class AcSIASchema(msgspec.Struct, frozen=True, tag="ac_sia"):
-    alpha: float | None
+class AcSIASchema(msgspec.Struct, frozen=True, tag="ac_sia", omit_defaults=True):
+    alpha: NumberSchema | None
     direction: DirectionSchema | None
     account: AccountAnySchema | None
     partitioned_account: AccountAnySchema | None
@@ -526,6 +578,8 @@ class AcSIASchema(msgspec.Struct, frozen=True, tag="ac_sia"):
     reasons: tuple[str, ...] | None = None
     config: dict[str, Any] | None = None
     provenance: ProvenanceSchema | None = None
+    # Partition and nexus groups.
+    ties: TieTableSchema["AcSIASchema", tuple[int | None, int | None]] | None = None
     tie_peers: tuple["AcSIASchema", ...] = ()
     # None outside a nexus. An empty tuple denotes a unique maximum.
     nexus_tie_peers: tuple["AcSIASchema", ...] | None = None
@@ -536,11 +590,12 @@ class AcSIASchema(msgspec.Struct, frozen=True, tag="ac_sia"):
 
 class AnalysisSchema(msgspec.Struct, frozen=True, tag="analysis"):
     system: "SystemSchema | MacroSystemSchema"
-    sia: SIASchema
     # Files written by the 2.0.0 release candidates store an IIT 3.0
     # cause-effect structure as the bare distinction sequence; the decoder
     # wraps it.
     ces: "CESSchema | NullCESSchema | DistinctionsAnySchema"
+    # Before v3 the SIA also appeared outside the structure.
+    sia: SIASchema | msgspec.UnsetType = msgspec.UNSET
 
 
 class ComplexSchema(msgspec.Struct, frozen=True, tag="complex"):
@@ -574,15 +629,15 @@ class MacroSystemSchema(msgspec.Struct, frozen=True, tag="macro_system"):
     micro_history: tuple[tuple[int, ...], ...]
     cause_factors: tuple[bytes, ...]
     cause_factors_trimmed: tuple[bool, ...]
-    cause_state_space: tuple[tuple[int | str, ...], ...]
+    cause_state_space: StateSpaceSchema
     background_conditioning: str | None = None
     background_state: tuple[int, ...] | None = None
 
 
 class EvaluationRecordSchema(msgspec.Struct, frozen=True, tag="evaluation_record"):
     system: MacroSystemSchema
-    phi: float | None
-    ii_ceiling: float | None = None
+    phi: NumberSchema | None
+    ii_ceiling: NumberSchema | None = None
     gated: bool = False
 
 
@@ -608,7 +663,7 @@ class SubstratePosteriorSchema(msgspec.Struct, frozen=True, tag="substrate_poste
     alpha_on: bytes | None
     alpha_off: bytes | None
     regime: str
-    prior: float
+    prior: NumberSchema
     coverage: CoverageReportSchema
     node_labels: tuple[str, ...] | None
     provenance: ProvenanceSchema
@@ -624,12 +679,12 @@ class PhiPosteriorSchema(msgspec.Struct, frozen=True, tag="phi_posterior"):
     regime: str
     coverage: CoverageReportSchema
     provenance: ProvenanceSchema
-    screen_margin: float | None = None
+    screen_margin: NumberSchema | None = None
     screened: bool = False
-    reference_margins: dict[str, float | None] | None = None
+    reference_margins: dict[str, NumberSchema | None] | None = None
     complex_phi_samples: bytes | None = None
     reference_complex: tuple[int, ...] | None = None
-    mean_margins: dict[str, float | None] | None = None
+    mean_margins: dict[str, NumberSchema | None] | None = None
     config: dict[str, Any] | None = None
 
 
@@ -652,14 +707,14 @@ class DataFrameSchema(msgspec.Struct, frozen=True, tag="dataframe"):
 
 class SweepResultSchema(msgspec.Struct, frozen=True, tag="sweep_result"):
     df: DataFrameSchema
-    results: tuple["Schema | float | None", ...]
+    results: tuple["Value | None", ...]
     skipped: tuple[tuple["str | int", str, tuple[int, ...], tuple[int, ...]], ...]
 
 
 class TrajectoryAnalysisSchema(msgspec.Struct, frozen=True, tag="trajectory_analysis"):
     states: tuple[tuple[int, ...], ...]
     unique_states: tuple[tuple[int, ...], ...]
-    unique_results: tuple["Schema | float | int | bool | str | None", ...]
+    unique_results: tuple["Value | None", ...]
     skipped: tuple[tuple[int, ...], ...]
     df: DataFrameSchema
 
@@ -667,25 +722,25 @@ class TrajectoryAnalysisSchema(msgspec.Struct, frozen=True, tag="trajectory_anal
 class LandscapeSectionSchema(msgspec.Struct, frozen=True, tag="landscape_section"):
     df: DataFrameSchema
     sias: tuple["Schema", ...]
-    skipped: tuple[float, ...]
+    skipped: tuple[NumberSchema, ...]
 
 
 class PerturbationSchema(msgspec.Struct, frozen=True, tag="perturbation"):
     """A :func:`~pyphi.perturb` outcome.
 
-    Floats that are NaN on the domain object are stored as None, since JSON
-    cannot carry NaN.
+    Earlier versions used None to denote an unavailable (NaN) derivative
+    or margin.
     """
 
-    theta: float
-    h: float
+    theta: NumberSchema
+    h: NumberSchema
     quantity: str
-    value: float | None
-    derivative: float | None
-    left_derivative: float | None
-    right_derivative: float | None
-    margins: dict[str, float | None]
-    margin_derivatives: dict[str, float | None]
+    value: NumberSchema | None
+    derivative: NumberSchema | None
+    left_derivative: NumberSchema | None
+    right_derivative: NumberSchema | None
+    margins: dict[str, NumberSchema | None]
+    margin_derivatives: dict[str, NumberSchema | None]
     same_regime: bool
     sias: tuple["Schema", ...]
 
@@ -695,7 +750,7 @@ class CampaignMissingSchema(msgspec.Struct, frozen=True, tag="campaign_missing")
 
 
 class CampaignScalarSchema(msgspec.Struct, frozen=True, tag="campaign_scalar"):
-    """JSON/msgpack primitive scalar carried by a campaign map or callable."""
+    """A scalar wrapped by the format 2 campaign writer."""
 
     value: bool | int | float | str
 
@@ -711,7 +766,7 @@ class CampaignSpecialFloatSchema(
 ):
     """Non-finite float (``nan``, ``inf``, ``-inf``) for JSON-safe round-trips."""
 
-    kind: str
+    kind: Literal["nan", "inf", "-inf"]
 
 
 class CampaignArraySchema(msgspec.Struct, frozen=True, tag="campaign_array"):
@@ -721,13 +776,13 @@ class CampaignArraySchema(msgspec.Struct, frozen=True, tag="campaign_array"):
 
 
 class CampaignTupleSchema(msgspec.Struct, frozen=True, tag="campaign_tuple"):
-    """Tuple of arbitrary campaign payloads."""
+    """A tuple wrapped by the format 2 campaign writer."""
 
     items: "tuple[Schema | None, ...]"
 
 
 class CampaignListSchema(msgspec.Struct, frozen=True, tag="campaign_list"):
-    """List of arbitrary campaign payloads."""
+    """A list wrapped by the format 2 campaign writer."""
 
     items: "tuple[Schema | None, ...]"
 
@@ -735,7 +790,7 @@ class CampaignListSchema(msgspec.Struct, frozen=True, tag="campaign_list"):
 class CampaignDictSchema(msgspec.Struct, frozen=True, tag="campaign_dict"):
     """Mapping of arbitrary campaign payloads (key/value pairs)."""
 
-    items: "tuple[tuple[Schema | None, Schema | None], ...]"
+    items: "tuple[tuple[Value | None, Value | None], ...]"
 
 
 class MapSharedPayloadSchema(msgspec.Struct, frozen=True, tag="campaign_shared_payload"):
@@ -750,8 +805,8 @@ class RunnerCandidateSchema(
     """Compact candidate retained by an SIA stride for exact runner-up merging."""
 
     index: int
-    phi: float
-    normalized_phi: float
+    phi: NumberSchema
+    normalized_phi: NumberSchema
     partition: "Schema"
 
 
@@ -763,7 +818,7 @@ class StrideSummarySchema(msgspec.Struct, frozen=True, tag="campaign_stride_summ
     evaluated_count: int
     tie_indices: tuple[int, ...] = ()
     extra_candidates: "tuple[tuple[int, Schema], ...]" = ()
-    min_scores: tuple[tuple[int, float], ...] = ()
+    min_scores: tuple[tuple[int, NumberSchema], ...] = ()
     all_scores_present: bool = True
     stop_index: int | None = None
     runner_candidates: tuple[RunnerCandidateSchema, ...] = ()
@@ -808,13 +863,13 @@ class MapTaskSchema(msgspec.Struct, frozen=True, tag="campaign_map_task"):
     fn_ref: str
     config_overrides: dict[str, Any]
     item_indices: tuple[int, ...]
-    items: "tuple[Schema | None, ...]"
+    items: "tuple[Value | None, ...]"
     has_shared: bool = False
 
 
 class CellOutputSchema(msgspec.Struct, frozen=True, tag="campaign_cell_output"):
     status: str
-    result: "Schema | None" = None
+    result: "Value | None" = None
     traceback: "str | None" = None
     summary: StrideSummarySchema | None = None
 
@@ -830,7 +885,7 @@ class MechanismsShardSpecSchema(
     msgspec.Struct, frozen=True, tag="shard_spec_mechanisms"
 ):
     mechanisms: tuple[tuple[int, ...], ...]
-    units: float = 0.0
+    units: NumberSchema = 0.0
     memory_bytes: int = 0
 
 
@@ -840,7 +895,7 @@ class PurviewRangeShardSpecSchema(
     mechanism: tuple[int, ...]
     direction: str
     purviews: tuple[tuple[int, ...], ...]
-    units: float = 0.0
+    units: NumberSchema = 0.0
     memory_bytes: int = 0
 
 
@@ -851,14 +906,14 @@ class PartitionStrideShardSpecSchema(
     direction: str
     purview: tuple[int, ...]
     stride: tuple[int, int]
-    units: float = 0.0
+    units: NumberSchema = 0.0
     memory_bytes: int = 0
 
 
 class SIAShardSpecSchema(msgspec.Struct, frozen=True, tag="shard_spec_sia"):
     mode: str = "stride"
     stride: tuple[int, int] | None = None
-    units: float = 0.0
+    units: NumberSchema = 0.0
     memory_bytes: int = 0
 
 
@@ -898,16 +953,16 @@ class SIAShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_sia_task"):
 class OptimizationResultSchema(msgspec.Struct, frozen=True, tag="optimization_result"):
     """An :func:`~pyphi.optimize` outcome.
 
-    ``best_objective`` is stored as None exactly when the run had no
-    reachable candidate (NaN on the domain object; JSON cannot carry NaN).
+    Earlier versions used None for the NaN objective of a run with no
+    reachable candidate.
     """
 
     best_params: bytes
-    best_objective: float | None
+    best_objective: NumberSchema | None
     best_substrate: SubstrateSchema
     best_sia: SIASchema | None
     trajectory: DataFrameSchema
-    bounds: tuple[tuple[float, float], ...]
+    bounds: tuple[tuple[NumberSchema, NumberSchema], ...]
     seed: int
     settings: dict[str, Any]
     config_snapshot: dict[str, Any]
@@ -923,16 +978,16 @@ class OptimizationResultSchema(msgspec.Struct, frozen=True, tag="optimization_re
 
 
 class SequenceSchema(msgspec.Struct, frozen=True, tag="sequence"):
-    """A tuple or list of domain objects, such as the complexes
-    ``Substrate.complexes`` returns."""
+    """A tuple or list of results, including scalar or missing values."""
 
-    items: "tuple[Schema | float | None, ...]"
+    items: "tuple[Value | None, ...]"
     is_list: bool = False
 
 
 # The tagged union grows one member per serializable type.
 Schema = (
     DirectionSchema
+    | NonFiniteSchema
     | DistanceResultSchema
     | NodeLabelsSchema
     | StateSpecificationSchema
@@ -1016,3 +1071,5 @@ Schema = (
     | SIAShardTaskSchema
     | SequenceSchema
 )
+
+Value = Schema | float | int | bool | str

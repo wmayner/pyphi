@@ -167,6 +167,7 @@ def relabel_ria(ria, mapping, node_labels=None):
         signed_phi=ria.signed_phi,
         partition_margin=ria.partition_margin,
         signed_normalized_phi=ria.signed_normalized_phi,
+        _derive_normalization=False,
     )
 
 

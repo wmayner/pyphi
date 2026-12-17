@@ -400,13 +400,18 @@ pyphi.save(ces, "ces.json")      # or ces.save("ces.json")
 ces = pyphi.load("ces.json")     # or CauseEffectStructure.load("ces.json")
 ```
 
-`save` / `load` (and the `.save()` / `.load()` methods) apply to every
-serializable result type, including the top-level `Analysis` wrapper — see
-{doc}`Save and load results </howto/save-load>`. The format is inferred from
-the extension:
-`.json`, `.mpk` (msgpack), and a transparent `.gz` layer for any of them. This
-is a **format break with no standalone converter**: results saved in the old
-`jsonify` format cannot be loaded and must be recomputed. `pyphi.load` tells
+`pyphi.save` and `pyphi.load` support the top-level `Analysis` and individual
+results. Use `pyphi.Analysis.load(path)` to check the stored type. The
+extensions `.json`, `.mpk`, and `.msgpack` select the format. A final `.gz`
+adds compression.
+
+PyPhi 2 writes `format_version` 3 and reads versions 1 through 3.
+Older readers cannot open version 3. Recompute older results if complete
+tie families matter, as earlier files may omit alternatives. See
+{doc}`Save and load results </howto/save-load>` for details.
+
+PyPhi 1.x files use a separate `jsonify` format. Results saved in that
+format must be recomputed. `pyphi.load` tells
 you when a file came from 1.x. A saved 1.x network holds its TPM and
 connectivity matrix as plain lists, so it can be rebuilt from the parsed JSON
 with `pyphi.Substrate(data["tpm"], cm=data["cm"])`.

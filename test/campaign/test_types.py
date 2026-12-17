@@ -1,4 +1,11 @@
+import math
+
+import numpy as np
+import pytest
+
 from pyphi import examples
+from pyphi import serialize
+from pyphi.campaign import MISSING
 from pyphi.campaign import CampaignTask
 from pyphi.campaign import CampaignTaskOutput
 from pyphi.campaign import CellOutput
@@ -14,6 +21,7 @@ from pyphi.campaign import SIAShardTask
 from pyphi.campaign import StrideSummary
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.measures.distribution import DistanceResult
 from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
 from pyphi.serialize import load
@@ -60,6 +68,46 @@ def test_map_task_and_shared_roundtrip(tmp_path):
     loaded_shared = load(tmp_path / "shared.msgpack.gz")
     assert loaded_shared.kwargs["k"] == 5
     assert loaded_shared.kwargs["sub"].size == 3
+
+
+@pytest.mark.parametrize("fmt", ["json", "msgpack"])
+def test_nested_campaign_values_preserve_types_and_missing_results(fmt):
+    item = {"results": [DistanceResult(math.inf, method="KLD"), (np.int64(3), True)]}
+    task = MapTask(
+        task_id=0,
+        fn_ref="builtins:len",
+        config_overrides={},
+        item_indices=(0, 1),
+        items=(item, None),
+    )
+    values = (task, [None, MISSING, CellOutput(status="ok", result=item)])
+    restored, collected = serialize.loads(
+        serialize.dumps(values, format=fmt), format=fmt
+    )
+    assert restored.items[1] is None
+    assert collected[0] is None and collected[1] is MISSING
+    for result in (restored.items[0], collected[2].result):
+        distance, pair = result["results"]
+        assert isinstance(distance, DistanceResult)
+        assert distance == math.inf and distance.method == "KLD"
+        assert pair == (3, True)
+        assert type(pair[0]) is int and pair[1] is True
+
+
+def test_campaign_configuration_rejects_lossy_json():
+    task = MapTask(
+        task_id=0,
+        fn_ref="builtins:abs",
+        config_overrides={"limit": math.inf},
+        item_indices=(0,),
+        items=(-1,),
+    )
+    with pytest.raises(ValueError, match=r"config_overrides.limit.*msgpack"):
+        serialize.dumps(task)
+    assert (
+        serialize.loads(serialize.dumps(task, format="msgpack"), format="msgpack")
+        == task
+    )
 
 
 def test_campaign_task_output_roundtrip_with_embedded_result(tmp_path):
@@ -138,6 +186,32 @@ def test_sia_shard_task_roundtrip(tmp_path):
 
     assert SIAShardSpec(mode="whole").payload_kind == "whole_sia"
     assert SIAShardSpec(mode="stride", stride=(0, 3)).payload_kind == "sia_stride"
+
+
+@pytest.mark.parametrize("fmt", ["json", "msgpack"])
+def test_nonfinite_shard_costs_and_summary_scores_roundtrip(fmt):
+    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
+        partition = System(examples.basic_substrate(), (1, 0, 0)).sia().partition
+    specs = (
+        MechanismsShardSpec(((0,),), units=math.inf),
+        PurviewRangeShardSpec((0,), "CAUSE", ((1,),), units=math.inf),
+        PartitionStrideShardSpec((0,), "CAUSE", (1,), (0, 2), units=math.inf),
+        SIAShardSpec(mode="whole", units=math.inf),
+    )
+    summary = StrideSummary(
+        stride=(0, 2),
+        partition_count=2,
+        evaluated_count=1,
+        min_scores=((0, math.inf),),
+        runner_candidates=(RunnerCandidate(0, math.inf, math.nan, partition),),
+    )
+    cell = CellOutput(status="ok", result=specs, summary=summary)
+    restored = serialize.loads(serialize.dumps(cell, format=fmt), format=fmt)
+    assert restored.result == specs
+    assert restored.summary.min_scores == summary.min_scores
+    (runner,) = restored.summary.runner_candidates
+    assert runner.phi == math.inf and math.isnan(runner.normalized_phi)
+    assert runner.partition == partition
 
 
 def test_stride_summary_roundtrip(tmp_path):

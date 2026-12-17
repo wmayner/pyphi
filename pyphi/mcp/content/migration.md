@@ -308,9 +308,14 @@ pyphi.save(ces, "ces.json")      # or ces.save("ces.json")
 ces = pyphi.load("ces.json")     # or CauseEffectStructure.load("ces.json")
 ```
 
-The format is inferred from the extension: `.json`, `.mpk` (msgpack), and a
-transparent `.gz` layer for either. This is a **format break with no converter**
-— data written by the old `jsonify` cannot be loaded and must be recomputed.
+The extensions `.json`, `.mpk`, and `.msgpack` select the format. A final
+`.gz` adds compression. Use `pyphi.Analysis.load(path)` to check the stored
+type. PyPhi 2 writes `format_version` 3 and reads versions 1 through 3.
+Older readers cannot open version 3. Earlier files may omit ties or
+provenance. Recompute if complete alternatives matter. A missing record
+stays unknown on load.
+
+Results saved with PyPhi 1.x's separate `jsonify` format require recomputation.
 A saved 1.x network holds its TPM and connectivity matrix as plain lists, so it
 can be rebuilt from the parsed JSON with
 `pyphi.Substrate(data["tpm"], cm=data["cm"])`.

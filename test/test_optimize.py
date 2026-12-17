@@ -205,15 +205,26 @@ def test_optimize_callable_objective_and_minimize():
     assert result.best_objective == pytest.approx(result.trajectory["objective"].min())
 
 
-def test_result_save_and_to_pandas_roundtrip(tmp_path):
+@pytest.fixture(scope="module")
+def completed_optimization():
     axis = weight_axes(
         [ising.probability] * 3, FIG1A_WEIGHTS, [(0, 1)], temperature=0.25
     )
-    result = optimize(
-        axis, STATE, [(0.2, 1.2)], seed=5, popsize=4, maxiter=3, parallel=False
-    )
+    with pyphi.config.override(**pyphi.iit4_2026):
+        return optimize(
+            axis, STATE, [(0.2, 1.2)], seed=5, popsize=4, maxiter=3, parallel=False
+        )
+
+
+def test_result_to_pandas_copies_trajectory(completed_optimization):
+    result = completed_optimization
     pd.testing.assert_frame_equal(result.to_pandas(), result.trajectory)
     assert result.to_pandas() is not result.trajectory
+
+
+@pytest.mark.usefixtures("parquet")
+def test_result_round_trip(completed_optimization, tmp_path):
+    result = completed_optimization
     path = tmp_path / "run_seed5.json"
     result.save(path)
     back = OptimizationResult.load(path)
@@ -312,6 +323,7 @@ def test_optimize_takes_quantity_not_objective():
 
 
 @pytest.mark.parametrize("subset", [None, (0, 1)])
+@pytest.mark.usefixtures("parquet")
 def test_a_result_saved_by_a_release_candidate_loads_with_current_partitions(
     tmp_path, subset
 ):
@@ -533,8 +545,8 @@ def test_a_budget_that_is_not_an_integer_is_rejected_before_the_search(argument)
     assert calls == []
 
 
-@pytest.mark.parametrize("suffix", [".json", ".msgpack"])
-def test_a_result_from_numpy_typed_arguments_saves(tmp_path, suffix):
+@pytest.fixture(scope="module")
+def typed_and_plain_results():
     """A loop over ``np.arange`` budgets passes NumPy scalars."""
     with pyphi.config.override(**pyphi.iit4_2026):
         plain = optimize(
@@ -557,6 +569,11 @@ def test_a_result_from_numpy_typed_arguments_saves(tmp_path, suffix):
             tol=np.float64(0.01),
             parallel=False,
         )
+    return typed, plain
+
+
+def test_numpy_typed_arguments_produce_plain_settings(typed_and_plain_results):
+    typed, plain = typed_and_plain_results
     assert {key: type(value) for key, value in typed.settings.items()} == {
         "backend": str,
         "popsize": int,
@@ -565,6 +582,14 @@ def test_a_result_from_numpy_typed_arguments_saves(tmp_path, suffix):
     }
     assert type(typed.seed) is int
     assert typed == plain
+
+
+@pytest.mark.parametrize("suffix", [".json", ".msgpack"])
+@pytest.mark.usefixtures("parquet")
+def test_a_result_from_numpy_typed_arguments_saves(
+    typed_and_plain_results, tmp_path, suffix
+):
+    typed, _ = typed_and_plain_results
     path = tmp_path / f"result{suffix}"
     typed.save(path)
     assert OptimizationResult.load(path) == typed
@@ -647,14 +672,19 @@ def test_config_snapshot_matches_the_best_analysis():
     assert result.config_snapshot["formalism"] == "IIT_4_0_2023"
 
 
-@pytest.mark.parametrize("suffix", [".json", ".msgpack"])
-def test_a_result_with_no_reachable_candidate_equals_its_reloaded_copy(tmp_path, suffix):
+def test_no_reachable_candidate_results_compare_equal():
     """Its ``best_objective`` is NaN, which must not make it unequal to
     itself."""
     result = _unreachable_run()
     assert np.isnan(result.best_objective)
     assert result == result  # noqa: PLR0124
     assert result == _unreachable_run()
+
+
+@pytest.mark.parametrize("suffix", [".json", ".msgpack"])
+@pytest.mark.usefixtures("parquet")
+def test_a_result_with_no_reachable_candidate_equals_its_reloaded_copy(tmp_path, suffix):
+    result = _unreachable_run()
     path = tmp_path / f"result{suffix}"
     result.save(path)
     assert OptimizationResult.load(path) == result

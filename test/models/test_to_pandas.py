@@ -131,17 +131,21 @@ def test_ria_to_pandas_is_labeled_series(basic_ces):
     assert series["direction"] in ("CAUSE", "EFFECT")
 
 
-def test_mice_frame_holds_plain_values_and_writes_to_parquet(basic_ces):
-    import io
-
+def test_mice_frame_holds_plain_values(basic_ces):
     mice = next(iter(basic_ces.distinctions)).cause
-    frame = mice.to_pandas()
-    series = _one_row(frame)
+    series = _one_row(mice.to_pandas())
     assert series["specified_state"] == tuple(mice.specified_state.state)
     assert series["intrinsic_specification"] == pytest.approx(
         float(mice.specified_state.intrinsic_specification)
     )
-    frame.to_parquet(io.BytesIO())
+
+
+@pytest.mark.usefixtures("parquet")
+def test_mice_frame_writes_to_parquet(basic_ces):
+    import io
+
+    mice = next(iter(basic_ces.distinctions)).cause
+    mice.to_pandas().to_parquet(io.BytesIO())
 
 
 def test_distinctions_to_pandas_dataframe(basic_ces):

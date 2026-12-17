@@ -208,13 +208,19 @@ def test_an_empty_grid_raises():
 
 
 @pytest.mark.parametrize("suffix", [".json", ".msgpack"])
-def test_section_and_perturbation_round_trip(axis, tmp_path, suffix):
+@pytest.mark.usefixtures("parquet")
+def test_section_round_trip(axis, tmp_path, suffix):
     with pyphi.config.override(**pyphi.iit4_2026):
         section = landscape_section(axis, STATE, [0.55, 0.7])
-        perturbation = perturb(axis, STATE, 0.7)
     path = tmp_path / f"section{suffix}"
     pyphi.save(section, path)
     assert pyphi.load(path) == section
+
+
+@pytest.mark.parametrize("suffix", [".json", ".msgpack"])
+def test_perturbation_round_trip(axis, tmp_path, suffix):
+    with pyphi.config.override(**pyphi.iit4_2026):
+        perturbation = perturb(axis, STATE, 0.7)
     path = tmp_path / f"perturbation{suffix}"
     pyphi.save(perturbation, path)
     loaded = pyphi.load(path)
@@ -291,6 +297,7 @@ def _rc_part_id(partition):
         pytest.param("IIT_3_0", None, (1, 0, 0), marks=skip_if_no_emd_backend),
     ],
 )
+@pytest.mark.usefixtures("parquet")
 def test_a_section_saved_by_a_release_candidate_loads_with_current_partitions(
     tmp_path, formalism, subset, state
 ):
@@ -526,6 +533,7 @@ def test_an_all_skipped_section_has_every_column_and_displays():
 
 
 @pytest.mark.parametrize("suffix", [".json", ".msgpack"])
+@pytest.mark.usefixtures("parquet")
 def test_an_all_skipped_section_round_trips(tmp_path, suffix):
     section = _all_skipped()
     path = tmp_path / f"section{suffix}"

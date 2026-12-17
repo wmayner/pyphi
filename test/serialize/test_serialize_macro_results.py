@@ -1,9 +1,14 @@
 """Round-trips for macro-level results: MacroSystem and ComplexesResult."""
 
+import json
+
 import numpy as np
 import pytest
 
+from pyphi import analyze
+from pyphi import config
 from pyphi import serialize
+from pyphi.conf import presets
 from pyphi.macro.search import ComplexesResult
 from pyphi.macro.search import SearchBounds
 from pyphi.macro.search import complexes
@@ -11,11 +16,13 @@ from pyphi.macro.system import MacroSystem
 from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import coarse_grain
 from pyphi.substrate import Substrate
+from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
 
 FORMATS = ["json", "msgpack"]
 
 MIN_TPM = np.array([[0, 0], [1, 1], [0, 0], [1, 1]], dtype=float)
+ASYMMETRIC_TPM = np.array([[0.1, 0.2], [0.3, 0.85], [0.85, 0.55], [0.65, 0.7]])
 
 
 def round_trip(obj, fmt):
@@ -44,6 +51,54 @@ def test_macro_system_round_trips(fmt):
     assert loaded.state_space == fresh.state_space
     for i in range(fresh.n_nodes):
         assert np.array_equal(loaded.factor(i), fresh.factor(i))
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+@pytest.mark.parametrize("alphabet", [(1, 0), (-1, 1)])
+@pytest.mark.parametrize(
+    "preset",
+    [IIT_4_CONFIG, config.override(**presets.iit4_2026)],
+    ids=["2023", "2026"],
+)
+def test_macro_history_replays_by_position(fmt, alphabet, preset):
+    """Position zero can denote a different label, or no label named zero."""
+    sub = Substrate(ASYMMETRIC_TPM, state_space=alphabet)
+    with preset:
+        result = analyze(sub, (alphabet[0],) * 2, grains=True)
+        restored = round_trip(result, fmt)
+        before = next(r.system for r in result.records if len(r.system.units) == 2)
+        after = next(r.system for r in restored.records if len(r.system.units) == 2)
+        rebuilt = MacroSystem.from_micro(
+            after.micro_substrate, after.units, after.micro_history
+        )
+        assert before.state == rebuilt.state == (0, 0)
+        assert before.sia().phi == rebuilt.sia().phi > 0
+        for i in before.node_indices:
+            for name in ("cause_marginal", "effect_marginal"):
+                np.testing.assert_array_equal(
+                    getattr(before, name).factor(i), getattr(rebuilt, name).factor(i)
+                )
+        replay = analyze(after.micro_substrate, after.micro_history, grains=True)
+        assert replay.complexes == result.complexes
+        assert [c.phi for c in replay.complexes] == [c.phi for c in result.complexes]
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_grain_search_without_snapshot_displays_only_the_iit_family(fmt):
+    with IIT_4_CONFIG:
+        result = complexes(Substrate(ASYMMETRIC_TPM), (0, 0), bounds=SearchBounds())
+    doc = json.loads(serialize.dumps(result))
+    assert doc["payload"]["complexes"]
+    for candidate in doc["payload"]["complexes"]:
+        candidate["sia"].pop("config")
+        candidate["sia"].pop("provenance")
+    with IIT_3_CONFIG:
+        loaded = round_trip(serialize.loads(json.dumps(doc).encode()), fmt)
+        assert loaded.maximal_complex.sia.config is None
+        assert loaded.maximal_complex.sia.provenance is None
+        summary = str(loaded)
+        assert "IIT_4_0" in summary
+        assert "IIT_4_0_" not in summary and "IIT_3_0" not in summary
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
