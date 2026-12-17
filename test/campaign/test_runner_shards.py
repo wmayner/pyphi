@@ -4,7 +4,7 @@ from dataclasses import replace
 import pytest
 
 from pyphi import examples
-from pyphi.campaign import collect
+from pyphi.campaign import collect_one
 from pyphi.campaign import prepare_ces
 from pyphi.campaign import shards
 from pyphi.campaign.runner import _shard_config
@@ -39,14 +39,16 @@ def test_shard_outputs_align_with_items(tmp_path, budget, expected):
         out = load(directory / "outputs" / f"task-{row['task_id']:04d}.json.gz")
         seen.add("sia" if row["kind"] == "sia_shard" else task.spec.payload_kind)
         if row["kind"] == "sia_shard":
-            # One entry per (cause, effect) specified-state pair; a single
-            # entry for an untied cell or a short-circuited analysis.
             assert len(out.entries) >= 1
             for entry in out.entries:
-                assert entry.aux is not None
-                assert "tie_indices" in entry.aux or entry.aux.get("short_circuit")
+                assert entry.summary is not None
+                assert (
+                    entry.summary.tie_indices
+                    or entry.summary.short_circuit
+                    or entry.summary.whole_sia
+                )
             if len(out.entries) > 1:
-                assert all("pair_key" in entry.aux for entry in out.entries)
+                assert all(entry.summary.pair_key is not None for entry in out.entries)
         elif task.spec.payload_kind == "mechanisms":
             assert len(out.entries) == len(task.spec.mechanisms)
         elif task.spec.payload_kind == "purview_range":
@@ -55,9 +57,10 @@ def test_shard_outputs_align_with_items(tmp_path, budget, expected):
             # One entry per specified-state pin.
             assert len(out.entries) >= 1
             for entry in out.entries:
-                aux = entry.aux
-                assert aux is not None and "tie_indices" in aux
-                assert "pin_key" in aux and "pin_winner_index" in aux
+                summary = entry.summary
+                assert summary is not None
+                assert summary.pin_key is not None
+                assert len(summary.min_scores) <= 2
     assert seen == expected | {"sia"}
 
 
@@ -95,12 +98,7 @@ def test_shard_execution_bounds_caches_by_its_memory_request(tmp_path):
 
 
 def test_granted_memory_sets_the_cache_ceiling(tmp_path, monkeypatch):
-    """The request the scheduler was asked for beats the planned one.
-
-    With no cgroup limit to read — a pool that grants memory without
-    confining the job to it — the exported request is the only signal that
-    a resubmission was given more room than planning predicted.
-    """
+    """The request the scheduler was asked for beats the planned one."""
     from pyphi.cache import cache_utils
     from pyphi.cost import shard_cache_budget_bytes
 
@@ -229,7 +227,7 @@ def test_bottleneck_ordering_gives_same_results(tmp_path, monkeypatch):
         )
         _run_all(directory)
         assert changed is (ordering is not None)
-    assert collect(a) == collect(b)
+    assert collect_one(a) == collect_one(b)
     manifest = json.loads((a / "manifest.json").read_text())
     for row in manifest["tasks"]:
         oa = load(a / "outputs" / f"task-{row['task_id']:04d}.json.gz")
@@ -241,7 +239,7 @@ def test_bottleneck_ordering_gives_same_results(tmp_path, monkeypatch):
 
 def test_order_cap_agrees_between_planning_and_execution(tmp_path):
     """Every collected distinction's purviews obey the per-order cap."""
-    from pyphi.campaign.scope import CESScope
+    from pyphi.scope import CESScope
 
     directory = tmp_path / "camp"
     prepare_ces(
@@ -253,7 +251,7 @@ def test_order_cap_agrees_between_planning_and_execution(tmp_path):
         units_per_job=1e9,
     )
     _run_all(directory)
-    result = collect(directory)
+    result = collect_one(directory)
     caps = {1: 1, 2: 2}
     for d in result.distinctions:
         cap = caps.get(len(d.mechanism))
@@ -285,8 +283,6 @@ def test_shard_output_records_what_the_shard_cost(tmp_path):
         assert metrics["cache_misses"] > 0
         assert metrics["cache_evictions"] == 0
         if row["kind"] == "ces_shard":
-            # The planned charge travels with the observed cost, so a
-            # campaign's outputs alone calibrate units against runtime.
             assert metrics["units"] == row["units"]
             assert metrics["memory_bytes"] == row["memory_bytes"]
             seen_kinds.add(metrics["payload_kind"])
@@ -310,16 +306,10 @@ def _ring_substrate(units, radius=2):
 
 @pytest.mark.slow
 def test_planned_units_predict_runtime_across_shard_forms(tmp_path):
-    """Shards packed to one budget take comparable time per unit.
-
-    A unit has to mean the same amount of work whichever ladder rung produced
-    the shard carrying it, or ``units_per_job`` cannot bound runtime. The
-    fixture exercises whole-mechanism packing and purview-range splitting
-    together, which is where the two forms' cost per unit can diverge.
-    """
-    from pyphi.campaign.scope import AxisScope
-    from pyphi.campaign.scope import CESScope
+    """Shards packed to one budget take comparable time per unit."""
     from pyphi.cost import runtime_seconds
+    from pyphi.scope import AxisScope
+    from pyphi.scope import CESScope
 
     directory = tmp_path / "camp"
     units = 6
@@ -351,6 +341,4 @@ def test_planned_units_predict_runtime_across_shard_forms(tmp_path):
     per_form = {kind: sorted(rates)[len(rates) // 2] for kind, rates in observed.items()}
     slowest, fastest = max(per_form.values()), min(per_form.values())
     assert slowest / fastest < 4.0, per_form
-    # And the calibration is in the right decade for this hardware, so a
-    # runtime target translates into a usable budget.
     assert 0.05 < runtime_seconds(1.0) / slowest < 20.0, per_form

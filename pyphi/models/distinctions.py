@@ -62,7 +62,7 @@ from .pandas import records_to_frame
 from .state_specification import SystemStateSpecification
 
 if TYPE_CHECKING:
-    from pyphi.campaign.scope import CESScope
+    from pyphi.scope import CESScope
 
 _DISTINCTION_COLUMNS = [
     "phi",
@@ -357,8 +357,8 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         if len(selected) != len(self):
             from dataclasses import replace
 
-            from pyphi.campaign.scope import AxisScope
-            from pyphi.campaign.scope import CESScope
+            from pyphi.scope import AxisScope
+            from pyphi.scope import CESScope
 
             axis = AxisScope(
                 explicit=tuple(

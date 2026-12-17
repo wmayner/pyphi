@@ -4,6 +4,7 @@ import os
 import pytest
 
 from pyphi import examples
+from pyphi.campaign import Campaign
 from pyphi.campaign import prepare
 from pyphi.serialize import load
 from pyphi.warnings import PyPhiWarning
@@ -13,14 +14,18 @@ AXES = {"states": "all", "subsets": "full", "formalisms": ["IIT_4_0_2026"]}
 
 def test_prepare_writes_campaign_directory(tmp_path):
     directory = tmp_path / "camp"
-    cs = prepare(
+    camp = prepare(
         examples.basic_substrate(), **AXES, directory=directory, units_per_job=50.0
     )
+    assert isinstance(camp, Campaign)
+    cs = camp.status()
     manifest = json.loads((directory / "manifest.json").read_text())
-    assert manifest["kind"] == "sweep_cells"
+    assert manifest["kind"] == "sweep"
     assert len(manifest["cells"]) == 8  # 2**3 states x 1 subset x 1 formalism
     assert len(manifest["weights"]) == 8
-    assert sorted(i for task in manifest["tasks"] for i in task) == list(range(8))
+    assert sorted(i for task in manifest["tasks"] for i in task["cell_indices"]) == list(
+        range(8)
+    )
     assert (directory / "substrates" / "substrate-0.msgpack.gz").exists()
     task = load(directory / "tasks" / "task-0000.json.gz")
     assert task.kind == "sweep_cells"
@@ -29,11 +34,14 @@ def test_prepare_writes_campaign_directory(tmp_path):
     if os.name == "posix":  # Windows has no executable bit to set
         assert (directory / "run_task.sh").stat().st_mode & 0o111
     submit = (directory / "pyphi.sub").read_text()
-    assert "queue task_id, memory from remaining.txt" in submit
+    assert "queue task_id, memory, input_files from remaining.txt" in submit
+    assert "transfer_input_files = $(input_files)" in submit
+    assert "PYPHI_WELCOME_OFF=1" in submit
+    assert "log                 = logs/campaign.log" in submit
     assert "container_image" in submit
     assert "pyphi.sif" in submit
     remaining = (directory / "remaining.txt").read_text().splitlines()
-    assert [line.split(",")[0] for line in remaining] == [
+    assert [line.split(",")[0].strip() for line in remaining] == [
         str(t) for t in range(cs.n_tasks)
     ]
     assert cs.pending == tuple(range(cs.n_tasks))
@@ -50,7 +58,7 @@ def test_prepare_refuses_existing_directory(tmp_path):
 def test_default_packing_is_one_cell_per_task(tmp_path):
     prepare(examples.basic_substrate(), **AXES, directory=tmp_path / "c")
     manifest = json.loads((tmp_path / "c" / "manifest.json").read_text())
-    assert all(len(task) == 1 for task in manifest["tasks"])
+    assert all(len(task["cell_indices"]) == 1 for task in manifest["tasks"])
 
 
 def test_jobs_and_units_per_job_are_exclusive(tmp_path):
@@ -69,7 +77,9 @@ def test_jobs_packing_is_cost_balanced_and_deterministic(tmp_path):
     prepare(examples.basic_substrate(), **AXES, directory=tmp_path / "b", jobs=3)
     ma = json.loads((tmp_path / "a" / "manifest.json").read_text())
     mb = json.loads((tmp_path / "b" / "manifest.json").read_text())
-    assert ma["tasks"] == mb["tasks"]
+    assert [t["cell_indices"] for t in ma["tasks"]] == [
+        t["cell_indices"] for t in mb["tasks"]
+    ]
     assert len(ma["tasks"]) == 3
 
 
@@ -96,13 +106,14 @@ def _double_phi(system):
 
 
 def test_callable_compute_recorded_by_reference(tmp_path):
-    prepare(
-        examples.basic_substrate(),
-        states=[(1, 0, 0)],
-        formalisms=["IIT_4_0_2026"],
-        compute=_double_phi,
-        directory=tmp_path / "c",
-    )
+    with pytest.warns(PyPhiWarning, match="not in code_files"):
+        prepare(
+            examples.basic_substrate(),
+            states=[(1, 0, 0)],
+            formalisms=["IIT_4_0_2026"],
+            compute=_double_phi,
+            directory=tmp_path / "c",
+        )
     task = load(tmp_path / "c" / "tasks" / "task-0000.json.gz")
     assert task.compute is None
     assert task.compute_ref == "test.campaign.test_prepare:_double_phi"
@@ -132,19 +143,19 @@ def test_sweep_scaffold_writes_uniform_memory_column(tmp_path):
     lines = (directory / "remaining.txt").read_text().splitlines()
     assert lines
     for line in lines:
-        assert line.split(",")[1].strip() == "2GB"
+        assert line.split(",")[1].strip() == "2048MB"
 
 
 def test_iterator_states_survive_several_formalisms(tmp_path):
     import itertools
 
-    status = prepare(
+    camp = prepare(
         examples.basic_substrate(),
         states=itertools.product([0, 1], repeat=3),
         formalisms=["IIT_4_0_2023", "IIT_4_0_2026"],
         directory=tmp_path / "camp",
     )
-    assert status.n_cells == 2 * 8
+    assert camp.n_cells == 2 * 8
 
 
 def test_subsets_are_recorded_as_resolved_indices(tmp_path):

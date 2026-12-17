@@ -267,7 +267,7 @@ def relabel_sia(sia, mapping, node_labels=None):
 
 
 def _relabel_axis_scope(axis, mapping):
-    from pyphi.campaign.scope import AxisScope
+    from pyphi.scope import AxisScope
 
     return AxisScope(
         explicit=(
@@ -295,7 +295,7 @@ def _relabel_axis_scope(axis, mapping):
 def _relabel_scope(scope, mapping):
     if scope is None:
         return None
-    from pyphi.campaign.scope import CESScope
+    from pyphi.scope import CESScope
 
     return CESScope(
         mechanisms=_relabel_axis_scope(scope.mechanisms, mapping),

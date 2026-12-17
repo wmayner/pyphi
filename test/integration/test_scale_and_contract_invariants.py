@@ -362,7 +362,7 @@ def test_numpy_scalars_and_duplicate_scopes_survive_analysis_and_campaign(
         )
         assert status.n_tasks >= 1
         _run_all(camp_dir)
-        collected = campaign.collect(camp_dir)
+        collected = campaign.collect_one(camp_dir)
         assert collected.big_phi == pytest.approx(a.big_phi, rel=0, abs=1e-14)
 
 

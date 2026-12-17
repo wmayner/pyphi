@@ -44,6 +44,7 @@ __all__ = [
     "partition_sweep_count",
     "round_memory_bytes",
     "runtime_seconds",
+    "scoped_mechanism_count",
     "shard_cache_budget_bytes",
     "shard_memory_bytes",
     "system_partition_stride_units",
@@ -608,7 +609,7 @@ def estimate_analysis(
         mechanisms and the whole-system pair give lower bounds. The relation
         ceiling is omitted when its integer representation alone requires more
         than ``limit`` Python integer digits.
-    scope : :class:`~pyphi.campaign.scope.CESScope`, optional
+    scope : :class:`~pyphi.scope.CESScope`, optional
         Restrict the counted mechanisms and purviews to the scope's
         feasibility surface. Affects only the distinction axis; the
         system-partition count and the structural ceilings
@@ -749,7 +750,7 @@ def _purviews(substrate, indices, direction, mechanism, scope, counter, cm_masks
             yield purview
 
 
-def _scoped_mechanism_count(indices: tuple[int, ...], mech_axis: Any) -> int:
+def scoped_mechanism_count(indices: tuple[int, ...], mech_axis: Any) -> int:
     """Exact count of candidate mechanisms admitted by ``mech_axis`` over ``indices``."""
     idx_set = frozenset(indices)
     if mech_axis.explicit is not None:
@@ -772,6 +773,9 @@ def _scoped_mechanism_count(indices: tuple[int, ...], mech_axis: Any) -> int:
         return 0
     extra_pool = pool_size - len(req)
     return sum(math.comb(extra_pool, k - len(req)) for k in range(lo, hi + 1))
+
+
+_scoped_mechanism_count = scoped_mechanism_count
 
 
 def _classify_system_solver(
@@ -808,8 +812,8 @@ def _count_scoped_distinctions(
     counter: _Counter,
 ) -> tuple[int, int, int]:
     """Count ``(mechanisms, purview_evaluations, sweeps)`` under a non-empty scope."""
-    from pyphi.campaign.scope import enumerate_scoped_mechanisms_from_cm
     from pyphi.direction import Direction
+    from pyphi.scope import enumerate_scoped_mechanisms_from_cm
 
     cm_masks = connectivity._cm_masks(substrate.cm)
     mechanisms = _scoped_mechanism_count(indices, unit_scope.mechanisms)
@@ -906,8 +910,8 @@ def _estimate_analysis(
     congruent: bool,
 ) -> AnalysisEstimate:
     """Count the workload of one analysis under the active configuration."""
-    from pyphi.campaign.scope import _normalize_scope
     from pyphi.conf import config
+    from pyphi.scope import _normalize_scope
 
     indices = (
         substrate.node_indices
@@ -1070,7 +1074,7 @@ def mechanism_workloads(
     subset : optional
         Node indices (or labels) of the candidate system; ``None`` uses
         the whole substrate.
-    scope : :class:`~pyphi.campaign.scope.CESScope`, optional
+    scope : :class:`~pyphi.scope.CESScope`, optional
         Restrict the counted mechanisms and purviews.
     limit : int, optional
         Work budget for the counting walk.
@@ -1081,8 +1085,10 @@ def mechanism_workloads(
         If the counting walk exceeds ``limit`` — the workload is then too
         large to plan; narrow the scope or raise the limit.
     """
-    from pyphi.campaign.scope import _normalize_scope
     from pyphi.direction import Direction
+    from pyphi.scope import CESScope
+    from pyphi.scope import _normalize_scope
+    from pyphi.scope import enumerate_scoped_mechanisms_from_cm
 
     indices = (
         substrate.node_indices
@@ -1093,36 +1099,77 @@ def mechanism_workloads(
     counter = _Counter(limit)
     scheme = _mechanism_scheme()
     formula = _mechanism_formula(scheme)
-    workloads: dict[tuple[int, ...], MechanismWorkload] = {}
     cm_masks = connectivity._cm_masks(substrate.cm)
-    scope = _normalize_scope(scope, substrate.node_labels)
-    mechanism_iter = _axis_candidates(
-        indices, scope.mechanisms if scope else None, counter
-    )
+    resolved_scope = _normalize_scope(scope, substrate.node_labels)
+    workloads_acc: dict[tuple[int, ...], list[int]] = {}
     try:
-        for mechanism in mechanism_iter:
-            units = 0
-            max_cells = 0
-            for direction in (Direction.CAUSE, Direction.EFFECT):
-                for purview in _purviews(
-                    substrate,
-                    indices,
-                    direction,
-                    mechanism,
-                    scope,
-                    counter,
-                    cm_masks=cm_masks,
-                ):
-                    units += PURVIEW_EVALUATION_UNITS + _pair_count(
-                        scheme, formula, mechanism, purview, counter
-                    )
-                    max_cells = max(max_cells, math.prod(alphabet[u] for u in purview))
-            workloads[tuple(mechanism)] = MechanismWorkload(
-                units=units, max_repertoire_cells=max_cells
+        if resolved_scope is not None and resolved_scope.mechanisms.explicit is not None:
+            explicit_mechs = _axis_candidates(
+                indices, resolved_scope.mechanisms, counter
             )
+            for mechanism in explicit_mechs:
+                units = 0
+                max_cells = 0
+                for direction in (Direction.CAUSE, Direction.EFFECT):
+                    for purview in _purviews(
+                        substrate,
+                        indices,
+                        direction,
+                        mechanism,
+                        resolved_scope,
+                        counter,
+                        cm_masks=cm_masks,
+                    ):
+                        units += PURVIEW_EVALUATION_UNITS + _pair_count(
+                            scheme, formula, mechanism, purview, counter
+                        )
+                        max_cells = max(
+                            max_cells, math.prod(alphabet[u] for u in purview)
+                        )
+                workloads_acc[tuple(mechanism)] = [units, max_cells]
+        else:
+            walk_scope = resolved_scope if resolved_scope is not None else CESScope()
+            for direction in (Direction.CAUSE, Direction.EFFECT):
+                for mechanism in enumerate_scoped_mechanisms_from_cm(
+                    substrate.cm,
+                    indices,
+                    walk_scope,
+                    directions=(direction,),
+                    only_positive_phi=True,
+                    on_step=lambda: counter.charge(1),
+                ):
+                    units = 0
+                    max_cells = 0
+                    for purview in _purviews(
+                        substrate,
+                        indices,
+                        direction,
+                        mechanism,
+                        resolved_scope,
+                        counter,
+                        cm_masks=cm_masks,
+                    ):
+                        units += PURVIEW_EVALUATION_UNITS + _pair_count(
+                            scheme, formula, mechanism, purview, counter
+                        )
+                        max_cells = max(
+                            max_cells, math.prod(alphabet[u] for u in purview)
+                        )
+                    if units:
+                        slot = workloads_acc.get(mechanism)
+                        if slot is None:
+                            workloads_acc[mechanism] = [units, max_cells]
+                        else:
+                            slot[0] += units
+                            slot[1] = max(slot[1], max_cells)
     except _LimitReached:
         raise ValueError(
             f"mechanism workload walk exceeded limit={limit}; narrow the "
             "scope or raise the limit"
         ) from None
-    return workloads
+    return {
+        mechanism: MechanismWorkload(units=pair[0], max_repertoire_cells=pair[1])
+        for mechanism, pair in sorted(
+            workloads_acc.items(), key=lambda item: (len(item[0]), item[0])
+        )
+    }
