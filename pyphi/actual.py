@@ -34,6 +34,12 @@ from . import exceptions
 from . import resolve_ties
 from . import utils
 from . import validate
+from ._units import NonemptySubsets
+from ._units import Seen
+from ._units import coerce_units
+from ._units import read_once
+from ._units import unit_groups
+from ._units import unit_pair
 from .conf import config
 from .direction import Direction
 from .models import Event
@@ -103,7 +109,6 @@ _DELEGATED_TO_SYSTEM: frozenset[str] = frozenset(
         # Repertoire algebra:
         "cause_repertoire",
         "effect_repertoire",
-        "repertoire",
         "unconstrained_cause_repertoire",
         "unconstrained_effect_repertoire",
         "unconstrained_repertoire",
@@ -138,10 +143,10 @@ _DELEGATED_TO_SYSTEM: frozenset[str] = frozenset(
 class TransitionSystem(Serializable):
     """A directional view of a state transition.
 
-    Implements :class:`pyphi.protocols.SystemPublicInterface` by holding
-    an underlying :class:`pyphi.system.System` (via
-    :attr:`_underlying_system`) and delegating the protocol surface
-    through :meth:`__getattr__`. The underlying System is constructed
+    Implements :class:`pyphi.protocols.RepertoireProvider` using an
+    underlying :class:`pyphi.system.System`. Other supported system
+    operations are delegated through :meth:`__getattr__` for compatibility.
+    The underlying System is constructed
     with ``external_indices = substrate.indices - cause_indices`` (or
     ``()`` when :attr:`noise_background` is True), so substrate units
     outside the cause set are fixed in their actual state as background
@@ -183,6 +188,7 @@ class TransitionSystem(Serializable):
     noise_background: bool = False
 
     def __post_init__(self) -> None:
+        object.__setattr__(self, "direction", validate._coerce_direction(self.direction))
         validate.state_length(self.before_state, self.substrate.size)
         validate.state_length(self.after_state, self.substrate.size)
         alphabet_sizes = self.substrate.factored_tpm.alphabet_sizes
@@ -192,9 +198,13 @@ class TransitionSystem(Serializable):
         # System interprets an untagged tuple as labels.
         object.__setattr__(self, "before_state", _StateIndices(self.before_state))
         object.__setattr__(self, "after_state", _StateIndices(self.after_state))
-        coerce = self.substrate.node_labels.coerce_to_indices
-        object.__setattr__(self, "cause_indices", coerce(self.cause_indices))
-        object.__setattr__(self, "effect_indices", coerce(self.effect_indices))
+        cause, effect = unit_pair(
+            self.substrate.node_labels.coerce_to_indices,
+            self.cause_indices,
+            self.effect_indices,
+        )
+        object.__setattr__(self, "cause_indices", cause)
+        object.__setattr__(self, "effect_indices", effect)
         if self.partition is None:
             object.__setattr__(
                 self, "partition", NullCut(self.node_indices, self.substrate.node_labels)
@@ -242,23 +252,16 @@ class TransitionSystem(Serializable):
         return utils.state_of(self.node_indices, self.state)
 
     @cached_property
-    def _underlying_system(self) -> Any:
-        external = (
-            ()
-            if self.noise_background
-            else tuple(
-                sorted(set(self.substrate.node_indices) - set(self.cause_indices))
-            )
-        )
+    def _underlying_system(self) -> System:
         with config.override(validate_system_states=False):
             return System(
                 substrate=self.substrate,
                 state=self.state,
                 subset=self.node_indices,
                 partition=self.partition,
-                external_indices=external,
+                external_indices=self.external_indices,
                 background_conditioning="CONDITION_CURRENT_STATE",
-                background_state=self.before_state,
+                background_state=self.background_state,
             )
 
     @cached_property
@@ -292,6 +295,19 @@ class TransitionSystem(Serializable):
         """
         return replace(self, partition=partition)
 
+    def repertoire(
+        self, direction: Direction, mechanism: Any, purview: Any, **kwargs: Any
+    ) -> Any:
+        """Compute a distribution using the same conditioned System and cache."""
+        direction = validate._coerce_direction(direction)
+        # A cause likelihood can underflow before normalization restores
+        # its scale. Let the kernel complete that recovery under any caller
+        # setting, including np.errstate(under="raise").
+        with np.errstate(under="ignore" if direction is Direction.CAUSE else None):
+            return self._underlying_system.repertoire(
+                direction, mechanism, purview, **kwargs
+            )
+
     def partitioned_repertoire(
         self,
         direction: Direction,
@@ -309,7 +325,9 @@ class TransitionSystem(Serializable):
         :meth:`pyphi.system.System.partitioned_repertoire`, which applies a
         mechanism distance measure for IIT.
         """
-        return partitioned_repertoire_scheme(self, direction, partition, **kw)
+        return partitioned_repertoire_scheme(
+            self, validate._coerce_direction(direction), partition, **kw
+        )
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, TransitionSystem):
@@ -510,22 +528,24 @@ class Transition(Serializable):
         after = _coerce_state_to_indices(self.after_state, self.substrate.state_space)
         object.__setattr__(self, "before_state", before)
         object.__setattr__(self, "after_state", after)
-        coerce = self.substrate.node_labels.coerce_to_indices
-        object.__setattr__(self, "cause_indices", coerce(self.cause_indices))
-        object.__setattr__(self, "effect_indices", coerce(self.effect_indices))
+        cause, effect = unit_pair(
+            self.substrate.node_labels.coerce_to_indices,
+            self.cause_indices,
+            self.effect_indices,
+        )
+        object.__setattr__(self, "cause_indices", cause)
+        object.__setattr__(self, "effect_indices", effect)
         if unpartitioned:
             object.__setattr__(
                 self, "partition", NullCut(self.node_indices, self.substrate.node_labels)
             )
-            if self.effect_indices and (
-                self.probability(
-                    Direction.EFFECT, self.cause_indices, self.effect_indices
-                )
-                <= 0.0
-            ):
-                raise exceptions.TransitionUnreachableError(
-                    self.before_state, self.after_state
-                )
+            validate._transition_support(
+                self.substrate.factored_tpm,
+                before,
+                after,
+                effect,
+                fixed=frozenset(cause) if self.noise_background else None,
+            )
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Transition):
@@ -672,36 +692,29 @@ class Transition(Serializable):
             ``mechanism`` is not a subset of the mechanism indices, for the
             given direction.
         """
-        if type(mechanism) is not tuple:
-            mechanism = self._coerce_units(mechanism)
-        else:
-            for _n in mechanism:
-                if type(_n) is not int:
-                    mechanism = self._coerce_units(mechanism)
-                    break
-        if type(purview) is not tuple:
-            purview = self._coerce_units(purview)
-        else:
-            for _n in purview:
-                if type(_n) is not int:
-                    purview = self._coerce_units(purview)
-                    break
-        system = self.system[direction]
-        node_labels = system.node_labels
+        direction, mechanism, purview = self._repertoire_inputs(
+            direction, mechanism, purview
+        )
+        return self.system[direction].repertoire(direction, mechanism, purview)
 
-        if not set(purview).issubset(self.purview_indices(direction)):
+    def _repertoire_inputs(self, direction, mechanism, purview):
+        """Normalize and check both domains for a distribution or a single state."""
+        direction = validate._coerce_direction(direction)
+        mechanism, purview = unit_pair(self._coerce_units, mechanism, purview)
+        mechanisms, purviews = direction.order(self.cause_indices, self.effect_indices)
+        if not set(purview).issubset(purviews):
             raise ValueError(
-                f"{fmt.fmt_mechanism(purview, node_labels)} is not a "
+                f"{fmt.fmt_mechanism(purview, self.node_labels)} is not a "
                 f"{direction} purview in {self}"
             )
 
-        if not set(mechanism).issubset(self.mechanism_indices(direction)):
+        if not set(mechanism).issubset(mechanisms):
             raise ValueError(
-                f"{fmt.fmt_mechanism(mechanism, node_labels)} is not a "
+                f"{fmt.fmt_mechanism(mechanism, self.node_labels)} is not a "
                 f"{direction} mechanism in {self}"
             )
 
-        return system.repertoire(direction, mechanism, purview)
+        return direction, mechanism, purview
 
     def state_probability(
         self,
@@ -714,7 +727,9 @@ class Transition(Serializable):
 
         Collapses the dimensions of the repertoire that correspond to the
         purview nodes onto their state. All other dimensions are already
-        singleton and thus receive 0 as the conditioning index.
+        singleton and thus receive 0 as the conditioning index. This method
+        reads the supplied array as stored. Use :meth:`probability` for
+        underflow checking before a joint effect array is formed.
 
         Parameters
         ----------
@@ -732,6 +747,9 @@ class Transition(Serializable):
         """
         purview = self._coerce_units(purview)
         purview_state = self.purview_state(direction)
+        # The empty-purview repertoire is a single cell on every substrate.
+        if not purview and repertoire.size == 1:
+            return repertoire.item()
         system = self.system[direction]
 
         # Determine which nodes the repertoire dimensions correspond to.
@@ -749,14 +767,26 @@ class Transition(Serializable):
         return repertoire[index]
 
     def probability(self, direction, mechanism, purview):
-        """Probability that the purview is in its current state given the
-        state of the mechanism.
-        """
-        if type(purview) is not tuple:
-            purview = self._coerce_units(purview)
-        repertoire = self.repertoire(direction, mechanism, purview)
+        """Return the probability of the observed purview given the mechanism.
 
-        return self.state_probability(direction, repertoire, purview)
+        Raises
+        ------
+        FloatingPointError
+            If a positive probability falls below the normal float range.
+            Ratios and irreducibility analyses can still compare such values.
+        """
+        from pyphi.formalism.actual_causation import _probability
+
+        direction, mechanism, purview = self._repertoire_inputs(
+            direction, mechanism, purview
+        )
+        return _probability.observed(
+            self.system[direction]._underlying_system,
+            direction,
+            mechanism,
+            purview,
+            self.purview_state(direction),
+        )
 
     def unconstrained_probability(self, direction, purview):
         """Unconstrained probability of the purview."""
@@ -770,41 +800,41 @@ class Transition(Serializable):
         in ``after_state``, the direction is ``CAUSE`` and the
         ``purview_state`` is ``before_state``.
         """
-        return {Direction.CAUSE: self.before_state, Direction.EFFECT: self.after_state}[
-            direction
-        ]
+        return (
+            self.before_state
+            if validate._coerce_direction(direction) is Direction.CAUSE
+            else self.after_state
+        )
 
     def mechanism_state(self, direction):
-        """The state of the mechanism when computing coefficients in
-        ``direction``.
-        """
-        return self.system[direction].state
+        """The state of the mechanism in the given direction."""
+        return self.system[validate._coerce_direction(direction)].state
 
     def mechanism_indices(self, direction):
-        """The indices of nodes in the mechanism system."""
-        return {
-            Direction.CAUSE: self.effect_indices,
-            Direction.EFFECT: self.cause_indices,
-        }[direction]
+        """The indices on the mechanism side of the transition."""
+        return (
+            self.effect_indices
+            if validate._coerce_direction(direction) is Direction.CAUSE
+            else self.cause_indices
+        )
 
     def purview_indices(self, direction):
-        """The indices of nodes in the purview system."""
-        return {
-            Direction.CAUSE: self.cause_indices,
-            Direction.EFFECT: self.effect_indices,
-        }[direction]
+        """The indices on the purview side of the transition."""
+        return (
+            self.cause_indices
+            if validate._coerce_direction(direction) is Direction.CAUSE
+            else self.effect_indices
+        )
 
     def _ratio(self, direction, mechanism, purview):
         # Use the pointwise mutual information
+        from pyphi.formalism.actual_causation._probability import for_ratio
         from pyphi.formalism.actual_causation.compute import probability_distance
 
-        if type(mechanism) is not tuple:
-            mechanism = self._coerce_units(mechanism)
-        if type(purview) is not tuple:
-            purview = self._coerce_units(purview)
+        mechanism, purview = unit_pair(self._coerce_units, mechanism, purview)
         return probability_distance(
-            self.probability(direction, mechanism, purview),
-            self.unconstrained_probability(direction, purview),
+            for_ratio(self.probability, direction, mechanism, purview),
+            for_ratio(self.unconstrained_probability, direction, purview),
             measure="PMI",
         )
 
@@ -834,14 +864,12 @@ class Transition(Serializable):
         partitioned_repertoire_scheme=None,
     ):
         """Compute the repertoire over the partition in the given direction."""
-        if partitioned_repertoire_scheme is None:
-            from pyphi.formalism.actual_causation.compute import (
-                partitioned_repertoire_schemes,
-            )
+        direction = validate._coerce_direction(direction)
+        from pyphi.formalism.actual_causation.compute import _resolve_repertoire_scheme
 
-            partitioned_repertoire_scheme = partitioned_repertoire_schemes[
-                config.formalism.actual_causation.partitioned_repertoire_scheme
-            ]
+        partitioned_repertoire_scheme = _resolve_repertoire_scheme(
+            partitioned_repertoire_scheme
+        )
         return self.system[direction].partitioned_repertoire(
             direction,
             partition,
@@ -855,9 +883,29 @@ class Transition(Serializable):
         *,
         partitioned_repertoire_scheme=None,
     ):
-        """Compute the probability of the mechanism over the purview in
-        the partition.
+        """Return the observed probability under a mechanism partition.
+
+        As for :meth:`probability`, a positive product below the normal
+        float range raises ``FloatingPointError``. A registered custom
+        scheme supplies its own distribution.
         """
+        from pyphi.formalism.actual_causation import _probability
+        from pyphi.formalism.actual_causation.compute import (
+            _partitioned_repertoire_product,
+        )
+        from pyphi.formalism.actual_causation.compute import _resolve_repertoire_scheme
+
+        direction = validate._coerce_direction(direction)
+        partitioned_repertoire_scheme = _resolve_repertoire_scheme(
+            partitioned_repertoire_scheme
+        )
+        if partitioned_repertoire_scheme is _partitioned_repertoire_product:
+            return _probability.partitioned(
+                self.system[direction]._underlying_system,
+                direction,
+                partition,
+                self.purview_state(direction),
+            )
         repertoire = self.partitioned_repertoire(
             direction,
             partition,
@@ -867,26 +915,16 @@ class Transition(Serializable):
 
     def _coerce_units(self, nodes):
         """Sorted node indices for ``nodes``, given as indices or labels."""
-        if nodes is None:
-            raise TypeError(
-                "expected a sequence of node indices or labels, such as (0, 1) "
-                "or ('A', 'B'); got None"
-            )
-        if type(nodes) is tuple:
-            prev = -1
-            size = self.substrate.size
-            for n in nodes:
-                if type(n) is not int or n <= prev or n >= size:
-                    break
-                prev = n
-            else:
-                return nodes
-        return self.substrate.node_labels.coerce_to_indices(nodes)
+        return coerce_units(self.substrate, nodes)
 
-    # MIP methods
-    # =========================================================================
+    def _link_inputs(self, mechanism, purviews):
+        if purviews is None:
+            return self._coerce_units(mechanism), None
+        seen: Seen = {}
+        return self._coerce_units(read_once(mechanism, seen)), unit_groups(
+            self._coerce_units, purviews, seen
+        )
 
-    # TODO: alias to `irreducible_cause/effect ratio?
     def find_mip(self, direction, mechanism, purview, *, allow_neg=False):
         """Find the ratio minimum information partition for a mechanism
         over a purview.
@@ -894,52 +932,48 @@ class Transition(Serializable):
         Dispatches through the active actual-causation formalism
         (``config.formalism.actual_causation.version``).
         """
-        coerce = self._coerce_units
+        direction = validate._coerce_direction(direction)
+        mechanism, purview = unit_pair(self._coerce_units, mechanism, purview)
         return _active_ac_formalism().evaluate_mechanism(
-            self, direction, coerce(mechanism), coerce(purview), allow_neg=allow_neg
+            self, direction, mechanism, purview, allow_neg=allow_neg
         )
 
     # Phi_max methods
     # =========================================================================
 
     def potential_purviews(self, direction, mechanism, purviews=None):
-        """Return all purviews that could belong to the maximally irreducible
-        cause (:class:`~pyphi.models.mice.MaximallyIrreducibleCause`) or
-        effect (:class:`~pyphi.models.mice.MaximallyIrreducibleEffect`).
+        """Return candidate purviews for an actual cause or effect.
 
-        Filters out trivially reducible purviews.
-
-        Parameters
-        ----------
-        direction : Direction
-            Either :const:`~pyphi.direction.Direction.CAUSE` or
-            :const:`~pyphi.direction.Direction.EFFECT`.
-        mechanism : tuple[int]
-            The mechanism of interest.
-        purviews : tuple[int], optional
-            Subset of purviews to restrict the search to.
+        Only the opposite side of the transition is eligible. Each explicit
+        candidate may be a unit label, an index or a group of units.
         """
-        system = self.system[direction]
-        return [
-            purview
-            for purview in system.potential_purviews(
-                direction, mechanism, purviews=purviews
-            )
-            if set(purview).issubset(self.purview_indices(direction))
-        ]
+        direction = validate._coerce_direction(direction)
+        mechanism, purviews = self._link_inputs(mechanism, purviews)
+        return list(self._potential_purviews(direction, mechanism, purviews))
+
+    def _potential_purviews(self, direction, mechanism, purviews):
+        from .core import repertoire_algebra
+
+        return repertoire_algebra.potential_purviews(
+            self.system[direction]._underlying_system,
+            direction,
+            mechanism,
+            purviews,
+            purview_indices=self.purview_indices(direction),
+        )
 
     def find_causal_link(self, direction, mechanism, purviews=None, *, allow_neg=False):
         """Return the maximally irreducible cause or effect ratio for a
         mechanism.
 
-        Dispatches through the active actual-causation formalism
-        (``config.formalism.actual_causation.version``).
+        Each candidate in ``purviews`` may be a single unit label or index,
+        or a group of units, as in :func:`account`. Omitting ``purviews``
+        searches every eligible group on the opposite side of the transition.
         """
-        coerce = self._coerce_units
-        if purviews is not None:
-            purviews = [coerce(purview) for purview in purviews]
+        direction = validate._coerce_direction(direction)
+        mechanism, purviews = self._link_inputs(mechanism, purviews)
         return _active_ac_formalism().evaluate_causal_link(
-            self, direction, coerce(mechanism), purviews=purviews, allow_neg=allow_neg
+            self, direction, mechanism, purviews=purviews, allow_neg=allow_neg
         )
 
     def find_actual_cause(self, mechanism, purviews=None, *, allow_neg=False):
@@ -978,6 +1012,13 @@ def _active_ac_formalism() -> "ActualCausationFormalism":
     return ACTUAL_CAUSATION_FORMALISM_REGISTRY[config.formalism.actual_causation.version]
 
 
+def _sweep_formalism() -> "ActualCausationFormalism":
+    """Reuse one algorithm selection if the registered formalism supports it."""
+    formalism = _active_ac_formalism()
+    bind = getattr(formalism, "_for_request", None)
+    return formalism if bind is None else bind()
+
+
 def directed_account(
     transition,
     direction,
@@ -995,13 +1036,14 @@ def directed_account(
     :func:`account`. Passing ``Direction.BIDIRECTIONAL`` returns an
     :class:`~pyphi.models.Account`.
     """
-    return _active_ac_formalism().evaluate_account(
+    return account(
         transition,
         direction,
         mechanisms=mechanisms,
         purviews=purviews,
         allow_neg=allow_neg,
-        **_run_options(parallel, progress),
+        parallel=parallel,
+        progress=progress,
     )
 
 
@@ -1027,11 +1069,12 @@ def account(
     direction : Direction, optional
         Cause, effect, or both (the default).
     mechanisms : iterable, optional
-        The mechanisms to consider, given by index or label. ``None``
-        considers every mechanism.
+        Each entry names a single unit or a group of units by index or
+        label. Repeated mechanisms count once. ``None`` includes every
+        mechanism and an empty iterable includes none.
     purviews : iterable, optional
-        The purviews to consider, given by index or label. ``None``
-        considers every purview.
+        Candidate groups in the same format as ``mechanisms``.
+        ``None`` includes every eligible purview.
     allow_neg : bool, optional
         Include negative α in the purview search and retain nonzero links.
         Each partition search minimizes signed α and each purview search
@@ -1050,6 +1093,7 @@ def account(
         An :class:`~pyphi.models.Account` for a bidirectional call, or a
         :class:`~pyphi.models.DirectedAccount`.
     """
+    direction = validate._coerce_direction(direction, allow_bi=True)
     return _active_ac_formalism().evaluate_account(
         transition,
         direction,
@@ -1094,6 +1138,7 @@ def sia(transition, direction=Direction.BIDIRECTIONAL, *, parallel=None, progres
     AcSystemIrreducibilityAnalysis
         The analysis of the transition.
     """
+    direction = validate._coerce_direction(direction, allow_bi=True)
     return _active_ac_formalism().evaluate_system(
         transition, direction, **_run_options(parallel, progress)
     )
@@ -1141,6 +1186,15 @@ def transitions(substrate, before_state, after_state):
     return _generate()
 
 
+def _nexus_candidates(substrate, before_state, after_state, direction):
+    """Evaluate realizable transitions once, yielding the irreducible ones."""
+    validate.is_substrate(substrate)
+    candidates = transitions(substrate, before_state, after_state)
+    formalism = _sweep_formalism()
+    analyses = (formalism.evaluate_system(t, direction) for t in candidates)
+    return filter(None, analyses)
+
+
 def nexus(substrate, before_state, after_state, direction=Direction.BIDIRECTIONAL):
     """Return a tuple of all irreducible nexus of the substrate.
 
@@ -1150,19 +1204,20 @@ def nexus(substrate, before_state, after_state, direction=Direction.BIDIRECTIONA
         If the observed state pair is impossible under the substrate
         dynamics.
     """
-    validate.is_substrate(substrate)
-
-    sias = (
-        sia(transition, direction)
-        for transition in transitions(substrate, before_state, after_state)
-    )
-    return tuple(sorted(filter(None, sias), reverse=True))
+    direction = validate._coerce_direction(direction, allow_bi=True)
+    candidates = _nexus_candidates(substrate, before_state, after_state, direction)
+    return tuple(sorted(candidates, reverse=True))
 
 
 def causal_nexus(
     substrate, before_state, after_state, direction=Direction.BIDIRECTIONAL
 ):
     """Return the causal nexus of the substrate.
+
+    ``nexus_ties`` contains all transitions at maximal 𝒜, including
+    the selected one. Each has its own minimum ``partition_ties``.
+    The representative favors larger transitions, then the smallest
+    pair of cause and effect index tuples in lexicographic order.
 
     Raises
     ------
@@ -1171,19 +1226,15 @@ def causal_nexus(
         dynamics.
     """
     log.info("Calculating causal nexus...")
-    result = nexus(substrate, before_state, after_state, direction)
-    if result:
-        context = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
-        outcome = resolve_ties.resolve_ac_nexus_tie(result, context=context)
-        winner = outcome.resolved
-        assert winner is not None, "causal-nexus cascade returned no winner"
-        # Record only the α-cluster around the winning maximum; the cascade's
-        # tied_set carries every candidate entering the resolving level.
-        alphas = [s.alpha for s in result]
-        alpha_ties = resolve_ties._tied_with_extremum(result, alphas, max(alphas))
-        if len(alpha_ties) > 1:
-            winner.set_ties(alpha_ties)
-        result = winner
+    direction = validate._coerce_direction(direction, allow_bi=True)
+    candidates = _nexus_candidates(substrate, before_state, after_state, direction)
+    outcome = resolve_ties._resolve_ac_search(
+        candidates, resolve_ties.resolve_ac_nexus_tie
+    )
+    if outcome is not None:
+        result = outcome.resolved
+        assert result is not None, "causal-nexus cascade returned no winner"
+        result.set_nexus_ties(sorted(outcome.tied_set, reverse=True))
     else:
         null_transition = Transition(substrate, before_state, after_state, (), ())
         result = _null_ac_sia(null_transition, direction)
@@ -1196,20 +1247,6 @@ def causal_nexus(
 # =============================================================================
 # True Causes
 # =============================================================================
-
-
-def _actual_causes(substrate, previous_state, current_state, nodes, mechanisms=None):
-    log.info("Calculating true causes ...")
-    transition = Transition(substrate, previous_state, current_state, nodes, nodes)
-
-    return directed_account(transition, Direction.CAUSE, mechanisms=mechanisms)
-
-
-def _actual_effects(substrate, current_state, next_state, nodes, mechanisms=None):
-    log.info("Calculating true effects ...")
-    transition = Transition(substrate, current_state, next_state, nodes, nodes)
-
-    return directed_account(transition, Direction.EFFECT, mechanisms=mechanisms)
 
 
 def events(
@@ -1248,40 +1285,24 @@ def events(
         (``previous_state`` → ``current_state`` or ``current_state`` →
         ``next_state``) is impossible under the substrate dynamics.
     """
-    nodes = substrate.node_indices if subset is None else subset
+    seen: Seen = {}
+    coerce = substrate.node_labels.coerce_to_indices
+    nodes = coerce(read_once(subset, seen))
+    mechanisms = unit_groups(coerce, mechanisms, seen)
     previous_state = _coerce_state_to_indices(previous_state, substrate.state_space)
     current_state = _coerce_state_to_indices(current_state, substrate.state_space)
     next_state = _coerce_state_to_indices(next_state, substrate.state_space)
     validate.transition_states(substrate, previous_state, current_state)
     validate.transition_states(substrate, current_state, next_state)
-    actual_causes = _actual_causes(
-        substrate, previous_state, current_state, nodes, mechanisms
-    )
-    actual_effects = _actual_effects(
-        substrate, current_state, next_state, nodes, mechanisms
-    )
-    actual_mechanisms = {c.mechanism for c in actual_causes} & {
-        c.mechanism for c in actual_effects
-    }
-
-    if not actual_mechanisms:
-        return ()
-
-    def index(actual_causes_or_effects):
-        """Filter out unidirectional occurrences and return a dictionary keyed
-        by the mechanism of the cause or effect.
-        """
-        return {
-            o.mechanism: o
-            for o in actual_causes_or_effects
-            if o.mechanism in actual_mechanisms
-        }
-
-    actual_causes = index(actual_causes)
-    actual_effects = index(actual_effects)
-
+    formalism = _sweep_formalism()
+    past = Transition(substrate, previous_state, current_state, nodes, nodes)
+    future = Transition(substrate, current_state, next_state, nodes, nodes)
+    causes = formalism.evaluate_account(past, Direction.CAUSE, mechanisms=mechanisms)
+    effects = formalism.evaluate_account(future, Direction.EFFECT, mechanisms=mechanisms)
     return tuple(
-        Event(actual_causes[m], actual_effects[m]) for m in sorted(actual_mechanisms)
+        Event(link, effects[link.mechanism])
+        for link in sorted(causes, key=lambda c: c.mechanism)
+        if link.mechanism in effects
     )
 
 
@@ -1412,7 +1433,7 @@ def extrinsic_events(
         If both ``subset`` and ``maximal_complex`` are given.
     """
     mc_nodes = _complex_units(substrate, current_state, subset, maximal_complex)
-    mechanisms = list(utils.powerset(mc_nodes, nonempty=True))
+    mechanisms = NonemptySubsets(mc_nodes)
     return events(
         substrate, previous_state, current_state, next_state, mechanisms=mechanisms
     )

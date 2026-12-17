@@ -1,0 +1,1 @@
+Actual causation system searches retain every minimum partition, including ties at zero. Inspect `partition_ties` for minimum cuts and `nexus_ties` for transitions with maximal strength. JSON and MessagePack retain each alternative's partition ties, both for the causal nexus and for links with multiple minimal purviews.

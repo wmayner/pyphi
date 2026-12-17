@@ -12,6 +12,7 @@ from typing import Any
 import numpy as np
 
 from pyphi import numerics
+from pyphi.data_structures import FrozenMap
 from pyphi.direction import Direction
 from pyphi.display import PROVENANCE
 from pyphi.display import Description
@@ -31,6 +32,8 @@ from . import fmt
 from .diff import Change
 from .diff import ResultDiff
 from .diff import _diff_common
+from .frozen import Frozen
+from .frozen import set_fields
 from .pandas import ToPandasMixin
 from .pandas import records_to_frame
 from .partitions import concise_partition
@@ -69,10 +72,11 @@ class AcRepertoireIrreducibilityAnalysis(
     partition : JointPartition or None
         The minimum information partition of the mechanism over the purview
         (``None`` for a null analysis).
-    probability : float
-        The unpartitioned actual probability of the purview state.
-    partitioned_probability : float
-        The actual probability of the purview state under the partition.
+    probability : float or decimal.Decimal
+        The unpartitioned actual probability of the purview state. A
+        positive value below the normal float range is a decimal.
+    partitioned_probability : float or decimal.Decimal
+        The probability under the partition, using the same convention.
     """
 
     def __init__(
@@ -131,10 +135,10 @@ class AcRepertoireIrreducibilityAnalysis(
         """Attach a tied AcRIA set to this analysis. The tied set is
         shared by reference among peers; each tied member exposes the
         same tuple via ``.partition_ties``."""
-        if ties is None or len(tuple(ties)) <= 1:
+        tied = tuple(ties) if ties is not None else ()
+        if len(tied) <= 1:
             self._partition_ties = None
             return
-        tied = tuple(ties)
         for member in tied:
             member._partition_ties = tied
 
@@ -280,7 +284,16 @@ class AcRepertoireIrreducibilityAnalysis(
         )
 
 
-def _null_ac_ria(state, direction, mechanism, purview, partition=None, reasons=None):
+def _null_ac_ria(
+    state,
+    direction,
+    mechanism,
+    purview,
+    partition=None,
+    reasons=None,
+    *,
+    node_labels=None,
+):
     """The irreducibility AC analysis for a reducible causal link.
 
     ``reasons`` records why (a list of
@@ -296,6 +309,7 @@ def _null_ac_ria(state, direction, mechanism, purview, partition=None, reasons=N
         partitioned_probability=None,
         alpha=0.0,
         reasons=reasons,
+        node_labels=node_labels,
     )
 
 
@@ -320,11 +334,8 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
         self._extended_purview = (
             tuple(extended_purview) if extended_purview is not None else None
         )
-        self._purview_ties: tuple[AcRepertoireIrreducibilityAnalysis, ...] | None = (
-            tuple(purview_ties)
-            if purview_ties is not None and len(tuple(purview_ties)) > 1
-            else None
-        )
+        ties = tuple(purview_ties) if purview_ties is not None else ()
+        self._purview_ties = ties if len(ties) > 1 else None
 
     @property
     def alpha(self):
@@ -555,20 +566,31 @@ class Event(namedtuple("Event", ["actual_cause", "actual_effect"])):
         return self.actual_cause.mechanism
 
 
-class Account(Displayable, Sequence, ToPandasMixin, Serializable):
-    """The set of :class:`CausalLink` instances with α > 0. This includes both
-    actual causes and actual effects.
+class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
+    """Causal links for an observed transition.
+
+    A direction and mechanism identify one link. Repeated links count once,
+    in order of first appearance. Conflicting links for the same key raise
+    ``ValueError``. Signed accounts can also include negative strengths.
 
     In ``to_pandas()``, each link contributes one row and one α. The
     ``purview`` column holds the representative and ``extended_purview``
     contains all minimal alternatives as tuples of node labels.
     """
 
+    causal_links: tuple[CausalLink, ...]
+    _by_key: FrozenMap[tuple[Direction, tuple[int, ...]], CausalLink]
+
     def __init__(self, causal_links):
-        self.causal_links = tuple(causal_links)
-        self._by_key_cache: (
-            dict[tuple[Direction, tuple[int, ...]], CausalLink] | None
-        ) = None
+        by_key = {}
+        for link in causal_links:
+            key = (link.direction, tuple(link.mechanism))
+            previous = by_key.setdefault(key, link)
+            if previous is not link and previous != link:
+                raise ValueError(
+                    f"Conflicting {link.direction} links for mechanism {link.mechanism}"
+                )
+        set_fields(self, causal_links=tuple(by_key.values()), _by_key=FrozenMap(by_key))
 
     def _to_pandas(self):
         rows = [link._pandas_record() for link in self]
@@ -594,14 +616,6 @@ class Account(Displayable, Sequence, ToPandasMixin, Serializable):
             empty_reason="it has no causal links",
             has_items=bool(self.causal_links),
         )
-
-    def _by_key(self) -> dict[tuple[Direction, tuple[int, ...]], CausalLink]:
-        if self._by_key_cache is None:
-            self._by_key_cache = {
-                (link.direction, tuple(link.mechanism)): link
-                for link in self.causal_links
-            }
-        return self._by_key_cache
 
     def _is_directed_key(self, key: Any) -> bool:
         return isinstance(key, tuple) and len(key) == 2 and isinstance(key[0], Direction)
@@ -634,7 +648,7 @@ class Account(Displayable, Sequence, ToPandasMixin, Serializable):
                     )
                 ) from None
             try:
-                return self._by_key()[(direction, indices)]
+                return self._by_key[(direction, indices)]
             except KeyError:
                 raise KeyError(
                     format_missing_mechanism(
@@ -661,7 +675,7 @@ class Account(Displayable, Sequence, ToPandasMixin, Serializable):
             indices = self._mechanism_indices(mech, container_name="account")
         except ValueError:
             return default
-        return self._by_key().get((direction, indices), default)
+        return self._by_key.get((direction, indices), default)
 
     def __contains__(self, item: object) -> bool:
         if isinstance(item, CausalLink):
@@ -672,7 +686,7 @@ class Account(Displayable, Sequence, ToPandasMixin, Serializable):
                 indices = self._mechanism_indices(mech, container_name="account")
             except (TypeError, ValueError):
                 return False
-            return (direction, indices) in self._by_key()
+            return (direction, indices) in self._by_key
         return item in self.causal_links
 
     def __eq__(self, other: object) -> bool:
@@ -680,15 +694,22 @@ class Account(Displayable, Sequence, ToPandasMixin, Serializable):
             return NotImplemented
         # An account is a set of causal links; the storage order is a
         # presentation detail and must not affect equality.
-        return frozenset(self.causal_links) == frozenset(other.causal_links)
+        return self._by_key == other._by_key
 
     def __hash__(self):
-        return hash(frozenset(self.causal_links))
+        return hash(self._by_key)
 
     def __add__(self, other: object) -> Account:
         if not isinstance(other, Account):
             return NotImplemented
-        return self.__class__(self.causal_links + other.causal_links)
+        links = self.causal_links + other.causal_links
+        if (
+            isinstance(self, DirectedAccount)
+            and isinstance(other, DirectedAccount)
+            and (not self or not other or self._direction == other._direction)
+        ):
+            return DirectedAccount(links)
+        return Account(links)
 
     def filter(self, predicate) -> Account:
         """Return an :class:`Account` keeping only links satisfying ``predicate``."""
@@ -807,8 +828,7 @@ class Account(Displayable, Sequence, ToPandasMixin, Serializable):
 
 
 class DirectedAccount(Account):
-    """The set of :class:`CausalLink` instances with α > 0 for one direction
-    of a transition.
+    """Causal links for one direction of a transition.
 
     Supports positional indexing, slicing, and mechanism lookup by unit
     labels or indices (``account["A"]``, ``account["A", "B"]``,
@@ -816,16 +836,14 @@ class DirectedAccount(Account):
     :class:`~pyphi.models.distinctions.Distinctions`.
     """
 
+    _direction: Direction | None
+
     def __init__(self, causal_links):
         super().__init__(causal_links)
-        self._by_mechanism_cache: dict[tuple[int, ...], CausalLink] | None = None
-
-    def _by_mechanism(self) -> dict[tuple[int, ...], CausalLink]:
-        if self._by_mechanism_cache is None:
-            self._by_mechanism_cache = {
-                tuple(link.mechanism): link for link in self.causal_links
-            }
-        return self._by_mechanism_cache
+        direction = self.causal_links[0].direction if self.causal_links else None
+        if any(link.direction != direction for link in self.causal_links):
+            raise ValueError("Use Account for links in both directions")
+        set_fields(self, _direction=direction)
 
     def __getitem__(self, i: Any) -> Any:
         if isinstance(i, slice):
@@ -849,7 +867,9 @@ class DirectedAccount(Account):
                 )
             ) from None
         try:
-            return self._by_mechanism()[indices]
+            if self._direction is None:
+                raise KeyError(indices)
+            return self._by_key[self._direction, indices]
         except KeyError:
             raise KeyError(
                 format_missing_mechanism(
@@ -871,7 +891,9 @@ class DirectedAccount(Account):
             indices = self._mechanism_indices(key, container_name="directed account")
         except ValueError:
             return default
-        return self._by_mechanism().get(indices, default)
+        if self._direction is None:
+            return default
+        return self._by_key.get((self._direction, indices), default)
 
     def __contains__(self, item: object) -> bool:
         if isinstance(item, CausalLink) or not isinstance(item, (str, Iterable)):
@@ -882,7 +904,7 @@ class DirectedAccount(Account):
             indices = self._mechanism_indices(item, container_name="directed account")
         except (TypeError, ValueError):
             return False
-        return indices in self._by_mechanism()
+        return (self._direction, indices) in self._by_key
 
 
 # TODO(slipperyhank): Check if we do the same, i.e. take the bigger system, or
@@ -969,30 +991,55 @@ class AcSystemIrreducibilityAnalysis(
 
             provenance = Provenance.capture()
         self.provenance = provenance
-        self._ties: tuple[AcSystemIrreducibilityAnalysis, ...] = (self,)
+        self._partition_ties: tuple[AcSystemIrreducibilityAnalysis, ...] | None = None
+        self._nexus_ties: tuple[AcSystemIrreducibilityAnalysis, ...] | None = None
+
+    @property
+    def partition_ties(self) -> tuple[AcSystemIrreducibilityAnalysis, ...]:
+        """All minima for this transition, including this analysis."""
+        return self._partition_ties or (self,)
+
+    @property
+    def nexus_ties(self) -> tuple[AcSystemIrreducibilityAnalysis, ...] | None:
+        """All transitions tied for maximal 𝒜, or ``None`` outside a nexus result.
+
+        Each member retains its own ``partition_ties``.
+        """
+        return self._nexus_ties
 
     @property
     def ties(self) -> tuple[AcSystemIrreducibilityAnalysis, ...]:
-        """System analyses tied with this one at the winning 𝒜, including
-        this one. A singleton when the minimum is unique. Records only
-        candidates equal up to ``config.numerics.precision`` — the
-        interchangeable final answers, separated at most by the canonical
-        partition ordering, never by a theoretical quantity."""
-        return self._ties
+        """Compatibility view of the tied analyses, including this one.
+
+        A tie between transitions takes precedence. Otherwise this reports
+        the tied partitions, as before. Prefer ``partition_ties`` and
+        ``nexus_ties`` to distinguish the two comparisons.
+        """
+        if self._nexus_ties is not None and len(self._nexus_ties) > 1:
+            return self._nexus_ties
+        return self.partition_ties
 
     def set_ties(self, ties: Sequence[AcSystemIrreducibilityAnalysis]) -> None:
-        """Attach the tied analysis set, shared by reference among peers."""
+        """Attach the minimum partitions of this transition to each peer."""
         tied = tuple(ties)
         if len(tied) <= 1:
-            self._ties = (self,)
+            self._partition_ties = None
             return
         for member in tied:
-            member._ties = tied
+            member._partition_ties = tied
+
+    def set_nexus_ties(self, ties: Sequence[AcSystemIrreducibilityAnalysis]) -> None:
+        """Attach the maximal transitions without replacing their partition ties."""
+        tied = tuple(ties)
+        for member in tied:
+            member._nexus_ties = tied
 
     def _pandas_record(self):
         return {
             "alpha": float(self.alpha),
             "direction": str(self.direction),
+            "cause_indices": self.cause_indices,
+            "effect_indices": self.effect_indices,
             "before_state": self.before_state,
             "after_state": self.after_state,
         }
@@ -1012,7 +1059,7 @@ class AcSystemIrreducibilityAnalysis(
         cls = type(self).__name__
         account = self.account
         num_links = len(account) if account is not None else None
-        sum_alpha = sum(link.alpha for link in account) if account is not None else None
+        sum_alpha = account._sum_alpha if account is not None else None
         partition_str = (
             concise_partition(self.partition) if self.partition is not None else None
         )

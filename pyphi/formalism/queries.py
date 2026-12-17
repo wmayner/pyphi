@@ -17,7 +17,6 @@ The kernel never imports this module.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from collections.abc import Iterator
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -28,6 +27,9 @@ from pyphi import numerics
 from pyphi import resolve_ties
 from pyphi import utils as _utils
 from pyphi import validate as _validate
+from pyphi._units import Seen as _Seen
+from pyphi._units import read_once
+from pyphi._units import unit_pair
 from pyphi.conf import config
 from pyphi.conf import fallback
 from pyphi.core import repertoire_algebra as _ra
@@ -210,27 +212,22 @@ def _find_mip_single_state(
     return winner
 
 
-type _Seen = dict[int, tuple[Iterator[Any], tuple[int, ...]]]
+def _sorted_units(nodes: Any) -> NodeIndices:
+    """Fallback for query providers without substrate label handling."""
+    return tuple(sorted(nodes))
 
 
 def _units(cs: Any, nodes: Any, seen: _Seen | None = None) -> NodeIndices:
     """``nodes`` as sorted node indices of ``cs``, given in any order and,
     for a System, as indices or labels."""
-    if seen is not None and type(nodes) is not tuple and isinstance(nodes, Iterator):
-        # Keep the iterator alive. A generator of candidates can otherwise
-        # reuse its predecessor's id for a different set of units.
-        key = id(nodes)
-        if key not in seen:
-            seen[key] = (nodes, _units(cs, nodes))
-        return seen[key][1]
-    coerce = getattr(cs, "_coerce_units", None)
-    return coerce(nodes) if coerce is not None else tuple(sorted(nodes))
+    if seen is not None:
+        nodes = read_once(nodes, seen)
+    return getattr(cs, "_coerce_units", _sorted_units)(nodes)
 
 
 def _unit_pair(cs: Any, mechanism: Any, purview: Any) -> tuple[Mechanism, Purview]:
     """Coerce both arguments, consuming a shared iterator just once."""
-    units = _units(cs, mechanism)
-    return units, units if purview is mechanism else _units(cs, purview)
+    return unit_pair(getattr(cs, "_coerce_units", _sorted_units), mechanism, purview)
 
 
 def _mechanism_and_purviews(

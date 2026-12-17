@@ -144,10 +144,34 @@ def test_actual_causation(seed, alphabet, backend):
             par_account = _account_form(actual.account(t))
     assert seq.alpha > TOL and seq_account
     assert close(seq.alpha, par.alpha)
-    assert seq.partition == par.partition or len(seq.ties or ()) > 1
+    assert seq.partition == par.partition
+    assert {s.partition.lex_key() for s in seq.partition_ties} == {
+        s.partition.lex_key() for s in par.partition_ties
+    }
     assert [x[:3] for x in seq_account] == [x[:3] for x in par_account]
     for x, y in zip(seq_account, par_account, strict=True):
         assert close(x[3], y[3])
+
+
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_actual_zero_partition_ties_and_ordered_account_dispatch(backend):
+    substrate = pyphi.Substrate(
+        [[0.75, 0.25], [0.25, 0.75], [0.875, 0.75], [0.5, 0.875]]
+    )
+    t = actual.Transition(substrate, (0, 0), (1, 1), (0, 1), (0, 1))
+    with config.override(**presets.iit4_2026):
+        seq = actual.sia(t, parallel=False, progress=False)
+        expected = actual.account(t, mechanisms=[1, 0], parallel=False)
+        with config.override(**_forced(backend)):
+            par = actual.sia(t, parallel=True, progress=False)
+            observed = actual.account(t, mechanisms=iter([1, 0, 1]), parallel=True)
+    assert tuple(observed) == tuple(expected)
+    assert par.alpha == seq.alpha == 0
+    assert len(par.partition_ties) == 4
+    assert par.partition == seq.partition
+    assert {s.partition.lex_key() for s in seq.partition_ties} == {
+        s.partition.lex_key() for s in par.partition_ties
+    }
 
 
 @pytest.mark.parametrize("backend", BACKENDS)

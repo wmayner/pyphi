@@ -11,6 +11,8 @@ import math
 import threading
 from collections.abc import Callable
 from collections.abc import Iterable
+from decimal import Decimal
+from decimal import InvalidOperation
 from itertools import chain
 from typing import Any
 
@@ -1412,9 +1414,15 @@ def _register_system() -> None:
     )
 
 
+def _ac_state(indices: tuple[int, ...]) -> tuple[int, ...]:
+    """Mark stored positions so a replay cannot interpret them as state labels."""
+    from pyphi.substrate import _StateIndices
+
+    return _StateIndices(indices)
+
+
 def _register_transition() -> None:
     from pyphi.actual import Transition
-    from pyphi.substrate import _StateIndices
 
     _ENCODERS[Transition] = lambda t: schema.TransitionSchema(
         substrate=to_schema(t.substrate),
@@ -1427,8 +1435,8 @@ def _register_transition() -> None:
     )
     _DECODERS[schema.TransitionSchema] = lambda t: Transition(
         substrate=from_schema(t.substrate),
-        before_state=_StateIndices(t.before_state),
-        after_state=_StateIndices(t.after_state),
+        before_state=_ac_state(t.before_state),
+        after_state=_ac_state(t.after_state),
         cause_indices=tuple(t.cause_indices),
         effect_indices=tuple(t.effect_indices),
         partition=from_schema(t.partition),
@@ -1459,6 +1467,24 @@ def _register_transition() -> None:
     )
 
 
+def _enc_ac_probability(value: Any) -> float | str | None:
+    if isinstance(value, Decimal):
+        return str(value)
+    return None if value is None else float(value)
+
+
+def _dec_ac_probability(value: float | str | None) -> float | Decimal | None:
+    if not isinstance(value, str):
+        return value
+    try:
+        probability = Decimal(value)
+    except InvalidOperation as error:
+        raise ValueError("Invalid decimal probability in AC analysis") from error
+    if not probability.is_finite() or not 0 <= probability <= 1:
+        raise ValueError("AC probability must be finite and between 0 and 1")
+    return probability
+
+
 def _encode_ac_ria(ria: Any, *, include_peers: bool) -> Any:
     return schema.AcRIASchema(
         alpha=float(ria.alpha),
@@ -1469,12 +1495,8 @@ def _encode_ac_ria(ria: Any, *, include_peers: bool) -> Any:
         # probabilities.
         purview=_opt_tuple(ria.purview),
         partition=_enc_optional(ria.partition),
-        probability=None if ria.probability is None else float(ria.probability),
-        partitioned_probability=(
-            None
-            if ria.partitioned_probability is None
-            else float(ria.partitioned_probability)
-        ),
+        probability=_enc_ac_probability(ria.probability),
+        partitioned_probability=_enc_ac_probability(ria.partitioned_probability),
         partition_tie_peers=_enc_peers(
             ria, ria._partition_ties, _encode_ac_ria, include_peers=include_peers
         ),
@@ -1488,13 +1510,13 @@ def _decode_ac_ria(struct: Any) -> Any:
 
     instance = AcRepertoireIrreducibilityAnalysis(
         alpha=struct.alpha,
-        state=tuple(struct.state),
+        state=_ac_state(struct.state),
         direction=from_schema(struct.direction),
         mechanism=tuple(struct.mechanism),
         purview=_opt_tuple(struct.purview),
         partition=_dec_optional(struct.partition),
-        probability=struct.probability,
-        partitioned_probability=struct.partitioned_probability,
+        probability=_dec_ac_probability(struct.probability),
+        partitioned_probability=_dec_ac_probability(struct.partitioned_probability),
         node_labels=_dec_labels(struct.node_labels),
         reasons=_dec_reasons(struct.reasons),
     )
@@ -1518,23 +1540,29 @@ def _register_causal_link() -> None:
     from pyphi.models.actual_causation import CausalLink
 
     def encode(link):
-        peers = link._purview_ties or ()
-        extended = link._extended_purview
+        peers = link.purview_ties or ()
+        extended = link.extended_purview
         return schema.CausalLinkSchema(
             ria=_encode_ac_ria(link.ria, include_peers=True),
             extended_purview=(
                 None if extended is None else tuple(tuple(p) for p in extended)
             ),
+            # The wire list includes the representative for compatibility.
+            # Only its partition group is already encoded in the main RIA.
             purview_tie_peers=tuple(
-                _encode_ac_ria(p, include_peers=False) for p in peers
+                _encode_ac_ria(p, include_peers=p is not link.ria) for p in peers
             ),
         )
 
     def decode(struct):
-        peers = tuple(_decode_ac_ria(p) for p in struct.purview_tie_peers)
+        representative = _decode_ac_ria(struct.ria)
+        peers = tuple(
+            representative if p.purview == struct.ria.purview else _decode_ac_ria(p)
+            for p in struct.purview_tie_peers
+        )
         extended = struct.extended_purview
         return CausalLink(
-            ria=_decode_ac_ria(struct.ria),
+            ria=representative,
             extended_purview=(
                 None if extended is None else tuple(tuple(p) for p in extended)
             ),
@@ -1563,7 +1591,15 @@ def _register_account() -> None:
     )
 
 
-def _encode_ac_sia(s: Any, *, include_peers: bool) -> Any:
+def _encode_ac_sia(s: Any, *, include_peers: bool, include_nexus: bool = False) -> Any:
+    # The nexus and each peer's partition group are separate cycles.
+    nexus_peers = None
+    if include_nexus and s.nexus_ties is not None:
+        nexus_peers = tuple(
+            _encode_ac_sia(peer, include_peers=True)
+            for peer in s.nexus_ties
+            if peer is not s
+        )
     return schema.AcSIASchema(
         alpha=None if s.alpha is None else float(s.alpha),
         direction=_enc_optional_direction(s.direction),
@@ -1580,7 +1616,10 @@ def _encode_ac_sia(s: Any, *, include_peers: bool) -> Any:
         reasons=_enc_reasons(s.reasons),
         config=_enc_config(s.config),
         provenance=_enc_optional(s.provenance),
-        tie_peers=_enc_peers(s, s.ties, _encode_ac_sia, include_peers=include_peers),
+        tie_peers=_enc_peers(
+            s, s.partition_ties, _encode_ac_sia, include_peers=include_peers
+        ),
+        nexus_tie_peers=nexus_peers,
     )
 
 
@@ -1593,8 +1632,12 @@ def _decode_ac_sia(struct: Any) -> Any:
         account=_dec_optional(struct.account),
         partitioned_account=_dec_optional(struct.partitioned_account),
         partition=_dec_optional(struct.partition),
-        before_state=_opt_tuple(struct.before_state),
-        after_state=_opt_tuple(struct.after_state),
+        before_state=_ac_state(struct.before_state)
+        if struct.before_state is not None
+        else None,
+        after_state=_ac_state(struct.after_state)
+        if struct.after_state is not None
+        else None,
         size=struct.size,
         node_indices=_opt_tuple(struct.node_indices),
         cause_indices=_opt_tuple(struct.cause_indices),
@@ -1605,7 +1648,21 @@ def _decode_ac_sia(struct: Any) -> Any:
         provenance=_dec_optional(struct.provenance),
     )
     if struct.tie_peers:
-        _wire_tie_peers(instance, struct.tie_peers, _decode_ac_sia, "_ties")
+        # Older files used one field for both comparisons. A cut never
+        # changes the transition's cause or effect domain.
+        legacy_nexus = struct.nexus_tie_peers is None and any(
+            (peer.cause_indices, peer.effect_indices)
+            != (struct.cause_indices, struct.effect_indices)
+            for peer in struct.tie_peers
+        )
+        _wire_tie_peers(
+            instance,
+            struct.tie_peers,
+            _decode_ac_sia,
+            "_nexus_ties" if legacy_nexus else "_partition_ties",
+        )
+    if struct.nexus_tie_peers is not None:
+        _wire_tie_peers(instance, struct.nexus_tie_peers, _decode_ac_sia, "_nexus_ties")
     return instance
 
 
@@ -1613,7 +1670,7 @@ def _register_ac_sia() -> None:
     from pyphi.models.actual_causation import AcSystemIrreducibilityAnalysis
 
     _ENCODERS[AcSystemIrreducibilityAnalysis] = lambda s: _encode_ac_sia(
-        s, include_peers=True
+        s, include_peers=True, include_nexus=True
     )
     _DECODERS[schema.AcSIASchema] = _decode_ac_sia
 

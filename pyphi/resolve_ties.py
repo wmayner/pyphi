@@ -7,6 +7,8 @@ from collections.abc import Iterator
 from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
+from dataclasses import replace
+from itertools import chain
 from numbers import Integral
 from numbers import Real
 from typing import Any
@@ -416,17 +418,83 @@ def congruent_distinction_readings[V: _CongruentMice](
     return [m for m in candidates if m.is_congruent(system_state_spec)]
 
 
-class _AcRIALike(Protocol):
-    """Structural type for an AC repertoire-irreducibility analysis."""
-
+class _AcAnalysis(Protocol):
     @property
     def alpha(self) -> float: ...
 
     @property
-    def purview(self) -> Sequence[int]: ...
+    def partition(self) -> Any: ...
+
+
+def _resolve_ac_search[V: _AcAnalysis](
+    candidates: Iterable[V], resolver: Callable[..., CascadeOutcome[V]]
+) -> CascadeOutcome[V] | None:
+    """Run a complete AC comparison on a stream, leaving nulls to the caller.
+
+    Each search has its own reason for an empty candidate set. The first
+    candidate can itself have zero strength, so test for absence explicitly.
+    """
+    stream = iter(candidates)
+    first = next(stream, None)
+    if first is None:
+        return None
+    context = ResolutionContext(max_escalation_level="Determinism")
+    return resolver(chain((first,), stream), context=context)
+
+
+def _ac_alpha_ties[V: _AcAnalysis](
+    candidates: Iterable[V], *, maximize: bool
+) -> tuple[V, ...]:
+    """Keep only contenders for the extremal α, in input order.
+
+    Tolerance equality is not transitive. Track the exact extremum even
+    when the improvement is within tolerance, then check the remaining
+    contenders against that final value once.
+    """
+    best = None
+    contenders: list[V] = []
+    for candidate in candidates:
+        score = candidate.alpha
+        if best is None or (score > best if maximize else score < best):
+            if best is not None and not numerics.eq(score, best):
+                contenders.clear()
+            best = score
+        elif not numerics.eq(score, best):
+            continue
+        contenders.append(candidate)
+    if len(contenders) <= 1:
+        return tuple(contenders)
+    return _tied_with_extremum(contenders, [c.alpha for c in contenders], best)
+
+
+def _ac_cascade[V: _AcAnalysis](
+    candidates: Iterable[V],
+    levels: Sequence[CascadeLevel],
+    *,
+    context: ResolutionContext,
+    on_unresolved: OnUnresolved,
+) -> CascadeOutcome[V]:
+    """Resolve an AC extremum, retaining its entire α group on success."""
+    if not context.can_escalate_to("Integration"):
+        return cascade(candidates, levels, context=context, on_unresolved=on_unresolved)
+    tied = _ac_alpha_ties(candidates, maximize=levels[0].op == "argmax")
+    if len(tied) == 1:
+        return CascadeOutcome(tied[0], tied, "Integration", "RESOLVED")
+    outcome = cascade(tied, levels, context=context, on_unresolved=on_unresolved)
+    if outcome.resolved is not None:
+        return replace(outcome, tied_set=tied)
+    if outcome.cascade_level == "Determinism" and levels[0].op == "argmin":
+        # A custom scheme can yield the very same edge cut more than
+        # once. All survivors at this level have the same canonical key.
+        return CascadeOutcome(outcome.tied_set[0], tied, "Determinism", "RESOLVED")
+    return outcome
+
+
+class _AcRIALike(_AcAnalysis, Protocol):
+    """Structural type for an AC repertoire-irreducibility analysis."""
 
     @property
-    def partition(self) -> Any: ...
+    def purview(self) -> Sequence[int]: ...
 
 
 def resolve_ac_partition_tie[V: _AcRIALike](
@@ -481,7 +549,7 @@ def resolve_ac_partition_tie[V: _AcRIALike](
        what? A quantitative account of actual causation using dynamical
        causal networks. Entropy 21(5): 459.
     """
-    return cascade(
+    return _ac_cascade(
         rias,
         levels=[
             CascadeLevel(
@@ -544,11 +612,9 @@ def resolve_ac_causal_link_tie[V: _AcRIALike](
     ``UNRESOLVED_WITHIN_BUDGET`` with ``tied_set`` carrying every
     minimal candidate.
     """
-    survivors = tuple(rias)
-    if not survivors:
+    info_tied = _ac_alpha_ties(rias, maximize=True)
+    if not info_tied:
         raise ValueError("resolve_ac_causal_link_tie requires at least one AcRIA")
-    alphas = [r.alpha for r in survivors]
-    info_tied = _tied_with_extremum(survivors, alphas, max(alphas))
     minimal = _ac_minimal_purviews(info_tied)
     if len(minimal) == 1:
         return CascadeOutcome(
@@ -566,17 +632,11 @@ def resolve_ac_causal_link_tie[V: _AcRIALike](
     )
 
 
-class _AcSIALike(Protocol):
+class _AcSIALike(_AcAnalysis, Protocol):
     """Structural type for an AC system-irreducibility analysis."""
 
     @property
-    def alpha(self) -> float: ...
-
-    @property
     def size(self) -> int: ...
-
-    @property
-    def partition(self) -> Any: ...
 
 
 def resolve_ac_sia_tie[V: _AcSIALike](
@@ -588,12 +648,12 @@ def resolve_ac_sia_tie[V: _AcSIALike](
     """Resolve a tie among per-partition AC system analyses at min 𝒜.
 
     The system-level MIP is the partition of minimum 𝒜 (Albantakis et
-    al. 2019, Eq. 20); tie-break behavior is unspecified by the paper.
+    al. 2019, Appendix A, Eqs. A1-A3). The paper leaves ties unspecified.
     The cascade walks Integration (argmin 𝒜) and falls through to a
     pyphi-specific Determinism level (lex-canonical partition) so
     equal-𝒜 partitions resolve reproducibly across iteration orderings.
     """
-    return cascade(
+    return _ac_cascade(
         sias,
         levels=[
             CascadeLevel(
@@ -624,7 +684,7 @@ def resolve_ac_nexus_tie[V: _AcSIALike](
     the larger transition, then to a pyphi-specific Determinism level
     (lex-smallest cause/effect index sets) for reproducibility.
     """
-    return cascade(
+    return _ac_cascade(
         sias,
         levels=[
             CascadeLevel(

@@ -45,6 +45,24 @@ def directions(directions: Iterable[Direction], **kwargs: bool) -> bool:
     return all(direction(d, **kwargs) for d in directions)
 
 
+def _coerce_direction(direction: Any, *, allow_bi: bool = False) -> Direction:
+    """Canonicalize directions supplied as enum members or by value."""
+    if direction is Direction.CAUSE or direction is Direction.EFFECT:
+        return direction
+    try:
+        resolved = None if isinstance(direction, bool) else Direction(direction)
+    except (TypeError, ValueError):
+        resolved = None
+    if resolved is None or (resolved is Direction.BIDIRECTIONAL and not allow_bi):
+        allowed = (
+            "Direction.CAUSE, Direction.EFFECT or Direction.BIDIRECTIONAL"
+            if allow_bi
+            else "Direction.CAUSE or Direction.EFFECT"
+        )
+        raise ValueError(f"direction must be {allowed}; got {direction!r}")
+    return resolved
+
+
 def direction(direction: Direction, allow_bi: bool = False) -> bool:
     """Validate that the given direction is one of the allowed constants.
 
@@ -65,16 +83,7 @@ def direction(direction: Direction, allow_bi: bool = False) -> bool:
     ValueError
         If the direction is not one of the allowed constants.
     """
-    valid = set(Direction.both())
-    if allow_bi:
-        valid.add(Direction.BIDIRECTIONAL)
-
-    if direction not in valid:
-        raise ValueError(
-            f"`direction` must be one of `Direction.{valid}`; "
-            f"got {type(direction)} `{direction}`"
-        )
-
+    _coerce_direction(direction, allow_bi=allow_bi)
     return True
 
 
@@ -308,8 +317,33 @@ def transition_states(
     state_length(after_state, substrate.size)
     node_states(before_state, factored.alphabet_sizes)
     node_states(after_state, factored.alphabet_sizes)
-    for i in range(factored.n_nodes):
-        if factored._factor_at(i, before_state)[after_state[i]] <= 0.0:
+    _transition_support(factored, before_state, after_state, range(factored.n_nodes))
+
+
+def _transition_support(
+    factored: FactoredTPM,
+    before_state: Sequence[int],
+    after_state: Sequence[int],
+    effects: Iterable[int],
+    *,
+    fixed: frozenset[int] | None = None,
+) -> None:
+    """Check the observed outputs without forming a product or a repertoire.
+
+    By default all inputs are fixed. With noised background, each receiver
+    averages its omitted parents independently (Albantakis et al. 2019,
+    Eq. 3). The average is positive iff any compatible entry is positive.
+    """
+    for unit in effects:
+        if fixed is None:
+            possible = factored._factor_at(unit, before_state)[after_state[unit]] > 0
+        else:
+            parents = factored.parents(unit)
+            row = tuple(before_state[i] if i in fixed else slice(None) for i in parents)
+            possible = np.any(
+                factored.compact_factor(unit)[(*row, after_state[unit])] > 0
+            )
+        if not possible:
             raise exceptions.TransitionUnreachableError(
                 tuple(before_state), tuple(after_state)
             )

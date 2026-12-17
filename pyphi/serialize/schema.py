@@ -485,8 +485,9 @@ class AcRIASchema(msgspec.Struct, frozen=True, tag="ac_ria"):
     mechanism: tuple[int, ...]
     purview: tuple[int, ...] | None
     partition: PartitionSchema | None
-    probability: float | None
-    partitioned_probability: float | None
+    # String form preserves positive values outside the normal float range.
+    probability: float | str | None
+    partitioned_probability: float | str | None
     partition_tie_peers: tuple["AcRIASchema", ...] = ()
     node_labels: NodeLabelsField = None
     reasons: tuple[str, ...] | None = None
@@ -526,6 +527,8 @@ class AcSIASchema(msgspec.Struct, frozen=True, tag="ac_sia"):
     config: dict[str, Any] | None = None
     provenance: ProvenanceSchema | None = None
     tie_peers: tuple["AcSIASchema", ...] = ()
+    # None outside a nexus. An empty tuple denotes a unique maximum.
+    nexus_tie_peers: tuple["AcSIASchema", ...] | None = None
 
 
 # --- Complex (embeds a substrate, hence after the substrate schema) -----------

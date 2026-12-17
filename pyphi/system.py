@@ -9,7 +9,6 @@ applied. Immutable, hashable. The partition is a constructor argument
 from __future__ import annotations
 
 import hashlib
-import itertools
 from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
@@ -28,6 +27,8 @@ import numpy as np
 from pyphi import connectivity
 from pyphi import utils
 from pyphi import validate
+from pyphi._units import coerce_units
+from pyphi._units import unit_pair
 from pyphi.conf.formalism import _VALID_BACKGROUND_CONDITIONING
 from pyphi.display import HIGH
 from pyphi.display import LOW
@@ -74,22 +75,6 @@ def _reject_unknown(caller: str, kwargs: Any, *names: str) -> None:
     from pyphi.conf import reject_unknown_kwargs
 
     reject_unknown_kwargs(f"System.{caller}", kwargs, [*names, *_PARALLEL_OPTIONS])
-
-
-def _check_direction(direction: Any) -> Any:
-    """Return ``direction`` as ``Direction.CAUSE`` or ``Direction.EFFECT``,
-    which may also be given by value (``0`` or ``1``)."""
-    from pyphi.direction import Direction
-
-    try:
-        resolved = None if isinstance(direction, bool) else Direction(direction)
-    except (ValueError, TypeError):
-        resolved = None
-    if resolved not in Direction.both():
-        raise ValueError(
-            f"direction must be Direction.CAUSE or Direction.EFFECT; got {direction!r}"
-        )
-    return resolved
 
 
 def _mip_options(system: Any, kwargs: dict[str, Any]) -> dict[str, Any]:
@@ -972,7 +957,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             return self.cause_repertoire(mechanism, purview, **kwargs)
         if direction == Direction.EFFECT:
             return self.effect_repertoire(mechanism, purview, **kwargs)
-        _check_direction(direction)
+        validate._coerce_direction(direction)
         raise AssertionError("unreachable")
 
     def unconstrained_cause_repertoire(self, purview: Any) -> Any:
@@ -1186,7 +1171,7 @@ class System(Displayable, ToPandasMixin, Serializable):
                     kwargs["mechanism_state"] = state
                 return ra.forward_effect_repertoire(self, mechanism, purview, **kwargs)
             return self.forward_effect_repertoire(mechanism, purview, **kwargs)
-        _check_direction(direction)
+        validate._coerce_direction(direction)
         raise AssertionError("unreachable")
 
     def unconstrained_forward_cause_repertoire(
@@ -1308,7 +1293,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             return self.forward_effect_probability(
                 mechanism, purview, purview_state, **kwargs
             )
-        _check_direction(direction)
+        validate._coerce_direction(direction)
         raise AssertionError("unreachable")
 
     # ---- info / phi proxies ----
@@ -1860,7 +1845,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         from pyphi.measures.distribution import resolve_mechanism_measure
 
         _reject_unknown(caller, kwargs, *_MIP_OPTIONS)
-        direction = _check_direction(direction)
+        direction = validate._coerce_direction(direction)
         kwargs = _mip_options(self, kwargs)
         if _config.formalism.iit.version != "IIT_3_0":
             alphabet_sizes = self.substrate.factored_tpm.alphabet_sizes
@@ -1946,21 +1931,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         Raises ``TypeError`` for ``None`` and ``ValueError`` for an unknown
         label, an index outside the substrate, or a unit named twice.
         """
-        if nodes is None:
-            raise TypeError(
-                "expected a sequence of node indices or labels, such as (0, 1) "
-                "or ('A', 'B'); got None"
-            )
-        # Sorted in-range index tuples, the form the formalism's inner loops
-        # pass, need no conversion.
-        if (
-            type(nodes) is tuple
-            and all(type(n) is int for n in nodes)
-            and all(a < b for a, b in itertools.pairwise(nodes))
-            and (not nodes or (nodes[0] >= 0 and nodes[-1] < self.substrate.size))
-        ):
-            return nodes
-        return self.substrate.node_labels.coerce_to_indices(nodes)
+        return coerce_units(self.substrate, nodes)
 
     def _coerce_pair(
         self, mechanism: Any, purview: Any, *states: Any
@@ -1971,8 +1942,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         the rest with the purview. Use None for an unspecified state.
         """
         if not states:
-            units = self._coerce_units(mechanism)
-            return units, units if mechanism is purview else self._coerce_units(purview)
+            return unit_pair(self._coerce_units, mechanism, purview)
         if mechanism is purview:
             units, *ordered = self._coerce_with_states(mechanism, *states)
             return units, units, *ordered
@@ -2013,7 +1983,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         from pyphi.formalism import find_mice as _find_mice
 
         _reject_unknown("find_mice", kwargs, "purviews")
-        direction = _check_direction(direction)
+        direction = validate._coerce_direction(direction)
         return _find_mice(self, direction, mechanism, **kwargs)
 
     def mic(self, mechanism: Any, *, purviews: Any = None) -> Any:

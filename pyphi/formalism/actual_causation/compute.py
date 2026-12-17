@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import functools
 import logging
+from decimal import Decimal
+from itertools import batched
 from itertools import chain
 from math import inf
 from math import log2
@@ -24,8 +26,8 @@ from pyphi import conf
 from pyphi import connectivity
 from pyphi import numerics
 from pyphi import resolve_ties
-from pyphi import utils
-from pyphi import validate
+from pyphi._progress import tqdm
+from pyphi._units import NonemptySubsets
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.measures.distribution import actual_causation_measures as measures
@@ -42,11 +44,17 @@ from pyphi.models import NullResultReason
 from pyphi.models import _null_ac_ria
 from pyphi.models import _null_ac_sia
 from pyphi.parallel import map_reduce
+from pyphi.partition import all_joint_partitions
 from pyphi.partition import partition_types
 from pyphi.registry import Registry
 
+from . import _probability
+
 if TYPE_CHECKING:
     from pyphi.actual import Transition
+    from pyphi.protocols import RepertoireProvider
+
+    from .formalism import _Algorithms
 
 log = logging.getLogger(__name__)
 
@@ -65,28 +73,30 @@ class PartitionedRepertoireSchemeRegistry(Registry):
 partitioned_repertoire_schemes = PartitionedRepertoireSchemeRegistry()
 
 
+def _resolve_repertoire_scheme(scheme=None):
+    """Resolve the default only for calls made outside formalism dispatch."""
+    if scheme is None:
+        name = config.formalism.actual_causation.partitioned_repertoire_scheme
+        return partitioned_repertoire_schemes[name]
+    return scheme
+
+
 @partitioned_repertoire_schemes.register("PRODUCT")
 def _partitioned_repertoire_product(
-    transition_system: Any,
+    transition_system: RepertoireProvider,
     direction: Direction,
     partition: Any,
 ) -> Any:
-    from pyphi.core import repertoire_algebra as ra
-
-    # Key on the underlying System so these repertoires share the id()-keyed
-    # kernel cache with the unpartitioned path (which delegates through
-    # ``TransitionSystem.__getattr__`` to the same ``_underlying_system``).
-    underlying_system = transition_system._underlying_system
     repertoires = [
-        ra.repertoire(underlying_system, direction, part.mechanism, part.purview)
+        transition_system.repertoire(direction, part.mechanism, part.purview)
         for part in partition
     ]
     return functools.reduce(np.multiply, repertoires)
 
 
 def probability_distance(
-    p: float,
-    q: float,
+    p: _probability.Probability,
+    q: _probability.Probability,
     measure: str | None = None,
     *,
     alpha_measure: DistributionMeasure | None = None,
@@ -101,10 +111,11 @@ def probability_distance(
 
     Parameters
     ----------
-    p : float
-        The first probability.
-    q : float
-        The second probability.
+    p : float or decimal.Decimal
+        The intact probability. Positive values below the normal float
+        range are passed to PMI and WPMI as decimals.
+    q : float or decimal.Decimal
+        The comparison probability, using the same convention.
     measure : str, optional
         Measure name registered in
         :data:`pyphi.measures.distribution.actual_causation_measures`. Mutually
@@ -146,20 +157,26 @@ def probability_distance(
         measure_func = measures[name]
     else:
         measure_func = alpha_measure
-    if signed and measure_func in (
-        pointwise_mutual_information,
-        weighted_pointwise_mutual_information,
-    ):
-        weighted = measure_func is weighted_pointwise_mutual_information
+    weighted = measure_func is weighted_pointwise_mutual_information
+    scaled = isinstance(p, Decimal) or isinstance(q, Decimal)
+    if (signed or scaled) and (weighted or measure_func is pointwise_mutual_information):
         if p == 0.0:
-            return -inf if q > 0.0 and not weighted else 0.0
+            return -inf if signed and q > 0.0 and not weighted else 0.0
         if q == 0.0:
-            return inf
-        dist = log2(p) - log2(q)
-        if weighted:
-            dist *= p
+            return inf if signed else 0.0
+        if scaled:
+            dist = _probability.log_ratio(p, q, weighted=weighted)
+        else:
+            dist = log2(p) - log2(q)
+            if weighted:
+                dist *= float(p)
+    elif scaled:
+        raise FloatingPointError(
+            "Cannot pass a positive probability below the normal float range "
+            "to a custom actual-causation measure."
+        )
     else:
-        dist = measure_func(p, q)
+        dist = measure_func(float(p), float(q))
     return round(dist, config.numerics.precision)
 
 
@@ -182,22 +199,27 @@ def account_distance(A1, A2):
     float
         The distance between the two accounts.
     """
-    return sum([action.alpha for action in A1]) - sum([action.alpha for action in A2])
+    return A1._sum_alpha - A2._sum_alpha
 
 
-def _ac_mechanism_partitions(mechanism, purview, node_labels=None):
+def _resolve_mechanism_scheme(scheme):
+    if scheme is None:
+        return partition_types[
+            config.formalism.actual_causation.mechanism_partition_scheme
+        ]
+    return scheme
+
+
+def _ac_mechanism_partitions(mechanism, purview, node_labels=None, scheme=None):
     """Yield mechanism partitions under the actual-causation partition scheme.
 
-    Resolves ``config.formalism.actual_causation.mechanism_partition_scheme``
-    through the partition-scheme registry at call time, so actual-causation
-    partitioning is governed by the AC formalism and never by the IIT
-    ``mechanism_partition_scheme`` field. The default ``JOINT_PARTITION_ALL`` is
-    the partition family of Albantakis et al. (2019), Eq. 7 and Fig. 3B: all
-    partitions of the occurrence, excluding the m=1 non-full-cut cases the paper
-    forbids for first-order occurrences.
+    Public requests supply the scheme selected by the AC formalism.
+    Direct calls default to the active AC configuration. The default
+    ``JOINT_PARTITION_ALL`` enumerates the family in Albantakis et al.
+    (2019), Eq. 7 and Fig. 3B. For first-order occurrences, only the full
+    cut is permitted.
     """
-    scheme = config.formalism.actual_causation.mechanism_partition_scheme
-    return partition_types[scheme](mechanism, purview, node_labels)
+    return _resolve_mechanism_scheme(scheme)(mechanism, purview, node_labels)
 
 
 def _find_mip(
@@ -209,6 +231,7 @@ def _find_mip(
     *,
     alpha_measure: DistributionMeasure | None = None,
     partitioned_repertoire_scheme=None,
+    mechanism_partition_scheme=None,
 ):
     """Find the ratio minimum information partition for a mechanism
     over a purview.
@@ -235,6 +258,8 @@ def _find_mip(
         Resolved alpha measure callable. When ``None``,
         ``config.formalism.actual_causation.alpha_measure`` is resolved at the
         call boundary.
+    mechanism_partition_scheme : optional
+        Resolved scheme enumerating eligible partitions.
     partitioned_repertoire_scheme : optional
         Resolved partitioned-repertoire scheme callable. When ``None``,
         ``config.formalism.actual_causation.partitioned_repertoire_scheme`` is
@@ -252,35 +277,41 @@ def _find_mip(
             mechanism,
             purview,
             reasons=[NullResultReason.EMPTY_PURVIEW],
+            node_labels=transition.node_labels,
         )
 
-    probability = transition.probability(direction, mechanism, purview)
-    candidates: list[AcRepertoireIrreducibilityAnalysis] = []
-    for partition in _ac_mechanism_partitions(
-        mechanism, purview, transition.node_labels
-    ):
-        partitioned_probability = transition.partitioned_probability(
-            direction,
-            partition,
-            partitioned_repertoire_scheme=partitioned_repertoire_scheme,
-        )
-        alpha = probability_distance(
-            probability,
-            partitioned_probability,
-            alpha_measure=alpha_measure,
-            signed=allow_neg,
-        )
-        if not allow_neg and (numerics.eq(alpha, 0) or alpha < 0):
-            return _null_ac_ria(
-                transition.mechanism_state(direction),
+    probability = _probability.for_ratio(
+        transition.probability, direction, mechanism, purview
+    )
+
+    def candidates():
+        for partition in _ac_mechanism_partitions(
+            mechanism, purview, transition.node_labels, mechanism_partition_scheme
+        ):
+            partitioned_probability = _probability.for_ratio(
+                transition.partitioned_probability,
                 direction,
-                mechanism,
-                purview,
                 partition,
-                reasons=[NullResultReason.REDUCIBLE_OVER_PARTITION],
+                partitioned_repertoire_scheme=partitioned_repertoire_scheme,
             )
-        candidates.append(
-            AcRepertoireIrreducibilityAnalysis(
+            alpha = probability_distance(
+                probability,
+                partitioned_probability,
+                alpha_measure=alpha_measure,
+                signed=allow_neg,
+            )
+            if not allow_neg and (numerics.eq(alpha, 0) or alpha < 0):
+                yield _null_ac_ria(
+                    transition.mechanism_state(direction),
+                    direction,
+                    mechanism,
+                    purview,
+                    partition,
+                    reasons=[NullResultReason.REDUCIBLE_OVER_PARTITION],
+                    node_labels=transition.node_labels,
+                )
+                return
+            yield AcRepertoireIrreducibilityAnalysis(
                 state=transition.mechanism_state(direction),
                 direction=direction,
                 mechanism=mechanism,
@@ -291,25 +322,15 @@ def _find_mip(
                 node_labels=transition.node_labels,
                 alpha=alpha,
             )
-        )
-    if not candidates:
+
+    outcome = resolve_ties._resolve_ac_search(
+        candidates(), resolve_ties.resolve_ac_partition_tie
+    )
+    if outcome is None:
         return None
-    context = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
-    outcome = resolve_ties.resolve_ac_partition_tie(candidates, context=context)
     winner = outcome.resolved
-    if winner is None and len({r.partition.lex_key() for r in outcome.tied_set}) == 1:
-        # Survivors of the cascade's Determinism level share the lex-minimal
-        # edge cut, so they are representations of the same physical
-        # partition; any one of them is the MIP. Without this, an exhausted
-        # cascade would return None and the purview would be silently
-        # dropped from the causal-link search.
-        winner = outcome.tied_set[0]
-    # Record only the α-cluster around the winning minimum; the cascade's
-    # tied_set carries every candidate entering the resolving level.
-    alphas = [r.alpha for r in candidates]
-    alpha_ties = resolve_ties._tied_with_extremum(candidates, alphas, min(alphas))
-    if winner is not None and len(alpha_ties) > 1:
-        winner.set_partition_ties(alpha_ties)
+    if winner is not None and len(outcome.tied_set) > 1:
+        winner.set_partition_ties(outcome.tied_set)
     return winner
 
 
@@ -329,6 +350,7 @@ def _find_causal_link(
     *,
     alpha_measure: DistributionMeasure | None = None,
     partitioned_repertoire_scheme=None,
+    mechanism_partition_scheme=None,
 ):
     """Return the maximally irreducible cause or effect ratio for a
     mechanism.
@@ -355,6 +377,8 @@ def _find_causal_link(
         Resolved alpha measure callable. When ``None``,
         ``config.formalism.actual_causation.alpha_measure`` is resolved at the
         call boundary.
+    mechanism_partition_scheme : optional
+        Resolved scheme enumerating eligible partitions.
     partitioned_repertoire_scheme : optional
         Resolved partitioned-repertoire scheme callable. When ``None``,
         ``config.formalism.actual_causation.partitioned_repertoire_scheme`` is
@@ -367,7 +391,7 @@ def _find_causal_link(
         excluded, and negative scores are eligible when ``allow_neg`` is
         true. A null link is returned when no purview is eligible.
     """
-    purviews = transition.potential_purviews(direction, mechanism, purviews)
+    purviews = transition._potential_purviews(direction, mechanism, purviews)
 
     # Find the maximal RIA over the remaining purviews.
     if not purviews:
@@ -377,11 +401,12 @@ def _find_causal_link(
             mechanism,
             None,
             reasons=[NullResultReason.NO_PURVIEWS],
+            node_labels=transition.node_labels,
         )
         return CausalLink(max_ria)
 
     # Finds rias with maximum alpha
-    all_ria = [
+    all_ria = (
         _find_mip(
             transition,
             direction,
@@ -390,13 +415,17 @@ def _find_causal_link(
             allow_neg=allow_neg,
             alpha_measure=alpha_measure,
             partitioned_repertoire_scheme=partitioned_repertoire_scheme,
+            mechanism_partition_scheme=mechanism_partition_scheme,
         )
         for purview in purviews
-    ]
-    valid_ria = [
+    )
+    valid_ria = (
         ria for ria in all_ria if ria is not None and _keep_alpha(ria.alpha, allow_neg)
-    ]
-    if not valid_ria:
+    )
+    outcome = resolve_ties._resolve_ac_search(
+        valid_ria, resolve_ties.resolve_ac_causal_link_tie
+    )
+    if outcome is None:
         return CausalLink(
             _null_ac_ria(
                 transition.mechanism_state(direction),
@@ -404,10 +433,9 @@ def _find_causal_link(
                 mechanism,
                 None,
                 reasons=[NullResultReason.NO_POSITIVE_ALPHA],
+                node_labels=transition.node_labels,
             )
         )
-    context = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
-    outcome = resolve_ties.resolve_ac_causal_link_tie(valid_ria, context=context)
     winner = outcome.resolved
     assert winner is not None, "AC causal-link cascade returned no winner"
     extended_purview = tuple(r.purview for r in outcome.tied_set)
@@ -422,9 +450,8 @@ def _directed_account(
     purviews=None,
     allow_neg=False,
     *,
-    alpha_measure: DistributionMeasure | None = None,
-    partitioned_repertoire_scheme=None,
-    **kwargs,
+    algorithms: _Algorithms | None = None,
+    **options,
 ):
     """Return the set of all
     :class:`~pyphi.models.actual_causation.CausalLink` of the specified
@@ -435,62 +462,48 @@ def _directed_account(
     zero α are dropped from the returned
     :class:`~pyphi.models.DirectedAccount`.
 
-    Parameters
-    ----------
-    alpha_measure : DistributionMeasure, optional
-        Resolved alpha measure callable. When ``None``,
-        ``config.formalism.actual_causation.alpha_measure`` is resolved at the
-        call boundary.
-    partitioned_repertoire_scheme : optional
-        Resolved partitioned-repertoire scheme callable. When ``None``, the
-        active ``config.formalism.actual_causation.partitioned_repertoire_scheme``
-        is resolved at the call boundary.
-    **kwargs
-        ``parallel``, ``progress`` and the other options of
-        ``config.infrastructure.parallel_distinction_evaluation``, for the
-        evaluation of the mechanisms.
+    The formalism supplies the resolved algorithms separately from
+    the parallel execution options.
     """
     mechanism_indices = transition.mechanism_indices(direction)
     if mechanisms is None:
-        mechanisms = utils.powerset(mechanism_indices, nonempty=True)
-    else:
+        mechanisms = NonemptySubsets(mechanism_indices)
+    elif not isinstance(mechanisms, NonemptySubsets):
         available = set(mechanism_indices)
-        mechanisms = (m for m in mechanisms if available.issuperset(m))
+        mechanisms = tuple(
+            m for m in dict.fromkeys(mechanisms) if available.issuperset(m)
+        )
     parallel_kwargs = conf.parallel_kwargs(
-        dict(config.infrastructure.parallel_distinction_evaluation), **kwargs
+        dict(config.infrastructure.parallel_distinction_evaluation),
+        **options,
     )
-    indexed = map_reduce(
-        _indexed_causal_link,
-        list(enumerate(mechanisms)),
+    links = map_reduce(
+        _evaluate_causal_link,
+        mechanisms,
+        total=mechanisms.total if isinstance(mechanisms, NonemptySubsets) else None,
+        ordered=True,
         map_kwargs={
             "transition": transition,
             "direction": direction,
             "purviews": purviews,
             "allow_neg": allow_neg,
-            "alpha_measure": alpha_measure,
-            "partitioned_repertoire_scheme": partitioned_repertoire_scheme,
+            **(algorithms or {}),
         },
         desc="Evaluating causal links",
         **parallel_kwargs,
     )
-    links = [link for _, link in sorted(indexed, key=lambda pair: pair[0])]
-
     return DirectedAccount(link for link in links if _keep_alpha(link.alpha, allow_neg))
 
 
-def _indexed_causal_link(item, *, transition, direction, **kwargs):
-    """The causal link of one mechanism, with its position in the sweep."""
-    index, mechanism = item
-    return index, _find_causal_link(transition, direction, mechanism, **kwargs)
+def _evaluate_causal_link(mechanism, *, transition, direction, **kwargs):
+    """Evaluate one mechanism in a directed account sweep."""
+    return _find_causal_link(transition, direction, mechanism, **kwargs)
 
 
 def _account(
     transition,
     direction=Direction.BIDIRECTIONAL,
     allow_neg=False,
-    *,
-    alpha_measure: DistributionMeasure | None = None,
-    partitioned_repertoire_scheme=None,
     **kwargs,
 ):
     """Return the set of all causal links for a
@@ -511,43 +524,14 @@ def _account(
     allow_neg : bool
         If true, α is allowed to be negative. Otherwise, negative values of α
         are treated as if they were zero.
-    alpha_measure : DistributionMeasure, optional
-        Resolved alpha measure callable. When ``None``,
-        ``config.formalism.actual_causation.alpha_measure`` is resolved at the
-        call boundary.
-    partitioned_repertoire_scheme : optional
-        Resolved partitioned-repertoire scheme callable. When ``None``, the
-        active ``config.formalism.actual_causation.partitioned_repertoire_scheme``
-        is resolved at the call boundary.
     """
-    if direction != Direction.BIDIRECTIONAL:
-        return _directed_account(
-            transition,
-            direction,
-            allow_neg=allow_neg,
-            alpha_measure=alpha_measure,
-            partitioned_repertoire_scheme=partitioned_repertoire_scheme,
-            **kwargs,
-        )
 
-    return Account(
-        _directed_account(
-            transition,
-            Direction.CAUSE,
-            allow_neg=allow_neg,
-            alpha_measure=alpha_measure,
-            partitioned_repertoire_scheme=partitioned_repertoire_scheme,
-            **kwargs,
-        )
-        + _directed_account(
-            transition,
-            Direction.EFFECT,
-            allow_neg=allow_neg,
-            alpha_measure=alpha_measure,
-            partitioned_repertoire_scheme=partitioned_repertoire_scheme,
-            **kwargs,
-        )
-    )
+    def directed(d):
+        return _directed_account(transition, d, allow_neg=allow_neg, **kwargs)
+
+    if direction != Direction.BIDIRECTIONAL:
+        return directed(direction)
+    return Account(chain(directed(Direction.CAUSE), directed(Direction.EFFECT)))
 
 
 def _evaluate_partition(
@@ -555,9 +539,7 @@ def _evaluate_partition(
     transition,
     unpartitioned_account,
     direction=Direction.BIDIRECTIONAL,
-    *,
-    alpha_measure: DistributionMeasure,
-    partitioned_repertoire_scheme,
+    algorithms: _Algorithms | None = None,
 ):
     """Find the system irreducibility analysis for a given partition.
 
@@ -569,8 +551,7 @@ def _evaluate_partition(
     partitioned_account = _account(
         partitioned_transition,
         direction,
-        alpha_measure=alpha_measure,
-        partitioned_repertoire_scheme=partitioned_repertoire_scheme,
+        algorithms=algorithms,
         parallel=False,
         progress=False,
     )
@@ -594,39 +575,59 @@ def _evaluate_partition(
     )
 
 
-def _get_partitions(transition, direction):
-    """A list of possible partitions of a transition."""
-    n = transition.substrate.size
+def _get_partitions(transition, direction, mechanism_partition_scheme=None):
+    """Yield each severance pattern once, including across the two directions."""
+    directions = (
+        Direction.both() if direction is Direction.BIDIRECTIONAL else (direction,)
+    )
+    scheme = _resolve_mechanism_scheme(mechanism_partition_scheme)
+    candidates = (
+        DirectedJointPartition(d, inner, transition.node_labels)
+        for d in directions
+        for inner in scheme(
+            transition.mechanism_indices(d),
+            transition.purview_indices(d),
+            transition.node_labels,
+        )
+    )
+    # The built-in generator already guarantees unique edge cuts within
+    # one direction. Only the union and custom schemes need a seen set.
+    if len(directions) == 1 and scheme is all_joint_partitions:
+        yield from candidates
+        return
+    # Store one bit per possible edge in this transition. Retaining the
+    # edge tuples of every cut can dwarf the accounts being compared.
+    width = len(transition.effect_indices)
+    row = {u: i * width for i, u in enumerate(transition.cause_indices)}
+    column = {u: i for i, u in enumerate(transition.effect_indices)}
+    yielded: set[int] = set()
+    for partition in candidates:
+        mask = sum(1 << (row[i] + column[j]) for i, j in partition.removed_edges())
+        if mask not in yielded:
+            yielded.add(mask)
+            yield partition
 
-    if direction is Direction.BIDIRECTIONAL:
-        yielded = set()
-        for partition in chain(
-            _get_partitions(transition, Direction.CAUSE),
-            _get_partitions(transition, Direction.EFFECT),
-        ):
-            cm = utils.np_hashable(partition.cut_matrix(n))
-            if cm not in yielded:
-                yielded.add(cm)
-                yield partition
 
-    else:
-        mechanism = transition.mechanism_indices(direction)
-        purview = transition.purview_indices(direction)
-        for inner_partition in _ac_mechanism_partitions(
-            mechanism, purview, transition.node_labels
-        ):
-            yield DirectedJointPartition(
-                direction, inner_partition, transition.node_labels
-            )
+def _partition_analyses(cuts, map_kwargs, options):
+    """Bound the number of full accounts retained by the eager map backend."""
+    # Each batch must still be large enough to trigger parallel dispatch.
+    size = max(64, options["sequential_threshold"]) if options["parallel"] else 64
+    for batch in batched(cuts, size, strict=False):
+        yield from map_reduce(
+            _evaluate_partition,
+            batch,
+            map_kwargs=map_kwargs,
+            ordered=True,
+            **options,
+        )
 
 
 def _sia(
     transition,
     direction=Direction.BIDIRECTIONAL,
     *,
-    alpha_measure=None,
-    partitioned_repertoire_scheme=None,
-    **kwargs,
+    algorithms: _Algorithms | None = None,
+    **options,
 ):
     """Return the minimal information partition of a transition in a specific
     direction.
@@ -649,7 +650,6 @@ def _sia(
         calculations. The top level contains the basic irreducibility
         information for the given system.
     """
-    validate.direction(direction, allow_bi=True)
     log.info("Calculating big-alpha for %s...", transition)
 
     if not transition:
@@ -669,8 +669,7 @@ def _sia(
     unpartitioned_account = _account(
         transition,
         direction,
-        alpha_measure=alpha_measure,
-        partitioned_repertoire_scheme=partitioned_repertoire_scheme,
+        algorithms=algorithms,
         parallel=False,
         progress=False,
     )
@@ -684,39 +683,40 @@ def _sia(
             reasons=[NullResultReason.EMPTY_CAUSE_EFFECT_STRUCTURE],
         )
 
-    cuts = _get_partitions(transition, direction)
-
-    parallel_kwargs = conf.parallel_kwargs(
-        dict(config.infrastructure.parallel_partition_evaluation), **kwargs
+    cuts = _get_partitions(
+        transition, direction, (algorithms or {}).get("mechanism_partition_scheme")
     )
-    candidates = map_reduce(
-        _evaluate_partition,
+    options = conf.parallel_kwargs(
+        dict(config.infrastructure.parallel_partition_evaluation),
+        **options,
+    )
+    # Zero is a possible minimum, not a certificate of a unique MIP.
+    show_progress = options["progress"]
+    options["progress"] = False
+    candidates = _partition_analyses(
         cuts,
-        map_kwargs={
+        {
             "transition": transition,
             "direction": direction,
             "unpartitioned_account": unpartitioned_account,
-            "alpha_measure": alpha_measure,
-            "partitioned_repertoire_scheme": partitioned_repertoire_scheme,
+            "algorithms": algorithms,
         },
-        shortcircuit_func=utils.is_falsy,
-        **parallel_kwargs,
+        options,
     )
-    if not candidates:
+    if show_progress:
+        candidates = iter(tqdm(candidates, desc="Evaluating transition partitions"))
+    outcome = resolve_ties._resolve_ac_search(
+        candidates, resolve_ties.resolve_ac_sia_tie
+    )
+    if outcome is None:
         log.info("No partitions to evaluate; returning null AC SIA.")
         return _null_ac_sia(
             transition, direction, reasons=[NullResultReason.NO_VALID_PARTITIONS]
         )
-    context = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
-    outcome = resolve_ties.resolve_ac_sia_tie(candidates, context=context)
     result = outcome.resolved
     assert result is not None, "AC SIA cascade returned no winner"
-    # Record only the α-cluster around the winning minimum; the cascade's
-    # tied_set carries every candidate entering the resolving level.
-    alphas = [c.alpha for c in candidates]
-    alpha_ties = resolve_ties._tied_with_extremum(candidates, alphas, min(alphas))
-    if len(alpha_ties) > 1:
-        result.set_ties(alpha_ties)
+    if len(outcome.tied_set) > 1:
+        result.set_ties(outcome.tied_set)
     log.info("Finished calculating big-ac-phi data for %s.", transition)
     log.debug("RESULT: \n%s", result)
     return result
