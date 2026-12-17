@@ -407,15 +407,19 @@ def congruent_distinction_readings[V: _CongruentMice](
     which selects the readings that maximize the structure integrated
     information Φ, per S1's principle of maximal existence.
     """
-    candidates: list[V] = []
-    seen: set[int] = set()
-    for group in (state_ties or (), purview_ties or ()):
-        for mice in group:
-            for reading in getattr(mice, "state_ties", None) or (mice,):
-                if id(reading) not in seen:
-                    seen.add(id(reading))
-                    candidates.append(reading)
-    return [m for m in candidates if m.is_congruent(system_state_spec)]
+    # The supplied state ties already enumerate one purview. Expanding
+    # each of them again would create a quadratic number of MICE wrappers.
+    peers = (
+        reading
+        for mice in purview_ties or ()
+        for reading in getattr(mice, "state_ties", None) or (mice,)
+    )
+    candidates: dict[int, V] = {}
+    for reading in chain(state_ties or (), peers):
+        # Separate wrappers can refer to the same underlying analysis.
+        # Keep the first representative, including its selection margins.
+        candidates.setdefault(id(getattr(reading, "ria", reading)), reading)
+    return [m for m in candidates.values() if m.is_congruent(system_state_spec)]
 
 
 class _AcAnalysis(Protocol):

@@ -14,6 +14,8 @@ from dataclasses import dataclass
 
 import pytest
 
+from pyphi import Substrate
+from pyphi import System
 from pyphi.resolve_ties import CascadeLevel
 from pyphi.resolve_ties import NotAComplex
 from pyphi.resolve_ties import ResolutionContext
@@ -21,6 +23,7 @@ from pyphi.resolve_ties import cascade
 from pyphi.resolve_ties import congruent_distinction_readings
 from pyphi.resolve_ties import resolve_complex_tie
 from pyphi.resolve_ties import resolve_state_tie
+from test.conftest import IIT_4_CONFIG
 
 # ----- Postulate ordering -----
 
@@ -444,14 +447,7 @@ def test_resolve_complex_tie_single_candidate_resolves():
     assert outcome.resolved is candidates[0]
 
 
-# ----- Distinction-state cascade (per-direction; S1) -----
-#
-# Per Albantakis et al. 2023 S1 Text: when MICEs tie at maximum φ_d
-# within a single purview (state ties), the canonical winner is the
-# state congruent with the system's specified cause-effect state. When
-# MICEs tie across different purviews, the canonical winner is the one
-# supporting the most relations (heuristic default: the largest purview
-# among congruent candidates).
+# ----- Congruent readings for joint Composition -----
 
 
 @dataclass(frozen=True)
@@ -462,9 +458,48 @@ class FakeMice:
     state: tuple[int, ...]
     purview: tuple[int, ...]
     congruent_states: frozenset[tuple[int, ...]]
+    state_ties: tuple[FakeMice, ...] = ()
 
     def is_congruent(self, other: FakeMice) -> bool:
         return other.state in self.congruent_states
+
+
+def test_duplicate_states_do_not_count_as_alternative_readings():
+    """The two-unit parity system has one congruent reading of its whole."""
+    with IIT_4_CONFIG:
+        system = System(Substrate([[0, 0], [1, 1], [1, 1], [0, 0]]), (0, 0))
+        ces = system.ces()
+
+    (distinction,) = ces.distinctions
+    assert distinction.mechanism == (0, 1)
+    assert ces.distinctions.resolution_method == "unique"
+    assert ces.big_phi == 2.0
+
+
+def test_congruent_readings_visit_each_tied_state_once(monkeypatch):
+    """Even parity has eight tied causes, one congruent with the given state."""
+    table = [[x.bit_count() % 2] * 4 for x in range(16)]
+    with IIT_4_CONFIG:
+        cause = System(Substrate(table), (0,) * 4).mic((0,))
+
+    # A tied state can itself become the representative after Composition.
+    # Its peers and the original purview can wrap the same RIA separately.
+    states = cause.state_ties[-1].state_ties
+    assert len(states) == 8
+    expected = states[-1]
+    expanded = []
+    original = type(cause).state_ties
+
+    def track(reading):
+        expanded.append(reading)
+        return original.__get__(reading)
+
+    monkeypatch.setattr(type(cause), "state_ties", property(track))
+    readings = congruent_distinction_readings(
+        states, cause.purview_ties, expected.specified_state
+    )
+    assert len(readings) == 1 and readings[0] is expected
+    assert len(expanded) <= len(cause.purview_ties)
 
 
 def test_congruent_readings_filters_state_ties():
@@ -514,9 +549,16 @@ def test_congruent_readings_unions_purview_ties_and_their_state_ties():
         purview=(0, 1, 2),
         congruent_states=frozenset({(1, 1)}),
     )
+    peer = FakeMice(
+        label="peer",
+        state=(0, 0, 0),
+        purview=large.purview,
+        congruent_states=frozenset(),
+        state_ties=(large,),
+    )
     readings = congruent_distinction_readings(
         state_ties=[small],
-        purview_ties=[small, incongruent, large],
+        purview_ties=[small, incongruent, peer],
         system_state_spec=system_state,
     )
     assert readings == [small, large]
