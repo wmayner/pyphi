@@ -182,8 +182,8 @@ def _compute_distinctions(
     purview_scope: Any = None
     total = None
     if scope is not None:
-        from pyphi.campaign.scope import enumerate_scoped_mechanisms
-        from pyphi.campaign.scope import resolve_scope
+        from pyphi.scope import enumerate_scoped_mechanisms
+        from pyphi.scope import resolve_scope
 
         scope = resolve_scope(scope, system.node_labels)
         if any(
@@ -280,7 +280,7 @@ def ces(
     define relations between distinctions).
 
     Pass ``sia=`` or ``distinctions=`` to reuse pre-computed values, or
-    ``scope=`` (a :class:`~pyphi.campaign.scope.CESScope`) to compute a scoped
+    ``scope=`` (a :class:`~pyphi.scope.CESScope`) to compute a scoped
     subset of mechanisms and purviews.
     """
     import time
@@ -294,7 +294,7 @@ def ces(
 
     resolved_scope: Any = None
     if scope is not None:
-        from pyphi.campaign.scope import _normalize_scope
+        from pyphi.scope import _normalize_scope
 
         resolved_scope = _normalize_scope(scope, system.node_labels)
         if distinctions is not None:

@@ -283,7 +283,7 @@ def _validate_scope(scope: Any, compute: Any) -> None:
     """Validate ``scope`` against normalized ``compute``."""
     if scope is None:
         return
-    from pyphi.campaign.scope import CESScope
+    from pyphi.scope import CESScope
 
     if not isinstance(scope, CESScope):
         raise TypeError(f"scope must be a CESScope or None; got {type(scope).__name__}")
@@ -376,7 +376,7 @@ def analyze(
     scope : CESScope or None, optional
         Restrict which mechanisms and purviews are evaluated for ``compute``
         in ``(None, "full", "ces", "distinctions")`` (see
-        :class:`~pyphi.campaign.scope.CESScope`). Incompatible with
+        :class:`~pyphi.scope.CESScope`). Incompatible with
         ``grains``, ``compute="sia"``, or a callable ``compute``. Check
         :attr:`~pyphi.models.ces.CauseEffectStructure.big_phi_is_lower_bound`
         to test whether a scoped structure certifies a lower bound on full Φ
@@ -425,7 +425,7 @@ def analyze(
         ``scope``; or if ``scope`` is combined with ``compute="sia"`` or a
         callable ``compute``.
     TypeError
-        If ``scope`` is neither ``None`` nor a :class:`~pyphi.campaign.scope.CESScope`.
+        If ``scope`` is neither ``None`` nor a :class:`~pyphi.scope.CESScope`.
     """
     from pyphi.conf import config
     from pyphi.conf._helpers import parallel_overrides

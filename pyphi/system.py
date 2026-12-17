@@ -1650,7 +1650,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             Use ``scope=`` directly for a calculation that can certify one.
         scope : CESScope, optional
             Restrict which mechanisms and purviews are evaluated (see
-            :class:`~pyphi.campaign.scope.CESScope`). Cannot be combined with
+            :class:`~pyphi.scope.CESScope`). Cannot be combined with
             precomputed ``distinctions``.
         parallel : bool or None, optional
             Run the computation in parallel; ``None`` follows the
@@ -1726,7 +1726,7 @@ class System(Displayable, ToPandasMixin, Serializable):
     def _normalize_scope(self, scope: Any) -> Any:
         if scope is None:
             return None
-        from pyphi.campaign.scope import _normalize_scope
+        from pyphi.scope import _normalize_scope
 
         return _normalize_scope(scope, self.node_labels)
 
@@ -1758,7 +1758,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             :func:`~pyphi.formalism.iit4.congruent_distinctions`).
         scope : CESScope, optional
             Restrict which mechanisms and purviews are evaluated (see
-            :class:`~pyphi.campaign.scope.CESScope`).
+            :class:`~pyphi.scope.CESScope`).
         parallel : bool or None, optional
             Evaluate distinctions in parallel; ``None`` follows the
             configuration.

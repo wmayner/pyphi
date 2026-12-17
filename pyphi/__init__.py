@@ -42,7 +42,7 @@ complexes of a substrate in a state. :func:`~pyphi.sweep` runs one
 computation over many states or subsets, and
 :func:`~pyphi.analyze_trajectory` deduplicates states along a time series.
 :func:`~pyphi.cost.estimate_analysis` counts the work of an analysis before
-it runs. :class:`~pyphi.campaign.scope.CESScope` restricts distinctions to a
+it runs. :class:`~pyphi.scope.CESScope` restricts distinctions to a
 tractable subset on large sparse systems, and
 :class:`~pyphi.core.tpm.factored.FactoredTPM` stores sparse and multi-valued
 TPMs over per-unit parents. :func:`~pyphi.landscape.landscape_section`,
@@ -120,8 +120,6 @@ if TYPE_CHECKING:
     from .analysis import TrajectoryAnalysis as TrajectoryAnalysis
     from .analysis import analyze as analyze
     from .analysis import analyze_trajectory as analyze_trajectory
-    from .campaign.scope import AxisScope as AxisScope
-    from .campaign.scope import CESScope as CESScope
     from .core.tpm import FactoredTPM as FactoredTPM
     from .core.tpm import JointTPM as JointTPM
     from .cost import AnalysisEstimate as AnalysisEstimate
@@ -138,6 +136,8 @@ if TYPE_CHECKING:
     from .optimization import OptimizationResult as OptimizationResult
     from .optimization import optimize as optimize
     from .optimization import weight_axes as weight_axes
+    from .scope import AxisScope as AxisScope
+    from .scope import CESScope as CESScope
     from .serialize import load
     from .serialize import save
     from .substrate import Substrate
@@ -153,8 +153,8 @@ _EXPORT_MODULES = {
     "TrajectoryAnalysis": ".analysis",
     "analyze": ".analysis",
     "analyze_trajectory": ".analysis",
-    "AxisScope": ".campaign.scope",
-    "CESScope": ".campaign.scope",
+    "AxisScope": ".scope",
+    "CESScope": ".scope",
     "FactoredTPM": ".core.tpm",
     "JointTPM": ".core.tpm",
     "AnalysisEstimate": ".cost",
@@ -319,6 +319,7 @@ __all__ += [
     "provenance",
     "relations",
     "resolve_ties",
+    "scope",
     "serialize",
     "substrate",
     "substrate_generator",
