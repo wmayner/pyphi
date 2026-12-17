@@ -260,7 +260,11 @@ class TestSweepResultRoundTrip:
             )
         restored = serialize.loads(serialize.dumps(original))
         assert list(restored.results) == [value, None]
-        assert original.df["value"].iloc[1] is None
+        # Object columns use None. Pandas 3 infers a string dtype with NaN.
+        column = original.df["value"]
+        assert column.isna().tolist() == [False, True]
+        if column.dtype == object:
+            assert column.iloc[1] is None
         pd.testing.assert_frame_equal(original.df, restored.df)
 
     @pytest.mark.parametrize(
