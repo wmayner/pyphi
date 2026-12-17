@@ -1,179 +1,311 @@
-# Run a sweep as an HTCondor campaign
+# Run distributed campaigns (local, HTCondor/CHTC, Slurm, Dask)
 
-A **campaign** turns a sweep into a directory of self-contained batch jobs
-for an HTCondor pool. Every task is a serialized file, every result is a
-file, and no live connection between machines is ever needed: a task is done
-exactly when its output file exists and loads, so status, collection, and
-resubmission are computed purely from the campaign directory. The lifecycle
-is prepare → submit → monitor → collect:
+A **campaign** turns a sweep, a sharded cause-effect analysis, or an arbitrary
+Python `map` into a self-contained, checkpointed directory of serialized tasks
+and atomic per-task outputs. Every task is a file and every completed result is
+a file, so progress is resumable across crashes, preemptions, laptops, and
+clusters — and the exact same campaign directory can run on any backend:
 
-1. `pyphi.campaign.prepare(...)` writes the campaign directory on your
-   machine.
-2. You copy it to the cluster access point and run `condor_submit pyphi.sub`.
-3. `pyphi.campaign.status(...)` reports progress and refreshes the
-   resubmission list; failed or missing tasks are resubmitted by running
-   `condor_submit pyphi.sub` again.
-4. `pyphi.campaign.collect(...)` reassembles the outputs into the exact
-   {class}`~pyphi.SweepResult` a local {func}`~pyphi.sweep`
-   would have returned.
+- **Local** ({class}`~pyphi.campaign.LocalBackend`) — process pool, thread pool,
+  or sequential execution out of the box with zero cluster setup.
+- **HTCondor / CHTC** ({class}`~pyphi.campaign.HTCondorBackend`) — generates
+  `pyphi.sub`, portable `run_task.sh`, and per-task `remaining.txt` for
+  containerized HTC pools.
+- **Slurm** ({class}`~pyphi.campaign.SlurmBackend`) — generates a `pyphi.sbatch`
+  job-array script for HPC clusters (native Python or Apptainer container).
+- **Dask Distributed** ({class}`~pyphi.campaign.DaskBackend`) — scatters shared
+  inputs once across an active Dask cluster and checkpoints outputs atomically
+  on the coordinator without needing a shared filesystem.
 
-This guide covers the campaign workflow; cluster-specific setup — accounts,
-choosing the HTC system, and building the `pyphi.sif` container image — is
-in {doc}`chtc`.
+The lifecycle is **plan → write → execute (run / stage / submit) → monitor /
+sync → collect**:
 
-## Prepare the campaign
+1. Build a dry-run {class}`~pyphi.campaign.CampaignPlan` with
+   `Campaign.sweep(...)`, `Campaign.ces(...)`, or `Campaign.map(...)` and
+   inspect task counts, memory classes, and estimated CPU time before writing
+   anything to disk.
+2. Materialize the directory with `plan.write(directory, backend=...)` (or use
+   the one-step convenience wrappers `campaign.prepare`, `campaign.prepare_ces`,
+   and `campaign.prepare_map`).
+3. Execute locally (`camp.run()`), on Dask (`camp.run(DaskBackend(client))`),
+   or stage/submit for a batch cluster (`camp.stage(HTCondorBackend(...))`,
+   `camp.submit(...)`, or `condor_submit pyphi.sub` / `sbatch pyphi.sbatch`).
+4. Inspect progress read-only with `camp.status()`, promote completed cluster
+   transfers and refresh `remaining.txt` with `camp.sync()`, inspect failures
+   with `camp.errors()`, and derive hardware calibration with `camp.metrics()`
+   and `camp.calibrate()`.
+5. Reassemble results in a single pass with `camp.collect()` (always a
+   {class}`~pyphi.SweepResult` for sweep/CES campaigns, or `list` for `map`
+   campaigns) or unwrap a single-cell result with `camp.collect_one()`.
 
-`prepare` takes the same axes as {func}`~pyphi.sweep` — substrates,
-states, subsets, and the computation — plus packing controls,
-and writes a self-contained directory:
+Cluster-specific CHTC setup — accounts, choosing the HTC system, and building
+the `pyphi.sif` container image — is in {doc}`chtc`.
+
+## Plan and materialize a sweep campaign
+
+`Campaign.sweep` mirrors {func}`~pyphi.sweep` — supporting `substrates`,
+`states`, `subsets`, `formalisms`, `compute`, `scope`, `congruent`, and
+`on_unreachable` — and returns an immutable dry-run
+{class}`~pyphi.campaign.CampaignPlan`:
 
 ```python
 import pyphi
-from pyphi import campaign, examples
+from pyphi import examples
+from pyphi.campaign import Campaign, HTCondorBackend
 
-status = campaign.prepare(
+plan = Campaign.sweep(
     {
         "grid": examples.iit3_2014_fig4_substrate(),
         "basic": examples.basic_substrate(),
     },
     states="all",
     compute="sia",
-    directory="my-campaign",
     units_per_job=1e6,
 )
-print(status)
+print(plan)                  # dry-run summary: n_tasks, total_units, memory classes
+print(plan.memory_summary())
+
+# Materialize a scheduler-agnostic directory (runnable locally or on any backend):
+camp = plan.write("my-campaign")
+
+# Or stage directly for CHTC / HTCondor:
+camp = plan.write(
+    "my-chtc-campaign",
+    backend=HTCondorBackend(
+        container_image="pyphi.sif",
+        retry_request_memory="16GB",
+        batch_name="grid-sweep",
+    ),
+)
 ```
 
-The returned {class}`~pyphi.campaign.CampaignStatus` summarizes the plan:
-how many cells, how many tasks, and the total estimated work. The directory
-contains everything a job needs:
+For quick one-step preparation, `pyphi.campaign.prepare(...)` plans, writes,
+and stages HTCondor files by default (pass `backend=None` for a pure
+scheduler-agnostic directory, or pass `SlurmBackend(...)` / `HTCondorBackend(...)`):
+
+```python
+from pyphi import campaign
+
+camp = campaign.prepare(
+    examples.basic_substrate(),
+    states="all",
+    compute="sia",
+    directory="my-campaign",
+    jobs=4,
+)
+```
+
+Every campaign directory has a clean, self-contained layout:
 
 ```
 my-campaign/
-  manifest.json     axes, per-cell estimates, packing
-  substrates/       each substrate serialized once
-  tasks/            one task file per condor job
-  outputs/          filled in by the jobs
-  logs/             condor stdout/err/log
-  remaining.txt     task id, memory rows not yet done
-  run_task.sh       the wrapper each job executes
-  pyphi.sub         the generated submit file
+  manifest.json       typed, versioned manifest (axes, estimates, task digests)
+  substrates/         each substrate serialized once
+  tasks/              one task-NNNN.json.gz per job
+  outputs/            canonical task outputs (+ outputs/.locks/ and incoming/)
+  logs/               scheduler logs (campaign.log, per-attempt stdout/stderr)
+  remaining.txt       task_id, memory, input_files for batch schedulers
+  run_task.sh         POSIX worker wrapper (HTCondor)
+  pyphi.sub           generated HTCondor submit file (when staged for HTCondor)
+  pyphi.sbatch        generated Slurm array script (when staged for Slurm)
 ```
 
-`prepare` never overwrites an existing directory; each campaign gets a fresh
+`write()` never overwrites an existing directory; each campaign gets a fresh
 one.
 
-## Submit
+## General distributed Python workflows (`Campaign.map`)
 
-Copy the campaign directory to the cluster access point (for example with
-`scp -r`), make sure the `pyphi.sif` container image is present (see the
-container section of {doc}`chtc`; the image path can be customized with
-`prepare(..., container_image=...)`), and submit from inside the directory:
-
-```console
-$ condor_submit pyphi.sub
-```
-
-The submit file queues one job per `task id, memory` row in `remaining.txt`,
-requesting each task's own memory. Each job runs
-`run_task.sh` inside the container, which executes the task file and writes
-its output document; condor transfers the output back into `outputs/`.
-
-## Monitor and resubmit
-
-From any machine that has the campaign directory (the access point, or your
-laptop after copying `outputs/` back):
+Beyond PyPhi sweeps, `Campaign.map` orchestrates arbitrary checkpointed Python
+work over the same store, integrity digests, retries, and backends:
 
 ```python
-status = campaign.status("my-campaign")
-print(status)
+from pyphi.campaign import Campaign, HTCondorBackend
+from my_analysis import score_perturbation
+
+plan = Campaign.map(
+    score_perturbation,
+    items=perturbations,
+    shared={"baseline_substrate": substrate, "threshold": 0.1},
+    weights=estimated_costs,
+    jobs=64,
+)
+camp = plan.write(
+    "perturbation-scan",
+    backend=HTCondorBackend(
+        container_image="pyphi.sif",
+        code_files=["my_analysis.py"],   # staged under code/ and added to PYTHONPATH
+    ),
+)
 ```
 
-A task is **done** when its output file exists, loads, and every cell in it
-succeeded or was skipped; **failed** when the output records an error;
-**pending** when there is no output yet. `status` rewrites `remaining.txt`
-with the failed and pending rows (memory column included), so resubmission is
-simply:
+- `fn` must be an importable module-level callable (`module:qualname`); local
+  helper modules or packages can be shipped automatically with `code_files=...`
+  on `HTCondorBackend` and `SlurmBackend` (PyPhi warns at stage time if a
+  non-installed local module is referenced without `code_files`).
+- Items, `shared` keyword arguments, and return values support PyPhi objects,
+  scalars (including `NaN`/`inf` and `bytes`), NumPy arrays, pandas DataFrames,
+  and arbitrarily nested tuples, lists, and dicts.
+- `camp.collect()` returns a `list` aligned 1:1 with the original `items`.
 
-```console
-$ condor_submit pyphi.sub
-```
+## Execute locally, on Dask, on HTCondor, or on Slurm
 
-A re-run task preserves its previous output under an `attempt-N` name, so no
-attempt's record is lost.
-
-## Collect
+Because the directory layout is scheduler-agnostic, you can test locally, run
+the bulk on a cluster, and finish stragglers on your laptop against the exact
+same directory:
 
 ```python
-result = campaign.collect("my-campaign", partial=False)
-result.df
+from pyphi.campaign import Campaign, DaskBackend, HTCondorBackend, LocalBackend, SlurmBackend
+
+camp = Campaign.open("my-campaign")
+
+# 1. Local multi-process execution (respects cgroup/slot CPU limits and pins BLAS threads):
+camp.run(LocalBackend(workers=4))              # or simply camp.run(workers=4)
+camp.run(task_ids=[3, 7], mode="sequential")   # run specific tasks
+
+# 2. Dask Distributed (scatters substrates/shared once; no shared filesystem needed):
+camp.run(DaskBackend(client))
+
+# 3. HTCondor / CHTC:
+camp.stage(HTCondorBackend(
+    container_image="pyphi.sif",
+    auto_memory_retry=True,
+    extra_submit={"+LongJob": "true"},
+))
+# Then copy to access point and run `condor_submit pyphi.sub`, or on the access point:
+# camp.submit(HTCondorBackend(...))
+
+# 4. Slurm job array:
+camp.stage(SlurmBackend(
+    partition="shared",
+    time="04:00:00",
+    code_files=["my_analysis.py"],
+))
+# Then run `sbatch pyphi.sbatch`, or on the login node:
+# camp.submit(SlurmBackend(...))
 ```
 
-`collect` restores cells to their preparation order and rebuilds the
-identical `SweepResult` a local sweep over the same axes would produce —
-same DataFrame, same raw result objects, same skip list. With missing or
-failed tasks it raises with a per-task summary; pass `partial=True` to get
-the completed subset (with a warning).
+On HTCondor, `remaining.txt` carries three columns (`task_id, memory,
+input_files`), so each execute node transfers only the task file and the
+specific substrate(s) that task reads rather than the whole `substrates/`
+directory. All jobs write events to one shared `logs/campaign.log` and write
+attempt-stamped stdout/stderr files (`logs/task-NNNN.$(ClusterId).$(ProcId).out`)
+so retries never overwrite earlier logs.
 
-## Running tasks without condor
+## Monitor, sync, inspect errors, and calibrate
 
-The runner is plain Python, so tasks can be executed anywhere — useful for
-testing a campaign locally before shipping it, or for finishing a few
-stragglers on your own machine:
+Status inspection is **strictly read-only**: `camp.status()` (and
+`campaign.status(dir)`) never creates locks, moves files, or rewrites
+`remaining.txt`. Unsynced Condor transfers sitting in `outputs/incoming/` are
+reported in `status.incoming`.
+
+To atomically promote completed incoming transfers into `outputs/` and refresh
+`remaining.txt` for resubmission, call `camp.sync()` (also performed
+automatically by `camp.collect()`, `camp.run()`, and `backend.stage()`):
+
+```python
+st = camp.status()      # read-only snapshot (done, failed, pending, incoming)
+st = camp.sync()        # promote outputs/incoming/ and rewrite remaining.txt
+
+# Inspect failures with structured tracebacks:
+for err in camp.errors():
+    print(err.task_id, err.summary_line)
+
+# Inspect per-task runtime/memory/cache metrics and re-calibrate SECONDS_PER_UNIT:
+df = camp.metrics()
+cal = camp.calibrate()
+print(cal)
+next_budget = cal.units_for_runtime(3600)  # tuned to 1 hour on this hardware
+```
+
+A task is **done** when its output file exists, loads, validates against the
+manifest's content and config digests, and every entry succeeded or was
+skipped; **failed** when an entry recorded an error (including worker setup
+errors); **pending** when no canonical output exists yet. Re-running a task
+preserves every previous attempt under an `attempt-N` name, and a failed retry
+never overwrites an existing canonical success.
+
+## Command-line interface (`pyphi-campaign`)
+
+All lifecycle operations are available from the shell via `pyphi-campaign` (or
+`python -m pyphi.campaign`):
 
 ```console
-$ python -m pyphi.campaign run my-campaign/tasks/task-0000.json.gz \
+$ pyphi-campaign status my-campaign
+$ pyphi-campaign sync my-campaign
+$ pyphi-campaign errors my-campaign --full
+$ pyphi-campaign metrics my-campaign --csv > metrics.csv
+$ pyphi-campaign calibrate my-campaign
+$ pyphi-campaign run-remaining my-campaign --workers 4
+$ pyphi-campaign stage my-campaign --backend slurm --partition shared --time 04:00:00
+$ pyphi-campaign collect my-campaign --output results.json.gz
+```
+
+Single-task execution (used by HTCondor/Slurm worker scripts) runs via:
+
+```console
+$ pyphi-campaign run my-campaign/tasks/task-0000.json.gz \
     --substrates my-campaign/substrates --outputs my-campaign/outputs
 ```
 
-The exit code is nonzero when any cell errored; the output document is
-written either way, with a per-cell outcome (`ok`, `skipped`, or `error`
-with the full traceback).
+## Collect results
+
+```python
+result = camp.collect(partial=False)
+```
+
+`collect()` validates and loads every task output in a single pass and always
+returns a consistent type:
+
+- {class}`~pyphi.SweepResult` for `sweep` and `ces` campaigns (including
+  single-cell campaigns — identical DataFrame, raw results, and skip list as
+  `pyphi.sweep`).
+- `list` (in original item order) for `map` campaigns.
+
+For single-cell or single-item campaigns, call `camp.collect_one()` (or
+`campaign.collect_one(dir)`) to unwrap the sole result directly (raises
+`ValueError` if the campaign has more than one cell/item). Pass `partial=True`
+to collect completed tasks with a warning when some tasks are still pending or
+failed.
 
 ## Packing and admission control
 
-Each cell is weighted by {func}`~pyphi.cost.estimate_analysis` counts. A work unit is one mechanism partition; a purview
-evaluation counts for twelve, its measured cost relative to a partition
-({data}`~pyphi.cost.PURVIEW_EVALUATION_UNITS`). Weighting the two axes this
-way means a unit is the same amount of work whatever mix produces it, so
-units both balance tasks and, through
-{data}`~pyphi.cost.SECONDS_PER_UNIT`, estimate CPU time.
+Each cell is weighted by {func}`~pyphi.cost.estimate_analysis` counts (including
+solver-aware system partition units for DP and `UPPER_BOUND` searches). A work
+unit is one mechanism partition; a purview evaluation counts for 100
+({data}`~pyphi.cost.PURVIEW_EVALUATION_UNITS`). Weighting the two axes this way
+means a unit represents the same amount of work across workloads, so units both
+balance tasks and — via {data}`~pyphi.cost.SECONDS_PER_UNIT` — estimate CPU
+time.
 
-- Default: one cell per condor job (the canonical high-throughput shape).
-- `jobs=K`: pack the cells into exactly K cost-balanced tasks.
-- `units_per_job=X`: target X work units per task; the task count is
-  `ceil(total / X)`.
+- Default: one cell per task (high-throughput shape).
+- `jobs=K`: pack items/cells into exactly `K` cost-balanced tasks.
+- `units_per_job=X`: target `X` work units per task (`ceil(total / X)` tasks).
 
-To budget by runtime instead of by work, convert the deadline:
+To budget by runtime instead of abstract units:
 
 ```python
 from pyphi.cost import units_for_runtime
 
-campaign.prepare_ces(..., units_per_job=units_for_runtime(3600))  # ~1 h per shard
+plan = Campaign.ces(..., units_per_job=units_for_runtime(3600))  # ~1 h per shard
 ```
 
-`SECONDS_PER_UNIT` is calibrated on reference hardware, so treat it as an
-order-of-magnitude figure until you have measured your own. Every task
-output records its wall and CPU seconds alongside the units it was packed
-against (`CampaignTaskOutput.metrics`), which is enough to re-derive the
-constant from a campaign of your own and re-plan against it.
+After a pilot run, call `camp.calibrate().units_for_runtime(3600)` to refine
+the budget for your actual cluster hardware.
 
-If any single cell's estimate exceeds `infeasible_threshold` (default 10⁹),
-`prepare` warns loudly naming the cell — such a cell likely cannot finish
-within CHTC's 72-hour slot and needs narrower axes or a dedicated fat-node
-run ({doc}`chtc`). Pass `strict=True` to make the warning an error. Every
-per-cell estimate and packing decision is recorded in `manifest.json`.
+If any cell or shard exceeds `infeasible_threshold` (default $10^9$), planning
+emits a warning naming it (or raises `ValueError` with `strict=True`).
 
 ## Declare the feasible surface (scope)
 
-For large systems a **scope** declares which mechanisms and purviews to
-compute. Restricting the purviews can change the winning distinction.
-Even when all purviews are allowed, adding mechanisms can change the choice
-among tied readings. Check the scope report before claiming a bound. The same
-{class}`~pyphi.campaign.scope.CESScope` also runs directly in-process via
+For large systems a **scope** ({class}`~pyphi.scope.CESScope`, also exported at
+top-level as `pyphi.CESScope`) declares which mechanisms and purviews to
+compute. Restricting purviews can change the winning distinction, and even when
+all purviews are allowed, adding mechanisms can change joint resolution among
+tied readings. Check the scope report before claiming a bound. The same
+{class}`~pyphi.scope.CESScope` runs directly in-process via
 `pyphi.analyze(..., scope=...)` and `System.ces(scope=...)` (see
-{doc}`large-systems`); use a campaign when the scoped structure still needs
-multiple machines.
+{doc}`large-systems`); use a campaign when the scoped structure needs multiple
+machines or checkpointed execution.
 
 ```python
 # Convenience helper for all mechanisms up to a fixed order:
@@ -181,174 +313,106 @@ low_order = pyphi.CESScope.up_to_order(2)
 
 # Or compose per-axis constraints explicitly:
 scope = pyphi.CESScope(
-    # Mechanisms up to order 3 that involve unit A:
     mechanisms=pyphi.AxisScope(containing=("A",), max_order=3),
-    # Purviews of any order, but only within these units:
     cause_purviews=pyphi.AxisScope(within=("A", "B", "C")),
 )
 ```
 
 Each axis (`mechanisms`, `cause_purviews`, `effect_purviews`) accepts an
-explicit list of unit sets (`explicit=...`, exclusive of the other fields)
-or any combination of `min_order`, `max_order`, `containing` (must include
-all these units), and `within` (must be a subset), combined by
-intersection. Units may be labels or indices. Purview constraints only
-narrow the connectivity-pruned candidates; partition sweeps cannot be
-scoped — a partial sweep would silently change φ.
+explicit list of unit sets (`explicit=...`, exclusive of the other fields) or
+any combination of `min_order`, `max_order`, `containing`, and `within`,
+combined by intersection. Units may be labels or indices.
 
-`pyphi.estimate_analysis(substrate, compute="ces", scope=scope)` prices the
-scoped workload before you commit to it.
+## Distribute scoped cause-effect structures and distinctions
 
-## Distribute scoped cause-effect structures
-
-`prepare_ces` turns a scoped analysis into a campaign. It takes the same
-axes as `prepare` — substrates, states, and subsets, with scalars
-accepted anywhere — all sharing one scope:
+`Campaign.ces` (and `campaign.prepare_ces`) turns a scoped cause-effect
+structure or distinctions computation into a sharded campaign over one or many
+states/substrates:
 
 ```python
-status = campaign.prepare_ces(
+plan = Campaign.ces(
     substrate,
     states=(1, 0, 0),
     scope=scope,
-    directory="ces-campaign",
+    units_per_job=1e6,
+)
+camp = plan.write("ces-campaign", backend="htcondor")
+```
+
+To shard **unfiltered distinctions** on large substrates where system-level
+specified-state search is infeasible, pass `compute="distinctions",
+congruent=False` — no SIA shards or congruence resolution are planned or run:
+
+```python
+plan = Campaign.ces(
+    large_substrate,
+    states=state,
+    scope=pyphi.CESScope.up_to_order(2),
+    compute="distinctions",
+    congruent=False,
     units_per_job=1e6,
 )
 ```
 
-A sweep over many states (or substrates) under the same
-scope is one campaign directory rather than many:
+Key properties of `Campaign.ces`:
+
+- **Connected-mechanism pruning**: disconnected mechanisms (mathematically
+  proven $\varphi = 0$) are pruned at planning time without ever creating empty
+  shards, while `ScopeReport` tracks both `mechanisms_admitted` (exact
+  combinatorial count matching the scope) and `mechanisms_connected` (the
+  connected subset scheduled into shards).
+- **Plan once per `(substrate, formalism, subset)` group**: multi-state sweeps
+  plan once and replicate shard specs across states.
+- **Hierarchical budget sharding**: whole mechanisms → purview ranges →
+  partition strides, descending only as deep as `units_per_job` requires.
+- **Solver-aware SIA planning**: DP, `UPPER_BOUND`, and IIT 3.0 system searches
+  run as single whole-SIA tasks rather than forcing exponential partition
+  strides; enumerated IIT 4.0 searches stride cleanly when over budget.
+- **Precomputed SIA or `resolution_state`**: pass `sia=` (single-cell) or
+  `resolution_state=` (single specification, state-keyed mapping, cell-keyed
+  mapping, or callable) at plan or collect time to skip SIA shards.
+- **Memory stratification**: every shard requests memory sized to its largest
+  purview repertoire (floored by `request_memory`), keeping small work in
+  small-memory slots.
+- **Exact `ordering="bottleneck_first"`**: evaluates partitions severing the
+  fewest connections first with index-bounded pruning, reducing evaluations on
+  sparse substrates while remaining bit-identical to sequential evaluation.
+- **Compact $O(1)$ stride summaries**: partition strides serialize only
+  constant-size tie, margin, and runner-up metadata rather than $O(P)$ full
+  score lists.
+
+Collection merges shards with exact tie preservation and writes
+`scope_report.json`:
 
 ```python
-status = campaign.prepare_ces(
-    substrate,
-    states=[(1, 0, 0), (1, 1, 0), (1, 0, 1)],
-    scope=scope,
-    directory="ces-sweep-campaign",
-    units_per_job=1e6,
-)
+ces = camp.collect_one()           # single-cell unwrap
+report = camp.scope_report()       # single-cell ScopeReport
+
+# For multi-cell CES campaigns:
+sweep_result = camp.collect()      # SweepResult
+reports = camp.scope_reports()     # dict[CellKey, ScopeReport]
 ```
 
-The shard plan depends only on the substrate, subset, and formalism — not
-the state — so cells differing only by state share one planning pass and
-replicate its shard tasks. For large scoped systems whose planning walk
-exceeds the default work budget, raise `limit=`.
-
-Without `units_per_job`, each cell's structure is one task and, under
-IIT 4.0, its system analysis another. With a budget, the planner descends
-only as deep as the budget requires: whole mechanisms
-are cost-balanced into jobs; a mechanism over budget splits its purview
-list into ranges; a single (mechanism, purview) pair over budget splits its
-partition sweep into interleaved strides. System-partition strides for the
-SIA are planned the same way — unless you pass a precomputed `sia=`
-(single-cell campaigns only) or a `resolution_state=`, in which case no
-SIA shards are planned, the collected structures carry no φₛ, and each
-cell's congruence resolves against its own given state. A single-cell
-campaign takes one specification (the result of
-{func}`~pyphi.formalism.iit4.system_intrinsic_specification`); a multi-cell
-campaign takes a mapping keyed by the full
-`(label, formalism, subset, state)` cell tuples, a mapping keyed by state
-alone when the other axes are singletons, or a callable
-`cell -> specification`. A sweep over many states of one substrate then
-plans once and resolves each state's structure against its own specified
-state:
-
-```python
-from pyphi.formalism.iit4 import system_intrinsic_specification
-from pyphi.measures.distribution import resolve_mechanism_measure
-
-measure = resolve_mechanism_measure(
-    pyphi.config.formalism.iit.specification_measure
-)
-resolution = {
-    state: system_intrinsic_specification(
-        pyphi.System(substrate, state), specification_measure=measure
-    )
-    for state in states
-}
-campaign.prepare_ces(
-    substrate,
-    states=states,
-    scope=scope,
-    directory="ces-campaign",
-    units_per_job=2000.0,
-    resolution_state=resolution,
-)
-```
-
-Values are validated at preparation time; without a `resolution_state`,
-collect falls back to computing the intrinsic-information state itself,
-which is infeasible for large systems.
-
-Every shard requests memory sized to the largest purview repertoire it
-holds, and packing groups purviews by memory class, so small work never
-occupies a big-memory slot. `request_memory=` is the floor under those
-estimates (default `"4GB"`); a large floor effectively opts out of
-stratification.
-
-When purview size should track mechanism size, give the scope an explicit
-order table instead of one permissive fixed cap:
-
-```python
-scope = CESScope(
-    mechanisms=AxisScope(max_order=5),
-    max_purview_order_by_mechanism_order=(
-        (1, 3), (2, 5), (3, 7), (4, 9), (5, 11),
-    ),
-)
-```
-
-Mechanism orders absent from the table fall back to the static purview
-axes alone.
-
-On sparse substrates, pass `ordering="bottleneck_first"` so each stride
-evaluates partitions that sever the fewest present connections first —
-reducibility then short-circuits within the first evaluations. Ordering
-never affects results.
-
-Submission, monitoring, and resubmission work exactly as for sweep
-campaigns. `collect()` merges the shards exactly — tie sets preserved,
-identical to what a single machine would have produced over the same
-scope — and assembles each cell's `CauseEffectStructure` through the
-standard analysis path. A single-cell campaign returns the structure; a
-multi-cell campaign returns the same `SweepResult` a whole-cell
-`compute="ces"` sweep produces, and `scope_report` returns one report per
-cell keyed by `(label, formalism, subset, state)`:
-
-```python
-ces = campaign.collect("ces-campaign")
-report = campaign.scope_report("ces-campaign")
-print(report)
-```
-
-The **scope report** ({class}`~pyphi.campaign.ScopeReport`) separates the
-work completed (`mechanisms_computed`) from the number of retained
-distinctions (`resolved_distinctions`). A completed mechanism can contribute
-no distinction. Missing shard groups are listed separately from exclusions
-requested by the scope.
-
-Use `sum_phi_r_observed` for the measured $\Sigma\varphi_r$. The report sets
-`sum_phi_r_lower` only when it can certify a lower bound for the full result
-at the same specified state. Check for `None`, including when reading older
-reports. The measured upper bounds `sum_phi_r_upper` and `big_phi_upper`
-apply to the **collected distinctions** (`upper_target`). They give no
-ceiling for the contribution of omitted mechanisms.
+The **scope report** ({class}`~pyphi.campaign.ScopeReport`) records
+`mechanisms_computed`, `mechanisms_admitted`, `mechanisms_connected`,
+`mechanisms_possible`, `resolved_distinctions`, `missing_groups`, and
+`sia_mode`. Use `sum_phi_r_observed` for the measured $\Sigma\varphi_r$.
+`sum_phi_r_lower` is populated only when the campaign certifies a valid lower
+bound for the full result at the same exact specified state (e.g., `UPPER_BOUND`
+SIAs withhold `sum_phi_r_lower`). The measured upper bounds `sum_phi_r_upper`
+and `big_phi_upper` apply only to the collected distinctions (`upper_target`).
 
 ## When one fat node beats a sharded campaign
 
-For a sparse, scoped, mid-size system (tens of units, mechanism order
-capped), the alternative to sharding is one job per state that runs the
-whole scoped analysis with native parallelism: `request_cpus = 32`,
-`request_memory` sized to the analysis, and `pyphi.config.parallel`
-enabled. Prefer the fat-node pattern when:
+For a sparse, scoped, mid-size system (tens of units, mechanism order capped),
+the alternative to sharding is one job per state running the whole scoped
+analysis with native parallelism (`request_cpus = 32`, `pyphi.config.parallel =
+True`). Prefer the fat-node pattern when:
 
-- the shard count at your budget is large (thousands) while a single
-  state's whole analysis fits comfortably in one slot's memory and a
-  72-hour window — per-shard scheduling overhead then dominates; or
-- most shards' memory requests approach the whole-analysis footprint
-  anyway (peak memory is set by the largest purview repertoire, which
-  sharding cannot reduce).
+- the shard count at your budget is large (thousands) while one state's whole
+  analysis fits comfortably inside one slot's memory and wall-time window; or
+- most shards' memory requests approach the whole-analysis footprint anyway.
 
-Prefer sharding when a single state cannot finish in one slot, when
-big-memory slots are scarce (stratified shard requests keep small work in
-small slots), or when you need per-shard retry granularity on a busy
-pool. Per-shard memory requests are estimated automatically.
+Prefer sharding when a single state cannot finish in one slot, when big-memory
+slots are scarce (stratified shard requests keep small work in small slots), or
+when you want per-shard retry granularity on a busy pool.

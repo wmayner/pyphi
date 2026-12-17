@@ -59,19 +59,21 @@ computation (one substrate/state/configuration cell), and you collect the
 saved results afterwards.
 
 **The supported workflow for this pattern is a campaign** — see
-{doc}`campaigns`. `pyphi.campaign.prepare` materializes a sweep into a
-ready-to-submit directory (task files, substrates, submit file, cost-balanced
-packing), and `status`/`collect` handle monitoring, resubmission, and
-reassembly into the exact local-sweep result; `prepare_ces` does the same
-for scoped cause-effect analyses (one system, or a sweep of states and
-substrates under one scope). Everything below the campaign workflow is
-generated for you. For sparse scoped systems of moderate size, one fat node
-per state can beat sharding; see the crossover criteria in
+{doc}`campaigns`. `Campaign.sweep` / `pyphi.campaign.prepare` materializes a
+sweep into a ready-to-submit directory (task files, substrates, per-task
+substrate transfer list, submit file, cost-balanced packing), `Campaign.ces` /
+`prepare_ces` shards scoped cause-effect or distinctions analyses, and
+`Campaign.map` / `prepare_map` distributes general Python functions over
+arbitrary items (with `code_files` staging onto `PYTHONPATH`). `status`
+(read-only), `sync`, `errors`, `metrics`, `calibrate`, and `collect` handle
+monitoring, resubmission, hardware calibration, and exact reassembly — and the
+same directory also runs on Slurm (`SlurmBackend`), Dask (`DaskBackend`), or
+locally (`LocalBackend`). For sparse scoped systems of moderate size, one fat
+node per state can beat sharding; see the crossover criteria in
 {doc}`campaigns`.
 
-For workloads campaigns don't express — heterogeneous per-job logic,
-non-PyPhi pipeline stages, DAGMan workflows — write your own submit file
-following the
+For workloads campaigns don't express — complex DAGMan pipelines or non-Python
+stages — write your own submit file following the
 [CHTC HTC guides](https://chtc.cs.wisc.edu/uw-research-computing/htc-roadmap),
 run it in the PyPhi container, and write results with
 `pyphi.provenance.save_json` (or `.save()` on result objects) so each output
