@@ -113,6 +113,30 @@ criterion of Eq. 16, and `NOT_MAXIMAL` or `TIED` when a competitor beats or ties
 it under Eq. 17. Micro units are exempt — they are the base case of the
 recursion, and count as units even when their own $\varphi_s$ is zero.
 
+When checking a hierarchy supplied by hand,
+{func}`~pyphi.macro.is_intrinsic_unit` also checks the admission of the
+macro constituents themselves. A grouping can pass both local inequalities
+and still have a child that fails. In that case its reason is
+`INVALID_CONSTITUENT`. Follow `failed_constituent` to that child and its
+own verdict. The parent's score and number of competitors still describe
+the local comparison.
+
+A grouping cannot compete against itself. PyPhi matches its constituents
+to the generated units after ordering siblings and consistently relabeling
+binary states in every frame. For example, OR(OR(A, B), C) describes the
+same grouping after swapping A and B or replacing the inner OR by NOR
+and inverting that input to the parent. The update counts, grouping tree
+and background allocation at each level still matter. Equal transition
+tables alone do not identify two groupings.
+
+The verdict is relative to the competitors that `bounds` generates.
+For example, you can supply a constituent with an A AND (NOT B) mapping
+under `FAMILIES`. PyPhi checks it against that family. Supplying the
+mapping does not add it to the rival set. A successful verdict therefore
+does not guarantee that discovery can generate the hierarchy. For small
+enough tables, use `EXHAUSTIVE` to compare against all surjective mappings
+within the other bounds.
+
 ## Exclusion across grains
 
 Many candidate units, at many grains, can each be integrated. They cannot all

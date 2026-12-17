@@ -147,8 +147,14 @@ magnitude — the framework's central phenomenon.
 A grouping does not automatically count as one unit. A candidate is an
 *intrinsic unit* only if its constituent system is integrated (Eq. 16) and
 strictly more irreducible than every competing system that could be built
-within its footprint (Eq. 17). {func}`pyphi.macro.is_intrinsic_unit` returns
-a verdict with the evidence:
+within its footprint (Eq. 17). If you build a hierarchy by hand, every
+macro constituent must pass these tests in turn. If a grouping wins its
+own comparison but contains a rejected unit, the verdict gives
+`INVALID_CONSTITUENT`. Follow `verdict.failed_constituent` to the child
+and its verdict. The parent's `phi` and competitor count still describe
+the parent's own comparison.
+
+Check the unit with {func}`pyphi.macro.is_intrinsic_unit`.
 
 ```{code-cell} python
 from pyphi.macro import is_intrinsic_unit

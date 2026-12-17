@@ -1627,6 +1627,188 @@ def test_depth_two_discovery_has_complete_competitor_sets():
     assert full.verdict.witness_phi > full.verdict.phi
 
 
+@pytest.mark.parametrize(
+    "preset,prune",
+    [
+        (presets.iit4_2023, "off"),
+        (presets.iit4_2026, "off"),
+        (presets.iit4_2026, "certified"),
+    ],
+)
+def test_supplied_parent_must_have_intrinsic_children(preset, prune):
+    # Raising A's retention in MIN makes a singleton beat the pair.
+    # As a fixed unit the OR still beats the parent's five competitors.
+    substrate = Substrate(
+        np.array([[0.05, 0.05], [0.25, 0.06], [0.06, 0.05], [0.95, 0.95]])
+    )
+    history = ((0, 0),) * 4
+    child = MacroUnit((0, 1), 1, (0, 1, 1, 1))
+    parent = MacroUnit((child,), 2, blackbox(1, 2, (0,)))
+    bounds = SearchBounds(max_constituents=2, max_update_grain=2, max_depth=2)
+    options = {"bounds": bounds, "prune": prune, "parallel": False}
+    with config.override(**preset, precision=13):
+        pool = intrinsic_units(substrate, history, **options).units
+        rejected = is_intrinsic_unit(substrate, child, history, **options)
+        verdict = is_intrinsic_unit(substrate, parent, history, **options)
+        local = MacroSystem.from_micro(substrate, (child,), history).sia()
+        rivals = competing_systems(substrate, parent, history, **options)
+        assert all(system.sia().phi < local.phi for system in rivals)
+        assert verdict.phi == pytest.approx(float(local.phi))
+    assert child not in pool and parent not in pool
+    assert rejected.reason is Reason.NOT_MAXIMAL
+    assert not verdict.valid and verdict.reason is Reason.INVALID_CONSTITUENT
+    assert verdict.failed_constituent == (child, rejected)
+    assert verdict.num_competitors == len(rivals) == 5
+    assert verdict.witness is verdict.witness_phi is None
+
+
+def test_supplied_grandchild_is_checked_using_one_pool(monkeypatch):
+    from pyphi.macro import search
+
+    substrate = Substrate(
+        np.array([[0.05, 0.05], [0.25, 0.06], [0.06, 0.05], [0.95, 0.95]])
+    )
+    history = ((0, 0),) * 8
+    child = MacroUnit((0, 1), 1, (0, 1, 0, 1))
+    parent = MacroUnit((child,), 2, blackbox(1, 2, (0,)))
+    root = MacroUnit((parent,), 2, blackbox(1, 2, (0,)))
+    bounds = SearchBounds(max_constituents=2, max_update_grain=2, max_depth=3)
+    calls = []
+    derive = search._derive_units
+
+    def counted(*args, **kwargs):
+        calls.append(kwargs["within"])
+        return derive(*args, **kwargs)
+
+    monkeypatch.setattr(search, "_derive_units", counted)
+    with config.override(**presets.iit4_2026, precision=13):
+        verdict = is_intrinsic_unit(substrate, root, history, bounds=bounds)
+    assert calls == [(0, 1)]
+    for expected in (parent, child):
+        assert not verdict.valid and verdict.reason is Reason.INVALID_CONSTITUENT
+        unit, verdict = verdict.failed_constituent
+        assert unit == expected
+    assert verdict.reason is Reason.NOT_MAXIMAL
+    assert verdict.failed_constituent is None
+
+
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+def test_supplied_complement_can_pass_without_pool_membership(preset):
+    # Discovery keeps the OR representative only. Either labeling is a
+    # valid child here, and each parent passes its own local comparison.
+    substrate = min_substrate()
+    bounds = SearchBounds(max_constituents=2, max_update_grain=2, max_depth=2)
+    history = ((0, 0),) * 4
+    with config.override(**preset):
+        pool = intrinsic_units(substrate, history, bounds=bounds).units
+        for table, generated in (((0, 1, 1, 1), True), ((1, 0, 0, 0), False)):
+            child = MacroUnit((0, 1), 1, table)
+            parent = MacroUnit((child,), 2, blackbox(1, 2, (0,)))
+            assert (child in pool) is generated
+            assert (parent in pool) is generated
+            result = is_intrinsic_unit(substrate, parent, history, bounds=bounds)
+            assert result.valid and result.reason is Reason.VALID
+
+
+@pytest.mark.parametrize("method", [is_intrinsic_unit, competing_systems])
+def test_supplied_hierarchy_validates_root_apportionment(method):
+    substrate = bu_substrate()
+    missing = MacroUnit((micro_unit(0, (2,)), 1), 1, (0, 1, 1, 1))
+    outside = MacroUnit((0, 1), 1, (0, 1, 1, 1), (3,))
+    with IIT_4_CONFIG:
+        with pytest.raises(ValueError, match="subset of its parent's"):
+            method(substrate, missing, (0, 0, 0))
+        with pytest.raises(ValueError, match="outside the substrate"):
+            method(substrate, outside, (0, 0, 0))
+
+
+def test_supplied_meso_unit_cannot_compete_against_its_own_relabeling():
+    # OR(OR(A, B), C) is a local winner. Before presentation matching
+    # the same grouping could enter its own competitor set as a tie.
+    sub = Substrate(
+        np.array(
+            [
+                [6, 16, 5],
+                [19, 30, 26],
+                [20, 15, 27],
+                [21, 4, 17],
+                [29, 11, 24],
+                [31, 12, 26],
+                [7, 25, 14],
+                [2, 12, 7],
+            ]
+        )
+        / 32
+    )
+    history = ((0, 0, 0),) * 8
+    bounds = SearchBounds(max_constituents=3, max_update_grain=2, max_depth=3)
+    gate = (0, 1, 1, 1)
+    ab = MacroUnit((0, 1), 1, gate)
+    representations = (
+        (ab, gate),
+        (MacroUnit((1, 0), 1, gate), gate),
+        (MacroUnit((0, 1), 1, (1, 0, 0, 0)), (1, 0, 1, 1)),
+        (MacroUnit((micro_unit(0), micro_unit(1)), 1, gate), gate),
+    )
+    with config.override(**presets.iit4_2026, parallel=False):
+        for pair, mapping in representations:
+            triple = MacroUnit((pair, 2), 1, mapping)
+            verdict = is_intrinsic_unit(sub, triple, history, bounds=bounds)
+            assert verdict.valid and verdict.num_competitors == 26
+            outer = MacroUnit((triple,), 2, blackbox(1, 2, (0,)))
+            assert is_intrinsic_unit(sub, outer, history, bounds=bounds).valid
+        # A unary node above a real meso unit has its own comparison.
+        wrapper = MacroUnit((ab,), 1, (0, 1))
+        assert (
+            is_intrinsic_unit(sub, wrapper, history, bounds=bounds).reason
+            is Reason.NOT_MAXIMAL
+        )
+
+
+def test_supplied_presentation_recodes_each_update_but_preserves_background():
+    sub = Substrate(
+        np.array(
+            [
+                [10, 7, 1],
+                [11, 16, 31],
+                [27, 8, 1],
+                [3, 20, 31],
+                [10, 31, 1],
+                [4, 31, 31],
+                [28, 31, 1],
+                [15, 31, 31],
+            ]
+        )
+        / 32
+    )
+    history = ((0, 0, 0),) * 4
+    bounds = SearchBounds(
+        max_constituents=2,
+        max_update_grain=2,
+        max_depth=2,
+        apportionment="ENUMERATE",
+        max_background=1,
+        mappings="EXHAUSTIVE",
+    )
+    end = (0, 0, 1, 1)
+    a = MacroUnit((0,), 2, (0, 0, 0, 1), (2,))
+    b = MacroUnit((1,), 2, end)
+    # Complementing both time slices turns the AND into a NOR.
+    recoded = MacroUnit((MacroUnit((0,), 1, (1, 0)),), 2, (1, 0, 0, 0), (2,))
+    distinct = MacroUnit((micro_unit(0, (2,)),), 2, a.mapping, (2,))
+    assert a.micro_mapping == recoded.micro_mapping == distinct.micro_mapping
+
+    def rivals(first):
+        unit = MacroUnit((first, b), 1, (0, 1, 1, 1), (2,))
+        return {s.units for s in competing_systems(sub, unit, history, bounds=bounds)}
+
+    with config.override(**presets.iit4_2026, parallel=False):
+        reference = rivals(a)
+        assert (a, b) not in reference
+        assert rivals(recoded) == reference
+        assert rivals(distinct) == reference | {(a, b)}
+
+
 def test_is_intrinsic_unit_rejects_grain_above_search_bounds():
     unit = MacroUnit((0,), 2, blackbox(1, 2, (0,)))
     with (
