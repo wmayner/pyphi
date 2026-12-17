@@ -213,7 +213,12 @@ def prepare_ces(
     container_image: str = "pyphi.sif",
     request_disk: str = "4GB",
 ) -> Campaign:
-    """Plan and materialize a sharded CES or distinctions campaign directory."""
+    """Plan and materialize a sharded CES or distinctions campaign directory.
+
+    With ``ordering="bottleneck_first"``, each stride tries partitions cutting the
+    fewest present connections first. The original enumeration determines the
+    early stop, so reordering may increase the work even on sparse substrates.
+    """
     plan = plan_ces(
         substrates,
         states=states,

@@ -129,14 +129,10 @@ def fmt_directed_joint_partition(cut: DirectedJointPartition) -> str:
 def fmt_extended_purview(
     extended_purview: Any, node_labels: NodeLabels | None = None
 ) -> str:
-    """Format an extended purview."""
-    if len(extended_purview) == 1:
-        return fmt_mechanism(extended_purview[0], node_labels=node_labels)
-
-    purviews = [
+    """Show each minimal purview as a separate alternative."""
+    return " or ".join(
         fmt_mechanism(purview, node_labels=node_labels) for purview in extended_purview
-    ]
-    return "[" + ", ".join(purviews) + "]"
+    )
 
 
 def fmt_transition(t: Transition) -> str:

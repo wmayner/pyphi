@@ -17,18 +17,17 @@ kernelspec:
 {download}`Download this page as a Jupyter notebook <actual-causation.ipynb>`
 [![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/tutorials/actual-causation.ipynb)
 
-This tutorial shows how to use PyPhi to evaluate *actual causation* — what
-caused what in a particular observed transition. This is a distinct framework
-from the integrated information $\Phi$ of a system in a state; it asks, given
-that the system went from one state to the next, which events were the actual
-causes and actual effects of which. The formalism is described in
+This tutorial follows a single observed transition from its cause and effect
+repertoires to individual causal links, the complete account and the causal
+nexus. Actual causation asks which occurrences in this transition caused
+which others. The paper that defines the formalism is
 
 > Albantakis L, Marshall W, Hoel E, Tononi G (2019). What Caused What? A
 > Quantitative Account of Actual Causation Using Dynamical Causal Networks.
 > *Entropy*, 21 (5), 459. <https://doi.org/10.3390/e21050459>
 
-The tools are in {mod}`pyphi.actual`. Turning off the progress bars keeps the
-output readable here; leave them on for real computations.
+The tools are in {mod}`pyphi.actual`. We turn off progress bars to keep the
+output readable.
 
 ```{code-cell} python
 :tags: [remove-cell, skip-execution]
@@ -45,28 +44,27 @@ pyphi.config.progress_bars = False
 from pyphi import actual, Direction
 ```
 
-Actual causation needs no configuration: PyPhi's defaults reproduce the 2019
-paper.
+PyPhi uses the 2019 actual causation formalism by default.
 
 ## The example network
 
 We work through the basic OR-AND network from Figure 1 of the paper. It is a
-two-unit substrate: an `OR` gate (unit `0`) and an `AND` gate (unit `1`), each
-receiving input from both.
+two-unit substrate with an `OR` gate (unit `0`) and an `AND` gate (unit `1`).
+Each receives input from both units.
 
 ```{code-cell} python
 substrate = pyphi.examples.actual_causation_substrate()
 substrate
 ```
 
-The transition probability matrix gives the dynamics — the probability that each
-unit turns on given the current state of the system:
+The transition probability matrix gives the probability that each unit
+turns on for each current state of the system.
 
 ```{code-cell} python
 substrate.tpm
 ```
 
-Name the two units for readability:
+We use the names `OR` and `AND` for the two unit indices.
 
 ```{code-cell} python
 OR, AND = 0, 1
@@ -75,20 +73,22 @@ OR, AND = 0, 1
 ## The transition of interest
 
 We observe the whole substrate at time $t-1$ and again at time $t$, with `OR`
-on and `AND` off in both observations:
+on and `AND` off in both observations.
 
 ```{code-cell} python
 X = Y = (OR, AND)
 X_state = Y_state = (1, 0)
 ```
 
-The {class}`~pyphi.actual.Transition` object is the core of every actual
-causation computation. To build one, pass the substrate, its state at $t-1$ and
-at $t$, and the units of interest on the cause side ($t-1$) and the effect side
-($t$). The state given must be the state of the entire substrate, not just the
-units in the transition. The transition must also satisfy the *realization*
-requirement: if the effect-side occurrence has zero probability given the
-state at $t-1$, the transition cannot have occurred, and construction raises
+A {class}`~pyphi.actual.Transition` takes the substrate, both observed
+states and two sets of units. The cause set belongs to $t-1$ and the effect
+set to $t$. Supply the state of the entire substrate at each time, even
+when analyzing a subset. By default, units outside the cause set are fixed at
+their observed values at $t-1$.
+
+The *realization* requirement rules out an impossible observation. If an
+effect unit has zero probability of taking its observed value given the
+before-state, construction raises
 {class}`~pyphi.exceptions.TransitionUnreachableError`.
 
 ```{code-cell} python
@@ -99,15 +99,15 @@ transition
 ## Cause and effect repertoires
 
 Cause and effect repertoires can be read off the transition. For example, the
-right side of Figure 2B shows how the occurrence $\{OR = 1\}$ at $t-1$
-constrains the probability distribution over the purview $\{OR, AND\}$ at $t$:
+right side of Figure 2A shows how the occurrence $\{OR = 1\}$ at $t-1$
+constrains the probability distribution over the purview $\{OR, AND\}$ at $t$.
 
 ```{code-cell} python
 transition.effect_repertoire((OR,), (OR, AND))
 ```
 
-Similarly, Figure 2C shows how the occurrence $\{OR, AND = 10\}$ at $t$
-constrains the purview $\{OR\}$ at $t-1$:
+Similarly, the right side of Figure 2B shows how the occurrence $\{OR, AND = 10\}$ at $t$
+constrains the purview $\{OR\}$ at $t-1$.
 
 ```{code-cell} python
 transition.cause_repertoire((OR, AND), (OR,))
@@ -121,23 +121,26 @@ passed as the `mechanism` argument and the constrained occurrence is the
 
 ## Cause and effect ratios
 
-The transition also computes cause and effect ratios — the log-ratio by which an
-occurrence raises or lowers the probability of a purview state. The effect ratio
-of $\{OR = 1\}$ at $t-1$ constraining $\{OR\}$ at $t$ (Figure 3A) is positive:
+Cause and effect ratios measure how much an occurrence raises or lowers
+the probability of an observed purview state. The units are bits. In
+Figure 5A, fixing $OR = 1$ at $t-1$ raises the probability that $OR = 1$
+at $t$ from $3/4$ to $1$. The effect ratio is $\log_2(4/3)$.
 
 ```{code-cell} python
 round(transition.effect_ratio((OR,), (OR,)), 6)
 ```
 
-The effect ratio of $\{OR = 1\}$ constraining $\{AND\}$ is negative — the
-occurrence makes the observed `AND` outcome *less* likely:
+The same occurrence makes the observed $AND = 0$ less likely. Its
+probability falls from $3/4$ to $1/2$, giving a negative effect ratio
+of $\log_2(2/3)$.
 
 ```{code-cell} python
 round(transition.effect_ratio((OR,), (AND,)), 6)
 ```
 
-And the cause ratio of $\{OR = 1\}$ at $t$ constraining $\{OR, AND\}$ at $t-1$
-(Figure 3B) is:
+Looking back in time, $OR = 1$ at $t$ raises the probability of the
+observed pair $(OR, AND) = (1, 0)$ at $t-1$ from $1/4$ to $1/3$.
+The cause ratio in Figure 5B is also $\log_2(4/3)$.
 
 ```{code-cell} python
 round(transition.cause_ratio((OR,), (OR, AND)), 6)
@@ -146,38 +149,37 @@ round(transition.cause_ratio((OR,), (OR, AND)), 6)
 ## Finding the minimum information partition
 
 To find the irreducible cause or effect ratio $\alpha$ of a particular pair of
-occurrences (Figure 3C), use {meth}`~pyphi.actual.Transition.find_mip`. Consider
-the candidate effect link $\{OR, AND\} \rightarrow \{OR, AND\}$:
+occurrences (Figure 5C), use {meth}`~pyphi.actual.Transition.find_mip`. Consider
+the candidate effect link $\{OR, AND\} \rightarrow \{OR, AND\}$.
 
 ```{code-cell} python
 link = transition.find_mip(Direction.EFFECT, (OR, AND), (OR, AND))
 ```
 
-This returns an object describing the minimum information partition. This
-particular link is reducible, as its $\alpha$ is zero:
+The returned analysis describes the minimum information partition.
+This candidate is reducible because its $\alpha$ is zero.
 
 ```{code-cell} python
 round(link.alpha, 6)
 ```
 
-The `partition` attribute shows the partition that reduces it:
+Inspect `partition` to see which cut makes this link reducible.
 
 ```{code-cell} python
 link.partition
 ```
 
-The candidate *cause* link $\{OR, AND\} \rightarrow \{OR, AND\}$ (Figure 3D), by
-contrast, is irreducible, with positive $\alpha$:
+The candidate *cause* link $\{OR, AND\} \leftarrow \{OR, AND\}$ (Figure 5D)
+is irreducible and has positive $\alpha$.
 
 ```{code-cell} python
 cause_link = transition.find_mip(Direction.CAUSE, (OR, AND), (OR, AND))
 round(cause_link.alpha, 6)
 ```
 
-To find the actual cause or actual effect of an occurrence — the maximally
-irreducible link over it — use
+To find the maximally irreducible link for an occurrence, use
 {meth}`~pyphi.actual.Transition.find_actual_cause` or
-{meth}`~pyphi.actual.Transition.find_actual_effect`:
+{meth}`~pyphi.actual.Transition.find_actual_effect`.
 
 ```{code-cell} python
 transition.find_actual_cause((OR, AND))
@@ -185,41 +187,57 @@ transition.find_actual_cause((OR, AND))
 
 ## Accounts
 
-The complete causal account of the transition — every irreducible cause and
-effect link — is computed with {func}`~pyphi.actual.account`:
+{func}`~pyphi.actual.account` collects the irreducible cause and effect
+links of this transition.
 
 ```{code-cell} python
 account = actual.account(transition)
 account
 ```
 
-These are the causal links shown in Figure 4. The account behaves like a
-sequence of links:
+Figure 6 shows the same five links. Each direction and mechanism contributes
+at most one link to the account, even when several purviews tie. The
+`extended_purview` attribute lists those alternatives.
 
 ```{code-cell} python
 len(account)
 ```
 
+The `mechanisms` and `purviews` filters accept groups of labels or indices.
+Each bare label or index in a filter denotes one singleton. For example,
+`["OR", "AND"]` asks for two singletons and `[("OR", "AND")]` asks for one
+pair. The same `purviews` filter works for a single link. Omitting a filter
+searches all eligible candidates. An empty filter selects none.
+
+```{code-cell} python
+singletons = ["OR", "AND"]
+restricted = actual.account(transition, mechanisms=singletons, purviews=singletons)
+effect = transition.find_actual_effect(("OR",), purviews=singletons)
+assert effect == restricted[Direction.EFFECT, ("OR",)]
+len(restricted)
+```
+
 ## Irreducible accounts
 
-Whether the account of the transition is itself irreducible — whether the
-transition, taken as a whole, is more than the sum of its parts — is evaluated
-with {func}`~pyphi.actual.sia` (system irreducibility analysis):
+{func}`~pyphi.actual.sia` evaluates how much of the account's total
+strength is lost when the transition is partitioned. The minimum loss
+over eligible cuts gives the system irreducibility $\mathcal{A}$.
 
 ```{code-cell} python
 sia = actual.sia(transition)
 round(sia.alpha, 6)
 ```
 
-As shown in Figure 4, the second-order occurrence $\{OR, AND = 10\}$ is
-destroyed by the minimum information partition, so the partitioned account has
-only the four first-order links:
+The complete account loses $\log_2(9/8) \approx 0.169925$ bits under its
+minimum partition. Figure A1B shows the four remaining first-order links.
+The second-order cause link has disappeared.
 
 ```{code-cell} python
 sia.partitioned_account
 ```
 
-The partition that achieves this is available on the result:
+The `partition` attribute gives the selected cut. The `partition_ties`
+attribute includes every minimum, even when the score is zero.
 
 ```{code-cell} python
 sia.partition
@@ -230,7 +248,7 @@ sia.partition
 The analysis so far fixed one transition of interest. To search over all
 possible transitions between the observed states and keep the irreducible ones,
 use {func}`~pyphi.actual.nexus`. Each result is a system irreducibility analysis
-whose cause and effect units identify the transition it describes:
+whose cause and effect units identify the transition it describes.
 
 ```{code-cell} python
 labels = substrate.node_labels
@@ -240,22 +258,42 @@ for candidate in actual.nexus(substrate, X_state, Y_state):
     print(f"[{cause}] -> [{effect}]   big_alpha = {round(candidate.alpha, 6)}")
 ```
 
-{func}`~pyphi.actual.causal_nexus` returns the single maximally irreducible
-transition among these:
+{func}`~pyphi.actual.causal_nexus` selects a transition with maximal
+$\mathcal{A}$ and keeps every transition tied at that score.
 
 ```{code-cell} python
 cn = actual.causal_nexus(substrate, X_state, Y_state)
 round(cn.alpha, 6)
 ```
 
+Both $OR \rightarrow OR$ and $AND \rightarrow AND$ reach 2 bits. PyPhi
+selects a representative by preferring the larger transition and then the
+lexicographically smallest pair of cause and effect index tuples. Here the
+sizes agree and `OR` has index 0, so `cn` represents $OR \rightarrow OR$.
+The two transitions have equal causal standing.
+
 ```{code-cell} python
-cause = ",".join(labels[i] for i in cn.cause_indices)
-effect = ",".join(labels[i] for i in cn.effect_indices)
-print(f"[{cause}] -> [{effect}]")
+for candidate in cn.nexus_ties:
+    cause = labels.coerce_to_labels(candidate.cause_indices)
+    effect = labels.coerce_to_labels(candidate.effect_indices)
+    print(cause, "->", effect, candidate.alpha, "bits")
+    for minimum in candidate.partition_ties:
+        print("  Cut edges", sorted(minimum.partition.removed_edges()))
 ```
 
-The single-unit transition $\{OR\} \rightarrow \{OR\}$ is the causal nexus of
-this observed state change.
+For an ordinary `sia`, `nexus_ties` is `None`. For a winning nexus it includes
+the winner even when unique. The older `ties` attribute reports the tied
+transitions if several maximize $\mathcal{A}$ and the minimum partitions
+otherwise. Using the explicit names makes the two comparisons clear.
+
+```{note}
+For very rare observations, a joint probability can fall below the normal
+floating-point range even though every receiver has positive probability.
+Direct calls to `probability` or `partitioned_probability` then raise
+`FloatingPointError`. The built-in PMI and weighted PMI calculations keep
+the scale through the ratio. In these cases the analysis records the tiny
+probabilities as `decimal.Decimal` values.
+```
 
 ## Where to go next
 

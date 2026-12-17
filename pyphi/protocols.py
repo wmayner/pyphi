@@ -16,15 +16,20 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from collections.abc import Iterable
+from typing import TYPE_CHECKING
 from typing import Any
 from typing import Protocol
 from typing import runtime_checkable
+
+if TYPE_CHECKING:
+    from pyphi.direction import Direction
 
 __all__ = [
     "PUBLIC_SYSTEM_ATTRS",
     "DistanceMetric",
     "MechanismPartition",
     "MechanismPartitionScheme",
+    "RepertoireProvider",
     "SystemInternalInterface",
     "SystemPartitionLike",
     "SystemPartitionScheme",
@@ -247,6 +252,19 @@ PUBLIC_SYSTEM_ATTRS: frozenset[str] = frozenset(
 Maintained in lockstep with the class via ``test/test_system_surface.py``,
 which fails CI on any drift. Tighten or expand this set deliberately as part
 of an explicit refactor; do not let drift accumulate."""
+
+
+@runtime_checkable
+class RepertoireProvider(Protocol):
+    """The distribution operation required by a product of partition parts.
+
+    Both a System and a directional TransitionSystem can provide it.
+    No IIT-specific mechanism or system analysis is required.
+    """
+
+    def repertoire(
+        self, direction: Direction, mechanism: tuple[int, ...], purview: tuple[int, ...]
+    ) -> Any: ...
 
 
 @runtime_checkable

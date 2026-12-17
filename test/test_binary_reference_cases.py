@@ -7,6 +7,7 @@ from itertools import permutations
 import numpy as np
 import pytest
 
+from pyphi import Direction
 from pyphi import Substrate
 from pyphi import System
 from pyphi import automorphism
@@ -31,6 +32,7 @@ from pyphi.macro.tpm import _background_weights_cause
 from pyphi.macro.tpm import macro_tpms
 from pyphi.macro.units import micro_unit
 from pyphi.models.partitions import DirectedSetPartition
+from pyphi.partition import mechanism_partitions
 from pyphi.substrate import possible_complexes
 from test.conftest import IIT_4_CONFIG
 from test.macro.test_macro_tpm import MIN_TPM
@@ -312,38 +314,119 @@ def test_marginalized_background_reachability_positive_control():
         assert (0, 1) not in conditioned_candidates
 
 
+def _pair_minima(system, direction, side):
+    """Return the link counts of all normalized minima for AB."""
+    pair = (0, 1)
+    scores = {}
+    for part in mechanism_partitions(pair, side.purview):
+        ria = system.evaluate_partition(
+            direction, pair, side.purview, part, state=side.ria.specified_state
+        )
+        scores[part.removed_edges()] = float(ria.normalized_phi)
+    assert len(scores) == 3 ** len(side.purview)
+    best = min(scores.values())
+    assert float(side.ria.normalized_phi) == pytest.approx(best, abs=1e-13)
+    return sorted(
+        len(cut)
+        for cut, score in scores.items()
+        if math.isclose(score, best, rel_tol=0, abs_tol=1e-13)
+    )
+
+
+def _pair_off_table(q):
+    return np.array(
+        [
+            [q if x & (1 << j) else float(x.bit_count() < 2) for j in range(3)]
+            for x in range(8)
+        ]
+    )
+
+
 @pytest.mark.parametrize(
-    ("q", "prob", "posterior", "removed_edges"),
+    ("q", "prob", "posterior", "effect_counts", "cause_counts"),
     [
-        (0.0, 9 / 16, 1.0, 2),
-        (1 / 2, 25 / 64, 4 / 7, 4),
-        (7 / 16, 361 / 1024, 256 / 417, 4),
+        (0.0, 9 / 16, 1.0, [2], [2]),
+        (1 / 2, 25 / 64, 4 / 7, [4], [2, 2, 4]),
+        (7 / 16, 361 / 1024, 256 / 417, [4], [2, 2, 4]),
+        (3 / 8, 81 / 256, 64 / 97, [2, 3, 3, 4], [2, 2, 2, 3, 3, 4]),
     ],
 )
 @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
 def test_bound_iii_three_unit_pair_counterexamples(
-    q, prob, posterior, removed_edges, preset
+    q, prob, posterior, effect_counts, cause_counts, preset
 ):
-    """Exact 3-unit pair witnesses showing Bound III's high-selectivity
-    construction maximizes neither raw effect phi nor distinction phi."""
-    off = [
-        [q if x & (1 << j) else float(x.bit_count() < 2) for j in range(3)]
-        for x in range(8)
-    ]
-    sub = Substrate(1.0 - np.array(off))
+    """The raw effect and distinction can both beat the q = 0 construction."""
+    sub = Substrate(1.0 - _pair_off_table(q))
     pair = (0, 1)
     with config.override(**preset, parallel=False, progress_bars=False):
-        dist = System(sub, (0, 0, 0)).distinction(pair)
-    assert dist.cause.purview == pair
-    assert dist.effect.purview == pair
+        system = System(sub, (0, 0, 0))
+        dist = system.distinction(pair)
+        # At q = 3/8 each target gives 3/4 retaining itself and
+        # (3/4)^2 retaining neither input. For cause the two cuts
+        # dropping both inputs of just one receiver also tie.
+        assert _pair_minima(system, Direction.EFFECT, dist.effect) == effect_counts
+        assert _pair_minima(system, Direction.CAUSE, dist.cause) == cause_counts
+        with config.override(mip_tie_resolution=["NORMALIZED_PHI", "PHI"]):
+            other = System(sub, (0, 0, 0)).distinction(pair)
+
     expected_effect = -math.log2(prob)
-    assert float(dist.effect.phi) == pytest.approx(expected_effect, abs=1e-13)
-    assert float(dist.phi) == pytest.approx(expected_effect * posterior, abs=1e-13)
-    assert len(dist.effect.ria.partition.removed_edges()) == removed_edges
+    expected_cause = expected_effect * posterior
+    for side, alt, counts, expected in (
+        (dist.effect, other.effect, effect_counts, expected_effect),
+        (dist.cause, other.cause, cause_counts, expected_cause),
+    ):
+        assert side.purview == alt.purview == pair
+        assert len(side.ria.partition.removed_edges()) == max(counts)
+        assert len(alt.ria.partition.removed_edges()) == min(counts)
+        assert float(side.phi) == pytest.approx(expected, abs=1e-13)
+        assert float(alt.phi) == pytest.approx(
+            expected * min(counts) / max(counts), abs=1e-13
+        )
+    assert float(dist.phi) == pytest.approx(expected_cause, abs=1e-13)
     if q == 1 / 2:
         assert float(dist.effect.phi) > -math.log2(9 / 16)
-    elif q == 7 / 16:
+    elif q in (7 / 16, 3 / 8):
         assert float(dist.phi) > -math.log2(9 / 16)
+
+
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+def test_bound_iii_strict_pair_winner(preset):
+    """A unique minimum in each direction gives a larger distinction."""
+    # The changes leave every pair's deterministic OFF effect intact.
+    # Keeping only B -> B gives (5/8)(13/16) with selectivity one.
+    off = _pair_off_table(0.0)
+    off[[3, 7], 0] = 1.0
+    off[5, 1] = 1 / 4
+    with config.override(**preset, parallel=False, progress_bars=False):
+        system = System(Substrate(1.0 - off), (0, 0, 0))
+        dist = system.distinction((0, 1))
+        for direction, side in (
+            (Direction.EFFECT, dist.effect),
+            (Direction.CAUSE, dist.cause),
+        ):
+            assert side.purview == (0, 1)
+            assert _pair_minima(system, direction, side) == [3]
+            assert side.ria.partition.removed_edges() == {(0, 0), (0, 1), (1, 0)}
+            assert float(side.phi) == pytest.approx(-math.log2(65 / 128), abs=1e-13)
+    assert float(dist.phi) > -math.log2(9 / 16)
+
+
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+def test_bound_iii_pair_with_external_cause(preset):
+    """Allowing a singleton cause raises the attainable pair value."""
+    off = _pair_off_table(0.0)
+    off[:5, :2] = 1.0
+    off[5:, :2] = 0.0
+    with config.override(**preset, parallel=False, progress_bars=False):
+        system = System(Substrate(1.0 - off), (0, 0, 0))
+        dist = system.distinction((0, 1))
+        # Observing AB OFF gives likelihoods 1 and (1/4)^2 for C.
+        assert dist.cause.purview == (2,)
+        assert dist.effect.purview == (0, 1)
+        assert _pair_minima(system, Direction.CAUSE, dist.cause) == [1, 1, 2]
+        assert _pair_minima(system, Direction.EFFECT, dist.effect) == [4]
+    assert float(dist.effect.phi) == pytest.approx(2 * math.log2(8 / 5), abs=1e-13)
+    assert float(dist.phi) == pytest.approx(32 / 17 * math.log2(8 / 5), abs=1e-13)
 
 
 @pytest.mark.parametrize("relation_computation", ["ANALYTICAL", "CONCRETE"])

@@ -408,9 +408,11 @@ Key properties of `Campaign.ces`:
 - **Memory stratification**: every shard requests memory sized to its largest
   purview repertoire (floored by `request_memory`), keeping small work in
   small-memory slots.
-- **Exact `ordering="bottleneck_first"`**: evaluates partitions severing the
-  fewest connections first with index-bounded pruning, reducing evaluations on
-  sparse substrates while remaining bit-identical to sequential evaluation.
+- With `ordering="bottleneck_first"`, each stride tries partitions severing
+  the fewest present connections first. After a zero, it can skip partitions
+  later in the original enumeration. Earlier ones still need evaluation so
+  the merge can apply the {ref}`early stop <tie-early-stop>` in the original
+  order. Reordering can increase the work even on sparse substrates.
 - Each stride stores two minimum scores for the margin. Output size also
   depends on the retained ties, prefix contenders and runner-up candidates.
   If every partition ties, the number of retained ties grows linearly with

@@ -785,6 +785,62 @@ def test_factored_sia_matches_dense_upper_bound_sia(preset):
         assert "factored s* certified exact" in str(fact.explain())
 
 
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+@pytest.mark.parametrize("steps", [2, 3])
+@pytest.mark.parametrize("stop", ["exhausted", "bound", "budget"])
+def test_factored_effect_retains_a_close_competitor(preset, steps, stop):
+    # In pop order, state 1 beats state 0 within tolerance. State 2
+    # then replaces 0. Its closest competitor is still 1.
+    from pyphi.formalism.iit4 import _kernels
+
+    n = 24 if stop == "exhausted" else 3
+    p = 1 / 4 if stop == "exhausted" else 5 / 16
+    dx = (6 if n == 24 else 1) * 2**-20
+    a = 3 / 16
+    other = [a, a - dx, a - steps * dx, 1 - 3 * a + (steps + 1) * dx]
+    factors = [
+        np.array([[p, p, p, 1 - 3 * p], other]),
+        np.eye(2)[[0, 1, 1, 1]],
+        *(np.eye(2) for _ in range(n - 2)),
+    ]
+    parents = [((i - 1) % n,) for i in range(n)]
+    sub = pyphi.Substrate.from_factors(factors, parents=parents)
+    with config.override(
+        **preset, mip_search="UPPER_BOUND", precision=6, parallel=False
+    ):
+        system = pyphi.System(sub, (0,) * n)
+        if stop == "exhausted":
+            sia = system.sia()
+            effect = sia.system_state.effect
+            certified = sia.specified_state_certified
+        else:
+            # The fourth state's upper bound is 1/4. Inspect it either
+            # at the budget limit or during ordinary best-first search.
+            result = _upper_bound_mip._effect_specification_factored(
+                system.node_indices,
+                _kernels.factor_tables(system),
+                system.node_labels,
+                max_pops=3 if stop == "budget" else 4,
+            )
+            assert result is not None
+            effect, *_, certified = result
+
+    # At (i, 0, ..., 0) the unconstrained mass is (p + other[i]) / 2**(n+1).
+    scores = [p * (n + math.log2(2 * p / (p + x))) for x in other[:3]]
+    assert math.isclose(scores[0], scores[1], rel_tol=1e-6, abs_tol=1e-6)
+    assert not math.isclose(scores[0], scores[2], rel_tol=1e-6, abs_tol=1e-6)
+    assert math.isclose(scores[1], scores[2], rel_tol=1e-6, abs_tol=1e-6) == (steps == 2)
+    assert effect.state == (2,) + (0,) * (n - 1)
+    assert effect.intrinsic_specification == pytest.approx(scores[2], abs=1e-13)
+    assert certified is (steps == 3)
+    if steps == 2:
+        assert effect.runner_up_state is None
+        assert effect.state_margin is None
+    else:
+        assert effect.runner_up_state == (1,) + (0,) * (n - 1)
+        assert effect.state_margin == pytest.approx(scores[2] - scores[1], abs=1e-13)
+
+
 def test_factored_effect_uncertified_flag_when_budget_hit():
     """When A* hits its budget on a noisy system, certified is False and surfaced."""
     from pyphi.formalism.iit4 import _kernels

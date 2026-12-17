@@ -14,6 +14,7 @@ from pyphi.models import JointPartition
 from pyphi.models import Part
 
 from .conftest import IIT_3_CONFIG
+from .conftest import IIT_4_CONFIG
 
 
 def test_actual_partitioned_repertoire_schemes_registry():
@@ -1503,6 +1504,7 @@ def test_find_actual_cause_returns_null_link_when_no_positive_alpha():
     other = transition.find_actual_effect((1,), purviews=((),))
     assert isinstance(link, models.CausalLink)
     assert link.alpha == 0.0
+    assert link.to_pandas().iloc[0]["extended_purview"] is None
     # Comparison works on null links.
     assert isinstance(link == other, bool)
 
@@ -1836,3 +1838,145 @@ def test_paper_figure_9b_fixed_background_in_disjunction():
         (Direction.CAUSE, (3,), (2,)): 1.0,
         (Direction.EFFECT, (2,), (3,)): 1.0,
     }
+
+
+@pytest.mark.parametrize(
+    "iit_config", [IIT_3_CONFIG, IIT_4_CONFIG], ids=["iit3", "iit4"]
+)
+@pytest.mark.parametrize("inputs", [("A", "B"), ("B", "A")])
+def test_ac_2019_indeterminate_cause_reporting(inputs, iit_config):
+    """In the OR transition, either input suffices and α counts only once."""
+    a, b, _ = np.indices((2, 2, 2))
+    substrate = Substrate(
+        np.stack([a, b, a | b], axis=-1).astype(float), node_labels=(*inputs, "C")
+    )
+    # Hold numerical precision fixed across the two IIT presets.
+    with (
+        iit_config,
+        config.override({"actual_causation.version": "AC_2019", "precision": 13}),
+    ):
+        transition = actual.Transition(substrate, (1, 1, 0), (1, 1, 1), (0, 1), (2,))
+        account = actual.account(transition, parallel=False, progress=False)
+    (cause,) = account.irreducible_causes
+    assert cause.purview == (0,)
+    assert set(cause.extended_purview) == {(0,), (1,)}
+    assert cause.alpha == pytest.approx(np.log2(4 / 3))
+    alternatives = f"[{inputs[0]}] or [{inputs[1]}]"
+    for result in (cause, account):
+        assert alternatives in repr(result)
+        assert alternatives in result._repr_html_()
+        assert alternatives in repr(result.explain())
+
+    assert {
+        f.label for f in cause.explain().findings if f.kind == "winning_partition"
+    } == {
+        "Partition for [A]",
+        "Partition for [B]",
+    }
+    frame = account.to_pandas()
+    assert len(frame) == len(account) == 3
+    assert frame["alpha"].sum() == pytest.approx(3 * np.log2(4 / 3))
+    (cause_row,) = frame[frame["direction"] == str(Direction.CAUSE)].to_dict("records")
+    for row in (cause_row, cause.to_pandas().iloc[0]):
+        assert row["purview"] == (inputs[0],)
+        assert set(row["extended_purview"]) == {("A",), ("B",)}
+    for effect in account.irreducible_effects:
+        assert effect.to_pandas().iloc[0]["extended_purview"] == (("C",),)
+    assert list(account[:0].to_pandas()) == list(frame)
+
+
+def _or_gate_indeterminate_cause():
+    """The OR-gate cause link of Albantakis et al. (2019), Fig. 7A.
+
+    Both inputs are on, so the actual cause of {C = 1} is indeterminate
+    between {A = 1} and {B = 1}.
+    """
+    a, b, _ = np.indices((2, 2, 2))
+    substrate = Substrate(
+        np.stack([a, b, a | b], axis=-1).astype(float), node_labels=("A", "B", "C")
+    )
+    with (
+        IIT_4_CONFIG,
+        config.override({"actual_causation.version": "AC_2019", "precision": 13}),
+    ):
+        transition = actual.Transition(substrate, (1, 1, 0), (1, 1, 1), (0, 1), (2,))
+        account = actual.account(transition, parallel=False, progress=False)
+    (cause,) = account.irreducible_causes
+    assert cause.extended_purview == ((0,), (1,))
+    return cause
+
+
+def test_indeterminate_link_explain_keeps_other_ria_findings():
+    """Tied purviews replace only the purview and partition findings."""
+    cause = _or_gate_indeterminate_cause()
+    ria = cause.ria
+    flagged = models.AcRepertoireIrreducibilityAnalysis(
+        alpha=ria.alpha,
+        state=ria.state,
+        direction=ria.direction,
+        mechanism=ria.mechanism,
+        purview=ria.purview,
+        partition=ria.partition,
+        probability=ria.probability,
+        partitioned_probability=ria.partitioned_probability,
+        node_labels=ria.node_labels,
+        reasons=[models.NullResultReason.NO_PURVIEWS],
+    )
+    link = models.CausalLink(
+        flagged, cause.extended_purview, purview_ties=cause.purview_ties
+    )
+    kinds = [f.kind for f in link.explain().findings]
+    assert kinds[0] == "null_result"
+    assert "purview" not in kinds
+
+
+def test_indeterminate_link_explain_without_stored_ties():
+    """A link that records tied purviews but not their analyses, as loaded
+    from a file saved before ties were serialized, shows the alternatives and
+    only the representative's partition."""
+    cause = _or_gate_indeterminate_cause()
+    link = models.CausalLink(cause.ria, cause.extended_purview)
+    findings = {f.label: f.value for f in link.explain().findings}
+    assert findings["Purviews"] == "[A] or [B]"
+    assert [label for label in findings if label.startswith("Partition")] == [
+        "Partition for [A]"
+    ]
+
+
+def test_causal_link_equality_includes_tied_purviews():
+    cause = _or_gate_indeterminate_cause()
+    unique = models.CausalLink(cause.ria, (cause.purview,))
+    assert cause != unique
+    assert models.Account([cause]) != models.Account([unique])
+    # The order of the alternatives is not meaningful.
+    reordered = models.CausalLink(
+        cause.ria, cause.extended_purview[::-1], purview_ties=cause.purview_ties[::-1]
+    )
+    assert cause == reordered
+    assert hash(cause) == hash(reordered)
+    # A link built without an extended purview equals one with a single purview.
+    assert models.CausalLink(cause.ria) == unique
+    assert hash(models.CausalLink(cause.ria)) == hash(unique)
+
+
+def test_causal_link_diff_compares_tied_purviews():
+    cause = _or_gate_indeterminate_cause()
+    unique_a = models.CausalLink(cause.ria, (cause.purview,))
+    changes = cause.diff(unique_a).changes
+    assert [(c.kind, c.a_value, c.b_value) for c in changes] == [
+        ("purview_changed", ((0,), (1,)), (0,))
+    ]
+    # One purview change, stated in terms of the tied purviews, even when the
+    # representative changes too.
+    unique_b = models.CausalLink(cause.purview_ties[1], ((1,),))
+    changes = cause.diff(unique_b).changes
+    assert [(c.kind, c.a_value, c.b_value) for c in changes] == [
+        ("purview_changed", ((0,), (1,)), (1,))
+    ]
+
+
+def test_account_diff_keys_links_by_tied_purviews():
+    cause = _or_gate_indeterminate_cause()
+    unique = models.CausalLink(cause.ria, (cause.purview,))
+    changes = models.Account([cause]).diff(models.Account([unique])).changes
+    assert sorted(c.kind for c in changes) == ["link_gained", "link_lost"]

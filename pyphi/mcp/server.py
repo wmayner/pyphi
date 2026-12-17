@@ -1357,8 +1357,9 @@ def prepare_ces_campaign(
         A result handle holding a precomputed system irreducibility
         analysis; suppresses SIA shards.
     ordering : str, optional
-        ``"bottleneck_first"`` to evaluate likely-reducible partitions
-        first within each stride (sparse substrates short-circuit sooner).
+        ``"bottleneck_first"`` tries mechanism partitions that sever the
+        fewest present connections first. Under IIT 4.0, reordered
+        strides run in full to preserve the original stopping point.
     limit : int, optional
         Work budget for the planning walk; raise it for large scoped
         systems whose walk exceeds the default.

@@ -217,6 +217,19 @@ class _PartitionBase(Frozen, ToPandasMixin):
         sub = matrix[np.ix_(indices, indices)] if indices else matrix
         return pd.DataFrame(sub, index=pd.Index(labels), columns=pd.Index(labels))
 
+    def _severed(self) -> str:
+        """The severed connections, as ``A→B, B→A`` in index order."""
+        n_cut = self.num_connections_cut()
+        if n_cut > 24:
+            return f"{n_cut:,} connections"
+
+        def label(i: int) -> str:
+            return fmt.fmt_nodes((i,), self.node_labels)
+
+        return ", ".join(
+            f"{label(a)}→{label(b)}" for a, b in sorted(self.removed_edges())
+        )
+
     def _concise(self) -> str:
         """One-line shorthand for embedding; overridden by each concrete type."""
         raise NotImplementedError
@@ -628,7 +641,7 @@ class DirectedJointPartition(Displayable, _PartitionBase):
         return hash((self.direction, self.partition))
 
     def _concise(self) -> str:
-        return fmt.fmt_directed_joint_partition(self).splitlines()[0]
+        return f"DirectedJointPartition {self.direction} ({self._severed()})"
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         return _partition_description(self, self._concise())
@@ -778,19 +791,6 @@ class EdgeCut(Displayable, _PartitionBase):
         # np.array_equal, which compares values regardless of dtype, so the
         # hash must not distinguish dtypes either.
         return hash((self.node_indices, utils.np_hash(self._cut_matrix.astype(bool))))
-
-    def _severed(self) -> str:
-        """The severed connections, as ``A→B, B→A`` in index order."""
-        n_cut = self.num_connections_cut()
-        if n_cut > 24:
-            return f"{n_cut:,} connections"
-
-        def label(i: int) -> str:
-            return fmt.fmt_nodes((i,), self.node_labels)
-
-        return ", ".join(
-            f"{label(a)}→{label(b)}" for a, b in sorted(self.removed_edges())
-        )
 
     def _concise(self) -> str:
         return f"EdgeCut ({self._severed()})"

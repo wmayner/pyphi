@@ -1,8 +1,12 @@
 """System-level AC tie handling: MIP selection and causal nexus."""
 
 from dataclasses import dataclass
+from itertools import permutations
+
+import pytest
 
 import pyphi
+from pyphi import actual
 from pyphi import numerics
 from pyphi import resolve_ties
 from pyphi.conf import presets
@@ -10,6 +14,7 @@ from pyphi.direction import Direction
 from pyphi.examples import actual_causation_substrate
 from pyphi.formalism.actual_causation import compute
 from pyphi.models import AcSystemIrreducibilityAnalysis
+from test.conftest import IIT_4_CONFIG
 
 NOISE = 5.6e-16
 
@@ -32,6 +37,34 @@ class FakeAcSIA:
 
 
 class TestResolveAcSiaTie:
+    def test_cluster_is_anchored_at_exact_minimum_in_every_order(self):
+        # Each adjacent pair ties, but the endpoints are farther apart
+        # than the tolerance. The smallest lex key belongs to the outlier.
+        a = FakeAcSIA(0.2, 2, FakePartition(b"\x03"))
+        b = FakeAcSIA(0.2 + 0.75e-13, 2, FakePartition(b"\x02"))
+        c = FakeAcSIA(0.2 + 1.5e-13, 2, FakePartition(b"\x01"))
+        ctx = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
+        with pyphi.config.override(precision=13):
+            for order in permutations((a, b, c)):
+                outcome = resolve_ties.resolve_ac_sia_tie(iter(order), context=ctx)
+                assert outcome.resolved is b
+                assert set(outcome.tied_set) == {a, b}
+
+    def test_determinism_budget_is_respected_for_duplicate_cuts(self):
+        a = FakeAcSIA(0.2, 2, FakePartition(b"\x01"))
+        b = FakeAcSIA(0.2, 2, FakePartition(b"\x01"))
+        context = resolve_ties.ResolutionContext(max_escalation_level="Integration")
+        outcome = resolve_ties.resolve_ac_sia_tie([a, b], context=context)
+        assert outcome.resolved is None
+        assert outcome.tied_set == (a, b)
+        with pytest.raises(resolve_ties.NotAComplex):
+            resolve_ties.resolve_ac_sia_tie(
+                [a, b], context=context, on_unresolved="fail"
+            )
+        context = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
+        outcome = resolve_ties.resolve_ac_sia_tie([a, b], context=context)
+        assert outcome.resolved is a
+
     def test_noise_tied_partitions_escalate_to_lex(self):
         a = FakeAcSIA(0.2 + NOISE, 2, FakePartition(b"\x02"))
         b = FakeAcSIA(0.2, 2, FakePartition(b"\x01"))
@@ -46,6 +79,7 @@ class TestResolveAcSiaTie:
         ctx = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
         outcome = resolve_ties.resolve_ac_sia_tie([a, b], context=ctx)
         assert outcome.resolved is b
+        assert outcome.tied_set == (b,)
         # A genuine minimum resolves at the Integration level, without
         # escalating to the lexicographic tie-break.
         assert outcome.cascade_level == "Integration"
@@ -172,11 +206,7 @@ class TestFindMipPartitionTies:
         assert ria.partition_ties is None
 
     def test_tied_minimum_yields_exact_alpha_cluster(self):
-        # The tied minimum is placed on the last two partitions, which are
-        # distinct cuts. The JOINT_PARTITION_ALL family leads with cut-equivalent
-        # full-cut partitions (mechanism intact vs. internally split, same cut
-        # matrix, same lex_key); a minimum landing on that redundant pair has no
-        # unique lex-canonical winner (see the resolver follow-up in ROADMAP).
+        # The tied minimum is placed on the last two distinct cuts.
         ria, alphas = _find_mip_with_alphas(
             lambda n: [0.9 + 0.1 * i for i in range(n - 2)] + [0.2, 0.2]
         )
@@ -188,6 +218,35 @@ class TestFindMipPartitionTies:
 
 
 class TestAcSiaEndToEnd:
+    def test_zero_minimum_keeps_every_cut_regardless_of_enumeration(self, monkeypatch):
+        substrate = pyphi.Substrate(
+            [[0.75, 0.25], [0.25, 0.75], [0.875, 0.75], [0.5, 0.875]]
+        )
+        t = actual.Transition(substrate, (0, 0), (1, 1), (0, 1), (0, 1))
+        with IIT_4_CONFIG, pyphi.config.override(precision=13, parallel=False):
+            cuts = list(compute._get_partitions(t, Direction.BIDIRECTIONAL))
+            assert len(cuts) == 11
+            intact = sum(link.alpha for link in actual.account(t))
+            assert intact > 0
+            minima = {
+                c.lex_key()
+                for c in cuts
+                if numerics.eq(
+                    intact,
+                    sum(link.alpha for link in actual.account(t.apply_partition(c))),
+                )
+            }
+            assert len(minima) == 4
+            for ordered in (cuts, cuts[::-1]):
+                monkeypatch.setattr(
+                    compute, "_get_partitions", lambda *_args, order=ordered: iter(order)
+                )
+                result = actual.sia(t)
+                assert result.alpha == 0
+                assert result.ties is result.partition_ties
+                assert {r.partition.lex_key() for r in result.partition_ties} == minima
+                assert result.partition.lex_key() == min(minima)
+
     def test_sia_populates_ties(self):
         # The canonical OR-AND example; ties may or may not exist, but the
         # attribute must be populated and consistent.

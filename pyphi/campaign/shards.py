@@ -133,8 +133,9 @@ def bottleneck_order(
     Sorts stably by ascending count of severed present connections. Paired
     with index-bounded pruning in the runner, finding a zero-φ partition at
     global index ``j*`` skips all remaining partitions with global index
-    greater than ``j*`` while producing bit-identical results to sequential
-    evaluation.
+    greater than ``j*``. The merge restores the original stopping point
+    before resolving ties. Near zero, a different stopping point could
+    change the winner.
     """
     keyed = sorted(
         zip(partitions, indices, strict=True),

@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import itertools
 from dataclasses import dataclass
+from dataclasses import replace
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -62,6 +63,7 @@ from pyphi.macro.system import MacroSystem
 from pyphi.macro.system import _require_marginalized_background
 from pyphi.macro.tpm import _normalized_history
 from pyphi.macro.tpm import _system_micro_indices
+from pyphi.macro.tpm import _validate_units
 from pyphi.macro.units import MacroUnit
 from pyphi.macro.units import blackbox
 from pyphi.macro.units import coarse_grain
@@ -561,6 +563,52 @@ def _as_constituent(unit: MacroUnit) -> MacroUnit | int:
     return unit
 
 
+def _presentation(unit: MacroUnit) -> tuple[MacroUnit, bool]:
+    """Represent a supplied unit in the conventions of the generated pool.
+
+    Return the representative and whether its output labels are swapped.
+    Reorder siblings, propagate each child's label change through every
+    time step and put the all-OFF input in class zero. Preserve the
+    hierarchy, all update grains and the background at each node.
+    """
+    children = []
+    flips = []
+    for child in unit.constituents:
+        if isinstance(child, MacroUnit):
+            representative, swap = _presentation(child)
+            children.append(_as_constituent(representative))
+            flips.append(swap)
+        else:
+            children.append(child)
+            flips.append(False)
+
+    def first(i: int) -> int:
+        child = children[i]
+        return child.micro_constituents[0] if isinstance(child, MacroUnit) else child
+
+    k = len(children)
+    order = sorted(range(k), key=first)
+    table = unit.mapping
+    if any(flips) or order != list(range(k)):
+        # The first constituent of the earliest frame varies fastest.
+        frames = range(0, k * unit.update_grain, k)
+        axes = tuple(t + i for t in frames for i in order)
+        invert = tuple(t + i for t in frames for i in order if flips[i])
+        raw = np.asarray(table).reshape((2,) * len(axes), order="F")
+        table = tuple(
+            np.flip(raw, axis=invert).transpose(axes).ravel(order="F").tolist()
+        )
+    return (
+        MacroUnit(
+            tuple(children[i] for i in order),
+            unit.update_grain,
+            _canonical_table(table),
+            tuple(sorted(unit.background_apportionment)),
+        ),
+        bool(table[0]),
+    )
+
+
 def _assemble_systems(pool, background_cap: int):
     """Nonempty unit sets with pairwise-disjoint stakes (Eq. 19).
 
@@ -671,6 +719,8 @@ def _f(
     ceilings,
     gates,
     mode,
+    *,
+    own=None,
 ):
     """``f(U^J, W^J, τ_J)``: competitor entries ``(system, φₛ)`` (Eq. 17).
 
@@ -682,7 +732,8 @@ def _f(
     from pyphi import numerics as _numerics
 
     members = _competitor_members(pool, footprint, W, tau)
-    own = canonical_units(V)
+    if own is None:
+        own = canonical_units(V)
     phi_V = None
     if mode == "certified":
         _, phi_V = _phi(substrate, V, micro_history, memo, system_cache)
@@ -1025,24 +1076,35 @@ def _f_for_unit(
     gates,
     mode,
     parallel_kwargs=None,
+    *,
+    pool=None,
 ):
-    pool, _ = _derive_units(
-        substrate,
-        micro_history,
-        bounds,
-        memo,
-        system_cache,
-        within=unit.micro_constituents,
-        proper=True,
-        parallel_kwargs=parallel_kwargs,
-        ceilings=ceilings,
-        gates=gates,
-        mode=mode,
-    )
+    """Return the admitted units and the candidate's own competitor entries.
+
+    A pool for a larger footprint also contains all strict-subset
+    competitors of its constituents. Each call applies the candidate's
+    own grain and apportionment limits below.
+    """
+    if pool is None:
+        pool, _ = _derive_units(
+            substrate,
+            micro_history,
+            bounds,
+            memo,
+            system_cache,
+            within=unit.micro_constituents,
+            proper=True,
+            parallel_kwargs=parallel_kwargs,
+            ceilings=ceilings,
+            gates=gates,
+            mode=mode,
+        )
     members = _competitor_members(
         pool, unit.micro_constituents, unit.background_apportionment, unit.micro_grain
     )
-    own = canonical_units(V)
+    # Discovery already uses these conventions. Compare the supplied
+    # description to them only when removing the candidate itself.
+    own = canonical_units(_presentation(c)[0] for c in V)
     v_system = _system_of_cached(substrate, V, micro_history, system_cache)
     combos = []
     for combo in _assemble_systems(members, bounds.max_background):
@@ -1070,7 +1132,7 @@ def _f_for_unit(
         )
     else:
         _evaluate_systems([v_system, *combos], memo, parallel_kwargs)
-    return _f(
+    return pool, _f(
         substrate,
         V,
         unit.background_apportionment,
@@ -1084,6 +1146,7 @@ def _f_for_unit(
         ceilings,
         gates,
         mode,
+        own=own,
     )
 
 
@@ -1116,7 +1179,9 @@ def competing_systems(
     """``f(U^J, W^J, τ_J)`` materialized within the unit's footprint (Eq. 17).
 
     τ_J is the unit's micro grain: every unit of a returned system has a
-    micro grain of at most τ_J.
+    micro grain of at most τ_J. The candidate's own constituent
+    system is excluded across sibling permutations and consistent
+    binary label changes, including inside a nested unit.
 
     ``prune="certified"`` skips partition sweeps whose outcome is
     certified by the intrinsic-information requirement; ``"off"`` evaluates
@@ -1131,11 +1196,13 @@ def competing_systems(
     Raises
     ------
     ValueError
-        If the unit's micro grain exceeds ``bounds.max_micro_grain``.
+        If the unit's micro grain exceeds ``bounds.max_micro_grain``
+        or the hierarchy has invalid indices or apportionments.
     """
     parallel_kwargs = _parallel_options(parallel, progress)
     _require_macro_formalism()
     mode = _resolve_prune(prune)
+    _validate_units(substrate, (unit,))
     history = _normalized_history(
         substrate, micro_history, _unit_history_requirement(unit, bounds)
     )
@@ -1146,22 +1213,20 @@ def competing_systems(
     ceilings: dict = {}
     gates: dict = {}
     V = canonical_units(_as_unit(c) for c in unit.constituents)
-    return tuple(
-        system
-        for system, _ in _f_for_unit(
-            substrate,
-            unit,
-            V,
-            history,
-            bounds,
-            memo,
-            system_cache,
-            ceilings,
-            gates,
-            mode,
-            parallel_kwargs,
-        )
+    _, entries = _f_for_unit(
+        substrate,
+        unit,
+        V,
+        history,
+        bounds,
+        memo,
+        system_cache,
+        ceilings,
+        gates,
+        mode,
+        parallel_kwargs,
     )
+    return tuple(system for system, _ in entries)
 
 
 def is_intrinsic_unit(
@@ -1175,6 +1240,15 @@ def is_intrinsic_unit(
     progress: bool | None = None,
 ) -> UnitVerdict:
     """Eqs. 16-17 for one candidate; micro units return VALID trivially.
+
+    Each macro constituent must itself qualify as an intrinsic unit
+    (Marshall et al. 2026, Fig. 3). If the local comparison succeeds but
+    a constituent fails, the verdict has reason ``INVALID_CONSTITUENT``
+    and ``failed_constituent`` holds that unit and its verdict.
+
+    The rival set is generated under ``bounds``. Supplying a mapping
+    outside that search does not add it to the set. A positive verdict
+    need not correspond to a hierarchy generated by discovery.
 
     The unit's own mapping is ignored (Eqs. 16-17 do not depend on it);
     its micro grain τ_J bounds the grains of its competitors. The
@@ -1192,11 +1266,13 @@ def is_intrinsic_unit(
     Raises
     ------
     ValueError
-        If the unit's micro grain exceeds ``bounds.max_micro_grain``.
+        If the unit's micro grain exceeds ``bounds.max_micro_grain``
+        or the hierarchy has invalid indices or apportionments.
     """
     parallel_kwargs = _parallel_options(parallel, progress)
     _require_macro_formalism()
     mode = _resolve_prune(prune)
+    _validate_units(substrate, (unit,))
     history = _normalized_history(
         substrate, micro_history, _unit_history_requirement(unit, bounds)
     )
@@ -1207,24 +1283,49 @@ def is_intrinsic_unit(
     if _is_micro(unit):
         _, phi = _phi(substrate, (unit,), history, memo, system_cache)
         return _trivial_verdict(phi)
-    V = canonical_units(_as_unit(c) for c in unit.constituents)
-    entries = _f_for_unit(
-        substrate,
-        unit,
-        V,
-        history,
-        bounds,
-        memo,
-        system_cache,
-        ceilings,
-        gates,
-        mode,
-        parallel_kwargs,
-    )
-    _, phi = _phi(substrate, V, history, memo, system_cache)
-    competitors = [(s, p) for s, p in entries if p is not None]
-    num_gated = sum(1 for _, p in entries if p is None)
-    return judge_candidate(0.0 if phi is None else phi, competitors, num_gated=num_gated)
+
+    def check(candidate: MacroUnit, pool=None) -> UnitVerdict:
+        V = canonical_units(_as_unit(c) for c in candidate.constituents)
+        pool, entries = _f_for_unit(
+            substrate,
+            candidate,
+            V,
+            history,
+            bounds,
+            memo,
+            system_cache,
+            ceilings,
+            gates,
+            mode,
+            parallel_kwargs,
+            pool=pool,
+        )
+        _, phi = _phi(substrate, V, history, memo, system_cache)
+        competitors = [(s, p) for s, p in entries if p is not None]
+        verdict = judge_candidate(
+            0.0 if phi is None else phi,
+            competitors,
+            num_gated=len(entries) - len(competitors),
+        )
+        if not verdict.valid:
+            return verdict
+        for child in V:
+            # Membership proves admission. Absence does not disprove it.
+            # A temporal parent may have the very same footprint, and
+            # hand-supplied mappings need not be generated by the search.
+            if _is_micro(child) or child in pool:
+                continue
+            result = check(child, pool)
+            if not result.valid:
+                return replace(
+                    verdict,
+                    valid=False,
+                    reason=Reason.INVALID_CONSTITUENT,
+                    failed_constituent=(child, result),
+                )
+        return verdict
+
+    return check(unit)
 
 
 @dataclass(frozen=True, repr=False)

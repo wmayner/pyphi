@@ -803,12 +803,12 @@ def find_minimum_partition(
 
     Notes
     -----
-    Follows the general search step for step. Partitions are taken in
-    enumeration order; with ``shortcircuit_sia`` the search stops at the
-    first whose φ is zero. The minimum partition is the one
-    ``mip_tie_resolution`` selects among the partitions evaluated, by φ
-    normalized by the maximum possible φ over the partition (Albantakis et
-    al. 2023, Eq. 43) under the default strategy.
+    Resolve ties in the same order as the general search. With
+    ``shortcircuit_sia``, only partitions up to and including the first
+    whose clamped raw φ is within tolerance of zero are eligible.
+    ``mip_tie_resolution`` first compares normalized φ by default
+    (Albantakis et al. 2023, Eq. 43), so the partition that stops the
+    sweep need not win.
     """
     pending = _select_pending(
         system, direction, mechanism, purview, specified_state, repertoire
@@ -861,7 +861,7 @@ def _tabulated(
     *,
     review_stop: _separable_mip.StopReview | None = None,
 ) -> _Found | None:
-    """Evaluate every partition of a pair, up to the first with φ = 0."""
+    """Score the pair's partitions and retain the rows through any early stop."""
     table = joint_partition_table(n_mechanism, n_purview)
     shared: NDArray[np.integer] = (
         table.mechanism_of if direction == Direction.EFFECT else table.purview_of

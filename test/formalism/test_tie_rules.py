@@ -2,10 +2,9 @@
 
 Three rules are pinned here.
 
-IIT 4.0: among system partitions tied at a normalized φₛ of zero after the
-positive-part clamp, the one with the smallest normalized φₛ before the clamp
-is selected, ahead of the lexicographic fallback. The lexicographic order
-depends on how the units are labelled; the value before the clamp does not.
+IIT 4.0 compares signed normalized scores before the lexicographic
+fallback. When cuts of different weights still tie at a negative score,
+the unit order can determine the raw signed value.
 
 IIT 3.0: the minimum information partition is the one whose Φ is smallest in
 absolute value. Φ can be negative when ``ces_measure`` is a signed
@@ -117,8 +116,8 @@ class TestSignedNormalizedPhiStrategy:
 
     def test_missing_signed_value_falls_back_to_normalized_phi(self) -> None:
         a = _Analysis(0.25, None, 0.5, b"\x01")
-        b = _Analysis(0.5, None, 0.5, b"\x02")
-        assert list(resolve_ties.sias([b, a], strategy=list(NEW_DEFAULT))) == [a]
+        key = resolve_ties.phi_object_tie_resolution_strategies["SIGNED_NORMALIZED_PHI"]
+        assert key(a) == a.normalized_phi
 
 
 def _random_system(seed: int, n: int = 3) -> System:
@@ -151,7 +150,7 @@ IRREDUCIBLE_SEEDS = [0, 2, 4, 9, 12, 20]
 
 
 @pytest.mark.parametrize("seed", REDUCIBLE_SEEDS)
-def test_reducible_system_mip_does_not_depend_on_unit_labels(seed: int) -> None:
+def test_signed_level_stabilizes_the_score_on_reducible_examples(seed: int) -> None:
     values = _mip_values_over_relabelings(seed, NEW_DEFAULT)
     assert all(phi == 0.0 for phi, _, _ in values)
     signed = [v[1] for v in values]
@@ -160,22 +159,42 @@ def test_reducible_system_mip_does_not_depend_on_unit_labels(seed: int) -> None:
     assert max(signed_normalized) - min(signed_normalized) <= 1e-13
     assert max(signed_normalized) < 0
 
-
-@pytest.mark.parametrize("seed", REDUCIBLE_SEEDS)
-def test_without_the_signed_level_the_mip_depends_on_unit_labels(seed: int) -> None:
-    # The control for the test above: the lexicographic fallback alone
-    # reports a different partition, with a different value before the
-    # clamp, depending on how the same system's units are labelled.
-    values = _mip_values_over_relabelings(seed, WITHOUT_SIGNED_LEVEL)
-    signed_normalized = [v[2] for v in values]
-    assert max(signed_normalized) - min(signed_normalized) > 1e-3
+    # Compare the same six orders without the signed level.
+    control = [v[2] for v in _mip_values_over_relabelings(seed, WITHOUT_SIGNED_LEVEL)]
+    assert max(control) - min(control) > 1e-3
+    for selected, other in zip(signed_normalized, control, strict=True):
+        assert selected <= other + 1e-13
 
 
-@pytest.mark.parametrize("seed", REDUCIBLE_SEEDS)
-def test_selected_partition_minimizes_the_value_before_the_clamp(seed: int) -> None:
-    new = _mip_values_over_relabelings(seed, NEW_DEFAULT)
-    old = _mip_values_over_relabelings(seed, WITHOUT_SIGNED_LEVEL)
-    assert min(v[2] for v in new) <= min(v[2] for v in old) + 1e-13
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+def test_equal_signed_normalized_scores_can_have_different_raw_values(preset: str):
+    # For 000, exactly two cuts of weight w give partitioned probability
+    # (3/4)^3 (17/16)^w. All other cuts give less for their weight.
+    numerators = np.array(
+        [
+            [128, 128, 128],
+            [384, 128, 128],
+            [128, 384, 80],
+            [384, 384, 176],
+            [144, 29, 384],
+            [384, 29, 384],
+            [16, 384, 384],
+            [384, 384, 384],
+        ]
+    )
+    signed_per_link = (3 / 4) ** 3 * np.log2(16 / 17)
+    with config.override(
+        **getattr(presets, preset),
+        shortcircuit_sia=False,
+        sia_tie_resolution=NEW_DEFAULT,
+    ):
+        system = System(Substrate(numerators / 512), (0, 0, 0))
+        for order, weight in [((0, 1, 2), 4), ((1, 0, 2), 2)]:
+            sia = es.permuted_system(system, order).sia()
+            assert sia.phi == 0
+            assert len(sia.partition.removed_edges()) == weight
+            assert sia.signed_normalized_phi == pytest.approx(signed_per_link, abs=1e-13)
+            assert sia.signed_phi == pytest.approx(weight * signed_per_link, abs=1e-13)
 
 
 def _irreducible_cases() -> list:

@@ -26,18 +26,18 @@ the four φₛ values are smooth in the parameter wherever the substrate's
 transition probabilities are, with one exception: ii(s) is itself a
 minimum, over the intrinsic specification and the intrinsic differentiation
 of each direction, so where it binds a corner can remain inside a regime.
-Where the regime changes:
+With exact comparisons under the default rules, the behavior at a regime
+boundary depends on which selection changes.
 
 - At a switch of the binding term alone, the values are continuous and
   their slope changes (a corner), because φₛ is a minimum over the terms.
 - At a switch of the minimum partition while the cause or effect
   integration binds, the normalized values (``normalized_phi`` and
   ``signed_normalized_phi``) are continuous, being a minimum over
-  partitions, and the unnormalized ones (``phi`` and ``signed_phi``) jump
-  when the two partitions have different normalization factors. While the
-  intrinsic information binds it is the reverse: φₛ = ii(s) does not depend
-  on the partition, and the normalized values are ii(s) times the
-  partition's normalization factor.
+  partitions, and the unnormalized ones (``phi`` and ``signed_phi``) can
+  jump when the normalization factor changes. While the intrinsic
+  information binds, φₛ = ii(s) is independent of the partition. The
+  normalized values then depend on the normalization factor.
 - At a switch of a specified state, all four values can jump.
 
 The ``regime`` column and :attr:`LandscapeSection.boundaries` locate the
@@ -45,26 +45,24 @@ changes; :attr:`Perturbation.same_regime` flags a derivative estimate that
 straddles one.
 
 **The signed values.** The positive-part clamp makes ``phi`` and
-``normalized_phi`` exactly flat wherever the integration is negative, and
-``signed_phi`` and ``signed_normalized_phi`` are the values before the
-clamp. Where φₛ = 0 they are well defined only when every system partition
-is evaluated. With the early stop of ``shortcircuit_sia=True`` (the
-configuration default), an analysis reports the first partition it finds
-with non-positive integration, and the signed values are that partition's;
-they change with the order in which the units are listed and jump along an
-axis with no change of specified state. Both functions of this module
-therefore evaluate every point with ``shortcircuit_sia=False``, whatever
-the active configuration says. Under the default ``sia_tie_resolution``,
-``signed_normalized_phi`` is then the minimum over all system partitions
-of the normalized integration before the clamp, which does not depend on
-the order of the units. A point with φₛ = 0 costs a full partition sweep
-as a result, the same as a point with φₛ > 0.
+``normalized_phi`` flat wherever the selected integration is negative.
+``signed_phi`` and ``signed_normalized_phi`` give the values before the
+clamp. A direct analysis can stop when a partition's raw φ counts as
+zero. Its signed values then describe the partition selected among
+those visited and can depend on the order of the units.
 
-Evaluating every partition also defines ``partition_margin`` where
-φₛ = 0. The margin is measured on the clamped normalized value, on which
-all partitions with non-positive integration tie at zero, so it is 0 and
-``effectively_tied`` is ``True`` wherever two or more partitions have
-non-positive integration.
+Both functions in this module use ``shortcircuit_sia=False`` at every
+point so the exact search can compare all partitions, including at
+reducible points. This can cost a full sweep. The default rules prefer
+smaller signed normalized φ among partitions tied after clamping. Cuts
+of different weights can tie even here, leaving ``signed_phi`` dependent
+on unit order. Numerical ties can shift a switch or introduce a small
+jump in the normalized value. Near zero, even the clamped φₛ can differ
+from a direct analysis that stops early. See :doc:`/howto/tie-breaking`.
+
+The partition margin uses the clamped normalized values before
+the intrinsic-information requirement. With the default rules a
+competitor at or below the selected score gives a zero margin.
 
 **IIT 3.0.** An IIT 3.0 analysis has no specified states, margins or
 signed values (those columns hold ``None`` or ``NaN``), so a regime is
@@ -467,10 +465,9 @@ def _analyze(
     candidate system.
 
     With ``every_partition``, the analysis runs with
-    ``shortcircuit_sia=False``, so the partition, the margins and the signed
-    values of a system with φₛ = 0 are those selected among all partitions.
-    Otherwise the active setting is used, or the preset's when ``formalism``
-    names one.
+    ``shortcircuit_sia=False`` to disable early stopping at a raw φ
+    within tolerance of zero. Otherwise the active setting is used, or
+    the preset's when ``formalism`` names one.
     """
     from pyphi.analysis import analyze
     from pyphi.conf import presets
@@ -716,12 +713,10 @@ def landscape_section(
     point (null analysis) is a row, not a skip: reducibility is a real
     landscape value.
 
-    Each point is one full SIA evaluated with ``shortcircuit_sia=False``,
-    whatever the active configuration says, so the partition, the margins
-    and the signed values of a point with φₛ = 0 are those selected among
-    all system partitions and do not depend on the order of the units. With
-    the early stop they would be those of the first partition found with
-    non-positive integration. See the notes of :mod:`pyphi.landscape`.
+    Each point uses ``shortcircuit_sia=False`` to avoid computing signed
+    values and margins from a truncated partition sweep. Use the same
+    setting when comparing a direct analysis to a grid point. Even φₛ
+    can differ near zero. See the notes of :mod:`pyphi.landscape`.
     """
     on_unreachable_mode = check_on_unreachable(on_unreachable)
     parallel_flag = check_parallel_flag(parallel)
@@ -1043,13 +1038,10 @@ def perturb(
 
     Notes
     -----
-    All three points are evaluated with ``shortcircuit_sia=False``,
-    whatever the active configuration says. Where φₛ = 0 the signed values
-    and the margins are then those of the partition selected among all
-    system partitions; with the early stop they would be those of the
-    first partition found with non-positive integration, which changes
-    with the order of the units and can give derivatives of opposite sign
-    at one point. See the notes of :mod:`pyphi.landscape`.
+    All three points use ``shortcircuit_sia=False`` for consistency
+    with :func:`landscape_section`. An early stop can change the
+    selected partition and its signed values, hence the finite
+    differences. See the notes of :mod:`pyphi.landscape`.
 
     An IIT 3.0 analysis rounds Φ to ``config.numerics.precision`` decimal
     places (6 under the ``iit3`` preset). A central difference of such

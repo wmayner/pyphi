@@ -12,23 +12,20 @@ substrate, varying a chosen set of weight-matrix entries.
 
 Notes
 -----
-While the cause or effect integration sets φₛ, signed normalized φₛ is a
-minimum over partitions, so it is continuous where the minimum partition
-switches, at which φₛ itself can jump. It is not continuous where a specified
-cause or effect state switches (every φₛ variant can jump there), nor at a
-partition switch while the intrinsic information ii(s) sets φₛ (the normalized
-value is then ii(s) times the partition's normalization factor). A population
-method needs no continuity, but its progress depends on the objective carrying
-information across the whole box, which the clamped φₛ, flat at zero over
-every reducible candidate, does not.
+Under the default tie rules with exact comparisons, signed normalized
+φₛ is continuous when the minimum partition switches while cause or
+effect integration sets φₛ. The raw value can jump there. A change of
+specified state or a partition switch while the intrinsic information
+sets φₛ can introduce a jump even in the normalized value. Numerical
+ties can also shift a switch. A population method needs no continuity,
+but flat regions in the clamped objective can hide useful differences
+between candidates.
 
-Where φₛ = 0, the signed values are well defined only when every system
-partition is evaluated: with the early stop of ``shortcircuit_sia=True`` (the
-configuration default) they are the values at the first partition found with
-non-positive integration, which change with the order in which the units are
-listed. :func:`optimize` therefore evaluates candidates with
-``shortcircuit_sia=False`` whenever the quantity is a signed one or a
-callable. See the notes of :mod:`pyphi.landscape`.
+A sweep that stops at a raw φ within tolerance of zero can select a
+different partition and report different signed values. :func:`optimize`
+therefore disables ``shortcircuit_sia`` for signed quantities and callables.
+For the clamped quantities it keeps the active setting. Near zero even
+the clamped values can differ. See the notes of :mod:`pyphi.landscape`.
 """
 
 from __future__ import annotations
@@ -67,9 +64,7 @@ from pyphi.serializable import Serializable
 # candidate; a fixed large sentinel (internal minimization convention) suffices.
 _UNREACHABLE_PENALTY = 1e18
 
-# The named quantities that the early stop of ``shortcircuit_sia`` leaves
-# unchanged: the clamped values are 0 at any partition with non-positive
-# integration, whichever one the sweep stops at.
+# For the clamped objectives the caller controls the early stop.
 _CLAMPED_QUANTITIES = frozenset({"phi", "normalized_phi"})
 
 # The columns of a trajectory row that describe the selection behind the
@@ -536,30 +531,20 @@ def optimize(
 
     Notes
     -----
-    Signed normalized φₛ is continuous where the minimum partition switches
-    while the cause or effect integration sets φₛ (φₛ itself can jump there).
-    It can jump where a specified cause or effect state switches, as every φₛ
-    variant can, and at a partition switch while the intrinsic information
-    sets φₛ. See the notes of :mod:`pyphi.landscape`.
+    With the default tie rules and exact comparisons, signed normalized
+    φₛ is continuous at a partition switch while cause or effect integration
+    sets φₛ. A change of specified state or a partition switch while the
+    intrinsic information sets φₛ can introduce a jump.
 
-    Where φₛ = 0, ``signed_phi`` and ``signed_normalized_phi`` depend on which
-    partition the analysis reports. With the early stop of
-    ``shortcircuit_sia=True`` that is the first partition found with
-    non-positive integration, so the values change with the order of the
-    units, and a search that minimizes them follows a different path and
-    returns a different optimum than with every partition evaluated.
-    Candidates are therefore analyzed with ``shortcircuit_sia=False``,
-    whatever the active configuration says, when ``quantity`` is one of the
-    signed names or a callable (which may read the signed values or the
-    margins). Under the default ``sia_tie_resolution``, signed normalized φₛ
-    is then the minimum over all system partitions of the normalized
-    integration before the clamp. With ``quantity="phi"`` or
-    ``"normalized_phi"`` the objective is the same either way, so the active
-    setting is kept (the preset's, when ``formalism`` is given) and a
-    reducible candidate costs less; the ``partition`` logged for such a
-    candidate is then the first one found with non-positive integration and
-    its ``partition_margin`` is ``NaN``. The setting used is recorded in
-    ``config_snapshot``.
+    A signed quantity or a callable can depend on the selected partition
+    even when φₛ = 0. For these objectives the search sets
+    ``shortcircuit_sia=False`` to avoid a truncated partition sweep.
+    With ``quantity="phi"`` or ``"normalized_phi"`` the search keeps the
+    active setting (the preset's when ``formalism`` is given). Near zero,
+    resolving numerical ties over more partitions can change even these
+    values. To compare with a landscape section, use the same preset and
+    disable the early stop. The result records the setting in
+    ``config_snapshot``. See :mod:`pyphi.landscape`.
 
     The driver reads only the scalar objective to choose a move. It never
     branches on a selection identity (the chosen partition or state), because

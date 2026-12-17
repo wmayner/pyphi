@@ -244,6 +244,7 @@ def _single_node_effect_repertoire(
     )
 
 
+_FLOAT_EPSILON = float(np.finfo(np.float64).eps)
 _SMALLEST_NORMAL = float(np.finfo(np.float64).tiny)
 """The smallest positive normal float64; a smaller positive value is
 subnormal and has lost some or all of its significant bits."""
@@ -385,6 +386,35 @@ def _cause_tail(
     return m, e, keep
 
 
+def _safe_cause_normalization(joint: np.ndarray, total: float, n: int) -> bool:
+    """Can division by the likelihood sum recover an accurate posterior?
+
+    A sum of at least one only shrinks each cell. Otherwise even a
+    representable posterior can come from a subnormal likelihood or
+    a positive likelihood rounded to zero during an earlier average.
+    """
+    if total >= 1.0:
+        return True
+    if total < _SMALLEST_NORMAL * joint.size:
+        return False
+    # Budget one least subnormal per average and multiplication (at most
+    # n + 1 per receiver). The least subnormal divided by the least normal
+    # is machine epsilon. Above this bound a rounded zero cannot hide a
+    # normal posterior, so only positive subnormal likelihoods matter.
+    check_zeros = total <= _FLOAT_EPSILON * n * (n + 1)
+    if joint.size <= 256:
+        # A single pass over native floats avoids NumPy reduction overhead
+        # on small repertoires. Bound the temporary list to 256 cells.
+        for value in joint.ravel().tolist():
+            if value < _SMALLEST_NORMAL and (check_zeros or value > 0.0):
+                return False
+        return True
+    smallest = joint.min()
+    if smallest == 0.0 and not check_zeros:
+        smallest = joint.min(initial=1.0, where=joint > 0)
+    return bool(smallest >= _SMALLEST_NORMAL)
+
+
 def _cause_product(
     cs: Any,
     mechanism: tuple[int, ...],
@@ -395,8 +425,18 @@ def _cause_product(
     """Retain the scale of small cause factors through the final product."""
     tails = [_cause_tail(cs, u, cs.state[u]) for u in mechanism]
     if all(tail is None for tail in tails):
-        return _dist.normalize(_rescaled_product(shape, sums))
+        with np.errstate(under="ignore"):
+            return _dist.normalize(_rescaled_product(shape, sums))
+    m, e = _scaled_cause_likelihoods(shape, purview, sums, tails)
+    pos = m > 0.0
+    if not pos.any():
+        return np.zeros(shape)
+    with np.errstate(under="ignore"):
+        return _dist.normalize(np.ldexp(m, np.where(pos, e - e[pos].max(), 0)))
 
+
+def _scaled_cause_likelihoods(shape, purview, sums, tails):
+    """Multiply likelihoods while retaining each state's own binary scale."""
     from pyphi.core.tpm.marginalization import _frexp_from_array
     from pyphi.core.tpm.marginalization import _frexp_mul
     from pyphi.core.tpm.marginalization import _frexp_sum
@@ -411,11 +451,7 @@ def _cause_product(
             fm, fe = _frexp_sum(tm, te, drop)
             fm, fe = fm.reshape(cells.shape), fe.reshape(cells.shape)
         m, e = _frexp_mul(m, e, fm, fe)
-    pos = m > 0.0
-    if not pos.any():
-        return np.zeros(shape)
-    with np.errstate(under="ignore"):
-        return _dist.normalize(np.ldexp(m, np.where(pos, e - e[pos].max(), 0)))
+    return m, e
 
 
 def _sum_cause_inputs(array: Any, axes: Sequence[int]) -> Any:
@@ -428,6 +464,34 @@ def _sum_cause_inputs(array: Any, axes: Sequence[int]) -> Any:
     for axis in axes:
         array = _node_ops.sum_input(array, axis)
     return array
+
+
+def _cause_input_sums(cs, mechanism, purview_set):
+    """Unaveraged factors for a normalized cause distribution."""
+    sums = []
+    for m in mechanism:
+        node = cs._index2node[m]
+        values = node.cause_marginal[..., node.state]
+        sums.append(_sum_cause_inputs(values, sorted(node.inputs - purview_set)))
+    return sums
+
+
+def _scaled_cause_probability(cs, mechanism, purview, shape, index) -> tuple[float, int]:
+    """An observed cause probability as a mantissa and binary exponent.
+
+    Unlike a normalized array, a single entry can keep its own scale even
+    when it is too small to be represented relative to the modal state.
+    """
+    from pyphi.core.tpm.marginalization import _frexp_sum_all
+
+    purview_set = frozenset(purview)
+    sums = _cause_input_sums(cs, mechanism, purview_set)
+    tails = [_cause_tail(cs, u, cs.state[u]) for u in mechanism]
+    m, e = _scaled_cause_likelihoods(shape, purview_set, sums, tails)
+    if not m[index]:
+        return 0.0, 0
+    total, exponent = _frexp_sum_all(m, e)
+    return float(m[index]) / total, int(e[index]) - exponent
 
 
 @_memoize
@@ -465,17 +529,13 @@ def _cause_repertoire_inner(
     factors = [_single_node_cause_repertoire(cs, m, purview_set) for m in mechanism]
     joint *= functools.reduce(np.multiply, factors)
     total = joint.sum()
-    if total >= _SMALLEST_NORMAL * joint.size:
+    if _safe_cause_normalization(joint, total, len(alphabet_sizes)):
         return joint / total
     # The likelihoods are too small for their product to be represented, or
     # the current state has no possible cause. The repertoire is the
     # normalized product, so it can be formed from a rescaled product; with
     # no possible cause that is the array of zeros, returned as it is.
-    sums = []
-    for m in mechanism:
-        node = cs._index2node[m]
-        values = node.cause_marginal[..., node.state]
-        sums.append(_sum_cause_inputs(values, sorted(node.inputs - purview_set)))
+    sums = _cause_input_sums(cs, mechanism, purview_set)
     return _cause_product(cs, mechanism, purview_set, joint.shape, sums)
 
 
@@ -739,7 +799,7 @@ def compact_cause_repertoire_bundle(
         np.multiply, aligned_factors
     )
     total = float(fwd.sum())
-    if total >= _SMALLEST_NORMAL * fwd.size:
+    if _safe_cause_normalization(fwd, total, len(alphabet_sizes)):
         rep = fwd / total
     else:
         sums = []
@@ -2882,6 +2942,8 @@ def potential_purviews(
     mechanism: tuple[int, ...],
     purviews: Any | None = None,
     max_order: int | None = None,
+    *,
+    purview_indices: tuple[int, ...] | None = None,
 ) -> tuple[tuple[int, ...], ...]:
     """Return all purviews that could belong to the MIC or MIE.
 
@@ -2902,6 +2964,9 @@ def potential_purviews(
         Restrict the candidates to these purviews.
     max_order : int, optional
         Restrict the candidates to purviews of at most this many units.
+    purview_indices : tuple[int, ...], optional
+        Eligible units on the purview side of a transition. Applied before
+        enumerating subsets, independently of mechanism membership.
 
     Returns
     -------
@@ -2931,9 +2996,15 @@ def potential_purviews(
     # purview, an empty result always comes from connectivity. The reason
     # attached to a null MICE (``pyphi.formalism.queries._null_mice_reason``)
     # depends on this, so a filter of any other kind must update it too.
+    if purview_indices is not None:
+        purview_indices = tuple(
+            sorted(set(cs.node_indices).intersection(purview_indices))
+        )
     if purviews is not None:
         candidates = _utils.explicit_subsets(
-            cs.node_indices, purviews, max_size=max_order
+            cs.node_indices if purview_indices is None else purview_indices,
+            purviews,
+            max_size=max_order,
         )
         if not candidates or not mechanism:
             return ()
@@ -2944,7 +3015,11 @@ def potential_purviews(
         if not mechanism or (max_order is not None and max_order <= 0):
             return ()
         cm = cs.cm
-        units = tuple(sorted(cs.node_indices))
+        units = (
+            tuple(sorted(cs.node_indices))
+            if purview_indices is None
+            else purview_indices
+        )
         rows, bits = _connectivity._cm_masks(cm)
         # Only units directly connected to ``mechanism`` in ``direction`` can
         # belong to an irreducible purview; any other unit is isolated.
@@ -2983,7 +3058,7 @@ def potential_purviews(
     _PURVIEW_CACHE.observe(cs, fingerprint)
     return _PURVIEW_CACHE.get_or_compute(
         fingerprint,
-        (direction, mechanism, max_order),
+        (direction, mechanism, max_order, purview_indices),
         compute,
         store=config.infrastructure.cache_potential_purviews,
     )

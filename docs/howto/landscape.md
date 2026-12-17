@@ -70,10 +70,11 @@ integration, the effect integration and, under the default formalism, the
 intrinsic information $\mathit{ii}(s)$; `binding` names which one it is
 (`cause`, `effect` or `intrinsic_information`).
 
-Within a regime the values vary smoothly with the parameter, with one
-exception: $\mathit{ii}(s)$ is itself a minimum, so while it binds, a corner
-can remain inside a regime. What happens at a regime boundary depends on which
-selection switches there:
+Within a regime the values vary smoothly wherever the transition
+probabilities do, except that $\mathit{ii}(s)$ is itself a minimum and can
+introduce a corner while it binds. With exact comparisons under the
+default rules, the behavior at a regime boundary depends on which
+selection switches.
 
 - **The binding term alone.** The values are continuous and their slope
   changes, because $\varphi_s$ is a minimum over the terms. Here the binding
@@ -81,12 +82,12 @@ selection switches there:
   $\theta = 0.473$ and $0.474$.
 - **The minimum partition.** While the cause or effect integration binds, the
   *normalized* values are continuous, since they are a minimum over
-  partitions, and $\varphi_s$ itself jumps when the two partitions sever
+  partitions, and $\varphi_s$ itself can jump when the two partitions sever
   different numbers of connections. Here the MIP switches near
   $\theta \approx 0.453$: $\varphi_s$ drops from 0.68 to 0.27 while
-  `normalized_phi` continues smoothly. While $\mathit{ii}(s)$ binds it is the
-  reverse: $\varphi_s = \mathit{ii}(s)$ does not depend on the partition, and
-  the normalized values jump.
+  `normalized_phi` remains continuous. While $\mathit{ii}(s)$ binds,
+  $\varphi_s = \mathit{ii}(s)$ is independent of the partition and the
+  normalized values can jump.
 - **A specified state.** Every value can jump, normalized or not. Here the
   specified cause state switches near $\theta \approx 0.70$ and $\varphi_s$
   falls to zero.
@@ -112,18 +113,17 @@ and reports finite-difference derivatives. The default quantity is
 is exactly flat wherever the integration is negative, so its derivative says
 nothing there; the signed value still varies with the parameter.
 
-The signed values are well defined at a reducible point only when every
-system partition is evaluated. By default an analysis stops at the first
-partition it finds with non-positive integration
-(`shortcircuit_sia=True`), and the signed values it reports are that
-partition's: they change with the order in which the units are listed.
-`landscape_section` and `perturb` therefore evaluate every point with
-`shortcircuit_sia=False`, whatever the active configuration says. The
-`SIGNED_NORMALIZED_PHI` step of the default `sia_tie_resolution` then selects,
-among the partitions that tie at zero, the one whose normalized integration
-before the clamp is most negative, so the result does not depend on the order
-of the units. The price is that a point with $\varphi_s = 0$ costs a full
-partition sweep, the same as a point with $\varphi_s > 0$.
+A direct analysis can stop when a cut's raw $\varphi$ counts as zero.
+`landscape_section` and `perturb` disable this stop at every point. With
+the default tie rules this lets the search compare signed normalized
+values across all cuts tied after clamping, at the cost of a full
+search even at reducible points. Different weights can still give
+different `signed_phi` values at an exact tie, depending on unit order.
+
+Numerical ties can shift a switch or introduce a small jump even in the
+normalized values. Near zero the early stop can also affect the clamped
+$\varphi_s$. To compare a direct analysis to a grid point, use the same
+preset and set `shortcircuit_sia=False` as in {ref}`tie-early-stop`.
 
 ```{code-cell} python
 result = pyphi.perturb(axis, (1, 0, 0), 0.7)
@@ -187,12 +187,10 @@ a box of bounds, and a seed. The optimizer is population-based and
 gradient-free, so it does not need the objective to be continuous. It does
 need the objective to carry information over the whole box, which the clamped
 $\varphi_s$, flat at zero over every reducible candidate, does not. The
-default objective is therefore signed normalized $\varphi_s$. It is
-continuous where the minimum partition switches while the cause or effect
-integration binds; it can still jump where a specified state switches, and at
-a partition switch while $\mathit{ii}(s)$ binds. For a signed quantity or a
-callable objective, `optimize` evaluates every candidate with
-`shortcircuit_sia=False`, for the reason given above. Pass
+default objective is therefore signed normalized $\varphi_s$. For a signed
+quantity or a callable, `optimize` evaluates each candidate with
+`shortcircuit_sia=False`. For `"phi"` and `"normalized_phi"` it keeps the
+active setting (the preset's when you supply `formalism`). Pass
 `goal="minimize"` to search for a minimum instead. Before the search starts,
 `optimize` builds the substrate at the midpoint of the bounds and the
 candidate system on it, so a wrong number of bounds, a state of the wrong

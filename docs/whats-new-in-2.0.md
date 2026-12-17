@@ -46,7 +46,7 @@ One-call `pyphi.analyze`, frozen results, five plot views, and `pyphi-mcp`.
 :::{grid-item-card} Exact speedups & scale
 :link: whats-new-exact-searches
 :link-type: ref
-Orders-of-magnitude faster exact searches (18u SIA in 4.5 min); opt-in `UPPER_BOUND` and `CESScope` reach 100–400 sparse units.
+Orders-of-magnitude faster exact searches (18u SIA in 4.5 min to about an hour, depending on the substrate); opt-in `UPPER_BOUND` and `CESScope` reach 100–400 sparse units.
 :::
 ::::
 
@@ -223,10 +223,11 @@ and `exact_matching` (Mayner, Juel & Tononi 2024).
 
 ### Correctness, rigor & reliability
 
-- **Deterministic tie-breaking everywhere:** ties follow postulate cascades
-  deterministically across serial, threaded, process, and cluster backends
-  (including permutation-invariant signed $\varphi_s$ for landscapes and
-  optimization). See [Tie-breaking](howto/tie-breaking.md).
+- **Deterministic tie-breaking** uses the same rules across serial, threaded,
+  process, and cluster backends. Even in a full search, reordering units can
+  change `signed_phi` when cuts of different weights have the same negative
+  `signed_normalized_phi`. If the scores tie only within tolerance, both
+  signed values can change. See [Tie-breaking](howto/tie-breaking.md).
 - **Fail-fast configuration & formalism integrity:** incompatible measure,
   scheme, and formalism combinations are rejected at configuration time, and
   mixed-alphabet $k$-ary normalization weights severed edges by
@@ -274,7 +275,7 @@ call, 17 ms warm; 7-unit ring: 5.15 min → 306 ms). Implemented in
 `pyphi.formalism.iit4._kernels` and `_system_mip`.
 ::::
 
-::::{dropdown} Exact $O(4^n)$ Dinkelbach–DP & lower-bound pruning (9–20 unit SIA) — 8.05Q cuts in 4.5 min
+::::{dropdown} Exact $O(4^n)$ Dinkelbach–DP & lower-bound pruning (9–20 unit SIA) — 8.05Q cuts in 4.5 min to about an hour
 Above 8 units, enumerating $B_n(3)$ directed set partitions hits a
 super-exponential wall (40.1M at 10 units, 54.3 trillion at 16, 8.05
 quadrillion at 18). Decomposing every directed partition by the union $E$ of
@@ -289,6 +290,9 @@ units (3.78B cuts) in 1.4 s, 14 units (420B cuts) in 4.3 s, 16 units (54.3T
 cuts) in 20 s, 17 units (650T cuts) in 100 s, and 18 units (8.05Q cuts) in
 4.5 min at 732 MB RSS (on the 3-neighbor noisy-majority ring in the chart
 above: 10 units in 0.69 s, 12 in 2.05 s, 14 in 10.4 s, 16 in 1.6 min).
+The time depends on the substrate: on a sparse random one (3 inputs per
+unit, a quarter of them inhibitory, Ising units at temperature 1/4), 18 units
+took about an hour.
 Implemented in `pyphi.formalism.iit4._system_dp` and `_system_mip`.
 ::::
 

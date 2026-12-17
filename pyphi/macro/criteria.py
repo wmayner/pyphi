@@ -35,6 +35,7 @@ class Reason(Enum):
     NOT_INTEGRATED = "NOT_INTEGRATED"
     NOT_MAXIMAL = "NOT_MAXIMAL"
     TIED = "TIED"
+    INVALID_CONSTITUENT = "INVALID_CONSTITUENT"
 
 
 @dataclass(frozen=True)
@@ -44,10 +45,11 @@ class UnitVerdict:
     Attributes
     ----------
     valid : bool
-        Whether the candidate satisfies both criteria.
+        Whether the candidate passed the checks performed.
     reason : Reason
         ``VALID``, or which criterion failed: ``NOT_INTEGRATED``
-        (Eq. 16), ``NOT_MAXIMAL`` or ``TIED`` (Eq. 17).
+        (Eq. 16), ``NOT_MAXIMAL`` or ``TIED`` (Eq. 17). A candidate
+        that passes locally can still have an ``INVALID_CONSTITUENT``.
     phi : float
         φₛ(v^J), the constituent system's integrated information.
     witness : MacroSystem or None
@@ -56,6 +58,10 @@ class UnitVerdict:
         The witness's φₛ.
     num_competitors : int
         Size of the competitor set ``f(U^J, W^J, τ_J)``.
+    failed_constituent : tuple[MacroUnit, UnitVerdict] or None
+        For ``INVALID_CONSTITUENT``, the first rejected direct constituent
+        in canonical order and its own verdict. The other fields describe
+        the candidate's local comparison.
     """
 
     valid: bool
@@ -64,6 +70,7 @@ class UnitVerdict:
     witness: MacroSystem | None
     witness_phi: float | None
     num_competitors: int
+    failed_constituent: tuple[MacroUnit, UnitVerdict] | None = None
 
 
 def judge_candidate(
@@ -74,9 +81,10 @@ def judge_candidate(
 ) -> UnitVerdict:
     """Eqs. 16-17 given φₛ(v^J) and the evaluated competitor set.
 
-    All inequalities are strict at ``config.numerics.precision``; a
-    candidate that ties its strongest competitor is invalid with reason
-    ``TIED``.
+    The caller supplies the competitors and checks the eligibility of
+    the constituents separately. All inequalities are strict at
+    ``config.numerics.precision``. A candidate that ties its strongest
+    competitor is invalid with reason ``TIED``.
 
     Parameters
     ----------

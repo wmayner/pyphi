@@ -45,14 +45,6 @@ PYPHI = Path(__file__).parent.parent / "pyphi"
 # edited, the waiver lapses and the site is re-examined.
 ALLOWLIST = {
     (
-        "pyphi/actual.py",
-        "alpha_ties = resolve_ties._tied_with_extremum(result, alphas, max(alphas))",
-    ): "The tie resolver uses the exact extremum as the centre of its tolerant cluster.",
-    (
-        "pyphi/formalism/actual_causation/compute.py",
-        "alpha_ties = resolve_ties._tied_with_extremum(candidates, alphas, min(alphas))",
-    ): "Both AC partition searches use the minimum as the centre of a tolerant cluster.",
-    (
         "pyphi/macro/search.py",
         "return max(0.0, min(ceilings)), state",
     ): "Compute the certified upper bound from both directions.",

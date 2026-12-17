@@ -181,8 +181,11 @@ def _run_ac():
 def pinned_counts(key: str, *, include_total: bool = False) -> dict[str, int]:
     """Profile the same bounded workloads when verifying and updating the pins."""
     if key == "actual_causation::account":
+        # A single observed effect uses its receiver probabilities directly.
+        # Count these calls alongside the full distributions they replace.
+        frames = [*FRAMES, ("repertoire_algebra.py", "forward_effect_probability")]
         with config.override(**presets.iit3, parallel=False):
-            return count_calls(_run_ac, FRAMES, include_total=include_total)
+            return count_calls(_run_ac, frames, include_total=include_total)
 
     name, grain = key.split("::")
     fixture = FIXTURES_BY_NAME[name]

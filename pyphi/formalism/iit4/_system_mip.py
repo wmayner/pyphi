@@ -654,7 +654,7 @@ class _Evaluator:
 
 
 def _tabulated_rows(evaluator: _Evaluator, n_units: int) -> _Rows:
-    """Evaluate every directed partition, up to the first with φ = 0."""
+    """Score the directed cuts and retain the rows through any early stop."""
     table = partition_table(n_units)
     severed: NDArray[np.integer] = table.severed
     include_total = bool(config.formalism.iit.system_partition_include_total)
@@ -817,12 +817,12 @@ def find_minimum_partition(
 
     Notes
     -----
-    Follows the general search step for step. Partitions are taken in
-    enumeration order; with ``shortcircuit_sia`` the search stops at the
-    first whose φ is zero. The minimum partition is the one
-    ``sia_tie_resolution`` selects among the partitions evaluated, by
-    normalized φ (Eq. 23) under the default strategy. The total cut is the
-    first candidate when ``system_partition_include_total`` is set.
+    Resolve ties in the same order as the general search. With
+    ``shortcircuit_sia``, only partitions up to and including the first
+    whose clamped raw φ is within tolerance of zero are eligible.
+    ``sia_tie_resolution`` first compares normalized φ (Eq. 23) by default,
+    so the partition that stops the sweep need not win. The total cut is
+    the first candidate when ``system_partition_include_total`` is set.
     """
     units = tuple(system.node_indices)
     n_units = len(units)
