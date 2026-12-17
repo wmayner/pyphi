@@ -1817,6 +1817,8 @@ def sia_stride_search(
     system: System,
     partitions: Iterable,
     directions: Iterable[Direction] | None = None,
+    *,
+    return_candidates: bool = False,
 ) -> tuple[str, Any]:
     """One campaign stride's SIA search: every (cause, effect) specified-state
     pair's MIP over ``partitions``, without the intrinsic-information
@@ -1895,7 +1897,7 @@ def sia_stride_search(
                 c.state if c is not None else None,
                 e.state if e is not None else None,
             )
-            pair_sia = _find_mip_for_fixed_state(
+            found = _find_mip_for_fixed_state(
                 system=system,
                 system_state=_build_untied_system_state(c, e),
                 partitions=partitions,
@@ -1903,8 +1905,13 @@ def sia_stride_search(
                 directions=directions,
                 parallel_kwargs=parallel_kwargs,
                 default_sia=default_sia,
+                return_candidates=return_candidates,
             )
-            pairs.append((key, pair_sia))
+            if return_candidates:
+                pair_sia, candidates = found
+                pairs.append((key, pair_sia, candidates))
+            else:
+                pairs.append((key, found))
     return ("pairs", pairs)
 
 
@@ -1927,18 +1934,25 @@ def merge_pair_minima(
     system_measure, specification_measure = _resolve_system_measures(
         formalism, None, None
     )
-    if getattr(system_measure, "applies_intrinsic_information_requirement", False):
+    apply_cap = getattr(
+        system_measure, "applies_intrinsic_information_requirement", False
+    )
+    if apply_cap:
         alphabet_sizes = _alphabet_sizes_unless_binary(system)
         merged_pairs = {
             key: _apply_ii_cap(pair_sia, alphabet_sizes)
             for key, pair_sia in merged_pairs.items()
         }
     if len(merged_pairs) == 1:
-        return next(iter(merged_pairs.values()))
-    system_state = system_intrinsic_specification(
-        system, specification_measure=specification_measure
-    )
-    return _resolve_pair_sias(system, merged_pairs, system_state)
+        mip_sia = next(iter(merged_pairs.values()))
+    else:
+        system_state = system_intrinsic_specification(
+            system, specification_measure=specification_measure
+        )
+        mip_sia = _resolve_pair_sias(system, merged_pairs, system_state)
+    if config.infrastructure.validate_phi_bounds:
+        _check_system_phi_bounds(system, mip_sia, requirement_applied=apply_cap)
+    return mip_sia
 
 
 def mechanism_state_pins(
@@ -2103,7 +2117,8 @@ def _find_mip_for_fixed_state(
     directions: tuple[Direction, ...],
     parallel_kwargs: dict,
     default_sia: SystemIrreducibilityAnalysis,
-) -> SystemIrreducibilityAnalysis:
+    return_candidates: bool = False,
+) -> Any:
     """Find the MIP for a given (fixed) system state.
 
     Runs the partition map-reduce with the supplied ``system_state``,
@@ -2185,6 +2200,8 @@ def _find_mip_for_fixed_state(
         _attach_provenance(tied_mip)
         tied_mip.resolve_system_state()
         tied_mip.set_ties(ties)
+    if return_candidates:
+        return mip_sia, candidates
     return mip_sia
 
 
@@ -2343,6 +2360,13 @@ def congruent_distinctions(
         system, specification_measure=specification_measure
     )
     distinctions = iit3._compute_distinctions(system, **kwargs)
+    return resolve_intrinsic_congruence(distinctions, system_state)
+
+
+def resolve_intrinsic_congruence(
+    distinctions: Distinctions, system_state: SystemStateSpecification
+) -> Distinctions:
+    """Filter by intrinsic specification only when both directions are untied."""
     tied = (
         len(_spec_candidates(system_state.cause)) > 1
         or len(_spec_candidates(system_state.effect)) > 1
@@ -2374,7 +2398,7 @@ def ces(
 
     ``system_measure`` and ``specification_measure`` are Protocol-typed
     measure callables passed explicitly by the active formalism (no
-    config fallback). Pass ``scope`` (a :class:`~pyphi.campaign.scope.CESScope`)
+    config fallback). Pass ``scope`` (a :class:`~pyphi.scope.CESScope`)
     to compute a scoped subset of mechanisms and purviews.
     """
     import time
@@ -2388,7 +2412,7 @@ def ces(
 
     resolved_scope: Any = None
     if scope is not None:
-        from pyphi.campaign.scope import _normalize_scope
+        from pyphi.scope import _normalize_scope
 
         resolved_scope = _normalize_scope(scope, system.node_labels)
         if distinctions is not None:

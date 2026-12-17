@@ -3,8 +3,10 @@
 import json
 import math
 import sys
+import warnings
 from pathlib import Path
 
+import msgspec
 import numpy as np
 import pandas as pd
 import pytest
@@ -246,6 +248,69 @@ class TestSweepResultRoundTrip:
         with pytest.warns(RuntimeWarning, match="None or NaN"):
             restored = serialize.loads(json.dumps(doc).encode())
         assert restored.results == (None, 1.0)
+
+    @pytest.mark.parametrize("fn", [pyphi.sweep, pyphi.analyze_trajectory])
+    @pytest.mark.parametrize("value", [True, b"abc", "text"])
+    def test_mixed_object_callback_preserves_missing_table_cell(self, fn, value):
+        with config.override(**presets.iit4_2026, parallel=False):
+            original = fn(
+                examples.basic_substrate(),
+                states=[(1, 0, 0), (0, 0, 0)],
+                compute=lambda s: value if s.state[0] else None,
+            )
+        restored = serialize.loads(serialize.dumps(original))
+        assert list(restored.results) == [value, None]
+        assert original.df["value"].iloc[1] is None
+        pd.testing.assert_frame_equal(original.df, restored.df)
+
+    @pytest.mark.parametrize(
+        ("value", "stored"),
+        [
+            (None, None),
+            (1.0, {"type": "campaign_scalar", "value": 1.0}),
+            (-math.inf, {"type": "campaign_special_float", "kind": "-inf"}),
+            (b"abc", {"type": "campaign_bytes", "data": "YWJj"}),
+            (
+                DistanceResult(1.5, method="KLD"),
+                {"type": "distance_result", "value": 1.5, "aux": {"method": "KLD"}},
+            ),
+        ],
+    )
+    def test_format_2_campaign_sweep_keeps_explicit_none(self, value, stored):
+        with config.override(**presets.iit4_2026, parallel=False):
+            original = pyphi.sweep(
+                examples.basic_substrate(),
+                states=[(1, 0, 0), (0, 0, 0)],
+                compute=lambda s: value if s.state[0] else None,
+            )
+        doc = json.loads(serialize.dumps(original))
+        doc["format_version"] = 2
+        doc["payload"]["results"] = [stored, None]
+        restored = serialize.loads(json.dumps(doc).encode())
+        assert restored.results == [value, None]
+        assert type(restored.results[0]) is type(value)
+        pd.testing.assert_frame_equal(original.df, restored.df)
+
+    def test_format_2_ambiguous_sweep_warns_only_for_json(self):
+        with config.override(**presets.iit4_2026, parallel=False):
+            original = pyphi.sweep(
+                examples.basic_substrate(),
+                states=[(1, 0, 0), (0, 0, 0)],
+                compute=lambda s: Direction.CAUSE if s.state[0] else None,
+            )
+        doc = json.loads(serialize.dumps(original))
+        doc["format_version"] = 2
+        with pytest.warns(RuntimeWarning, match=r"results\[1\].*None or NaN"):
+            restored = serialize.loads(json.dumps(doc).encode())
+        assert restored.results == [Direction.CAUSE, None]
+
+        # MessagePack always had a native representation of NaN.
+        mp = msgspec.msgpack.decode(serialize.dumps(original, format="msgpack"))
+        mp["format_version"] = 2
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", RuntimeWarning)
+            restored = serialize.loads(msgspec.msgpack.encode(mp), format="msgpack")
+        assert restored.results == [Direction.CAUSE, None]
 
     def test_missing_legacy_sweep_value_needs_independent_evidence(self):
         with config.override(**presets.iit4_2026, parallel=False):

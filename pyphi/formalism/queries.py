@@ -476,26 +476,21 @@ def find_mice(
     )
 
     from pyphi.parallel import _in_worker
-    from pyphi.parallel import _sequential_map_observer
 
     winner = None
-    if (
-        not any(
-            key in kwargs
-            for key in (
-                "partitions",
-                "state",
-                "mechanism_measure",
-                "specification_measure",
-            )
+    if not any(
+        key in kwargs
+        for key in (
+            "partitions",
+            "state",
+            "mechanism_measure",
+            "specification_measure",
         )
-        and (
-            not parallel_kwargs.get("parallel", False)
-            or _in_worker.get()
-            or len(cs.substrate.factored_tpm.alphabet_sizes)
-            > _ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
-        )
-        and _sequential_map_observer.get() is None
+    ) and (
+        not parallel_kwargs.get("parallel", False)
+        or _in_worker.get()
+        or len(cs.substrate.factored_tpm.alphabet_sizes)
+        > _ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
     ):
         from pyphi.formalism.iit4 import _mechanism_mip
 
@@ -526,42 +521,15 @@ def find_mice(
             **parallel_kwargs,
         )
 
-        # Parallel evaluation returns results in completion / cost-bin order;
-        # restore the canonical purview enumeration order so tie resolution
-        # selects the same winner as sequential evaluation.
-        order = {purview: index for index, purview in enumerate(purviews_list)}
-        mip_results = sorted(mip_results, key=lambda ria: order[ria.purview])
-
-        all_mice = [mice_class(result) for result in mip_results]
-        ties = tuple(resolve_ties.purviews(all_mice, default=no_purviews))
-        for tie in ties:
-            tie.set_purview_ties(ties)
-        winner = ties[0]
-        # The purview sweep is always exhaustive, so the margin is exact
-        # whenever a competing purview exists.
-        other_mice = [m for m in all_mice if m is not winner]
-        if other_mice:
-            # numerics: exact — reported margin, not a selection.
-            best_rival_phi = max(float(m.phi) for m in other_mice)
-            # numerics: exact — reported margin, not a selection.
-            winner.purview_margin = max(0.0, float(winner.phi) - best_rival_phi)
-    if config.infrastructure.validate_phi_bounds and winner.purview:
-        from pyphi.formalism.iit4 import bounds
-
-        bounds.check_phi_bound(
-            winner.phi,
-            lambda: bounds.distinction_phi_upper_bound(mechanism, winner.purview),
+        return finalize_mice(
+            direction,
+            mip_results,
+            purviews_list,
             system=cs,
-            label=f"MICE phi ({direction.name}, mechanism={mechanism}, "
-            f"purview={winner.purview})",
+            mechanism=mechanism,
+            default=no_purviews,
         )
-        bounds.check_phi_bound(
-            winner.phi,
-            lambda: bounds.partition_phi_upper_bound(winner.partition),
-            system=cs,
-            label=f"MICE MIP phi ({direction.name}, mechanism={mechanism}, "
-            f"purview={winner.purview})",
-        )
+    _validate_mice_bounds(winner, cs, direction, mechanism)
     return winner
 
 
@@ -689,10 +657,200 @@ def distinction(
     return Distinction(mechanism=mechanism, cause=cause, effect=effect)
 
 
+def finalize_mice(
+    direction: Direction,
+    rias: Iterable[Any],
+    canonical_purviews: Iterable[tuple[int, ...]],
+    *,
+    system: System | None = None,
+    mechanism: tuple[int, ...] | None = None,
+    default: Any = None,
+) -> Any:
+    """Assemble the winning MICE from per-purview RIAs in canonical order.
+
+    Restores ``canonical_purviews`` order, resolves purview ties, computes the
+    exact ``purview_margin``, and runs ``validate_phi_bounds`` when ``system``
+    is supplied. Shared by :func:`find_mice` and sharded campaign merges.
+    """
+    mice_cls = (
+        MaximallyIrreducibleCause
+        if direction == Direction.CAUSE
+        else MaximallyIrreducibleEffect
+    )
+    order = {tuple(p): i for i, p in enumerate(canonical_purviews)}
+    ordered_rias = sorted(rias, key=lambda ria: order[tuple(ria.purview)])
+    all_mice = [mice_cls(ria) for ria in ordered_rias]
+    ties = (
+        tuple(resolve_ties.purviews(all_mice, default=default))
+        if default is not None
+        else tuple(resolve_ties.purviews(all_mice))
+    )
+    for tie in ties:
+        tie.set_purview_ties(ties)
+    winner = ties[0]
+    others = [m for m in all_mice if m is not winner]
+    if others:
+        # numerics: exact — reported margin, not a selection.
+        best_rival = max(float(m.phi) for m in others)
+        # numerics: exact — reported margin, not a selection.
+        winner.purview_margin = max(0.0, float(winner.phi) - best_rival)
+    if system is not None:
+        _validate_mice_bounds(winner, system, direction, mechanism)
+    return winner
+
+
+def _validate_mice_bounds(
+    winner: Any, system: System, direction: Direction, mechanism: tuple[int, ...] | None
+) -> None:
+    if config.infrastructure.validate_phi_bounds and winner.purview:
+        from pyphi.formalism.iit4 import bounds
+
+        mech = tuple(mechanism) if mechanism is not None else tuple(winner.mechanism)
+        bounds.check_phi_bound(
+            winner.phi,
+            lambda: bounds.distinction_phi_upper_bound(mech, winner.purview),
+            system=system,
+            label=f"MICE phi ({direction.name}, mechanism={mech}, "
+            f"purview={winner.purview})",
+        )
+        bounds.check_phi_bound(
+            winner.phi,
+            lambda: bounds.partition_phi_upper_bound(winner.partition),
+            system=system,
+            label=f"MICE MIP phi ({direction.name}, mechanism={mech}, "
+            f"purview={winner.purview})",
+        )
+
+
+def evaluate_mechanism_partition_stride(
+    cs: System,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    partitions: Iterable[Any],
+    indices: Iterable[int],
+    *,
+    state: Any | None = None,
+) -> tuple[Any, list[int], list[Any]]:
+    """Evaluate a mechanism-partition stride for one specified-state pin.
+
+    Returns ``(winner, evaluated_indices, evaluated_candidates)`` ordered by
+    increasing global partition index, matching the exact prefix a sequential
+    sweep evaluates. When ``indices`` are supplied out of ascending order
+    (e.g. ``bottleneck_first``) and ``shortcircuit_sia`` is enabled, any
+    remaining partition whose global index exceeds the smallest zero-φ index
+    already found is skipped without evaluation, preserving bit-identical
+    results while still pruning reducible tails.
+    """
+    mechanism, purview = _unit_pair(cs, mechanism, purview)
+    if state is not None:
+        if config.formalism.iit.version == "IIT_3_0":
+            raise ValueError("passing `state` is not supported with IIT 3.0")
+        _check_state(cs, purview, state)
+
+    def _null(**kw: Any) -> Any:
+        return _null_ria(
+            direction,
+            mechanism,
+            purview,
+            specified_state=state,
+            node_labels=cs.node_labels,
+            mechanism_state=_utils.state_of(mechanism, cs.state),
+            **kw,
+        )
+
+    if not purview:
+        return _null(reasons=(NullResultReason.EMPTY_PURVIEW,)), [], []
+
+    if (
+        len(cs.substrate.factored_tpm.alphabet_sizes)
+        > _ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
+        and config.formalism.iit.version != "IIT_3_0"
+    ):
+        if direction == Direction.CAUSE:
+            _, rep, _ = _ra.compact_cause_repertoire_bundle(cs, mechanism, purview)
+        elif direction == Direction.EFFECT:
+            rep = _ra.compact_effect_repertoire(cs, mechanism, purview)
+        else:
+            _validate.direction(direction)
+            raise AssertionError("unreachable")
+    else:
+        rep = _ra.repertoire(cs, direction, mechanism, purview)
+
+    if direction == Direction.CAUSE and np.all(rep == 0):
+        return _null(reasons=(NullResultReason.UNREACHABLE_STATE,)), [], []
+
+    parts_list = list(partitions)
+    idx_list = list(indices)
+    if len(parts_list) != len(idx_list):
+        raise ValueError("partitions and indices must have the same length")
+    if not parts_list:
+        return _null(phi=0), [], []
+
+    shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
+    reordered = idx_list != sorted(idx_list)
+    evaluated: list[tuple[int, Any]] = []
+    stop_bound: int | None = None
+
+    if reordered and shortcircuit:
+        for part, global_idx in zip(parts_list, idx_list, strict=True):
+            if stop_bound is not None and global_idx > stop_bound:
+                continue
+            ria = evaluate_partition(
+                cs,
+                direction,
+                mechanism,
+                purview,
+                part,
+                repertoire=rep,
+                state=state,
+            )
+            evaluated.append((global_idx, ria))
+            if not ria and (stop_bound is None or global_idx < stop_bound):
+                stop_bound = global_idx
+        evaluated.sort(key=lambda pair: pair[0])
+        if stop_bound is not None:
+            evaluated = [pair for pair in evaluated if pair[0] <= stop_bound]
+    else:
+        for part, global_idx in zip(parts_list, idx_list, strict=True):
+            ria = evaluate_partition(
+                cs,
+                direction,
+                mechanism,
+                purview,
+                part,
+                repertoire=rep,
+                state=state,
+            )
+            evaluated.append((global_idx, ria))
+            if shortcircuit and not ria:
+                break
+        if reordered:
+            evaluated.sort(key=lambda pair: pair[0])
+
+    eval_indices = [idx for idx, _ in evaluated]
+    candidates = [ria for _, ria in evaluated]
+    ties = tuple(resolve_ties.partitions(candidates, default=_null(phi=0)))
+    for tie in ties:
+        tie.set_partition_ties(ties)
+    winner = ties[0]
+    others = [c for c in candidates if c is not winner]
+    if (
+        others
+        and winner.normalized_phi is not None
+        and all(c.normalized_phi is not None for c in others)
+        and len(candidates) == len(parts_list)
+    ):
+        # numerics: exact — reported margin, not a selection.
+        gap = min(float(c.normalized_phi) for c in others) - float(winner.normalized_phi)
+        winner.partition_margin = max(0.0, gap)
+    return winner, eval_indices, candidates
+
+
 def all_distinctions(cs: System, *, scope: Any | None = None, **kwargs: Any) -> Any:
     """Return the distinctions over all nonempty mechanisms or a given scope.
 
-    Use a :class:`~pyphi.campaign.scope.CESScope` to restrict mechanisms or
+    Use a :class:`~pyphi.scope.CESScope` to restrict mechanisms or
     purviews. Keyword overrides for parallel distinction evaluation follow
     ``config.infrastructure.parallel_distinction_evaluation``.
     """

@@ -10,7 +10,6 @@ the whole substrate instead, returning its complexes.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
@@ -282,7 +281,7 @@ def _validate_scope(scope: Any, compute: Any) -> None:
     """Validate ``scope`` against normalized ``compute``."""
     if scope is None:
         return
-    from pyphi.campaign.scope import CESScope
+    from pyphi.scope import CESScope
 
     if not isinstance(scope, CESScope):
         raise TypeError(f"scope must be a CESScope or None; got {type(scope).__name__}")
@@ -375,7 +374,7 @@ def analyze(
     scope : CESScope or None, optional
         Restrict which mechanisms and purviews are evaluated for ``compute``
         in ``(None, "full", "ces", "distinctions")`` (see
-        :class:`~pyphi.campaign.scope.CESScope`). Incompatible with
+        :class:`~pyphi.scope.CESScope`). Incompatible with
         ``grains``, ``compute="sia"``, or a callable ``compute``. Check
         :attr:`~pyphi.models.ces.CauseEffectStructure.big_phi_is_lower_bound`
         to test whether a scoped structure certifies a lower bound on full Φ
@@ -424,7 +423,7 @@ def analyze(
         ``scope``; or if ``scope`` is combined with ``compute="sia"`` or a
         callable ``compute``.
     TypeError
-        If ``scope`` is neither ``None`` nor a :class:`~pyphi.campaign.scope.CESScope`.
+        If ``scope`` is neither ``None`` nor a :class:`~pyphi.scope.CESScope`.
     """
     from pyphi.conf import config
     from pyphi.conf._helpers import parallel_overrides
@@ -608,6 +607,7 @@ def analyze_trajectory(
     from pyphi.conf._helpers import check_parallel_flag
     from pyphi.conf._helpers import check_progress_flag
     from pyphi.sweeps import _extract_row
+    from pyphi.sweeps import _quantity_frame
     from pyphi.sweeps import _run_cells_parallel
     from pyphi.sweeps import _run_cells_sequential
     from pyphi.sweeps import _Skipped
@@ -658,15 +658,7 @@ def analyze_trajectory(
             "reachable": [state in unique for state in path],
         }
     )
-    quantities = pd.DataFrame([records[state] for state in path], index=frame.index)
-    # Missing keys on skipped rows fill object columns (bool/str) with NaN;
-    # normalize those to None so the frame matches parquet round-trip exactly.
-    for col in quantities.columns:
-        if quantities[col].dtype == object:
-            quantities[col] = [
-                None if isinstance(v, float) and math.isnan(v) else v
-                for v in quantities[col]
-            ]
+    quantities = _quantity_frame([records[state] for state in path])
     if not unique:
         # Keep the requested quantities addressable even when no visit has a value.
         if compute is None or compute in ("sia", "ces"):

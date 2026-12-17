@@ -745,28 +745,89 @@ class PerturbationSchema(msgspec.Struct, frozen=True, tag="perturbation"):
     sias: tuple["Schema", ...]
 
 
-class CampaignTaskSchema(msgspec.Struct, frozen=True, tag="campaign_task"):
-    task_id: int
-    kind: str
-    compute: "str | None"
-    compute_ref: "str | None"
-    config_overrides: dict[str, Any]
-    cells: tuple[tuple["str | int", str | None, tuple[int, ...], tuple[int, ...]], ...]
-    skip_uncomputable: bool
+class CampaignMissingSchema(msgspec.Struct, frozen=True, tag="campaign_missing"):
+    """An unavailable result in a partial map."""
 
 
-class CellOutputSchema(msgspec.Struct, frozen=True, tag="campaign_cell_output"):
-    status: str
-    result: "Value | None"
-    traceback: "str | None"
-    aux: dict[str, Any] | None = None
+class CampaignScalarSchema(msgspec.Struct, frozen=True, tag="campaign_scalar"):
+    """A scalar wrapped by the format 2 campaign writer."""
+
+    value: bool | int | float | str
 
 
-class CampaignTaskOutputSchema(msgspec.Struct, frozen=True, tag="campaign_task_output"):
-    task_id: int
-    pyphi_version: str
-    entries: tuple[CellOutputSchema, ...]
-    metrics: dict[str, Any] | None = None
+class CampaignBytesSchema(msgspec.Struct, frozen=True, tag="campaign_bytes"):
+    """Raw bytes carried by a campaign map or callable."""
+
+    data: bytes
+
+
+class CampaignSpecialFloatSchema(
+    msgspec.Struct, frozen=True, tag="campaign_special_float"
+):
+    """Non-finite float (``nan``, ``inf``, ``-inf``) for JSON-safe round-trips."""
+
+    kind: Literal["nan", "inf", "-inf"]
+
+
+class CampaignArraySchema(msgspec.Struct, frozen=True, tag="campaign_array"):
+    """NumPy ndarray carried by a campaign map or callable."""
+
+    data: bytes
+
+
+class CampaignTupleSchema(msgspec.Struct, frozen=True, tag="campaign_tuple"):
+    """A tuple wrapped by the format 2 campaign writer."""
+
+    items: "tuple[Schema | None, ...]"
+
+
+class CampaignListSchema(msgspec.Struct, frozen=True, tag="campaign_list"):
+    """A list wrapped by the format 2 campaign writer."""
+
+    items: "tuple[Schema | None, ...]"
+
+
+class CampaignDictSchema(msgspec.Struct, frozen=True, tag="campaign_dict"):
+    """Mapping of arbitrary campaign payloads (key/value pairs)."""
+
+    items: "tuple[tuple[Value | None, Value | None], ...]"
+
+
+class MapSharedPayloadSchema(msgspec.Struct, frozen=True, tag="campaign_shared_payload"):
+    """Shared keyword arguments serialized once for a map campaign."""
+
+    kwargs: CampaignDictSchema
+
+
+class RunnerCandidateSchema(
+    msgspec.Struct, frozen=True, tag="campaign_runner_candidate"
+):
+    """Compact candidate retained by an SIA stride for exact runner-up merging."""
+
+    index: int
+    phi: NumberSchema
+    normalized_phi: NumberSchema
+    partition: "Schema"
+
+
+class StrideSummarySchema(msgspec.Struct, frozen=True, tag="campaign_stride_summary"):
+    """Compact O(1) cross-stride merge metadata for one partition sweep."""
+
+    stride: tuple[int, int]
+    partition_count: int
+    evaluated_count: int
+    tie_indices: tuple[int, ...] = ()
+    extra_candidates: "tuple[tuple[int, Schema], ...]" = ()
+    min_scores: tuple[tuple[int, NumberSchema], ...] = ()
+    all_scores_present: bool = True
+    stop_index: int | None = None
+    runner_candidates: tuple[RunnerCandidateSchema, ...] = ()
+    scheme: str = ""
+    pin_key: str | None = None
+    pair_key: tuple[tuple[int, ...] | None, tuple[int, ...] | None] | None = None
+    short_circuit: bool = False
+    whole_sia: bool = False
+    winner_tie_index: int | None = None
 
 
 class AxisScopeSchema(msgspec.Struct, frozen=True, tag="axis_scope"):
@@ -784,16 +845,84 @@ class CESScopeSchema(msgspec.Struct, frozen=True, tag="ces_scope"):
     max_purview_order_by_mechanism_order: tuple[tuple[int, int], ...] | None = None
 
 
-class ShardSpecSchema(msgspec.Struct, frozen=True, tag="shard_spec"):
-    payload_kind: str
+class CampaignTaskSchema(msgspec.Struct, frozen=True, tag="campaign_task"):
+    task_id: int
+    kind: str
+    compute: "str | None"
+    compute_ref: "str | None"
+    config_overrides: dict[str, Any]
+    cells: tuple[tuple["str | int", str | None, tuple[int, ...], tuple[int, ...]], ...]
+    skip_uncomputable: bool
+    scope: CESScopeSchema | None = None
+    congruent: bool = True
+
+
+class MapTaskSchema(msgspec.Struct, frozen=True, tag="campaign_map_task"):
+    task_id: int
+    kind: str
+    fn_ref: str
+    config_overrides: dict[str, Any]
+    item_indices: tuple[int, ...]
+    items: "tuple[Value | None, ...]"
+    has_shared: bool = False
+
+
+class CellOutputSchema(msgspec.Struct, frozen=True, tag="campaign_cell_output"):
+    status: str
+    result: "Value | None" = None
+    traceback: "str | None" = None
+    summary: StrideSummarySchema | None = None
+
+
+class CampaignTaskOutputSchema(msgspec.Struct, frozen=True, tag="campaign_task_output"):
+    task_id: int
+    pyphi_version: str
+    entries: tuple[CellOutputSchema, ...]
+    metrics: dict[str, Any] | None = None
+
+
+class MechanismsShardSpecSchema(
+    msgspec.Struct, frozen=True, tag="shard_spec_mechanisms"
+):
     mechanisms: tuple[tuple[int, ...], ...]
-    mechanism: tuple[int, ...] | None
-    direction: "str | None"
-    purviews: tuple[tuple[int, ...], ...]
-    purview: tuple[int, ...] | None
-    stride: tuple[int, int] | None
-    units: NumberSchema
+    units: NumberSchema = 0.0
     memory_bytes: int = 0
+
+
+class PurviewRangeShardSpecSchema(
+    msgspec.Struct, frozen=True, tag="shard_spec_purview_range"
+):
+    mechanism: tuple[int, ...]
+    direction: str
+    purviews: tuple[tuple[int, ...], ...]
+    units: NumberSchema = 0.0
+    memory_bytes: int = 0
+
+
+class PartitionStrideShardSpecSchema(
+    msgspec.Struct, frozen=True, tag="shard_spec_partition_stride"
+):
+    mechanism: tuple[int, ...]
+    direction: str
+    purview: tuple[int, ...]
+    stride: tuple[int, int]
+    units: NumberSchema = 0.0
+    memory_bytes: int = 0
+
+
+class SIAShardSpecSchema(msgspec.Struct, frozen=True, tag="shard_spec_sia"):
+    mode: str = "stride"
+    stride: tuple[int, int] | None = None
+    units: NumberSchema = 0.0
+    memory_bytes: int = 0
+
+
+CESShardSpecSchema = (
+    MechanismsShardSpecSchema
+    | PurviewRangeShardSpecSchema
+    | PartitionStrideShardSpecSchema
+)
+ShardSpecSchema = CESShardSpecSchema | SIAShardSpecSchema
 
 
 class CESShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_ces_task"):
@@ -805,8 +934,8 @@ class CESShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_ces_task"):
     scope: CESScopeSchema
     config_overrides: dict[str, Any]
     formalism: str | None
-    spec: ShardSpecSchema
-    ordering: "str | None"
+    spec: CESShardSpecSchema
+    ordering: "str | None" = None
 
 
 class SIAShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_sia_task"):
@@ -817,7 +946,8 @@ class SIAShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_sia_task"):
     subset: tuple[int, ...] | None
     config_overrides: dict[str, Any]
     formalism: str | None
-    stride: tuple[int, int]
+    mode: str = "stride"
+    stride: tuple[int, int] | None = None
 
 
 class OptimizationResultSchema(msgspec.Struct, frozen=True, tag="optimization_result"):
@@ -848,10 +978,9 @@ class OptimizationResultSchema(msgspec.Struct, frozen=True, tag="optimization_re
 
 
 class SequenceSchema(msgspec.Struct, frozen=True, tag="sequence"):
-    """A tuple or list of domain objects, such as the complexes
-    ``Substrate.complexes`` returns."""
+    """A tuple or list of results, including scalar or missing values."""
 
-    items: "tuple[Value, ...]"
+    items: "tuple[Value | None, ...]"
     is_list: bool = False
 
 
@@ -911,17 +1040,33 @@ Schema = (
     | CoverageReportSchema
     | SubstratePosteriorSchema
     | PhiPosteriorSchema
+    | DataFrameSchema
     | SweepResultSchema
     | TrajectoryAnalysisSchema
     | LandscapeSectionSchema
     | PerturbationSchema
     | OptimizationResultSchema
+    | CampaignMissingSchema
+    | CampaignScalarSchema
+    | CampaignBytesSchema
+    | CampaignSpecialFloatSchema
+    | CampaignArraySchema
+    | CampaignTupleSchema
+    | CampaignListSchema
+    | CampaignDictSchema
+    | MapSharedPayloadSchema
+    | RunnerCandidateSchema
+    | StrideSummarySchema
     | CampaignTaskSchema
+    | MapTaskSchema
     | CellOutputSchema
     | CampaignTaskOutputSchema
     | AxisScopeSchema
     | CESScopeSchema
-    | ShardSpecSchema
+    | MechanismsShardSpecSchema
+    | PurviewRangeShardSpecSchema
+    | PartitionStrideShardSpecSchema
+    | SIAShardSpecSchema
     | CESShardTaskSchema
     | SIAShardTaskSchema
     | SequenceSchema

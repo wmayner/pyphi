@@ -85,6 +85,7 @@ parquet = ["pyarrow>=25.0"]
 mcp = ["mcp>=1.30,<2", "pydantic>=2.11"]
 
 [project.scripts]
+pyphi-campaign = "pyphi.campaign.__main__:main"
 pyphi-mcp = "pyphi.mcp:main"
 
 [dependency-groups]

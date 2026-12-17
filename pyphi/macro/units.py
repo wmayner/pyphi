@@ -19,6 +19,7 @@ and macro level.
 
 from __future__ import annotations
 
+import operator
 from dataclasses import dataclass
 from functools import cached_property
 
@@ -31,7 +32,8 @@ def _mixed_radix_index(digits, radices):
     for digit, radix in zip(reversed(digits), reversed(radices), strict=True):
         if not 0 <= digit < radix:
             raise ValueError(f"digit {digit} out of range for radix {radix}")
-        index = index * radix + digit
+        # A NumPy digit can narrow the entire accumulated index.
+        index = index * radix + int(digit)
     return index
 
 
@@ -71,6 +73,8 @@ class MacroUnit(Serializable):
     def __post_init__(self) -> None:
         object.__setattr__(self, "constituents", tuple(self.constituents))
         object.__setattr__(self, "mapping", tuple(self.mapping))
+        # Composed grains and preimage counts can overflow a NumPy scalar.
+        object.__setattr__(self, "update_grain", operator.index(self.update_grain))
         object.__setattr__(
             self,
             "background_apportionment",
@@ -212,6 +216,57 @@ class MacroUnit(Serializable):
         return self.mapping[_mixed_radix_index(tuple(digits), radices)]
 
     @cached_property
+    def _step_classes(self) -> tuple[int, ...] | None:
+        """Joint constituent letter of each micro state when it shortens a history.
+
+        Each constituent must read just one frame. The letter uses the
+        supplied constituent order even when their micro indices interleave.
+        """
+        if (
+            self.update_grain == 1
+            or self.constituent_micro_grain != 1
+            or len(self.constituents) == len(self.micro_constituents)
+            or self._final_mapping is not None
+        ):
+            return None
+        return self._constituent_letters()
+
+    @cached_property
+    def _final_mapping(self) -> tuple[int, ...] | None:
+        """Output by final micro state if this whole hierarchy reads only that frame."""
+        if self.micro_grain == 1:
+            return self.micro_mapping
+        # All older digits vary faster than the final constituent letter.
+        width = len(self.mapping) // (1 << len(self.constituents))
+        final = self.mapping[::width]
+        if any(v != final[i // width] for i, v in enumerate(self.mapping)):
+            return None
+        if self.constituents == self.micro_constituents:
+            return final
+        letters = self._constituent_letters()
+        if letters is None:
+            return None
+        return tuple(final[a] for a in letters)
+
+    def _constituent_letters(self) -> tuple[int, ...] | None:
+        """Compose the constituents' final-state maps in local digit order."""
+        positions = {u: i for i, u in enumerate(self.micro_constituents)}
+        letters = [0] * (1 << len(positions))
+        for j, child in enumerate(self.constituents):
+            if isinstance(child, MacroUnit):
+                indices = tuple(positions[u] for u in child.micro_constituents)
+                values = child._final_mapping
+                if values is None:
+                    return None
+            else:
+                indices = (positions[child],)
+                values = (0, 1)
+            for state in range(len(letters)):
+                local = sum(((state >> u) & 1) << k for k, u in enumerate(indices))
+                letters[state] |= int(values[local]) << j
+        return tuple(letters)
+
+    @cached_property
     def micro_mapping(self) -> tuple[int, ...]:
         """``g_J``: the composed truth table over micro windows (Eq. 15).
 
@@ -246,6 +301,7 @@ def coarse_grain(num_constituents: int, on_counts) -> tuple[int, ...]:
     The macro state is 1 when the number of ON constituents is in
     ``on_counts``.
     """
+    num_constituents = operator.index(num_constituents)
     on_counts = frozenset(on_counts)
     if not on_counts <= set(range(num_constituents + 1)):
         raise ValueError(
@@ -267,6 +323,8 @@ def blackbox(
     at the final update of the window; all other constituents and
     updates are ignored.
     """
+    num_constituents = operator.index(num_constituents)
+    update_grain = operator.index(update_grain)
     outputs = tuple(output_constituents)
     if not outputs or len(set(outputs)) != len(outputs):
         raise ValueError(

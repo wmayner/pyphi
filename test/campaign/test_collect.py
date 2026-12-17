@@ -8,6 +8,7 @@ from pyphi import examples
 from pyphi.campaign import collect
 from pyphi.campaign import prepare
 from pyphi.campaign import status
+from pyphi.campaign import sync
 from pyphi.sweeps import sweep
 from pyphi.warnings import PyPhiWarning
 
@@ -61,11 +62,12 @@ def test_campaign_equals_local_sweep(executed_campaign):
     assert result.skipped == local.skipped
 
 
-def test_status_after_execution(executed_campaign):
+def test_status_and_sync_after_execution(executed_campaign):
     directory, _ = executed_campaign
-    st = status(directory)
+    st = sync(directory)
     assert st.failed == ()
     assert st.pending == ()
+    assert st.complete is True
     assert len(st.done) == st.n_tasks
     assert (directory / "remaining.txt").read_text() == ""
 
@@ -75,9 +77,11 @@ def test_missing_output_is_pending_and_resubmittable(tmp_path):
     prepare(examples.basic_substrate(), **AXES, directory=directory, jobs=2)
     _run_all_tasks(directory)
     (directory / "outputs" / "task-0001.json.gz").unlink()
-    st = status(directory)
+    st = sync(directory)
     assert st.pending == (1,)
-    assert (directory / "remaining.txt").read_text() == "1, 4GB\n"
+    assert (directory / "remaining.txt").read_text() == (
+        "1, 4096MB, tasks/task-0001.json.gz, substrates/substrate-0.msgpack.gz\n"
+    )
     with pytest.raises(RuntimeError, match="incomplete"):
         collect(directory)
     with pytest.warns(PyPhiWarning):
@@ -92,17 +96,21 @@ def _exploding(system):
 
 def test_failed_task_listed_for_resubmission(tmp_path):
     directory = tmp_path / "camp"
-    prepare(
-        examples.basic_substrate(),
-        states=[(1, 0, 0)],
-        formalisms=["IIT_4_0_2026"],
-        compute=_exploding,
-        directory=directory,
-    )
+    with pytest.warns(PyPhiWarning, match="not in code_files"):
+        prepare(
+            examples.basic_substrate(),
+            states=[(1, 0, 0)],
+            formalisms=["IIT_4_0_2026"],
+            compute=_exploding,
+            directory=directory,
+        )
     _run_all_tasks(directory, check=False)
-    st = status(directory)
+    st = sync(directory)
     assert st.failed == (0,)
-    assert (directory / "remaining.txt").read_text() == "0, 4GB\n"
+    assert (directory / "remaining.txt").read_text() == (
+        "0, 4096MB, tasks/task-0000.json.gz, substrates/substrate-0.msgpack.gz\n"
+    )
+    assert status(directory).failed == (0,)
 
 
 def test_campaign_default_formalism_honors_ambient_customizations(tmp_path):

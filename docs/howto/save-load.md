@@ -106,8 +106,8 @@ To choose the format explicitly instead of inferring it from the extension,
 pass `format="json"` or `format="msgpack"` to either function.
 
 Both formats preserve positive and negative infinity and NaN in scientific
-values, including distance results and raw scalar results in sweeps and
-trajectories. PyPhi tags these numbers so they remain distinct from
+values, including distance results, sweep and trajectory callbacks, and
+campaign outputs. PyPhi tags these numbers so they remain distinct from
 `None`. Use MessagePack if free-form metadata such as a distance's auxiliary
 data contains nonfinite numbers.
 
@@ -226,8 +226,9 @@ the PyPhi 2 format. Files written by PyPhi 1.x's `jsonify` require
   unnormalized values are still available.
 - Earlier JSON writers could store a nonfinite scalar as `null`. The reader
   uses the accompanying table when it determines the original value. An
-  ambiguous trajectory entry remains `None` with a warning. An unrecoverable
-  sweep entry raises `ValueError`.
+  entry that could be either `None` or NaN stays `None` with a warning.
+  A missing numeric sweep result that contradicts its table raises
+  `ValueError`. MessagePack preserves nonfinite scalars directly.
 
 ## Where to go next
 

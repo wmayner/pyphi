@@ -1,8 +1,9 @@
 import numpy as np
 
 from pyphi import examples
-from pyphi.campaign.scope import AxisScope
-from pyphi.campaign.scope import CESScope
+from pyphi.campaign.models import MechanismsShardSpec
+from pyphi.campaign.models import SIAShardSpec
+from pyphi.campaign.shards import _pack_mechanism_specs
 from pyphi.campaign.shards import bottleneck_order
 from pyphi.campaign.shards import cut_present_edges
 from pyphi.campaign.shards import enumerate_partition_stride
@@ -12,6 +13,8 @@ from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.partition import mechanism_partitions
+from pyphi.scope import AxisScope
+from pyphi.scope import CESScope
 from pyphi.system import System
 
 PIN = {"parallel": False, "progress_bars": False}
@@ -34,9 +37,7 @@ def test_tiny_budget_descends_the_ladder():
         specs = plan_ces_shards(_system(), CESScope(), units_per_job=2.0)
     kinds = {s.payload_kind for s in specs}
     assert "partition_stride" in kinds
-    strides = [
-        s for s in specs if s.payload_kind == "partition_stride" and s.stride is not None
-    ]
+    strides = [s for s in specs if s.payload_kind == "partition_stride"]
     assert strides, "expected stride shards under a tiny budget"
     i, k = strides[0].stride
     assert 0 <= i < k
@@ -91,14 +92,32 @@ def test_bottleneck_order_finds_zero_cut_first():
     assert len(indices) == len(parts)
 
 
-def test_sia_shards_cover_system_partitions():
+def test_sia_shards_solver_aware_dp_vs_enumerated():
+    # Tiny 3-unit system runs enumerated search and strides cleanly under a tiny budget.
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        specs = plan_sia_shards(_system(), units_per_job=5.0)
-    assert all(s.payload_kind == "partition_stride" for s in specs)
-    assert all(s.mechanism is None for s in specs)
-    ks = {s.stride[1] for s in specs}
+        enum_specs = plan_sia_shards(_system(), units_per_job=5.0)
+    assert len(enum_specs) > 1
+    assert all(s.mode == "stride" and s.payload_kind == "sia_stride" for s in enum_specs)
+    ks = {s.stride[1] for s in enum_specs}
     assert len(ks) == 1
-    assert sorted(s.stride[0] for s in specs) == list(range(ks.pop()))
+    assert sorted(s.stride[0] for s in enum_specs) == list(range(ks.pop()))
+
+    # DP-eligible 10-unit ring uses a single whole-SIA DP task instead of hundreds of strides.
+    from pyphi.substrate_generator import build_substrate
+    from pyphi.substrate_generator import ising
+
+    n = 10
+    w = np.zeros((n, n))
+    for i in range(n):
+        w[i, (i - 1) % n] = 1.0
+        w[i, (i + 1) % n] = 1.0
+    ring10 = build_substrate([ising.probability] * n, w, temperature=0.5)
+    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+        dp_specs = plan_sia_shards(System(ring10, (0,) * n), units_per_job=100.0)
+    assert len(dp_specs) == 1
+    assert isinstance(dp_specs[0], SIAShardSpec)
+    assert dp_specs[0].mode == "whole"
+    assert dp_specs[0].payload_kind == "whole_sia"
 
 
 def test_precomputed_workloads_match_internal_walk():
@@ -134,16 +153,12 @@ def test_shards_carry_memory_and_respect_floor():
         )
         sia = plan_sia_shards(_system(), 1e9, memory_floor_bytes=floor)
     # tiny 3-unit system: every estimate is below the floor
-    assert all(s.memory_bytes == floor for s in specs + sia)
+    assert all(s.memory_bytes == floor for s in [*specs, *sia])
 
 
 def test_packing_never_mixes_memory_classes():
-    from pyphi.campaign.shards import ShardSpec
-    from pyphi.campaign.shards import _pack_specs
-
     small = [
-        ShardSpec(
-            payload_kind="mechanisms",
+        MechanismsShardSpec(
             mechanisms=((i,),),
             units=1.0,
             memory_bytes=2 * 1024**3,
@@ -151,15 +166,14 @@ def test_packing_never_mixes_memory_classes():
         for i in range(4)
     ]
     big = [
-        ShardSpec(
-            payload_kind="mechanisms",
+        MechanismsShardSpec(
             mechanisms=((10 + i,),),
             units=1.0,
             memory_bytes=8 * 1024**3,
         )
         for i in range(2)
     ]
-    packed = _pack_specs(small + big, units_per_job=100.0)
+    packed = _pack_mechanism_specs(small + big, units_per_job=100.0)
     for spec in packed:
         members = set(spec.mechanisms)
         source_memories = {

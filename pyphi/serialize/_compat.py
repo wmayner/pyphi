@@ -10,19 +10,50 @@ import msgspec
 from . import schema
 
 
-def sweep_scalars(results: list[Any], frame: Any) -> None:
+def sweep_scalars(results: list[Any], frame: Any, v2: tuple[Any, ...]) -> None:
     """Recover a legacy JSON null only from a corresponding numeric table cell.
 
-    The old sweep result union did not allow a missing result. The Parquet
-    table preserves the sign of infinity and the distinction from NaN.
+    The first sweep writer allowed bare floats but no missing results.
+    The later format 2 campaign writer tagged scalars and allowed None.
+    Its missing rows can have NaN in the table when mixed with numbers.
     """
+    if not any(result is None for result in results):
+        return
+    # Only the later writer could emit these tags as direct sweep values.
+    # In particular, the first writer flattened DistanceResult to float.
+    tagged = (
+        schema.CampaignScalarSchema,
+        schema.CampaignSpecialFloatSchema,
+        schema.CampaignBytesSchema,
+        schema.CampaignArraySchema,
+        schema.CampaignTupleSchema,
+        schema.CampaignListSchema,
+        schema.CampaignDictSchema,
+        schema.DataFrameSchema,
+        schema.DistanceResultSchema,
+    )
+    if v2 and ("value" not in frame or any(isinstance(x, tagged) for x in v2)):
+        return
+    # A Direction creates a numeric column in either writer. With no bare
+    # float to identify the first writer, (Direction, NaN) and (Direction,
+    # None) give identical JSON and Parquet data.
+    ambiguous = any(isinstance(x, schema.DirectionSchema) for x in v2) and not any(
+        isinstance(x, float) for x in v2
+    )
     for i, result in enumerate(results):
         if result is not None:
             continue
         if "value" in frame and len(frame) == len(results):
             value = frame["value"].iloc[i]
             if isinstance(value, float) and not math.isfinite(value):
-                results[i] = float(value)
+                if ambiguous and math.isnan(value):
+                    warnings.warn(
+                        f"Legacy sweep results[{i}] could be None or NaN. Keeping None.",
+                        RuntimeWarning,
+                        stacklevel=3,
+                    )
+                else:
+                    results[i] = float(value)
                 continue
         raise ValueError(f"cannot recover legacy nonfinite sweep results[{i}]")
 

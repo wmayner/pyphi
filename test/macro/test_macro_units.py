@@ -1,5 +1,6 @@
 """Tests for pyphi.macro.units: MacroUnit value objects and mappings."""
 
+import numpy as np
 import pytest
 
 from pyphi.macro.units import MacroUnit
@@ -146,6 +147,14 @@ class TestStateFrom:
         assert outer.state_from(((1, 1), (0, 1))) == 0
         assert outer.state_from(((1, 1), (1, 1))) == 1
 
+    def test_numpy_digits_preserve_the_ninth_bit(self):
+        # The final bit contributes 256, beyond an unsigned byte.
+        gate = blackbox(1, 9, (0,))
+        history = ((0,),) * 8 + ((1,),)
+        child = MacroUnit((0,), 1, np.array([0, 1], dtype=np.uint8))
+        assert MacroUnit((child,), 9, gate).state_from(history) == 1
+        assert MacroUnit((0,), 9, gate).state_from(np.uint8(history)) == 1
+
     def test_micro_mapping_identity(self):
         unit = MacroUnit(constituents=(0,), update_grain=1, mapping=(0, 1))
         assert unit.micro_mapping == (0, 1)
@@ -167,6 +176,13 @@ class TestMappingConstructors:
         assert unit.micro_constituents == (3,)
         assert unit.micro_grain == 1
         assert unit.micro_mapping == (0, 1)
+
+    def test_numpy_dimensions_preserve_table_sizes(self):
+        # 2**8 cannot be represented by an unsigned byte.
+        last = (0,) * 128 + (1,) * 128
+        assert blackbox(1, np.uint8(8), (0,)) == last
+        assert blackbox(np.uint8(8), 1, (7,)) == last
+        assert coarse_grain(np.uint8(8), {8}) == (0,) * 255 + (1,)
 
     def test_coarse_grain_both_on(self):
         # Example 2's mapping: ON iff both constituents ON

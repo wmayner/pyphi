@@ -10,6 +10,7 @@ its own configuration snapshot, so a row is independently reproducible.
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable
 from collections.abc import Iterator
@@ -535,6 +536,23 @@ def _run_cells_parallel(
     return results
 
 
+def _quantity_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
+    """Build the result columns shared by sweeps, campaigns and trajectories.
+
+    Pandas fills absent keys with NaN even in object columns such as
+    booleans and bytes. Use the same missing value that Parquet restores
+    in those columns. Numeric columns keep their NaNs.
+    """
+    quantities = pd.DataFrame(rows)
+    for col in quantities.columns:
+        if quantities[col].dtype == object:
+            quantities[col] = [
+                None if isinstance(v, float) and math.isnan(v) else v
+                for v in quantities[col]
+            ]
+    return quantities
+
+
 def _build_df(
     keys: list[tuple[Any, str, tuple, tuple]], rows: list[dict[str, Any]]
 ) -> pd.DataFrame:
@@ -543,7 +561,7 @@ def _build_df(
     axes = pd.DataFrame(
         {name: [key[i] for key in keys] for i, name in enumerate(_AXIS_NAMES)}
     )
-    return pd.concat([axes, pd.DataFrame(rows)], axis=1)
+    return pd.concat([axes, _quantity_frame(rows)], axis=1)
 
 
 def sweep(

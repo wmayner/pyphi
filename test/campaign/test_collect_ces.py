@@ -3,15 +3,19 @@ import json
 import pytest
 
 from pyphi import examples
+from pyphi.campaign import CESGroupRecord
 from pyphi.campaign import collect
+from pyphi.campaign import collect_one
 from pyphi.campaign import prepare_ces
 from pyphi.campaign import scope_report
+from pyphi.campaign import scope_reports
 from pyphi.campaign.runner import run_task
-from pyphi.campaign.scope import AxisScope
-from pyphi.campaign.scope import CESScope
 from pyphi.conf import config
 from pyphi.conf import presets
+from pyphi.scope import AxisScope
+from pyphi.scope import CESScope
 from pyphi.serialize import load
+from pyphi.sweeps import SweepResult
 from pyphi.system import System
 from pyphi.warnings import PyPhiWarning
 from test.campaign.helpers import BASIC_STATE
@@ -51,14 +55,17 @@ def _campaign(tmp_path, formalism, *, budget=SPLIT_BUDGET, **kwargs):
 @pytest.mark.parametrize(
     "formalism, budget",
     [
-        ("IIT_4_0_2026", 5.0),  # Keep one end-to-end check below the cost floor.
+        ("IIT_4_0_2026", 5.0),
         ("IIT_4_0_2026", SPLIT_BUDGET),
         ("IIT_4_0_2023", SPLIT_BUDGET),
     ],
 )
 def test_sharded_equals_unsharded(tmp_path, formalism, budget):
     directory = _campaign(tmp_path, formalism, budget=budget)
-    result = collect(directory)
+    sweep_res = collect(directory)
+    assert isinstance(sweep_res, SweepResult)
+    result = collect_one(directory)
+    assert result == sweep_res.results[0]
     with config.override(**presets.by_name[formalism], **PIN):
         reference = System(examples.basic_substrate(), BASIC_STATE).ces()
     assert float(result.sia.phi) == float(reference.sia.phi)
@@ -73,13 +80,44 @@ def test_sharded_equals_unsharded(tmp_path, formalism, budget):
     )
     assert got == want
     assert float(result.relations.sum_phi()) == float(reference.relations.sum_phi())
+    assert result.provenance.wall_time is not None
+    assert result.provenance.wall_time >= 0.0
+
+
+def test_strided_enumerated_sia_equals_unsharded(tmp_path, monkeypatch):
+    """Under an enumerated system partition scheme, SIA strides merge identically."""
+    directory = tmp_path / "enum-camp"
+    with config.override(
+        **presets.by_name["IIT_4_0_2026"],
+        **PIN,
+        system_partition_scheme="EDGE_CUT_ALL",
+    ):
+        prepare_ces(
+            examples.basic_substrate(),
+            states=BASIC_STATE,
+            formalisms=None,
+            directory=directory,
+            units_per_job=5.0,
+        )
+        reference = System(examples.basic_substrate(), BASIC_STATE).ces()
+    manifest = json.loads((directory / "manifest.json").read_text())
+    assert manifest["sia_mode"] == "shards"
+    assert sum(1 for t in manifest["tasks"] if t["kind"] == "sia_shard") > 1
+
+    def unexpected_full_search(*_args, **_kwargs):
+        pytest.fail("strided search should merge without a whole SIA")
+
+    monkeypatch.setattr(System, "sia", unexpected_full_search)
+    _run_all(directory)
+    result = collect_one(directory)
+    assert float(result.sia.phi) == float(reference.sia.phi)
+    assert result.sia.partition == reference.sia.partition
+    assert result.sia.runner_up == reference.sia.runner_up
 
 
 def test_iit3_campaign_completes_and_equals_unsharded(tmp_path):
-    # IIT 3.0's sia takes no partition restriction, so its whole-system SIA
-    # runs as one task; every task must succeed.
     directory = _campaign(tmp_path, "IIT_3_0")
-    result = collect(directory)
+    result = collect_one(directory)
     with config.override(**presets.by_name["IIT_3_0"], **PIN):
         reference = System(examples.basic_substrate(), BASIC_STATE).ces()
     assert float(result.sia.phi) == float(reference.sia.phi)
@@ -93,8 +131,6 @@ def test_iit3_campaign_completes_and_equals_unsharded(tmp_path):
 
 
 def test_iit3_partial_collect_before_the_sia_finishes(tmp_path):
-    """Without its SIA an IIT 3.0 campaign assembles the distinctions it has,
-    with no congruence to resolve, instead of failing in IIT 4.0 congruence."""
     from pyphi.models import IIT3SystemIrreducibilityAnalysis
     from pyphi.relations import NullRelations
 
@@ -119,11 +155,11 @@ def test_iit3_partial_collect_before_the_sia_finishes(tmp_path):
                 outputs_dir=directory / "outputs",
             )
     with pytest.warns(PyPhiWarning, match="incomplete"):
-        partial = collect(directory, partial=True)
+        partial = collect_one(directory, partial=True)
     assert isinstance(partial.sia, IIT3SystemIrreducibilityAnalysis)
     assert isinstance(partial.relations, NullRelations)
     _run_all(directory)
-    complete = collect(directory)
+    complete = collect_one(directory)
     assert sorted(
         (d.mechanism, d.cause.purview, d.effect.purview, float(d.phi))
         for d in partial.distinctions
@@ -134,7 +170,6 @@ def test_iit3_partial_collect_before_the_sia_finishes(tmp_path):
 
 
 def test_resolution_state_is_rejected_under_iit3(tmp_path):
-    """IIT 3.0 resolves no congruence, so a resolution state has no meaning."""
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         state = _resolution_state(System(examples.basic_substrate(), BASIC_STATE))
     with pytest.raises(ValueError, match=r"IIT 3\.0"):
@@ -153,22 +188,30 @@ def test_resolution_state_is_rejected_under_iit3(tmp_path):
 
 
 def test_scope_report_includes_the_rounded_self_relation():
-    """The analytical density rounds before multiplication by the overlap."""
     from types import SimpleNamespace
 
-    from pyphi.campaign import _build_scope_report
+    from pyphi.campaign.collector import _build_scope_report
     from pyphi.models.ces import CauseEffectStructure
     from pyphi.relations import AnalyticalRelations
     from test.conftest import IIT_4_CONFIG
     from test.relations.oracle import make_distinctions
 
+    group = CESGroupRecord(
+        label=0,
+        formalism="IIT_4_0_2026",
+        subset=tuple(range(11)),
+        partition_scheme="DIRECTED_BI_CUT",
+        mechanism_partition_scheme="DIRECTED_BI_CUT",
+        mechanisms_admitted=1,
+        mechanisms_connected=1,
+    )
     with IIT_4_CONFIG:
         atoms = dict.fromkeys(range(11), 1)
         ds = make_distinctions([((0,), 0.1, atoms, atoms)], n_units=11)
         ces = CauseEffectStructure(None, ds, AnalyticalRelations(ds))
         assert ces.sum_phi_relations == (0.1 / 11) * 11 > 0.1
         report = _build_scope_report(
-            {"mechanism_workloads": [(0,)]},
+            group,
             SimpleNamespace(node_indices=tuple(atoms)),
             ces,
             set(),
@@ -182,11 +225,11 @@ def test_scope_report_includes_the_rounded_self_relation():
 def test_scope_report_written_and_certified(tmp_path):
     scope = CESScope(mechanisms=AxisScope(containing=(0,)))
     directory = _campaign(tmp_path, "IIT_4_0_2026", scope=scope)
-    result = collect(directory)
+    result = collect_one(directory)
     report = scope_report(directory)
     assert report.mechanisms_possible == 7
     assert report.mechanisms_admitted == 4
-    # Mechanism (0, 2) has no effect purview and therefore no effect tasks.
+    assert report.mechanisms_connected == 4
     assert not report.missing_groups
     assert report.mechanisms_computed == 4
     assert result.scope == result.distinctions.scope == scope
@@ -205,7 +248,7 @@ def test_scope_report_written_and_certified(tmp_path):
     )
     (directory / "outputs" / f"task-{victim:04d}.json.gz").unlink()
     with pytest.warns(PyPhiWarning):
-        partial = collect(directory, partial=True)
+        partial = collect_one(directory, partial=True)
     report = scope_report(directory)
     assert report.missing_groups
     assert partial.scope is not None
@@ -220,7 +263,7 @@ def test_precomputed_sia_mode(tmp_path):
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         sia = pyphi.System(examples.basic_substrate(), BASIC_STATE).sia()
     directory = _campaign(tmp_path, "IIT_4_0_2026", sia=sia)
-    result = collect(directory)
+    result = collect_one(directory)
     assert float(result.sia.phi) == float(sia.phi)
 
 
@@ -240,7 +283,7 @@ def test_no_sia_mode_carries_no_phi_s(tmp_path):
         resolution_state=state,
     )
     _run_all(directory)
-    result = collect(directory)
+    result = collect_one(directory)
     assert isinstance(result.sia, NullSystemIrreducibilityAnalysis)
     assert len(result.distinctions) >= 1
 
@@ -256,21 +299,19 @@ def test_version_guard_refuses_mismatched_outputs(tmp_path):
 
 def test_partial_collect_reports_missing_groups(tmp_path):
     directory = _campaign(tmp_path, "IIT_4_0_2026")
-    # Removing the sole cause purview of (1,) must exclude that
-    # distinction while leaving the other contributing mechanism intact.
-    assert {d.mechanism for d in collect(directory).distinctions} == {(1,), (2,)}
+    assert {d.mechanism for d in collect_one(directory).distinctions} == {(1,), (2,)}
     (victim,) = (
         path.name
         for path in (directory / "tasks").glob("task-*.json.gz")
         if (task := load(path)).kind == "ces_shard"
-        and task.spec.mechanism == (1,)
-        and task.spec.direction == "CAUSE"
+        and getattr(task.spec, "mechanism", None) == (1,)
+        and getattr(task.spec, "direction", None) == "CAUSE"
     )
     (directory / "outputs" / victim).unlink()
     with pytest.raises(RuntimeError, match="incomplete"):
         collect(directory)
     with pytest.warns(PyPhiWarning):
-        partial = collect(directory, partial=True)
+        partial = collect_one(directory, partial=True)
     report = scope_report(directory)
     assert "range:(1,):CAUSE" in report.missing_groups
     assert {d.mechanism for d in partial.distinctions} == {(2,)}
@@ -278,7 +319,6 @@ def test_partial_collect_reports_missing_groups(tmp_path):
 
 def test_multi_state_collect_returns_sweep_result(tmp_path):
     import pyphi
-    from pyphi.sweeps import SweepResult
 
     substrate = examples.basic_substrate()
     states = [(1, 0, 0), (1, 1, 0)]
@@ -294,7 +334,10 @@ def test_multi_state_collect_returns_sweep_result(tmp_path):
     result = collect(directory)
     assert isinstance(result, SweepResult)
     assert len(result.results) == 2
-    # each cell's structure equals the local computation
+    with pytest.raises(ValueError, match="exactly 1"):
+        collect_one(directory)
+    with pytest.raises(ValueError, match="single-cell"):
+        scope_report(directory)
     for state, structure in zip(states, result.results, strict=True):
         with pyphi.config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
             local = pyphi.System(substrate, state).ces()
@@ -303,15 +346,13 @@ def test_multi_state_collect_returns_sweep_result(tmp_path):
         ) == sorted(
             (tuple(d.mechanism), round(float(d.phi), 10)) for d in local.distinctions
         )
-    reports = scope_report(directory)
+    reports = scope_reports(directory)
     assert set(reports) == {
         (0, "IIT_4_0_2026", (0, 1, 2), tuple(state)) for state in states
     }
 
 
 def test_weakly_connected_subset_collects(tmp_path):
-    """A subset without strong connectivity short-circuits its SIA; shards
-    carry that result instead of failing."""
     import pyphi
 
     substrate = examples.basic_substrate()
@@ -325,7 +366,7 @@ def test_weakly_connected_subset_collects(tmp_path):
         units_per_job=1e9,
     )
     _run_all(directory)
-    result = collect(directory)
+    result = collect_one(directory)
     with pyphi.config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         local = pyphi.System(substrate, BASIC_STATE, subset=(0, 1)).ces()
     assert float(result.sia.phi) == float(local.sia.phi)
@@ -338,7 +379,6 @@ def test_weakly_connected_subset_collects(tmp_path):
 
 def test_multi_subset_sweep_collects_each_cell(tmp_path):
     import pyphi
-    from pyphi.sweeps import SweepResult
 
     substrate = examples.basic_substrate()
     subsets = [(0, 1, 2), (0, 1)]
@@ -367,9 +407,7 @@ def test_multi_subset_sweep_collects_each_cell(tmp_path):
 @pytest.mark.parametrize("labeled_scope", [False, True])
 def test_two_substrate_sweep_collects_per_label(tmp_path, labeled_scope):
     from pyphi import Substrate
-    from pyphi.sweeps import SweepResult
 
-    # The same request must resolve to different indices on each substrate.
     first = examples.iit4_2023_fig1a_substrate()
     second = Substrate(first.tpm, cm=first.cm, node_labels=("C", "B", "A"))
     state = (0, 1, 1)
@@ -404,26 +442,18 @@ def test_two_substrate_sweep_collects_per_label(tmp_path, labeled_scope):
 
 
 def test_assemble_without_sia_warns_when_resolution_state_missing(monkeypatch):
-    """With no resolution state, collect computes
-    system_intrinsic_specification itself — ~4^n, so large systems get a
-    warning pointing at the escape hatches before the computation starts."""
-    import pyphi.campaign as campaign_mod
-    from pyphi.warnings import PyPhiWarning
+    import pyphi.campaign.collector as collect_mod
 
-    monkeypatch.setattr(campaign_mod, "_RESOLUTION_STATE_WARN_UNITS", 2)
+    monkeypatch.setattr(collect_mod, "_RESOLUTION_STATE_WARN_UNITS", 2)
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         system = System(examples.basic_substrate(), (1, 0, 0))
         distinctions = system.distinctions()
         with pytest.warns(PyPhiWarning, match="resolution_state"):
-            campaign_mod._assemble_without_sia(system, distinctions, None)
+            collect_mod._assemble_without_sia(system, distinctions, None)
 
 
 def test_multi_state_per_cell_resolution_matches_single_cell_campaigns(tmp_path):
-    """One campaign spanning several states with per-cell resolution states
-    plans the same shards the equivalent single-cell campaigns would and
-    collects each structure congruence-resolved against its own state."""
     from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
-    from pyphi.sweeps import SweepResult
 
     substrate = examples.basic_substrate()
     states = [(1, 0, 0), (1, 1, 0)]
@@ -446,7 +476,8 @@ def test_multi_state_per_cell_resolution_matches_single_cell_campaigns(tmp_path)
     multi_manifest = json.loads((multi_dir / "manifest.json").read_text())
     per_cell: dict = {}
     for row in multi_manifest["tasks"]:
-        per_cell.setdefault(row["cell"], []).append((row["kind"], row["units"]))
+        for cell_idx in row["cell_indices"]:
+            per_cell.setdefault(cell_idx, []).append((row["kind"], row["units"]))
 
     for i, s in enumerate(states):
         single_dir = tmp_path / f"single{i}"
@@ -459,7 +490,7 @@ def test_multi_state_per_cell_resolution_matches_single_cell_campaigns(tmp_path)
             resolution_state=resolution[tuple(s)],
         )
         _run_all(single_dir)
-        single = collect(single_dir)
+        single = collect_one(single_dir)
         structure = result.results[i]
         assert isinstance(structure.sia, NullSystemIrreducibilityAnalysis)
         got = sorted(
@@ -472,11 +503,9 @@ def test_multi_state_per_cell_resolution_matches_single_cell_campaigns(tmp_path)
         )
         assert got == want
         assert float(structure.relations.sum_phi()) == float(single.relations.sum_phi())
-        # Identical shard ladder, cell for cell.
         single_manifest = json.loads((single_dir / "manifest.json").read_text())
         assert per_cell[i] == [(r["kind"], r["units"]) for r in single_manifest["tasks"]]
 
-    # The collect-time override accepts the same mapping form.
     again = collect(multi_dir, resolution_state=resolution)
     assert isinstance(again, SweepResult)
     assert len(again.results) == 2
@@ -495,9 +524,9 @@ def test_unsharded_by_default(tmp_path, formalism):
     manifest = json.loads((directory / "manifest.json").read_text())
     assert manifest["units_per_job"] is None
     tasks = sorted((directory / "tasks").glob("task-*.json.gz"))
-    assert 1 <= len(tasks) <= 2  # the structure, and the SIA under IIT 4.0
+    assert 1 <= len(tasks) <= 2
     _run_all(directory)
-    result = collect(directory)
+    result = collect_one(directory)
     with config.override(**presets.by_name[formalism], **PIN):
         reference = System(examples.basic_substrate(), BASIC_STATE).ces()
     assert float(result.sia.phi) == float(reference.sia.phi)
@@ -522,7 +551,7 @@ def test_capped_purviews_do_not_certify_an_observed_sum(tmp_path):
             sub, states=state, scope=scope, directory=directory, units_per_job=1000
         )
         _run_all(directory)
-        result = collect(directory)
+        result = collect_one(directory)
         direct = pyphi.analyze(sub, state, scope=scope)
         full = pyphi.analyze(sub, state)
     report = scope_report(directory)
@@ -537,22 +566,3 @@ def test_capped_purviews_do_not_certify_an_observed_sum(tmp_path):
     for fmt in ("json", "msgpack"):
         saved = pyphi.serialize.dumps(result, format=fmt)
         assert pyphi.serialize.loads(saved, format=fmt).scope == scope
-
-
-def test_legacy_reports_have_unknown_bound_status(tmp_path):
-    old = {
-        "mechanisms_computed": 3,
-        "mechanisms_admitted": 7,
-        "mechanisms_possible": 7,
-        "missing_groups": [],
-        "sum_phi_r_lower": 0.42,
-        "sum_phi_r_upper": 0.73,
-        "big_phi_upper": 1.67,
-        "sia_mode": "shards",
-    }
-    (tmp_path / "scope_report.json").write_text(json.dumps(old))
-    report = scope_report(tmp_path)
-    assert report.sum_phi_r_observed == old["sum_phi_r_lower"]
-    assert report.sum_phi_r_lower is None
-    assert report.resolved_distinctions == 3
-    assert report.mechanisms_computed is None

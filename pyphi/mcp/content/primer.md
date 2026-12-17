@@ -71,9 +71,10 @@ reference.
   Φ-structure, an analytically-computed structure, or plotting one you built
   yourself, read `get_iit_reference("visualization")`.
 - `prepare_campaign`, `prepare_ces_campaign`, `campaign_status`,
-  `collect_campaign` — split a sweep, or one large cause-effect structure,
-  into jobs for an HTCondor cluster, written to a directory you name; see
-  `get_iit_reference("campaigns")`.
+  `campaign_errors`, `campaign_metrics`, `collect_campaign` — split a sweep,
+  or one large cause-effect structure, into checkpointed tasks for local,
+  HTCondor/CHTC, Slurm, or Dask execution, written to a directory you name;
+  see `get_iit_reference("campaigns")`.
 - `get_iit_reference(topic)` — the grounded theory reference. Porting code
   written against an older PyPhi? Read `get_iit_reference("migration")` first:
   2.0 renamed the core objects and has no compatibility shims.

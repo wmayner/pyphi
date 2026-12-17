@@ -1,0 +1,719 @@
+"""Mechanism and purview constraints for cause-effect analyses.
+
+A scope states which mechanisms and purviews a computation considers.
+The constraints are data, so a scope can be saved with a result and
+shared across batch jobs. Partition search and tie resolution are
+separate from these constraints. Check ``ces.big_phi_is_lower_bound``
+before using a scoped result as a bound.
+"""
+
+from __future__ import annotations
+
+import itertools
+from collections.abc import Iterable
+from collections.abc import Iterator
+from collections.abc import Mapping
+from dataclasses import dataclass
+from dataclasses import field
+from dataclasses import fields
+from typing import Any
+from typing import cast
+
+from pyphi import connectivity as _connectivity
+from pyphi.direction import Direction
+
+__all__ = [
+    "AxisScope",
+    "CESScope",
+    "enumerate_scoped_mechanisms",
+    "enumerate_scoped_mechanisms_from_cm",
+    "resolve_scope",
+]
+
+
+def _check_dict_keys(data: Mapping[str, Any], cls: type, where: str) -> None:
+    """Reject unknown keys when constructing scope dataclasses from mappings."""
+    known = [f.name for f in fields(cls)]
+    unknown = sorted(set(data) - set(known))
+    if unknown:
+        raise ValueError(f"unknown {where} key(s) {unknown}; expected any of {known}")
+
+
+@dataclass(frozen=True)
+class AxisScope:
+    """A constraint on one axis of unit sets (mechanisms or purviews).
+
+    Unit references can be labels or indices. Campaigns preserve labels
+    and resolve them separately for each substrate.
+
+    Constraint fields combine by intersection. ``explicit`` is exclusive:
+    an explicit list *is* the axis, so combining it with any other field
+    raises :class:`ValueError`. The default (all fields ``None``) admits
+    every candidate. Repeated explicit sets count once, including sets that
+    name the same units in a different order or by label and index.
+    """
+
+    explicit: tuple[tuple[int | str, ...], ...] | None = None
+    min_order: int | None = None
+    max_order: int | None = None
+    containing: tuple[int | str, ...] | None = None
+    within: tuple[int | str, ...] | None = None
+
+    def __post_init__(self) -> None:
+        others = (self.min_order, self.max_order, self.containing, self.within)
+        if self.explicit is not None and any(o is not None for o in others):
+            raise ValueError(
+                "explicit is exclusive: an explicit list is the axis and "
+                "cannot combine with other constraint fields"
+            )
+
+    @classmethod
+    def from_dict(
+        cls, data: Mapping[str, Any] | None, *, where: str = "axis scope"
+    ) -> AxisScope:
+        """Build an :class:`AxisScope` from a JSON-style mapping."""
+        if not data:
+            return cls()
+        _check_dict_keys(data, cls, where)
+        return cls(
+            explicit=(
+                None
+                if data.get("explicit") is None
+                else tuple(tuple(e) for e in data["explicit"])
+            ),
+            min_order=data.get("min_order"),
+            max_order=data.get("max_order"),
+            containing=(
+                None if data.get("containing") is None else tuple(data["containing"])
+            ),
+            within=None if data.get("within") is None else tuple(data["within"]),
+        )
+
+    @property
+    def unconstrained(self) -> bool:
+        return (
+            self.explicit is None
+            and self.min_order is None
+            and self.max_order is None
+            and self.containing is None
+            and self.within is None
+        )
+
+    def admits(self, units: tuple[int, ...]) -> bool:
+        if self.explicit is not None:
+            return tuple(sorted(units)) in {tuple(sorted(e)) for e in self.explicit}
+        if self.min_order is not None and len(units) < self.min_order:
+            return False
+        if self.max_order is not None and len(units) > self.max_order:
+            return False
+        if self.containing is not None and not set(self.containing) <= set(units):
+            return False
+        return self.within is None or set(units) <= set(self.within)
+
+    def order_bound(self) -> int | None:
+        """The tightest order bound derivable from this axis, or None.
+
+        Every admitted tuple has at most this many units, so an enumeration
+        restricted to this bound followed by :meth:`select` yields exactly
+        what an unbounded enumeration would — without constructing the
+        larger candidates.
+        """
+        if self.explicit is not None:
+            return max((len(e) for e in self.explicit), default=0)
+        bounds = [
+            b
+            for b in (
+                self.max_order,
+                len(self.within) if self.within is not None else None,
+            )
+            if b is not None
+        ]
+        return min(bounds, default=None)
+
+    def potential_purviews(
+        self, system: Any, direction: Direction, mechanism: tuple[int, ...]
+    ) -> tuple[tuple[int, ...], ...]:
+        """Apply this resolved axis to the system's irreducible purviews."""
+        if self.explicit is not None:
+            return system.potential_purviews(
+                direction, mechanism, purviews=self.explicit
+            )
+        candidates = system.potential_purviews(
+            direction, mechanism, max_order=self.order_bound()
+        )
+        return candidates if self.unconstrained else tuple(self.select(candidates))
+
+    # Alias kept for internal callers that used the private name.
+    _potential_purviews = potential_purviews
+
+    def select(self, candidates: Iterable[tuple[int, ...]]) -> Iterator[tuple[int, ...]]:
+        """Yield the candidates this scope admits, preserving their order."""
+        if self.explicit is not None:
+            allowed = {tuple(sorted(e)) for e in self.explicit}
+            for candidate in candidates:
+                if tuple(sorted(candidate)) in allowed:
+                    yield candidate
+            return
+        for candidate in candidates:
+            if self.admits(candidate):
+                yield candidate
+
+
+@dataclass(frozen=True)
+class CESScope:
+    """The feasibility surface of a cause-effect structure computation.
+
+    ``max_purview_order_by_mechanism_order`` is an explicit table of
+    ``(mechanism order, max purview order)`` pairs applying to both purview
+    directions on top of the static axes; mechanism orders absent from the
+    table fall back to the static constraints alone. This expresses
+    order-tied purview bounds (e.g. purview order ≤ 2·order + 1) exactly
+    while the scope remains callable-free named data.
+    """
+
+    mechanisms: AxisScope = field(default_factory=AxisScope)
+    cause_purviews: AxisScope = field(default_factory=AxisScope)
+    effect_purviews: AxisScope = field(default_factory=AxisScope)
+    max_purview_order_by_mechanism_order: tuple[tuple[int, int], ...] | None = None
+
+    def __post_init__(self) -> None:
+        table = self.max_purview_order_by_mechanism_order
+        if table is None:
+            return
+        orders = [mech_order for mech_order, _ in table]
+        if len(set(orders)) != len(orders):
+            raise ValueError("mechanism orders in the cap table must be unique")
+        if any(m < 1 or p < 1 for m, p in table):
+            raise ValueError("cap table orders must be positive")
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any] | None) -> CESScope:
+        """Build a :class:`CESScope` from a JSON-style mapping."""
+        if data is None:
+            return cls()
+        _check_dict_keys(data, cls, "scope")
+        table = data.get("max_purview_order_by_mechanism_order")
+        return cls(
+            mechanisms=AxisScope.from_dict(
+                data.get("mechanisms"), where="scope['mechanisms']"
+            ),
+            cause_purviews=AxisScope.from_dict(
+                data.get("cause_purviews"), where="scope['cause_purviews']"
+            ),
+            effect_purviews=AxisScope.from_dict(
+                data.get("effect_purviews"), where="scope['effect_purviews']"
+            ),
+            max_purview_order_by_mechanism_order=(
+                None if table is None else tuple((int(m), int(p)) for m, p in table)
+            ),
+        )
+
+    @classmethod
+    def up_to_order(
+        cls,
+        max_mechanism_order: int,
+        *,
+        max_purview_order: int | None = None,
+        min_mechanism_order: int | None = None,
+    ) -> CESScope:
+        """Build a scope capping mechanism order (and optionally purview order).
+
+        Parameters
+        ----------
+        max_mechanism_order : int
+            Largest mechanism size ``|M|`` to evaluate (must be positive).
+        max_purview_order : int, optional
+            Largest purview size ``|Z|`` to evaluate in both cause and effect
+            directions (must be positive when given). Leaving this ``None``
+            evaluates every candidate purview for each included mechanism.
+            A bound on the full result additionally requires exact MIPs
+            and readings that remain fixed as mechanisms are added.
+        min_mechanism_order : int, optional
+            Smallest mechanism size ``|M|`` to evaluate.
+        """
+        if max_mechanism_order < 1:
+            raise ValueError(
+                f"max_mechanism_order must be positive; got {max_mechanism_order!r}"
+            )
+        if min_mechanism_order is not None and (
+            min_mechanism_order < 1 or min_mechanism_order > max_mechanism_order
+        ):
+            raise ValueError(
+                "min_mechanism_order must satisfy "
+                f"1 <= min_mechanism_order <= {max_mechanism_order}; "
+                f"got {min_mechanism_order!r}"
+            )
+        if max_purview_order is not None and max_purview_order < 1:
+            raise ValueError(
+                f"max_purview_order must be positive; got {max_purview_order!r}"
+            )
+        purview_axis = (
+            AxisScope()
+            if max_purview_order is None
+            else AxisScope(max_order=max_purview_order)
+        )
+        return cls(
+            mechanisms=AxisScope(
+                min_order=min_mechanism_order, max_order=max_mechanism_order
+            ),
+            cause_purviews=purview_axis,
+            effect_purviews=purview_axis,
+        )
+
+    @property
+    def is_unconstrained(self) -> bool:
+        """Whether every axis and cap table is completely unconstrained."""
+        return (
+            self.mechanisms.unconstrained
+            and self.cause_purviews.unconstrained
+            and self.effect_purviews.unconstrained
+            and self.max_purview_order_by_mechanism_order is None
+        )
+
+    @property
+    def purviews_unconstrained(self) -> bool:
+        """Whether both cause and effect purviews are unconstrained.
+
+        With exact MIPs, all optimal readings are available per mechanism.
+        Joint resolution can still change a reading when the scope expands.
+        """
+        return (
+            self.cause_purviews.unconstrained
+            and self.effect_purviews.unconstrained
+            and self.max_purview_order_by_mechanism_order is None
+        )
+
+    def summary(self) -> str:
+        """Concise human-readable description of the scope constraints."""
+        parts: list[str] = []
+
+        def _fmt_axis(name: str, axis: AxisScope) -> str | None:
+            if axis.unconstrained:
+                return None
+            if axis.explicit is not None:
+                return f"{len(axis.explicit)} explicit {name}"
+            bits: list[str] = []
+            if axis.min_order is not None and axis.max_order is not None:
+                if axis.min_order == axis.max_order:
+                    bits.append(f"|{name}| = {axis.min_order}")
+                else:
+                    bits.append(f"{axis.min_order} ≤ |{name}| ≤ {axis.max_order}")
+            elif axis.max_order is not None:
+                bits.append(f"|{name}| ≤ {axis.max_order}")
+            elif axis.min_order is not None:
+                bits.append(f"|{name}| ≥ {axis.min_order}")
+            if axis.containing is not None:
+                bits.append(f"{name} ⊇ {axis.containing}")
+            if axis.within is not None:
+                bits.append(f"{name} ⊆ {axis.within}")
+            return ", ".join(bits)
+
+        mech_str = _fmt_axis("M", self.mechanisms)
+        if mech_str:
+            parts.append(mech_str)
+        if self.cause_purviews == self.effect_purviews:
+            purv_str = _fmt_axis("Z", self.cause_purviews)
+            if purv_str:
+                parts.append(purv_str)
+        else:
+            c_str = _fmt_axis("Z_c", self.cause_purviews)
+            e_str = _fmt_axis("Z_e", self.effect_purviews)
+            if c_str:
+                parts.append(c_str)
+            if e_str:
+                parts.append(e_str)
+        if self.max_purview_order_by_mechanism_order is not None:
+            caps = ", ".join(
+                f"{m}→≤{p}" for m, p in self.max_purview_order_by_mechanism_order
+            )
+            parts.append(f"|Z| by |M|: {caps}")
+        return "; ".join(parts) if parts else "unconstrained"
+
+    def purviews(self, direction: Direction) -> AxisScope:
+        if direction == Direction.CAUSE:
+            return self.cause_purviews
+        return self.effect_purviews
+
+    def purview_axis(
+        self, direction: Direction, mechanism: tuple[int, ...]
+    ) -> AxisScope:
+        """The effective purview constraint for one mechanism.
+
+        The static axis for ``direction``, intersected with the cap table's
+        bound for ``len(mechanism)`` when one is listed. Every purview
+        selection — planning, counting, execution, and collection — goes
+        through this method, so they cannot disagree about the scope.
+        """
+        axis = self.purviews(direction)
+        if self.max_purview_order_by_mechanism_order is None:
+            return axis
+        cap = dict(self.max_purview_order_by_mechanism_order).get(len(mechanism))
+        if cap is None:
+            return axis
+        if axis.explicit is not None:
+            return AxisScope(explicit=tuple(e for e in axis.explicit if len(e) <= cap))
+        return AxisScope(
+            min_order=axis.min_order,
+            max_order=cap if axis.max_order is None else min(axis.max_order, cap),
+            containing=axis.containing,
+            within=axis.within,
+        )
+
+
+def _resolve_axis(scope: AxisScope, node_labels: Any) -> AxisScope:
+    coerce = node_labels.coerce_to_indices
+    return AxisScope(
+        explicit=None
+        if scope.explicit is None
+        else tuple(dict.fromkeys(coerce(e) for e in scope.explicit)),
+        min_order=scope.min_order,
+        max_order=scope.max_order,
+        containing=None if scope.containing is None else coerce(scope.containing),
+        within=None if scope.within is None else coerce(scope.within),
+    )
+
+
+def resolve_scope(scope: CESScope, node_labels: Any) -> CESScope:
+    """Return the scope with every unit reference normalized to indices."""
+    if not isinstance(scope, CESScope):
+        raise TypeError(f"scope must be a CESScope or None; got {type(scope).__name__}")
+    return CESScope(
+        mechanisms=_resolve_axis(scope.mechanisms, node_labels),
+        cause_purviews=_resolve_axis(scope.cause_purviews, node_labels),
+        effect_purviews=_resolve_axis(scope.effect_purviews, node_labels),
+        max_purview_order_by_mechanism_order=(
+            scope.max_purview_order_by_mechanism_order
+        ),
+    )
+
+
+def _normalize_scope(scope: Any, node_labels: Any) -> CESScope | None:
+    """Normalize optional user scopes for estimation, planning and analysis."""
+    if scope is None:
+        return None
+    resolved = resolve_scope(scope, node_labels)
+    return None if resolved.is_unconstrained else resolved
+
+
+def _is_connected_bitmask(mask: int, adj: list[int]) -> bool:
+    """Return whether the vertices in ``mask`` induce a connected subgraph."""
+    lsb = mask & -mask
+    visited = lsb
+    frontier = lsb
+    while frontier:
+        nxt = 0
+        f = frontier
+        while f:
+            bit = f & -f
+            nxt |= adj[bit.bit_length() - 1]
+            f ^= bit
+        frontier = (nxt & mask) & ~visited
+        visited |= frontier
+        if visited == mask:
+            return True
+    return visited == mask
+
+
+def _enumerate_connected_subgraphs(
+    adj: list[int],
+    lo: int,
+    hi: int,
+    *,
+    secondary_adj: list[int] | None = None,
+    req_mask: int = 0,
+    on_step: Any | None = None,
+) -> list[int]:
+    """Enumerate all connected induced subgraphs of ``adj`` of size in ``[lo, hi]``.
+
+    Uses Wernicke's (2006) exact ESU neighbor-expansion over local vertex
+    indices ``0 .. m - 1``: each connected induced subgraph is visited once
+    without duplicates and without touching disconnected subsets. When
+    ``secondary_adj`` is given, only subgraphs also connected in
+    ``secondary_adj`` are emitted; when ``req_mask`` is nonzero, only
+    supersets of ``req_mask`` are emitted. When ``on_step`` is provided, it
+    is called once per visited search node so budgeted callers can cap the walk.
+    """
+    m = len(adj)
+    results: list[int] = []
+    bits = [1 << i for i in range(m)]
+    above = [((1 << m) - 1) ^ ((1 << (i + 1)) - 1) for i in range(m)]
+
+    # If required vertices are fixed, the minimum vertex of any valid subgraph
+    # cannot exceed the smallest required vertex.
+    max_root = (req_mask & -req_mask).bit_length() - 1 if req_mask else m - 1
+
+    def _emit_if_valid(sub_mask: int, sub_size: int) -> None:
+        if sub_size < lo:
+            return
+        if req_mask and (sub_mask & req_mask) != req_mask:
+            return
+        if (
+            secondary_adj is not None
+            and sub_size > 1
+            and not _is_connected_bitmask(sub_mask, secondary_adj)
+        ):
+            return
+        results.append(sub_mask)
+
+    def _extend(
+        sub_mask: int,
+        sub_size: int,
+        ext_mask: int,
+        closed_nbrs: int,
+        higher: int,
+    ) -> None:
+        if on_step is not None:
+            on_step()
+        _emit_if_valid(sub_mask, sub_size)
+        if sub_size == hi:
+            return
+        remaining_slots = hi - sub_size
+        if req_mask:
+            missing_req = (req_mask & ~sub_mask).bit_count()
+            if missing_req > remaining_slots:
+                return
+        cur_ext = ext_mask
+        while cur_ext:
+            w_bit = cur_ext & -cur_ext
+            cur_ext ^= w_bit
+            w = w_bit.bit_length() - 1
+            excl = (adj[w] & ~closed_nbrs) & higher
+            _extend(
+                sub_mask | w_bit,
+                sub_size + 1,
+                cur_ext | excl,
+                closed_nbrs | w_bit | adj[w],
+                higher,
+            )
+
+    for root in range(max_root + 1):
+        r_bit = bits[root]
+        higher = above[root]
+        _extend(
+            r_bit,
+            1,
+            adj[root] & higher,
+            r_bit | adj[root],
+            higher,
+        )
+    return results
+
+
+def _enumerate_unpruned_combinations(
+    pool: tuple[int, ...],
+    lo: int,
+    hi: int,
+    req_units: tuple[int, ...],
+) -> tuple[tuple[int, ...], ...]:
+    """Enumerate all size-bounded combinations of ``pool`` containing ``req_units``."""
+    if not req_units:
+        return tuple(
+            m for k in range(lo, hi + 1) for m in itertools.combinations(pool, k)
+        )
+    req_set = frozenset(req_units)
+    rest = tuple(u for u in pool if u not in req_set)
+    mechs: list[tuple[int, ...]] = []
+    for k in range(max(lo, len(req_units)), hi + 1):
+        extra = k - len(req_units)
+        mechs.extend(
+            tuple(sorted((*req_units, *tail)))
+            for tail in itertools.combinations(rest, extra)
+        )
+    mechs.sort(key=lambda m: (len(m), m))
+    return tuple(mechs)
+
+
+def _connected_mechanism_adjacencies(
+    cm: Any,
+    sys_units: tuple[int, ...],
+    pool: tuple[int, ...],
+    req_units: tuple[int, ...],
+    *,
+    need_cause: bool,
+    need_effect: bool,
+) -> tuple[tuple[int, ...], list[int], list[int] | None, int] | None:
+    """Build primary/secondary co-neighbor bitmask graphs for ``pool``."""
+    rows, unit_bits = _connectivity._cm_masks(cm)
+    sys_mask = 0
+    for u in sys_units:
+        sys_mask |= unit_bits[u]
+
+    out_mask: dict[int, int] = {}
+    in_mask: dict[int, int] = dict.fromkeys(sys_units, 0)
+    for u in sys_units:
+        om = rows[u] & sys_mask
+        out_mask[u] = om
+        m_bits = om
+        while m_bits:
+            lsb = m_bits & -m_bits
+            in_mask[lsb.bit_length() - 1] |= unit_bits[u]
+            m_bits ^= lsb
+
+    active_pool = tuple(
+        u
+        for u in pool
+        if (not need_cause or in_mask[u] != 0) and (not need_effect or out_mask[u] != 0)
+    )
+    if not active_pool or (
+        req_units and not frozenset(req_units) <= frozenset(active_pool)
+    ):
+        return None
+
+    m = len(active_pool)
+    local_idx = {u: i for i, u in enumerate(active_pool)}
+    local_bits = [1 << i for i in range(m)]
+    req_mask = 0
+    for u in req_units:
+        req_mask |= local_bits[local_idx[u]]
+
+    def _build_shared_adj(neighbor_masks: dict[int, int]) -> tuple[list[int], int]:
+        by_shared: dict[int, int] = {}
+        for i, u in enumerate(active_pool):
+            nb = neighbor_masks[u]
+            while nb:
+                lsb = nb & -nb
+                v = lsb.bit_length() - 1
+                by_shared[v] = by_shared.get(v, 0) | local_bits[i]
+                nb ^= lsb
+        adj = [0] * m
+        edges = 0
+        for i, u in enumerate(active_pool):
+            nb = neighbor_masks[u]
+            mask = 0
+            while nb:
+                lsb = nb & -nb
+                mask |= by_shared[lsb.bit_length() - 1]
+                nb ^= lsb
+            mask &= ~local_bits[i]
+            adj[i] = mask
+            edges += mask.bit_count()
+        return adj, edges
+
+    adj_in, edges_in = _build_shared_adj(in_mask) if need_cause else ([], 0)
+    adj_out, edges_out = _build_shared_adj(out_mask) if need_effect else ([], 0)
+    if need_cause and need_effect:
+        primary, secondary = (
+            (adj_in, adj_out) if edges_in <= edges_out else (adj_out, adj_in)
+        )
+    elif need_cause:
+        primary, secondary = adj_in, None
+    else:
+        primary, secondary = adj_out, None
+    return active_pool, primary, secondary, req_mask
+
+
+def enumerate_scoped_mechanisms_from_cm(
+    cm: Any,
+    node_indices: Iterable[int],
+    scope: CESScope,
+    *,
+    directions: Iterable[Direction] | None = None,
+    only_positive_phi: bool = True,
+    on_step: Any | None = None,
+) -> tuple[tuple[int, ...], ...]:
+    """Return mechanisms admitted by ``scope`` given a connectivity matrix.
+
+    Pass the output of :func:`resolve_scope`. A connectivity matrix has
+    no labels, so the unit references here are already indices.
+
+    Shared by :func:`enumerate_scoped_mechanisms` and :mod:`pyphi.cost` so
+    workload estimation and analysis evaluate the exact same connected
+    mechanism set without building a :class:`~pyphi.system.System`.
+    """
+    mech_axis = scope.mechanisms
+    sys_units = tuple(sorted(node_indices))
+
+    if mech_axis.explicit is not None:
+        from pyphi.utils import explicit_subsets
+
+        requested = cast(tuple[tuple[int, ...], ...], mech_axis.explicit)
+        explicit = explicit_subsets(sys_units, requested)
+        if on_step is not None:
+            for _ in explicit:
+                on_step()
+        return explicit
+
+    within_set = None if mech_axis.within is None else frozenset(mech_axis.within)
+    pool = tuple(u for u in sys_units if within_set is None or u in within_set)
+    lo = max(1, mech_axis.min_order or 1)
+    max_ord = mech_axis.max_order
+    hi = len(pool) if max_ord is None else min(len(pool), max_ord)
+    req_units = cast(tuple[int, ...], tuple(sorted(mech_axis.containing or ())))
+    if lo > hi or not pool:
+        return ()
+    if req_units and (
+        not frozenset(req_units) <= frozenset(pool) or len(req_units) > hi
+    ):
+        return ()
+    if not only_positive_phi:
+        mechs = _enumerate_unpruned_combinations(pool, lo, hi, req_units)
+        if on_step is not None:
+            for _ in mechs:
+                on_step()
+        return mechs
+
+    req_dirs = tuple(Direction.both()) if directions is None else tuple(directions)
+    need_cause = Direction.CAUSE in req_dirs
+    need_effect = Direction.EFFECT in req_dirs
+    graph = (
+        _connected_mechanism_adjacencies(
+            cm,
+            sys_units,
+            pool,
+            req_units,
+            need_cause=need_cause,
+            need_effect=need_effect,
+        )
+        if (need_cause or need_effect)
+        else None
+    )
+    if graph is None:
+        return ()
+
+    active_pool, primary_adj, secondary_adj, req_mask = graph
+    masks = _enumerate_connected_subgraphs(
+        primary_adj,
+        lo,
+        hi,
+        secondary_adj=secondary_adj,
+        req_mask=req_mask,
+        on_step=on_step,
+    )
+    decoded: list[tuple[int, ...]] = []
+    for mask in masks:
+        mech: list[int] = []
+        bits_rem = mask
+        while bits_rem:
+            lsb = bits_rem & -bits_rem
+            mech.append(active_pool[lsb.bit_length() - 1])
+            bits_rem ^= lsb
+        decoded.append(tuple(mech))
+    decoded.sort(key=lambda mech: (len(mech), mech))
+    return tuple(decoded)
+
+
+def enumerate_scoped_mechanisms(
+    system: Any,
+    scope: CESScope,
+    *,
+    directions: Iterable[Direction] | None = None,
+    only_positive_phi: bool = True,
+) -> tuple[tuple[int, ...], ...]:
+    """Return every mechanism admitted by ``scope`` that can specify a distinction.
+
+    When ``only_positive_phi`` is true, mechanisms that are guaranteed to have
+    no irreducible purview in a required direction (disconnected in the
+    co-input graph for cause or co-output graph for effect) are never
+    generated: on sparse substrates this enumerates only connected induced
+    subgraphs in ``O(1)`` amortized time per surviving mechanism, avoiding
+    ``C(n, k)`` enumeration of disconnected combinations.
+
+    Returns mechanisms in canonical order ``(len(m), m)``.
+    """
+    return enumerate_scoped_mechanisms_from_cm(
+        system.cm,
+        system.node_indices,
+        scope,
+        directions=directions,
+        only_positive_phi=only_positive_phi,
+    )

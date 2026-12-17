@@ -164,6 +164,7 @@ def loads(data: bytes, *, format: str = "json", node_labels: Any = None) -> Any:
             doc.payload,
             doc.node_labels,
             node_labels=node_labels,
+            format=format,
             format_version=doc.format_version,
         )
     except RecursionError as error:

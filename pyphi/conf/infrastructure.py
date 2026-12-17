@@ -213,10 +213,11 @@ class InfrastructureConfig:
     substrate (default ``True``)."""
     cache_macro_construction: bool = True
     """Cache the mapping-independent intermediates of macro-unit
-    construction (the discounted transition matrix and the per-grain
-    sequence-class distributions) per substrate, so candidate units that
-    share a footprint, update grain, and apportionment reuse them (default
-    ``True``). Results are identical either way."""
+    construction per substrate (default ``True``). Candidate units with
+    the same footprint and apportionment share the discounted transition.
+    At the same grain they also share micro history tables. Histories
+    grouped by constituent outputs depend on the inner mappings and
+    remain local. Results are identical either way."""
     clear_system_caches_after_computing_sia: bool = False
     """Clear a system's caches after each system irreducibility analysis
     (default ``False``). Frees memory in sweeps over many systems at the

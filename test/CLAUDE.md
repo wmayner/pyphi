@@ -49,6 +49,14 @@ Four cases shared with ASV in `test/golden/scale.py` cover one-step macro
 TPMs on a 16-unit pair ring, singleton distinctions on 64 units,
 the exact margin on a near-tied five-unit ring, and joint reading
 selection on a five-unit ring with 3,234,816 distinct combinations.
+A temporal case on six sites reads three successive five-site majorities.
+It checks both directions against integer path sums and times a fresh
+construction so repeated cache hits cannot mask a slowdown.
+A one-step check times a pair with twenty sites downstream. Its two
+directions have the same exact rational law. An unused posterior table
+here would expand across all twenty-two inputs. A second check times
+a pair driven by the ends of an observed parity chain. Those inputs
+are perfectly correlated in the posterior and have to be kept together.
 Two preflight cases guard the capped and scoped estimates separately.
 Three generator cases pin counts for directed partitions and joint
 partitions with four purview units or just one. The single-unit case
@@ -101,6 +109,21 @@ goldens, absent from `ALL_FIXTURES`).
 
 When adding a guard here, verify it fails against the reverted defect. A pin
 that cannot move is not a gate.
+
+The temporal midpoint tests in `test/macro/test_macro_histories.py`
+check both directions of forward reachability. Keep the guard against
+expanding a multi-frame truth table in place even in an integer retry.
+A six-bit one-frame child has only 64 entries, but at five frames
+the parent's expanded table would contain over a billion.
+
+`test/macro/test_binary_replay.py` checks the common binary convention
+at the public identity unit and both Eq. 4 layouts. The smaller entry
+is the input to exact subtraction. Keep both the ordinary and the
+underflow paths covered. A normal result can still land on the wrong
+side of the last bit. Check normalized rows for agreement and preserve
+direct micro readings on repeated rows accepted only within tolerance.
+The posterior budget regression lowers the limits on a real elimination
+and checks recovery when one more cell is available.
 
 ## Cross-cutting scale and contract invariants
 

@@ -59,15 +59,18 @@ def _exploding(system):
 
 
 def test_error_cell_recorded_and_exit_nonzero(tmp_path):
+    from pyphi.warnings import PyPhiWarning
+
     directory = tmp_path / "camp"
-    prepare(
-        examples.basic_substrate(),
-        states=[(1, 0, 0), (0, 0, 0)],
-        formalisms=["IIT_4_0_2026"],
-        compute=_exploding,
-        directory=directory,
-        jobs=1,
-    )
+    with pytest.warns(PyPhiWarning, match="not in code_files"):
+        prepare(
+            examples.basic_substrate(),
+            states=[(1, 0, 0), (0, 0, 0)],
+            formalisms=["IIT_4_0_2026"],
+            compute=_exploding,
+            directory=directory,
+            jobs=1,
+        )
     rc = run_task(
         directory / "tasks" / "task-0000.json.gz",
         substrates_dir=directory / "substrates",
