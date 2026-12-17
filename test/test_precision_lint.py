@@ -65,10 +65,6 @@ ALLOWLIST = {
         "rel_cmax = max(relation_phis) if relation_phis else None",
     ): "The upper end of the shared color scale is a display limit.",
     (
-        "pyphi/campaign/merge.py",
-        "return max(0.0, min(rivals) - winning_value) if rivals else None",
-    ): "Report the nonnegative partition margin after selection.",
-    (
         "pyphi/models/complex.py",
         "return max(0.0, phi - max(rivals))",
     ): "Report the nonnegative exclusion margin after selection.",

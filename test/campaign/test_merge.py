@@ -38,14 +38,21 @@ def _stride_entries(system, direction, mechanism, purview, k):
         parts, indices = enumerate_partition_stride(
             mechanism, purview, system.node_labels, i, k
         )
-        entries.extend(
-            (cell.result, cell.aux)
-            for cell in _round_trip(
-                partition_stride_entries(
-                    system, direction, mechanism, purview, parts, indices, scheme
-                )
+        for cell in _round_trip(
+            partition_stride_entries(
+                system,
+                direction,
+                mechanism,
+                purview,
+                parts,
+                indices,
+                scheme,
+                stride=(i, k),
             )
-        )
+        ):
+            assert cell.summary is not None
+            assert len(cell.summary.min_scores) <= 2
+            entries.append((cell.result, cell.summary))
     return entries
 
 
@@ -93,7 +100,9 @@ def test_purview_merge_equals_full_find_mice():
         purviews = system.potential_purviews(direction, mechanism)
         full = find_mice(system, direction, mechanism)
         rias = [find_mip(system, direction, mechanism, p) for p in purviews]
-        merged = merge_purview_rias(direction, rias, list(purviews))
+        merged = merge_purview_rias(
+            direction, rias, list(purviews), system=system, mechanism=mechanism
+        )
     assert float(merged.phi) == float(full.phi)
     assert merged.purview == full.purview
     assert merged.purview_margin == full.purview_margin
@@ -141,12 +150,12 @@ def test_sia_stride_merge_equals_full(example, state, k, shortcircuit):
         entries = []
         for i in range(k):
             parts, indices = enumerate_system_partition_stride(system, scheme, i, k)
-            entries.extend(
-                (cell.result, cell.aux)
-                for cell in _round_trip(
-                    sia_stride_entries(system, parts, indices, scheme)
-                )
-            )
+            for cell in _round_trip(
+                sia_stride_entries(system, parts, indices, scheme, stride=(i, k))
+            ):
+                assert cell.summary is not None
+                assert len(cell.summary.min_scores) <= 2
+                entries.append((cell.result, cell.summary))
         merged = merge_sia_strides(entries, system=system)
     assert float(merged.phi) == float(full.phi)
     assert str(merged.partition) == str(full.partition)
@@ -160,8 +169,10 @@ def test_iit3_sia_keeps_peers_before_lex_tiebreak():
     with config.override(**presets.by_name["IIT_3_0"], **PIN):
         system = System(examples.xor_substrate(), (0, 0, 0))
         full = system.sia()
-        cells = _round_trip(sia_stride_entries(system, [], [], "DIRECTED_BIPARTITION"))
-        merged = merge_sia_strides([(cell.result, cell.aux) for cell in cells])
+        cells = _round_trip(
+            sia_stride_entries(system, [], [], "DIRECTED_BIPARTITION", whole=True)
+        )
+        merged = merge_sia_strides([(cell.result, cell.summary) for cell in cells])
     assert len(full.ties) > 1
     assert merged.partition == full.partition
     assert [tie.partition for tie in merged.ties] == [tie.partition for tie in full.ties]

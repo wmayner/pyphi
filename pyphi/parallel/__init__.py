@@ -41,9 +41,6 @@ from ._resources import _positive_int
 from ._resources import cpu_budget
 
 _in_worker = ContextVar("pyphi_parallel_worker", default=False)
-_sequential_map_observer: ContextVar[Callable[[str | None, list[Any]], None] | None] = (
-    ContextVar("pyphi_sequential_map_observer", default=None)
-)
 
 
 def get_num_processes() -> int:
@@ -222,8 +219,6 @@ def map_reduce(
             shortcircuit_callback_args=shortcircuit_callback_args,
         )
         mapped = list(results)
-        if (observer := _sequential_map_observer.get()) is not None:
-            observer(desc, mapped)
         return _reduce(mapped, reduce_func, reduce_kwargs or {})
 
     from .scheduler import ChunkingPolicy

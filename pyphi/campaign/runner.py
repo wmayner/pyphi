@@ -1,156 +1,94 @@
-"""Execute one campaign task file and write its output document.
+"""Execute one campaign task (in-memory or from disk) and produce its output.
 
-The runner is a fixed entry point (``python -m pyphi.campaign run``) that
-behaves identically inside the campaign's container, in a local shell, and
-under test: it loads the task, loads the substrates it references, installs
-the shipped configuration beneath the task's formalism preset, runs the
-task's items in order, and atomically writes one output document holding a
-per-item outcome. The process exit code is nonzero when any item errored,
-so scheduler logs reflect failures, but the output document is written in
-every case.
+:func:`execute_task_in_memory` runs any task kind (``sweep_cells``,
+``map_items``, ``ces_shard``, ``sia_shard``) against loaded inputs and returns
+a :class:`~pyphi.campaign.models.CampaignTaskOutput` without touching disk, so
+in-process and Dask backends share the exact execution kernel with CLI workers.
+:func:`run_task` loads a task file from disk, delegates to
+:func:`execute_task_in_memory`, and atomically writes the output document.
 """
 
 from __future__ import annotations
 
 import importlib.metadata
-import json
+import math
 import os
-import sys
-import tempfile
 import time
 import traceback as _traceback
-from contextlib import contextmanager
-from contextlib import nullcontext
+from collections.abc import Mapping
 from numbers import Real
 from pathlib import Path
 from typing import Any
-from typing import BinaryIO
 
 from pyphi import numerics
 from pyphi import resolve_ties
 from pyphi import serialize
 from pyphi.cache import cache_utils
-from pyphi.campaign import CampaignTaskOutput
-from pyphi.campaign import CellOutput
-from pyphi.campaign import _active_config_digest
-from pyphi.campaign import _compute_arg
-from pyphi.campaign import _execution_digest
-from pyphi.campaign import _execution_overrides
-from pyphi.campaign import _file_digest
-from pyphi.campaign import _parse_memory
-from pyphi.campaign import _resolve_compute_ref
+from pyphi.campaign.integrity import active_config_digest
+from pyphi.campaign.integrity import compute_arg
+from pyphi.campaign.integrity import execution_digest
+from pyphi.campaign.integrity import execution_overrides
+from pyphi.campaign.integrity import file_digest
+from pyphi.campaign.integrity import parse_memory
+from pyphi.campaign.integrity import resolve_callable_ref
+from pyphi.campaign.merge import _pin_key
+from pyphi.campaign.models import CampaignTaskOutput
+from pyphi.campaign.models import CellOutput
+from pyphi.campaign.models import CESShardTask
+from pyphi.campaign.models import MapSharedPayload
+from pyphi.campaign.models import MapTask
+from pyphi.campaign.models import MechanismsShardSpec
+from pyphi.campaign.models import PartitionStrideShardSpec
+from pyphi.campaign.models import PurviewRangeShardSpec
+from pyphi.campaign.models import RunnerCandidate
+from pyphi.campaign.models import SIAShardTask
+from pyphi.campaign.models import StrideSummary
+from pyphi.campaign.models import SweepTask
+from pyphi.campaign.store import SHARED_FILENAME
+from pyphi.campaign.store import substrate_filename
+from pyphi.campaign.store import write_output
 from pyphi.conf import config
 from pyphi.cost import shard_cache_budget_bytes
-from pyphi.parallel import _sequential_map_observer
+from pyphi.models.explanation import sia_runner_up_key
 from pyphi.sweeps import _run_cell
 from pyphi.sweeps import _Skipped
 
-__all__ = ["run_task"]
+__all__ = [
+    "execute_task_in_memory",
+    "partition_stride_entries",
+    "run_task",
+    "sia_stride_entries",
+]
 
 
-def _task_labels(task: Any) -> set:
-    if hasattr(task, "cells"):
+def _task_labels(task: Any) -> set[str | int]:
+    if isinstance(task, SweepTask):
         return {cell[0] for cell in task.cells}
-    return {task.substrate_label}
+    if isinstance(task, (CESShardTask, SIAShardTask)):
+        return {task.substrate_label}
+    return set()
 
 
-def _load_substrates(task: Any, substrates_dir: Path) -> dict:
+def _load_substrates(task: Any, substrates_dir: Path) -> dict[str | int, Any]:
     return {
-        label: serialize.load(substrates_dir / f"substrate-{label}.msgpack.gz")
+        label: serialize.load(substrates_dir / substrate_filename(label))
         for label in _task_labels(task)
     }
 
 
-def _write_output(output: CampaignTaskOutput, outputs_dir: Path) -> None:
-    with tempfile.TemporaryDirectory(dir=outputs_dir, prefix=".write-") as staging:
-        tmp = Path(staging) / f"task-{output.task_id:04d}.json.gz"
-        serialize.save(output, tmp)
-        _promote_output(tmp, output, outputs_dir)
-
-
-def _lock_output(lock: BinaryIO) -> None:
-    if sys.platform == "win32":
-        import msvcrt
-
-        lock.seek(0)
-        msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
-    else:
-        import fcntl
-
-        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-
-
-def _promote_output(staged: Path, output: CampaignTaskOutput, outputs_dir: Path) -> None:
-    """Publish a complete result and retain every replaced or failed attempt."""
-    final = outputs_dir / f"task-{output.task_id:04d}.json.gz"
-    # Lock only promotion. Readers see either the old file or its replacement.
-    with final.with_suffix(".lock").open("ab") as lock:
-        _lock_output(lock)
-        if not staged.exists():
-            return  # Another collector has already promoted this transfer.
-        if final.exists():
-            number = 1
-            while (
-                attempt := final.with_name(
-                    f"task-{output.task_id:04d}.attempt-{number}.json.gz"
-                )
-            ).exists():
-                number += 1
-            if not _successful(output):
-                try:
-                    previous = serialize.load(final)
-                except (OSError, ValueError, EOFError):
-                    previous = None
-                if _successful(previous):
-                    staged.replace(attempt)
-                    return
-            os.link(final, attempt)
-        staged.replace(final)
-
-
-def _successful(output: Any) -> bool:
-    return (
-        isinstance(output, CampaignTaskOutput)
-        and bool(output.entries)
-        and all(entry.status in ("ok", "skipped") for entry in output.entries)
-    )
-
-
-def _run_sweep_task(task: Any, substrates: dict) -> tuple[list[CellOutput], bool]:
-    compute = (
-        _compute_arg(task.compute)
-        if task.compute is not None
-        else _resolve_compute_ref(task.compute_ref)
-    )
-    entries: list[CellOutput] = []
-    failed = False
-    for label, formalism, subset, state in task.cells:
-        overrides = _execution_overrides(task.config_overrides, formalism)
-        try:
-            with config.override(**overrides):
-                result = _run_cell(
-                    (label, subset, state),
-                    substrates=substrates,
-                    compute=compute,
-                    skip=task.skip_uncomputable,
-                )
-            if isinstance(result, _Skipped):
-                entries.append(CellOutput(status="skipped", result=None, traceback=None))
-            else:
-                entries.append(CellOutput(status="ok", result=result, traceback=None))
-        except Exception:
-            entries.append(
-                CellOutput(
-                    status="error", result=None, traceback=_traceback.format_exc()
-                )
-            )
-            failed = True
-    return entries, failed
+def _granted_memory_bytes() -> int:
+    """Memory allocation exported by the scheduler (``PYPHI_SHARD_MEMORY``), or 0."""
+    value = os.environ.get("PYPHI_SHARD_MEMORY", "").strip()
+    if not value:
+        return 0
+    try:
+        return parse_memory(value)
+    except ValueError:
+        return 0
 
 
 def _shard_config(task: Any) -> dict[str, Any]:
-    overrides = _execution_overrides(task.config_overrides, task.formalism)
-    # The request bounds this job even when its cgroup covers a shared slice.
+    overrides = execution_overrides(task.config_overrides, task.formalism)
     spec = getattr(task, "spec", None)
     requested = _granted_memory_bytes() or (spec.memory_bytes if spec is not None else 0)
     allowance = min(
@@ -162,25 +100,8 @@ def _shard_config(task: Any) -> dict[str, Any]:
     return overrides
 
 
-def _granted_memory_bytes() -> int:
-    """The allocation the scheduler granted this job, or 0 if it said nothing.
-
-    The submit file exports its ``request_memory`` as ``PYPHI_SHARD_MEMORY``.
-    This is what the scheduler was asked for rather than what the kernel
-    enforces. It replaces the planned request and is bounded by the cgroup
-    limit when both are available.
-    """
-    value = os.environ.get("PYPHI_SHARD_MEMORY", "").strip()
-    if not value:
-        return 0
-    try:
-        return _parse_memory(value)
-    except ValueError:
-        return 0
-
-
 def _cache_totals() -> tuple[int, int, int]:
-    """Summed (hits, misses, evictions) over this process's caches."""
+    """Summed ``(hits, misses, evictions)`` across this process's caches."""
     from pyphi.cache import registry
 
     infos = registry.info().values()
@@ -192,119 +113,175 @@ def _cache_totals() -> tuple[int, int, int]:
 
 
 def _spec_metrics(task: Any) -> dict[str, Any]:
-    """The planned cost a shard task was packed against, if it is one."""
-    spec = getattr(task, "spec", None)
-    if spec is None:
-        stride = getattr(task, "stride", None)
-        return {"stride": list(stride)} if stride is not None else {}
-    return {
-        "payload_kind": spec.payload_kind,
-        "units": spec.units,
-        "memory_bytes": spec.memory_bytes,
-        "n_mechanisms": len(spec.mechanisms) if spec.mechanisms else 1,
-    }
+    """Planned cost metadata attached to a task output for calibration."""
+    if isinstance(task, CESShardTask):
+        spec = task.spec
+        n_mechs = len(spec.mechanisms) if isinstance(spec, MechanismsShardSpec) else 1
+        return {
+            "payload_kind": spec.payload_kind,
+            "units": spec.units,
+            "memory_bytes": spec.memory_bytes,
+            "n_mechanisms": n_mechs,
+        }
+    if isinstance(task, SIAShardTask):
+        return {
+            "payload_kind": "whole_sia" if task.mode == "whole" else "sia_stride",
+            **({"stride": list(task.stride)} if task.stride is not None else {}),
+        }
+    return {"payload_kind": task.kind}
 
 
-@contextmanager
-def _observe_partitions(description: str):
-    """Capture partition evaluations before the formalism reduces them."""
-    sweeps: list[list[Any]] = []
-
-    def observe(desc: str | None, results: list[Any]) -> None:
-        if desc == description:
-            sweeps.append(results)
-
-    token = _sequential_map_observer.set(observe)
-    try:
-        yield sweeps
-    finally:
-        _sequential_map_observer.reset(token)
-
-
-def _prefix_contenders(candidates: list[Any], primary: str):
-    """Yield candidates that can tie the primary minimum in a search prefix."""
-    if not candidates or primary == "NONE":
-        yield from candidates
-        return
+def _prefix_contenders(
+    indexed_candidates: list[tuple[int, Any]], primary: str
+) -> list[tuple[int, Any]]:
+    """Return ``(index, candidate)`` pairs able to tie the primary min in any prefix."""
+    if not indexed_candidates or primary == "NONE":
+        return list(indexed_candidates)
     key = resolve_ties.phi_object_tie_resolution_strategies[primary]
-    best = key(candidates[0])
-    for candidate in candidates:
+    best = key(indexed_candidates[0][1])
+    kept: list[tuple[int, Any]] = []
+    for idx, candidate in indexed_candidates:
         value = key(candidate)
         best = min(best, value)
-        # Numeric keys may mix integer and float values across strides.
         if value == best or (
             isinstance(value, Real)
             and isinstance(best, Real)
             and numerics.eq(float(value), float(best))
         ):
-            yield candidate
+            kept.append((idx, candidate))
+    return kept
 
 
-def _stride_record(
+def _top_two_min_scores(
+    indexed_candidates: list[tuple[int, Any]],
+) -> tuple[tuple[tuple[int, float], ...], bool]:
+    """Return at most the two smallest ``(index, normalized_phi)`` pairs."""
+    if not indexed_candidates:
+        return (), True
+    scored: list[tuple[float, int]] = []
+    for idx, cand in indexed_candidates:
+        if cand.normalized_phi is None:
+            return (), False
+        scored.append((float(cand.normalized_phi), idx))
+    # O(P) single pass keeping the two smallest scores.
+    first: tuple[float, int] | None = None
+    second: tuple[float, int] | None = None
+    for pair in scored:
+        if first is None or pair < first:
+            second = first
+            first = pair
+        elif second is None or pair < second:
+            second = pair
+    result = [(first[1], first[0])] if first is not None else []
+    if second is not None:
+        result.append((second[1], second[0]))
+    return tuple(result), True
+
+
+def _bounded_runner_candidates(
+    indexed_candidates: list[tuple[int, Any]], strategy: Any
+) -> tuple[RunnerCandidate, ...]:
+    """Retain O(1) minimal-``lex_key`` candidates per score <= runner-up ceiling."""
+    if not indexed_candidates:
+        return ()
+    from pyphi.formalism.iit4 import _system_dp
+
+    key, _ = sia_runner_up_key(strategy)
+    tolerance = 10.0 ** -int(config.numerics.precision)
+    valued = [(float(key(cand)), idx, cand) for idx, cand in indexed_candidates]
+    least = min(v for v, _, _ in valued)
+    clear = least + 4.0 * tolerance * (1.0 + abs(least))
+    above = [v for v, _, _ in valued if v > clear]
+    bound = _system_dp.runner_up_ceiling(min(above), tolerance) if above else math.inf
+
+    # For candidates with identical float score under ``key``, only the one with
+    # minimal partition.lex_key() can ever win runner_up_from_candidates.
+    best_per_score: dict[float, tuple[bytes, int, Any]] = {}
+    for val, idx, cand in valued:
+        if val > bound:
+            continue
+        lex = cand.partition.lex_key()
+        existing = best_per_score.get(val)
+        if existing is None or lex < existing[0]:
+            best_per_score[val] = (lex, idx, cand)
+
+    return tuple(
+        RunnerCandidate(
+            index=idx,
+            phi=float(cand.phi),
+            normalized_phi=float(cand.normalized_phi),
+            partition=cand.partition,
+        )
+        for _, (_, idx, cand) in sorted(best_per_score.items(), key=lambda kv: kv[1][1])
+    )
+
+
+def _build_stride_summary(
     winner: Any,
     peers: Any,
-    partition_indices: dict,
+    stride: tuple[int, int],
+    partition_count: int,
+    partition_indices: Mapping[Any, int],
+    eval_indices: list[int],
     candidates: list[Any],
     strategy: Any,
     *,
+    scheme: str,
+    pin_key: str | None = None,
+    pair_key: tuple[tuple[int, ...] | None, tuple[int, ...] | None] | None = None,
     system_level: bool = False,
-) -> dict:
-    """Keep selectable candidates and exact scores for the global sweep."""
+) -> StrideSummary:
+    """Build a compact O(1) :class:`StrideSummary` for one evaluated stride."""
     ties = (winner, *(peer for peer in peers if peer is not winner))
-    tie_indices = [partition_indices[tie.partition] for tie in ties]
-    shortcircuit = config.formalism.iit.shortcircuit_sia
+    tie_indices = tuple(partition_indices[tie.partition] for tie in ties)
+    shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
     components = (strategy,) if isinstance(strategy, str) else strategy
-    primary = next((key for key in components if key != "NONE"), "NONE")
-    # A different stride can stop the global sweep before this stride's
-    # minimum. With a complete sweep, only first-tier peers can advance.
-    selectable = (
-        _prefix_contenders(candidates, primary)
-        if shortcircuit
-        else resolve_ties.resolve(candidates, primary, min)
-    )
-    tie_ids = {id(tie) for tie in ties}
-    encoded = [
-        [partition_indices[candidate.partition], json.loads(serialize.dumps(candidate))]
-        for candidate in selectable
-        if id(candidate) not in tie_ids
-    ]
-    scores = [
-        [
-            partition_indices[candidate.partition],
-            None
-            if candidate.normalized_phi is None
-            else float(candidate.normalized_phi),
-        ]
-        for candidate in candidates
-    ]
-    record = {
-        "tie_indices": tie_indices,
-        "partition_count": len(partition_indices),
-        "candidates": encoded,
-        "scores": scores,
-    }
+    primary = next((k for k in components if k != "NONE"), "NONE")
+
+    indexed = list(zip(eval_indices, candidates, strict=True))
     if shortcircuit:
-        first_zero = next((c for c in candidates if not c), None)
-        if first_zero is not None:
-            record["stop_index"] = partition_indices[first_zero.partition]
-    if system_level and len(candidates) == len(partition_indices):
-        record["runner_candidates"] = [
-            [
-                partition_indices[candidate.partition],
-                float(candidate.phi),
-                float(candidate.normalized_phi),
-                json.loads(serialize.dumps(candidate.partition)),
-            ]
-            for candidate in candidates
-        ]
-    return record
+        selectable = _prefix_contenders(indexed, primary)
+    else:
+        kept_objs = set(map(id, resolve_ties.resolve(candidates, primary, min)))
+        selectable = [(idx, c) for idx, c in indexed if id(c) in kept_objs]
+
+    tie_ids = {id(tie) for tie in ties}
+    extra_candidates = tuple(
+        (idx, cand) for idx, cand in selectable if id(cand) not in tie_ids
+    )
+    min_scores, all_scores_present = _top_two_min_scores(indexed)
+
+    stop_index: int | None = None
+    if shortcircuit:
+        for idx, cand in indexed:
+            if not cand:
+                stop_index = idx
+                break
+
+    runner_candidates: tuple[RunnerCandidate, ...] = ()
+    if system_level and len(candidates) == partition_count:
+        runner_candidates = _bounded_runner_candidates(indexed, strategy)
+
+    return StrideSummary(
+        stride=stride,
+        partition_count=partition_count,
+        evaluated_count=len(candidates),
+        tie_indices=tie_indices,
+        extra_candidates=extra_candidates,
+        min_scores=min_scores,
+        all_scores_present=all_scores_present,
+        stop_index=stop_index,
+        runner_candidates=runner_candidates,
+        scheme=scheme,
+        pin_key=pin_key,
+        pair_key=pair_key,
+    )
 
 
 def _mechanism_state_pins(
     system: Any, direction: Any, mechanism: Any, purview: Any
-) -> tuple:
-    """Specified-state pins of the mechanism MIP search under the active
-    formalism; empty for formalisms whose MIP is a plain minimum."""
+) -> tuple[Any, ...]:
+    """Specified-state pins of the mechanism MIP search under the active formalism."""
     from pyphi.formalism.base import FORMALISM_REGISTRY
 
     formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
@@ -318,80 +295,197 @@ def _mechanism_state_pins(
 def partition_stride_entries(
     system: Any,
     direction: Any,
-    mechanism: Any,
-    purview: Any,
-    parts: list,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    parts: list[Any],
     indices: list[int],
     scheme: str,
+    stride: tuple[int, int] = (0, 1),
 ) -> list[CellOutput]:
-    """Build one partition-stride cell's payloads, one entry per pin.
-
-    φ per specified-state pin is a minimum over partitions; pin selection
-    is a maximum over pins. The stride must therefore report every pin's
-    local minimum — not only the pins that win locally — so the merge can
-    take the cross-stride minimum per pin before selecting. The pin
-    enumeration is partition-independent, so every stride reports the
-    same pin set. Pin-less formalisms (e.g. IIT 3.0) report the single
-    plain minimum over the stride's partitions.
-    """
-    from pyphi.campaign import merge as _merge
-    from pyphi.formalism.queries import find_mip
+    """Evaluate one mechanism partition-stride cell, returning one entry per pin."""
+    from pyphi.formalism.queries import evaluate_mechanism_partition_stride
 
     pins = _mechanism_state_pins(system, direction, mechanism, purview)
     partition_indices = dict(zip(parts, indices, strict=True))
-    reordered = indices != sorted(indices)
-    entries = []
+    entries: list[CellOutput] = []
     for pin in pins or (None,):
-        # Bottleneck ordering evaluates the full local slice so merge can
-        # replay the early exit in the original partition enumeration.
-        evaluation = (
-            config.override(shortcircuit_sia=False)
-            if reordered and config.formalism.iit.shortcircuit_sia
-            else nullcontext()
+        pin_ria, eval_indices, candidates = evaluate_mechanism_partition_stride(
+            system,
+            direction,
+            mechanism,
+            purview,
+            parts,
+            indices,
+            state=pin,
         )
-        with (
-            evaluation,
-            _observe_partitions("Evaluating mechanism partitions") as sweeps,
-        ):
-            pin_ria = find_mip(
-                system, direction, mechanism, purview, partitions=parts, state=pin
-            )
-        candidates = sweeps[0] if sweeps else []
-        if reordered:
-            candidates.sort(key=lambda c: partition_indices[c.partition])
-        record = (
-            _stride_record(
+        if candidates and pin_ria.partition in partition_indices:
+            summary = _build_stride_summary(
                 pin_ria,
                 pin_ria.partition_ties,
+                stride,
+                len(parts),
                 partition_indices,
+                eval_indices,
                 candidates,
                 config.formalism.iit.mip_tie_resolution,
+                scheme=scheme,
+                pin_key=_pin_key(pin_ria),
             )
-            if sweeps and pin_ria.partition in partition_indices
-            else {
-                "tie_indices": [],
-                "partition_count": 0,
-                "candidates": [],
-                "scores": [],
-            }
-        )
+        else:
+            summary = StrideSummary(
+                stride=stride,
+                partition_count=0,
+                evaluated_count=0,
+                scheme=scheme,
+                pin_key=_pin_key(pin_ria),
+            )
         entries.append(
-            CellOutput(
-                status="ok",
-                result=pin_ria,
-                traceback=None,
-                aux={
-                    "pin_key": _merge._pin_key(pin_ria),
-                    "pin_winner_index": next(iter(record["tie_indices"]), None),
-                    "scheme": scheme,
-                    **record,
-                },
-            )
+            CellOutput(status="ok", result=pin_ria, traceback=None, summary=summary)
         )
     return entries
 
 
-def _run_ces_shard(task: Any, substrates: dict) -> tuple[list[CellOutput], bool]:
+def sia_stride_entries(
+    system: Any,
+    parts: list[Any],
+    indices: list[int],
+    scheme: str,
+    stride: tuple[int, int] = (0, 1),
+    *,
+    whole: bool = False,
+) -> list[CellOutput]:
+    """Evaluate one SIA task (either a whole solver run or an interleaved stride)."""
+    from pyphi.formalism.base import FORMALISM_REGISTRY
+
+    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
+    if whole or not getattr(formalism, "has_state_pins", False) or not parts:
+        sia = system.sia()
+        if getattr(sia, "reasons", None):
+            summary = StrideSummary(
+                stride=(0, 1),
+                partition_count=0,
+                evaluated_count=0,
+                scheme=scheme,
+                short_circuit=True,
+                whole_sia=True,
+            )
+        else:
+            ties = getattr(sia, "ties", None) or (sia,)
+            winner_idx = next((i for i, t in enumerate(ties) if t is sia), 0)
+            summary = StrideSummary(
+                stride=(0, 1),
+                partition_count=len(ties),
+                evaluated_count=len(ties),
+                tie_indices=tuple(range(len(ties))),
+                scheme=scheme,
+                whole_sia=True,
+                winner_tie_index=winner_idx,
+            )
+        return [CellOutput(status="ok", result=sia, traceback=None, summary=summary)]
+
+    from pyphi.formalism.iit4 import sia_stride_search
+
+    kind, payload = sia_stride_search(system, parts, return_candidates=True)
+    if kind == "short_circuit":
+        return [
+            CellOutput(
+                status="ok",
+                result=payload,
+                traceback=None,
+                summary=StrideSummary(
+                    stride=stride,
+                    partition_count=len(parts),
+                    evaluated_count=0,
+                    scheme=scheme,
+                    short_circuit=True,
+                ),
+            )
+        ]
+
+    entries: list[CellOutput] = []
+    partition_indices = dict(zip(parts, indices, strict=True))
+    for key, pair_sia, candidates in payload:
+        ties = getattr(pair_sia, "ties", None) or (pair_sia,)
+        eval_indices = [partition_indices[c.partition] for c in candidates]
+        pair_key = (
+            None if key[0] is None else tuple(int(x) for x in key[0]),
+            None if key[1] is None else tuple(int(x) for x in key[1]),
+        )
+        summary = _build_stride_summary(
+            pair_sia,
+            ties,
+            stride,
+            len(parts),
+            partition_indices,
+            eval_indices,
+            candidates,
+            config.formalism.iit.sia_tie_resolution,
+            scheme=scheme,
+            pair_key=pair_key,
+            system_level=True,
+        )
+        entries.append(
+            CellOutput(status="ok", result=pair_sia, traceback=None, summary=summary)
+        )
+    return entries
+
+
+def _run_sweep_task(
+    task: SweepTask, substrates: Mapping[str | int, Any]
+) -> tuple[list[CellOutput], bool]:
+    compute = (
+        compute_arg(task.compute)
+        if task.compute is not None
+        else resolve_callable_ref(task.compute_ref or "")
+    )
+    entries: list[CellOutput] = []
+    failed = False
+    for label, formalism, subset, state in task.cells:
+        overrides = execution_overrides(task.config_overrides, formalism)
+        try:
+            with config.override(**overrides):
+                result = _run_cell(
+                    (label, subset, state),
+                    substrates=dict(substrates),
+                    compute=compute,
+                    skip=task.skip_uncomputable,
+                    scope=task.scope,
+                    congruent=task.congruent,
+                )
+            if isinstance(result, _Skipped):
+                entries.append(CellOutput(status="skipped"))
+            else:
+                entries.append(CellOutput(status="ok", result=result))
+        except Exception:
+            entries.append(CellOutput(status="error", traceback=_traceback.format_exc()))
+            failed = True
+    return entries, failed
+
+
+def _run_map_task(
+    task: MapTask, shared: Mapping[str, Any] | None = None
+) -> tuple[list[CellOutput], bool]:
+    fn = resolve_callable_ref(task.fn_ref)
+    shared_kwargs = dict(shared) if shared else {}
+    overrides = execution_overrides(task.config_overrides, None)
+    entries: list[CellOutput] = []
+    failed = False
+    with config.override(**overrides):
+        for item in task.items:
+            try:
+                result = fn(item, **shared_kwargs)
+                entries.append(CellOutput(status="ok", result=result))
+            except Exception:
+                entries.append(
+                    CellOutput(status="error", traceback=_traceback.format_exc())
+                )
+                failed = True
+    return entries, failed
+
+
+def _run_ces_shard(
+    task: CESShardTask, substrates: Mapping[str | int, Any]
+) -> tuple[list[CellOutput], bool]:
     from pyphi.campaign import shards as _shards
     from pyphi.direction import Direction
     from pyphi.formalism.queries import distinction as _distinction
@@ -407,14 +501,14 @@ def _run_ces_shard(task: Any, substrates: dict) -> tuple[list[CellOutput], bool]
                 substrates[task.substrate_label], task.state, subset=task.subset
             )
             scheme = config.formalism.iit.mechanism_partition_scheme
-            if spec.payload_kind == "mechanisms":
+            if isinstance(spec, MechanismsShardSpec):
                 for mechanism in spec.mechanisms:
                     cause_axis = task.scope.purview_axis(Direction.CAUSE, mechanism)
-                    cause_purviews = cause_axis._potential_purviews(
+                    cause_purviews = cause_axis.potential_purviews(
                         system, Direction.CAUSE, mechanism
                     )
                     effect_axis = task.scope.purview_axis(Direction.EFFECT, mechanism)
-                    effect_purviews = effect_axis._potential_purviews(
+                    effect_purviews = effect_axis.potential_purviews(
                         system, Direction.EFFECT, mechanism
                     )
                     result = _distinction(
@@ -423,15 +517,13 @@ def _run_ces_shard(task: Any, substrates: dict) -> tuple[list[CellOutput], bool]
                         cause_purviews=cause_purviews,
                         effect_purviews=effect_purviews,
                     )
-                    entries.append(
-                        CellOutput(status="ok", result=result, traceback=None)
-                    )
-            elif spec.payload_kind == "purview_range":
+                    entries.append(CellOutput(status="ok", result=result))
+            elif isinstance(spec, PurviewRangeShardSpec):
                 direction = Direction[spec.direction]
                 for purview in spec.purviews:
                     ria = find_mip(system, direction, spec.mechanism, purview)
-                    entries.append(CellOutput(status="ok", result=ria, traceback=None))
-            elif spec.payload_kind == "partition_stride":
+                    entries.append(CellOutput(status="ok", result=ria))
+            elif isinstance(spec, PartitionStrideShardSpec):
                 direction = Direction[spec.direction]
                 i, k = spec.stride
                 parts, indices = _shards.enumerate_partition_stride(
@@ -450,92 +542,20 @@ def _run_ces_shard(task: Any, substrates: dict) -> tuple[list[CellOutput], bool]
                         parts,
                         indices,
                         scheme,
+                        stride=(i, k),
                     )
                 )
             else:
-                raise ValueError(f"unknown payload kind {spec.payload_kind!r}")
+                raise ValueError(f"unknown shard spec {type(spec).__name__!r}")
         except Exception:
-            entries.append(
-                CellOutput(
-                    status="error", result=None, traceback=_traceback.format_exc()
-                )
-            )
+            entries.append(CellOutput(status="error", traceback=_traceback.format_exc()))
             failed = True
     return entries, failed
 
 
-def sia_stride_entries(
-    system: Any, parts: list, indices: list[int], scheme: str
-) -> list[CellOutput]:
-    """Build one SIA stride's cell payloads.
-
-    φ_s per (cause, effect) specified-state pair is a minimum over
-    partitions; pair selection is a cascade over pairs. When pairs tie,
-    the stride must report every pair's local minimum — not the winner of
-    a stride-local cascade — so the merge can take the cross-stride
-    minimum per pair before running the cascade globally. Per-pair
-    minima are taken without the intrinsic-information requirement (MIP
-    selection compares normalized φ without it); the merge applies the
-    requirement once the global MIP per pair is chosen. Pin-less formalisms
-    (IIT 3.0) are planned as one stride covering every partition and report
-    the whole-system SIA.
-    """
-    from pyphi.formalism.base import FORMALISM_REGISTRY
-
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
-    if not getattr(formalism, "has_state_pins", False) or not parts:
-        sia = system.sia()
-        if getattr(sia, "reasons", None):
-            aux = {"short_circuit": True, "scheme": scheme}
-        else:
-            # The only stride: the tie set is already in enumeration order.
-            ties = getattr(sia, "ties", None) or (sia,)
-            aux = {
-                "tie_indices": list(range(len(ties))),
-                "winner_tie_index": next(i for i, tie in enumerate(ties) if tie is sia),
-                "scheme": scheme,
-            }
-        return [CellOutput(status="ok", result=sia, traceback=None, aux=aux)]
-    from pyphi.formalism.iit4 import sia_stride_search
-
-    with _observe_partitions("Evaluating partitions") as sweeps:
-        kind, payload = sia_stride_search(system, parts)
-    if kind == "short_circuit":
-        return [
-            CellOutput(
-                status="ok",
-                result=payload,
-                traceback=None,
-                aux={"short_circuit": True, "scheme": scheme},
-            )
-        ]
-    entries: list[CellOutput] = []
-    partition_indices = dict(zip(parts, indices, strict=True))
-    for (key, pair_sia), candidates in zip(payload, sweeps, strict=True):
-        ties = getattr(pair_sia, "ties", None) or (pair_sia,)
-        entries.append(
-            CellOutput(
-                status="ok",
-                result=pair_sia,
-                traceback=None,
-                aux={
-                    "pair_key": list(key),
-                    **_stride_record(
-                        pair_sia,
-                        ties,
-                        partition_indices,
-                        candidates,
-                        config.formalism.iit.sia_tie_resolution,
-                        system_level=True,
-                    ),
-                    "scheme": scheme,
-                },
-            )
-        )
-    return entries
-
-
-def _run_sia_shard(task: Any, substrates: dict) -> tuple[list[CellOutput], bool]:
+def _run_sia_shard(
+    task: SIAShardTask, substrates: Mapping[str | int, Any]
+) -> tuple[list[CellOutput], bool]:
     from pyphi.campaign import shards as _shards
     from pyphi.system import System
 
@@ -545,83 +565,71 @@ def _run_sia_shard(task: Any, substrates: dict) -> tuple[list[CellOutput], bool]
                 substrates[task.substrate_label], task.state, subset=task.subset
             )
             scheme = config.formalism.iit.system_partition_scheme
+            if task.mode == "whole" or task.stride is None:
+                entries = sia_stride_entries(
+                    system, [], [], scheme, stride=(0, 1), whole=True
+                )
+                return entries, False
             i, k = task.stride
             parts, indices = _shards.enumerate_system_partition_stride(
                 system, scheme, i, k
             )
-            return sia_stride_entries(system, parts, indices, scheme), False
-        except Exception:
             return (
-                [
-                    CellOutput(
-                        status="error",
-                        result=None,
-                        traceback=_traceback.format_exc(),
-                    )
-                ],
-                True,
+                sia_stride_entries(system, parts, indices, scheme, stride=(i, k)),
+                False,
             )
+        except Exception:
+            return [CellOutput(status="error", traceback=_traceback.format_exc())], True
 
 
-def run_task(
-    task_path: Any,
-    substrates_dir: Any = "substrates",
-    outputs_dir: Any = ".",
-) -> int:
-    """Run one task file; return 0 if every item is ok or skipped, else 1.
-
-    Parameters
-    ----------
-    task_path : str or os.PathLike
-        Path to a serialized campaign task of any kind.
-    substrates_dir : str or os.PathLike, optional
-        Directory holding the campaign's serialized substrates.
-    outputs_dir : str or os.PathLike, optional
-        Directory to write ``task-<id>.json.gz`` into (atomically). An output
-        already at that path is kept under an ``attempt-<n>`` name. The
-        exception is an existing output whose items are all ok or skipped when
-        the new output's are not: it stays in place, and the new output takes
-        the ``attempt-<n>`` name.
-    """
-    task_path, substrates_dir = Path(task_path), Path(substrates_dir)
-    task = serialize.load(task_path)
-    kind = task.kind
+def execute_task_in_memory(
+    task: Any,
+    *,
+    substrates: Mapping[str | int, Any] = (),  # type: ignore[assignment]
+    shared: Mapping[str, Any] | None = None,
+    task_digest: str | None = None,
+) -> tuple[CampaignTaskOutput, bool]:
+    """Execute one deserialized task in memory and return ``(output, failed)``."""
     wall, cpu = time.perf_counter(), time.process_time()
     before = _cache_totals()
-    formalisms = (
-        (cell[1] for cell in task.cells) if kind == "sweep_cells" else (task.formalism,)
-    )
-    config_digests = {}
-    task_digest = None
-    try:
-        for formalism in dict.fromkeys(formalisms):
-            with config.override(
-                **_execution_overrides(task.config_overrides, formalism)
-            ):
-                config_digests[formalism or "ambient"] = _active_config_digest()
-        task_digest = _execution_digest(
-            task_path,
-            {
-                str(label): _file_digest(
-                    substrates_dir / f"substrate-{label}.msgpack.gz"
-                )
-                for label in _task_labels(task)
-            },
+    if isinstance(task, SweepTask):
+        formalisms: tuple[str | None, ...] = tuple(
+            dict.fromkeys(cell[1] for cell in task.cells)
         )
-        substrates = _load_substrates(task, substrates_dir)
-        if kind == "ces_shard":
+    elif isinstance(task, (CESShardTask, SIAShardTask)):
+        formalisms = (task.formalism,)
+    else:
+        formalisms = (None,)
+
+    cfg_digests: dict[str, str] | None = None
+    try:
+        computed_digests: dict[str, str] = {}
+        for formalism in formalisms:
+            exec_cfg = execution_overrides(task.config_overrides, formalism)
+            with config.override(**exec_cfg):
+                computed_digests[formalism or "ambient"] = active_config_digest()
+        cfg_digests = computed_digests
+
+        if isinstance(task, CESShardTask):
             entries, failed = _run_ces_shard(task, substrates)
-        elif kind == "sia_shard":
+        elif isinstance(task, SIAShardTask):
             entries, failed = _run_sia_shard(task, substrates)
-        else:
+        elif isinstance(task, MapTask):
+            entries, failed = _run_map_task(task, shared)
+        elif isinstance(task, SweepTask):
             entries, failed = _run_sweep_task(task, substrates)
+        else:
+            raise TypeError(f"unsupported campaign task type {type(task).__name__}")
     except Exception:
         failed = True
-        entries = [
-            CellOutput(status="error", result=None, traceback=_traceback.format_exc())
-        ]
-        if kind == "sweep_cells":
-            entries *= len(task.cells)
+        err = CellOutput(status="error", traceback=_traceback.format_exc())
+        if isinstance(task, SweepTask):
+            entries = [err] * len(task.cells)
+        elif isinstance(task, MapTask):
+            entries = [err] * len(task.items)
+        else:
+            entries = [err]
+
     after = _cache_totals()
     output = CampaignTaskOutput(
         task_id=task.task_id,
@@ -629,7 +637,7 @@ def run_task(
         entries=tuple(entries),
         metrics={
             "task_digest": task_digest,
-            "config_digests": config_digests,
+            "config_digests": cfg_digests,
             "wall_s": time.perf_counter() - wall,
             "cpu_s": time.process_time() - cpu,
             "cache_hits": after[0] - before[0],
@@ -638,5 +646,98 @@ def run_task(
             **_spec_metrics(task),
         },
     )
-    _write_output(output, Path(outputs_dir))
+    return output, failed
+
+
+def run_task(
+    task_path: Any,
+    substrates_dir: Any = "substrates",
+    outputs_dir: Any = ".",
+    *,
+    shared_path: Any | None = None,
+) -> int:
+    """Run one task file from disk; return ``0`` on success/skip, ``1`` on error.
+
+    Parameters
+    ----------
+    task_path : str or os.PathLike
+        Path to a serialized campaign task of any kind.
+    substrates_dir : str or os.PathLike, optional
+        Directory holding the campaign's serialized substrates.
+    outputs_dir : str or os.PathLike, optional
+        Directory into which ``task-<id>.json.gz`` is atomically written.
+    shared_path : str or os.PathLike, optional
+        Path to ``shared.msgpack.gz`` for map tasks with shared kwargs;
+        defaults to a sibling of ``substrates_dir`` (or ``task_path``'s
+        campaign root) when present.
+    """
+    task_path = Path(task_path)
+    substrates_dir = Path(substrates_dir)
+    task = serialize.load(task_path)
+
+    input_digests: dict[str, str] = {}
+    substrates: dict[str | int, Any] = {}
+    shared: dict[str, Any] | None = None
+    task_digest: str | None = None
+    setup_error: str | None = None
+
+    try:
+        for label in sorted(_task_labels(task), key=str):
+            sub_path = substrates_dir / substrate_filename(label)
+            input_digests[str(label)] = file_digest(sub_path)
+        if isinstance(task, MapTask) and task.has_shared:
+            candidate_shared = (
+                Path(shared_path)
+                if shared_path is not None
+                else (
+                    Path(SHARED_FILENAME)
+                    if Path(SHARED_FILENAME).is_file()
+                    else task_path.parent.parent / SHARED_FILENAME
+                )
+            )
+            input_digests["shared"] = file_digest(candidate_shared)
+            loaded_shared = serialize.load(candidate_shared)
+            shared = (
+                loaded_shared.kwargs
+                if isinstance(loaded_shared, MapSharedPayload)
+                else dict(loaded_shared)
+            )
+        task_digest = execution_digest(task_path, input_digests)
+        substrates = _load_substrates(task, substrates_dir)
+    except Exception:
+        setup_error = _traceback.format_exc()
+
+    if setup_error is not None:
+        err = CellOutput(status="error", traceback=setup_error)
+        if isinstance(task, SweepTask):
+            entries = (err,) * len(task.cells)
+        elif isinstance(task, MapTask):
+            entries = (err,) * len(task.items)
+        else:
+            entries = (err,)
+        output = CampaignTaskOutput(
+            task_id=task.task_id,
+            pyphi_version=importlib.metadata.version("pyphi"),
+            entries=entries,
+            metrics={
+                "task_digest": task_digest,
+                "config_digests": None,
+                "wall_s": 0.0,
+                "cpu_s": 0.0,
+                "cache_hits": 0,
+                "cache_misses": 0,
+                "cache_evictions": 0,
+                **_spec_metrics(task),
+            },
+        )
+        write_output(output, Path(outputs_dir))
+        return 1
+
+    output, failed = execute_task_in_memory(
+        task,
+        substrates=substrates,
+        shared=shared,
+        task_digest=task_digest,
+    )
+    write_output(output, Path(outputs_dir))
     return 1 if failed else 0

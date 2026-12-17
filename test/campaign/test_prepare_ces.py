@@ -1,12 +1,16 @@
 import json
 import os
+import re
 
 import pytest
 
 from pyphi import examples
+from pyphi.campaign import Campaign
+from pyphi.campaign import collect_one
 from pyphi.campaign import prepare_ces
-from pyphi.campaign.scope import AxisScope
-from pyphi.campaign.scope import CESScope
+from pyphi.campaign import sync
+from pyphi.scope import AxisScope
+from pyphi.scope import CESScope
 from pyphi.serialize import load
 
 BASIC_STATE = (1, 0, 0)
@@ -14,19 +18,20 @@ BASIC_STATE = (1, 0, 0)
 
 def test_prepare_ces_writes_shard_campaign(tmp_path):
     directory = tmp_path / "camp"
-    status = prepare_ces(
+    camp = prepare_ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
         directory=directory,
         units_per_job=50.0,
     )
+    assert isinstance(camp, Campaign)
     manifest = json.loads((directory / "manifest.json").read_text())
     assert manifest["kind"] == "ces"
     assert manifest["sia_mode"] == "shards"
     assert manifest["groups"][0]["formalism"] == "IIT_4_0_2026"
     assert (directory / "scope.json.gz").exists()
-    assert status.n_tasks == len(manifest["tasks"])
+    assert camp.n_tasks == len(manifest["tasks"])
     kinds = {t["kind"] for t in manifest["tasks"]}
     assert kinds == {"ces_shard", "sia_shard"}
     task0 = load(directory / "tasks" / "task-0000.json.gz")
@@ -72,9 +77,15 @@ def test_scope_lands_in_manifest_and_tasks(tmp_path):
     saved_scope = load(directory / "scope.json.gz")
     assert saved_scope.mechanisms.containing == (0,)
     manifest = json.loads((directory / "manifest.json").read_text())
+    assert manifest["groups"][0]["mechanisms_admitted"] == 4
+    assert manifest["groups"][0]["mechanisms_connected"] == 4
+    ces_tasks = [t for t in manifest["tasks"] if t["kind"] == "ces_shard"]
     mechs = [
-        tuple(int(x) for x in key.split(","))
-        for key in manifest["groups"][0]["mechanism_workloads"]
+        m
+        for t in ces_tasks
+        for m in load(
+            directory / f"tasks/task-{t['task_id']:04d}.json.gz"
+        ).spec.mechanisms
     ]
     assert all(0 in m for m in mechs)
 
@@ -105,7 +116,7 @@ def test_limit_threads_through_prepare_ces(tmp_path):
     assert not (tmp_path / "camp").exists()
 
 
-def test_scaffold_requests_memory_per_task(tmp_path):
+def test_scaffold_requests_memory_and_inputs_per_task(tmp_path):
     directory = tmp_path / "camp"
     prepare_ces(
         examples.basic_substrate(),
@@ -116,21 +127,22 @@ def test_scaffold_requests_memory_per_task(tmp_path):
     )
     sub = (directory / "pyphi.sub").read_text()
     assert "request_memory      = $(memory)" in sub
-    assert "queue task_id, memory from remaining.txt" in sub
+    assert "transfer_input_files = $(input_files)" in sub
+    assert "queue task_id, memory, input_files from remaining.txt" in sub
     manifest = json.loads((directory / "manifest.json").read_text())
     lines = (directory / "remaining.txt").read_text().splitlines()
     assert len(lines) == len(manifest["tasks"])
     for line, row in zip(lines, manifest["tasks"], strict=True):
-        task_id, memory = (part.strip() for part in line.split(","))
+        task_id, memory, inputs = (part.strip() for part in line.split(",", 2))
         assert int(task_id) == row["task_id"]
         assert memory == f"{row['memory_bytes'] // 1024**2}MB"
+        assert f"tasks/task-{row['task_id']:04d}.json.gz" in inputs
+        assert "substrates/substrate-0.msgpack.gz" in inputs
     # default 4GB floor: no task requests less
     assert all(row["memory_bytes"] >= 4 * 1024**3 for row in manifest["tasks"])
 
 
-def test_status_rewrite_preserves_memory_column(tmp_path):
-    from pyphi.campaign import status
-
+def test_sync_rewrite_preserves_memory_column(tmp_path):
     directory = tmp_path / "camp"
     prepare_ces(
         examples.basic_substrate(),
@@ -141,7 +153,7 @@ def test_status_rewrite_preserves_memory_column(tmp_path):
     )
     before = (directory / "remaining.txt").read_text()
     (directory / "remaining.txt").write_text("")  # clobber
-    status(directory)  # all tasks pending: full rewrite
+    sync(directory)  # all tasks pending: full rewrite
     assert (directory / "remaining.txt").read_text() == before
 
 
@@ -160,8 +172,8 @@ def test_multi_state_campaign_replicates_shards_per_state(tmp_path):
     assert len(manifest["groups"]) == 1  # one (label, formalism, subset) group
     by_cell: dict[int, int] = {}
     for row in manifest["tasks"]:
-        by_cell[row["cell"]] = by_cell.get(row["cell"], 0) + 1
-    # identical plan per state: same task count for each cell
+        for cell_idx in row["cell_indices"]:
+            by_cell[cell_idx] = by_cell.get(cell_idx, 0) + 1
     assert by_cell[0] == by_cell[1]
     task0 = load(directory / "tasks" / "task-0000.json.gz")
     assert tuple(task0.state) in {tuple(s) for s in states}
@@ -292,7 +304,7 @@ def test_resolution_state_type_validated_at_prepare(tmp_path):
             formalisms="IIT_4_0_2026",
             directory=tmp_path / "camp",
             units_per_job=50.0,
-            resolution_state=BASIC_STATE,  # a plain state tuple, not a specification
+            resolution_state=BASIC_STATE,
         )
 
 
@@ -324,15 +336,8 @@ def test_state_keyed_mapping_requires_singleton_axes(tmp_path):
         )
 
 
-def _expand_condor_macros(pattern: str, task_id: str) -> str:
-    """Emulate HTCondor's expansion of the macros the submit template uses.
-
-    ``$INT(task_id,%0Nd)`` -> the task id zero-padded to N digits;
-    ``$(task_id)`` -> the raw id. Enough to reconstruct the filename the
-    scheduler would transfer for a given ``remaining.txt`` row.
-    """
-    import re
-
+def _expand_condor_macros(pattern: str, task_id: str, input_files: str = "") -> str:
+    """Emulate HTCondor's expansion of submit macros for a 3-column queue row."""
     pattern = re.sub(
         r"\$INT\(task_id,\s*%0(\d+)d\)",
         lambda m: str(int(task_id)).zfill(int(m.group(1))),
@@ -340,15 +345,14 @@ def _expand_condor_macros(pattern: str, task_id: str) -> str:
     )
     return (
         pattern.replace("$(task_id)", task_id)
+        .replace("$(input_files)", input_files)
         .replace("$(ClusterId)", "123")
         .replace("$(ProcId)", task_id)
     )
 
 
 def test_submit_filenames_match_padded_task_files(tmp_path):
-    """Every input file the submit template references for a task must be the
-    zero-padded name that ``prepare`` actually wrote (regression: a bare
-    ``$(task_id)`` expanded to ``task-0.json.gz`` and held every job)."""
+    """Every input file referenced for a task exists on disk with matching padding."""
     directory = tmp_path / "camp"
     prepare_ces(
         examples.basic_substrate(),
@@ -357,45 +361,31 @@ def test_submit_filenames_match_padded_task_files(tmp_path):
         directory=directory,
         units_per_job=50.0,
     )
-    import re
-
     submit = (directory / "pyphi.sub").read_text()
-    # The value can hold commas inside ``$INT(task_id,%04d)``, so match the
-    # ``tasks/...json.gz`` token directly instead of splitting on commas.
-    input_pattern = next(
-        re.search(r"tasks/\S*\.json\.gz", line).group(0)
-        for line in submit.splitlines()
-        if line.strip().startswith("transfer_input_files")
-    )
-    remap_lhs = next(
-        line.split("=", 1)[1].split("=", 1)[0].strip().strip('"')
-        for line in submit.splitlines()
-        if line.strip().startswith("transfer_output_remaps")
-    )
-    task_ids = [
-        line.split(",", 1)[0].strip()
+    entries = _parse_submit(submit)
+    remap_lhs = entries["transfer_output_remaps"].strip('"').split("=", 1)[0].strip()
+    rows = [
+        line
         for line in (directory / "remaining.txt").read_text().splitlines()
         if line.strip()
     ]
-    assert task_ids
-    for task_id in task_ids:
-        # The file the scheduler transfers in must be the one on disk.
-        transferred = _expand_condor_macros(input_pattern, task_id)
-        assert (directory / transferred).exists(), (
-            f"submit references {transferred} but it does not exist"
-        )
-        # The remap's source name must match what the runner writes back
-        # (``task-{task_id:04d}.json.gz``), or output transfer silently fails.
+    assert rows
+    for line in rows:
+        task_id, _memory, input_files = (part.strip() for part in line.split(",", 2))
+        expanded_inputs = [
+            item.strip()
+            for item in _expand_condor_macros(
+                entries["transfer_input_files"], task_id, input_files
+            ).split(",")
+        ]
+        for rel in expanded_inputs:
+            assert (directory / rel).exists(), f"missing transferred input {rel}"
         assert _expand_condor_macros(remap_lhs, task_id) == (
             f"task-{int(task_id):04d}.json.gz"
         )
 
 
 def test_submit_preserves_relative_paths(tmp_path):
-    """run_task.sh invokes `tasks/task-$1.json.gz`, so the submit file must keep
-    the tasks/ layout on the execute node; without preserve_relative_paths
-    HTCondor flattens the input to the scratch root and the runner can't find
-    it (FileNotFoundError, no output)."""
     directory = tmp_path / "camp"
     prepare_ces(
         examples.basic_substrate(),
@@ -411,20 +401,13 @@ def test_submit_preserves_relative_paths(tmp_path):
 def _parse_submit(submit: str) -> dict:
     entries = {}
     for line in submit.splitlines():
-        if "=" in line and not line.strip().startswith("queue"):
+        if "=" in line and not line.strip().startswith(("queue", "#")):
             key, _, value = line.partition("=")
             entries[key.strip()] = value.strip()
     return entries
 
 
 def _emulate_condor_transfer(campaign_dir, scratch, inputs, preserve: bool):
-    """Copy inputs into the scratch sandbox per HTCondor's transfer rules.
-
-    Without ``preserve_relative_paths``, a listed file lands at the scratch
-    root under its basename, and a directory listed with a trailing slash
-    lands as its contents at the root; with it, the listed relative paths
-    are kept.
-    """
     import shutil
     from pathlib import Path
 
@@ -451,13 +434,8 @@ def _emulate_condor_transfer(campaign_dir, scratch, inputs, preserve: bool):
     os.name != "posix", reason="run_task.sh needs a POSIX shell and HTCondor is Linux"
 )
 def test_condor_transfer_sandbox_end_to_end(tmp_path):
-    """Run every job of a prepared campaign inside a sandbox that emulates
-    HTCondor's file transfer for the generated submit file — transfer the
-    listed inputs per the transfer rules, execute run_task.sh from the
-    scratch directory, apply the output remaps — then collect and compare
-    against the direct local computation. Catches submit-file/runner layout
-    mismatches the local runner cannot see."""
-    import os
+    """Emulate HTCondor per-task transfer rules, execute run_task.sh via /bin/sh,
+    apply transfer_output_remaps, and verify collected result matches local."""
     import shutil
     import subprocess
     import sys
@@ -465,7 +443,6 @@ def test_condor_transfer_sandbox_end_to_end(tmp_path):
 
     import pyphi
     from pyphi import config
-    from pyphi.campaign import collect
     from pyphi.conf import presets
 
     directory = tmp_path / "camp"
@@ -484,21 +461,20 @@ def test_condor_transfer_sandbox_end_to_end(tmp_path):
     env = os.environ.copy()
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env["PATH"]
     for line in (directory / "remaining.txt").read_text().splitlines():
-        task_id = line.split(",")[0].strip()
+        task_id, _memory, input_files = (part.strip() for part in line.split(",", 2))
         scratch = tmp_path / f"scratch-{task_id}"
         scratch.mkdir()
-        # Expand macros before splitting: $INT(task_id,%04d) contains a comma.
         inputs = [
             item.strip()
             for item in _expand_condor_macros(
-                entries["transfer_input_files"], task_id
+                entries["transfer_input_files"], task_id, input_files
             ).split(",")
         ]
         _emulate_condor_transfer(directory, scratch, inputs, preserve)
         shutil.copy2(directory / entries["executable"], scratch / entries["executable"])
         argument = _expand_condor_macros(entries["arguments"], task_id)
         proc = subprocess.run(
-            ["bash", str(scratch / entries["executable"]), argument],
+            ["sh", str(scratch / entries["executable"]), argument],
             cwd=scratch,
             env=env,
             capture_output=True,
@@ -513,7 +489,7 @@ def test_condor_transfer_sandbox_end_to_end(tmp_path):
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(produced, dest)
 
-    result = collect(directory)
+    result = collect_one(directory)
     with config.override(
         **presets.by_name["IIT_4_0_2026"], parallel=False, progress_bars=False
     ):
@@ -536,7 +512,8 @@ def test_workloads_override_replaces_the_counting_walk(tmp_path):
         workloads=override,
     )
     manifest = json.loads((directory / "manifest.json").read_text())
-    assert manifest["groups"][0]["mechanism_workloads"] == {"0": 7}
+    assert manifest["groups"][0]["mechanisms_admitted"] == 1
+    assert manifest["groups"][0]["mechanisms_connected"] == 1
     ces_tasks = [t for t in manifest["tasks"] if t["kind"] == "ces_shard"]
     assert [t["units"] for t in ces_tasks] == [7.0]
     spec = load(directory / f"tasks/task-{ces_tasks[0]['task_id']:04d}.json.gz").spec
@@ -582,26 +559,26 @@ def test_workloads_override_rejects_multiple_planning_groups(tmp_path):
 
 
 def test_formalisms_default_to_the_active_configuration(tmp_path):
-    status = prepare_ces(
+    camp = prepare_ces(
         examples.basic_substrate(),
         states=BASIC_STATE,
         directory=tmp_path / "camp",
         units_per_job=1e6,
     )
     manifest = json.loads((tmp_path / "camp" / "manifest.json").read_text())
-    assert status.n_tasks == len(manifest["tasks"])
+    assert camp.n_tasks == len(manifest["tasks"])
     assert manifest["groups"][0]["formalism"] is None
 
 
 def test_iterator_states_survive_several_formalisms(tmp_path):
-    status = prepare_ces(
+    camp = prepare_ces(
         examples.basic_substrate(),
         states=iter([BASIC_STATE]),
         formalisms=["IIT_4_0_2023", "IIT_4_0_2026"],
         directory=tmp_path / "camp",
         units_per_job=1e6,
     )
-    assert status.n_cells == 2
+    assert camp.n_cells == 2
 
 
 def test_precomputed_sia_of_another_state_is_rejected_before_writing(tmp_path):

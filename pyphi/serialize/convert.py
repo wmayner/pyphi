@@ -2040,14 +2040,191 @@ def _register_landscape() -> None:
     )
 
 
+def _encode_campaign_scalar(val: Any) -> Any:
+    """Encode a plain scalar, bytes, ndarray, or DataFrame for campaign payloads."""
+    val_type = type(val)
+    encoded: Any = None
+    if val_type is bool or val_type is int or val_type is str:
+        encoded = schema.CampaignScalarSchema(value=val)
+    elif val_type is float:
+        if math.isnan(val):
+            encoded = schema.CampaignSpecialFloatSchema(kind="nan")
+        elif math.isinf(val):
+            sign_kind = "inf" if val > 0 else "-inf"
+            encoded = schema.CampaignSpecialFloatSchema(kind=sign_kind)
+        else:
+            encoded = schema.CampaignScalarSchema(value=val)
+    elif val_type is bytes:
+        encoded = schema.CampaignBytesSchema(data=val)
+    elif val_type is np.ndarray:
+        encoded = schema.CampaignArraySchema(data=arrays.array_to_bytes(val))
+    elif val_type.__name__ == "DataFrame" and val_type.__module__.startswith("pandas"):
+        encoded = frames.dataframe_to_schema(val)
+    return encoded
+
+
+def _encode_campaign_value(val: Any) -> Any:
+    """Encode an arbitrary campaign payload (PyPhi object or Python value)."""
+    from collections.abc import Mapping
+
+    if val is None:
+        return None
+    if isinstance(val, np.generic):
+        val = val.item()
+    scalar = _encode_campaign_scalar(val)
+    if scalar is not None:
+        return scalar
+    val_type = type(val)
+    # Check plain containers before _ENCODERS (which maps list/tuple to
+    # PyPhi-only CollectionSchema).
+    if val_type is tuple:
+        return schema.CampaignTupleSchema(
+            items=tuple(_encode_campaign_value(x) for x in val)
+        )
+    if val_type is list:
+        return schema.CampaignListSchema(
+            items=tuple(_encode_campaign_value(x) for x in val)
+        )
+    if val_type in _ENCODERS:
+        return to_schema(val)
+    if isinstance(val, Mapping):
+        return schema.CampaignDictSchema(
+            items=tuple(
+                (_encode_campaign_value(k), _encode_campaign_value(v))
+                for k, v in val.items()
+            )
+        )
+    raise TypeError(
+        f"cannot serialize value of type {type(val).__name__} in campaign payload; "
+        "return a PyPhi result, scalar, ndarray, DataFrame, or container of them"
+    )
+
+
+def _decode_campaign_value(struct: Any) -> Any:
+    """Decode an arbitrary campaign payload back to its Python/PyPhi value."""
+    if struct is None:
+        return None
+    return from_schema(struct)
+
+
 def _register_campaign() -> None:
-    from pyphi.campaign import CampaignTask
-    from pyphi.campaign import CampaignTaskOutput
-    from pyphi.campaign import CellOutput
+    from pyphi.campaign.models import CampaignTaskOutput
+    from pyphi.campaign.models import CellOutput
+    from pyphi.campaign.models import CESShardTask
+    from pyphi.campaign.models import MapSharedPayload
+    from pyphi.campaign.models import MapTask
+    from pyphi.campaign.models import MechanismsShardSpec
+    from pyphi.campaign.models import PartitionStrideShardSpec
+    from pyphi.campaign.models import PurviewRangeShardSpec
+    from pyphi.campaign.models import RunnerCandidate
+    from pyphi.campaign.models import SIAShardSpec
+    from pyphi.campaign.models import SIAShardTask
+    from pyphi.campaign.models import StrideSummary
+    from pyphi.campaign.models import SweepTask
+    from pyphi.scope import AxisScope
+    from pyphi.scope import CESScope
     from pyphi.substrate import _StateIndices
     from pyphi.sweeps import _cell_key
 
-    _ENCODERS[CampaignTask] = lambda t: schema.CampaignTaskSchema(
+    # Arbitrary payload wrappers (scalars, arrays, containers, DataFrames).
+    _DECODERS[schema.CampaignScalarSchema] = lambda s: s.value
+    _DECODERS[schema.CampaignBytesSchema] = lambda s: s.data
+    _DECODERS[schema.CampaignSpecialFloatSchema] = lambda s: (
+        float("nan")
+        if s.kind == "nan"
+        else float("inf")
+        if s.kind == "inf"
+        else float("-inf")
+    )
+    _DECODERS[schema.CampaignArraySchema] = lambda s: arrays.bytes_to_array(s.data)
+    _DECODERS[schema.CampaignTupleSchema] = lambda s: tuple(
+        _decode_campaign_value(x) for x in s.items
+    )
+    _DECODERS[schema.CampaignListSchema] = lambda s: [
+        _decode_campaign_value(x) for x in s.items
+    ]
+    _DECODERS[schema.CampaignDictSchema] = lambda s: {
+        _decode_campaign_value(k): _decode_campaign_value(v) for k, v in s.items
+    }
+    _DECODERS[schema.DataFrameSchema] = frames.schema_to_dataframe
+
+    _ENCODERS[MapSharedPayload] = lambda p: schema.MapSharedPayloadSchema(
+        kwargs=schema.CampaignDictSchema(
+            items=tuple(
+                (_encode_campaign_value(k), _encode_campaign_value(v))
+                for k, v in p.kwargs.items()
+            )
+        )
+    )
+    _DECODERS[schema.MapSharedPayloadSchema] = lambda s: MapSharedPayload(
+        kwargs={
+            _decode_campaign_value(k): _decode_campaign_value(v)
+            for k, v in s.kwargs.items
+        }
+    )
+
+    # Stride summaries.
+    _ENCODERS[RunnerCandidate] = lambda c: schema.RunnerCandidateSchema(
+        index=c.index,
+        phi=float(c.phi),
+        normalized_phi=float(c.normalized_phi),
+        partition=to_schema(c.partition),
+    )
+    _DECODERS[schema.RunnerCandidateSchema] = lambda s: RunnerCandidate(
+        index=s.index,
+        phi=s.phi,
+        normalized_phi=s.normalized_phi,
+        partition=from_schema(s.partition),
+    )
+
+    _ENCODERS[StrideSummary] = lambda st: schema.StrideSummarySchema(
+        stride=(st.stride[0], st.stride[1]),
+        partition_count=st.partition_count,
+        evaluated_count=st.evaluated_count,
+        tie_indices=tuple(st.tie_indices),
+        extra_candidates=tuple(
+            (idx, to_schema(cand)) for idx, cand in st.extra_candidates
+        ),
+        min_scores=tuple((idx, float(score)) for idx, score in st.min_scores),
+        all_scores_present=st.all_scores_present,
+        stop_index=st.stop_index,
+        runner_candidates=tuple(to_schema(rc) for rc in st.runner_candidates),
+        scheme=st.scheme,
+        pin_key=st.pin_key,
+        pair_key=(
+            None
+            if st.pair_key is None
+            else (
+                None if st.pair_key[0] is None else tuple(st.pair_key[0]),
+                None if st.pair_key[1] is None else tuple(st.pair_key[1]),
+            )
+        ),
+        short_circuit=st.short_circuit,
+        whole_sia=st.whole_sia,
+        winner_tie_index=st.winner_tie_index,
+    )
+    _DECODERS[schema.StrideSummarySchema] = lambda s: StrideSummary(
+        stride=(s.stride[0], s.stride[1]),
+        partition_count=s.partition_count,
+        evaluated_count=s.evaluated_count,
+        tie_indices=tuple(s.tie_indices),
+        extra_candidates=tuple(
+            (idx, from_schema(cand)) for idx, cand in s.extra_candidates
+        ),
+        min_scores=tuple(s.min_scores),
+        all_scores_present=s.all_scores_present,
+        stop_index=s.stop_index,
+        runner_candidates=tuple(from_schema(rc) for rc in s.runner_candidates),
+        scheme=s.scheme,
+        pin_key=s.pin_key,
+        pair_key=s.pair_key,
+        short_circuit=s.short_circuit,
+        whole_sia=s.whole_sia,
+        winner_tie_index=s.winner_tie_index,
+    )
+
+    # Tasks & outputs.
+    _ENCODERS[SweepTask] = lambda t: schema.CampaignTaskSchema(
         task_id=t.task_id,
         kind=t.kind,
         compute=t.compute,
@@ -2058,34 +2235,57 @@ def _register_campaign() -> None:
             for label, formalism, subset, state in t.cells
         ),
         skip_uncomputable=t.skip_uncomputable,
+        scope=None if t.scope is None else to_schema(t.scope),
+        congruent=t.congruent,
     )
 
     def _decode_campaign_task(s: schema.CampaignTaskSchema) -> Any:
-        return CampaignTask(
+        return SweepTask(
             task_id=s.task_id,
-            kind=s.kind,
+            kind="sweep_cells",
             compute=s.compute,
             compute_ref=s.compute_ref,
             config_overrides=dict(s.config_overrides),
             cells=tuple(map(_cell_key, s.cells)),
             skip_uncomputable=s.skip_uncomputable,
+            scope=None if s.scope is None else from_schema(s.scope),
+            congruent=s.congruent,
         )
 
     _DECODERS[schema.CampaignTaskSchema] = _decode_campaign_task
 
+    _ENCODERS[MapTask] = lambda t: schema.MapTaskSchema(
+        task_id=t.task_id,
+        kind=t.kind,
+        fn_ref=t.fn_ref,
+        config_overrides=dict(t.config_overrides),
+        item_indices=tuple(t.item_indices),
+        items=tuple(_encode_campaign_value(item) for item in t.items),
+        has_shared=t.has_shared,
+    )
+    _DECODERS[schema.MapTaskSchema] = lambda s: MapTask(
+        task_id=s.task_id,
+        kind="map_items",
+        fn_ref=s.fn_ref,
+        config_overrides=dict(s.config_overrides),
+        item_indices=tuple(s.item_indices),
+        items=tuple(_decode_campaign_value(item) for item in s.items),
+        has_shared=s.has_shared,
+    )
+
     _ENCODERS[CellOutput] = lambda e: schema.CellOutputSchema(
         status=e.status,
-        result=None if e.result is None else to_schema(e.result),
+        result=_encode_campaign_value(e.result),
         traceback=e.traceback,
-        aux=None if e.aux is None else dict(e.aux),
+        summary=None if e.summary is None else to_schema(e.summary),
     )
 
     def _decode_cell_output(s: schema.CellOutputSchema) -> Any:
         return CellOutput(
-            status=s.status,
-            result=None if s.result is None else from_schema(s.result),
+            status=s.status,  # type: ignore[arg-type]
+            result=_decode_campaign_value(s.result),
             traceback=s.traceback,
-            aux=None if s.aux is None else dict(s.aux),
+            summary=None if s.summary is None else from_schema(s.summary),
         )
 
     _DECODERS[schema.CellOutputSchema] = _decode_cell_output
@@ -2107,9 +2307,7 @@ def _register_campaign() -> None:
 
     _DECODERS[schema.CampaignTaskOutputSchema] = _decode_campaign_task_output
 
-    from pyphi.campaign.scope import AxisScope
-    from pyphi.campaign.scope import CESScope
-
+    # Scopes.
     def _scope_value(value: Any) -> Any:
         # The original campaign scope can contain NumPy indices and labels.
         # Preserve the distinction so each substrate resolves its own scope.
@@ -2161,37 +2359,68 @@ def _register_campaign() -> None:
 
     _DECODERS[schema.CESScopeSchema] = _decode_ces_scope
 
-    from pyphi.campaign import CESShardTask
-    from pyphi.campaign import SIAShardTask
-    from pyphi.campaign.shards import ShardSpec
-
-    _ENCODERS[ShardSpec] = lambda s: schema.ShardSpecSchema(
-        payload_kind=s.payload_kind,
+    # Discriminated shard specs.
+    _ENCODERS[MechanismsShardSpec] = lambda s: schema.MechanismsShardSpecSchema(
         mechanisms=tuple(tuple(m) for m in s.mechanisms),
-        mechanism=None if s.mechanism is None else tuple(s.mechanism),
-        direction=s.direction,
-        purviews=tuple(tuple(p) for p in s.purviews),
-        purview=None if s.purview is None else tuple(s.purview),
-        stride=s.stride,
+        units=float(s.units),
+        memory_bytes=int(s.memory_bytes),
+    )
+    _DECODERS[schema.MechanismsShardSpecSchema] = lambda s: MechanismsShardSpec(
+        mechanisms=tuple(tuple(m) for m in s.mechanisms),
         units=s.units,
         memory_bytes=s.memory_bytes,
     )
 
-    def _decode_shard_spec(s: schema.ShardSpecSchema) -> Any:
-        return ShardSpec(
-            payload_kind=s.payload_kind,
-            mechanisms=tuple(tuple(m) for m in s.mechanisms),
-            mechanism=None if s.mechanism is None else tuple(s.mechanism),
+    _ENCODERS[PurviewRangeShardSpec] = lambda s: schema.PurviewRangeShardSpecSchema(
+        mechanism=tuple(s.mechanism),
+        direction=s.direction,
+        purviews=tuple(tuple(p) for p in s.purviews),
+        units=float(s.units),
+        memory_bytes=int(s.memory_bytes),
+    )
+    _DECODERS[schema.PurviewRangeShardSpecSchema] = lambda s: PurviewRangeShardSpec(
+        mechanism=tuple(s.mechanism),
+        direction=s.direction,
+        purviews=tuple(tuple(p) for p in s.purviews),
+        units=s.units,
+        memory_bytes=s.memory_bytes,
+    )
+
+    _ENCODERS[PartitionStrideShardSpec] = (
+        lambda s: schema.PartitionStrideShardSpecSchema(
+            mechanism=tuple(s.mechanism),
             direction=s.direction,
-            purviews=tuple(tuple(p) for p in s.purviews),
-            purview=None if s.purview is None else tuple(s.purview),
-            stride=None if s.stride is None else (s.stride[0], s.stride[1]),
+            purview=tuple(s.purview),
+            stride=(s.stride[0], s.stride[1]),
+            units=float(s.units),
+            memory_bytes=int(s.memory_bytes),
+        )
+    )
+    _DECODERS[schema.PartitionStrideShardSpecSchema] = (
+        lambda s: PartitionStrideShardSpec(
+            mechanism=tuple(s.mechanism),
+            direction=s.direction,
+            purview=tuple(s.purview),
+            stride=(s.stride[0], s.stride[1]),
             units=s.units,
             memory_bytes=s.memory_bytes,
         )
+    )
 
-    _DECODERS[schema.ShardSpecSchema] = _decode_shard_spec
+    _ENCODERS[SIAShardSpec] = lambda s: schema.SIAShardSpecSchema(
+        mode=s.mode,
+        stride=None if s.stride is None else (s.stride[0], s.stride[1]),
+        units=float(s.units),
+        memory_bytes=int(s.memory_bytes),
+    )
+    _DECODERS[schema.SIAShardSpecSchema] = lambda s: SIAShardSpec(
+        mode=s.mode,
+        stride=None if s.stride is None else (s.stride[0], s.stride[1]),
+        units=s.units,
+        memory_bytes=s.memory_bytes,
+    )
 
+    # Sharded tasks.
     _ENCODERS[CESShardTask] = lambda t: schema.CESShardTaskSchema(
         task_id=t.task_id,
         kind=t.kind,
@@ -2208,7 +2437,7 @@ def _register_campaign() -> None:
     def _decode_ces_shard_task(s: schema.CESShardTaskSchema) -> Any:
         return CESShardTask(
             task_id=s.task_id,
-            kind=s.kind,
+            kind="ces_shard",
             substrate_label=s.substrate_label,
             state=_StateIndices(s.state),
             subset=None if s.subset is None else tuple(s.subset),
@@ -2229,19 +2458,21 @@ def _register_campaign() -> None:
         subset=None if t.subset is None else tuple(t.subset),
         config_overrides=dict(t.config_overrides),
         formalism=t.formalism,
-        stride=(t.stride[0], t.stride[1]),
+        mode=t.mode,
+        stride=None if t.stride is None else (t.stride[0], t.stride[1]),
     )
 
     def _decode_sia_shard_task(s: schema.SIAShardTaskSchema) -> Any:
         return SIAShardTask(
             task_id=s.task_id,
-            kind=s.kind,
+            kind="sia_shard",
             substrate_label=s.substrate_label,
             state=_StateIndices(s.state),
             subset=None if s.subset is None else tuple(s.subset),
             config_overrides=dict(s.config_overrides),
             formalism=s.formalism,
-            stride=(s.stride[0], s.stride[1]),
+            mode=s.mode,  # type: ignore[arg-type]
+            stride=None if s.stride is None else (s.stride[0], s.stride[1]),
         )
 
     _DECODERS[schema.SIAShardTaskSchema] = _decode_sia_shard_task

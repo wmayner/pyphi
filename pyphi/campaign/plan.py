@@ -1,0 +1,1075 @@
+"""Unified campaign planning (dry-run ``CampaignPlan`` + materialization).
+
+Provides three builders sharing one planning and packing core:
+
+- :func:`plan_sweep`: whole-cell sweeps with full :func:`pyphi.sweep` parity
+  (``scope``, ``congruent``, ``on_unreachable``, solver-aware cost weighting).
+- :func:`plan_ces`: intra-system sharded cause-effect structure or
+  distinctions campaigns (connected-mechanism workloads, solver-aware SIA
+  tasks, memory stratification, plan-once-per-group state replication).
+- :func:`plan_map`: general checkpointed distributed map over arbitrary
+  serializable Python items and an importable callable.
+
+Every builder returns a :class:`CampaignPlan` that can be inspected before
+touching disk and materialized to a scheduler-agnostic directory via
+:meth:`CampaignPlan.write`.
+"""
+
+from __future__ import annotations
+
+import importlib.metadata
+import math
+import warnings
+from collections.abc import Iterable
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC
+from datetime import datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
+from typing import Any
+from typing import Literal
+
+from pyphi import serialize
+from pyphi.analysis import _validate_congruent
+from pyphi.analysis import _validate_scope
+from pyphi.campaign.integrity import check_packing
+from pyphi.campaign.integrity import compute_arg
+from pyphi.campaign.integrity import compute_spec
+from pyphi.campaign.integrity import config_digests
+from pyphi.campaign.integrity import execution_digest
+from pyphi.campaign.integrity import file_digest
+from pyphi.campaign.integrity import format_memory
+from pyphi.campaign.integrity import parse_memory
+from pyphi.campaign.integrity import validate_callable_ref
+from pyphi.campaign.integrity import wire_overrides
+from pyphi.campaign.models import AnyCampaignTask
+from pyphi.campaign.models import CampaignManifest
+from pyphi.campaign.models import CESGroupRecord
+from pyphi.campaign.models import CESShardTask
+from pyphi.campaign.models import MapSharedPayload
+from pyphi.campaign.models import MapTask
+from pyphi.campaign.models import SIAShardTask
+from pyphi.campaign.models import SweepTask
+from pyphi.campaign.models import TaskRecord
+from pyphi.campaign.shards import plan_ces_shards
+from pyphi.campaign.shards import plan_sia_shards
+from pyphi.campaign.store import SHARED_FILENAME
+from pyphi.campaign.store import save_manifest
+from pyphi.campaign.store import substrate_filename
+from pyphi.campaign.store import task_filename
+from pyphi.conf import config
+from pyphi.conf._helpers import check_on_unreachable
+from pyphi.cost import estimate_analysis
+from pyphi.cost import mechanism_workloads
+from pyphi.cost import runtime_seconds
+from pyphi.cost import scoped_mechanism_count
+from pyphi.display import Description
+from pyphi.display import Displayable
+from pyphi.display import Row
+from pyphi.display import Section
+from pyphi.models.pandas import ToPandasMixin
+from pyphi.parallel.chunking import cost_balanced_partition
+from pyphi.scope import CESScope
+from pyphi.scope import resolve_scope
+from pyphi.sweeps import _UNREACHABLE
+from pyphi.sweeps import _axis_values
+from pyphi.sweeps import _cell_key
+from pyphi.sweeps import _enumerate_cells
+from pyphi.sweeps import _enumerates
+from pyphi.sweeps import _explicit_axis
+from pyphi.sweeps import _formalism_preset
+from pyphi.sweeps import _normalize_formalisms
+from pyphi.sweeps import _normalize_substrates
+from pyphi.warnings import PyPhiWarning
+
+if TYPE_CHECKING:
+    from pyphi.campaign.campaign import Campaign
+
+__all__ = [
+    "CampaignPlan",
+    "plan_ces",
+    "plan_map",
+    "plan_sweep",
+]
+
+_ORDERINGS = (None, "bottleneck_first")
+
+
+def _axis_as_json(axis: Any, name: str) -> Any:
+    """Serialize a sweep axis value as a mode string or list of lists."""
+    if isinstance(axis, str):
+        return axis
+    return [list(entry) for entry in _explicit_axis(axis, name)]
+
+
+def _pack(
+    weights: list[float], jobs: int | None, units_per_job: float | None
+) -> list[list[int]]:
+    if jobs is not None and units_per_job is not None:
+        raise ValueError("pass either jobs or units_per_job, not both")
+    if units_per_job is not None:
+        total = sum(weights)
+        jobs = 1 if total <= 0 else max(1, math.ceil(total / units_per_job))
+    if jobs is None:
+        return [[i] for i in range(len(weights))]
+    bins = cost_balanced_partition(weights, jobs)
+    return [sorted(b) for b in bins]
+
+
+def _cell_weights(
+    cells: list[tuple[Any, str | None, tuple[int, ...], tuple[int, ...]]],
+    substrate_map: dict[Any, Any],
+    compute_name: str | None,
+    scope: CESScope | None,
+    congruent: bool,
+) -> tuple[list[float], list[bool]]:
+    """Solver-aware per-cell work estimates in canonical work units.
+
+    Memoized per ``(label, formalism, subset)`` since counts are
+    state-independent. Uses ``AnalysisEstimate.system_partition_units`` and
+    ``distinction_units`` so DP and ``UPPER_BOUND`` analyses are weighted
+    accurately in the same unit scale as sharded CES campaigns.
+    """
+    memo: dict[tuple[Any, str | None, tuple[int, ...]], tuple[float, bool]] = {}
+    weights: list[float] = []
+    capped: list[bool] = []
+    for label, formalism, subset, _state in cells:
+        key = (label, formalism, subset)
+        if key not in memo:
+            if compute_name is None:
+                memo[key] = (1.0, False)
+            else:
+                with config.override(
+                    **_formalism_preset(formalism), progress_bars=False
+                ):
+                    est = estimate_analysis(
+                        substrate_map[label],
+                        subset=subset,
+                        compute=compute_arg(compute_name),
+                        scope=scope,
+                        congruent=congruent,
+                    )
+                sys_units = est.system_partition_units or 0
+                dist_units = est.distinction_units or 0
+                total = float(sys_units + dist_units)
+                # Ensure non-zero weight when solver estimates exist or on trivial cells.
+                if total <= 0.0:
+                    total = float(est.mechanisms or 1)
+                memo[key] = (total, est.capped)
+        weight, was_capped = memo[key]
+        weights.append(weight)
+        capped.append(was_capped)
+    return weights, capped
+
+
+def _split_computable_cells(
+    cells: list[tuple[Any, str | None, tuple[int, ...], tuple[int, ...]]],
+    substrate_map: dict[Any, Any],
+    *,
+    skip_uncomputable: bool,
+) -> tuple[list[Any], list[Any]]:
+    """Split cells into reachable cells and dynamically unreachable cells."""
+    from pyphi.system import System
+
+    computable: list[Any] = []
+    skipped: list[Any] = []
+    for cell in cells:
+        label, formalism_, subset, state = cell
+        with config.override(**_formalism_preset(formalism_), progress_bars=False):
+            try:
+                System.from_indices(substrate_map[label], tuple(state), subset=subset)
+            except _UNREACHABLE:
+                if not skip_uncomputable:
+                    raise
+                skipped.append(cell)
+                continue
+        computable.append(cell)
+    return computable, skipped
+
+
+def _validate_resolution_spec(spec: Any, cell: tuple[Any, ...]) -> None:
+    from pyphi.direction import Direction
+
+    try:
+        cause = spec[Direction.CAUSE]
+        effect = spec[Direction.EFFECT]
+    except Exception:
+        cause = effect = None
+    if not (hasattr(cause, "state") and hasattr(effect, "state")):
+        raise TypeError(
+            f"resolution_state for cell {cell!r} must be a system state "
+            "specification carrying CAUSE and EFFECT state specifications — "
+            "the result of pyphi.formalism.iit4.system_intrinsic_specification — "
+            f"not {type(spec).__name__}"
+        )
+
+
+def normalize_resolution_states(
+    resolution_state: Any, cells: list[Any]
+) -> dict[tuple[Any, ...], Any] | None:
+    """Resolve ``resolution_state`` to one validated specification per cell."""
+    if resolution_state is None:
+        return None
+    for label, formalism_, subset, state in cells:
+        if (formalism_ or config.formalism.iit.version) == "IIT_3_0":
+            raise ValueError(
+                "resolution_state has no meaning under IIT 3.0, whose "
+                "cause-effect structures have no congruence to resolve; cell "
+                f"{(label, formalism_, tuple(subset), tuple(state))!r} is under "
+                "IIT 3.0. Prepare IIT 3.0 cells in a campaign without it"
+            )
+    keys = [_cell_key(cell) for cell in cells]
+    if isinstance(resolution_state, Mapping):
+        state_keyed = all(
+            isinstance(k, tuple) and all(isinstance(x, int) for x in k)
+            for k in resolution_state
+        )
+        if state_keyed:
+            for axis, values in (
+                ("substrate", {k[0] for k in keys}),
+                ("formalism", {k[1] for k in keys}),
+                ("subset", {k[2] for k in keys}),
+            ):
+                if len(values) > 1:
+                    raise ValueError(
+                        f"a state-keyed resolution_state mapping is ambiguous "
+                        f"when the {axis} axis is not a singleton; key the "
+                        "mapping by full cell tuples "
+                        "(label, formalism, subset, state) instead"
+                    )
+            label0, formalism0, subset0, _ = keys[0]
+            lookup = {
+                (label0, formalism0, subset0, tuple(state)): spec
+                for state, spec in resolution_state.items()
+            }
+        else:
+            lookup = {_cell_key(k): v for k, v in resolution_state.items()}
+    elif callable(resolution_state):
+        lookup = {}
+        for key in keys:
+            try:
+                lookup[key] = resolution_state(key)
+            except KeyError:
+                raise ValueError(
+                    f"resolution_state has no entry for cell {key!r}"
+                ) from None
+    else:
+        if len(cells) > 1:
+            raise ValueError(
+                "a single resolution_state applies only to single-cell "
+                "campaigns; pass a mapping keyed by cell tuple or state, "
+                "or a callable cell -> specification"
+            )
+        lookup = {keys[0]: resolution_state}
+
+    resolved: dict[tuple[Any, ...], Any] = {}
+    for key in keys:
+        if key not in lookup:
+            raise ValueError(f"resolution_state has no entry for cell {key!r}")
+        spec = lookup[key]
+        _validate_resolution_spec(spec, key)
+        resolved[key] = spec
+    return resolved
+
+
+@dataclass(frozen=True)
+class _PlannedTask:
+    task: AnyCampaignTask
+    units: float
+    memory_bytes: int
+    substrates: tuple[str, ...]
+    cell_indices: tuple[int, ...] = ()
+    item_indices: tuple[int, ...] = ()
+    formalisms: tuple[str | None, ...] = ()
+
+
+@dataclass(frozen=True)
+class CampaignPlan(Displayable, ToPandasMixin):
+    """Dry-run execution plan for a campaign before anything is written to disk.
+
+    Inspect :attr:`n_tasks`, :attr:`n_cells`, :attr:`total_units`,
+    :attr:`estimated_cpu_seconds`, and :meth:`memory_summary`, then call
+    :meth:`write` to materialize the scheduler-agnostic campaign directory.
+    """
+
+    kind: Literal["sweep", "ces", "map"]
+    _planned_tasks: tuple[_PlannedTask, ...]
+    _substrates: tuple[tuple[str | int, Any], ...]
+    _overrides: dict[str, Any]
+    _config_digests: dict[str, str]
+    _active_version: str
+    _request_memory: str
+    _infeasible_threshold: float
+    _jobs: int | None = None
+    _units_per_job: float | None = None
+    # Sweep / CES fields
+    _cells: tuple[
+        tuple[str | int, str | None, tuple[int, ...], tuple[int, ...]], ...
+    ] = ()
+    _skipped_cells: tuple[
+        tuple[str | int, str | None, tuple[int, ...], tuple[int, ...]], ...
+    ] = ()
+    _compute: str | None = None
+    _compute_ref: str | None = None
+    _congruent: bool = True
+    _scope: CESScope | None = None
+    _skip_uncomputable: bool = False
+    _weights: tuple[float, ...] = ()
+    _capped: tuple[bool, ...] = ()
+    # CES fields
+    _ces_compute: str = "ces"
+    _sia_mode: str | None = None
+    _ordering: str | None = None
+    _groups: tuple[CESGroupRecord, ...] = ()
+    _sia: Any = None
+    _resolution_states: dict[tuple[Any, ...], Any] | None = None
+    # Map fields
+    _fn_ref: str | None = None
+    _n_items: int = 0
+    _shared: dict[str, Any] | None = None
+    # Admission notices collected at plan time
+    warnings: tuple[str, ...] = ()
+
+    @property
+    def n_tasks(self) -> int:
+        """Number of worker tasks in the plan."""
+        return len(self._planned_tasks)
+
+    @property
+    def n_cells(self) -> int:
+        """Number of sweep/CES cells or map items in the plan."""
+        return self._n_items if self.kind == "map" else len(self._cells)
+
+    @property
+    def total_units(self) -> float:
+        """Total estimated work units across all planned tasks."""
+        return float(sum(t.units for t in self._planned_tasks))
+
+    @property
+    def estimated_cpu_seconds(self) -> float:
+        """Reference-hardware CPU-second estimate from :attr:`total_units`."""
+        return runtime_seconds(self.total_units)
+
+    def memory_summary(self) -> dict[str, int]:
+        """Histogram of task counts by requested memory class (e.g. ``'4096MB'``)."""
+        counts: dict[str, int] = {}
+        for pt in self._planned_tasks:
+            label = format_memory(pt.memory_bytes)
+            counts[label] = counts.get(label, 0) + 1
+        return counts
+
+    def task_kinds(self) -> dict[str, int]:
+        """Histogram of task counts by payload kind."""
+        counts: dict[str, int] = {}
+        for pt in self._planned_tasks:
+            t = pt.task
+            if isinstance(t, CESShardTask):
+                k = t.spec.payload_kind
+            elif isinstance(t, SIAShardTask):
+                k = "whole_sia" if t.mode == "whole" else "sia_stride"
+            else:
+                k = t.kind
+            counts[k] = counts.get(k, 0) + 1
+        return counts
+
+    def _pandas_record(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "n_tasks": self.n_tasks,
+            "n_cells": self.n_cells,
+            "total_units": self.total_units,
+            "estimated_cpu_seconds": self.estimated_cpu_seconds,
+            "n_warnings": len(self.warnings),
+        }
+
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+        rows = [
+            Row("Kind", self.kind),
+            Row("Tasks", str(self.n_tasks)),
+            Row("Items / Cells", str(self.n_cells)),
+            Row("Total work units", f"{self.total_units:.3g}"),
+            Row("Est. CPU time (ref)", f"{self.estimated_cpu_seconds:.3g} s"),
+            Row(
+                "Memory classes",
+                ", ".join(f"{k}: {v}" for k, v in self.memory_summary().items()) or "—",
+            ),
+            Row(
+                "Task kinds",
+                ", ".join(f"{k}: {v}" for k, v in self.task_kinds().items()) or "—",
+            ),
+        ]
+        if self.warnings:
+            rows.append(Row("Feasibility warnings", str(len(self.warnings))))
+        return Description(
+            title="CampaignPlan",
+            subtitle=f"{self.kind}: {self.n_tasks} tasks ({self.n_cells} items)",
+            sections=(Section(rows=tuple(rows)),),
+            compact=(
+                f"CampaignPlan(kind={self.kind!r}, tasks={self.n_tasks}, "
+                f"items={self.n_cells}, units={self.total_units:.3g})"
+            ),
+        )
+
+    def write(
+        self,
+        directory: Path | str,
+        *,
+        backend: Any = None,
+    ) -> Campaign:
+        """Materialize this plan into a fresh campaign directory.
+
+        Parameters
+        ----------
+        directory : Path or str
+            Target directory; created and must not already exist.
+        backend : CampaignBackend or str or None, optional
+            Optional execution backend to stage immediately after writing
+            (e.g. ``HTCondorBackend(...)``, ``SlurmBackend(...)``, or
+            ``"htcondor"`` / ``"slurm"``). ``None`` writes a pure
+            scheduler-agnostic directory runnable locally or on any backend.
+
+        Returns
+        -------
+        Campaign
+            Live handle bound to ``directory``.
+        """
+        from pyphi.campaign.backends import resolve_backend
+        from pyphi.campaign.campaign import Campaign
+
+        directory = Path(directory)
+        if directory.exists():
+            raise FileExistsError(
+                f"campaign directory {directory} already exists; "
+                "campaign directories are never overwritten"
+            )
+
+        directory.mkdir(parents=True)
+        (directory / "outputs").mkdir()
+        (directory / "logs").mkdir()
+        substrates_dir = directory / "substrates"
+        tasks_dir = directory / "tasks"
+        tasks_dir.mkdir()
+
+        substrate_digests: dict[str, str] = {}
+        if self._substrates:
+            substrates_dir.mkdir()
+            for label, substrate in self._substrates:
+                path = substrates_dir / substrate_filename(label)
+                serialize.save(substrate, path)
+                substrate_digests[str(label)] = file_digest(path)
+
+        shared_digest: str | None = None
+        if self._shared is not None:
+            shared_path = directory / SHARED_FILENAME
+            serialize.save(MapSharedPayload(kwargs=dict(self._shared)), shared_path)
+            shared_digest = file_digest(shared_path)
+
+        if self._scope is not None:
+            serialize.save(self._scope, directory / "scope.json.gz")
+        if self._sia is not None:
+            serialize.save(self._sia, directory / "sia.json.gz")
+        if self._resolution_states is not None:
+            for cell_index, cell in enumerate(self._cells):
+                serialize.save(
+                    self._resolution_states[_cell_key(cell)],
+                    directory / f"resolution_state-{cell_index:04d}.json.gz",
+                )
+
+        task_records: list[TaskRecord] = []
+        for pt in self._planned_tasks:
+            task = pt.task
+            t_path = tasks_dir / task_filename(task.task_id)
+            serialize.save(task, t_path)
+            input_digests: dict[str, str] = {}
+            if isinstance(task, SweepTask):
+                for cell in task.cells:
+                    lbl = str(cell[0])
+                    input_digests[lbl] = substrate_digests[lbl]
+            elif isinstance(task, (CESShardTask, SIAShardTask)):
+                lbl = str(task.substrate_label)
+                input_digests[lbl] = substrate_digests[lbl]
+            elif isinstance(task, MapTask) and shared_digest is not None:
+                input_digests["shared"] = shared_digest
+
+            digest = execution_digest(t_path, input_digests)
+            task_records.append(
+                TaskRecord(
+                    task_id=task.task_id,
+                    kind=task.kind,
+                    units=float(pt.units),
+                    memory_bytes=int(pt.memory_bytes),
+                    digest=digest,
+                    substrates=pt.substrates,
+                    cell_indices=pt.cell_indices,
+                    item_indices=pt.item_indices,
+                    formalisms=pt.formalisms,
+                )
+            )
+
+        manifest = CampaignManifest(
+            kind=self.kind,
+            pyphi_version=importlib.metadata.version("pyphi"),
+            created=datetime.now(UTC).isoformat(),
+            active_version=self._active_version,
+            config_overrides=self._overrides,
+            config_digests=self._config_digests,
+            tasks=tuple(task_records),
+            substrate_labels=tuple(label for label, _ in self._substrates),
+            substrate_digests=substrate_digests,
+            cells=self._cells,
+            skipped_cells=self._skipped_cells,
+            compute=self._compute,
+            compute_ref=self._compute_ref,
+            congruent=self._congruent,
+            has_scope=self._scope is not None,
+            skip_uncomputable=self._skip_uncomputable,
+            weights=self._weights,
+            capped=self._capped,
+            ces_compute=self._ces_compute,
+            sia_mode=self._sia_mode,
+            ordering=self._ordering,
+            groups=self._groups,
+            fn_ref=self._fn_ref,
+            n_items=self._n_items,
+            shared_digest=shared_digest,
+            jobs=self._jobs,
+            units_per_job=self._units_per_job,
+            infeasible_threshold=self._infeasible_threshold,
+            request_memory=self._request_memory,
+        )
+        save_manifest(directory, manifest)
+
+        camp = Campaign(directory)
+        if backend is not None:
+            resolved_backend = resolve_backend(backend)
+            resolved_backend.stage(camp)
+        return camp
+
+
+def plan_sweep(
+    substrates: Any,
+    *,
+    states: Any,
+    subsets: Any = "full",
+    formalisms: Any = None,
+    compute: Any = "sia",
+    scope: CESScope | None = None,
+    congruent: bool = True,
+    on_unreachable: str | None = None,
+    jobs: int | None = None,
+    units_per_job: float | None = None,
+    infeasible_threshold: float = 1e9,
+    strict: bool = False,
+    request_memory: str = "4GB",
+) -> CampaignPlan:
+    """Plan a whole-cell sweep campaign (full :func:`pyphi.sweep` parity)."""
+    jobs, units_per_job = check_packing(jobs, units_per_job)
+    compute_name, compute_ref = compute_spec(compute)
+    normalized_compute = (
+        compute_arg(compute_name) if compute_name is not None else compute
+    )
+    _validate_scope(scope, normalized_compute)
+    congruent = _validate_congruent(congruent, normalized_compute)
+    on_unreachable_mode = check_on_unreachable(on_unreachable, allow_none=True)
+    memory_bytes = parse_memory(request_memory)
+
+    states_ = _axis_values(states, "states")
+    subsets_ = _axis_values(subsets, "subsets")
+    labeled = _normalize_substrates(substrates)
+    substrate_map = dict(labeled)
+    formalisms_ = _normalize_formalisms(formalisms)
+    cells = _enumerate_cells(labeled, states_, subsets_, formalisms_)
+    if not cells:
+        raise ValueError("the given axes enumerate no cells")
+
+    if on_unreachable_mode is None:
+        skip_uncomputable = _enumerates(states_) or _enumerates(subsets_)
+    else:
+        skip_uncomputable = on_unreachable_mode == "skip"
+
+    weights, capped = _cell_weights(cells, substrate_map, compute_name, scope, congruent)
+    notices: list[str] = []
+    for cell, weight in zip(cells, weights, strict=True):
+        if weight > infeasible_threshold:
+            message = (
+                f"cell {cell!r} estimate {weight:.3g} exceeds "
+                f"infeasible_threshold {infeasible_threshold:.3g}; consider "
+                "narrowing the axes or raising the threshold"
+            )
+            if strict:
+                raise ValueError(message)
+            notices.append(message)
+            warnings.warn(message, PyPhiWarning, stacklevel=2)
+
+    bins = _pack(weights, jobs, units_per_job)
+    overrides = wire_overrides()
+    cfg_digests = config_digests(overrides, (cell[1] for cell in cells))
+
+    planned_tasks: list[_PlannedTask] = []
+    for task_id, cell_indices in enumerate(bins):
+        task_cells = tuple(
+            (label, formalism, tuple(subset), tuple(state))
+            for label, formalism, subset, state in (cells[i] for i in cell_indices)
+        )
+        task_substrates = tuple(
+            substrate_filename(lbl) for lbl in dict.fromkeys(c[0] for c in task_cells)
+        )
+        task_formalisms = tuple(dict.fromkeys(c[1] for c in task_cells))
+        task = SweepTask(
+            task_id=task_id,
+            compute=compute_name,
+            compute_ref=compute_ref,
+            config_overrides=overrides,
+            cells=task_cells,
+            skip_uncomputable=skip_uncomputable,
+            scope=scope,
+            congruent=congruent,
+        )
+        planned_tasks.append(
+            _PlannedTask(
+                task=task,
+                units=float(sum(weights[i] for i in cell_indices)),
+                memory_bytes=memory_bytes,
+                substrates=task_substrates,
+                cell_indices=tuple(cell_indices),
+                formalisms=task_formalisms,
+            )
+        )
+
+    return CampaignPlan(
+        kind="sweep",
+        _planned_tasks=tuple(planned_tasks),
+        _substrates=tuple(labeled),
+        _overrides=overrides,
+        _config_digests=cfg_digests,
+        _active_version=config.formalism.iit.version,
+        _request_memory=request_memory,
+        _infeasible_threshold=infeasible_threshold,
+        _jobs=jobs,
+        _units_per_job=units_per_job,
+        _cells=tuple(
+            (label, formalism, tuple(subset), tuple(state))
+            for label, formalism, subset, state in cells
+        ),
+        _compute=compute_name,
+        _compute_ref=compute_ref,
+        _congruent=congruent,
+        _scope=scope,
+        _skip_uncomputable=skip_uncomputable,
+        _weights=tuple(weights),
+        _capped=tuple(capped),
+        warnings=tuple(notices),
+    )
+
+
+def plan_ces(
+    substrates: Any,
+    *,
+    states: Any,
+    subsets: Any = "full",
+    formalisms: Any = None,
+    scope: CESScope | None = None,
+    compute: Literal["ces", "distinctions"] = "ces",
+    congruent: bool = True,
+    on_unreachable: str | None = None,
+    units_per_job: float | None = None,
+    limit: int = 100_000_000,
+    workloads: dict[tuple[int, ...], Any] | None = None,
+    sia: Any = None,
+    resolution_state: Any = None,
+    ordering: str | None = None,
+    infeasible_threshold: float = 1e9,
+    strict: bool = False,
+    request_memory: str = "4GB",
+) -> CampaignPlan:
+    """Plan a sharded scoped cause-effect structure or distinctions campaign.
+
+    Pass ``compute="distinctions", congruent=False`` to shard unfiltered
+    distinctions without planning SIA tasks or congruence resolution (suitable
+    for large high-treewidth grids where system-level specified-state search
+    is infeasible).
+    """
+    from pyphi.system import System
+
+    if compute not in ("ces", "distinctions"):
+        raise ValueError(
+            f"plan_ces compute must be 'ces' or 'distinctions'; got {compute!r}"
+        )
+    congruent = _validate_congruent(congruent, compute)
+    on_unreachable_mode = check_on_unreachable(on_unreachable, allow_none=True)
+    if sia is not None and resolution_state is not None:
+        raise ValueError("pass either sia or resolution_state, not both")
+    if not congruent and (sia is not None or resolution_state is not None):
+        raise ValueError(
+            "sia and resolution_state cannot be combined with congruent=False"
+        )
+    check_packing(None, units_per_job)
+    budget = math.inf if units_per_job is None else float(units_per_job)
+    if ordering not in _ORDERINGS:
+        raise ValueError(
+            f"unknown ordering {ordering!r}; expected 'bottleneck_first' or None"
+        )
+
+    formalisms_ = _normalize_formalisms(formalisms)
+    states_ = _axis_values(states, "states")
+    subsets_ = _axis_values(subsets, "subsets")
+    user_scope = scope if scope is not None else CESScope()
+    memory_floor = parse_memory(request_memory)
+    labeled = _normalize_substrates(substrates)
+    substrate_map = dict(labeled)
+    raw_cells = _enumerate_cells(labeled, states_, subsets_, formalisms_)
+    if not raw_cells:
+        raise ValueError("the given axes enumerate no cells")
+
+    if on_unreachable_mode is None:
+        skip_uncomputable = _enumerates(states_) or _enumerates(subsets_)
+    else:
+        skip_uncomputable = on_unreachable_mode == "skip"
+
+    cells, skipped_cells = _split_computable_cells(
+        raw_cells, substrate_map, skip_uncomputable=skip_uncomputable
+    )
+    if not cells:
+        raise ValueError("every enumerated cell has an unreachable state")
+    if sia is not None and len(cells) > 1:
+        raise ValueError("sia applies only to single-cell campaigns")
+    resolution_states = normalize_resolution_states(resolution_state, cells)
+
+    unique_groups = {(c[0], c[1], c[2]) for c in cells}
+    if workloads is not None and len(unique_groups) > 1:
+        raise ValueError(
+            "workloads applies to a single planning group; this campaign has "
+            "several (substrate, formalism, subset) groups, whose workloads "
+            "differ"
+        )
+
+    needs_sia_tasks = congruent and sia is None and resolution_states is None
+    group_keys: list[tuple[Any, str | None, tuple[int, ...]]] = []
+    group_data: dict[tuple[Any, str | None, tuple[int, ...]], dict[str, Any]] = {}
+    notices: list[str] = []
+
+    for label, formalism_, subset, state in cells:
+        key = (label, formalism_, subset)
+        if key in group_data:
+            continue
+        group_keys.append(key)
+        with config.override(**_formalism_preset(formalism_), progress_bars=False):
+            system = System.from_indices(
+                substrate_map[label], tuple(state), subset=subset
+            )
+            system._check_precomputed(sia=sia)
+            resolved = resolve_scope(user_scope, system.node_labels)
+            admitted_count = (
+                len(workloads)
+                if workloads is not None
+                else scoped_mechanism_count(system.node_indices, resolved.mechanisms)
+            )
+            if admitted_count == 0:
+                raise ValueError("the scope admits zero mechanisms")
+            group_workloads = (
+                workloads
+                if workloads is not None
+                else mechanism_workloads(
+                    substrate_map[label],
+                    subset=system.node_indices,
+                    scope=resolved,
+                    limit=limit,
+                )
+            )
+            ces_specs = plan_ces_shards(
+                system,
+                resolved,
+                budget,
+                workloads=group_workloads,
+                memory_floor_bytes=memory_floor,
+            )
+            sia_est = (
+                estimate_analysis(
+                    substrate_map[label], subset=system.node_indices, compute="sia"
+                )
+                if needs_sia_tasks
+                else None
+            )
+            sia_specs = (
+                plan_sia_shards(system, budget, memory_floor_bytes=memory_floor)
+                if needs_sia_tasks
+                else []
+            )
+            for spec in [*ces_specs, *sia_specs]:
+                if spec.units > infeasible_threshold:
+                    msg = (
+                        f"shard {spec!r} estimate {spec.units:.3g} exceeds "
+                        f"infeasible_threshold {infeasible_threshold:.3g}"
+                    )
+                    if strict:
+                        raise ValueError(msg)
+                    notices.append(msg)
+                    warnings.warn(msg, PyPhiWarning, stacklevel=2)
+            group_data[key] = {
+                "resolved": resolved,
+                "admitted": admitted_count,
+                "connected": len(group_workloads),
+                "ces_specs": ces_specs,
+                "sia_specs": sia_specs,
+                "subset": tuple(system.node_indices),
+                "partition_scheme": config.formalism.iit.system_partition_scheme,
+                "mechanism_partition_scheme": (
+                    config.formalism.iit.mechanism_partition_scheme
+                ),
+                "system_solver": sia_est.system_solver if sia_est is not None else None,
+            }
+
+    overrides = wire_overrides()
+    cfg_digests = config_digests(overrides, (cell[1] for cell in cells))
+    planned_tasks: list[_PlannedTask] = []
+    task_id = 0
+    has_strided_sia = False
+    has_whole_sia = False
+
+    for cell_index, (label, formalism_, subset, state) in enumerate(cells):
+        data = group_data[(label, formalism_, subset)]
+        sub_file = (substrate_filename(label),)
+        for spec in data["ces_specs"]:
+            task = CESShardTask(
+                task_id=task_id,
+                substrate_label=label,
+                state=tuple(state),
+                subset=data["subset"],
+                scope=data["resolved"],
+                config_overrides=overrides,
+                formalism=formalism_,
+                spec=spec,
+                ordering=ordering,
+            )
+            planned_tasks.append(
+                _PlannedTask(
+                    task=task,
+                    units=float(spec.units),
+                    memory_bytes=int(spec.memory_bytes),
+                    substrates=sub_file,
+                    cell_indices=(cell_index,),
+                    formalisms=(formalism_,),
+                )
+            )
+            task_id += 1
+        for sia_spec in data["sia_specs"]:
+            if sia_spec.mode == "stride":
+                has_strided_sia = True
+            else:
+                has_whole_sia = True
+            sia_task = SIAShardTask(
+                task_id=task_id,
+                substrate_label=label,
+                state=tuple(state),
+                subset=data["subset"],
+                config_overrides=overrides,
+                formalism=formalism_,
+                mode=sia_spec.mode,
+                stride=sia_spec.stride,
+            )
+            planned_tasks.append(
+                _PlannedTask(
+                    task=sia_task,
+                    units=float(sia_spec.units),
+                    memory_bytes=int(sia_spec.memory_bytes),
+                    substrates=sub_file,
+                    cell_indices=(cell_index,),
+                    formalisms=(formalism_,),
+                )
+            )
+            task_id += 1
+
+    if sia is not None:
+        sia_mode = "precomputed"
+    elif not congruent or resolution_states is not None:
+        sia_mode = "none"
+    elif has_strided_sia:
+        sia_mode = "shards"
+    elif has_whole_sia:
+        sia_mode = "whole"
+    else:
+        sia_mode = "none"
+
+    group_records = tuple(
+        CESGroupRecord(
+            label=label,
+            formalism=formalism_,
+            subset=group_data[key]["subset"],
+            partition_scheme=group_data[key]["partition_scheme"],
+            mechanism_partition_scheme=group_data[key]["mechanism_partition_scheme"],
+            mechanisms_admitted=group_data[key]["admitted"],
+            mechanisms_connected=group_data[key]["connected"],
+            system_solver=group_data[key]["system_solver"],
+            units=float(
+                sum(
+                    s.units
+                    for s in group_data[key]["ces_specs"] + group_data[key]["sia_specs"]
+                )
+            ),
+        )
+        for key in group_keys
+        for label, formalism_, _subset in [key]
+    )
+
+    canonical_cells = tuple(
+        (
+            label,
+            formalism_,
+            group_data[(label, formalism_, subset)]["subset"],
+            tuple(state),
+        )
+        for label, formalism_, subset, state in cells
+    )
+    canonical_skipped = tuple(
+        (label, formalism_, tuple(subset), tuple(state))
+        for label, formalism_, subset, state in skipped_cells
+    )
+
+    return CampaignPlan(
+        kind="ces",
+        _planned_tasks=tuple(planned_tasks),
+        _substrates=tuple(labeled),
+        _overrides=overrides,
+        _config_digests=cfg_digests,
+        _active_version=config.formalism.iit.version,
+        _request_memory=request_memory,
+        _infeasible_threshold=infeasible_threshold,
+        _units_per_job=None if units_per_job is None else budget,
+        _cells=canonical_cells,
+        _skipped_cells=canonical_skipped,
+        _congruent=congruent,
+        _scope=user_scope,
+        _skip_uncomputable=skip_uncomputable,
+        _ces_compute=compute,
+        _sia_mode=sia_mode,
+        _ordering=ordering,
+        _groups=group_records,
+        _sia=sia,
+        _resolution_states=resolution_states,
+        warnings=tuple(notices),
+    )
+
+
+def plan_map(
+    fn: Any,
+    items: Iterable[Any],
+    *,
+    shared: Mapping[str, Any] | None = None,
+    weights: Iterable[float] | None = None,
+    jobs: int | None = None,
+    units_per_job: float | None = None,
+    infeasible_threshold: float = 1e9,
+    strict: bool = False,
+    request_memory: str = "4GB",
+) -> CampaignPlan:
+    """Plan a general checkpointed distributed map over arbitrary Python items.
+
+    Parameters
+    ----------
+    fn : callable
+        Importable module-level callable ``fn(item)`` (or ``fn(item, **shared)``
+        when ``shared`` is provided).
+    items : Iterable
+        Input items to distribute. Each item may be a PyPhi object, scalar,
+        NumPy array, DataFrame, or nested container of them.
+    shared : Mapping[str, Any], optional
+        Shared keyword arguments serialized once into ``shared.msgpack.gz`` and
+        passed as ``**shared`` to every invocation of ``fn``.
+    weights : Iterable[float], optional
+        Relative cost weight per item for cost-balanced packing. Defaults to
+        uniform weight ``1.0`` per item.
+    jobs : int, optional
+        Pack items into this many cost-balanced tasks.
+    units_per_job : float, optional
+        Target work units per task (mutually exclusive with ``jobs``).
+    infeasible_threshold : float, optional
+        Warn (or raise under ``strict``) if any single item weight exceeds this.
+    strict : bool, optional
+        Escalate feasibility warnings to :class:`ValueError`.
+    request_memory : str, optional
+        Per-task memory request string (e.g. ``"4GB"``).
+    """
+    fn_ref = validate_callable_ref(fn, role="map function")
+    jobs, units_per_job = check_packing(jobs, units_per_job)
+    memory_bytes = parse_memory(request_memory)
+    items_list = list(items)
+    if not items_list:
+        raise ValueError("items is empty")
+
+    if shared is not None and not isinstance(shared, Mapping):
+        raise TypeError(f"shared must be a mapping or None; got {type(shared).__name__}")
+    shared_dict = dict(shared) if shared is not None else None
+
+    if weights is None:
+        item_weights = [1.0] * len(items_list)
+    else:
+        item_weights = [float(w) for w in weights]
+        if len(item_weights) != len(items_list):
+            raise ValueError(
+                f"weights has {len(item_weights)} entries "
+                f"but items has {len(items_list)}"
+            )
+        if any(not math.isfinite(w) or w <= 0 for w in item_weights):
+            raise ValueError("all weights must be positive finite numbers")
+
+    notices: list[str] = []
+    for idx, weight in enumerate(item_weights):
+        if weight > infeasible_threshold:
+            msg = (
+                f"item {idx} weight {weight:.3g} exceeds "
+                f"infeasible_threshold {infeasible_threshold:.3g}"
+            )
+            if strict:
+                raise ValueError(msg)
+            notices.append(msg)
+            warnings.warn(msg, PyPhiWarning, stacklevel=2)
+
+    bins = _pack(item_weights, jobs, units_per_job)
+    overrides = wire_overrides()
+    cfg_digests = config_digests(overrides, (None,))
+
+    # Pre-validate serializability of items & shared payload before write().
+    if shared_dict is not None:
+        serialize.dumps(MapSharedPayload(kwargs=shared_dict), format="msgpack")
+
+    planned_tasks: list[_PlannedTask] = []
+    for task_id, indices in enumerate(bins):
+        task = MapTask(
+            task_id=task_id,
+            fn_ref=fn_ref,
+            config_overrides=overrides,
+            item_indices=tuple(indices),
+            items=tuple(items_list[i] for i in indices),
+            has_shared=shared_dict is not None,
+        )
+        # Fail fast on unserializable items at plan time.
+        serialize.dumps(task, format="json")
+        planned_tasks.append(
+            _PlannedTask(
+                task=task,
+                units=float(sum(item_weights[i] for i in indices)),
+                memory_bytes=memory_bytes,
+                substrates=(),
+                item_indices=tuple(indices),
+                formalisms=(None,),
+            )
+        )
+
+    return CampaignPlan(
+        kind="map",
+        _planned_tasks=tuple(planned_tasks),
+        _substrates=(),
+        _overrides=overrides,
+        _config_digests=cfg_digests,
+        _active_version=config.formalism.iit.version,
+        _request_memory=request_memory,
+        _infeasible_threshold=infeasible_threshold,
+        _jobs=jobs,
+        _units_per_job=units_per_job,
+        _fn_ref=fn_ref,
+        _n_items=len(items_list),
+        _shared=shared_dict,
+        _weights=tuple(item_weights),
+        warnings=tuple(notices),
+    )
