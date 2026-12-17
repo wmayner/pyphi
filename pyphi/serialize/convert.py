@@ -1734,10 +1734,10 @@ def _register_sequences() -> None:
         items=tuple(to_schema(item) for item in t)
     )
     _ENCODERS[list] = lambda items: schema.SequenceSchema(
-        items=tuple(to_schema(item) for item in items), is_list=True
+        items=tuple(_encode_campaign_value(item) for item in items), is_list=True
     )
     _DECODERS[schema.SequenceSchema] = lambda s: (
-        [from_schema(item) for item in s.items]
+        [_decode_campaign_value(item) for item in s.items]
         if s.is_list
         else tuple(from_schema(item) for item in s.items)
     )
@@ -1908,9 +1908,7 @@ def _register_sweep_result() -> None:
 
     _ENCODERS[SweepResult] = lambda r: schema.SweepResultSchema(
         df=frames.dataframe_to_schema(r.df),
-        results=tuple(
-            obj if isinstance(obj, float) else to_schema(obj) for obj in r.results
-        ),
+        results=tuple(_encode_campaign_value(obj) for obj in r.results),
         skipped=tuple(
             (label, formalism, tuple(subset), tuple(state))
             for label, formalism, subset, state in r.skipped
@@ -1918,9 +1916,7 @@ def _register_sweep_result() -> None:
     )
 
     def _decode_sweep_result(s: schema.SweepResultSchema) -> Any:
-        results = [
-            obj if isinstance(obj, float) else from_schema(obj) for obj in s.results
-        ]
+        results = [_decode_campaign_value(obj) for obj in s.results]
         frame = _long_format(frames.schema_to_dataframe(s.df), results)
         return SweepResult(
             df=_restore_state_column(frame),
@@ -2108,12 +2104,14 @@ def _decode_campaign_value(struct: Any) -> Any:
 
 
 def _register_campaign() -> None:
+    from pyphi.campaign.models import MISSING
     from pyphi.campaign.models import CampaignTaskOutput
     from pyphi.campaign.models import CellOutput
     from pyphi.campaign.models import CESShardTask
     from pyphi.campaign.models import MapSharedPayload
     from pyphi.campaign.models import MapTask
     from pyphi.campaign.models import MechanismsShardSpec
+    from pyphi.campaign.models import MissingResult
     from pyphi.campaign.models import PartitionStrideShardSpec
     from pyphi.campaign.models import PurviewRangeShardSpec
     from pyphi.campaign.models import RunnerCandidate
@@ -2137,6 +2135,8 @@ def _register_campaign() -> None:
         else float("-inf")
     )
     _DECODERS[schema.CampaignArraySchema] = lambda s: arrays.bytes_to_array(s.data)
+    _ENCODERS[MissingResult] = lambda _: schema.CampaignMissingSchema()
+    _DECODERS[schema.CampaignMissingSchema] = lambda _: MISSING
     _DECODERS[schema.CampaignTupleSchema] = lambda s: tuple(
         _decode_campaign_value(x) for x in s.items
     )

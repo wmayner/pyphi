@@ -268,7 +268,7 @@ def test_slurm_backend_stage_and_array_execution_end_to_end(tmp_path):
     assert len(res.df) == 2
 
 
-def test_dask_backend_executes_sweep_and_map_with_shared_payload(tmp_path):
+def test_dask_backend_executes_sweep_and_map_with_shared_payload(tmp_path, local_tcp):
     distributed = pytest.importorskip("distributed")
 
     with (

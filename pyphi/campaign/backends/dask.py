@@ -19,8 +19,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
 
-from pyphi import serialize
 from pyphi.campaign.backends.base import resolve_task_ids
+from pyphi.campaign.integrity import combine_digests
+from pyphi.campaign.integrity import load_artifact
+from pyphi.campaign.integrity import validate_output
 from pyphi.campaign.models import CampaignStatus
 from pyphi.campaign.models import CampaignTaskOutput
 from pyphi.campaign.models import CellOutput
@@ -30,9 +32,9 @@ from pyphi.campaign.models import SweepTask
 from pyphi.campaign.runner import _task_labels
 from pyphi.campaign.runner import execute_task_in_memory
 from pyphi.campaign.store import SHARED_FILENAME
+from pyphi.campaign.store import checkpoint_output
 from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import task_filename
-from pyphi.campaign.store import write_output
 from pyphi.parallel.backends.progress import LocalProgressBar
 
 if TYPE_CHECKING:
@@ -132,38 +134,66 @@ class DaskBackend:
 
         # Load tasks and only the substrates needed by the selected task_ids.
         tasks_by_id: dict[int, Any] = {}
+        task_hashes: dict[int, str] = {}
         needed_labels: dict[str | int, None] = {}
         needs_shared = False
         for tid in ids:
-            task = serialize.load(tasks_dir / task_filename(tid))
+            task, task_hashes[tid] = load_artifact(tasks_dir / task_filename(tid))
+            if task.task_id != tid:
+                raise RuntimeError(f"task ID mismatch for task {tid}")
             tasks_by_id[tid] = task
             for label in _task_labels(task):
                 needed_labels[label] = None
             if isinstance(task, MapTask) and task.has_shared:
                 needs_shared = True
 
-        # Scatter each substrate once (avoiding collection-unpacking surprises).
-        scattered_substrates: dict[str | int, Any] = {}
+        # Check the actual input files before any submission. Each shared
+        # dependency is hashed and loaded only once per run.
+        substrates: dict[str | int, Any] = {}
+        digests: dict[str, str] = {}
         for label in needed_labels:
-            substrate = serialize.load(substrates_dir / substrate_filename(label))
-            scattered_substrates[label] = client.scatter(substrate, broadcast=False)
+            path = substrates_dir / substrate_filename(label)
+            substrates[label], digests[str(label)] = load_artifact(
+                path, expected=manifest.substrate_digests[str(label)]
+            )
 
-        shared_future: Any = None
+        shared_kwargs = None
         if needs_shared:
-            loaded_shared = serialize.load(directory / SHARED_FILENAME)
+            path = directory / SHARED_FILENAME
+            loaded_shared, digests["shared"] = load_artifact(
+                path, expected=manifest.shared_digest
+            )
             shared_kwargs = (
                 loaded_shared.kwargs
                 if isinstance(loaded_shared, MapSharedPayload)
                 else dict(loaded_shared)
             )
-            # Wrap in a 1-element list so Dask scatters the dict as one value.
-            scattered_shared: Any = client.scatter([shared_kwargs], broadcast=True)
-            shared_future = scattered_shared[0]
+
+        task_digests = {}
+        for tid, task in tasks_by_id.items():
+            inputs = {str(label): digests[str(label)] for label in _task_labels(task)}
+            if isinstance(task, MapTask) and task.has_shared:
+                inputs["shared"] = digests["shared"]
+            observed = combine_digests(task_hashes[tid], inputs)
+            if observed != manifest.tasks[tid].digest:
+                raise RuntimeError(f"shard identity digest mismatch for task {tid}")
+            task_digests[tid] = observed
+
+        # Scatter blocks waiting for a worker. On a cluster that scales
+        # from zero, the first submit must be able to trigger scaling.
+        ready = bool(client.scheduler_info()["workers"])
+        scattered_substrates = {
+            label: client.scatter(value, broadcast=False) if ready else value
+            for label, value in substrates.items()
+        }
+        shared_future: Any = shared_kwargs
+        if ready and needs_shared:
+            scattered: Any = client.scatter([shared_kwargs], broadcast=True)
+            shared_future = scattered[0]
 
         future_to_tid: dict[Any, int] = {}
         for tid in ids:
             task = tasks_by_id[tid]
-            record = manifest.tasks[tid]
             labels = tuple(sorted(_task_labels(task), key=str))
             sub_futures = [scattered_substrates[lbl] for lbl in labels]
             task_shared = (
@@ -174,11 +204,10 @@ class DaskBackend:
             fut = client.submit(
                 _execute_dask_task,
                 task,
-                record.digest,
+                task_digests[tid],
                 task_shared,
                 labels,
                 *sub_futures,
-                key=f"pyphi-campaign-{directory.name}-task-{tid:04d}",
                 pure=False,
             )
             future_to_tid[fut] = tid
@@ -195,7 +224,8 @@ class DaskBackend:
                     output, _failed = fut.result()
                 except Exception as exc:
                     output = _worker_crash_output(tasks_by_id[tid], exc)
-                write_output(output, outputs_dir)
+                validate_output(output, tid, manifest)
+                checkpoint_output(output, outputs_dir)
                 if pbar is not None:
                     pbar.update(1)
         finally:

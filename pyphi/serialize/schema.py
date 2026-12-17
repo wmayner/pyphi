@@ -649,7 +649,7 @@ class DataFrameSchema(msgspec.Struct, frozen=True, tag="dataframe"):
 
 class SweepResultSchema(msgspec.Struct, frozen=True, tag="sweep_result"):
     df: DataFrameSchema
-    results: tuple["Schema | float", ...]
+    results: tuple["Schema | float | None", ...]
     skipped: tuple[tuple["str | int", str, tuple[int, ...], tuple[int, ...]], ...]
 
 
@@ -685,6 +685,10 @@ class PerturbationSchema(msgspec.Struct, frozen=True, tag="perturbation"):
     margin_derivatives: dict[str, float | None]
     same_regime: bool
     sias: tuple["Schema", ...]
+
+
+class CampaignMissingSchema(msgspec.Struct, frozen=True, tag="campaign_missing"):
+    """An unavailable result in a partial map."""
 
 
 class CampaignScalarSchema(msgspec.Struct, frozen=True, tag="campaign_scalar"):
@@ -919,7 +923,7 @@ class SequenceSchema(msgspec.Struct, frozen=True, tag="sequence"):
     """A tuple or list of domain objects, such as the complexes
     ``Substrate.complexes`` returns."""
 
-    items: "tuple[Schema | float, ...]"
+    items: "tuple[Schema | float | None, ...]"
     is_list: bool = False
 
 
@@ -984,6 +988,7 @@ Schema = (
     | LandscapeSectionSchema
     | PerturbationSchema
     | OptimizationResultSchema
+    | CampaignMissingSchema
     | CampaignScalarSchema
     | CampaignBytesSchema
     | CampaignSpecialFloatSchema

@@ -2358,6 +2358,13 @@ def congruent_distinctions(
         system, specification_measure=specification_measure
     )
     distinctions = iit3._compute_distinctions(system, **kwargs)
+    return resolve_intrinsic_congruence(distinctions, system_state)
+
+
+def resolve_intrinsic_congruence(
+    distinctions: Distinctions, system_state: SystemStateSpecification
+) -> Distinctions:
+    """Filter by intrinsic specification only when both directions are untied."""
     tied = (
         len(_spec_candidates(system_state.cause)) > 1
         or len(_spec_candidates(system_state.effect)) > 1

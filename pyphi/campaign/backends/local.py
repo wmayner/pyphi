@@ -96,7 +96,7 @@ class LocalBackend:
         shared_candidate = directory / SHARED_FILENAME
         shared_path = str(shared_candidate) if shared_candidate.is_file() else None
 
-        n_workers = min(len(ids), self.workers or cpu_budget())
+        n_workers = min(len(ids), self.workers or len(ids), cpu_budget())
         pbar = (
             LocalProgressBar(total=len(ids), desc=f"Campaign ({campaign.kind})")
             if self.progress

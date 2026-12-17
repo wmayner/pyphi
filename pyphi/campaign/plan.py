@@ -23,6 +23,7 @@ import warnings
 from collections.abc import Iterable
 from collections.abc import Mapping
 from dataclasses import dataclass
+from dataclasses import replace
 from datetime import UTC
 from datetime import datetime
 from pathlib import Path
@@ -70,6 +71,7 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.parallel.chunking import cost_balanced_partition
+from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
 from pyphi.scope import resolve_scope
 from pyphi.sweeps import _UNREACHABLE
@@ -465,15 +467,22 @@ class CampaignPlan(Displayable, ToPandasMixin):
             serialize.save(MapSharedPayload(kwargs=dict(self._shared)), shared_path)
             shared_digest = file_digest(shared_path)
 
+        collection_digests: dict[str, str] = {}
+
+        def save_input(name: str, value: Any) -> None:
+            path = directory / name
+            serialize.save(value, path)
+            collection_digests[name] = file_digest(path)
+
         if self._scope is not None:
-            serialize.save(self._scope, directory / "scope.json.gz")
+            save_input("scope.json.gz", self._scope)
         if self._sia is not None:
-            serialize.save(self._sia, directory / "sia.json.gz")
+            save_input("sia.json.gz", self._sia)
         if self._resolution_states is not None:
             for cell_index, cell in enumerate(self._cells):
-                serialize.save(
+                save_input(
+                    f"resolution_state-{cell_index:04d}.json.gz",
                     self._resolution_states[_cell_key(cell)],
-                    directory / f"resolution_state-{cell_index:04d}.json.gz",
                 )
 
         task_records: list[TaskRecord] = []
@@ -517,6 +526,8 @@ class CampaignPlan(Displayable, ToPandasMixin):
             tasks=tuple(task_records),
             substrate_labels=tuple(label for label, _ in self._substrates),
             substrate_digests=substrate_digests,
+            collection_digests=collection_digests,
+            has_resolution_states=self._resolution_states is not None,
             cells=self._cells,
             skipped_cells=self._skipped_cells,
             compute=self._compute,
@@ -663,6 +674,37 @@ def plan_sweep(
     )
 
 
+def _workload_axis(
+    workloads: Mapping[tuple[int, ...], Any] | None,
+    indices: tuple[int, ...],
+    axis: AxisScope,
+    admitted_count: int,
+) -> AxisScope | None:
+    """Preserve caller omissions as restrictions, separate from provable pruning."""
+    if workloads is None:
+        return None
+    if not workloads:
+        raise ValueError("workloads admits zero mechanisms")
+    # Build the explicit membership set once for large supplied tables.
+    explicit = (
+        {tuple(sorted(m)) for m in axis.explicit} if axis.explicit is not None else None
+    )
+    for mechanism in workloads:
+        admitted = (
+            mechanism in explicit if explicit is not None else axis.admits(mechanism)
+        )
+        if (
+            not mechanism
+            or tuple(sorted(set(mechanism))) != mechanism
+            or not set(mechanism).issubset(indices)
+            or not admitted
+        ):
+            raise ValueError(f"invalid or out-of-scope workload mechanism {mechanism!r}")
+    if len(workloads) < admitted_count:
+        return AxisScope(explicit=tuple(workloads))
+    return None
+
+
 def plan_ces(
     substrates: Any,
     *,
@@ -685,6 +727,12 @@ def plan_ces(
 ) -> CampaignPlan:
     """Plan a sharded scoped cause-effect structure or distinctions campaign.
 
+    A ``workloads`` mapping must name mechanisms admitted by the scope.
+    If it covers only part of the scope, the result records those mechanisms
+    as an explicit restriction.
+
+    With ``compute="distinctions"``, intrinsic specification leaves tied
+    states unresolved unless an explicit resolution is supplied.
     Pass ``compute="distinctions", congruent=False`` to shard unfiltered
     distinctions without planning SIA tasks or congruence resolution (suitable
     for large high-treewidth grids where system-level specified-state search
@@ -744,7 +792,9 @@ def plan_ces(
             "differ"
         )
 
-    needs_sia_tasks = congruent and sia is None and resolution_states is None
+    needs_sia_tasks = (
+        compute == "ces" and congruent and sia is None and resolution_states is None
+    )
     group_keys: list[tuple[Any, str | None, tuple[int, ...]]] = []
     group_data: dict[tuple[Any, str | None, tuple[int, ...]], dict[str, Any]] = {}
     notices: list[str] = []
@@ -760,11 +810,16 @@ def plan_ces(
             )
             system._check_precomputed(sia=sia)
             resolved = resolve_scope(user_scope, system.node_labels)
-            admitted_count = (
-                len(workloads)
-                if workloads is not None
-                else scoped_mechanism_count(system.node_indices, resolved.mechanisms)
+            admitted_count = scoped_mechanism_count(
+                system.node_indices, resolved.mechanisms
             )
+            axis = _workload_axis(
+                workloads, system.node_indices, resolved.mechanisms, admitted_count
+            )
+            if axis is not None:
+                resolved = replace(resolved, mechanisms=axis)
+                user_scope = replace(user_scope, mechanisms=axis)
+                admitted_count = len(axis.explicit or ())
             if admitted_count == 0:
                 raise ValueError("the scope admits zero mechanisms")
             group_workloads = (

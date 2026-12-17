@@ -35,6 +35,7 @@ from pyphi.campaign.collector import collect_metrics as metrics
 from pyphi.campaign.collector import collect_one
 from pyphi.campaign.collector import scope_report
 from pyphi.campaign.collector import scope_reports
+from pyphi.campaign.models import MISSING
 from pyphi.campaign.models import AnyCampaignTask
 from pyphi.campaign.models import CalibrationResult
 from pyphi.campaign.models import CampaignManifest
@@ -69,6 +70,7 @@ from pyphi.campaign.store import sync_directory
 from pyphi.scope import CESScope
 
 __all__ = [
+    "MISSING",
     "AnyCampaignTask",
     "CESGroupRecord",
     "CESShardSpec",

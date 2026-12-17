@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib.metadata
 import math
 import os
+import threading
 import time
 import traceback as _traceback
 from collections.abc import Mapping
@@ -22,15 +23,15 @@ from typing import Any
 
 from pyphi import numerics
 from pyphi import resolve_ties
-from pyphi import serialize
 from pyphi.cache import cache_utils
 from pyphi.campaign.integrity import active_config_digest
+from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import compute_arg
-from pyphi.campaign.integrity import execution_digest
 from pyphi.campaign.integrity import execution_overrides
-from pyphi.campaign.integrity import file_digest
+from pyphi.campaign.integrity import load_artifact
 from pyphi.campaign.integrity import parse_memory
 from pyphi.campaign.integrity import resolve_callable_ref
+from pyphi.campaign.integrity import verify_staged_inputs
 from pyphi.campaign.merge import _pin_key
 from pyphi.campaign.models import CampaignTaskOutput
 from pyphi.campaign.models import CellOutput
@@ -45,8 +46,8 @@ from pyphi.campaign.models import SIAShardTask
 from pyphi.campaign.models import StrideSummary
 from pyphi.campaign.models import SweepTask
 from pyphi.campaign.store import SHARED_FILENAME
+from pyphi.campaign.store import checkpoint_output
 from pyphi.campaign.store import substrate_filename
-from pyphi.campaign.store import write_output
 from pyphi.conf import config
 from pyphi.cost import shard_cache_budget_bytes
 from pyphi.models.explanation import sia_runner_up_key
@@ -67,13 +68,6 @@ def _task_labels(task: Any) -> set[str | int]:
     if isinstance(task, (CESShardTask, SIAShardTask)):
         return {task.substrate_label}
     return set()
-
-
-def _load_substrates(task: Any, substrates_dir: Path) -> dict[str | int, Any]:
-    return {
-        label: serialize.load(substrates_dir / substrate_filename(label))
-        for label in _task_labels(task)
-    }
 
 
 def _granted_memory_bytes() -> int:
@@ -181,7 +175,7 @@ def _top_two_min_scores(
 def _bounded_runner_candidates(
     indexed_candidates: list[tuple[int, Any]], strategy: Any
 ) -> tuple[RunnerCandidate, ...]:
-    """Retain O(1) minimal-``lex_key`` candidates per score <= runner-up ceiling."""
+    """Keep the smallest partition key per score up to the runner-up ceiling."""
     if not indexed_candidates:
         return ()
     from pyphi.formalism.iit4 import _system_dp
@@ -231,7 +225,7 @@ def _build_stride_summary(
     pair_key: tuple[tuple[int, ...] | None, tuple[int, ...] | None] | None = None,
     system_level: bool = False,
 ) -> StrideSummary:
-    """Build a compact O(1) :class:`StrideSummary` for one evaluated stride."""
+    """Build a :class:`StrideSummary` retaining all selectable contenders."""
     ties = (winner, *(peer for peer in peers if peer is not winner))
     tie_indices = tuple(partition_indices[tie.partition] for tie in ties)
     shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
@@ -358,7 +352,19 @@ def sia_stride_entries(
     from pyphi.formalism.base import FORMALISM_REGISTRY
 
     formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
-    if whole or not getattr(formalism, "has_state_pins", False) or not parts:
+    if not whole and not parts:
+        return [
+            CellOutput(
+                status="skipped",
+                summary=StrideSummary(
+                    stride=stride,
+                    partition_count=0,
+                    evaluated_count=0,
+                    scheme=scheme,
+                ),
+            )
+        ]
+    if whole or not getattr(formalism, "has_state_pins", False):
         sia = system.sia()
         if getattr(sia, "reasons", None):
             summary = StrideSummary(
@@ -590,8 +596,12 @@ def execute_task_in_memory(
     task_digest: str | None = None,
 ) -> tuple[CampaignTaskOutput, bool]:
     """Execute one deserialized task in memory and return ``(output, failed)``."""
-    wall, cpu = time.perf_counter(), time.process_time()
-    before = _cache_totals()
+    # Cache counters are process-wide and cannot be attributed to overlapping
+    # tasks in a thread pool. Report them only for the main execution thread.
+    threaded = threading.current_thread() is not threading.main_thread()
+    clock = time.thread_time if threaded else time.process_time
+    wall, cpu = time.perf_counter(), clock()
+    before = None if threaded else _cache_totals()
     if isinstance(task, SweepTask):
         formalisms: tuple[str | None, ...] = tuple(
             dict.fromkeys(cell[1] for cell in task.cells)
@@ -630,7 +640,9 @@ def execute_task_in_memory(
         else:
             entries = [err]
 
-    after = _cache_totals()
+    cache_delta: tuple[int | None, ...] = (None, None, None)
+    if before is not None:
+        cache_delta = tuple(a - b for a, b in zip(_cache_totals(), before, strict=True))
     output = CampaignTaskOutput(
         task_id=task.task_id,
         pyphi_version=importlib.metadata.version("pyphi"),
@@ -639,10 +651,10 @@ def execute_task_in_memory(
             "task_digest": task_digest,
             "config_digests": cfg_digests,
             "wall_s": time.perf_counter() - wall,
-            "cpu_s": time.process_time() - cpu,
-            "cache_hits": after[0] - before[0],
-            "cache_misses": after[1] - before[1],
-            "cache_evictions": after[2] - before[2],
+            "cpu_s": clock() - cpu,
+            "cache_hits": cache_delta[0],
+            "cache_misses": cache_delta[1],
+            "cache_evictions": cache_delta[2],
             **_spec_metrics(task),
         },
     )
@@ -673,7 +685,7 @@ def run_task(
     """
     task_path = Path(task_path)
     substrates_dir = Path(substrates_dir)
-    task = serialize.load(task_path)
+    task, task_hash = load_artifact(task_path)
 
     input_digests: dict[str, str] = {}
     substrates: dict[str | int, Any] = {}
@@ -682,9 +694,11 @@ def run_task(
     setup_error: str | None = None
 
     try:
+        if staged := os.environ.get("PYPHI_STAGED_INPUTS"):
+            verify_staged_inputs(task_path.parent.parent, staged)
         for label in sorted(_task_labels(task), key=str):
             sub_path = substrates_dir / substrate_filename(label)
-            input_digests[str(label)] = file_digest(sub_path)
+            substrates[label], input_digests[str(label)] = load_artifact(sub_path)
         if isinstance(task, MapTask) and task.has_shared:
             candidate_shared = (
                 Path(shared_path)
@@ -695,15 +709,13 @@ def run_task(
                     else task_path.parent.parent / SHARED_FILENAME
                 )
             )
-            input_digests["shared"] = file_digest(candidate_shared)
-            loaded_shared = serialize.load(candidate_shared)
+            loaded_shared, input_digests["shared"] = load_artifact(candidate_shared)
             shared = (
                 loaded_shared.kwargs
                 if isinstance(loaded_shared, MapSharedPayload)
                 else dict(loaded_shared)
             )
-        task_digest = execution_digest(task_path, input_digests)
-        substrates = _load_substrates(task, substrates_dir)
+        task_digest = combine_digests(task_hash, input_digests)
     except Exception:
         setup_error = _traceback.format_exc()
 
@@ -730,14 +742,13 @@ def run_task(
                 **_spec_metrics(task),
             },
         )
-        write_output(output, Path(outputs_dir))
+        checkpoint_output(output, Path(outputs_dir))
         return 1
 
-    output, failed = execute_task_in_memory(
+    output, _failed = execute_task_in_memory(
         task,
         substrates=substrates,
         shared=shared,
         task_digest=task_digest,
     )
-    write_output(output, Path(outputs_dir))
-    return 1 if failed else 0
+    return 0 if checkpoint_output(output, Path(outputs_dir)) else 1

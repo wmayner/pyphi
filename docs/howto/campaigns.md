@@ -17,6 +17,12 @@ clusters — and the exact same campaign directory can run on any backend:
   inputs once across an active Dask cluster and checkpoints outputs atomically
   on the coordinator without needing a shared filesystem.
 
+Campaign directories use manifest version 2. Finish older campaigns with
+the PyPhi revision that prepared them, including collection and any retries.
+To run the same analysis with this version, prepare it in a new directory.
+Editing the version field would leave out the recorded checksums for
+collection inputs.
+
 The lifecycle is **plan → write → execute (run / stage / submit) → monitor /
 sync → collect**:
 
@@ -105,6 +111,8 @@ my-campaign/
   outputs/            canonical task outputs (+ outputs/.locks/ and incoming/)
   logs/               scheduler logs (campaign.log, per-attempt stdout/stderr)
   remaining.txt       task_id, memory, input_files for batch schedulers
+  staged-inputs.json  checksums for code and data included in batch jobs
+  slurm-<digest>.txt  task list for one Slurm array
   run_task.sh         POSIX worker wrapper (HTCondor)
   pyphi.sub           generated HTCondor submit file (when staged for HTCondor)
   pyphi.sbatch        generated Slurm array script (when staged for Slurm)
@@ -138,14 +146,18 @@ camp = plan.write(
 )
 ```
 
-- `fn` must be an importable module-level callable (`module:qualname`); local
-  helper modules or packages can be shipped automatically with `code_files=...`
+- Define `fn` in an importable module. Functions defined in `__main__` or
+  a notebook cell cannot be imported by a fresh worker. Local helper modules
+  or packages can be shipped automatically with `code_files=...`
   on `HTCondorBackend` and `SlurmBackend` (PyPhi warns at stage time if a
   non-installed local module is referenced without `code_files`).
 - Items, `shared` keyword arguments, and return values support PyPhi objects,
   scalars (including `NaN`/`inf` and `bytes`), NumPy arrays, pandas DataFrames,
   and arbitrarily nested tuples, lists, and dicts.
-- `camp.collect()` returns a `list` aligned 1:1 with the original `items`.
+- `camp.collect()` returns a list aligned with the original `items`. With
+  `partial=True`, each item from a pending or failed task has the value
+  `pyphi.campaign.MISSING`. Use `value is MISSING` after importing it from
+  `pyphi.campaign`. A completed function can still return `None`.
 
 ## Execute locally, on Dask, on HTCondor, or on Slurm
 
@@ -168,6 +180,7 @@ camp.run(DaskBackend(client))
 # 3. HTCondor / CHTC:
 camp.stage(HTCondorBackend(
     container_image="pyphi.sif",
+    code_files=["my_analysis.py"],
     auto_memory_retry=True,
     extra_submit={"+LongJob": "true"},
 ))
@@ -183,6 +196,17 @@ camp.stage(SlurmBackend(
 # Then run `sbatch pyphi.sbatch`, or on the login node:
 # camp.submit(SlurmBackend(...))
 ```
+
+The first batch staging records checksums for `code_files` and `extra_files`
+in `staged-inputs.json`. Use the same files when staging again. Workers
+verify their copies before running. To change staged inputs, prepare a new
+directory so that retries and queued jobs share the original inputs.
+If a campaign will use staged code or data, stage it before the first run.
+
+Each Slurm submission reads an immutable `slurm-<digest>.txt` task list.
+Keep these files alongside `pyphi.sbatch` while any array is active. Calling
+`camp.sync()` updates `remaining.txt` for the next submission and leaves
+queued array indices unchanged.
 
 On HTCondor, `remaining.txt` carries three columns (`task_id, memory,
 input_files`), so each execute node transfers only the task file and the
@@ -216,6 +240,10 @@ cal = camp.calibrate()
 print(cal)
 next_budget = cal.units_for_runtime(3600)  # tuned to 1 hour on this hardware
 ```
+
+Local execution caps `workers` at the available CPU budget. Threaded tasks
+record their own thread CPU time. Their cache counters are unavailable
+because threads share process-wide caches.
 
 A task is **done** when its output file exists, loads, validates against the
 manifest's content and config digests, and every entry succeeded or was
@@ -368,6 +396,12 @@ Key properties of `Campaign.ces`:
 - **Solver-aware SIA planning**: DP, `UPPER_BOUND`, and IIT 3.0 system searches
   run as single whole-SIA tasks rather than forcing exponential partition
   strides; enumerated IIT 4.0 searches stride cleanly when over budget.
+- With `compute="distinctions"`, collection uses the intrinsic specification
+  without a partition search. A tied specification stays unresolved under
+  IIT 4.0. Under IIT 3.0, congruent distinctions are already resolved.
+  Set `congruent=False` for unfiltered distinctions.
+- A custom `workloads` mapping defines which mechanisms run. Omitting mechanisms
+  narrows the recorded scope. Entries outside the requested scope are rejected.
 - **Precomputed SIA or `resolution_state`**: pass `sia=` (single-cell) or
   `resolution_state=` (single specification, state-keyed mapping, cell-keyed
   mapping, or callable) at plan or collect time to skip SIA shards.
@@ -377,9 +411,10 @@ Key properties of `Campaign.ces`:
 - **Exact `ordering="bottleneck_first"`**: evaluates partitions severing the
   fewest connections first with index-bounded pruning, reducing evaluations on
   sparse substrates while remaining bit-identical to sequential evaluation.
-- **Compact $O(1)$ stride summaries**: partition strides serialize only
-  constant-size tie, margin, and runner-up metadata rather than $O(P)$ full
-  score lists.
+- Each stride stores two minimum scores for the margin. Output size also
+  depends on the retained ties, prefix contenders and runner-up candidates.
+  If every partition ties, the number of retained ties grows linearly with
+  the number of partitions.
 
 Collection merges shards with exact tie preservation and writes
 `scope_report.json`:

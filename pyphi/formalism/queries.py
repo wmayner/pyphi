@@ -524,42 +524,15 @@ def find_mice(
             **parallel_kwargs,
         )
 
-        # Parallel evaluation returns results in completion / cost-bin order;
-        # restore the canonical purview enumeration order so tie resolution
-        # selects the same winner as sequential evaluation.
-        order = {purview: index for index, purview in enumerate(purviews_list)}
-        mip_results = sorted(mip_results, key=lambda ria: order[ria.purview])
-
-        all_mice = [mice_class(result) for result in mip_results]
-        ties = tuple(resolve_ties.purviews(all_mice, default=no_purviews))
-        for tie in ties:
-            tie.set_purview_ties(ties)
-        winner = ties[0]
-        # The purview sweep is always exhaustive, so the margin is exact
-        # whenever a competing purview exists.
-        other_mice = [m for m in all_mice if m is not winner]
-        if other_mice:
-            # numerics: exact — reported margin, not a selection.
-            best_rival_phi = max(float(m.phi) for m in other_mice)
-            # numerics: exact — reported margin, not a selection.
-            winner.purview_margin = max(0.0, float(winner.phi) - best_rival_phi)
-    if config.infrastructure.validate_phi_bounds and winner.purview:
-        from pyphi.formalism.iit4 import bounds
-
-        bounds.check_phi_bound(
-            winner.phi,
-            lambda: bounds.distinction_phi_upper_bound(mechanism, winner.purview),
+        return finalize_mice(
+            direction,
+            mip_results,
+            purviews_list,
             system=cs,
-            label=f"MICE phi ({direction.name}, mechanism={mechanism}, "
-            f"purview={winner.purview})",
+            mechanism=mechanism,
+            default=no_purviews,
         )
-        bounds.check_phi_bound(
-            winner.phi,
-            lambda: bounds.partition_phi_upper_bound(winner.partition),
-            system=cs,
-            label=f"MICE MIP phi ({direction.name}, mechanism={mechanism}, "
-            f"purview={winner.purview})",
-        )
+    _validate_mice_bounds(winner, cs, direction, mechanism)
     return winner
 
 
@@ -724,11 +697,15 @@ def finalize_mice(
         best_rival = max(float(m.phi) for m in others)
         # numerics: exact — reported margin, not a selection.
         winner.purview_margin = max(0.0, float(winner.phi) - best_rival)
-    if (
-        system is not None
-        and config.infrastructure.validate_phi_bounds
-        and winner.purview
-    ):
+    if system is not None:
+        _validate_mice_bounds(winner, system, direction, mechanism)
+    return winner
+
+
+def _validate_mice_bounds(
+    winner: Any, system: System, direction: Direction, mechanism: tuple[int, ...] | None
+) -> None:
+    if config.infrastructure.validate_phi_bounds and winner.purview:
         from pyphi.formalism.iit4 import bounds
 
         mech = tuple(mechanism) if mechanism is not None else tuple(winner.mechanism)
@@ -746,7 +723,6 @@ def finalize_mice(
             label=f"MICE MIP phi ({direction.name}, mechanism={mech}, "
             f"purview={winner.purview})",
         )
-    return winner
 
 
 def evaluate_mechanism_partition_stride(

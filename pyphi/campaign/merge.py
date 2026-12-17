@@ -1,4 +1,4 @@
-"""Exact, tie-preserving O(1)-payload merges of campaign shard outputs.
+"""Exact, tie-preserving merges of campaign shard outputs.
 
 Each partition stride transmits a compact :class:`~pyphi.campaign.models.StrideSummary`
 carrying its deterministic stride bounds, earliest zero-φ ``stop_index``,
@@ -70,6 +70,8 @@ def _global_sweep(
         if summary.stop_index is not None:
             stops.append(summary.stop_index)
 
+        if summary.partition_count == 0 and winner is None:
+            continue
         ties = (
             winner,
             *(peer for peer in getattr(winner, tie_attr) if peer is not winner),
@@ -264,11 +266,22 @@ def merge_sia_strides(
 
     per_pair: dict[tuple[Any, Any], list[tuple[Any, StrideSummary]]] = {}
     unpaired: list[tuple[Any, StrideSummary]] = []
+    # Filtering may remove every partition from a stride. Its offset is
+    # still needed to prove coverage for every surviving state pair.
+    empty: list[tuple[Any, StrideSummary]] = []
     for sia, summary in entries:
-        if summary.pair_key is not None:
+        if sia is None and summary.partition_count == 0:
+            empty.append((sia, summary))
+        elif summary.pair_key is not None:
             per_pair.setdefault(summary.pair_key, []).append((sia, summary))
         else:
             unpaired.append((sia, summary))
+
+    if empty and len(empty) == len(entries):
+        _global_sweep(empty, "ties")
+        if system is None:
+            raise ValueError("an empty SIA search requires the system")
+        return system.sia()
 
     if not per_pair:
         if len(unpaired) == 1 and unpaired[0][1].stride == (0, 1):
@@ -278,7 +291,7 @@ def merge_sia_strides(
                 peers.insert(summary.winner_tie_index, sia)
                 sia.set_ties(peers)
             return sia
-        return _merge_sia_partition_candidates(unpaired)
+        return _merge_sia_partition_candidates(unpaired + empty)
 
     if unpaired:
         raise ValueError(
@@ -289,7 +302,7 @@ def merge_sia_strides(
     from pyphi.formalism.iit4 import merge_pair_minima
 
     merged_pairs = {
-        key: _merge_sia_partition_candidates(pair_entries)
+        key: _merge_sia_partition_candidates(pair_entries + empty)
         for key, pair_entries in per_pair.items()
     }
     return merge_pair_minima(system, merged_pairs)

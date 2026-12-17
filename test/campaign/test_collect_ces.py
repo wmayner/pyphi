@@ -84,7 +84,7 @@ def test_sharded_equals_unsharded(tmp_path, formalism, budget):
     assert result.provenance.wall_time >= 0.0
 
 
-def test_strided_enumerated_sia_equals_unsharded(tmp_path):
+def test_strided_enumerated_sia_equals_unsharded(tmp_path, monkeypatch):
     """Under an enumerated system partition scheme, SIA strides merge identically."""
     directory = tmp_path / "enum-camp"
     with config.override(
@@ -103,6 +103,11 @@ def test_strided_enumerated_sia_equals_unsharded(tmp_path):
     manifest = json.loads((directory / "manifest.json").read_text())
     assert manifest["sia_mode"] == "shards"
     assert sum(1 for t in manifest["tasks"] if t["kind"] == "sia_shard") > 1
+
+    def unexpected_full_search(*_args, **_kwargs):
+        pytest.fail("strided search should merge without a whole SIA")
+
+    monkeypatch.setattr(System, "sia", unexpected_full_search)
     _run_all(directory)
     result = collect_one(directory)
     assert float(result.sia.phi) == float(reference.sia.phi)

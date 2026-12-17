@@ -9,6 +9,7 @@ contract.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from typing import Any
 from typing import Literal
 
@@ -22,6 +23,7 @@ from pyphi.models.pandas import ToPandasMixin
 from pyphi.scope import CESScope
 
 __all__ = [
+    "MISSING",
     "AnyCampaignTask",
     "CESGroupRecord",
     "CESShardSpec",
@@ -122,7 +124,7 @@ type CESShardSpec = (
 type ShardSpec = CESShardSpec | SIAShardSpec
 
 
-# ---- O(1) stride summaries ----
+# ---- Stride summaries ----
 
 
 @dataclass(frozen=True)
@@ -137,12 +139,14 @@ class RunnerCandidate:
 
 @dataclass(frozen=True)
 class StrideSummary:
-    """Compact O(1) cross-stride merge metadata for one partition sweep.
+    """Cross-stride merge metadata for one partition sweep.
 
     Captures exact stride identity, local tie indices, selectable tie/prefix
     contenders, the two lowest normalized-φ scores (sufficient for exact
     cross-stride ``partition_margin``), optional earliest zero-φ ``stop_index``,
-    and bounded ``runner_candidates`` for exact SIA ``runner_up`` selection.
+    and ``runner_candidates`` for exact SIA ``runner_up`` selection. The score
+    pair has fixed size. Ties and prefix contenders can grow with the number
+    of partitions evaluated.
     """
 
     stride: tuple[int, int]
@@ -275,10 +279,17 @@ class CampaignTaskOutput:
     metrics: dict[str, Any] | None = None
 
 
+class MissingResult(Enum):
+    """Placeholder for an unavailable item in a partial map result."""
+
+    MISSING = "missing"
+
+
+MISSING = MissingResult.MISSING
+
 # ---- versioned manifest structs (msgspec) ----
 
-
-MANIFEST_VERSION = 1
+MANIFEST_VERSION = 2
 
 
 class TaskRecord(msgspec.Struct, frozen=True):
@@ -322,6 +333,8 @@ class CampaignManifest(msgspec.Struct, frozen=True):
     manifest_version: int = MANIFEST_VERSION
     substrate_labels: tuple[str | int, ...] = ()
     substrate_digests: dict[str, str] = msgspec.field(default_factory=dict)
+    has_resolution_states: bool = False
+    collection_digests: dict[str, str] = msgspec.field(default_factory=dict)
     # Sweep / CES cell metadata
     cells: tuple[
         tuple[str | int, str | None, tuple[int, ...], tuple[int, ...]], ...

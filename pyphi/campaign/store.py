@@ -14,8 +14,10 @@ import re
 import shutil
 import sys
 import tempfile
+import traceback
 from collections.abc import Iterable
 from collections.abc import Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import BinaryIO
 
@@ -26,9 +28,11 @@ from pyphi.campaign.integrity import format_memory
 from pyphi.campaign.integrity import is_successful_output
 from pyphi.campaign.integrity import parse_memory
 from pyphi.campaign.integrity import validate_output
+from pyphi.campaign.models import MANIFEST_VERSION
 from pyphi.campaign.models import CampaignManifest
 from pyphi.campaign.models import CampaignStatus
 from pyphi.campaign.models import CampaignTaskOutput
+from pyphi.campaign.models import CellOutput
 from pyphi.campaign.models import TaskRecord
 
 __all__ = [
@@ -85,12 +89,26 @@ def save_manifest(directory: Path, manifest: CampaignManifest) -> Path:
     return path
 
 
+class _ManifestHeader(msgspec.Struct):
+    # Decode the version before interpreting a potentially incompatible body.
+    manifest_version: int | None = None
+
+
 def load_manifest(directory: Path) -> CampaignManifest:
     """Load and validate ``directory / 'manifest.json'``."""
     path = Path(directory) / "manifest.json"
     if not path.is_file():
         raise FileNotFoundError(f"no campaign manifest found at {path}")
-    return msgspec.json.decode(path.read_bytes(), type=CampaignManifest)
+    data = path.read_bytes()
+    version = msgspec.json.decode(data, type=_ManifestHeader).manifest_version
+    if version != MANIFEST_VERSION:
+        raise ValueError(
+            f"Unsupported campaign manifest version {version!r} "
+            f"(expected {MANIFEST_VERSION}). "
+            "Finish this campaign with the PyPhi revision that created it or "
+            "prepare a new campaign in a fresh directory."
+        )
+    return msgspec.json.decode(data, type=CampaignManifest)
 
 
 def _lock_output(lock: BinaryIO) -> None:
@@ -160,6 +178,37 @@ def write_output(output: CampaignTaskOutput, outputs_dir: Path) -> Path:
         serialize.save(output, tmp)
         promote_output(tmp, output, outputs_dir)
     return outputs_dir / task_filename(output.task_id)
+
+
+def checkpoint_output(output: CampaignTaskOutput, outputs_dir: Path) -> bool:
+    """Write the result, recording unsupported return values as per-item errors."""
+    encoding_errors = (
+        TypeError,
+        ValueError,
+        OverflowError,
+        RecursionError,
+        NotImplementedError,
+    )
+    try:
+        write_output(output, outputs_dir)
+    except encoding_errors:
+        # Re-encode individually only on failure. Disk and promotion errors
+        # must propagate rather than masquerading as failed computations.
+        entries = []
+        for entry in output.entries:
+            try:
+                serialize.dumps(entry)
+            except encoding_errors:
+                entries.append(
+                    CellOutput(status="error", traceback=traceback.format_exc())
+                )
+            else:
+                entries.append(entry)
+        if not any(entry.status == "error" for entry in entries):
+            raise
+        write_output(replace(output, entries=tuple(entries)), outputs_dir)
+        return False
+    return is_successful_output(output)
 
 
 def _task_input_files(

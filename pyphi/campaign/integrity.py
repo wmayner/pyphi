@@ -7,6 +7,7 @@ read-only status inspection, transfer ingestion, and collection.
 from __future__ import annotations
 
 import dataclasses
+import gzip
 import hashlib
 import importlib
 import json
@@ -20,6 +21,7 @@ from typing import Any
 import msgspec
 import numpy as np
 
+from pyphi import serialize
 from pyphi.analysis import _check_compute
 from pyphi.campaign.models import CampaignManifest
 from pyphi.campaign.models import CampaignTaskOutput
@@ -38,6 +40,7 @@ __all__ = [
     "file_digest",
     "format_memory",
     "is_successful_output",
+    "load_artifact",
     "parse_memory",
     "resolve_callable_ref",
     "validate_callable_ref",
@@ -145,9 +148,54 @@ def file_digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def load_artifact(path: Path, *, expected: str | None = None) -> tuple[Any, str]:
+    """Hash and decode the same open file, even during an atomic replacement."""
+    fmt = serialize._infer_format(path, None)
+    with path.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        if expected is not None and digest != expected:
+            raise RuntimeError(f"input digest mismatch for {path.name}")
+        stream.seek(0)
+        if serialize._is_gzip_path(path):
+            with gzip.open(stream, "rb") as data:
+                return serialize.load(data, format=fmt), digest
+        return serialize.load(stream, format=fmt), digest
+
+
+STAGED_INPUTS = "staged-inputs.json"
+
+
+def staged_digest(path: Path) -> str:
+    """Hash a staged file or directory, ignoring generated Python bytecode."""
+    if not path.is_dir():
+        return file_digest(path)
+    return _digest(
+        {
+            child.name: staged_digest(child)
+            for child in sorted(path.iterdir())
+            if child.name != "__pycache__" and child.suffix != ".pyc"
+        }
+    )
+
+
+def verify_staged_inputs(directory: Path, expected: str) -> None:
+    """Check the batch submission's staged files before importing a callable."""
+    path = directory / STAGED_INPUTS
+    if file_digest(path) != expected:
+        raise RuntimeError("staged input manifest digest mismatch")
+    for name, digest in json.loads(path.read_text(encoding="utf-8")).items():
+        if staged_digest(directory / name) != digest:
+            raise RuntimeError(f"staged input digest mismatch for {name}")
+
+
 def execution_digest(task_path: Path, input_digests: Mapping[str, str]) -> str:
     """Hash a task file together with the digests of all input artifacts it reads."""
-    return _digest([file_digest(task_path), dict(input_digests)])
+    return combine_digests(file_digest(task_path), input_digests)
+
+
+def combine_digests(task_hash: str, input_digests: Mapping[str, str]) -> str:
+    """Bind a task's content hash to its named dependencies."""
+    return _digest([task_hash, dict(input_digests)])
 
 
 def resolve_callable_ref(ref: str) -> Any:
@@ -169,7 +217,7 @@ def validate_callable_ref(fn: Any, *, role: str = "callable") -> str:
         raise TypeError(f"{role} must be callable; got {type(fn).__name__}")
     module_name = getattr(fn, "__module__", None)
     qualname = getattr(fn, "__qualname__", None)
-    if not module_name or not qualname:
+    if not module_name or module_name in ("__main__", "__mp_main__") or not qualname:
         raise ValueError(
             f"{role} {fn!r} has no importable module/qualname; "
             "campaign callables must be module-level functions"

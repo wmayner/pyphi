@@ -7,6 +7,7 @@ Apptainer/Singularity container image.
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 import stat
 import subprocess
@@ -19,10 +20,13 @@ from typing import TYPE_CHECKING
 
 from pyphi.campaign.backends.base import stage_extra_files
 from pyphi.campaign.backends.base import warn_unshipped_callables
+from pyphi.campaign.integrity import STAGED_INPUTS
+from pyphi.campaign.integrity import file_digest
 from pyphi.campaign.integrity import format_memory
 from pyphi.campaign.integrity import parse_memory
 from pyphi.campaign.store import atomic_write_text
-from pyphi.campaign.store import write_remaining
+from pyphi.campaign.store import read_remaining_memory
+from pyphi.campaign.store import remaining_lines
 from pyphi.parallel._resources import BLAS_ENV
 
 if TYPE_CHECKING:
@@ -117,7 +121,15 @@ class SlurmBackend:
         warn_unshipped_callables(manifest, self.code_files)
 
         remaining_ids = sorted(set(st.pending) | set(st.failed))
-        remaining_path = write_remaining(directory, manifest, remaining_ids)
+        remaining_path = directory / "remaining.txt"
+        content = remaining_lines(
+            manifest, remaining_ids, edited_memory=read_remaining_memory(remaining_path)
+        )
+        # sbatch copies the script, but array elements read their row only
+        # when they start. Sync and later submissions must not renumber it.
+        snapshot = f"slurm-{hashlib.sha256(content.encode()).hexdigest()}.txt"
+        atomic_write_text(directory / snapshot, content)
+        atomic_write_text(remaining_path, content)
 
         if self.memory is not None:
             mem_str = self.memory
@@ -158,7 +170,7 @@ class SlurmBackend:
             [
                 "",
                 "set -euo pipefail",
-                'LINE=$(sed -n "${SLURM_ARRAY_TASK_ID}p" remaining.txt)',
+                f'LINE=$(sed -n "${{SLURM_ARRAY_TASK_ID}}p" {snapshot})',
                 'if [ -z "$LINE" ]; then',
                 (
                     '    echo "No task found for '
@@ -175,6 +187,10 @@ class SlurmBackend:
         )
         for key, value in BLAS_ENV.items():
             lines.append(f"export {key}={value}")
+        if code_relpaths or _extra_relpaths:
+            lines.append(
+                f"export PYPHI_STAGED_INPUTS={file_digest(directory / STAGED_INPUTS)}"
+            )
         if code_relpaths:
             lines.append('export PYTHONPATH="code${PYTHONPATH:+:$PYTHONPATH}"')
 
@@ -210,10 +226,9 @@ class SlurmBackend:
     def submit(self, campaign: Campaign) -> str:
         """Stage Slurm files and submit ``pyphi.sbatch`` via ``sbatch``."""
         self.stage(campaign)
-        remaining_text = (campaign.directory / "remaining.txt").read_text(
+        if "#SBATCH --array=" not in (campaign.directory / "pyphi.sbatch").read_text(
             encoding="utf-8"
-        )
-        if not remaining_text.strip():
+        ):
             return "No remaining tasks to submit."
         executable = shutil.which("sbatch")
         if executable is None:

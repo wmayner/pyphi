@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING
 from pyphi.campaign.backends.base import format_env_pairs
 from pyphi.campaign.backends.base import stage_extra_files
 from pyphi.campaign.backends.base import warn_unshipped_callables
+from pyphi.campaign.integrity import STAGED_INPUTS
+from pyphi.campaign.integrity import file_digest
 from pyphi.campaign.integrity import format_memory
 from pyphi.campaign.integrity import parse_memory
 from pyphi.campaign.store import atomic_write_text
@@ -166,7 +168,7 @@ class HTCondorBackend:
 
         static_inputs = [*code_relpaths, *extra_relpaths]
         transfer_inputs = (
-            ", ".join([*static_inputs, "$(input_files)"])
+            ", ".join([*static_inputs, "$(input_files)", STAGED_INPUTS])
             if static_inputs
             else "$(input_files)"
         )
@@ -176,6 +178,11 @@ class HTCondorBackend:
                 "PYPHI_SHARD_MEMORY": "$(memory)",
                 "PYPHI_WELCOME_OFF": "1",
                 **BLAS_ENV,
+                **(
+                    {"PYPHI_STAGED_INPUTS": file_digest(directory / STAGED_INPUTS)}
+                    if static_inputs
+                    else {}
+                ),
             }
         )
 

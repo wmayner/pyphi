@@ -24,14 +24,15 @@ import pandas as pd
 
 from pyphi import serialize
 from pyphi.campaign.integrity import active_config_digest
+from pyphi.campaign.integrity import combine_digests
 from pyphi.campaign.integrity import compute_arg
-from pyphi.campaign.integrity import execution_digest
 from pyphi.campaign.integrity import execution_overrides
-from pyphi.campaign.integrity import file_digest
+from pyphi.campaign.integrity import load_artifact
 from pyphi.campaign.merge import build_distinction
 from pyphi.campaign.merge import merge_purview_rias
 from pyphi.campaign.merge import merge_sia_strides
 from pyphi.campaign.merge import merge_stride_rias
+from pyphi.campaign.models import MISSING
 from pyphi.campaign.models import CalibrationResult
 from pyphi.campaign.models import CampaignManifest
 from pyphi.campaign.models import CampaignStatus
@@ -47,6 +48,7 @@ from pyphi.campaign.models import TaskRecord
 from pyphi.campaign.plan import normalize_resolution_states
 from pyphi.campaign.store import atomic_write_text
 from pyphi.campaign.store import load_manifest
+from pyphi.campaign.store import substrate_filename
 from pyphi.campaign.store import sync_directory
 from pyphi.campaign.store import task_filename
 from pyphi.conf import config
@@ -107,9 +109,10 @@ def _load_verified_task(
     if record.kind in ("ces_shard", "sia_shard"):
         label = str(manifest.cells[record.cell_indices[0]][0])
         input_digests[label] = manifest.substrate_digests[label]
-    if execution_digest(task_path, input_digests) != record.digest:
+    task, task_hash = load_artifact(task_path)
+    if combine_digests(task_hash, input_digests) != record.digest:
         raise RuntimeError(f"task file digest mismatch for task {record.task_id}")
-    return serialize.load(task_path)
+    return task
 
 
 def _check_entry_schemes(
@@ -129,6 +132,29 @@ def _check_entry_schemes(
                 )
 
 
+def _intrinsic_specification(system: Any) -> Any:
+    from pyphi.formalism.iit4 import system_intrinsic_specification
+    from pyphi.measures.distribution import resolve_mechanism_measure
+
+    n = len(system.node_indices)
+    if n > _RESOLUTION_STATE_WARN_UNITS:
+        warnings.warn(
+            f"no resolution_state was given, so collect will compute "
+            f"system_intrinsic_specification over {n} units; its cost "
+            f"grows ~4^n (hours beyond ~{_RESOLUTION_STATE_WARN_UNITS} "
+            f"units) and may dwarf the collected computation. Pass "
+            f"resolution_state (or a precomputed sia) to skip this.",
+            PyPhiWarning,
+            stacklevel=3,
+        )
+    return system_intrinsic_specification(
+        system,
+        specification_measure=resolve_mechanism_measure(
+            config.formalism.iit.specification_measure
+        ),
+    )
+
+
 def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any) -> Any:
     """Assemble a structure whose congruence state comes without any φₛ."""
     if config.formalism.iit.version == "IIT_3_0":
@@ -138,29 +164,11 @@ def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any)
         return iit3_ces(system, sia=_null_sia(system), distinctions=distinctions)
 
     from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
-    from pyphi.formalism.iit4 import system_intrinsic_specification
-    from pyphi.measures.distribution import resolve_mechanism_measure
     from pyphi.models.ces import CauseEffectStructure
     from pyphi.relations import relations as compute_relations
 
     if resolution_state is None:
-        n = len(system.node_indices)
-        if n > _RESOLUTION_STATE_WARN_UNITS:
-            warnings.warn(
-                f"no resolution_state was given, so collect will compute "
-                f"system_intrinsic_specification over {n} units; its cost "
-                f"grows ~4^n (hours beyond ~{_RESOLUTION_STATE_WARN_UNITS} "
-                f"units) and may dwarf the collected computation. Pass "
-                f"resolution_state (or a precomputed sia) to skip this.",
-                PyPhiWarning,
-                stacklevel=2,
-            )
-        resolution_state = system_intrinsic_specification(
-            system,
-            specification_measure=resolve_mechanism_measure(
-                config.formalism.iit.specification_measure
-            ),
-        )
+        resolution_state = _intrinsic_specification(system)
     resolved = distinctions.resolve_congruence(resolution_state)
     return CauseEffectStructure(
         sia=NullSystemIrreducibilityAnalysis(
@@ -313,6 +321,17 @@ def _collect_cell_shard_entries(
     )
 
 
+def _load_collection_input(
+    directory: Path, manifest: CampaignManifest, name: str
+) -> Any:
+    path = directory / name
+    expected = manifest.collection_digests.get(name)
+    if expected is None:
+        raise RuntimeError(f"missing collection input digest for {name}")
+    value, _ = load_artifact(path, expected=expected)
+    return value
+
+
 def _merge_cell(
     directory: Path,
     manifest: CampaignManifest,
@@ -397,9 +416,9 @@ def _merge_cell(
         effective_sia_mode = manifest.sia_mode or "none"
 
     sia = sia_override
-    saved_sia = directory / "sia.json.gz"
-    if sia is None and resolution_state_override is None and saved_sia.exists():
-        sia = serialize.load(saved_sia)
+    if sia is None and effective_sia_mode == "precomputed":
+        sia = _load_collection_input(directory, manifest, "sia.json.gz")
+    system._check_precomputed(sia=sia)
 
     resolution_state = resolution_state_override
     if sia is None and effective_sia_mode in ("shards", "whole"):
@@ -421,13 +440,21 @@ def _merge_cell(
     )
 
     if manifest.ces_compute == "distinctions":
-        if not manifest.congruent or config.formalism.iit.version == "IIT_3_0":
+        from pyphi.formalism.iit4 import resolve_intrinsic_congruence
+        from pyphi.models.distinctions import ResolvedDistinctions
+
+        if not manifest.congruent:
             result: Any = distinctions
-        elif sia is not None:
+        elif config.formalism.iit.version == "IIT_3_0":
+            result = ResolvedDistinctions(distinctions, scope=effective_scope)
+        elif resolution_state is not None:
+            result = distinctions.resolve_congruence(resolution_state)
+        elif sia is not None and sia.system_state is not None:
             result = distinctions.resolve_congruence(sia.system_state)
         else:
-            assembled = _assemble_without_sia(system, distinctions, resolution_state)
-            result = assembled.distinctions
+            result = resolve_intrinsic_congruence(
+                distinctions, _intrinsic_specification(system)
+            )
     elif sia is not None:
         result = system.ces(sia=sia, distinctions=distinctions)
         if not effective_scope.is_unconstrained:
@@ -503,7 +530,10 @@ def _collect_sweep(
             keys.append(cell)
             raw.append(result)
 
-    rows = [_extract_row(result, compute) for result in raw]
+    rows = []
+    for cell, result in zip(keys, raw, strict=True):
+        with config.override(**execution_overrides(manifest.config_overrides, cell[1])):
+            rows.append(_extract_row(result, compute))
     df = _build_df(_label_formalism(keys, manifest), rows)
     return SweepResult(df=df, results=raw, skipped=_label_formalism(skipped, manifest))
 
@@ -526,7 +556,7 @@ def _collect_map(
         for item_index, entry in zip(record.item_indices, output.entries, strict=True):
             by_index[item_index] = entry.result
 
-    return [by_index[idx] for idx in sorted(by_index)]
+    return [by_index.get(idx, MISSING) for idx in range(manifest.n_items)]
 
 
 def _collect_ces(
@@ -543,16 +573,27 @@ def _collect_ces(
     cells = _manifest_cells(manifest)
     if len(cells) > 1 and sia_override is not None:
         raise ValueError("sia applies only to single-cell campaigns")
-    resolution_states = normalize_resolution_states(resolution_state_override, cells)
-    if resolution_states is None and sia_override is None:
-        loaded = {
-            _cell_key(cell): serialize.load(path)
+    if resolution_state_override is not None and sia_override is not None:
+        raise ValueError("pass either sia or resolution_state, not both")
+    if not manifest.congruent and (
+        resolution_state_override is not None or sia_override is not None
+    ):
+        raise ValueError(
+            "sia and resolution_state cannot be combined with congruent=False"
+        )
+    with config.override(**execution_overrides(manifest.config_overrides, None)):
+        resolution_states = normalize_resolution_states(resolution_state_override, cells)
+    if (
+        resolution_states is None
+        and sia_override is None
+        and manifest.has_resolution_states
+    ):
+        resolution_states = {
+            _cell_key(cell): _load_collection_input(
+                directory, manifest, f"resolution_state-{cell_index:04d}.json.gz"
+            )
             for cell_index, cell in enumerate(cells)
-            if (
-                path := directory / f"resolution_state-{cell_index:04d}.json.gz"
-            ).exists()
         }
-        resolution_states = loaded or None
 
     # Ignore superseded SIA shards when caller provides an explicit SIA or
     # resolution_state override.
@@ -573,13 +614,11 @@ def _collect_ces(
             records_by_cell.setdefault(cell_idx, []).append(record)
 
     substrates: dict[str, Any] = {}
-    for path in (directory / "substrates").glob("substrate-*.msgpack.gz"):
-        label = path.name.removeprefix("substrate-").removesuffix(".msgpack.gz")
-        expected_digest = manifest.substrate_digests.get(label)
-        if expected_digest is not None and file_digest(path) != expected_digest:
-            raise RuntimeError(f"substrate digest mismatch for {label}")
-        substrates[label] = serialize.load(path)
-    user_scope = serialize.load(directory / "scope.json.gz")
+    for name, digest in manifest.substrate_digests.items():
+        path = directory / "substrates" / substrate_filename(name)
+        substrates[name], _ = load_artifact(path, expected=digest)
+    user_scope = _load_collection_input(directory, manifest, "scope.json.gz")
+    rows = []
 
     results: list[Any] = []
     reports: list[tuple[tuple[Any, ...], ScopeReport]] = []
@@ -614,6 +653,7 @@ def _collect_ces(
                     else None
                 ),
             )
+            rows.append(_extract_row(structure, manifest.ces_compute))
         results.append(structure)
         reports.append((cell, report))
         with_provenance = getattr(structure, "with_provenance", None)
@@ -641,8 +681,6 @@ def _collect_ces(
         json.dumps(report_payload, indent=2) + "\n",
     )
 
-    row_compute = manifest.ces_compute
-    rows = [_extract_row(r, row_compute) for r in results]
     labeled_cells = _label_formalism(cells, manifest)
     df = _build_df(labeled_cells, rows)
     skipped = _label_formalism(
@@ -663,10 +701,20 @@ def collect(
     Returns :class:`~pyphi.sweeps.SweepResult` for ``sweep`` and ``ces``
     campaigns, and ``list[Any]`` (in original item order) for ``map``
     campaigns. Use :func:`collect_one` to unwrap a single-cell / single-item
-    result directly.
+    result directly. For a partial map, unavailable items are marked with
+    :data:`pyphi.campaign.MISSING` so that valid ``None`` values remain distinct.
     """
     directory = Path(directory)
-    manifest = load_manifest(directory)
+    return _collect(directory, load_manifest(directory), partial, sia, resolution_state)
+
+
+def _collect(
+    directory: Path,
+    manifest: CampaignManifest,
+    partial: bool,
+    sia: Any,
+    resolution_state: Any,
+) -> SweepResult | list[Any]:
     if manifest.kind != "ces" and (sia is not None or resolution_state is not None):
         raise ValueError("sia/resolution_state apply only to CES campaigns")
     synced = sync_directory(directory, manifest=manifest, return_outputs=True)
@@ -695,12 +743,11 @@ def collect_one(
     resolution_state: Any = None,
 ) -> Any:
     """Collect a single-cell / single-item campaign and unwrap its sole result."""
-    collected = collect(
-        directory,
-        partial=partial,
-        sia=sia,
-        resolution_state=resolution_state,
-    )
+    manifest = load_manifest(Path(directory))
+    size = manifest.n_items if manifest.kind == "map" else len(manifest.cells)
+    if size != 1:
+        raise ValueError(f"collect_one requires exactly 1 planned result; got {size}")
+    collected = _collect(Path(directory), manifest, partial, sia, resolution_state)
     items = collected.results if isinstance(collected, SweepResult) else collected
     if len(items) != 1:
         raise ValueError(
