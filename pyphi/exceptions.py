@@ -3,6 +3,22 @@
 """PyPhi exceptions."""
 
 
+def _restore_unreachable_error[E: BaseException](
+    cls: type[E],
+    args: tuple[object, ...],
+) -> E:
+    """Build ``cls`` with ``args`` without running its ``__init__``.
+
+    Unreachable-state constructors format a message from the state they are
+    given. ``pickle`` and :func:`copy.deepcopy` must keep the message already
+    stored on the instance, so reconstruction installs ``args`` through
+    :class:`BaseException` and then restores attributes separately.
+    """
+    restored = cls.__new__(cls)
+    BaseException.__init__(restored, *args)
+    return restored
+
+
 class MissingOptionalDependenciesError(ModuleNotFoundError):
     """The user needs to install extra dependencies."""
 
@@ -15,10 +31,36 @@ class StateUnreachableError(ValueError):
     """Base class for state unreachability errors."""
 
     def __init__(self, state: tuple[int, ...], message: str | None = None) -> None:
+        """Record a state the dynamics cannot reach.
+
+        Parameters
+        ----------
+        state : tuple[int, ...]
+            The unreachable state.
+        message : str or None
+            Text stored on the exception. The default names ``state``.
+        """
         self.state = state
         if message is None:
             message = f"The state {state} cannot be reached."
         super().__init__(message)
+
+    def __reduce__(self) -> tuple[object, ...]:
+        """Return a reducer that keeps the stored message and attributes.
+
+        :class:`BaseException` rebuilds an exception with
+        ``type(self)(*self.args)``. These constructors read their first
+        positional argument as a state, so that call rewrites the message
+        or, for :class:`TransitionUnreachableError`, raises ``TypeError``
+        and can break a :class:`concurrent.futures.ProcessPoolExecutor`.
+        Subclasses inherit this reducer. Attributes assigned in ``__init__``
+        are restored from the instance dictionary after ``args`` is set.
+        """
+        return (
+            _restore_unreachable_error,
+            (type(self), self.args),
+            dict(self.__dict__),
+        )
 
 
 class StateUnreachableForwardsError(StateUnreachableError):
@@ -28,13 +70,24 @@ class StateUnreachableForwardsError(StateUnreachableError):
     meaning no previous state can transition to the current state.
     """
 
-    def __init__(self, state: tuple[int, ...]) -> None:
-        message = (
-            f"The state {state} cannot be reached from any previous state "
-            "(forward TPM check). IIT evaluates a system that arrived at its "
-            "state through its own cause-effect power, so a state with no "
-            "possible predecessor has no defined analysis."
-        )
+    def __init__(self, state: tuple[int, ...], message: str | None = None) -> None:
+        """Record a state with no possible predecessor.
+
+        Parameters
+        ----------
+        state : tuple[int, ...]
+            The state that no previous state can produce.
+        message : str or None
+            Text stored on the exception. The default describes the forward
+            TPM check.
+        """
+        if message is None:
+            message = (
+                f"The state {state} cannot be reached from any previous state "
+                "(forward TPM check). IIT evaluates a system that arrived at its "
+                "state through its own cause-effect power, so a state with no "
+                "possible predecessor has no defined analysis."
+            )
         super().__init__(state, message)
 
 
@@ -45,10 +98,22 @@ class StateUnreachableBackwardsError(StateUnreachableError):
     computation is zero, indicating the state is unreachable in the reverse direction.
     """
 
-    def __init__(self, state: tuple[int, ...]) -> None:
-        message = (
-            f"The state {state} has zero probability when computing the backward TPM."
-        )
+    def __init__(self, state: tuple[int, ...], message: str | None = None) -> None:
+        """Record a state with zero backward probability.
+
+        Parameters
+        ----------
+        state : tuple[int, ...]
+            The state whose backward normalization is zero.
+        message : str or None
+            Text stored on the exception. The default describes the backward
+            TPM check.
+        """
+        if message is None:
+            message = (
+                f"The state {state} has zero probability when computing the "
+                "backward TPM."
+            )
         super().__init__(state, message)
 
 
@@ -66,6 +131,17 @@ class TransitionUnreachableError(StateUnreachableError):
         after_state: tuple[int, ...],
         message: str | None = None,
     ) -> None:
+        """Record a transition the substrate assigns probability zero.
+
+        Parameters
+        ----------
+        before_state : tuple[int, ...]
+            The state before the transition.
+        after_state : tuple[int, ...]
+            The state after the transition. Also stored as ``state``.
+        message : str or None
+            Text stored on the exception. The default names both states.
+        """
         self.before_state = before_state
         self.after_state = after_state
         if message is None:
