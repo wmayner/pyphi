@@ -50,6 +50,14 @@ def test_count_calls_releases_profiler_after_failure():
     assert counts["test_perf_counters:_helper"] == 5
 
 
+def test_call_counts_are_independent_of_live_analyses():
+    with config.override(**presets.iit4_2023, parallel=False):
+        system = examples.basic_system()
+        system.ces()
+        key = "basic_iit4_2023::phi_structure"
+        assert pinned_counts(key) == _PINS[key]
+
+
 @pytest.mark.parametrize("key", sorted(GATE_SUBSET))
 def test_call_counts_pinned(key: str) -> None:
     counts = pinned_counts(key)

@@ -23,7 +23,9 @@ from typing import Any
 from pyphi import numerics
 from pyphi.conf import fallback
 from pyphi.conf import presets
+from pyphi.conf._analysis import analysis_context
 from pyphi.conf.formalism import IITConfig
+from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.display import FULL
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -36,6 +38,7 @@ from pyphi.models.diff import Change
 from pyphi.models.diff import ResultDiff
 from pyphi.models.explanation import Explanation
 from pyphi.provenance import _recorded_formalism
+from pyphi.provenance import _recorded_precision
 from pyphi.relations import NullRelations
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
@@ -75,6 +78,11 @@ class Analysis(Displayable, Serializable):
     def phi(self) -> float:
         """float: φₛ, the system integrated information."""
         return float(self.sia.phi)
+
+    @property
+    def config(self) -> ConfigSnapshot | None:
+        """Settings of this analysis, or None for a file without a snapshot."""
+        return self.sia.config or self.ces.config
 
     @property
     def formalism(self) -> str:
@@ -119,21 +127,31 @@ class Analysis(Displayable, Serializable):
     def diff(self, other: Analysis) -> ResultDiff:
         """Compare system integration and structural changes from this result to another.
 
-        ``delta_phi`` is the system-level difference. Under IIT 4.0 the
-        ``big_phi`` change records both structure Φ values.
+        ``delta_phi`` is the system-level difference. Under IIT 4.0,
+        ``delta_big_phi`` is the difference in structure Φ and the
+        ``big_phi`` change records both structure Φ values. Structural
+        changes use the finer of the two recorded precisions when both
+        are known.
         """
         if not isinstance(other, Analysis):
             raise TypeError(f"expected another Analysis, got {type(other).__name__}")
         system = self.sia.diff(other.sia)
-        changes = self.ces.diff(other.ces).changes
+        structure = self.ces.diff(other.ces)
+        changes = structure.changes
         subject = system.subject
-        if self.formalism != "IIT_3_0" and other.formalism != "IIT_3_0":
+        if structure.delta_big_phi is not None:
             changes = (Change("big_phi", "Φ", self.big_phi, other.big_phi), *changes)
-            subject += f", ΔΦ = {format_value(other.big_phi - self.big_phi)}"
+            subject += f", ΔΦ = {format_value(structure.delta_big_phi)}"
         note = system.substrate_note
         if self.system.substrate != other.system.substrate:
             note = "Different substrates; changes are compared by unit index."
-        return replace(system, subject=subject, changes=changes, substrate_note=note)
+        return replace(
+            system,
+            subject=subject,
+            changes=changes,
+            delta_big_phi=structure.delta_big_phi,
+            substrate_note=note,
+        )
 
     def plot(self, **kwargs: Any) -> Any:
         """Plot the cause-effect structure with :func:`pyphi.visualize.plot_ces`."""
@@ -199,12 +217,13 @@ class Analysis(Displayable, Serializable):
             # An irreducible system whose φₛ is zero only because it has no
             # intrinsic information: say so, since nothing else on the card does.
             sides = dict(getattr(findings.get("binding_direction"), "detail", ()))
+            precision = _recorded_precision(self)
             if (
                 binding is not None
                 and binding.value == "differentiation"
-                and numerics.is_zero(ii)
+                and numerics.is_zero(ii, precision=precision)
                 and sides
-                and numerics.is_positive(min(sides.values()))
+                and numerics.is_positive(min(sides.values()), precision=precision)
             ):
                 rows.append(
                     Row(f"Why {self._phi_label} = 0", "no repertoire of alternatives")
@@ -260,16 +279,26 @@ def _structure_record(sia: Any, ces: CauseEffectStructure) -> dict[str, Any]:
 _COMPUTE_NAMES = ("sia", "ces", "distinctions", "full")
 
 
-def _normalize_compute(compute: Any) -> Any:
-    """Validate ``compute`` and normalize ``"full"`` to ``None``."""
+def _normalize_compute(
+    compute: Any, *, scope: Any = None, congruent: bool = True
+) -> Any:
+    """Validate the requested computation once, before iterating systems."""
     _check_compute(compute)
-    return None if compute == "full" else compute
+    if isinstance(compute, str) and compute == "full":
+        compute = None
+    _validate_scope(scope, compute)
+    _validate_congruent(congruent, compute)
+    return compute
 
 
 def _check_compute(compute: Any) -> None:
     """Raise ``ValueError`` unless ``compute`` is in the shared vocabulary:
     ``None``, a name in ``_COMPUTE_NAMES``, or a callable."""
-    if compute is None or callable(compute) or compute in _COMPUTE_NAMES:
+    if (
+        compute is None
+        or callable(compute)
+        or (isinstance(compute, str) and compute in _COMPUTE_NAMES)
+    ):
         return
     raise ValueError(
         f"unknown compute: {compute!r}; expected 'sia', 'ces', 'distinctions', "
@@ -307,8 +336,7 @@ def _run_compute(
     scope: Any = None,
     congruent: bool = True,
 ) -> Any:
-    """Compute what ``compute`` selects for ``system``; see :func:`analyze`."""
-    compute = _normalize_compute(compute)
+    """Run a validated, normalized selection for one system."""
     if callable(compute):
         return compute(system)
     if compute == "sia":
@@ -425,13 +453,7 @@ def analyze(
     TypeError
         If ``scope`` is neither ``None`` nor a :class:`~pyphi.scope.CESScope`.
     """
-    from pyphi.conf import config
-    from pyphi.conf._helpers import parallel_overrides
-
-    formalism = presets.canonical(formalism)
-    compute = _normalize_compute(compute)
-    _validate_scope(scope, compute)
-    congruent = _validate_congruent(congruent, compute)
+    compute = _normalize_compute(compute, scope=scope, congruent=congruent)
 
     bounds: Any = None
     if grains is not None and grains is not False:
@@ -461,24 +483,26 @@ def analyze(
                 f"grains must be True, False, or a SearchBounds instance; got {grains!r}"
             )
 
-    from pyphi.conf._helpers import check_progress_flag
-
-    progress = check_progress_flag(progress)
-    progress_override = {} if progress is None else {"progress_bars": progress}
-    with presets.use(formalism), config.override(**progress_override):
+    # Grain search owns its parallel levels. Isolate assignments even when
+    # a caller supplies a custom compute function and no other options.
+    with analysis_context(
+        formalism,
+        parallel=parallel if bounds is None else None,
+        progress=progress,
+        isolate=True,
+    ):
         if bounds is not None:
             from pyphi.macro.search import complexes as grain_complexes
 
             return grain_complexes(
                 substrate, state, bounds=bounds, parallel=parallel, progress=progress
             )
-        with config.override(**parallel_overrides(parallel)):
-            return _run_compute(
-                System(substrate, state, subset=subset),
-                compute,
-                scope=scope,
-                congruent=congruent,
-            )
+        return _run_compute(
+            System(substrate, state, subset=subset),
+            compute,
+            scope=scope,
+            congruent=congruent,
+        )
 
 
 @dataclass(frozen=True, eq=False, repr=False)
@@ -612,9 +636,7 @@ def analyze_trajectory(
     from pyphi.sweeps import _run_cells_sequential
     from pyphi.sweeps import _Skipped
 
-    compute = _normalize_compute(compute)
-    _validate_scope(scope, compute)
-    congruent = _validate_congruent(congruent, compute)
+    compute = _normalize_compute(compute, scope=scope, congruent=congruent)
     on_unreachable_mode = check_on_unreachable(on_unreachable)
     progress = check_progress_flag(progress)
     parallel = check_parallel_flag(parallel)

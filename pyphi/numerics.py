@@ -16,8 +16,9 @@ comparison semantics; tolerance applies where a comparison decides an
 outcome. Selection among competing φ-objects goes through
 :mod:`pyphi.resolve_ties`, which clusters candidates with :func:`eq`.
 
-The tolerance is ``10**-precision`` with ``precision`` read from
-``config.numerics.precision`` at call time (default 13).
+The tolerance is ``10**-precision``. Comparisons use
+``config.numerics.precision`` at call time (default 13) unless a result
+supplies the precision recorded when it was computed.
 """
 
 import math
@@ -27,13 +28,15 @@ import numpy as np
 from .conf import config
 
 
-def _epsilon() -> float:
-    return 10 ** (-int(config.numerics.precision))
+def _epsilon(precision: int | None = None) -> float:
+    if precision is None:
+        precision = config.numerics.precision
+    return 10 ** (-int(precision))
 
 
-def eq(x: float, y: float) -> bool:
-    """Return whether two values are equal up to ``config.numerics.precision``."""
-    epsilon = _epsilon()
+def eq(x: float, y: float, *, precision: int | None = None) -> bool:
+    """Return whether two values are equal at the given or configured precision."""
+    epsilon = _epsilon(precision)
     return math.isclose(x, y, rel_tol=epsilon, abs_tol=epsilon)
 
 
@@ -46,22 +49,21 @@ def lt(x: float, y: float) -> bool:
     return not eq(x, y) and bool(x < y)
 
 
-def le(x: float, y: float) -> bool:
-    """Return whether ``x`` is less than ``y`` or equal to it up to
-    ``config.numerics.precision``."""
+def le(x: float, y: float, *, precision: int | None = None) -> bool:
+    """Return whether ``x`` is at most ``y`` at the given or configured precision."""
     # Need ``bool`` to cast from numpy to native Boolean
-    return eq(x, y) or bool(x < y)
+    return eq(x, y, precision=precision) or bool(x < y)
 
 
-def is_zero(x: float) -> bool:
-    """Return whether ``x`` is zero up to ``config.numerics.precision``."""
-    return eq(x, 0.0)
+def is_zero(x: float, *, precision: int | None = None) -> bool:
+    """Return whether ``x`` is zero at the given or configured precision."""
+    return eq(x, 0.0, precision=precision)
 
 
-def is_positive(x: float) -> bool:
-    """Return whether ``x`` is positive up to ``config.numerics.precision``."""
+def is_positive(x: float, *, precision: int | None = None) -> bool:
+    """Return whether ``x`` is positive at the given or configured precision."""
     # Need ``bool`` to cast from numpy to native Boolean
-    return not eq(x, 0) and bool(x > 0)
+    return not eq(x, 0, precision=precision) and bool(x > 0)
 
 
 def is_nonpositive(x: float) -> bool:

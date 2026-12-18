@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Iterable
+from contextlib import AbstractContextManager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from dataclasses import field
@@ -38,9 +39,13 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display.numbers import format_value
 from pyphi.formalism import iit3
+from pyphi.formalism._reuse import check_relations
+from pyphi.formalism._reuse import prepare_system_state
 from pyphi.formalism.queries import _never_shortcircuit
 from pyphi.labels import NodeLabels
 from pyphi.measures.distribution import DistanceResult
+from pyphi.measures.distribution import resolve_mechanism_measure
+from pyphi.measures.distribution import resolve_system_measure
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
 from pyphi.measures.protocols import StateAwareMeasure
@@ -74,6 +79,7 @@ from pyphi.partition import system_partition_types
 from pyphi.partition import system_partitions
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
+from pyphi.provenance import _recorded_precision
 from pyphi.relations import ConcreteRelations
 from pyphi.relations import Relations
 from pyphi.relations import relations as compute_relations
@@ -105,13 +111,20 @@ def _requires_factored_specification(n_units: int, n_states: int) -> bool:
     )
 
 
+_BOTH_DIRECTIONS = Direction.both()
+
+
 def _resolve_directions(directions: Iterable[Direction] | None) -> tuple[Direction, ...]:
     """Keep one ordered selection across state specification and partition search."""
-    if directions is None:
-        return Direction.both()
-    selected = tuple(directions)
-    validate.directions(selected)
-    return selected
+    # The general search passes the same pair through every partition.
+    if directions is None or directions is _BOTH_DIRECTIONS:
+        return _BOTH_DIRECTIONS
+    selected = tuple(validate._coerce_direction(d) for d in directions)
+    if not selected:
+        raise ValueError("directions must include at least one of CAUSE and EFFECT")
+    if len(set(selected)) != len(selected):
+        raise ValueError("directions must not contain duplicates")
+    return _BOTH_DIRECTIONS if selected == _BOTH_DIRECTIONS else selected
 
 
 def system_intrinsic_specification(
@@ -375,23 +388,27 @@ class SystemIrreducibilityAnalysis(
 
     @property
     def tied_selections(self) -> tuple[str, ...]:
-        """The selections whose margin is within ``config.numerics.precision``
-        of zero — a subset of ``("partition", "cause_state", "effect_state")``.
+        """Selections with a zero margin at the precision of this analysis.
+
+        The result is a subset of ``("partition", "cause_state", "effect_state")``.
 
         A missing margin does not count as a tie. An empty tuple can
         therefore mean that some selections were never checked. See the
         per-direction :attr:`StateSpecification.state_margin` on
         ``system_state`` and :attr:`partition_margin`.
         """
+        precision = _recorded_precision(self)
+        margins = self.state_margins
         named = {
             "partition": self.partition_margin,
-            "cause_state": self.state_margins[Direction.CAUSE],
-            "effect_state": self.state_margins[Direction.EFFECT],
+            "cause_state": margins[Direction.CAUSE],
+            "effect_state": margins[Direction.EFFECT],
         }
         return tuple(
             name
             for name, margin in named.items()
-            if margin is not None and numerics.eq(float(margin), 0.0)
+            if margin is not None
+            and numerics.is_zero(float(margin), precision=precision)
         )
 
     def _tied_label(self, label: str) -> str:
@@ -404,9 +421,7 @@ class SystemIrreducibilityAnalysis(
 
     @property
     def effectively_tied(self) -> bool:
-        """Whether any selection margin is within
-        ``config.numerics.precision`` of zero — i.e.
-        :attr:`tied_selections` is non-empty."""
+        """Whether :attr:`tied_selections` is nonempty at the recorded precision."""
         return bool(self.tied_selections)
 
     @property
@@ -464,7 +479,9 @@ class SystemIrreducibilityAnalysis(
         defined).
         """
         ii = self.intrinsic_information
-        if ii is None or not numerics.is_positive(ii):
+        if ii is None or not numerics.is_positive(
+            ii, precision=_recorded_precision(self)
+        ):
             return None
         return float(self.phi) / ii
 
@@ -523,8 +540,8 @@ class SystemIrreducibilityAnalysis(
         )
 
     def __bool__(self):
-        """Whether φ_s > 0."""
-        return numerics.is_positive(self.phi)
+        """Whether φₛ is positive at the precision of this analysis."""
+        return numerics.is_positive(self.phi, precision=_recorded_precision(self))
 
     __iter__ = None  # non-iterable: supports Direction lookup via __getitem__
 
@@ -735,12 +752,13 @@ class SystemIrreducibilityAnalysis(
                     )
                 )
         if reports_margin:
+            tied = self.tied_selections
             findings.append(
                 Finding(
                     kind="effectively_tied",
                     label=self._tied_label("Selection effectively tied"),
-                    value=self.effectively_tied,
-                    detail=(("tied_selections", self.tied_selections),),
+                    value=bool(tied),
+                    detail=(("tied_selections", tied),),
                 )
             )
         if self._is_upper_bound_search():
@@ -751,14 +769,16 @@ class SystemIrreducibilityAnalysis(
                     value=self._upper_bound_search_finding(),
                 )
             )
-        if self.cause is not None and self.effect is not None:
-            findings.append(binding_direction_finding(self.cause.phi, self.effect.phi))
+        direction_finding = self._binding_direction()
+        if direction_finding is not None:
+            findings.append(direction_finding)
         if self._applies_requirement():
             finding = requirement_binding_finding(
                 self.phi,
                 self.intrinsic_information,
                 self.intrinsic_specification,
                 self.intrinsic_differentiation or {},
+                precision=_recorded_precision(self),
             )
             if finding is not None:
                 findings.append(finding)
@@ -798,8 +818,6 @@ class SystemIrreducibilityAnalysis(
         intrinsic-information requirement (Mayner et al. 2026, Eq. 23)."""
         if self.config is None:
             return False
-        from pyphi.measures.distribution import resolve_system_measure
-
         try:
             measure = resolve_system_measure(
                 self.config.formalism.iit.system_phi_measure
@@ -816,25 +834,21 @@ class SystemIrreducibilityAnalysis(
             findings=self._findings(),
         )
 
+    def _binding_direction(self) -> Finding | None:
+        if self.cause is None or self.effect is None:
+            return None
+        return binding_direction_finding(
+            self.cause.phi, self.effect.phi, precision=_recorded_precision(self)
+        )
+
     def _binding_direction_changed(self, other) -> bool | None:
         """Whether the binding direction (the lower-φ side) flipped between the
         two analyses; ``None`` when either lacks both a cause and an effect."""
-        if (
-            self.cause is None
-            or self.effect is None
-            or other.cause is None
-            or other.effect is None
-        ):
+        a = self._binding_direction()
+        b = other._binding_direction()
+        if a is None or b is None:
             return None
-
-        def _direction(cause_phi: float, effect_phi: float) -> str:
-            if numerics.eq(float(cause_phi), float(effect_phi)):
-                return "tied"
-            return "cause" if float(cause_phi) < float(effect_phi) else "effect"
-
-        a_dir = _direction(self.cause.phi, self.effect.phi)
-        b_dir = _direction(other.cause.phi, other.effect.phi)
-        return a_dir != b_dir
+        return a.value != b.value
 
     def diff(self, other) -> ResultDiff:
         """Structured delta from this SIA to ``other`` (``a.diff(b)``)."""
@@ -1393,17 +1407,54 @@ def _make_fast_mip_finder(
     return _from_tables
 
 
-def _check_system_state(system: System, state: SystemStateSpecification) -> None:
-    """Check each candidate against the active alphabets before scoring."""
-    if not isinstance(state, SystemStateSpecification):
-        raise TypeError("system_state must be a SystemStateSpecification")
-    sizes = system.substrate.factored_tpm.alphabet_sizes
-    for spec in (state.cause, state.effect):
-        if spec is not None:
-            validate.node_states(spec.state, sizes, system.node_indices)
-            for tie in spec.ties:
-                if tie is not spec:
-                    validate.node_states(tie.state, sizes, system.node_indices)
+type _SpecificationMeasure = (
+    DistributionMeasure
+    | StateAwareMeasure
+    | StatefulDistributionMeasure
+    | CompositeMeasure
+)
+
+
+def _evaluation_context(
+    system: System,
+    specification_measure: _SpecificationMeasure,
+    *,
+    system_measure: CompositeMeasure | None = None,
+    partition_scheme: str | None = None,
+) -> AbstractContextManager[Any]:
+    """Keep direct calls and registry dispatch under the same settings."""
+    iit = config.formalism.iit
+    if iit.version == "IIT_3_0":
+        raise conf.ConfigurationError(
+            "IIT 4.0 analysis requires an active IIT 4.0 formalism. "
+            "Select a version with config.override(**pyphi.iit4_2026)."
+        )
+    # A snapshot stores names. A different callable with the same name
+    # would produce a result the snapshot cannot reproduce.
+    if config.infrastructure.validate_config:
+        for argument, measure, resolve in (
+            ("system_measure", system_measure, resolve_system_measure),
+            ("specification_measure", specification_measure, resolve_mechanism_measure),
+        ):
+            if measure is None:
+                continue
+            name = getattr(measure, "name", None)
+            if not isinstance(name, str) or resolve(name) is not measure:
+                raise ValueError(
+                    f"{argument} must be the registered measure for {name!r}. "
+                    f"Use {resolve.__name__}() to retrieve it."
+                )
+    # Preserve a selected alias when both names identify the same measure.
+    spec = specification_measure.name
+    if iit.specification_measure == "INTRINSIC_SPECIFICATION" and (
+        resolve_mechanism_measure(iit.specification_measure) is specification_measure
+    ):
+        spec = iit.specification_measure
+    return system._analysis_context(
+        system_measure=system_measure.name if system_measure is not None else None,
+        specification_measure=spec,
+        partition_scheme=partition_scheme,
+    )
 
 
 def sia(
@@ -1435,13 +1486,43 @@ def sia(
     any other name raises ``TypeError``.
     """
     conf.reject_unknown_kwargs("sia", kwargs)
+    with _evaluation_context(
+        system,
+        specification_measure,
+        system_measure=system_measure,
+        partition_scheme=partition_scheme,
+    ):
+        return _sia(
+            system,
+            system_measure=system_measure,
+            specification_measure=specification_measure,
+            directions=directions,
+            partition_scheme=partition_scheme,
+            partitions=partitions,
+            system_state=system_state,
+            **kwargs,
+        )
+
+
+def _sia(
+    system: System,
+    *,
+    system_measure: CompositeMeasure,
+    specification_measure: _SpecificationMeasure,
+    directions: Iterable[Direction] | None = None,
+    partition_scheme: str | None = None,
+    partitions: Iterable | None = None,
+    system_state: SystemStateSpecification | None = None,
+    **kwargs,
+) -> SystemIrreducibilityAnalysis:
     partition_scheme = fallback(
         partition_scheme, config.formalism.iit.system_partition_scheme
     )
     assert partition_scheme is not None, "system_partition_scheme config must be set"
 
+    directions = _resolve_directions(directions)
     if system_state is not None:
-        _check_system_state(system, system_state)
+        system_state = prepare_system_state(system, system_state, directions)
 
     # Check for degenerate cases
     # =========================================================================
@@ -1464,7 +1545,6 @@ def sia(
         return _null_sia(reasons=[degenerate_reason])
     # =========================================================================
 
-    directions = _resolve_directions(directions)
     scheme_partitions = partitions is None
     factored_result = _try_factored_upper_bound_sia(
         system,
@@ -1700,9 +1780,6 @@ def _check_system_phi_bounds(
             system=system,
             label=label,
         )
-
-
-_sia = sia
 
 
 def _resolve_pair_sias(
@@ -1966,8 +2043,6 @@ def mechanism_state_pins(
     Partition-independent, so campaign shards enumerate the identical pin
     set the unsharded :func:`pyphi.formalism.queries.find_mip` uses.
     """
-    from pyphi.measures.distribution import resolve_mechanism_measure
-
     specification_measure = resolve_mechanism_measure(
         config.formalism.iit.specification_measure
     )
@@ -2356,11 +2431,12 @@ def congruent_distinctions(
         distinctions are congruent is not determined here. Their number and
         Σφ_d are upper bounds on the cause-effect structure's.
     """
-    system_state = system_intrinsic_specification(
-        system, specification_measure=specification_measure
-    )
-    distinctions = iit3._compute_distinctions(system, **kwargs)
-    return resolve_intrinsic_congruence(distinctions, system_state)
+    with _evaluation_context(system, specification_measure):
+        system_state = system_intrinsic_specification(
+            system, specification_measure=specification_measure
+        )
+        distinctions = iit3._compute_distinctions(system, **kwargs)
+        return resolve_intrinsic_congruence(distinctions, system_state)
 
 
 def resolve_intrinsic_congruence(
@@ -2399,16 +2475,51 @@ def ces(
     ``system_measure`` and ``specification_measure`` are Protocol-typed
     measure callables passed explicitly by the active formalism (no
     config fallback). Pass ``scope`` (a :class:`~pyphi.scope.CESScope`)
-    to compute a scoped subset of mechanisms and purviews.
+    to compute a scoped subset of mechanisms and purviews. Supplied
+    analytical relations must summarize the resolved distinctions.
+    Concrete relations may cover a subset and must refer only to members
+    of that collection.
     """
+    with _evaluation_context(
+        system,
+        specification_measure,
+        system_measure=system_measure,
+        partition_scheme=(sia_kwargs or {}).get("partition_scheme")
+        if sia is None
+        else None,
+    ):
+        return _ces(
+            system,
+            system_measure=system_measure,
+            specification_measure=specification_measure,
+            precomputed_sia=sia,
+            distinctions=distinctions,
+            relations=relations,
+            scope=scope,
+            sia_kwargs=sia_kwargs or {},
+            ces_kwargs=dict(ces_kwargs or {}),
+            relations_kwargs=relations_kwargs or {},
+        )
+
+
+def _ces(
+    system: System,
+    *,
+    system_measure: CompositeMeasure,
+    specification_measure: _SpecificationMeasure,
+    precomputed_sia: SystemIrreducibilityAnalysis | None,
+    distinctions: Distinctions | None,
+    relations: Relations | None,
+    scope: Any,
+    sia_kwargs: dict,
+    ces_kwargs: dict,
+    relations_kwargs: dict,
+) -> CauseEffectStructure:
     import time
 
     from pyphi.provenance import stamp_wall_time
 
     start = time.perf_counter()
-    sia_kwargs = sia_kwargs or {}
-    ces_kwargs = dict(ces_kwargs or {})
-    relations_kwargs = relations_kwargs or {}
 
     resolved_scope: Any = None
     if scope is not None:
@@ -2418,9 +2529,20 @@ def ces(
         if distinctions is not None:
             raise ValueError("cannot pass both distinctions and scope")
 
-    # Analyze irreducibility if not provided
-    if sia is None:
-        sia = _sia(
+    system._check_precomputed(sia=precomputed_sia, distinctions=distinctions)
+    analysis = precomputed_sia
+    if analysis is None:
+        if sia_kwargs.get("directions") is not None:
+            directions = _resolve_directions(sia_kwargs["directions"])
+            if len(directions) != 2:
+                raise ValueError(
+                    "a cause-effect structure requires both cause and effect"
+                )
+            sia_kwargs = {**sia_kwargs, "directions": directions}
+        # The structure has already checked the system and its measures.
+        # Only explicit SIA options need the public argument checks.
+        search = sia if sia_kwargs else _sia
+        analysis = search(
             system,
             system_measure=system_measure,
             specification_measure=specification_measure,
@@ -2439,8 +2561,8 @@ def ces(
     # SIA is null (degenerate substrate, e.g., not strongly connected)
     # we still want a usable bag of distinctions for diagnostics, so
     # fall back to the system's intrinsic-information state.
-    if sia.system_state is not None:
-        resolution_state = sia.system_state
+    if analysis.system_state is not None:
+        resolution_state = analysis.system_state
     else:
         resolution_state = system_intrinsic_specification(
             system, specification_measure=specification_measure
@@ -2450,9 +2572,11 @@ def ces(
     # Compute relations if not provided
     if relations is None:
         relations = compute_relations(resolved_distinctions, **relations_kwargs)
+    else:
+        check_relations(resolved_distinctions, relations)
 
     result = CauseEffectStructure(
-        sia=sia,
+        sia=analysis,
         distinctions=resolved_distinctions,
         relations=relations,
         scope=resolved_scope,

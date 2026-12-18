@@ -50,6 +50,7 @@ from pyphi.display.numbers import format_value
 from pyphi.display.tables import capped_table
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
+from pyphi.provenance import _use_recorded_precision
 from pyphi.serializable import Serializable
 
 from . import cmp
@@ -169,8 +170,8 @@ class CauseEffectStructure(
             object.__setattr__(self, "scope", None)
         source_scope = getattr(self.distinctions, "scope", None)
         if self.scope is None and source_scope is not None:
-            # Reuse checks mechanism states, but the substrate, background
-            # and search settings can differ from the original calculation.
+            # Reuse cannot establish identical dynamics, background state
+            # or search strategy, even when recorded settings agree.
             object.__setattr__(self, "scope", source_scope)
             object.__setattr__(self, "_scope_inherited", True)
         elif source_scope is not None and source_scope != self.scope:
@@ -835,6 +836,10 @@ class CauseEffectStructure(
         ``delta_phi`` is the change in that Φ and ``delta_big_phi`` is
         ``None``.
 
+        The structural changes include differences visible at the finer
+        of the two recorded precisions. If either record is missing, the
+        comparison uses the active precision.
+
         Raises
         ------
         TypeError
@@ -862,12 +867,14 @@ class CauseEffectStructure(
         else:
             delta_big_phi = float(other.big_phi) - float(self.big_phi)
             headline = delta_big_phi
+        with _use_recorded_precision(self, other):
+            changes = self._changes(other)
         return ResultDiff(
             subject=f"ΔΦ = {format_value(headline)}",
             level="system",
             delta_phi=common["delta_phi"],
             mip_changed=common["mip_changed"],
-            changes=self._changes(other),
+            changes=changes,
             config_diff=(
                 self.config.diff(other.config) if self.config and other.config else {}
             ),

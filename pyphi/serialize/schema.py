@@ -267,11 +267,18 @@ class DistinctionSchema(msgspec.Struct, frozen=True, tag="distinction"):
 ConceptSchema = DistinctionSchema
 
 
+# A standalone collection carries its own settings. A nested collection
+# may refer to its enclosing SIA or structure. None always means unknown.
+DistinctionsConfig = dict[str, Any] | Literal["parent"] | None
+
+
 class DistinctionsSchema(
     msgspec.Struct, frozen=True, tag="distinctions", omit_defaults=True
 ):
     concepts: tuple[DistinctionSchema, ...]
     scope: "CESScopeSchema | None" = None
+    config: DistinctionsConfig = None
+    resolution_state: tuple[tuple[int, int, int], ...] | None = None
 
 
 class UnresolvedDistinctionsSchema(
@@ -279,6 +286,8 @@ class UnresolvedDistinctionsSchema(
 ):
     concepts: tuple[DistinctionSchema, ...]
     scope: "CESScopeSchema | None" = None
+    config: DistinctionsConfig = None
+    resolution_state: tuple[tuple[int, int, int], ...] | None = None
 
 
 class ResolvedDistinctionsSchema(
@@ -287,6 +296,8 @@ class ResolvedDistinctionsSchema(
     concepts: tuple[DistinctionSchema, ...]
     resolution_method: str | None = None
     scope: "CESScopeSchema | None" = None
+    config: DistinctionsConfig = None
+    resolution_state: tuple[tuple[int, int, int], ...] | None = None
 
 
 DistinctionsAnySchema = (

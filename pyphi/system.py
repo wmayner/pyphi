@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Iterable
+from collections.abc import Iterator
 from collections.abc import Mapping
 from collections.abc import Sequence
+from contextlib import contextmanager
 from dataclasses import KW_ONLY
 from dataclasses import InitVar
 from dataclasses import dataclass
@@ -30,6 +32,7 @@ from pyphi import utils
 from pyphi import validate
 from pyphi._units import coerce_units
 from pyphi._units import unit_pair
+from pyphi.conf._analysis import analysis_context
 from pyphi.conf.formalism import _VALID_BACKGROUND_CONDITIONING
 from pyphi.display import HIGH
 from pyphi.display import LOW
@@ -305,7 +308,9 @@ class System(Displayable, ToPandasMixin, Serializable):
     def plot(self, sia: Any = None, **kwargs: Any) -> Any:
         """Plot the system's repertoires alongside those under its minimum partition.
 
-        An optional precomputed SIA avoids repeating the partition search.
+        An optional precomputed SIA or :class:`~pyphi.Analysis` avoids
+        repeating the partition search. The plot uses the recorded scientific
+        settings and the current display settings.
         Additional options are passed to :func:`pyphi.visualize.plot_repertoires`.
         """
         from pyphi.conf import config
@@ -313,11 +318,26 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         if sia is None:
             return plot_repertoires(self, self.sia(), **kwargs)
-        self._check_precomputed(sia=sia)
-        if sia.config is not None:
-            with config.override(**sia.config.as_overrides()):
-                return plot_repertoires(self, sia, **kwargs)
-        return plot_repertoires(self, sia, **kwargs)
+        from pyphi.analysis import Analysis
+        from pyphi.formalism._reuse import check_sia
+
+        analysis = sia.sia if isinstance(sia, Analysis) else sia
+        check_sia(self, analysis, for_ces=False)
+        recorded = sia.config
+        if recorded is None:
+            self._recheck_state()
+            return plot_repertoires(self, analysis, **kwargs)
+        if (
+            self.background_conditioning is not None
+            and self.background_conditioning
+            != recorded.formalism.iit.background_conditioning
+        ):
+            raise ValueError(
+                "the system's background_conditioning conflicts with the SIA"
+            )
+        with config.override(formalism=recorded.formalism, numerics=recorded.numerics):
+            self._recheck_state()
+            return plot_repertoires(self, analysis, **kwargs)
 
     def _validate_state_reachable(self) -> None:
         """Raise if the state is unreachable under this system's dynamics, and
@@ -327,47 +347,27 @@ class System(Displayable, ToPandasMixin, Serializable):
             self, "_checked_conditioning", self._resolved_background_conditioning()
         )
 
+    @contextmanager
+    def _analysis_context(
+        self, formalism: Any = None, **settings: Any
+    ) -> Iterator[None]:
+        """Apply this system's pin and check reachability under the final settings."""
+        with analysis_context(
+            formalism, background_conditioning=self.background_conditioning, **settings
+        ):
+            self._recheck_state()
+            yield
+
     def _check_precomputed(self, *, sia: Any = None, distinctions: Any = None) -> None:
-        """Raise ``ValueError`` if a precomputed analysis or distinctions
-        name other units or another state than this system."""
+        """Check supplied results against this system and the active settings."""
         if sia is not None:
-            units = getattr(sia, "node_indices", None)
-            if units is not None and tuple(units) != self.node_indices:
-                raise ValueError(
-                    f"sia was computed for units {tuple(units)}, not this "
-                    f"system's units {self.node_indices}"
-                )
-            state = getattr(sia, "current_state", None)
-            # A whole-substrate state is accepted for analyses saved by
-            # releases that stored it under IIT 3.0.
-            if state is not None and tuple(state) not in (
-                self.proper_state,
-                self.state,
-            ):
-                raise ValueError(
-                    f"sia was computed in state {tuple(state)}, not this "
-                    f"system's state {self.proper_state}"
-                )
+            from pyphi.formalism._reuse import check_sia
+
+            check_sia(self, sia)
         if distinctions is not None:
-            units = set(self.node_indices)
-            for distinction in distinctions:
-                mechanism = tuple(distinction.mechanism)
-                purviews = (distinction.cause_purview, distinction.effect_purview)
-                if not units.issuperset(mechanism) or any(
-                    p is not None and not units.issuperset(p) for p in purviews
-                ):
-                    raise ValueError(
-                        f"the distinction of mechanism {mechanism} lies outside "
-                        f"this system's units {self.node_indices}"
-                    )
-                mechanism_state = getattr(distinction.cause, "mechanism_state", None)
-                expected = utils.state_of(mechanism, self.state)
-                if mechanism_state is not None and tuple(mechanism_state) != expected:
-                    raise ValueError(
-                        f"the distinction of mechanism {mechanism} was computed "
-                        f"in mechanism state {tuple(mechanism_state)}, not this "
-                        f"system's {expected}"
-                    )
+            from pyphi.formalism._reuse import check_distinctions
+
+            check_distinctions(self, distinctions)
 
     def _recheck_state(self) -> None:
         """Check the state again when the background conditioning now in
@@ -1483,8 +1483,9 @@ class System(Displayable, ToPandasMixin, Serializable):
         system_state : SystemStateSpecification, optional
             The system's specified state, when already computed. It must be
             the specification the analysis would itself compute. IIT 4.0
-            checks the lengths and alphabet positions of the supplied states.
-            You remain responsible for their optimality. Supplying this
+            checks the directions, units and alphabet positions of the
+            requested states and their ties. You remain responsible for
+            their optimality. Supplying this
             argument bypasses the disk result cache, so a non-canonical state
             cannot enter the plain ``sia()`` result.
         partitions : iterable, optional
@@ -1494,14 +1495,17 @@ class System(Displayable, ToPandasMixin, Serializable):
             The system partition scheme. ``None`` uses
             ``config.formalism.iit.system_partition_scheme``.
         directions : iterable of Direction, optional
-            The directions whose specified states are computed. ``None``
-            computes both.
+            One or both of ``Direction.CAUSE`` and ``Direction.EFFECT``,
+            without duplicates. ``None`` computes both. A one-direction
+            search ignores the other side of a supplied ``system_state``.
         system_measure : str or measure, optional
             The system φ measure, in place of
             ``config.formalism.iit.system_phi_measure``: a name that option
             accepts, such as ``"GENERALIZED_INTRINSIC_DIFFERENCE"``, or the
             measure :func:`~pyphi.measures.distribution.resolve_system_measure`
-            returns for one.
+            returns for one. Selecting a different IIT 4.0 system measure
+            selects its matching version (2023 or 2026) for this call,
+            keeping the other settings.
         specification_measure : str or measure, optional
             The measure of intrinsic specification, in place of
             ``config.formalism.iit.specification_measure``: a name that option
@@ -1517,7 +1521,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         Returns
         -------
         SystemIrreducibilityAnalysis
-            The analysis under the selected formalism.
+            The analysis and its effective settings in ``result.config``.
 
         Raises
         ------
@@ -1527,8 +1531,8 @@ class System(Displayable, ToPandasMixin, Serializable):
             partition schemes or system measures to set. Also if a measure
             is neither a name nor a measure object.
         ValueError
-            If a measure name is not a registered measure, or
-            ``partition_scheme`` is not a registered system partition scheme.
+            If a measure or partition scheme is unknown, the direction
+            selection is invalid, or a supplied state is incompatible.
         ~pyphi.exceptions.StateUnreachableForwardsError
             If the state is unreachable under the background conditioning of
             the formalism in effect for the call, as :func:`pyphi.analyze`
@@ -1536,15 +1540,18 @@ class System(Displayable, ToPandasMixin, Serializable):
             ``config.infrastructure.validate_system_states`` off.
         """
         from pyphi.cache.disk import maybe_disk_cached
-        from pyphi.conf import presets
+        from pyphi.conf import config
+        from pyphi.conf._helpers import check_parallel_flag
         from pyphi.conf._helpers import check_progress_flag
+        from pyphi.conf._helpers import reject_unknown_kwargs
+        from pyphi.formalism import sia
         from pyphi.measures.distribution import resolve_mechanism_measure
         from pyphi.measures.distribution import resolve_system_measure
 
         system_measure = _resolve_measure(
             "system_measure", system_measure, resolve_system_measure
         )
-        specification_measure = _resolve_measure(
+        spec = _resolve_measure(
             "specification_measure", specification_measure, resolve_mechanism_measure
         )
         if partition_scheme is not None:
@@ -1561,50 +1568,24 @@ class System(Displayable, ToPandasMixin, Serializable):
             partition_scheme=partition_scheme,
             directions=directions,
             system_measure=system_measure,
-            specification_measure=specification_measure,
-            parallel=parallel,
+            specification_measure=spec,
+            parallel=check_parallel_flag(parallel),
             progress=check_progress_flag(progress),
         )
-
-        def _compute() -> Any:
-            from pyphi.conf import config as _config
-            from pyphi.formalism import sia as _sia
-            from pyphi.measures.distribution import resolve_mechanism_measure
-            from pyphi.measures.distribution import resolve_system_measure
-
-            call_kwargs = dict(options)
-            if _config.formalism.iit.version != "IIT_3_0":
-                call_kwargs.setdefault(
-                    "system_measure",
-                    resolve_system_measure(_config.formalism.iit.system_phi_measure),
-                )
-                call_kwargs.setdefault(
-                    "specification_measure",
-                    resolve_mechanism_measure(
-                        _config.formalism.iit.specification_measure
-                    ),
-                )
-            return _sia(self, **call_kwargs)
-
-        with presets.use(formalism):
-            self._recheck_state()
-            return maybe_disk_cached(self, "sia", options, _compute)
-
-    @staticmethod
-    def _runtime_context(parallel: bool | None, progress: bool | None) -> Any:
-        import contextlib
-
-        from pyphi.conf import config as _config
-        from pyphi.conf._helpers import check_progress_flag
-        from pyphi.conf._helpers import parallel_overrides
-
-        if parallel is None and progress is None:
-            return contextlib.nullcontext()
-        resolved_progress = check_progress_flag(progress)
-        overrides: dict[str, Any] = parallel_overrides(parallel)
-        if resolved_progress is not None:
-            overrides["progress_bars"] = resolved_progress
-        return _config.override(**overrides) if overrides else contextlib.nullcontext()
+        with self._analysis_context(
+            formalism,
+            system_measure=system_measure.name if system_measure is not None else None,
+            specification_measure=(
+                specification_measure
+                if isinstance(specification_measure, str)
+                else getattr(spec, "name", None)
+            ),
+            partition_scheme=partition_scheme,
+        ):
+            # A warm cache must reject the same unused options as a cold call.
+            if config.formalism.iit.version == "IIT_3_0":
+                reject_unknown_kwargs("sia", options)
+            return maybe_disk_cached(self, "sia", options, lambda: sia(self, **options))
 
     def ces(
         self,
@@ -1628,12 +1609,14 @@ class System(Displayable, ToPandasMixin, Serializable):
             this call only. ``None`` uses the active configuration.
         sia : SystemIrreducibilityAnalysis, optional
             The system's analysis, when already computed. Its specified
-            state resolves the distinctions' congruence.
+            state resolves the distinctions' congruence. An IIT 4.0
+            analysis must cover both directions.
         distinctions : Distinctions, optional
-            The system's distinctions, when already computed. The result
-            retains any scope they record. Reuse checks units and states
-            only, so an inherited scope cannot certify a lower bound.
-            Use ``scope=`` directly for a calculation that can certify one.
+            The system's distinctions, when already computed. Use unfiltered
+            :meth:`distinctions` to compare alternative specified states.
+            A filtered collection can have lost mechanisms needed by another
+            state. The result retains the collection's scope for reporting.
+            Pass ``scope=`` directly to compute a certifiable lower bound.
         scope : CESScope, optional
             Restrict which mechanisms and purviews are evaluated (see
             :class:`~pyphi.scope.CESScope`). Cannot be combined with
@@ -1653,14 +1636,9 @@ class System(Displayable, ToPandasMixin, Serializable):
         Raises
         ------
         ValueError
-            If ``sia`` or ``distinctions`` was computed for other units or
-            another state: the analysis's units or state differ from this
-            system's, or a distinction's mechanism or purviews lie outside
-            the system or its mechanism state differs from the system's
-            state. Only the system's own units and their state are checked:
-            an analysis of the same units in another substrate, or with the
-            other units of the substrate in another state, is accepted. Also
-            raised if both ``distinctions`` and ``scope`` are given.
+            If a supplied result conflicts with the requested scientific
+            settings, units or states, or if both ``distinctions`` and
+            ``scope`` are given.
         ~pyphi.exceptions.StateUnreachableForwardsError
             If the state is unreachable under the background conditioning of
             the formalism in effect for the call, as :func:`pyphi.analyze`
@@ -1669,44 +1647,35 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         Notes
         -----
+        Reuse checks the analysis's units and state, the distinctions'
+        mechanisms, purviews and mechanism states, and the available
+        settings and congruence state. You must ensure the same dynamics
+        and background state. Older files can lack some of these records.
+        The search strategy may differ between stages, for example when
+        combining an upper-bound system search with exact distinctions.
+
         For results computed under an earlier version of IIT (see
         :doc:`/howto/earlier-versions`): IIT 3.0 has no relations, so under it
         the CES holds the distinctions and an empty
         :class:`~pyphi.relations.NullRelations`.
         """
         from pyphi.cache.disk import maybe_disk_cached
-        from pyphi.conf import config as _config
-        from pyphi.conf import presets
+        from pyphi.conf import config
+        from pyphi.formalism import FORMALISM_REGISTRY
 
-        resolved_scope = self._normalize_scope(scope)
-        if resolved_scope is not None and distinctions is not None:
-            raise ValueError("cannot pass both distinctions and scope")
-        self._check_precomputed(sia=sia, distinctions=distinctions)
-        runtime_ctx = self._runtime_context(parallel, progress)
-        options = _given(sia=sia, distinctions=distinctions, scope=resolved_scope)
+        options = _given(
+            sia=sia, distinctions=distinctions, scope=self._normalize_scope(scope)
+        )
 
         def _compute() -> Any:
-            if _config.formalism.iit.version == "IIT_3_0":
-                from pyphi.formalism.iit3 import ces as _iit3_ces
+            version = config.formalism.iit.version
+            if version == "IIT_3_0":
+                from pyphi.formalism.iit3 import ces
 
-                return _iit3_ces(self, **options)
-            from pyphi.formalism.iit4 import ces as _ces
-            from pyphi.measures.distribution import resolve_mechanism_measure
-            from pyphi.measures.distribution import resolve_system_measure
+                return ces(self, **options)
+            return FORMALISM_REGISTRY[version].build_ces(self, **options)
 
-            return _ces(
-                self,
-                system_measure=resolve_system_measure(
-                    _config.formalism.iit.system_phi_measure
-                ),
-                specification_measure=resolve_mechanism_measure(
-                    _config.formalism.iit.specification_measure
-                ),
-                **options,
-            )
-
-        with presets.use(formalism), runtime_ctx:
-            self._recheck_state()
+        with self._analysis_context(formalism, parallel=parallel, progress=progress):
             return maybe_disk_cached(self, "ces", options, _compute)
 
     def _normalize_scope(self, scope: Any) -> Any:
@@ -1719,6 +1688,7 @@ class System(Displayable, ToPandasMixin, Serializable):
     def distinctions(
         self,
         *,
+        formalism: Any = None,
         congruent: bool = False,
         scope: Any = None,
         parallel: bool | None = None,
@@ -1731,6 +1701,8 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         Parameters
         ----------
+        formalism : str, mapping, or None, optional
+            The version of IIT for this call, as in :func:`pyphi.analyze`.
         congruent : bool
             Filter to the distinctions congruent with the system's specified
             state, as the cause-effect structure does, but without the
@@ -1754,6 +1726,9 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         Notes
         -----
+        The result records its settings in ``config``. Keep the unfiltered
+        collection to reuse across tied system states with :meth:`ces`.
+
         Congruence filtering can remove every distinction — a system whose
         mechanisms specify states incongruent with the system's own has a
         nonempty unfiltered set and an empty cause-effect structure. The
@@ -1765,18 +1740,11 @@ class System(Displayable, ToPandasMixin, Serializable):
         """
         from pyphi.conf import config as _config
 
+        if not isinstance(congruent, bool):
+            raise TypeError(f"congruent must be a bool; got {type(congruent).__name__}")
         resolved_scope = self._normalize_scope(scope)
-        scope_kw = {"scope": resolved_scope} if resolved_scope is not None else {}
-
-        with self._runtime_context(parallel, progress):
-            formalism_name = _config.formalism.iit.version
-            if formalism_name == "IIT_3_0":
-                from pyphi.formalism.iit3 import _compute_distinctions as _distinctions
-                from pyphi.models.distinctions import ResolvedDistinctions
-
-                distinctions = _distinctions(self, **scope_kw)
-                return ResolvedDistinctions(distinctions) if congruent else distinctions
-            if congruent:
+        with self._analysis_context(formalism, parallel=parallel, progress=progress):
+            if congruent and _config.formalism.iit.version != "IIT_3_0":
                 from pyphi.formalism.iit4 import congruent_distinctions
                 from pyphi.measures.distribution import resolve_mechanism_measure
 
@@ -1785,11 +1753,16 @@ class System(Displayable, ToPandasMixin, Serializable):
                     specification_measure=resolve_mechanism_measure(
                         _config.formalism.iit.specification_measure
                     ),
-                    **scope_kw,
+                    scope=resolved_scope,
                 )
-            from pyphi.formalism import all_distinctions as _all_distinctions
+            from pyphi.formalism import all_distinctions
 
-            return _all_distinctions(self, **scope_kw)
+            distinctions = all_distinctions(self, scope=resolved_scope)
+            if congruent:
+                from pyphi.models.distinctions import ResolvedDistinctions
+
+                return ResolvedDistinctions(distinctions)
+            return distinctions
 
     def find_mip(
         self, direction: Any, mechanism: Any, purview: Any, **kwargs: Any
@@ -2058,21 +2031,19 @@ class System(Displayable, ToPandasMixin, Serializable):
     def all_distinctions(
         self,
         *,
+        formalism: Any = None,
         scope: Any = None,
         parallel: bool | None = None,
         progress: bool | None = None,
     ) -> Any:
         """Return all irreducible distinctions of this system (unfiltered).
 
-        Accepts the same ``scope``, ``parallel``, and ``progress`` options as
-        :meth:`distinctions`.
+        Accepts the same ``formalism``, ``scope``, ``parallel``, and ``progress``
+        options as :meth:`distinctions`.
         """
-        from pyphi.formalism import all_distinctions as _all_distinctions
-
-        resolved_scope = self._normalize_scope(scope)
-        scope_kw = {"scope": resolved_scope} if resolved_scope is not None else {}
-        with self._runtime_context(parallel, progress):
-            return _all_distinctions(self, **scope_kw)
+        return self.distinctions(
+            formalism=formalism, scope=scope, parallel=parallel, progress=progress
+        )
 
     def evaluate_partition(
         self,

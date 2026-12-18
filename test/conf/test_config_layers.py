@@ -775,6 +775,49 @@ class TestConfigImmutability:
 
 
 class TestSnapshotOverrides:
+    def test_replay_restores_layers_and_scopes_explicit_edits(self):
+        from pyphi.conf import presets
+
+        with config.override(**presets.iit3, relation_computation="CONCRETE"):
+            saved = config.snapshot()
+        with config.override(**presets.iit4_2026, relation_computation="ANALYTICAL"):
+            before = config.snapshot()
+            replay = config.override(saved)
+            with replay:
+                assert config.snapshot() == saved
+                assert config.formalism is saved.formalism
+                with config.override(saved, precision=11, parallel=False):
+                    assert config.numerics.precision == 11
+                    assert not config.infrastructure.parallel
+                    assert config.formalism == saved.formalism
+                assert config.snapshot() == saved
+            assert config.snapshot() == before
+
+    def test_replay_checks_the_final_combination_and_restores_on_failure(self):
+        from pyphi.conf import presets
+
+        with config.override(**presets.iit4_2026):
+            before = config.snapshot()
+            saved = replace(
+                before,
+                formalism=replace(
+                    before.formalism,
+                    iit=replace(
+                        before.formalism.iit,
+                        system_phi_measure="GENERALIZED_INTRINSIC_DIFFERENCE",
+                    ),
+                ),
+            )
+            with (
+                pytest.raises(ConfigurationError, match="system_phi_measure"),
+                config.override(saved),
+            ):
+                pass
+            assert config.snapshot() == before
+            with config.override(saved, **{"iit.version": "IIT_4_0_2023"}):
+                assert config.formalism.iit.version == "IIT_4_0_2023"
+            assert config.snapshot() == before
+
     def test_as_overrides_round_trips_colliding_fields(self):
         from pyphi.conf import presets
 

@@ -13,7 +13,6 @@ from typing import ClassVar
 from typing import Literal
 
 from pyphi.conf import config
-from pyphi.formalism.base import check_background_conditioning_compatible
 from pyphi.formalism.base import check_measure_compatible
 from pyphi.formalism.base import check_mechanism_partition_scheme_compatible
 from pyphi.formalism.base import check_sia_tie_strategy_compatible
@@ -243,15 +242,6 @@ class IIT3Formalism:
         check_mechanism_partition_scheme_compatible(
             self, config.formalism.iit.mechanism_partition_scheme
         )
-        # A System may pin its own background convention; check the value in
-        # effect for this system, falling back to config.
-        resolve_background = getattr(system, "_resolved_background_conditioning", None)
-        check_background_conditioning_compatible(
-            self,
-            resolve_background()
-            if resolve_background is not None
-            else config.formalism.iit.background_conditioning,
-        )
         from pyphi.formalism.iit3 import sia as _sia
 
         return _sia(system, **kwargs)
@@ -262,8 +252,7 @@ class IIT3Formalism:
         Returns the distinctions specified by the system; this is the IIT
         3.0 cause-effect structure.
         """
-        from pyphi.formalism.iit3 import (
-            _compute_distinctions as _ces,  # pyright: ignore[reportPrivateUsage]
-        )
+        from pyphi.formalism import iit3
 
-        return _ces(system, **kwargs)
+        iit3._check_active_version(system)  # pyright: ignore[reportPrivateUsage]
+        return iit3._compute_distinctions(system, **kwargs)  # pyright: ignore[reportPrivateUsage]

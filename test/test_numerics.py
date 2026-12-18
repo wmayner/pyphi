@@ -15,6 +15,16 @@ def test_eq_within_tolerance():
     assert not numerics.eq(0.5, 0.5 + 1e-12)
 
 
+def test_recorded_precision_takes_precedence_over_live_precision():
+    with pyphi.config.override(precision=10):
+        assert numerics.eq(0.5, 0.50001, precision=3)
+        assert numerics.le(0.50001, 0.5, precision=3)
+        assert numerics.is_zero(1e-5, precision=3)
+        assert not numerics.is_positive(1e-5, precision=3)
+        assert not numerics.le(0.50001, 0.5)
+        assert numerics.is_positive(1e-5)
+
+
 def test_eq_reads_config_at_call_time():
     with pyphi.config.override(precision=6):
         assert numerics.eq(0.5, 0.5 + 1e-9)

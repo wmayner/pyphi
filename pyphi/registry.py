@@ -1,27 +1,47 @@
 # pyright: strict
 # registry.py
-"""Provides a ``Registry`` class for storing user-provided functions."""
+"""Registries for named functions and instances."""
 
 from collections.abc import Callable
 from collections.abc import Iterator
 from collections.abc import Mapping
-from typing import Any
-from typing import TypeVar
-
-T = TypeVar("T")
 
 
-class Registry[T](Mapping[str, Callable[..., Any]]):
-    """Generic registry for user-supplied functions.
-
-    See ``pyphi.system.PartitionRegistry`` and
-    ``pyphi.distance.MeasureRegistry`` for concrete usage examples.
-    """
+class _Registry[T](Mapping[str, T]):
+    """Shared name lookup for measures, partition schemes and formalisms."""
 
     desc = ""
 
     def __init__(self) -> None:
-        self.store: dict[str, Callable[..., T]] = {}
+        self.store: dict[str, T] = {}
+
+    def all(self) -> list[str]:
+        """Return a list of all registered names."""
+        return list(self)
+
+    def __contains__(self, name: object) -> bool:
+        # Measure resolution probes several registries. Only a failed
+        # lookup needs to format the full list of available names.
+        return name in self.store
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self.store)
+
+    def __len__(self) -> int:
+        return len(self.store)
+
+    def __getitem__(self, name: str) -> T:
+        try:
+            return self.store[name]
+        except KeyError as err:
+            raise KeyError(
+                f'"{name}" not found. Try using one of the installed '
+                f"{self.desc} {self.all()} or register your own."
+            ) from err
+
+
+class Registry[T](_Registry[Callable[..., T]]):
+    """Registry for functions returning ``T``, such as partition generators."""
 
     def register(self, name: str) -> Callable[[Callable[..., T]], Callable[..., T]]:
         """Return a decorator that registers a function under ``name``.
@@ -38,61 +58,15 @@ class Registry[T](Mapping[str, Callable[..., Any]]):
 
         return register_func
 
-    def all(self) -> list[str]:
-        """Return a list of all registered functions"""
-        return list(self)
 
-    def __iter__(self) -> Iterator[str]:
-        return iter(self.store)
+class InstanceRegistry[T](_Registry[T]):
+    """Registry for instances of ``T``.
 
-    def __len__(self) -> int:
-        return len(self.store)
-
-    def __getitem__(self, name: str) -> Callable[..., T]:
-        try:
-            return self.store[name]
-        except KeyError as err:
-            raise KeyError(
-                f'"{name}" not found. Try using one of the installed '
-                f"{self.desc} {self.all()} or register your own."
-            ) from err
-
-
-class InstanceRegistry[T](Mapping[str, T]):
-    """Generic registry for named *instances* (not functions).
-
-    The sibling :class:`Registry` stores callables and is parameterized by
-    their return type; this stores objects directly, so ``self[name]`` returns
-    a ``T`` rather than a callable producing one. Subclasses register concrete
-    instances and typically override :meth:`register` to validate them against
-    a Protocol. See :class:`pyphi.formalism.base.FormalismRegistry`.
+    Subclasses can validate each instance against a protocol when it is
+    registered. See :class:`pyphi.formalism.base.FormalismRegistry`.
     """
-
-    desc = ""
-
-    def __init__(self) -> None:
-        self.store: dict[str, T] = {}
 
     def register(self, name: str, instance: T) -> T:
         """Register ``instance`` under ``name`` and return it."""
         self.store[name] = instance
         return instance
-
-    def all(self) -> list[str]:
-        """Return a list of all registered names."""
-        return list(self)
-
-    def __iter__(self) -> Iterator[str]:
-        return iter(self.store)
-
-    def __len__(self) -> int:
-        return len(self.store)
-
-    def __getitem__(self, name: str) -> T:
-        try:
-            return self.store[name]
-        except KeyError as err:
-            raise KeyError(
-                f'"{name}" not found. Try using one of the installed '
-                f"{self.desc} {self.all()} or register your own."
-            ) from err

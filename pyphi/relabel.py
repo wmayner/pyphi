@@ -185,7 +185,7 @@ def relabel_distinction(distinction, mapping, node_labels=None):
     )
 
 
-def _relabel_relations(relations, new_by_old):
+def _relabel_relations(relations, new_by_old, distinctions):
     if isinstance(relations, NullRelations):
         return relations
     if isinstance(relations, ConcreteRelations):
@@ -193,7 +193,7 @@ def _relabel_relations(relations, new_by_old):
             Relation(new_by_old[d] for d in relation) for relation in relations
         )
     if isinstance(relations, AnalyticalRelations):
-        return AnalyticalRelations(ResolvedDistinctions(new_by_old.values()))
+        return AnalyticalRelations(distinctions)
     raise TypeError(f"cannot relabel relations of type {type(relations).__name__}")
 
 
@@ -339,15 +339,22 @@ def relabel_ces(ces, mapping, node_labels=None) -> CauseEffectStructure:
         d: relabel_distinction(d, mapping, node_labels) for d in ces.distinctions
     }
     scope = _relabel_scope(ces.scope, mapping)
+    state = ces.distinctions.resolution_state
+    if state is not None:
+        state = tuple(sorted((mapping[i], cause, effect) for i, cause, effect in state))
+    distinctions = ResolvedDistinctions(
+        new_by_old.values(),
+        resolution_method=ces.distinctions.resolution_method,
+        scope=scope,
+        config=ces.distinctions.config,
+        resolution_state=state,
+    )
     return CauseEffectStructure(
         sia=relabel_sia(ces.sia, mapping, node_labels),
-        distinctions=ResolvedDistinctions(
-            new_by_old.values(),
-            resolution_method=ces.distinctions.resolution_method,
-            scope=scope,
-        ),
-        relations=_relabel_relations(ces.relations, new_by_old),
+        distinctions=distinctions,
+        relations=_relabel_relations(ces.relations, new_by_old, distinctions),
         config=ces.config,
+        provenance=ces.provenance,
         scope=scope,
         _scope_inherited=ces._scope_inherited,
     )

@@ -870,35 +870,73 @@ def _register_distinction() -> None:
     )
 
 
+def _encode_distinctions(bag: Any, parent: Any = None) -> Any:
+    """Share an enclosing result's snapshot only when it agrees exactly."""
+    from pyphi.models.distinctions import ResolvedDistinctions
+    from pyphi.models.distinctions import UnresolvedDistinctions
+
+    if bag is None:
+        return None
+    fields = {
+        "concepts": tuple(to_schema(c) for c in bag),
+        "scope": _enc_optional(bag.scope),
+        "resolution_state": bag.resolution_state,
+        "config": "parent"
+        if parent is not None and bag.config == parent
+        else _enc_config(bag.config),
+    }
+    if isinstance(bag, ResolvedDistinctions):
+        return schema.ResolvedDistinctionsSchema(
+            **fields, resolution_method=bag.resolution_method
+        )
+    if isinstance(bag, UnresolvedDistinctions):
+        return schema.UnresolvedDistinctionsSchema(**fields)
+    return schema.DistinctionsSchema(**fields)
+
+
+def _decode_distinctions(row: Any, parent: Any = msgspec.UNSET) -> Any:
+    from pyphi.models.distinctions import Distinctions
+    from pyphi.models.distinctions import ResolvedDistinctions
+    from pyphi.models.distinctions import UnresolvedDistinctions
+
+    if row is None:
+        return None
+    if row.config == "parent":
+        if parent is msgspec.UNSET:
+            raise ValueError("distinctions refer to an absent enclosing result")
+        snapshot = parent
+    else:
+        snapshot = _compat.config_snapshot(row.config)
+    items = (from_schema(c) for c in row.concepts)
+    fields = {
+        "scope": _dec_optional(row.scope),
+        "config": snapshot,
+        "resolution_state": row.resolution_state,
+    }
+    if isinstance(row, schema.ResolvedDistinctionsSchema):
+        return ResolvedDistinctions(
+            items, resolution_method=row.resolution_method, **fields
+        )
+    cls = (
+        UnresolvedDistinctions
+        if isinstance(row, schema.UnresolvedDistinctionsSchema)
+        else Distinctions
+    )
+    return cls(items, **fields)
+
+
 def _register_distinctions() -> None:
     from pyphi.models.distinctions import Distinctions
     from pyphi.models.distinctions import ResolvedDistinctions
     from pyphi.models.distinctions import UnresolvedDistinctions
 
-    def encoder(struct_cls):
-        return lambda d: struct_cls(
-            concepts=tuple(to_schema(c) for c in d), scope=_enc_optional(d.scope)
-        )
-
-    def decoder(domain_cls):
-        return lambda s: domain_cls(
-            (from_schema(c) for c in s.concepts), scope=_dec_optional(s.scope)
-        )
-
-    _ENCODERS[Distinctions] = encoder(schema.DistinctionsSchema)
-    _ENCODERS[UnresolvedDistinctions] = encoder(schema.UnresolvedDistinctionsSchema)
-    _ENCODERS[ResolvedDistinctions] = lambda d: schema.ResolvedDistinctionsSchema(
-        concepts=tuple(to_schema(c) for c in d),
-        resolution_method=d.resolution_method,
-        scope=_enc_optional(d.scope),
-    )
-    _DECODERS[schema.DistinctionsSchema] = decoder(Distinctions)
-    _DECODERS[schema.UnresolvedDistinctionsSchema] = decoder(UnresolvedDistinctions)
-    _DECODERS[schema.ResolvedDistinctionsSchema] = lambda s: ResolvedDistinctions(
-        (from_schema(c) for c in s.concepts),
-        resolution_method=s.resolution_method,
-        scope=_dec_optional(s.scope),
-    )
+    for domain, struct in (
+        (Distinctions, schema.DistinctionsSchema),
+        (UnresolvedDistinctions, schema.UnresolvedDistinctionsSchema),
+        (ResolvedDistinctions, schema.ResolvedDistinctionsSchema),
+    ):
+        _ENCODERS[domain] = _encode_distinctions
+        _DECODERS[struct] = _decode_distinctions
 
 
 def _register_provenance() -> None:
@@ -1038,8 +1076,10 @@ def _register_sia(
 def _encode_iit3_sia(sia: Any) -> Any:
     return schema.IIT3SIASchema(
         phi=_enc_optional(sia.phi),
-        distinctions=_enc_optional(sia.distinctions),
-        partitioned_distinctions=_enc_optional(sia.partitioned_distinctions),
+        distinctions=_encode_distinctions(sia.distinctions, sia.config),
+        partitioned_distinctions=_encode_distinctions(
+            sia.partitioned_distinctions, sia.config
+        ),
         partition=_enc_optional(sia.partition),
         node_indices=_opt_tuple(sia.node_indices),
         node_labels=_enc_labels(sia.node_labels),
@@ -1056,8 +1096,8 @@ def _decode_iit3_sia(struct: Any) -> Any:
 
     snapshot = _compat.config_snapshot(struct.config)
     with _restoring(snapshot, struct.config):
-        distinctions = _dec_optional(struct.distinctions)
-        partitioned = _dec_optional(struct.partitioned_distinctions)
+        distinctions = _decode_distinctions(struct.distinctions, snapshot)
+        partitioned = _decode_distinctions(struct.partitioned_distinctions, snapshot)
     return IIT3SystemIrreducibilityAnalysis(
         phi=_dec_optional(struct.phi),
         distinctions=distinctions,
@@ -1409,7 +1449,7 @@ def _encode_ces(ces: Any, struct_cls: Any) -> Any:
     # partial result. A reading method from precomputed input cannot
     # certify the receiving system. Store it separately so older readers
     # see an unknown method and withhold the certificate too.
-    distinctions = to_schema(ces.distinctions)
+    distinctions = _encode_distinctions(ces.distinctions, ces.config)
     scope = distinctions.scope or _enc_optional(ces.scope)
     precomputed = None
     if ces._scope_inherited:
@@ -1462,7 +1502,7 @@ def _decode_ces(struct: Any, domain_cls: Any) -> Any:
             snapshot = sia.config
             recorded = struct.sia.config
     with _restoring(snapshot, recorded):
-        distinctions = from_schema(bag)
+        distinctions = _decode_distinctions(bag, snapshot)
         table = list(distinctions)
         relations = _decode_relations_ref(struct.relations, table, distinctions)
     return domain_cls(

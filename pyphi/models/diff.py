@@ -77,8 +77,8 @@ class ResultDiff(Displayable):
     delta_big_phi : float or None
         ``b``'s structure integrated information Φ minus ``a``'s (Albantakis
         et al. 2023, Eq. 59), for a delta between IIT 4.0 cause-effect
-        structures; ``None`` for every other delta. Distinct from
-        ``delta_phi``, which for those structures is the delta in φₛ.
+        structures or full analyses. For those results ``delta_phi`` is
+        the change in φₛ. Other comparisons leave ``delta_big_phi`` unset.
     delta_phi_label : str or None
         The symbol of the delta in ``delta_phi`` (``"Δφ_s"``, ``"ΔΦ"``,
         ``"Δφ"``, ``"Δα"``). When ``None``, :attr:`delta_phi_symbol` derives

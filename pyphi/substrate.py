@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from functools import cached_property
 from itertools import product
+from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
@@ -54,6 +55,9 @@ from .types import ConnectivityMatrix
 from .types import Mechanism
 from .types import NodeIndices
 from .types import Purview
+
+if TYPE_CHECKING:
+    from .system import System
 
 # Module-level cache for potential purviews, keyed on the substrate connectivity
 # fingerprint. Shared across every substrate with the same ``cm`` (a single
@@ -1254,35 +1258,21 @@ def possible_complexes(
 
 
 def _resolved_sia() -> tuple[Any, dict[str, Any]]:
-    """Resolve the formalism's per-system ``sia`` callable and its kwargs.
+    """Select the registered evaluator once for all candidates.
 
-    Reads the active formalism from ``config.formalism.iit.version`` and,
-    under IIT 4.0, resolves ``system_measure`` and ``specification_measure``
-    from config. Returns a ``(callable, kwargs)`` pair safe to hand to
-    :func:`pyphi.parallel.map_reduce`.
+    Workers receive the active configuration. The evaluator also checks
+    the background convention pinned by each individual candidate.
     """
-    from pyphi.conf import config as _config
+    from pyphi.conf import config
+    from pyphi.formalism import FORMALISM_REGISTRY
 
-    kwargs: dict[str, Any] = {}
-    if _config.formalism.iit.version == "IIT_3_0":
-        from pyphi.formalism.iit3 import sia as _sia
-    else:
-        from pyphi.formalism.iit4 import sia as _sia
-        from pyphi.measures.distribution import resolve_mechanism_measure
-        from pyphi.measures.distribution import resolve_system_measure
-
-        kwargs["system_measure"] = resolve_system_measure(
-            _config.formalism.iit.system_phi_measure
-        )
-        kwargs["specification_measure"] = resolve_mechanism_measure(
-            _config.formalism.iit.specification_measure
-        )
-    return _sia, kwargs
+    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
+    return formalism.evaluate_system, {"progress": False}
 
 
 def _candidate_systems(
     substrate: Substrate, state: tuple[Any, ...], candidates: Iterable[Any]
-) -> list[Any]:
+) -> dict[NodeIndices, System]:
     """The candidate systems ``candidates`` names, each a subset of units or a
     :class:`~pyphi.system.System` of ``substrate`` in ``state``.
 
@@ -1305,8 +1295,7 @@ def _candidate_systems(
     ):
         candidates = [candidates]
     coerced = _coerce_state_to_indices(state, substrate.state_space)
-    systems = []
-    seen: set[tuple[int, ...]] = set()
+    systems: dict[NodeIndices, System] = {}
     for candidate in candidates:
         if isinstance(candidate, System):
             if candidate.state != coerced or (
@@ -1321,10 +1310,9 @@ def _candidate_systems(
             units = candidate.node_indices
         else:
             units = substrate.node_labels.coerce_to_indices(candidate)
-        if units in seen:
+        if units in systems:
             continue
-        seen.add(units)
-        systems.append(
+        systems[units] = (
             candidate
             if isinstance(candidate, System)
             else System(substrate, coerced, subset=units)
@@ -1348,6 +1336,7 @@ def all_sias(
     or as a :class:`~pyphi.system.System` of this substrate in ``state``;
     candidates that name the same units, such as ``(0, 1)``, ``(1, 0)`` and
     ``("A", "B")``, are evaluated once, at their first occurrence.
+    A supplied system keeps its partition and background settings.
     The default is :func:`possible_complexes`, which skips subsets
     containing nodes that lack either inputs or outputs in the substrate —
     a mathematically safe optimization, since such candidates are not
@@ -1359,44 +1348,59 @@ def all_sias(
     ``config.infrastructure.parallel_complex_evaluation``. Each candidate's
     own analysis runs without a progress bar.
     """
-    from pyphi import conf as _conf
-    from pyphi.conf import config as _config
     from pyphi.conf import presets
-    from pyphi.parallel import map_reduce
 
     with presets.use(formalism):
-        iterable = (
-            possible_complexes(substrate, state)
-            if candidates is None
-            else _candidate_systems(substrate, state, candidates)
+        results, _ = _evaluate_candidates(
+            substrate, state, candidates, parallel=parallel, progress=progress
         )
+        return results
 
-        sia_fn, map_kwargs = _resolved_sia()
-        map_kwargs["progress"] = False
 
-        overrides = {
-            name: value
-            for name, value in (("parallel", parallel), ("progress", progress))
-            if value is not None
-        }
-        pkwargs = _conf.parallel_kwargs(
-            _config.infrastructure.parallel_complex_evaluation, **overrides
-        )
-        # Results must follow candidate enumeration order: downstream tie
-        # resolution (condensation tiers, is_maximal stamping) is
-        # input-order-dependent, so worker-completion order would make the
-        # reported major complex nondeterministic under ties.
-        pkwargs["ordered"] = True
-        result = map_reduce(
-            sia_fn,
-            iterable,
-            total=2 ** len(substrate) - 1,
-            map_kwargs=map_kwargs,
-            desc="Evaluating complexes",
-            **pkwargs,
-        )
-        assert result is not None
-        return result
+def _evaluate_candidates(
+    substrate: Substrate,
+    state: tuple[Any, ...],
+    candidates: Iterable[Any] | None,
+    *,
+    parallel: bool | None,
+    progress: bool | None,
+) -> tuple[list[Any], dict[NodeIndices, System]]:
+    """Return ordered SIAs and the explicit systems needed for tie-breaking.
+
+    Rebuilding a supplied system from its indices loses its partition and
+    pinned background. The default powerset stays lazy and needs no lookup.
+    """
+    from pyphi import conf
+    from pyphi.conf import config
+    from pyphi.parallel import map_reduce
+
+    explicit = (
+        {} if candidates is None else _candidate_systems(substrate, state, candidates)
+    )
+    iterable = (
+        possible_complexes(substrate, state) if candidates is None else explicit.values()
+    )
+    sia_fn, map_kwargs = _resolved_sia()
+    overrides = {
+        name: value
+        for name, value in (("parallel", parallel), ("progress", progress))
+        if value is not None
+    }
+    pkwargs = conf.parallel_kwargs(
+        config.infrastructure.parallel_complex_evaluation, **overrides
+    )
+    # The exclusion cascade resolves tiers in input order.
+    pkwargs["ordered"] = True
+    result = map_reduce(
+        sia_fn,
+        iterable,
+        total=2 ** len(substrate) - 1 if candidates is None else len(explicit),
+        map_kwargs=map_kwargs,
+        desc="Evaluating complexes",
+        **pkwargs,
+    )
+    assert result is not None
+    return result, explicit
 
 
 def irreducible_sias(
@@ -1452,7 +1456,8 @@ def complexes(
     The search walks SIAs in descending φₛ tiers and groups survivors into
     overlap cliques per tier. Each multi-candidate clique escalates to the
     Composition cascade (maximum Φ), and ties at Composition fail the
-    exclusion postulate.
+    exclusion postulate. The Φ comparison reuses each candidate's SIA
+    and any partition or background settings on the supplied system.
 
     Notes
     -----
@@ -1467,28 +1472,33 @@ def complexes(
     from pyphi.system import System
 
     with presets.use(formalism):
-        candidate_sias = irreducible_sias(
-            substrate,
-            state,
-            candidates=candidates,
-            parallel=parallel,
-            progress=progress,
+        analyses, explicit = _evaluate_candidates(
+            substrate, state, candidates, parallel=parallel, progress=progress
         )
-        if not candidate_sias:
-            return ()
 
         def _as_candidate(sia: Any) -> Candidate:
             indices = tuple(_sia_node_indices(sia) or ())
+            supplied = explicit.get(indices)
+
+            def system() -> System:
+                if supplied is not None:
+                    return supplied
+                return System(substrate, state, subset=indices)
+
             return Candidate(
                 footprint=frozenset(indices),
                 phi=float(sia.phi),
-                sia_provider=lambda sia=sia: sia,
-                system_provider=lambda indices=indices: System(
-                    substrate, state, subset=indices
-                ),
+                sia_provider=lambda: sia,
+                system_provider=system,
+                compute_big_phi=lambda candidate: float(candidate.ces(sia=sia).big_phi),
             )
 
-        cascade_candidates = [_as_candidate(sia) for sia in candidate_sias]
+        cascade_candidates = [_as_candidate(sia) for sia in analyses if sia]
+        # Release reducible systems and SIAs before building any structures.
+        del analyses
+        explicit.clear()
+        if not cascade_candidates:
+            return ()
         cascade = (
             iit3_exclusion_cascade
             if _config_iit_version() == "IIT_3_0"

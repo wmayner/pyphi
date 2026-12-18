@@ -222,14 +222,15 @@ class Finding:
     tone: str | None = None
 
 
-def binding_direction_finding(cause_phi: Any, effect_phi: Any) -> Finding:
+def binding_direction_finding(
+    cause_phi: Any, effect_phi: Any, *, precision: int | None = None
+) -> Finding:
     """The Finding naming which direction binds ``min(φ_c, φ_e)``.
 
-    Reports ``"TIED"`` (with no display tone) when the two values are equal up
-    to ``config.numerics.precision``; otherwise ``"CAUSE"`` or ``"EFFECT"`` for
-    the strictly smaller side.
+    Reports ``"TIED"`` when the two values are equal at the given or configured
+    precision. Otherwise reports ``"CAUSE"`` or ``"EFFECT"`` for the smaller side.
     """
-    if numerics.eq(float(cause_phi), float(effect_phi)):
+    if numerics.eq(float(cause_phi), float(effect_phi), precision=precision):
         value, tone = "TIED", None
     elif float(cause_phi) < float(effect_phi):
         value, tone = "CAUSE", "cause"
@@ -249,18 +250,20 @@ def requirement_binding_finding(
     intrinsic_information: Any,
     specification: Mapping[Any, Any],
     differentiation: Mapping[Any, Any],
+    *,
+    precision: int | None = None,
 ) -> Finding | None:
     """The Finding naming which term of the intrinsic-information requirement
     set φₛ, or ``None`` when the requirement does not bind.
 
     Under Mayner et al. (2026, Eq. 23), φₛ = min{φ_c, φ_e, ii(s)} with
     ii(s) = min over directions of min(i_spec, i_diff) (Eq. 13). When φₛ
-    equals ii(s) up to ``config.numerics.precision``, the finding reports
+    equals ii(s) at the given or configured precision, the finding reports
     the direction and the term (``"specification"`` or
     ``"differentiation"``) whose rectified value equals ii(s).
     """
     if intrinsic_information is None or not numerics.eq(
-        float(phi), float(intrinsic_information)
+        float(phi), float(intrinsic_information), precision=precision
     ):
         return None
     for direction in specification:
@@ -271,7 +274,9 @@ def requirement_binding_finding(
             value = values.get(direction)
             if value is None:
                 continue
-            if numerics.eq(max(0.0, float(value)), float(intrinsic_information)):
+            if numerics.eq(
+                max(0.0, float(value)), float(intrinsic_information), precision=precision
+            ):
                 tone = "cause" if direction.name == "CAUSE" else "effect"
                 return Finding(
                     kind="requirement_binding",

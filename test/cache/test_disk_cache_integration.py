@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import pytest
+
+from pyphi import System
 from pyphi import examples
 from pyphi.cache import disk
 from pyphi.conf import config
@@ -219,6 +222,38 @@ def test_progress_and_parallel_share_the_disk_entry(tmp_path, monkeypatch):
         cold = system.sia(progress=False)
         warm = system.sia(parallel=False)
         assert warm == cold
+        assert disk._RESULT_DISK_CACHE.hits == 1
+
+
+def test_sia_uses_effective_partition_scheme_for_cache_and_snapshot(
+    tmp_path, monkeypatch
+):
+    _fresh_cache(tmp_path, monkeypatch)
+    scheme = "DIRECTED_BIPARTITION"
+    with config.override(**presets.iit4_2026, disk_cache_results=True):
+        system = examples.basic_system()
+        cold = system.sia(partition_scheme=scheme)
+        with config.override(system_partition_scheme=scheme):
+            warm = system.sia()
+            assert cold.config == warm.config == config.snapshot()
+        assert warm == cold
+        assert disk._RESULT_DISK_CACHE.hits == 1
+
+
+def test_sia_warm_cache_still_rejects_invalid_options(tmp_path, monkeypatch):
+    _fresh_cache(tmp_path, monkeypatch)
+    with config.override(**presets.iit3, disk_cache_results=True):
+        system = System(examples.basic_substrate(), examples.basic_state(), subset=())
+        system.sia()
+        system.sia()
+        assert disk._RESULT_DISK_CACHE.hits == 1
+        for option, value in [
+            ("parallel", "False"),
+            ("progress", "False"),
+            ("partition_scheme", config.formalism.iit.system_partition_scheme),
+        ]:
+            with pytest.raises(TypeError, match=option):
+                system.sia(**{option: value})
         assert disk._RESULT_DISK_CACHE.hits == 1
 
 

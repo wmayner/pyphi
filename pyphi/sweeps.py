@@ -23,13 +23,10 @@ import numpy as np
 import pandas as pd
 
 from pyphi import exceptions
-from pyphi import numerics
 from pyphi import utils
 from pyphi.analysis import _normalize_compute
 from pyphi.analysis import _run_compute
 from pyphi.analysis import _structure_record
-from pyphi.analysis import _validate_congruent
-from pyphi.analysis import _validate_scope
 from pyphi.conf import config
 from pyphi.conf import fallback
 from pyphi.conf import presets
@@ -365,7 +362,7 @@ def _row_sia(result: Any) -> dict[str, Any]:
     return {
         "phi": float(result.phi),
         "normalized_phi": float(getattr(result, "normalized_phi", float("nan"))),
-        "is_irreducible": numerics.is_positive(result.phi),
+        "is_irreducible": bool(result),
         "partition_margin": _optional_margin(getattr(result, "partition_margin", None)),
         "cause_state_margin": _optional_margin(
             state_margins[Direction.CAUSE] if state_margins is not None else None
@@ -669,9 +666,7 @@ def sweep(
     ``congruence`` is ``"unresolved"`` the system's specified state is tied,
     so the count and the sum are upper bounds on the structure's.
     """
-    compute = _normalize_compute(compute)
-    _validate_scope(scope, compute)
-    congruent = _validate_congruent(congruent, compute)
+    compute = _normalize_compute(compute, scope=scope, congruent=congruent)
     on_unreachable_mode = check_on_unreachable(on_unreachable, allow_none=True)
     progress = check_progress_flag(progress)
     parallel_flag = check_parallel_flag(parallel)
