@@ -330,9 +330,10 @@ class _GlobalConfig:
         Direct assignments outside an override update the process defaults.
         """
         if isinstance(_paths, ConfigSnapshot):
-            merged: dict[str, Any] = _paths.as_overrides()
-        else:
-            merged = dict(_paths) if _paths else {}
+            # A snapshot already owns frozen layers. Apply only the caller's
+            # edits, then run the same registry and cross-field checks.
+            return _OverrideContext(self, kwargs, base=_paths)
+        merged = dict(_paths) if _paths else {}
         merged.update(kwargs)
         return _OverrideContext(self, merged)
 
@@ -722,13 +723,20 @@ class _OverrideContext(contextlib.ContextDecorator):
     Nested entries keep their reset tokens in the current execution context.
     """
 
-    def __init__(self, config: _GlobalConfig, kwargs: dict[str, Any]) -> None:
+    def __init__(
+        self,
+        config: _GlobalConfig,
+        kwargs: dict[str, Any],
+        *,
+        base: ConfigSnapshot | None = None,
+    ) -> None:
         self._config = config
         self._new_values = kwargs
+        self._base = base
 
     def __enter__(self) -> _OverrideContext:
         saved = self._config.snapshot()
-        tokens = _set_active(saved)
+        tokens = _set_active(self._base if self._base is not None else saved)
         try:
             for name, value in self._new_values.items():
                 if "." in name:

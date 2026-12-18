@@ -19,6 +19,7 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display.numbers import format_value
 from pyphi.provenance import HasProvenance
+from pyphi.provenance import _recorded_precision
 from pyphi.provenance import _result_metadata
 from pyphi.serializable import Serializable
 from pyphi.utils import NO_DEFAULT
@@ -258,7 +259,7 @@ class IIT3SystemIrreducibilityAnalysis(
         return numerics.eq(self.phi, other.phi)
 
     def __bool__(self):
-        """Return whether Φ > 0 up to ``config.numerics.precision``.
+        """Return whether Φ is positive at the precision of this analysis.
 
         A Φ that is zero within tolerance or negative is falsy. A negative Φ
         arises only from a system-level measure that is a signed difference
@@ -266,7 +267,7 @@ class IIT3SystemIrreducibilityAnalysis(
         information partition does not lower the summed φ, so the system is
         reducible.
         """
-        return numerics.is_positive(self.phi)
+        return numerics.is_positive(self.phi, precision=_recorded_precision(self))
 
     def __hash__(self) -> int:
         # ``distinctions`` is excluded: the compute path backfills it on tie

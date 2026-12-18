@@ -23,6 +23,7 @@ from pyphi import actual
 from pyphi import config
 from pyphi import examples
 from pyphi.conf import presets
+from pyphi.core import repertoire_algebra
 
 from .compute import _compute_mechanism_mips
 from .compute import _compute_repertoires
@@ -180,6 +181,9 @@ def _run_ac():
 
 def pinned_counts(key: str, *, include_total: bool = False) -> dict[str, int]:
     """Profile the same bounded workloads when verifying and updating the pins."""
+    # A live Analysis can keep an equivalent system's repertoires cached.
+    # Start each measurement cold, outside the profiler, as in a fresh process.
+    repertoire_algebra.clear_caches()
     if key == "actual_causation::account":
         # A single observed effect uses its receiver probabilities directly.
         # Count these calls alongside the full distributions they replace.

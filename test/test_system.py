@@ -635,7 +635,7 @@ def test_iit3_ces_holds_resolved_distinctions():
     assert len(ces.distinctions) == 4
 
 
-@pytest.mark.parametrize("method", ["sia", "ces"])
+@pytest.mark.parametrize("method", ["sia", "ces", "distinctions", "all_distinctions"])
 def test_formalism_argument_checks_the_state_under_that_formalism(method):
     """A System built under the default formalism and computed with
     formalism="IIT_3_0" must reject a state IIT 3.0 cannot analyze, as
@@ -784,7 +784,7 @@ def test_a_direction_other_than_cause_or_effect_is_rejected(value):
             system.find_mip(value, (0,), (1,))
 
 
-@pytest.mark.parametrize("method", ["sia", "ces"])
+@pytest.mark.parametrize("method", ["sia", "ces", "distinctions", "all_distinctions"])
 def test_an_active_override_checks_the_state_under_that_formalism(method):
     """Computing under config.override(**iit3) a System built under IIT 4.0
     must reject a state IIT 3.0 cannot analyze, as formalism= does."""

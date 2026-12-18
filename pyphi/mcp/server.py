@@ -2029,7 +2029,7 @@ def plot(
                 f"kind='repertoires' needs a full analysis, but {target} is a "
                 f"{type(result).__name__}; rerun analyze with compute='full'."
             )
-        fig = _plot_repertoires(visualize, result, target)
+        fig = _plot_repertoires(result, target)
     elif kind == "connectivity":
         substrate = _get_substrate(target)
         fig, _ = visualize.plot_graph(substrate.to_networkx(), ax=plt.figure().gca())
@@ -2044,7 +2044,7 @@ def plot(
     return _render_figure(fig, kind, plt)
 
 
-def _plot_repertoires(visualize: Any, result: Any, target: str) -> Any:
+def _plot_repertoires(result: pyphi.Analysis, target: str) -> Any:
     """Draw a full analysis's repertoire comparison under its own configuration.
 
     The partition in a result is the one found under the formalism that
@@ -2057,22 +2057,15 @@ def _plot_repertoires(visualize: Any, result: Any, target: str) -> Any:
         If the result was computed under a formalism with no forward
         repertoires to compare (IIT 3.0).
     """
-    sia = result.sia
-    recorded = getattr(sia, "config", None)
-    overrides = recorded.as_overrides() if recorded is not None else {}
-    with pyphi.config.override(**overrides):
-        try:
-            return visualize.plot_repertoires(result.system, sia)[0]
-        except NotImplementedError:
-            version = pyphi.config.formalism.iit.version
-            raise ValueError(
-                "kind='repertoires' compares the forward repertoires of IIT "
-                "4.0 with and without the minimum information partition. "
-                f"{target} was computed under {version}, which has no such "
-                "comparison, so there is nothing to draw. Run analyze under "
-                "an IIT 4.0 formalism (leave formalism unset) to plot "
-                "repertoires."
-            ) from None
+    if result.formalism == "IIT_3_0":
+        raise ValueError(
+            "kind='repertoires' compares the forward repertoires of IIT "
+            "4.0 with and without the minimum information partition. "
+            f"{target} was computed under {result.formalism}, which has no such "
+            "comparison, so there is nothing to draw. Run analyze under "
+            "an IIT 4.0 formalism (leave formalism unset) to plot repertoires."
+        )
+    return result.system.plot(sia=result)[0]
 
 
 #: Plot folders are named with this prefix, the server's process id, and a

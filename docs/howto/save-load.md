@@ -160,11 +160,63 @@ print(f"φ_s = {reloaded.phi:.4f}   |   Φ = {reloaded.big_phi:.4f}")
 ```
 
 Loading an analysis uses its recorded scientific settings to validate the
-system and leaves your session settings unchanged. A later computation on
-an unpinned system follows your active settings. For a replay, use the
-original preset and overrides. For a macro result, pass its recorded
+system and leaves your session settings unchanged. The truth value of
+`reloaded.sia` and its explanations use the recorded precision.
+`analysis.diff(other)` reports the change in system integration as
+`delta_phi` and, under IIT 4.0, the change in structure Φ as `delta_big_phi`.
+The list of structural changes uses the finer of the two saved precisions
+when both are known. With a missing record it uses the session precision.
+
+A later computation on an unpinned system follows your active settings.
+Use the snapshot to repeat the original computation or change an execution
+option for one call.
+
+```{code-cell} python
+with pyphi.config.override(reloaded.config, parallel=False):
+    assert reloaded.system.sia() == reloaded.sia
+```
+
+To plot the repertoire comparison, `reloaded.system.plot(sia=reloaded)`
+uses the saved scientific settings and your current display settings.
+Older files may lack some settings. PyPhi can check only the information
+they contain.
+
+For a macro result, pass its recorded
 `micro_history` straight back to the macro construction. The entries retain
 their meaning as positions even when the labels are integers in reverse order.
+
+## Reuse part of an analysis
+
+Pass `sia=` to avoid a second system partition search. Use
+`system.distinctions()` to save an unfiltered set of distinctions that
+can be resolved against different tied states. For example, compare the
+two IIT 4.0 versions while computing the mechanisms once.
+
+```{code-cell} python
+raw = system.distinctions(formalism="iit4_2023")
+for version in ("iit4_2023", "iit4_2026"):
+    result = system.ces(formalism=version, distinctions=raw)
+    print(version, result.sia.phi, result.big_phi)
+```
+
+`system.ces().distinctions` has already been filtered for congruence.
+If a new analysis selects a different specified state, that collection
+may be missing mechanisms. PyPhi checks its recorded state, even after
+slicing or saving. Calling `raw.resolve_congruence(state)` directly uses
+the collection's recorded precision. When you supply the collection to
+`system.ces()`, PyPhi checks the units, mechanism states and relevant
+scientific settings, including precision. Use the same substrate dynamics
+and background state throughout. These checks cannot establish that those
+inputs were identical.
+
+The system search and mechanism search can use different strategies.
+Inspect `result.sia.config` and `result.distinctions.config` to see the
+settings used at each stage.
+
+The lower-level `pyphi.formalism.iit4.ces()` also accepts precomputed
+relations. Analytical relations must summarize the resolved distinctions.
+A concrete set can be restricted by degree, but all its members must refer
+to distinctions in this structure.
 
 ## Experiment provenance writers
 
@@ -216,6 +268,9 @@ the PyPhi 2 format. Files written by PyPhi 1.x's `jsonify` require
 
 - Earlier writers could omit tied alternatives. Recompute the search if you
   need the complete set. Saving the old result again cannot recover them.
+- Older collections can lack settings or the specified state used for
+  filtering. Missing records remain `None`. Recompute if you cannot verify
+  which inputs or per-call overrides produced a result.
 - Missing provenance stays `None`. A structure can inherit the configuration
   of its embedded analysis. Without a recorded configuration, the analysis
   type identifies only the IIT family. Contradictory copies of the same

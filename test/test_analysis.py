@@ -1,6 +1,7 @@
 """Result inspection and one analysis per distinct trajectory state."""
 
 import sys
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -10,8 +11,10 @@ import pytest
 from pyphi import Substrate
 from pyphi import analyze
 from pyphi import analyze_trajectory
+from pyphi import config
 from pyphi import examples
 from pyphi.exceptions import StateUnreachableError
+from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
 
 
@@ -33,6 +36,32 @@ def test_analysis_inspection_keeps_system_and_structure_phi_distinct():
     assert (structure.a_value, structure.b_value) == (a.big_phi, b.big_phi)
     with pytest.raises(TypeError, match="another Analysis"):
         a.diff(b.sia)
+
+
+def test_plot_uses_recorded_science_and_current_display_settings(monkeypatch):
+    def capture(system, sia):
+        assert sia is analysis.sia or sia is legacy_sia
+        return config.snapshot()
+
+    plots = SimpleNamespace(plot_repertoires=capture)
+    monkeypatch.setitem(sys.modules, "pyphi.visualize", plots)
+    with IIT_4_CONFIG, config.override(precision=10, print_fractions=False):
+        analysis = analyze(examples.basic_substrate(), examples.basic_state())
+    legacy_sia = replace(analysis.sia, config=None)
+    legacy = replace(analysis, sia=legacy_sia, ces=replace(analysis.ces, sia=legacy_sia))
+    with IIT_3_CONFIG, config.override(print_fractions=True):
+        before = config.snapshot()
+        for source in (analysis.sia, analysis, legacy):
+            plotted = analysis.system.plot(sia=source)
+            assert plotted.formalism == analysis.config.formalism
+            assert plotted.numerics == analysis.config.numerics
+            assert plotted.infrastructure == before.infrastructure
+            assert config.snapshot() == before
+        pinned = replace(
+            analysis.system, background_conditioning="CONDITION_CURRENT_STATE"
+        )
+        with pytest.raises(ValueError, match="background_conditioning"):
+            pinned.plot(sia=analysis.sia)
 
 
 def test_plot_conveniences_forward_objects_and_options(monkeypatch):

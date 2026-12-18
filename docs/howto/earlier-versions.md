@@ -29,9 +29,8 @@ pyphi.config.progress_bars = False
 
 ## How the versions differ
 
-The same substrate and state give a different system integrated information
-under each version, because each version defines that quantity differently.
-On the three-XOR network:
+Different versions can give different values of system integrated information
+for the same substrate and state. Try all three on the three-XOR network.
 
 ```{code-cell} python
 substrate = pyphi.examples.xor_substrate()
@@ -49,11 +48,18 @@ of the cause-side and effect-side integration,
 $\varphi_s = \min(\varphi_c, \varphi_e)$. IIT's current definition also
 includes the system's intrinsic information,
 $\varphi_s = \min(\varphi_c, \varphi_e, \mathit{ii}(s))$ (Mayner, Marshall &
-Tononi, 2026; see {doc}`../theory/intrinsic-information`). Everything else is
-the same: the partition search, the specified-state search, the distinctions,
-the relations, and $\Phi$.
+Tononi, 2026, see {doc}`../theory/intrinsic-information`). Both IIT 4.0
+versions use the same partition search and the same rules for computing
+distinctions, relations and $\Phi$.
 
-The two therefore give different values only where $\mathit{ii}(s)$ is the
+There is one subtlety when the specified states tie. PyPhi compares tied
+states on $\varphi_s$. The intrinsic-information requirement can change
+which state wins, which in turn can change the congruent distinctions
+and $\Phi$. To compare the versions, reuse the unfiltered collection from
+`system.distinctions()` and let each version resolve congruence for itself.
+
+For a fixed specified state, the two give different $\varphi_s$ values
+only where $\mathit{ii}(s)$ is the
 smallest of the three terms. That happens in deterministic systems, where
 $\mathit{ii}(s) = 0$ but the 2023 value is positive, and in probabilistic
 systems whose intrinsic information is below their integration. The XOR

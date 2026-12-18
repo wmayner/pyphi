@@ -52,14 +52,16 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def _check_active_version() -> None:
-    """Raise unless the active formalism version is IIT 3.0.
+def _check_active_version(system: System) -> None:
+    """Check the active version and the system's own background convention.
 
     Mechanism-level work dispatches through the *active* formalism, so
     calling these functions under another version would silently mix
     formalisms.
     """
     from pyphi.conf._field_routing import ConfigurationError
+    from pyphi.formalism.base import FORMALISM_REGISTRY
+    from pyphi.formalism.base import check_background_conditioning_compatible
 
     version = config.formalism.iit.version
     if version != "IIT_3_0":
@@ -69,6 +71,10 @@ def _check_active_version() -> None:
             f"IIT 3.0 first, e.g. with "
             f"pyphi.config.override(**pyphi.conf.presets.iit3)"
         )
+    check_background_conditioning_compatible(
+        FORMALISM_REGISTRY[version], system._resolved_background_conditioning()
+    )
+    system._recheck_state()
 
 
 def concept(
@@ -261,7 +267,7 @@ def _compute_distinctions(
     # ``UnresolvedDistinctions``. Callers in IIT 4.0 phi_structure
     # immediately call ``resolve_congruence``; IIT 3.0 callers route
     # through ``ces_distance`` which accepts the base ``Distinctions``.
-    return UnresolvedDistinctions(concepts, scope=scope)
+    return UnresolvedDistinctions(concepts, scope=scope, config=config.snapshot())
 
 
 def ces(
@@ -287,7 +293,7 @@ def ces(
 
     from pyphi.provenance import stamp_wall_time
 
-    _check_active_version()
+    _check_active_version(system)
     start = time.perf_counter()
     sia_kwargs = sia_kwargs or {}
     distinctions_kwargs = dict(distinctions_kwargs or {})
@@ -300,6 +306,7 @@ def ces(
         if distinctions is not None:
             raise ValueError("cannot pass both distinctions and scope")
 
+    system._check_precomputed(sia=sia, distinctions=distinctions)
     if sia is None:
         sia = _sia(system, **sia_kwargs)
     if distinctions is None:
@@ -337,7 +344,7 @@ def conceptual_info(system: System, **kwargs: Any) -> float:
     This is the distance from the system's
     :class:`~pyphi.models.distinctions.Distinctions` to the null concept.
     """
-    _check_active_version()
+    _check_active_version(system)
     ci = ces_distance(
         _compute_distinctions(system, **kwargs), ResolvedDistinctions(()), system=system
     )
@@ -399,7 +406,7 @@ def _compute_partitioned_distinctions(
         size_func=lambda item: 2 ** len(item[0]),
         **parallel_kwargs,
     )
-    return UnresolvedDistinctions(concepts)
+    return UnresolvedDistinctions(concepts, config=config.snapshot())
 
 
 def evaluate_partition(
@@ -651,7 +658,7 @@ def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
         information for the given system.
     """
     conf.reject_unknown_kwargs("sia", kwargs)
-    _check_active_version()
+    _check_active_version(system)
 
     log.info("Calculating big-phi data for %s...", system)
 

@@ -38,6 +38,10 @@ def _sia_node_indices(sia: Any) -> tuple[int, ...] | None:
     return getattr(sia, "node_indices", None)
 
 
+def _structure_phi(system: Any) -> float:
+    return float(system.ces().big_phi)
+
+
 @dataclass(frozen=True)
 class Candidate:
     """A candidate system as the exclusion cascade sees it.
@@ -64,6 +68,9 @@ class Candidate:
     units : tuple or None
         The candidate's macro unit structure; ``None`` for a system of
         micro units.
+    compute_big_phi : Callable
+        Compute Φ for the supplied system. Candidates that already hold
+        an SIA can reuse it when a tie requires the structure.
     """
 
     footprint: frozenset[int]
@@ -71,6 +78,7 @@ class Candidate:
     sia_provider: Callable[[], Any]
     system_provider: Callable[[], Any]
     units: tuple[Any, ...] | None = None
+    compute_big_phi: Callable[[Any], float] = _structure_phi
 
 
 @dataclass(frozen=True)
@@ -131,6 +139,29 @@ def _fingerprint_key(system: Any):
     return key if key is not None else object()
 
 
+def _composition_scores(candidates: list[Candidate]) -> dict[int, float]:
+    """Compute Φ once per distinct system for all rounds of a tied group.
+
+    Return only scores keyed by candidate identity so the systems can be
+    released. An empty mapping means every fingerprint agrees and the tie
+    can be decided without computing any structure.
+    """
+    representatives: dict[Any, tuple[Candidate, Any]] = {}
+    keys = {}
+    for candidate in candidates:
+        system = candidate.system_provider()
+        key = _fingerprint_key(system)
+        keys[id(candidate)] = key
+        representatives.setdefault(key, (candidate, system))
+    if len(representatives) == 1:
+        return {}
+    scores = {
+        key: candidate.compute_big_phi(system)
+        for key, (candidate, system) in representatives.items()
+    }
+    return {identity: scores[key] for identity, key in keys.items()}
+
+
 def _resolve_phi_tied_group(
     survivors: list[Candidate],
 ) -> tuple[list[Candidate], list[tuple[Candidate, ...]]]:
@@ -157,6 +188,7 @@ def _resolve_phi_tied_group(
     accepted: list[Candidate] = []
     failed: list[tuple[Candidate, ...]] = []
     remaining = list(survivors)
+    scores: dict[int, float] | None = None
     while remaining:
         conflicted_ids = {
             id(c)
@@ -170,23 +202,15 @@ def _resolve_phi_tied_group(
         if not remaining:
             break
 
-        systems = [candidate.system_provider() for candidate in remaining]
-        keys = [_fingerprint_key(system) for system in systems]
-        if len(set(keys)) == 1:
-            tier = list(remaining)
-        else:
-            big_phis: dict[Any, float] = {}
-            for system, key in zip(systems, keys, strict=True):
-                if key not in big_phis:
-                    big_phis[key] = float(system.ces().big_phi)
-            values = [big_phis[key] for key in keys]
-            best = max(values)
+        # Later rounds can only remove rivals from this first conflict.
+        if scores is None:
+            scores = _composition_scores(remaining)
+        if scores:
+            best = max(scores[id(c)] for c in remaining)
             # numerics: tolerant — Φ-tier membership is a selection.
-            tier = [
-                c
-                for c, value in zip(remaining, values, strict=True)
-                if _numerics.eq(value, best)
-            ]
+            tier = [c for c in remaining if _numerics.eq(scores[id(c)], best)]
+        else:
+            tier = remaining
 
         tier_ids = {id(c) for c in tier}
         conflicted_tier = [

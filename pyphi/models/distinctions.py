@@ -19,17 +19,16 @@ ties on the per-distinction specified states have been disambiguated:
   :class:`~pyphi.models.ces.CauseEffectStructure` accept only this
   subtype, so passing unresolved distinctions is a static type error.
 
-The base :class:`Distinctions` class is abstract — instantiation must
-choose a subtype. The distinctions computation emits
-:class:`UnresolvedDistinctions` and resolves them via the SIA's
-``system_state`` later in the pipeline.
+Computed collections record their configuration. A collection filtered
+for congruence also records the specified states that determined which
+mechanisms it retained. Slices and filters preserve both records.
 
 Notes
 -----
 For results computed under an earlier version of IIT (see
 :doc:`/howto/earlier-versions`): IIT 3.0 calls distinctions *concepts* and
-has no per-distinction ties, so its computation emits
-:class:`ResolvedDistinctions` directly (vacuously resolved).
+has no specified-state ties to resolve. Its cause-effect structure wraps
+the computed collection in :class:`ResolvedDistinctions` directly.
 """
 
 from __future__ import annotations
@@ -54,6 +53,7 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display.numbers import format_value
 from pyphi.display.tables import capped_table
+from pyphi.provenance import _use_recorded_precision
 from pyphi.serializable import Serializable
 
 from . import cmp
@@ -62,6 +62,7 @@ from .pandas import records_to_frame
 from .state_specification import SystemStateSpecification
 
 if TYPE_CHECKING:
+    from pyphi.conf.snapshot import ConfigSnapshot
     from pyphi.scope import CESScope
 
 _DISTINCTION_COLUMNS = [
@@ -133,6 +134,19 @@ def distinction_table_row(d: Any) -> tuple[Any, ...]:
 
 _UNSET: Any = object()
 
+# Unit index, specified cause position, specified effect position. Retaining
+# the original StateSpecification objects would also keep their repertoires.
+type _ResolutionState = tuple[tuple[int, int, int], ...]
+
+
+def _resolution_state(system_state: SystemStateSpecification) -> _ResolutionState:
+    cause, effect = system_state[Direction.CAUSE], system_state[Direction.EFFECT]
+    if cause is None or effect is None:
+        raise ValueError("congruence requires both a specified cause and effect")
+    if cause.purview != effect.purview:
+        raise ValueError("specified cause and effect must cover the same system units")
+    return tuple(zip(cause.purview, cause.state, effect.state, strict=True))
+
 
 class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializable):
     """Base class for a collection of distinctions.
@@ -145,9 +159,23 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
     checked at the type level.
     """
 
-    def __init__(self, distinctions: Iterable = (), *, scope: CESScope | None = None):
-        if scope is None and isinstance(distinctions, Distinctions):
-            scope = distinctions.scope
+    def __init__(
+        self,
+        distinctions: Iterable = (),
+        *,
+        scope: CESScope | None = None,
+        config: ConfigSnapshot | None = None,
+        resolution_state: _ResolutionState | None = None,
+    ):
+        if isinstance(distinctions, Distinctions):
+            if scope is None:
+                scope = distinctions.scope
+            if config is None:
+                config = distinctions.config
+            if resolution_state is None:
+                resolution_state = distinctions.resolution_state
+        self._config = config
+        self._resolution_state = resolution_state
         self._scope = None if scope is not None and scope.is_unconstrained else scope
         # Normalize the order of the distinctions.
         self._distinctions = tuple(sorted(distinctions, key=_concept_sort_key))
@@ -155,6 +183,24 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         self._purview_inclusion_by_order = defaultdict(defaultdict_set)
         self._sum_phi = None
         self._by_mechanism_cache: dict[tuple[int, ...], Any] | None = None
+
+    @property
+    def config(self) -> ConfigSnapshot | None:
+        """Settings used to compute these distinctions, when recorded.
+
+        Manually assembled collections and older files may lack a snapshot.
+        Like scope, it has no effect on equality or hashing.
+        """
+        return self._config
+
+    @property
+    def resolution_state(self) -> _ResolutionState | None:
+        """Specified states used to filter these distinctions for congruence.
+
+        Each entry gives a unit index and its cause and effect state positions.
+        Unfiltered collections and files without this information return None.
+        """
+        return self._resolution_state
 
     @property
     def scope(self) -> CESScope | None:
@@ -366,7 +412,12 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
                 )
             )
             scope = replace(scope or CESScope(), mechanisms=axis)
-        return type(self)(selected, scope=scope)
+        return type(self)(
+            selected,
+            scope=scope,
+            config=self.config,
+            resolution_state=self.resolution_state,
+        )
 
     def filter(self, predicate) -> Distinctions:
         """Return the distinctions satisfying ``predicate``.
@@ -519,12 +570,26 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         the same choice. If it cannot, a greedy pass approximates the
         maximum and emits a :class:`~pyphi.warnings.PyPhiWarning`.
 
-        Returns a :class:`ResolvedDistinctions` regardless of the input
-        subtype — calling on an already-resolved bag is well-defined and
-        just refilters.
+        Returns a :class:`ResolvedDistinctions`. Filtering can remove entire
+        mechanisms. A different specified state therefore requires the
+        original unfiltered collection. Ties are resolved at the collection's
+        recorded precision when available.
         """
-        readings, method = _choose_congruent_readings(list(self), system_state)
-        return ResolvedDistinctions(readings, resolution_method=method, scope=self.scope)
+        state = _resolution_state(system_state)
+        if self.resolution_state is not None and self.resolution_state != state:
+            raise ValueError(
+                "distinctions were filtered for a different specified system state. "
+                "Pass unfiltered system.distinctions() or omit distinctions."
+            )
+        with _use_recorded_precision(self):
+            readings, method = _choose_congruent_readings(list(self), system_state)
+        return ResolvedDistinctions(
+            readings,
+            resolution_method=method,
+            scope=self.scope,
+            config=self.config,
+            resolution_state=state,
+        )
 
 
 # Limit exhaustive enumeration of distinct contributions to the joint score.
@@ -984,8 +1049,12 @@ class ResolvedDistinctions(Distinctions):
         *,
         resolution_method: str | None = None,
         scope: CESScope | None = None,
+        config: ConfigSnapshot | None = None,
+        resolution_state: _ResolutionState | None = None,
     ):
-        super().__init__(distinctions, scope=scope)
+        super().__init__(
+            distinctions, scope=scope, config=config, resolution_state=resolution_state
+        )
         self._resolution_method = resolution_method
 
     @property

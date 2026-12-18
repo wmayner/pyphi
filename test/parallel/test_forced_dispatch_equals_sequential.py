@@ -111,6 +111,36 @@ def test_complexes(formalism, kwargs, state, backend):
         assert close(a.exclusion_margin, b.exclusion_margin)
 
 
+@pytest.mark.parametrize("backend", BACKENDS)
+def test_explicit_candidates_keep_individual_background_settings(backend):
+    substrate = random_substrate(seed=52, n=3)
+    state = (0, 0, 1)
+    with config.override(**presets.iit4_2026):
+        candidates = [
+            pyphi.System(
+                substrate,
+                state,
+                subset=(0, 1),
+                background_conditioning="CONDITION_CURRENT_STATE",
+            ),
+            pyphi.System(substrate, state, subset=(1, 2)),
+        ]
+        expected = [system.sia() for system in candidates]
+        with config.override(
+            **_forced(backend, levels=("parallel_complex_evaluation",))
+        ):
+            actual = substrate.all_sias(
+                state, candidates=iter(candidates), parallel=True, progress=False
+            )
+    assert [
+        result.config.formalism.iit.background_conditioning for result in actual
+    ] == [
+        "CONDITION_CURRENT_STATE",
+        "CAUSAL_MARGINALIZATION",
+    ]
+    assert actual == expected
+
+
 def _transition(seed, alphabet=None):
     rng = np.random.default_rng(seed)
     substrate = random_substrate(seed, 3, alphabet=alphabet, extreme=0.5)

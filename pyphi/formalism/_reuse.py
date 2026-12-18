@@ -1,0 +1,221 @@
+"""Compatibility checks for analysis inputs reused in a cause-effect structure."""
+
+from __future__ import annotations
+
+from dataclasses import fields
+from dataclasses import replace
+from itertools import chain
+from typing import TYPE_CHECKING
+from typing import Any
+
+from pyphi import utils
+from pyphi import validate
+from pyphi.conf import config
+from pyphi.conf.formalism import IITConfig
+from pyphi.direction import Direction
+from pyphi.models.distinctions import Distinctions
+from pyphi.models.state_specification import SystemStateSpecification
+
+if TYPE_CHECKING:
+    from pyphi.conf.snapshot import ConfigSnapshot
+    from pyphi.models.distinctions import ResolvedDistinctions
+    from pyphi.relations import Relations
+    from pyphi.system import System
+
+
+# A campaign can deliberately combine an upper-bound system search with
+# exact distinctions. Each result retains its own search settings.
+_SEPARATE_OPTIONS = {"mip_search", "relation_computation", "shortcircuit_distinctions"}
+_SIA_FIELDS = tuple(f.name for f in fields(IITConfig) if f.name not in _SEPARATE_OPTIONS)
+# The two IIT 4.0 variants compute the same mechanisms. For collections
+# filtered for congruence, resolve_congruence also checks the actual states.
+_MECHANISM_FIELDS = (
+    "mechanism_phi_measure",
+    "specification_measure",
+    "mechanism_partition_scheme",
+    "distinction_phi_normalization",
+    "background_conditioning",
+    "shortcircuit_sia",
+    "state_tie_resolution",
+    "mip_tie_resolution",
+    "purview_tie_resolution",
+)
+
+
+def _check_settings(
+    argument: str,
+    snapshot: ConfigSnapshot | None,
+    *,
+    keys: tuple[str, ...] = _SIA_FIELDS,
+) -> None:
+    if snapshot is None:
+        return
+    source = snapshot.formalism.iit
+    target = config.formalism.iit
+    if source is not target:
+        for key in keys:
+            previous, requested = getattr(source, key), getattr(target, key)
+            if previous == requested:
+                continue
+            if key == "specification_measure" and {previous, requested} == {
+                "GENERALIZED_INTRINSIC_DIFFERENCE",
+                "INTRINSIC_SPECIFICATION",
+            }:
+                continue
+            raise ValueError(
+                f"Precomputed {argument} used {key}={previous!r}, but this "
+                f"analysis uses {key}={requested!r}. Select the matching settings "
+                f"or recompute {argument}."
+            )
+    if snapshot.numerics != config.numerics:
+        raise ValueError(
+            f"Precomputed {argument} used precision={snapshot.numerics.precision}, "
+            f"but this analysis uses precision={config.numerics.precision}. "
+            f"Use the same precision or recompute {argument}."
+        )
+
+
+def prepare_system_state(
+    system: System,
+    state: SystemStateSpecification,
+    directions: tuple[Direction, ...],
+) -> SystemStateSpecification:
+    """Select and check the requested candidates before scoring them."""
+    if not isinstance(state, SystemStateSpecification):
+        raise TypeError("system_state must be a SystemStateSpecification")
+    sizes = system.substrate.factored_tpm.alphabet_sizes
+    for direction in directions:
+        spec = state[direction]
+        if spec is None:
+            raise ValueError(f"system_state is missing the {direction} direction")
+        for candidate in chain((spec,), (tie for tie in spec.ties if tie is not spec)):
+            if candidate.direction != direction:
+                raise ValueError(f"system_state has the wrong direction for {direction}")
+            if tuple(candidate.purview) != system.node_indices:
+                raise ValueError(
+                    f"system_state specifies units {candidate.purview}, "
+                    f"expected {system.node_indices}"
+                )
+            validate.node_states(candidate.state, sizes, system.node_indices)
+    # A supplied second direction would enter the state-tie search even
+    # though only the requested direction is evaluated over partitions.
+    if Direction.CAUSE not in directions and state.cause is not None:
+        return replace(state, cause=None)
+    if Direction.EFFECT not in directions and state.effect is not None:
+        return replace(state, effect=None)
+    return state
+
+
+def check_sia(system: System, sia: Any, *, for_ces: bool = True) -> None:
+    """Check the units, state and scientific settings of a supplied SIA."""
+    family = getattr(sia, "_formalism_family", None)
+    if family is None:
+        raise TypeError(
+            f"sia must be a system irreducibility analysis, got {type(sia).__name__}"
+        )
+    units = sia.node_indices
+    if units is not None and tuple(units) != system.node_indices:
+        raise ValueError(
+            f"sia was computed for units {tuple(units)}, not this "
+            f"system's units {system.node_indices}"
+        )
+    state = sia.current_state
+    # Older IIT 3.0 analyses stored the whole substrate's state.
+    if state is not None and tuple(state) not in (system.proper_state, system.state):
+        raise ValueError(
+            f"sia was computed in state {tuple(state)}, not this "
+            f"system's state {system.proper_state}"
+        )
+    if not for_ces:
+        return
+    version = config.formalism.iit.version
+    if (family == "IIT_3_0") != (version == "IIT_3_0"):
+        raise ValueError(
+            f"sia belongs to {family}, but this analysis uses {version}. "
+            "Select the matching formalism or recompute the SIA."
+        )
+    _check_settings("sia", sia.config)
+    specified = getattr(sia, "system_state", None)
+    if family != "IIT_3_0" and (
+        (specified is not None and (specified.cause is None or specified.effect is None))
+        or (sia.cause is None) != (sia.effect is None)
+    ):
+        raise ValueError(
+            "sia must specify both cause and effect for a cause-effect structure. "
+            "Recompute the SIA without a directions restriction."
+        )
+    if specified is not None:
+        prepare_system_state(system, specified, Direction.both())
+
+
+def check_distinctions(system: System, distinctions: Distinctions) -> None:
+    """Check reuse without claiming that the substrate or search was identical."""
+    if not isinstance(distinctions, Distinctions):
+        raise TypeError(
+            f"distinctions must be a Distinctions collection, "
+            f"got {type(distinctions).__name__}"
+        )
+    version = config.formalism.iit.version
+    source = distinctions.config
+    if source is not None:
+        previous = source.formalism.iit.version
+        if (previous == "IIT_3_0") != (version == "IIT_3_0"):
+            raise ValueError(
+                f"distinctions were computed under {previous}, "
+                f"but this analysis uses {version}."
+            )
+        _check_settings("distinctions", source, keys=_MECHANISM_FIELDS)
+    units = set(system.node_indices)
+    for distinction in distinctions:
+        mechanism = tuple(distinction.mechanism)
+        purviews = (distinction.cause_purview, distinction.effect_purview)
+        if not units.issuperset(mechanism) or any(
+            p is not None and not units.issuperset(p) for p in purviews
+        ):
+            raise ValueError(
+                f"the distinction of mechanism {mechanism} lies outside "
+                f"this system's units {system.node_indices}"
+            )
+        expected = utils.state_of(mechanism, system.state)
+        for side in (distinction.cause, distinction.effect):
+            mechanism_state = getattr(side, "mechanism_state", None)
+            if mechanism_state is not None and tuple(mechanism_state) != expected:
+                raise ValueError(
+                    f"the distinction of mechanism {mechanism} was computed "
+                    f"in mechanism state {tuple(mechanism_state)}, not this "
+                    f"system's {expected}"
+                )
+            # Hand-assembled collections and older files lack a snapshot.
+            # Only IIT 4.0 distinctions carry specified states.
+            if source is None and (side.specified_state is None) != (
+                version == "IIT_3_0"
+            ):
+                raise ValueError(
+                    f"distinctions of mechanism {mechanism} do not match {version}. "
+                    "Check the formalism of the supplied distinctions."
+                )
+
+
+def check_relations(distinctions: ResolvedDistinctions, relations: Relations) -> None:
+    """Check relation membership without enumerating any new relations."""
+    from pyphi.relations import AnalyticalFoldRelations
+    from pyphi.relations import AnalyticalRelations
+    from pyphi.relations import ConcreteRelations
+    from pyphi.relations import NullRelations
+    from pyphi.relations import Relations
+
+    if not isinstance(relations, Relations):
+        raise TypeError(
+            f"relations must be a Relations collection, got {type(relations).__name__}"
+        )
+    if isinstance(relations, (AnalyticalFoldRelations, NullRelations)):
+        raise ValueError("relations must describe the IIT 4.0 structure's distinctions")
+    if isinstance(relations, AnalyticalRelations):
+        # Saved structures reconstruct the summary from this same collection.
+        if relations.distinctions != distinctions:
+            raise ValueError("analytical relations use different resolved distinctions")
+    elif isinstance(relations, ConcreteRelations):
+        # An explicit degree cap can select a subset of the relations.
+        members = set(distinctions)
+        if any(not members.issuperset(relation) for relation in relations):
+            raise ValueError("concrete relations refer to absent resolved distinctions")

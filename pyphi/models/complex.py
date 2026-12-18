@@ -14,6 +14,7 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import system_phi_label
 from pyphi.display.numbers import format_value
+from pyphi.provenance import _recorded_precision
 from pyphi.serializable import Serializable
 
 from . import cmp
@@ -208,11 +209,11 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         evaluation's.
         """
         phi = float(self.phi)
+        precision = _recorded_precision(self.sia)
         rivals = [
             float(c.phi)
             for c in self.excluded
-            # numerics: exact — composed with eq into a tolerant ≤ for a reported margin
-            if c.phi is not None and (c.phi < phi or numerics.eq(c.phi, phi))
+            if c.phi is not None and numerics.le(c.phi, phi, precision=precision)
         ]
         if not rivals:
             return None
@@ -225,7 +226,9 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         ``False`` when the margin is ``None`` (no beaten rival).
         """
         margin = self.exclusion_margin
-        return margin is not None and numerics.is_zero(margin)
+        return margin is not None and numerics.is_zero(
+            margin, precision=_recorded_precision(self.sia)
+        )
 
     def explain(self) -> Any:
         """Explain this complex's SIA together with its exclusion context."""
@@ -256,13 +259,13 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         return self.sia.order_by()
 
     def __bool__(self) -> bool:
-        """Return whether φₛ > 0 up to ``config.numerics.precision``.
+        """Return whether φₛ is positive at the precision of the analysis.
 
         A null complex is falsy, and so is a complex whose value is negative
         (possible only for IIT 3.0 with ``ces_measure="SUM_SMALL_PHI"``),
         matching the truth value of the analysis it wraps.
         """
-        return numerics.is_positive(self.phi)
+        return numerics.is_positive(self.phi, precision=_recorded_precision(self.sia))
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Complex):

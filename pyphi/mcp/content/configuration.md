@@ -55,6 +55,12 @@ with pyphi.config.override(precision=10):
     ...
 ```
 
+The `Analysis` returned by `pyphi.analyze` exposes the recorded settings
+as `analysis.config`. Replay them with `with pyphi.config.override(analysis.config):`.
+On `System.sia()`, choosing a different IIT 4.0 system measure also selects
+the corresponding version for the call. A system's pinned background
+conditioning takes precedence over a preset.
+
 ## Earlier versions of IIT
 
 PyPhi computes IIT (Albantakis et al. 2023; Mayner, Marshall & Tononi 2026)
@@ -64,8 +70,10 @@ its φ values cannot be compared with values computed under IIT.
 
 - **`IIT_4_0_2023`** (Albantakis et al. 2023, without the intrinsic-information
   requirement of Mayner et al. 2026): φₛ = min(φ_c, φ_e), so a fully
-  deterministic system can have positive φₛ. Distinctions, relations, and the
-  intrinsic difference are the same as in IIT.
+  deterministic system can have positive φₛ. Both IIT 4.0 versions compute
+  distinctions and relations the same way. A change in φₛ can select a
+  different tied specified state, changing the congruent distinctions and Φ.
+  In Python, reuse `system.distinctions()` for comparisons across states.
 - **`IIT_3_0`** (Oizumi, Albantakis & Tononi 2014, PLoS Comput Biol 10(5):
   e1003588):
   - It computes *concepts*. There are no relations, and so no structure

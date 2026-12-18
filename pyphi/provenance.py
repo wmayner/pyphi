@@ -18,6 +18,8 @@ import subprocess
 from collections.abc import Callable
 from collections.abc import Iterator
 from collections.abc import Mapping
+from contextlib import AbstractContextManager
+from contextlib import nullcontext
 from copy import deepcopy
 from dataclasses import asdict
 from dataclasses import dataclass
@@ -659,6 +661,34 @@ def stamp_wall_time(result: Any, elapsed: float) -> Any:
         return result
     _set_provenance(result, prov.with_wall_time(elapsed))
     return result
+
+
+def _recorded_precision(result: Any) -> int | None:
+    """Use the precision at selection time, falling back to live comparisons."""
+    snapshot = getattr(result, "config", None)
+    return snapshot.numerics.precision if snapshot is not None else None
+
+
+def _use_recorded_precision(
+    result: Any, other: Any = None
+) -> AbstractContextManager[Any]:
+    """Keep nested tie and comparison routines at the recorded precision.
+
+    A difference visible at either result's precision belongs in a diff.
+    Use the finer tolerance symmetrically. Missing records fall back to
+    the live tolerance, as they do in scalar comparisons.
+    """
+    from pyphi.conf import config
+
+    precision = _recorded_precision(result)
+    if other is not None:
+        second = _recorded_precision(other)
+        if precision is None or second is None:
+            return nullcontext()
+        precision = max(precision, second)
+    if precision is None or precision == config.numerics.precision:
+        return nullcontext()
+    return config.override(precision=precision)
 
 
 def _recorded_formalism(sia: Any, fallback: ConfigSnapshot | None = None) -> str:

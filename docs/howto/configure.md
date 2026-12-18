@@ -173,6 +173,30 @@ preset, without an error. A second `override` nested inside the preset's block
 works as well. A result computed this way is no longer the published version
 that the preset describes, so report the changed setting along with the version.
 
+### Inspect the settings a call actually used
+
+`System.sia()`, `System.ces()`, `System.distinctions()` and
+`System.all_distinctions()` also accept `formalism=`. An explicit
+`background_conditioning` on the system takes precedence over the
+selected preset. Under IIT 4.0, passing `system_measure=` to `System.sia()`
+selects the corresponding version for this call.
+`GENERALIZED_INTRINSIC_DIFFERENCE` selects the 2023 definition and
+`INTRINSIC_INFORMATION` selects the 2026 definition. Other settings,
+including an explicit partition scheme, stay in effect.
+
+```{code-cell} python
+system = pyphi.System(fig1a, (0, 1, 1), subset=(0, 1))
+sia = system.sia(system_measure="GENERALIZED_INTRINSIC_DIFFERENCE")
+print(sia.config.formalism.iit.version, sia.config.formalism.iit.system_phi_measure)
+
+with pyphi.config.override(sia.config):
+    assert system.sia() == sia
+```
+
+A snapshot records configuration options. Keep any explicit partition
+list, direction selection or supplied state separately to repeat a
+restricted search. See {doc}`save-load` for reusing results.
+
 ## Loading a configuration file
 
 If a file named `pyphi_config.yml` exists in the directory where you start

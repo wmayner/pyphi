@@ -436,7 +436,9 @@ def _merge_cell(
         )
 
     distinctions = UnresolvedDistinctions(
-        (d for d in whole_distinctions.values() if d), scope=effective_scope
+        (d for d in whole_distinctions.values() if d),
+        scope=effective_scope,
+        config=config.snapshot(),
     )
 
     if manifest.ces_compute == "distinctions":

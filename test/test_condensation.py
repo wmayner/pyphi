@@ -152,6 +152,15 @@ def test_tied_chain_accepts_disjoint_end_beaten_only_by_excluded_rival():
     assert outcome.failed_cliques == ()
 
 
+def test_tied_chain_reuses_composition_scores_across_rounds():
+    """After the first winner excludes its neighbor, the last pair still overlaps."""
+    _StubSystem.calls = 0
+    candidates = [_candidate({i, i + 1}, 1.0, big_phi=4.0 - i) for i in range(4)]
+    outcome = exclusion_cascade(candidates)
+    assert _footprints(outcome) == [(0, 1), (2, 3)]
+    assert _StubSystem.calls == len(candidates)
+
+
 def test_tied_chain_middle_winner_excludes_both_ends():
     """φ-tied chain where the middle is Φ-max: both ends overlap the winner."""
     candidates = [
