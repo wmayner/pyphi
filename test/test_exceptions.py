@@ -1,14 +1,12 @@
 """Pickle, deepcopy, and process-pool round-trips for unreachable states."""
 
 import copy
-import importlib
 import pickle
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 
 import pytest
 
-import pyphi.exceptions as exceptions_module
 from pyphi.exceptions import StateUnreachableBackwardsError
 from pyphi.exceptions import StateUnreachableError
 from pyphi.exceptions import StateUnreachableForwardsError
@@ -19,16 +17,18 @@ _BEFORE = (0, 1)
 _AFTER = (1, 0)
 _CUSTOM = "custom unreachable detail"
 
-# Default message, then a caller-supplied message, for each class.
+# Default message, caller-supplied message, and empty message for each class.
 _CASES = (
     (StateUnreachableError, (_STATE,)),
     (StateUnreachableError, (_STATE, _CUSTOM)),
+    (StateUnreachableError, (_STATE, "")),
     (StateUnreachableForwardsError, (_STATE,)),
     (StateUnreachableForwardsError, (_STATE, _CUSTOM)),
     (StateUnreachableBackwardsError, (_STATE,)),
     (StateUnreachableBackwardsError, (_STATE, _CUSTOM)),
     (TransitionUnreachableError, (_BEFORE, _AFTER)),
     (TransitionUnreachableError, (_BEFORE, _AFTER, _CUSTOM)),
+    (TransitionUnreachableError, (_BEFORE, _AFTER, "")),
 )
 
 
@@ -46,6 +46,7 @@ def _assert_same(original: BaseException, restored: BaseException) -> None:
     assert restored.args == original.args
     assert str(restored) == str(original)
     assert restored.state == original.state
+    assert getattr(restored, "__notes__", None) == getattr(original, "__notes__", None)
     if isinstance(original, TransitionUnreachableError):
         assert isinstance(restored, TransitionUnreachableError)
         assert restored.before_state == original.before_state
@@ -56,9 +57,10 @@ def _assert_same(original: BaseException, restored: BaseException) -> None:
 
 
 @pytest.mark.parametrize(("cls", "args"), _CASES)
-@pytest.mark.parametrize("protocol", [4, pickle.HIGHEST_PROTOCOL])
+@pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
 def test_unreachable_error_pickle_round_trip(cls, args, protocol):
     original = cls(*args)
+    original.add_note("worker context")
     restored = pickle.loads(pickle.dumps(original, protocol=protocol))
     _assert_same(original, restored)
     twice = pickle.loads(pickle.dumps(restored, protocol=protocol))
@@ -66,10 +68,14 @@ def test_unreachable_error_pickle_round_trip(cls, args, protocol):
 
 
 @pytest.mark.parametrize(("cls", "args"), _CASES)
-def test_unreachable_error_deepcopy_round_trip(cls, args):
+def test_unreachable_error_copy_round_trip(cls, args):
     original = cls(*args)
+    original.add_note("worker context")
+    shallow = copy.copy(original)
+    _assert_same(original, shallow)
     cloned = copy.deepcopy(original)
     _assert_same(original, cloned)
+    assert cloned.__notes__ is not original.__notes__
     _assert_same(original, copy.deepcopy(cloned))
 
 
@@ -83,26 +89,3 @@ def test_unreachable_errors_survive_process_pool():
                 pool.submit(_raise_unreachable, cls, args).result()
             _assert_same(original, caught.value)
             assert pool.submit(len, (1, 2, 3)).result() == 3
-
-
-def test_reducer_runs_from_python():
-    """Call ``__reduce__`` and the reconstructor directly.
-
-    ``pickle`` invokes them from C, which coverage does not always trace.
-    """
-    for cls, args in _CASES:
-        original = cls(*args)
-        function, arguments, attributes = original.__reduce__()
-        restored = function(*arguments)
-        restored.__setstate__(attributes)
-        _assert_same(original, restored)
-
-
-def test_exception_definitions_rerun_under_coverage():
-    """Re-execute the module body while coverage is active.
-
-    The test runner imports PyPhi before coverage starts, so class and
-    function definition lines are otherwise absent from the measurement.
-    This test is last: reloading replaces the classes on the module.
-    """
-    importlib.reload(exceptions_module)
