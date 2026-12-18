@@ -7,7 +7,9 @@ ci:
   autoupdate_branch: "main"
   autoupdate_commit_msg: "[pre-commit.ci] pre-commit autoupdate"
   autoupdate_schedule: quarterly
-  skip: []
+  # pre-commit.ci runs without network access, so pyright-python cannot
+  # download Node.js there; .github/workflows/lint.yml runs pyright directly.
+  skip: [pyright]
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
