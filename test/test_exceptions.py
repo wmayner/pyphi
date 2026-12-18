@@ -1,12 +1,14 @@
 """Pickle, deepcopy, and process-pool round-trips for unreachable states."""
 
 import copy
+import importlib
 import pickle
 from concurrent.futures import ProcessPoolExecutor
 from multiprocessing import get_context
 
 import pytest
 
+import pyphi.exceptions as exceptions_module
 from pyphi.exceptions import StateUnreachableBackwardsError
 from pyphi.exceptions import StateUnreachableError
 from pyphi.exceptions import StateUnreachableForwardsError
@@ -81,3 +83,26 @@ def test_unreachable_errors_survive_process_pool():
                 pool.submit(_raise_unreachable, cls, args).result()
             _assert_same(original, caught.value)
             assert pool.submit(len, (1, 2, 3)).result() == 3
+
+
+def test_reducer_runs_from_python():
+    """Call ``__reduce__`` and the reconstructor directly.
+
+    ``pickle`` invokes them from C, which coverage does not always trace.
+    """
+    for cls, args in _CASES:
+        original = cls(*args)
+        function, arguments, attributes = original.__reduce__()
+        restored = function(*arguments)
+        restored.__setstate__(attributes)
+        _assert_same(original, restored)
+
+
+def test_exception_definitions_rerun_under_coverage():
+    """Re-execute the module body while coverage is active.
+
+    The test runner imports PyPhi before coverage starts, so class and
+    function definition lines are otherwise absent from the measurement.
+    This test is last: reloading replaces the classes on the module.
+    """
+    importlib.reload(exceptions_module)
