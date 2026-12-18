@@ -20,6 +20,7 @@ import numpy as np
 
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
+from pyphi.exceptions import _reduce_exception
 
 if TYPE_CHECKING:
     from pyphi.models import JointPartition
@@ -40,6 +41,10 @@ class _Underflow(FloatingPointError):
             "normal float. Use a ratio or an irreducibility analysis to compare it."
         )
         self.probability = probability
+
+    def __reduce__(self) -> tuple[object, ...]:
+        """Return a reducer that keeps the stored message and probability."""
+        return _reduce_exception(self)
 
 
 def for_ratio(fn: Callable[..., float], *args: Any, **kwargs: Any) -> Probability:

@@ -1,24 +1,36 @@
-"""Pickle, deepcopy, and process-pool round-trips for unreachable states."""
+"""Pickle, copy, and process-pool round-trips for custom PyPhi exceptions."""
 
 import copy
 import pickle
 from concurrent.futures import ProcessPoolExecutor
+from decimal import Decimal
 from multiprocessing import get_context
 
 import pytest
 
+from pyphi.cost import _LimitReached
 from pyphi.exceptions import StateUnreachableBackwardsError
 from pyphi.exceptions import StateUnreachableError
 from pyphi.exceptions import StateUnreachableForwardsError
 from pyphi.exceptions import TransitionUnreachableError
+from pyphi.formalism.actual_causation._probability import _Underflow
+from pyphi.formalism.iit4.bounds import BoundViolationError
+from pyphi.formalism.iit4.bounds import UpperBound
+from pyphi.resolve_ties import NotAComplex
 
 _STATE = (1, 0)
 _BEFORE = (0, 1)
 _AFTER = (1, 0)
 _CUSTOM = "custom unreachable detail"
+_BOUND = UpperBound(
+    value=1.0,
+    certified=True,
+    assumptions=("binary units",),
+    citation="test",
+)
 
-# Default message, caller-supplied message, and empty message for each class.
-_CASES = (
+# Default and custom-argument cases for every PyPhi exception with a custom __init__.
+_CASES: tuple[tuple[type[BaseException], tuple[object, ...]], ...] = (
     (StateUnreachableError, (_STATE,)),
     (StateUnreachableError, (_STATE, _CUSTOM)),
     (StateUnreachableError, (_STATE, "")),
@@ -29,10 +41,16 @@ _CASES = (
     (TransitionUnreachableError, (_BEFORE, _AFTER)),
     (TransitionUnreachableError, (_BEFORE, _AFTER, _CUSTOM)),
     (TransitionUnreachableError, (_BEFORE, _AFTER, "")),
+    (NotAComplex, ([("a",), ("b",)], "Existence")),
+    (NotAComplex, ([("a",), ("b",)], "Integration", "budget exhausted")),
+    (BoundViolationError, ("system", 1.5, _BOUND)),
+    (_Underflow, (Decimal("1e-400"),)),
+    (_LimitReached, ()),
+    (_LimitReached, (42,)),
 )
 
 
-def _raise_unreachable(cls: type[BaseException], args: tuple[object, ...]) -> None:
+def _raise_exception(cls: type[BaseException], args: tuple[object, ...]) -> None:
     """Raise ``cls(*args)`` in a worker.
 
     Defined at module level so ``ProcessPoolExecutor`` can import it under
@@ -45,20 +63,21 @@ def _assert_same(original: BaseException, restored: BaseException) -> None:
     assert type(restored) is type(original)
     assert restored.args == original.args
     assert str(restored) == str(original)
-    assert restored.state == original.state
+    assert restored.__dict__ == original.__dict__
     assert getattr(restored, "__notes__", None) == getattr(original, "__notes__", None)
     if isinstance(original, TransitionUnreachableError):
         assert isinstance(restored, TransitionUnreachableError)
         assert restored.before_state == original.before_state
         assert restored.after_state == original.after_state
         assert restored.state == original.after_state
-    else:
+    elif isinstance(original, StateUnreachableError):
+        assert isinstance(restored, StateUnreachableError)
         assert restored.state == _STATE
 
 
 @pytest.mark.parametrize(("cls", "args"), _CASES)
 @pytest.mark.parametrize("protocol", range(pickle.HIGHEST_PROTOCOL + 1))
-def test_unreachable_error_pickle_round_trip(cls, args, protocol):
+def test_custom_exception_pickle_round_trip(cls, args, protocol):
     original = cls(*args)
     original.add_note("worker context")
     restored = pickle.loads(pickle.dumps(original, protocol=protocol))
@@ -68,7 +87,7 @@ def test_unreachable_error_pickle_round_trip(cls, args, protocol):
 
 
 @pytest.mark.parametrize(("cls", "args"), _CASES)
-def test_unreachable_error_copy_round_trip(cls, args):
+def test_custom_exception_copy_round_trip(cls, args):
     original = cls(*args)
     original.add_note("worker context")
     shallow = copy.copy(original)
@@ -79,13 +98,33 @@ def test_unreachable_error_copy_round_trip(cls, args):
     _assert_same(original, copy.deepcopy(cloned))
 
 
-def test_unreachable_errors_survive_process_pool():
-    """Each class can be raised in a spawned worker without breaking the pool."""
+def test_custom_exceptions_survive_process_pool():
+    """Each custom-init exception survives a spawned worker without breaking the pool."""
     context = get_context("spawn")
     with ProcessPoolExecutor(max_workers=1, mp_context=context) as pool:
         for cls, args in _CASES:
             original = cls(*args)
             with pytest.raises(cls) as caught:
-                pool.submit(_raise_unreachable, cls, args).result()
+                pool.submit(_raise_exception, cls, args).result()
             _assert_same(original, caught.value)
             assert pool.submit(len, (1, 2, 3)).result() == 3
+
+
+def test_every_loaded_custom_init_exception_is_tested():
+    """Guard against adding a custom-``__init__`` exception without pickle coverage."""
+    seen: set[type[BaseException]] = set()
+    stack = list(BaseException.__subclasses__())
+    while stack:
+        cls = stack.pop()
+        if cls in seen:
+            continue
+        seen.add(cls)
+        stack.extend(cls.__subclasses__())
+
+    custom_init = {
+        cls
+        for cls in seen
+        if cls.__module__.startswith("pyphi") and "__init__" in cls.__dict__
+    }
+    tested = {cls for cls, _ in _CASES}
+    assert custom_init <= tested

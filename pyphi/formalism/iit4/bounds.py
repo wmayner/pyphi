@@ -69,6 +69,7 @@ import numpy as np
 from pyphi import combinatorics
 from pyphi import utils
 from pyphi.conf import config
+from pyphi.exceptions import _reduce_exception
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
 
@@ -1403,6 +1404,10 @@ class BoundViolationError(AssertionError):
         self.label = label
         self.value = value
         self.bound = bound
+
+    def __reduce__(self) -> tuple[object, ...]:
+        """Return a reducer that keeps the stored message and attributes."""
+        return _reduce_exception(self)
 
 
 def _bounds_apply_to(system: Any) -> bool:

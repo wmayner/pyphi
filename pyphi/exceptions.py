@@ -3,20 +3,29 @@
 """PyPhi exceptions."""
 
 
-def _restore_unreachable_error[E: BaseException](
+def _restore_exception[E: BaseException](
     cls: type[E],
     args: tuple[object, ...],
 ) -> E:
     """Build ``cls`` with ``args`` without running its ``__init__``.
 
-    Unreachable-state constructors format a message from the state they are
-    given. ``pickle`` and :func:`copy.deepcopy` must keep the message already
-    stored on the instance, so reconstruction installs ``args`` through
-    :class:`BaseException` and then restores attributes separately.
+    Exceptions whose constructors format a message from structured arguments
+    cannot be rebuilt by :class:`BaseException`'s default
+    ``type(self)(*self.args)`` reducer. Reconstruction installs ``args``
+    through :class:`BaseException` and restores instance attributes separately.
     """
     restored = cls.__new__(cls)
     BaseException.__init__(restored, *args)
     return restored
+
+
+def _reduce_exception(exc: BaseException) -> tuple[object, ...]:
+    """Return a pickle reducer that keeps ``args`` and ``__dict__`` intact."""
+    return (
+        _restore_exception,
+        (type(exc), exc.args),
+        dict(exc.__dict__),
+    )
 
 
 class MissingOptionalDependenciesError(ModuleNotFoundError):
@@ -56,11 +65,7 @@ class StateUnreachableError(ValueError):
         Subclasses inherit this reducer. Attributes assigned in ``__init__``
         are restored from the instance dictionary after ``args`` is set.
         """
-        return (
-            _restore_unreachable_error,
-            (type(self), self.args),
-            dict(self.__dict__),
-        )
+        return _reduce_exception(self)
 
 
 class StateUnreachableForwardsError(StateUnreachableError):

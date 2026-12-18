@@ -19,6 +19,7 @@ from typing import TypeVar
 from . import numerics
 from .conf import config
 from .conf import fallback
+from .exceptions import _reduce_exception
 from .registry import Registry
 from .utils import NO_DEFAULT
 from .utils import iter_with_default
@@ -130,6 +131,10 @@ class NotAComplex(Exception):
         self.tied_set: tuple[Any, ...] = tuple(tied_set)
         self.cascade_level: Postulate = cascade_level
         self.failure_reason: str | None = failure_reason
+
+    def __reduce__(self) -> tuple[object, ...]:
+        """Return a reducer that keeps the stored message and attributes."""
+        return _reduce_exception(self)
 
 
 class ResolutionContext:
