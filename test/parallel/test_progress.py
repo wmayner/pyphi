@@ -107,11 +107,9 @@ class TestLocalProgressBarIntegration:
 
     @patch("pyphi.parallel.backends.progress.tqdm")
     def test_tqdm_called_with_params(self, mock_tqdm):
-        """tqdm is called with correct parameters."""
+        """tqdm is called with throttled display parameters."""
         bar = LocalProgressBar(total=50, desc="testing")
         try:
-            mock_tqdm.assert_called_once_with(
-                total=50, desc="testing", miniters=1, mininterval=0
-            )
+            mock_tqdm.assert_called_once_with(total=50, desc="testing", mininterval=0.1)
         finally:
             bar.close()

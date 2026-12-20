@@ -4,6 +4,13 @@
 import os
 from pathlib import Path
 
+from pyphi._cgroup import cgroup_hierarchy_dirs
+
+_DEFAULT_CGROUP_ROOT = Path("/sys/fs/cgroup")
+_DEFAULT_SELF_CGROUP = Path("/proc/self/cgroup")
+_V1_CPU_MOUNTS = ("cpu", "cpu,cpuacct", "cpuacct,cpu")
+_default_cgroup_cpu_cache: dict[int, int | None] = {}
+
 BLAS_ENV = dict.fromkeys(
     (
         "OMP_NUM_THREADS",
@@ -37,48 +44,49 @@ def _condor_cpus() -> int | None:
     return None
 
 
-def _cgroup_cpu_limit(
-    root: Path = Path("/sys/fs/cgroup"),
-    membership: Path = Path("/proc/self/cgroup"),
-) -> int | None:
-    """Return the tightest CPU quota at the process's group or an ancestor."""
-    v2 = {root}
-    v1 = {root / "cpu", root / "cpu,cpuacct", root / "cpuacct,cpu"}
-    try:
-        groups = membership.read_text().splitlines()
-    except OSError:
-        groups = []
-    for line in groups:
-        hierarchy, _, rest = line.partition(":")
-        controllers, delimiter, relative = rest.partition(":")
-        if not delimiter:
-            continue
-        parts = Path(relative.lstrip("/")).parts
-        if ".." in parts:
-            continue
-        if hierarchy == "0" and not controllers:
-            v2.update(root.joinpath(*parts[:i]) for i in range(1, len(parts) + 1))
-        elif "cpu" in controllers.split(","):
-            v1.update(
-                root / mount / Path(*parts[:i])
-                for mount in ("cpu", "cpu,cpuacct", "cpuacct,cpu")
-                for i in range(1, len(parts) + 1)
-            )
-
+def _read_cgroup_cpu_limit(root: Path, membership: Path) -> int | None:
+    """Read the tightest cgroup CPU quota under ``root`` for ``membership``."""
+    v2, v1 = cgroup_hierarchy_dirs(
+        "cpu",
+        v1_mounts=_V1_CPU_MOUNTS,
+        cgroup_root=root,
+        self_cgroup=membership,
+    )
     limits: list[int] = []
-    for group in v2 | v1:
+    for group in v2:
         try:
-            if group in v2:
-                quota, period = (group / "cpu.max").read_text().split()
-            else:
-                quota = (group / "cpu.cfs_quota_us").read_text()
-                period = (group / "cpu.cfs_period_us").read_text()
+            quota, period = (group / "cpu.max").read_text().split()
+        except (OSError, ValueError):
+            continue
+        q, p = _positive_int(quota), _positive_int(period)
+        if q is not None and p is not None:
+            limits.append((q + p - 1) // p)
+    for group in v1:
+        try:
+            quota = (group / "cpu.cfs_quota_us").read_text()
+            period = (group / "cpu.cfs_period_us").read_text()
         except (OSError, ValueError):
             continue
         q, p = _positive_int(quota), _positive_int(period)
         if q is not None and p is not None:
             limits.append((q + p - 1) // p)
     return min(limits, default=None)
+
+
+def _cgroup_cpu_limit(
+    root: Path = _DEFAULT_CGROUP_ROOT,
+    membership: Path = _DEFAULT_SELF_CGROUP,
+) -> int | None:
+    """Return the tightest CPU quota at the process's group or an ancestor."""
+    if root == _DEFAULT_CGROUP_ROOT and membership == _DEFAULT_SELF_CGROUP:
+        pid = os.getpid()
+        if pid in _default_cgroup_cpu_cache:
+            return _default_cgroup_cpu_cache[pid]
+        limit = _read_cgroup_cpu_limit(root, membership)
+        _default_cgroup_cpu_cache.clear()
+        _default_cgroup_cpu_cache[pid] = limit
+        return limit
+    return _read_cgroup_cpu_limit(root, membership)
 
 
 def cpu_budget() -> int:

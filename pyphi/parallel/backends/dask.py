@@ -39,6 +39,9 @@ from pyphi.parallel.scheduler import ChunkingPolicy
 from pyphi.parallel.scheduler import ProgressPolicy
 from pyphi.parallel.scheduler import ShortcircuitPolicy
 
+from ._common import _make_worker_fn
+from ._common import _process_chunk
+from ._common import cancel_futures
 from ._common import collect_chunk_futures
 from ._common import gate_unknown_length
 from ._common import run_sequential
@@ -113,8 +116,6 @@ class DaskScheduler:
 
         snapshot = config_snapshot if config_snapshot is not None else config.snapshot()
 
-        from pyphi.parallel.backends.local_process import _make_worker_fn
-        from pyphi.parallel.backends.local_process import _process_chunk
         from pyphi.parallel.chunking import iter_chunks
         from pyphi.parallel.sampling import plan_workload
 
@@ -204,6 +205,9 @@ class DaskScheduler:
                 scattered_box[0] if scattered_box is not None else map_kwargs
             )
 
+            shortcircuit_active = shortcircuit.active
+            worker_sc = shortcircuit.func if shortcircuit_active else None
+
             # pure=False: every submission is a distinct task, so repeated
             # computations are re-executed rather than deduplicated by
             # dask's content-addressed task keys.
@@ -213,24 +217,19 @@ class DaskScheduler:
                     chunk,
                     fn,
                     shared_kwargs,
-                    shortcircuit.func,
+                    worker_sc,
                     pure=False,
                 )
                 for chunk in chunks
             ]
 
-            def _cancel(futs: list[Any]) -> None:
-                for remaining in futs:
-                    remaining.cancel()
-
             results = collect_chunk_futures(
                 futures,
                 ordered=ordered,
-                shortcircuit_active=shortcircuit.active,
-                shortcircuit_func=shortcircuit.func,
+                shortcircuit_active=shortcircuit_active,
                 fire_shortcircuit=shortcircuit.fire,
                 as_completed_fn=distributed.as_completed,
-                cancel_fn=_cancel,
+                cancel_fn=cancel_futures,
                 progress_bar=progress_bar,
             )
 

@@ -33,9 +33,9 @@ Work at a given level runs in parallel when **all three** conditions hold:
 | Level | Config option | Parallelizes over | Default `parallel` | Threshold | When it pays |
 | --- | --- | --- | --- | --- | --- |
 | partitions | `parallel_partition_evaluation` | System partitions in the SIA's search for the minimum partition | `True` | 64 | A large single SIA |
-| purviews | `parallel_purview_evaluation` | Candidate purviews for one mechanism | `True` | 64 | Mechanisms with many candidate purviews |
-| distinctions | `parallel_distinction_evaluation` | Mechanisms, when unfolding the distinctions of a cause-effect structure | `True` | 64 | A CES over many mechanisms |
-| complexes | `parallel_complex_evaluation` | Candidate systems within a substrate | `True` | 16 | Complex searches over many candidate systems |
+| purviews | `parallel_purview_evaluation` | Candidate purviews for one mechanism | `True` | 512 | Mechanisms with many candidate purviews (smaller sets stay on the vectorized table kernel) |
+| distinctions | `parallel_distinction_evaluation` | Mechanisms, when unfolding the distinctions of a cause-effect structure | `True` | 16 | A CES over many mechanisms |
+| complexes | `parallel_complex_evaluation` | Candidate systems within a substrate | `True` | 32 | Complex searches over many candidate systems |
 | macro_systems | `parallel_macro_system_evaluation` | Coarse-grained candidate systems in a macro search | `True` | 16 | Macro searches |
 | mechanism_partitions | `parallel_mechanism_partition_evaluation` | Partitions of a single mechanism | `False` | 8192 | Almost never: items cost about 50 µs, so dispatch only pays past the threshold |
 | relations | `parallel_relation_evaluation` | Relations among distinctions | `False` | 8192 | **Never.** Relation objects are lazy, so the mapped work is microseconds and the cost is dominated by pickling results back to the parent. Leave it off. |

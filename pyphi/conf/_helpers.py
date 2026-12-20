@@ -116,7 +116,13 @@ def parallel_kwargs(
         kwargs["progress"] = False
     if not config.infrastructure.parallel:
         kwargs["parallel"] = False
-    kwargs.update({k: v for k, v in user_kwargs.items() if k in PARALLEL_KWARGS})
+    kwargs.update(
+        {
+            k: v
+            for k, v in user_kwargs.items()
+            if k in PARALLEL_KWARGS and not (k in ("parallel", "progress") and v is None)
+        }
+    )
     return kwargs
 
 

@@ -97,7 +97,7 @@ class InfrastructureConfig:
     # granularity only.
     parallel_complex_evaluation: Mapping[str, Any] = field(
         default_factory=lambda: _default_parallel_dict(
-            2**4, 2**6, parallel=True, progress=True
+            2**5, 2**6, parallel=True, progress=True
         )
     )
     """Parallelism for the candidate systems of a complexes search: a mapping with the
@@ -121,7 +121,7 @@ class InfrastructureConfig:
     The master switch ``parallel`` must also be on. See :doc:`/howto/parallel`."""
     parallel_distinction_evaluation: Mapping[str, Any] = field(
         default_factory=lambda: _default_parallel_dict(
-            2**6, 2**8, parallel=True, progress=True
+            2**4, 2**4, parallel=True, progress=True
         )
     )
     """Parallelism for the mechanisms of a cause-effect structure: a mapping with the
@@ -133,7 +133,7 @@ class InfrastructureConfig:
     must also be on. See :doc:`/howto/parallel`."""
     parallel_purview_evaluation: Mapping[str, Any] = field(
         default_factory=lambda: _default_parallel_dict(
-            2**6, 2**8, parallel=True, progress=True
+            2**9, 2**8, parallel=True, progress=True
         )
     )
     """Parallelism for the candidate purviews of a mechanism: a mapping with the keys

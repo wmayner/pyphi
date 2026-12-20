@@ -476,6 +476,14 @@ def find_mice(
     )
 
     from pyphi.parallel import _in_worker
+    from pyphi.parallel import get_num_processes
+
+    will_parallelize = (
+        bool(parallel_kwargs.get("parallel", False))
+        and not _in_worker.get()
+        and len(purviews_list) >= parallel_kwargs.get("sequential_threshold", 1)
+        and get_num_processes() > 1
+    )
 
     winner = None
     if not any(
@@ -487,8 +495,7 @@ def find_mice(
             "specification_measure",
         )
     ) and (
-        not parallel_kwargs.get("parallel", False)
-        or _in_worker.get()
+        not will_parallelize
         or len(cs.substrate.factored_tpm.alphabet_sizes)
         > _ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
     ):

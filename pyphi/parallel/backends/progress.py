@@ -14,7 +14,13 @@ class LocalProgressBar:
     in both terminal and Jupyter notebook environments.
     """
 
-    def __init__(self, total: int | None = None, desc: str = ""):
+    def __init__(
+        self,
+        total: int | None = None,
+        desc: str = "",
+        *,
+        mininterval: float = 0.1,
+    ):
         """Initialize the progress bar.
 
         Parameters
@@ -23,10 +29,10 @@ class LocalProgressBar:
             Total number of items to process, or ``None`` when unknown.
         desc : str
             Description shown as a label on the progress bar.
+        mininterval : float, optional
+            Minimum display update interval in seconds (default ``0.1``).
         """
-        # miniters=1 ensures every update is displayed (no skipping)
-        # mininterval=0 allows immediate refresh
-        self._bar: tqdm | None = tqdm(total=total, desc=desc, miniters=1, mininterval=0)
+        self._bar: tqdm | None = tqdm(total=total, desc=desc, mininterval=mininterval)
         self._closed = False
 
     def update(self, n: int = 1) -> None:
@@ -39,7 +45,6 @@ class LocalProgressBar:
         """
         if not self._closed and self._bar is not None:
             self._bar.update(n)
-            self._bar.refresh()  # Force immediate display update
 
     def close(self) -> None:
         """Close the progress bar."""

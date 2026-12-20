@@ -463,3 +463,136 @@ def test_loky_worker_timeout_warning_is_not_escalated():
         UserWarning,
         stacklevel=1,
     )
+
+
+def test_explicit_backend_auto_not_overwritten_by_config():
+    """Passing backend='auto' explicitly resolves auto instead of reading config."""
+    from pyphi import config
+    from pyphi.parallel.backends.local_thread import LocalThreadScheduler
+    from pyphi.parallel.scheduler import default_scheduler
+
+    with config.override(parallel_backend="thread"):
+        assert isinstance(default_scheduler(None), LocalThreadScheduler)
+        # On GIL CPython, explicit "auto" chooses processes, not the configured "thread".
+        auto_sched = default_scheduler("auto")
+        if getattr(__import__("sys"), "_is_gil_enabled", lambda: True)():
+            assert not isinstance(auto_sched, LocalThreadScheduler)
+
+
+def test_parallel_kwargs_none_preserves_resolved_booleans():
+    """Passing parallel=None or progress=None must not clobber resolved booleans."""
+    from pyphi import config
+    from pyphi.conf._helpers import parallel_kwargs
+
+    with config.override(parallel=True, progress_bars=False):
+        kw = parallel_kwargs(
+            config.infrastructure.parallel_distinction_evaluation,
+            parallel=None,
+            progress=None,
+        )
+        assert kw["parallel"] is True
+        assert kw["progress"] is False
+        kw_override = parallel_kwargs(
+            config.infrastructure.parallel_distinction_evaluation,
+            parallel=False,
+            progress=True,
+        )
+        assert kw_override["parallel"] is False
+        assert kw_override["progress"] is True
+
+
+def test_shortcircuit_func_evaluated_once_per_item():
+    """Chunked execution evaluates shortcircuit_func once per item, not twice."""
+    from pyphi import config
+
+    calls: list[int] = []
+
+    def stop_at_three(val: int) -> bool:
+        calls.append(val)
+        return val >= 3
+
+    with config.override(parallel=True, parallel_workers=2, progress_bars=False):
+        out = parallel.map_reduce(
+            _identity,
+            [1, 2, 3, 4, 5, 6],
+            backend="thread",
+            parallel=True,
+            sequential_threshold=1,
+            chunksize=2,
+            shortcircuit_func=stop_at_three,
+            progress=False,
+        )
+    assert 3 in out
+    # Every evaluated value is tested at most once.
+    assert len(calls) == len(set(calls))
+
+
+def test_thread_scheduler_single_worker_pool_reuse_and_ragged():
+    """LocalThreadScheduler reuses its pool, runs single-worker sequentially, and handles ragged inputs."""
+    from pyphi import config
+    from pyphi.parallel.backends import local_thread
+
+    with config.override(parallel=True, parallel_workers=1, progress_bars=False):
+        res = parallel.map_reduce(
+            _add_pair,
+            [1, 2, 3],
+            [10, 20],
+            backend="thread",
+            parallel=True,
+            sequential_threshold=1,
+            ordered=True,
+            progress=False,
+        )
+        assert list(res) == [11, 22]
+
+    with config.override(parallel=True, parallel_workers=2, progress_bars=False):
+        pool_a = local_thread._reusable_thread_pool(2)
+        pool_b = local_thread._reusable_thread_pool(2)
+        assert pool_a is pool_b
+        res = parallel.map_reduce(
+            _add_pair,
+            [1, 2, 3, 4],
+            [10, 20],
+            backend="thread",
+            parallel=True,
+            sequential_threshold=1,
+            ordered=True,
+            progress=False,
+        )
+        assert list(res) == [11, 22]
+
+
+def test_find_mice_keeps_table_kernel_when_parallel_below_threshold(monkeypatch):
+    """Enabling global parallel=True must not bypass find_mice_from_tables when below threshold."""
+    from pyphi import config
+    from pyphi import examples
+    from pyphi.conf import presets
+    from pyphi.direction import Direction
+    from pyphi.formalism.iit4 import _mechanism_mip
+
+    calls = 0
+    orig = _mechanism_mip.find_mice_from_tables
+
+    def spy(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return orig(*args, **kwargs)
+
+    monkeypatch.setattr(_mechanism_mip, "find_mice_from_tables", spy)
+    with config.override(**presets.iit4_2026, parallel=True, progress_bars=False):
+        system = examples.basic_system()
+        system.find_mice(Direction.CAUSE, (0,))
+    assert calls == 1
+
+
+def test_cgroup_hierarchy_rejects_path_traversal(tmp_path):
+    """cgroup_hierarchy_dirs ignores '..' components that would escape cgroup_root."""
+    from pyphi._cgroup import cgroup_hierarchy_dirs
+
+    root = tmp_path / "cgroup"
+    root.mkdir()
+    proc = tmp_path / "self_cgroup"
+    proc.write_text("0::/../../etc\n")
+    v2_dirs, v1_dirs = cgroup_hierarchy_dirs("cpu", cgroup_root=root, self_cgroup=proc)
+    assert v2_dirs == [root]
+    assert v1_dirs == [root / "cpu"]

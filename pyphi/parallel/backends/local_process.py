@@ -17,8 +17,8 @@ import math
 from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
+from collections.abc import Sequence
 from concurrent.futures import as_completed
-from functools import partial
 from typing import Any
 
 from joblib.externals.loky import get_reusable_executor
@@ -26,39 +26,21 @@ from joblib.externals.loky import get_reusable_executor
 from pyphi.conf import config
 from pyphi.conf import fallback
 from pyphi.parallel import _in_worker
-from pyphi.parallel import _map_sequential
 from pyphi.parallel import _reduce
 from pyphi.parallel import false
 from pyphi.parallel import get_num_processes
 from pyphi.parallel._resources import BLAS_ENV
+from pyphi.parallel.scheduler import ShortcircuitPolicy
 
+from ._common import _make_worker_fn
+from ._common import _process_chunk
+from ._common import _run_worker  # noqa: F401
+from ._common import cancel_futures
+from ._common import collect_chunk_futures
+from ._common import run_sequential
 from .progress import LocalProgressBar
 
 log = logging.getLogger(__name__)
-
-
-def _process_chunk(
-    chunk_iterables: tuple,
-    map_func: Callable,
-    map_kwargs: dict,
-    shortcircuit_func: Callable,
-) -> list:
-    """Process a single chunk of work.
-
-    This function runs in a worker process. It applies the map function
-    to each element in the chunk and returns a list of results.
-    Reduction is done at the end after all chunks are collected.
-    """
-    results = []
-    for args in zip(*chunk_iterables, strict=False):
-        result = map_func(*args, **map_kwargs)
-        results.append(result)
-
-        # Check for short-circuit condition
-        if shortcircuit_func(result):
-            break
-
-    return results
 
 
 class LocalMapReduce:
@@ -117,42 +99,30 @@ class LocalMapReduce:
         self.done = False
         self.error = None
         self._futures: list[Any] = []
+        self._shortcircuit = ShortcircuitPolicy(
+            func=shortcircuit_func,
+            callback=shortcircuit_callback,
+            args=shortcircuit_callback_args,
+        )
 
-    def _fire_shortcircuit_callback(self, default: Any) -> None:
-        """Invoke the callback with the caller's args, or ``default``."""
-        if self.shortcircuit_callback is not None:
-            self.shortcircuit_callback(
-                self.shortcircuit_callback_args
-                if self.shortcircuit_callback_args is not None
-                else default
-            )
-
-    def _cancel_remaining(self, futures: list[Any]) -> None:
-        """Cancel all remaining futures."""
-        for future in futures:
-            if not future.done():
-                future.cancel()
-
-    def _get_chunks(self) -> Iterator[tuple]:
+    def _get_chunks(self, num_workers: int) -> Iterator[tuple]:
         """Chunk iterables for parallel processing."""
         # Materialize iterables if needed for chunking
-        materialized = []
-        for iterable in self.iterables:
-            if hasattr(iterable, "__len__"):
-                materialized.append(iterable)
-            else:
-                materialized.append(list(iterable))
+        materialized: list[Sequence[Any]] = [
+            iterable if isinstance(iterable, Sequence) else list(iterable)
+            for iterable in self.iterables
+        ]
 
         from pyphi.parallel.chunking import iter_chunks
 
         yield from iter_chunks(
             materialized,
             chunksize=self.chunksize,
-            num_workers=get_num_processes(),
+            num_workers=num_workers,
             size_func=self.size_func,
         )
 
-    def _should_run_parallel(self) -> bool:
+    def _should_run_parallel(self, num_workers: int) -> bool:
         """Parallelize whenever the chunker would produce more than one chunk.
 
         ``sequential_threshold`` is the dispatch gate: below it, per-item
@@ -164,15 +134,6 @@ class LocalMapReduce:
         explicitly configured, the scheduler folds it into
         ``sequential_threshold``, since a sampled chunksize estimates the
         number of items per ~1 s of work.)
-
-        Measured basis (``benchmarks/b18_dispatch_gate.py``, 11 workers):
-        warm-pool parallel dispatch beats sequential 3-4x for workloads of
-        expensive items below one chunksize (~13 ms/item purview MIPs at
-        64-230 of chunksize 256; ~1.3 ms/item system partitions at
-        64-2048 of chunksize 4096), and loses only when total work is
-        tens of ms (µs-scale relation construction, ~50 µs mechanism
-        partitions) — which the per-level ``sequential_threshold``
-        defaults now guard against.
         """
         if self.total is None:
             return True  # unknown length; let the executor chunk and dispatch
@@ -180,7 +141,7 @@ class LocalMapReduce:
             return False
         if not self.chunksize:
             return self.total > 1
-        k = max(math.ceil(self.total / self.chunksize), get_num_processes())
+        k = max(math.ceil(self.total / self.chunksize), num_workers)
         # a single chunk → no parallel benefit
         return min(k, self.total) > 1
 
@@ -197,7 +158,7 @@ class LocalMapReduce:
                     desc=self.desc or "",
                 )
 
-            if _in_worker.get() or not self._should_run_parallel():
+            if _in_worker.get() or not self._should_run_parallel(get_num_processes()):
                 return self._run_sequential()
 
             return self._run_parallel()
@@ -211,19 +172,14 @@ class LocalMapReduce:
 
     def _run_sequential(self) -> Any:
         """Run computation sequentially."""
-        results = _map_sequential(self.map_func, *self.iterables, **self.map_kwargs)
-
-        # Apply short-circuiting
-        collected = []
-        for result in results:
-            collected.append(result)
-            if self.progress_bar is not None:
-                self.progress_bar.update(1)
-            if self.shortcircuit_func(result):
-                self._fire_shortcircuit_callback(collected)
-                break
-
-        self.result = _reduce(collected, self.reduce_func, self.reduce_kwargs)
+        self.result = run_sequential(
+            self.map_func,
+            self.iterables,
+            reducer=lambda items: _reduce(items, self.reduce_func, self.reduce_kwargs),
+            shortcircuit=self._shortcircuit,
+            map_kwargs=self.map_kwargs,
+            progress_bar=self.progress_bar,
+        )
         self.done = True
         return self.result
 
@@ -237,7 +193,7 @@ class LocalMapReduce:
         num_workers = get_num_processes()
 
         # Collect all chunks
-        chunks = list(self._get_chunks())
+        chunks = list(self._get_chunks(num_workers))
 
         if not chunks:
             self.result = _reduce([], self.reduce_func, self.reduce_kwargs)
@@ -250,6 +206,9 @@ class LocalMapReduce:
         # Use loky's reusable executor for cloudpickle support
         executor = get_reusable_executor(max_workers=num_workers, env=BLAS_ENV)
 
+        shortcircuit_active = self._shortcircuit.active
+        worker_sc = self._shortcircuit.func if shortcircuit_active else None
+
         # Submit all chunks as futures
         futures = [
             executor.submit(
@@ -257,38 +216,19 @@ class LocalMapReduce:
                 chunk_tuple,
                 self.map_func,
                 self.map_kwargs,
-                self.shortcircuit_func,
+                worker_sc,
             )
             for chunk_tuple in chunks
         ]
         self._futures = futures
 
-        # Collect results in order of completion, unless the caller asked for
-        # original order or a short-circuit predicate is active. When
-        # short-circuiting, the collected subset is truncated at the first
-        # triggering result, so completion order would make that subset — and
-        # any order-sensitive reduction over it (e.g. tie resolution among the
-        # surviving candidates) — depend on worker scheduling. Collecting in
-        # submission order instead yields the same prefix as sequential
-        # evaluation, keeping the parallel result deterministic.
-        # A worker exception cancels the pending chunks before propagating:
-        # the executor is a process-global reusable pool, so orphaned chunks
-        # would keep burning CPU and delay the next map-reduce.
-        from pyphi.parallel.backends._common import collect_chunk_futures
-        from pyphi.parallel.scheduler import _never_short_circuit
-
-        shortcircuit_active = (
-            self.shortcircuit_func is not false
-            and self.shortcircuit_func is not _never_short_circuit
-        )
         results = collect_chunk_futures(
             futures,
             ordered=self.ordered,
             shortcircuit_active=shortcircuit_active,
-            shortcircuit_func=self.shortcircuit_func,
-            fire_shortcircuit=self._fire_shortcircuit_callback,
+            fire_shortcircuit=self._shortcircuit.fire,
             as_completed_fn=as_completed,
-            cancel_fn=self._cancel_remaining,
+            cancel_fn=cancel_futures,
             progress_bar=self.progress_bar,
         )
 
@@ -296,20 +236,6 @@ class LocalMapReduce:
         self.result = _reduce(results, self.reduce_func, self.reduce_kwargs)
         self.done = True
         return self.result
-
-
-def _run_worker(fn: Callable[..., Any], snapshot: Any, *args: Any, **kwargs: Any) -> Any:
-    token = _in_worker.set(True)
-    try:
-        with config._use_snapshot(snapshot):
-            return fn(*args, **kwargs)
-    finally:
-        _in_worker.reset(token)
-
-
-def _make_worker_fn(fn: Callable[..., Any], snapshot: Any) -> Callable[..., Any]:
-    """Scope a chunk to the caller's configuration with parallelism disabled."""
-    return partial(_run_worker, fn, snapshot.without_parallelism())
 
 
 class LocalProcessScheduler:

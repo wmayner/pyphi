@@ -167,7 +167,7 @@ def map_reduce(
     desc: str | None = None,
     map_kwargs: dict[str, Any] | None = None,
     size_func: Callable[..., float] | None = None,
-    backend: str = "auto",
+    backend: str | None = None,
 ) -> Any:
     """Map ``fn`` over ``items`` (zipped with ``more_items``) and reduce.
 
@@ -226,7 +226,7 @@ def map_reduce(
     from .scheduler import ShortcircuitPolicy
     from .scheduler import default_scheduler
 
-    scheduler = default_scheduler(None if backend == "auto" else backend)
+    scheduler = default_scheduler(backend)
     return scheduler.map_reduce(
         fn,
         *iterables,

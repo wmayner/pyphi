@@ -10,7 +10,53 @@ from __future__ import annotations
 from collections.abc import Callable
 from collections.abc import Iterable
 from dataclasses import replace
+from functools import partial
 from typing import Any
+
+from pyphi.conf import config
+from pyphi.parallel import _in_worker
+
+
+def _process_chunk(
+    chunk_iterables: tuple,
+    map_func: Callable[..., Any],
+    map_kwargs: dict[str, Any],
+    shortcircuit_func: Callable[[Any], bool] | None,
+) -> tuple[list[Any], bool]:
+    """Process one chunk in a worker, returning ``(results, triggered)``.
+
+    Evaluates ``shortcircuit_func`` at most once per item; when it returns
+    true, stops immediately at the triggering item and reports
+    ``triggered=True`` so the collector does not re-evaluate the predicate.
+    """
+    results: list[Any] = []
+    for args in zip(*chunk_iterables, strict=False):
+        result = map_func(*args, **map_kwargs)
+        results.append(result)
+        if shortcircuit_func is not None and shortcircuit_func(result):
+            return results, True
+    return results, False
+
+
+def _run_worker(fn: Callable[..., Any], snapshot: Any, *args: Any, **kwargs: Any) -> Any:
+    token = _in_worker.set(True)
+    try:
+        with config._use_snapshot(snapshot):
+            return fn(*args, **kwargs)
+    finally:
+        _in_worker.reset(token)
+
+
+def _make_worker_fn(fn: Callable[..., Any], snapshot: Any) -> Callable[..., Any]:
+    """Scope a chunk to the caller's configuration with parallelism disabled."""
+    return partial(_run_worker, fn, snapshot.without_parallelism())
+
+
+def cancel_futures(futures: list[Any]) -> None:
+    """Best-effort cancellation of all unfinished futures."""
+    for future in futures:
+        if not future.done():
+            future.cancel()
 
 
 def run_sequential(
@@ -90,7 +136,6 @@ def collect_chunk_futures(
     *,
     ordered: bool,
     shortcircuit_active: bool,
-    shortcircuit_func: Callable[[Any], bool],
     fire_shortcircuit: Callable[[list[Any]], None],
     as_completed_fn: Callable[[list[Any]], Iterable[Any]],
     cancel_fn: Callable[[list[Any]], None],
@@ -109,16 +154,14 @@ def collect_chunk_futures(
     )
     try:
         for fut in iterator:
-            chunk_results = fut.result()
+            chunk_results, triggered = fut.result()
             results.extend(chunk_results)
             if progress_bar is not None:
                 progress_bar.update(len(chunk_results))
-            if shortcircuit_active:
-                for value in chunk_results:
-                    if shortcircuit_func(value):
-                        cancel_fn(futures)
-                        fire_shortcircuit(results)
-                        return results
+            if shortcircuit_active and triggered:
+                cancel_fn(futures)
+                fire_shortcircuit(results)
+                return results
     except BaseException:
         cancel_fn(futures)
         raise
