@@ -16,6 +16,7 @@ benchmark module.)
 from __future__ import annotations
 
 from pyphi import config
+from pyphi.relations import concrete_relations
 
 from ._fixtures import FIXTURES_BY_NAME
 from ._fixtures import build_system
@@ -29,15 +30,24 @@ class RelationsParallel:
 
     def setup(self) -> None:
         self.fixture = FIXTURES_BY_NAME["rule110_iit4_2023"]
+        with (
+            self.fixture.config_context(),
+            config.override(parallel=False, progress_bars=False),
+        ):
+            self.distinctions = build_system(self.fixture).ces().distinctions
 
     def time_relations(self) -> None:
-        with self.fixture.config_context(), config.override(
-            parallel=True,
-            progress_bars=False,
-            parallel_relation_evaluation={
-                **config.infrastructure.parallel_relation_evaluation,
-                "parallel": True,
-                "sequential_threshold": 1,
-            },
+        with (
+            self.fixture.config_context(),
+            config.override(
+                parallel=True,
+                progress_bars=False,
+                relation_computation="CONCRETE",
+                parallel_relation_evaluation={
+                    **config.infrastructure.parallel_relation_evaluation,
+                    "parallel": True,
+                    "sequential_threshold": 1,
+                },
+            ),
         ):
-            build_system(self.fixture).sia()
+            concrete_relations(self.distinctions)

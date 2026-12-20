@@ -84,19 +84,19 @@ _ENTRY_POINTS = {
 # Measured with empty registered caches. Allow 5% for interpreter, cache
 # warm-up and platform differences. A reduction in work is always welcome.
 _TOTAL_CALLS = {
-    "actual_causation::account": 6067,
-    "basic::analyze": 18556,
-    "basic::complexes": 9595,
-    "basic_iit3_emd::sia": 39230,
-    "basic_iit4_2023::mechanism_mips": 103739,
-    "basic_iit4_2023::phi_structure": 18707,
-    "basic_iit4_2023::repertoires": 10017,
-    "basic_iit4_2023::sia": 3342,
-    "basic_iit4_2026::sia": 3403,
-    "macro::search": 13455,
-    "multivalued_k3_tiny_iit4_2023::sia": 2658,
-    "ring10_iit4_2026::specified_state": 6604,
-    "rule110_iit4_2023::phi_structure": 38883,
+    "actual_causation::account": 5944,
+    "basic::analyze": 17697,
+    "basic::complexes": 9451,
+    "basic_iit3_emd::sia": 38039,
+    "basic_iit4_2023::mechanism_mips": 98607,
+    "basic_iit4_2023::phi_structure": 17866,
+    "basic_iit4_2023::repertoires": 9093,
+    "basic_iit4_2023::sia": 3456,
+    "basic_iit4_2026::sia": 3477,
+    "macro::search": 12931,
+    "multivalued_k3_tiny_iit4_2023::sia": 2739,
+    "ring10_iit4_2026::specified_state": 3555,
+    "rule110_iit4_2023::phi_structure": 34741,
 }
 
 

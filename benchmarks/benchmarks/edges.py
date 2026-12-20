@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pyphi
 from pyphi import config
 
 from ._fixtures import FIXTURES_BY_NAME
@@ -15,6 +16,14 @@ _MID = "rule110_iit4_2023"
 
 
 class ParallelSia:
+    """Parallel vs sequential enumerated system-partition sweep.
+
+    Uses ``EDGE_CUT_BIDIRECTIONAL`` (1,024 partitions on 5 units) so the
+    benchmark actually dispatches ``parallel_partition_evaluation`` through
+    :func:`pyphi.parallel.map_reduce` rather than running the single-threaded
+    tabulated kernel.
+    """
+
     params = (True, False)
     param_names = ("parallel",)
     timeout = 600.0
@@ -24,24 +33,69 @@ class ParallelSia:
         self.fixture = FIXTURES_BY_NAME[_MID]
 
     def time_sia(self, parallel: bool) -> None:
-        with self.fixture.config_context(), config.override(parallel=parallel):
+        with (
+            self.fixture.config_context(),
+            config.override(
+                parallel=parallel,
+                progress_bars=False,
+                shortcircuit_sia=False,
+                system_partition_scheme="EDGE_CUT_BIDIRECTIONAL",
+            ),
+        ):
             build_system(self.fixture).sia()
 
 
+class ParallelCes:
+    """Parallel vs sequential cause-effect structure under default IIT 4.0."""
+
+    params = (True, False)
+    param_names = ("parallel",)
+    timeout = 600.0
+    number = 1
+
+    def setup(self, _parallel: bool) -> None:
+        self.fixture = FIXTURES_BY_NAME[_MID]
+
+    def time_ces(self, parallel: bool) -> None:
+        with (
+            self.fixture.config_context(),
+            config.override(parallel=parallel, progress_bars=False),
+        ):
+            build_system(self.fixture).ces()
+
+
 class RepertoireCache:
+    """Warm vs cold repertoire lookup throughput.
+
+    Cache priming runs in :meth:`setup` so :meth:`time_repertoires` measures
+    only the repertoire evaluations themselves.
+    """
+
     params = (True, False)
     param_names = ("warm",)
     timeout = 600.0
     number = 1
 
-    def setup(self, _warm: bool) -> None:
+    def setup(self, warm: bool) -> None:
         self.fixture = FIXTURES_BY_NAME[_MID]
-
-    def time_repertoires(self, warm: bool) -> None:
-        with self.fixture.config_context(), config.override(cache_repertoires=True):
-            system = build_system(self.fixture)
+        pyphi.cache.clear_all()
+        with (
+            self.fixture.config_context(),
+            config.override(cache_repertoires=True, parallel=False, progress_bars=False),
+        ):
+            self.system = build_system(self.fixture)
             if warm:
-                system.sia()  # prime the repertoire cache
+                for mechanism in self.system.node_indices:
+                    for purview in self.system.node_indices:
+                        self.system.cause_repertoire((mechanism,), (purview,))
+                        self.system.effect_repertoire((mechanism,), (purview,))
+
+    def time_repertoires(self, _warm: bool) -> None:
+        with (
+            self.fixture.config_context(),
+            config.override(cache_repertoires=True, parallel=False, progress_bars=False),
+        ):
+            system = self.system
             for mechanism in system.node_indices:
                 for purview in system.node_indices:
                     system.cause_repertoire((mechanism,), (purview,))
