@@ -12,23 +12,29 @@ from __future__ import annotations
 
 import math
 import re
+import time
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
+from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import partial
 from itertools import product
 from typing import Any
 
 import numpy as np
 import pandas as pd
 
-from pyphi import exceptions
 from pyphi import utils
+from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
+from pyphi._workflow import append_provenance_section
+from pyphi._workflow import formalism_preset as _formalism_preset  # noqa: F401
+from pyphi._workflow import optional_margin as _optional_margin
+from pyphi._workflow import run_batch
 from pyphi.analysis import _normalize_compute
 from pyphi.analysis import _run_compute
 from pyphi.analysis import _structure_record
 from pyphi.conf import config
-from pyphi.conf import fallback
 from pyphi.conf import presets
 from pyphi.conf._helpers import check_on_unreachable
 from pyphi.conf._helpers import check_parallel_flag
@@ -40,18 +46,14 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display.tables import capped_table
 from pyphi.models.ces import CauseEffectStructure
+from pyphi.models.pandas import ToPandasMixin
+from pyphi.provenance import HasProvenance
+from pyphi.provenance import Provenance
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
 from pyphi.substrate import _coerce_state_to_indices
 from pyphi.substrate import _StateIndices
 from pyphi.system import System
-
-# A dynamically-unreachable state has no defined cause/effect repertoire, so its
-# Φ cannot be computed; these are the errors that signals.
-_UNREACHABLE = (
-    exceptions.StateUnreachableForwardsError,
-    exceptions.StateUnreachableBackwardsError,
-)
 
 
 @dataclass(frozen=True)
@@ -65,7 +67,7 @@ _AXIS_NAMES = ("substrate", "formalism", "subset", "state")
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class SweepResult(Displayable, Serializable):
+class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
     """A sweep's long-format table plus the raw results behind it.
 
     ``df`` has one row per computed cell and a default ``RangeIndex``. Its
@@ -75,25 +77,33 @@ class SweepResult(Displayable, Serializable):
     aligned 1:1 with ``df`` rows. ``skipped`` lists the ``(substrate,
     formalism, subset, state)`` cells dropped because their state is
     dynamically unreachable (only when an axis is enumerated via ``"all"``;
-    explicit cells fail loud instead).
+    explicit cells fail loud instead). ``provenance`` records the execution
+    environment and wall time when captured.
     """
 
     df: pd.DataFrame
     results: list[Any]
     skipped: list[tuple[Any, str, tuple, tuple]]
+    provenance: Provenance | None = None
+
+    # A DataFrame and lists are mutable, so a sweep result has no hash.
+    __hash__ = None  # pyright: ignore[reportAssignmentType]
 
     def __eq__(self, other: object) -> bool:
         # The generated dataclass __eq__ would compare ``df`` with ``==``,
         # which yields an elementwise DataFrame whose truth value raises.
+        # ``provenance`` records when and where the sweep ran, so it is left out.
         if not isinstance(other, SweepResult):
             return NotImplemented
+        if len(self.df) or len(other.df):
+            same_df = self.df.equals(other.df)
+        else:
+            same_df = list(self.df.columns) == list(other.df.columns)
         return (
-            self.df.equals(other.df)
-            and self.results == other.results
-            and self.skipped == other.skipped
+            same_df and self.results == other.results and self.skipped == other.skipped
         )
 
-    def to_pandas(self) -> pd.DataFrame:
+    def _to_pandas(self) -> pd.DataFrame:
         return self.df.copy()
 
     def __len__(self) -> int:
@@ -105,7 +115,7 @@ class SweepResult(Displayable, Serializable):
     def __getitem__(self, index: Any) -> Any:
         return self.results[index]
 
-    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+    def _describe(self, verbosity: int) -> Description:
         df = self.df
         present = [name for name in _AXIS_NAMES if name in df.columns]
         counts = {name: df[name].nunique() for name in present}
@@ -140,7 +150,7 @@ class SweepResult(Displayable, Serializable):
             )
         return Description(
             title="SweepResult",
-            sections=tuple(sections),
+            sections=append_provenance_section(sections, self.provenance, verbosity),
             compact=f"SweepResult({len(df)} rows, {len(self.skipped)} skipped)",
         )
 
@@ -351,10 +361,6 @@ def _run_cell(
         raise
 
 
-def _optional_margin(value: Any) -> float | None:
-    return None if value is None else float(value)
-
-
 def _row_sia(result: Any) -> dict[str, Any]:
     # Selection margins exist only on IIT 4.0 SIAs; other formalisms' cells
     # carry None in those columns.
@@ -372,6 +378,46 @@ def _row_sia(result: Any) -> dict[str, Any]:
         ),
         "effectively_tied": getattr(result, "effectively_tied", None),
     }
+
+
+_SIA_NUMERIC_COLUMNS = (
+    "phi",
+    "normalized_phi",
+    "partition_margin",
+    "cause_state_margin",
+    "effect_state_margin",
+)
+_SIA_OBJECT_COLUMNS = ("is_irreducible", "effectively_tied")
+_SIA_COLUMNS = (
+    "phi",
+    "normalized_phi",
+    "is_irreducible",
+    "partition_margin",
+    "cause_state_margin",
+    "effect_state_margin",
+    "effectively_tied",
+)
+_STRUCTURE_COLUMNS = (
+    "phi",
+    "normalized_phi",
+    "big_phi",
+    "n_distinctions",
+    "sum_phi_d",
+    "sum_phi_r",
+)
+_DISTINCTIONS_NUMERIC_COLUMNS = ("n_distinctions", "sum_phi_d")
+_DISTINCTIONS_COLUMNS = ("n_distinctions", "sum_phi_d", "congruence")
+
+
+def _quantity_schema(compute: Any) -> tuple[tuple[str, ...], frozenset[str]]:
+    """Return ``(ordered_columns, numeric_columns)`` for built-in ``compute`` modes."""
+    if compute == "sia":
+        return _SIA_COLUMNS, frozenset(_SIA_NUMERIC_COLUMNS)
+    if compute is None or compute == "ces":
+        return _STRUCTURE_COLUMNS, frozenset(_STRUCTURE_COLUMNS)
+    if compute == "distinctions":
+        return _DISTINCTIONS_COLUMNS, frozenset(_DISTINCTIONS_NUMERIC_COLUMNS)
+    return (), frozenset()
 
 
 def _row_structure(result: Any) -> dict[str, Any]:
@@ -439,68 +485,20 @@ def _long_format(df: pd.DataFrame, results: list[Any]) -> pd.DataFrame:
 # ---- execution ----
 
 
-def _formalism_preset(formalism: str | None) -> dict[str, Any]:
-    """The config override for a formalism axis value.
-
-    An explicit version name applies its complete preset; ``None`` (the
-    ambient config) applies nothing, so user customizations are honored
-    exactly as :func:`pyphi.analyze` honors them.
-    """
-    return {} if formalism is None else dict(presets.by_name[formalism])
-
-
-def _run_cells_sequential(
+def _run_cells(
     substrates: dict,
     formalism: str | None,
     cells: list[Any],
     compute: Any,
     skip: bool,
-    progress: Any = None,
     *,
+    parallel: bool | None = None,
+    progress: bool | None = None,
+    desc: str | None = None,
     scope: Any = None,
     congruent: bool = True,
 ) -> list[Any]:
-    resolved_progress = (
-        config.infrastructure.progress_bars if progress is None else progress
-    )
-    results: list[Any] = []
-    with config.override(
-        **_formalism_preset(formalism),
-        parallel=False,
-        progress_bars=resolved_progress,
-    ):
-        results = [
-            _run_cell(
-                c,
-                substrates=substrates,
-                compute=compute,
-                skip=skip,
-                scope=scope,
-                congruent=congruent,
-            )
-            for c in cells
-        ]
-    return results
-
-
-def _run_cells_parallel(
-    substrates: dict,
-    formalism: str | None,
-    cells: list[Any],
-    compute: Any,
-    skip: bool,
-    progress: Any,
-    *,
-    scope: Any = None,
-    congruent: bool = True,
-) -> list[Any]:
-    from functools import partial
-
-    from pyphi.parallel import map_reduce
-
-    show = config.infrastructure.progress_bars if progress is None else progress
-    # partial binds the per-cell args into a picklable callable (a module-level
-    # function + picklable args) for the process backend.
+    """Run ``cells`` under one formalism through the shared batch driver."""
     cell_fn = partial(
         _run_cell,
         substrates=substrates,
@@ -509,37 +507,49 @@ def _run_cells_parallel(
         scope=scope,
         congruent=congruent,
     )
-    results: list[Any] = []
-    # Install the formalism and disable inner parallelism in the worker config
-    # snapshot the process backend captures; the outer map_reduce parallelizes
-    # via its explicit parallel=True (one level of parallelism, no oversubscription).
-    with config.override(**_formalism_preset(formalism), parallel=False):
-        results = map_reduce(
-            cell_fn,
-            cells,
-            parallel=True,
-            ordered=True,
-            reduce_func=list,
-            progress=show,
-            desc=f"sweep[{formalism if formalism is not None else 'active config'}]",
-            # Cells are whole SIA/CES computations: cost-sampling would run
-            # several inline in the parent and discard their results.
-            chunksize=1,
-        )
-    if len(results) != len(cells):
-        raise AssertionError(
-            "map_reduce reducer flattened cell results; expected one per cell"
-        )
-    return results
+    label = formalism if formalism is not None else "active config"
+    return run_batch(
+        cell_fn,
+        cells,
+        formalism=formalism,
+        parallel=parallel,
+        progress=progress,
+        desc=f"sweep[{label}]" if desc is None else desc,
+        # Cells are whole SIA/CES computations: cost-sampling would run
+        # several inline in the parent and discard their results.
+        chunksize=1,
+    )
 
 
-def _quantity_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
+def _quantity_frame(
+    rows: list[dict[str, Any]],
+    *,
+    columns: Sequence[str] = (),
+    numeric_columns: frozenset[str] = frozenset(),
+) -> pd.DataFrame:
     """Build the result columns shared by sweeps, campaigns and trajectories.
 
     Pandas fills absent keys with NaN even in object columns such as
     booleans and bytes. Use the same missing value that Parquet restores
-    in those columns. Numeric columns keep their NaNs.
+    in those columns. Numeric columns keep their NaNs. When every row is
+    empty (for example all states skipped) and ``columns`` is supplied,
+    those columns are preserved with float ``nan`` for numeric entries and
+    ``None`` for object entries.
     """
+    if not rows or all(not row for row in rows):
+        n = len(rows)
+        if columns:
+            return pd.DataFrame(
+                {
+                    col: (
+                        pd.Series([math.nan] * n, dtype=float)
+                        if col in numeric_columns
+                        else pd.Series([None] * n, dtype=object)
+                    )
+                    for col in columns
+                }
+            )
+        return pd.DataFrame(index=pd.RangeIndex(n))
     quantities = pd.DataFrame(rows)
     for col in quantities.columns:
         if quantities[col].dtype == object:
@@ -551,14 +561,21 @@ def _quantity_frame(rows: list[dict[str, Any]]) -> pd.DataFrame:
 
 
 def _build_df(
-    keys: list[tuple[Any, str, tuple, tuple]], rows: list[dict[str, Any]]
+    keys: list[tuple[Any, str, tuple, tuple]],
+    rows: list[dict[str, Any]],
+    *,
+    columns: Sequence[str] = (),
+    numeric_columns: frozenset[str] = frozenset(),
 ) -> pd.DataFrame:
     """The long-format table: one column per axis, then the computed
     quantities, with a default ``RangeIndex``."""
     axes = pd.DataFrame(
         {name: [key[i] for key in keys] for i, name in enumerate(_AXIS_NAMES)}
     )
-    return pd.concat([axes, _quantity_frame(rows)], axis=1)
+    return pd.concat(
+        [axes, _quantity_frame(rows, columns=columns, numeric_columns=numeric_columns)],
+        axis=1,
+    )
 
 
 def sweep(
@@ -666,6 +683,7 @@ def sweep(
     ``congruence`` is ``"unresolved"`` the system's specified state is tied,
     so the count and the sum are upper bounds on the structure's.
     """
+    start = time.perf_counter()
     compute = _normalize_compute(compute, scope=scope, congruent=congruent)
     on_unreachable_mode = check_on_unreachable(on_unreachable, allow_none=True)
     progress = check_progress_flag(progress)
@@ -680,7 +698,6 @@ def sweep(
     substrate_map = dict(labeled)
     formalisms_ = _normalize_formalisms(formalisms)
     enumerated = _enumerate_cells(labeled, states, subsets, formalisms_)
-    use_parallel = fallback(parallel_flag, config.infrastructure.parallel)
 
     keys: list[tuple[Any, str, tuple, tuple]] = []
     raw: list[Any] = []
@@ -691,28 +708,17 @@ def sweep(
             for label, f, subset, state in enumerated
             if f == formalism
         ]
-        if use_parallel:
-            results = _run_cells_parallel(
-                substrate_map,
-                formalism,
-                cells,
-                compute,
-                skip_uncomputable,
-                progress,
-                scope=scope,
-                congruent=congruent,
-            )
-        else:
-            results = _run_cells_sequential(
-                substrate_map,
-                formalism,
-                cells,
-                compute,
-                skip_uncomputable,
-                progress,
-                scope=scope,
-                congruent=congruent,
-            )
+        results = _run_cells(
+            substrate_map,
+            formalism,
+            cells,
+            compute,
+            skip_uncomputable,
+            parallel=parallel_flag,
+            progress=progress,
+            scope=scope,
+            congruent=congruent,
+        )
         # The ambient sentinel executes with no preset applied but is
         # reported under the active version name in the results table.
         reported = config.formalism.iit.version if formalism is None else formalism
@@ -724,4 +730,10 @@ def sweep(
                 raw.append(result)
 
     rows = [_extract_row(result, compute) for result in raw]
-    return SweepResult(df=_build_df(keys, rows), results=raw, skipped=skipped)
+    columns, numeric_columns = _quantity_schema(compute)
+    return SweepResult(
+        df=_build_df(keys, rows, columns=columns, numeric_columns=numeric_columns),
+        results=raw,
+        skipped=skipped,
+        provenance=Provenance.capture(wall_time=time.perf_counter() - start),
+    )

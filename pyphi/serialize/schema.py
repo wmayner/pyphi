@@ -721,6 +721,7 @@ class SweepResultSchema(msgspec.Struct, frozen=True, tag="sweep_result"):
     df: DataFrameSchema
     results: tuple["Value | None", ...]
     skipped: tuple[tuple["str | int", str, tuple[int, ...], tuple[int, ...]], ...]
+    provenance: ProvenanceSchema | None = None
 
 
 class TrajectoryAnalysisSchema(msgspec.Struct, frozen=True, tag="trajectory_analysis"):
@@ -729,12 +730,16 @@ class TrajectoryAnalysisSchema(msgspec.Struct, frozen=True, tag="trajectory_anal
     unique_results: tuple["Value | None", ...]
     skipped: tuple[tuple[int, ...], ...]
     df: DataFrameSchema
+    config: dict[str, Any] | None = None
+    provenance: ProvenanceSchema | None = None
 
 
 class LandscapeSectionSchema(msgspec.Struct, frozen=True, tag="landscape_section"):
     df: DataFrameSchema
     sias: tuple["Schema", ...]
     skipped: tuple[NumberSchema, ...]
+    config: dict[str, Any] | None = None
+    provenance: ProvenanceSchema | None = None
 
 
 class PerturbationSchema(msgspec.Struct, frozen=True, tag="perturbation"):
@@ -755,6 +760,8 @@ class PerturbationSchema(msgspec.Struct, frozen=True, tag="perturbation"):
     margin_derivatives: dict[str, NumberSchema | None]
     same_regime: bool
     sias: tuple["Schema", ...]
+    config: dict[str, Any] | None = None
+    provenance: ProvenanceSchema | None = None
 
 
 class CampaignMissingSchema(msgspec.Struct, frozen=True, tag="campaign_missing"):
@@ -987,6 +994,8 @@ class OptimizationResultSchema(msgspec.Struct, frozen=True, tag="optimization_re
     # Field names written by 2.0.0rc1 to rc3; read on decode, never written.
     direction: str | msgspec.UnsetType = msgspec.UNSET
     objective_name: str | msgspec.UnsetType = msgspec.UNSET
+    config: dict[str, Any] | None = None
+    provenance: ProvenanceSchema | None = None
 
 
 class SequenceSchema(msgspec.Struct, frozen=True, tag="sequence"):

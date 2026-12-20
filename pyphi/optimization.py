@@ -31,8 +31,9 @@ the clamped values can differ. See the notes of :mod:`pyphi.landscape`.
 from __future__ import annotations
 
 import contextlib
+import functools
 import math
-import operator
+import time
 from collections.abc import Callable
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -43,21 +44,35 @@ import pandas as pd
 from numpy.typing import NDArray
 
 from pyphi._progress import tqdm
+from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
+from pyphi._workflow import WeightAxis
+from pyphi._workflow import append_provenance_section
+from pyphi._workflow import as_integer
+from pyphi._workflow import formalism_preset
+from pyphi._workflow import materialize_state
+from pyphi._workflow import materialize_subset
+from pyphi._workflow import optional_float as _optional_float
+from pyphi._workflow import run_batch
+from pyphi._workflow import same_value as _same
+from pyphi._workflow import scientific_config
+from pyphi._workflow import validate_weight_index as _weight_index
 from pyphi.conf import config
 from pyphi.conf import fallback
+from pyphi.conf import presets
+from pyphi.conf._helpers import check_on_unreachable
 from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
+from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display.numbers import format_value
 from pyphi.landscape import _QUANTITIES
-from pyphi.landscape import _UNREACHABLE
 from pyphi.landscape import _analyze
-from pyphi.landscape import _optional_float
-from pyphi.landscape import _same
-from pyphi.landscape import _weight_index
+from pyphi.models.pandas import ToPandasMixin
+from pyphi.provenance import HasProvenance
+from pyphi.provenance import Provenance
 from pyphi.serializable import Serializable
 
 # Rank-based DE selection only needs unreachable to compare worse than any real
@@ -143,15 +158,17 @@ def weight_axes(
     connectivity matrix (``cm = weights != 0``), a discrete topology change,
     exactly as for :func:`pyphi.landscape.weight_axis`.
     """
-    from pyphi.landscape import _WeightAxis
     from pyphi.substrate_generator import _check_unit_function_kwargs
 
     _check_unit_function_kwargs(unit_functions, kwargs)
     base = np.array(weights, dtype=float)
-    return _WeightAxis(
+    entries = tuple(_weight_index(index, base.shape) for index in indices)
+    if not entries:
+        raise ValueError("indices must not be empty")
+    return WeightAxis(
         unit_functions=unit_functions,
         base=base,
-        entries=tuple(_weight_index(index, base.shape) for index in indices),
+        entries=entries,
         kwargs=dict(kwargs),
     )
 
@@ -180,17 +197,19 @@ def _eval_one(
     subset: Sequence[int] | None,
     formalism: str | None,
     quantity: Any,
+    skip: bool = True,
+    apply_context: bool = True,
 ) -> dict[str, Any]:
-    """Evaluate one candidate; unreachable states are penalized, not raised.
+    """Evaluate one candidate; unreachable states are penalized when ``skip`` is True.
 
     ``theta`` is first-positional and the rest keyword-only so a
     ``functools.partial`` over the fixed arguments is a picklable one-argument
     worker for ``map_reduce``.
 
     The analysis evaluates every system partition unless ``quantity`` names a
-    clamped value (see :func:`_evaluates_every_partition`). The setting is
-    applied here, around the analysis, so it holds in a worker process as it
-    does in the calling one.
+    clamped value (see :func:`_evaluates_every_partition`). When called through
+    :func:`_eval_batch`, the resolved configuration context is already active
+    and ``apply_context=False`` avoids redundant per-candidate overrides.
     """
     try:
         row, sia = _analyze(
@@ -199,8 +218,11 @@ def _eval_one(
             subset,
             formalism,
             every_partition=_evaluates_every_partition(quantity),
+            apply_context=apply_context,
         )
     except _UNREACHABLE:
+        if not skip:
+            raise
         return {
             "objective": math.nan,
             "reachable": False,
@@ -223,7 +245,7 @@ def _eval_one(
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class OptimizationResult(Displayable, Serializable):
+class OptimizationResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
     """The outcome of an :func:`optimize` run.
 
     Attributes
@@ -277,11 +299,16 @@ class OptimizationResult(Displayable, Serializable):
     config_snapshot: dict[str, Any]
     n_evaluations: int
     n_unreachable: int
+    config: ConfigSnapshot | None = None
+    provenance: Provenance | None = None
+
+    # Mutable arrays and DataFrames make optimization results unhashable.
+    __hash__ = None  # pyright: ignore[reportAssignmentType]
 
     def __eq__(self, other: object) -> bool:
         # The generated dataclass __eq__ would compare ``best_params`` and
         # ``trajectory`` with ``==``, which yields elementwise results whose
-        # truth values raise.
+        # truth values raise. ``provenance`` is metadata and excluded.
         if not isinstance(other, OptimizationResult):
             return NotImplemented
         return (
@@ -299,6 +326,7 @@ class OptimizationResult(Displayable, Serializable):
             and self.config_snapshot == other.config_snapshot
             and self.n_evaluations == other.n_evaluations
             and self.n_unreachable == other.n_unreachable
+            and scientific_config(self.config) == scientific_config(other.config)
         )
 
     @property
@@ -307,22 +335,25 @@ class OptimizationResult(Displayable, Serializable):
         :attr:`LandscapeSection.df`, and :attr:`TrajectoryAnalysis.df`."""
         return self.trajectory
 
-    def to_pandas(self) -> pd.DataFrame:
+    def _to_pandas(self) -> pd.DataFrame:
         return self.trajectory.copy()
 
-    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+    def _describe(self, verbosity: int) -> Description:
         params = ", ".join(format_value(float(p)) for p in self.best_params)
-        rows = (
+        rows = [
             Row("Goal", f"{self.goal} {self.quantity_name}"),
             Row("Best objective", self.best_objective),
             Row("Best parameters", f"({params})"),
             Row("Evaluations", self.n_evaluations),
             Row("Unreachable", self.n_unreachable),
             Row("Seed", self.seed),
-        )
+        ]
+        if self.config is not None:
+            rows.append(Row("Formalism", self.config.formalism.iit.version))
+        sections = [Section(rows=tuple(rows))]
         return Description(
             title="OptimizationResult",
-            sections=(Section(rows=rows),),
+            sections=append_provenance_section(sections, self.provenance, verbosity),
             compact=(
                 f"OptimizationResult({self.goal} {self.quantity_name}: "
                 f"{format_value(float(self.best_objective))})"
@@ -338,74 +369,61 @@ def _eval_batch(
     formalism: str | None,
     quantity: Any,
     parallel: bool,
+    *,
+    skip: bool = True,
 ) -> list[dict[str, Any]]:
     """Evaluate a whole population, sequentially or through ``map_reduce``.
 
-    The parallel branch mirrors ``pyphi.sweeps._run_cells_parallel``: one level
-    of parallelism (``parallel=True`` on the outer ``map_reduce``, inner
-    ``parallel=False`` in the worker config snapshot), one candidate per cell.
-    Neither branch draws a progress bar; :func:`optimize` draws one over
-    generations.
+    Delegates to :func:`pyphi._workflow.run_batch` with one level of
+    parallelism (outer ``map_reduce``, inner ``parallel=False`` and
+    ``progress_bars=False``). Neither branch draws a progress bar;
+    :func:`optimize` draws one over generations.
     """
-    if not parallel or len(thetas) <= 1:
-        with config.override(parallel=False):
-            return [
-                _eval_one(
-                    theta,
-                    builder=builder,
-                    state=state,
-                    subset=subset,
-                    formalism=formalism,
-                    quantity=quantity,
-                )
-                for theta in thetas
-            ]
-
-    from functools import partial
-
-    from pyphi.conf import presets
-    from pyphi.parallel import map_reduce
-
-    preset = presets.by_name[formalism] if formalism is not None else {}
-    # partial binds the fixed args as keywords; theta stays the one positional,
-    # so cell_fn is a picklable one-argument worker.
-    cell_fn = partial(
+    extra_overrides = (
+        {"shortcircuit_sia": False} if _evaluates_every_partition(quantity) else None
+    )
+    cell_fn = functools.partial(
         _eval_one,
         builder=builder,
         state=state,
         subset=subset,
         formalism=formalism,
         quantity=quantity,
+        skip=skip,
+        apply_context=False,
     )
-    results: list[Any] = []
-    with config.override(parallel=False, **preset):
-        results = map_reduce(
-            cell_fn,
-            thetas,
-            parallel=True,
-            ordered=True,
-            reduce_func=list,
-            progress=False,
-            chunksize=1,
-        )
-    if len(results) != len(thetas):
-        raise AssertionError("map_reduce flattened population results")
-    return results
+    return run_batch(
+        cell_fn,
+        thetas,
+        formalism=formalism,
+        extra_overrides=extra_overrides,
+        parallel=parallel,
+        progress=False,
+        chunksize=1,
+    )
 
 
-def _as_integer(name: str, value: Any) -> int:
-    """Return ``value`` as a Python ``int``, or raise naming the argument.
-
-    Accepts anything with ``__index__`` (NumPy integers included) and
-    nothing else: ``None``, a float, a sequence or a random generator would
-    each either leave the run unseeded or fail once the result is built.
-    """
-    try:
-        return operator.index(value)
-    except TypeError:
-        raise TypeError(
-            f"{name} must be an integer (got {type(value).__name__}: {value!r})"
-        ) from None
+def _validate_bounds(
+    bounds: Sequence[tuple[float, float]],
+) -> list[tuple[float, float]]:
+    """Validate and normalize a non-empty sequence of finite ``(low, high)`` pairs."""
+    box: list[tuple[float, float]] = []
+    for entry in bounds:
+        try:
+            lo_raw, hi_raw = entry
+        except (TypeError, ValueError):
+            raise ValueError(
+                f"each bound must be a (low, high) pair; got {entry!r}"
+            ) from None
+        lo, hi = float(lo_raw), float(hi_raw)
+        if not (math.isfinite(lo) and math.isfinite(hi)) or lo > hi:
+            raise ValueError(
+                f"each bound must satisfy finite low <= high; got ({lo!r}, {hi!r})"
+            )
+        box.append((lo, hi))
+    if not box:
+        raise ValueError("bounds must not be empty")
+    return box
 
 
 def _check_inputs(
@@ -420,9 +438,8 @@ def _check_inputs(
     before the search starts rather than inside the optimizer.
 
     An unreachable state at the midpoint is not an input error: the search
-    penalizes unreachable candidates.
+    handles unreachable candidates according to ``on_unreachable``.
     """
-    from pyphi.conf import presets
     from pyphi.system import System
 
     midpoint = np.array([(lo + hi) / 2 for lo, hi in box])
@@ -434,7 +451,7 @@ def _check_inputs(
             f"({len(box)} parameters): {error}"
         ) from error
     with presets.use(formalism), contextlib.suppress(*_UNREACHABLE):
-        System(substrate, state, subset=None if subset is None else tuple(subset))
+        System(substrate, state, subset=subset)
 
 
 def optimize(
@@ -451,6 +468,7 @@ def optimize(
     tol: float = 0.01,
     subset: Sequence[int] | None = None,
     formalism: str | None = None,
+    on_unreachable: str = "skip",
     parallel: bool | None = None,
     progress: bool | None = None,
 ) -> OptimizationResult:
@@ -489,17 +507,22 @@ def optimize(
         Seeds one member of the initial population, e.g. a known-good
         substrate's weights.
     popsize : int
-        Differential-evolution population multiplier.
+        Differential-evolution population multiplier (at least 1).
     maxiter : int
-        Maximum number of generations after the initial population.
+        Maximum number of generations after the initial population (at least 0).
     tol : float
-        Relative convergence tolerance.
+        Relative convergence tolerance (non-negative and finite).
     subset : Sequence[int], optional
         Candidate system node indices; ``None`` uses the whole substrate.
     formalism : str, optional
         Leave unset to compute IIT under the active configuration. Pass an
         earlier version's name only to reproduce published results; it
         applies to these evaluations only, as in :func:`pyphi.analyze`.
+    on_unreachable : {"skip", "raise"}, optional
+        How to handle a candidate whose state is dynamically unreachable.
+        ``"skip"`` (default) penalizes and logs the candidate as unreachable
+        (``reachable=False``) and continues the search; ``"raise"`` ends the
+        call with :class:`~pyphi.exceptions.StateUnreachableError`.
     parallel : bool, optional
         Evaluate each generation's population through ``map_reduce``; defaults to
         ``config.infrastructure.parallel``. Requires ``builder`` and a callable
@@ -520,10 +543,12 @@ def optimize(
     ValueError
         If ``quantity`` is a name that is not one of the four φₛ variants, or
         one the formalism does not define; if ``goal`` is neither
-        ``"maximize"`` nor ``"minimize"``; if ``seed`` is negative; or if
-        ``builder`` cannot build a substrate from ``len(bounds)`` parameters,
-        or ``state`` or ``subset`` does not fit that substrate. The last three
-        are checked once, at the midpoint of ``bounds``, before the search.
+        ``"maximize"`` nor ``"minimize"``; if ``on_unreachable`` is unknown;
+        if ``seed``, ``popsize``, ``maxiter``, ``tol``, ``bounds``, or ``x0``
+        are out of range; or if ``builder`` cannot build a substrate from
+        ``len(bounds)`` parameters, or ``state`` or ``subset`` does not fit
+        that substrate. The last three are checked once, at the midpoint of
+        ``bounds``, before the search.
     TypeError
         If ``seed``, ``popsize`` or ``maxiter`` is not an integer. These are
         checked before the search, so a run never completes with a seed it
@@ -544,7 +569,7 @@ def optimize(
     resolving numerical ties over more partitions can change even these
     values. To compare with a landscape section, use the same preset and
     disable the early stop. The result records the setting in
-    ``config_snapshot``. See :mod:`pyphi.landscape`.
+    ``config_snapshot`` and ``config``. See :mod:`pyphi.landscape`.
 
     The driver reads only the scalar objective to choose a move. It never
     branches on a selection identity (the chosen partition or state), because
@@ -558,27 +583,52 @@ def optimize(
     """
     from scipy.optimize import differential_evolution
 
+    start = time.perf_counter()
     if isinstance(quantity, str) and quantity not in _QUANTITIES:
         raise ValueError(
             f"unknown quantity {quantity!r}; expected one of "
             f"{', '.join(sorted(_QUANTITIES))}, or a callable"
         )
-    from pyphi.conf import presets
-
+    if not (isinstance(quantity, str) or callable(quantity)):
+        raise TypeError(
+            "quantity must be a quantity name or callable; "
+            f"got {type(quantity).__name__}"
+        )
     formalism = presets.canonical(formalism)
     if goal not in ("maximize", "minimize"):
         raise ValueError(f"goal must be 'maximize' or 'minimize', got {goal!r}")
+    on_unreachable_mode = check_on_unreachable(on_unreachable)
+    skip_unreachable = on_unreachable_mode == "skip"
     # Coerced before the search: the seed is recorded on the result, and the
     # budget is saved with it, so neither may be a type that fails afterwards.
-    seed = _as_integer("seed", seed)
+    seed = as_integer("seed", seed)
     if seed < 0:
         raise ValueError(f"seed must be non-negative (got {seed})")
-    popsize = _as_integer("popsize", popsize)
-    maxiter = _as_integer("maxiter", maxiter)
+    popsize = as_integer("popsize", popsize, minimum=1)
+    maxiter = as_integer("maxiter", maxiter)
+    if maxiter < 0:
+        raise ValueError(f"maxiter must be non-negative (got {maxiter})")
     tol = float(tol)
+    if not (math.isfinite(tol) and tol >= 0.0):
+        raise ValueError(f"tol must be non-negative and finite (got {tol!r})")
 
-    box = [(float(lo), float(hi)) for lo, hi in bounds]
-    _check_inputs(builder, box, state, subset, formalism)
+    box = _validate_bounds(bounds)
+    if x0 is not None:
+        x0_arr = np.asarray(x0, dtype=float)
+        if (
+            x0_arr.ndim != 1
+            or len(x0_arr) != len(box)
+            or not np.all(np.isfinite(x0_arr))
+        ):
+            raise ValueError(
+                f"x0 must be a finite 1-D vector of length {len(box)}; "
+                f"got shape {x0_arr.shape}"
+            )
+        x0 = x0_arr
+
+    state_arg = materialize_state(state)
+    subset_arg = materialize_subset(subset)
+    _check_inputs(builder, box, state_arg, subset_arg, formalism)
     sign = -1.0 if goal == "maximize" else 1.0  # DE minimizes sign*objective
     show = fallback(check_progress_flag(progress), config.infrastructure.progress_bars)
     use_parallel = fallback(
@@ -587,14 +637,14 @@ def optimize(
     quantity_name = quantity if isinstance(quantity, str) else "<callable>"
 
     every_partition = _evaluates_every_partition(quantity)
-    # Read inside the formalism's context, where the candidates are analyzed.
-    with presets.use(formalism):
+    extra_overrides = {"shortcircuit_sia": False} if every_partition else {}
+    # Read inside the resolved configuration context where candidates run.
+    with config.override(**formalism_preset(formalism), **extra_overrides):
+        resolved_config = config.snapshot()
         config_snapshot = {
-            "precision": config.numerics.precision,
-            "formalism": config.formalism.iit.version,
-            "shortcircuit_sia": (
-                False if every_partition else config.formalism.iit.shortcircuit_sia
-            ),
+            "precision": resolved_config.numerics.precision,
+            "formalism": resolved_config.formalism.iit.version,
+            "shortcircuit_sia": resolved_config.formalism.iit.shortcircuit_sia,
         }
 
     rows: list[dict[str, Any]] = []
@@ -613,7 +663,14 @@ def optimize(
         # scipy hands a (D, S) matrix under vectorized=True.
         thetas = [population[:, i] for i in range(population.shape[1])]
         evaluated = _eval_batch(
-            builder, thetas, state, subset, formalism, quantity, use_parallel
+            builder,
+            thetas,
+            state_arg,
+            subset_arg,
+            formalism,
+            quantity,
+            use_parallel,
+            skip=skip_unreachable,
         )
         scores = np.empty(len(evaluated))
         for member, (theta, row) in enumerate(zip(thetas, evaluated, strict=True)):
@@ -632,7 +689,8 @@ def optimize(
             }
             rows.append(record)
             value = record["objective"]
-            if value is not None and not math.isnan(float(value)):
+            is_valid_value = value is not None and not math.isnan(float(value))
+            if is_valid_value:
                 improved = (
                     float(value) > best_value
                     if goal == "maximize"
@@ -642,8 +700,8 @@ def optimize(
                     best_index = len(rows) - 1
                     best_value = float(value)
                     best_sia_seen = row["_sia"]
-            if row["reachable"]:
-                scores[member] = sign * row["objective"]
+            if row["reachable"] and is_valid_value:
+                scores[member] = sign * float(value)
             else:
                 scores[member] = _UNREACHABLE_PENALTY
         generation += 1
@@ -720,4 +778,9 @@ def optimize(
         config_snapshot=config_snapshot,
         n_evaluations=len(trajectory),
         n_unreachable=int(np.count_nonzero(~trajectory["reachable"].to_numpy())),
+        config=resolved_config,
+        provenance=Provenance.capture(
+            wall_time=time.perf_counter() - start,
+            seed=seed,
+        ),
     )

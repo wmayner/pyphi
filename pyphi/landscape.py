@@ -80,8 +80,8 @@ from __future__ import annotations
 import ast
 import functools
 import math
-import operator
 import re
+import time
 import warnings
 from collections.abc import Callable
 from collections.abc import Iterable
@@ -94,14 +94,25 @@ import numpy as np
 import pandas as pd
 from numpy.typing import NDArray
 
-from pyphi import exceptions
 from pyphi import numerics
-from pyphi._progress import tqdm
+from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
+from pyphi._workflow import WeightAxis as _WeightAxis
+from pyphi._workflow import append_provenance_section
+from pyphi._workflow import formalism_preset
+from pyphi._workflow import materialize_state
+from pyphi._workflow import materialize_subset
+from pyphi._workflow import optional_float as _optional_float
+from pyphi._workflow import run_batch
+from pyphi._workflow import same_mapping as _same_dict
+from pyphi._workflow import same_value as _same
+from pyphi._workflow import scientific_config
+from pyphi._workflow import validate_weight_index as _weight_index
 from pyphi.conf import config
-from pyphi.conf import fallback
+from pyphi.conf import presets
 from pyphi.conf._helpers import check_on_unreachable
 from pyphi.conf._helpers import check_parallel_flag
 from pyphi.conf._helpers import check_progress_flag
+from pyphi.conf.snapshot import ConfigSnapshot
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -109,13 +120,12 @@ from pyphi.display import Section
 from pyphi.display import system_phi_label
 from pyphi.display.numbers import format_value
 from pyphi.display.tables import capped_table
+from pyphi.models.pandas import ToPandasMixin
+from pyphi.provenance import HasProvenance
+from pyphi.provenance import Provenance
+from pyphi.provenance import _recorded_precision
 from pyphi.serializable import Serializable
 from pyphi.warnings import PyPhiWarning
-
-_UNREACHABLE = (
-    exceptions.StateUnreachableForwardsError,
-    exceptions.StateUnreachableBackwardsError,
-)
 
 _QUANTITIES = frozenset({"phi", "signed_phi", "normalized_phi", "signed_normalized_phi"})
 
@@ -151,72 +161,6 @@ _ROUNDED_FORMALISMS = frozenset({"IIT_3_0"})
 # ``10**-precision / (2h)``; ``perturb`` warns when that spacing exceeds this
 # fraction of the estimate.
 _DERIVATIVE_RESOLUTION = 0.01
-
-
-def _weight_index(index: Any, shape: tuple[int, ...]) -> tuple[int, int]:
-    """Return the ``(i, j)`` entry that ``index`` names in a weight matrix
-    of ``shape``.
-
-    Raises
-    ------
-    ValueError
-        If ``index`` is not a pair, or ``shape`` is not that of a matrix.
-    TypeError
-        If either member of the pair is not an integer.
-    IndexError
-        If the entry lies outside the matrix.
-    """
-    if len(shape) != 2:
-        raise ValueError(
-            f"weights must be a matrix (weights[i, j] is the connection from "
-            f"unit i to unit j); got an array of shape {shape}"
-        )
-    try:
-        i, j = index
-    except (TypeError, ValueError):
-        raise ValueError(
-            f"a weight index must be a pair (i, j) of integers; got {index!r}"
-        ) from None
-    try:
-        entry = (operator.index(i), operator.index(j))
-    except TypeError:
-        raise TypeError(
-            f"a weight index must be a pair (i, j) of integers; got {index!r}"
-        ) from None
-    for position, size in zip(entry, shape, strict=True):
-        if not -size <= position < size:
-            raise IndexError(
-                f"weight index {entry} is out of bounds for a weight matrix of "
-                f"shape {shape}"
-            )
-    return entry
-
-
-@dataclass(frozen=True)
-class _WeightAxis:
-    """A picklable scalar or vector → substrate map varying fixed weight entries.
-
-    Defined at module scope rather than as a closure so process-pool backends
-    (``sweep(..., parallel=True)``, ``optimize(..., parallel=True)``) can
-    pickle builders created by :func:`weight_axis` and :func:`weight_axes`.
-    """
-
-    unit_functions: Any
-    base: NDArray[Any]
-    entries: tuple[tuple[int, int], ...]
-    kwargs: dict[str, Any]
-    scalar: bool = False
-
-    def __call__(self, theta: Any) -> Any:
-        from pyphi.substrate_generator import build_substrate
-
-        varied = self.base.copy()
-        if self.scalar:
-            varied[self.entries[0]] = theta
-        else:
-            for (i, j), value in zip(self.entries, np.asarray(theta), strict=True):
-                varied[i, j] = value
-        return build_substrate(self.unit_functions, varied, **self.kwargs)
 
 
 def weight_axis(
@@ -369,10 +313,6 @@ def _upgrade_part_id(value: Any, node_indices: Sequence[int], node_labels: Any) 
     return _part_id(partition)
 
 
-def _optional_float(value: Any) -> float:
-    return math.nan if value is None else float(value)
-
-
 def _direction_phi(analysis: Any) -> float:
     """The integration of one direction over the selected partition, before
     the positive-part clamp; ``NaN`` when the direction was not evaluated."""
@@ -460,6 +400,7 @@ def _analyze(
     formalism: str | None,
     *,
     every_partition: bool = True,
+    apply_context: bool = True,
 ) -> tuple[dict[str, Any], Any]:
     """Return the table row and the system irreducibility analysis of one
     candidate system.
@@ -467,17 +408,22 @@ def _analyze(
     With ``every_partition``, the analysis runs with
     ``shortcircuit_sia=False`` to disable early stopping at a raw φ
     within tolerance of zero. Otherwise the active setting is used, or
-    the preset's when ``formalism`` names one.
+    the preset's when ``formalism`` names one. When ``apply_context`` is
+    ``False``, the caller has already installed the resolved configuration
+    context (such as inside :func:`pyphi._workflow.run_batch`).
     """
-    from pyphi.analysis import analyze
-    from pyphi.conf import presets
+    from pyphi.system import System
 
-    # ``analyze(formalism=...)`` applies the whole preset, which carries its
-    # own ``shortcircuit_sia``; the option is therefore set inside the
-    # preset's context, not around the call.
+    if not apply_context:
+        sia: Any = System(substrate, state, subset=subset).sia()
+        return _row(sia), sia
+
+    # ``formalism`` applies the whole preset, which carries its own
+    # ``shortcircuit_sia``; the option is therefore set inside the preset's
+    # context.
     override = {"shortcircuit_sia": False} if every_partition else {}
     with presets.use(formalism), config.override(**override):
-        sia: Any = analyze(substrate, state, subset=subset, compute="sia")
+        sia = System(substrate, state, subset=subset).sia()
         return _row(sia), sia
 
 
@@ -487,10 +433,18 @@ def _eval_point(
     state: tuple[int, ...],
     subset: Sequence[int] | None,
     formalism: str | None,
+    *,
+    apply_context: bool = True,
 ) -> tuple[dict[str, Any], Any]:
     """Evaluate one SIA at ``theta``, over every partition, and extract its
     row."""
-    return _analyze(builder(float(theta)), state, subset, formalism)
+    return _analyze(
+        builder(float(theta)),
+        state,
+        subset,
+        formalism,
+        apply_context=apply_context,
+    )
 
 
 def _eval_point_worker(
@@ -501,10 +455,18 @@ def _eval_point_worker(
     subset: Sequence[int] | None,
     formalism: str | None,
     skip: bool,
+    apply_context: bool = False,
 ) -> tuple[dict[str, Any], Any] | None:
     """Module-level worker for :func:`landscape_section`."""
     try:
-        return _eval_point(builder, theta, state, subset, formalism)
+        return _eval_point(
+            builder,
+            theta,
+            state,
+            subset,
+            formalism,
+            apply_context=apply_context,
+        )
     except _UNREACHABLE:
         if skip:
             return None
@@ -521,7 +483,7 @@ def _selection_identity(row: dict[str, Any]) -> tuple[Any, ...]:
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class LandscapeSection(Displayable, Serializable):
+class LandscapeSection(HasProvenance, Displayable, ToPandasMixin, Serializable):
     """A 1-D section of the φ landscape along one parameter axis.
 
     Attributes
@@ -569,6 +531,8 @@ class LandscapeSection(Displayable, Serializable):
     df: pd.DataFrame
     sias: list[Any]
     skipped: list[float]
+    config: ConfigSnapshot | None = None
+    provenance: Provenance | None = None
 
     # A DataFrame and lists are mutable, so a section has no hash.
     __hash__ = None  # pyright: ignore[reportAssignmentType]
@@ -584,9 +548,14 @@ class LandscapeSection(Displayable, Serializable):
             same_table = self.df.equals(other.df)
         else:
             same_table = list(self.df.columns) == list(other.df.columns)
-        return same_table and self.sias == other.sias and self.skipped == other.skipped
+        return (
+            same_table
+            and self.sias == other.sias
+            and self.skipped == other.skipped
+            and scientific_config(self.config) == scientific_config(other.config)
+        )
 
-    def to_pandas(self) -> pd.DataFrame:
+    def _to_pandas(self) -> pd.DataFrame:
         return self.df.copy()
 
     @property
@@ -604,7 +573,7 @@ class LandscapeSection(Displayable, Serializable):
     def __getitem__(self, index: Any) -> Any:
         return self.sias[index]
 
-    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+    def _describe(self, verbosity: int) -> Description:
         df = self.df
         # A section with no rows that was saved without its columns has no
         # ``regime`` to count.
@@ -615,6 +584,8 @@ class LandscapeSection(Displayable, Serializable):
             low, high = format_value(thetas.min()), format_value(thetas.max())
             rows.append(Row("θ", f"{low} to {high}"))
         rows += [Row("Regimes", n_regimes), Row("Skipped", len(self.skipped))]
+        if self.config is not None:
+            rows.append(Row("Formalism", self.config.formalism.iit.version))
         sections = [Section(rows=tuple(rows))]
         if len(df):
             phi = system_phi_label(getattr(self.sias[0], "config", None), self.sias[0])
@@ -633,7 +604,7 @@ class LandscapeSection(Displayable, Serializable):
             )
         return Description(
             title="LandscapeSection",
-            sections=tuple(sections),
+            sections=append_provenance_section(sections, self.provenance, verbosity),
             compact=f"LandscapeSection({len(df)} points, {n_regimes} regimes)",
         )
 
@@ -718,54 +689,39 @@ def landscape_section(
     setting when comparing a direct analysis to a grid point. Even φₛ
     can differ near zero. See the notes of :mod:`pyphi.landscape`.
     """
+    start = time.perf_counter()
     on_unreachable_mode = check_on_unreachable(on_unreachable)
     parallel_flag = check_parallel_flag(parallel)
     progress_flag = check_progress_flag(progress)
+    formalism = presets.canonical(formalism)
+    state_arg = materialize_state(state)
+    subset_arg = materialize_subset(subset)
     thetas = [float(theta) for theta in grid]
     if not thetas:
         raise ValueError("grid is empty")
-    show_progress = fallback(progress_flag, config.infrastructure.progress_bars)
-    use_parallel = fallback(parallel_flag, config.infrastructure.parallel)
     skip = on_unreachable_mode == "skip"
+    with config.override(**formalism_preset(formalism), shortcircuit_sia=False):
+        resolved_config = config.snapshot()
 
-    if use_parallel:
-        from pyphi.parallel import map_reduce
-
-        worker = functools.partial(
-            _eval_point_worker,
-            builder=builder,
-            state=state,
-            subset=subset,
-            formalism=formalism,
-            skip=skip,
-        )
-        with config.override(parallel=False):
-            outcomes = map_reduce(
-                worker,
-                thetas,
-                parallel=True,
-                ordered=True,
-                reduce_func=list,
-                progress=show_progress,
-                desc="Evaluating landscape section",
-                chunksize=1,
-            )
-    else:
-        iterator = tqdm(
-            thetas, desc="Evaluating landscape section", disable=not show_progress
-        )
-        with config.override(parallel=False):
-            outcomes = [
-                _eval_point_worker(
-                    theta,
-                    builder=builder,
-                    state=state,
-                    subset=subset,
-                    formalism=formalism,
-                    skip=skip,
-                )
-                for theta in iterator
-            ]
+    worker = functools.partial(
+        _eval_point_worker,
+        builder=builder,
+        state=state_arg,
+        subset=subset_arg,
+        formalism=formalism,
+        skip=skip,
+        apply_context=False,
+    )
+    outcomes = run_batch(
+        worker,
+        thetas,
+        formalism=formalism,
+        extra_overrides={"shortcircuit_sia": False},
+        parallel=parallel_flag,
+        progress=progress_flag,
+        desc="Evaluating landscape section",
+        chunksize=1,
+    )
 
     kept_thetas: list[float] = []
     rows: list[dict[str, Any]] = []
@@ -795,7 +751,13 @@ def landscape_section(
         [{"theta": theta, **row} for theta, row in zip(kept_thetas, rows, strict=True)],
         columns=pd.Index(_COLUMNS),
     )
-    return LandscapeSection(df=df, sias=sias, skipped=skipped)
+    return LandscapeSection(
+        df=df,
+        sias=sias,
+        skipped=skipped,
+        config=resolved_config,
+        provenance=Provenance.capture(wall_time=time.perf_counter() - start),
+    )
 
 
 def _version(sia: Any) -> str | None:
@@ -807,19 +769,8 @@ def _version(sia: Any) -> str | None:
         return None
 
 
-def _same(a: Any, b: Any) -> bool:
-    """Equal, counting NaN as equal to NaN."""
-    if isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b):
-        return True
-    return a == b
-
-
-def _same_dict(a: dict[str, Any], b: dict[str, Any]) -> bool:
-    return a.keys() == b.keys() and all(_same(a[k], b[k]) for k in a)
-
-
 @dataclass(frozen=True, eq=False, repr=False)
-class Perturbation(Displayable, Serializable):
+class Perturbation(HasProvenance, Displayable, ToPandasMixin, Serializable):
     """Local finite-difference behavior of one quantity at one point.
 
     Built from exactly three analyses, at θ − h, θ, and θ + h.
@@ -871,6 +822,8 @@ class Perturbation(Displayable, Serializable):
     margin_derivatives: dict[str, float]
     same_regime: bool
     sias: tuple[Any, Any, Any]
+    config: ConfigSnapshot | None = None
+    provenance: Provenance | None = None
 
     # The margin dictionaries are mutable, so a perturbation has no hash.
     __hash__ = None  # pyright: ignore[reportAssignmentType]
@@ -895,33 +848,33 @@ class Perturbation(Displayable, Serializable):
             and _same_dict(self.margins, other.margins)
             and _same_dict(self.margin_derivatives, other.margin_derivatives)
             and self.sias == other.sias
+            and scientific_config(self.config) == scientific_config(other.config)
         )
+
+    def _pandas_record(self) -> dict[str, Any]:
+        return {
+            "theta": self.theta,
+            "h": self.h,
+            "quantity": self.quantity,
+            "value": self.value,
+            "derivative": self.derivative,
+            "left_derivative": self.left_derivative,
+            "right_derivative": self.right_derivative,
+            "same_regime": self.same_regime,
+            **{f"{name}_margin": self.margins[name] for name in _MARGIN_NAMES},
+            **{
+                f"{name}_margin_derivative": self.margin_derivatives[name]
+                for name in _MARGIN_NAMES
+            },
+        }
 
     def to_pandas(self) -> pd.DataFrame:
         """The scalar fields as a one-row DataFrame; each margin ``m`` appears
         as ``m_margin`` and its derivative as ``m_margin_derivative``."""
-        return pd.DataFrame(
-            [
-                {
-                    "theta": self.theta,
-                    "h": self.h,
-                    "quantity": self.quantity,
-                    "value": self.value,
-                    "derivative": self.derivative,
-                    "left_derivative": self.left_derivative,
-                    "right_derivative": self.right_derivative,
-                    "same_regime": self.same_regime,
-                    **{f"{name}_margin": self.margins[name] for name in _MARGIN_NAMES},
-                    **{
-                        f"{name}_margin_derivative": self.margin_derivatives[name]
-                        for name in _MARGIN_NAMES
-                    },
-                }
-            ]
-        )
+        return super().to_pandas()
 
-    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        rows = (
+    def _describe(self, verbosity: int) -> Description:
+        rows = [
             Row("θ", self.theta),
             Row("h", self.h),
             Row("Quantity", self.quantity),
@@ -930,10 +883,13 @@ class Perturbation(Displayable, Serializable):
             Row("Left derivative", self.left_derivative),
             Row("Right derivative", self.right_derivative),
             Row("Same regime", self.same_regime),
-        )
+        ]
+        if self.config is not None:
+            rows.append(Row("Formalism", self.config.formalism.iit.version))
+        sections = [Section(rows=tuple(rows))]
         return Description(
             title="Perturbation",
-            sections=(Section(rows=rows),),
+            sections=append_provenance_section(sections, self.provenance, verbosity),
             compact=(
                 f"Perturbation(d{self.quantity}/dθ={self.derivative:.6g}"
                 f" at θ={self.theta:g})"
@@ -950,7 +906,8 @@ class Perturbation(Displayable, Serializable):
         which the margin would reach zero if it kept shrinking at its
         current rate.
 
-        Zeros are decided up to ``config.numerics.precision``, because a
+        Zeros are decided up to the recorded computation precision (falling
+        back to ``config.numerics.precision`` when unrecorded), because a
         margin that is zero by symmetry is computed as rounding error, and
         so is its slope:
 
@@ -960,15 +917,18 @@ class Perturbation(Displayable, Serializable):
           θ + h are equal up to the precision (the margin is locally flat);
         - ``NaN`` where the margin or its derivative is undefined.
         """
+        precision = _recorded_precision(self)
+        if precision is None and len(self.sias) == 3 and self.sias[1] is not None:
+            precision = _recorded_precision(self.sias[1])
         distances: dict[str, float] = {}
         for name in _MARGIN_NAMES:
             margin = self.margins[name]
             slope = self.margin_derivatives[name]
             if math.isnan(margin) or math.isnan(slope):
                 distances[name] = math.nan
-            elif numerics.is_zero(margin):
+            elif numerics.is_zero(margin, precision=precision):
                 distances[name] = 0.0
-            elif numerics.is_zero(slope * 2 * self.h):
+            elif numerics.is_zero(slope * 2 * self.h, precision=precision):
                 # ``slope * 2h`` is the difference of the two outer margins.
                 distances[name] = math.inf
             else:
@@ -1054,6 +1014,7 @@ def perturb(
     a jump at a purview switch, and a large disagreement between them is
     the only sign of one.
     """
+    start = time.perf_counter()
     if quantity not in _QUANTITIES:
         raise ValueError(
             f"unknown quantity {quantity!r}; expected one of: "
@@ -1062,19 +1023,46 @@ def perturb(
     theta, h = float(theta), float(h)
     if not (math.isfinite(h) and h > 0):
         raise ValueError(f"h must be a positive finite step; got {h!r}")
-    # The point itself is evaluated first, so a quantity the formalism does
-    # not define is reported after one analysis, not three.
-    center_point = _eval_point(builder, theta, state, subset, formalism)
-    version = _version(center_point[1])
-    if getattr(center_point[1], quantity, None) is None:
-        raise ValueError(
-            f"quantity {quantity!r} is not available under {version}; use quantity='phi'"
+    formalism = presets.canonical(formalism)
+    state_arg = materialize_state(state)
+    subset_arg = materialize_subset(subset)
+    with config.override(
+        **formalism_preset(formalism),
+        shortcircuit_sia=False,
+        parallel=False,
+        progress_bars=False,
+    ):
+        resolved_config = config.snapshot()
+        # The point itself is evaluated first, so a quantity the formalism does
+        # not define is reported after one analysis, not three.
+        center_point = _eval_point(
+            builder, theta, state_arg, subset_arg, formalism, apply_context=False
         )
-    rows_and_sias = [
-        _eval_point(builder, theta - h, state, subset, formalism),
-        center_point,
-        _eval_point(builder, theta + h, state, subset, formalism),
-    ]
+        version = _version(center_point[1])
+        if getattr(center_point[1], quantity, None) is None:
+            raise ValueError(
+                f"quantity {quantity!r} is not available under {version}; "
+                "use quantity='phi'"
+            )
+        rows_and_sias = [
+            _eval_point(
+                builder,
+                theta - h,
+                state_arg,
+                subset_arg,
+                formalism,
+                apply_context=False,
+            ),
+            center_point,
+            _eval_point(
+                builder,
+                theta + h,
+                state_arg,
+                subset_arg,
+                formalism,
+                apply_context=False,
+            ),
+        ]
     rows = [row for row, _ in rows_and_sias]
     sias = tuple(sia for _, sia in rows_and_sias)
     left, center, right = (row[quantity] for row in rows)
@@ -1112,4 +1100,6 @@ def perturb(
         margin_derivatives=margin_derivatives,
         same_regime=len(identities) == 1,
         sias=sias,
+        config=resolved_config,
+        provenance=Provenance.capture(wall_time=time.perf_counter() - start),
     )

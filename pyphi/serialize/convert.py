@@ -2256,6 +2256,7 @@ def _register_sweep_result() -> None:
             (label, formalism, tuple(subset), tuple(state))
             for label, formalism, subset, state in r.skipped
         ),
+        provenance=_enc_optional(r.provenance),
     )
 
     def _decode_sweep_result(s: schema.SweepResultSchema) -> Any:
@@ -2270,6 +2271,7 @@ def _register_sweep_result() -> None:
             df=_restore_state_column(frame),
             results=results,
             skipped=[_cell_key(cell) for cell in s.skipped],
+            provenance=_dec_optional(s.provenance),
         )
 
     _DECODERS[schema.SweepResultSchema] = _decode_sweep_result
@@ -2289,6 +2291,8 @@ def _register_trajectory_analysis() -> None:
             unique_results=tuple(_encode_result_value(v) for _, v in items),
             skipped=tuple(tuple(int(x) for x in s) for s in r.skipped),
             df=frames.dataframe_to_schema(r._frame),
+            config=_enc_config(r.config),
+            provenance=_enc_optional(r.provenance),
         )
 
     def _decode_trajectory(s: schema.TrajectoryAnalysisSchema) -> TrajectoryAnalysis:
@@ -2304,6 +2308,8 @@ def _register_trajectory_analysis() -> None:
             unique_results=MappingProxyType(unique),
             skipped=tuple(map(_StateIndices, s.skipped)),
             _frame=frame,
+            config=_compat.config_snapshot(s.config),
+            provenance=_dec_optional(s.provenance),
         )
 
     _ENCODERS[TrajectoryAnalysis] = _encode_trajectory
@@ -2318,6 +2324,8 @@ def _register_landscape() -> None:
         df=frames.dataframe_to_schema(r.df),
         sias=tuple(to_schema(sia) for sia in r.sias),
         skipped=tuple(_number(theta) for theta in r.skipped),
+        config=_enc_config(r.config),
+        provenance=_enc_optional(r.provenance),
     )
 
     def _decode_landscape_section(s: schema.LandscapeSectionSchema) -> Any:
@@ -2334,7 +2342,11 @@ def _register_landscape() -> None:
                 for value, sia in zip(df["partition"], sias, strict=True)
             ]
         return LandscapeSection(
-            df=df, sias=sias, skipped=[from_schema(t) for t in s.skipped]
+            df=df,
+            sias=sias,
+            skipped=[from_schema(t) for t in s.skipped],
+            config=_compat.config_snapshot(s.config),
+            provenance=_dec_optional(s.provenance),
         )
 
     _DECODERS[schema.LandscapeSectionSchema] = _decode_landscape_section
@@ -2355,6 +2367,8 @@ def _register_landscape() -> None:
         margin_derivatives={k: _number(v) for k, v in p.margin_derivatives.items()},
         same_regime=bool(p.same_regime),
         sias=tuple(to_schema(sia) for sia in p.sias),
+        config=_enc_config(p.config),
+        provenance=_enc_optional(p.provenance),
     )
     _DECODERS[schema.PerturbationSchema] = lambda s: Perturbation(
         theta=from_schema(s.theta),
@@ -2368,6 +2382,8 @@ def _register_landscape() -> None:
         margin_derivatives={k: none_to_nan(v) for k, v in s.margin_derivatives.items()},
         same_regime=s.same_regime,
         sias=tuple(from_schema(sia) for sia in s.sias),
+        config=_compat.config_snapshot(s.config),
+        provenance=_dec_optional(s.provenance),
     )
 
 
@@ -2748,6 +2764,8 @@ def _register_optimization_result() -> None:
             config_snapshot=_metadata(dict(r.config_snapshot), "config_snapshot"),
             n_evaluations=int(r.n_evaluations),
             n_unreachable=int(r.n_unreachable),
+            config=_enc_config(r.config),
+            provenance=_enc_optional(r.provenance),
         )
 
     _ENCODERS[OptimizationResult] = _encode_optimization_result
@@ -2783,6 +2801,8 @@ def _register_optimization_result() -> None:
             config_snapshot=s.config_snapshot,
             n_evaluations=s.n_evaluations,
             n_unreachable=s.n_unreachable,
+            config=_compat.config_snapshot(s.config),
+            provenance=_dec_optional(s.provenance),
         )
 
     _DECODERS[schema.OptimizationResultSchema] = _decode_optimization_result

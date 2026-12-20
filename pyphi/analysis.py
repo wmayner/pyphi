@@ -10,6 +10,7 @@ the whole substrate instead, returning its complexes.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
@@ -21,7 +22,9 @@ from typing import TYPE_CHECKING
 from typing import Any
 
 from pyphi import numerics
-from pyphi.conf import fallback
+from pyphi._workflow import append_provenance_section
+from pyphi._workflow import formalism_preset
+from pyphi._workflow import scientific_config
 from pyphi.conf import presets
 from pyphi.conf._analysis import analysis_context
 from pyphi.conf.formalism import IITConfig
@@ -37,6 +40,9 @@ from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.diff import Change
 from pyphi.models.diff import ResultDiff
 from pyphi.models.explanation import Explanation
+from pyphi.models.pandas import ToPandasMixin
+from pyphi.provenance import HasProvenance
+from pyphi.provenance import Provenance
 from pyphi.provenance import _recorded_formalism
 from pyphi.provenance import _recorded_precision
 from pyphi.relations import NullRelations
@@ -50,7 +56,7 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, repr=False)
-class Analysis(Displayable, Serializable):
+class Analysis(Displayable, ToPandasMixin, Serializable):
     """A single system's analysis: its SIA, its CES, and their scalar values.
 
     The cause-effect structure embeds the system irreducibility analysis, and
@@ -83,6 +89,18 @@ class Analysis(Displayable, Serializable):
     def config(self) -> ConfigSnapshot | None:
         """Settings of this analysis, or None for a file without a snapshot."""
         return self.sia.config or self.ces.config
+
+    @property
+    def provenance(self) -> Provenance | None:
+        """Provenance record of this analysis, or None if unrecorded."""
+        return self.ces.provenance or self.sia.provenance
+
+    def with_provenance(self, **fields: Any) -> Analysis:
+        """Update provenance metadata on the underlying results and return ``self``."""
+        self.ces.with_provenance(**fields)
+        if hasattr(self.sia, "with_provenance"):
+            self.sia.with_provenance(**fields)
+        return self
 
     @property
     def formalism(self) -> str:
@@ -233,6 +251,15 @@ class Analysis(Displayable, Serializable):
                 )
         return tuple(rows)
 
+    def _pandas_record(self) -> dict[str, Any]:
+        return {
+            "formalism": self.formalism,
+            "subset": tuple(int(i) for i in self.system.node_indices),
+            "state": tuple(int(x) for x in self.system.state),
+            "current_state": tuple(int(x) for x in self.system.proper_state),
+            **_structure_record(self.sia, self.ces),
+        }
+
     def to_pandas(self) -> pd.DataFrame:
         """A one-row DataFrame that identifies the analysis and gives its
         values.
@@ -245,16 +272,7 @@ class Analysis(Displayable, Serializable):
         ``sum_phi_d`` and ``sum_phi_r``, the same columns as a sweep's rows
         for ``compute="ces"`` or ``compute=None``.
         """
-        import pandas as pd
-
-        record = {
-            "formalism": self.formalism,
-            "subset": tuple(int(i) for i in self.system.node_indices),
-            "state": tuple(int(x) for x in self.system.state),
-            "current_state": tuple(int(x) for x in self.system.proper_state),
-            **_structure_record(self.sia, self.ces),
-        }
-        return pd.DataFrame([record])
+        return super().to_pandas()
 
 
 def _structure_record(sia: Any, ces: CauseEffectStructure) -> dict[str, Any]:
@@ -509,7 +527,7 @@ def analyze(
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class TrajectoryAnalysis(Displayable, Serializable):
+class TrajectoryAnalysis(HasProvenance, Displayable, ToPandasMixin, Serializable):
     """Time-ordered states and the cached result for each reachable distinct state.
 
     ``states`` and the keys of ``unique_results`` are positional state indices.
@@ -520,6 +538,11 @@ class TrajectoryAnalysis(Displayable, Serializable):
     unique_results: Mapping[tuple[int, ...], Any]
     skipped: tuple[tuple[int, ...], ...]
     _frame: pd.DataFrame
+    config: ConfigSnapshot | None = None
+    provenance: Provenance | None = None
+
+    # The underlying DataFrame is mutable, so a trajectory analysis has no hash.
+    __hash__ = None  # pyright: ignore[reportAssignmentType]
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, TrajectoryAnalysis):
@@ -533,6 +556,7 @@ class TrajectoryAnalysis(Displayable, Serializable):
             and dict(self.unique_results) == dict(other.unique_results)
             and self.skipped == other.skipped
             and same_frame
+            and scientific_config(self.config) == scientific_config(other.config)
         )
 
     @property
@@ -554,21 +578,24 @@ class TrajectoryAnalysis(Displayable, Serializable):
     def __getitem__(self, index: Any) -> Any:
         return self.results[index]
 
-    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+    def _describe(self, verbosity: int) -> Description:
         steps = len(self.states)
         unique = len(self.unique_results)
-        rows = (
+        rows = [
             Row("Time steps", steps),
             Row("Distinct states analyzed", unique),
             Row("Distinct states skipped", len(self.skipped)),
-        )
+        ]
+        if self.config is not None:
+            rows.append(Row("Formalism", self.config.formalism.iit.version))
+        sections = [Section(rows=tuple(rows))]
         return Description(
             title="Trajectory analysis",
-            sections=(Section(rows=rows),),
+            sections=append_provenance_section(sections, self.provenance, verbosity),
             compact=f"TrajectoryAnalysis({steps} steps, {unique} states analyzed)",
         )
 
-    def to_pandas(self) -> pd.DataFrame:
+    def _to_pandas(self) -> pd.DataFrame:
         """Return one row per time step, including skipped visits."""
         return self._frame.copy()
 
@@ -627,6 +654,7 @@ def analyze_trajectory(
     TrajectoryAnalysis
         Cached analyses and a per-step table with a zero-based time column.
     """
+    import numpy as np
     import pandas as pd
 
     from pyphi.conf import config
@@ -635,34 +663,49 @@ def analyze_trajectory(
     from pyphi.conf._helpers import check_progress_flag
     from pyphi.sweeps import _extract_row
     from pyphi.sweeps import _quantity_frame
-    from pyphi.sweeps import _run_cells_parallel
-    from pyphi.sweeps import _run_cells_sequential
+    from pyphi.sweeps import _quantity_schema
+    from pyphi.sweeps import _run_cells
     from pyphi.sweeps import _Skipped
 
+    start = time.perf_counter()
     compute = _normalize_compute(compute, scope=scope, congruent=congruent)
     on_unreachable_mode = check_on_unreachable(on_unreachable)
     progress = check_progress_flag(progress)
     parallel = check_parallel_flag(parallel)
     formalism = presets.canonical(formalism)
     units = substrate.node_labels.coerce_to_indices(subset)
-    path = tuple(_coerce_state_to_indices(s, substrate.state_space) for s in states)
+    # Memoize state coercion by (type, value) so _StateIndices and plain tuples
+    # never collide while long trajectories avoid re-validating repeated visits.
+    coerced_cache: dict[tuple[type, Any], tuple[int, ...]] = {}
+    path_list: list[tuple[int, ...]] = []
+    state_space = substrate.state_space
+    for raw_state in states:
+        if isinstance(raw_state, tuple):
+            cache_key = (type(raw_state), raw_state)
+            coerced = coerced_cache.get(cache_key)
+            if coerced is None:
+                coerced = _coerce_state_to_indices(raw_state, state_space)
+                coerced_cache[cache_key] = coerced
+        else:
+            coerced = _coerce_state_to_indices(raw_state, state_space)
+        path_list.append(coerced)
+    path = tuple(path_list)
     distinct = dict.fromkeys(path)
     cells = [(0, units, state) for state in distinct]
-    use_parallel = fallback(parallel, config.infrastructure.parallel)
-    run = _run_cells_parallel if use_parallel else _run_cells_sequential
-    results = (
-        run(
-            {0: substrate},
-            formalism,
-            cells,
-            compute,
-            on_unreachable_mode == "skip",
-            progress,
-            scope=scope,
-            congruent=congruent,
-        )
-        if cells
-        else []
+    with config.override(**formalism_preset(formalism)):
+        resolved_config = config.snapshot()
+    label = formalism if formalism is not None else "active config"
+    results = _run_cells(
+        {0: substrate},
+        formalism,
+        cells,
+        compute,
+        on_unreachable_mode == "skip",
+        parallel=parallel,
+        progress=progress,
+        desc=f"analyze_trajectory[{label}]",
+        scope=scope,
+        congruent=congruent,
     )
     unique = {}
     skipped = []
@@ -677,22 +720,27 @@ def analyze_trajectory(
     frame = pd.DataFrame(
         {
             "time": range(len(path)),
-            "formalism": formalism or config.formalism.iit.version,
+            "formalism": resolved_config.formalism.iit.version,
             "subset": [units] * len(path),
             "state": list(path),
             "reachable": [state in unique for state in path],
         }
     )
-    quantities = _quantity_frame([records[state] for state in path])
-    if not unique:
-        # Keep the requested quantities addressable even when no visit has a value.
-        if compute is None or compute in ("sia", "ces"):
-            quantities["phi"] = float("nan")
-        if compute is None or compute == "ces":
-            quantities["big_phi"] = float("nan")
-        if compute == "distinctions":
-            quantities["n_distinctions"] = float("nan")
-            quantities["sum_phi_d"] = float("nan")
+    columns, numeric_columns = _quantity_schema(compute)
+    distinct_list = list(distinct)
+    unique_quantities = _quantity_frame(
+        [records[state] for state in distinct_list],
+        columns=columns,
+        numeric_columns=numeric_columns,
+    )
+    if path:
+        state_to_idx = {state: i for i, state in enumerate(distinct_list)}
+        step_indices = np.fromiter(
+            (state_to_idx[state] for state in path), dtype=np.intp, count=len(path)
+        )
+        quantities = unique_quantities.take(step_indices).reset_index(drop=True)
+    else:
+        quantities = unique_quantities
     return TrajectoryAnalysis(
         path,
         MappingProxyType(unique),
@@ -701,4 +749,6 @@ def analyze_trajectory(
             [frame, quantities.drop(columns=list(frame.columns), errors="ignore")],
             axis=1,
         ),
+        config=resolved_config,
+        provenance=Provenance.capture(wall_time=time.perf_counter() - start),
     )
