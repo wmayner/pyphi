@@ -18,6 +18,8 @@ from pyphi.macro.criteria import judge_candidate
 from pyphi.macro.criteria import unit_integration
 from pyphi.macro.search import ComplexesResult
 from pyphi.macro.search import SearchBounds
+from pyphi.macro.search import _certified_ceiling
+from pyphi.macro.search import _certified_ceiling_modes
 from pyphi.macro.search import _compute_ceilings
 from pyphi.macro.search import _ii_ceiling
 from pyphi.macro.search import _is_micro
@@ -588,16 +590,24 @@ class TestMinDriver:
         for record in result.records:
             assert_eq18(record.system)
 
-    def test_excluded_records_and_margin_cover_same_footprint_rivals(self):
+    @pytest.mark.parametrize("prune", ["off", "certified"])
+    def test_excluded_records_and_margin_cover_same_footprint_rivals(self, prune):
         bounds = SearchBounds(mappings="EXHAUSTIVE")
         with config.override(**presets.iit4_2023):
-            result = complexes(min_substrate(), (0, 0), bounds=bounds)
+            result = complexes(min_substrate(), (0, 0), bounds=bounds, prune=prune)
         winner = result.complexes[0]
         # The seven losing candidates on the winner's own footprint
         # {0,1}: six rival mappings and the micro pair. The two
         # singletons have φ_s = 0, so they are reducible and not rivals.
         assert len(winner.excluded) == 7
-        assert all(e.phi > 0 for e in winner.excluded)
+        if prune == "off":
+            assert all(not e.gated and e.phi > 0 for e in winner.excluded)
+        else:
+            assert any(e.gated for e in winner.excluded)
+            assert all(
+                (e.phi is None and e.ii_ceiling > 0) if e.gated else (e.phi > 0)
+                for e in winner.excluded
+            )
         assert any(
             e.node_indices == (0, 1)
             and e.units == (micro_unit(0), micro_unit(1))
@@ -836,12 +846,17 @@ class TestEvaluateSystems:
 
 
 def _results_equal(a, b):
-    """Field-identical ComplexesResult, including record order and
-    bitwise phi."""
+    """Field-identical ComplexesResult, including record order,
+    bitwise phi, and gating metadata."""
     assert a.complexes == b.complexes
     assert a.ties == b.ties
     assert [r.system for r in a.records] == [r.system for r in b.records]
-    assert [float(r.phi) for r in a.records] == [float(r.phi) for r in b.records]
+    assert [None if r.phi is None else float(r.phi) for r in a.records] == [
+        None if r.phi is None else float(r.phi) for r in b.records
+    ]
+    assert [(r.gated, r.ii_ceiling) for r in a.records] == [
+        (r.gated, r.ii_ceiling) for r in b.records
+    ]
 
 
 class TestParallelEquivalenceSweep:
@@ -1178,21 +1193,44 @@ class TestCrossDoorEquivalence:
 class TestPruneResolution:
     def test_auto_is_certified_under_2026(self):
         with config.override(**presets.iit4_2026):
+            assert _certified_ceiling_modes() == (True, True)
             assert _resolve_prune(None) == "certified"
 
-    def test_auto_is_off_under_2023_gid(self):
+    def test_auto_is_certified_under_2023_directed_set_partition(self):
         with config.override(**presets.iit4_2023):
-            assert _resolve_prune(None) == "off"
+            # Under 2023 GID the II ceiling is disabled (unsound), while the
+            # single-sender effect-perturbation ceiling certifies pruning.
+            assert _certified_ceiling_modes() == (False, True)
+            assert _resolve_prune(None) == "certified"
+            assert _resolve_prune("certified") == "certified"
 
-    def test_explicit_certified_raises_under_2023_gid(self):
-        with (
-            config.override(**presets.iit4_2023),
-            pytest.raises(ConfigurationError),
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            {"system_partition_scheme": "DIRECTED_BIPARTITION"},
+            {"sia_tie_resolution": "NEGATIVE_PHI"},
+        ],
+    )
+    def test_auto_off_and_explicit_certified_raises_when_no_bound_applies(self, extra):
+        with config.override(**presets.iit4_2023, **extra):
+            assert _certified_ceiling_modes() == (False, False)
+            assert _resolve_prune(None) == "off"
+            with pytest.raises(ConfigurationError):
+                _resolve_prune("certified")
+
+    def test_2026_without_perturbation_still_uses_ii_ceiling(self):
+        with config.override(
+            **presets.iit4_2026, system_partition_scheme="DIRECTED_BIPARTITION"
         ):
-            _resolve_prune("certified")
+            assert _certified_ceiling_modes() == (True, False)
+            assert _resolve_prune(None) == "certified"
 
     def test_off_never_raises(self):
         with config.override(**presets.iit4_2023):
+            assert _resolve_prune("off") == "off"
+        with config.override(
+            **presets.iit4_2023, system_partition_scheme="DIRECTED_BIPARTITION"
+        ):
             assert _resolve_prune("off") == "off"
         with config.override(**presets.iit4_2026):
             assert _resolve_prune("off") == "off"
@@ -1227,14 +1265,17 @@ class TestIICeiling:
             _, state = _ii_ceiling(system)
             assert float(system.sia(system_state=state).phi) == float(system.sia().phi)
 
-    def test_compute_ceilings_merges_in_order(self):
-        with config.override(**presets.iit4_2026):
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    def test_compute_ceilings_merges_in_order(self, preset):
+        with config.override(**preset):
             systems = self._cg_systems([(0,), (1,), (0, 1)])
             ceilings = {}
             _compute_ceilings(systems, ceilings, None)
             assert list(ceilings) == systems
             for system in systems:
-                assert ceilings[system][0] == _ii_ceiling(system)[0]
+                assert ceilings[system][0] == _certified_ceiling(system)[0]
+                if preset is presets.iit4_2023:
+                    assert ceilings[system][1] is None
 
 
 def test_strictly_below():
@@ -1256,8 +1297,9 @@ def _verdicts_equal(a, b):
 
 
 class TestEq16Gate:
-    def test_intrinsic_units_verdicts_match_off(self):
-        with config.override(**presets.iit4_2026):
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    def test_intrinsic_units_verdicts_match_off(self, preset):
+        with config.override(**preset):
             substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
             bounds = SearchBounds()
             off = intrinsic_units(substrate, (0, 0, 0, 0), bounds=bounds, prune="off")
@@ -1267,8 +1309,9 @@ class TestEq16Gate:
             assert off.units == on.units
             _verdicts_equal(off.verdicts, on.verdicts)
 
-    def test_competing_systems_identical(self):
-        with config.override(**presets.iit4_2026):
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    def test_competing_systems_identical(self, preset):
+        with config.override(**preset):
             substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
             bounds = SearchBounds()
             pool = intrinsic_units(
@@ -1286,8 +1329,9 @@ class TestEq16Gate:
             )
             assert off == on
 
-    def test_is_intrinsic_unit_matches_off(self):
-        with config.override(**presets.iit4_2026):
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    def test_is_intrinsic_unit_matches_off(self, preset):
+        with config.override(**preset):
             substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
             bounds = SearchBounds()
             pool = intrinsic_units(
@@ -1325,14 +1369,16 @@ class TestCertifiedComplexes:
         on = complexes(substrate, state, bounds=bounds, prune="certified")
         return off, on
 
-    def test_equivalent_on_example_1(self):
-        with config.override(**presets.iit4_2026):
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    def test_equivalent_on_example_1(self, preset):
+        with config.override(**preset):
             substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
             off, on = self._run(substrate, (0, 0, 0, 0))
             _complexes_equal(off, on)
 
-    def test_equivalent_on_tie_substrate(self):
-        with config.override(**presets.iit4_2026):
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    def test_equivalent_on_tie_substrate(self, preset):
+        with config.override(**preset):
             substrate = tie_substrate()  # 3 units, symmetric A <-> C
             off, on = self._run(substrate, (0, 0, 0))
             _complexes_equal(off, on)
@@ -1344,8 +1390,9 @@ class TestCertifiedComplexes:
                     ]
                     assert matching
 
-    def test_equivalent_on_disjoint_complexes(self):
-        with config.override(**presets.iit4_2026):
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    def test_equivalent_on_disjoint_complexes(self, preset):
+        with config.override(**preset):
             substrate = decaying_chain_substrate()
             off, on = self._run(substrate, (0, 0, 0, 0))
             _complexes_equal(off, on)
@@ -1387,8 +1434,9 @@ class TestCertifiedComplexes:
         assert rows["Gated candidates (φₛ not computed)"] == num_gated
         assert rows["Excluded candidates"] == len(excluded) - num_gated
 
-    def test_gated_record_invariants(self):
-        with config.override(**presets.iit4_2026):
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    def test_gated_record_invariants(self, preset):
+        with config.override(**preset):
             substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
             _off, on = self._run(substrate, (0, 0, 0, 0))
             accepted = {c.node_indices: float(c.sia.phi) for c in on.complexes}
@@ -1403,8 +1451,9 @@ class TestCertifiedComplexes:
                     )
                     assert below_some_winner
 
-    def test_gate_bites_on_example_1(self):
-        with config.override(**presets.iit4_2026):
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    def test_gate_bites_on_example_1(self, preset):
+        with config.override(**preset):
             substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
             off, on = self._run(substrate, (0, 0, 0, 0))
             evaluated = [r for r in on.records if not r.gated]
@@ -1412,8 +1461,9 @@ class TestCertifiedComplexes:
             assert gated  # the gate actually fires
             assert len(evaluated) < len(off.records)
 
-    def test_gated_exclusion_records_present(self):
-        with config.override(**presets.iit4_2026):
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    def test_gated_exclusion_records_present(self, preset):
+        with config.override(**preset):
             substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
             _off, on = self._run(substrate, (0, 0, 0, 0))
             gated_excl = [
@@ -1424,13 +1474,67 @@ class TestCertifiedComplexes:
                 assert excl.ii_ceiling is not None
                 repr(excl)  # display must not crash on a gated record
 
-    def test_off_matches_prior_shape(self):
-        with config.override(**presets.iit4_2026):
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    def test_off_matches_prior_shape(self, preset):
+        with config.override(**preset):
             substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
             off = complexes(substrate, (0, 0, 0, 0), bounds=SearchBounds(), prune="off")
             for record in off.records:
                 assert record.phi is not None
                 assert not record.gated
+
+    def test_perturbation_bound_beats_ii_on_weakly_coupled_and_skips_ii(
+        self, monkeypatch
+    ):
+        """On Marshall Fig. 2B (dancing_couples(0.01)), the perturbation ceiling
+        is >10x tighter than the II ceiling on 3-unit subsets and gates systems
+        in both 2023 and 2026, skipping _ii_ceiling calls in 2026."""
+        from pyphi.formalism.iit4 import bounds as _bounds
+        from pyphi.macro import search as _search
+
+        substrate = dancing_couples(0.01)
+        with config.override(**presets.iit4_2023):
+            off23, on23 = self._run(substrate, SF_STATE)
+            _complexes_equal(off23, on23)
+            assert any(r.gated for r in on23.records)
+        with config.override(**presets.iit4_2026):
+            off26, on26 = self._run(substrate, SF_STATE)
+            _complexes_equal(off26, on26)
+            assert any(r.gated for r in on26.records)
+            sys3 = MacroSystem.from_micro(
+                substrate, (micro_unit(0), micro_unit(1), micro_unit(2)), (SF_STATE,)
+            )
+            ii, _ = _ii_ceiling(sys3)
+            pert = _bounds._effect_perturbation_gating_ceiling(sys3)
+            assert pert is not None
+            assert pert < ii / 10.0
+
+            # Perturbation pre-screening reduces _ii_ceiling calls and evaluations
+            # vs II-only pruning.
+            orig_ii = _search._ii_ceiling
+            ii_calls = 0
+
+            def counted_ii(system):
+                nonlocal ii_calls
+                ii_calls += 1
+                return orig_ii(system)
+
+            monkeypatch.setattr(_search, "_ii_ceiling", counted_ii)
+            with_pert = complexes(substrate, SF_STATE, prune="certified", parallel=False)
+            calls_with_pert = ii_calls
+
+            ii_calls = 0
+            monkeypatch.setattr(
+                _search, "_certified_ceiling_modes", lambda: (True, False)
+            )
+            ii_only = complexes(substrate, SF_STATE, prune="certified", parallel=False)
+            calls_ii_only = ii_calls
+
+            _complexes_equal(with_pert, ii_only)
+            assert calls_with_pert < calls_ii_only
+            assert sum(not r.gated for r in with_pert.records) <= sum(
+                not r.gated for r in ii_only.records
+            )
 
 
 # Minimal n = 2 witness refuting min(ii_c, ii_e) >= phi_s under the 2023
@@ -1461,14 +1565,26 @@ class TestCertifiedGateSoundnessGuard:
             assert phi > ii_min
             assert not numerics.eq(phi, ii_min)
 
-    def test_certified_unavailable_under_gid(self):
+    def test_gid_uses_perturbation_not_ii_and_matches_off(self):
         with config.override(**presets.iit4_2023):
+            assert _certified_ceiling_modes() == (False, True)
+            substrate = Substrate(GID_WITNESS_TPM)
+            off = complexes(substrate, (0, 1), bounds=SearchBounds(), prune="off")
+            on = complexes(substrate, (0, 1), bounds=SearchBounds(), prune="certified")
+            _complexes_equal(off, on)
+
+    def test_certified_unavailable_when_no_bound_applies(self):
+        with config.override(
+            **presets.iit4_2023, system_partition_scheme="DIRECTED_BIPARTITION"
+        ):
             substrate = Substrate(GID_WITNESS_TPM)
             with pytest.raises(ConfigurationError):
                 complexes(substrate, (0, 1), bounds=SearchBounds(), prune="certified")
 
-    def test_auto_resolves_off_under_gid(self):
-        with config.override(**presets.iit4_2023):
+    def test_auto_resolves_off_when_no_bound_applies(self):
+        with config.override(
+            **presets.iit4_2023, system_partition_scheme="DIRECTED_BIPARTITION"
+        ):
             substrate = Substrate(GID_WITNESS_TPM)
             result = complexes(substrate, (0, 1), bounds=SearchBounds())
             for record in result.records:
@@ -1477,8 +1593,9 @@ class TestCertifiedGateSoundnessGuard:
 
 
 class TestCertifiedParallelEquivalence:
-    def test_parallel_equals_sequential(self):
-        with config.override(**presets.iit4_2026):
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    def test_parallel_equals_sequential(self, preset):
+        with config.override(**preset):
             substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
             seq = complexes(
                 substrate,
@@ -1498,9 +1615,10 @@ class TestCertifiedParallelEquivalence:
             _complexes_equal(seq, par)
 
 
-@settings(max_examples=15, deadline=None)
+@pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+@settings(max_examples=10, deadline=None)
 @given(data=st.data())
-def test_certified_equals_off_on_random_substrates(data):
+def test_certified_equals_off_on_random_substrates(preset, data):
     tpm = data.draw(
         hnp.arrays(
             np.float64,
@@ -1508,7 +1626,7 @@ def test_certified_equals_off_on_random_substrates(data):
             elements=st.floats(0.05, 0.95, allow_nan=False),
         )
     )
-    with config.override(**presets.iit4_2026):
+    with config.override(**preset):
         substrate = Substrate(tpm)
         bounds = SearchBounds(max_constituents=2, max_update_grain=1)
         off = complexes(substrate, (0, 0, 0), bounds=bounds, prune="off")
@@ -1637,6 +1755,7 @@ def test_depth_two_discovery_has_complete_competitor_sets():
     "preset,prune",
     [
         (presets.iit4_2023, "off"),
+        (presets.iit4_2023, "certified"),
         (presets.iit4_2026, "off"),
         (presets.iit4_2026, "certified"),
     ],

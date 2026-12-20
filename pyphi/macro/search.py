@@ -39,6 +39,7 @@ irreducibility analysis per distinct kernel.
 from __future__ import annotations
 
 import itertools
+import math
 import operator
 from dataclasses import dataclass
 from dataclasses import replace
@@ -441,35 +442,55 @@ def _evaluate_systems(systems, memo, parallel_kwargs=None, system_states=None) -
         memo[system] = kernel_phis[key]
 
 
-def _resolve_prune(prune: str | None) -> str:
-    """Resolve the ``prune`` mode against the active system measure.
+def _certified_ceiling_modes() -> tuple[bool, bool]:
+    """Return ``(use_ii, use_perturbation)`` for the active configuration.
 
-    ``None`` selects ``"certified"`` exactly when the resolved system
-    measure applies the intrinsic-information requirement (under which
-    φₛ ≤ ii by construction), and ``"off"`` otherwise. Requesting
-    ``"certified"`` without the requirement is an error: ii ≥ φₛ does not hold
-    under other measures, so a certified prune would be unsound.
+    ``use_ii`` holds when the active system measure applies the
+    intrinsic-information requirement (φₛ ≤ ii, Mayner et al. 2026, Eq. 23).
+    ``use_perturbation`` holds when the single-sender effect-perturbation
+    chord bound certifies φₛ for binary systems under the active partition
+    scheme and tie-resolution rule (both IIT 4.0 2023 and 2026).
+    """
+    from pyphi.conf import config as _config
+    from pyphi.formalism.iit4 import bounds as _bounds
+    from pyphi.measures.distribution import resolve_system_measure
+
+    measure = resolve_system_measure(_config.formalism.iit.system_phi_measure)
+    use_ii = bool(getattr(measure, "applies_intrinsic_information_requirement", False))
+    tol = 10.0 ** (-int(_config.numerics.precision))
+    use_perturbation = tol < 0.5 and _bounds._effect_perturbation_applicable()
+    return use_ii, use_perturbation
+
+
+def _resolve_prune(prune: str | None) -> str:
+    """Resolve the ``prune`` mode against the active formalism configuration.
+
+    ``None`` selects ``"certified"`` whenever at least one certified φₛ
+    ceiling applies (the intrinsic-information requirement and/or the
+    single-sender effect-perturbation bound), and ``"off"`` otherwise.
+    Requesting ``"certified"`` when no certified ceiling applies raises
+    :class:`~pyphi.conf.ConfigurationError`.
     """
     from pyphi.conf import ConfigurationError
     from pyphi.conf import config as _config
-    from pyphi.measures.distribution import resolve_system_measure
 
     if prune not in (None, "certified", "off"):
         raise ValueError(f"prune must be 'certified', 'off', or None; got {prune!r}")
     if prune == "off":
         return "off"
-    measure = resolve_system_measure(_config.formalism.iit.system_phi_measure)
-    applies_requirement = bool(
-        getattr(measure, "applies_intrinsic_information_requirement", False)
-    )
-    if prune == "certified" and not applies_requirement:
+    use_ii, use_perturbation = _certified_ceiling_modes()
+    supported = use_ii or use_perturbation
+    if prune == "certified" and not supported:
         raise ConfigurationError(
-            "prune='certified' requires a system measure that applies the "
-            "intrinsic-information requirement "
-            "(system_phi_measure='INTRINSIC_INFORMATION'); ii ≥ φₛ does "
-            f"not hold under {_config.formalism.iit.system_phi_measure!r}"
+            "prune='certified' requires either the intrinsic-information "
+            "requirement (system_phi_measure='INTRINSIC_INFORMATION') or "
+            "IIT 4.0 with DIRECTED_SET_PARTITION and a minimizing "
+            "NORMALIZED_PHI/PHI tie strategy; neither holds under "
+            f"(version={_config.formalism.iit.version!r}, "
+            f"system_phi_measure={_config.formalism.iit.system_phi_measure!r}, "
+            f"system_partition_scheme={_config.formalism.iit.system_partition_scheme!r})"
         )
-    return "certified" if applies_requirement else "off"
+    return "certified" if supported else "off"
 
 
 def _strictly_below(x: float, y: float) -> bool:
@@ -480,7 +501,7 @@ def _strictly_below(x: float, y: float) -> bool:
 
 
 def _ii_ceiling(system):
-    """``(ceiling, system_state)``: the certified φₛ upper bound.
+    """``(ceiling, system_state)``: the intrinsic-information φₛ upper bound.
 
     The ceiling is the minimum across directions of the maximum
     intrinsic specification among the retained states in each direction,
@@ -511,20 +532,54 @@ def _ii_ceiling(system):
     return max(0.0, min(ceilings)), state
 
 
-def _ceiling_one(system):
-    """Worker entry: the ceiling of one system. The inner computation is
-    sequential via the dispatcher's override (mirrors
-    :func:`_evaluate_one`)."""
-    return _ii_ceiling(system)
+def _certified_ceiling(system, *, floor_phi: float | None = None):
+    """``(ceiling, system_state)``: tightest active certified φₛ upper bound.
+
+    Combines :func:`_ii_ceiling` (when the intrinsic-information requirement
+    applies) with the O(m²) single-sender effect-perturbation ceiling (when
+    applicable). Under IIT 4.0 (2023) without the requirement, or whenever
+    the perturbation ceiling alone certifies ``φₛ = 0`` or ``φₛ < floor_phi``,
+    returns the perturbation ceiling with ``system_state=None`` without
+    computing repertoires or specified states.
+    """
+    from pyphi import numerics as _numerics
+    from pyphi.formalism.iit4 import bounds as _bounds
+
+    use_ii, use_perturbation = _certified_ceiling_modes()
+    pert = (
+        _bounds._effect_perturbation_gating_ceiling(system) if use_perturbation else None
+    )
+    if not use_ii:
+        return (math.inf if pert is None else pert), None
+    if pert is not None and (
+        pert == 0.0
+        or (
+            floor_phi is not None
+            and _numerics.is_positive(floor_phi)
+            and _strictly_below(pert, floor_phi)
+        )
+    ):
+        return pert, None
+    ii, state = _ii_ceiling(system)
+    ceiling = min(ii, pert) if pert is not None else ii
+    return ceiling, state
 
 
-def _compute_ceilings(systems, ceilings, parallel_kwargs=None) -> None:
+def _compute_ceilings(systems, ceilings, parallel_kwargs=None, *, floors=None) -> None:
     """Merge ``(ceiling, system_state)`` for ``systems`` into
     ``ceilings`` in dispatch order, skipping entries already present,
     duplicates, and ``None`` systems (mirrors
-    :func:`_evaluate_systems`)."""
+    :func:`_evaluate_systems`).
+
+    When ``floors`` maps a system to a positive incumbent φₛ and the cheap
+    effect-perturbation bound already certifies ``φₛ < floor_phi``, the
+    perturbation ceiling is recorded directly without invoking
+    :func:`_ii_ceiling`.
+    """
     from pyphi import conf as _conf
+    from pyphi import numerics as _numerics
     from pyphi.conf import config as _config
+    from pyphi.formalism.iit4 import bounds as _bounds
     from pyphi.parallel import map_reduce
 
     pending = []
@@ -536,20 +591,50 @@ def _compute_ceilings(systems, ceilings, parallel_kwargs=None) -> None:
         pending.append(system)
     if not pending:
         return
-    pkwargs = _conf.parallel_kwargs(
-        _config.infrastructure.parallel_macro_system_evaluation,
-        **(parallel_kwargs or {}),
-    )
-    if pkwargs.get("parallel"):
-        pkwargs["ordered"] = True
-        pkwargs["total"] = len(pending)
-        pkwargs.setdefault("desc", "Computing ii ceilings")
-        # Single parent-side override; see the note in _evaluate_systems.
-        with _config.override(parallel=False):
-            results = map_reduce(_ceiling_one, pending, **pkwargs)
-    else:
-        results = [_ii_ceiling(system) for system in pending]
+    use_ii, use_perturbation = _certified_ceiling_modes()
+    results: list[tuple[float, Any] | None] = [None] * len(pending)
+    need_ii: list[tuple[int, MacroSystem, float | None]] = []
+    for i, system in enumerate(pending):
+        pert = (
+            _bounds._effect_perturbation_gating_ceiling(system)
+            if use_perturbation
+            else None
+        )
+        if not use_ii:
+            results[i] = (math.inf if pert is None else pert, None)
+            continue
+        floor_phi = floors.get(system) if floors is not None else None
+        if pert is not None and (
+            pert == 0.0
+            or (
+                floor_phi is not None
+                and _numerics.is_positive(floor_phi)
+                and _strictly_below(pert, floor_phi)
+            )
+        ):
+            results[i] = (pert, None)
+        else:
+            need_ii.append((i, system, pert))
+    if need_ii:
+        pkwargs = _conf.parallel_kwargs(
+            _config.infrastructure.parallel_macro_system_evaluation,
+            **(parallel_kwargs or {}),
+        )
+        ii_systems = [system for _, system, _ in need_ii]
+        if pkwargs.get("parallel"):
+            pkwargs["ordered"] = True
+            pkwargs["total"] = len(ii_systems)
+            pkwargs.setdefault("desc", "Computing certified ceilings")
+            # Single parent-side override; see the note in _evaluate_systems.
+            with _config.override(parallel=False):
+                ii_results = map_reduce(_ii_ceiling, ii_systems, **pkwargs)
+        else:
+            ii_results = [_ii_ceiling(system) for system in ii_systems]
+        for (i, _system, pert), (ii, state) in zip(need_ii, ii_results, strict=True):
+            ceiling = min(ii, pert) if pert is not None else ii
+            results[i] = (ceiling, state)
     for system, result in zip(pending, results, strict=True):
+        assert result is not None
         ceilings[system] = result
 
 
@@ -728,10 +813,10 @@ def _f(
 ):
     """``f(U^J, W^J, τ_J)``: competitor entries ``(system, φₛ)`` (Eq. 17).
 
-    Under the certified prune, a competitor whose intrinsic-information
-    ceiling is strictly below the candidate's φₛ at precision carries
-    ``None`` in place of φₛ: it cannot beat or tie the candidate, so its
-    partition sweep is skipped.
+    Under the certified prune, a competitor whose certified φₛ ceiling is
+    strictly below the candidate's φₛ at precision carries ``None`` in
+    place of φₛ: it cannot beat or tie the candidate, so its partition
+    sweep is skipped.
     """
     from pyphi import numerics as _numerics
 
@@ -755,7 +840,7 @@ def _f(
             and _numerics.is_positive(phi_V)
         ):
             if system not in ceilings:
-                ceilings[system] = _ii_ceiling(system)
+                ceilings[system] = _certified_ceiling(system, floor_phi=phi_V)
             ceiling = ceilings[system][0]
             if _strictly_below(ceiling, phi_V):
                 gates[system] = ceiling
@@ -899,6 +984,78 @@ def _class_combos(candidates, pool_at_class_start, bounds):
             yield combo
 
 
+def _warm_certified_class(
+    candidates,
+    pool_at_class_start,
+    substrate,
+    micro_history,
+    bounds,
+    memo,
+    system_cache,
+    ceilings,
+    parallel_kwargs,
+) -> None:
+    """Staged memo/ceiling warm-up for one size-class depth under certified pruning.
+
+    Evaluates candidate systems first (providing gate incumbents), computes
+    competitor ceilings using each competitor's permutation-invariant minimum
+    incumbent floor, and evaluates only surviving competitors.
+    """
+    from pyphi import numerics as _numerics
+
+    v_systems = [
+        _system_of_cached(substrate, V, micro_history, system_cache)
+        for _fp, V, _W in candidates
+    ]
+    _evaluate_systems(v_systems, memo, parallel_kwargs)
+    combo_systems: list = []
+    combo_gate_phi: list = []
+    for (footprint, V, W), v_system in zip(candidates, v_systems, strict=True):
+        phi_V = None if v_system is None else memo.get(v_system)
+        members = _competitor_members(
+            pool_at_class_start, footprint, W, _max_tau(V, bounds)
+        )
+        own = canonical_units(V)
+        for combo in _assemble_systems(members, bounds.max_background):
+            if canonical_units(combo) == own:
+                continue
+            system = _system_of_cached(substrate, combo, micro_history, system_cache)
+            if system is None or system in memo:
+                continue
+            combo_systems.append(system)
+            combo_gate_phi.append(phi_V)
+    min_gate_phi: dict = {}
+    for system, phi_V in zip(combo_systems, combo_gate_phi, strict=True):
+        if system in ceilings:
+            continue
+        if phi_V is None or not _numerics.is_positive(phi_V):
+            min_gate_phi[system] = None
+        elif system not in min_gate_phi or (
+            min_gate_phi[system] is not None and phi_V < min_gate_phi[system]
+        ):
+            min_gate_phi[system] = phi_V
+    _compute_ceilings(min_gate_phi, ceilings, parallel_kwargs, floors=min_gate_phi)
+    survivors = []
+    survivor_seen: set = set()
+    for system, phi_V in zip(combo_systems, combo_gate_phi, strict=True):
+        if system in survivor_seen or system in memo:
+            continue
+        if (
+            phi_V is not None
+            and _numerics.is_positive(phi_V)
+            and _strictly_below(ceilings[system][0], phi_V)
+        ):
+            continue
+        survivor_seen.add(system)
+        survivors.append(system)
+    _evaluate_systems(
+        survivors,
+        memo,
+        parallel_kwargs,
+        system_states={s: ceilings[s][1] for s in survivors},
+    )
+
+
 def _derive_units(
     substrate,
     micro_history,
@@ -974,52 +1131,16 @@ def _derive_units(
                         seen.add(key)
                         candidates.append((footprint, V, W))
             if mode == "certified":
-                from pyphi import numerics as _numerics
-
-                v_systems = [
-                    _system_of_cached(substrate, V, micro_history, system_cache)
-                    for _fp, V, _W in candidates
-                ]
-                _evaluate_systems(v_systems, memo, parallel_kwargs)
-                combo_systems: list = []
-                combo_gate_phi: list = []
-                for (footprint, V, W), v_system in zip(
-                    candidates, v_systems, strict=True
-                ):
-                    phi_V = None if v_system is None else memo.get(v_system)
-                    members = _competitor_members(
-                        pool_at_class_start, footprint, W, _max_tau(V, bounds)
-                    )
-                    own = canonical_units(V)
-                    for combo in _assemble_systems(members, bounds.max_background):
-                        if canonical_units(combo) == own:
-                            continue
-                        system = _system_of_cached(
-                            substrate, combo, micro_history, system_cache
-                        )
-                        if system is None or system in memo:
-                            continue
-                        combo_systems.append(system)
-                        combo_gate_phi.append(phi_V)
-                _compute_ceilings(combo_systems, ceilings, parallel_kwargs)
-                survivors = []
-                survivor_seen: set = set()
-                for system, phi_V in zip(combo_systems, combo_gate_phi, strict=True):
-                    if system in survivor_seen or system in memo:
-                        continue
-                    if (
-                        phi_V is not None
-                        and _numerics.is_positive(phi_V)
-                        and _strictly_below(ceilings[system][0], phi_V)
-                    ):
-                        continue
-                    survivor_seen.add(system)
-                    survivors.append(system)
-                _evaluate_systems(
-                    survivors,
+                _warm_certified_class(
+                    candidates,
+                    pool_at_class_start,
+                    substrate,
+                    micro_history,
+                    bounds,
                     memo,
+                    system_cache,
+                    ceilings,
                     parallel_kwargs,
-                    system_states={s: ceilings[s][1] for s in survivors},
                 )
             else:
                 _evaluate_systems(
@@ -1121,7 +1242,12 @@ def _f_for_unit(
         _evaluate_systems([v_system], memo, parallel_kwargs)
         phi_V = None if v_system is None else memo.get(v_system)
         to_ceiling = [s for s in combos if s is not None and s not in memo]
-        _compute_ceilings(to_ceiling, ceilings, parallel_kwargs)
+        _compute_ceilings(
+            to_ceiling,
+            ceilings,
+            parallel_kwargs,
+            floors=dict.fromkeys(to_ceiling, phi_V) if phi_V is not None else None,
+        )
         if phi_V is not None and _numerics.is_positive(phi_V):
             survivors = [
                 s for s in to_ceiling if not _strictly_below(ceilings[s][0], phi_V)
@@ -1188,10 +1314,12 @@ def competing_systems(
     binary label changes, including inside a nested unit.
 
     ``prune="certified"`` skips partition sweeps whose outcome is
-    certified by the intrinsic-information requirement; ``"off"`` evaluates
-    everything; ``None`` (default) selects ``"certified"`` exactly when
-    the active system measure applies the requirement. The returned systems are
-    identical under every mode.
+    certified by an active φₛ upper bound (the intrinsic-information
+    requirement and/or the single-sender effect-perturbation bound);
+    ``"off"`` evaluates everything; ``None`` (default) selects
+    ``"certified"`` whenever at least one certified bound applies under
+    the active configuration. The returned systems are identical under
+    every mode.
 
     ``parallel`` and ``progress`` govern the evaluation of candidate
     systems; ``None`` defers to
@@ -1258,10 +1386,12 @@ def is_intrinsic_unit(
     its micro grain τ_J bounds the grains of its competitors. The
     recursion is run restricted to the unit's footprint to build
     ``f(U^J, W^J, τ_J)``. ``prune="certified"`` skips
-    competitor partition sweeps whose outcome is certified by the
-    intrinsic-information requirement; ``"off"`` evaluates everything; ``None``
-    (default) selects ``"certified"`` exactly when the active system
-    measure applies the requirement. The verdict is identical under every mode.
+    competitor partition sweeps whose outcome is certified by an active
+    φₛ upper bound (the intrinsic-information requirement and/or the
+    single-sender effect-perturbation bound); ``"off"`` evaluates
+    everything; ``None`` (default) selects ``"certified"`` whenever at
+    least one certified bound applies under the active configuration. The
+    verdict is identical under every mode.
 
     ``parallel`` and ``progress`` govern the evaluation of candidate
     systems; ``None`` defers to
@@ -1433,10 +1563,12 @@ def intrinsic_units(
     """The recursion's fixed point: the valid-unit pool plus all verdicts.
 
     ``prune="certified"`` skips competitor partition sweeps whose outcome
-    is certified by the intrinsic-information requirement; ``"off"`` evaluates
-    everything; ``None`` (default) selects ``"certified"`` exactly when
-    the active system measure applies the requirement. Units and verdicts are
-    identical under every mode.
+    is certified by an active φₛ upper bound (the intrinsic-information
+    requirement and/or the single-sender effect-perturbation bound);
+    ``"off"`` evaluates everything; ``None`` (default) selects
+    ``"certified"`` whenever at least one certified bound applies under
+    the active configuration. Units and verdicts are identical under
+    every mode.
 
     ``parallel`` and ``progress`` govern the evaluation of candidate
     systems; ``None`` defers to
@@ -1517,12 +1649,12 @@ class EvaluationRecord:
         The candidate system.
     phi : float or None
         The exact φₛ, or ``None`` for a gated candidate — one whose
-        partition sweep was skipped because its intrinsic-information
-        ceiling is certifiably below an overlapping accepted complex's
-        φₛ.
+        partition sweep was skipped because its certified φₛ ceiling is
+        strictly below an overlapping accepted complex's φₛ.
     ii_ceiling : float or None
-        The certified upper bound on φₛ (the minimum-direction intrinsic
-        information), when the certified prune computed one.
+        The certified upper bound on φₛ (tightest of the active
+        intrinsic-information and single-sender effect-perturbation
+        ceilings), when the certified prune computed one.
     gated : bool
         Whether the candidate was gated; ``phi`` is ``None`` exactly
         when this is True.
@@ -1550,7 +1682,7 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
     records : tuple[EvaluationRecord, ...]
         One entry per candidate the run considered (criteria checks
         included): evaluated systems first, in evaluation order, with
-        exact φₛ (and their intrinsic-information ceiling when the
+        exact φₛ (and their certified ceiling when the
         certified prune computed one), followed by gated candidates
         carrying ``phi=None`` and their ceiling. A candidate is gated
         only when its φₛ is certifiably below an overlapping accepted
@@ -1710,9 +1842,11 @@ def complexes(
     cliques that still tie fail exclusion and are reported in ``ties``.
 
     ``prune="certified"`` skips partition sweeps whose outcome is
-    certified by the intrinsic-information requirement; ``"off"`` evaluates
-    everything; ``None`` (default) selects ``"certified"`` exactly when
-    the active system measure applies the requirement.
+    certified by an active φₛ upper bound (the intrinsic-information
+    requirement and/or the single-sender effect-perturbation bound);
+    ``"off"`` evaluates everything; ``None`` (default) selects
+    ``"certified"`` whenever at least one certified bound applies under
+    the active configuration.
 
     ``parallel`` and ``progress`` govern the evaluation of candidate
     systems; ``None`` defers to
@@ -1727,7 +1861,7 @@ def complexes(
     prune gated appear in ``records`` with ``gated=True``, and those with
     a positive ceiling that overlap a complex also appear in its
     ``excluded`` list, with ``phi=None``. A gated candidate's φₛ is bounded by its
-    intrinsic-information ceiling but never computed, so it may be
+    certified ceiling but never computed, so it may be
     reducible (φₛ = 0); a full evaluation lists only rivals with φₛ > 0.
     """
     parallel_kwargs = _parallel_options(parallel, progress)

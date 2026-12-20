@@ -414,14 +414,15 @@ Every $\varphi_s$ evaluation in a driver run is memoized, and
 per judged decomposition and update grain, and {func}`pyphi.macro.valid_systems`
 the admissible-system set.
 
-Because a system's $\varphi_s$ is at most its intrinsic information, the
+Because a system's $\varphi_s$ is bounded by certified upper bounds — the
+single-sender effect-perturbation chord bound (under both IIT 4.0 2023 and
+2026) and, under IIT 4.0 (2026), the system's intrinsic information — the
 drivers skip partition sweeps whose outcome is already certified: a candidate
-whose intrinsic information is strictly below an overlapping accepted
+whose certified ceiling is strictly below an overlapping accepted
 complex's $\varphi_s$ cannot change the outcome. Skipped candidates appear in
 `result.records` with `gated=True`, carrying their ceiling in place of an
 exact $\varphi_s$. Results are identical either way; pass `prune="off"` to
-evaluate every candidate exactly. (The version of IIT pinned on this page
-does not bound $\varphi_s$ this way, so here every candidate is evaluated.)
+evaluate every candidate exactly.
 
 ## Parallelism
 

@@ -367,7 +367,7 @@ def gated_exclusion_cascade(
                     raise RuntimeError(
                         "certified gate premise violated: "
                         f"φₛ = {candidate.phi} exceeds the "
-                        f"intrinsic-information ceiling {p.ceiling}"
+                        f"certified ceiling {p.ceiling}"
                     )
                 if _numerics.is_positive(candidate.phi):
                     evaluated.append((order[id(p)], candidate))

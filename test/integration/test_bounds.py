@@ -1542,3 +1542,154 @@ class TestMultivaluedMechanismCeilings:
                                     mip.partition, alphabet, direction
                                 )
                                 assert float(mip.phi) <= per_partition.value + TOL
+
+
+class TestSystemEffectPerturbationUpperBound:
+    """Certified single-sender effect-perturbation chord bound on φₛ."""
+
+    @staticmethod
+    def _three_unit_exact_zero_tpm() -> np.ndarray:
+        a, b, eps = 0.25, 0.875, 3 * 2.0**-44
+        return np.array(
+            [
+                [a, a, a],
+                [a + eps, a, a],
+                [a, a, a + 4 * eps],
+                [a + eps, a, b],
+                [a + 4 * eps, a, a],
+                [a + 5 * eps, b, a],
+                [b, a, a + 4 * eps],
+                [b + eps, b, b],
+            ]
+        )
+
+    def test_certifies_exact_zero_across_permutations_and_breaks_on_1ulp(self):
+        tpm = self._three_unit_exact_zero_tpm()
+        with config.override(**presets.iit4_2023, precision=13, parallel=False):
+            for perm in itertools.permutations(range(3)):
+                row_map = [
+                    sum(((idx >> k) & 1) << old_u for k, old_u in enumerate(perm))
+                    for idx in range(8)
+                ]
+                ptpm = tpm[row_map][:, list(perm)]
+                system = System(Substrate(ptpm), (0, 0, 0))
+                ub = bounds.system_effect_perturbation_upper_bound(system)
+                assert ub.certified
+                assert ub.value == 0
+                assert isinstance(ub.value, int)
+                # Gating ceiling includes tie-refinement slack so even the
+                # tolerance-selected 1.456e-13 stays at or below it under both
+                # shortcircuit_sia settings.
+                gating = bounds._effect_perturbation_gating_ceiling(system)
+                assert gating is not None
+                for shortcircuit in (True, False):
+                    with config.override(shortcircuit_sia=shortcircuit):
+                        assert float(system.sia().phi) <= gating
+
+            # Perturbing row 1 column B by 1 ULP removes the zero witness.
+            perturbed = tpm.copy()
+            perturbed[1, 1] = math.nextafter(perturbed[1, 1], 1.0)
+            ub_pert = bounds.system_effect_perturbation_upper_bound(
+                System(Substrate(perturbed), (0, 0, 0))
+            )
+            assert ub_pert.certified
+            assert float(ub_pert) > 0.0
+
+    @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
+    @pytest.mark.parametrize("include_total", [False, True])
+    def test_bounds_random_full_and_background_conditioned_systems(
+        self, preset, include_total
+    ):
+        rng = np.random.default_rng(20261218)
+        with config.override(
+            **preset,
+            precision=13,
+            parallel=False,
+            system_partition_include_total=include_total,
+            single_micro_nodes_with_selfloops_have_phi=True,
+        ):
+            for trial in range(16):
+                n = int(rng.integers(1, 5))
+                tpm = rng.uniform(0.02, 0.98, size=(1 << n, n))
+                state = tuple(int(x) for x in rng.integers(0, 2, size=n))
+                substrate = Substrate(tpm)
+                # Test full system and, when n >= 3, a proper backgrounded subset.
+                subsets = [tuple(range(n))]
+                if n >= 3:
+                    subsets.append(tuple(range(n - 1)))
+                for subset in subsets:
+                    system = System(substrate, state, subset=subset)
+                    ub = bounds.system_effect_perturbation_upper_bound(system)
+                    assert ub.certified
+                    phi = float(system.sia().phi)
+                    assert phi <= float(ub), f"trial={trial} subset={subset}"
+                    gating = bounds._effect_perturbation_gating_ceiling(system)
+                    assert gating is not None
+                    assert phi <= gating
+
+    def test_raw_phi_strategy_uses_unit_prefactor(self):
+        rng = np.random.default_rng(77)
+        tpm = rng.uniform(0.05, 0.95, size=(8, 3))
+        system = System(Substrate(tpm), (0, 1, 0))
+        with config.override(
+            **presets.iit4_2023, sia_tie_resolution="PHI", parallel=False
+        ):
+            ub = bounds.system_effect_perturbation_upper_bound(system)
+            assert ub.certified
+            assert float(system.sia().phi) <= float(ub)
+            # Prefactor is 1 under raw-phi minimization, 3 under normalized-phi.
+            with config.override(sia_tie_resolution="NORMALIZED_PHI"):
+                ub_norm = bounds.system_effect_perturbation_upper_bound(system)
+            assert float(ub_norm) == pytest.approx(3.0 * float(ub), rel=1e-15)
+
+    def test_singleton_respects_selfloop_option(self):
+        tpm = np.array([[0.2], [0.8]])
+        substrate = Substrate(tpm, cm=np.ones((1, 1), dtype=int))
+        system = System(substrate, (0,))
+        with config.override(
+            **presets.iit4_2023, single_micro_nodes_with_selfloops_have_phi=True
+        ):
+            ub = bounds.system_effect_perturbation_upper_bound(system)
+            assert float(ub) == pytest.approx(0.6, abs=1e-15)
+            assert float(system.sia().phi) <= float(ub)
+        with config.override(
+            **presets.iit4_2023, single_micro_nodes_with_selfloops_have_phi=False
+        ):
+            ub_off = bounds.system_effect_perturbation_upper_bound(system)
+            assert ub_off.value == 0
+
+    def test_outward_rounding_for_non_dyadic_fraction(self):
+        # 4 units with include_total=True multiplies min_sum by 16/3 (non-dyadic).
+        tpm = np.full((16, 4), 0.25)
+        for idx in range(16):
+            for i in range(4):
+                if (idx >> ((i - 1) % 4)) & 1:
+                    tpm[idx, i] = 0.5
+        system = System(Substrate(tpm), (0, 0, 0, 0))
+        with config.override(**presets.iit4_2023, system_partition_include_total=True):
+            ub = bounds.system_effect_perturbation_upper_bound(system)
+            exact = Fraction(16, 3) * Fraction(1, 4)  # 4/3
+            assert math.nextafter(float(ub), -math.inf) < exact <= float(ub)
+
+    def test_invalid_configurations_and_systems_rejected(self):
+        system = examples.basic_system()
+        with (
+            config.override(**presets.iit4_2023, sia_tie_resolution="NEGATIVE_PHI"),
+            pytest.raises(ValueError, match="NORMALIZED_PHI or PHI"),
+        ):
+            bounds.system_effect_perturbation_upper_bound(system)
+        with (
+            config.override(
+                **presets.iit4_2023, system_partition_scheme="DIRECTED_BIPARTITION"
+            ),
+            pytest.raises(ValueError, match="DIRECTED_SET_PARTITION"),
+        ):
+            bounds.system_effect_perturbation_upper_bound(system)
+        # Non-binary substrate rejected.
+        factor = np.full((3, 3, 3), 1 / 3)
+        ternary = System(Substrate(marginals=[factor, factor]), (0, 0))
+        with (
+            config.override(**presets.iit4_2023),
+            pytest.raises(ValueError, match="binary"),
+        ):
+            bounds.system_effect_perturbation_upper_bound(ternary)

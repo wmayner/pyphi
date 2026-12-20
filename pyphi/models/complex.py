@@ -38,9 +38,8 @@ class ExcludedCandidate(Displayable, ToPandasMixin):
         The excluded candidate's micro units.
     phi : float or None
         The candidate's φₛ value, or ``None`` for a gated candidate —
-        one whose partition sweep was skipped because its
-        intrinsic-information ceiling is certifiably below the excluding
-        complex's φₛ.
+        one whose partition sweep was skipped because its certified
+        ceiling is strictly below the excluding complex's φₛ.
     units : tuple or None
         The candidate's macro unit structure; ``None`` for a candidate
         system of micro units.
@@ -143,7 +142,7 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         Overlapping candidates excluded in this complex's favor. A complex
         from the grain search under ``prune="certified"`` also lists gated
         candidates (``gated=True``, ``phi=None``): their φₛ is bounded by
-        an intrinsic-information ceiling below this complex's φₛ but was
+        a certified ceiling below this complex's φₛ but was
         never computed, so some of them may be reducible (φₛ = 0) and would
         not be listed by a full evaluation.
     """

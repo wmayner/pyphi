@@ -93,7 +93,7 @@ def judge_candidate(
     competitors : Iterable[tuple[MacroSystem, float]]
         ``(system, φₛ)`` pairs for ``f(U^J, W^J, τ_J)``.
     num_gated : int
-        Competitors certified — by an intrinsic-information ceiling
+        Competitors certified — by a φₛ upper bound
         strictly below ``phi`` — unable to beat or tie the candidate;
         counted in ``num_competitors`` but never evaluated.
     """

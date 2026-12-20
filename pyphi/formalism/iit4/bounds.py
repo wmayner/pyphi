@@ -8,9 +8,11 @@ Implements the published upper bounds from:
 
 together with the ceiling on the intrinsic information ii(s) of Mayner et
 al. (2026) that follows from its definition
-(:func:`intrinsic_information_upper_bound`), and the maximum possible φ
+(:func:`intrinsic_information_upper_bound`), the maximum possible φ
 over a given partition of Marshall et al. (2023), Theorem 1
-(:func:`system_partition_phi_upper_bound`).
+(:func:`system_partition_phi_upper_bound`), and the O(m²) single-sender
+effect-perturbation chord bound on φₛ
+(:func:`system_effect_perturbation_upper_bound`).
 
 Unless a function takes ``alphabet_sizes``, its bound assumes binary
 units. All bounds assume a conditionally independent TPM (the system is
@@ -543,6 +545,268 @@ def system_partition_phi_upper_bound(
         assumptions=_core_assumptions(alphabet_sizes),
         citation="Marshall et al. (2023), Theorem 1",
     )
+
+
+def _first_sia_strategy() -> str | None:
+    """Return the first tie-resolution key governing system MIP selection."""
+    strategy = config.formalism.iit.sia_tie_resolution
+    if isinstance(strategy, str):
+        return strategy
+    return strategy[0] if strategy else None
+
+
+def _effect_perturbation_applicable() -> bool:
+    """Whether the active configuration satisfies the premises of
+    :func:`system_effect_perturbation_upper_bound`.
+
+    The bound holds under IIT 4.0 (2023 or 2026) with the directed set
+    partition scheme whenever system MIP selection minimizes normalized φ or
+    raw φ first.
+    """
+    from pyphi.partition import directed_set_partitions
+    from pyphi.partition import system_partition_types
+
+    iit = config.formalism.iit
+    return (
+        (iit.version, iit.system_phi_measure) in SYSTEM_MEASURE_DOMAIN
+        and iit.system_partition_scheme == "DIRECTED_SET_PARTITION"
+        and system_partition_types.get("DIRECTED_SET_PARTITION")
+        is directed_set_partitions
+        and _first_sia_strategy() in ("NORMALIZED_PHI", "PHI")
+    )
+
+
+def _effect_perturbation_singleton_variation(
+    ftpm: Any, u: int, full_state: tuple[int, ...], *, exact: bool
+) -> Fraction | float:
+    """Return ``|p(1 | 0) − p(1 | 1)|`` for a binary singleton unit ``u``."""
+    zero: Fraction | float = Fraction(0) if exact else 0.0
+    if not config.formalism.iit.single_micro_nodes_with_selfloops_have_phi:
+        return zero
+    parents = ftpm.parents(u)
+    if u not in parents:
+        return zero
+    axis = parents.index(u)
+    idx = [full_state[p] for p in parents]
+    table = ftpm.compact_factor(u)
+    p0 = float(table[tuple(idx)][1])
+    idx[axis] = 1 - idx[axis]
+    p1 = float(table[tuple(idx)][1])
+    if exact:
+        return abs(Fraction.from_float(p0) - Fraction.from_float(p1))
+    return abs(p0 - p1)
+
+
+def _sender_outgoing_variation(
+    targets: list[tuple[int, int]],
+    tables: list[Any],
+    base_indices: list[list[int]],
+    base_probs: list[float],
+    *,
+    exact: bool,
+) -> Fraction | float:
+    """Return ``Σ_{(j, axis)} |p_j(1 | s) − p_j(1 | s⊕i)|`` for one sender."""
+    if exact:
+        total = Fraction(0)
+        for j, axis in targets:
+            idx_j = base_indices[j]
+            orig = idx_j[axis]
+            idx_j[axis] = 1 - orig
+            p_flip = float(tables[j][tuple(idx_j)][1])
+            idx_j[axis] = orig
+            total += abs(
+                Fraction.from_float(base_probs[j]) - Fraction.from_float(p_flip)
+            )
+        return total
+    diffs: list[float] = []
+    for j, axis in targets:
+        idx_j = base_indices[j]
+        orig = idx_j[axis]
+        idx_j[axis] = 1 - orig
+        p_flip = float(tables[j][tuple(idx_j)][1])
+        idx_j[axis] = orig
+        diffs.append(abs(base_probs[j] - p_flip))
+    return math.fsum(diffs)
+
+
+def _effect_perturbation_min_sender_sum(
+    system: Any, *, exact: bool
+) -> Fraction | float | None:
+    """Return the smallest single-sender effect-probability variation in ``system``.
+
+    For a binary unpartitioned system of ``m >= 2`` units in current state ``s``,
+    returns ``min_i Σ_{j ≠ i} |p_j(1 | s) − p_j(1 | s⊕i)|`` over the effective
+    effect TPM (background fixed to its current state). For ``m == 1``, returns
+    ``|p(1 | 0) − p(1 | 1)|`` (or ``0`` when single-unit self-loops carry no
+    φ). Returns ``None`` if ``system`` is cut, empty, or non-binary.
+    """
+    units = tuple(system.node_indices)
+    m = len(units)
+    if getattr(system, "is_cut", False) or m == 0:
+        return None
+    ftpm = system.substrate.factored_tpm
+    sizes = ftpm.alphabet_sizes
+    if any(int(sizes[u]) != 2 for u in units):
+        return None
+    full_state = tuple(int(v) for v in system.state)
+    if m == 1:
+        if len(getattr(system, "partition_indices", units)) != 1:
+            return None
+        return _effect_perturbation_singleton_variation(
+            ftpm, units[0], full_state, exact=exact
+        )
+
+    unit_pos = {u: pos for pos, u in enumerate(units)}
+    tables: list[Any] = []
+    base_indices: list[list[int]] = []
+    base_probs: list[float] = []
+    outgoing: list[list[tuple[int, int]]] = [[] for _ in range(m)]
+    for j, u_j in enumerate(units):
+        parents_j = ftpm.parents(u_j)
+        table_j = ftpm.compact_factor(u_j)
+        idx_j = [full_state[p] for p in parents_j]
+        tables.append(table_j)
+        base_indices.append(idx_j)
+        base_probs.append(float(table_j[tuple(idx_j)][1]))
+        for axis, parent in enumerate(parents_j):
+            if parent != u_j and parent in unit_pos:
+                outgoing[unit_pos[parent]].append((j, axis))
+
+    # A unit with no outgoing parents inside the system certifies zero variation.
+    zero: Fraction | float = Fraction(0) if exact else 0.0
+    if any(not targets for targets in outgoing):
+        return zero
+
+    best: Fraction | float | None = None
+    for targets in outgoing:
+        total = _sender_outgoing_variation(
+            targets, tables, base_indices, base_probs, exact=exact
+        )
+        if best is None or total < best:
+            best = total
+            if best == 0:
+                break
+    return best
+
+
+def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
+    """Certified upper bound on φₛ from single-sender effect perturbations.
+
+    Evaluates only the current row and the ``m`` single-bit-flipped rows of the
+    system's effective effect TPM — without building repertoires, computing
+    specified states, or sweeping partitions — to certify an upper bound on φₛ
+    that holds uniformly over all specified states under both IIT 4.0 (2023)
+    and IIT 4.0 (2026).
+
+    Parameters
+    ----------
+    system : pyphi.system.System
+        An unpartitioned binary system (including :class:`~pyphi.macro.MacroSystem`).
+
+    Returns
+    -------
+    UpperBound
+        For ``m >= 2`` binary units under normalized MIP selection,
+
+        .. math::
+            \\varphi_s \\le \\frac{K_{\\max}}{m - 1}
+            \\min_{i \\in S} \\sum_{j \\in S \\setminus \\{i\\}}
+            \\bigl|p_j(1 \\mid s) - p_j(1 \\mid s^{\\oplus i})\\bigr|,
+
+        where :math:`K_{\\max} = m(m - 1)` (giving prefactor :math:`m`) when
+        self-connections are not severed, or :math:`m^2` when
+        ``system_partition_include_total`` is enabled. Under raw-φ minimization
+        (``sia_tie_resolution`` starting with ``"PHI"``) or for ``m == 1``, the
+        prefactor is ``1``.
+
+    Raises
+    ------
+    ValueError
+        If the active configuration is outside the confirmed domain, if
+        ``system`` is partitioned, empty, or non-binary, or if
+        ``sia_tie_resolution`` does not minimize normalized or raw φ first.
+
+    Notes
+    -----
+    For each sender ``i``, severing only the ``m − 1`` outgoing connections from
+    ``i`` to ``S \\ {i}`` is a legal two-part directed set partition. On the
+    effect side, each receiver ``j ≠ i`` averages its intact probability
+    ``a = p_j(s'_j | s)`` with the single-bit-flipped probability
+    ``b = p_j(s'_j | s⊕i)``. By convexity of ``1 − log₂(1 + x)`` on ``[0, 1]``,
+    ``a · [log₂(2a / (a + b))]⁺ ≤ |a − b| = |p_j(1 | s) − p_j(1 | s⊕i)|``,
+    which does not depend on the specified effect state ``s'``. Dividing by
+    ``m − 1`` bounds the minimum normalized φ, and multiplying by ``K_max``
+    bounds the raw φ after largest-raw tie refinement. The bound is computed in
+    exact rational arithmetic over the stored probabilities and rounded upward
+    when not integral.
+    """
+    _require_valid_system_domain()
+    strategy0 = _first_sia_strategy()
+    if strategy0 not in ("NORMALIZED_PHI", "PHI"):
+        raise ValueError(
+            "system_effect_perturbation_upper_bound requires sia_tie_resolution "
+            f"to minimize NORMALIZED_PHI or PHI first; got {strategy0!r}"
+        )
+    if getattr(system, "is_cut", False):
+        raise ValueError(
+            "system_effect_perturbation_upper_bound requires an unpartitioned system"
+        )
+    min_sum = _effect_perturbation_min_sender_sum(system, exact=True)
+    if min_sum is None:
+        raise ValueError(
+            "system_effect_perturbation_upper_bound requires a nonempty binary system"
+        )
+    assert isinstance(min_sum, Fraction)
+    m = len(system.node_indices)
+    include_total = bool(config.formalism.iit.system_partition_include_total)
+    if m == 1 or strategy0 == "PHI":
+        exact_bound = min_sum
+    else:
+        k_max = m * m if include_total else m * (m - 1)
+        exact_bound = Fraction(k_max, m - 1) * min_sum
+    value: float | int = (
+        int(exact_bound) if exact_bound.denominator == 1 else _float_or_inf(exact_bound)
+    )
+    assumptions = [*_CORE_ASSUMPTIONS]
+    if m >= 2 and strategy0 == "NORMALIZED_PHI" and not include_total:
+        assumptions.append("system partitions do not sever self-connections")
+    return UpperBound(
+        value=value,
+        certified=True,
+        assumptions=tuple(assumptions),
+        citation="single-sender effect-perturbation chord bound",
+    )
+
+
+def _effect_perturbation_gating_ceiling(system: Any) -> float | None:
+    """Fast certified gating ceiling on PyPhi's tolerance-selected ``sia().phi``.
+
+    Returns ``None`` if the bound does not apply to the active configuration or
+    ``system``. For ``m >= 2`` adds the exact tie-refinement slack from
+    ``config.numerics.precision`` so that any partition tying the normalized
+    minimum within ``numerics.eq`` remains at or below the returned ceiling.
+    """
+    if not _effect_perturbation_applicable():
+        return None
+    tol = 10.0 ** (-int(config.numerics.precision))
+    if tol >= 0.5:
+        return None
+    min_sum = _effect_perturbation_min_sender_sum(system, exact=False)
+    if min_sum is None:
+        return None
+    assert isinstance(min_sum, float)
+    m = len(system.node_indices)
+    if m == 1:
+        return math.nextafter(min_sum, math.inf) if min_sum > 0.0 else 0.0
+    strategy0 = _first_sia_strategy()
+    if strategy0 == "PHI":
+        raw_up = min_sum * (1.0 + 1e-14)
+        return max(raw_up + tol, raw_up / (1.0 - tol))
+    include_total = bool(config.formalism.iit.system_partition_include_total)
+    k_max = m * m if include_total else m * (m - 1)
+    raw = (k_max / (m - 1)) * min_sum
+    raw_up = raw * (1.0 + 1e-14)
+    return max(raw_up + k_max * tol, raw_up / (1.0 - tol))
 
 
 def _solve_intrinsic_information_ceiling(total_bits: float) -> float:
