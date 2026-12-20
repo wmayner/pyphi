@@ -125,6 +125,9 @@ if TYPE_CHECKING:
     from .cost import AnalysisEstimate as AnalysisEstimate
     from .cost import estimate_analysis as estimate_analysis
     from .direction import Direction
+    from .estimate import CoverageReport as CoverageReport
+    from .estimate import PhiPosterior as PhiPosterior
+    from .estimate import SubstratePosterior as SubstratePosterior
     from .estimate import estimate_substrate as estimate_substrate
     from .estimate import phi_posterior as phi_posterior
     from .landscape import LandscapeSection as LandscapeSection
@@ -160,6 +163,9 @@ _EXPORT_MODULES = {
     "AnalysisEstimate": ".cost",
     "estimate_analysis": ".cost",
     "Direction": ".direction",
+    "CoverageReport": ".estimate",
+    "PhiPosterior": ".estimate",
+    "SubstratePosterior": ".estimate",
     "estimate_substrate": ".estimate",
     "phi_posterior": ".estimate",
     "LandscapeSection": ".landscape",
@@ -256,13 +262,16 @@ __all__ = [
     "AnalysisEstimate",
     "AxisScope",
     "CESScope",
+    "CoverageReport",
     "Direction",
     "FactoredTPM",
     "JointTPM",
     "LandscapeSection",
     "OptimizationResult",
     "Perturbation",
+    "PhiPosterior",
     "Substrate",
+    "SubstratePosterior",
     "SweepResult",
     "System",
     "TrajectoryAnalysis",

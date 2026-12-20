@@ -14,7 +14,8 @@ Work at a given level runs in parallel when **all three** conditions hold:
 1. **The master switch is on**: `pyphi.config.parallel = True` (default
    `False`). When `False`, every level and workflow runs sequentially. When
    `True`, all recommended levels and workflows (`sweep`, `optimize`,
-   `analyze_trajectory`, `landscape_section`, `phi_posterior`) parallelize
+   `analyze_trajectory`, `landscape_section`, `phi_posterior`,
+   `dynamics.mean_dynamics`) parallelize
    automatically — workers inherit a snapshot with nested parallelism
    disabled, so outer levels never oversubscribe CPU cores.
 2. **The level's own flag is on**: each level has a config option that is a

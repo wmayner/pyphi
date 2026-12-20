@@ -46,6 +46,7 @@ from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
+from functools import partial
 from itertools import combinations
 from typing import Any
 
@@ -54,14 +55,17 @@ import pandas as pd
 from numpy.typing import ArrayLike
 from numpy.typing import NDArray
 
-from pyphi._progress import tqdm
-
 from . import convert
 from . import exceptions
 from . import numerics
-from .analysis import analyze
+from ._workflow import append_provenance_section
+from ._workflow import as_integer
+from ._workflow import materialize_state
+from ._workflow import materialize_subset
+from ._workflow import run_batch
+from ._workflow import scientific_config
+from ._workflow import selection_margins as _selection_margins
 from .conf import config
-from .conf import fallback
 from .conf import presets
 from .conf._helpers import ON_UNREACHABLE_MODES
 from .conf._helpers import check_on_unreachable
@@ -74,11 +78,15 @@ from .display import Row
 from .display import Section
 from .display import system_phi_label
 from .display.numbers import format_value
+from .models.pandas import ToPandasMixin
+from .provenance import HasProvenance
 from .provenance import Provenance
 from .serializable import Serializable
 from .substrate import Substrate
 from .substrate import irreducible_sias
 from .substrate import maximal_complex
+from .substrate import reachable_systems
+from .system import System
 
 REGIMES = ("perturbational", "observational")
 
@@ -92,13 +100,7 @@ def _labels(labels: Sequence[str] | None) -> tuple[str, ...] | None:
 
 def _as_integer(name: str, value: Any, minimum: int) -> int:
     """Return ``value`` as a Python ``int``, checked against ``minimum``."""
-    try:
-        number = operator.index(value)
-    except TypeError:
-        raise TypeError(f"{name} must be an integer, got {value!r}") from None
-    if number < minimum:
-        raise ValueError(f"{name} must be at least {minimum}, got {number}")
-    return number
+    return as_integer(name, value, minimum=minimum)
 
 
 def _as_threshold(name: str, value: Any, upper: float = math.inf) -> float:
@@ -235,7 +237,7 @@ def _total_variation(
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class CoverageReport(Displayable, Serializable):
+class CoverageReport(Displayable, ToPandasMixin, Serializable):
     """Which current states the data constrained, and how often.
 
     In the perturbational regime, uncovered states mark where more trials
@@ -312,8 +314,7 @@ class CoverageReport(Displayable, Serializable):
         """Whether every current state was observed at least once."""
         return bool(np.all(self.counts > 0))
 
-    def to_pandas(self) -> pd.DataFrame:
-        """Long-format DataFrame with one row per state: ``state``, ``count``."""
+    def _to_pandas(self) -> pd.DataFrame:
         return pd.DataFrame(
             {
                 "state": [
@@ -322,6 +323,10 @@ class CoverageReport(Displayable, Serializable):
                 "count": self.counts.astype(int),
             }
         )
+
+    def to_pandas(self) -> pd.DataFrame:
+        """Long-format DataFrame with one row per state: ``state``, ``count``."""
+        return super().to_pandas()
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         covered = int(np.count_nonzero(self.counts))
@@ -358,7 +363,7 @@ class CoverageReport(Displayable, Serializable):
 
 
 @dataclass(frozen=True, eq=False, init=False, repr=False)
-class SubstratePosterior(Displayable, Serializable):
+class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
     """Posterior distribution over substrates given observed transitions.
 
     Each unit's next-state distribution at each current state carries an
@@ -424,7 +429,7 @@ class SubstratePosterior(Displayable, Serializable):
     prior: float
     coverage: CoverageReport
     node_labels: Sequence[str] | None
-    provenance: Provenance
+    provenance: Provenance  # pyright: ignore[reportIncompatibleVariableOverride]
 
     def __init__(
         self,
@@ -513,12 +518,7 @@ class SubstratePosterior(Displayable, Serializable):
         """Total number of current states."""
         return self.alpha[0].shape[0]
 
-    def to_pandas(self) -> pd.DataFrame:
-        """Long-format DataFrame of per-unit Dirichlet parameters and means.
-
-        One row per ``(state, unit, next_state)`` with columns ``state``,
-        ``unit``, ``next_state``, ``alpha``, ``mean``, and ``count``.
-        """
+    def _to_pandas(self) -> pd.DataFrame:
         labels = (
             [str(x) for x in self.node_labels]
             if self.node_labels is not None
@@ -544,7 +544,15 @@ class SubstratePosterior(Displayable, Serializable):
                     )
         return pd.DataFrame(rows)
 
-    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+    def to_pandas(self) -> pd.DataFrame:
+        """Long-format DataFrame of per-unit Dirichlet parameters and means.
+
+        One row per ``(state, unit, next_state)`` with columns ``state``,
+        ``unit``, ``next_state``, ``alpha``, ``mean``, and ``count``.
+        """
+        return super().to_pandas()
+
+    def _describe(self, verbosity: int) -> Description:
         covered = int(np.count_nonzero(self.coverage.counts))
         total_obs = int(self.coverage.counts.sum())
         state_space = "binary" if self.is_binary else f"alphabets {self.alphabet}"
@@ -560,9 +568,10 @@ class SubstratePosterior(Displayable, Serializable):
         ]
         if self.node_labels is not None:
             rows.insert(1, Row("Labels", ", ".join(str(x) for x in self.node_labels)))
+        sections = [Section(rows=tuple(rows))]
         return Description(
             title="SubstratePosterior",
-            sections=(Section(rows=tuple(rows)),),
+            sections=append_provenance_section(sections, self.provenance, verbosity),
             compact=(
                 f"SubstratePosterior({self.n_units} units, {self.regime},"
                 f" {covered}/{self.coverage.n_states} states covered)"
@@ -793,18 +802,23 @@ class SubstratePosterior(Displayable, Serializable):
         n = self.n_units
         alphabet = self.alphabet
         rng = np.random.default_rng(seed)
-        # All draws at once, one array per target unit: shape
-        # (n_samples, n_states, k_b).
+        prob = np.zeros((n, n))
         if self.is_binary:
+            # Binary fast path: total variation equals |p(1) - q(1)|, so there
+            # is no need to allocate a (1 - p_on, p_on) stack per unit.
             p_on = rng.beta(
                 self.alpha_on, self.alpha_off, size=(n_samples, self.n_states, n)
             )
-            draws = [
-                np.stack([1.0 - p_on[..., b], p_on[..., b]], axis=-1) for b in range(n)
-            ]
-        else:
-            draws = [_draw_dirichlet(rng, unit, n_samples) for unit in self.alpha]
-        prob = np.zeros((n, n))
+            for b in range(n):
+                grid = p_on[..., b].reshape((n_samples, *reversed(alphabet)))
+                for a in range(n):
+                    along = (slice(None),) * (n - a)
+                    distance = np.abs(grid[(*along, 0)] - grid[(*along, 1)])
+                    largest = distance.reshape(n_samples, -1).max(axis=1)
+                    prob[a, b] = (largest > threshold).mean()
+            return prob
+
+        draws = [_draw_dirichlet(rng, unit, n_samples) for unit in self.alpha]
         for b, distributions in enumerate(draws):
             # Expose each input unit as its own axis. Under little-endian row
             # order and C-order reshape, reshaped state axis
@@ -826,7 +840,7 @@ class SubstratePosterior(Displayable, Serializable):
 
 
 @dataclass(frozen=True, eq=False, repr=False)
-class PhiPosterior(Displayable, Serializable):
+class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
     """Posterior distribution over φₛ, propagated from a substrate posterior.
 
     The distribution is generically a mixture: a point mass at zero from
@@ -921,7 +935,7 @@ class PhiPosterior(Displayable, Serializable):
     seed: int
     regime: str
     coverage: CoverageReport
-    provenance: Provenance
+    provenance: Provenance  # pyright: ignore[reportIncompatibleVariableOverride]
     screen_margin: float | None = None
     screened: bool = False
     reference_margins: dict[str, float | None] | None = None
@@ -961,9 +975,7 @@ class PhiPosterior(Displayable, Serializable):
 
     def _formalism_and_numerics(self) -> tuple[Any, Any] | None:
         """The layers of ``config`` that determine the values computed."""
-        if self.config is None:
-            return None
-        return (self.config.formalism, self.config.numerics)
+        return scientific_config(self.config)
 
     def _tolerance(self) -> float:
         """The tolerance below which a φₛ value counts as zero.
@@ -975,18 +987,7 @@ class PhiPosterior(Displayable, Serializable):
         source = config if self.config is None else self.config
         return 10.0 ** -int(source.numerics.precision)
 
-    def to_pandas(self) -> pd.DataFrame:
-        """Return one row per draw.
-
-        Returns
-        -------
-        pandas.DataFrame
-            Columns ``draw`` (the draw's index), ``phi`` (the φₛ sample,
-            ``nan`` for an unreachable draw), ``complex`` (the units of the
-            draw's maximal complex) and ``complex_phi`` (its φₛ). The last
-            two are ``None`` and ``nan`` throughout when the complex search
-            was screened or the result does not record them.
-        """
+    def _to_pandas(self) -> pd.DataFrame:
         n = len(self.samples)
         complexes = (
             list(self.complex_samples) if len(self.complex_samples) == n else [None] * n
@@ -1005,7 +1006,21 @@ class PhiPosterior(Displayable, Serializable):
             }
         )
 
-    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+    def to_pandas(self) -> pd.DataFrame:
+        """Return one row per draw.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Columns ``draw`` (the draw's index), ``phi`` (the φₛ sample,
+            ``nan`` for an unreachable draw), ``complex`` (the units of the
+            draw's maximal complex) and ``complex_phi`` (its φₛ). The last
+            two are ``None`` and ``nan`` throughout when the complex search
+            was screened or the result does not record them.
+        """
+        return super().to_pandas()
+
+    def _describe(self, verbosity: int) -> Description:
         n = len(self.samples)
         phi = system_phi_label(self.config)
         p_positive = format_value(self.p_positive)
@@ -1036,9 +1051,10 @@ class PhiPosterior(Displayable, Serializable):
             elif margin < self._spread():
                 note = " (smaller than the spread of the draws)"
             rows.append(Row("Smallest margin at mean", format_value(margin) + note))
+        sections = [Section(rows=tuple(rows))]
         return Description(
             title="PhiPosterior",
-            sections=(Section(rows=tuple(rows)),),
+            sections=append_provenance_section(sections, self.provenance, verbosity),
             compact=f"PhiPosterior({n} draws, {phi} > 0 in {p_positive})",
         )
 
@@ -1264,25 +1280,6 @@ def _optional_array_equal(a: NDArray | None, b: NDArray | None) -> bool:
     return np.array_equal(a, b, equal_nan=True)
 
 
-def _selection_margins(sia: Any) -> dict[str, float | None]:
-    """The selection margins of a SIA, as plain floats.
-
-    A margin the formalism does not define (IIT 3.0 has no specified-state
-    margins) is ``None``.
-    """
-    from .direction import Direction
-
-    def _opt(value: Any) -> float | None:
-        return None if value is None else float(value)
-
-    state_margins = getattr(sia, "state_margins", None) or {}
-    return {
-        "partition": _opt(getattr(sia, "partition_margin", None)),
-        "cause_state": _opt(state_margins.get(Direction.CAUSE)),
-        "effect_state": _opt(state_margins.get(Direction.EFFECT)),
-    }
-
-
 def _eval_posterior_draw(
     sample: Substrate,
     *,
@@ -1291,28 +1288,56 @@ def _eval_posterior_draw(
     screened: bool,
     on_unreachable: str,
 ) -> tuple[float, tuple[int, ...] | None, float | None]:
-    """Evaluate one posterior draw: its φₛ and (unless screened) maximal complex."""
+    """Evaluate one posterior draw: its φₛ and (unless screened) maximal complex.
+
+    When ``screened`` is ``False``, the maximal-complex search already computes
+    the SIA for the winner and every overlapping irreducible candidate
+    (including the whole substrate whenever any subcomplex wins). Reusing that
+    value avoids evaluating the largest candidate's SIA twice per draw.
+    """
+    target_units = tuple(range(len(sample))) if units is None else units
+    if screened:
+        try:
+            sia = System(sample, state, subset=target_units).sia()
+            return float(sia.phi), None, None
+        except exceptions.StateUnreachableError:
+            if on_unreachable == "raise":
+                raise
+            return math.nan, None, None
+
+    target_system: System | None = None
     try:
-        sia = analyze(sample, state, subset=units, compute="sia")
-        phi = float(sia.phi)
+        target_system = System(sample, state, subset=target_units)
     except exceptions.StateUnreachableError:
         if on_unreachable == "raise":
             raise
-        phi = math.nan
-    if screened:
-        return phi, None, None
+
     try:
         complex_ = maximal_complex(sample, state)
-        return (
-            phi,
-            tuple(int(i) for i in complex_.node_indices),
-            float(complex_.phi) if complex_ else 0.0,
-        )
     except exceptions.StateUnreachableError:
         # No candidate system is reachable in this draw.
         if on_unreachable == "raise":
             raise
-        return phi, (), 0.0
+        if target_system is None:
+            return math.nan, (), 0.0
+        return float(target_system.sia().phi), (), 0.0
+
+    complex_units = tuple(int(i) for i in complex_.node_indices)
+    complex_phi = float(complex_.phi) if complex_ else 0.0
+    if target_system is None:
+        return math.nan, complex_units, complex_phi
+
+    phi: float | None = None
+    if complex_ and complex_units == target_units:
+        phi = complex_phi
+    elif complex_:
+        for candidate in complex_.excluded:
+            if candidate.node_indices == target_units and candidate.phi is not None:
+                phi = float(candidate.phi)
+                break
+    if phi is None:
+        phi = float(target_system.sia().phi)
+    return phi, complex_units, complex_phi
 
 
 def phi_posterior(
@@ -1430,7 +1455,21 @@ def phi_posterior(
     """
     n_samples = _as_integer("n_samples", n_samples, 1)
     seed = _as_integer("seed", seed, 0)
-    state = tuple(int(unit) for unit in state)
+    state = tuple(int(unit) for unit in materialize_state(state))
+    if len(state) != posterior.n_units:
+        raise ValueError(
+            f"state must have one entry per unit: got {len(state)} entries "
+            f"for {posterior.n_units} units"
+        )
+    for unit_idx, (value, size) in enumerate(
+        zip(state, posterior.alphabet, strict=True)
+    ):
+        if not 0 <= value < size:
+            raise ValueError(
+                f"state[{unit_idx}]={value} is outside unit {unit_idx}'s "
+                f"alphabet range(0, {size})"
+            )
+    subset_arg = materialize_subset(subset)
     if screen_margin is not None:
         screen_margin = _as_threshold("screen_margin", screen_margin)
     on_unreachable_mode = check_on_unreachable(on_unreachable)
@@ -1443,7 +1482,7 @@ def phi_posterior(
             state,
             n_samples,
             seed,
-            subset,
+            subset_arg,
             screen_margin,
             on_unreachable_mode,
             parallel_flag,
@@ -1463,103 +1502,114 @@ def _phi_posterior(
     progress: bool | None,
 ) -> PhiPosterior:
     """Propagate a substrate posterior under the active configuration."""
-    from functools import partial
-
     start = time.perf_counter()
     caller_config = config.snapshot()
-    use_parallel = fallback(parallel, config.infrastructure.parallel)
-    show_progress = fallback(progress, config.infrastructure.progress_bars)
 
     mean = posterior.mean_substrate()
     units: tuple[int, ...] | None = None
     if subset is not None:
         units = tuple(int(i) for i in mean.node_labels.coerce_to_indices(subset))
+    target_units = tuple(range(len(mean))) if units is None else units
 
     # The candidate system at the posterior mean: its selection margins show
-    # whether the draws surround a tie, where φₛ can be discontinuous.
+    # whether the draws surround a tie, where φₛ can be discontinuous. When
+    # screening is enabled, reuse the reference maximal complex's SIA and
+    # excluded candidates instead of re-evaluating the powerset a second time.
+    mean_margins: dict[str, float | None] | None = None
+    screened = False
+    reference_margins = None
+    reference_complex: tuple[int, ...] | None = None
     with config.override(parallel=False, progress_bars=False):
-        try:
-            mean_margins = _selection_margins(
-                analyze(mean, state, subset=units, compute="sia")
-            )
-        except exceptions.StateUnreachableError:
-            mean_margins = None
-
-        screened = False
-        reference_margins = None
-        reference_complex: tuple[int, ...] | None = None
         if screen_margin is not None:
-            reference = maximal_complex(mean, state)
-            reference_complex = tuple(int(i) for i in reference.node_indices)
-            reference_margins = _selection_margins(reference.sia)
-            # The identity the screen relies on is *which candidate system* is
-            # the maximal complex, so the gate must also cover that selection:
-            # the φ_s gap between the top two irreducible candidates (overlapping
-            # candidates included — any of them coming within the threshold of
-            # the winner contests the identity). A lone candidate competes with
-            # there being no complex, so its margin is its own φ_s.
-            # numerics: exact — reported margin (caller-owned raw threshold).
-            candidate_phis = sorted(
-                (float(sia.phi) for sia in irreducible_sias(mean, state)), reverse=True
-            )
-            runner_up = candidate_phis[1] if len(candidate_phis) > 1 else 0.0
-            reference_margins["complex"] = (
-                max(0.0, candidate_phis[0] - runner_up) if candidate_phis else None
-            )
-            # Only the complex-identity margin gates the screen: the object
-            # relied on is the winning unit set, and internal ties within the
-            # winner (a tied MIP or specified state) do not contest which
-            # units win. The winner's own margins are recorded for audit.
-            # The margin must exceed the threshold beyond the numerical
-            # tolerance: two candidates with equal φ_s can differ by rounding,
-            # and that difference must not clear a threshold of zero.
-            complex_margin = reference_margins["complex"]
-            screened = (
-                bool(reference)
-                and complex_margin is not None
-                and numerics.lt(screen_margin, complex_margin)
-            )
+            try:
+                reference = maximal_complex(mean, state)
+            except exceptions.StateUnreachableError:
+                reference = None
+            if reference is not None:
+                reference_complex = tuple(int(i) for i in reference.node_indices)
+                reference_margins = _selection_margins(reference.sia)
+                # The identity the screen relies on is *which candidate system* is
+                # the maximal complex, so the gate must also cover that selection:
+                # the φ_s gap between the top two irreducible candidates (overlapping
+                # candidates included — any of them coming within the threshold of
+                # the winner contests the identity). A lone candidate competes with
+                # there being no complex, so its margin is its own φ_s.
+                if reference:
+                    candidate_phis = [float(reference.phi)] + [
+                        float(c.phi) for c in reference.excluded if c.phi is not None
+                    ]
+                    complement = tuple(
+                        i
+                        for i in mean.causally_significant_nodes
+                        if i not in reference_complex
+                    )
+                    if complement:
+                        disjoint = list(
+                            reachable_systems(mean, state, subset=complement)
+                        )
+                        if disjoint:
+                            candidate_phis.extend(
+                                float(sia.phi)
+                                for sia in irreducible_sias(
+                                    mean, state, candidates=disjoint
+                                )
+                            )
+                    candidate_phis.sort(reverse=True)
+                else:
+                    # numerics: exact — reported margin (caller-owned raw threshold).
+                    candidate_phis = sorted(
+                        (float(sia.phi) for sia in irreducible_sias(mean, state)),
+                        reverse=True,
+                    )
+                runner_up = candidate_phis[1] if len(candidate_phis) > 1 else 0.0
+                reference_margins["complex"] = (
+                    max(0.0, candidate_phis[0] - runner_up) if candidate_phis else None
+                )
+                # Only the complex-identity margin gates the screen: the object
+                # relied on is the winning unit set, and internal ties within the
+                # winner (a tied MIP or specified state) do not contest which
+                # units win. The winner's own margins are recorded for audit.
+                # The margin must exceed the threshold beyond the numerical
+                # tolerance: two candidates with equal φ_s can differ by rounding,
+                # and that difference must not clear a threshold of zero.
+                complex_margin = reference_margins["complex"]
+                screened = (
+                    bool(reference)
+                    and complex_margin is not None
+                    and numerics.lt(screen_margin, complex_margin)
+                )
+                if reference and reference_complex == target_units:
+                    mean_margins = _selection_margins(reference.sia)
+
+        if mean_margins is None:
+            try:
+                mean_margins = _selection_margins(
+                    System(mean, state, subset=target_units).sia()
+                )
+            except exceptions.StateUnreachableError:
+                mean_margins = None
 
     rng = np.random.default_rng(seed)
-    if use_parallel:
-        from pyphi.parallel import map_reduce
-
-        # Sample in parent with the exact seeded RNG stream so parallel and
-        # sequential runs evaluate the identical sequence of substrates.
-        drawn = [posterior.sample(rng=rng) for _ in range(n_samples)]
-        worker = partial(
-            _eval_posterior_draw,
-            state=state,
-            units=units,
-            screened=screened,
-            on_unreachable=on_unreachable,
-        )
-        with config.override(parallel=False, progress_bars=False):
-            outcomes = map_reduce(
-                worker,
-                drawn,
-                parallel=True,
-                ordered=True,
-                reduce_func=list,
-                progress=show_progress,
-                desc="Sampling φₛ posterior",
-                chunksize=1,
-            )
-    else:
-        draws = range(n_samples)
-        if show_progress:
-            draws = tqdm(draws, desc="Sampling φₛ posterior")
-        with config.override(parallel=False, progress_bars=False):
-            outcomes = [
-                _eval_posterior_draw(
-                    posterior.sample(rng=rng),
-                    state=state,
-                    units=units,
-                    screened=screened,
-                    on_unreachable=on_unreachable,
-                )
-                for _ in draws
-            ]
+    # Sample from the exact seeded RNG stream in parent order so parallel and
+    # sequential runs evaluate the identical sequence of substrates; sequential
+    # execution streams draws lazily in O(1) substrate memory.
+    drawn = (posterior.sample(rng=rng) for _ in range(n_samples))
+    worker = partial(
+        _eval_posterior_draw,
+        state=state,
+        units=units,
+        screened=screened,
+        on_unreachable=on_unreachable,
+    )
+    outcomes = run_batch(
+        worker,
+        drawn,
+        total=n_samples,
+        parallel=parallel,
+        progress=progress,
+        desc="Sampling φₛ posterior",
+        chunksize=1,
+    )
 
     phis = [phi for phi, _, _ in outcomes]
     complexes = [] if screened else [c for _, c, _ in outcomes if c is not None]
