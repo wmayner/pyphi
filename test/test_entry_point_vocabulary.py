@@ -53,6 +53,7 @@ def test_shared_arguments_are_keyword_only_and_named_alike():
     for workflow in (
         pyphi.analyze_trajectory,
         pyphi.sweep,
+        pyphi.optimize,
         pyphi.landscape_section,
         pyphi.phi_posterior,
     ):
