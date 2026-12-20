@@ -54,6 +54,7 @@ from pyphi.cost import _joint_partitions
 from pyphi.direction import Direction
 from pyphi.formalism.queries import evaluate_partition
 from pyphi.measures.distribution import generalized_intrinsic_difference
+from pyphi.measures.distribution import pointwise_mutual_information
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import satisfies_composite_measure
 from pyphi.models.partitions import JointPartition
@@ -1339,7 +1340,9 @@ def _total_cut_phi_upper_bound(
         and math.log2(probability) - k_max >= _MIN_CUT_LOG2
     ):
         return math.inf, 0.0
-    phi_total = max(0.0, selectivity * math.log2(probability / p_total))
+    phi_total = max(
+        0.0, selectivity * pointwise_mutual_information(probability, p_total)
+    )
     return phi_total, k_max
 
 

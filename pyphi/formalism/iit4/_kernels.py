@@ -821,8 +821,7 @@ class MechanismFactors:
         intact = self.factors[:, -1]
         reference = math.prod(intact.tolist())
         if reference >= _SMALLEST_NORMAL and self.factors.min() >= _SMALLEST_NORMAL:
-            costs = intact[:, None] / self.factors
-            np.log2(costs, out=costs)
+            costs = pointwise_mutual_information_vector(intact[:, None], self.factors)
             costs *= self.selectivity
         else:
             # The heuristic also admits zeros and subnormal factors.
@@ -831,7 +830,9 @@ class MechanismFactors:
             costs = np.full_like(self.factors, -np.inf)
             np.log2(self.factors, out=costs, where=self.factors > 0)
             costs *= -self.selectivity
-        offset = self.selectivity * math.log2(self.probability / reference)
+        offset = self.selectivity * pointwise_mutual_information(
+            self.probability, reference
+        )
         return offset, costs
 
     def partitioned_probabilities(

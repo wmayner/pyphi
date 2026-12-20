@@ -1157,7 +1157,9 @@ def test_separable_search_keeps_the_winning_cause(
         assert 0 <= result.phi <= 10.0**-precision
         assert result.partition_margin is None
     else:
-        assert 3e-16 < result.phi < 4e-16
+        # Intact and cut products differ by 1 ULP at mantissa ≈ 1.5, so
+        # log2(p / q) = (2/3) * 2**-52 / ln(2) ≈ 2.136e-16.
+        assert 2e-16 < result.phi < 3e-16
         assert 6e-16 < result.partition_margin < 7e-16
 
 

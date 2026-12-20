@@ -12,6 +12,7 @@ from collections.abc import Iterable
 from contextlib import ContextDecorator
 from math import frexp
 from math import inf
+from math import log1p
 from math import log2
 from typing import Any
 
@@ -40,7 +41,7 @@ from pyphi.registry import Registry
 from pyphi.types import Repertoire
 from pyphi.types import State
 
-_LN_OF_2 = np.log(2)
+_LN_OF_2 = math.log(2.0)
 
 # The smallest positive normal float64. A quotient below it is subnormal or
 # zero and has lost some or all of its significant bits.
@@ -1629,11 +1630,19 @@ def _scalar_log2_ratio(p: float, q: float) -> float:
     """Return log₂(p / q) for nonzero floats, finite whenever both are
     positive and finite.
 
-    The quotient form is used while the quotient is a normal float; outside
-    that range the logarithm is assembled from the binary exponents (see
-    :func:`_log2_ratio_by_exponent`).
+    Where ``0.5 < p / q < 2.0`` (equivalently ``0.5·q < p < 2·q`` in exact
+    arithmetic), evaluates ``log1p((p - q) / q) / ln(2)``: Sterbenz's lemma
+    makes ``p - q`` exact and avoids the relative precision loss of
+    ``log2(p / q)`` near unity. Outside that band, uses ``log2(p / q)``
+    while the quotient is a normal float, and falls back to binary
+    exponents (see :func:`_log2_ratio_by_exponent`) when it overflows,
+    underflows, or is subnormal.
     """
+    if p == q and 0.0 < p < inf:
+        return 0.0
     ratio = p / q
+    if 0.5 < ratio < 2.0:
+        return log1p((p - q) / q) / _LN_OF_2
     if _SMALLEST_NORMAL <= ratio < inf:
         return log2(ratio)
     if p > 0.0 and q > 0.0 and p < inf and q < inf:
@@ -1653,17 +1662,29 @@ def pointwise_mutual_information_vector(p: ArrayLike, q: ArrayLike) -> np.ndarra
 
     Notes
     -----
-    Every pair of positive probabilities gives a finite value. Where the
-    quotient ``p / q`` is a normal float the value is ``log2(p / q)``; where
-    it overflows, underflows or is subnormal the logarithm is assembled from
-    the binary exponents of ``p`` and ``q``, so that an exactly zero
-    probability (set to ``0`` here) and a positive one too small for its
-    quotient to be represented are never confused.
+    Every pair of positive probabilities gives a finite value. Where
+    ``0.5 < p / q < 2.0`` and ``p != q``, evaluates
+    ``log1p((p - q) / q) / ln(2)`` so Sterbenz's lemma keeps ``p - q``
+    exact and preserves full relative accuracy near unity. Outside that
+    band, uses ``log2(p / q)`` when the quotient is a normal float, and
+    assembles the logarithm from the binary exponents of ``p`` and ``q``
+    where the quotient overflows, underflows, or is subnormal, so that an
+    exactly zero probability (set to ``0`` here) and a positive one too
+    small for its quotient to be represented are never confused.
     """
-    p = np.asarray(p)
-    q = np.asarray(q)
+    p = np.asarray(p, dtype=float)
+    q = np.asarray(q, dtype=float)
     with np.errstate(divide="ignore", invalid="ignore", over="ignore", under="ignore"):
-        pmi = np.log2(p / q)
+        ratio = p / q
+        pmi = np.log2(ratio)
+        near_one = (ratio > 0.5) & (ratio < 2.0) & (p != q)
+        if np.any(near_one):
+            if pmi.ndim == 0:
+                pmi = np.asarray(log1p(float(p - q) / float(q)) / _LN_OF_2, dtype=float)
+            else:
+                p_near = p if p.ndim == 0 else np.broadcast_to(p, ratio.shape)[near_one]
+                q_near = q if q.ndim == 0 else np.broadcast_to(q, ratio.shape)[near_one]
+                pmi[near_one] = np.log1p((p_near - q_near) / q_near) / _LN_OF_2
         # The logarithm of a normal positive quotient lies in [-1022, 1024).
         # Every entry inside ±1022 is therefore already final, which is the
         # case for all but extreme inputs and needs no further pass.

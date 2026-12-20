@@ -52,6 +52,7 @@ from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
 from pyphi.measures.distribution import generalized_intrinsic_difference
+from pyphi.measures.distribution import pointwise_mutual_information
 from pyphi.measures.distribution import pointwise_mutual_information_vector
 from pyphi.models import NullResultReason
 from pyphi.models import RepertoireIrreducibilityAnalysis
@@ -466,16 +467,12 @@ class _SparseSystemEvaluator:
                     arr = _kernels.subset_table(np.ldexp(raw, shift), kept)
                 if p0 > 0.0:
                     log_arr = np.log(arr)
+                    loss = pointwise_mutual_information_vector(float(arr[0]), arr)
                     if powers is not None:
                         log_arr += powers * _LN2
-                        loss = np.log2(p0 / arr) + (powers[0] - powers)
+                        loss = loss + (powers[0] - powers)
                     elif shift:
                         log_arr -= shift * _LN2
-                        loss = pointwise_mutual_information_vector(arr[0], arr)
-                    else:
-                        # Each probability lies in [tiny, 1], so every
-                        # ratio is normal and finite in either direction.
-                        loss = np.log2(p0 / arr)
                 else:
                     with np.errstate(divide="ignore"):
                         log_arr = np.log(arr)
@@ -2218,7 +2215,9 @@ def search_mechanism_mip(
         factors[target] = float(values.factors[target, 0])
         cut = math.prod(factors)
         if cut >= _SMALLEST_NORMAL:
-            loss = values.selectivity * math.log2(values.probability / cut)
+            loss = values.selectivity * pointwise_mutual_information(
+                values.probability, cut
+            )
             ratio = loss / weights[0]
             if ratio < best_ratio - tolerance:
                 best_blocks = [full]

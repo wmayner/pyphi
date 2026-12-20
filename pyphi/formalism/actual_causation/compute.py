@@ -16,7 +16,6 @@ from decimal import Decimal
 from itertools import batched
 from itertools import chain
 from math import inf
-from math import log2
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -167,7 +166,7 @@ def probability_distance(
         if scaled:
             dist = _probability.log_ratio(p, q, weighted=weighted)
         else:
-            dist = log2(p) - log2(q)
+            dist = pointwise_mutual_information(float(p), float(q))
             if weighted:
                 dist *= float(p)
     elif scaled:
