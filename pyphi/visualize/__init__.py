@@ -40,7 +40,9 @@ if TYPE_CHECKING:
     from .dynamics import plot_dynamics
     from .render.summary import plot_complexes
     from .render.summary import plot_diff
+    from .render.summary import plot_differentiation
     from .render.summary import plot_matching
+    from .render.summary import plot_perception
     from .render.workflows import plot_coverage
     from .render.workflows import plot_edge_probability
     from .render.workflows import plot_landscape
@@ -73,7 +75,9 @@ _LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
     "plot_trajectory": ("pyphi.visualize.render.workflows", "plot_trajectory"),
     "plot_complexes": ("pyphi.visualize.render.summary", "plot_complexes"),
     "plot_diff": ("pyphi.visualize.render.summary", "plot_diff"),
+    "plot_differentiation": ("pyphi.visualize.render.summary", "plot_differentiation"),
     "plot_matching": ("pyphi.visualize.render.summary", "plot_matching"),
+    "plot_perception": ("pyphi.visualize.render.summary", "plot_perception"),
 }
 
 __all__ = [
@@ -86,6 +90,7 @@ __all__ = [
     "plot_complexes",
     "plot_coverage",
     "plot_diff",
+    "plot_differentiation",
     "plot_distribution",
     "plot_dynamics",
     "plot_edge_probability",
@@ -93,6 +98,7 @@ __all__ = [
     "plot_landscape",
     "plot_matching",
     "plot_optimization",
+    "plot_perception",
     "plot_phi_posterior",
     "plot_repertoires",
     "plot_sweep",

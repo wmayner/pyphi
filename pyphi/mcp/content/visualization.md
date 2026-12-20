@@ -98,7 +98,8 @@ backed by a Theme-aware Plotly renderer in `pyphi.visualize`:
 - `TrajectoryAnalysis.plot()` / `plot_trajectory(trajectory)` — analyzed quantity over time aligned with a unit-by-time state raster.
 - `ComplexesResult.plot()` / `plot_complexes(result)` — accepted complexes alongside excluded candidates and certified-ceiling gated bounds.
 - `ResultDiff.plot()` / `plot_diff(diff)` — diverging bar chart of element-level numeric changes (`b − a`).
-- `MatchingResult.plot()` / `plot_matching(result)` — per-trial world vs. noise differentiation and optional window-length gap curve.
+- `MatchingResult.plot()` / `ExactMatchingResult.plot()` / `plot_matching(result)` — per-trial or expected world vs. noise differentiation and optional window-length gap curve.
+- `Perception.plot()` / `plot_perception(perception)` and `Differentiation.plot()` / `plot_differentiation(diff)` — per-distinction triggered perception vs. raw φ_d, and per-stimulus richness vs. pooled D_p and D.
 
 Backend dependencies are loaded lazily per renderer: pure projection helpers
 (`project_ces`, `Theme`, `HypergraphGeometry`, `state_by_state`) require no

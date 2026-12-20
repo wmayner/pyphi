@@ -998,6 +998,73 @@ class OptimizationResultSchema(msgspec.Struct, frozen=True, tag="optimization_re
     provenance: ProvenanceSchema | None = None
 
 
+class TriggeringCoefficientSchema(
+    msgspec.Struct, frozen=True, tag="triggering_coefficient"
+):
+    value: NumberSchema
+    connectedness: NumberSchema
+    p: NumberSchema
+    q: NumberSchema
+
+
+class TriggeredTPMSchema(
+    msgspec.Struct, frozen=True, tag="triggered_tpm", omit_defaults=True
+):
+    array: bytes
+    sensory_indices: tuple[int, ...]
+    system_indices: tuple[int, ...]
+    node_labels: NodeLabelsField = None
+
+
+class PerceptionSchema(msgspec.Struct, frozen=True, tag="perception"):
+    ces: CESSchema | NullCESSchema
+    triggered_tpm: TriggeredTPMSchema
+    stimulus: tuple[int, ...]
+
+
+class DifferentiationSchema(msgspec.Struct, frozen=True, tag="differentiation"):
+    perceptions: tuple[PerceptionSchema, ...]
+
+
+class MatchingResultSchema(
+    msgspec.Struct, frozen=True, tag="matching_result", omit_defaults=True
+):
+    value: NumberSchema
+    seed: int
+    n_trials: int
+    k: int
+    world_differentiation: tuple[NumberSchema, ...]
+    noise_differentiation: tuple[NumberSchema, ...]
+    window_length: int | None = None
+    gap_by_length: tuple[tuple[int, NumberSchema], ...] | None = None
+    config: dict[str, Any] | None = None
+    provenance: ProvenanceSchema | None = None
+
+
+class ExactMatchingResultSchema(
+    msgspec.Struct, frozen=True, tag="exact_matching_result", omit_defaults=True
+):
+    value: NumberSchema
+    k: int
+    world_differentiation: NumberSchema
+    noise_differentiation: NumberSchema
+    window_length: int | None = None
+    gap_by_length: tuple[tuple[int, NumberSchema], ...] | None = None
+    config: dict[str, Any] | None = None
+    provenance: ProvenanceSchema | None = None
+
+
+class PerceptualSystemSchema(msgspec.Struct, frozen=True, tag="perceptual_system"):
+    substrate: SubstrateSchema
+    system_indices: tuple[int, ...]
+    sensory_indices: tuple[int, ...]
+
+
+class MatchingAnalysisSchema(msgspec.Struct, frozen=True, tag="matching_analysis"):
+    perceptions: tuple[tuple[tuple[int, ...], PerceptionSchema], ...]
+    world_distribution: tuple[tuple[tuple[int, ...], NumberSchema], ...]
+
+
 class SequenceSchema(msgspec.Struct, frozen=True, tag="sequence"):
     """A tuple or list of results, including scalar or missing values."""
 
@@ -1067,6 +1134,14 @@ Schema = (
     | LandscapeSectionSchema
     | PerturbationSchema
     | OptimizationResultSchema
+    | TriggeringCoefficientSchema
+    | TriggeredTPMSchema
+    | PerceptionSchema
+    | DifferentiationSchema
+    | MatchingResultSchema
+    | ExactMatchingResultSchema
+    | PerceptualSystemSchema
+    | MatchingAnalysisSchema
     | CampaignMissingSchema
     | CampaignScalarSchema
     | CampaignBytesSchema

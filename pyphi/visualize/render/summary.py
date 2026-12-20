@@ -339,7 +339,7 @@ def plot_diff(
 
 
 # ---------------------------------------------------------------------------
-# MatchingResult
+# MatchingResult / ExactMatchingResult / Perception / Differentiation
 # ---------------------------------------------------------------------------
 
 
@@ -349,16 +349,20 @@ def plot_matching(
     theme: Theme = DEFAULT_THEME,
     fig: go.Figure | None = None,
 ) -> go.Figure:
-    """Plot a :class:`~pyphi.matching.matching.MatchingResult`.
+    """Plot a :class:`~pyphi.matching.MatchingResult` or
+    :class:`~pyphi.matching.ExactMatchingResult`.
 
-    Displays per-trial world vs. noise perceptual differentiation alongside
-    the paired difference distribution, and adds a gap-by-window-length curve
-    when ``result.gap_by_length`` is present.
+    For a sampled :class:`MatchingResult`, displays per-trial world vs. noise
+    perceptual differentiation; for an :class:`ExactMatchingResult`, displays
+    expected world vs. noise perceptual differentiation as a bar comparison.
+    When ``result.gap_by_length`` is present, adds a companion subplot of the
+    matching gap across window lengths with the winning length highlighted.
 
     Parameters
     ----------
-    result : MatchingResult
-        Result from :func:`pyphi.matching.matching`.
+    result : MatchingResult or ExactMatchingResult
+        Result from :meth:`MatchingAnalysis.matching` or
+        :meth:`MatchingAnalysis.exact_matching`.
     theme : Theme, optional
         Visual theme.
     fig : plotly.graph_objects.Figure, optional
@@ -371,46 +375,70 @@ def plot_matching(
         The figure.
     """
     go = require_plotly()
+    is_sampled = hasattr(result, "n_trials") and isinstance(
+        result.world_differentiation, tuple
+    )
     has_lengths = bool(result.gap_by_length)
     figure: Any
     if has_lengths:
         subplots = require_plotly_subplots()
+        left_title = (
+            "Per-trial differentiation"
+            if is_sampled
+            else "Expected perceptual differentiation"
+        )
         figure = subplots.make_subplots(
             rows=1,
             cols=2,
-            subplot_titles=(
-                "Per-trial differentiation",
-                "Matching gap by window length",
-            ),
+            subplot_titles=(left_title, "Matching gap by window length"),
             horizontal_spacing=0.12,
         )
     else:
         figure = go.Figure() if fig is None else fig
 
-    trials = list(range(len(result.world_differentiation)))
     col_kw: dict[str, Any] = {"row": 1, "col": 1} if has_lengths else {}
-    figure.add_trace(
-        go.Scatter(
-            x=trials,
-            y=list(result.world_differentiation),
-            mode="lines+markers",
-            name="world",
-            line={"color": theme.effect_color, "width": theme.edge_width},
-            marker={"size": 6, "color": theme.effect_color},
-        ),
-        **col_kw,
-    )
-    figure.add_trace(
-        go.Scatter(
-            x=trials,
-            y=list(result.noise_differentiation),
-            mode="lines+markers",
-            name="noise",
-            line={"color": theme.cause_color, "width": theme.edge_width, "dash": "dash"},
-            marker={"size": 6, "color": theme.cause_color},
-        ),
-        **col_kw,
-    )
+    if is_sampled:
+        trials = list(range(len(result.world_differentiation)))
+        figure.add_trace(
+            go.Scatter(
+                x=trials,
+                y=list(result.world_differentiation),
+                mode="lines+markers",
+                name="world",
+                line={"color": theme.effect_color, "width": theme.edge_width},
+                marker={"size": 6, "color": theme.effect_color},
+            ),
+            **col_kw,
+        )
+        figure.add_trace(
+            go.Scatter(
+                x=trials,
+                y=list(result.noise_differentiation),
+                mode="lines+markers",
+                name="noise",
+                line={
+                    "color": theme.cause_color,
+                    "width": theme.edge_width,
+                    "dash": "dash",
+                },
+                marker={"size": 6, "color": theme.cause_color},
+            ),
+            **col_kw,
+        )
+    else:
+        world_scalar: Any = result.world_differentiation
+        noise_scalar: Any = result.noise_differentiation
+        figure.add_trace(
+            go.Bar(
+                x=["world", "noise"],
+                y=[float(world_scalar), float(noise_scalar)],
+                marker={"color": [theme.effect_color, theme.cause_color]},
+                hovertemplate="%{x}<br>E[D_p] = %{y:.4g}<extra></extra>",
+                showlegend=False,
+            ),
+            **col_kw,
+        )
+
     if has_lengths:
         lengths = sorted(result.gap_by_length)
         gaps = [result.gap_by_length[k] for k in lengths]
@@ -443,19 +471,214 @@ def plot_matching(
                 row=1,
                 col=2,
             )
-        figure.update_xaxes(title_text="trial", row=1, col=1)
-        figure.update_yaxes(title_text="differentiation", row=1, col=1)
+        figure.update_xaxes(
+            title_text="trial" if is_sampled else "distribution", row=1, col=1
+        )
+        figure.update_yaxes(
+            title_text="differentiation" if is_sampled else "E[D_p]", row=1, col=1
+        )
         figure.update_xaxes(title_text="window length", dtick=1, row=1, col=2)
         figure.update_yaxes(title_text="world − noise", row=1, col=2)
     else:
-        figure.update_xaxes(title_text="trial")
-        figure.update_yaxes(title_text="differentiation")
+        figure.update_xaxes(title_text="trial" if is_sampled else "distribution")
+        figure.update_yaxes(title_text="differentiation" if is_sampled else "E[D_p]")
 
-    se = result.standard_error
-    se_str = f" ± {se:.3g}" if np.isfinite(se) else ""
+    if is_sampled:
+        se = result.standard_error
+        se_str = f" ± {se:.3g}" if np.isfinite(se) else ""
+        title = (
+            f"Matching = {float(result.value):.4g}{se_str} ({result.n_trials} trials)"
+        )
+    else:
+        title = f"Exact matching = {float(result.value):.4g} (k = {result.k})"
+    _apply_base_layout(figure, theme, title=title)
+    return figure
+
+
+def plot_perception(
+    perception: Any,
+    *,
+    theme: Theme = DEFAULT_THEME,
+    fig: go.Figure | None = None,
+) -> go.Figure:
+    """Plot per-distinction φ_d and triggered perception for a
+    :class:`~pyphi.matching.Perception`.
+
+    Draws horizontal bars comparing each distinction's raw φ_d against its
+    stimulus-triggered perception value ``t(x, m) · φ_d``, colored by the
+    triggering coefficient ``t(x, m)`` in ``[0, 1]``.
+
+    Parameters
+    ----------
+    perception : Perception
+        A single-stimulus perception view.
+    theme : Theme, optional
+        Visual theme.
+    fig : plotly.graph_objects.Figure, optional
+        Existing Plotly figure to draw into.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        The figure.
+    """
+    go = require_plotly()
+    figure = go.Figure() if fig is None else fig
+    df = perception.to_pandas()
+    if not len(df):
+        _empty_annotation(figure, "No distinctions in triggered structure", theme)
+        _apply_base_layout(
+            figure, theme, title=f"Perception for stimulus {perception.stimulus}"
+        )
+        return figure
+
+    labels = [
+        f"{mech} = {state}"
+        for mech, state in zip(df["mechanism"], df["mechanism_state"], strict=True)
+    ]
+    phis = df["phi"].to_numpy(dtype=float)
+    percs = df["distinction_perception"].to_numpy(dtype=float)
+    ts = df["triggering"].to_numpy(dtype=float)
+    order = np.argsort(percs, kind="stable")
+
+    ord_labels = [labels[int(i)] for i in order]
+    ord_phis = phis[order]
+    ord_percs = percs[order]
+    ord_ts = ts[order]
+    hover = [
+        (
+            f"<b>{ord_labels[k]}</b><br>φ_d = {ord_phis[k]:.4g}"
+            f"<br>t(x, m) = {ord_ts[k]:.4g}"
+            f"<br>p(x, d) = {ord_percs[k]:.4g}"
+        )
+        for k in range(len(order))
+    ]
+
+    figure.add_trace(
+        go.Bar(
+            y=ord_labels,
+            x=ord_phis,
+            orientation="h",
+            name="φ_d",
+            marker={"color": "rgba(176, 176, 176, 0.45)"},
+            hovertext=hover,
+            hoverinfo="text",
+        )
+    )
+    figure.add_trace(
+        go.Bar(
+            y=ord_labels,
+            x=ord_percs,
+            orientation="h",
+            name="t(x, m) · φ_d",
+            marker={
+                "color": ord_ts,
+                "cmin": 0.0,
+                "cmax": 1.0,
+                "colorscale": theme.colorscale,
+                "colorbar": {"title": "t(x, m)"},
+            },
+            hovertext=hover,
+            hoverinfo="text",
+        )
+    )
+    figure.update_layout(barmode="overlay")
+    figure.update_xaxes(title_text="φ_d / distinction perception")
+    richness_str = (
+        f", P = {float(perception.richness):.4g}"
+        if hasattr(perception.ces, "relations")
+        else ""
+    )
     _apply_base_layout(
         figure,
         theme,
-        title=f"Matching = {float(result.value):.4g}{se_str} ({result.n_trials} trials)",
+        title=f"Perception for stimulus {perception.stimulus}{richness_str}",
+    )
+    return figure
+
+
+def plot_differentiation(
+    differentiation: Any,
+    *,
+    theme: Theme = DEFAULT_THEME,
+    fig: go.Figure | None = None,
+) -> go.Figure:
+    """Plot per-structure perceptual richness and pooled differentiation for a
+    :class:`~pyphi.matching.Differentiation`.
+
+    Parameters
+    ----------
+    differentiation : Differentiation
+        A pooled differentiation view over stimulus perceptions.
+    theme : Theme, optional
+        Visual theme.
+    fig : plotly.graph_objects.Figure, optional
+        Existing Plotly figure to draw into.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        The figure.
+    """
+    go = require_plotly()
+    figure = go.Figure() if fig is None else fig
+    df = differentiation.to_pandas(by="structure")
+    if not len(df):
+        _empty_annotation(figure, "No perceptual structures", theme)
+        _apply_base_layout(figure, theme, title="Differentiation (empty)")
+        return figure
+
+    labels = [
+        f"stimulus {stim}" if stim is not None else f"structure {idx}"
+        for idx, stim in zip(df["index"], df["stimulus"], strict=True)
+    ]
+    richness = df["richness"].to_numpy(dtype=float)
+    figure.add_trace(
+        go.Bar(
+            x=labels,
+            y=richness,
+            name="richness P_i",
+            marker={"color": theme.effect_color},
+            hovertemplate="%{x}<br>P = %{y:.4g}<extra></extra>",
+        )
+    )
+
+    if differentiation._shared is not None:
+        d_val = differentiation.analytical_differentiation
+        lo, hi = differentiation.perceptual_differentiation_bounds
+        dp_val = 0.5 * (lo + hi)
+        dp_label = (
+            f"D_p = {lo:.4g}"
+            if math.isclose(lo, hi, rel_tol=1e-9, abs_tol=1e-12)
+            else f"D_p ∈ [{lo:.4g}, {hi:.4g}]"
+        )
+    else:
+        d_val = differentiation.differentiation
+        dp_val = differentiation.perceptual_differentiation
+        dp_label = f"D_p = {dp_val:.4g}"
+
+    if math.isfinite(dp_val):
+        figure.add_hline(
+            y=dp_val,
+            line_dash="solid",
+            line_color=theme.cause_color,
+            annotation_text=dp_label,
+            annotation_position="top left",
+        )
+    if math.isfinite(d_val):
+        figure.add_hline(
+            y=d_val,
+            line_dash="dot",
+            line_color="#2f6fdb",
+            annotation_text=f"D = {d_val:.4g}",
+            annotation_position="top right",
+        )
+
+    figure.update_xaxes(title_text="triggered structure")
+    figure.update_yaxes(title_text="perceptual richness / differentiation")
+    _apply_base_layout(
+        figure,
+        theme,
+        title=f"Differentiation ({len(df)} structures, {dp_label})",
     )
     return figure
