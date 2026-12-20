@@ -405,8 +405,13 @@ def test_system_stride_weight_uses_the_number_of_evaluated_partitions():
     from pyphi.cost import SYSTEM_PARTITION_UNITS
     from pyphi.cost import system_partition_stride_units
 
-    estimate = estimate_analysis(_dense3(), compute="sia")
-    assert estimate.system_partition_units == 22 * SYSTEM_PARTITION_UNITS
+    # Enumerated schemes (e.g. non-tabulated DIRECTED_BIPARTITION) bill
+    # SYSTEM_PARTITION_UNITS per evaluated partition and sum across strides.
+    with pyphi.config.override(system_partition_scheme="DIRECTED_BIPARTITION"):
+        estimate = estimate_analysis(_dense3(), compute="sia")
+        assert estimate.system_solver == "enumerated"
+        assert estimate.system_partitions == 6
+        assert estimate.system_partition_units == 6 * SYSTEM_PARTITION_UNITS
     assert SYSTEM_PARTITION_UNITS > 1
     units = [system_partition_stride_units(22, (i, 3)) for i in range(3)]
     assert units == [
@@ -414,7 +419,7 @@ def test_system_stride_weight_uses_the_number_of_evaluated_partitions():
         7 * SYSTEM_PARTITION_UNITS,
         7 * SYSTEM_PARTITION_UNITS,
     ]
-    assert sum(units) == estimate.system_partition_units
+    assert sum(units) == 22 * SYSTEM_PARTITION_UNITS
     assert system_partition_stride_units(2, (2, 3)) == 0
 
 
@@ -679,3 +684,99 @@ def test_high_treewidth_grid_exceeds_the_factored_search_limit():
     )
     assert est_grid_dists.walk_capped is False
     assert est_grid_dists.mechanisms == comb(225, 1) + comb(225, 2)
+
+
+def test_tabulated_to_dp_monotonic_without_cliff():
+    """SIA units and estimated seconds grow monotonically across n=4..12."""
+    from test.golden.perf_fixtures import noisy_ring
+
+    units = []
+    seconds = []
+    for n in (4, 6, 8, 9, 10, 12):
+        est = estimate_analysis(noisy_ring(n, seed=0), compute="sia")
+        expected_solver = "tabulated" if n <= 8 else "dp"
+        assert est.system_solver == expected_solver
+        assert est.system_partition_units is not None
+        units.append(est.system_partition_units)
+        seconds.append(est.estimated_seconds)
+    assert units == sorted(units)
+    assert seconds == sorted(seconds)
+    assert units[0] < units[2] < units[3] < units[-1]
+
+
+def test_iit3_sia_prices_per_cut_ces():
+    """Under IIT 3.0, system_solver='iit3' prices one CES per cut rather than 17/cut."""
+    from pyphi.cost import SYSTEM_PARTITION_UNITS
+
+    with IIT_3_CONFIG:
+        est_sia = estimate_analysis(_dense3(), compute="sia")
+        est_full = estimate_analysis(_dense3(), compute="full")
+    assert est_sia.system_solver == "iit3"
+    assert est_full.system_solver == "iit3"
+    assert "IIT 3.0" in str(est_sia)
+    assert (
+        est_sia.system_partition_units
+        > est_sia.system_partitions * SYSTEM_PARTITION_UNITS
+    )
+    assert est_full.system_partition_units == (
+        est_full.system_partitions * est_full.distinction_units
+    )
+
+
+def test_pair_work_units_ssot_and_upper_bound_monotonicity():
+    """mechanism_workloads matches estimate.distinction_units; UPPER_BOUND <= EXACT."""
+    from pyphi.cost import mechanism_workloads
+
+    for sub in (
+        examples.iit4_2023_fig6a_substrate(),
+        examples.iit4_2023_fig6d_substrate(),
+    ):
+        est = estimate_analysis(sub, compute="ces")
+        wl = mechanism_workloads(sub)
+        assert sum(w.units for w in wl.values()) == est.distinction_units
+
+    for n in (5, 6, 7, 8):
+        dense = pyphi.Substrate(np.full((2**n, n), 0.5), cm=np.ones((n, n), dtype=int))
+        est_exact = estimate_analysis(dense, compute="full")
+        with pyphi.config.override(mip_search="UPPER_BOUND"):
+            est_ub = estimate_analysis(dense, compute="full")
+        assert est_exact.mechanism_solver == "fast"
+        assert est_ub.mechanism_solver == "upper_bound"
+        assert est_ub.distinction_units <= est_exact.distinction_units
+
+
+def test_modular_sparse_unscoped_is_exact():
+    """Disconnected modular substrates count unscoped purviews exactly past 2^n > limit."""
+    # 6 isolated reciprocal pairs (12 units, 2^12 * 2^12 > 1e6).
+    sub12 = pyphi.Substrate.from_factors(
+        [np.full((2, 2), 0.5) for _ in range(12)],
+        [(k ^ 1,) for k in range(12)],
+    )
+    est = estimate_analysis(sub12, compute="distinctions", congruent=False)
+    assert est.walk_capped is False
+    assert est.capped is False
+    assert est.purview_evaluations == 24
+    assert est.mechanism_partition_sweeps == 24
+
+
+def test_estimate_analysis_grains_delegates_to_estimate_search():
+    """estimate_analysis(..., grains=...) mirrors analyze(..., grains=...)."""
+    from pyphi.macro.estimate import SearchEstimate
+    from pyphi.macro.estimate import estimate_search
+    from pyphi.macro.search import SearchBounds
+
+    sub = examples.basic_substrate()
+    bounds = SearchBounds(max_depth=0)
+    est = estimate_analysis(sub, (1, 0, 0), grains=bounds)
+    assert isinstance(est, SearchEstimate)
+    assert est == estimate_search(sub, bounds=bounds)
+    assert estimate_analysis(sub, grains=True) == estimate_search(sub)
+
+    with pytest.raises(ValueError, match="grains cannot be combined with subset"):
+        estimate_analysis(sub, subset=(0, 1), grains=True)
+    with pytest.raises(ValueError, match="grains cannot be combined with compute"):
+        estimate_analysis(sub, compute="sia", grains=True)
+    with pytest.raises(ValueError, match="grains cannot be combined with scope"):
+        estimate_analysis(sub, scope=pyphi.CESScope.up_to_order(1), grains=True)
+    with pytest.raises(ValueError, match="SearchBounds"):
+        estimate_analysis(sub, grains="bad")

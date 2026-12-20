@@ -89,6 +89,7 @@ from .registry import limit_from_environment
 _SIA_PARTITION_LIMIT = 510_313
 _SIA_DP_UNIT_LIMIT = 1_500_000
 _CES_SWEEP_LIMIT = 100_000_000
+_CES_UPPER_BOUND_UNIT_LIMIT = 25_000_000
 _SPECIFIED_STATE_LIMIT = 524_288
 _GUARD_COUNT_BUDGET = 3_000_000
 
@@ -852,14 +853,24 @@ def _refuse_if_large(estimate: Any, compute: str, n_nodes: int) -> None:
             _SIA_PARTITION_LIMIT,
             False,
         )
-    axes = (
-        sia_axis,
-        (
+    mech_solver = getattr(estimate, "mechanism_solver", None)
+    if mech_solver == "upper_bound":
+        ces_axis = (
+            "upper-bound distinction work units",
+            estimate.distinction_units,
+            _CES_UPPER_BOUND_UNIT_LIMIT,
+            False,
+        )
+    else:
+        ces_axis = (
             "mechanism-partition sweeps",
             estimate.mechanism_partition_sweeps,
             _CES_SWEEP_LIMIT,
             False,
-        ),
+        )
+    axes = (
+        sia_axis,
+        ces_axis,
         (
             "specified-state evaluations",
             estimate.specified_state_evaluations,
@@ -1239,6 +1250,7 @@ def estimate_cost(
         # The tool's own spelling of the full analysis, as its argument takes it.
         "estimate": {**asdict(estimate), "compute": estimate.compute or "full"},
         "estimated_cpu_seconds": (None if units is None else runtime_seconds(units)),
+        "total_estimated_cpu_seconds": estimate.estimated_seconds,
         "estimated_cpu_seconds_covers": (
             "the distinction axis only (mechanisms, purviews, mechanism "
             "partitions); the system-partition axis is not calibrated to "

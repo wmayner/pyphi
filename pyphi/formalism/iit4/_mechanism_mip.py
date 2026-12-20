@@ -50,9 +50,9 @@ from pyphi import resolve_ties
 from pyphi._progress import tqdm
 from pyphi.cache.policy import _FunctoolsCacheAdapter
 from pyphi.cache.registry import register as _register_cache
+from pyphi.combinatorics import joint_partition_count as _joint_partitions
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
-from pyphi.cost import _joint_partitions
 from pyphi.direction import Direction
 from pyphi.formalism.queries import evaluate_partition
 from pyphi.measures.distribution import generalized_intrinsic_difference
@@ -142,6 +142,71 @@ def _configuration_is_reproduced(mechanism_measure: Any) -> bool:
         and iit.distinction_phi_normalization == "NUM_CONNECTIONS_CUT"
         and set(_strategy()) <= _SUPPORTED_STRATEGIES
     )
+
+
+def config_uses_fast_mechanism_kernel() -> bool:
+    """Whether the active IIT configuration routes mechanism MIPs to fast kernels.
+
+    Shared by :mod:`pyphi.cost` and :mod:`pyphi.campaign.shards` so workload
+    estimation mirrors the solver dispatch without constructing a ``System``.
+    """
+    from pyphi.measures.distribution import composite_measures
+    from pyphi.measures.distribution import state_aware_measures
+
+    iit = config.formalism.iit
+    if not (iit.version.startswith("IIT_4_0") and _kernels.enabled()):
+        return False
+    name = iit.mechanism_phi_measure
+    measure = composite_measures.get(name) or state_aware_measures.get(name)
+    partition_measure = getattr(measure, "partition_measure", None)
+    return _configuration_is_reproduced(partition_measure or measure)
+
+
+def config_mechanism_solver(
+    n_mechanism: int,
+    n_purview: int,
+    direction: Direction | None = None,
+    *,
+    fast_kernel_enabled: bool | None = None,
+) -> str:
+    """Classify the mechanism-MIP solver used for one ``(mechanism, purview)`` size.
+
+    Returns one of ``"upper_bound"``, ``"few_targets"``, ``"separable"``,
+    ``"tabulated"``, or ``"enumerated"``.
+    """
+    if fast_kernel_enabled is None:
+        fast_kernel_enabled = config_uses_fast_mechanism_kernel()
+    if not fast_kernel_enabled:
+        return "enumerated"
+    raw = _joint_partitions(n_mechanism, n_purview)
+    if raw <= SEARCH_ABOVE_PARTITIONS:
+        return "tabulated"
+    iit = config.formalism.iit
+    strategy = _strategy()
+    normalized_first = bool(strategy) and strategy[0] == "NORMALIZED_PHI"
+    if normalized_first:
+        if (
+            iit.mip_search == "UPPER_BOUND"
+            and max(n_mechanism, n_purview) <= _upper_bound_mip.MAX_MECHANISM_UNITS
+        ):
+            return "upper_bound"
+        # When direction is unspecified, take the conservative (more expensive)
+        # orientation so direction-free callers never under-price.
+        if direction is None:
+            sources, targets = max(n_mechanism, n_purview), min(n_mechanism, n_purview)
+        elif direction == Direction.EFFECT:
+            sources, targets = n_mechanism, n_purview
+        else:
+            sources, targets = n_purview, n_mechanism
+        check_dir = Direction.EFFECT if direction is None else direction
+        if _few_targets_mip.supports(check_dir, sources, targets):
+            return "few_targets"
+        if (
+            sources <= _separable_mip.MAX_SOURCES
+            and targets <= _separable_mip.MAX_TARGETS
+        ):
+            return "separable"
+    return "tabulated" if raw <= MAX_TABULATED_PARTITIONS else "enumerated"
 
 
 def _is_ascending_within(units: Sequence[int], system: Any) -> bool:

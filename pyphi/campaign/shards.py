@@ -10,7 +10,8 @@ budget requires:
    pair exceeding the budget.
 
 For system irreducibility analyses (SIA), planning is solver-aware: whenever
-the active configuration dispatches to the exact Dinkelbach-DP solver, the
+the active configuration dispatches to the vectorized tabulated kernel
+(``n <= 8``), the exact Dinkelbach-DP solver (``n >= 9``), the
 ``UPPER_BOUND`` local/factored solver, or a pin-less formalism (IIT 3.0), a
 single ``mode="whole"`` SIA task runs ``system.sia()`` directly rather than
 enumerating system partitions. Only explicit enumerated sweeps split into
@@ -32,10 +33,10 @@ from pyphi.campaign.models import PurviewRangeShardSpec
 from pyphi.campaign.models import ShardSpec
 from pyphi.campaign.models import SIAShardSpec
 from pyphi.conf import config
-from pyphi.cost import PURVIEW_EVALUATION_UNITS
 from pyphi.cost import MechanismWorkload
 from pyphi.cost import estimate_analysis
 from pyphi.cost import mechanism_workloads
+from pyphi.cost import pair_work_units
 from pyphi.cost import partition_sweep_count
 from pyphi.cost import round_memory_bytes
 from pyphi.cost import shard_memory_bytes
@@ -189,10 +190,13 @@ def plan_ces_shards(
     budget requires. Deterministic for fixed inputs; every spec carries its
     estimated work units and its rounded memory request.
     """
+    from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel
+
     if workloads is None:
         workloads = mechanism_workloads(
             system.substrate, subset=system.node_indices, scope=scope, limit=limit
         )
+    fast_mech = config_uses_fast_mechanism_kernel()
     alphabet = system.substrate.factored_tpm.alphabet_sizes
     whole: list[MechanismsShardSpec] = []
     specs: list[CESShardSpec] = []
@@ -218,8 +222,12 @@ def plan_ces_shards(
             triples = [
                 (
                     p,
-                    PURVIEW_EVALUATION_UNITS
-                    + partition_sweep_count(len(mechanism), len(p)),
+                    pair_work_units(
+                        len(mechanism),
+                        len(p),
+                        direction,
+                        fast_kernel_enabled=fast_mech,
+                    ),
                     _memory_class(
                         math.prod(int(alphabet[u]) for u in p), memory_floor_bytes
                     ),
@@ -278,12 +286,12 @@ def plan_sia_shards(
 ) -> list[SIAShardSpec]:
     """Plan system irreducibility tasks for one system.
 
-    Solver-aware: when the active configuration uses the exact DP solver,
-    ``UPPER_BOUND`` local/factored search, or a pin-less formalism (IIT 3.0),
-    or when an enumerated sweep fits inside one job, returns a single
-    ``mode="whole"`` task that executes :meth:`System.sia` directly (preserving
-    all fast solvers). Only multi-shard enumerated sweeps emit interleaved
-    ``mode="stride"`` tasks.
+    Solver-aware: when the active configuration uses the vectorized tabulated
+    kernel, the exact DP solver, ``UPPER_BOUND`` local/factored search, or a
+    pin-less formalism (IIT 3.0), or when an enumerated sweep fits inside one
+    job, returns a single ``mode="whole"`` task that executes
+    :meth:`System.sia` directly (preserving all fast solvers). Only
+    multi-shard enumerated sweeps emit interleaved ``mode="stride"`` tasks.
     """
     from pyphi.formalism.base import FORMALISM_REGISTRY
 
@@ -301,13 +309,15 @@ def plan_sia_shards(
     est_units = float(est.system_partition_units or 0)
 
     # Use a single whole-SIA task whenever fast non-enumerative solvers apply
-    # (DP, UPPER_BOUND), under IIT 3.0, or when the enumerated sweep fits in 1 job.
+    # (tabulated, DP, UPPER_BOUND), under IIT 3.0, or when the enumerated
+    # sweep fits in 1 job.
     whole_spec = SIAShardSpec(
         mode="whole", stride=None, units=est_units, memory_bytes=memory
     )
     if not force_strides and (
         not has_pins
-        or est.system_solver in ("dp", "upper_bound", "upper_bound_factored")
+        or est.system_solver
+        in ("tabulated", "dp", "upper_bound", "upper_bound_factored")
         or not math.isfinite(units_per_job)
         or est_units <= units_per_job
     ):

@@ -17,8 +17,8 @@ from numpy.typing import NDArray
 
 from pyphi import combinatorics
 from pyphi import numerics
+from pyphi.combinatorics import joint_partition_count as _joint_partitions
 from pyphi.core import repertoire_algebra as ra
-from pyphi.cost import _joint_partitions
 from pyphi.direction import Direction
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.models.partitions import JointPartition

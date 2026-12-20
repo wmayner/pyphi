@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import functools
 import itertools
 import math
 import operator
@@ -995,3 +996,61 @@ def set_partitions(
     if nontrivial:
         return itertools.islice(partitions, 1, None)
     return partitions
+
+
+@functools.cache
+def stirling_second_row(n: int) -> tuple[int, ...]:
+    """Row ``n`` of Stirling numbers of the second kind ``S(n, 0..n)``."""
+    row = [0] * (n + 1)
+    row[0] = 1
+    for i in range(1, n + 1):
+        for k in range(i, 0, -1):
+            row[k] = k * row[k] + row[k - 1]
+        row[0] = 0
+    return tuple(row)
+
+
+def stirling_second(n: int, k: int) -> int:
+    """Number of partitions of ``n`` labeled elements into ``k`` nonempty blocks."""
+    if k < 0 or k > n:
+        return 0
+    return stirling_second_row(n)[k]
+
+
+def bell_number(n: int) -> int:
+    """Number of set partitions of ``n`` labeled elements (``B_n``)."""
+    if n < 0:
+        return 0
+    return sum(stirling_second_row(n))
+
+
+@functools.cache
+def joint_partition_count(m: int, p: int) -> int:
+    """Count disintegrating joint partitions of ``m`` mechanism and ``p`` purview units.
+
+    Matches :func:`pyphi.partition.all_joint_partitions` in closed form without
+    enumerating partitions.
+    """
+    if not m or not p:
+        return 0
+    return sum(
+        stirling_second(m + 1, b + 1) * stirling_second(p + 1, b + 1) * math.factorial(b)
+        for b in range(min(m, p) + 1)
+    ) - (2**p - 1)
+
+
+def joint_bipartition_count(m: int, p: int) -> int:
+    """Number of joint bipartitions of ``m`` mechanism and ``p`` purview units."""
+    return 2 ** (m + p - 1) - 1 if m and p else 0
+
+
+def wedge_tripartition_count(m: int, p: int) -> int:
+    """Number of wedge tripartitions of ``m`` mechanism and ``p`` purview units."""
+    return (2 ** (m - 1) - 1) * (3**p - 1) + 1 if m and p else 0
+
+
+def directed_set_partition_count(n: int, *, include_total: bool = False) -> int:
+    """Number of directed set partitions of ``n`` units (closed form)."""
+    return int(n == 1 or include_total) + sum(
+        stirling_second(n, k) * (3**k - 2 ** (k + 1) + 2) for k in range(2, n + 1)
+    )

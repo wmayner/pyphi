@@ -1169,3 +1169,26 @@ def test_guard_admits_upper_bound_factored_and_scoped_past_63u():
 
     partial = srv.analyze(handle, [1, 0, 0], scope={"cause_purviews": {"max_order": 1}})
     assert partial["summary"]["certified_lower_bound"] is False
+
+
+def test_guard_upper_bound_distinction_axis_and_total_seconds(basic_handle):
+    """UPPER_BOUND admits dense 7u CES (refused under EXACT), refuses dense 9u,
+    and estimate_cost exposes total_estimated_cpu_seconds."""
+    import pyphi
+
+    dense7 = pyphi.Substrate(np.full((2**7, 7), 0.5), cm=np.ones((7, 7), dtype=int))
+    dense9 = pyphi.Substrate(np.full((2**9, 9), 0.5), cm=np.ones((9, 9), dtype=int))
+    with pyphi.config.override(**pyphi.iit4_2026):
+        est7_exact = pyphi.estimate_analysis(dense7, compute="full")
+        with pytest.raises(ValueError, match="mechanism-partition sweeps"):
+            srv._refuse_if_large(est7_exact, "full", 7)
+    with pyphi.config.override(**pyphi.iit4_2026, mip_search="UPPER_BOUND"):
+        est7_ub = pyphi.estimate_analysis(dense7, compute="full")
+        srv._refuse_if_large(est7_ub, "full", 7)
+        est9_ub = pyphi.estimate_analysis(dense9, compute="full")
+        with pytest.raises(ValueError, match="upper-bound distinction work units"):
+            srv._refuse_if_large(est9_ub, "full", 9)
+
+    sia_cost = srv.estimate_cost(basic_handle, compute="sia")
+    assert sia_cost["estimated_cpu_seconds"] is None
+    assert sia_cost["total_estimated_cpu_seconds"] > 0.0

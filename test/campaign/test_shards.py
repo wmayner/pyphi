@@ -93,14 +93,25 @@ def test_bottleneck_order_finds_zero_cut_first():
 
 
 def test_sia_shards_solver_aware_dp_vs_enumerated():
-    # Tiny 3-unit system runs enumerated search and strides cleanly under a tiny budget.
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+    # Enumerated schemes (e.g. DIRECTED_BIPARTITION) stride cleanly under a tiny budget.
+    with config.override(
+        **presets.by_name["IIT_4_0_2026"],
+        system_partition_scheme="DIRECTED_BIPARTITION",
+        **PIN,
+    ):
         enum_specs = plan_sia_shards(_system(), units_per_job=5.0)
     assert len(enum_specs) > 1
     assert all(s.mode == "stride" and s.payload_kind == "sia_stride" for s in enum_specs)
     ks = {s.stride[1] for s in enum_specs}
     assert len(ks) == 1
     assert sorted(s.stride[0] for s in enum_specs) == list(range(ks.pop()))
+
+    # Tabulated IIT 4.0 systems (n <= 8) stay a single vectorized whole-SIA task.
+    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+        tab_specs = plan_sia_shards(_system(), units_per_job=5.0)
+    assert len(tab_specs) == 1
+    assert tab_specs[0].mode == "whole"
+    assert tab_specs[0].payload_kind == "whole_sia"
 
     # DP-eligible 10-unit ring uses a single whole-SIA DP task instead of hundreds of strides.
     from pyphi.substrate_generator import build_substrate
@@ -226,3 +237,23 @@ def test_plan_bounds_the_purview_enumeration(monkeypatch):
         plan_ces_shards(_system(), scope, units_per_job=2.0)
     assert calls
     assert all(mo == 2 for mo in calls)
+
+
+def test_shards_preserve_fast_tabulated_sia_and_separable_mechanism_kernels():
+    """Fast tabulated 8u SIA and separable (6, 6) pairs are not shattered into scalar strides."""
+    from pyphi import Substrate
+    from test.golden.perf_fixtures import noisy_ring
+
+    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
+        r8 = noisy_ring(8, seed=0)
+        sia_specs = plan_sia_shards(System(r8, (0,) * 8), units_per_job=1_000.0)
+        assert len(sia_specs) == 1
+        assert sia_specs[0].mode == "whole"
+
+        d6 = Substrate(np.full((64, 6), 0.5), cm=np.ones((6, 6), dtype=int))
+        scope6 = CESScope(mechanisms=AxisScope(explicit=((0, 1, 2, 3, 4, 5),)))
+        ces_specs = plan_ces_shards(
+            System(d6, (0,) * 6), scope6, units_per_job=100_000.0
+        )
+        assert ces_specs
+        assert all(s.payload_kind != "partition_stride" for s in ces_specs)

@@ -189,6 +189,41 @@ def applicable(
     return n_units <= MAX_TABULATED_UNITS or strategy[0] == "NORMALIZED_PHI"
 
 
+def _config_supports_fast_system_kernel() -> tuple[bool, tuple[str, ...]]:
+    """Check shared IIT 4.0 fast system-MIP config eligibility."""
+    from pyphi.measures.distribution import composite_measures
+    from pyphi.measures.distribution import state_aware_measures
+
+    iit = config.formalism.iit
+    if not (
+        iit.version.startswith("IIT_4_0")
+        and _kernels.enabled()
+        and iit.system_partition_scheme == "DIRECTED_SET_PARTITION"
+        and system_partition_types.get("DIRECTED_SET_PARTITION")
+        is directed_set_partitions
+    ):
+        return False, ()
+    name = iit.system_phi_measure
+    measure = composite_measures.get(name) or state_aware_measures.get(name)
+    partition_measure = getattr(measure, "partition_measure", None)
+    if (partition_measure or measure) is not generalized_intrinsic_difference:
+        return False, ()
+    strategy = _strategy_components(iit.sia_tie_resolution)
+    if not (strategy and set(strategy) <= _SUPPORTED_STRATEGIES):
+        return False, ()
+    return True, strategy
+
+
+def config_uses_tabulated(n_units: int) -> bool:
+    """Whether the active configuration routes an ``n_units`` plain system to
+    the vectorized tabulated system-MIP kernel (``2 <= n <= MAX_TABULATED_UNITS``).
+    """
+    if not (2 <= n_units <= MAX_TABULATED_UNITS):
+        return False
+    ok, _strategy = _config_supports_fast_system_kernel()
+    return ok
+
+
 def config_uses_dp(n_units: int) -> bool:
     """Whether the active configuration routes an ``n_units`` plain system
     to the exact Dinkelbach-DP solver rather than enumerating partitions.
@@ -197,30 +232,10 @@ def config_uses_dp(n_units: int) -> bool:
     construct a :class:`~pyphi.system.System`. Shares its eligibility checks
     with :func:`applicable`.
     """
-    from pyphi.measures.distribution import composite_measures
-    from pyphi.measures.distribution import state_aware_measures
-
-    iit = config.formalism.iit
-    if not (
-        iit.version.startswith("IIT_4_0")
-        and MAX_TABULATED_UNITS < n_units <= MAX_STREAMED_UNITS
-        and _kernels.enabled()
-        and iit.system_partition_scheme == "DIRECTED_SET_PARTITION"
-        and system_partition_types.get("DIRECTED_SET_PARTITION")
-        is directed_set_partitions
-    ):
+    if not (MAX_TABULATED_UNITS < n_units <= MAX_STREAMED_UNITS):
         return False
-    name = iit.system_phi_measure
-    measure = composite_measures.get(name) or state_aware_measures.get(name)
-    partition_measure = getattr(measure, "partition_measure", None)
-    if (partition_measure or measure) is not generalized_intrinsic_difference:
-        return False
-    strategy = _strategy_components(iit.sia_tie_resolution)
-    return (
-        bool(strategy)
-        and set(strategy) <= _SUPPORTED_STRATEGIES
-        and strategy[0] == "NORMALIZED_PHI"
-    )
+    ok, strategy = _config_supports_fast_system_kernel()
+    return ok and strategy[0] == "NORMALIZED_PHI"
 
 
 # ---- enumeration ----
@@ -233,15 +248,8 @@ def _part_directions_count(n_parts: int) -> int:
 
 def _directed_set_partition_count(n_units: int, include_total: bool) -> int:
     """Exact count of distinct directed set partitions for progress reporting."""
-    # Stirling numbers of the second kind S(n_units, k) via one DP row.
-    row = [0] * (n_units + 1)
-    row[0] = 1
-    for n in range(1, n_units + 1):
-        for k in range(n, 0, -1):
-            row[k] = k * row[k] + row[k - 1]
-        row[0] = 0
-    return int(include_total) + sum(
-        row[k] * _part_directions_count(k) for k in range(2, n_units + 1)
+    return combinatorics.directed_set_partition_count(
+        n_units, include_total=include_total
     )
 
 

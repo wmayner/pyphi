@@ -28,7 +28,7 @@ def test_prepare_ces_writes_shard_campaign(tmp_path):
     assert isinstance(camp, Campaign)
     manifest = json.loads((directory / "manifest.json").read_text())
     assert manifest["kind"] == "ces"
-    assert manifest["sia_mode"] == "shards"
+    assert manifest["sia_mode"] == "whole"
     assert manifest["groups"][0]["formalism"] == "IIT_4_0_2026"
     assert (directory / "scope.json.gz").exists()
     assert camp.n_tasks == len(manifest["tasks"])

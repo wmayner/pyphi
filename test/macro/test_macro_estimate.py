@@ -65,7 +65,28 @@ class TestCountingWalk:
         deep = estimate_search(_units(3), bounds=SearchBounds(max_depth=1))
         assert deep.distinct_systems_upper_bound >= shallow.distinct_systems_upper_bound
 
-    def test_partitions_capped_does_not_pollute_exactness(self):
+    def test_partitions_capped_does_not_pollute_exactness(self, monkeypatch):
+        from pyphi import partition
+
+        # Built-in closed-form schemes count exact partitions past the cap.
+        with config.override(**presets.iit4_2023):
+            est_closed = estimate_search(_units(10), bounds=SearchBounds(max_depth=0))
+        assert est_closed.is_exact is True
+        assert est_closed.truncated is False
+        assert est_closed.partitions_capped is False
+        assert 10 in est_closed.partitions_by_unit_count
+        assert est_closed.distinct_systems_upper_bound == 1023
+
+        # Custom enumerating schemes still cap partition counting without
+        # polluting system-enumeration exactness.
+        def custom_scheme(nodes, node_labels=None):
+            yield tuple(nodes)
+
+        monkeypatch.setitem(
+            partition.system_partition_types.store,
+            "DIRECTED_SET_PARTITION",
+            custom_scheme,
+        )
         with config.override(**presets.iit4_2023):
             est = estimate_search(_units(10), bounds=SearchBounds(max_depth=0))
         assert est.is_exact is True
@@ -262,8 +283,20 @@ def test_estimate_search_matches_search_bounds_estimate():
     method = inspect.signature(SearchBounds.estimate).parameters
     assert next(iter(function)) == "substrate"
     assert function["bounds"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert function["formalism"].kind is method["formalism"].kind
     assert function["limit"].kind is method["limit"].kind
     with config.override(**presets.iit4_2026):
         substrate = _units(3)
         bounds = SearchBounds(max_depth=0)
         assert estimate_search(substrate, bounds=bounds) == bounds.estimate(substrate)
+
+
+def test_estimate_search_accepts_formalism_override():
+    """formalism= applies only for the call, even when active config is IIT 3.0."""
+    bounds = SearchBounds(max_depth=0)
+    with config.override(**presets.iit3):
+        est_fn = estimate_search(_units(3), bounds=bounds, formalism="IIT_4_0_2023")
+        est_meth = bounds.estimate(_units(3), formalism="IIT_4_0_2023")
+        assert config.formalism.iit.version == "IIT_3_0"
+    assert est_fn == est_meth
+    assert est_fn.distinct_systems_upper_bound == 7

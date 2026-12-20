@@ -20,13 +20,17 @@ from __future__ import annotations
 import math
 import sys
 from dataclasses import dataclass
-from functools import cache
 from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
 
 from pyphi import connectivity
+from pyphi.combinatorics import bell_number
+from pyphi.combinatorics import directed_set_partition_count
+from pyphi.combinatorics import joint_bipartition_count as _joint_bipartitions
+from pyphi.combinatorics import joint_partition_count as _joint_partitions
+from pyphi.combinatorics import wedge_tripartition_count as _wedges
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -41,6 +45,7 @@ __all__ = [
     "MechanismWorkload",
     "estimate_analysis",
     "mechanism_workloads",
+    "pair_work_units",
     "partition_sweep_count",
     "round_memory_bytes",
     "runtime_seconds",
@@ -94,15 +99,36 @@ took 5.07 s for 1,061 partitions on tononi-1 (Intel Xeon Gold 6138); at
 286 µs per evaluated mechanism partition on that host, the ratio is about 17.
 """
 
+_TABULATED_SIA_BASE_UNITS = 200
+"""Fixed setup work units for vectorized tabulated IIT 4.0 SIA (``n <= 8``)."""
+
+_TABULATED_SIA_DIVISOR = 120
+"""Directed partitions per work unit for vectorized tabulated IIT 4.0 SIA."""
+
+_DP_SIA_BASE_UNITS = 4500
+"""Setup baseline for the exact Dinkelbach-DP system MIP solver (``n >= 9``)."""
+
 _DP_SIA_UNITS_DIVISOR = 30
 """Scale factor turning ``3**n`` into mechanism work units for the exact
 Dinkelbach-DP system MIP solver (calibrated against 9-16 unit Ising rings and
-dense substrates: predicts ~7 s at 14 units and ~63 s at 16 units at
+dense substrates: predicts ~0.23 s at 9u, ~7.2 s at 14u, ~63 s at 16u at
 :data:`SECONDS_PER_UNIT`)."""
 
 _UPPER_BOUND_SIA_UNITS_PER_N2 = 4
 """Approximate mechanism work units per ``n²`` for IIT 4.0 ``UPPER_BOUND``
 sensitivity-guided local search (~0.06 s at 18u, ~1.8 s at 100u, ~7 s at 200u)."""
+
+_SPECIFIED_STATE_UNITS_DIVISOR = 128
+"""Candidate states scored per work unit in vectorized specified-state search."""
+
+_TABULATED_PAIR_EXACT_CUTOFF = 250
+"""Small tabulated pairs (up to 3-unit mechanisms/purviews) keep 1 unit/cut."""
+
+_TABULATED_PAIR_DIVISOR = 40
+"""Vectorized mechanism partitions per work unit above the small-pair cutoff."""
+
+_IIT3_PER_CUT_STATE_SQUARED_FACTOR = 20
+"""Fallback per-cut work multiplier when estimating IIT 3.0 SIA without a CES walk."""
 
 REPERTOIRE_FACTOR = 4
 """Repertoires concurrently alive during a mechanism-partition sweep."""
@@ -236,25 +262,6 @@ class _Counter:
             raise _LimitReached
 
 
-@cache
-def _stirling_row(n: int) -> tuple[int, ...]:
-    """Row ``n`` of Stirling numbers of the second kind ``S(n, 0..n)``."""
-    row = [0] * (n + 1)
-    row[0] = 1
-    for i in range(1, n + 1):
-        for k in range(i, 0, -1):
-            row[k] = k * row[k] + row[k - 1]
-        row[0] = 0
-    return tuple(row)
-
-
-def _stirling(n: int, k: int) -> int:
-    """Number of partitions of n labeled elements into k nonempty blocks."""
-    if k < 0 or k > n:
-        return 0
-    return _stirling_row(n)[k]
-
-
 def _enumerated_count(partitions: Any, counter: _Counter) -> int:
     """Budgeted fallback for an extension's partition generator."""
     count = 0
@@ -266,12 +273,36 @@ def _enumerated_count(partitions: Any, counter: _Counter) -> int:
     return count
 
 
+def _system_scheme_is_closed_form() -> bool:
+    """Whether the active system partition scheme has an O(n²) closed form."""
+    from pyphi import partition
+    from pyphi.conf import config
+
+    scheme = partition.system_partition_types[
+        config.formalism.iit.system_partition_scheme
+    ]
+    return scheme in (
+        partition.directed_set_partitions,
+        partition.directed_bipartitions,
+        partition.directed_bipartitions_cut_one,
+        partition.directed_bipartitions_sequential,
+        partition.all_edge_cuts,
+        partition.bidirectional_edge_cuts,
+    )
+
+
 def _partition_counts(ms) -> dict[int, int]:
-    """System partition counts for the sizes covered by the macro estimator."""
+    """System partition counts for the sizes covered by the macro estimator.
+
+    Built-in schemes use exact closed-form formulas at every size; custom
+    extension schemes that enumerate partitions remain capped at
+    :data:`_PARTITION_COUNT_CAP`.
+    """
+    closed_form = _system_scheme_is_closed_form()
     return {
         m: _system_partition_count(m, _Counter(math.inf))
         for m in ms
-        if m <= _PARTITION_COUNT_CAP
+        if closed_form or m <= _PARTITION_COUNT_CAP
     }
 
 
@@ -285,11 +316,8 @@ def _system_partition_count(
     iit = config.formalism.iit
     scheme = partition.system_partition_types[iit.system_partition_scheme]
     if scheme is partition.directed_set_partitions:
-        # Cross-block edges left intact form A × B for disjoint nonempty
-        # sets A, B of blocks. All empty products give the same total
-        # cross-block cut. A TotalCut additionally severs self loops.
-        return int(n == 1 or iit.system_partition_include_total) + sum(
-            _stirling(n, k) * (3**k - 2 ** (k + 1) + 2) for k in range(2, n + 1)
+        return directed_set_partition_count(
+            n, include_total=bool(iit.system_partition_include_total)
         )
     if scheme is partition.directed_bipartitions:
         return max(0, 2**n - 2)
@@ -306,19 +334,6 @@ def _system_partition_count(
         partition.system_partitions(tuple(range(n)) if indices is None else indices),
         counter,
     )
-
-
-@cache
-def _joint_partitions(m: int, p: int) -> int:
-    # Pair b nonempty blocks on each side. One extra marker per side
-    # collects the unmatched units. Exclude an intact mechanism paired
-    # with any nonempty purview.
-    if not m or not p:
-        return 0
-    return sum(
-        _stirling(m + 1, b + 1) * _stirling(p + 1, b + 1) * math.factorial(b)
-        for b in range(min(m, p) + 1)
-    ) - (2**p - 1)
 
 
 def _mechanism_scheme():
@@ -341,21 +356,78 @@ def _mechanism_formula(scheme):
     return None
 
 
-def _joint_bipartitions(m: int, p: int) -> int:
-    return 2 ** (m + p - 1) - 1 if m and p else 0
-
-
-def _wedges(m: int, p: int) -> int:
-    # For each strict split, assign each purview unit to either mechanism
-    # block or the third part. All units in the third part would compress
-    # to the single complete partition.
-    return (2 ** (m - 1) - 1) * (3**p - 1) + 1 if m and p else 0
-
-
 def _pair_count(scheme, formula, mechanism, purview, counter):
     if formula is not None:
         return formula(len(mechanism), len(purview))
     return _enumerated_count(scheme(mechanism, purview, None), counter)
+
+
+def pair_work_units(
+    mechanism_size: int,
+    purview_size: int,
+    direction: Any = None,
+    *,
+    raw_sweeps: int | None = None,
+    fast_kernel_enabled: bool | None = None,
+) -> int:
+    """Solver-aware work units for one ``(mechanism, direction, purview)`` triple.
+
+    Combines per-purview setup (:data:`PURVIEW_EVALUATION_UNITS`) with the
+    partition search cost of the solver that actually executes for this pair:
+    vectorized tabulated sweep, exact few-targets subset search, exact
+    separable ratio search, ``UPPER_BOUND`` local search, or scalar
+    enumeration. Shared by :func:`estimate_analysis`,
+    :func:`mechanism_workloads`, and :mod:`pyphi.campaign.shards`.
+    """
+    from pyphi.direction import Direction
+    from pyphi.formalism.iit4._mechanism_mip import config_mechanism_solver
+
+    if raw_sweeps is None:
+        raw_sweeps = partition_sweep_count(mechanism_size, purview_size)
+    if raw_sweeps <= 0:
+        return PURVIEW_EVALUATION_UNITS
+
+    solver = config_mechanism_solver(
+        mechanism_size,
+        purview_size,
+        direction,
+        fast_kernel_enabled=fast_kernel_enabled,
+    )
+    if solver == "enumerated":
+        part_units = raw_sweeps
+    elif solver == "tabulated":
+        if raw_sweeps <= _TABULATED_PAIR_EXACT_CUTOFF:
+            part_units = raw_sweeps
+        else:
+            part_units = (
+                _TABULATED_PAIR_EXACT_CUTOFF
+                + (raw_sweeps - _TABULATED_PAIR_EXACT_CUTOFF) // _TABULATED_PAIR_DIVISOR
+            )
+    elif solver == "few_targets":
+        if direction is None:
+            sources = max(mechanism_size, purview_size)
+        elif direction == Direction.EFFECT:
+            sources = mechanism_size
+        else:
+            sources = purview_size
+        part_units = min(raw_sweeps, 200 + (sources * (1 << sources)) // 20)
+    elif solver == "separable":
+        if direction is None:
+            sources = max(mechanism_size, purview_size)
+            targets = min(mechanism_size, purview_size)
+        elif direction == Direction.EFFECT:
+            sources, targets = mechanism_size, purview_size
+        else:
+            sources, targets = purview_size, mechanism_size
+        part_units = min(raw_sweeps, 200 + (bell_number(sources) * targets) // 8)
+    elif solver == "upper_bound":
+        part_units = min(
+            raw_sweeps,
+            6 * (mechanism_size + purview_size) + 4 * mechanism_size * purview_size,
+        )
+    else:
+        part_units = raw_sweeps
+    return PURVIEW_EVALUATION_UNITS + part_units
 
 
 def _fmt(value: int) -> str:
@@ -424,6 +496,26 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         bounds (rendered with a ``≥`` qualifier) and axes never reached
         are ``None``.
 
+    system_solver : str or None
+        Which system-partition solver handles the analysis: ``"tabulated"``
+        (vectorized IIT 4.0 kernel, ``n <= 8``), ``"dp"`` (exact
+        Dinkelbach-DP, ``n >= 9``), ``"upper_bound"`` (local search),
+        ``"upper_bound_factored"`` (factored elimination + local search),
+        ``"iit3"`` (per-cut IIT 3.0 CES), ``"enumerated"`` (scalar cut
+        enumeration), or ``None`` when system partitions are outside scope.
+    mechanism_solver : str or None
+        Which mechanism-MIP solver regime handles the distinction axis:
+        ``"fast"`` (vectorized tabulated / few-targets / separable kernels),
+        ``"upper_bound"`` (heuristic local search), ``"enumerated"`` (scalar
+        enumeration), or ``None`` when distinctions are outside scope.
+    walk_capped : bool or None
+        Whether the counting walk itself hit ``limit`` (independent of
+        ``possible_relations`` representation capping).
+    solver_distinction_units : int or None
+        Solver-aware distinction work units accumulated across counted
+        ``(mechanism, direction, purview)`` triples via
+        :func:`pair_work_units`.
+
     Notes
     -----
     For an estimate made under an earlier version of IIT (see
@@ -447,16 +539,21 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     capped: bool
     system_solver: str | None = None
     walk_capped: bool | None = None
+    mechanism_solver: str | None = None
+    solver_distinction_units: int | None = None
 
     @property
     def distinction_units(self) -> int | None:
-        """Work units on the distinction axis, or ``None`` if not counted.
+        """Solver-aware work units on the distinction axis, or ``None``.
 
-        The weighted sum :func:`mechanism_workloads` charges — purview
-        evaluations at :data:`PURVIEW_EVALUATION_UNITS` each plus every
-        mechanism partition — so :func:`runtime_seconds` applies to it. The
-        system-partition sweep has its own weight in :attr:`system_partition_units`.
+        Matches the weighted sum :func:`mechanism_workloads` charges via
+        :func:`pair_work_units`, so :func:`runtime_seconds` applies to it
+        consistently across exact kernels, ``UPPER_BOUND``, and enumerated
+        runs. The system-partition sweep has its own weight in
+        :attr:`system_partition_units`.
         """
+        if self.solver_distinction_units is not None:
+            return self.solver_distinction_units
         if self.purview_evaluations is None or self.mechanism_partition_sweeps is None:
             return None
         return (
@@ -468,19 +565,69 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     def system_partition_units(self) -> int | None:
         """Estimated work units for the system partition search.
 
-        When :attr:`system_solver` is ``"dp"``, reflects the exact
-        Dinkelbach-DP solver rather than enumerating all ``B_n(3)``
-        partitions; when ``"upper_bound"`` or ``"upper_bound_factored"``,
-        reflects sensitivity-guided local search (``O(n²)``); otherwise bills
-        :data:`SYSTEM_PARTITION_UNITS` per partition.
+        Priced per active solver: ``"tabulated"`` prices vectorized IIT 4.0
+        table evaluation (``n <= 8``); ``"dp"`` prices exact Dinkelbach-DP
+        (``n >= 9``); ``"upper_bound"`` and ``"upper_bound_factored"`` price
+        ``O(n²)`` sensitivity-guided local search; ``"iit3"`` prices one
+        cause-effect structure per system cut; otherwise bills
+        :data:`SYSTEM_PARTITION_UNITS` per enumerated partition.
         """
         if self.system_solver in ("upper_bound", "upper_bound_factored"):
             return max(1, _UPPER_BOUND_SIA_UNITS_PER_N2 * self.n_units * self.n_units)
         if self.system_partitions is None:
             return None
+        if self.system_solver == "tabulated":
+            return (
+                0
+                if self.system_partitions == 0
+                else _TABULATED_SIA_BASE_UNITS
+                + self.system_partitions // _TABULATED_SIA_DIVISOR
+            )
         if self.system_solver == "dp":
-            return max(1, (3**self.n_units) // _DP_SIA_UNITS_DIVISOR)
+            return _DP_SIA_BASE_UNITS + (3**self.n_units) // _DP_SIA_UNITS_DIVISOR
+        if self.system_solver == "iit3":
+            per_cut = (
+                self.distinction_units
+                if self.distinction_units is not None
+                else max(
+                    1, (1 << (2 * self.n_units)) * _IIT3_PER_CUT_STATE_SQUARED_FACTOR
+                )
+            )
+            return (
+                0
+                if self.system_partitions == 0
+                else max(1, self.system_partitions * max(1, per_cut))
+            )
         return system_partition_stride_units(self.system_partitions)
+
+    @property
+    def specified_state_units(self) -> int | None:
+        """Estimated work units for the IIT 4.0 specified-state search."""
+        if self.specified_state_evaluations is None:
+            return None
+        if self.specified_state_evaluations == 0:
+            return 0
+        return max(
+            1,
+            self.specified_state_evaluations // _SPECIFIED_STATE_UNITS_DIVISOR,
+        )
+
+    @property
+    def total_units(self) -> int:
+        """Total estimated work units across all active axes."""
+        return (
+            (self.system_partition_units or 0)
+            + (self.specified_state_units or 0)
+            + (self.distinction_units or 0)
+        )
+
+    @property
+    def estimated_seconds(self) -> float:
+        """Estimated single-core CPU seconds on reference hardware.
+
+        Converts :attr:`total_units` using :func:`runtime_seconds`.
+        """
+        return runtime_seconds(self.total_units)
 
     def _qualifier(self) -> str:
         walk_capped = self.capped if self.walk_capped is None else self.walk_capped
@@ -493,6 +640,7 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             "compute": self.compute,
             "system_partitions": self.system_partitions,
             "system_solver": self.system_solver,
+            "mechanism_solver": self.mechanism_solver,
             "specified_state_evaluations": self.specified_state_evaluations,
             "mechanisms": self.mechanisms,
             "purview_evaluations": self.purview_evaluations,
@@ -500,6 +648,8 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             "relations_closed_form": self.relations_closed_form,
             "possible_distinctions": self.possible_distinctions,
             "possible_relations": self.possible_relations,
+            "total_units": self.total_units,
+            "estimated_seconds": self.estimated_seconds,
             "capped": self.capped,
         }
 
@@ -511,12 +661,16 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         ]
         if self.system_partitions is not None:
             rows.append(Row("System partitions", f"{q} {_fmt(self.system_partitions)}"))
-        if self.system_solver == "dp":
+        if self.system_solver == "tabulated":
+            rows.append(Row("System solver", "tabulated (vectorized)"))
+        elif self.system_solver == "dp":
             rows.append(Row("System solver", "exact DP (no enumeration)"))
         elif self.system_solver == "upper_bound":
             rows.append(Row("System solver", "upper bound (local search)"))
         elif self.system_solver == "upper_bound_factored":
             rows.append(Row("System solver", "upper bound (factored elimination)"))
+        elif self.system_solver == "iit3":
+            rows.append(Row("System solver", "IIT 3.0 (per-cut CES)"))
         if self.specified_state_evaluations is not None:
             rows.append(
                 Row(
@@ -526,6 +680,8 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             )
         if self.mechanisms is not None:
             rows.append(Row("Mechanisms", _fmt(self.mechanisms)))
+        if self.mechanism_solver == "upper_bound":
+            rows.append(Row("Mechanism solver", "upper bound (local search)"))
         if self.purview_evaluations is not None:
             rows.append(
                 Row("Purview evaluations", f"{q} {_fmt(self.purview_evaluations)}")
@@ -567,14 +723,17 @@ def estimate_analysis(
     formalism: str | None = None,
     compute: str | None = None,
     congruent: bool = True,
+    grains: Any = None,
     limit: int = 1_000_000,
     scope: Any | None = None,
-) -> AnalysisEstimate:
-    """Count the workload of a single-system analysis, without running it.
+) -> Any:
+    """Count the workload of an analysis or grain search, without running it.
 
     Counts the system partitions, connectivity-pruned purviews, and mechanism
     partitions considered under the active configuration or ``formalism``. Each
-    count is state-independent.
+    count is state-independent. When ``grains`` is ``True`` or a
+    :class:`~pyphi.macro.SearchBounds`, mirrors :func:`pyphi.analyze` by
+    delegating to :func:`pyphi.macro.estimate.estimate_search`.
 
     Parameters
     ----------
@@ -583,10 +742,11 @@ def estimate_analysis(
     state : optional
         Accepted so the call can mirror ``analyze(substrate, state)``. The
         counts do not depend on it; it is only checked to have one entry per
-        unit.
+        unit (or a valid micro-state history when ``grains`` raises the
+        update grain).
     subset : optional
         Node indices (or labels) of the candidate system; ``None`` uses
-        the whole substrate.
+        the whole substrate. Incompatible with ``grains``.
     formalism : str or None, optional
         Leave unset to count under the active configuration. A version name
         counts the analysis that ``analyze(..., formalism=...)`` would run;
@@ -596,11 +756,17 @@ def estimate_analysis(
         includes the system search, ``"distinctions"`` skips system
         partitions, and ``"ces"`` includes both the system search and
         distinctions. To estimate a callable, name the computation it runs.
+        Incompatible with ``grains``.
     congruent : bool, optional
         As in :func:`~pyphi.analyze`. Under IIT 4.0 a distinctions-only
         analysis includes the specified-state search by default. Pass
         ``False`` with ``compute="distinctions"`` to estimate unfiltered
         distinctions without this search.
+    grains : bool or SearchBounds or None, optional
+        ``None`` or ``False`` estimates a single-system analysis. ``True``
+        or a :class:`~pyphi.macro.SearchBounds` instance estimates the
+        bounded grain search via :func:`pyphi.macro.estimate.estimate_search`
+        and returns a :class:`~pyphi.macro.estimate.SearchEstimate`.
     limit : int, optional
         Candidate mechanisms, candidate purviews (including rejected ones),
         and partitions enumerated by extension schemes each cost one unit.
@@ -614,19 +780,19 @@ def estimate_analysis(
         feasibility surface. Affects only the distinction axis; the
         system-partition count and the structural ceilings
         (``possible_distinctions``, ``possible_relations``) are properties
-        of the full system.
+        of the full system. Incompatible with ``grains``.
 
     Returns
     -------
-    AnalysisEstimate
+    AnalysisEstimate or SearchEstimate
         The counted workload.
 
     Raises
     ------
     ValueError
         If the computation is unknown, is a callable, or conflicts with
-        ``scope`` or ``congruent``. Also raised for an unknown formalism
-        or a state without one entry per unit.
+        ``scope``, ``congruent``, or ``grains``. Also raised for an unknown
+        formalism or a state with the wrong shape.
 
     Examples
     --------
@@ -665,6 +831,56 @@ def estimate_analysis(
         )
     _validate_scope(scope, compute)
     _validate_congruent(congruent, compute)
+
+    if grains is not None and grains is not False:
+        from pyphi.macro.estimate import estimate_search
+        from pyphi.macro.search import SearchBounds
+
+        if subset is not None:
+            raise ValueError(
+                "grains cannot be combined with subset: the grain search "
+                "assembles candidate systems over the whole universe"
+            )
+        if compute is not None:
+            raise ValueError(
+                "grains cannot be combined with compute: the grain search "
+                "estimates its candidate-system sweep"
+            )
+        if scope is not None:
+            raise ValueError(
+                "grains cannot be combined with scope: the grain search "
+                "evaluates candidate systems at the SIA level"
+            )
+        if grains is True:
+            bounds = SearchBounds()
+        elif isinstance(grains, SearchBounds):
+            bounds = grains
+        else:
+            raise ValueError(
+                f"grains must be True, False, or a SearchBounds instance; got {grains!r}"
+            )
+        if state is not None:
+            if bounds.max_micro_grain == 1:
+                if len(state) != substrate.size:
+                    raise ValueError(
+                        f"state {state!r} has {len(state)} entries but the substrate "
+                        f"has {substrate.size} units"
+                    )
+            else:
+                valid_history = len(state) == bounds.max_micro_grain and all(
+                    hasattr(entry, "__len__") and len(entry) == substrate.size
+                    for entry in state
+                )
+                if not valid_history:
+                    raise ValueError(
+                        f"state must be a sequence of {bounds.max_micro_grain} micro "
+                        f"states of length {substrate.size} for bounds with "
+                        f"max_micro_grain={bounds.max_micro_grain}"
+                    )
+        return estimate_search(
+            substrate, bounds=bounds, formalism=formalism, limit=limit
+        )
+
     if state is not None and len(state) != substrate.size:
         raise ValueError(
             f"state {state!r} has {len(state)} entries but the substrate has "
@@ -784,11 +1000,15 @@ def _classify_system_solver(
     state_space_size: int,
 ) -> tuple[str, int | None]:
     """Return ``(system_solver, factored_spec_entries)`` for active IIT config."""
+    from pyphi.conf import config
     from pyphi.formalism.iit4._system_mip import config_uses_dp
+    from pyphi.formalism.iit4._system_mip import config_uses_tabulated
     from pyphi.formalism.iit4._upper_bound_mip import DENSE_STATE_LIMIT
     from pyphi.formalism.iit4._upper_bound_mip import config_uses_upper_bound
     from pyphi.formalism.iit4._upper_bound_mip import estimate_factored_spec_entries
 
+    if config.formalism.iit.version == "IIT_3_0":
+        return "iit3", None
     m = len(indices)
     if config_uses_upper_bound(m):
         factored_entries = (
@@ -800,7 +1020,69 @@ def _classify_system_solver(
             "upper_bound_factored" if factored_entries is not None else "upper_bound"
         )
         return solver, factored_entries
-    return ("dp" if config_uses_dp(m) else "enumerated"), None
+    if config_uses_dp(m):
+        return "dp", None
+    if config_uses_tabulated(m):
+        return "tabulated", None
+    return "enumerated", None
+
+
+def _weakly_connected_components(cm: np.ndarray) -> list[tuple[int, ...]]:
+    """Partition ``range(len(cm))`` into weakly connected components."""
+    n = cm.shape[0]
+    cm_bool = np.asarray(cm, dtype=bool)
+    undirected = cm_bool | cm_bool.T
+    visited = [False] * n
+    components: list[tuple[int, ...]] = []
+    for start in range(n):
+        if visited[start]:
+            continue
+        stack = [start]
+        visited[start] = True
+        comp: list[int] = []
+        while stack:
+            u = stack.pop()
+            comp.append(u)
+            for v in np.flatnonzero(undirected[u]):
+                vi = int(v)
+                if not visited[vi]:
+                    visited[vi] = True
+                    stack.append(vi)
+        comp.sort()
+        components.append(tuple(comp))
+    return components
+
+
+def _dense_pair_totals(size: int, formula: Any, fast_mech: bool) -> tuple[int, int, int]:
+    """Return ``(purview_evaluations, sweeps, work_units)`` for a dense component."""
+    from pyphi.direction import Direction
+
+    nsets = (1 << size) - 1
+    sweeps = 0
+    work_units = 0
+    for a in range(1, size + 1):
+        ca = math.comb(size, a)
+        for b in range(1, size + 1):
+            mult = ca * math.comb(size, b)
+            raw = formula(a, b)
+            sweeps += 2 * mult * raw
+            work_units += mult * (
+                pair_work_units(
+                    a,
+                    b,
+                    Direction.CAUSE,
+                    raw_sweeps=raw,
+                    fast_kernel_enabled=fast_mech,
+                )
+                + pair_work_units(
+                    a,
+                    b,
+                    Direction.EFFECT,
+                    raw_sweeps=raw,
+                    fast_kernel_enabled=fast_mech,
+                )
+            )
+    return 2 * nsets**2, sweeps, work_units
 
 
 def _count_scoped_distinctions(
@@ -810,8 +1092,10 @@ def _count_scoped_distinctions(
     scheme: Any,
     formula: Any,
     counter: _Counter,
-) -> tuple[int, int, int]:
-    """Count ``(mechanisms, purview_evaluations, sweeps)`` under a non-empty scope."""
+    *,
+    fast_mech: bool,
+) -> tuple[int, int, int, int]:
+    """Count ``(mechanisms, purview_evaluations, sweeps, work_units)`` under scope."""
     from pyphi.direction import Direction
     from pyphi.scope import enumerate_scoped_mechanisms_from_cm
 
@@ -819,6 +1103,7 @@ def _count_scoped_distinctions(
     mechanisms = _scoped_mechanism_count(indices, unit_scope.mechanisms)
     purview_evaluations = 0
     sweeps = 0
+    work_units = 0
     for direction in (Direction.CAUSE, Direction.EFFECT):
         for mechanism in enumerate_scoped_mechanisms_from_cm(
             substrate.cm,
@@ -838,8 +1123,16 @@ def _count_scoped_distinctions(
                 cm_masks=cm_masks,
             ):
                 purview_evaluations += 1
-                sweeps += _pair_count(scheme, formula, mechanism, purview, counter)
-    return mechanisms, purview_evaluations, sweeps
+                raw = _pair_count(scheme, formula, mechanism, purview, counter)
+                sweeps += raw
+                work_units += pair_work_units(
+                    len(mechanism),
+                    len(purview),
+                    direction,
+                    raw_sweeps=raw,
+                    fast_kernel_enabled=fast_mech,
+                )
+    return mechanisms, purview_evaluations, sweeps, work_units
 
 
 def _count_unscoped_distinctions(
@@ -848,40 +1141,129 @@ def _count_unscoped_distinctions(
     scheme: Any,
     formula: Any,
     counter: _Counter,
-) -> tuple[int, int, int, bool]:
-    """Count ``(mechanisms, purview_evaluations, sweeps, walk_capped)`` unscoped."""
+    *,
+    fast_mech: bool,
+) -> tuple[int, int, int, int, bool]:
+    """Count ``(mechanisms, purview_evaluations, sweeps, work_units, walk_capped)``."""
     from pyphi.direction import Direction
 
     m = len(indices)
     nsets = (1 << m) - 1
     cm = substrate.cm[np.ix_(indices, indices)]
     if formula is not None and cm.all():
-        sweeps = 2 * sum(
-            math.comb(m, a) * math.comb(m, b) * formula(a, b)
-            for a in range(1, m + 1)
-            for b in range(1, m + 1)
+        purview_evaluations, sweeps, work_units = _dense_pair_totals(
+            m, formula, fast_mech
         )
-        return nsets, 2 * nsets**2, sweeps, False
+        return nsets, purview_evaluations, sweeps, work_units, False
     if formula is not None and nsets * (1 + 2 * nsets) > counter.limit:
+        # Irreducible (mechanism, purview) pairs lie within a single weakly
+        # connected component of ``cm``. Modular or disconnected substrates can
+        # therefore be counted exactly even when ``2^m`` exceeds ``limit``.
+        components = _weakly_connected_components(cm)
+        sparse_work = 0
+        dense_flags: list[bool] = []
+        for comp in components:
+            k = len(comp)
+            if k == 1:
+                dense_flags.append(bool(cm[comp[0], comp[0]]))
+                continue
+            is_dense = bool(cm[np.ix_(comp, comp)].all())
+            dense_flags.append(is_dense)
+            if not is_dense:
+                c_nsets = (1 << k) - 1
+                sparse_work += c_nsets * (1 + 2 * c_nsets)
+        if sparse_work <= counter.limit:
+            purview_evaluations = 0
+            sweeps = 0
+            work_units = 0
+            cm_masks = connectivity._cm_masks(substrate.cm)
+            for comp, is_dense in zip(components, dense_flags, strict=True):
+                k = len(comp)
+                if k == 1:
+                    if is_dense:
+                        pe, sw, wu = _dense_pair_totals(1, formula, fast_mech)
+                        purview_evaluations += pe
+                        sweeps += sw
+                        work_units += wu
+                    continue
+                if is_dense:
+                    pe, sw, wu = _dense_pair_totals(k, formula, fast_mech)
+                    purview_evaluations += pe
+                    sweeps += sw
+                    work_units += wu
+                    continue
+                comp_indices = tuple(indices[i] for i in comp)
+                for mechanism in _axis_candidates(comp_indices, None, counter):
+                    for direction in (Direction.CAUSE, Direction.EFFECT):
+                        for purview in _purviews(
+                            substrate,
+                            comp_indices,
+                            direction,
+                            mechanism,
+                            None,
+                            counter,
+                            cm_masks=cm_masks,
+                        ):
+                            purview_evaluations += 1
+                            raw = _pair_count(
+                                scheme, formula, mechanism, purview, counter
+                            )
+                            sweeps += raw
+                            work_units += pair_work_units(
+                                len(mechanism),
+                                len(purview),
+                                direction,
+                                raw_sweeps=raw,
+                                fast_kernel_enabled=fast_mech,
+                            )
+            return nsets, purview_evaluations, sweeps, work_units, False
+
         purview_evaluations = 0
         sweeps = 0
-        for degrees in (cm.sum(axis=0), cm.sum(axis=1)):
+        work_units = 0
+        for direction, degrees in (
+            (Direction.CAUSE, cm.sum(axis=0)),
+            (Direction.EFFECT, cm.sum(axis=1)),
+        ):
             for degree in degrees:
                 for p in range(1, int(degree) + 1):
                     count = math.comb(int(degree), p)
-                    sweeps += count * formula(1, p)
+                    raw = formula(1, p)
+                    sweeps += count * raw
                     purview_evaluations += count
+                    work_units += count * pair_work_units(
+                        1,
+                        p,
+                        direction,
+                        raw_sweeps=raw,
+                        fast_kernel_enabled=fast_mech,
+                    )
         walk_capped = m > 1 and bool(cm.any())
         if walk_capped and counter.spent < counter.limit:
             counter.charge(1)
             if not connectivity.block_reducible(substrate.cm, indices, indices):
+                raw_full = formula(m, m)
                 purview_evaluations += 2
-                sweeps += 2 * formula(m, m)
-        return nsets, purview_evaluations, sweeps, walk_capped
+                sweeps += 2 * raw_full
+                work_units += pair_work_units(
+                    m,
+                    m,
+                    Direction.CAUSE,
+                    raw_sweeps=raw_full,
+                    fast_kernel_enabled=fast_mech,
+                ) + pair_work_units(
+                    m,
+                    m,
+                    Direction.EFFECT,
+                    raw_sweeps=raw_full,
+                    fast_kernel_enabled=fast_mech,
+                )
+        return nsets, purview_evaluations, sweeps, work_units, walk_capped
 
     mechanisms = 0
     purview_evaluations = 0
     sweeps = 0
+    work_units = 0
     cm_masks = connectivity._cm_masks(substrate.cm)
     for mechanism in _axis_candidates(indices, None, counter):
         mechanisms += 1
@@ -896,8 +1278,16 @@ def _count_unscoped_distinctions(
                 cm_masks=cm_masks,
             ):
                 purview_evaluations += 1
-                sweeps += _pair_count(scheme, formula, mechanism, purview, counter)
-    return mechanisms, purview_evaluations, sweeps, False
+                raw = _pair_count(scheme, formula, mechanism, purview, counter)
+                sweeps += raw
+                work_units += pair_work_units(
+                    len(mechanism),
+                    len(purview),
+                    direction,
+                    raw_sweeps=raw,
+                    fast_kernel_enabled=fast_mech,
+                )
+    return mechanisms, purview_evaluations, sweeps, work_units, False
 
 
 def _estimate_analysis(
@@ -911,6 +1301,7 @@ def _estimate_analysis(
 ) -> AnalysisEstimate:
     """Count the workload of one analysis under the active configuration."""
     from pyphi.conf import config
+    from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel
     from pyphi.scope import _normalize_scope
 
     indices = (
@@ -934,13 +1325,24 @@ def _estimate_analysis(
     counts_distinctions = scope in ("full", "ces", "distinctions")
 
     # Classify the active system MIP solver before running the walk so
-    # upper-bound / factored elimination regimes price the work actually run.
+    # tabulated, DP, upper-bound, and IIT 3.0 regimes price the work run.
     system_solver: str | None = None
     factored_spec_entries: int | None = None
     if counts_system_partitions:
         system_solver, factored_spec_entries = _classify_system_solver(
             substrate, indices, state_space_size
         )
+
+    mechanism_solver: str | None = None
+    fast_mech = False
+    if counts_distinctions:
+        fast_mech = config_uses_fast_mechanism_kernel()
+        if fast_mech and config.formalism.iit.mip_search == "UPPER_BOUND":
+            mechanism_solver = "upper_bound"
+        elif fast_mech:
+            mechanism_solver = "fast"
+        else:
+            mechanism_solver = "enumerated"
 
     # Congruence needs the system state even without a partition search.
     # The distinctions path can use elimination independently of mip_search.
@@ -969,24 +1371,45 @@ def _estimate_analysis(
     mechanisms = None
     purview_evaluations = None
     sweeps = None
+    distinction_work_units: int | None = None
     try:
         if counts_system_partitions and (
             system_solver not in ("upper_bound", "upper_bound_factored") or m <= 64
         ):
             system_partition_count = _system_partition_count(m, counter, indices)
         if counts_distinctions:
-            mechanisms = purview_evaluations = sweeps = 0
+            mechanisms = purview_evaluations = sweeps = distinction_work_units = 0
             scheme = _mechanism_scheme()
             formula = _mechanism_formula(scheme)
             if unit_scope is not None:
-                mechanisms, purview_evaluations, sweeps = _count_scoped_distinctions(
-                    substrate, indices, unit_scope, scheme, formula, counter
+                (
+                    mechanisms,
+                    purview_evaluations,
+                    sweeps,
+                    distinction_work_units,
+                ) = _count_scoped_distinctions(
+                    substrate,
+                    indices,
+                    unit_scope,
+                    scheme,
+                    formula,
+                    counter,
+                    fast_mech=fast_mech,
                 )
             else:
-                mechanisms, purview_evaluations, sweeps, walk_capped = (
-                    _count_unscoped_distinctions(
-                        substrate, indices, scheme, formula, counter
-                    )
+                (
+                    mechanisms,
+                    purview_evaluations,
+                    sweeps,
+                    distinction_work_units,
+                    walk_capped,
+                ) = _count_unscoped_distinctions(
+                    substrate,
+                    indices,
+                    scheme,
+                    formula,
+                    counter,
+                    fast_mech=fast_mech,
                 )
     except _LimitReached as reached:
         walk_capped = True
@@ -1031,6 +1454,8 @@ def _estimate_analysis(
         capped=capped,
         system_solver=system_solver,
         walk_capped=walk_capped,
+        mechanism_solver=mechanism_solver,
+        solver_distinction_units=distinction_work_units,
     )
 
 
@@ -1059,13 +1484,11 @@ def mechanism_workloads(
 ) -> dict[tuple[int, ...], MechanismWorkload]:
     """Per-mechanism workload under a scope, keyed by mechanism.
 
-    Each mechanism's :class:`MechanismWorkload` weighs its scoped purview
-    evaluations against its mechanism-partition sweeps by their measured
-    relative cost, and records the state-space size of its largest scoped
-    purview. Summed over all mechanisms, the units equal
-    ``PURVIEW_EVALUATION_UNITS`` × the scoped
-    :attr:`AnalysisEstimate.purview_evaluations` plus the scoped
-    :attr:`AnalysisEstimate.mechanism_partition_sweeps`.
+    Each mechanism's :class:`MechanismWorkload` prices its scoped
+    ``(direction, purview)`` triples using :func:`pair_work_units`, and
+    records the state-space size of its largest scoped purview. Summed over
+    all mechanisms, the units equal the scoped
+    :attr:`AnalysisEstimate.distinction_units`.
 
     Parameters
     ----------
@@ -1086,6 +1509,7 @@ def mechanism_workloads(
         large to plan; narrow the scope or raise the limit.
     """
     from pyphi.direction import Direction
+    from pyphi.formalism.iit4._mechanism_mip import config_uses_fast_mechanism_kernel
     from pyphi.scope import CESScope
     from pyphi.scope import _normalize_scope
     from pyphi.scope import enumerate_scoped_mechanisms_from_cm
@@ -1099,33 +1523,45 @@ def mechanism_workloads(
     counter = _Counter(limit)
     scheme = _mechanism_scheme()
     formula = _mechanism_formula(scheme)
+    fast_mech = config_uses_fast_mechanism_kernel()
     cm_masks = connectivity._cm_masks(substrate.cm)
     resolved_scope = _normalize_scope(scope, substrate.node_labels)
     workloads_acc: dict[tuple[int, ...], list[int]] = {}
+
+    def _accumulate(mechanism: tuple[int, ...], direction: Any) -> tuple[int, int]:
+        units = 0
+        max_cells = 0
+        for purview in _purviews(
+            substrate,
+            indices,
+            direction,
+            mechanism,
+            resolved_scope,
+            counter,
+            cm_masks=cm_masks,
+        ):
+            raw = _pair_count(scheme, formula, mechanism, purview, counter)
+            units += pair_work_units(
+                len(mechanism),
+                len(purview),
+                direction,
+                raw_sweeps=raw,
+                fast_kernel_enabled=fast_mech,
+            )
+            max_cells = max(max_cells, math.prod(int(alphabet[u]) for u in purview))
+        return units, max_cells
+
     try:
         if resolved_scope is not None and resolved_scope.mechanisms.explicit is not None:
-            explicit_mechs = _axis_candidates(
+            for mechanism in _axis_candidates(
                 indices, resolved_scope.mechanisms, counter
-            )
-            for mechanism in explicit_mechs:
+            ):
                 units = 0
                 max_cells = 0
                 for direction in (Direction.CAUSE, Direction.EFFECT):
-                    for purview in _purviews(
-                        substrate,
-                        indices,
-                        direction,
-                        mechanism,
-                        resolved_scope,
-                        counter,
-                        cm_masks=cm_masks,
-                    ):
-                        units += PURVIEW_EVALUATION_UNITS + _pair_count(
-                            scheme, formula, mechanism, purview, counter
-                        )
-                        max_cells = max(
-                            max_cells, math.prod(alphabet[u] for u in purview)
-                        )
+                    d_units, d_cells = _accumulate(mechanism, direction)
+                    units += d_units
+                    max_cells = max(max_cells, d_cells)
                 workloads_acc[tuple(mechanism)] = [units, max_cells]
         else:
             walk_scope = resolved_scope if resolved_scope is not None else CESScope()
@@ -1138,23 +1574,7 @@ def mechanism_workloads(
                     only_positive_phi=True,
                     on_step=lambda: counter.charge(1),
                 ):
-                    units = 0
-                    max_cells = 0
-                    for purview in _purviews(
-                        substrate,
-                        indices,
-                        direction,
-                        mechanism,
-                        resolved_scope,
-                        counter,
-                        cm_masks=cm_masks,
-                    ):
-                        units += PURVIEW_EVALUATION_UNITS + _pair_count(
-                            scheme, formula, mechanism, purview, counter
-                        )
-                        max_cells = max(
-                            max_cells, math.prod(alphabet[u] for u in purview)
-                        )
+                    units, max_cells = _accumulate(mechanism, direction)
                     if units:
                         slot = workloads_acc.get(mechanism)
                         if slot is None:

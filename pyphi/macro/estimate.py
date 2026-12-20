@@ -22,7 +22,7 @@ import itertools
 from dataclasses import dataclass
 from typing import Any
 
-from pyphi.cost import _PARTITION_COUNT_CAP
+from pyphi.conf import presets
 from pyphi.cost import _Counter
 from pyphi.cost import _LimitReached
 from pyphi.cost import _partition_counts
@@ -226,6 +226,7 @@ def estimate_search(
     substrate: Any,
     *,
     bounds: SearchBounds | None = None,
+    formalism: str | None = None,
     limit: int = 1_000_000,
 ) -> SearchEstimate:
     """Count the candidate systems a grain search over ``substrate`` would
@@ -242,6 +243,10 @@ def estimate_search(
     bounds : SearchBounds, optional
         The search bounds. ``None`` uses the default ``SearchBounds()``, as
         :func:`pyphi.macro.complexes` does.
+    formalism : str or None, optional
+        Leave unset to count under the active configuration. A version name
+        applies that preset for this call only, matching
+        :func:`pyphi.estimate_analysis`.
     limit : int, optional
         The count at which the walk stops and the estimate is reported as
         truncated.
@@ -263,6 +268,16 @@ def estimate_search(
     decomposition passes judgment; the estimate assumes every
     decomposition passes, so it raises unconditionally.
     """
+    with presets.use(formalism):
+        return _estimate_search(substrate, bounds=bounds, limit=limit)
+
+
+def _estimate_search(
+    substrate: Any,
+    *,
+    bounds: SearchBounds | None = None,
+    limit: int = 1_000_000,
+) -> SearchEstimate:
     _require_macro_formalism()
     if bounds is None:
         bounds = SearchBounds()
@@ -366,7 +381,7 @@ def estimate_search(
             pool_by_level.append(sum(u.multiplicity for u in pool))
 
     partitions = _partition_counts(sorted(sweep_buckets))
-    partitions_capped = any(m > _PARTITION_COUNT_CAP for m in sweep_buckets)
+    partitions_capped = any(m not in partitions for m in sweep_buckets)
     partition_sweeps = sum(
         count * partitions[m] for m, count in sweep_buckets.items() if m in partitions
     )
