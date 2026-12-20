@@ -558,6 +558,23 @@ class LandscapeSection(HasProvenance, Displayable, ToPandasMixin, Serializable):
     def _to_pandas(self) -> pd.DataFrame:
         return self.df.copy()
 
+    def plot(self, **kwargs: Any) -> Any:
+        """Plot this landscape section with :func:`pyphi.visualize.plot_landscape`.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Passed to :func:`pyphi.visualize.plot_landscape`.
+
+        Returns
+        -------
+        Any
+            The Plotly figure returned by :func:`pyphi.visualize.plot_landscape`.
+        """
+        from pyphi.visualize import plot_landscape
+
+        return plot_landscape(self, **kwargs)
+
     @property
     def results(self) -> list[Any]:
         """Alias for :attr:`sias`, matching :attr:`SweepResult.results` and

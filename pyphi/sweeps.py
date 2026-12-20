@@ -106,6 +106,23 @@ class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
     def _to_pandas(self) -> pd.DataFrame:
         return self.df.copy()
 
+    def plot(self, **kwargs: Any) -> Any:
+        """Plot this sweep with :func:`pyphi.visualize.plot_sweep`.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Passed to :func:`pyphi.visualize.plot_sweep`.
+
+        Returns
+        -------
+        Any
+            The Plotly figure returned by :func:`pyphi.visualize.plot_sweep`.
+        """
+        from pyphi.visualize import plot_sweep
+
+        return plot_sweep(self, **kwargs)
+
     def __len__(self) -> int:
         return len(self.results)
 

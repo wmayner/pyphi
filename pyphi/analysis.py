@@ -604,6 +604,23 @@ class TrajectoryAnalysis(HasProvenance, Displayable, ToPandasMixin, Serializable
         values = self._frame.drop(columns=["time"]).select_dtypes(include="number")
         return values.describe() if len(values.columns) else values
 
+    def plot(self, **kwargs: Any) -> Any:
+        """Plot this trajectory analysis with :func:`pyphi.visualize.plot_trajectory`.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Passed to :func:`pyphi.visualize.plot_trajectory`.
+
+        Returns
+        -------
+        Any
+            The Plotly figure returned by :func:`pyphi.visualize.plot_trajectory`.
+        """
+        from pyphi.visualize import plot_trajectory
+
+        return plot_trajectory(self, **kwargs)
+
 
 def analyze_trajectory(
     substrate: Substrate,

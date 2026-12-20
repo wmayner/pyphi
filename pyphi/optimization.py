@@ -338,6 +338,23 @@ class OptimizationResult(HasProvenance, Displayable, ToPandasMixin, Serializable
     def _to_pandas(self) -> pd.DataFrame:
         return self.trajectory.copy()
 
+    def plot(self, **kwargs: Any) -> Any:
+        """Plot this trajectory with :func:`pyphi.visualize.plot_optimization`.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Passed to :func:`pyphi.visualize.plot_optimization`.
+
+        Returns
+        -------
+        Any
+            The Plotly figure returned by :func:`pyphi.visualize.plot_optimization`.
+        """
+        from pyphi.visualize import plot_optimization
+
+        return plot_optimization(self, **kwargs)
+
     def _describe(self, verbosity: int) -> Description:
         params = ", ".join(format_value(float(p)) for p in self.best_params)
         rows = [

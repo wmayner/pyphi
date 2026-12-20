@@ -1,0 +1,461 @@
+"""Theme-aware Plotly renderers for structural comparison, complexes, and matching.
+
+Covers :class:`~pyphi.macro.search.ComplexesResult`,
+:class:`~pyphi.models.diff.ResultDiff`, and
+:class:`~pyphi.matching.matching.MatchingResult`.
+"""
+
+from __future__ import annotations
+
+import math
+from typing import TYPE_CHECKING
+from typing import Any
+
+import numpy as np
+
+from pyphi.visualize._deps import require_plotly
+from pyphi.visualize._deps import require_plotly_subplots
+from pyphi.visualize.render.workflows import _apply_base_layout
+from pyphi.visualize.render.workflows import _empty_annotation
+from pyphi.visualize.theme import DEFAULT_THEME
+from pyphi.visualize.theme import Theme
+
+if TYPE_CHECKING:
+    import plotly.graph_objects as go
+
+
+def _unit_decomposition_label(units: Any, node_indices: tuple[int, ...]) -> str:
+    """Human-readable label for a macro/micro candidate system."""
+    if not units:
+        return str(node_indices)
+    parts = [
+        "{"
+        + ",".join(map(str, u.micro_constituents))
+        + "}"
+        + (f"@τ={u.micro_grain}" if getattr(u, "micro_grain", 1) > 1 else "")
+        for u in units
+    ]
+    return " ".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# ComplexesResult
+# ---------------------------------------------------------------------------
+
+
+def plot_complexes(
+    result: Any,
+    *,
+    show_candidates: bool = True,
+    max_candidates: int = 25,
+    theme: Theme = DEFAULT_THEME,
+    fig: go.Figure | None = None,
+) -> go.Figure:
+    """Plot identified complexes and candidate systems from a
+    :class:`~pyphi.macro.search.ComplexesResult`.
+
+    Accepted complexes are highlighted in ``theme.effect_color``; evaluated
+    non-complex candidates appear in neutral grey, and gated candidates (whose
+    partition sweep was pruned by a certified ceiling) are marked with open
+    diamonds at their certified ceiling.
+
+    Parameters
+    ----------
+    result : ComplexesResult
+        Result from :func:`pyphi.macro.complexes` or
+        :func:`pyphi.analyze` with ``grains=...``.
+    show_candidates : bool, optional
+        Include non-complex evaluated and gated candidates from
+        ``result.records`` alongside accepted complexes.
+    max_candidates : int, optional
+        Maximum total bars shown (accepted complexes are always shown first).
+    theme : Theme, optional
+        Visual theme.
+    fig : plotly.graph_objects.Figure, optional
+        Existing Plotly figure to draw into.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        The figure.
+    """
+    go = require_plotly()
+    figure = go.Figure() if fig is None else fig
+
+    accepted_keys = {
+        (c.node_indices, tuple(u.micro_constituents for u in (c.units or ())))
+        for c in result.complexes
+    }
+
+    rows: list[dict[str, Any]] = []
+    for c in result.complexes:
+        label = _unit_decomposition_label(c.units, c.node_indices)
+        rows.append(
+            {
+                "label": label,
+                "value": float(c.phi),
+                "kind": "complex",
+                "hover": (
+                    f"<b>Complex {label}</b><br>nodes: {c.node_indices}"
+                    f"<br>φₛ = {float(c.phi):.4g}"
+                    f"<br>excluded rivals: {len(c.excluded)}"
+                ),
+            }
+        )
+
+    if show_candidates and result.records:
+        candidates: list[dict[str, Any]] = []
+        for rec in result.records:
+            sys_units = getattr(rec.system, "units", ())
+            indices = tuple(sorted({i for u in sys_units for i in u.micro_constituents}))
+            key = (indices, tuple(u.micro_constituents for u in sys_units))
+            if key in accepted_keys:
+                continue
+            label = _unit_decomposition_label(sys_units, indices)
+            if rec.gated:
+                ceil = rec.ii_ceiling
+                if ceil is None or not math.isfinite(ceil):
+                    continue
+                candidates.append(
+                    {
+                        "label": f"{label} [gated]",
+                        "value": float(ceil),
+                        "kind": "gated",
+                        "hover": (
+                            f"<b>{label}</b> (gated)<br>"
+                            f"certified ceiling ≤ {float(ceil):.4g}"
+                        ),
+                    }
+                )
+            elif rec.phi is not None:
+                val = float(rec.phi)
+                candidates.append(
+                    {
+                        "label": label,
+                        "value": val,
+                        "kind": "candidate",
+                        "hover": (
+                            f"<b>{label}</b> (excluded candidate)<br>"
+                            f"nodes: {indices}<br>φₛ = {val:.4g}"
+                        ),
+                    }
+                )
+        # Keep the highest-value candidates within the display cap.
+        candidates.sort(key=lambda r: r["value"], reverse=True)
+        budget = max(0, max_candidates - len(rows))
+        rows.extend(candidates[:budget])
+
+    if not rows:
+        _empty_annotation(figure, "No complexes or positive candidates found", theme)
+        _apply_base_layout(figure, theme, title="Complexes search (0 complexes)")
+        return figure
+
+    # Order bottom-to-top for horizontal bars (largest at top).
+    rows.sort(key=lambda r: (r["kind"] == "complex", r["value"]))
+    # Ensure unique y labels if two grains share identical text.
+    seen_counts: dict[str, int] = {}
+    for row in rows:
+        base = row["label"]
+        cnt = seen_counts.get(base, 0)
+        seen_counts[base] = cnt + 1
+        if cnt:
+            row["label"] = f"{base} (#{cnt + 1})"
+
+    for kind, name, color in (
+        ("complex", "accepted complex", theme.effect_color),
+        ("candidate", "excluded candidate", "#b0b0b0"),
+    ):
+        subset = [r for r in rows if r["kind"] == kind]
+        if subset:
+            figure.add_trace(
+                go.Bar(
+                    y=[r["label"] for r in subset],
+                    x=[r["value"] for r in subset],
+                    orientation="h",
+                    name=name,
+                    marker={"color": color},
+                    hovertext=[r["hover"] for r in subset],
+                    hoverinfo="text",
+                )
+            )
+
+    gated_rows = [r for r in rows if r["kind"] == "gated"]
+    if gated_rows:
+        figure.add_trace(
+            go.Scatter(
+                y=[r["label"] for r in gated_rows],
+                x=[r["value"] for r in gated_rows],
+                mode="markers",
+                name="gated (certified ceiling)",
+                marker={
+                    "symbol": "diamond-open",
+                    "size": 10,
+                    "color": theme.cause_color,
+                    "line": {"width": 2, "color": theme.cause_color},
+                },
+                hovertext=[r["hover"] for r in gated_rows],
+                hoverinfo="text",
+            )
+        )
+
+    figure.update_xaxes(title_text="φₛ (or certified ceiling)")
+    figure.update_yaxes(categoryorder="array", categoryarray=[r["label"] for r in rows])
+    _apply_base_layout(
+        figure,
+        theme,
+        title=(
+            f"Complexes ({len(result.complexes)} accepted, "
+            f"{len(result.records)} candidates)"
+        ),
+    )
+    return figure
+
+
+# ---------------------------------------------------------------------------
+# ResultDiff
+# ---------------------------------------------------------------------------
+
+
+def _numeric_delta(change: Any) -> float | None:
+    """Signed numeric delta ``b - a`` for one :class:`Change`, or None."""
+    a_val = change.a_value
+    b_val = change.b_value
+    a_num = (
+        float(a_val)
+        if isinstance(a_val, (int, float, np.number)) and not isinstance(a_val, bool)
+        else None
+    )
+    b_num = (
+        float(b_val)
+        if isinstance(b_val, (int, float, np.number)) and not isinstance(b_val, bool)
+        else None
+    )
+    if a_num is not None and b_num is not None:
+        return b_num - a_num
+    if b_num is not None and a_val is None:
+        return b_num
+    if a_num is not None and b_val is None:
+        return -a_num
+    return None
+
+
+def plot_diff(
+    diff: Any,
+    *,
+    theme: Theme = DEFAULT_THEME,
+    fig: go.Figure | None = None,
+) -> go.Figure:
+    """Plot element-level numeric changes in a :class:`~pyphi.models.diff.ResultDiff`.
+
+    Draws a diverging horizontal bar chart of ``b - a`` across headline
+    quantities (``Δφ``, ``ΔΦ``) and element-level changes (distinctions,
+    relations, or links gained, lost, or shifted).
+
+    Parameters
+    ----------
+    diff : ResultDiff
+        Result from ``a.diff(b)``.
+    theme : Theme, optional
+        Visual theme.
+    fig : plotly.graph_objects.Figure, optional
+        Existing Plotly figure to draw into.
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        The figure.
+    """
+    go = require_plotly()
+    figure = go.Figure() if fig is None else fig
+
+    entries: list[tuple[str, float, str]] = []
+    if diff.delta_phi is not None and isinstance(
+        diff.delta_phi, (int, float, np.number)
+    ):
+        val = float(diff.delta_phi)
+        if math.isfinite(val):
+            entries.append(
+                (
+                    diff.delta_phi_symbol,
+                    val,
+                    f"<b>{diff.delta_phi_symbol}</b> = {val:+.4g}"
+                    f"<br>MIP changed: {diff.mip_changed}",
+                )
+            )
+    if diff.delta_big_phi is not None and isinstance(
+        diff.delta_big_phi, (int, float, np.number)
+    ):
+        val = float(diff.delta_big_phi)
+        if math.isfinite(val):
+            entries.append(
+                (
+                    "ΔΦ",
+                    val,
+                    f"<b>ΔΦ</b> = {val:+.4g}",
+                )
+            )
+
+    for change in diff.changes:
+        if change.kind == "big_phi":
+            continue
+        delta = _numeric_delta(change)
+        if delta is None or not math.isfinite(delta):
+            continue
+        label = f"{change.kind}: {change.key}" if change.key is not None else change.kind
+        hover = (
+            f"<b>{label}</b><br>a = {change.a_value}<br>b = {change.b_value}"
+            f"<br>Δ = {delta:+.4g}"
+        )
+        entries.append((label, delta, hover))
+
+    if not entries:
+        _empty_annotation(figure, "No numeric changes to plot", theme)
+        _apply_base_layout(figure, theme, title=diff.subject)
+        return figure
+
+    entries.reverse()
+    labels = [e[0] for e in entries]
+    deltas = [e[1] for e in entries]
+    hovers = [e[2] for e in entries]
+    colors = [
+        theme.effect_color if d > 0 else ("#d85a46" if d < 0 else "#b0b0b0")
+        for d in deltas
+    ]
+    figure.add_trace(
+        go.Bar(
+            y=labels,
+            x=deltas,
+            orientation="h",
+            marker={"color": colors},
+            hovertext=hovers,
+            hoverinfo="text",
+            showlegend=False,
+        )
+    )
+    figure.add_vline(x=0.0, line_color="rgba(100, 100, 100, 0.6)", line_width=1)
+    figure.update_xaxes(title_text="change (b − a)")
+    _apply_base_layout(figure, theme, title=diff.subject)
+    return figure
+
+
+# ---------------------------------------------------------------------------
+# MatchingResult
+# ---------------------------------------------------------------------------
+
+
+def plot_matching(
+    result: Any,
+    *,
+    theme: Theme = DEFAULT_THEME,
+    fig: go.Figure | None = None,
+) -> go.Figure:
+    """Plot a :class:`~pyphi.matching.matching.MatchingResult`.
+
+    Displays per-trial world vs. noise perceptual differentiation alongside
+    the paired difference distribution, and adds a gap-by-window-length curve
+    when ``result.gap_by_length`` is present.
+
+    Parameters
+    ----------
+    result : MatchingResult
+        Result from :func:`pyphi.matching.matching`.
+    theme : Theme, optional
+        Visual theme.
+    fig : plotly.graph_objects.Figure, optional
+        Existing Plotly figure to draw into (used only when
+        ``result.gap_by_length`` is ``None``).
+
+    Returns
+    -------
+    plotly.graph_objects.Figure
+        The figure.
+    """
+    go = require_plotly()
+    has_lengths = bool(result.gap_by_length)
+    figure: Any
+    if has_lengths:
+        subplots = require_plotly_subplots()
+        figure = subplots.make_subplots(
+            rows=1,
+            cols=2,
+            subplot_titles=(
+                "Per-trial differentiation",
+                "Matching gap by window length",
+            ),
+            horizontal_spacing=0.12,
+        )
+    else:
+        figure = go.Figure() if fig is None else fig
+
+    trials = list(range(len(result.world_differentiation)))
+    col_kw: dict[str, Any] = {"row": 1, "col": 1} if has_lengths else {}
+    figure.add_trace(
+        go.Scatter(
+            x=trials,
+            y=list(result.world_differentiation),
+            mode="lines+markers",
+            name="world",
+            line={"color": theme.effect_color, "width": theme.edge_width},
+            marker={"size": 6, "color": theme.effect_color},
+        ),
+        **col_kw,
+    )
+    figure.add_trace(
+        go.Scatter(
+            x=trials,
+            y=list(result.noise_differentiation),
+            mode="lines+markers",
+            name="noise",
+            line={"color": theme.cause_color, "width": theme.edge_width, "dash": "dash"},
+            marker={"size": 6, "color": theme.cause_color},
+        ),
+        **col_kw,
+    )
+    if has_lengths:
+        lengths = sorted(result.gap_by_length)
+        gaps = [result.gap_by_length[k] for k in lengths]
+        figure.add_trace(
+            go.Scatter(
+                x=lengths,
+                y=gaps,
+                mode="lines+markers",
+                name="gap",
+                line={"color": "#2f6fdb", "width": theme.edge_width},
+                marker={"size": 7, "color": "#2f6fdb"},
+                showlegend=False,
+            ),
+            row=1,
+            col=2,
+        )
+        if result.window_length in result.gap_by_length:
+            figure.add_trace(
+                go.Scatter(
+                    x=[result.window_length],
+                    y=[result.gap_by_length[result.window_length]],
+                    mode="markers",
+                    name=f"winning k={result.window_length}",
+                    marker={
+                        "symbol": "star",
+                        "size": 13,
+                        "color": theme.cause_color,
+                    },
+                ),
+                row=1,
+                col=2,
+            )
+        figure.update_xaxes(title_text="trial", row=1, col=1)
+        figure.update_yaxes(title_text="differentiation", row=1, col=1)
+        figure.update_xaxes(title_text="window length", dtick=1, row=1, col=2)
+        figure.update_yaxes(title_text="world − noise", row=1, col=2)
+    else:
+        figure.update_xaxes(title_text="trial")
+        figure.update_yaxes(title_text="differentiation")
+
+    se = result.standard_error
+    se_str = f" ± {se:.3g}" if np.isfinite(se) else ""
+    _apply_base_layout(
+        figure,
+        theme,
+        title=f"Matching = {float(result.value):.4g}{se_str} ({result.n_trials} trials)",
+    )
+    return figure

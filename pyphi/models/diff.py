@@ -196,6 +196,23 @@ class ResultDiff(Displayable):
             )
         return records_to_frame(rows, columns=["category", "key", "a", "b"])
 
+    def plot(self, **kwargs: Any) -> Any:
+        """Plot this diff with :func:`pyphi.visualize.plot_diff`.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Passed to :func:`pyphi.visualize.plot_diff`.
+
+        Returns
+        -------
+        Any
+            The Plotly figure returned by :func:`pyphi.visualize.plot_diff`.
+        """
+        from pyphi.visualize import plot_diff
+
+        return plot_diff(self, **kwargs)
+
 
 def _phi_of(result: Any) -> Any:
     """The scalar this result is ordered by (φ for IIT, alpha for AC)."""

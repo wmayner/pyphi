@@ -158,6 +158,23 @@ class MatchingResult:
             }
         )
 
+    def plot(self, **kwargs: Any) -> Any:
+        """Plot this matching result with :func:`pyphi.visualize.plot_matching`.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Passed to :func:`pyphi.visualize.plot_matching`.
+
+        Returns
+        -------
+        Any
+            The Plotly figure returned by :func:`pyphi.visualize.plot_matching`.
+        """
+        from pyphi.visualize import plot_matching
+
+        return plot_matching(self, **kwargs)
+
 
 @dataclass(frozen=True)
 class ExactMatchingResult:

@@ -1730,6 +1730,23 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
     def __getitem__(self, index: Any) -> Any:
         return self.complexes[index]
 
+    def plot(self, **kwargs: Any) -> Any:
+        """Plot identified complexes with :func:`pyphi.visualize.plot_complexes`.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Passed to :func:`pyphi.visualize.plot_complexes`.
+
+        Returns
+        -------
+        Any
+            The Plotly figure returned by :func:`pyphi.visualize.plot_complexes`.
+        """
+        from pyphi.visualize import plot_complexes
+
+        return plot_complexes(self, **kwargs)
+
     def _to_pandas(self):
         """One row per complex: its micro footprint, each unit's micro
         constituents and micro grain, and the complex's own record."""

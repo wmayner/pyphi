@@ -328,6 +328,23 @@ class CoverageReport(Displayable, ToPandasMixin, Serializable):
         """Long-format DataFrame with one row per state: ``state``, ``count``."""
         return super().to_pandas()
 
+    def plot(self, **kwargs: Any) -> Any:
+        """Plot state coverage with :func:`pyphi.visualize.plot_coverage`.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Passed to :func:`pyphi.visualize.plot_coverage`.
+
+        Returns
+        -------
+        Any
+            The Plotly figure returned by :func:`pyphi.visualize.plot_coverage`.
+        """
+        from pyphi.visualize import plot_coverage
+
+        return plot_coverage(self, **kwargs)
+
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         covered = int(np.count_nonzero(self.counts))
         total = int(self.counts.sum())
@@ -838,6 +855,46 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
                 prob[a, b] = (largest > threshold).mean()
         return prob
 
+    def plot(self, *, kind: str = "coverage", **kwargs: Any) -> Any:
+        """Plot state coverage or posterior edge probabilities.
+
+        Parameters
+        ----------
+        kind : {"coverage", "edge_probability"}, optional
+            ``"coverage"`` (default) plots :attr:`coverage` via
+            :func:`pyphi.visualize.plot_coverage`. ``"edge_probability"``
+            computes :meth:`edge_probability` (requiring ``n_samples``,
+            ``seed``, and ``threshold``) and draws it via
+            :func:`pyphi.visualize.plot_edge_probability`.
+        **kwargs : Any
+            Forwarded to the underlying plot function (and to
+            :meth:`edge_probability` for ``n_samples``, ``seed``, and
+            ``threshold`` when ``kind="edge_probability"``).
+
+        Returns
+        -------
+        Any
+            The Plotly figure.
+
+        Raises
+        ------
+        ValueError
+            If ``kind`` is not ``"coverage"`` or ``"edge_probability"``.
+        """
+        if kind == "coverage":
+            return self.coverage.plot(**kwargs)
+        if kind == "edge_probability":
+            from pyphi.visualize import plot_edge_probability
+
+            edge_keys = ("n_samples", "seed", "threshold")
+            edge_kwargs = {k: kwargs.pop(k) for k in edge_keys if k in kwargs}
+            matrix = self.edge_probability(**edge_kwargs)
+            kwargs.setdefault("node_labels", self.node_labels)
+            return plot_edge_probability(matrix, **kwargs)
+        raise ValueError(
+            f"unknown kind {kind!r}; expected 'coverage' or 'edge_probability'"
+        )
+
 
 @dataclass(frozen=True, eq=False, repr=False)
 class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
@@ -1256,6 +1313,23 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
         """Standard deviation of the reachable φₛ draws (0 for fewer than 2)."""
         reachable = self._reachable()
         return float(np.std(reachable, ddof=1)) if reachable.size > 1 else 0.0
+
+    def plot(self, **kwargs: Any) -> Any:
+        """Plot this posterior with :func:`pyphi.visualize.plot_phi_posterior`.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Passed to :func:`pyphi.visualize.plot_phi_posterior`.
+
+        Returns
+        -------
+        Any
+            The Plotly figure returned by :func:`pyphi.visualize.plot_phi_posterior`.
+        """
+        from pyphi.visualize import plot_phi_posterior
+
+        return plot_phi_posterior(self, **kwargs)
 
     def __float__(self) -> float:
         detail = ""

@@ -85,11 +85,31 @@ The only requirement is that the structure be **relation-closed** — a `PhiFold
 use `highlight_phi_fold` for that. The `plot` tool cannot reach a hand-built
 object (it plots results from `analyze`), so this case is Python-only.
 
+## Plotting workflow, statistical, and comparison results
+
+Every major PyPhi 2.0 result type exposes a `.plot(**kwargs)` convenience method
+backed by a Theme-aware Plotly renderer in `pyphi.visualize`:
+
+- `LandscapeSection.plot()` / `plot_landscape(section, y="phi", show_boundaries=True, show_margins=False)` — 1-D φₛ / signed φₛ curves with regime-boundary lines, tied-point markers, and optional selection-margin panels.
+- `OptimizationResult.plot()` / `plot_optimization(result)` — running best-so-far trajectory with population evaluations and unreachable markers.
+- `PhiPosterior.plot()` / `plot_phi_posterior(posterior, threshold=None)` — mixture distribution separating the φₛ = 0 point mass from positive draws, with conditional quantiles and maximal-complex identity frequencies.
+- `CoverageReport.plot()` / `plot_coverage(coverage)` and `SubstratePosterior.plot(kind="coverage" | "edge_probability", ...)` — state observation counts and edge-probability heatmaps.
+- `SweepResult.plot()` / `plot_sweep(result)` — automatic bar, line, or 2-axis heatmap view across varying sweep axes (also reachable through the MCP `plot` tool with `kind="sweep"` on collected campaign sweeps).
+- `TrajectoryAnalysis.plot()` / `plot_trajectory(trajectory)` — analyzed quantity over time aligned with a unit-by-time state raster.
+- `ComplexesResult.plot()` / `plot_complexes(result)` — accepted complexes alongside excluded candidates and certified-ceiling gated bounds.
+- `ResultDiff.plot()` / `plot_diff(diff)` — diverging bar chart of element-level numeric changes (`b − a`).
+- `MatchingResult.plot()` / `plot_matching(result)` — per-trial world vs. noise differentiation and optional window-length gap curve.
+
+Backend dependencies are loaded lazily per renderer: pure projection helpers
+(`project_ces`, `Theme`, `HypergraphGeometry`, `state_by_state`) require no
+plotting packages, Plotly renderers require only `plotly`, and Matplotlib
+helpers require only `matplotlib` (plus `networkx` or `seaborn` where used).
+
 ## Saving and viewing a figure
 
-`plot_ces` and `highlight_phi_fold` return **Plotly** figures. Save one as a
-self-contained HTML file — no network or CDN, opens in any browser — with inline
-Plotly.js:
+`plot_ces`, `highlight_phi_fold`, and the result-plot helpers above return
+**Plotly** figures. Save one as a self-contained HTML file — no network or CDN,
+opens in any browser — with inline Plotly.js:
 
 ```python
 fig = viz.plot_ces(analysis.ces, view="hypergraph")
@@ -99,12 +119,12 @@ fig.write_html("ces.html", include_plotlyjs="inline")
 **Do not try to export these to PNG.** Static image export needs `kaleido`,
 which PyPhi does not depend on (and current kaleido versions require a separate
 Chrome download), and a still frame of a figure meant to be rotated and hovered
-is misleading. Keep cause-effect-structure plots as HTML. In a notebook,
-`fig.show()` displays them inline. The other helpers (`plot_system`,
-`plot_graph`, `plot_tpm`, `plot_distribution`, `plot_repertoires`,
-`plot_dynamics`, the Ising helpers) use Matplotlib. Each returns its figure and
-axes, `fig, ax = viz.plot_tpm(...)`, and the figure saves the usual way,
-`fig.savefig("figure.png")`. `plot_tpm(substrate)` draws a substrate's
+is misleading. Keep Plotly figures as HTML. In a notebook, `fig.show()` displays
+them inline. The static helpers (`plot_system`, `plot_graph`, `plot_tpm`,
+`plot_distribution`, `plot_repertoires`, `plot_dynamics`, the Ising helpers) use
+Matplotlib and accept an optional `theme=Theme(...)` argument. Each returns its
+figure and axes, `fig, ax = viz.plot_tpm(...)`, and the figure saves the usual
+way, `fig.savefig("figure.png")`. `plot_tpm(substrate)` draws a substrate's
 state-by-state matrix, with units of any number of states, and refuses a
 state space of more than 4,096 states unless `max_states` says otherwise.
 

@@ -1905,6 +1905,7 @@ def _resolve_path(obj: Any, path: str) -> Any:
 _PLOT_KINDS = {
     "ces": "the cause-effect structure (Φ-structure) — needs a result_ref",
     "repertoires": "the cause and effect repertoires — needs a result_ref",
+    "sweep": "a collected campaign sweep — needs a result_ref from collect_campaign",
     "connectivity": "the substrate's causal connectivity graph — needs a handle",
     "tpm": "the state-by-state transition probability matrix — needs a handle",
 }
@@ -1953,6 +1954,16 @@ def _state_by_state(substrate: Any) -> Any:
     return state_by_state(substrate, max_states=TPM_PLOT_MAX_STATES)
 
 
+def _require_agg_pyplot() -> Any:
+    """Import Matplotlib with the headless Agg backend for static figures."""
+    import matplotlib
+
+    from pyphi.visualize._deps import require_matplotlib
+
+    matplotlib.use("Agg", force=True)
+    return require_matplotlib()
+
+
 @mcp.tool()
 def plot(
     target: str,
@@ -1964,17 +1975,18 @@ def plot(
 
     Requires the ``visualize`` extra (``pip install pyphi[visualize]``). Each
     figure is written to a temporary file, in a folder that belongs to this
-    server process and is removed when the server exits. The interactive
-    ``"ces"`` plot is returned as the path to an HTML file to open in a
-    browser (it cannot be shown inline); the file loads ``plotly.min.js``
-    from the same folder, so keeping a plot means copying both. The static
-    figures are returned as a PNG path and an inline preview.
+    server process and is removed when the server exits. Interactive plots
+    (``"ces"`` and ``"sweep"``) are returned as the path to an HTML file to
+    open in a browser (they cannot be shown inline); the file loads
+    ``plotly.min.js`` from the same folder, so keeping a plot means copying
+    both. Static figures are returned as a PNG path and an inline preview.
 
     Parameters
     ----------
     target : str
         A ``result_ref`` from ``analyze`` for ``"ces"`` and ``"repertoires"``,
-        or a substrate handle for ``"connectivity"`` and ``"tpm"``.
+        a ``result_ref`` from ``collect_campaign`` for ``"sweep"``, or a
+        substrate handle for ``"connectivity"`` and ``"tpm"``.
     kind : str
         ``"ces"`` — the cause-effect structure (Φ-structure), interactive;
         needs a result from ``compute="full"`` or ``"ces"``.
@@ -1982,6 +1994,8 @@ def plot(
         unpartitioned and partitioned, drawn under the configuration the
         result was computed with; needs a ``compute="full"`` result of an
         IIT 4.0 formalism (IIT 3.0 has no such comparison).
+        ``"sweep"`` — a collected sweep result (bar, line, or heatmap),
+        interactive; needs a ``SweepResult`` from ``collect_campaign``.
         ``"connectivity"`` — the substrate's causal connectivity graph.
         ``"tpm"`` — the state-by-state transition probability matrix, for a
         substrate of at most 4,096 states (12 binary units).
@@ -2003,56 +2017,72 @@ def plot(
 
     Returns
     -------
-    For ``"ces"``, a message with the path to the interactive HTML file. For
-    the static figures, a message with the PNG path plus an inline preview.
+    For ``"ces"`` and ``"sweep"``, a message with the path to the interactive
+    HTML file. For static figures, a message with the PNG path plus an inline
+    preview.
     """
-    try:
-        from pyphi import visualize
-    except Exception as error:  # surface the install hint
-        return (
-            "Visualization requires the optional dependency. Install it with "
-            f"'pip install pyphi[visualize]'. ({error})"
-        )
-
-    import matplotlib
-
-    matplotlib.use("Agg", force=True)
-    import matplotlib.pyplot as plt
+    from pyphi.exceptions import MissingOptionalDependenciesError
 
     if kind != "ces" and (view != "lattice" or max_relations is not None):
         raise ValueError("view and max_relations apply only to kind='ces'.")
 
-    if kind == "ces":
-        if view not in _CES_VIEWS:
-            views = ", ".join(_CES_VIEWS)
-            raise ValueError(f"Unknown view {view!r}; use one of: {views}.")
-        result = _get_result(target)
-        ces = getattr(result, "ces", result)
-        if not isinstance(ces, CauseEffectStructure):
-            raise ValueError(
-                f"kind='ces' needs a cause-effect structure, but {target} is a "
-                f"{type(result).__name__}; rerun analyze with compute='full' "
-                "or compute='ces'."
-            )
-        fig = visualize.plot_ces(ces, view=view, max_relations=max_relations)
-    elif kind == "repertoires":
-        result = _get_result(target)
-        if not isinstance(result, pyphi.Analysis):
-            raise ValueError(
-                f"kind='repertoires' needs a full analysis, but {target} is a "
-                f"{type(result).__name__}; rerun analyze with compute='full'."
-            )
-        fig = _plot_repertoires(result, target)
-    elif kind == "connectivity":
-        substrate = _get_substrate(target)
-        fig, _ = visualize.plot_graph(substrate.to_networkx(), ax=plt.figure().gca())
-    elif kind == "tpm":
-        substrate = _get_substrate(target)
-        _check_tpm_plot_size(substrate)
-        fig = visualize.plot_tpm(substrate, max_states=TPM_PLOT_MAX_STATES)[0]
-    else:
+    if kind not in _PLOT_KINDS:
         kinds = ", ".join(_PLOT_KINDS)
         raise ValueError(f"Unknown plot kind {kind!r}; use one of: {kinds}.")
+
+    if kind == "ces" and view not in _CES_VIEWS:
+        views = ", ".join(_CES_VIEWS)
+        raise ValueError(f"Unknown view {view!r}; use one of: {views}.")
+
+    try:
+        from pyphi import visualize
+
+        plt = None
+        if kind == "ces":
+            result = _get_result(target)
+            ces = getattr(result, "ces", result)
+            if not isinstance(ces, CauseEffectStructure):
+                raise ValueError(
+                    f"kind='ces' needs a cause-effect structure, but {target} is a "
+                    f"{type(result).__name__}; rerun analyze with compute='full' "
+                    "or compute='ces'."
+                )
+            fig = visualize.plot_ces(ces, view=view, max_relations=max_relations)
+        elif kind == "sweep":
+            from pyphi.sweeps import SweepResult
+
+            result = _get_result(target)
+            if not isinstance(result, SweepResult):
+                raise ValueError(
+                    f"kind='sweep' needs a SweepResult, but {target} is a "
+                    f"{type(result).__name__}; collect a multi-cell campaign first."
+                )
+            fig = visualize.plot_sweep(result)
+        elif kind == "repertoires":
+            result = _get_result(target)
+            if not isinstance(result, pyphi.Analysis):
+                raise ValueError(
+                    f"kind='repertoires' needs a full analysis, but {target} is a "
+                    f"{type(result).__name__}; rerun analyze with compute='full'."
+                )
+            plt = _require_agg_pyplot()
+            fig = _plot_repertoires(result, target)
+        elif kind == "connectivity":
+            substrate = _get_substrate(target)
+            plt = _require_agg_pyplot()
+            fig, _ = visualize.plot_graph(substrate.to_networkx(), ax=plt.figure().gca())
+        elif kind == "tpm":
+            substrate = _get_substrate(target)
+            _check_tpm_plot_size(substrate)
+            plt = _require_agg_pyplot()
+            fig = visualize.plot_tpm(substrate, max_states=TPM_PLOT_MAX_STATES)[0]
+        else:  # pragma: no cover — checked above
+            raise AssertionError(f"unhandled plot kind {kind!r}")
+    except (ImportError, MissingOptionalDependenciesError) as error:
+        return (
+            "Visualization requires the optional dependency. Install it with "
+            f"'pip install pyphi[visualize]'. ({error})"
+        )
 
     return _render_figure(fig, kind, plt)
 
@@ -2177,7 +2207,7 @@ def _plot_directory() -> Path:
     return path
 
 
-def _render_figure(fig: Any, kind: str, plt: Any) -> Any:
+def _render_figure(fig: Any, kind: str, plt: Any = None) -> Any:
     """Write a plotly or matplotlib figure to disk and return it for the client.
 
     Interactive (plotly) figures are returned as an HTML path only, with no
@@ -2197,9 +2227,14 @@ def _render_figure(fig: Any, kind: str, plt: Any) -> Any:
     if hasattr(fig, "write_html"):  # plotly: interactive, HTML only
         html_path = out_dir / f"{stem}.html"
         fig.write_html(str(html_path), include_plotlyjs="directory")
+        detail = (
+            "you rotate, zoom, and hover over its distinctions and relations"
+            if kind == "ces"
+            else "you can zoom, pan, and hover over its values"
+        )
         return (
-            f"The {kind} plot is interactive — you rotate, zoom, and hover over "
-            "its distinctions and relations — so it cannot be shown inline. "
+            f"The {kind} plot is interactive — {detail} — so it cannot be "
+            "shown inline. "
             f"Open this file in a browser to explore it:\n{html_path}\n"
             "The file is temporary: it is removed when the PyPhi server "
             "exits. It loads plotly.min.js from the same folder, so to keep "
@@ -2210,7 +2245,8 @@ def _render_figure(fig: Any, kind: str, plt: Any) -> Any:
     png_path = out_dir / f"{stem}.png"
     fig.savefig(str(png_path), dpi=120, bbox_inches="tight")
     data = png_path.read_bytes()
-    plt.close(fig)
+    if plt is not None:
+        plt.close(fig)
     return [
         f"Plot written to {png_path} (a temporary file, removed when the "
         "PyPhi server exits).",

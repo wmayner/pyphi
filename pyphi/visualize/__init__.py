@@ -1,43 +1,125 @@
 # visualize/__init__.py
-"""Provides visualization capabilities for PyPhi objects."""
+"""Visualization capabilities for PyPhi objects.
 
-from pyphi.exceptions import MissingOptionalDependenciesError
+Pure projection and styling primitives (:func:`project_ces`, :class:`Theme`,
+:data:`DEFAULT_THEME`, :class:`HypergraphGeometry`) require no plotting
+packages. Backend renderers load only the optional libraries they actually use
+(``plotly`` for interactive figures, ``matplotlib`` plus ``networkx`` or
+``seaborn`` where needed for static figures), raising
+:class:`~pyphi.exceptions.MissingOptionalDependenciesError` only if a required
+backend package is absent.
+"""
 
-try:
-    import matplotlib  # noqa: F401
-    import plotly  # noqa: F401
-    import seaborn  # noqa: F401
-except ImportError as exc:
-    raise MissingOptionalDependenciesError(
-        MissingOptionalDependenciesError.MSG.format(dependencies="visualize")
-    ) from exc
+from __future__ import annotations
 
 import dataclasses
+import importlib
+from typing import TYPE_CHECKING
 from typing import Any
 
-from . import ising
-from .connectivity import plot_graph
-from .connectivity import plot_system
-from .connectivity import plot_tpm
-from .distribution import plot_distribution
-from .distribution import plot_repertoires
-from .dynamics import plot_dynamics
 from .projection import project_ces
+from .render._hypergraph_layout import _ELEMENTS as ELEMENTS
+from .render._hypergraph_layout import LAYOUTS
+from .render._hypergraph_layout import HypergraphGeometry
+from .render._hypergraph_layout import check_star_min_degree
 from .render.common import CHANNEL_TITLES
 from .render.common import check_choice
 from .render.common import normalize_degrees
 from .render.common import normalize_show
-from .render.hypergraph import _ELEMENTS as ELEMENTS
-from .render.hypergraph import LAYOUTS
-from .render.hypergraph import HypergraphGeometry
-from .render.hypergraph import check_star_min_degree
 from .theme import DEFAULT_THEME
 from .theme import Theme
 
+if TYPE_CHECKING:
+    from . import ising
+    from .connectivity import plot_graph
+    from .connectivity import plot_system
+    from .connectivity import plot_tpm
+    from .connectivity import state_by_state
+    from .distribution import plot_distribution
+    from .distribution import plot_repertoires
+    from .dynamics import plot_dynamics
+    from .render.summary import plot_complexes
+    from .render.summary import plot_diff
+    from .render.summary import plot_matching
+    from .render.workflows import plot_coverage
+    from .render.workflows import plot_edge_probability
+    from .render.workflows import plot_landscape
+    from .render.workflows import plot_optimization
+    from .render.workflows import plot_phi_posterior
+    from .render.workflows import plot_sweep
+    from .render.workflows import plot_trajectory
+
 _VIEWS = ("lattice", "hypergraph", "scatter", "matrix", "spectrum")
 
+# Lazy re-exports: attribute name -> (submodule, attr_name_or_None_for_module)
+_LAZY_EXPORTS: dict[str, tuple[str, str | None]] = {
+    "ising": ("pyphi.visualize.ising", None),
+    "plot_graph": ("pyphi.visualize.connectivity", "plot_graph"),
+    "plot_system": ("pyphi.visualize.connectivity", "plot_system"),
+    "plot_tpm": ("pyphi.visualize.connectivity", "plot_tpm"),
+    "state_by_state": ("pyphi.visualize.connectivity", "state_by_state"),
+    "plot_distribution": ("pyphi.visualize.distribution", "plot_distribution"),
+    "plot_repertoires": ("pyphi.visualize.distribution", "plot_repertoires"),
+    "plot_dynamics": ("pyphi.visualize.dynamics", "plot_dynamics"),
+    "plot_landscape": ("pyphi.visualize.render.workflows", "plot_landscape"),
+    "plot_optimization": ("pyphi.visualize.render.workflows", "plot_optimization"),
+    "plot_phi_posterior": ("pyphi.visualize.render.workflows", "plot_phi_posterior"),
+    "plot_coverage": ("pyphi.visualize.render.workflows", "plot_coverage"),
+    "plot_edge_probability": (
+        "pyphi.visualize.render.workflows",
+        "plot_edge_probability",
+    ),
+    "plot_sweep": ("pyphi.visualize.render.workflows", "plot_sweep"),
+    "plot_trajectory": ("pyphi.visualize.render.workflows", "plot_trajectory"),
+    "plot_complexes": ("pyphi.visualize.render.summary", "plot_complexes"),
+    "plot_diff": ("pyphi.visualize.render.summary", "plot_diff"),
+    "plot_matching": ("pyphi.visualize.render.summary", "plot_matching"),
+}
 
-def _as_structure(obj, function):
+__all__ = [
+    "DEFAULT_THEME",
+    "HypergraphGeometry",
+    "Theme",
+    "highlight_phi_fold",
+    "ising",
+    "plot_ces",
+    "plot_complexes",
+    "plot_coverage",
+    "plot_diff",
+    "plot_distribution",
+    "plot_dynamics",
+    "plot_edge_probability",
+    "plot_graph",
+    "plot_landscape",
+    "plot_matching",
+    "plot_optimization",
+    "plot_phi_posterior",
+    "plot_repertoires",
+    "plot_sweep",
+    "plot_system",
+    "plot_tpm",
+    "plot_trajectory",
+    "project_ces",
+    "state_by_state",
+]
+
+
+def __getattr__(name: str) -> Any:
+    target = _LAZY_EXPORTS.get(name)
+    if target is not None:
+        module_name, attr_name = target
+        module = importlib.import_module(module_name)
+        value = module if attr_name is None else getattr(module, attr_name)
+        globals()[name] = value
+        return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))
+
+
+def _as_structure(obj: Any, function: str) -> Any:
     """The cause-effect structure ``function`` was asked to draw.
 
     A structure (anything carrying ``distinctions`` and ``relations``) is
@@ -69,41 +151,24 @@ def _as_structure(obj, function):
     )
 
 
-__all__ = [
-    "DEFAULT_THEME",
-    "HypergraphGeometry",
-    "Theme",
-    "highlight_phi_fold",
-    "ising",
-    "plot_ces",
-    "plot_distribution",
-    "plot_dynamics",
-    "plot_graph",
-    "plot_repertoires",
-    "plot_system",
-    "plot_tpm",
-    "project_ces",
-]
-
-
 def plot_ces(
-    ces_,
+    ces_: Any,
     *,
-    view="lattice",
-    theme=DEFAULT_THEME,
-    node_labels=None,
-    fig=None,
-    layout="barycentric",
-    order="mechanism",
-    rank="chain",
-    size_by="sum_phi_relations",
-    color_by=None,
-    geometry=None,
-    show=None,
-    degrees=None,
-    star_min_degree=None,
-    max_relations=None,
-):
+    view: str = "lattice",
+    theme: Theme = DEFAULT_THEME,
+    node_labels: Any = None,
+    fig: Any = None,
+    layout: str = "barycentric",
+    order: str = "mechanism",
+    rank: str = "chain",
+    size_by: str | None = "sum_phi_relations",
+    color_by: str | None = None,
+    geometry: HypergraphGeometry | None = None,
+    show: Any = None,
+    degrees: Any = None,
+    star_min_degree: int | None = None,
+    max_relations: int | None = None,
+) -> Any:
     """Plot a :class:`~pyphi.models.ces.CauseEffectStructure`.
 
     Parameters
@@ -250,7 +315,7 @@ def plot_ces(
     if view == "hypergraph":
         from .render.hypergraph import render_hypergraph
 
-        kwargs = {}
+        kwargs: dict[str, Any] = {}
         if geometry is not None:
             kwargs["geometry"] = geometry
         if show is not None:
@@ -282,19 +347,19 @@ def plot_ces(
 
 
 def highlight_phi_fold(
-    ces_,
-    phi_fold=None,
+    ces_: Any,
+    phi_fold: Any = None,
     *,
-    theme=DEFAULT_THEME,
-    node_labels=None,
-    fig=None,
-    geometry=None,
-    show=None,
-    layout="barycentric",
-    degrees=None,
-    star_min_degree=None,
-    max_relations=None,
-):
+    theme: Theme = DEFAULT_THEME,
+    node_labels: Any = None,
+    fig: Any = None,
+    geometry: HypergraphGeometry | None = None,
+    show: Any = None,
+    layout: str = "barycentric",
+    degrees: Any = None,
+    star_min_degree: int | None = None,
+    max_relations: int | None = None,
+) -> Any:
     """Plot a cause-effect structure dimmed, highlighting a Φ-fold.
 
     The whole structure is drawn in grey in the hypergraph view, and over it,
