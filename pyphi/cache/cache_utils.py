@@ -3,13 +3,14 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import threading
 import time
 import weakref
-from collections import OrderedDict
 from collections import namedtuple
 from collections.abc import Callable
+from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from typing import Any
 import numpy as np
 import psutil
 
+from pyphi._cgroup import cgroup_hierarchy_dirs
 from pyphi.conf import config
 
 _CacheInfo = namedtuple(
@@ -65,32 +67,15 @@ def _cgroup_memory_limit(
         The limit in bytes, or ``None`` when the process may use the whole
         machine or the limit cannot be read.
     """
-    candidates: list[Path] = []
-
-    def walk_to_root(base: Path, relative: str, filename: str) -> None:
-        """Collect ``filename`` at the group and at every ancestor group."""
-        node = base / relative if relative else base
-        while True:
-            candidates.append(node / filename)
-            if node in (base, node.parent):
-                break
-            node = node.parent
-
-    try:
-        for line in self_cgroup.read_text().splitlines():
-            hierarchy, _, remainder = line.partition(":")
-            controllers, _, relative = remainder.partition(":")
-            relative = relative.strip().lstrip("/")
-            if hierarchy == "0" and not controllers:
-                walk_to_root(cgroup_root, relative, "memory.max")
-            elif "memory" in controllers.split(","):
-                walk_to_root(cgroup_root / "memory", relative, "memory.limit_in_bytes")
-    except OSError:
-        pass
-    # The hierarchy root as seen from inside a container's cgroup namespace,
-    # reachable even when the process's own groups cannot be read.
-    candidates.append(cgroup_root / "memory.max")
-    candidates.append(cgroup_root / "memory" / "memory.limit_in_bytes")
+    v2, v1 = cgroup_hierarchy_dirs(
+        "memory",
+        cgroup_root=cgroup_root,
+        self_cgroup=self_cgroup,
+    )
+    candidates = [
+        *(group / "memory.max" for group in v2),
+        *(group / "memory.limit_in_bytes" for group in v1),
+    ]
 
     total = psutil.virtual_memory().total
     limits = []
@@ -155,27 +140,42 @@ _ARRAY_DIM_BYTES = 16
 _MISSING = object()
 
 
+def _ndarray_weight(value: np.ndarray) -> int:
+    """Payload bytes kept alive by an ndarray (owning buffer + dimension metadata)."""
+    owner = value
+    while isinstance(owner.base, np.ndarray):
+        owner = owner.base
+    return _ARRAY_DIM_BYTES * value.ndim + owner.nbytes
+
+
 def entry_weight(value: Any) -> int:
     """Estimated bytes one cached value occupies, including its key and slot.
 
     An ndarray view keeps its whole underlying buffer alive, and the cache may be that
     buffer's only owner, so a view is charged the buffer of the array it derives from. A
     base that is itself also cached is then charged twice, so the estimate is
-    conservative. A sequence — the combinatorial index tables are lists of tuples — is
-    charged per element, since its cost is the elements rather than any single buffer.
+    conservative. Containers (sequences, mappings, sets, dataclasses) are weighed
+    recursively so tuples or records holding ndarrays are charged for their array
+    buffers as well as their elements.
     """
     if isinstance(value, np.ndarray):
-        owner = value
-        while isinstance(owner.base, np.ndarray):
-            owner = owner.base
-        return _ENTRY_OVERHEAD_BYTES + _ARRAY_DIM_BYTES * value.ndim + owner.nbytes
+        return _ENTRY_OVERHEAD_BYTES + _ndarray_weight(value)
     if isinstance(value, list | tuple):
         return _ENTRY_OVERHEAD_BYTES + sum(map(_element_weight, value))
+    if isinstance(value, Mapping):
+        return _ENTRY_OVERHEAD_BYTES + _element_weight(value, 0)
+    if isinstance(value, set | frozenset):
+        return _ENTRY_OVERHEAD_BYTES + _element_weight(value, 0)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return _ENTRY_OVERHEAD_BYTES + _element_weight(value, 0)
     return _ENTRY_OVERHEAD_BYTES
 
 
 _SEQUENCE_HEADER_BYTES = 56
 """Object header of a tuple or list, before its element pointers."""
+
+_MAPPING_HEADER_BYTES = 240
+"""Baseline hash-table overhead of a dict or set."""
 
 _POINTER_BYTES = 8
 
@@ -191,18 +191,48 @@ _MAX_WEIGHT_DEPTH = 4
 
 
 def _element_weight(element: Any, depth: int = 0) -> int:
-    """Bytes one element of a cached sequence occupies.
+    """Bytes one element of a cached container occupies.
 
-    Recurses through nested sequences to a fixed depth, since the index tables
-    nest two or three levels.
+    Recurses through nested containers (tuples, lists, mappings, sets, and
+    dataclasses) to a fixed depth and charges embedded ndarrays by their owning
+    buffer.
     """
-    if depth < _MAX_WEIGHT_DEPTH and isinstance(element, tuple | list):
-        return (
-            _SEQUENCE_HEADER_BYTES
-            + _POINTER_BYTES * len(element)
-            + sum(_element_weight(x, depth + 1) for x in element)
-        )
+    if isinstance(element, np.ndarray):
+        return _ndarray_weight(element)
+    if depth < _MAX_WEIGHT_DEPTH:
+        if isinstance(element, tuple | list):
+            return (
+                _SEQUENCE_HEADER_BYTES
+                + _POINTER_BYTES * len(element)
+                + sum(_element_weight(x, depth + 1) for x in element)
+            )
+        if isinstance(element, Mapping):
+            return _MAPPING_HEADER_BYTES + sum(
+                _element_weight(k, depth + 1) + _element_weight(v, depth + 1)
+                for k, v in element.items()
+            )
+        if isinstance(element, set | frozenset):
+            return _MAPPING_HEADER_BYTES + sum(
+                _element_weight(x, depth + 1) for x in element
+            )
+        if dataclasses.is_dataclass(element) and not isinstance(element, type):
+            return _SEQUENCE_HEADER_BYTES + sum(
+                _element_weight(getattr(element, f.name), depth + 1)
+                for f in dataclasses.fields(element)
+            )
     return _SCALAR_BYTES
+
+
+class _Slot:
+    """Per-entry metadata for lock-free CLOCK / second-chance lookups."""
+
+    __slots__ = ("key", "referenced", "value", "weight")
+
+    def __init__(self, key: Any, value: Any, weight: int) -> None:
+        self.key = key
+        self.value = value
+        self.weight = weight
+        self.referenced = False
 
 
 class _MemoryGovernor:
@@ -228,6 +258,13 @@ class _MemoryGovernor:
                 self.next_sample = now + 0.05
                 self.pid = pid
             return self.rss
+
+    def on_clear(self, freed_bytes: int) -> None:
+        """Credit cleared bytes and unlatch any stale admission budget (lock held)."""
+        self.occupied = max(0, self.occupied - freed_bytes)
+        self.budget = None
+        self.sample = -1.0
+        self.next_sample = 0.0
 
     def make_room(self, weight: int) -> bool:
         ceiling = _ceiling_bytes()
@@ -255,6 +292,8 @@ class _MemoryGovernor:
             self.occupied = sum(s.nbytes for s in stores)
             while self.occupied + charge > allowance:
                 donor = max(stores, key=lambda s: s.nbytes)
+                if donor.nbytes <= 0:
+                    break
                 self.occupied -= donor.evict_oldest()
         self.occupied += charge
         return fits
@@ -264,18 +303,21 @@ _governor = _MemoryGovernor()
 
 
 class ByteBoundedStore:
-    """A byte-weighted LRU store sharing the process-wide memory allowance.
+    """A byte-weighted CLOCK (second-chance LRU) store sharing the memory allowance.
 
-    When resident memory reaches the configured ceiling, new entries displace
-    the least recently used entries of the largest store. A newly active store
-    can thus acquire space from an idle one.
+    Hits are lock-free (one dictionary lookup and a boolean mark on the entry
+    slot), so concurrent threads never contend on a global lock during reads.
+    When resident memory reaches the configured ceiling, admissions take the
+    governor lock and displace unreferenced least-recently-admitted entries
+    from the largest store.
     """
 
     lock = _lock
 
     def __init__(self, *, on_evict: Callable[[Any], None] | None = None) -> None:
-        self.data: OrderedDict[Any, Any] = OrderedDict()
-        self._weights: dict[Any, tuple[Any, int]] = {}
+        self.data: dict[Any, Any] = {}
+        self._entries: dict[Any, _Slot] = {}
+        self._store_lock = threading.RLock()
         self._on_evict = on_evict
         self.evictions = 0
         self.generation = 0
@@ -289,15 +331,13 @@ class ByteBoundedStore:
         return self._weight
 
     def lookup(self, key: Any) -> Any:
-        """Read and refresh an entry while holding the store lock."""
-        entry = self._weights.get(key)
-        if entry is None:
+        """Read an entry without acquiring a lock and mark it recently used."""
+        slot = self._entries.get(key)
+        if slot is None:
             return _MISSING
-        # Recency and value lookups use the original key by identity. A
-        # caller's equal but distinct key can be expensive to compare.
-        stored_key, _ = entry
-        self.data.move_to_end(stored_key)
-        return self.data[stored_key]
+        if not slot.referenced:
+            slot.referenced = True
+        return slot.value
 
     def admit(self, key: Any, value: Any) -> bool:
         """Store a computed miss if it fits the shared budget.
@@ -305,41 +345,60 @@ class ByteBoundedStore:
         Returns ``True`` if the entry was stored, ``False`` if it was already
         present or did not fit the budget.
         """
-        with self.lock:
-            if key in self.data:
+        if key in self._entries:
+            return False
+        weight = entry_weight(value)
+        with self.lock, self._store_lock:
+            if key in self._entries:
                 # Another worker admitted this same miss while it computed.
                 return False
-            weight = entry_weight(value)
             if _governor.make_room(weight):
-                self._weights[key] = (key, weight)
-                self._weight += weight
+                slot = _Slot(key, value, weight)
+                self._entries[key] = slot
                 self.data[key] = value
+                self._weight += weight
                 return True
             return False
 
     def evict_oldest(self) -> int:
-        """Free the least recently used entry under the governor lock."""
-        key, _ = self.data.popitem(last=False)
-        _, weight = self._weights.pop(key)
-        self._weight -= weight
-        self.evictions += 1
-        if self._on_evict is not None:
-            self._on_evict(key)
-        return weight
+        """Free the oldest unreferenced entry under the governor lock."""
+        with self._store_lock:
+            while self.data:
+                key = next(iter(self.data))
+                slot = self._entries[key]
+                if slot.referenced:
+                    slot.referenced = False
+                    # Move to the tail of the insertion-ordered dict for a second chance.
+                    val = self.data.pop(key)
+                    self.data[key] = val
+                    continue
+                self.data.pop(key)
+                self._entries.pop(key)
+                self._weight -= slot.weight
+                self.evictions += 1
+                if self._on_evict is not None:
+                    self._on_evict(key)
+                return slot.weight
+            return 0
 
     def discard(self, key: Any) -> None:
         """Remove an entry if present, crediting its original charge."""
-        with self.lock:
-            if self.data.pop(key, _MISSING) is not _MISSING:
-                self._weight -= self._weights.pop(key)[1]
+        with self._store_lock:
+            slot = self._entries.pop(key, None)
+            if slot is not None:
+                self.data.pop(key, None)
+                self._weight -= slot.weight
 
     def clear(self) -> None:
         with self.lock:
-            self.generation += 1
-            self.data.clear()
-            self._weights.clear()
-            self.evictions = 0
-            self._weight = 0
+            with self._store_lock:
+                freed = self._weight
+                self.generation += 1
+                self.data.clear()
+                self._entries.clear()
+                self.evictions = 0
+                self._weight = 0
+            _governor.on_clear(freed)
 
 
 class _HashedSeq(list):

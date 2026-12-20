@@ -319,3 +319,56 @@ def test_keys_by_fp_stays_in_sync_under_lru_and_death_eviction(monkeypatch):
     cache.clear()
     assert not cache._keys_by_fp
     assert cache.size == 0
+
+
+def test_unrelated_carrier_gc_does_not_drop_inflight_compute(monkeypatch):
+    """Collecting carrier A mid-compute must not drop carrier B's in-flight entry."""
+    import gc
+
+    class _Carrier:
+        pass
+
+    cache = ContentCache("test.inflight_gc")
+    monkeypatch.setattr(cache_utils, "memory_full", lambda: False)
+    carrier_a = _Carrier()
+    carrier_b = _Carrier()
+    cache.observe(carrier_a, b"fp_a")
+    cache.observe(carrier_b, b"fp_b")
+    cache.get_or_compute(b"fp_a", "k", lambda: 1)
+
+    def compute_b():
+        nonlocal carrier_a
+        del carrier_a
+        gc.collect()
+        return 42
+
+    val = cache.get_or_compute(b"fp_b", "k", compute_b)
+    assert val == 42
+    assert (b"fp_b", "k") in cache._store.data
+    assert (b"fp_a", "k") not in cache._store.data
+
+
+def test_cache_repertoires_false_bypasses_warm_cache():
+    """Disabling cache_repertoires recomputes instead of serving warm cached arrays."""
+    from pyphi import examples
+    from pyphi.core import repertoire_algebra as ra
+
+    ra.clear_caches()
+    system = examples.basic_system()
+    try:
+        with config.override(cache_repertoires=True):
+            warm = ra.effect_repertoire(system, (0,), (1,))
+            hits_before = sum(c.hits for c in ra._kernel_caches.values())
+            hit = ra.effect_repertoire(system, (0,), (1,))
+            hits_after_warm = sum(c.hits for c in ra._kernel_caches.values())
+        assert hit is warm
+        assert hits_after_warm > hits_before
+
+        with config.override(cache_repertoires=False):
+            cold = ra.effect_repertoire(system, (0,), (1,))
+            hits_after_bypass = sum(c.hits for c in ra._kernel_caches.values())
+        assert hits_after_bypass == hits_after_warm
+        assert cold is not warm
+        assert (cold == warm).all()
+    finally:
+        ra.clear_caches()

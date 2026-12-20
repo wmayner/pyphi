@@ -62,3 +62,21 @@ class _DictCacheAdapter:
             self.reset()
         else:
             self.backing.clear()
+
+
+@dataclass
+class _FunctoolsCacheAdapter:
+    """Adapter exposing a ``functools.lru_cache`` / ``cache`` wrapper on the
+    uniform :class:`CachePolicy` surface so ``cache.info()`` and
+    ``cache.clear_all()`` observe and release its entries.
+    """
+
+    name: str
+    cached_fn: Any
+
+    def info(self) -> _CacheInfo:
+        ci = self.cached_fn.cache_info()
+        return _CacheInfo(ci.hits, ci.misses, ci.currsize)
+
+    def clear(self) -> None:
+        self.cached_fn.cache_clear()

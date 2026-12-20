@@ -139,6 +139,8 @@ def _memoize(fn: Callable, *, cache_name: str | None = None) -> Callable:
 
     @wraps(fn)
     def wrapper(cs: Any, *args: Any) -> Any:
+        if not config.infrastructure.cache_repertoires:
+            return _freeze(fn(cs, *args))
         fp = cs._fingerprint
         cache.observe(cs, fp)
         key_args = (_background_conditioning(cs), *args)
@@ -146,7 +148,7 @@ def _memoize(fn: Callable, *, cache_name: str | None = None) -> Callable:
             fp,
             key_args,
             lambda: _freeze(fn(cs, *args)),
-            store=config.infrastructure.cache_repertoires and not _transient.get(),
+            store=not _transient.get(),
         )
 
     return wrapper
@@ -2911,15 +2913,11 @@ and units. Shared by every system with the same connectivity and units,
 whatever its state or transition probabilities."""
 
 
-_PURVIEW_FP_CACHE: dict[int, bytes] = {}
-
-
 def _purview_fingerprint(cs: Any) -> bytes:
     """Identify the connectivity and units of a system."""
-    cs_id = id(cs)
-    cached = _PURVIEW_FP_CACHE.get(cs_id)
-    if cached is not None:
-        return cached
+    fp = getattr(cs, "_purview_fingerprint", None)
+    if fp is not None:
+        return fp
     import hashlib
 
     cm = np.asarray(cs.cm)
@@ -2929,11 +2927,7 @@ def _purview_fingerprint(cs: Any) -> bytes:
     h.update(np.asarray(cs.node_indices, dtype=np.int64).tobytes())
     h.update(b"|")
     h.update((cm != 0).tobytes())
-    fp = h.digest()
-    if not cm.flags.writeable:
-        _PURVIEW_FP_CACHE[cs_id] = fp
-        weakref.finalize(cs, _PURVIEW_FP_CACHE.pop, cs_id, None)
-    return fp
+    return h.digest()
 
 
 def potential_purviews(

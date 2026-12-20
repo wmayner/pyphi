@@ -48,6 +48,8 @@ from numpy.typing import NDArray
 from pyphi import numerics
 from pyphi import resolve_ties
 from pyphi._progress import tqdm
+from pyphi.cache.policy import _FunctoolsCacheAdapter
+from pyphi.cache.registry import register as _register_cache
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.cost import _joint_partitions
@@ -295,6 +297,11 @@ def joint_partition_table(n_mechanism: int, n_purview: int) -> JointPartitionTab
     ):
         array.setflags(write=False)
     return table
+
+
+_register_cache(
+    _FunctoolsCacheAdapter("kernel.joint_partition_table", joint_partition_table)
+)
 
 
 # ---- selection ----

@@ -46,7 +46,12 @@ class ContentCache:
         # registered by a later re-observation and over-decrement the
         # refcount, evicting entries that still have live carriers.
         self._finalizers: dict[int, weakref.finalize] = {}
-        self._lock = self._store.lock
+        # Separate global clear generation from per-fingerprint eviction
+        # generations so garbage-collecting an unrelated carrier never drops
+        # an in-flight computation for another fingerprint.
+        self._clear_gen = 0
+        self._fp_gen: dict[bytes, int] = {}
+        self._lock = self._store._store_lock
         _register_policy(
             _DictCacheAdapter(
                 name=name,
@@ -83,6 +88,10 @@ class ContentCache:
     def observe(self, source: Any, fingerprint: bytes) -> None:
         """Register ``source`` as a live carrier of ``fingerprint``."""
         sid = id(source)
+        # Fast lock-free check: caller holds a strong reference to ``source``,
+        # so its id cannot be reclaimed by ``_on_death`` during this check.
+        if sid in self._observed:
+            return
         with self._lock:
             if sid in self._observed:
                 return
@@ -119,21 +128,28 @@ class ContentCache:
         within the cache's byte bound once resident memory has reached the
         configured ceiling.
 
-        Hits refresh recency under the store lock.
+        Hits are lock-free and mark the entry recently used for eviction.
         """
         key = (fingerprint, args)
+        value = self._store.lookup(key)
+        if value is not _MISSING:
+            self.hits += 1
+            return value
         with self._lock:
             value = self._store.lookup(key)
             if value is not _MISSING:
                 self.hits += 1
                 return value
             self.misses += 1
-            generation = self._store.generation
+            clear_gen = self._clear_gen
+            fp_gen = self._fp_gen.get(fingerprint, 0)
         result = compute()
         if store:
-            with self._lock:
-                if generation == self._store.generation and self._store.admit(
-                    key, result
+            with self._store.lock, self._lock:
+                if (
+                    clear_gen == self._clear_gen
+                    and fp_gen == self._fp_gen.get(fingerprint, 0)
+                    and self._store.admit(key, result)
                 ):
                     bucket = self._keys_by_fp.get(fingerprint)
                     if bucket is None:
@@ -147,14 +163,14 @@ class ContentCache:
             self._evict_locked(fingerprint)
 
     def _evict_locked(self, fingerprint: bytes) -> None:
-        self._store.generation += 1
+        self._fp_gen[fingerprint] = self._fp_gen.get(fingerprint, 0) + 1
         keys = self._keys_by_fp.pop(fingerprint, None)
         if keys:
             for key in keys:
                 self._store.discard(key)
 
     def clear(self) -> None:
-        with self._lock:
+        with self._store.lock, self._lock:
             for handle in self._finalizers.values():
                 handle.detach()
             self._finalizers.clear()
@@ -162,5 +178,7 @@ class ContentCache:
             self._store.clear()
             self._live.clear()
             self._observed.clear()
+            self._clear_gen += 1
+            self._fp_gen.clear()
             self.hits = 0
             self.misses = 0

@@ -455,6 +455,18 @@ class System(Displayable, ToPandasMixin, Serializable):
         h.update(repr(self.background_state).encode())
         return h.digest()
 
+    @cached_property
+    def _purview_fingerprint(self) -> bytes:
+        """blake2b-192 digest of connectivity and node indices for purview caching."""
+        cm = np.asarray(self.cm)
+        h = hashlib.blake2b(digest_size=24)
+        h.update(str(cm.shape[0]).encode())
+        h.update(b"|")
+        h.update(np.asarray(self.node_indices, dtype=np.int64).tobytes())
+        h.update(b"|")
+        h.update((cm != 0).tobytes())
+        return h.digest()
+
     def __len__(self) -> int:
         return len(self.node_indices)
 

@@ -47,6 +47,8 @@ from numpy.typing import NDArray
 
 from pyphi import combinatorics
 from pyphi._progress import tqdm
+from pyphi.cache.policy import _FunctoolsCacheAdapter
+from pyphi.cache.registry import register as _register_cache
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
@@ -491,6 +493,9 @@ def partition_table(n_units: int) -> PartitionTable:
     severed.setflags(write=False)
     owner.setflags(write=False)
     return PartitionTable(n_units, set_partitions, severed, owner)
+
+
+_register_cache(_FunctoolsCacheAdapter("kernel.system_partition_table", partition_table))
 
 
 def cut_matrix(severed: NDArray[np.integer], n_units: int) -> NDArray[np.int_]:

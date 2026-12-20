@@ -13,6 +13,7 @@ import dataclasses
 import hashlib
 import logging
 import os
+import threading
 import uuid
 from functools import lru_cache
 from pathlib import Path
@@ -78,6 +79,7 @@ class DiskCache:
         self._subdir = subdir
         self.hits = 0
         self.misses = 0
+        self._lock = threading.Lock()
         _register_policy(self)
 
     @property
@@ -88,13 +90,16 @@ class DiskCache:
         try:
             data = (self._dir / key).read_bytes()
         except FileNotFoundError:
-            self.misses += 1
+            with self._lock:
+                self.misses += 1
             return None
         except OSError as exc:
             _warn_bypass(f"read failed: {exc.strerror}")
-            self.misses += 1
+            with self._lock:
+                self.misses += 1
             return None
-        self.hits += 1
+        with self._lock:
+            self.hits += 1
         return data
 
     def put(self, key: str, data: bytes) -> None:
@@ -120,8 +125,23 @@ class DiskCache:
             return 0
         return sum(1 for path in self._dir.iterdir() if path.is_file())
 
+    @property
+    def nbytes(self) -> int:
+        if not self._dir.exists():
+            return 0
+        total = 0
+        for path in self._dir.iterdir():
+            try:
+                if path.is_file():
+                    total += path.stat().st_size
+            except OSError:
+                continue
+        return total
+
     def info(self) -> _CacheInfo:
-        return _CacheInfo(self.hits, self.misses, self.size)
+        with self._lock:
+            hits, misses = self.hits, self.misses
+        return _CacheInfo(hits, misses, self.size, self.nbytes)
 
 
 def _config_digest(snapshot: Any) -> bytes:
@@ -174,10 +194,113 @@ def _partition_identities(iit: Any, system_scheme: str | None) -> tuple[str, ...
     return tuple(identities)
 
 
+def _registry_callable_identity(
+    obj: Any, module: Any, *, kind: str, name: str
+) -> str | None:
+    """Return a persistent implementation identity for a registered callable."""
+    target = getattr(obj, "func", obj)
+    while hasattr(target, "__wrapped__"):
+        target = target.__wrapped__
+    if (
+        getattr(target, "__globals__", None) is vars(module)
+        and getattr(target, "__module__", None) == module.__name__
+    ):
+        qual = getattr(target, "__qualname__", getattr(target, "__name__", name))
+        return f"{module.__name__}.{qual}:{name}"
+    identity = getattr(obj, "__pyphi_cache_id__", None) or getattr(
+        target, "__pyphi_cache_id__", None
+    )
+    if not isinstance(identity, str) or not identity:
+        _warn_bypass(f"{kind} {name!r} has no persistent implementation ID")
+        return None
+    return f"extension:{identity}"
+
+
+def _lookup_distribution_measure(name: str, dist_mod: Any) -> Any:
+    for registry in (
+        dist_mod.composite_measures,
+        dist_mod.state_aware_measures,
+        dist_mod.stateful_distribution_measures,
+        dist_mod.distribution_measures,
+    ):
+        if name in registry:
+            return registry[name]
+    return None
+
+
+def _measure_identities(iit: Any) -> tuple[str, ...] | None:
+    """Persistent identities of the configured measures and normalizations."""
+    import pyphi.relations as rel_mod
+    from pyphi.measures import ces as ces_mod
+    from pyphi.measures import distribution as dist_mod
+    from pyphi.models import state_specification as spec_mod
+    from pyphi.relations import relation_computations
+
+    identities: list[str] = []
+    dist_checks = [
+        ("mechanism measure", iit.mechanism_phi_measure),
+        ("system measure", iit.system_phi_measure),
+        ("specification measure", iit.specification_measure),
+    ]
+    for kind_label, name in dist_checks:
+        entry = _lookup_distribution_measure(name, dist_mod)
+        if entry is None:
+            continue
+        sub_objects = [
+            obj
+            for obj in (
+                getattr(entry, "partition_measure", None),
+                getattr(entry, "differentiation_measure", None),
+            )
+            if obj is not None
+        ]
+        if sub_objects:
+            sub_ids = []
+            for sub in sub_objects:
+                sub_id = _registry_callable_identity(
+                    sub, dist_mod, kind=kind_label, name=name
+                )
+                if sub_id is None:
+                    return None
+                sub_ids.append(sub_id)
+            identities.append(f"{kind_label}:{'+'.join(sub_ids)}")
+            continue
+        ident = _registry_callable_identity(entry, dist_mod, kind=kind_label, name=name)
+        if ident is None:
+            return None
+        identities.append(f"{kind_label}:{ident}")
+
+    other_checks = [
+        ("CES measure", iit.ces_measure, ces_mod.measures, ces_mod),
+        (
+            "phi normalization",
+            iit.distinction_phi_normalization,
+            spec_mod.distinction_phi_normalizations,
+            spec_mod,
+        ),
+        (
+            "relation computation",
+            iit.relation_computation,
+            relation_computations,
+            rel_mod,
+        ),
+    ]
+    for kind_label, name, registry, module in other_checks:
+        if name not in registry:
+            continue
+        ident = _registry_callable_identity(
+            registry[name], module, kind=kind_label, name=name
+        )
+        if ident is None:
+            return None
+        identities.append(f"{kind_label}:{ident}")
+    return tuple(identities)
+
+
 def result_cache_key(
     system: Any, kind: str, snapshot: Any, *, partition_scheme: str | None = None
 ) -> str | None:
-    """Hex cache key, or ``None`` when the code or partition scheme cannot be identified.
+    """Hex cache key, or ``None`` if code, scheme, or measure lacks an ID.
 
     The code-version component is the git sha in a checkout, else the released
     pyphi version, so a code change that alters results changes the key.
@@ -189,6 +312,9 @@ def result_cache_key(
     identities = _partition_identities(snapshot.formalism.iit, partition_scheme)
     if identities is None:
         return None
+    measure_ids = _measure_identities(snapshot.formalism.iit)
+    if measure_ids is None:
+        return None
     if sha is not None:
         version = f"git:{sha}"
     else:
@@ -198,6 +324,7 @@ def result_cache_key(
     h.update(kind.encode())
     h.update(_config_digest(snapshot))
     h.update(repr(identities).encode())
+    h.update(repr(measure_ids).encode())
     h.update(version.encode())
     # A readable older document can lack alternatives available on a fresh
     # computation. Such entries must miss even under the same package version.

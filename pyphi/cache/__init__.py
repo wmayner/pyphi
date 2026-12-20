@@ -96,7 +96,11 @@ def cache(typed: bool = False):
         def wrapper(*args, **kwds):
             nonlocal hits, misses
             key = _make_key(args, kwds, typed)
-            with store.lock:
+            result = store.lookup(key)
+            if result is not _MISSING:
+                hits += 1
+                return result
+            with store._store_lock:
                 result = store.lookup(key)
                 if result is not _MISSING:
                     hits += 1
@@ -104,14 +108,14 @@ def cache(typed: bool = False):
                 misses += 1
                 generation = store.generation
             result = user_function(*args, **kwds)
-            with store.lock:
+            with store.lock, store._store_lock:
                 if generation == store.generation:
                     store.admit(key, result)
             return result
 
         def cache_info():
             """Report cache statistics."""
-            with store.lock:
+            with store._store_lock:
                 return _CacheInfo(
                     hits, misses, len(entries), store.nbytes, store.evictions
                 )
@@ -119,7 +123,7 @@ def cache(typed: bool = False):
         def cache_clear():
             """Clear the cache and cache statistics."""
             nonlocal hits, misses
-            with store.lock:
+            with store.lock, store._store_lock:
                 store.clear()
                 hits = misses = 0
 

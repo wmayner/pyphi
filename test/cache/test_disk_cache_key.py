@@ -117,3 +117,49 @@ def test_config_separates_result_affecting_fields(field, alternate):
     with config.override(**presets.iit4_2023, **{field: alternate}):
         changed = disk.result_cache_key(s, "ces", config.snapshot())
     assert base != changed, f"key ignores result-affecting field {field!r}"
+
+
+def test_custom_measure_requires_pyphi_cache_id_and_disk_reports_nbytes(
+    tmp_path, monkeypatch
+):
+    """Custom measures without __pyphi_cache_id__ bypass disk caching; DiskCache reports nbytes."""
+    from pyphi import constants
+    from pyphi.measures.distribution import distribution_measures
+
+    def custom_no_id(p, q):
+        return 0.0
+
+    def custom_with_id(p, q):
+        return 0.0
+
+    custom_with_id.__pyphi_cache_id__ = "custom.test.measure.v1"
+
+    s = examples.basic_system()
+    try:
+        distribution_measures.register("TEST_NO_ID")(custom_no_id)
+        distribution_measures.register("TEST_WITH_ID")(custom_with_id)
+        with config.override(
+            **presets.iit3, validate_config=False, mechanism_phi_measure="TEST_NO_ID"
+        ):
+            assert disk.result_cache_key(s, "sia", config.snapshot()) is None
+        with config.override(
+            **presets.iit3, validate_config=False, mechanism_phi_measure="TEST_WITH_ID"
+        ):
+            k = disk.result_cache_key(s, "sia", config.snapshot())
+            assert isinstance(k, str)
+    finally:
+        distribution_measures.store.pop("TEST_NO_ID", None)
+        distribution_measures.store.pop("TEST_WITH_ID", None)
+
+    monkeypatch.setattr(constants, "DISK_CACHE_LOCATION", tmp_path)
+    dc = disk.DiskCache("test.disk_nbytes", "nbytes_sub")
+    try:
+        assert dc.info().nbytes == 0
+        dc.put("entry1", b"hello world")
+        assert dc.info().nbytes == len(b"hello world")
+        dc.clear()
+        assert dc.info().nbytes == 0
+    finally:
+        from pyphi.cache import registry
+
+        registry.unregister("test.disk_nbytes")

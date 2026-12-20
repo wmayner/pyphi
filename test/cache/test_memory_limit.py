@@ -271,3 +271,55 @@ def test_concurrent_cache_admissions_respect_one_ceiling(monkeypatch):
         list(pool.map(fill, stores))
     assert sum(s.nbytes for s in stores) == budget
     assert all(s.nbytes == len(s.data) * entry_weight(0) for s in stores)
+
+
+def test_entry_weight_accounts_for_nested_ndarrays():
+    """Container and dataclass weights include nested ndarray buffers."""
+    from dataclasses import dataclass
+
+    import numpy as np
+
+    from pyphi.cache.cache_utils import entry_weight
+
+    @dataclass
+    class _Pair:
+        left: np.ndarray
+        right: np.ndarray
+
+    arr = np.zeros(1024, dtype=np.float64)  # 8192 bytes
+    assert entry_weight((arr, arr)) >= 2 * arr.nbytes
+    assert entry_weight([arr, arr]) >= 2 * arr.nbytes
+    assert entry_weight({"a": arr, "b": arr}) >= 2 * arr.nbytes
+    assert entry_weight(_Pair(arr, arr)) >= 2 * arr.nbytes
+
+
+def test_byte_bounded_store_clear_unlatches_governor_budget(monkeypatch):
+    """Clearing a store decrements governor occupancy and unlatches its budget."""
+    import numpy as np
+
+    from pyphi.cache.cache_utils import ByteBoundedStore
+    from pyphi.cache.cache_utils import _MemoryGovernor
+
+    gov = _MemoryGovernor()
+    monkeypatch.setattr(cache_utils, "_governor", gov)
+    monkeypatch.setattr(gov, "resident_bytes", lambda: 5000 + gov.occupied)
+
+    store = ByteBoundedStore()
+    arr = np.zeros(1024, dtype=np.float64)
+    # Exceed ceiling so governor latches budget.
+    with config.override(memory_ceiling_bytes=10_000):
+        store.admit("k0", arr)
+        store.admit("k1", arr)
+    assert gov.occupied == store.nbytes
+    assert gov.budget is not None
+
+    store.clear()
+    assert store.nbytes == 0
+    assert gov.occupied == 0
+    assert gov.budget is None
+
+    # After clearing, fresh admissions under a generous ceiling succeed without eviction.
+    with config.override(memory_ceiling_bytes=10**9):
+        store.admit("fresh0", arr)
+        store.admit("fresh1", arr)
+    assert set(store.data) == {"fresh0", "fresh1"}

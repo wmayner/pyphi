@@ -57,6 +57,8 @@ import numpy as np
 from numpy.typing import NDArray
 
 from pyphi import combinatorics
+from pyphi.cache.policy import _FunctoolsCacheAdapter
+from pyphi.cache.registry import register as _register_cache
 from pyphi.direction import Direction
 from pyphi.partition import _k_partition_key
 
@@ -170,6 +172,11 @@ def _set_partitions(n: int) -> _SetPartitions:
         binary_weights=weights,
         two_masks=two_masks,
     )
+
+
+_register_cache(
+    _FunctoolsCacheAdapter("kernel.separable_set_partitions", _set_partitions)
+)
 
 
 @functools.lru_cache(maxsize=128)
