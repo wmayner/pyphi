@@ -165,3 +165,35 @@ def test_state_tie_matches_external_exact_reference(tpm, state, nodes, expected)
     with config.override(**presets.iit4_2023):
         sia = System(Substrate(np.array(tpm)), state, subset=nodes).sia()
     assert float(sia.phi) == pytest.approx(expected, rel=1e-9)
+
+
+def test_eq23_flips_selected_cause_from_unequal_2023_scores():
+    """The 2026 Eq. 23 cap can equalize unequal uncapped φₛ readings, letting
+    Composition flip which specified cause state wins.
+
+    At state (0, 0), causes (0, 0) and (1, 1) tie for maximal specification
+    while effect (0, 0) is unique. Under 2023 they score log₂(4/3) vs
+    (49/32)·log₂(4/3), so (1, 1) wins outright. Under 2026 the effect's
+    intrinsic differentiation caps both to log₂(64/49), escalating to
+    Composition which selects (0, 0).
+    """
+    from itertools import product
+    from math import isclose
+    from math import log2
+
+    import pyphi
+
+    off = [(7 / 8, 7 / 8), (7 / 16, 0.0), (0.0, 7 / 16), (7 / 8, 7 / 8)]
+    factors = [np.empty((2, 2, 2)), np.empty((2, 2, 2))]
+    for state, row in zip(product(range(2), repeat=2), off, strict=True):
+        for i, p in enumerate(row):
+            factors[i][state] = p, 1.0 - p
+    substrate = Substrate.from_factors(factors, parents=[(0, 1)] * 2)
+    for version, expected_cause, expected_phi in [
+        ("IIT_4_0_2023", (1, 1), (49 / 32) * log2(4 / 3)),
+        ("IIT_4_0_2026", (0, 0), log2(64 / 49)),
+    ]:
+        sia = pyphi.analyze(substrate, (0, 0), formalism=version, compute="sia")
+        assert tuple(sia.system_state.cause.state) == expected_cause
+        assert tuple(sia.system_state.effect.state) == (0, 0)
+        assert isclose(float(sia.phi), expected_phi, rel_tol=0.0, abs_tol=1e-13)

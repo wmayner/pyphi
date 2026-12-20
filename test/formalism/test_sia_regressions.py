@@ -287,3 +287,46 @@ def test_mechanism_mip_deterministic_without_shortcircuit():
             )
             assert parallel_result.partition == sequential.partition
             assert float(parallel_result.phi) == pytest.approx(float(sequential.phi))
+
+
+@pytest.mark.parametrize(
+    "q, include_r, expected_phi_s, expected_distinctions, expected_big_phi",
+    [
+        (2, False, 2.0, 1, 4.0),
+        (3, False, 3.0, 0, 0.0),
+        (3, True, 4.0, 1, 1.0),
+    ],
+)
+def test_iit4_2023_high_system_phi_with_zero_or_one_distinction(
+    q, include_r, expected_phi_s, expected_distinctions, expected_big_phi
+):
+    """Under IIT 4.0 (2023), a system can have arbitrarily high φₛ yet specify
+    zero or one congruent distinction because an incongruent mechanism effect
+    must not be replaced by a weaker congruent purview.
+
+    Background inverter B' = NOT B, hub H' = R OR ((B AND H) XOR OR_i Y_i),
+    copies Y_i' = H (and optional R' = H), evaluated on S = U \\ {B} at state
+    (B=1, others=0) with causal marginalization.
+    """
+    n = 2 + q + int(include_r)
+    tpm = np.zeros((1 << n, n), dtype=float)
+    for idx in range(1 << n):
+        b_bit = idx & 1
+        h_bit = (idx >> 1) & 1
+        y_or = int(any((idx >> (2 + i)) & 1 for i in range(q)))
+        r_bit = ((idx >> (2 + q)) & 1) if include_r else 0
+        tpm[idx, 0] = 1 - b_bit
+        tpm[idx, 1] = r_bit | ((b_bit & h_bit) ^ y_or)
+        for i in range(q):
+            tpm[idx, 2 + i] = h_bit
+        if include_r:
+            tpm[idx, 2 + q] = h_bit
+    state = (1,) + (0,) * (n - 1)
+    subset = tuple(range(1, n))
+    with pyphi.config.override(**presets.iit4_2023, precision=13, parallel=False):
+        system = pyphi.System(pyphi.Substrate(tpm), state, subset=subset)
+        sia = system.sia()
+        ces = system.ces(sia=sia)
+    assert float(sia.phi) == pytest.approx(expected_phi_s, abs=1e-12)
+    assert len(ces.distinctions) == expected_distinctions
+    assert float(ces.big_phi) == pytest.approx(expected_big_phi, abs=1e-12)
