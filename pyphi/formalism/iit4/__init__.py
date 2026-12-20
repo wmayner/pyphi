@@ -310,6 +310,17 @@ class SystemIrreducibilityAnalysis(
     can both be lower than their values at the true minimum partition.
     None for a null analysis or an older result with no recorded score.
     """
+    pre_specificity_phi: float | None = None
+    """Common φₛ of the tied specified states when state non-uniqueness
+    nullifies the analysis (``NullResultReason.NONUNIQUE_SYSTEM_STATE``).
+
+    When multiple specified-state readings tie at the same positive φₛ and
+    structure integrated information Φ with non-isomorphic Φ-structures, the
+    information postulate is violated and :attr:`phi` is ``0.0``; this field
+    preserves that tied φₛ so callers can distinguish specificity failure from
+    zero integration. ``None`` when state selection succeeded, when no positive
+    tied φₛ existed, or for older results without this field.
+    """
 
     def __post_init__(self):
         # Snapshot the raw signed values *before* clamping.
@@ -577,6 +588,7 @@ class SystemIrreducibilityAnalysis(
     def _pandas_record(self):
         return {
             "phi": float(self.phi),
+            "pre_specificity_phi": _optional_float(self.pre_specificity_phi),
             "normalized_phi": float(self.normalized_phi),
             "intrinsic_information": _optional_float(self.intrinsic_information),
             "integrated_fraction": _optional_float(self.integrated_fraction),
@@ -609,16 +621,15 @@ class SystemIrreducibilityAnalysis(
         cls = type(self).__name__
         idiff = self.intrinsic_differentiation
         state = self.system_state
-        sections = [
-            Section(
-                rows=(
-                    Row("φ_s", self.phi),
-                    Row("Normalized φ_s", self.normalized_phi),
-                    Row("System", self._system_label()),
-                    Row("Current state", self.current_state),
-                ),
-            )
+        top_rows = [
+            Row("φ_s", self.phi),
+            Row("Normalized φ_s", self.normalized_phi),
+            Row("System", self._system_label()),
+            Row("Current state", self.current_state),
         ]
+        if self.pre_specificity_phi is not None:
+            top_rows.insert(1, Row("Pre-specificity φ_s", self.pre_specificity_phi))
+        sections = [Section(rows=tuple(top_rows))]
         if state is not None and state.cause is not None:
             cause_rows = [
                 Row("Specified state", state.cause.state),
@@ -693,6 +704,14 @@ class SystemIrreducibilityAnalysis(
             Finding(kind="null_result", label="Null result", value=reason)
             for reason in self.reasons or []
         ]
+        if self.pre_specificity_phi is not None:
+            findings.append(
+                Finding(
+                    kind="pre_specificity_phi",
+                    label="Pre-specificity φ_s (tied states)",
+                    value=self.pre_specificity_phi,
+                )
+            )
         state_margins = self.state_margins
         reports_margin = self.partition_margin is not None or any(
             margin is not None for margin in state_margins.values()
@@ -1806,6 +1825,7 @@ def _resolve_pair_sias(
     chosen_key = outcome.resolved
     tied_keys: list = list(outcome.tied_set or ())
     information_violation = False
+    winners: list = []
     if chosen_key is None:
         assert tied_keys, "cascade outcome has neither winner nor ties"
         # S1: readings tied at φ_s escalate to Composition (Φ) — but only
@@ -1847,12 +1867,15 @@ def _resolve_pair_sias(
                 # canonical tie-break over the Φ-maximal subset.
                 tied_keys = winners
     if information_violation:
+        # numerics: exact — symmetric summary across the Φ-maximal tied readings.
+        tied_phi = max(float(per_pair_sias[key].phi) for key in winners)
         return NullSystemIrreducibilityAnalysis(
             system_state=system_state,
             current_state=system.proper_state,
             node_indices=system.node_indices,
             node_labels=system.node_labels,
             reasons=[NullResultReason.NONUNIQUE_SYSTEM_STATE],
+            pre_specificity_phi=tied_phi,
         )
     if chosen_key is None:
         # The canonical tie-break makes per-direction φ reporting

@@ -203,6 +203,9 @@ class Analysis(Displayable, Serializable):
             Row(f"Why {self._phi_label} = 0", reason.description)
             for reason in self.sia.reasons or ()
         )
+        pre_spec_phi = getattr(self.sia, "pre_specificity_phi", None)
+        if pre_spec_phi is not None:
+            rows.append(Row(f"Pre-specificity {self._phi_label}", pre_spec_phi))
         # ii(s) enters φₛ only where the intrinsic-information requirement
         # applies (Mayner et al. 2026, Eq. 23); IIT 4.0 as published in 2023
         # does not use it.

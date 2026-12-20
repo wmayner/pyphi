@@ -826,8 +826,27 @@ def test_analyze_says_why_a_system_that_is_not_strongly_connected_has_zero_phi(
 ):
     out = srv.analyze(basic_handle, BASIC_STATE, subset=["A", "B"], compute="sia")
     assert out["summary"]["null_reason"] == "not strongly connected"
+    assert "pre_specificity_phi" not in out["summary"]
     assert "not strongly connected" in out["card"]
     assert "None" not in out["card"]
+
+
+def test_analyze_surfaces_pre_specificity_phi_on_nonunique_state():
+    import math
+
+    hex_digits = "6c28c6827d6cd7c6"
+    tpm = [[float((int(ch, 16) >> j) & 1) for j in range(4)] for ch in hex_digits]
+    handle = srv.build_substrate(tpm=tpm)["handle"]
+    out = srv.analyze(handle, [0, 0, 1, 1], formalism="IIT_4_0_2023", compute="sia")
+    summary = out["summary"]
+    assert summary["system_phi"] == 0.0
+    assert (
+        summary["null_reason"] == "its tied specified states give different Φ-structures"
+    )
+    assert summary["pre_specificity_phi"] == pytest.approx(
+        0.25 * math.log2(16 / 9), abs=1e-13
+    )
+    assert "Pre-specificity φ_s" in out["card"]
 
 
 def test_estimate_cost_states_what_the_seconds_cover(basic_handle):

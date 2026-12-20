@@ -193,7 +193,9 @@ applied to $\varphi_s$ including its intrinsic-information term.
    full tied set is surfaced on ``sia.ties``. A $\Phi$ tie between genuinely
    *distinct* structures violates the information postulate: the system does
    not qualify as a complex, and the SIA is null with reason
-   ``NONUNIQUE_SYSTEM_STATE``.
+   ``NONUNIQUE_SYSTEM_STATE`` (the common tied $\varphi_s$ before specificity
+   failure is preserved on ``sia.pre_specificity_phi`` and reported by
+   ``sia.explain()``).
 
 When every tied reading has $\varphi_s = 0$, as in every deterministic
 system, the system is not a complex under any reading,

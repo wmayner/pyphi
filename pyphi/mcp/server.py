@@ -392,6 +392,7 @@ def _result_summary(
     reasons = getattr(sia, "reasons", None)
     if reasons:
         summary["null_reason"] = "; ".join(reason.description for reason in reasons)
+    add_float("pre_specificity_phi", sia, "pre_specificity_phi")
     binding = _requirement_binding(sia)
     if binding is not None:
         summary["intrinsic_information"], summary["requirement_binding"] = binding

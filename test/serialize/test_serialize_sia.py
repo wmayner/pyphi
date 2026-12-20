@@ -122,6 +122,23 @@ def test_null_iit4_sia_round_trips(fmt):
     restored = round_trip(obj, fmt)
     assert restored == obj
     assert type(restored) is NullSystemIrreducibilityAnalysis
+    assert restored.pre_specificity_phi is None
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_null_iit4_sia_round_trips_pre_specificity_phi(fmt):
+    from pyphi.models.explanation import NullResultReason
+
+    obj = NullSystemIrreducibilityAnalysis(
+        node_indices=(0, 1, 2, 3),
+        reasons=[NullResultReason.NONUNIQUE_SYSTEM_STATE],
+        pre_specificity_phi=0.20751874963942188,
+    )
+    restored = round_trip(obj, fmt)
+    assert restored == obj
+    assert type(restored) is NullSystemIrreducibilityAnalysis
+    assert restored.pre_specificity_phi == obj.pre_specificity_phi
+    assert restored.reasons == obj.reasons
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

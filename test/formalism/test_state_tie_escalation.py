@@ -67,6 +67,7 @@ def test_positive_capped_tie_resolved_by_composition_naturally(noisy_xor_system)
     with config.override(**presets.iit4_2026):
         sia = noisy_xor_system.sia()
     assert float(sia.phi) > 0
+    assert sia.pre_specificity_phi is None
     assert len(sia.ties) == 2
     assert tuple(sia.system_state.cause.state) == (0, 0, 0)
 
@@ -83,6 +84,7 @@ def test_positive_phi_tie_extrinsic_keeps_canonical(noisy_xor_system, monkeypatc
     with config.override(**presets.iit4_2026):
         sia = noisy_xor_system.sia()
     assert float(sia.phi) > 0
+    assert sia.pre_specificity_phi is None
     assert len(sia.ties) == 2
     assert tuple(sia.system_state.cause.state) in {(0, 0, 0), (1, 1, 1)}
 
@@ -113,11 +115,18 @@ def test_positive_phi_tie_nonisomorphic_is_information_violation(
     readings' genuinely non-isomorphic structures."""
     from pyphi.models.ces import CauseEffectStructure
 
+    with config.override(**presets.iit4_2026):
+        expected_tied_phi = float(noisy_xor_system.sia().phi)
     monkeypatch.setattr(CauseEffectStructure, "big_phi", property(lambda _self: 1.0))
     with config.override(**presets.iit4_2026):
         sia = noisy_xor_system.sia()
     assert float(sia.phi) == pytest.approx(0.0)
     assert NullResultReason.NONUNIQUE_SYSTEM_STATE in (sia.reasons or [])
+    assert sia.pre_specificity_phi == pytest.approx(expected_tied_phi, abs=1e-13)
+    by_kind = {f.kind: f for f in sia.explain().findings}
+    assert by_kind["pre_specificity_phi"].value == pytest.approx(
+        expected_tied_phi, abs=1e-13
+    )
 
 
 # Two systems from the randomized differential sweep of Arnaud's Lean 4
@@ -197,3 +206,62 @@ def test_eq23_flips_selected_cause_from_unequal_2023_scores():
         assert tuple(sia.system_state.cause.state) == expected_cause
         assert tuple(sia.system_state.effect.state) == (0, 0)
         assert isclose(float(sia.phi), expected_phi, rel_tol=0.0, abs_tol=1e-13)
+
+
+def test_nonunique_system_state_surfaces_pre_specificity_phi_on_4u_witness():
+    """A 4-unit deterministic substrate whose 4 tied causes share positive
+    φₛ = (1/4)·log₂(16/9) but yield non-isomorphic Φ-structures nullifies φₛ
+    to 0 while preserving pre_specificity_phi across SIA, explain, cards,
+    to_pandas, and relabeling."""
+    import math
+
+    import pyphi
+    from pyphi.relabel import relabel_sia
+
+    hex_digits = "6c28c6827d6cd7c6"
+    tpm = np.zeros((16, 4), dtype=float)
+    for idx, ch in enumerate(hex_digits):
+        nxt = int(ch, 16)
+        for j in range(4):
+            tpm[idx, j] = float((nxt >> j) & 1)
+    substrate = Substrate(tpm)
+    state = (0, 0, 1, 1)
+    expected = 0.25 * math.log2(16 / 9)
+
+    with config.override(
+        **presets.iit4_2023, single_micro_nodes_with_selfloops_have_phi=True
+    ):
+        analysis = pyphi.analyze(substrate, state)
+        sia = analysis.sia
+        assert float(sia.phi) == 0.0
+        assert not sia
+        assert NullResultReason.NONUNIQUE_SYSTEM_STATE in (sia.reasons or [])
+        assert sia.pre_specificity_phi == pytest.approx(expected, abs=1e-13)
+        assert "Pre-specificity φ_s" in str(sia)
+        assert "Pre-specificity φ_s" in str(analysis)
+
+        for expl in (sia.explain(), analysis.explain()):
+            by_kind = {f.kind: f for f in expl.findings}
+            assert (
+                by_kind["null_result"].value is NullResultReason.NONUNIQUE_SYSTEM_STATE
+            )
+            assert by_kind["pre_specificity_phi"].value == pytest.approx(
+                expected, abs=1e-13
+            )
+
+        record = sia.to_pandas().iloc[0]
+        assert record["pre_specificity_phi"] == pytest.approx(expected, abs=1e-13)
+
+        renamed = relabel_sia(sia, {0: 2, 1: 0, 2: 3, 3: 1})
+        assert renamed.pre_specificity_phi == sia.pre_specificity_phi
+
+        # Unit-permutation invariance on the substrate itself.
+        perm = (2, 0, 3, 1)
+        row_map = [
+            sum(((idx >> k) & 1) << old_u for k, old_u in enumerate(perm))
+            for idx in range(16)
+        ]
+        ptpm = tpm[row_map][:, list(perm)]
+        pstate = tuple(state[u] for u in perm)
+        psia = System(Substrate(ptpm), pstate).sia()
+        assert psia.pre_specificity_phi == pytest.approx(expected, abs=1e-13)

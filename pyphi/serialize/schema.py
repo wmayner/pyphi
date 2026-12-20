@@ -385,6 +385,7 @@ class IIT4SIASchema(msgspec.Struct, frozen=True, tag="iit4_sia", omit_defaults=T
     tie_peers: tuple["IIT4SIASchema", ...] = ()
     specified_state_certified: bool | None = None
     partition_score: NumberSchema | None = None
+    pre_specificity_phi: NumberSchema | None = None
     partition_margin: PhiSchema | None = None
     runner_up: RunnerUpSchema | None = None
 

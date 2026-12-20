@@ -246,6 +246,7 @@ def relabel_sia(sia, mapping, node_labels=None):
             **frame,
             reasons=sia.reasons,
             specified_state_certified=sia.specified_state_certified,
+            pre_specificity_phi=sia.pre_specificity_phi,
             config=sia.config,
             provenance=sia.provenance,
         )
