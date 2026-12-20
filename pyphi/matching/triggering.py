@@ -4,12 +4,24 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from pyphi import numerics
+from pyphi.display import Description
+from pyphi.display import Displayable
+from pyphi.display import Row
+from pyphi.display import Section
+from pyphi.display.numbers import format_value
+from pyphi.models.pandas import ToPandasMixin
+from pyphi.models.pandas import records_to_frame
+from pyphi.serializable import Serializable
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 
-@dataclass(frozen=True)
-class TriggeringCoefficient:
+@dataclass(frozen=True, repr=False)
+class TriggeringCoefficient(Displayable, ToPandasMixin, Serializable):
     """The extent to which a stimulus caused a mechanism's state (Eq. 7).
 
     Attributes
@@ -36,6 +48,31 @@ class TriggeringCoefficient:
     connectedness: float
     p: float
     q: float
+
+    def _to_pandas(self) -> pd.DataFrame:
+        return records_to_frame(
+            [
+                {
+                    "value": float(self.value),
+                    "connectedness": float(self.connectedness),
+                    "p": float(self.p),
+                    "q": float(self.q),
+                }
+            ]
+        )
+
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+        rows = (
+            Row("t(x, m)", self.value),
+            Row("Connectedness c(x, m)", self.connectedness),
+            Row("Conditional p", self.p),
+            Row("Marginal q", self.q),
+        )
+        return Description(
+            title="TriggeringCoefficient",
+            sections=(Section(rows=rows),),
+            compact=f"TriggeringCoefficient(t={format_value(self.value)})",
+        )
 
 
 def triggering_coefficient(triggered_tpm, mechanism, state, stimulus):

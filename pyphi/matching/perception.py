@@ -6,14 +6,28 @@ import math
 from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING
+from typing import Any
 
 import numpy as np
 
 from pyphi import combinatorics
+from pyphi.display import Description
+from pyphi.display import Displayable
+from pyphi.display import Row
+from pyphi.display import Section
+from pyphi.display.numbers import format_value
+from pyphi.display.tables import capped_table
+from pyphi.models.pandas import ToPandasMixin
+from pyphi.models.pandas import records_to_frame
+from pyphi.serializable import Serializable
 
 from .triggering import triggering_coefficient
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    import pandas as pd
+
     from pyphi.models.ces import CauseEffectStructure
     from pyphi.models.ces import PhiFold
     from pyphi.relations import ConcreteRelations
@@ -21,8 +35,8 @@ if TYPE_CHECKING:
     from .triggered_tpm import TriggeredTPM
 
 
-@dataclass(frozen=True)
-class Perception:
+@dataclass(frozen=True, repr=False)
+class Perception(Displayable, ToPandasMixin, Serializable):
     """The triggering coefficients and perception values for one stimulus.
 
     A view over a cause-effect structure that computes how much of the
@@ -48,7 +62,7 @@ class Perception:
     triggered_tpm: TriggeredTPM
     stimulus: tuple[int, ...]
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         sia = self.ces.sia
         if tuple(sia.node_indices) != tuple(self.triggered_tpm.system_indices):
             raise ValueError(
@@ -105,11 +119,8 @@ class Perception:
         of the triggering coefficients of the distinctions it binds (Eq. 9), so
         the perception value is the full relation φ_r times that mean (Eq. 10).
         """
-        mean_t = float(
-            np.mean(
-                [self.triggering_coefficients[rel.mechanism].value for rel in relation]
-            )
-        )
+        tc = self.triggering_coefficients
+        mean_t = math.fsum(tc[rel.mechanism].value for rel in relation) / len(relation)
         return float(relation.phi) * mean_t
 
     def fold_perception(self, fold: PhiFold) -> float:
@@ -205,9 +216,106 @@ class Perception:
         """
         if self._has_every_relation:
             return closed_form_richness(self._instances)
-        distinctions = sum(self.distinction_perception(d) for d in self.ces.distinctions)
-        relations = sum(self.relation_perception(r) for r in self._relations)
+        distinctions = math.fsum(
+            self.distinction_perception(d) for d in self.ces.distinctions
+        )
+        relations = math.fsum(self.relation_perception(r) for r in self._relations)
         return distinctions + relations
+
+    def _to_pandas(self) -> pd.DataFrame:
+        """One row per distinction with its triggering coefficient and perception."""
+        columns = [
+            "mechanism",
+            "mechanism_state",
+            "phi",
+            "triggering",
+            "connectedness",
+            "p",
+            "q",
+            "distinction_perception",
+        ]
+        distinctions = getattr(self.ces, "distinctions", ())
+        tc_map = self.triggering_coefficients if distinctions else {}
+        rows = []
+        for d in distinctions:
+            tc = tc_map[d.mechanism]
+            d_phi = float(d.phi)
+            rows.append(
+                {
+                    "mechanism": tuple(d.mechanism),
+                    "mechanism_state": tuple(d.mechanism_state),
+                    "phi": d_phi,
+                    "triggering": float(tc.value),
+                    "connectedness": float(tc.connectedness),
+                    "p": float(tc.p),
+                    "q": float(tc.q),
+                    "distinction_perception": float(tc.value) * d_phi,
+                }
+            )
+        return records_to_frame(rows, columns=columns)
+
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+        distinctions = tuple(getattr(self.ces, "distinctions", ()))
+        n_dist = len(distinctions)
+        rows = [
+            Row("Stimulus", self.stimulus),
+            Row("System state", tuple(self.ces.sia.current_state)),
+            Row("System units", tuple(self.ces.sia.node_indices)),
+            Row("Distinctions", n_dist),
+        ]
+        richness_val: float | None = None
+        if hasattr(self.ces, "relations"):
+            richness_val = self.richness
+            rows.append(Row("Perceptual richness P", richness_val))
+        sections = [Section(rows=tuple(rows))]
+        if distinctions:
+            tc_map = self.triggering_coefficients
+            sections.append(
+                Section(
+                    label="Distinctions",
+                    body=(
+                        capped_table(
+                            ("Mechanism", "State", "φ_d", "t(x, m)", "p(x, d)"),
+                            distinctions,
+                            lambda d: (
+                                tuple(d.mechanism),
+                                tuple(d.mechanism_state),
+                                float(d.phi),
+                                tc_map[d.mechanism].value,
+                                tc_map[d.mechanism].value * float(d.phi),
+                            ),
+                            total=n_dist,
+                        ),
+                    ),
+                )
+            )
+        summary = (
+            f"Perception(stimulus={self.stimulus}, P={format_value(richness_val)})"
+            if richness_val is not None
+            else f"Perception(stimulus={self.stimulus})"
+        )
+        return Description(
+            title="Perception",
+            sections=tuple(sections),
+            compact=summary,
+        )
+
+    def plot(self, **kwargs: Any) -> Any:
+        """Plot this perception with :func:`pyphi.visualize.plot_perception`.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Passed to :func:`pyphi.visualize.plot_perception`.
+
+        Returns
+        -------
+        Any
+            The Plotly figure returned by :func:`pyphi.visualize.plot_perception`.
+        """
+        from pyphi.visualize import plot_perception
+
+        return plot_perception(self, **kwargs)
 
 
 @dataclass(frozen=True)
@@ -286,6 +394,33 @@ def closed_form_richness(instances) -> float:
     return combinatorics.scaled_to_float(*total.result())
 
 
+def _suffix_fsum(values: Sequence[float]) -> list[float]:
+    """Return ``[math.fsum(values[i + 1 :]) for i in range(len(values) - 1)]`` in O(m).
+
+    Maintains a Shewchuk non-overlapping expansion in reverse order so every
+    suffix sum is correctly rounded to the exact same float as ``math.fsum``.
+    """
+    n = len(values)
+    out = [0.0] * (n - 1)
+    partials: list[float] = []
+    for pos in range(n - 2, -1, -1):
+        x = values[pos + 1]
+        i = 0
+        for term in partials:
+            y = term
+            if abs(x) < abs(y):
+                x, y = y, x
+            hi = x + y
+            lo = y - (hi - x)
+            if lo:
+                partials[i] = lo
+                i += 1
+            x = hi
+        partials[i:] = [x]
+        out[pos] = math.fsum(partials)
+    return out
+
+
 def accumulate_mean_weighted_minimum_among_subsets(total, values, weights) -> None:
     """Add to ``total`` the sum of ``min(S) · mean w(S)`` over subsets ``|S| > 1``.
 
@@ -320,11 +455,7 @@ def accumulate_mean_weighted_minimum_among_subsets(total, values, weights) -> No
     ordered = values[order][:-1]
     own = weights[order]
     above = np.arange(values.size - 1, 0, -1, dtype=np.int64)
-    # Summed weight of the higher ranks, each a correctly rounded sum.
-    ranked = own.tolist()
-    higher = np.array(
-        [math.fsum(ranked[position + 1 :]) for position in range(values.size - 1)]
-    )
+    higher = np.array(_suffix_fsum(own.tolist()), dtype=float)
     own = own[:-1]
     first = ordered * own / (above + 1)
     total.add(first, shifts=above + 1)

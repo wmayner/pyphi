@@ -15,26 +15,31 @@ from its states to probabilities directly.
 from __future__ import annotations
 
 import itertools
+import math
 from collections import defaultdict
 from collections.abc import Iterable
 
 import numpy as np
+
+from pyphi._workflow import as_integer
 
 Distribution = dict[tuple[int, ...], float]
 
 
 def _normalize(dist: Distribution) -> Distribution:
     """Validate non-negativity, drop zero-mass states, renormalize to sum 1."""
-    if any(p < 0 for p in dist.values()):
-        raise ValueError("probabilities must be non-negative")
-    total = float(sum(dist.values()))
+    if not dist:
+        raise ValueError("distribution must not be empty")
+    if any(not math.isfinite(p) or p < 0 for p in dist.values()):
+        raise ValueError("probabilities must be finite and non-negative")
+    total = float(math.fsum(dist.values()))
     if total <= 0:
         raise ValueError("distribution has zero total mass")
     return {state: p / total for state, p in dist.items() if p > 0}
 
 
 def _check_p(p: float) -> None:
-    if not 0 <= p <= 1:
+    if not (math.isfinite(p) and 0 <= p <= 1):
         raise ValueError(f"p must be in [0, 1]; got {p}")
 
 
@@ -45,8 +50,10 @@ def segment(n: int, length: int, p: float) -> Distribution:
     ``n - length + 1`` start positions); with probability ``1 - p`` no unit is
     active (all-off).
     """
+    n = as_integer("n", n, minimum=1)
+    length = as_integer("length", length, minimum=1)
     _check_p(p)
-    if not 1 <= length <= n:
+    if length > n:
         raise ValueError(f"length must be in [1, n]={n}; got {length}")
     positions = n - length + 1
     dist: Distribution = defaultdict(float)
@@ -69,6 +76,7 @@ def noise(n: int, p: float) -> Distribution:
 
     ``p = 0.5`` yields the uniform "structureless world".
     """
+    n = as_integer("n", n, minimum=1)
     _check_p(p)
     dist: Distribution = {}
     for state in itertools.product((0, 1), repeat=n):
@@ -80,7 +88,11 @@ def noise(n: int, p: float) -> Distribution:
 
 
 def _shared_n(distributions: Iterable[Distribution]) -> int:
-    sizes = {len(next(iter(d))) for d in distributions}
+    sizes: set[int] = set()
+    for d in distributions:
+        if not d:
+            raise ValueError("distribution must not be empty")
+        sizes.add(len(next(iter(d))))
     if len(sizes) != 1:
         raise ValueError(f"all distributions must share the same n; got {sizes}")
     return sizes.pop()
@@ -120,9 +132,9 @@ def mixture(
         weights = [1.0] * len(distributions)
     if len(weights) != len(distributions):
         raise ValueError("weights must match the number of distributions")
-    if any(w < 0 for w in weights):
-        raise ValueError("weights must be non-negative")
-    total = float(sum(weights))
+    if any(not math.isfinite(w) or w < 0 for w in weights):
+        raise ValueError("weights must be finite and non-negative")
+    total = float(math.fsum(weights))
     if total <= 0:
         raise ValueError("weights must have positive sum")
     result: Distribution = defaultdict(float)
@@ -139,11 +151,12 @@ def sample(distribution: Distribution, size: int, *, seed: int) -> list[tuple[in
     reproducible from ``seed`` alone. A convenience for inspecting an
     environment; ``MatchingAnalysis.matching`` does its own seeded sampling.
     """
-    if size < 0:
-        raise ValueError(f"size must be non-negative; got {size}")
+    size = as_integer("size", size, minimum=0)
+    seed = as_integer("seed", seed, minimum=0)
+    normalized = _normalize(distribution)
     rng = np.random.default_rng(seed)
-    states = list(distribution.keys())
-    probs = np.array(list(distribution.values()), dtype=float)
+    states = list(normalized.keys())
+    probs = np.array(list(normalized.values()), dtype=float)
     probs /= probs.sum()
     indices = rng.choice(len(states), size=size, p=probs)
-    return [states[i] for i in indices]
+    return [states[int(i)] for i in indices]

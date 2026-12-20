@@ -23,6 +23,7 @@ from .matching import ExactMatchingResult
 from .matching import MatchingAnalysis
 from .matching import MatchingResult
 from .matching import exact_matching
+from .matching import matching
 from .perception import Perception
 from .system import PerceptualSystem
 from .triggered_tpm import TriggeredTPM
@@ -41,6 +42,7 @@ __all__ = [
     "TriggeringCoefficient",
     "build_triggered_tpm",
     "exact_matching",
+    "matching",
     "mixture",
     "noise",
     "point",

@@ -3,15 +3,31 @@
 from __future__ import annotations
 
 import math
-import operator
+import time
 from dataclasses import dataclass
 from dataclasses import field
+from functools import partial
 from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
 
 from pyphi import numerics
+from pyphi._workflow import append_provenance_section
+from pyphi._workflow import as_integer
+from pyphi._workflow import run_batch
+from pyphi.conf import config
+from pyphi.display import Description
+from pyphi.display import Displayable
+from pyphi.display import Row
+from pyphi.display import Section
+from pyphi.display.numbers import format_value
+from pyphi.display.tables import capped_table
+from pyphi.models.pandas import ToPandasMixin
+from pyphi.models.pandas import records_to_frame
+from pyphi.provenance import HasProvenance
+from pyphi.provenance import Provenance
+from pyphi.serializable import Serializable
 
 from .differentiation import Differentiation
 
@@ -21,6 +37,8 @@ if TYPE_CHECKING:
 
     import pandas as pd
 
+    from pyphi.conf.snapshot import ConfigSnapshot
+
     from ._overlap import ValueBlock
     from .perception import Perception
 
@@ -29,19 +47,23 @@ if TYPE_CHECKING:
 _EXPECTATION_ELEMENTS = 2**21
 
 
-def _as_integer(name: str, value: Any, minimum: int) -> int:
-    """Return ``value`` as a Python ``int``, checked against ``minimum``."""
-    try:
-        number = operator.index(value)
-    except TypeError:
-        raise TypeError(f"{name} must be an integer (got {value!r})") from None
-    if number < minimum:
-        raise ValueError(f"{name} must be at least {minimum} (got {number})")
-    return number
+def _dp_for_mask(
+    mask: int,
+    *,
+    ordered_perceptions: tuple[Perception, ...],
+) -> float:
+    """Compute ``D_p`` for the stimuli selected by bitmask ``mask``."""
+    selected: list[Perception] = []
+    bits = mask
+    while bits:
+        lsb = bits & -bits
+        selected.append(ordered_perceptions[lsb.bit_length() - 1])
+        bits ^= lsb
+    return Differentiation(tuple(selected)).perceptual_differentiation
 
 
-@dataclass(frozen=True)
-class MatchingResult:
+@dataclass(frozen=True, repr=False)
+class MatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
     """The result of a matching computation (Eq. 21).
 
     Carries everything needed to reproduce the value: the seed, the sampling
@@ -73,6 +95,12 @@ class MatchingResult:
         The estimated gap for each window length from 2 to ``k`` when the
         maximum was taken over contiguous subsequences; ``None`` when the
         full sequence was used. ``value`` is its largest entry.
+    config : ConfigSnapshot or None
+        Configuration snapshot active when matching ran. Excluded from
+        equality and hashing so metadata never disrupts reproducibility checks.
+    provenance : Provenance or None
+        Execution environment and timing metadata. Excluded from equality and
+        hashing.
     """
 
     value: float
@@ -83,6 +111,8 @@ class MatchingResult:
     noise_differentiation: tuple[float, ...]
     window_length: int | None = None
     gap_by_length: dict[int, float] | None = field(default=None, hash=False)
+    config: ConfigSnapshot | None = field(default=None, compare=False, hash=False)
+    provenance: Provenance | None = field(default=None, compare=False, hash=False)
 
     @property
     def differences(self) -> tuple[float, ...]:
@@ -137,6 +167,18 @@ class MatchingResult:
             "noise_differentiation": list(self.noise_differentiation),
         }
 
+    def _to_pandas(self) -> pd.DataFrame:
+        import pandas as pd
+
+        return pd.DataFrame(
+            {
+                "trial": range(self.n_trials),
+                "world_differentiation": self.world_differentiation,
+                "noise_differentiation": self.noise_differentiation,
+                "difference": self.differences,
+            }
+        )
+
     def to_pandas(self) -> pd.DataFrame:
         """Return the per-trial values as a DataFrame, one row per trial.
 
@@ -147,15 +189,45 @@ class MatchingResult:
             ``noise_differentiation`` and ``difference`` (world minus noise).
             The mean of ``difference`` is ``value``.
         """
-        import pandas as pd
+        return self._to_pandas()
 
-        return pd.DataFrame(
-            {
-                "trial": range(self.n_trials),
-                "world_differentiation": self.world_differentiation,
-                "noise_differentiation": self.noise_differentiation,
-                "difference": self.differences,
-            }
+    def _describe(self, verbosity: int) -> Description:
+        se = self.standard_error
+        val_str = (
+            f"{format_value(self.value)} ± {format_value(se)}"
+            if math.isfinite(se)
+            else format_value(self.value)
+        )
+        rows = [
+            Row("Matching M", val_str),
+            Row("Trials", self.n_trials),
+            Row("Sequence length k", self.k),
+            Row("Seed", self.seed),
+        ]
+        if self.window_length is not None:
+            rows.append(Row("Winning window length", self.window_length))
+        if self.config is not None:
+            rows.append(Row("Formalism", self.config.formalism.iit.version))
+        sections = [Section(rows=tuple(rows))]
+        if self.gap_by_length:
+            ordered = sorted(self.gap_by_length.items())
+            sections.append(
+                Section(
+                    label="Gap by window length",
+                    body=(
+                        capped_table(
+                            ("Length", "Gap"),
+                            ordered,
+                            lambda item: (item[0], item[1]),
+                            total=len(ordered),
+                        ),
+                    ),
+                )
+            )
+        return Description(
+            title="MatchingResult",
+            sections=append_provenance_section(sections, self.provenance, verbosity),
+            compact=f"MatchingResult(M={val_str}, trials={self.n_trials}, k={self.k})",
         )
 
     def plot(self, **kwargs: Any) -> Any:
@@ -176,8 +248,8 @@ class MatchingResult:
         return plot_matching(self, **kwargs)
 
 
-@dataclass(frozen=True)
-class ExactMatchingResult:
+@dataclass(frozen=True, repr=False)
+class ExactMatchingResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
     """The exact value of matching (Eq. 21) for independent stimuli.
 
     Attributes
@@ -200,6 +272,10 @@ class ExactMatchingResult:
         The expected gap for each window length from 2 to ``k`` when the
         maximum was taken over contiguous subsequences; ``None`` when the
         full sequence was used. ``value`` is its largest entry.
+    config : ConfigSnapshot or None
+        Configuration snapshot active when matching ran.
+    provenance : Provenance or None
+        Execution environment and timing metadata.
     """
 
     value: float
@@ -208,6 +284,8 @@ class ExactMatchingResult:
     noise_differentiation: float
     window_length: int | None = None
     gap_by_length: dict[int, float] | None = field(default=None, hash=False)
+    config: ConfigSnapshot | None = field(default=None, compare=False, hash=False)
+    provenance: Provenance | None = field(default=None, compare=False, hash=False)
 
     def to_dict(self) -> dict[str, Any]:
         """Return the result as a dictionary of built-in types.
@@ -225,6 +303,78 @@ class ExactMatchingResult:
                 None if self.gap_by_length is None else dict(self.gap_by_length)
             ),
         }
+
+    def _to_pandas(self) -> pd.DataFrame:
+        if self.gap_by_length is not None:
+            rows = [
+                {
+                    "window_length": int(length),
+                    "gap": float(gap),
+                    "is_winning": length == self.window_length,
+                }
+                for length, gap in sorted(self.gap_by_length.items())
+            ]
+            return records_to_frame(rows, columns=["window_length", "gap", "is_winning"])
+        return records_to_frame(
+            [
+                {
+                    "k": int(self.k),
+                    "world_differentiation": float(self.world_differentiation),
+                    "noise_differentiation": float(self.noise_differentiation),
+                    "value": float(self.value),
+                }
+            ]
+        )
+
+    def _describe(self, verbosity: int) -> Description:
+        rows = [
+            Row("Exact matching M", self.value),
+            Row("World E[D_p]", self.world_differentiation),
+            Row("Noise E[D_p]", self.noise_differentiation),
+            Row("Sequence length k", self.k),
+        ]
+        if self.window_length is not None:
+            rows.append(Row("Winning window length", self.window_length))
+        if self.config is not None:
+            rows.append(Row("Formalism", self.config.formalism.iit.version))
+        sections = [Section(rows=tuple(rows))]
+        if self.gap_by_length:
+            ordered = sorted(self.gap_by_length.items())
+            sections.append(
+                Section(
+                    label="Gap by window length",
+                    body=(
+                        capped_table(
+                            ("Length", "Gap"),
+                            ordered,
+                            lambda item: (item[0], item[1]),
+                            total=len(ordered),
+                        ),
+                    ),
+                )
+            )
+        return Description(
+            title="ExactMatchingResult",
+            sections=append_provenance_section(sections, self.provenance, verbosity),
+            compact=f"ExactMatchingResult(M={format_value(self.value)}, k={self.k})",
+        )
+
+    def plot(self, **kwargs: Any) -> Any:
+        """Plot this exact matching result with :func:`pyphi.visualize.plot_matching`.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Passed to :func:`pyphi.visualize.plot_matching`.
+
+        Returns
+        -------
+        Any
+            The Plotly figure returned by :func:`pyphi.visualize.plot_matching`.
+        """
+        from pyphi.visualize import plot_matching
+
+        return plot_matching(self, **kwargs)
 
 
 def _expected_largest(values, probabilities, lengths) -> np.ndarray:
@@ -397,8 +547,8 @@ def _sampling_probabilities(distribution, stimuli) -> np.ndarray:
     return np.maximum(np.diff(cumulative, prepend=0.0), 0.0)
 
 
-@dataclass(frozen=True)
-class MatchingAnalysis:
+@dataclass(frozen=True, repr=False)
+class MatchingAnalysis(Displayable, ToPandasMixin, Serializable):
     """Matching between a system and a world distribution over stimuli.
 
     Matching (Eq. 21) is the expected excess of perceptual differentiation that
@@ -421,7 +571,7 @@ class MatchingAnalysis:
     perceptions: Mapping[tuple[int, ...], Perception]
     world_distribution: Mapping[tuple[int, ...], float]
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         if not self.perceptions:
             raise ValueError("perceptions must contain at least one stimulus")
         missing = set(self.world_distribution) - set(self.perceptions)
@@ -449,6 +599,8 @@ class MatchingAnalysis:
         n_trials: int,
         k: int,
         subsequence_max: bool = False,
+        parallel: bool | None = None,
+        progress: bool | None = None,
     ) -> MatchingResult:
         """Estimate matching M (Eq. 21) by seeded Monte Carlo sampling.
 
@@ -477,6 +629,12 @@ class MatchingAnalysis:
             ``(a, b)`` with ``a < b``, so ``k`` must be at least 2) and the
             largest is returned, recording the winning length; equal gaps
             resolve to the shortest length.
+        parallel : bool or None, optional
+            Evaluate unique stimulus sets in parallel when ``True``; ``None``
+            follows configuration.
+        progress : bool or None, optional
+            Show progress bar across unique stimulus sets; ``None`` follows
+            configuration.
 
         Returns
         -------
@@ -513,9 +671,10 @@ class MatchingAnalysis:
         :attr:`MatchingResult.standard_error` does not include that
         selection.
         """
-        seed = _as_integer("seed", seed, 0)
-        n_trials = _as_integer("n_trials", n_trials, 1)
-        k = _as_integer("k", k, 1)
+        start_time = time.perf_counter()
+        seed = as_integer("seed", seed, minimum=0)
+        n_trials = as_integer("n_trials", n_trials, minimum=1)
+        k = as_integer("k", k, minimum=1)
         if subsequence_max and k < 2:
             raise ValueError(
                 "subsequence_max requires k >= 2: Eq. 21 maximizes over "
@@ -523,48 +682,83 @@ class MatchingAnalysis:
             )
         rng = np.random.default_rng(seed)
         stimuli = sorted(self.perceptions)
+        ordered_perceptions = tuple(self.perceptions[s] for s in stimuli)
         world_cdf = _cumulative_distribution(self.world_distribution, stimuli)
         noise_cdf = _cumulative_distribution(self.noise_distribution, stimuli)
         deviates = rng.random((n_trials, k))
-        world_sequences = np.searchsorted(world_cdf, deviates, side="right")
-        noise_sequences = np.searchsorted(noise_cdf, deviates, side="right")
+        world_rows: list[list[int]] = np.searchsorted(
+            world_cdf, deviates, side="right"
+        ).tolist()
+        noise_rows: list[list[int]] = np.searchsorted(
+            noise_cdf, deviates, side="right"
+        ).tolist()
 
-        # D_p of a sequence depends only on its set of distinct stimuli.
-        cache: dict[frozenset[int], float] = {}
+        # D_p of a sequence depends only on its set of distinct stimuli, encoded
+        # as an integer bitmask for O(1) incremental window updates and hashing.
+        unique_masks: dict[int, None] = {}
+        world_masks: dict[int, list[list[int]]] = {}
+        noise_masks: dict[int, list[list[int]]] = {}
+        world_full: list[int] = []
+        noise_full: list[int] = []
 
-        def differentiation_of(indices) -> float:
-            key = frozenset(int(i) for i in indices)
-            if key not in cache:
-                cache[key] = Differentiation(
-                    tuple(self.perceptions[stimuli[i]] for i in sorted(key))
-                ).perceptual_differentiation
-            return cache[key]
+        if subsequence_max:
+            world_masks = {
+                length: [[] for _ in range(n_trials)] for length in range(2, k + 1)
+            }
+            noise_masks = {
+                length: [[] for _ in range(n_trials)] for length in range(2, k + 1)
+            }
+            for rows_src, masks_dst in (
+                (world_rows, world_masks),
+                (noise_rows, noise_masks),
+            ):
+                for t in range(n_trials):
+                    seq = rows_src[t]
+                    for start in range(k - 1):
+                        mask = 1 << seq[start]
+                        for end in range(start + 1, k):
+                            mask |= 1 << seq[end]
+                            length = end - start + 1
+                            masks_dst[length][t].append(mask)
+                            unique_masks[mask] = None
+        else:
+            for rows_src, dst in ((world_rows, world_full), (noise_rows, noise_full)):
+                for seq in rows_src:
+                    mask = 0
+                    for idx in seq:
+                        mask |= 1 << idx
+                    dst.append(mask)
+                    unique_masks[mask] = None
 
-        def per_trial(sequences, length: int) -> tuple[float, ...]:
-            """Each trial's mean D_p over all windows of one length."""
-            starts = range(k - length + 1)
-            return tuple(
-                math.fsum(
-                    differentiation_of(sequences[t, start : start + length])
-                    for start in starts
-                )
-                / len(starts)
-                for t in range(n_trials)
-            )
+        mask_list = list(unique_masks)
+        worker = partial(_dp_for_mask, ordered_perceptions=ordered_perceptions)
+        dp_values = run_batch(
+            worker,
+            mask_list,
+            parallel=parallel,
+            progress=progress,
+            desc="Evaluating stimulus sets",
+        )
+        dp_by_mask = dict(zip(mask_list, dp_values, strict=True))
 
-        def gap(world, noise) -> float:
+        def gap(world: tuple[float, ...], noise: tuple[float, ...]) -> float:
             return float(np.mean(np.asarray(world) - np.asarray(noise)))
 
         window_length = None
         gap_by_length = None
         if subsequence_max:
-            by_length = {
-                length: (
-                    per_trial(world_sequences, length),
-                    per_trial(noise_sequences, length),
+            by_length: dict[int, tuple[tuple[float, ...], tuple[float, ...]]] = {}
+            for length in range(2, k + 1):
+                n_windows = k - length + 1
+                w_trials = tuple(
+                    math.fsum(dp_by_mask[m] for m in world_masks[length][t]) / n_windows
+                    for t in range(n_trials)
                 )
-                for length in range(2, k + 1)
-            }
+                n_trials_vals = tuple(
+                    math.fsum(dp_by_mask[m] for m in noise_masks[length][t]) / n_windows
+                    for t in range(n_trials)
+                )
+                by_length[length] = (w_trials, n_trials_vals)
             gap_by_length = {
                 length: gap(*values) for length, values in by_length.items()
             }
@@ -572,8 +766,8 @@ class MatchingAnalysis:
             window_length = max(gap_by_length, key=gap_by_length.__getitem__)
             world, noise = by_length[window_length]
         else:
-            world = per_trial(world_sequences, k)
-            noise = per_trial(noise_sequences, k)
+            world = tuple(dp_by_mask[m] for m in world_full)
+            noise = tuple(dp_by_mask[m] for m in noise_full)
 
         return MatchingResult(
             value=gap(world, noise),
@@ -584,6 +778,10 @@ class MatchingAnalysis:
             noise_differentiation=noise,
             window_length=window_length,
             gap_by_length=gap_by_length,
+            config=config.snapshot(),
+            provenance=Provenance.capture(
+                wall_time=time.perf_counter() - start_time, seed=seed
+            ),
         )
 
     def exact_matching(
@@ -647,7 +845,8 @@ class MatchingAnalysis:
         last stimulus, in sorted order, takes whatever probability rounding
         left over in the given values.
         """
-        k = _as_integer("k", k, 1)
+        start_time = time.perf_counter()
+        k = as_integer("k", k, minimum=1)
         if subsequence_max and k < 2:
             raise ValueError(
                 "subsequence_max requires k >= 2: Eq. 21 maximizes over "
@@ -688,7 +887,100 @@ class MatchingAnalysis:
             noise_differentiation=noise[best],
             window_length=window_length,
             gap_by_length=gap_by_length,
+            config=config.snapshot(),
+            provenance=Provenance.capture(wall_time=time.perf_counter() - start_time),
         )
+
+    def _to_pandas(self) -> pd.DataFrame:
+        """One row per stimulus with world/noise probability and perceptual richness."""
+        stimuli = sorted(self.perceptions)
+        noise_dist = self.noise_distribution
+        rows = [
+            {
+                "stimulus": s,
+                "world_probability": float(self.world_distribution.get(s, 0.0)),
+                "noise_probability": float(noise_dist[s]),
+                "richness": float(self.perceptions[s].richness)
+                if hasattr(self.perceptions[s], "richness")
+                else math.nan,
+            }
+            for s in stimuli
+        ]
+        return records_to_frame(
+            rows,
+            columns=[
+                "stimulus",
+                "world_probability",
+                "noise_probability",
+                "richness",
+            ],
+        )
+
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+        n_stimuli = len(self.perceptions)
+        support = sum(1 for p in self.world_distribution.values() if p > 0)
+        rows = (
+            Row("Stimuli", n_stimuli),
+            Row("World support", f"{support} / {n_stimuli}"),
+        )
+        return Description(
+            title="MatchingAnalysis",
+            sections=(Section(rows=rows),),
+            compact=f"MatchingAnalysis({n_stimuli} stimuli, world support={support})",
+        )
+
+
+def matching(
+    perceptions: Mapping[tuple[int, ...], Perception],
+    world_distribution: Mapping[tuple[int, ...], float],
+    *,
+    seed: int,
+    n_trials: int,
+    k: int,
+    subsequence_max: bool = False,
+    parallel: bool | None = None,
+    progress: bool | None = None,
+) -> MatchingResult:
+    """Estimate matching M (Eq. 21) by seeded Monte Carlo sampling.
+
+    Parameters
+    ----------
+    perceptions : Mapping[tuple[int, ...], Perception]
+        Maps each stimulus to the perceptual structure it triggers.
+    world_distribution : Mapping[tuple[int, ...], float]
+        The probability of each stimulus in the world.
+    seed : int
+        Seed for the isolated NumPy RNG.
+    n_trials : int
+        Number of paired world/noise sequences to sample.
+    k : int
+        Length of each stimulus sequence.
+    subsequence_max : bool, optional
+        Whether to maximize over window lengths from 2 to ``k``.
+    parallel : bool or None, optional
+        Evaluate unique stimulus sets in parallel when ``True``.
+    progress : bool or None, optional
+        Show progress bar across unique stimulus sets.
+
+    Returns
+    -------
+    MatchingResult
+        The estimate, per-trial differentiation arrays, and metadata.
+
+    See Also
+    --------
+    MatchingAnalysis.matching : The method this calls.
+    """
+    return MatchingAnalysis(
+        perceptions=perceptions, world_distribution=world_distribution
+    ).matching(
+        seed=seed,
+        n_trials=n_trials,
+        k=k,
+        subsequence_max=subsequence_max,
+        parallel=parallel,
+        progress=progress,
+    )
 
 
 def exact_matching(

@@ -254,37 +254,42 @@ def relation_class_sums(
             entry[0] += count
             entry[1] += summed
 
-    for index in order:
-        gained: dict[int, list[np.ndarray]] = {}
-        for mask, (count, summed) in table.items():
-            common = mask & bits[index]
-            if common.bit_count() < 2:
-                continue
-            joined_count = np.zeros_like(count)
-            joined_count[1:] = count[:-1]
-            joined_summed = np.zeros_like(summed)
-            joined_summed[1:] = summed[:-1] + count[:-1, None] * triggering[index]
-            # Summing over sizes s the summed triggering divided by s gives
-            # the summed mean; this distinction is the minimum of each subset.
-            classes[common] = classes.get(common, 0.0) + density[index] * (
-                joined_summed * inverse_size[:, None]
-            ).sum(axis=0)
-            gain(gained, common, joined_count, joined_summed)
-        alone_count = np.zeros(n_distinctions + 1)
-        alone_count[1] = 1.0
-        alone_summed = np.zeros((n_distinctions + 1, n_structures))
-        alone_summed[1] = triggering[index]
-        gain(gained, bits[index], alone_count, alone_summed)
-        for mask, (count, summed) in gained.items():
-            gain(table, mask, count, summed)
-    total = lower = upper = 0.0
-    for mask, sums in classes.items():
-        columns = [column for column in range(n_structures) if mask >> column & 1]
-        total += float(sums[columns].sum())
-        lower += float(sums[columns].max())
-        upper += _class_sum_with_largest_weights(
-            mask, columns, bits, order, density, triggering, n_distinctions
-        )
+    with np.errstate(over="ignore", invalid="ignore"):
+        for step, index in enumerate(order):
+            hi = min(step + 2, n_distinctions + 1)
+            inv_slice = inverse_size[:hi, None]
+            gained: dict[int, list[np.ndarray]] = {}
+            for mask, (count, summed) in table.items():
+                common = mask & bits[index]
+                if common.bit_count() < 2:
+                    continue
+                joined_count = np.zeros_like(count)
+                joined_count[1:hi] = count[: hi - 1]
+                joined_summed = np.zeros_like(summed)
+                joined_summed[1:hi] = (
+                    summed[: hi - 1] + count[: hi - 1, None] * triggering[index]
+                )
+                # Summing over sizes s the summed triggering divided by s gives
+                # the summed mean; this distinction is the minimum of each subset.
+                classes[common] = classes.get(common, 0.0) + density[index] * (
+                    joined_summed[:hi] * inv_slice
+                ).sum(axis=0)
+                gain(gained, common, joined_count, joined_summed)
+            alone_count = np.zeros(n_distinctions + 1)
+            alone_count[1] = 1.0
+            alone_summed = np.zeros((n_distinctions + 1, n_structures))
+            alone_summed[1] = triggering[index]
+            gain(gained, bits[index], alone_count, alone_summed)
+            for mask, (count, summed) in gained.items():
+                gain(table, mask, count, summed)
+        total = lower = upper = 0.0
+        for mask, sums in classes.items():
+            columns = [column for column in range(n_structures) if mask >> column & 1]
+            total += float(sums[columns].sum())
+            lower += float(sums[columns].max())
+            upper += _class_sum_with_largest_weights(
+                mask, columns, bits, order, density, triggering, n_distinctions
+            )
     return total, lower, upper
 
 
@@ -311,27 +316,30 @@ def _class_sum_with_largest_weights(
             entry[0] += count
             entry[1] += summed
 
-    for index in members:
-        weight = float(triggering[index, columns].max())
-        lowest = float(density[index, columns].max())
-        outside = bits[index] & ~mask
-        gained: dict[int, list[np.ndarray]] = {}
-        for other, (count, summed) in table.items():
-            common = other & outside
-            joined_count = np.zeros_like(count)
-            joined_count[1:] = count[:-1]
-            joined_summed = np.zeros_like(summed)
-            joined_summed[1:] = summed[:-1] + count[:-1] * weight
-            if not common:
-                result += lowest * float((joined_summed * inverse_size).sum())
-            gain(gained, common, joined_count, joined_summed)
-        alone_count = np.zeros(n_distinctions + 1)
-        alone_count[1] = 1.0
-        alone_summed = np.zeros(n_distinctions + 1)
-        alone_summed[1] = weight
-        gain(gained, outside, alone_count, alone_summed)
-        for key, (count, summed) in gained.items():
-            gain(table, key, count, summed)
+    with np.errstate(over="ignore", invalid="ignore"):
+        for step, index in enumerate(members):
+            hi = min(step + 2, n_distinctions + 1)
+            inv_slice = inverse_size[:hi]
+            weight = float(triggering[index, columns].max())
+            lowest = float(density[index, columns].max())
+            outside = bits[index] & ~mask
+            gained: dict[int, list[np.ndarray]] = {}
+            for other, (count, summed) in table.items():
+                common = other & outside
+                joined_count = np.zeros_like(count)
+                joined_count[1:hi] = count[: hi - 1]
+                joined_summed = np.zeros_like(summed)
+                joined_summed[1:hi] = summed[: hi - 1] + count[: hi - 1] * weight
+                if not common:
+                    result += lowest * float((joined_summed[:hi] * inv_slice).sum())
+                gain(gained, common, joined_count, joined_summed)
+            alone_count = np.zeros(n_distinctions + 1)
+            alone_count[1] = 1.0
+            alone_summed = np.zeros(n_distinctions + 1)
+            alone_summed[1] = weight
+            gain(gained, outside, alone_count, alone_summed)
+            for key, (count, summed) in gained.items():
+                gain(table, key, count, summed)
     return result
 
 

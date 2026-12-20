@@ -4,10 +4,23 @@ from __future__ import annotations
 
 from dataclasses import KW_ONLY
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING
+from typing import Any
+
+from pyphi._workflow import as_integer
+from pyphi._workflow import run_batch
+from pyphi.display import Description
+from pyphi.display import Displayable
+from pyphi.display import Row
+from pyphi.display import Section
+from pyphi.models.pandas import ToPandasMixin
+from pyphi.models.pandas import records_to_frame
+from pyphi.serializable import Serializable
 
 from .matching import ExactMatchingResult
 from .matching import MatchingAnalysis
+from .matching import MatchingResult
 from .perception import Perception
 from .triggered_tpm import TriggeredTPM
 from .triggered_tpm import _coerce_ordered_indices
@@ -17,11 +30,44 @@ from .triggered_tpm import _validate_sorted_indices
 from .triggered_tpm import build_triggered_tpm
 
 if TYPE_CHECKING:
+    import pandas as pd
+
+    from pyphi.scope import CESScope
     from pyphi.substrate import Substrate
 
 
-@dataclass(frozen=True)
-class PerceptualSystem:
+def _unfold_one_perception(
+    item: tuple[tuple[int, ...], tuple[int, ...]],
+    *,
+    substrate: Substrate,
+    sensory_indices: tuple[int, ...],
+    system_indices: tuple[int, ...],
+    triggered_tpm: TriggeredTPM,
+    scope: CESScope | None = None,
+) -> Perception:
+    """Unfold one stimulus's triggered CES into a :class:`Perception`.
+
+    Module-level and picklable so :meth:`PerceptualSystem.perceptions` can
+    dispatch stimuli across worker processes via :func:`pyphi._workflow.run_batch`.
+    Uses :meth:`System.from_indices` so substrates with custom ``state_space``
+    labels receive positional state indices directly.
+    """
+    from pyphi.system import System
+
+    stimulus, triggered_state = item
+    state = _full_state(
+        sensory_indices,
+        system_indices,
+        stimulus,
+        triggered_state,
+        len(substrate.node_indices),
+    )
+    ces = System.from_indices(substrate, state, subset=system_indices).ces(scope=scope)
+    return Perception(ces=ces, triggered_tpm=triggered_tpm, stimulus=stimulus)
+
+
+@dataclass(frozen=True, repr=False)
+class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
     """A system S within a substrate U, coupled to its environment E = U∖S
     through a sensory interface ∂S ⊆ E.
 
@@ -65,7 +111,7 @@ class PerceptualSystem:
     system_indices: tuple[int, ...]
     sensory_indices: tuple[int, ...]
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         system_indices = _coerce_ordered_indices(
             self.substrate.node_labels, "system_indices", self.system_indices
         )
@@ -104,15 +150,14 @@ class PerceptualSystem:
         return self.substrate.node_labels
 
     @staticmethod
-    def _validate_tau(tau, tau_clamp):
-        if not isinstance(tau, int) or not isinstance(tau_clamp, int):
-            raise ValueError("tau and tau_clamp must be integers")
-        if tau < 1:
-            raise ValueError(f"tau must be >= 1; got {tau}")
-        if not 0 <= tau_clamp <= tau:
-            raise ValueError(f"require 0 <= tau_clamp <= tau; got {tau_clamp}, {tau}")
+    def _validate_tau(tau: Any, tau_clamp: Any) -> tuple[int, int]:
+        tau_i = as_integer("tau", tau, minimum=1)
+        clamp_i = as_integer("tau_clamp", tau_clamp, minimum=0)
+        if clamp_i > tau_i:
+            raise ValueError(f"require 0 <= tau_clamp <= tau; got {clamp_i}, {tau_i}")
+        return tau_i, clamp_i
 
-    def triggered_tpm(self, *, tau, tau_clamp) -> TriggeredTPM:
+    def triggered_tpm(self, *, tau: int, tau_clamp: int) -> TriggeredTPM:
         """The fixed-lag response distribution Pr(Sₜ | ∂S_{t−τ} = x).
 
         Parameters
@@ -136,16 +181,16 @@ class PerceptualSystem:
         receives independent noise in place of its sensory input during the
         unclamped steps; see :func:`build_triggered_tpm`.
         """
-        self._validate_tau(tau, tau_clamp)
+        tau_i, clamp_i = self._validate_tau(tau, tau_clamp)
         return build_triggered_tpm(
             self.substrate,
             sensory_indices=self.sensory_indices,
             system_indices=self.system_indices,
-            tau=tau,
-            tau_clamp=tau_clamp,
+            tau=tau_i,
+            tau_clamp=clamp_i,
         )
 
-    def triggered_states(self, *, tau, tau_clamp) -> dict:
+    def triggered_states(self, *, tau: int, tau_clamp: int) -> dict:
         """Mapping ``{stimulus: response_state}`` over all stimuli.
 
         The response state is the most-probable (argmax) system state for each
@@ -157,13 +202,22 @@ class PerceptualSystem:
         ttpm = self.triggered_tpm(tau=tau, tau_clamp=tau_clamp)
         return {x: ttpm.argmax_state(x) for x in ttpm.stimuli}
 
-    def triggered_state(self, stimulus, *, tau, tau_clamp) -> tuple[int, ...]:
+    def triggered_state(
+        self, stimulus: Any, *, tau: int, tau_clamp: int
+    ) -> tuple[int, ...]:
         """The response state (argmax system state) for a single stimulus."""
         ttpm = self.triggered_tpm(tau=tau, tau_clamp=tau_clamp)
         return ttpm.argmax_state(tuple(stimulus))
 
     def perceptions(
-        self, *, tau, tau_clamp, formalism=None
+        self,
+        *,
+        tau: int,
+        tau_clamp: int,
+        formalism: Any = None,
+        scope: CESScope | None = None,
+        parallel: bool | None = None,
+        progress: bool | None = None,
     ) -> dict[tuple[int, ...], Perception]:
         """The perceptual structure each stimulus triggers.
 
@@ -183,6 +237,14 @@ class PerceptualSystem:
             The formalism to unfold under, as for
             :meth:`pyphi.substrate.Substrate.ces`; the configured one when
             ``None``.
+        scope : CESScope or None, optional
+            Optional scope restricting mechanisms and purviews evaluated during
+            each stimulus's CES unfolding.
+        parallel : bool or None, optional
+            Unfold stimuli in parallel when ``True``; ``None`` follows
+            configuration.
+        progress : bool or None, optional
+            Show progress bar across stimuli; ``None`` follows configuration.
 
         Returns
         -------
@@ -196,31 +258,79 @@ class PerceptualSystem:
         as the sensory interface has states.
         """
         ttpm = self.triggered_tpm(tau=tau, tau_clamp=tau_clamp)
-        n = len(self.substrate.node_indices)
-        result = {}
-        for stimulus in ttpm.stimuli:
-            state = _full_state(
-                self.sensory_indices,
-                self.system_indices,
-                stimulus,
-                ttpm.argmax_state(stimulus),
-                n,
-            )
-            ces = self.substrate.ces(
-                state=state, subset=self.system_indices, formalism=formalism
-            )
-            result[stimulus] = Perception(ces=ces, triggered_tpm=ttpm, stimulus=stimulus)
-        return result
+        items = [(stimulus, ttpm.argmax_state(stimulus)) for stimulus in ttpm.stimuli]
+        worker = partial(
+            _unfold_one_perception,
+            substrate=self.substrate,
+            sensory_indices=self.sensory_indices,
+            system_indices=self.system_indices,
+            triggered_tpm=ttpm,
+            scope=scope,
+        )
+        unfolded = run_batch(
+            worker,
+            items,
+            formalism=formalism,
+            parallel=parallel,
+            progress=progress,
+            desc="Unfolding perceptions",
+            chunksize=1,
+        )
+        return {p.stimulus: p for p in unfolded}
+
+    def matching(
+        self,
+        world_distribution: Any,
+        *,
+        tau: int,
+        tau_clamp: int,
+        seed: int,
+        n_trials: int,
+        k: int,
+        subsequence_max: bool = False,
+        formalism: Any = None,
+        scope: CESScope | None = None,
+        parallel: bool | None = None,
+        progress: bool | None = None,
+    ) -> MatchingResult:
+        """Estimate matching M (Eq. 21) between the system and a world by
+        seeded Monte Carlo sampling.
+
+        Unfolds the perceptual structures (:meth:`perceptions`) and delegates
+        to :meth:`MatchingAnalysis.matching`.
+        """
+        perceptions = self.perceptions(
+            tau=tau,
+            tau_clamp=tau_clamp,
+            formalism=formalism,
+            scope=scope,
+            parallel=parallel,
+            progress=progress,
+        )
+        return MatchingAnalysis(
+            perceptions=perceptions,
+            world_distribution=world_distribution,
+        ).matching(
+            seed=seed,
+            n_trials=n_trials,
+            k=k,
+            subsequence_max=subsequence_max,
+            parallel=parallel,
+            progress=progress,
+        )
 
     def exact_matching(
         self,
-        world_distribution,
+        world_distribution: Any,
         *,
-        tau,
-        tau_clamp,
-        k,
-        subsequence_max=False,
-        formalism=None,
+        tau: int,
+        tau_clamp: int,
+        k: int,
+        subsequence_max: bool = False,
+        formalism: Any = None,
+        scope: CESScope | None = None,
+        parallel: bool | None = None,
+        progress: bool | None = None,
     ) -> ExactMatchingResult:
         """Matching M (Eq. 21) between the system and a world, without sampling.
 
@@ -246,6 +356,14 @@ class PerceptualSystem:
             ``k`` instead of the gap of the full sequence.
         formalism : str, mapping, or None, optional
             The formalism to unfold under; the configured one when ``None``.
+        scope : CESScope or None, optional
+            Optional scope restricting mechanisms and purviews evaluated during
+            each stimulus's CES unfolding.
+        parallel : bool or None, optional
+            Unfold stimuli in parallel when ``True``; ``None`` follows
+            configuration.
+        progress : bool or None, optional
+            Show progress bar across stimuli; ``None`` follows configuration.
 
         Returns
         -------
@@ -259,7 +377,53 @@ class PerceptualSystem:
         """
         return MatchingAnalysis(
             perceptions=self.perceptions(
-                tau=tau, tau_clamp=tau_clamp, formalism=formalism
+                tau=tau,
+                tau_clamp=tau_clamp,
+                formalism=formalism,
+                scope=scope,
+                parallel=parallel,
+                progress=progress,
             ),
             world_distribution=world_distribution,
         ).exact_matching(k=k, subsequence_max=subsequence_max)
+
+    def _to_pandas(self) -> pd.DataFrame:
+        """One row per substrate unit with its role (system, sensory, environment)."""
+        system_set = set(self.system_indices)
+        sensory_set = set(self.sensory_indices)
+        sizes = self.substrate.factored_tpm.alphabet_sizes
+        rows = []
+        for idx in self.substrate.node_indices:
+            role = (
+                "system"
+                if idx in system_set
+                else ("sensory" if idx in sensory_set else "environment")
+            )
+            rows.append(
+                {
+                    "node": int(idx),
+                    "label": str(self.node_labels[idx]),
+                    "role": role,
+                    "alphabet_size": int(sizes[idx]),
+                }
+            )
+        return records_to_frame(rows, columns=["node", "label", "role", "alphabet_size"])
+
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+        labels = self.node_labels
+        sys_str = ", ".join(map(str, labels.indices2labels(self.system_indices)))
+        sens_str = ", ".join(map(str, labels.indices2labels(self.sensory_indices)))
+        rows = (
+            Row("Substrate units", self.substrate.size),
+            Row("System units", f"{sys_str} {self.system_indices}"),
+            Row("Sensory interface", f"{sens_str} {self.sensory_indices}"),
+            Row("Environment units", self.environment_indices),
+        )
+        return Description(
+            title="PerceptualSystem",
+            sections=(Section(rows=rows),),
+            compact=(
+                f"PerceptualSystem(system={self.system_indices}, "
+                f"sensory={self.sensory_indices})"
+            ),
+        )

@@ -13,6 +13,14 @@ import numpy as np
 
 from pyphi import combinatorics
 from pyphi import numerics
+from pyphi.display import Description
+from pyphi.display import Displayable
+from pyphi.display import Row
+from pyphi.display import Section
+from pyphi.display.numbers import format_value
+from pyphi.models.pandas import ToPandasMixin
+from pyphi.models.pandas import records_to_frame
+from pyphi.serializable import Serializable
 
 from ._overlap import SharedComponents
 from ._overlap import accumulate_union_relation_sum
@@ -21,6 +29,8 @@ from .perception import Perception
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from collections.abc import Iterator
+
+    import pandas as pd
 
     from ._overlap import ValueBlock
 
@@ -113,8 +123,8 @@ class _DistinctionIdentity:
         return self._maxima[structural][rank]
 
 
-@dataclass(frozen=True)
-class Differentiation:
+@dataclass(frozen=True, repr=False)
+class Differentiation(Displayable, ToPandasMixin, Serializable):
     """The union of components across the structures triggered by a sequence.
 
     A view over ``Perception`` objects realizing the differentiation structure
@@ -507,3 +517,113 @@ class Differentiation:
                     full,
                 )
         return combinatorics.scaled_to_float(*total.result())
+
+    def _to_pandas(self, *, by: str = "structure") -> pd.DataFrame:
+        """Export per-structure or per-component differentiation data."""
+        if by == "structure":
+            columns = ["index", "stimulus", "n_distinctions", "richness"]
+            rows = []
+            for idx, p in enumerate(self.perceptions):
+                rows.append(
+                    {
+                        "index": idx,
+                        "stimulus": getattr(p, "stimulus", None),
+                        "n_distinctions": len(p.ces.distinctions),
+                        "richness": float(p.richness)
+                        if hasattr(p, "richness")
+                        else math.nan,
+                    }
+                )
+            return records_to_frame(rows, columns=columns)
+        if by == "component":
+            columns = ["kind", "phi", "max_perception", "n_structures"]
+            rows = []
+            for key, entry in self._components.items():
+                rows.append(
+                    {
+                        "kind": "distinction" if isinstance(key, int) else "relation",
+                        "phi": float(entry[1]),
+                        "max_perception": float(entry[2]),
+                        "n_structures": len(entry[3]),
+                    }
+                )
+            return records_to_frame(rows, columns=columns)
+        raise ValueError(f"unknown by {by!r}; expected 'structure' or 'component'")
+
+    def to_pandas(self, *, by: str = "structure") -> pd.DataFrame:
+        """Return a DataFrame summarizing this differentiation.
+
+        Parameters
+        ----------
+        by : {"structure", "component"}, optional
+            ``"structure"`` (default) returns one row per perception structure
+            without forcing concrete relation enumeration. ``"component"``
+            returns one row per unique distinction or relation in the pooled
+            union.
+
+        Returns
+        -------
+        pandas.DataFrame
+        """
+        return self._to_pandas(by=by)
+
+    def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
+        n = len(self.perceptions)
+        rows: list[Row] = [Row("Structures", n)]
+        if n == 0:
+            rows.extend([Row("Differentiation D", 0.0), Row("Perceptual D_p", 0.0)])
+            compact = "Differentiation(0 structures, D=0, D_p=0)"
+        elif self._shared is not None:
+            # Closed-form path: never force relation materialization on repr.
+            d_val = self.analytical_differentiation
+            lo, hi = self.perceptual_differentiation_bounds
+            rows.append(Row("Differentiation D", d_val))
+            if numerics.eq(lo, hi):
+                rows.append(Row("Perceptual D_p", lo))
+                dp_str = format_value(lo)
+            else:
+                rows.append(
+                    Row(
+                        "Perceptual D_p bounds",
+                        f"[{format_value(lo)}, {format_value(hi)}]",
+                    )
+                )
+                dp_str = f"[{format_value(lo)}, {format_value(hi)}]"
+            compact = (
+                f"Differentiation({n} structures, D={format_value(d_val)}, D_p={dp_str})"
+            )
+        else:
+            d_val = self.differentiation
+            dp_val = self.perceptual_differentiation
+            rows.extend(
+                [
+                    Row("Differentiation D", d_val),
+                    Row("Perceptual D_p", dp_val),
+                ]
+            )
+            compact = (
+                f"Differentiation({n} structures, D={format_value(d_val)}, "
+                f"D_p={format_value(dp_val)})"
+            )
+        return Description(
+            title="Differentiation",
+            sections=(Section(rows=tuple(rows)),),
+            compact=compact,
+        )
+
+    def plot(self, **kwargs: Any) -> Any:
+        """Plot this differentiation with :func:`pyphi.visualize.plot_differentiation`.
+
+        Parameters
+        ----------
+        **kwargs : Any
+            Passed to :func:`pyphi.visualize.plot_differentiation`.
+
+        Returns
+        -------
+        Any
+            The Plotly figure returned by :func:`pyphi.visualize.plot_differentiation`.
+        """
+        from pyphi.visualize import plot_differentiation
+
+        return plot_differentiation(self, **kwargs)
