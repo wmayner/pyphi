@@ -2921,3 +2921,65 @@ def test_provenance_is_attached_to_the_selected_partitions_only(fast, monkeypatc
     for tie in sia.ties:
         assert tie.provenance is not None
         assert tie.config is not None
+
+
+def test_dp_initial_ratio_captures_asymmetric_one_way_bridge():
+    """``_system_dp.Search._initial_ratio`` evaluates one-way bipartitions as
+    well as two-way ones, hitting the exact optimum on iteration zero when the
+    MIP is a directed strong-bridge cut."""
+    from itertools import product
+
+    n = 6
+    parents = []
+    factors = []
+    for u in range(n):
+        if u < 3:
+            # Dense return edges B -> A (u+3 -> u) plus intra-A cycle.
+            ps = sorted({u, (u - 1) % 3, u + 3})
+        elif u == 3:
+            # Single strong bridge A -> B (2 -> 3) plus intra-B cycle.
+            ps = sorted({2, 3, 5})
+        else:
+            ps = sorted({u, 3 + (u - 4) % 3})
+        parents.append(tuple(ps))
+        k = len(ps)
+        arr = np.empty((2,) * k + (2,), dtype=float)
+        for bits in product(range(2), repeat=k):
+            p_on = 0.05 + 0.85 * (sum(bits) / k)
+            arr[bits] = (1.0 - p_on, p_on)
+        factors.append(arr)
+
+    substrate = Substrate.from_factors(factors, parents=parents)
+    with config.override(**_settings("iit4_2023", False)):
+        system = System(substrate, (0,) * n)
+        spec = iit4.system_intrinsic_specification(
+            system,
+            specification_measure=iit4.resolve_system_measure(
+                config.formalism.iit.system_phi_measure
+            ),
+        )
+        evaluator = _system_mip._Evaluator(
+            system,
+            {Direction.CAUSE: spec.cause.state, Direction.EFFECT: spec.effect.state},
+        )
+        search = _system_dp.Search(evaluator, n, 1e-13)
+        init_ratio, _ = search._initial_ratio()
+        dp_calls = 0
+        orig_dp_min = search._dp_min
+
+        def counting_dp_min(ratio):
+            nonlocal dp_calls
+            dp_calls += 1
+            return orig_dp_min(ratio)
+
+        search._dp_min = counting_dp_min
+        min_ratio = search.minimum_ratio()
+        assert min_ratio is not None
+        assert init_ratio == pytest.approx(min_ratio[0], rel=1e-13, abs=1e-13)
+        assert dp_calls == 1
+        # Exact parity with tabulated search.
+        tabulated = _system_mip.find_minimum_partition(
+            system,
+            {Direction.CAUSE: spec.cause.state, Direction.EFFECT: spec.effect.state},
+        )
+        assert tabulated.ties[0].num_connections_cut() == 9

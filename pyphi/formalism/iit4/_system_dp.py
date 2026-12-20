@@ -847,21 +847,44 @@ class Search:
     # -- Dinkelbach phase --
 
     def _initial_ratio(self) -> tuple[float, float]:
-        """Compute a tight upper bound on the minimum ratio from cheap partitions."""
+        """Compute a tight upper bound on the minimum ratio from cheap partitions.
+
+        Evaluates all three directed orientations (two-way, ``A → B``, and
+        ``B → A``) of every bipartition plus the all-singletons partition,
+        reusing one ``(2**(n - 1), n)`` buffer. Including one-way bipartitions
+        covers every single-unit cut and every directed strong-bridge cut on
+        iteration zero, reducing Dinkelbach iterations on asymmetric and dense
+        systems without raising peak memory.
+        """
         n = self.n_units
         full = self.full
         half = 1 << (n - 1)
         a_masks = np.arange(1, full, 2, dtype=np.uint32)
         comp_masks = np.uint32(full) ^ a_masks
-        rows = np.empty((len(a_masks) + 1, n), dtype=np.uint32)
+        rows = np.empty((half, n), dtype=np.uint32)
+        in_a_cols = [((a_masks >> unit) & 1).astype(bool) for unit in range(n)]
+
+        def score(buf: NDArray[np.uint32]) -> tuple[float, float]:
+            signed_phi = self.evaluator.signed_phi(buf)
+            ratios = self.evaluator.signed_normalized_phi(signed_phi, buf)
+            return float(ratios.min()), float(ratios.max())
+
+        # Pass 1: two-way bipartitions plus all-singletons.
         for unit in range(n):
-            in_a = ((a_masks >> unit) & 1).astype(bool)
-            rows[: half - 1, unit] = np.where(in_a, comp_masks, a_masks)
-        for unit in range(n):
+            rows[: half - 1, unit] = np.where(in_a_cols[unit], comp_masks, a_masks)
             rows[-1, unit] = full ^ (1 << unit)
-        signed_phi = self.evaluator.signed_phi(rows)
-        ratios = self.evaluator.signed_normalized_phi(signed_phi, rows)
-        return float(ratios.min()), float(ratios.max())
+        lo, hi = score(rows)
+
+        # Pass 2 & 3: one-way bipartitions (A -> B and B -> A).
+        one_way = rows[: half - 1]
+        zero = np.uint32(0)
+        for cut_in_a, cut_in_b in ((zero, a_masks), (comp_masks, zero)):
+            for unit in range(n):
+                one_way[:, unit] = np.where(in_a_cols[unit], cut_in_a, cut_in_b)
+            pass_lo, pass_hi = score(one_way)
+            lo = min(lo, pass_lo)
+            hi = max(hi, pass_hi)
+        return lo, hi
 
     def minimum_ratio(self) -> tuple[float, float] | None:
         """Return ``(min_signed_normalized_phi, upper_witness_ratio)`` via Dinkelbach."""
