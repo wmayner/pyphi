@@ -460,6 +460,39 @@ def test_plot_view_rejected_for_non_ces(basic_handle):
         srv.plot(basic_handle, kind="tpm", view="hypergraph")
 
 
+@pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")
+def test_plot_sweep_is_html_only(basic_handle, tmp_path):
+    directory = tmp_path / "sweep_plot_camp"
+    srv.prepare_campaign(
+        handles=[basic_handle],
+        states=[BASIC_STATE, [0, 0, 1]],
+        formalisms=["IIT_4_0_2026"],
+        compute="sia",
+        directory=str(directory),
+    )
+    from pyphi import campaign
+
+    campaign.open(directory).run(mode="sequential", progress=False)
+    ref = srv.collect_campaign(str(directory))["result_ref"]
+    out = srv.plot(ref, kind="sweep")
+    assert isinstance(out, str)
+    assert ".html" in out
+    assert "interactive" in out.lower()
+
+
+@pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")
+def test_plot_ces_does_not_require_matplotlib(basic_handle, monkeypatch):
+    ref = srv.analyze(basic_handle, BASIC_STATE, compute="ces")["result_ref"]
+    monkeypatch.setattr(
+        srv,
+        "_require_agg_pyplot",
+        lambda: (_ for _ in ()).throw(AssertionError("matplotlib should not be loaded")),
+    )
+    out = srv.plot(ref, kind="ces")
+    assert isinstance(out, str)
+    assert ".html" in out
+
+
 def _kary_joint_tpm_lists():
     """An explicit-alphabet joint TPM for a two-unit ternary substrate,
     as nested lists (the MCP tool's wire format)."""
