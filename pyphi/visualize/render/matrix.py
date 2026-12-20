@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 from itertools import combinations
+from typing import TYPE_CHECKING
 
 import numpy as np
-import plotly.graph_objects as go
 
+from pyphi.visualize._deps import require_plotly
 from pyphi.visualize.projection import CESProjection
 from pyphi.visualize.theme import Theme
+
+if TYPE_CHECKING:
+    import plotly.graph_objects as go
 
 
 def _pair_sums_from_edges(projection: CESProjection) -> np.ndarray:
@@ -47,6 +51,7 @@ def render_matrix(
     projection assembled by hand without ``pair_sum_phi`` is drawn from its
     ``edges``, which are then taken to be every relation.
     """
+    go = require_plotly()
     order = sorted(projection.nodes, key=lambda n: (len(n.mechanism), n.label))
     labels = [n.label for n in order]
     n = len(order)
@@ -74,6 +79,7 @@ def render_matrix(
     figure.add_trace(trace)
     figure.update_layout(
         plot_bgcolor=theme.background,
+        paper_bgcolor=theme.background,
         font={"family": theme.font_family},
         yaxis={"autorange": "reversed"},
     )

@@ -1031,16 +1031,23 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         from pyphi.visualize import plot_tpm
 
         _require_dense((self.num_states, self.num_states), "state-by-state TPM")
-        states = list(utils.all_states(self.tpm.alphabet_sizes))
-        next_states = np.array(states)
-        matrix = np.empty((len(states), len(states)))
-        for i, state in enumerate(states):
-            row = self.tpm.row(state)
-            matrix[i] = row[self.node_indices, next_states].prod(axis=1)
+        sizes = tuple(int(k) for k in self.tpm.alphabet_sizes)
+        n = len(sizes)
+        num_states = self.num_states
+        # Vectorized state-by-state construction in little-endian state order.
+        reverse = tuple(reversed(range(n)))
+        matrix = np.ones((num_states, 1))
+        for i, size in enumerate(sizes):
+            per_state = (
+                np.broadcast_to(self.tpm.factor(i), (*sizes, size))
+                .transpose(*reverse, n)
+                .reshape(num_states, size)
+            )
+            matrix = (per_state[:, :, None] * matrix[:, None, :]).reshape(num_states, -1)
         if "states" not in kwargs:
             kwargs["states"] = [
                 str(tuple(self.state_space[i][value] for i, value in enumerate(state)))
-                for state in states
+                for state in utils.all_states(sizes)
             ]
         return plot_tpm(matrix, **kwargs)
 

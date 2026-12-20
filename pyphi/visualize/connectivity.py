@@ -1,16 +1,20 @@
 # visualize/connectivity.py
-"""Visualize system connectivity information."""
+"""Visualize system connectivity and transition probability matrices."""
+
+from __future__ import annotations
 
 import math
+from typing import Any
 
-import matplotlib.colors as mcolors
-import matplotlib.pyplot as plt
-import networkx as nx
 import numpy as np
 
 from pyphi import utils
-
-from .distribution import all_states_str
+from pyphi.visualize._deps import require_matplotlib
+from pyphi.visualize._deps import require_matplotlib_colors
+from pyphi.visualize._deps import require_networkx
+from pyphi.visualize._mpl_style import apply_theme_to_mpl
+from pyphi.visualize._mpl_style import resolve_mpl_cmap
+from pyphi.visualize.theme import Theme
 
 #: The largest number of states whose state-by-state TPM :func:`plot_tpm`
 #: builds or draws unless told otherwise. 4,096 states (12 binary units) is a
@@ -26,7 +30,7 @@ NODE_COLORS = {
 }
 
 
-def _node_color(in_system, state, num_states):
+def _node_color(in_system: bool, state: int, num_states: int) -> Any:
     """Color for one unit: hue family by membership, intensity by state.
 
     Binary units keep the exact ``NODE_COLORS`` entries; units with a larger
@@ -35,6 +39,7 @@ def _node_color(in_system, state, num_states):
     """
     if num_states <= 2:
         return NODE_COLORS[(in_system, state)]
+    mcolors = require_matplotlib_colors()
     light, dark = ("lightblue", "darkblue") if in_system else ("lightgrey", "darkgrey")
     fraction = state / (num_states - 1)
     return tuple(
@@ -43,7 +48,7 @@ def _node_color(in_system, state, num_states):
     )
 
 
-def plot_graph(g, **kwargs):
+def plot_graph(g: Any, *, theme: Theme | None = None, **kwargs: Any) -> tuple[Any, Any]:
     """Draw a directed graph with labeled nodes.
 
     Parameters
@@ -52,6 +57,8 @@ def plot_graph(g, **kwargs):
         The graph to draw. A square array is read as a connectivity matrix,
         with ``g[i][j]`` nonzero meaning an edge from node ``i`` to node
         ``j``.
+    theme : Theme, optional
+        Visual theme applied to the figure background and typography.
     **kwargs
         Passed to :func:`networkx.draw_networkx`, overriding the defaults
         (labels on, ``arrowsize=20``, ``node_size=600``, white labels). Pass
@@ -68,6 +75,8 @@ def plot_graph(g, **kwargs):
     TypeError
         If ``g`` is neither a graph nor a square array.
     """
+    nx = require_networkx()
+    plt = require_matplotlib()
     if not isinstance(g, nx.Graph):
         try:
             matrix = np.asarray(g)
@@ -85,24 +94,26 @@ def plot_graph(g, **kwargs):
                 "system use plot_system"
             )
         g = nx.from_numpy_array(matrix, create_using=nx.DiGraph)
-    kwargs = {
-        **{
-            "with_labels": True,
-            "arrowsize": 20,
-            "node_size": 600,
-            "font_color": "white",
-        },
+    draw_kwargs = {
+        "with_labels": True,
+        "arrowsize": 20,
+        "node_size": 600,
+        "font_color": "white",
         **kwargs,
     }
-    ax = kwargs.setdefault("ax", None) or plt.gca()
-    kwargs["ax"] = ax
-    nx.draw_networkx(g, **kwargs)
+    ax = draw_kwargs.get("ax")
+    if ax is None:
+        ax = plt.gca()
+    draw_kwargs["ax"] = ax
+    nx.draw_networkx(g, **draw_kwargs)
     ax.set_axis_off()
+    apply_theme_to_mpl(ax.figure, ax, theme)
     return ax.figure, ax
 
 
-def _system_graph(system):
+def _system_graph(system: Any) -> tuple[Any, list[Any]]:
     """Directed graph of the system's connectivity and per-unit colors."""
+    nx = require_networkx()
     g = nx.from_numpy_array(system.cm, create_using=nx.DiGraph)
     nx.relabel_nodes(
         g,
@@ -117,7 +128,9 @@ def _system_graph(system):
     return g, colors
 
 
-def plot_system(system, **kwargs):
+def plot_system(
+    system: Any, *, theme: Theme | None = None, **kwargs: Any
+) -> tuple[Any, Any]:
     """Draw the connectivity graph of a system or of a substrate.
 
     For a system, each node is colored by whether it belongs to the system
@@ -128,6 +141,8 @@ def plot_system(system, **kwargs):
     ----------
     system : System or Substrate
         What to draw.
+    theme : Theme, optional
+        Visual theme applied to the figure background and typography.
     **kwargs
         Passed to :func:`plot_graph`.
 
@@ -144,16 +159,16 @@ def plot_system(system, **kwargs):
     if hasattr(system, "substrate") and hasattr(system, "node_indices"):
         g, colors = _system_graph(system)
         kwargs.setdefault("node_color", colors)
-        return plot_graph(g, **kwargs)
+        return plot_graph(g, theme=theme, **kwargs)
     if hasattr(system, "to_networkx"):
         kwargs.setdefault("node_color", NODE_COLORS[(True, 1)])
-        return plot_graph(system.to_networkx(), **kwargs)
+        return plot_graph(system.to_networkx(), theme=theme, **kwargs)
     raise TypeError(
         f"plot_system draws a System or a Substrate, not a {type(system).__name__}"
     )
 
 
-def _tick_labels(n, square, states):
+def _tick_labels(n: int, square: bool, states: Any) -> list[str]:
     """Axis labels for a TPM axis of length ``n``.
 
     Explicit ``states`` win when their count matches; a square matrix with a
@@ -163,11 +178,11 @@ def _tick_labels(n, square, states):
     if states is not None and len(states) == n:
         return list(states)
     if square and n >= 2 and (n & (n - 1)) == 0:
-        return list(all_states_str(int(np.log2(n))))
+        return ["".join(map(str, s)) for s in utils.all_states(int(np.log2(n)))]
     return [str(i) for i in range(n)]
 
 
-def _state_labels(alphabet_sizes):
+def _state_labels(alphabet_sizes: tuple[int, ...]) -> list[str]:
     """Every state as a string, in little-endian order.
 
     The units' state indices are written side by side (``"012"``), or
@@ -179,7 +194,7 @@ def _state_labels(alphabet_sizes):
     ]
 
 
-def _check_tpm_size(num_states, max_states):
+def _check_tpm_size(num_states: int, max_states: int | None) -> None:
     """Raise unless a TPM over ``num_states`` states is within the limit."""
     if max_states is not None and num_states > max_states:
         raise ValueError(
@@ -191,7 +206,7 @@ def _check_tpm_size(num_states, max_states):
         )
 
 
-def state_by_state(tpm, max_states=MAX_TPM_STATES):
+def state_by_state(tpm: Any, max_states: int | None = MAX_TPM_STATES) -> np.ndarray:
     """Return the state-by-state transition probability matrix of a substrate.
 
     Parameters
@@ -220,7 +235,8 @@ def state_by_state(tpm, max_states=MAX_TPM_STATES):
     Units are conditionally independent given the current state, so each
     entry is the product over units of the unit's next-state probability.
     The matrix is built with array operations, one unit at a time, and takes
-    time and memory proportional to the number of its cells.
+    time and memory proportional to the number of its cells. Requires no
+    plotting packages.
     """
     factored = getattr(tpm, "factored_tpm", tpm)
     sizes = tuple(int(k) for k in factored.alphabet_sizes)
@@ -242,7 +258,7 @@ def state_by_state(tpm, max_states=MAX_TPM_STATES):
     return matrix
 
 
-def _tpm_matrix(tpm, states, max_states):
+def _tpm_matrix(tpm: Any, states: Any, max_states: int | None) -> tuple[np.ndarray, Any]:
     """The 2-D array ``plot_tpm`` draws and its state labels."""
     if hasattr(tpm, "factored_tpm") or (
         hasattr(tpm, "alphabet_sizes") and hasattr(tpm, "factor")
@@ -277,16 +293,20 @@ def _tpm_matrix(tpm, states, max_states):
 
 
 def plot_tpm(
-    tpm,
-    figsize=(10, 12),
-    clim=None,
-    cmap="viridis",
-    label_fontsize=8,
-    show_label_threshold=64,
-    xticks_top=True,
-    states=None,
-    max_states=MAX_TPM_STATES,
-):
+    tpm: Any,
+    figsize: tuple[float, float] = (10, 12),
+    clim: tuple[float, float] | None = None,
+    cmap: str | None = None,
+    label_fontsize: float = 8,
+    show_label_threshold: int = 64,
+    xticks_top: bool = True,
+    states: Any = None,
+    max_states: int | None = MAX_TPM_STATES,
+    *,
+    fig: Any = None,
+    ax: Any = None,
+    theme: Theme | None = None,
+) -> tuple[Any, Any]:
     """Plot a TPM as a heatmap with state tick labels.
 
     Parameters
@@ -296,12 +316,13 @@ def plot_tpm(
         :func:`state_by_state`), with units of any number of states; or a
         2-D array, drawn as it is, with rows as current states.
     figsize : tuple of float, optional
-        Figure size.
+        Figure size, used only when creating a new figure.
     clim : tuple of float, optional
         Lower and upper limits of the color scale. Defaults to the range of
         the data.
     cmap : str, optional
-        Matplotlib colormap name.
+        Matplotlib colormap name. Defaults to ``theme.colorscale`` when
+        ``theme`` is provided, or ``"viridis"`` otherwise.
     label_fontsize : float, optional
         Font size of the state tick labels.
     show_label_threshold : int, optional
@@ -321,6 +342,12 @@ def plot_tpm(
     max_states : int or None, optional
         Refuse to build or draw a matrix over more states than this (4,096
         by default); None removes the limit.
+    fig : matplotlib.figure.Figure, optional
+        Existing figure to draw into.
+    ax : matplotlib.axes.Axes, optional
+        Existing axes to draw into.
+    theme : Theme, optional
+        Visual theme applied to the figure background, colormap, and typography.
 
     Returns
     -------
@@ -335,38 +362,48 @@ def plot_tpm(
         If ``tpm`` is an array that is not 2-D, or the matrix has more than
         ``max_states`` states.
     """
+    plt = require_matplotlib()
     tpm, states = _tpm_matrix(tpm, states, max_states)
-    fig = plt.figure(figsize=figsize)
-    ax = plt.axes()
-    im = ax.imshow(tpm, cmap=cmap)
-    plt.grid(False)
-    for spine in ax.spines.values():
-        spine.set_visible(False)
-    cax = fig.add_axes(  # pyright: ignore[reportCallIssue]
-        [  # pyright: ignore[reportArgumentType]
-            ax.get_position().x1 + 0.05,
-            ax.get_position().y0,
-            0.05,
-            ax.get_position().height,
-        ]
+    resolved_cmap = (
+        cmap
+        if cmap is not None
+        else (resolve_mpl_cmap(theme.colorscale) if theme is not None else "viridis")
     )
-    plt.colorbar(im, cax=cax)
+    if ax is None:
+        figure = plt.figure(figsize=figsize) if fig is None else fig
+        axes = figure.add_subplot(111)
+        im = axes.imshow(tpm, cmap=resolved_cmap)
+        axes.grid(False)
+        for spine in axes.spines.values():
+            spine.set_visible(False)
+        pos = axes.get_position()
+        cax = figure.add_axes((pos.x1 + 0.05, pos.y0, 0.05, pos.height))
+        figure.colorbar(im, cax=cax)
+    else:
+        axes = ax
+        figure = axes.figure if fig is None else fig
+        im = axes.imshow(tpm, cmap=resolved_cmap)
+        axes.grid(False)
+        for spine in axes.spines.values():
+            spine.set_visible(False)
+        figure.colorbar(im, ax=axes)
     if clim is not None:
         im.set_clim(*clim)
     square = tpm.shape[0] == tpm.shape[1]
     if tpm.shape[1] <= show_label_threshold:
-        ax.set_xticks(
+        axes.set_xticks(
             list(range(tpm.shape[1])),
             labels=_tick_labels(tpm.shape[1], square, states),
             rotation=90,
             fontsize=label_fontsize,
         )
-        ax.xaxis.set_ticks_position("top" if xticks_top else "bottom")
-        ax.xaxis.set_label_position("top" if xticks_top else "bottom")
+        axes.xaxis.set_ticks_position("top" if xticks_top else "bottom")
+        axes.xaxis.set_label_position("top" if xticks_top else "bottom")
     if tpm.shape[0] <= show_label_threshold:
-        ax.set_yticks(
+        axes.set_yticks(
             list(range(tpm.shape[0])),
             labels=_tick_labels(tpm.shape[0], square, states),
             fontsize=label_fontsize,
         )
-    return fig, ax
+    apply_theme_to_mpl(figure, axes, theme)
+    return figure, axes

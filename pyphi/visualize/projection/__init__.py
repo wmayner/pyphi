@@ -273,31 +273,66 @@ class CESProjection:
 
 
 def _inclusion_order(unit_sets: Sequence[frozenset]) -> InclusionOrder:
-    """Partial order by strict subset relation on unit sets."""
+    """Partial order by strict subset relation on unit sets.
+
+    Encodes each unit set as a Python integer bitmask and sweeps elements in
+    ascending cardinality order, maintaining each element's strict-descendant
+    bitmask. Immediate covers are found in one descending-size pass over
+    smaller elements, reducing transitive reduction from O(D³) to O(D² / w).
+    """
     n = len(unit_sets)
-    below: list[set[int]] = [set() for _ in range(n)]
-    for a in range(n):
-        for b in range(n):
-            if a != b and unit_sets[b] < unit_sets[a]:
-                below[a].add(b)
-    covers = tuple(
-        tuple(
-            sorted(
-                b for b in below[a] if not any(b in below[c] for c in below[a] if c != b)
-            )
-        )
-        for a in range(n)
+    sizes = [len(s) for s in unit_sets]
+    if n == 0:
+        return InclusionOrder(covers=(), rank=(), size=())
+    unit_bit: dict[Any, int] = {}
+    masks: list[int] = []
+    for s in unit_sets:
+        mask = 0
+        for u in s:
+            bit = unit_bit.get(u)
+            if bit is None:
+                bit = 1 << len(unit_bit)
+                unit_bit[u] = bit
+            mask |= bit
+        masks.append(mask)
+
+    by_size: dict[int, list[int]] = {}
+    for i, sz in enumerate(sizes):
+        by_size.setdefault(sz, []).append(i)
+    distinct_sizes = sorted(by_size)
+
+    covers_list: list[tuple[int, ...]] = [()] * n
+    rank_list: list[int] = [0] * n
+    descendants: list[int] = [0] * n
+
+    for pos, sz in enumerate(distinct_sizes):
+        smaller_sizes = distinct_sizes[:pos]
+        if not smaller_sizes:
+            continue
+        for a in by_size[sz]:
+            mask_a = masks[a]
+            covered = 0
+            node_covers: list[int] = []
+            max_child_rank = -1
+            for sub_sz in reversed(smaller_sizes):
+                for b in by_size[sub_sz]:
+                    if (masks[b] & mask_a) == masks[b]:
+                        bit_b = 1 << b
+                        if not (covered & bit_b):
+                            node_covers.append(b)
+                            max_child_rank = max(max_child_rank, rank_list[b])
+                            covered |= bit_b | descendants[b]
+            node_covers.sort()
+            covers_list[a] = tuple(node_covers)
+            descendants[a] = covered
+            if node_covers:
+                rank_list[a] = max_child_rank + 1
+
+    return InclusionOrder(
+        covers=tuple(covers_list),
+        rank=tuple(rank_list),
+        size=tuple(sizes),
     )
-    memo: dict[int, int] = {}
-
-    def longest_chain(a: int) -> int:
-        if a not in memo:
-            memo[a] = 1 + max(longest_chain(b) for b in below[a]) if below[a] else 0
-        return memo[a]
-
-    rank = tuple(longest_chain(a) for a in range(n))
-    size = tuple(len(s) for s in unit_sets)
-    return InclusionOrder(covers=covers, rank=rank, size=size)
 
 
 def _unit_indices(units) -> tuple[int, ...]:
@@ -493,15 +528,64 @@ def _pair_sums_closed_form(generating, mechanism_to_id) -> np.ndarray:
         if m < 2:
             continue
         members.sort(key=operator.itemgetter(0))
-        values = np.array([value for value, _ in members])
-        # shared[a]: the sum over the subsets that contain rank ``a`` and one
-        # given higher rank. The top rank is never the lower of a pair.
+        values = np.array([value for value, _ in members], dtype=float)
+        if not np.isfinite(values).all():
+            raise ValueError("a scaled sum requires finite values")
+        # Single-pass O(m) prefix accumulation in exact integer arithmetic
+        # aligned to 320 guard bits below the running maximum exponent
+        # (matching ScaledSum's 256-bit guarantee on non-negative terms).
+        mantissas, binary_exps = np.frexp(values)
+        significands = np.ldexp(mantissas, 53).astype(np.int64).tolist()
+        exps = binary_exps.tolist()
         shared = np.zeros(m)
+        guard_bits = 320
+        has_prefix = False
+        prefix_int = 0
+        prefix_top = 0
+        prefix_low = 0
         for a in range(m - 1):
-            total = combinatorics.ScaledSum()
-            total.add(values[:a], shifts=(m - 3) - np.arange(a))
-            total.add(values[a : a + 1], shifts=m - 2 - a)
-            shared[a] = combinatorics.scaled_to_float(*total.result())
+            sig = significands[a]
+            if sig == 0:
+                if prefix_int:
+                    shared[a] = combinatorics.scaled_to_float(
+                        *combinatorics._round_scaled(prefix_int, prefix_low)
+                    )
+                continue
+            e_half = exps[a] + m - 3 - a
+            if not has_prefix:
+                has_prefix = True
+                prefix_top = e_half
+                prefix_low = e_half - guard_bits
+                shared[a] = combinatorics.scaled_to_float(
+                    float(mantissas[a]), e_half + 1
+                )
+                prefix_int = sig << (guard_bits - 53)
+                if prefix_top > 1025:
+                    shared[a + 1 : m - 1] = float("inf")
+                    break
+                continue
+            if e_half > prefix_top:
+                new_low = e_half - guard_bits
+                shift = new_low - prefix_low
+                prefix_int = (
+                    prefix_int >> shift if shift < prefix_int.bit_length() else 0
+                )
+                prefix_top = e_half
+                prefix_low = new_low
+            offset = e_half - 53 - prefix_low
+            if offset >= 0:
+                term_int = sig << offset
+            elif e_half > prefix_low:
+                term_int = sig >> -offset
+            else:
+                term_int = 0
+            shared[a] = combinatorics.scaled_to_float(
+                *combinatorics._round_scaled(prefix_int + (term_int << 1), prefix_low)
+            )
+            prefix_int += term_int
+            if prefix_top > 1025:
+                shared[a + 1 : m - 1] = float("inf")
+                break
         drawn = [
             (a, node_id) for a, (_, node_id) in enumerate(members) if node_id is not None
         ]
@@ -633,6 +717,7 @@ def project_ces(ces, node_labels=None, max_relations=None) -> CESProjection:
     )
     purview_union_inclusion = _inclusion_order(unions)
     sums = relations.sum_phi_by_distinction(distinctions)
+    included_ids = {b for cov in purview_union_inclusion.covers for b in cov}
     nodes = tuple(
         DistinctionNode(
             id=i,
@@ -644,7 +729,7 @@ def project_ces(ces, node_labels=None, max_relations=None) -> CESProjection:
             phi=float(d.phi),
             sum_phi_relations=sums[i],
             includes=bool(purview_union_inclusion.covers[i]),
-            included=any(i in c for c in purview_union_inclusion.covers),
+            included=i in included_ids,
         )
         for i, d in enumerate(distinctions)
     )

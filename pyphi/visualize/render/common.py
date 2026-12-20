@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
+
+from pyphi.conf import config
+from pyphi.models.fmt import EMPTY_SET
 
 CHANNEL_TITLES = {"phi": "φ", "sum_phi_relations": "Σφ_r"}
 
 
-def check_choice(name: str, value, choices) -> None:
+def check_choice(name: str, value: Any, choices: Any) -> None:
     """Raise unless ``value`` is one of ``choices``.
 
     Raises
@@ -22,7 +26,7 @@ def check_choice(name: str, value, choices) -> None:
         raise ValueError(f"unknown {name} {value!r}; expected one of {expected}")
 
 
-def normalize_degrees(degrees) -> tuple[int, ...] | None:
+def normalize_degrees(degrees: Any) -> tuple[int, ...] | None:
     """Relation-face degrees as a tuple; a single integer selects one degree.
 
     Raises
@@ -49,7 +53,7 @@ def normalize_degrees(degrees) -> tuple[int, ...] | None:
     return tuple(int(d) for d in items)
 
 
-def normalize_show(show, elements: tuple[str, ...]) -> tuple[str, ...]:
+def normalize_show(show: Any, elements: tuple[str, ...]) -> tuple[str, ...]:
     """Element classes to draw, as a tuple of names from ``elements``.
 
     Raises
@@ -81,7 +85,15 @@ def normalize_show(show, elements: tuple[str, ...]) -> tuple[str, ...]:
     return names
 
 
-def purview_labels(projection, node) -> tuple[str, str]:
+def unit_labels_str(node_labels: Any, indices: tuple[int, ...]) -> str:
+    """Format unit indices using the configured label separator (``∅`` if empty)."""
+    if not indices:
+        return EMPTY_SET
+    separator = config.infrastructure.label_separator
+    return separator.join(map(str, node_labels.indices2labels(indices))) or EMPTY_SET
+
+
+def purview_labels(projection: Any, node: Any) -> tuple[str, str]:
     """The cause and effect purview labels of a distinction, for hover text.
 
     Taken from the projection's endpoints, which case each unit by the state
@@ -93,19 +105,79 @@ def purview_labels(projection, node) -> tuple[str, str]:
             projection.endpoints[2 * node.id].label,
             projection.endpoints[2 * node.id + 1].label,
         )
+    return (
+        unit_labels_str(projection.node_labels, node.cause_purview),
+        unit_labels_str(projection.node_labels, node.effect_purview),
+    )
 
-    def units(indices: tuple[int, ...]) -> str:
-        return "".join(projection.node_labels.indices2labels(indices)) or "∅"
 
-    return units(node.cause_purview), units(node.effect_purview)
+def distinction_hover_text(
+    projection: Any,
+    node: Any,
+    *,
+    role: str | None = None,
+) -> str:
+    """Format rich HTML hover text for a distinction node."""
+    cause, effect = purview_labels(projection, node)
+    header = (
+        f"<b>{node.label}</b> ({role})" if role is not None else f"<b>{node.label}</b>"
+    )
+    mech = unit_labels_str(projection.node_labels, node.mechanism)
+    return (
+        f"{header}<br>mechanism {mech} = {node.mechanism_state}"
+        f"<br>cause {cause} · effect {effect}"
+        f"<br>φ = {node.phi:.4g} · Σφ_r = {node.sum_phi_relations:.4g}"
+    )
 
 
 def rescale(values: list[float], lo: float, hi: float) -> list[float]:
-    """Map values linearly onto [lo, hi]; midpoint if they are all equal."""
-    vmin, vmax = min(values), max(values)
-    if vmax == vmin:
-        return [(lo + hi) / 2.0] * len(values)
-    return [lo + (v - vmin) / (vmax - vmin) * (hi - lo) for v in values]
+    """Map values linearly onto ``[lo, hi]``; midpoint if they are all equal.
+
+    Handles non-finite values safely so saturated analytical relation totals
+    (``+inf``) never produce ``NaN`` marker sizes:
+
+    - Empty input returns ``[]``.
+    - All-finite input uses the exact linear map
+      ``lo + (v - vmin) / (vmax - vmin) * (hi - lo)``.
+    - When ``+inf`` or ``-inf`` appears alongside finite values, finite values
+      span the interior band while ``-inf`` pins to ``lo``, ``+inf`` pins to
+      ``hi``, and ``NaN`` maps to the midpoint ``(lo + hi) / 2``.
+    """
+    if not values:
+        return []
+    mid = (lo + hi) / 2.0
+    finite = [v for v in values if math.isfinite(v)]
+    if not finite:
+        return [
+            hi if (math.isinf(v) and v > 0) else lo if (math.isinf(v) and v < 0) else mid
+            for v in values
+        ]
+    vmin, vmax = min(finite), max(finite)
+    has_pos_inf = any(math.isinf(v) and v > 0 for v in values)
+    has_neg_inf = any(math.isinf(v) and v < 0 for v in values)
+    if not has_pos_inf and not has_neg_inf:
+        if vmax == vmin:
+            return [mid] * len(values)
+        span = vmax - vmin
+        return [
+            mid if math.isnan(v) else lo + (v - vmin) / span * (hi - lo) for v in values
+        ]
+    # Reserve strict outer endpoints for ±inf so finite maxima stay below +inf.
+    band_lo = lo + 0.1 * (hi - lo) if has_neg_inf else lo
+    band_hi = hi - 0.1 * (hi - lo) if has_pos_inf else hi
+    band_mid = (band_lo + band_hi) / 2.0
+    span = vmax - vmin
+    out: list[float] = []
+    for v in values:
+        if math.isnan(v):
+            out.append(mid)
+        elif math.isinf(v):
+            out.append(hi if v > 0 else lo)
+        elif span == 0.0:
+            out.append(band_mid)
+        else:
+            out.append(band_lo + (v - vmin) / span * (band_hi - band_lo))
+    return out
 
 
 def spread_coincident(coords: np.ndarray, radius: float) -> np.ndarray:
@@ -116,7 +188,7 @@ def spread_coincident(coords: np.ndarray, radius: float) -> np.ndarray:
     """
     span = float(np.max(np.abs(coords))) or 1.0
     quantum = span * 1e-6
-    groups: dict[tuple, list[int]] = {}
+    groups: dict[tuple[int, ...], list[int]] = {}
     for i, p in enumerate(coords):
         groups.setdefault(tuple(np.round(p / quantum).astype(int)), []).append(i)
     out = coords.copy()

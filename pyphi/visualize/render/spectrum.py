@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-import plotly.graph_objects as go
+from typing import TYPE_CHECKING
 
+from pyphi.visualize._deps import require_plotly
 from pyphi.visualize.projection import CESProjection
 from pyphi.visualize.theme import Theme
+
+if TYPE_CHECKING:
+    import plotly.graph_objects as go
 
 
 def render_relation_spectrum(
@@ -18,6 +22,7 @@ def render_relation_spectrum(
     hypergraph view is summarized exactly, whatever relation cap the other
     views use.
     """
+    go = require_plotly()
     spectrum = projection.degree_spectrum
     degrees = sorted(spectrum)
     count = {d: spectrum[d][0] for d in degrees}
@@ -41,6 +46,7 @@ def render_relation_spectrum(
     figure.update_layout(
         xaxis={"title": "relation degree", "dtick": 1},
         yaxis={"title": "Σφ_r"},
+        plot_bgcolor=theme.background,
         paper_bgcolor=theme.background,
         font={"family": theme.font_family},
         showlegend=False,

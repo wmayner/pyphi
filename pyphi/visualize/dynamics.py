@@ -1,9 +1,17 @@
 # visualize/dynamics.py
 """Visualize state trajectories."""
 
-import matplotlib.pyplot as plt
+from __future__ import annotations
+
+from typing import Any
+
 import numpy as np
 from numpy.typing import ArrayLike
+
+from pyphi.visualize._deps import require_matplotlib
+from pyphi.visualize._mpl_style import apply_theme_to_mpl
+from pyphi.visualize._mpl_style import resolve_mpl_cmap
+from pyphi.visualize.theme import Theme
 
 # The colorbar a call drew for an axes, so that a later call into the same
 # axes replaces it and does not add a second one.
@@ -12,13 +20,15 @@ _COLORBAR_ATTRIBUTE = "_pyphi_dynamics_colorbar"
 
 def plot_dynamics(
     data: ArrayLike,
-    node_labels=None,
-    title="",
-    fig=None,
-    ax=None,
-    figsize=(25, 5),
-    num_states=None,
-):
+    node_labels: Any = None,
+    title: str = "",
+    fig: Any = None,
+    ax: Any = None,
+    figsize: tuple[float, float] = (25, 5),
+    num_states: int | None = None,
+    *,
+    theme: Theme | None = None,
+) -> tuple[Any, Any]:
     """Plot an array of states over time.
 
     States are shown as an image with time on the horizontal axis and substrate
@@ -46,6 +56,8 @@ def plot_dynamics(
         the color scale. Defaults to the largest state index in ``data`` plus
         one, and to no fewer than 2. Pass it so that several trajectories
         share one scale even when one of them never visits the highest state.
+    theme : Theme, optional
+        Visual theme applied to the figure background, colormap, and typography.
 
     Returns
     -------
@@ -58,11 +70,12 @@ def plot_dynamics(
         If ``data`` holds a negative state, or a state index at or above
         ``num_states``.
     """
+    plt = require_matplotlib()
     # Plot time horizontally.
-    data = np.transpose(np.asarray(data))
-    if data.size and data.min() < 0:
+    arr = np.transpose(np.asarray(data))
+    if arr.size and arr.min() < 0:
         raise ValueError("states must be non-negative state indices")
-    highest = int(data.max()) if data.size else 1
+    highest = int(arr.max()) if arr.size else 1
     if num_states is None:
         num_states = max(highest + 1, 2)
     elif highest >= num_states:
@@ -78,9 +91,14 @@ def plot_dynamics(
         figure = fig if fig is not None else axes.figure
     # One color per state, each state centered in its own band of the scale,
     # so a unit with more than two states is not clipped to the binary range.
-    cmap = plt.get_cmap(plt.rcParams["image.cmap"]).resampled(num_states)
+    cmap_name = (
+        resolve_mpl_cmap(theme.colorscale)
+        if theme is not None
+        else plt.rcParams["image.cmap"]
+    )
+    cmap = plt.get_cmap(cmap_name).resampled(num_states)
     im = axes.imshow(
-        data,
+        arr,
         aspect="auto",
         interpolation="none",
         cmap=cmap,
@@ -99,4 +117,5 @@ def plot_dynamics(
     colorbar = figure.colorbar(im, ax=axes, ticks=range(num_states))
     colorbar.set_label("state")
     setattr(axes, _COLORBAR_ATTRIBUTE, colorbar)
+    apply_theme_to_mpl(figure, axes, theme)
     return figure, axes

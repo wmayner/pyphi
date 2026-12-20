@@ -10,17 +10,22 @@ relation-defined extendedness).
 
 from __future__ import annotations
 
-import numpy as np
-import plotly.graph_objects as go
+from typing import TYPE_CHECKING
 
+import numpy as np
+
+from pyphi.visualize._deps import require_plotly
 from pyphi.visualize.projection import CESProjection
 from pyphi.visualize.render.common import CHANNEL_TITLES
 from pyphi.visualize.render.common import check_choice
-from pyphi.visualize.render.common import purview_labels
+from pyphi.visualize.render.common import distinction_hover_text
 from pyphi.visualize.render.common import rescale
 from pyphi.visualize.render.common import spread_coincident
 from pyphi.visualize.render.embedding import pca_embed
 from pyphi.visualize.theme import Theme
+
+if TYPE_CHECKING:
+    import plotly.graph_objects as go
 
 
 def _pca_coords(projection: CESProjection) -> list[tuple[float, float]]:
@@ -97,6 +102,7 @@ def render_scatter(
     are computed over every relation of the structure, whatever number of
     relations the projection carries as edges.
     """
+    go = require_plotly()
     check_choice("size_by", size_by, (None, *CHANNEL_TITLES))
     check_choice("color_by", color_by, ("role", *CHANNEL_TITLES))
     nodes = projection.nodes
@@ -118,21 +124,9 @@ def render_scatter(
         if size_by is None
         else rescale([getattr(n, size_by) for n in nodes], smin, smax)
     )
-
-    def units(indices: tuple[int, ...]) -> str:
-        return "".join(projection.node_labels.indices2labels(indices)) or "∅"
-
     hover = [
-        (
-            f"<b>{n.label}</b> ({role})"
-            f"<br>mechanism {units(n.mechanism)} = {n.mechanism_state}"
-            f"<br>cause {cause} · effect {effect}"
-            f"<br>φ = {n.phi:.4g} · Σφ_r = {n.sum_phi_relations:.4g}"
-        )
-        for n, role, (cause, effect) in (
-            (n, role, purview_labels(projection, n))
-            for n, role in zip(nodes, roles, strict=True)
-        )
+        distinction_hover_text(projection, n, role=role)
+        for n, role in zip(nodes, roles, strict=True)
     ]
     trace = go.Scatter(
         x=[coords[n.id][0] for n in nodes],
@@ -154,6 +148,7 @@ def render_scatter(
     figure.add_trace(trace)
     figure.update_layout(
         plot_bgcolor=theme.background,
+        paper_bgcolor=theme.background,
         font={"family": theme.font_family},
         xaxis={"visible": False},
         yaxis={"visible": False},

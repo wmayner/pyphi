@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from typing import TYPE_CHECKING
 
-import plotly.graph_objects as go
-
+from pyphi.visualize._deps import require_plotly
 from pyphi.visualize.projection import CESProjection
 from pyphi.visualize.projection import InclusionOrder
 from pyphi.visualize.render.common import CHANNEL_TITLES
 from pyphi.visualize.render.common import check_choice
-from pyphi.visualize.render.common import purview_labels
+from pyphi.visualize.render.common import distinction_hover_text
 from pyphi.visualize.render.common import rescale
 from pyphi.visualize.theme import Theme
+
+if TYPE_CHECKING:
+    import plotly.graph_objects as go
 
 _N_BARYCENTRIC_SWEEPS = 4
 
@@ -25,6 +28,16 @@ def _spread(order: dict[int, list[int]]) -> dict[int, tuple[float, float]]:
         for k, i in enumerate(members):
             positions[i] = (k - width / 2.0, float(rank))
     return positions
+
+
+def _spread_level(
+    rank: int, members: list[int], positions: dict[int, tuple[float, float]]
+) -> None:
+    """Update ``positions`` in place for one rank level."""
+    width = len(members) - 1
+    y = float(rank)
+    for k, i in enumerate(members):
+        positions[i] = (k - width / 2.0, y)
 
 
 def _positions(
@@ -49,11 +62,12 @@ def _positions(
     for node in projection.nodes:
         by_rank[levels[node.id]].append(node.id)
     order = {
-        rank: sorted(members, key=lambda i: projection.nodes[i].label)
-        for rank, members in by_rank.items()
+        lvl: sorted(members, key=lambda i: projection.nodes[i].label)
+        for lvl, members in by_rank.items()
     }
+    xs = _spread(order)
     if layout == "sorted":
-        return _spread(order)
+        return xs
     neighbors: dict[int, list[int]] = defaultdict(list)
     for a, cov in enumerate(inclusion.covers):
         for b in cov:
@@ -64,7 +78,6 @@ def _positions(
         sweep_ranks = ranks if sweep % 2 == 0 else list(reversed(ranks))
         # The first level in the sweep direction stays fixed as the anchor.
         for level in sweep_ranks[1:]:
-            xs = _spread(order)
             key = {
                 i: (
                     (
@@ -77,7 +90,8 @@ def _positions(
                 for i in order[level]
             }
             order[level] = sorted(order[level], key=key.__getitem__)
-    return _spread(order)
+            _spread_level(level, order[level], xs)
+    return xs
 
 
 def _node_sizes(
@@ -100,6 +114,7 @@ def render_lattice(
     color_by: str = "phi",
 ) -> go.Figure:
     """Draw an inclusion partial order as a 2-D Hasse diagram."""
+    go = require_plotly()
     check_choice("size_by", size_by, (None, *CHANNEL_TITLES))
     check_choice("color_by", color_by, tuple(CHANNEL_TITLES))
     inclusion = projection.inclusion(order)
@@ -111,19 +126,7 @@ def render_lattice(
             edge_x += [pos[a][0], pos[b][0], None]
             edge_y += [pos[a][1], pos[b][1], None]
 
-    def units(indices: tuple[int, ...]) -> str:
-        return "".join(projection.node_labels.indices2labels(indices)) or "∅"
-
-    hover = [
-        (
-            f"<b>{n.label}</b><br>mechanism {units(n.mechanism)} = {n.mechanism_state}"
-            f"<br>cause {cause} · effect {effect}"
-            f"<br>φ = {n.phi:.4g} · Σφ_r = {n.sum_phi_relations:.4g}"
-        )
-        for n, (cause, effect) in (
-            (n, purview_labels(projection, n)) for n in projection.nodes
-        )
-    ]
+    hover = [distinction_hover_text(projection, n) for n in projection.nodes]
     edge_trace = go.Scatter(
         x=edge_x,
         y=edge_y,
@@ -153,6 +156,7 @@ def render_lattice(
     figure.add_traces([edge_trace, node_trace])
     figure.update_layout(
         plot_bgcolor=theme.background,
+        paper_bgcolor=theme.background,
         font={"family": theme.font_family},
         xaxis={"visible": False},
         yaxis={

@@ -60,10 +60,15 @@ def _mice_vectors(
     return vectors
 
 
-def _jaccard(a, b) -> float:
-    sa, sb = set(a), set(b)
-    union = sa | sb
-    return 1.0 - len(sa & sb) / len(union) if union else 0.0
+def _pairwise_jaccard(indicator: np.ndarray) -> np.ndarray:
+    """Exact pairwise Jaccard distance matrix for a binary indicator matrix."""
+    inter = indicator @ indicator.T
+    sizes = indicator.sum(axis=1)
+    union = sizes[:, None] + sizes[None, :] - inter
+    dist = np.zeros_like(union)
+    nonempty = union > 0
+    dist[nonempty] = 1.0 - inter[nonempty] / union[nonempty]
+    return dist
 
 
 def _mice_distance(
@@ -78,19 +83,35 @@ def _mice_distance(
     eps = projection.endpoints
     nodes_by_id = {n.id: n for n in projection.nodes}
     n = len(eps)
-    dist = np.zeros((n, n))
-    for i in range(n):
-        for j in range(i + 1, n):
-            d = (
-                purview_weight * _jaccard(eps[i].purview, eps[j].purview)
-                + mechanism_weight
-                * _jaccard(
-                    nodes_by_id[eps[i].distinction_id].mechanism,
-                    nodes_by_id[eps[j].distinction_id].mechanism,
-                )
-                + direction_weight * float(eps[i].direction != eps[j].direction)
-            )
-            dist[i, j] = dist[j, i] = d
+    if n == 0:
+        return np.zeros((0, 0), dtype=float)
+    unit_set = {
+        u
+        for n_ in projection.nodes
+        for u in (*n_.mechanism, *n_.cause_purview, *n_.effect_purview)
+    }
+    for e in eps:
+        unit_set.update(e.purview)
+    units = sorted(unit_set)
+    column = {u: k for k, u in enumerate(units)}
+    width = len(units)
+    p_mat = np.zeros((n, width), dtype=float)
+    m_mat = np.zeros((n, width), dtype=float)
+    is_effect = np.zeros(n, dtype=bool)
+    for idx, e in enumerate(eps):
+        for u in e.purview:
+            p_mat[idx, column[u]] = 1.0
+        for u in nodes_by_id[e.distinction_id].mechanism:
+            m_mat[idx, column[u]] = 1.0
+        is_effect[idx] = e.direction == "effect"
+    dist = np.zeros((n, n), dtype=float)
+    if purview_weight:
+        dist += purview_weight * _pairwise_jaccard(p_mat)
+    if mechanism_weight:
+        dist += mechanism_weight * _pairwise_jaccard(m_mat)
+    if direction_weight:
+        dist += direction_weight * (is_effect[:, None] != is_effect[None, :])
+    np.fill_diagonal(dist, 0.0)
     return dist
 
 
