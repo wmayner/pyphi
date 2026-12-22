@@ -68,7 +68,7 @@ def test_directional_results(s):
             (result.effect, result.system_state.effect),
         ):
             assert ria.phi > 0
-            assert ria.mechanism == ria.purview == s.node_indices
+            assert ria.mechanism == ria.purview == s.unit_indices
             assert ria.specified_state.state == state.state
 
 
@@ -108,7 +108,7 @@ class TestEq23IntrinsicInformationCap:
             ]
         )
         cm = np.array([[0, 1], [1, 0]])
-        substrate = Substrate(tpm, cm=cm, node_labels=["A", "B"])
+        substrate = Substrate(tpm, cm=cm, unit_labels=["A", "B"])
         return System(substrate, state)
 
     def test_phi_capped_by_ii(self):
@@ -304,8 +304,8 @@ class TestPaperExamples:
             # Compute i_diff from forward repertoire
             fr = system.forward_repertoire(
                 direction.Direction.EFFECT,
-                system.node_indices,
-                system.node_indices,
+                system.unit_indices,
+                system.unit_indices,
                 None,
             )
             i_diff = float(
@@ -490,7 +490,7 @@ class TestNullSIAIntrinsicInformation:
     def test_null_sia_display_and_serialization_handle_none(self):
         from pyphi import serialize
 
-        null_sia = NullSystemIrreducibilityAnalysis(node_indices=(0, 1))
+        null_sia = NullSystemIrreducibilityAnalysis(unit_indices=(0, 1))
         assert null_sia.intrinsic_differentiation is None
         assert null_sia.intrinsic_information is None
         repr(null_sia)

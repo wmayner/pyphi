@@ -50,8 +50,8 @@ def test_list_examples_includes_standard_networks():
 
 def test_load_and_describe_substrate(basic_handle):
     info = srv.describe_substrate(basic_handle)
-    assert info["num_nodes"] == 3
-    assert info["node_labels"] == ["A", "B", "C"]
+    assert info["num_units"] == 3
+    assert info["unit_labels"] == ["A", "B", "C"]
     assert np.array(info["connectivity_matrix"]).shape == (3, 3)
     assert "little-endian" in info["state_convention"]
 
@@ -113,7 +113,7 @@ def test_detail_full_embeds_serialization(basic_handle):
 
 
 def test_build_substrate_from_tpm():
-    # The basic 3-node system's state-by-node TPM (A=OR, B=COPY, C=XOR of the
+    # The basic 3-node system's state-by-unit TPM (A=OR, B=COPY, C=XOR of the
     # others), rows in little-endian state order.
     tpm = [
         [0, 0, 0],
@@ -125,8 +125,8 @@ def test_build_substrate_from_tpm():
         [1, 1, 1],
         [1, 1, 0],
     ]
-    built = srv.build_substrate(tpm, node_labels=["A", "B", "C"])
-    assert built["num_nodes"] == 3
+    built = srv.build_substrate(tpm, unit_labels=["A", "B", "C"])
+    assert built["num_units"] == 3
     result = srv.analyze(built["handle"], BASIC_STATE)
     assert result["summary"]["system_phi"] == pytest.approx(BASIC_PHI_S)
 
@@ -510,7 +510,7 @@ def _kary_joint_tpm_lists():
 
 def test_build_substrate_kary_alphabet_list():
     out = srv.build_substrate(_kary_joint_tpm_lists(), alphabet=[3, 3])
-    assert out["num_nodes"] == 2
+    assert out["num_units"] == 2
     assert srv._get_substrate(out["handle"]).num_states == 9
 
 
@@ -520,7 +520,7 @@ def test_state_by_state_binary_output_unchanged(basic_handle):
 
     substrate = srv._get_substrate(basic_handle)
     on = np.asarray(substrate.tpm.to_joint())[..., 1]
-    expected = convert.state_by_node2state_by_state(
+    expected = convert.state_by_unit2state_by_state(
         on.reshape(-1, substrate.size, order="F")
     )
     assert np.allclose(srv._state_by_state(substrate), expected)
@@ -892,7 +892,7 @@ def test_estimate_cost_states_what_the_seconds_cover(basic_handle):
 
 def test_substrate_summary_carries_the_tpm_as_rows(basic_handle):
     tpm = srv.describe_substrate(basic_handle)["tpm"]
-    assert tpm["form"] == "state-by-node"
+    assert tpm["form"] == "state-by-unit"
     assert tpm["units"] == ["A", "B", "C"]
     rows = {tuple(r["state"]): r["p_on"] for r in tpm["rows"]}
     assert len(rows) == 8
@@ -1044,9 +1044,9 @@ def test_an_unknown_compute_names_the_tools_vocabulary(basic_handle):
 
 def test_default_labels_and_state_convention_follow_the_substrate():
     out = srv.build_substrate(tpm=[[0, 0], [1, 0], [0, 1], [1, 1]])
-    assert out["node_labels"] == ["n0", "n1"]
+    assert out["unit_labels"] == ["u0", "u1"]
     convention = srv.describe_substrate(out["handle"])["state_convention"]
-    assert "(1, 0) means n0 on, n1 off" in convention
+    assert "(1, 0) means u0 on, u1 off" in convention
 
 
 def test_a_kary_alphabet_with_a_two_dimensional_tpm_names_the_joint_form():

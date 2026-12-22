@@ -102,7 +102,7 @@ def test_unconstrained_cause_and_effect_same_ndim_on_subsystem(subsys_n0n2):
     for purview in [(0,), (2,), (0, 2)]:
         cause = subsys_n0n2.unconstrained_cause_repertoire(purview)
         effect = subsys_n0n2.unconstrained_effect_repertoire(purview)
-        assert cause.ndim == effect.ndim == len(subsys_n0n2.substrate.node_indices)
+        assert cause.ndim == effect.ndim == len(subsys_n0n2.substrate.unit_indices)
         assert cause.shape == effect.shape
 
 
@@ -119,5 +119,5 @@ def test_iit3_maximal_complex_fully_connected_substrate():
     system = examples.rule110_system()
     with config.override(**presets.iit3):
         complex_ = system.substrate.maximal_complex(system.state)
-        assert tuple(complex_.node_indices) == (0, 1, 2)
+        assert tuple(complex_.unit_indices) == (0, 1, 2)
         assert abs(float(complex_.phi) - 1.357083) < 1e-4

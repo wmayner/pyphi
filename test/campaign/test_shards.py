@@ -62,13 +62,13 @@ def test_stride_enumeration_partitions_the_enumeration():
     system = _system()
     mechanism, purview = (0, 1), (0, 2)
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        full = list(mechanism_partitions(mechanism, purview, system.node_labels))
+        full = list(mechanism_partitions(mechanism, purview, system.unit_labels))
         k = 3
         seen_indices = []
         seen_parts = []
         for i in range(k):
             parts, indices = enumerate_partition_stride(
-                mechanism, purview, system.node_labels, i, k
+                mechanism, purview, system.unit_labels, i, k
             )
             assert indices == list(range(i, len(full), k))
             seen_indices.extend(indices)
@@ -137,7 +137,7 @@ def test_precomputed_workloads_match_internal_walk():
     system = _system()
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         workloads = mechanism_workloads(
-            system.substrate, subset=system.node_indices, scope=CESScope()
+            system.substrate, subset=system.unit_indices, scope=CESScope()
         )
         a = plan_ces_shards(_system(), CESScope(), units_per_job=5.0)
         b = plan_ces_shards(

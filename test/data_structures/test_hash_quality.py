@@ -39,7 +39,7 @@ from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.data_structures import FrozenMap
 from pyphi.direction import Direction
-from pyphi.labels import NodeLabels
+from pyphi.labels import UnitLabels
 from pyphi.macro.tpm import macro_tpms
 from pyphi.relations import Relation
 from pyphi.relations import RelationFace
@@ -74,8 +74,8 @@ KEY_TYPES: dict[type, Callable[[], Sequence[object]]] = {
         FrozenMap(dict(enumerate(state)))
         for state in itertools.product((0, 1), repeat=8)
     ],
-    NodeLabels: lambda: [
-        NodeLabels(labels, indices)
+    UnitLabels: lambda: [
+        UnitLabels(labels, indices)
         for labels in itertools.permutations("ABCD")
         for indices in ((0, 1, 2, 3), (3, 2, 1, 0))
     ],
@@ -269,7 +269,7 @@ def _functools_workload():
         run()
     substrate = examples.basic_substrate()
     substrate_canonical_form(substrate)
-    _upgrade_part_id("[[0], [1]]|[(0, 1)]", (0, 1), substrate.node_labels)
+    _upgrade_part_id("[[0], [1]]|[(0, 1)]", (0, 1), substrate.unit_labels)
     _mechanism_sweep._assignments(2, 2)
     _separable_mip.last_partition(2, 2)
     _separable_mip._set_partitions(2)

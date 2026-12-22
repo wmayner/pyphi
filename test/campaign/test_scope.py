@@ -43,9 +43,9 @@ def test_ces_scope_directions():
 
 def test_resolve_scope_coerces_labels():
     substrate = examples.basic_substrate()
-    labels = list(map(str, substrate.node_labels))
+    labels = list(map(str, substrate.unit_labels))
     scope = CESScope(mechanisms=AxisScope(containing=(labels[0],)))
-    resolved = resolve_scope(scope, substrate.node_labels)
+    resolved = resolve_scope(scope, substrate.unit_labels)
     assert resolved.mechanisms.containing == (0,)
 
 
@@ -112,7 +112,7 @@ def test_order_cap_table_validation():
 def test_order_cap_survives_resolution_and_serialization(tmp_path):
     substrate = examples.basic_substrate()
     scope = CESScope(max_purview_order_by_mechanism_order=((1, 2),))
-    resolved = resolve_scope(scope, substrate.node_labels)
+    resolved = resolve_scope(scope, substrate.unit_labels)
     assert resolved.max_purview_order_by_mechanism_order == ((1, 2),)
     path = tmp_path / "scope.json.gz"
     save(resolved, path)

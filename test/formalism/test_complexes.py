@@ -58,7 +58,7 @@ class TestComplexesIIT30:
         """
         sias = s.substrate.irreducible_sias(s.state)
         assert len(sias) == 3
-        nodes_and_phis = [(c.node_indices, float(c.phi)) for c in sias]
+        nodes_and_phis = [(c.unit_indices, float(c.phi)) for c in sias]
         expected = [
             ((0, 1, 2), 2.3125),
             ((1, 2), 1.0),
@@ -81,7 +81,7 @@ class TestComplexesIIT30:
         ):
             sias = s.substrate.irreducible_sias(s.state)
         assert len(sias) == 3
-        nodes_and_phis = {c.node_indices: float(c.phi) for c in sias}
+        nodes_and_phis = {c.unit_indices: float(c.phi) for c in sias}
         assert nodes_and_phis[(0, 1, 2)] == pytest.approx(2.3125)
         assert nodes_and_phis[(1, 2)] == pytest.approx(1.0)
         assert nodes_and_phis[(0, 2)] == pytest.approx(0.5)
@@ -96,7 +96,7 @@ class TestComplexesIIT30:
         """
         cx = s.substrate.complexes(s.state)
         assert len(cx) == 1
-        assert cx[0].node_indices == (0, 1, 2)
+        assert cx[0].unit_indices == (0, 1, 2)
         assert float(cx[0].phi) == pytest.approx(2.3125, rel=1e-6)
 
     def test_all_sias_standard(self, s):
@@ -118,7 +118,7 @@ class TestComplexesIIT30:
         """Test ``maximal_complex`` for standard substrate (IIT 3.0)."""
         major = s.substrate.maximal_complex(s.state)
         assert float(major.phi) == pytest.approx(2.3125, rel=1e-6)
-        assert major.node_indices == (0, 1, 2)
+        assert major.unit_indices == (0, 1, 2)
 
     def test_all_complexes_parallelization(self, s):
         """Parallel and serial ``all_sias`` must produce identical results."""
@@ -138,13 +138,13 @@ class TestComplexesIIT30:
         assert len(cx) == 1
         assert isinstance(cx[0], Complex)
         assert cx[0].is_maximal is True
-        assert cx[0].node_indices == (0, 1, 2)
+        assert cx[0].unit_indices == (0, 1, 2)
 
     def test_complexes_excluded_iit3(self, s):
         # The single complex (0,1,2) excludes the overlapping lower-phi
         # irreducible candidates (1,2):1.0 and (0,2):1.0.
         cx = s.substrate.complexes(s.state)
-        assert {e.node_indices for e in cx[0].excluded} == {(1, 2), (0, 2)}
+        assert {e.unit_indices for e in cx[0].excluded} == {(1, 2), (0, 2)}
 
     def test_maximal_complex_null_object_iit3(self, s):
         from pyphi.models.complex import Complex
@@ -152,7 +152,7 @@ class TestComplexesIIT30:
         mc = s.substrate.maximal_complex(s.state, candidates=[])
         assert isinstance(mc, Complex)
         assert bool(mc) is False
-        assert mc.node_indices == ()
+        assert mc.unit_indices == ()
 
 
 class TestSiaCesConsistencyIIT30:
@@ -181,7 +181,7 @@ class TestSiaCesConsistencyIIT30:
         """iit3.sia and iit3.ces produce the same SIA phi for the same system."""
         with config.override(**presets.iit3, progress_bars=False):
             substrate = substrate_factory()
-            system = System(substrate, state, subset=substrate.node_indices)
+            system = System(substrate, state, subset=substrate.unit_indices)
             ces_sia_phi = iit3.ces(system).sia.phi
             direct_sia_phi = iit3.sia(system).phi
         assert ces_sia_phi == direct_sia_phi, (
@@ -262,9 +262,9 @@ class TestSubstrateMethodsIIT40:
 
     @staticmethod
     def _indices(sia):
-        from pyphi.substrate import _sia_node_indices
+        from pyphi.substrate import _sia_unit_indices
 
-        return _sia_node_indices(sia)
+        return _sia_unit_indices(sia)
 
     def test_substrate_complexes_invariants(self, s):
         """``substrate.complexes(state)`` returns non-overlapping local maxima.
@@ -319,7 +319,7 @@ class TestSubstrateMethodsIIT40:
         state = (1, 0, 1, 0)
         cx = substrate.complexes(state)
         assert len(cx) == 2
-        node_index_sets = {tuple(sorted(c.node_indices)) for c in cx}
+        node_index_sets = {tuple(sorted(c.unit_indices)) for c in cx}
         assert node_index_sets == {(0, 1), (2, 3)}
         for c in cx:
             assert float(c.phi) == pytest.approx(2.0, rel=1e-6)
@@ -423,12 +423,12 @@ class TestComplexWrapperIIT40:
 
         substrate = dual_and_xor_substrate()
         cx = substrate.complexes((1, 0, 1, 0))
-        assert {tuple(sorted(c.node_indices)) for c in cx} == {(0, 1), (2, 3)}
-        by_units = {tuple(sorted(c.node_indices)): c for c in cx}
+        assert {tuple(sorted(c.unit_indices)) for c in cx} == {(0, 1), (2, 3)}
+        by_units = {tuple(sorted(c.unit_indices)): c for c in cx}
         # The single-node candidates (1,) and (3,) are excluded by the
         # 2-node complexes they overlap.
-        assert {e.node_indices for e in by_units[(0, 1)].excluded} == {(1,)}
-        assert {e.node_indices for e in by_units[(2, 3)].excluded} == {(3,)}
+        assert {e.unit_indices for e in by_units[(0, 1)].excluded} == {(1,)}
+        assert {e.unit_indices for e in by_units[(2, 3)].excluded} == {(3,)}
 
 
 class TestMaximalComplexWrapperIIT40:
@@ -445,7 +445,7 @@ class TestMaximalComplexWrapperIIT40:
         mc = s.substrate.maximal_complex(s.state)
         assert isinstance(mc, Complex)
         assert mc.is_maximal is True
-        assert mc.node_indices == s.substrate.complexes(s.state)[0].node_indices
+        assert mc.unit_indices == s.substrate.complexes(s.state)[0].unit_indices
 
     def test_maximal_complex_null_object(self, s):
         from pyphi.models.complex import Complex
@@ -454,7 +454,7 @@ class TestMaximalComplexWrapperIIT40:
         mc = s.substrate.maximal_complex(s.state, candidates=[])
         assert isinstance(mc, Complex)
         assert bool(mc) is False
-        assert mc.node_indices == ()
+        assert mc.unit_indices == ()
         assert float(mc.phi) == 0.0
         assert mc.is_maximal is True
         assert mc.excluded == ()
@@ -481,14 +481,14 @@ def test_all_sias_forces_ordered_map_reduce(s, monkeypatch):
 
 def test_complex_equal_objects_hash_equal(s):
     """a == b must imply hash(a) == hash(b), including when explicit
-    node_indices (the macro-complex micro footprint) differ from the SIA's."""
+    unit_indices (the macro-complex micro footprint) differ from the SIA's."""
     from pyphi.models.complex import Complex
 
     with IIT_4_CONFIG:
         sia = s.sia()
-    a = Complex(sia, s.substrate, is_maximal=True, node_indices=(0, 1))
-    same = Complex(sia, s.substrate, is_maximal=True, node_indices=(0, 1))
-    other_units = Complex(sia, s.substrate, is_maximal=True, node_indices=(1, 2))
+    a = Complex(sia, s.substrate, is_maximal=True, unit_indices=(0, 1))
+    same = Complex(sia, s.substrate, is_maximal=True, unit_indices=(0, 1))
+    other_units = Complex(sia, s.substrate, is_maximal=True, unit_indices=(1, 2))
     assert a == same
     assert hash(a) == hash(same)
     # Same SIA over different micro constituents is a different complex.
@@ -568,7 +568,7 @@ def _mirror_symmetric_substrate(c_reliability=0.9):
             factor[(*state, 0)] = 1 - p_on
         marginals.append(factor)
     return Substrate(
-        marginals=marginals, state_space=((0, 1),) * 3, node_labels=("A", "B", "C")
+        marginals=marginals, state_space=((0, 1),) * 3, unit_labels=("A", "B", "C")
     )
 
 
@@ -590,13 +590,13 @@ class TestS1TerminalTieBranch:
             complexes = substrate.complexes(state)
         # Neither tied pair is a complex; the next best unique system, the
         # whole substrate, is.
-        assert [tuple(c.node_indices) for c in complexes] == [(0, 1, 2)]
+        assert [tuple(c.unit_indices) for c in complexes] == [(0, 1, 2)]
         (whole,) = complexes
         assert float(whole.phi) == pytest.approx(float(abc.phi))
         # Both pairs appear among the whole system's exclusions with a
         # higher phi_s than the accepted complex: they lost on exclusion,
         # not on integration.
-        excluded = {tuple(e.node_indices): e.phi for e in whole.excluded}
+        excluded = {tuple(e.unit_indices): e.phi for e in whole.excluded}
         assert excluded[(0, 1)] == pytest.approx(float(ab.phi))
         assert excluded[(1, 2)] == pytest.approx(float(bc.phi))
         assert excluded[(0, 1)] > float(whole.phi)

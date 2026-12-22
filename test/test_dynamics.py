@@ -20,7 +20,7 @@ from pyphi.dynamics import simulate
 from pyphi.exceptions import NonConvergenceError
 
 
-@pytest.mark.parametrize("layout,seed", [("state-by-node", 42), ("state-by-state", 0)])
+@pytest.mark.parametrize("layout,seed", [("state-by-unit", 42), ("state-by-state", 0)])
 def test_simulate_reproduces_ising_stationary_distribution(layout, seed):
     """Both independent binary draws and joint inverse-CDF draws must
     reproduce the saved analytical distribution of this Ising system."""
@@ -31,7 +31,7 @@ def test_simulate_reproduces_ising_stationary_distribution(layout, seed):
         labels = pd.MultiIndex.from_tuples(states)
         tpm = pd.DataFrame(joint, index=labels, columns=labels)
     else:
-        tpm = convert.state_by_state2state_by_node(joint)
+        tpm = convert.state_by_state2state_by_unit(joint)
 
     # At these seeds, two million steps keep sampling noise below 1e-3.
     steps = 2_000_000
@@ -57,12 +57,12 @@ def test_insert_clamp():
 
 
 def test_number_of_units():
-    tpm = np.zeros((2, 2, 2))  # state-by-node, 2 binary units
+    tpm = np.zeros((2, 2, 2))  # state-by-unit, 2 binary units
     assert number_of_units(tpm) == 2
 
 
 def test_simulate_deterministic_tpm():
-    # A state-by-node TPM with every entry == 1 sends both units to ON each step,
+    # A state-by-unit TPM with every entry == 1 sends both units to ON each step,
     # independent of the RNG (P(on) = 1 > any threshold in [0, 1)).
     tpm = np.ones((2, 2, 2))
     rng = np.random.default_rng(0)
@@ -92,7 +92,7 @@ def test_settle_reaches_fixed_point():
     # 2-unit system: deterministic map driving any state to (1, 1) (le-index 3)
     sbs = np.zeros((4, 4))
     sbs[:, 3] = 1.0
-    tpm = convert.state_by_state2state_by_node(sbs)
+    tpm = convert.state_by_state2state_by_unit(sbs)
     trajectory = settle(tpm, initial_state=(0, 0))
     assert trajectory[-1] == (1, 1)
     assert isinstance(trajectory, list)
@@ -101,14 +101,14 @@ def test_settle_reaches_fixed_point():
 def test_settle_already_fixed_returns_length_one():
     sbs = np.zeros((4, 4))
     sbs[:, 3] = 1.0
-    tpm = convert.state_by_state2state_by_node(sbs)
+    tpm = convert.state_by_state2state_by_unit(sbs)
     assert settle(tpm, initial_state=(1, 1)) == [(1, 1)]
 
 
 def test_settle_raises_on_limit_cycle():
     # 1-unit system that flips every step: (0,)->(1,)->(0,)->...
     sbs = np.array([[0.0, 1.0], [1.0, 0.0]])
-    tpm = convert.state_by_state2state_by_node(sbs)
+    tpm = convert.state_by_state2state_by_unit(sbs)
     with pytest.raises(NonConvergenceError, match="cycle"):
         settle(tpm, initial_state=(0,))
 
@@ -117,7 +117,7 @@ def test_settle_clamp_holds_units_fixed():
     # both units flip toward all-ON, but clamp unit 0 OFF -> fixed point (0, 1)
     sbs = np.zeros((4, 4))
     sbs[:, 3] = 1.0
-    tpm = convert.state_by_state2state_by_node(sbs)
+    tpm = convert.state_by_state2state_by_unit(sbs)
     assert settle(tpm, initial_state=(0, 0), clamp={0: 0})[-1] == (0, 1)
 
 
@@ -125,7 +125,7 @@ def test_settle_in_exactly_max_steps_returns():
     # Every state maps to (1, 1): a one-step settle from (0, 0).
     sbs = np.zeros((4, 4))
     sbs[:, 3] = 1
-    tpm = convert.state_by_state2state_by_node(sbs)
+    tpm = convert.state_by_state2state_by_unit(sbs)
     trajectory = settle(tpm, (0, 0), max_steps=1)
     assert trajectory == [(0, 0), (1, 1)]
     assert len(trajectory) - 1 == 1  # settling time == max_steps is allowed
@@ -139,7 +139,7 @@ def test_settle_raises_when_settling_time_exceeds_max_steps():
     sbs[1, 3] = 1
     sbs[2, 3] = 1
     sbs[3, 3] = 1
-    tpm = convert.state_by_state2state_by_node(sbs)
+    tpm = convert.state_by_state2state_by_unit(sbs)
     with pytest.raises(NonConvergenceError, match="max_steps"):
         settle(tpm, (0, 0), max_steps=1)
     assert settle(tpm, (0, 0), max_steps=2) == [(0, 0), (1, 0), (1, 1)]
@@ -323,7 +323,7 @@ def _shift_register_tpm():
     sbs = np.zeros((8, 8))
     for i, (a, b, c) in enumerate(states):
         sbs[i, states.index((b, c, 1 - a))] = 1.0
-    return convert.state_by_state2state_by_node(sbs)
+    return convert.state_by_state2state_by_unit(sbs)
 
 
 @pytest.mark.parametrize(
@@ -332,7 +332,7 @@ def _shift_register_tpm():
     ids=["tuple", "list", "ndarray", "row of a 2-D array"],
 )
 def test_state_by_node_form_accepts_any_state_sequence(state):
-    """A list or array state must select one row of the binary state-by-node
+    """A list or array state must select one row of the binary state-by-unit
     form, not be read as a NumPy advanced index."""
 
     tpm = _shift_register_tpm()
@@ -502,7 +502,7 @@ def test_dynamics_accepts_substrate_and_factored_tpm():
     # Custom state labels and label-keyed clamps on a Substrate.
     labeled = pyphi.Substrate(
         np.array([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]]),
-        node_labels=("A", "B"),
+        unit_labels=("A", "B"),
         state_space=("off", "on"),
     )
     assert labeled.simulate(("off", "off"), timesteps=4, clamp={"A": "on"}, seed=0) == [

@@ -38,7 +38,7 @@ def _kary_substrate():
     return pyphi.Substrate(
         marginals=[p_given_q, q_given_p],
         state_space=((0, 1, 2), (0, 1)),
-        node_labels=("P", "Q"),
+        unit_labels=("P", "Q"),
     )
 
 

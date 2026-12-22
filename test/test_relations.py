@@ -227,8 +227,8 @@ def test_iit3_ces_equality_and_save_load_round_trip(tmp_path):
 
     substrate = examples.basic_substrate()
     with IIT_3_CONFIG:
-        ces1 = iit3.ces(System(substrate, (1, 0, 0), subset=substrate.node_indices))
-        ces2 = iit3.ces(System(substrate, (1, 0, 0), subset=substrate.node_indices))
+        ces1 = iit3.ces(System(substrate, (1, 0, 0), subset=substrate.unit_indices))
+        ces2 = iit3.ces(System(substrate, (1, 0, 0), subset=substrate.unit_indices))
         assert ces1 == ces2
         assert hash(ces1) == hash(ces2)
 

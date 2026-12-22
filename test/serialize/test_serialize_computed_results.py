@@ -227,8 +227,8 @@ def test_complexes_round_trip_exactly_and_their_sias_are_reusable(
         loaded = _round_trip(found, fmt)
         structures = [
             (
-                System(substrate, state, subset=c.node_indices).ces(sia=d.sia),
-                System(substrate, state, subset=c.node_indices).ces(),
+                System(substrate, state, subset=c.unit_indices).ces(sia=d.sia),
+                System(substrate, state, subset=c.unit_indices).ces(),
             )
             for c, d in zip(found, loaded, strict=True)
         ]

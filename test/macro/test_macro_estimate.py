@@ -79,7 +79,7 @@ class TestCountingWalk:
 
         # Custom enumerating schemes still cap partition counting without
         # polluting system-enumeration exactness.
-        def custom_scheme(nodes, node_labels=None):
+        def custom_scheme(nodes, unit_labels=None):
             yield tuple(nodes)
 
         monkeypatch.setitem(

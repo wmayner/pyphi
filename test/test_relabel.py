@@ -6,7 +6,7 @@ import pytest
 import pyphi
 from pyphi import examples
 from pyphi.automorphism import structure_signature
-from pyphi.labels import NodeLabels
+from pyphi.labels import UnitLabels
 from pyphi.relabel import relabel_sia
 from test import example_substrates as es
 from test.conftest import IIT_4_CONFIG
@@ -150,17 +150,17 @@ def test_relabel_rewrites_the_runner_up_partition(perm):
         permuted = es.permuted_system(system, perm).ces()
     assert ces.sia.runner_up is not None
     mapping = {old: perm.index(old) for old in range(3)}
-    relabeled = ces.relabel(mapping, node_labels=permuted.sia.node_labels)
+    relabeled = ces.relabel(mapping, unit_labels=permuted.sia.unit_labels)
     original = ces.sia.runner_up
     runner_up = relabeled.sia.runner_up
-    assert runner_up.partition.node_indices == (0, 1, 2)
+    assert runner_up.partition.unit_indices == (0, 1, 2)
     assert runner_up.partition.removed_edges() == {
         (mapping[a], mapping[b]) for a, b in original.partition.removed_edges()
     }
     assert runner_up.phi == original.phi
     assert runner_up.normalized_phi == original.normalized_phi
     assert runner_up.gap == original.gap
-    assert runner_up.partition.node_labels is permuted.sia.node_labels
+    assert runner_up.partition.unit_labels is permuted.sia.unit_labels
 
 
 def test_relabel_null_analysis(reducible):
@@ -170,7 +170,7 @@ def test_relabel_null_analysis(reducible):
     assert type(renamed.sia) is type(original.sia)
     assert renamed.sia.reasons == original.sia.reasons
     assert renamed.sia.reasons
-    assert renamed.sia.partition.indices == renamed.sia.node_indices
+    assert renamed.sia.partition.indices == renamed.sia.unit_indices
     assert renamed.sia.config is original.sia.config
     assert renamed.sia.provenance is original.sia.provenance
 
@@ -182,8 +182,8 @@ def test_relabel_one_direction(direction):
     with IIT_4_CONFIG:
         original = system.sia(directions=(direction,))
         renamed = relabel_sia(original, mapping)
-    assert renamed.node_labels is original.node_labels
-    assert renamed.system_state[direction].node_labels is original.node_labels
+    assert renamed.unit_labels is original.unit_labels
+    assert renamed.system_state[direction].unit_labels is original.unit_labels
     assert renamed.system_state[direction.flip()] is None
     assert getattr(renamed, direction.flip().name.lower()) is None
     assert renamed.partition_score == original.partition_score
@@ -200,10 +200,10 @@ def test_relabel_subsystem_keeps_background_axes(perm):
     full = pyphi.System(examples.grid3_substrate(), (0, 1, 0))
     permuted = es.permuted_system(full, perm)
     mapping = {i: perm.index(i) for i in (0, 1)}
-    labels = NodeLabels(("X", "Y", "Z"), range(3))
+    labels = UnitLabels(("X", "Y", "Z"), range(3))
     with IIT_4_CONFIG:
         original = pyphi.System(full.substrate, full.state, subset=(0, 1)).ces()
-        renamed = original.relabel(mapping, node_labels=labels)
+        renamed = original.relabel(mapping, unit_labels=labels)
         direct = pyphi.System(
             permuted.substrate, permuted.state, subset=sorted(mapping.values())
         ).ces()
@@ -214,9 +214,9 @@ def test_relabel_subsystem_keeps_background_axes(perm):
     for direction in pyphi.Direction.both():
         actual = renamed.sia.system_state[direction]
         expected = direct.sia.system_state[direction]
-        assert actual.node_labels is labels
+        assert actual.unit_labels is labels
         for distinction in renamed.distinctions:
-            assert distinction[direction].specified_state.node_labels is labels
+            assert distinction[direction].specified_state.unit_labels is labels
         np.testing.assert_allclose(actual.repertoire, expected.repertoire)
         np.testing.assert_allclose(
             actual.unconstrained_repertoire, expected.unconstrained_repertoire
@@ -238,5 +238,5 @@ def test_relabel_sia_accepts_superset_mapping_on_subsystem():
     with IIT_4_CONFIG:
         sub_sia = pyphi.System(full.substrate, full.state, subset=(0, 1)).sia()
     renamed = relabel_sia(sub_sia, {0: 1, 1: 0, 2: 2})
-    assert renamed.node_indices == (0, 1)
+    assert renamed.unit_indices == (0, 1)
     assert float(renamed.phi) == pytest.approx(float(sub_sia.phi))

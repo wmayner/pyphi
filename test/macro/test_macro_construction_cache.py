@@ -161,7 +161,7 @@ def _factor_bytes(factored_pair):
     return tuple(
         (tpm.factor(i) + 0.0).tobytes()
         for tpm in factored_pair
-        for i in range(tpm.n_nodes)
+        for i in range(tpm.n_units)
     )
 
 

@@ -49,5 +49,5 @@ def test_ces_components_and_repeatability(name):
             name
         ]
         for distinction in result.distinctions:
-            assert set(distinction.mechanism) <= set(system.node_indices)
+            assert set(distinction.mechanism) <= set(system.unit_indices)
         assert system.ces() == result

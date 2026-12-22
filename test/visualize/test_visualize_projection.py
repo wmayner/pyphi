@@ -361,11 +361,11 @@ def test_plot_ces_iit3_views_render(iit3_xor_ces, view):
 
 def test_project_node_labels_override_mechanism_labels():
     from pyphi import examples
-    from pyphi.labels import NodeLabels
+    from pyphi.labels import UnitLabels
     from pyphi.visualize.projection import project_ces
 
     ces = examples.xor_system().ces()
-    proj = project_ces(ces, node_labels=NodeLabels(("X", "Y", "Z"), (0, 1, 2)))
+    proj = project_ces(ces, unit_labels=UnitLabels(("X", "Y", "Z"), (0, 1, 2)))
     assert [n.label for n in proj.nodes] == ["xy", "xz", "yz", "xyz"]
     assert {e.label for e in proj.endpoints} <= {"x", "y", "z", "xy", "xz", "yz", "xyz"}
 
@@ -638,7 +638,7 @@ def test_iit3_purview_labels_are_joined_as_mechanism_labels_are(iit3_xor_ces):
 
     projection = project_ces(iit3_xor_ces)
     assert all("," not in endpoint.label for endpoint in projection.endpoints)
-    labels = projection.node_labels
+    labels = projection.unit_labels
     for endpoint in projection.endpoints:
         assert endpoint.specified_state is None
         assert endpoint.label == "".join(labels.indices2labels(endpoint.purview))

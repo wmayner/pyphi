@@ -154,7 +154,7 @@ def _hidden_input_substrate():
 
 def test_rejects_interface_missing_an_input_to_the_system():
     substrate = _hidden_input_substrate()
-    labels = substrate.node_labels
+    labels = substrate.unit_labels
     with pytest.raises(ValueError, match="sensory interface") as excinfo:
         PerceptualSystem(substrate, system_indices=(1,), sensory_indices=(0,))
     assert f"{labels[2]} -> {labels[1]}" in str(excinfo.value)

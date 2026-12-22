@@ -20,7 +20,7 @@ def test_view_satisfies_protocol():
 def test_view_metadata_binary():
     sub = examples.basic_substrate()
     v = JointTPM(_joint(sub))
-    assert v.n_nodes == 3
+    assert v.n_units == 3
     assert v.alphabet_sizes == (2, 2, 2)
     assert v.shape == (2, 2, 2, 3, 2)
 
@@ -43,7 +43,7 @@ def test_view_kary_metadata():
     sub = examples.gomez_p53_mdm2_substrate()  # alphabets (3, 2, 2)
     v = JointTPM(_joint(sub))
     assert v.alphabet_sizes == (3, 2, 2)
-    assert v.n_nodes == 3
+    assert v.n_units == 3
 
 
 def test_view_equality_and_hash():
@@ -81,9 +81,9 @@ def _heterogeneous_view():
 
     ft = FactoredTPM(
         factors=[rand_dist((2, 3, 2)), rand_dist((2, 3, 3))],
-        node_labels=("A", "B"),
+        unit_labels=("A", "B"),
     )
-    return JointTPM(ft.to_joint(), node_labels=("A", "B"))
+    return JointTPM(ft.to_joint(), unit_labels=("A", "B"))
 
 
 def test_conditioned_view_keeps_true_alphabet_sizes():

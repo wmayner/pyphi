@@ -41,7 +41,7 @@ def test_view_members_are_a_set_after_label_resolution(preset, relations):
         system = examples.xor_system()
         ces = system.ces()
         first, second = ces.distinctions[:2]
-        aliases = system.node_labels.indices2labels(first.mechanism)[::-1]
+        aliases = system.unit_labels.indices2labels(first.mechanism)[::-1]
         for select in (ces.fold, ces.induce):
             expected = select([first, second])
             actual = select(iter([first, second, first.mechanism, aliases, second]))

@@ -109,7 +109,7 @@ def test_ring_budget(n, search, reference_ms, phi, cut):
 def test_macro_pair_budget():
     cause, effect = _timed(12, scale_case("macro_pairs"))
     assert cause == effect
-    assert cause.n_nodes == 8
+    assert cause.n_units == 8
     # Average the two logistic probabilities' product over the three
     # OFF preimages and the one ON preimage of each adjacent pair.
     local = np.array(

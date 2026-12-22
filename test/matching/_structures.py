@@ -66,7 +66,7 @@ def triggered_perceptions(
     """
     ps = PerceptualSystem(substrate, system_indices=system, sensory_indices=sensory)
     ttpm = ps.triggered_tpm(tau=tau, tau_clamp=tau_clamp)
-    n = len(substrate.node_indices)
+    n = len(substrate.unit_indices)
     by_state = {}
     result = {}
     with (

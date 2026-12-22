@@ -4,7 +4,7 @@ The fixtures in ``test/data/substrate_generator/dynamic_tpms.npz`` are the
 ``dynamic_tpm`` of the substrate built by Bjørn Juel's original library for each
 spec in :data:`GOLDEN_CONFIGS` (regenerate with
 ``scripts/gen_substrate_generator_goldens.py``). Here we rebuild each substrate
-natively and assert the state-by-node TPM is byte-identical.
+natively and assert the state-by-unit TPM is byte-identical.
 """
 
 import warnings
@@ -36,8 +36,8 @@ def test_create_substrate_matches_substrate_modeler(config_id):
 def test_every_paper_mechanism_has_a_golden():
     """The matching-paper mechanisms must all appear in a golden config."""
     used = set()
-    for node_params in GOLDEN_CONFIGS.values():
-        for spec in node_params.values():
+    for unit_params in GOLDEN_CONFIGS.values():
+        for spec in unit_params.values():
             subs = spec.get("composite", [spec])
             used.update(sub["mechanism"] for sub in subs)
     assert {"sigmoid", "resonator", "mismatch_corrector", "sor"} <= used
@@ -76,7 +76,7 @@ def test_mismatch_pattern_detector_intended_behavior():
 
 
 def test_build_tpm_uniform_mechanism_shape():
-    """A uniform-mechanism substrate via build_tpm has state-by-node shape."""
+    """A uniform-mechanism substrate via build_tpm has state-by-unit shape."""
     weights = np.array([[0.0, 1.0, 1.0], [1.0, 0.0, 1.0], [1.0, 1.0, 0.0]])
     tpm = build_tpm("sigmoid", weights, determinism=4.0)
     assert tpm.shape == (2, 2, 2, 3)

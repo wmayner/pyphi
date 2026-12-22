@@ -52,7 +52,7 @@ class GoldenFixture:
     state: tuple[int, ...]
     """Substrate state to evaluate."""
 
-    node_indices: tuple[int, ...] | None = None
+    unit_indices: tuple[int, ...] | None = None
     """System node indices (None = full substrate)."""
 
     description: str = ""
@@ -113,7 +113,7 @@ def store_fixture(
         "description": fixture.description,
         "config_overrides": fixture.config_overrides,
         "state": list(fixture.state),
-        "node_indices": list(fixture.node_indices) if fixture.node_indices else None,
+        "unit_indices": list(fixture.unit_indices) if fixture.unit_indices else None,
     }
 
     payload = {**header, **structured}

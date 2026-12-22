@@ -60,7 +60,7 @@ def system(request):
 
 
 def _pairs(system):
-    units = system.node_indices
+    units = system.unit_indices
     return itertools.product(
         powerset(units, nonempty=True), powerset(units, nonempty=True)
     )
@@ -77,7 +77,7 @@ def test_forward_cause_repertoire_is_the_probability_of_each_purview_state(syste
 
 
 def test_forward_cause_repertoire_at_one_state_fills_only_that_state(system):
-    units = system.node_indices
+    units = system.unit_indices
     purview = units[:2]
     state = (0,) * len(purview)
     full = ra.forward_cause_repertoire(system, units, purview).squeeze()
@@ -143,7 +143,7 @@ def test_forward_cause_dispatch_rejects_unknown_keywords(system):
 
 def test_selected_forward_cause_repertoire_obeys_array_limit(system, monkeypatch):
     # A selected entry still needs a full array for the NaNs elsewhere.
-    units = system.node_indices
+    units = system.unit_indices
     monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", 1)
     with pytest.raises(ValueError, match="forward cause repertoire"):
         ra.forward_cause_repertoire(system, units, units, (0,) * len(units))
@@ -151,7 +151,7 @@ def test_selected_forward_cause_repertoire_obeys_array_limit(system, monkeypatch
 
 @pytest.mark.parametrize("direction", Direction.both())
 def test_dense_repertoire_limit_counts_output_entries(system, direction, monkeypatch):
-    units = system.node_indices
+    units = system.unit_indices
     sizes = system.substrate.factored_tpm.alphabet_sizes
     entries = math.prod(sizes[u] for u in units)
     state = (0,) * len(units)
@@ -182,7 +182,7 @@ def test_dense_repertoire_limit_covers_broadcast_products(
     from pyphi.models.partitions import JointPartition
     from pyphi.models.partitions import Part
 
-    units = system.node_indices
+    units = system.unit_indices
     left, right = units[:1], units[1:]
     cut = JointPartition(Part(left, left), Part(right, right))
     sizes = system.substrate.factored_tpm.alphabet_sizes
@@ -227,7 +227,7 @@ def test_forward_repertoires_refuse_an_array_too_large_to_build(monkeypatch):
     mechanism states, so a sparse substrate of any size stays in reach."""
     with config.override(**presets.iit4_2023, progress_bars=False):
         system = _systems()["binary"]
-        units = system.node_indices
+        units = system.unit_indices
         monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", 2)
         with pytest.raises(ValueError, match="infeasible"):
             ra.forward_cause_repertoire(system, units, units)
@@ -256,7 +256,7 @@ def test_unconstrained_forward_effect_repertoire_reaches_seventeen_units():
     )
     with config.override(**presets.iit4_2023, progress_bars=False):
         system = System(substrate, (0,) * n)
-        units = system.node_indices
+        units = system.unit_indices
         purview = (0, 1, 2)
         repertoire = ra.unconstrained_forward_effect_repertoire(system, units, purview)
         # Purview unit i depends on units i − 1 and i alone, so averaging over
@@ -269,7 +269,7 @@ def test_unconstrained_forward_effect_repertoire_reaches_seventeen_units():
 
 
 def test_potential_purviews_are_the_connected_subsets_of_the_system(system):
-    units = system.node_indices
+    units = system.unit_indices
     for direction in (Direction.CAUSE, Direction.EFFECT):
         for mechanism in powerset(units, nonempty=True):
             purviews = ra.potential_purviews(system, direction, mechanism)
@@ -313,7 +313,7 @@ def test_blas_unconstrained_effect_matches_explicit_state_average(system, monkey
             assert np.max(np.abs(rev - expected)) <= 1e-14
 
     # Empty mechanism and forced fallback from unconstrained_forward_effect_repertoire.
-    units = system.node_indices
+    units = system.unit_indices
     empty = ra._unconstrained_forward_effect_repertoire_by_states(system, (), units)
     ref_empty = ra.unconstrained_forward_effect_repertoire(system, (), units)
     assert np.max(np.abs(empty - ref_empty)) <= 1e-14
@@ -341,7 +341,7 @@ def test_potential_purviews_bitmask_prefilter_matches_bruteforce():
         sub = Substrate(tpm, cm=cm)
         subset = tuple(range(n)) if trial % 3 else (0, 2, n - 1)
         sys = System(sub, (0,) * n, subset=subset)
-        units = tuple(sorted(sys.node_indices))
+        units = tuple(sorted(sys.unit_indices))
         all_subsets = list(powerset(units))
         for direction in (Direction.CAUSE, Direction.EFFECT):
             for mechanism in powerset(units):
@@ -474,11 +474,11 @@ def test_split_purview_elimination_matches_exact_on_permuted_ring_and_kary():
         factors.append(ring_factor.transpose((*order, 3)))
     sub = pyphi.Substrate.from_factors(factors, parents=parents)
     sys_obj = pyphi.System(sub, (1,) * n)
-    units = sys_obj.node_indices
+    units = sys_obj.unit_indices
 
     ref = ra.unconstrained_forward_effect_repertoire(sys_obj, units, units)
     # Build factor list and invoke split elimination directly
-    nodes = sys_obj._index2node
+    nodes = sys_obj._index2unit
     mech_set = frozenset(units)
     eff_factors = []
     sizes: dict[tuple[str, int], int] = {}
@@ -488,7 +488,7 @@ def test_split_purview_elimination_matches_exact_on_permuted_ring_and_kary():
         sizes.update(local_sizes)
         eff_factors.append((arr, variables))
     shape = ra.repertoire_shape(
-        sys_obj.substrate.node_indices,
+        sys_obj.substrate.unit_indices,
         units,
         alphabet_sizes=sys_obj.substrate.factored_tpm.alphabet_sizes,
     )
@@ -650,8 +650,8 @@ def test_scalar_probabilities_do_not_build_joint_repertoires(monkeypatch, n):
 
 
 def test_effect_probability_respects_the_given_mechanism_state(system):
-    mechanism = system.node_indices[::-1]
-    purview = system.node_indices
+    mechanism = system.unit_indices[::-1]
+    purview = system.unit_indices
     sizes = system.substrate.factored_tpm.alphabet_sizes
     state = tuple(sizes[i] - 1 - system.state[i] for i in mechanism)
     expected = system.effect_repertoire(

@@ -74,7 +74,7 @@ def test_iit3_sia_round_trips(fmt):
     obj = IIT3SystemIrreducibilityAnalysis(
         phi=0.5,
         partition=DirectedBipartition(Direction.CAUSE, (0,), (1,)),
-        node_indices=(0, 1),
+        unit_indices=(0, 1),
         current_state=(1, 0),
     )
     restored = round_trip(obj, fmt)
@@ -88,7 +88,7 @@ def test_iit3_sia_preserves_tie_peers(fmt):
         return IIT3SystemIrreducibilityAnalysis(
             phi=0.5,
             partition=DirectedBipartition(Direction.CAUSE, (0,), (1,)),
-            node_indices=(0, 1),
+            unit_indices=(0, 1),
             current_state=(1, 0),
         )
 
@@ -108,7 +108,7 @@ def test_iit4_sia_round_trips(fmt):
         partition=NullCut((0, 1)),
         normalized_phi=0.25,
         current_state=(1, 0),
-        node_indices=(0, 1),
+        unit_indices=(0, 1),
     )
     restored = round_trip(obj, fmt)
     assert restored == obj
@@ -118,7 +118,7 @@ def test_iit4_sia_round_trips(fmt):
 
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_null_iit4_sia_round_trips(fmt):
-    obj = NullSystemIrreducibilityAnalysis(node_indices=(0, 1))
+    obj = NullSystemIrreducibilityAnalysis(unit_indices=(0, 1))
     restored = round_trip(obj, fmt)
     assert restored == obj
     assert type(restored) is NullSystemIrreducibilityAnalysis
@@ -130,7 +130,7 @@ def test_null_iit4_sia_round_trips_pre_specificity_phi(fmt):
     from pyphi.models.explanation import NullResultReason
 
     obj = NullSystemIrreducibilityAnalysis(
-        node_indices=(0, 1, 2, 3),
+        unit_indices=(0, 1, 2, 3),
         reasons=[NullResultReason.NONUNIQUE_SYSTEM_STATE],
         pre_specificity_phi=0.20751874963942188,
     )
@@ -203,8 +203,8 @@ def test_xor_system_ties_keep_the_winner_in_place_and_each_peers_own_group(fmt, 
 def test_sia_ties_can_lead_to_another_group_and_back(fmt):
     with IIT_4_CONFIG:
         a = SystemIrreducibilityAnalysis(phi=0, partition=NullCut((0, 1)))
-        b = NullSystemIrreducibilityAnalysis(node_indices=(0, 1))
-        c = NullSystemIrreducibilityAnalysis(node_indices=(0, 1))
+        b = NullSystemIrreducibilityAnalysis(unit_indices=(0, 1))
+        c = NullSystemIrreducibilityAnalysis(unit_indices=(0, 1))
         a.set_ties((b, a))
         b.set_ties([b, c])
         c.set_ties(a.ties)
@@ -304,7 +304,7 @@ def test_iit3_sia_preserves_runner_up_and_reasons(fmt):
     obj = IIT3SystemIrreducibilityAnalysis(
         phi=0.5,
         partition=DirectedBipartition(Direction.CAUSE, (0,), (1,)),
-        node_indices=(0, 1),
+        unit_indices=(0, 1),
         current_state=(1, 0),
         reasons=[NullResultReason.NO_SYSTEM],
         runner_up=RunnerUp(
@@ -322,7 +322,7 @@ def test_iit3_sia_preserves_config_and_provenance(fmt):
         obj = IIT3SystemIrreducibilityAnalysis(
             phi=0.5,
             partition=DirectedBipartition(Direction.CAUSE, (0,), (1,)),
-            node_indices=(0, 1),
+            unit_indices=(0, 1),
             current_state=(1, 0),
         )
     restored = round_trip(obj, fmt)
@@ -362,7 +362,7 @@ def test_iit3_sia_loads_without_new_fields():
     obj = IIT3SystemIrreducibilityAnalysis(
         phi=0.5,
         partition=DirectedBipartition(Direction.CAUSE, (0,), (1,)),
-        node_indices=(0, 1),
+        unit_indices=(0, 1),
         current_state=(1, 0),
     )
     data = json.loads(serialize.dumps(obj, format="json"))
@@ -472,6 +472,50 @@ def test_rc3_saved_state_specification_still_loads(tmp_path):
     assert '"runner_up_intrinsic_information"' not in text
     assert '"purview_state"' not in text
     assert '"intrinsic_specification"' in text
+    # Legacy node_* wire names and config keys decode cleanly and re-save under unit_*.
+    assert '"node_labels"' in old
+    assert '"node_indices"' in old
+    assert '"node_labels"' not in text
+    assert '"node_indices"' not in text
+    assert '"from_nodes"' not in text
+    assert '"to_nodes"' not in text
+    assert '"single_micro_nodes_with_selfloops_have_phi"' not in text
+    assert '"unit_labels"' in text
+    assert '"unit_indices"' in text
+    assert '"single_micro_units_with_selfloops_have_phi"' in text
+
+
+def test_legacy_directed_bipartition_node_fields_still_load():
+    """Legacy DirectedBipartition / ConfigSnapshot wire keys still decode."""
+    obj = IIT3SystemIrreducibilityAnalysis(
+        phi=0.5,
+        partition=DirectedBipartition(Direction.CAUSE, (0,), (1,)),
+        unit_indices=(0, 1),
+        current_state=(1, 0),
+    )
+    doc = json.loads(serialize.dumps(obj))
+    payload = doc["payload"]
+    payload["node_indices"] = payload.pop("unit_indices")
+    part = payload["partition"]
+    part["from_nodes"] = part.pop("from_units")
+    part["to_nodes"] = part.pop("to_units")
+    if payload.get("config"):
+        iit = payload["config"]["formalism"]["iit"]
+        iit["single_micro_nodes_with_selfloops_have_phi"] = iit.pop(
+            "single_micro_units_with_selfloops_have_phi"
+        )
+    restored = serialize.loads(json.dumps(doc).encode())
+    assert restored == obj
+    assert restored.unit_indices == (0, 1)
+    assert restored.partition == DirectedBipartition(Direction.CAUSE, (0,), (1,))
+    resaved = serialize.dumps(restored).decode()
+    assert '"node_indices"' not in resaved
+    assert '"from_nodes"' not in resaved
+    assert '"to_nodes"' not in resaved
+    assert '"single_micro_nodes_with_selfloops_have_phi"' not in resaved
+    assert '"unit_indices"' in resaved
+    assert '"from_units"' in resaved
+    assert '"to_units"' in resaved
 
 
 @pytest.mark.parametrize("fmt", FORMATS)

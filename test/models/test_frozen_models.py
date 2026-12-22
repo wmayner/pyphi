@@ -16,7 +16,7 @@ import pytest
 import pyphi
 from pyphi import examples
 from pyphi.direction import Direction
-from pyphi.labels import NodeLabels
+from pyphi.labels import UnitLabels
 from pyphi.models import partitions as P
 from pyphi.models.frozen import Frozen
 from pyphi.models.frozen import set_fields
@@ -33,46 +33,46 @@ def _joint_bipartition():
 
 # Each entry: a constructor, and the names of the attributes it stores.
 PARTITIONS = {
-    "NullCut": (lambda: P.NullCut((0, 1, 2)), ("_indices", "node_labels")),
+    "NullCut": (lambda: P.NullCut((0, 1, 2)), ("_indices", "unit_labels")),
     "DirectedBipartition": (
         lambda: P.DirectedBipartition(Direction.CAUSE, (0,), (1, 2)),
-        ("direction", "from_nodes", "to_nodes", "node_labels"),
+        ("direction", "from_units", "to_units", "unit_labels"),
     ),
     "DirectedJointPartition": (
         lambda: P.DirectedJointPartition(Direction.EFFECT, _joint_bipartition()),
-        ("direction", "partition", "node_labels"),
+        ("direction", "partition", "unit_labels"),
     ),
     "EdgeCut": (
         lambda: P.EdgeCut((0, 1, 2), _CUT),
-        ("node_indices", "_cut_matrix", "node_labels"),
+        ("unit_indices", "_cut_matrix", "unit_labels"),
     ),
     "TotalCut": (
         lambda: P.TotalCut((0, 1)),
-        ("node_indices", "_cut_matrix", "node_labels"),
+        ("unit_indices", "_cut_matrix", "unit_labels"),
     ),
     "DirectedSetPartition": (
         lambda: P.DirectedSetPartition((0, 1, 2), _CUT, [[0], [1, 2]]),
-        ("node_indices", "_cut_matrix", "set_partition", "parts", "node_labels"),
+        ("unit_indices", "_cut_matrix", "set_partition", "parts", "unit_labels"),
     ),
-    "Part": (lambda: P.Part((0,), (1,)), ("mechanism", "purview", "node_labels")),
+    "Part": (lambda: P.Part((0,), (1,)), ("mechanism", "purview", "unit_labels")),
     "JointPartition": (
         lambda: P.JointPartition(P.Part((0, 1), (2,)), P.Part((2,), (0, 1))),
-        ("parts", "node_labels"),
+        ("parts", "unit_labels"),
     ),
-    "JointBipartition": (_joint_bipartition, ("parts", "node_labels")),
+    "JointBipartition": (_joint_bipartition, ("parts", "unit_labels")),
     "JointTripartition": (
         lambda: P.JointTripartition(
             P.Part((0,), (1,)), P.Part((1,), (2,)), P.Part((2,), (0,))
         ),
-        ("parts", "node_labels"),
+        ("parts", "unit_labels"),
     ),
     "CompleteJointPartition": (
         lambda: complete_joint_partition((0, 1), (1, 2)),
-        ("parts", "node_labels"),
+        ("parts", "unit_labels"),
     ),
     "AtomicJointPartition": (
         lambda: atomic_joint_partition((0, 1, 2)),
-        ("parts", "node_labels"),
+        ("parts", "unit_labels"),
     ),
 }
 
@@ -103,7 +103,7 @@ def test_frozen_error_is_an_attribute_error():
     # ``FrozenInstanceError`` subclasses ``AttributeError``, so code that
     # catches either sees the refusal.
     with pytest.raises(AttributeError):
-        P.NullCut((0, 1)).node_labels = None
+        P.NullCut((0, 1)).unit_labels = None
 
 
 @pytest.mark.parametrize("name", sorted(PARTITIONS))
@@ -118,7 +118,7 @@ def test_partition_survives_copy_and_pickle(name):
         assert duplicate == partition
         assert hash(duplicate) == hash(partition)
         with pytest.raises(dataclasses.FrozenInstanceError):
-            duplicate.node_labels = None
+            duplicate.unit_labels = None
 
 
 @pytest.mark.parametrize("name", ["EdgeCut", "TotalCut", "DirectedSetPartition"])
@@ -279,26 +279,26 @@ def test_state_specification_is_frozen(analysis):
     with pytest.raises(dataclasses.FrozenInstanceError):
         spec.not_an_attribute = 1
     with pytest.raises(dataclasses.FrozenInstanceError):
-        del spec.node_labels
+        del spec.unit_labels
     assert hash(spec) == before
 
 
 def test_state_specification_labels_are_write_once(analysis):
-    spec = dataclasses.replace(_specification(analysis), _node_labels=None)
-    assert spec.node_labels is None
-    labels = NodeLabels(("A", "B", "C"), (0, 1, 2))
-    spec.node_labels = labels
-    assert spec.node_labels is labels
+    spec = dataclasses.replace(_specification(analysis), _unit_labels=None)
+    assert spec.unit_labels is None
+    labels = UnitLabels(("A", "B", "C"), (0, 1, 2))
+    spec.unit_labels = labels
+    assert spec.unit_labels is labels
     # Attaching the same labels again is a no-op.
-    spec.node_labels = labels
+    spec.unit_labels = labels
     with pytest.raises(dataclasses.FrozenInstanceError):
-        spec.node_labels = NodeLabels(("X", "Y", "Z"), (0, 1, 2))
-    assert spec.node_labels is labels
+        spec.unit_labels = UnitLabels(("X", "Y", "Z"), (0, 1, 2))
+    assert spec.unit_labels is labels
 
 
 def test_state_specification_labels_do_not_affect_value(analysis):
     spec = _specification(analysis)
-    bare = dataclasses.replace(spec, _node_labels=None)
+    bare = dataclasses.replace(spec, _unit_labels=None)
     assert bare == spec
     assert hash(bare) == hash(spec)
 

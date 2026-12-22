@@ -369,13 +369,13 @@ def test_partition_directed_bipartition_card_and_grid():
 
 
 def test_partition_joint_bipartition_card_and_concise():
-    from pyphi.labels import NodeLabels
+    from pyphi.labels import UnitLabels
     from pyphi.models.partitions import JointBipartition
     from pyphi.models.partitions import Part
     from pyphi.models.partitions import concise_partition
 
-    nl = NodeLabels("ABCDE", tuple(range(5)))
-    jb = JointBipartition(Part((0,), (0, 4)), Part((), (1,)), node_labels=nl)
+    nl = UnitLabels("ABCDE", tuple(range(5)))
+    jb = JointBipartition(Part((0,), (0, 4)), Part((), (1,)), unit_labels=nl)
     out = repr(jb)
     assert out.startswith("╭─ JointBipartition")
     c = concise_partition(jb)
@@ -523,7 +523,7 @@ def test_system_compact_matches_expected_label_subset():
     from pyphi.system import System
 
     sub = pyphi.examples.basic_substrate()
-    sub2 = Substrate(sub.joint_tpm(), node_labels=("A", "B", "C"))
+    sub2 = Substrate(sub.joint_tpm(), unit_labels=("A", "B", "C"))
     sys = System(sub2, (0, 0, 0), subset=("B", "C"))
     with pyphi.config.override(repr_verbosity=0):
         assert str(sys) == "System(B, C)"
@@ -541,14 +541,14 @@ def test_substrate_is_card():
         assert repr(sub).startswith("Substrate(")  # compact form retained
 
 
-def test_node_is_leaf():
+def test_system_unit_is_leaf():
     s = _basic_system()
-    node = s.nodes[0]
-    out = repr(node)
-    assert out == node.label
+    unit = s.units[0]
+    out = repr(unit)
+    assert out == unit.label
     assert "╭" not in out
-    assert 'class="pyphi-leaf"' in node._repr_html_()
-    assert 'class="pyphi-card"' not in node._repr_html_()
+    assert 'class="pyphi-leaf"' in unit._repr_html_()
+    assert 'class="pyphi-card"' not in unit._repr_html_()
 
 
 def test_unit_state_is_leaf():
@@ -847,7 +847,7 @@ def test_complex_describe_structure():
     all_row_labels = [r.label for sec in desc.sections for r in sec.rows]
     # A complex's system-level value is φₛ under IIT 4.0, not Φ.
     assert "φ_s" in all_row_labels
-    assert "Nodes" in all_row_labels
+    assert "Units" in all_row_labels
     assert "Maximal complex" in all_row_labels
     assert "Excluded candidates" in all_row_labels
 
@@ -1049,7 +1049,7 @@ def test_factored_tpm_is_displayable_card():
     assert r.startswith("╭")  # boxed card, not a one-line repr
     assert "FactoredTPM" in r
     assert "P(next unit on | current state)" in r
-    assert "(0,0,0)" in r  # a state-by-node row label
+    assert "(0,0,0)" in r  # a state-by-unit row label
     h = tpm._repr_html_()
     assert "pyphi-grid" in h
 
@@ -1070,7 +1070,7 @@ def test_factored_tpm_low_verbosity_compact():
     tpm = _binary_factored_tpm()
     with pyphi.config.override(repr_verbosity=0):
         r = repr(tpm)
-    assert r == "FactoredTPM(n_nodes=3, alphabet_sizes=(2, 2, 2))"
+    assert r == "FactoredTPM(n_units=3, alphabet_sizes=(2, 2, 2))"
 
 
 def test_tpm_grid_scrolls_and_overflows_when_capped():
@@ -1102,14 +1102,14 @@ def _tpm_header_columns(tpm) -> list[str]:
         cols = line.replace("│", "").split()  # ['state', col0, col1, ...]
         if cols and cols[0] == "state":
             return cols
-    raise AssertionError("no state-by-node header row found")
+    raise AssertionError("no state-by-unit header row found")
 
 
 def test_factored_tpm_uses_substrate_node_labels():
     pyphi.config.progress_bars = False
     # Binary substrate with explicit node labels A/B/F -> labeled columns.
     tpm = pyphi.examples.prevention_transition().substrate.tpm
-    assert tpm.node_labels == ("A", "B", "F")
+    assert tpm.unit_labels == ("A", "B", "F")
     assert _tpm_header_columns(tpm) == ["state", "A", "B", "F"]
 
 
@@ -1118,7 +1118,7 @@ def test_factored_tpm_without_labels_uses_indices():
 
     pyphi.config.progress_bars = False
     tpm = pyphi.FactoredTPM(factors=[np.full((2, 2, 2), 0.5)] * 2)
-    assert tpm.node_labels is None
+    assert tpm.unit_labels is None
     assert _tpm_header_columns(tpm) == ["state", "0", "1"]
 
 
@@ -1128,7 +1128,7 @@ def test_factored_tpm_node_labels_survive_pickle():
     pyphi.config.progress_bars = False
     tpm = pyphi.examples.prevention_transition().substrate.tpm
     restored = pickle.loads(pickle.dumps(tpm))
-    assert restored.node_labels == ("A", "B", "F")
+    assert restored.unit_labels == ("A", "B", "F")
 
 
 def test_factored_tpm_to_xarray():
@@ -1493,7 +1493,7 @@ def test_estimate_and_intrinsic_units_results_render_as_cards():
     rng = np.random.default_rng(0)
     states = sub.simulate((1, 0, 0), 30, rng=rng)
     posterior = pyphi.estimate_substrate(
-        states, regime="observational", node_labels=("A", "B", "C")
+        states, regime="observational", unit_labels=("A", "B", "C")
     )
     iu = pyphi.macro.intrinsic_units(sub, (1, 0, 0))
 

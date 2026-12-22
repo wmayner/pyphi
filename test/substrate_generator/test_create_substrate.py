@@ -23,7 +23,7 @@ def test_returns_substrate_with_expected_shape_and_labels():
     )
     assert isinstance(sub, Substrate)
     assert sub.size == 3
-    assert tuple(sub.node_labels) == ("X", "Y", "Z")
+    assert tuple(sub.unit_labels) == ("X", "Y", "Z")
 
 
 def test_per_node_params_are_bound_independently():
@@ -415,7 +415,7 @@ def test_weighted_mechanism_without_input_weights_weights_every_input_by_one():
 
 
 def test_factored_sparse_build_and_create_substrate_match_dense_and_scale_past_26():
-    from pyphi.substrate_generator import _node_function
+    from pyphi.substrate_generator import _unit_function
     from pyphi.substrate_generator import build_substrate
     from pyphi.substrate_generator import build_tpm
 
@@ -439,7 +439,7 @@ def test_factored_sparse_build_and_create_substrate_match_dense_and_scale_past_2
     ]
     sub_res = create_substrate(specs)
     assert sub_res.tpm.factors[0].size == 16
-    ref_tpm = build_tpm([_node_function(s) for s in specs], sub_res.cm.astype(float))
+    ref_tpm = build_tpm([_unit_function(s) for s in specs], sub_res.cm.astype(float))
     assert np.array_equal(sub_res.tpm.to_array()[..., 1], ref_tpm)
 
     # Sparse substrates with > 26 units build cleanly in factored form with default labels.
@@ -449,5 +449,5 @@ def test_factored_sparse_build_and_create_substrate_match_dense_and_scale_past_2
         w_big[(u - 1) % n_big, u] = w_big[u, u] = w_big[(u + 1) % n_big, u] = 1.0
     sub_big = build_substrate("ising", w_big, temperature=0.25)
     assert sub_big.size == n_big
-    assert len(sub_big.node_labels) == n_big
+    assert len(sub_big.unit_labels) == n_big
     assert sub_big.tpm.factors[0].size == 16

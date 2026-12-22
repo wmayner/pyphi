@@ -73,7 +73,7 @@ def test_a_connectivity_matrix_behaves_as_the_gotchas_say():
     cm = np.array(base.cm)
     assert cm.sum() < cm.size
     assert pyphi.config.infrastructure.validate_connectivity is True
-    full = pyphi.Substrate(tpm, cm=np.ones_like(cm), node_labels=base.node_labels)
+    full = pyphi.Substrate(tpm, cm=np.ones_like(cm), unit_labels=base.unit_labels)
     state = (1, 0, 0)
     with pyphi.config.override(progress_bars=False, **pyphi.iit4_2026):
         exact = pyphi.analyze(base, state, compute="sia")
@@ -83,7 +83,7 @@ def test_a_connectivity_matrix_behaves_as_the_gotchas_say():
     source, target = np.argwhere(cm == 1)[0]
     missing[source, target] = 0
     with pytest.raises(ValueError, match=f"{source} -> {target}") as excinfo:
-        pyphi.Substrate(tpm, cm=missing, node_labels=base.node_labels)
+        pyphi.Substrate(tpm, cm=missing, unit_labels=base.unit_labels)
     assert "under-specified" in str(excinfo.value)
 
 

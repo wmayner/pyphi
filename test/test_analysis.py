@@ -86,13 +86,13 @@ def test_plot_conveniences_forward_objects_and_options(monkeypatch):
 
 def test_trajectory_evaluates_each_unique_indexed_state_once():
     sub = Substrate(
-        np.full((4, 2), 0.5), state_space=((1, 0), (-1, 1)), node_labels="AB"
+        np.full((4, 2), 0.5), state_space=((1, 0), (-1, 1)), unit_labels="AB"
     )
     visited = [(1, -1), (0, 1), (1, -1), (1, -1)] * 2500
     calls = []
 
     def observe(system):
-        assert system.node_indices == (0,)
+        assert system.unit_indices == (0,)
         calls.append(system.state)
         return sum(system.state)
 

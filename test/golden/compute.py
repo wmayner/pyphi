@@ -46,7 +46,7 @@ def compute_all_layers(
     suitable for ``store_fixture()``.
     """
     substrate = fixture.build_substrate()
-    nodes = fixture.node_indices or substrate.node_indices
+    nodes = fixture.unit_indices or substrate.unit_indices
     system = System(substrate, fixture.state, subset=nodes)
 
     # Hash the canonical explicit-alphabet joint, uniform for binary and k-ary
@@ -92,7 +92,7 @@ def _compute_repertoires(system: System, stash: Any) -> list[dict[str, Any]]:
     Also captures the unconstrained repertoires for each purview (which depend
     only on the purview, not the mechanism).
     """
-    nodes = system.node_indices
+    nodes = system.unit_indices
     out: list[dict[str, Any]] = []
 
     for mechanism in pyphi_utils.powerset(nodes):
@@ -118,7 +118,7 @@ def _compute_mechanism_mips(
     system: System, stash: Any, *, capture_ties: bool = False
 ) -> list[dict[str, Any]]:
     """For every (mechanism, purview), capture the MIP analysis."""
-    nodes = system.node_indices
+    nodes = system.unit_indices
     out: list[dict[str, Any]] = []
 
     for mechanism in pyphi_utils.powerset(nodes, nonempty=True):

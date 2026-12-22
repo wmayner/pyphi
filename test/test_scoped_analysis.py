@@ -103,7 +103,7 @@ class TestCompactRepertoireParity:
             ]
 
             for sys_obj in cases:
-                units = sys_obj.node_indices
+                units = sys_obj.unit_indices
                 for m_k in range(1, min(3, len(units)) + 1):
                     for mech in list(itertools.combinations(units, m_k))[:5]:
                         for p_k in range(1, min(3, len(units)) + 1):
@@ -233,12 +233,12 @@ class TestScopedAnalyzeAPI:
             assert estimate("A") == estimate(0)
             by_name = CESScope(mechanisms=AxisScope(explicit=(("A",), (0,))))
             assert set(pyphi.cost.mechanism_workloads(sub, scope=by_name)) == {(0,)}
-            with pytest.raises(ValueError, match="unknown node labels"):
+            with pytest.raises(ValueError, match="unknown unit labels"):
                 estimate("absent")
 
     def test_explicit_mechanism_workload_skips_the_powerset(self):
         sub, _ = noisy_copy_ring(5)
-        whole = sub.node_indices
+        whole = sub.unit_indices
         cap = AxisScope(max_order=1)
         scope = CESScope(
             mechanisms=AxisScope(explicit=(whole, tuple(reversed(whole)), (0,))),

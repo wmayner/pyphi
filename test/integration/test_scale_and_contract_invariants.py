@@ -56,7 +56,7 @@ from test.golden.scale import sparse_ring
 
 
 def _asymmetric_3u_tpm() -> np.ndarray:
-    """Asymmetric 3-unit state-by-node TPM where states (0,0,0) and (1,1,1) differ."""
+    """Asymmetric 3-unit state-by-unit TPM where states (0,0,0) and (1,1,1) differ."""
     return np.array(
         [
             [0.10, 0.20, 0.05],
@@ -205,8 +205,8 @@ def test_nonpositional_integer_labels_survive_full_pipeline(
 ) -> None:
     """Custom integer state labels never get re-coerced as positional indices."""
     tpm = _asymmetric_3u_tpm()
-    canonical = Substrate(tpm, node_labels=("A", "B", "C"))
-    labeled = Substrate(tpm, state_space=alphabet, node_labels=("A", "B", "C"))
+    canonical = Substrate(tpm, unit_labels=("A", "B", "C"))
+    labeled = Substrate(tpm, state_space=alphabet, unit_labels=("A", "B", "C"))
 
     pos_state = (1, 0, 1)
     lbl_state = tuple(alphabet[i] for i in pos_state)

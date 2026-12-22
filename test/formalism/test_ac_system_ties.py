@@ -181,7 +181,7 @@ def _find_mip_with_alphas(make_alphas):
         n = len(
             list(
                 compute._ac_mechanism_partitions(
-                    mechanism, purview, transition.node_labels
+                    mechanism, purview, transition.unit_labels
                 )
             )
         )

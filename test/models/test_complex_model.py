@@ -20,8 +20,8 @@ def _pin_iit4_2023():
 
 
 def test_excluded_candidate_fields():
-    e = ExcludedCandidate(node_indices=[1, 2], phi=0.5)
-    assert e.node_indices == (1, 2)  # coerced to tuple
+    e = ExcludedCandidate(unit_indices=[1, 2], phi=0.5)
+    assert e.unit_indices == (1, 2)  # coerced to tuple
     assert e.phi == 0.5
     assert isinstance(e.phi, float)
 
@@ -62,7 +62,7 @@ def _basic_sia():
 def test_complex_delegates_node_indices_and_phi():
     substrate, s = _basic_sia()
     c = Complex(sia=s, substrate=substrate, is_maximal=True)
-    assert c.node_indices == s.node_indices
+    assert c.unit_indices == s.unit_indices
     assert float(c.phi) == float(s.phi)
     assert c.sia is s
     assert c.substrate is substrate
@@ -84,7 +84,7 @@ def test_complex_null_object_is_falsy_with_empty_units():
         is_maximal=True,
     )
     assert bool(null) is False
-    assert null.node_indices == ()  # None normalized to ()
+    assert null.unit_indices == ()  # None normalized to ()
     assert float(null.phi) == 0.0
 
 
@@ -106,9 +106,9 @@ def test_complex_json_round_trip():
     )
     decoded = serialize.loads(serialize.dumps(c))
     assert isinstance(decoded, Complex)
-    assert decoded.node_indices == c.node_indices
+    assert decoded.unit_indices == c.unit_indices
     assert decoded.is_maximal is True
-    assert {e.node_indices for e in decoded.excluded} == {(1, 2)}
+    assert {e.unit_indices for e in decoded.excluded} == {(1, 2)}
 
 
 def test_non_overlapping_accepts_disjoint():
@@ -117,7 +117,7 @@ def test_non_overlapping_accepts_disjoint():
 
     class _Stub:
         def __init__(self, idx):
-            self.node_indices = idx
+            self.unit_indices = idx
 
     disjoint = [a, _Stub((9,))]  # (0,1,2) vs (9,) — disjoint
     assert validate.non_overlapping(disjoint) is True
@@ -126,7 +126,7 @@ def test_non_overlapping_accepts_disjoint():
 def test_non_overlapping_rejects_overlap():
     class _Stub:
         def __init__(self, idx):
-            self.node_indices = idx
+            self.unit_indices = idx
 
     overlapping = [_Stub((0, 1)), _Stub((1, 2))]  # share unit 1
     with pytest.raises(ValueError, match="Exclusion violated"):
@@ -135,7 +135,7 @@ def test_non_overlapping_rejects_overlap():
 
 class _StubSIA:
     phi = 1.0
-    node_indices = (0, 1)
+    unit_indices = (0, 1)
 
     def order_by(self):
         return self.phi
@@ -149,25 +149,25 @@ def test_complex_node_indices_override_and_units():
     c = Complex(
         sia=_StubSIA(),
         substrate=None,
-        units=units,
-        node_indices=(0, 1, 2, 3),
+        macro_units=units,
+        unit_indices=(0, 1, 2, 3),
     )
-    assert c.node_indices == (0, 1, 2, 3)
-    assert c.units == units
+    assert c.unit_indices == (0, 1, 2, 3)
+    assert c.macro_units == units
 
 
 def test_complex_defaults_micro():
     c = Complex(sia=_StubSIA(), substrate=None)
-    assert c.node_indices == (0, 1)
-    assert c.units is None
+    assert c.unit_indices == (0, 1)
+    assert c.macro_units is None
 
 
 def test_excluded_candidate_units_default_none():
     e = ExcludedCandidate((1, 2), 0.5)
-    assert e.units is None
-    e2 = ExcludedCandidate((1, 2), 0.5, units=("u",))
-    assert e2.units == ("u",)
-    assert e2 == ExcludedCandidate((1, 2), 0.5)  # units not part of identity
+    assert e.macro_units is None
+    e2 = ExcludedCandidate((1, 2), 0.5, macro_units=("u",))
+    assert e2.macro_units == ("u",)
+    assert e2 == ExcludedCandidate((1, 2), 0.5)  # macro_units not part of identity
 
 
 def test_exclusion_margin_none_when_unopposed():
@@ -271,6 +271,6 @@ def test_grain_search_complex_frames_name_their_micro_units():
         result = pyphi.analyze(system.substrate, system.state, grains=True)
         frame = pd.concat([c.to_pandas() for c in result.complexes])
         whole = result.to_pandas()
-    assert sorted(frame["node_indices"]) == [(0, 1), (2,)]
+    assert sorted(frame["unit_indices"]) == [(0, 1), (2,)]
     assert whole.columns.is_unique
-    assert list(whole["node_indices"]) == list(frame["node_indices"])
+    assert list(whole["unit_indices"]) == list(frame["unit_indices"])

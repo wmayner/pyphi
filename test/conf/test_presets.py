@@ -73,8 +73,8 @@ class TestIIT3MatchesYamlReference:
 
     def test_single_micro_nodes_with_selfloops_have_phi(self, yml):
         assert (
-            iit3["iit"].single_micro_nodes_with_selfloops_have_phi
-            == yml["formalism"]["iit"]["single_micro_nodes_with_selfloops_have_phi"]
+            iit3["iit"].single_micro_units_with_selfloops_have_phi
+            == yml["formalism"]["iit"]["single_micro_units_with_selfloops_have_phi"]
         )
 
     def test_assume_partitions_cannot_create_new_concepts(self, yml):
@@ -113,7 +113,7 @@ class TestIIT3Settings:
         assert iit3["iit"].system_partition_scheme == "DIRECTED_BIPARTITION"
 
     def test_no_selfloop_phi(self):
-        assert iit3["iit"].single_micro_nodes_with_selfloops_have_phi is False
+        assert iit3["iit"].single_micro_units_with_selfloops_have_phi is False
 
     def test_purview_tie_resolution(self):
         assert iit3["iit"].purview_tie_resolution == ("PHI", "PURVIEW_SIZE")

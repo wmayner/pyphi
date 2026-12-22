@@ -111,8 +111,8 @@ def test_slice_lookup_returns_distinctions(ces):
         ("A", "specifies no distinction"),
         ((0,), "specifies no distinction"),
         (("B", "C"), "specifies no distinction"),
-        ("Z", "unknown node labels"),
-        (("A", "Z"), "unknown node labels"),
+        ("Z", "unknown unit labels"),
+        (("A", "Z"), "unknown unit labels"),
         ((9,), "out of range"),
         (("A", "A"), "more than once"),
     ],
@@ -327,7 +327,7 @@ def test_views_accept_labels_indices_and_distinctions(ces, operation):
     [
         ([("B", "C")], "specifies no distinction"),
         (["A"], "specifies no distinction"),
-        (["Z"], "unknown node labels"),
+        (["Z"], "unknown unit labels"),
         ([(9,)], "out of range"),
     ],
 )

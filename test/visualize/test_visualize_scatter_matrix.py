@@ -12,7 +12,7 @@ def xor_projection():
 
 
 def _make_projection(nodes, edges=()):
-    from pyphi.labels import NodeLabels
+    from pyphi.labels import UnitLabels
     from pyphi.visualize.projection import CESProjection
     from pyphi.visualize.projection import InclusionOrder
 
@@ -23,7 +23,7 @@ def _make_projection(nodes, edges=()):
         edges=tuple(edges),
         mechanism_inclusion=order,
         purview_union_inclusion=order,
-        node_labels=NodeLabels(("A", "B", "C", "D"), (0, 1, 2, 3)),
+        unit_labels=UnitLabels(("A", "B", "C", "D"), (0, 1, 2, 3)),
     )
 
 
@@ -254,7 +254,7 @@ def _enumerated_matrix(ces):
     from itertools import combinations
 
     labels = {
-        tuple(d.mechanism): d.node_labels.label_string(d.mechanism, d.mechanism_state)
+        tuple(d.mechanism): d.unit_labels.label_string(d.mechanism, d.mechanism_state)
         for d in ces.distinctions
     }
     cells = {(a, b): 0.0 for a in labels.values() for b in labels.values()}

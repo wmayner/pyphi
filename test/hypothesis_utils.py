@@ -124,7 +124,7 @@ def binary_state(n):
 
 @composite
 def binary_state_by_node_tpm(draw, n, deterministic=False):
-    """Strategy for a state-by-node TPM with ``n`` binary nodes.
+    """Strategy for a state-by-unit TPM with ``n`` binary nodes.
 
     Shape ``(2**n, n)`` with values in ``[0, 1]``. When ``deterministic`` is
     True, values are exactly 0 or 1 (useful for "causally perfect" tests).
@@ -230,10 +230,10 @@ def small_system(
     )
     state = draw(binary_state(substrate.size))
     try:
-        system = System(substrate, state, subset=substrate.node_indices)
+        system = System(substrate, state, subset=substrate.unit_indices)
         # Probe both directions up front so degenerate dynamics are filtered
         # at construction rather than raising mid-test from any repertoire call.
-        all_indices = substrate.node_indices
+        all_indices = substrate.unit_indices
         system.cause_repertoire((), ())
         system.effect_repertoire((), ())
         system.cause_repertoire(all_indices, all_indices)
@@ -253,7 +253,7 @@ def mechanism_purview_pair(draw, system, allow_empty=False):
     set ``allow_empty=True`` to allow the empty mechanism, which yields the
     unconstrained repertoire by definition.
     """
-    nodes = list(system.node_indices)
+    nodes = list(system.unit_indices)
     min_mech = 0 if allow_empty else 1
     mechanism = tuple(
         sorted(draw(st.lists(st.sampled_from(nodes), min_size=min_mech, unique=True)))
@@ -299,7 +299,7 @@ def random_substrate(seed, n, *, p_edge=0.6, alphabet=None, labels=False, extrem
         marginals=factors,
         state_space=tuple(tuple(range(k)) for k in alphabet),
         cm=cm,
-        node_labels=tuple(_LETTERS[:n]) if labels else None,
+        unit_labels=tuple(_LETTERS[:n]) if labels else None,
     )
 
 
@@ -326,7 +326,7 @@ def permute_substrate(substrate, p):
         marginals=[np.transpose(np.asarray(tpm.factor(old)), (*p, n)) for old in p],
         state_space=tuple(tuple(tpm.state_space[old]) for old in p),
         cm=np.asarray(substrate.cm)[np.ix_(p, p)],
-        node_labels=tuple(substrate.node_labels.labels[old] for old in p),
+        unit_labels=tuple(substrate.unit_labels.labels[old] for old in p),
     )
 
 

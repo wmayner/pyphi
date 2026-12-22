@@ -96,7 +96,7 @@ def test_consistency_guard_rejects_wrong_state():
 def test_consistency_guard_accepts_any_tied_triggered_state():
     from types import SimpleNamespace
 
-    from pyphi.labels import NodeLabels
+    from pyphi.labels import UnitLabels
     from pyphi.matching.triggered_tpm import TriggeredTPM
 
     # States (1, 0) and (0, 1) of the system are tied up to rounding.
@@ -107,12 +107,12 @@ def test_consistency_guard_accepts_any_tied_triggered_state():
         np.stack([row, row]),
         sensory_indices=(0,),
         system_indices=(1, 2),
-        node_labels=NodeLabels(("X", "A", "B"), (0, 1, 2)),
+        unit_labels=UnitLabels(("X", "A", "B"), (0, 1, 2)),
     )
 
     def structure_in(state):
         return SimpleNamespace(
-            sia=SimpleNamespace(node_indices=(1, 2), current_state=state)
+            sia=SimpleNamespace(unit_indices=(1, 2), current_state=state)
         )
 
     for state in [(1, 0), (0, 1)]:

@@ -101,7 +101,7 @@ class TestCacheFreshness:
         s = _system(substrate)
         _ = s.cause_repertoire((0,), (1,))
         cut = s.apply_partition(
-            DirectedBipartition(Direction.CAUSE, (0,), (1,), node_labels=s.node_labels)
+            DirectedBipartition(Direction.CAUSE, (0,), (1,), unit_labels=s.unit_labels)
         )
         cases = [
             ("CAUSAL_MARGINALIZATION", CAUSE_REP_MARGINALIZED),

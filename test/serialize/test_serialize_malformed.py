@@ -546,9 +546,9 @@ def test_malformed_cut_matrix_is_rejected(fmt, make, matrix, reason):
 )
 def test_malformed_cut_indices_are_rejected(fmt, cut, indices, reason):
     def edit(doc):
-        doc["payload"]["node_indices"] = indices
+        doc["payload"]["unit_indices"] = indices
 
-    with pytest.raises(ValueError, match=f"node_indices.*{reason}"):
+    with pytest.raises(ValueError, match=f"unit_indices.*{reason}"):
         serialize.loads(_edited(cut, fmt, edit), format=fmt)
 
 

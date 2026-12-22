@@ -42,7 +42,7 @@ def test_weight_axes_sets_indexed_entries_without_mutating():
     # Base matrix untouched.
     np.testing.assert_array_equal(FIG1A_WEIGHTS, original)
     # The built substrate is a real Substrate carrying the varied weights.
-    assert substrate.node_labels is not None
+    assert substrate.unit_labels is not None
     # A different vector yields a different substrate (weights actually applied).
     other = axis(np.array([0.10, 0.90]))
     one = np.asarray(substrate.joint_tpm())
@@ -350,10 +350,10 @@ def test_a_result_saved_by_a_release_candidate_loads_with_current_partitions(
             subset=subset,
             parallel=False,
         )
-        units = result.best_sia.node_indices
-        labels = result.best_substrate.node_labels
+        units = result.best_sia.unit_indices
+        labels = result.best_substrate.unit_labels
         partitions = [
-            *system_partitions(units, node_labels=labels),
+            *system_partitions(units, unit_labels=labels),
             NullCut(units, labels),
         ]
     rc = {concise_partition(p): _rc_part_id(p) for p in partitions}

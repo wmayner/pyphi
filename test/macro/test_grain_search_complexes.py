@@ -59,7 +59,7 @@ def test_complexes_result_exports_one_row_per_complex():
             examples.iit4_2023_fig1a_substrate(), (0, 1, 1), grains=True
         )
     df = result.to_pandas()
-    assert list(df["node_indices"]) == [c.node_indices for c in result.complexes]
+    assert list(df["unit_indices"]) == [c.unit_indices for c in result.complexes]
     assert list(df["phi"]) == [c.phi for c in result.complexes]
     assert list(df["grains"]) == [(1,), (1,)]
 
@@ -97,7 +97,7 @@ _DETERMINISTIC_TPM = np.array(
 
 
 def _summary(complexes):
-    return [(tuple(c.node_indices), float(c.phi)) for c in complexes]
+    return [(tuple(c.unit_indices), float(c.phi)) for c in complexes]
 
 
 @pytest.mark.parametrize(

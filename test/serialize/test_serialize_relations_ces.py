@@ -116,7 +116,7 @@ def make_ces():
     # identity-based index lookup is exercised.
     rel = Relation([d0, d1])
     relations = ConcreteRelations([rel])
-    sia = NullSystemIrreducibilityAnalysis(node_indices=(0, 1))
+    sia = NullSystemIrreducibilityAnalysis(unit_indices=(0, 1))
     return CauseEffectStructure(sia=sia, distinctions=distinctions, relations=relations)
 
 

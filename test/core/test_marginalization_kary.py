@@ -13,22 +13,22 @@ from pyphi.core.tpm.marginalization import CauseMarginals
 from pyphi.core.tpm.marginalization import _cause_marginal_factored
 
 
-def _random_kary_factor(n_nodes: int, alphabet: int, seed: int) -> np.ndarray:
+def _random_kary_factor(n_units: int, alphabet: int, seed: int) -> np.ndarray:
     rng = np.random.default_rng(seed)
-    shape = (alphabet,) * n_nodes + (alphabet,)
+    shape = (alphabet,) * n_units + (alphabet,)
     arr = rng.uniform(size=shape)
     return arr / arr.sum(axis=-1, keepdims=True)
 
 
-def _random_binary_factor(n_nodes: int, seed: int) -> np.ndarray:
-    return _random_kary_factor(n_nodes, 2, seed)
+def _random_binary_factor(n_units: int, seed: int) -> np.ndarray:
+    return _random_kary_factor(n_units, 2, seed)
 
 
 def test_cause_marginal_factored_returns_cause_marginals() -> None:
     """Returns a CauseMarginals for k-ary substrates."""
     factors = [_random_kary_factor(2, 3, seed=10 + i) for i in range(2)]
     factored = FactoredTPM(factors=factors)
-    result = _cause_marginal_factored(factored, state=(0, 0), node_indices=(0, 1))
+    result = _cause_marginal_factored(factored, state=(0, 0), unit_indices=(0, 1))
     assert isinstance(result, CauseMarginals)
 
 
@@ -37,7 +37,7 @@ def test_cause_marginal_factored_per_factor_sums_to_one() -> None:
     probability distribution over its trailing alphabet axis."""
     factors = [_random_kary_factor(2, 3, seed=20 + i) for i in range(2)]
     factored = FactoredTPM(factors=factors)
-    result = _cause_marginal_factored(factored, state=(1, 2), node_indices=(0, 1))
+    result = _cause_marginal_factored(factored, state=(1, 2), unit_indices=(0, 1))
     for i in result.indices:
         f = result.factor(i)
         assert f.shape[-1] == 3
@@ -51,8 +51,8 @@ def test_cause_marginal_factored_binary_gives_valid_distribution(seed: int) -> N
     factors = [_random_binary_factor(3, seed=seed + i) for i in range(3)]
     factored = FactoredTPM(factors=factors)
     state = (0, 1, 0)
-    node_indices = (0, 1, 2)
-    result = _cause_marginal_factored(factored, state, node_indices)
+    unit_indices = (0, 1, 2)
+    result = _cause_marginal_factored(factored, state, unit_indices)
     for i in result.indices:
         f = result.factor(i)
         np.testing.assert_allclose(
@@ -72,7 +72,7 @@ def test_cause_marginal_factored_subset_system_uses_background_weighting() -> No
     f1 = np.array([[[0.7, 0.3], [0.2, 0.8]], [[0.6, 0.4], [0.3, 0.7]]], dtype=np.float64)
     factored = FactoredTPM(factors=[f0, f1])
     state = (1, 0)
-    result = _cause_marginal_factored(factored, state, node_indices=(0,))
+    result = _cause_marginal_factored(factored, state, unit_indices=(0,))
     # Node 0's factor must be a valid distribution over its 2 output states.
     np.testing.assert_allclose(result.factor(0).sum(axis=-1), 1.0, atol=1e-10)
 
@@ -85,7 +85,7 @@ def test_cause_unreachable_state_raises() -> None:
         f[..., 0] = 1.0  # always outputs 0
     factored = FactoredTPM(factors=factors)
     with pytest.raises(StateUnreachableBackwardsError):
-        _cause_marginal_factored(factored, state=(1, 1), node_indices=(0, 1))
+        _cause_marginal_factored(factored, state=(1, 1), unit_indices=(0, 1))
 
 
 def test_effect_marginal_kary_does_not_raise() -> None:
@@ -98,7 +98,7 @@ def test_effect_marginal_kary_does_not_raise() -> None:
     assert result is not None
     # Conditioning fixes node 1's input axis to index 1; per-factor shape
     # collapses that axis to size 1.
-    for i in range(factored.n_nodes):
+    for i in range(factored.n_units):
         f = result.factor(i)
         assert f.shape[1] == 1
 
@@ -115,7 +115,7 @@ def test_single_node_cause_repertoire_k3() -> None:
     normalization happens in ``_cause_repertoire_inner`` after the per-node
     factors are multiplied.
     """
-    from pyphi.core.repertoire_algebra import _single_node_cause_repertoire
+    from pyphi.core.repertoire_algebra import _single_unit_cause_repertoire
 
     class _Node:
         def __init__(self, state: int, inputs: frozenset[int], cause_marginal):
@@ -125,7 +125,7 @@ def test_single_node_cause_repertoire_k3() -> None:
 
     class _CS:
         def __init__(self, index2node: dict[int, _Node]):
-            self._index2node = index2node
+            self._index2unit = index2node
             # Distinct content -> distinct kernel-cache fingerprint, so the two
             # _CS instances below (differing node state) are not conflated.
             self._fingerprint = repr(
@@ -140,7 +140,7 @@ def test_single_node_cause_repertoire_k3() -> None:
     factor = _random_kary_factor(2, 3, seed=40)
     node = _Node(state=0, inputs=frozenset({0, 1}), cause_marginal=factor)
     cs = _CS({0: node})
-    rep = _single_node_cause_repertoire(cs, 0, frozenset({0}))
+    rep = _single_unit_cause_repertoire(cs, 0, frozenset({0}))
     # Purview {0}: node-1 axis marginalized out (size 1); node-0 axis kept.
     assert rep.ndim == 2
     assert rep.shape == (3, 1)
@@ -152,5 +152,5 @@ def test_single_node_cause_repertoire_k3() -> None:
     # slice, confirming the trailing axis is being indexed.
     node_other = _Node(state=2, inputs=frozenset({0, 1}), cause_marginal=factor)
     cs_other = _CS({0: node_other})
-    rep_other = _single_node_cause_repertoire(cs_other, 0, frozenset({0}))
+    rep_other = _single_unit_cause_repertoire(cs_other, 0, frozenset({0}))
     assert not np.allclose(rep, rep_other)

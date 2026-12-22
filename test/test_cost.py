@@ -478,7 +478,7 @@ class TestSpecifiedStateAxis:
         )
 
         substrate = noisy_ring(n, seed=11)
-        system = System(substrate, (0,) * n, subset=substrate.node_indices)
+        system = System(substrate, (0,) * n, subset=substrate.unit_indices)
         spec = system_intrinsic_specification(
             system,
             specification_measure=resolve_mechanism_measure(
@@ -529,7 +529,7 @@ def test_estimate_analysis_does_not_need_the_all_zeros_state_reachable():
     tpm = np.array(
         [[1.0, 0.9 if a else 0.1, 0.8 if (b and c) else 0.2] for a, b, c in states]
     )
-    substrate = pyphi.Substrate(tpm, node_labels=("A", "B", "C"))
+    substrate = pyphi.Substrate(tpm, unit_labels=("A", "B", "C"))
     reachable = estimate_analysis(substrate, (1, 0, 1))
     assert reachable == estimate_analysis(substrate)
     assert reachable.mechanisms == 7
@@ -567,10 +567,10 @@ def test_rejected_purviews_consume_the_budget(monkeypatch):
 def test_replacing_a_builtin_generator_disables_its_formula(monkeypatch):
     from pyphi import partition
 
-    def only_one(nodes, node_labels=None):
+    def only_one(nodes, unit_labels=None):
         yield tuple(nodes)
 
-    def by_node(mechanism, purview, node_labels=None):
+    def by_node(mechanism, purview, unit_labels=None):
         if mechanism == purview:
             yield mechanism
 

@@ -18,7 +18,7 @@ def test_be_index2state():
 
 
 # fmt: off
-state_by_node = np.array([
+state_by_unit = np.array([
     [0, 0, 0],
     [0, 1, 1],
     [1, 0, 1],
@@ -139,7 +139,7 @@ def test_to_multidimensional():
     )
 
     for tpm in [
-        state_by_node,
+        state_by_unit,
         twod_state_by_node,
         nonsquare_deterministic_1,
         nonsquare_deterministic_2,
@@ -156,10 +156,10 @@ def test_to_multidimensional():
 
 def test_to_2dimensional():
     # Identity
-    assert np.array_equal(convert.to_2dimensional(state_by_node), state_by_node)
+    assert np.array_equal(convert.to_2dimensional(state_by_unit), state_by_unit)
     # Idempotency
     for tpm in [
-        state_by_node,
+        state_by_unit,
         state_by_node_nondet,
         twod_state_by_node,
         nonsquare_deterministic_1,
@@ -172,8 +172,8 @@ def test_to_2dimensional():
 
 
 def test_state_by_state2state_by_node():
-    result = convert.state_by_state2state_by_node(state_by_state)
-    expected = convert.to_multidimensional(state_by_node)
+    result = convert.state_by_state2state_by_unit(state_by_state)
+    expected = convert.to_multidimensional(state_by_unit)
     print("Result:")
     print(result)
     print("Expected:")
@@ -192,7 +192,7 @@ def test_state_by_node2state_by_state_single_element():
         [0, 1],
     ]).astype(float)
     # fmt: on
-    result = convert.state_by_node2state_by_state(tpm)
+    result = convert.state_by_unit2state_by_state(tpm)
     assert np.array_equal(result, expected)
 
 
@@ -207,7 +207,7 @@ def test_state_by_node2state_by_state_asymmetric():
         [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0],
     ]).astype(float)
     # fmt: on
-    result = convert.state_by_node2state_by_state(tpm)
+    result = convert.state_by_unit2state_by_state(tpm)
     assert np.array_equal(result, expected)
 
 
@@ -226,41 +226,41 @@ def test_state_by_node2state_by_state():
         [0, 0, 0, 1],
     ]).astype(float)
     # fmt: on
-    result = convert.state_by_node2state_by_state(sbn_tpm)
+    result = convert.state_by_unit2state_by_state(sbn_tpm)
     assert np.array_equal(result, expected)
 
 
 def test_nondet_state_by_node2state_by_state():
     # Test for nondeterministic TPM.
-    result = convert.state_by_node2state_by_state(state_by_node_nondet)
+    result = convert.state_by_unit2state_by_state(state_by_node_nondet)
     expected = state_by_state_nondet
     assert np.array_equal(result, expected)
 
 
 def test_nondet_state_by_state2state_by_node():
     # Test for nondeterministic TPM.
-    result = convert.state_by_state2state_by_node(state_by_state_nondet)
+    result = convert.state_by_state2state_by_unit(state_by_state_nondet)
     expected = convert.to_multidimensional(state_by_node_nondet)
     assert np.array_equal(result, expected)
 
 
 def test_2_d_state_by_node2state_by_state():
     # Check with 2-D form.
-    result = convert.state_by_node2state_by_state(state_by_node)
+    result = convert.state_by_unit2state_by_state(state_by_unit)
     expected = state_by_state
     assert np.array_equal(result, expected)
 
 
 def test_n_d_state_by_node2state_by_state():
     # Check with N-D form.
-    sbn = convert.to_multidimensional(state_by_node)
-    result = convert.state_by_node2state_by_state(sbn)
+    sbn = convert.to_multidimensional(state_by_unit)
+    result = convert.state_by_unit2state_by_state(sbn)
     expected = state_by_state
     assert np.array_equal(result, expected)
 
 
 def test_nonsquare_deterministic_1_state_by_node2state_by_state():
-    result = convert.state_by_node2state_by_state(nonsquare_deterministic_1)
+    result = convert.state_by_unit2state_by_state(nonsquare_deterministic_1)
     # fmt: off
     answer = np.array([
         [0, 1, 0, 0, 0, 0, 0, 0],
@@ -273,7 +273,7 @@ def test_nonsquare_deterministic_1_state_by_node2state_by_state():
 
 
 def test_nonsquare_deterministic_2_state_by_node2state_by_state():
-    result = convert.state_by_node2state_by_state(nonsquare_deterministic_2)
+    result = convert.state_by_unit2state_by_state(nonsquare_deterministic_2)
     # fmt: off
     answer = np.array([
         [1, 0, 0, 0],
@@ -290,7 +290,7 @@ def test_nonsquare_deterministic_2_state_by_node2state_by_state():
 
 
 def test_nonsquare_nondeterministic_1_state_by_node2state_by_state():
-    result = convert.state_by_node2state_by_state(nonsquare_nondeterministic_1)
+    result = convert.state_by_unit2state_by_state(nonsquare_nondeterministic_1)
     # fmt: off
     answer = np.array([
         [0.126, 0.504, 0.014, 0.056, 0.054, 0.216, 0.006, 0.024],
@@ -303,7 +303,7 @@ def test_nonsquare_nondeterministic_1_state_by_node2state_by_state():
 
 
 def test_nonsquare_nondeterministic_2_state_by_node2state_by_state():
-    result = convert.state_by_node2state_by_state(nonsquare_nondeterministic_2)
+    result = convert.state_by_unit2state_by_state(nonsquare_nondeterministic_2)
     # fmt: off
     answer = np.array([
         [1.  , 0.  , 0.  , 0.  ],
@@ -324,7 +324,7 @@ def test_state_by_state2state_by_node_rejects_non_power_of_two():
 
     tpm = np.ones((9, 9)) / 9
     with pytest.raises(ValueError, match="integer"):
-        convert.state_by_state2state_by_node(tpm)
+        convert.state_by_state2state_by_unit(tpm)
 
 
 def test_reverse_bits_edge_cases_and_involution():
@@ -389,18 +389,18 @@ def test_sbn_sbs_roundtrip_and_edge_cases():
 
     rng = np.random.default_rng(456)
     sbn = rng.random((1 << 5, 5))
-    sbs = convert.state_by_node2state_by_state(sbn)
+    sbs = convert.state_by_unit2state_by_state(sbn)
     assert sbs.shape == (32, 32)
     assert np.allclose(sbs.sum(axis=1), 1.0)
-    recovered = convert.to_2dimensional(convert.state_by_state2state_by_node(sbs))
+    recovered = convert.to_2dimensional(convert.state_by_state2state_by_unit(sbs))
     assert np.allclose(recovered, sbn, atol=1e-14)
 
     # Zero-node next state produces a single-column array of ones.
     empty_next = np.empty((4, 0), dtype=float)
     assert np.array_equal(
-        convert.state_by_node2state_by_state(empty_next), np.ones((4, 1))
+        convert.state_by_unit2state_by_state(empty_next), np.ones((4, 1))
     )
     # Zero-node state-by-state TPM produces empty shape (0,).
-    assert convert.state_by_state2state_by_node(np.array([[1.0]])).shape == (0,)
+    assert convert.state_by_state2state_by_unit(np.array([[1.0]])).shape == (0,)
     with pytest.raises(ValueError, match="square"):
-        convert.state_by_state2state_by_node(np.ones((2, 4)))
+        convert.state_by_state2state_by_unit(np.ones((2, 4)))

@@ -13,10 +13,10 @@ def _phantom_edge_substrate():
     node1' = 0 (constant)  -> no real edge into node1
     Declared cm adds a phantom edge 0->1 (over-specification, legal under B19).
     """
-    # state-by-node, LOLI order: (0,0),(1,0),(0,1),(1,1)
+    # state-by-unit, LOLI order: (0,0),(1,0),(0,1),(1,1)
     tpm = np.array([[0.0, 0.0], [0.0, 0.0], [1.0, 0.0], [1.0, 0.0]])
     declared_cm = np.array([[0, 1], [1, 0]])
-    sub = Substrate(tpm, cm=declared_cm, node_labels=["A", "B"])
+    sub = Substrate(tpm, cm=declared_cm, unit_labels=["A", "B"])
     # Precondition: the inferred (real) connectivity is edge 1->0 only.
     assert np.array_equal(sub.factored_tpm.infer_cm(), np.array([[0, 0], [1, 0]]))
     return sub
@@ -26,7 +26,7 @@ def test_to_networkx_inferred_edges_match_infer_cm():
     sub = pyphi.examples.grid3_substrate()
     g = sub.to_networkx()  # inferred default
     inferred = sub.factored_tpm.infer_cm()
-    labels = list(sub.node_labels)
+    labels = list(sub.unit_labels)
     expected = {
         (labels[a], labels[b])
         for a in range(sub.size)
@@ -49,7 +49,7 @@ def test_to_networkx_preserves_self_loops_and_kary_labels():
     sub = pyphi.examples.gomez_p53_mdm2_substrate()  # k-ary (ternary P)
     g = sub.to_networkx()
     inferred = sub.factored_tpm.infer_cm()
-    labels = list(sub.node_labels)
+    labels = list(sub.unit_labels)
     assert g.number_of_nodes() == sub.size
     assert set(g.nodes()) == set(labels)
     # Self-loops preserved where the inferred matrix has a nonzero diagonal.
@@ -67,10 +67,10 @@ def test_from_networkx_round_trip():
     sub = pyphi.examples.grid3_substrate()
     g = sub.to_networkx()  # inferred; grid3's declared cm equals its inferred cm
     rebuilt = Substrate.from_networkx(
-        g, sub.joint_tpm(), node_labels=list(sub.node_labels)
+        g, sub.joint_tpm(), unit_labels=list(sub.unit_labels)
     )
     assert np.array_equal(np.asarray(rebuilt.cm), sub.factored_tpm.infer_cm())
-    assert list(rebuilt.node_labels) == list(sub.node_labels)
+    assert list(rebuilt.unit_labels) == list(sub.unit_labels)
 
 
 def test_from_networkx_size_mismatch_raises():
@@ -147,10 +147,10 @@ def test_from_networkx_multigraph_parallel_edges_count_once():
 def test_system_to_networkx_node_attributes():
     system = pyphi.examples.basic_system()
     g = system.to_networkx()
-    labels = list(system.substrate.node_labels)
+    labels = list(system.substrate.unit_labels)
     for i, label in enumerate(labels):
         assert g.nodes[label]["state"] == system.state[i]
-        assert g.nodes[label]["in_system"] == (i in system.node_indices)
+        assert g.nodes[label]["in_system"] == (i in system.unit_indices)
     # Every node carries both attributes.
     assert all("state" in d and "in_system" in d for _, d in g.nodes(data=True))
 
@@ -170,7 +170,7 @@ def test_to_graphml_round_trip(tmp_path):
 def test_to_adjacency_labeled_dataframe():
     sub = pyphi.examples.grid3_substrate()
     df = sub.to_adjacency()
-    labels = list(sub.node_labels)
+    labels = list(sub.unit_labels)
     assert list(df.index) == labels
     assert list(df.columns) == labels
     assert np.array_equal(df.to_numpy(), sub.factored_tpm.infer_cm())
@@ -195,7 +195,7 @@ def test_topology_helpers_on_cyclic_substrate():
 def test_topology_helpers_dag_detection():
     # node0'=node1 (edge 1->0), node1'=0 (constant): a single edge, acyclic.
     tpm = np.array([[0.0, 0.0], [0.0, 0.0], [1.0, 0.0], [1.0, 0.0]])
-    sub = Substrate(tpm, cm=np.array([[0, 0], [1, 0]]), node_labels=["A", "B"])
+    sub = Substrate(tpm, cm=np.array([[0, 0], [1, 0]]), unit_labels=["A", "B"])
     assert graph.is_dag(sub) is True
     assert graph.simple_cycles(sub) == []
     assert graph.in_degree(sub) == {0: 1, 1: 0}
@@ -212,7 +212,7 @@ def _asymmetric_dbn_substrate():
     B' = A and C    (parents {A, C})
     C' = 1           (constant; no parents)
 
-    state-by-node, LOLI order: index = A + 2*B + 4*C.
+    state-by-unit, LOLI order: index = A + 2*B + 4*C.
     """
     tpm = np.array(
         [
@@ -226,7 +226,7 @@ def _asymmetric_dbn_substrate():
             [1.0, 1.0, 1.0],  # A1 B1 C1
         ]
     )
-    sub = Substrate(tpm, node_labels=["A", "B", "C"])
+    sub = Substrate(tpm, unit_labels=["A", "B", "C"])
     # Precondition: inferred parents are A<-{A}, B<-{A,C}, C<-{}.
     assert np.array_equal(
         sub.factored_tpm.infer_cm(),
@@ -239,7 +239,7 @@ def test_dbn_dict_edges_match_inferred_cm():
     sub = _asymmetric_dbn_substrate()
     dbn = graph.substrate_to_dbn_dict(sub)
     inferred = sub.factored_tpm.infer_cm()
-    labels = list(sub.node_labels)
+    labels = list(sub.unit_labels)
     expected = {
         (labels[a], labels[b])
         for a in range(sub.size)
@@ -286,7 +286,7 @@ def test_dbn_dict_cpd_matches_reduced_factor():
     ftpm = sub.factored_tpm
     cm = ftpm.infer_cm()
     cpds = graph.substrate_to_dbn_dict(sub)["cpds"]
-    labels = list(sub.node_labels)
+    labels = list(sub.unit_labels)
     for i, label in enumerate(labels):
         parents = [a for a in range(sub.size) if cm[a, i]]
         index = tuple(slice(None) if a in parents else 0 for a in range(sub.size))
@@ -299,7 +299,7 @@ def test_dbn_dict_kary_cpd_shapes():
     cm = ftpm.infer_cm()
     alphabets = ftpm.alphabet_sizes
     cpds = graph.substrate_to_dbn_dict(sub)["cpds"]
-    labels = list(sub.node_labels)
+    labels = list(sub.unit_labels)
     for i, label in enumerate(labels):
         parents = [a for a in range(sub.size) if cm[a, i]]
         expected_shape = (*(alphabets[a] for a in parents), alphabets[i])
@@ -312,7 +312,7 @@ def test_dbn_digraph_nodes_edges_and_acyclic():
 
     sub = _asymmetric_dbn_substrate()
     g = graph.substrate_to_dbn(sub)
-    labels = list(sub.node_labels)
+    labels = list(sub.unit_labels)
     # All 2N time-indexed nodes present.
     assert set(g.nodes()) == {(label, t) for label in labels for t in (0, 1)}
     # Inter-slice edges only; matches inferred parents.
@@ -412,4 +412,4 @@ def test_to_graphml_accepts_pathlike(tmp_path):
     path = tmp_path / "grid3_pathlike.graphml"
     graph.to_graphml(sub, path)
     reread = nx.read_graphml(path)
-    assert set(reread.nodes()) == set(sub.node_labels)
+    assert set(reread.nodes()) == set(sub.unit_labels)

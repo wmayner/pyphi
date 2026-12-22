@@ -105,7 +105,7 @@ def test_complexes(formalism, kwargs, state, backend):
         ):
             par = substrate.complexes(state, parallel=True, progress=False)
     assert seq and seq[0].phi > TOL
-    assert [c.node_indices for c in seq] == [c.node_indices for c in par]
+    assert [c.unit_indices for c in seq] == [c.unit_indices for c in par]
     for a, b in zip(seq, par, strict=True):
         assert close(a.phi, b.phi)
         assert close(a.exclusion_margin, b.exclusion_margin)

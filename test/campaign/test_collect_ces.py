@@ -212,7 +212,7 @@ def test_scope_report_includes_the_rounded_self_relation():
         assert ces.sum_phi_relations == (0.1 / 11) * 11 > 0.1
         report = _build_scope_report(
             group,
-            SimpleNamespace(node_indices=tuple(atoms)),
+            SimpleNamespace(unit_indices=tuple(atoms)),
             ces,
             set(),
             "shards",
@@ -409,7 +409,7 @@ def test_two_substrate_sweep_collects_per_label(tmp_path, labeled_scope):
     from pyphi import Substrate
 
     first = examples.iit4_2023_fig1a_substrate()
-    second = Substrate(first.tpm, cm=first.cm, node_labels=("C", "B", "A"))
+    second = Substrate(first.tpm, cm=first.cm, unit_labels=("C", "B", "A"))
     state = (0, 1, 1)
     scope = None
     if labeled_scope:

@@ -129,13 +129,13 @@ def test_sia_hit_carries_the_requesters_labels(tmp_path, monkeypatch):
         cold = examples.basic_system().sia()
         sub = examples.basic_substrate()
         twin_sub = Substrate.from_factored(
-            sub.factored_tpm, cm=sub.cm, node_labels=("X", "Y", "Z")
+            sub.factored_tpm, cm=sub.cm, unit_labels=("X", "Y", "Z")
         )
         warm = System(twin_sub, examples.basic_state()).sia()
     assert disk._RESULT_DISK_CACHE.hits >= 1
     assert warm.phi == cold.phi
-    assert tuple(warm.node_labels) == ("X", "Y", "Z")
-    assert warm.cause is None or tuple(warm.cause.node_labels) == ("X", "Y", "Z")
+    assert tuple(warm.unit_labels) == ("X", "Y", "Z")
+    assert warm.cause is None or tuple(warm.cause.unit_labels) == ("X", "Y", "Z")
 
 
 def test_ces_hit_carries_the_requesters_labels(tmp_path, monkeypatch):
@@ -147,12 +147,12 @@ def test_ces_hit_carries_the_requesters_labels(tmp_path, monkeypatch):
         examples.basic_system().ces()
         sub = examples.basic_substrate()
         twin_sub = Substrate.from_factored(
-            sub.factored_tpm, cm=sub.cm, node_labels=("X", "Y", "Z")
+            sub.factored_tpm, cm=sub.cm, unit_labels=("X", "Y", "Z")
         )
         warm = System(twin_sub, examples.basic_state()).ces()
     assert disk._RESULT_DISK_CACHE.hits >= 1
     d = next(iter(warm.distinctions))
-    assert tuple(d.cause.node_labels) == ("X", "Y", "Z")
+    assert tuple(d.cause.unit_labels) == ("X", "Y", "Z")
 
 
 def test_iit3_sia_hit_carries_the_requesters_labels(tmp_path, monkeypatch):
@@ -165,12 +165,12 @@ def test_iit3_sia_hit_carries_the_requesters_labels(tmp_path, monkeypatch):
         cold = examples.basic_system().sia()
         sub = examples.basic_substrate()
         twin_sub = Substrate.from_factored(
-            sub.factored_tpm, cm=sub.cm, node_labels=("X", "Y", "Z")
+            sub.factored_tpm, cm=sub.cm, unit_labels=("X", "Y", "Z")
         )
         warm = System(twin_sub, examples.basic_state()).sia()
     assert disk._RESULT_DISK_CACHE.hits >= 1
     assert warm.phi == cold.phi
-    assert tuple(warm.node_labels) == ("X", "Y", "Z")
+    assert tuple(warm.unit_labels) == ("X", "Y", "Z")
 
 
 def test_serialization_failure_does_not_destroy_result(monkeypatch, tmp_path):
@@ -192,7 +192,7 @@ def test_serialization_failure_does_not_destroy_result(monkeypatch, tmp_path):
     monkeypatch.setattr(disk.serialize, "dumps", _unserializable)
 
     class _System:
-        node_labels = None
+        unit_labels = None
 
     result = disk.maybe_disk_cached(_System(), "sia", {}, lambda: "computed")
     assert result == "computed"
@@ -265,8 +265,8 @@ def test_custom_scheme_replacement_cannot_hit_stale_data(tmp_path, monkeypatch, 
     registry = partition.system_partition_types.store
     monkeypatch.setitem(registry, "W2A", partition.directed_set_partitions)
 
-    def custom(nodes, node_labels=None):
-        yield list(partition.directed_set_partitions(nodes, node_labels=node_labels))[-1]
+    def custom(nodes, unit_labels=None):
+        yield list(partition.directed_set_partitions(nodes, unit_labels=unit_labels))[-1]
 
     with (
         IIT_4_CONFIG,

@@ -161,7 +161,7 @@ def test_transition_system_apply_partition_returns_new_instance():
         effect_indices=(0,),
         direction=Direction.CAUSE,
     )
-    new_cut = DirectedBipartition(Direction.CAUSE, (0, 1), (2,), substrate.node_labels)
+    new_cut = DirectedBipartition(Direction.CAUSE, (0, 1), (2,), substrate.unit_labels)
     ts2 = ts.apply_partition(new_cut)
     assert ts2 is not ts
     assert ts2.partition == new_cut
@@ -271,12 +271,12 @@ def test_cause_repertoire_clamps_background_at_before_state():
     )
     repertoire = transition.cause_repertoire(effect_indices, cause_indices)
 
-    node_indices = tuple(sorted(set(cause_indices) | set(effect_indices)))
+    unit_indices = tuple(sorted(set(cause_indices) | set(effect_indices)))
     external = tuple(sorted(set(range(n)) - set(cause_indices)))
     before_clamped = System(
         substrate=substrate,
         state=after_state,
-        subset=node_indices,
+        subset=unit_indices,
         external_indices=external,
         background_conditioning="CONDITION_CURRENT_STATE",
         background_state=before_state,
@@ -284,7 +284,7 @@ def test_cause_repertoire_clamps_background_at_before_state():
     after_clamped = System(
         substrate=substrate,
         state=after_state,
-        subset=node_indices,
+        subset=unit_indices,
         external_indices=external,
         background_conditioning="CONDITION_CURRENT_STATE",
     ).repertoire(Direction.CAUSE, effect_indices, cause_indices)
@@ -378,7 +378,7 @@ def test_potential_purviews(background_3_node):
 def test_transition_initialization(transition):
     assert transition.effect_system.state == (0, 1, 1)
     assert transition.cause_system.state == (1, 0, 0)
-    assert tuple(n.state for n in transition.cause_system.nodes) == (1, 0, 0)
+    assert tuple(u.state for u in transition.cause_system.units) == (1, 0, 0)
 
 
 def test_purview_state(transition):
@@ -479,8 +479,8 @@ def ac_sia(**kwargs):
             before_state=transition.before_state,
             after_state=transition.after_state,
             size=len(transition),
-            node_indices=transition.node_indices,
-            node_labels=transition.substrate.node_labels,
+            unit_indices=transition.unit_indices,
+            unit_labels=transition.substrate.unit_labels,
             partition=transition.partition,
         )
     defaults.update(kwargs)
@@ -661,8 +661,8 @@ def test_state_probability_strict_system():
         substrate = Substrate(tpm, cm)
     with config.override(validate_system_states=False):
         t = actual.Transition(substrate, (1, 1, 1, 1), (1, 1, 1, 1), (2,), (3,))
-    # system.node_indices is (2, 3), strictly inside substrate.node_indices
-    assert t.cause_system.node_indices == (2, 3)
+    # system.unit_indices is (2, 3), strictly inside substrate.unit_indices
+    assert t.cause_system.unit_indices == (2, 3)
     assert t.cause_system.substrate.size == 4
 
     # Both the unconstrained and constrained cause repertoires are
@@ -786,7 +786,7 @@ def test_null_ac_sia(transition):
     assert sia.before_state == transition.before_state
     assert sia.after_state == transition.after_state
     assert sia.size == len(transition)
-    assert sia.node_indices == transition.node_indices
+    assert sia.unit_indices == transition.unit_indices
     assert sia.direction == Direction.CAUSE
     assert sia.account == models.Account(())
     assert sia.partitioned_account == models.Account(())
@@ -1107,7 +1107,7 @@ class TestActualCausationIIT30:
         previous_state = (1, 0, 0)
         current_state = (0, 0, 1)
         next_state = (1, 1, 0)
-        system = System(standard, current_state, subset=standard.node_indices)
+        system = System(standard, current_state, subset=standard.unit_indices)
 
         ces = actual.true_ces(system, previous_state, next_state)
 
@@ -1167,7 +1167,7 @@ def or_and_substrate():
         ]
     )
     cm = np.array([[1, 1], [1, 1]])
-    return Substrate(tpm, cm, node_labels=("OR", "AND"))
+    return Substrate(tpm, cm, unit_labels=("OR", "AND"))
 
 
 def test_paper_fig5_first_order_or_alpha(or_and_substrate):
@@ -1216,7 +1216,7 @@ def conjunction_substrate():
         ]
     )
     cm = np.array([[0, 0, 1], [0, 0, 1], [0, 0, 0]])
-    return Substrate(tpm, cm, node_labels=("A", "B", "D"))
+    return Substrate(tpm, cm, unit_labels=("A", "B", "D"))
 
 
 def test_paper_fig7b_conjunction_alpha(conjunction_substrate):
@@ -1252,7 +1252,7 @@ def biconditional_substrate():
         ]
     )
     cm = np.array([[0, 0, 1], [0, 0, 1], [0, 0, 0]])
-    return Substrate(tpm, cm, node_labels=("A", "B", "E"))
+    return Substrate(tpm, cm, unit_labels=("A", "B", "E"))
 
 
 def test_paper_fig7c_biconditional_alpha(biconditional_substrate):
@@ -1279,11 +1279,11 @@ def majority_substrate():
 
     M fires when sum(A_{t-1}, B_{t-1}, C_{t-1}, D_{t-1}) >= 3.
     """
-    n_nodes = 5
-    n_states = 2**n_nodes
-    tpm = np.zeros((n_states, n_nodes))
+    n_units = 5
+    n_states = 2**n_units
+    tpm = np.zeros((n_states, n_units))
     for idx in range(n_states):
-        bits = [(idx >> i) & 1 for i in range(n_nodes)]
+        bits = [(idx >> i) & 1 for i in range(n_units)]
         a, b, c, d, _m = bits
         tpm[idx, 0:4] = 0.5
         tpm[idx, 4] = 1.0 if (a + b + c + d) >= 3 else 0.0
@@ -1296,7 +1296,7 @@ def majority_substrate():
             [0, 0, 0, 0, 0],
         ]
     )
-    return Substrate(tpm, cm, node_labels=("A", "B", "C", "D", "M"))
+    return Substrate(tpm, cm, unit_labels=("A", "B", "C", "D", "M"))
 
 
 def test_paper_fig8a_majority_alpha(majority_substrate):
@@ -1371,7 +1371,7 @@ def probabilistic_substrate():
         ]
     )
     cm = np.array([[0, 1], [0, 0]])
-    return Substrate(tpm, cm, node_labels=("A", "N"))
+    return Substrate(tpm, cm, unit_labels=("A", "N"))
 
 
 def test_paper_fig12_probabilistic_alpha(probabilistic_substrate):
@@ -1615,8 +1615,8 @@ def test_ac_partition_tie_backstop_resolves_duplicate_cuts():
 
     name = "JOINT_PARTITION_ALL_DUPLICATED_FOR_TEST"
 
-    def duplicated(mechanism, purview, node_labels=None):
-        parts = list(all_joint_partitions(mechanism, purview, node_labels))
+    def duplicated(mechanism, purview, unit_labels=None):
+        parts = list(all_joint_partitions(mechanism, purview, unit_labels))
         return [*parts, parts[0]]  # re-yield one cut verbatim
 
     # Register temporarily; registry-content tests assert the exact
@@ -1695,7 +1695,7 @@ def test_bidirectional_account_accepts_labeled_restrictions(
 
 
 def test_account_restrictions_are_applied_to_available_directional_mechanisms():
-    substrate = Substrate([[0, 0], [0, 1], [1, 0], [1, 1]], node_labels=("A", "B"))
+    substrate = Substrate([[0, 0], [0, 1], [1, 0], [1, 1]], unit_labels=("A", "B"))
     transition = actual.Transition(substrate, (1, 0), (0, 1), ("A",), ("B",))
     account = actual.account(transition, mechanisms=["A"])
     assert [(link.direction, link.mechanism, link.purview) for link in account] == [
@@ -1765,7 +1765,7 @@ def test_signed_partition_minimum_checks_partitions_after_zero(
     transition = actual.Transition(or_and_substrate, (1, 0), (1, 0), (0, 1), (0, 1))
     mechanism, purview = (0, 1), (0,)
     partitions = list(
-        _ac_mechanism_partitions(mechanism, purview, transition.node_labels)
+        _ac_mechanism_partitions(mechanism, purview, transition.unit_labels)
     )
     probabilities = iter([0.5, 1.0, 1.0, 0.25])
     partitioned = {id(part): next(probabilities) for part in partitions}
@@ -1848,7 +1848,7 @@ def test_ac_2019_indeterminate_cause_reporting(inputs, iit_config):
     """In the OR transition, either input suffices and α counts only once."""
     a, b, _ = np.indices((2, 2, 2))
     substrate = Substrate(
-        np.stack([a, b, a | b], axis=-1).astype(float), node_labels=(*inputs, "C")
+        np.stack([a, b, a | b], axis=-1).astype(float), unit_labels=(*inputs, "C")
     )
     # Hold numerical precision fixed across the two IIT presets.
     with (
@@ -1893,7 +1893,7 @@ def _or_gate_indeterminate_cause():
     """
     a, b, _ = np.indices((2, 2, 2))
     substrate = Substrate(
-        np.stack([a, b, a | b], axis=-1).astype(float), node_labels=("A", "B", "C")
+        np.stack([a, b, a | b], axis=-1).astype(float), unit_labels=("A", "B", "C")
     )
     with (
         IIT_4_CONFIG,
@@ -1919,7 +1919,7 @@ def test_indeterminate_link_explain_keeps_other_ria_findings():
         partition=ria.partition,
         probability=ria.probability,
         partitioned_probability=ria.partitioned_probability,
-        node_labels=ria.node_labels,
+        unit_labels=ria.unit_labels,
         reasons=[models.NullResultReason.NO_PURVIEWS],
     )
     link = models.CausalLink(

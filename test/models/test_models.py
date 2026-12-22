@@ -8,7 +8,7 @@ from pyphi import System
 from pyphi import config
 from pyphi import exceptions
 from pyphi import models  # used by other tests in this module
-from pyphi.labels import NodeLabels
+from pyphi.labels import UnitLabels
 from pyphi.models import DirectedBipartition
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import concise_partition
@@ -27,7 +27,7 @@ def ria(
     partition=None,
     repertoire=None,
     partitioned_repertoire=None,
-    node_labels=None,
+    unit_labels=None,
 ):
     """Build a ``RepertoireIrreducibilityAnalysis``."""
     return models.RepertoireIrreducibilityAnalysis(
@@ -38,7 +38,7 @@ def ria(
         partition=partition,
         repertoire=repertoire,
         partitioned_repertoire=partitioned_repertoire,
-        node_labels=node_labels,
+        unit_labels=unit_labels,
     )
 
 
@@ -61,8 +61,8 @@ def concept(
     mechanism=(0, 1), cause_purview=(1,), effect_purview=(1,), phi=1.0, system=None
 ):
     """Build a ``Distinction``."""
-    # Extract node_labels from system if available
-    node_labels = system.node_labels if system is not None else None
+    # Extract unit_labels from system if available
+    unit_labels = system.unit_labels if system is not None else None
     return models.Distinction(
         mechanism=mechanism,
         cause=mic(
@@ -70,14 +70,14 @@ def concept(
             purview=cause_purview,
             phi=phi,
             direction=Direction.CAUSE,
-            node_labels=node_labels,
+            unit_labels=unit_labels,
         ),
         effect=mie(
             mechanism=mechanism,
             purview=effect_purview,
             phi=phi,
             direction=Direction.EFFECT,
-            node_labels=node_labels,
+            unit_labels=unit_labels,
         ),
     )
 
@@ -89,8 +89,8 @@ def sia(partitioned_distinctions=(), system=None, partitioned_system=None, phi=1
     return models.IIT3SystemIrreducibilityAnalysis(
         partitioned_distinctions=partitioned_distinctions,
         partition=partitioned_system.partition if partitioned_system else None,
-        node_indices=system.node_indices if system else None,
-        node_labels=system.substrate.node_labels if system else None,
+        unit_indices=system.unit_indices if system else None,
+        unit_labels=system.substrate.unit_labels if system else None,
         current_state=system.state if system else None,
         phi=phi,
     )
@@ -426,7 +426,7 @@ def test_apply_cut():
         [1, 0, 1, 0],
     ])
     # fmt: on
-    cut = DirectedBipartition(Direction.EFFECT, from_nodes=(0, 3), to_nodes=(1, 2))
+    cut = DirectedBipartition(Direction.EFFECT, from_units=(0, 3), to_units=(1, 2))
     # fmt: off
     cut_cm = np.array([
         [1, 0, 0, 0],
@@ -462,14 +462,14 @@ def test_null_cut_equality():
     assert hash(cut) == hash(other)
 
 
-def test_cuts_can_have_node_labels(node_labels):
-    models.NullCut((0, 1), node_labels=node_labels)
-    DirectedBipartition(Direction.EFFECT, (0,), (1,), node_labels=node_labels)
+def test_cuts_can_have_node_labels(unit_labels):
+    models.NullCut((0, 1), unit_labels=unit_labels)
+    DirectedBipartition(Direction.EFFECT, (0,), (1,), unit_labels=unit_labels)
 
     k_partition = models.JointPartition(
-        models.Part((0, 1), (0,)), models.Part((), (1,)), node_labels=node_labels
+        models.Part((0, 1), (0,)), models.Part((), (1,)), unit_labels=unit_labels
     )
-    models.DirectedJointPartition(Direction.CAUSE, k_partition, node_labels=node_labels)
+    models.DirectedJointPartition(Direction.CAUSE, k_partition, unit_labels=unit_labels)
 
 
 # Test ria
@@ -562,7 +562,7 @@ def test_relevant_connections(s, subsys_n1n2):
 def test_damaged(s):
     # Build cut system from s
     cut = DirectedBipartition(Direction.EFFECT, (0,), (1, 2))
-    cut_s = System(s.substrate, s.state, subset=s.node_indices, partition=cut)
+    cut_s = System(s.substrate, s.state, subset=s.unit_indices, partition=cut)
 
     # Cut splits mechanism:
     m1 = mice(mechanism=(0, 1), purview=(1, 2), direction=Direction.EFFECT)
@@ -764,14 +764,14 @@ def test_sia_repr_str(s):
 
 
 @pytest.fixture
-def node_labels():
-    return NodeLabels("ABCDE", tuple(range(5)))
+def unit_labels():
+    return UnitLabels("ABCDE", tuple(range(5)))
 
 
 @pytest.fixture
-def bipartition(node_labels):
+def bipartition(unit_labels):
     return models.JointBipartition(
-        models.Part((0,), (0, 4)), models.Part((), (1,)), node_labels=node_labels
+        models.Part((0,), (0, 4)), models.Part((), (1,)), unit_labels=unit_labels
     )
 
 
@@ -785,12 +785,12 @@ def test_bipartition_str(bipartition):
 
 
 @pytest.fixture
-def tripartition(node_labels):
+def tripartition(unit_labels):
     return models.JointTripartition(
         models.Part((0,), (0, 4)),
         models.Part((), (1,)),
         models.Part((2,), (2,)),
-        node_labels=node_labels,
+        unit_labels=unit_labels,
     )
 
 
@@ -803,13 +803,13 @@ def test_tripartion_str(tripartition):
     assert concise_partition(tripartition) == "A/A,E × ∅/B × C/C"
 
 
-def k_partition(node_labels=None):
+def k_partition(unit_labels=None):
     return models.JointPartition(
         models.Part((0,), (0, 4)),
         models.Part((), (1,)),
         models.Part((6,), (5,)),
         models.Part((2,), (2,)),
-        node_labels=node_labels,
+        unit_labels=unit_labels,
     )
 
 
@@ -822,9 +822,9 @@ def test_partition_normalize():
     )
 
 
-def test_partition_normalize_preserves_labels(node_labels):
-    k = k_partition(node_labels=node_labels)
-    assert k.normalize().node_labels == k.node_labels
+def test_partition_normalize_preserves_labels(unit_labels):
+    k = k_partition(unit_labels=unit_labels)
+    assert k.normalize().unit_labels == k.unit_labels
 
 
 def test_partition_eq_hash():
@@ -958,16 +958,16 @@ def test_sia_3_eq_within_tolerance():
         phi=1.0,
         partitioned_distinctions=None,
         partition=None,
-        node_indices=(0,),
-        node_labels=None,
+        unit_indices=(0,),
+        unit_labels=None,
         current_state=(0,),
     )
     b = IIT3SystemIrreducibilityAnalysis(
         phi=1.0 + 1e-15,
         partitioned_distinctions=None,
         partition=None,
-        node_indices=(0,),
-        node_labels=None,
+        unit_indices=(0,),
+        unit_labels=None,
         current_state=(0,),
     )
     assert a == b
@@ -981,16 +981,16 @@ def test_sia_3_eq_outside_tolerance():
         phi=1.0,
         partitioned_distinctions=None,
         partition=None,
-        node_indices=(0,),
-        node_labels=None,
+        unit_indices=(0,),
+        unit_labels=None,
         current_state=(0,),
     )
     b = IIT3SystemIrreducibilityAnalysis(
         phi=1.001,
         partitioned_distinctions=None,
         partition=None,
-        node_indices=(0,),
-        node_labels=None,
+        unit_indices=(0,),
+        unit_labels=None,
         current_state=(0,),
     )
     assert a != b
@@ -1004,16 +1004,16 @@ def test_sia_3_hash_consistent_with_eq_under_tolerance():
         phi=1.0,
         partitioned_distinctions=None,
         partition=None,
-        node_indices=(0,),
-        node_labels=None,
+        unit_indices=(0,),
+        unit_labels=None,
         current_state=(0,),
     )
     b = IIT3SystemIrreducibilityAnalysis(
         phi=1.0 + 1e-15,
         partitioned_distinctions=None,
         partition=None,
-        node_indices=(0,),
-        node_labels=None,
+        unit_indices=(0,),
+        unit_labels=None,
         current_state=(0,),
     )
     assert a == b
@@ -1026,9 +1026,9 @@ def test_sia_4_eq_within_tolerance():
     from pyphi.models.partitions import NullCut
 
     partition = NullCut((0,), None)
-    a = SystemIrreducibilityAnalysis(phi=1.0, partition=partition, node_indices=(0,))
+    a = SystemIrreducibilityAnalysis(phi=1.0, partition=partition, unit_indices=(0,))
     b = SystemIrreducibilityAnalysis(
-        phi=1.0 + 1e-15, partition=partition, node_indices=(0,)
+        phi=1.0 + 1e-15, partition=partition, unit_indices=(0,)
     )
     assert a == b
 
@@ -1039,8 +1039,8 @@ def test_sia_4_eq_outside_tolerance():
     from pyphi.models.partitions import NullCut
 
     partition = NullCut((0,), None)
-    a = SystemIrreducibilityAnalysis(phi=1.0, partition=partition, node_indices=(0,))
-    b = SystemIrreducibilityAnalysis(phi=1.001, partition=partition, node_indices=(0,))
+    a = SystemIrreducibilityAnalysis(phi=1.0, partition=partition, unit_indices=(0,))
+    b = SystemIrreducibilityAnalysis(phi=1.001, partition=partition, unit_indices=(0,))
     assert a != b
 
 
@@ -1050,9 +1050,9 @@ def test_sia_4_hash_consistent_with_eq_under_tolerance():
     from pyphi.models.partitions import NullCut
 
     partition = NullCut((0,), None)
-    a = SystemIrreducibilityAnalysis(phi=1.0, partition=partition, node_indices=(0,))
+    a = SystemIrreducibilityAnalysis(phi=1.0, partition=partition, unit_indices=(0,))
     b = SystemIrreducibilityAnalysis(
-        phi=1.0 + 1e-15, partition=partition, node_indices=(0,)
+        phi=1.0 + 1e-15, partition=partition, unit_indices=(0,)
     )
     assert a == b
     assert hash(a) == hash(b)
@@ -1465,7 +1465,7 @@ def test_iit3_sia_hash_stable_across_distinctions_backfill():
     sia = models.IIT3SystemIrreducibilityAnalysis(
         phi=0.5,
         partition=DirectedBipartition(Direction.CAUSE, (0,), (1,)),
-        node_indices=(0, 1),
+        unit_indices=(0, 1),
         current_state=(1, 0),
     )
     before = hash(sia)
@@ -1522,10 +1522,10 @@ def test_numpy_aware_eq_bytes_nan_and_containers():
 
 
 def test_state_specification_to_pandas_uses_node_labels():
-    from pyphi.labels import NodeLabels
+    from pyphi.labels import UnitLabels
     from pyphi.models.state_specification import StateSpecification
 
-    labels = NodeLabels(("A", "B"), (0, 1))
+    labels = UnitLabels(("A", "B"), (0, 1))
     rep = np.full((2, 2), 0.25)
     spec = StateSpecification(
         direction=Direction.CAUSE,
@@ -1534,7 +1534,7 @@ def test_state_specification_to_pandas_uses_node_labels():
         intrinsic_specification=0.5,
         repertoire=rep,
         unconstrained_repertoire=rep,
-        _node_labels=labels,
+        _unit_labels=labels,
     )
     df = spec.to_pandas()
     assert set(df["purview"]) == {("A", "B")}

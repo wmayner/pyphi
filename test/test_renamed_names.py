@@ -98,7 +98,7 @@ def test_reachable_systems_takes_state_then_subset():
 
     substrate = examples.basic_substrate()
     systems = list(reachable_systems(substrate, (1, 0, 0), subset=(0, 1)))
-    assert {s.node_indices for s in systems} <= {(0, 1), (0,), (1,)}
+    assert {s.unit_indices for s in systems} <= {(0, 1), (0,), (1,)}
     assert all(s.state == (1, 0, 0) for s in systems)
     with pytest.raises(TypeError):
         list(reachable_systems(substrate, (0, 1), (1, 0, 0)))
@@ -115,7 +115,7 @@ def test_matching_index_arguments_are_keyword_only():
     with pytest.raises(TypeError):
         build_triggered_tpm(substrate, (0,), (1,), tau=1, tau_clamp=1)
     with pytest.raises(TypeError):
-        TriggeredTPM(np.ones((2, 2)), (0,), (1,), substrate.node_labels)
+        TriggeredTPM(np.ones((2, 2)), (0,), (1,), substrate.unit_labels)
 
 
 def test_full_analysis_estimate_reports_none_like_its_argument():

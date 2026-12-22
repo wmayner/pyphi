@@ -155,7 +155,7 @@ class TestCapMonotonicityAcrossVersions:
 class TestReducibilityDivergence:
     """IIT 3.0 and IIT 4.0 do NOT agree on reducibility — pinned witness."""
 
-    # 2-node substrate (state-by-node TPM, fully connected) at state (0, 0)
+    # 2-node substrate (state-by-unit TPM, fully connected) at state (0, 0)
     # where IIT 3.0 finds phi > 0 but IIT 4.0 (2023) finds phi = 0. Found by
     # the 2026-06-13 cross-formalism audit; locked here so the divergence is
     # documented rather than silently assumed away.
@@ -196,7 +196,7 @@ def _check_ac_iit_sign_agreement(
     forward = transition.repertoire(direction, mechanism, purview)
 
     checked = 0
-    for partition in mechanism_partitions(mechanism, purview, transition.node_labels):
+    for partition in mechanism_partitions(mechanism, purview, transition.unit_labels):
         q = float(transition.partitioned_probability(direction, partition))
         # PMI is undefined when either probability is zero; AC short-circuits
         # these to a reducible (alpha=0) verdict, so they carry no sign.

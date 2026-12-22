@@ -49,7 +49,7 @@ from .fixture import GoldenFixture
 def _nor_nand_substrate() -> Substrate:
     # Little-endian rows 00, 10, 01, 11. Both middle rows produce (0, 1).
     return Substrate(
-        np.array([[1, 1], [0, 1], [0, 1], [0, 0]]), node_labels=("NOR", "NAND")
+        np.array([[1, 1], [0, 1], [0, 1], [0, 0]]), unit_labels=("NOR", "NAND")
     )
 
 
@@ -124,7 +124,7 @@ def _logistic_3node_k8() -> Substrate:
     """3-node fully-connected logistic substrate with weights 0.3 and k=8.
 
     Constructed deterministically (not from any external example). The
-    state-by-node TPM is built by applying a sigmoid with steepness k=8
+    state-by-unit TPM is built by applying a sigmoid with steepness k=8
     to weighted inputs in {-1, +1}. At k=8 with the given weights, the
     substrate is "barely stochastic" — most transitions are near-deterministic
     but with enough remaining uncertainty that i_diff ends up in the regime
@@ -247,7 +247,7 @@ def _make_fixtures() -> list[GoldenFixture]:
             config_overrides=IIT_4_2023_CONFIG,
             substrate_factory=examples.basic_substrate,
             state=(1, 0, 0),
-            node_indices=(1, 2),
+            unit_indices=(1, 2),
         )
     )
 
@@ -287,7 +287,7 @@ def _make_fixtures() -> list[GoldenFixture]:
             config_overrides=IIT_3_CONFIG,
             substrate_factory=examples.basic_substrate,
             state=(1, 0, 0),
-            node_indices=(1, 2),
+            unit_indices=(1, 2),
             skip_layers=SKIP_FOR_IIT_3,
         )
     )
@@ -343,7 +343,7 @@ def _make_fixtures() -> list[GoldenFixture]:
             config_overrides=IIT_3_CONFIG,
             substrate_factory=noisy_or_background_substrate,
             state=(1, 0, 0),
-            node_indices=(0, 1),
+            unit_indices=(0, 1),
             skip_layers=SKIP_FOR_IIT_3,
         )
     )
@@ -366,7 +366,7 @@ def _make_fixtures() -> list[GoldenFixture]:
             },
             substrate_factory=noisy_or_background_substrate,
             state=(1, 0, 0),
-            node_indices=(0, 1),
+            unit_indices=(0, 1),
             skip_layers=SKIP_FOR_IIT_3,
         )
     )

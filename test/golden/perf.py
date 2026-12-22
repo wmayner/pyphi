@@ -123,7 +123,7 @@ def count_calls(
 
 def build_system(fixture) -> System:
     substrate = fixture.build_substrate()
-    nodes = fixture.node_indices or substrate.node_indices
+    nodes = fixture.unit_indices or substrate.unit_indices
     return System(substrate, fixture.state, subset=nodes)
 
 

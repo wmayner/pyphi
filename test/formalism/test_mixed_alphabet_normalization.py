@@ -161,7 +161,7 @@ def test_binary_system_takes_the_connection_count_path(build) -> None:
 def test_binary_mechanism_normalized_phi_divides_by_the_connection_count(build) -> None:
     with IIT_4_CONFIG:
         system = build()
-        units = system.node_indices
+        units = system.unit_indices
         for direction in Direction.both():
             for mechanism in nonempty_subsets(units):
                 for purview in nonempty_subsets(units):

@@ -108,7 +108,7 @@ def test_lex_key_equivalent_partitions_compare_equal():
     """
     bp = DirectedBipartition(Direction.EFFECT, (1,), (2,))
     matrix = bp.cut_matrix(3)
-    ec = EdgeCut(node_indices=(0, 1, 2), cut_matrix=matrix)
+    ec = EdgeCut(unit_indices=(0, 1, 2), cut_matrix=matrix)
     assert bp.lex_key() == ec.lex_key()
 
 
@@ -122,7 +122,7 @@ def test_lex_key_complete_edge_cut_is_all_ones():
     """TotalCut severs every connection — key is an all-ones matrix."""
     from pyphi.models.partitions import TotalCut
 
-    cec = TotalCut(node_indices=(0, 1, 2))
+    cec = TotalCut(unit_indices=(0, 1, 2))
     expected = np.ones((3, 3), dtype=np.uint8).tobytes()
     assert cec.lex_key() == expected
 
@@ -132,12 +132,12 @@ def test_lex_key_directed_set_partition_matches_induced_cut():
     from pyphi.models.partitions import DirectedSetPartition
 
     # Build a 3-node partition with parts [[0], [1, 2]]; sever 0→1 and 0→2.
-    node_indices = (0, 1, 2)
+    unit_indices = (0, 1, 2)
     cut_mat = np.zeros((3, 3), dtype=int)
     cut_mat[0, 1] = 1
     cut_mat[0, 2] = 1
     sp = DirectedSetPartition(
-        node_indices=node_indices,
+        unit_indices=unit_indices,
         cut_matrix=cut_mat,
         set_partition=[[0], [1, 2]],
     )
@@ -268,13 +268,13 @@ def test_sias_without_signed_normalized_phi_break_clamped_ties_by_partition():
 class DummyIIT3Sia:
     """Minimal IIT 3.0-SIA-shaped object for resolve_iit3_complex_tie tests."""
 
-    def __init__(self, node_indices):
-        self.node_indices = node_indices
+    def __init__(self, unit_indices):
+        self.unit_indices = unit_indices
 
 
 def test_resolve_iit3_complex_tie_single_candidate_resolves():
     """A single SIA candidate resolves trivially."""
-    sia = DummyIIT3Sia(node_indices=(0, 1, 2))
+    sia = DummyIIT3Sia(unit_indices=(0, 1, 2))
     ctx = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
     outcome = resolve_ties.resolve_iit3_complex_tie([sia], context=ctx)
     assert outcome.outcome == "RESOLVED"
@@ -290,8 +290,8 @@ def test_resolve_iit3_complex_tie_multi_candidate_returns_unresolved():
     display but signals indeterminacy so the caller treats the
     clique as failing the exclusion postulate.
     """
-    sia_lo = DummyIIT3Sia(node_indices=(0, 2))
-    sia_hi = DummyIIT3Sia(node_indices=(1, 2))
+    sia_lo = DummyIIT3Sia(unit_indices=(0, 2))
+    sia_hi = DummyIIT3Sia(unit_indices=(1, 2))
     ctx = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
     outcome = resolve_ties.resolve_iit3_complex_tie([sia_hi, sia_lo], context=ctx)
     assert outcome.outcome == "UNRESOLVED_WITHIN_BUDGET"
@@ -308,10 +308,10 @@ def test_resolve_iit3_complex_tie_empty_raises():
 
 
 def test_resolve_iit3_complex_tie_representative_lex_canonical():
-    """Representative is computed via tuple(sorted(node_indices))."""
+    """Representative is computed via tuple(sorted(unit_indices))."""
     # (1, 0) sorts to (0, 1); (0, 2) is already sorted. (0, 1) < (0, 2).
-    sia_a = DummyIIT3Sia(node_indices=(1, 0))
-    sia_b = DummyIIT3Sia(node_indices=(0, 2))
+    sia_a = DummyIIT3Sia(unit_indices=(1, 0))
+    sia_b = DummyIIT3Sia(unit_indices=(0, 2))
     ctx = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
     outcome = resolve_ties.resolve_iit3_complex_tie([sia_b, sia_a], context=ctx)
     assert outcome.resolved is sia_a
@@ -319,8 +319,8 @@ def test_resolve_iit3_complex_tie_representative_lex_canonical():
 
 def test_resolve_iit3_complex_tie_on_unresolved_fail_raises_not_a_complex():
     """on_unresolved='fail' raises NotAComplex carrying the tied set."""
-    sia_a = DummyIIT3Sia(node_indices=(0, 2))
-    sia_b = DummyIIT3Sia(node_indices=(1, 2))
+    sia_a = DummyIIT3Sia(unit_indices=(0, 2))
+    sia_b = DummyIIT3Sia(unit_indices=(1, 2))
     ctx = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
     with pytest.raises(resolve_ties.NotAComplex) as exc_info:
         resolve_ties.resolve_iit3_complex_tie(
@@ -332,8 +332,8 @@ def test_resolve_iit3_complex_tie_on_unresolved_fail_raises_not_a_complex():
 
 def test_resolve_iit3_complex_tie_on_unresolved_warn_emits_warning():
     """on_unresolved='warn' returns UNRESOLVED_WITHIN_BUDGET and emits a UserWarning."""
-    sia_a = DummyIIT3Sia(node_indices=(0, 2))
-    sia_b = DummyIIT3Sia(node_indices=(1, 2))
+    sia_a = DummyIIT3Sia(unit_indices=(0, 2))
+    sia_b = DummyIIT3Sia(unit_indices=(1, 2))
     ctx = resolve_ties.ResolutionContext(max_escalation_level="Determinism")
     with pytest.warns(UserWarning, match="cross-subsystem complex tie"):
         outcome = resolve_ties.resolve_iit3_complex_tie(
@@ -363,7 +363,7 @@ def test_iit3_sia_map_reduce_consults_sia_tie_resolution():
     bad = {**presets.iit3}
     bad["iit"] = replace(bad["iit"], sia_tie_resolution=["DEFINITELY_NOT_A_STRATEGY"])
     with config.override(validate_config=False), config.override(**bad):
-        sys = System(substrate, state, subset=substrate.node_indices)
+        sys = System(substrate, state, subset=substrate.unit_indices)
         with pytest.raises(ConfigurationError, match="sia_tie_resolution"):
             sys.sia()
 
@@ -414,7 +414,7 @@ def test_iit3_find_mip_consults_mip_tie_resolution():
             sys = System(
                 substrate := examples.basic_substrate(),
                 (1, 0, 0),
-                subset=substrate.node_indices,
+                subset=substrate.unit_indices,
             )
             with pytest.raises(ProbeConsulted):
                 sys.find_mip(Direction.CAUSE, (0,), (1, 2))

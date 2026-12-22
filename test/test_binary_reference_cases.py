@@ -70,7 +70,7 @@ def test_identity_grain_matches_micro_with_small_off_probabilities(exp, preset):
         )
         for records in (micro, list(result)):
             assert len(records) == 1
-            assert records[0].node_indices == (0, 1)
+            assert records[0].unit_indices == (0, 1)
             assert float(records[0].phi) == pytest.approx(expected, abs=1e-13)
 
 
@@ -295,11 +295,11 @@ def test_marginalized_background_reachability_positive_control():
     state = (1, 1, 0)
 
     with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
-        candidates = [s.node_indices for s in possible_complexes(sub, state)]
+        candidates = [s.unit_indices for s in possible_complexes(sub, state)]
         assert (0, 1) in candidates
         found = list(sub.complexes(state))
         assert len(found) == 1
-        assert found[0].node_indices == (0, 1)
+        assert found[0].unit_indices == (0, 1)
         assert float(found[0].phi) == pytest.approx(-math.log2(7 / 8), abs=1e-13)
 
     with config.override(
@@ -310,7 +310,7 @@ def test_marginalized_background_reachability_positive_control():
     ):
         with pytest.raises(exceptions.StateUnreachableForwardsError):
             System(sub, state, subset=(0, 1))
-        conditioned_candidates = [s.node_indices for s in possible_complexes(sub, state)]
+        conditioned_candidates = [s.unit_indices for s in possible_complexes(sub, state)]
         assert (0, 1) not in conditioned_candidates
 
 
@@ -457,7 +457,7 @@ def test_all_off_detector_four_units_exceeds_bound_ii():
         progress_bars=False,
     ):
         found = list(sub.complexes(state))
-        assert [c.node_indices for c in found] == [(0, 1, 2, 3)]
+        assert [c.unit_indices for c in found] == [(0, 1, 2, 3)]
         ces = sub.ces(state)
         assert float(ces.sum_phi_distinctions) == pytest.approx(25.5, abs=1e-12)
         assert float(ces.sum_phi_relations) == pytest.approx(4903.375, abs=1e-12)
@@ -712,7 +712,7 @@ def test_extreme_probability_reachability_and_marginalization(preset):
             MacroSystem(
                 substrate=sub_disjoint,
                 state=(1, 1),
-                units=(micro_unit(0), micro_unit(1)),
+                macro_units=(micro_unit(0), micro_unit(1)),
                 micro_substrate=sub_disjoint,
                 micro_history=((1, 1),),
                 macro_cause_marginal=disjoint_tpm,
@@ -812,7 +812,7 @@ def test_extreme_probability_elimination_and_delayed_normalization():
                     [f_out, g_arr, g_arr, *edges],
                     parents=[(1,), parents_pair, parents_pair, *[(1,)] * len(edges)],
                 )
-                st = (1,) * tpm_int.n_nodes
+                st = (1,) * tpm_int.n_units
                 assert validate._state_in_image(tpm_int, st)
                 cm_dense = cause_marginal(tpm_int, st, (0,))
                 tables_cmp, _ = cause_marginal_compact(tpm_int, st, (0,))

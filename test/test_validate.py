@@ -72,7 +72,7 @@ def test_validate_state_no_error_1(s):
 def test_validate_state_error(s):
     with pytest.raises(exceptions.StateUnreachableError):
         state = (0, 1, 0)
-        System(s.substrate, state, subset=s.node_indices)
+        System(s.substrate, state, subset=s.unit_indices)
 
 
 FIXED = "CONDITION_CURRENT_STATE"
@@ -175,16 +175,16 @@ def test_unreachable_substrate_state_with_reachable_subset():
 
 
 def test_validate_node_labels():
-    validate.node_labels(["A", "B"], (0, 1))
+    validate.unit_labels(["A", "B"], (0, 1))
 
     with pytest.raises(ValueError):
-        validate.node_labels(["A"], (0, 1))
+        validate.unit_labels(["A"], (0, 1))
     with pytest.raises(ValueError):
-        validate.node_labels(["A", "B"], (0,))
+        validate.unit_labels(["A", "B"], (0,))
     with pytest.raises(ValueError):
-        validate.node_labels(["A", "A"], (0, 1))
+        validate.unit_labels(["A", "A"], (0, 1))
     with pytest.raises(ValueError, match="unique"):
-        validate.node_labels(["A", "B"], (0, 0))
+        validate.unit_labels(["A", "B"], (0, 0))
 
 
 def test_validate_relata_empty():

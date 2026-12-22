@@ -47,7 +47,7 @@ def test_cap_retains_partition_and_directional_results(system_fixture, request):
     """Here both directional losses are positive, but the cap binds at zero."""
     system = request.getfixturevalue(system_fixture)
     result = system.sia()
-    assert result.node_indices == system.node_indices
+    assert result.unit_indices == system.unit_indices
     assert result.current_state == system.state
     assert result.partition is not None
     assert not isinstance(result.partition, NullCut)

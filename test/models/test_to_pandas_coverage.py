@@ -47,9 +47,9 @@ def test_complex_and_excluded_to_pandas_series():
     assert float(s["phi"]) == float(sia.phi)
     assert bool(s["is_maximal"]) is True
 
-    ec = ExcludedCandidate(node_indices=(0, 1), phi=0.0)
+    ec = ExcludedCandidate(unit_indices=(0, 1), phi=0.0)
     es = _one_row(ec.to_pandas())
-    assert tuple(es["node_indices"]) == (0, 1)
+    assert tuple(es["unit_indices"]) == (0, 1)
 
 
 def test_ces_to_pandas_dataframe_of_distinctions():
@@ -123,14 +123,14 @@ def test_factored_tpm_to_pandas_state_by_node():
     tpm = substrate.factored_tpm
     df = tpm.to_pandas()
     assert isinstance(df, pd.DataFrame)
-    assert df.shape[1] == tpm.n_nodes  # one column per unit (binary)
+    assert df.shape[1] == tpm.n_units  # one column per unit (binary)
 
 
 def test_substrate_to_pandas_delegates_to_tpm():
     substrate = examples.basic_substrate()
     df = substrate.to_pandas()
     assert isinstance(df, pd.DataFrame)
-    assert df.shape[1] == substrate.factored_tpm.n_nodes
+    assert df.shape[1] == substrate.factored_tpm.n_units
 
 
 def test_system_to_pandas_per_unit_state():
@@ -141,7 +141,7 @@ def test_system_to_pandas_per_unit_state():
     system = System(substrate, state)
     df = system.to_pandas()
     assert isinstance(df, pd.DataFrame)
-    assert len(df) == len(system.node_indices)
+    assert len(df) == len(system.unit_indices)
     assert "state" in df.columns
 
 
@@ -164,10 +164,10 @@ def test_unitstate_to_pandas_series():
     assert int(s["state"]) == 1
 
 
-def test_node_to_pandas_series():
+def test_unit_to_pandas_series():
     system = examples.basic_system()
-    s = _one_row(system.nodes[0].to_pandas())
-    assert set(s.index) >= {"node", "label", "state"}
+    s = _one_row(system.units[0].to_pandas())
+    assert set(s.index) >= {"unit", "state"}
 
 
 def test_every_displayable_has_to_pandas():

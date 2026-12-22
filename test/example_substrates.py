@@ -1,7 +1,7 @@
 import numpy as np
 
 import pyphi
-from pyphi.labels import NodeLabels
+from pyphi.labels import UnitLabels
 from pyphi.substrate import Substrate
 from pyphi.system import System
 
@@ -753,7 +753,7 @@ def and_xor_substrate():
     ])
     # fmt: on
     cm = np.ones((2, 2))
-    return Substrate(tpm, cm=cm, node_labels=NodeLabels(("AND", "XOR"), tuple(range(2))))
+    return Substrate(tpm, cm=cm, unit_labels=UnitLabels(("AND", "XOR"), tuple(range(2))))
 
 
 def xor_and_substrate():
@@ -772,7 +772,7 @@ def xor_and_substrate():
     ])
     # fmt: on
     cm = np.ones((2, 2))
-    return Substrate(tpm, cm=cm, node_labels=NodeLabels(("XOR", "AND"), tuple(range(2))))
+    return Substrate(tpm, cm=cm, unit_labels=UnitLabels(("XOR", "AND"), tuple(range(2))))
 
 
 # Substrate-exclusion cascade test substrates
@@ -817,7 +817,7 @@ def dual_and_xor_substrate():
     return Substrate(
         tpm,
         cm=cm,
-        node_labels=NodeLabels(("A1", "X1", "A2", "X2"), tuple(range(4))),
+        unit_labels=UnitLabels(("A1", "X1", "A2", "X2"), tuple(range(4))),
     )
 
 
@@ -847,7 +847,7 @@ def symmetric_triple_substrate():
             [1, 1, 0],
         ]
     )
-    return Substrate(tpm, cm=cm, node_labels=NodeLabels(("A", "B", "C"), (0, 1, 2)))
+    return Substrate(tpm, cm=cm, unit_labels=UnitLabels(("A", "B", "C"), (0, 1, 2)))
 
 
 def permuted_system(system, perm):
@@ -859,7 +859,7 @@ def permuted_system(system, perm):
     TPM array of shape ``(2,) * n + (n, 2)``).
     """
     arr = np.asarray(system.substrate.tpm.to_array())
-    n = len(system.node_indices)
+    n = len(system.unit_indices)
     arr2 = np.transpose(arr, axes=(*perm, n, n + 1))[..., list(perm), :]
     cm2 = np.asarray(system.substrate.cm)[np.ix_(perm, perm)]
     state2 = tuple(system.state[p] for p in perm)
@@ -886,5 +886,5 @@ def noisy_or_background_substrate():
     return Substrate(
         np.array(rows),
         cm=np.array([[0, 1, 0], [1, 0, 0], [1, 0, 0]]),
-        node_labels=("A", "B", "C"),
+        unit_labels=("A", "B", "C"),
     )

@@ -83,7 +83,7 @@ def test_macro_system_never_equals_plain_system():
         plain = System(
             macro.substrate,
             macro.state,
-            subset=macro.node_indices,
+            subset=macro.unit_indices,
             external_indices=macro.external_indices,
         )
         assert macro != plain
@@ -165,8 +165,8 @@ class TestDistinctionsMechanismLookup:
             ("A", "specifies no distinction"),
             ((0,), "specifies no distinction"),
             (("B", "C"), "specifies no distinction"),
-            ("Z", "unknown node labels"),
-            (("A", "Z"), "unknown node labels"),
+            ("Z", "unknown unit labels"),
+            (("A", "Z"), "unknown unit labels"),
             ((9,), "out of range"),
             (("A", "A"), "more than once"),
         ],

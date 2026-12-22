@@ -13,7 +13,7 @@ def test_substrate_stores_factored_tpm() -> None:
     joint = np.array([[[0.5, 0.5], [0.5, 0.5]], [[0.5, 0.5], [0.5, 0.5]]])
     s = Substrate(tpm=joint)
     assert isinstance(s.factored_tpm, FactoredTPM)
-    assert s.factored_tpm.n_nodes == 2
+    assert s.factored_tpm.n_units == 2
 
 
 def test_substrate_joint_tpm_method() -> None:
@@ -30,7 +30,7 @@ def test_substrate_marginals_keyword() -> None:
     f0 = np.full((2, 2, 2), 0.5)
     f1 = np.full((2, 2, 2), 0.5)
     s = Substrate(marginals=[f0, f1])
-    assert s.factored_tpm.n_nodes == 2
+    assert s.factored_tpm.n_units == 2
 
 
 def test_substrate_mutually_exclusive_tpm_marginals() -> None:
@@ -66,6 +66,6 @@ def test_wrong_shaped_joint_tpm_names_accepted_forms():
     # A 2-D array with a wrong row count gets the specific shape error.
     with pytest.raises(ValueError, match="expected 2\\*\\*2 = 4 rows"):
         Substrate(np.random.default_rng(0).random((3, 2)))
-    # A shape with no state-by-node or joint reading names the accepted forms.
+    # A shape with no state-by-unit or joint reading names the accepted forms.
     with pytest.raises(ValueError, match="accepted"):
         Substrate(np.random.default_rng(0).random((3, 2, 4)))

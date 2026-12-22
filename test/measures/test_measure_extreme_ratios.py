@@ -150,7 +150,7 @@ class TestNearUnityLog2Ratio:
             **presets.iit4_2023,
             precision=13,
             shortcircuit_sia=False,
-            single_micro_nodes_with_selfloops_have_phi=True,
+            single_micro_units_with_selfloops_have_phi=True,
         ):
             system = pyphi.System(
                 pyphi.Substrate(tpm, cm=np.ones((1, 1), dtype=int)), (1,)
@@ -168,7 +168,7 @@ class TestNearUnityLog2Ratio:
             **presets.iit4_2023,
             precision=13,
             shortcircuit_sia=False,
-            single_micro_nodes_with_selfloops_have_phi=True,
+            single_micro_units_with_selfloops_have_phi=True,
         ):
             copy_sia = pyphi.System(
                 pyphi.Substrate(copy_tpm, cm=np.ones((1, 1), dtype=int)), (0,)

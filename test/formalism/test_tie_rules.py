@@ -283,7 +283,7 @@ def _partition_orders(n: int) -> list[tuple[int, ...]]:
 def _iit3_partition_values(tpm, state):
     system = System(Substrate(np.array(tpm, dtype=float)), state)
     ces = iit3._ces(system, progress=False)
-    cuts = list(iit3.sia_partitions(system.node_indices, system.node_labels))
+    cuts = list(iit3.sia_partitions(system.unit_indices, system.unit_labels))
     values = [float(iit3.evaluate_partition(cut, system, ces).phi) for cut in cuts]
     return system, ces, cuts, values
 
@@ -337,7 +337,7 @@ def test_iit3_emd_results_are_unchanged_by_the_absolute_value_rule() -> None:
     with config.override(**presets.iit3, progress_bars=False):
         system = examples.basic_system()
         ces = iit3._ces(system, progress=False)
-        cuts = list(iit3.sia_partitions(system.node_indices, system.node_labels))
+        cuts = list(iit3.sia_partitions(system.unit_indices, system.unit_labels))
         values = [float(iit3.evaluate_partition(cut, system, ces).phi) for cut in cuts]
         assert min(values) >= 0
         assert float(system.sia().phi) == pytest.approx(min(values))

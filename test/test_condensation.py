@@ -112,8 +112,8 @@ def test_exclusion_records_key_on_footprints():
     candidates = [top, beaten, disjoint]
     outcome = exclusion_cascade(candidates)
     records = exclusion_records(outcome.accepted, candidates)
-    assert {r.node_indices for r in records[(0, 1)]} == {(1, 2)}
-    assert {r.node_indices for r in records[(2, 3)]} == {(1, 2)}
+    assert {r.unit_indices for r in records[(0, 1)]} == {(1, 2)}
+    assert {r.unit_indices for r in records[(2, 3)]} == {(1, 2)}
 
 
 def test_noise_level_big_phi_difference_ties_at_precision():
@@ -135,7 +135,7 @@ def test_exclusion_records_include_same_footprint_rivals():
     outcome = exclusion_cascade(candidates)
     assert _footprints(outcome) == [(0, 1)]
     records = exclusion_records(outcome.accepted, candidates)
-    assert [(r.node_indices, r.phi) for r in records[(0, 1)]] == [((0, 1), 1.0)]
+    assert [(r.unit_indices, r.phi) for r in records[(0, 1)]] == [((0, 1), 1.0)]
 
 
 def test_tied_chain_accepts_disjoint_end_beaten_only_by_excluded_rival():
@@ -378,7 +378,7 @@ class TestReducibleCandidates:
         outcome = exclusion_cascade([winner, rival, reducible])
         assert outcome.accepted == (winner,)
         records = exclusion_records(outcome.accepted, [winner, rival, reducible])
-        assert [r.node_indices for r in records[(0, 1)]] == [(1, 2)]
+        assert [r.unit_indices for r in records[(0, 1)]] == [(1, 2)]
 
     def test_gated_cascade_drops_reducible_candidates(self):
         # Every candidate is forced and found reducible: no complex, and
@@ -429,5 +429,5 @@ class TestOverlapCliquesAndExclusionRecords:
         r2 = _candidate({3}, 0.3)
         zero = _candidate({0, 2}, 0.0)
         records = exclusion_records([a0, a1], [a0, r0, zero, r1, a1, r2])
-        assert [r.node_indices for r in records[(0, 1)]] == [(1, 2), (0,)]
-        assert [r.node_indices for r in records[(2, 3)]] == [(1, 2), (3,)]
+        assert [r.unit_indices for r in records[(0, 1)]] == [(1, 2), (0,)]
+        assert [r.unit_indices for r in records[(2, 3)]] == [(1, 2), (3,)]

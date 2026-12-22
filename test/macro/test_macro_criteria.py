@@ -19,7 +19,7 @@ from test.macro.test_macro_tpm import MIN_TPM
 
 
 def min_substrate():
-    return Substrate(MIN_TPM, node_labels=("A", "B"))
+    return Substrate(MIN_TPM, unit_labels=("A", "B"))
 
 
 def bu_substrate():
@@ -42,7 +42,7 @@ def bu_substrate():
         [1, 0, 1],
         [1, 0, 0],
     ]
-    return Substrate(np.array(rows, dtype=float), node_labels=("A", "B", "C"))
+    return Substrate(np.array(rows, dtype=float), unit_labels=("A", "B", "C"))
 
 
 # judge_candidate never introspects competitor systems, so opaque
@@ -109,7 +109,7 @@ class TestJudgeCandidate:
 class TestConstituentSystem:
     def test_micro_indices_become_micro_units(self):
         system = constituent_system(min_substrate(), (0, 1), ((0, 0),))
-        assert system.units == (micro_unit(0), micro_unit(1))
+        assert system.macro_units == (micro_unit(0), micro_unit(1))
 
     def test_constituent_order_is_canonical(self):
         a = constituent_system(min_substrate(), (1, 0), ((0, 0),))
@@ -123,7 +123,7 @@ class TestConstituentSystem:
     def test_meso_constituent_keeps_full_definition(self):
         meso = MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2}))
         system = constituent_system(min_substrate(), (meso,), ((0, 0),))
-        assert system.units == (meso,)
+        assert system.macro_units == (meso,)
 
     def test_history_trimmed_to_constituent_grain(self):
         # Grain-1 constituents with a length-2 history (as supplied for

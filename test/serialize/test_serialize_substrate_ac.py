@@ -251,7 +251,7 @@ def test_ac_sia_round_trips(fmt):
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_complex_round_trips(fmt):
     obj = Complex(
-        sia=NullSystemIrreducibilityAnalysis(node_indices=(0, 1)),
+        sia=NullSystemIrreducibilityAnalysis(unit_indices=(0, 1)),
         substrate=examples.basic_substrate(),
         is_maximal=True,
         excluded=(ExcludedCandidate((0,), 0.1),),
@@ -285,7 +285,7 @@ def test_kary_substrate_round_trips(fmt):
     obj = examples.gomez_p53_mdm2_substrate()  # ternary p53 + binary Mdm2 units
     restored = round_trip(obj, fmt)
     assert restored == obj
-    assert list(restored.node_labels) == list(obj.node_labels)
+    assert list(restored.unit_labels) == list(obj.unit_labels)
     assert restored.factored_tpm.state_space == obj.factored_tpm.state_space
 
 
@@ -316,10 +316,10 @@ def test_null_ac_sia_round_trips(fmt):
 def test_ac_ria_preserves_node_labels(fmt):
     s = actual.sia(make_transition())
     link = next(iter(s.account))
-    assert link.ria.node_labels is not None
+    assert link.ria.unit_labels is not None
     restored = round_trip(s, fmt)
     rlink = next(iter(restored.account))
-    assert rlink.ria.node_labels == link.ria.node_labels
+    assert rlink.ria.unit_labels == link.ria.unit_labels
 
 
 @pytest.mark.parametrize("fmt", FORMATS)
@@ -387,6 +387,6 @@ def test_reducible_causal_link_round_trips(fmt):
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_substrate_round_trip_preserves_factored_tpm_labels(fmt):
     obj = examples.basic_substrate()
-    assert obj.factored_tpm.node_labels is not None
+    assert obj.factored_tpm.unit_labels is not None
     restored = round_trip(obj, fmt)
-    assert restored.factored_tpm.node_labels == obj.factored_tpm.node_labels
+    assert restored.factored_tpm.unit_labels == obj.factored_tpm.unit_labels

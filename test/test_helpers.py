@@ -137,7 +137,7 @@ def extract_sia_components(sia: SystemIrreducibilityAnalysis) -> dict[str, Any]:
             - effect_phi: effect RIA phi if present
             - has_system_state: whether system state exists
             - current_state: current state tuple
-            - node_indices: node indices tuple
+            - unit_indices: node indices tuple
     """
     components = {
         "phi": float(sia.phi),
@@ -147,7 +147,7 @@ def extract_sia_components(sia: SystemIrreducibilityAnalysis) -> dict[str, Any]:
         "has_effect": sia.effect is not None,
         "has_system_state": sia.system_state is not None,
         "current_state": sia.current_state,
-        "node_indices": sia.node_indices,
+        "unit_indices": sia.unit_indices,
     }
 
     # Extract cause/effect phi values if present
@@ -233,7 +233,7 @@ def diff_sia_results(
         "effect",
         "system_state",
         "current_state",
-        "node_indices",
+        "unit_indices",
         "intrinsic_differentiation",
     )
     for attr in sia_attributes:

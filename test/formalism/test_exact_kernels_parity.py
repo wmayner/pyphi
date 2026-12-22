@@ -176,8 +176,8 @@ def pairs(system, largest=None):
     """Every direction, mechanism and purview of a system, optionally capped
     by the number of partitions of the pair."""
     for direction in (Direction.CAUSE, Direction.EFFECT):
-        for mechanism in powerset(system.node_indices, nonempty=True):
-            for purview in powerset(system.node_indices, nonempty=True):
+        for mechanism in powerset(system.unit_indices, nonempty=True):
+            for purview in powerset(system.unit_indices, nonempty=True):
                 count = partition_sweep_count(len(mechanism), len(purview))
                 if largest is None or count <= largest:
                     yield direction, mechanism, purview
@@ -675,7 +675,7 @@ def _another_measure(*_args):
 
 def test_searches_decline_what_they_do_not_reproduce():
     system = build("binary")
-    units = system.node_indices
+    units = system.unit_indices
     measure = generalized_intrinsic_difference
     direction = Direction.EFFECT
     with config.override(**_settings("iit4_2023", True)):
@@ -1569,7 +1569,7 @@ def test_deferred_find_mice_matches_exhaustive(name, purview_strategy, monkeypat
     system = build(name)
     pairs_list = [
         (direction, mech)
-        for mech in powerset(system.node_indices, nonempty=True)
+        for mech in powerset(system.unit_indices, nonempty=True)
         for direction in Direction.both()
     ]
     with config.override(**settings):
@@ -2676,7 +2676,7 @@ def test_shared_cause_likelihoods_match_direct_repertoires():
     from pyphi.core import repertoire_algebra as ra
 
     system = System(random_substrate(SEED, (2,) * 4), (1, 0, 1, 0))
-    purviews = tuple(powerset(system.node_indices, nonempty=True))
+    purviews = tuple(powerset(system.unit_indices, nonempty=True))
     with ra.transient_repertoires():
         for mechanism in purviews:
             forward = _cause_purviews.by_purview(system, mechanism, purviews)
@@ -2732,7 +2732,7 @@ def test_shared_effect_factors_match_direct_repertoires(name):
     from pyphi.core import repertoire_algebra as ra
 
     system = build(name)
-    all_purviews = tuple(powerset(system.node_indices, nonempty=True))
+    all_purviews = tuple(powerset(system.unit_indices, nonempty=True))
     for mechanism in all_purviews:
         pair = _effect_purviews.by_purview(system, mechanism, all_purviews)
         for purview in all_purviews:

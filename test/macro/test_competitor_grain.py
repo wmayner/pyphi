@@ -28,7 +28,9 @@ def test_competitors_have_update_grain_at_most_the_units():
             bounds=BOUNDS,
         )
     assert competitors
-    assert all(unit.micro_grain <= 1 for system in competitors for unit in system.units)
+    assert all(
+        unit.micro_grain <= 1 for system in competitors for unit in system.macro_units
+    )
 
 
 def test_each_decomposition_is_judged_once_per_update_grain():
@@ -77,7 +79,8 @@ def test_unit_valid_at_its_own_grain_is_not_rejected_by_slower_competitors():
             bounds=SearchBounds(max_update_grain=2),
         )
     assert [
-        (c.node_indices, tuple(u.micro_grain for u in c.units)) for c in result.complexes
+        (c.unit_indices, tuple(u.micro_grain for u in c.macro_units))
+        for c in result.complexes
     ] == [((0, 1), (1,)), ((2,), (1,))]
     assert [float(c.phi) for c in result.complexes] == pytest.approx(
         [0.30400618689010006, 0.011318656964009828], abs=1e-12

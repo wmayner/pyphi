@@ -6,7 +6,7 @@ import pytest
 from pyphi import config
 from pyphi import exceptions
 from pyphi.conf import presets
-from pyphi.convert import state_by_node2state_by_state
+from pyphi.convert import state_by_unit2state_by_state
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.macro.system import MacroSystem
 from pyphi.macro.tpm import _background_weights_cause
@@ -94,13 +94,13 @@ def _asymmetric_substrate():
         tpm[r, 1] = 0.2 + 0.7 * s[0]
         tpm[r, 2] = 0.05 + 0.6 * s[0] * s[1] + 0.3 * s[3]
         tpm[r, 3] = 0.9 - 0.8 * s[2]
-    return Substrate(tpm, node_labels=("A", "B", "C", "D"))
+    return Substrate(tpm, unit_labels=("A", "B", "C", "D"))
 
 
 def _flat_on_probabilities(substrate):
     """(2**n, n) ON probabilities, little-endian rows, from the factors."""
     factored = substrate.factored_tpm
-    n = factored.n_nodes
+    n = factored.n_units
     return np.stack(
         [factored.factor(i)[..., 1].reshape(-1, order="F") for i in range(n)],
         axis=1,
@@ -246,7 +246,7 @@ class TestBackgroundWeights:
     def test_unreachable_earliest_state_raises(self, system):
         # A deterministic substrate where state (0,) cannot be reached:
         tpm = np.array([[1.0], [1.0]])  # always ON
-        substrate = Substrate(tpm, node_labels=("A",))
+        substrate = Substrate(tpm, unit_labels=("A",))
         with pytest.raises(exceptions.StateUnreachableBackwardsError):
             _background_weights_cause(
                 substrate.factored_tpm, system_indices=system, earliest=(0,)
@@ -266,7 +266,7 @@ class TestHandComputedTinyCase:
     """
 
     def test_min_macro_tpm(self):
-        substrate = Substrate(MIN_TPM, node_labels=("A", "B"))
+        substrate = Substrate(MIN_TPM, unit_labels=("A", "B"))
         units = (MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2})),)
         cause, effect = macro_tpms(substrate, units, ((0, 0),))
         expected_off = 0.05 * 0.05 + 2 * 0.01 * 0.05 / 3
@@ -290,7 +290,7 @@ class TestPaperExampleTPMs:
         bbx TPM is computed rather than hand-entered and has no such
         discrepancy (see the next test).
         """
-        substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+        substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
         units = (
             MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2})),
             MacroUnit((2, 3), 1, coarse_grain(2, on_counts={2})),
@@ -322,7 +322,7 @@ class TestPaperExampleTPMs:
         only via the conditioned units at the window start.
         """
         micro = _bbx_micro_tpm()
-        substrate = Substrate(micro, node_labels=tuple("ABCDEFGH"))
+        substrate = Substrate(micro, unit_labels=tuple("ABCDEFGH"))
         units = (
             MacroUnit((0, 1, 2, 3), 2, blackbox(4, 2, (2,))),
             MacroUnit((4, 5, 6, 7), 2, blackbox(4, 2, (2,))),
@@ -330,7 +330,7 @@ class TestPaperExampleTPMs:
         ones = (1,) * 8
         cause, effect = macro_tpms(substrate, units, (ones, ones))
 
-        sbs = state_by_node2state_by_state(micro)
+        sbs = state_by_unit2state_by_state(micro)
         tpm2 = sbs @ sbs
         idx = np.arange(2**8)
         c_bit = (idx >> 2) & 1
@@ -471,7 +471,7 @@ class TestSparseFactors:
             (cause_sparse, cause_dense),
             (effect_sparse, effect_dense),
         ]:
-            for i in range(got.n_nodes):
+            for i in range(got.n_units):
                 np.testing.assert_array_equal(got.factor(i), expected.factor(i))
 
 
@@ -486,7 +486,7 @@ class TestPreconditionValidation:
         substrate = _asymmetric_substrate()
         unit = MacroUnit((0, 1), 2, blackbox(2, 2, (0,)))
         cause, effect = macro_tpms(substrate, (unit,), ((0, 0, 0, 0), (0, 0, 0, 0)))
-        assert cause.n_nodes == 1 and effect.n_nodes == 1
+        assert cause.n_units == 1 and effect.n_units == 1
 
     def test_overlapping_units_rejected(self):
         substrate = _asymmetric_substrate()

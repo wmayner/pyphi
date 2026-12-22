@@ -63,7 +63,7 @@ def sink_system():
         [0, 0, 0],
     ])
     # fmt: on
-    substrate = Substrate(tpm, cm=cm, node_labels=("A", "B", "C"))
+    substrate = Substrate(tpm, cm=cm, unit_labels=("A", "B", "C"))
     return System(substrate, (0, 0, 0))
 
 
@@ -189,10 +189,10 @@ class TestNullMiceCarrySystemContext:
 
         with pyphi.config.override(**presets.iit4_2026, progress_bars=False):
             substrate = examples.basic_substrate()
-            system = System(substrate, (1, 0, 0), subset=substrate.node_indices)
+            system = System(substrate, (1, 0, 0), subset=substrate.unit_indices)
             distinction = system.distinction((0, 1))
         assert float(distinction.phi) == 0.0
-        assert distinction.cause.node_labels == distinction.effect.node_labels
+        assert distinction.cause.unit_labels == distinction.effect.unit_labels
         self._assert_displayable(distinction)
 
     def test_both_null_distinction_displays(self):
@@ -200,7 +200,7 @@ class TestNullMiceCarrySystemContext:
 
         with pyphi.config.override(**presets.iit4_2026, progress_bars=False):
             substrate = examples.basic_substrate()
-            system = System(substrate, (0, 0, 0), subset=substrate.node_indices)
+            system = System(substrate, (0, 0, 0), subset=substrate.unit_indices)
             distinction = system.distinction((0, 2))
         assert float(distinction.phi) == 0.0
         self._assert_displayable(distinction)
@@ -211,7 +211,7 @@ class TestNullMiceCarrySystemContext:
 
         with pyphi.config.override(**presets.iit4_2026, progress_bars=False):
             substrate = examples.basic_substrate()
-            system = System(substrate, (1, 0, 0), subset=substrate.node_indices)
+            system = System(substrate, (1, 0, 0), subset=substrate.unit_indices)
             distinction = system.distinction((0, 1))
         expected = state_of((0, 1), system.state)
         assert distinction.mechanism_state == expected

@@ -7,7 +7,7 @@ import pyphi
 from pyphi import serialize
 from pyphi.conf import presets
 from pyphi.direction import Direction
-from pyphi.labels import NodeLabels
+from pyphi.labels import UnitLabels
 from pyphi.measures.distribution import DistanceResult
 from pyphi.measures.distribution import kld
 from pyphi.models.state_specification import StateSpecification
@@ -89,7 +89,7 @@ def test_untyped_nonfinite_metadata_identifies_field_before_json_write(tmp_path)
 
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_node_labels_round_trips(fmt):
-    obj = NodeLabels(("A", "B", "C"), (0, 1, 2))
+    obj = UnitLabels(("A", "B", "C"), (0, 1, 2))
     restored = round_trip(obj, fmt)
     assert restored == obj
 
@@ -143,15 +143,15 @@ def test_state_specification_shares_only_the_original_arrays_in_order(fmt):
 def test_selected_state_copy_preserves_the_originals_annotation(fmt):
     original = make_state_spec()
     selected = make_state_spec()
-    original.node_labels = NodeLabels(("A", "B"), (0, 1))
-    selected.node_labels = NodeLabels(("X", "Y"), (0, 1))
+    original.unit_labels = UnitLabels(("A", "B"), (0, 1))
+    selected.unit_labels = UnitLabels(("X", "Y"), (0, 1))
     original.set_ties((original,))
     selected.set_ties(original.ties)
     restored = round_trip(selected, fmt)
-    assert restored.node_labels == selected.node_labels
+    assert restored.unit_labels == selected.unit_labels
     (peer,) = restored.ties
     assert peer is not restored
-    assert peer.node_labels == original.node_labels
+    assert peer.unit_labels == original.unit_labels
     assert peer.ties is restored.ties
 
 
@@ -162,8 +162,8 @@ def test_uniform_state_family_keeps_one_pair_of_arrays():
         system = pyphi.System(sub, (0,) * n)
         spec = system.intrinsic_specification(
             Direction.EFFECT,
-            system.node_indices,
-            system.node_indices,
+            system.unit_indices,
+            system.unit_indices,
             specification_measure=pyphi.config.formalism.iit.specification_measure,
         )
     assert len(spec.ties) == 2**n
@@ -212,10 +212,10 @@ def test_state_specification_never_computed_ties_stay_empty(fmt):
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_state_specification_preserves_node_labels(fmt):
     obj = make_state_spec()
-    obj.node_labels = NodeLabels(("A", "B"), (0, 1))
+    obj.unit_labels = UnitLabels(("A", "B"), (0, 1))
     restored = round_trip(obj, fmt)
-    assert restored.node_labels is not None
-    assert tuple(restored.node_labels) == ("A", "B")
+    assert restored.unit_labels is not None
+    assert tuple(restored.unit_labels) == ("A", "B")
     assert restored.purview_label == obj.purview_label
 
 

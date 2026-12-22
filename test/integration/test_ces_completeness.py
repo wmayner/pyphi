@@ -289,7 +289,7 @@ def test_ces_not_complete_on_n3_reversible_complexes_2023():
     for sub in (sub_x, sub_y):
         cs = sub.complexes(state)
         assert len(cs) == 1
-        assert cs[0].node_indices == (0, 1, 2)
+        assert cs[0].unit_indices == (0, 1, 2)
         assert cs[0].phi > 0
 
     fp_x, phi_x = _fingerprint_and_phi(tpm_x, state)
@@ -319,7 +319,7 @@ def test_ces_not_complete_on_n3_stochastic_complexes(preset):
         for sub in (sub_a, sub_b):
             cs = sub.complexes(state)
             assert len(cs) == 1
-            assert cs[0].node_indices == (0, 1, 2)
+            assert cs[0].unit_indices == (0, 1, 2)
             assert cs[0].phi > 0
 
         fp_a, phi_a = _fingerprint_and_phi(tpm_a, state)

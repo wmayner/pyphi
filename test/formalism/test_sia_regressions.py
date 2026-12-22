@@ -31,7 +31,7 @@ def test_monad_sia_under_cut_one_scheme_is_zero():
     """A single unit has no valid bipartition-of-one, so φ_s is 0 (as under
     every other scheme), not a ZeroDivisionError."""
     substrate = pyphi.Substrate(
-        np.array([[0.0], [1.0]]), cm=np.array([[1]]), node_labels=["A"]
+        np.array([[0.0], [1.0]]), cm=np.array([[1]]), unit_labels=["A"]
     )
     with (
         pyphi.config.override(**presets.iit4_2026),
@@ -120,7 +120,7 @@ def test_stride_reuses_direction_iterator_across_tied_states():
 
         def search(directions):
             return sia_stride_search(
-                system, system_partitions(system.node_indices), directions=directions
+                system, system_partitions(system.unit_indices), directions=directions
             )
 
         cause = (Direction.CAUSE,)
@@ -159,7 +159,7 @@ def asymmetric_tied_state_substrate():
             [0.5, 0.9, 0.9],
         ]
     )
-    return pyphi.Substrate(tpm, node_labels=list("ABC"))
+    return pyphi.Substrate(tpm, unit_labels=list("ABC"))
 
 
 def test_sia_ties_exclude_readings_that_lost_the_cascade(

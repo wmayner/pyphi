@@ -78,7 +78,7 @@ def test_realized_candidate_within_impossible_pair_constructs(swap_substrate):
 
 def test_realizable_transition_constructs(swap_substrate):
     t = actual.Transition(swap_substrate, (1, 0), (0, 1), (0, 1), (0, 1))
-    assert t.node_indices == (0, 1)
+    assert t.unit_indices == (0, 1)
 
 
 def test_null_transition_constructs(swap_substrate):
@@ -97,14 +97,14 @@ def test_explicit_partition_bypasses_check(swap_substrate):
         (1, 0),
         (1,),
         (0,),
-        partition=NullCut((0, 1), swap_substrate.node_labels),
+        partition=NullCut((0, 1), swap_substrate.unit_labels),
     )
     assert t.effect_indices == (0,)
 
 
 def test_apply_partition_does_not_recheck(swap_substrate):
     t = actual.Transition(swap_substrate, (1, 0), (0, 1), (0,), (1,))
-    cut = NullCut((0, 1), swap_substrate.node_labels)
+    cut = NullCut((0, 1), swap_substrate.unit_labels)
     assert t.apply_partition(cut).partition is cut
 
 

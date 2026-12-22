@@ -236,12 +236,12 @@ def _sigmoid_substrate(n, seed=7):
 
 
 def test_binary_substrate_serializes_near_raw_size():
-    """A binary substrate's serialized size is close to the raw state-by-node
+    """A binary substrate's serialized size is close to the raw state-by-unit
     array — the complementary probability slice of each factor is not stored
     twice."""
     n = 10
     sub = _sigmoid_substrate(n)
-    raw = 2**n * n * 8  # float64 state-by-node array
+    raw = 2**n * n * 8  # float64 state-by-unit array
     encoded = serialize.dumps(sub, format="msgpack")
     assert len(encoded) < 1.2 * raw
 

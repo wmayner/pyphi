@@ -35,7 +35,7 @@ def _reversed_alphabet_substrate() -> Substrate:
         ]
     )
     factored = FactoredTPM(factors=[f0, f1], state_space=((1, 0), (1, 0)))
-    return Substrate(factored, cm=np.ones((2, 2), dtype=int), node_labels=("A", "B"))
+    return Substrate(factored, cm=np.ones((2, 2), dtype=int), unit_labels=("A", "B"))
 
 
 @pytest.mark.parametrize("fmt", ["json", "msgpack"])

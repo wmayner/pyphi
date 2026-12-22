@@ -684,7 +684,7 @@ def test_ac_2019_fig8b_background_conditions(_iit3):
     substrate = Substrate(
         marginals=marginals,
         state_space=((0, 1),) * n,
-        node_labels=("A", "B", "C", "D", "M"),
+        unit_labels=("A", "B", "C", "D", "M"),
     )
     transition = actual.Transition(
         substrate, (1, 1, 1, 0, 1), (1, 1, 1, 0, 1), (0, 1, 2), (4,)
@@ -768,7 +768,7 @@ def test_mayner_2026_fig3_complex_size_crossover(_iit4_2026, k, expected_size):
     (PyPhi's crossover lies in (0.90, 0.95]; the paper quotes 0.775)."""
     substrate = examples.iit4_2023_fig6d_substrate(k=k)
     largest = substrate.maximal_complex(_FIG3_STATE)
-    assert len(largest.node_indices) == expected_size
+    assert len(largest.unit_indices) == expected_size
 
 
 def _fig3_full_system_sia(k):
@@ -985,7 +985,7 @@ _MARSHALL_FIG3_STATE = (0,) * 8
 def test_marshall_2023_fig3_condensation(_iit4_2023_current_state_background):
     substrate = examples.marshall_2023_fig3_substrate()
     found = {
-        tuple(c.node_indices): round(float(c.phi), 2)
+        tuple(c.unit_indices): round(float(c.phi), 2)
         for c in substrate.complexes(_MARSHALL_FIG3_STATE)
     }
     assert found == {(5,): 0.49, (0, 1, 2, 3, 4): 0.12, (6, 7): 0.06}

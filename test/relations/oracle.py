@@ -21,7 +21,7 @@ import math
 from fractions import Fraction
 
 from pyphi.direction import Direction
-from pyphi.labels import NodeLabels
+from pyphi.labels import UnitLabels
 from pyphi.models.distinction import Distinction
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.models.mice import MaximallyIrreducibleCause
@@ -51,7 +51,7 @@ def _ria(direction, mechanism, purview_states, phi, labels):
         partitioned_repertoire=None,
         specified_state=specified_state,
         mechanism_state=tuple(0 for _ in mechanism),
-        node_labels=labels,
+        unit_labels=labels,
     )
 
 
@@ -61,7 +61,7 @@ def make_distinction(mechanism, phi, cause, effect, n_units=8):
     ``cause`` and ``effect`` map a unit index to its specified state. Both
     sides carry ``phi``, so the distinction's φ_d is ``phi``.
     """
-    labels = NodeLabels(tuple(f"n{i}" for i in range(n_units)), tuple(range(n_units)))
+    labels = UnitLabels(tuple(f"n{i}" for i in range(n_units)), tuple(range(n_units)))
     return Distinction(
         mechanism=tuple(mechanism),
         cause=MaximallyIrreducibleCause(

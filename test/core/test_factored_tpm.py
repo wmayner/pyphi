@@ -27,7 +27,7 @@ def _two_node_factored() -> FactoredTPM:
 
 def test_factored_tpm_construction() -> None:
     f = _two_node_factored()
-    assert f.n_nodes == 2
+    assert f.n_units == 2
     assert f.alphabet_sizes == (2, 2)
 
 
@@ -94,12 +94,12 @@ def test_factored_tpm_repr() -> None:
     f = _two_node_factored()
     r = repr(f)
     assert "FactoredTPM" in r
-    assert "2 units" in r  # state-by-node display card
+    assert "2 units" in r  # state-by-unit display card
     # The LOW-verbosity compact form still carries the precise attributes.
     import pyphi
 
     with pyphi.config.override(repr_verbosity=0):
-        assert "n_nodes=2" in repr(f)
+        assert "n_units=2" in repr(f)
 
 
 def test_factored_tpm_pickling() -> None:
@@ -122,7 +122,7 @@ def test_factored_tpm_hash_consistent_with_eq_for_signed_zeros() -> None:
 
 
 def test_factored_tpm_rejects_factor_count_mismatch() -> None:
-    """n_nodes (from factors) must match len(state_space) when state_space is per-node."""
+    """n_units (from factors) must match len(state_space) when state_space is per-node."""
     f = np.full((2, 2, 2), 0.5, dtype=np.float64)
     with pytest.raises(InvalidTPM, match="state_space"):
         FactoredTPM(factors=[f, f, f], state_space=((0, 1), (0, 1)))
@@ -168,7 +168,7 @@ def test_to_joint_shape() -> None:
     f = _two_node_factored()
     joint = f.to_joint()
     assert joint.shape[:-2] == (2, 2)
-    assert joint.shape[-2] == 2  # n_nodes
+    assert joint.shape[-2] == 2  # n_units
     assert joint.shape[-1] == 2  # alphabet
 
 
@@ -249,7 +249,7 @@ def _two_node_factored_xarray() -> FactoredTPM:
 @requires_xarray
 def test_factored_tpm_xarray_backend_selectable() -> None:
     f = _two_node_factored_xarray()
-    assert f.n_nodes == 2
+    assert f.n_units == 2
     assert f.alphabet_sizes == (2, 2)
 
 

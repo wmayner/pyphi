@@ -235,15 +235,15 @@ class TestActualCausationLookupAndCausalLinkParity:
 
 
 class TestTpmSystemMatchingGeneratorParity:
-    """TPM node_labels/len/label ops, System ces/distinctions options, matching, generator."""
+    """TPM unit_labels/len/label ops, System ces/distinctions options, matching, generator."""
 
     def test_tpm_node_labels_len_and_label_ops(self):
         sub = examples.basic_substrate()
         ft = sub.factored_tpm
         jt = sub.joint_tpm()
-        assert len(ft) == ft.n_nodes == 3
-        assert len(jt) == jt.n_nodes == 3
-        assert jt.node_labels == ft.node_labels == ("A", "B", "C")
+        assert len(ft) == ft.n_units == 3
+        assert len(jt) == jt.n_units == 3
+        assert jt.unit_labels == ft.unit_labels == ("A", "B", "C")
         assert ft.condition({"A": 1}) == ft.condition({0: 1})
         assert ft.marginalize_out(["A", "C"]) == ft.marginalize_out([0, 2])
         assert jt.condition({"A": 1}) == jt.condition({0: 1})
@@ -284,16 +284,16 @@ class TestTpmSystemMatchingGeneratorParity:
             {"mechanism": "copy", "inputs": (1,), "params": {}},
             {"mechanism": "copy", "inputs": (0,), "params": {}},
         ]
-        s_new = substrate_generator.create_substrate(spec, node_labels=("X", "Y"))
+        s_new = substrate_generator.create_substrate(spec, unit_labels=("X", "Y"))
         s_pos = substrate_generator.create_substrate(spec, ("X", "Y"))
         s_old = substrate_generator.create_substrate(spec, labels=("X", "Y"))
-        assert tuple(s_new.node_labels) == ("X", "Y")
-        assert tuple(s_pos.node_labels) == ("X", "Y")
-        assert tuple(s_old.node_labels) == ("X", "Y")
+        assert tuple(s_new.unit_labels) == ("X", "Y")
+        assert tuple(s_pos.unit_labels) == ("X", "Y")
+        assert tuple(s_old.unit_labels) == ("X", "Y")
         assert s_new == s_old
         with pytest.raises(TypeError, match="not both"):
             substrate_generator.create_substrate(
-                spec, node_labels=("X", "Y"), labels=("X", "Y")
+                spec, unit_labels=("X", "Y"), labels=("X", "Y")
             )
 
     def test_matching_accepts_unit_labels(self):

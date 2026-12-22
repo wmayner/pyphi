@@ -14,7 +14,7 @@ import pytest
 
 import pyphi
 from pyphi import examples
-from pyphi.labels import NodeLabels
+from pyphi.labels import UnitLabels
 from pyphi.models.partitions import DirectedSetPartition
 from pyphi.models.partitions import EdgeCut
 from pyphi.models.partitions import TotalCut
@@ -35,7 +35,7 @@ def _permuted(indices):
 @pytest.mark.parametrize("indices", PERMUTATIONS)
 def test_edge_cut_is_stored_with_ascending_indices(indices):
     cut = EdgeCut(indices, _permuted(indices))
-    assert cut.node_indices == (0, 1, 2)
+    assert cut.unit_indices == (0, 1, 2)
     assert np.array_equal(cut._cut_matrix, CUT)
     assert cut.removed_edges() == {(0, 1), (0, 2)}
     assert cut == EdgeCut((0, 1, 2), CUT)
@@ -46,7 +46,7 @@ def test_edge_cut_is_stored_with_ascending_indices(indices):
 def test_edge_cut_over_a_subset_of_a_larger_system():
     # Nodes (5, 2): the connection 5→2 is severed.
     cut = EdgeCut((5, 2), np.array([[0, 1], [0, 0]]))
-    assert cut.node_indices == (2, 5)
+    assert cut.unit_indices == (2, 5)
     assert cut.removed_edges() == {(5, 2)}
     assert cut == EdgeCut((2, 5), np.array([[0, 0], [1, 0]]))
     embedded = cut.cut_matrix(6)
@@ -67,7 +67,7 @@ def test_directed_set_partition_blocks_follow_the_indices(indices):
     position = {node: k for k, node in enumerate(indices)}
     blocks = [[position[0]], [position[1], position[2]]]
     partition = DirectedSetPartition(indices, _permuted(indices), blocks)
-    assert partition.node_indices == (0, 1, 2)
+    assert partition.unit_indices == (0, 1, 2)
     assert np.array_equal(partition._cut_matrix, CUT)
     assert partition.parts == ((0,), (1, 2))
     assert partition.set_partition == ((0,), (1, 2))
@@ -80,7 +80,7 @@ def test_directed_set_partition_blocks_follow_the_indices(indices):
 
 def test_total_cut_is_stored_with_ascending_indices():
     cut = TotalCut((2, 0, 1))
-    assert cut.node_indices == (0, 1, 2)
+    assert cut.unit_indices == (0, 1, 2)
     assert cut == TotalCut((0, 1, 2))
     assert hash(cut) == hash(TotalCut((0, 1, 2)))
     assert len(cut.removed_edges()) == 9
@@ -91,7 +91,7 @@ def test_relabel_carries_the_severed_connections_to_the_new_names(new_indices):
     original = DirectedSetPartition((0, 1, 2), CUT, [[0], [1, 2]])
     relabeled = original.relabel(new_indices)
     mapping = dict(zip((0, 1, 2), new_indices, strict=True))
-    assert relabeled.node_indices == (0, 1, 2)
+    assert relabeled.unit_indices == (0, 1, 2)
     assert relabeled.removed_edges() == {
         (mapping[a], mapping[b]) for a, b in original.removed_edges()
     }
@@ -111,11 +111,11 @@ def test_relabel_carries_the_severed_connections_to_the_new_names(new_indices):
 
 
 def test_relabel_keeps_or_replaces_node_labels():
-    labels = NodeLabels(("A", "B", "C"), (0, 1, 2))
-    other = NodeLabels(("X", "Y", "Z"), (0, 1, 2))
-    partition = DirectedSetPartition((0, 1, 2), CUT, [[0], [1, 2]], node_labels=labels)
-    assert partition.relabel((2, 0, 1)).node_labels is labels
-    assert partition.relabel((2, 0, 1), other).node_labels is other
+    labels = UnitLabels(("A", "B", "C"), (0, 1, 2))
+    other = UnitLabels(("X", "Y", "Z"), (0, 1, 2))
+    partition = DirectedSetPartition((0, 1, 2), CUT, [[0], [1, 2]], unit_labels=labels)
+    assert partition.relabel((2, 0, 1)).unit_labels is labels
+    assert partition.relabel((2, 0, 1), other).unit_labels is other
 
 
 def test_relabel_requires_one_index_per_node():
@@ -136,7 +136,7 @@ def _relabeled_and_recomputed(system, permutation):
         base = system.ces()
         recomputed = es.permuted_system(system, permutation).ces()
     mapping = {old: permutation.index(old) for old in range(len(permutation))}
-    relabeled = base.relabel(mapping, node_labels=recomputed.sia.node_labels)
+    relabeled = base.relabel(mapping, unit_labels=recomputed.sia.unit_labels)
     return relabeled, recomputed
 
 
@@ -146,7 +146,7 @@ def test_relabeled_structure_equals_recomputation(example, permutation):
     relabeled, recomputed = _relabeled_and_recomputed(
         getattr(examples, example)(), permutation
     )
-    assert relabeled.sia.partition.node_indices == (0, 1, 2)
+    assert relabeled.sia.partition.unit_indices == (0, 1, 2)
     assert relabeled.sia.partition == recomputed.sia.partition
     assert hash(relabeled.sia.partition) == hash(recomputed.sia.partition)
     assert relabeled.sia == recomputed.sia
@@ -168,7 +168,7 @@ def test_relabeled_structure_with_a_tied_partition(permutation):
         base = system.ces()
     mapping = {old: permutation.index(old) for old in range(3)}
 
-    assert relabeled.sia.partition.node_indices == (0, 1, 2)
+    assert relabeled.sia.partition.unit_indices == (0, 1, 2)
     assert relabeled.sia.partition.removed_edges() == {
         (mapping[a], mapping[b]) for a, b in base.sia.partition.removed_edges()
     }
@@ -215,7 +215,7 @@ def test_grid3_tie_is_between_two_partitions_before_label_order():
                 partition, system, minimum.system_state, system_measure=measure
             )
             for partition in system_partitions(
-                system.node_indices, node_labels=system.node_labels
+                system.unit_indices, unit_labels=system.unit_labels
             )
         ]
 

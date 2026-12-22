@@ -67,7 +67,7 @@ def test_relabeled_equivalent_system_shares_key():
         relabeled = Substrate.from_factored(
             s.substrate.factored_tpm,
             cm=s.substrate.cm,
-            node_labels=("X", "Y", "Z"),
+            unit_labels=("X", "Y", "Z"),
         )
         s2 = System(relabeled, s.state)
         k1 = disk.result_cache_key(s, "sia", config.snapshot())
@@ -106,7 +106,7 @@ def test_config_digest_covers_every_formalism_and_numerics_field():
         ("assume_partitions_cannot_create_new_concepts", True),
         ("shortcircuit_sia", False),
         ("shortcircuit_distinctions", False),
-        ("single_micro_nodes_with_selfloops_have_phi", False),
+        ("single_micro_units_with_selfloops_have_phi", False),
         ("precision", 6),
     ],
 )

@@ -37,7 +37,7 @@ NEXT_STATE = (0, 0, 1)
 
 
 def _relabeled(substrate, labels):
-    return pyphi.Substrate(substrate.tpm.to_array(), cm=substrate.cm, node_labels=labels)
+    return pyphi.Substrate(substrate.tpm.to_array(), cm=substrate.cm, unit_labels=labels)
 
 
 def _results(substrate, state, *, with_actual_causation=True):
@@ -150,9 +150,9 @@ def _family(obj):
 
 
 def test_fixtures_carry_different_labels(abc, xyz):
-    assert abc["sia"].node_labels != xyz["sia"].node_labels
-    assert abc["iit3_sia"].node_labels != xyz["iit3_sia"].node_labels
-    assert abc["ac_sia"].node_labels != xyz["ac_sia"].node_labels
+    assert abc["sia"].unit_labels != xyz["sia"].unit_labels
+    assert abc["iit3_sia"].unit_labels != xyz["iit3_sia"].unit_labels
+    assert abc["ac_sia"].unit_labels != xyz["ac_sia"].unit_labels
 
 
 @pytest.mark.parametrize("kind", KINDS)

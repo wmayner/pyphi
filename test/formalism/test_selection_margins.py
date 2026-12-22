@@ -42,14 +42,14 @@ def _per_state_ii(system, direction):
     alphabet = system.substrate.factored_tpm.alphabet_sizes
     from pyphi.utils import all_states
 
-    sizes = tuple(alphabet[i] for i in system.node_indices)
+    sizes = tuple(alphabet[i] for i in system.unit_indices)
     return {
         state: float(
             ra.intrinsic_specification(
                 system,
                 direction,
-                mechanism=system.node_indices,
-                purview=system.node_indices,
+                mechanism=system.unit_indices,
+                purview=system.unit_indices,
                 specification_measure=measure,
                 states=[state],
             ).intrinsic_specification
@@ -93,8 +93,8 @@ def test_state_margin_none_when_no_competitor():
     spec = ra.intrinsic_specification(
         system,
         Direction.CAUSE,
-        mechanism=system.node_indices,
-        purview=system.node_indices,
+        mechanism=system.unit_indices,
+        purview=system.unit_indices,
         specification_measure=measure,
         states=[system.proper_state],
     )
@@ -106,8 +106,8 @@ def test_state_margin_none_when_no_competitor():
 def _brute_force_partition_values(system, system_state):
     measure = resolve_system_measure(config.formalism.iit.system_phi_measure)
     partitions = system_partitions(
-        system.node_indices,
-        node_labels=system.node_labels,
+        system.unit_indices,
+        unit_labels=system.unit_labels,
         partition_scheme=config.formalism.iit.system_partition_scheme,
     )
     return sorted(
@@ -364,7 +364,7 @@ def _mechanism_partition_values(system, ria):
             ).normalized_phi
         )
         for partition in mechanism_partitions(
-            ria.mechanism, ria.purview, system.node_labels
+            ria.mechanism, ria.purview, system.unit_labels
         )
     )
 

@@ -63,7 +63,7 @@ def dancing_couples(w_v):
             tpm[row, i] = (
                 0.05 + 0.05 * s[i] + 0.6 * s[horizontal[i]] + w_v * s[vertical[i]]
             )
-    return Substrate(tpm, node_labels=("A", "B", "C", "D"))
+    return Substrate(tpm, unit_labels=("A", "B", "C", "D"))
 
 
 def tie_substrate():
@@ -80,7 +80,7 @@ def tie_substrate():
         tpm[row, 0] = 0.05 + 0.05 * s[0] + 0.6 * s[1]
         tpm[row, 1] = 0.05 + 0.05 * s[1] + 0.3 * s[0] + 0.3 * s[2]
         tpm[row, 2] = 0.05 + 0.05 * s[2] + 0.6 * s[1]
-    return Substrate(tpm, node_labels=("A", "B", "C"))
+    return Substrate(tpm, unit_labels=("A", "B", "C"))
 
 
 SF_STATE = (0, 0, 0, 0)
@@ -224,7 +224,7 @@ class TestFig2Verdicts:
         assert verdict.reason is Reason.NOT_MAXIMAL
         assert verdict.phi == pytest.approx(0.004863714555961354, abs=1e-13)
         assert verdict.witness is not None
-        assert len(verdict.witness.units) == 1
+        assert len(verdict.witness.macro_units) == 1
         assert verdict.witness_phi == pytest.approx(0.023640988356789627, abs=1e-13)
         assert verdict.num_competitors == 2
 
@@ -305,14 +305,16 @@ class TestCompetingSystems:
         with config.override(**presets.iit4_2023):
             systems = competing_systems(dancing_couples(0.25), AC, SF_STATE)
         assert len(systems) == 2
-        footprints = {tuple(u.micro_constituents for u in s.units) for s in systems}
+        footprints = {
+            tuple(u.micro_constituents for u in s.macro_units) for s in systems
+        }
         assert footprints == {((0,),), ((2,),)}
 
     def test_own_constituent_system_excluded(self):
         with config.override(**presets.iit4_2023):
             systems = competing_systems(dancing_couples(0.25), AC, SF_STATE)
         own = (micro_unit(0), micro_unit(2))
-        assert all(s.units != own for s in systems)
+        assert all(s.macro_units != own for s in systems)
 
     def test_micro_unit_has_no_competitors(self):
         with config.override(**presets.iit4_2023):
@@ -324,7 +326,7 @@ class TestCompetingSystems:
             systems = competing_systems(bu_substrate(), unit, (0, 0, 0))
         footprint = set(unit.micro_constituents)
         for system in systems:
-            for member in system.units:
+            for member in system.macro_units:
                 assert set(member.micro_constituents) < footprint
 
 
@@ -333,9 +335,9 @@ MIN_BOTH_ON = MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2}))
 
 def _spans_footprint(system, footprint):
     """True if ``system`` is a single unit covering all of ``footprint``."""
-    return len(system.units) == 1 and set(system.units[0].micro_constituents) == set(
-        footprint
-    )
+    return len(system.macro_units) == 1 and set(
+        system.macro_units[0].micro_constituents
+    ) == set(footprint)
 
 
 class TestWrappingExcludedFromF:
@@ -403,8 +405,9 @@ class TestWrappingExcludedFromF:
         same_union_multi = [
             s
             for s in systems
-            if len(s.units) > 1
-            and {i for u in s.units for i in u.micro_constituents} == set(footprint)
+            if len(s.macro_units) > 1
+            and {i for u in s.macro_units for i in u.micro_constituents}
+            == set(footprint)
         ]
         assert same_union_multi
         assert all(not _spans_footprint(s, footprint) for s in systems)
@@ -506,7 +509,7 @@ class TestIntrinsicUnits:
 def assert_eq18(system):
     """Eq 19: stakes (footprint union apportionment) pairwise disjoint."""
     claimed = set()
-    for unit in system.units:
+    for unit in system.macro_units:
         stake = set(unit.micro_constituents) | set(unit.background_apportionment)
         assert not (claimed & stake)
         claimed |= stake
@@ -529,7 +532,8 @@ class TestValidSystems:
             systems = valid_systems(bu_substrate(), (0, 0, 0), bounds=SearchBounds())
         assert len(systems) == 7
         assert any(
-            tuple(u.micro_constituents for u in s.units) == ((2,),) for s in systems
+            tuple(u.micro_constituents for u in s.macro_units) == ((2,),)
+            for s in systems
         )
 
     def test_tie_substrate_count(self):
@@ -557,7 +561,7 @@ class TestMinDriver:
         # in canonical form. Golden recorded at implementation time;
         # sanity: equals the committed both-on macro phi
         # (0.7883339770634886) at 1e-13.
-        assert winner.units == (MacroUnit((0, 1), 1, (0, 0, 0, 1)),)
+        assert winner.macro_units == (MacroUnit((0, 1), 1, (0, 0, 0, 1)),)
         assert float(winner.phi) == pytest.approx(0.7883339770634884, abs=1e-13)
         assert result.ties == ()
 
@@ -565,7 +569,7 @@ class TestMinDriver:
         bounds = SearchBounds(mappings="EXHAUSTIVE")
         with config.override(**presets.iit4_2023):
             result = complexes(min_substrate(), (0, 0), bounds=bounds)
-        by_units = {r.system.units: r.phi for r in result.records}
+        by_units = {r.system.macro_units: r.phi for r in result.records}
         assert by_units[(micro_unit(0), micro_unit(1))] == pytest.approx(
             0.005106576483955726, abs=1e-13
         )
@@ -578,7 +582,7 @@ class TestMinDriver:
             for record in result.records[:3]:
                 fresh = MacroSystem.from_micro(
                     record.system.micro_substrate,
-                    record.system.units,
+                    record.system.macro_units,
                     record.system.micro_history,
                 )
                 assert fresh.sia().phi == pytest.approx(record.phi, abs=1e-13)
@@ -609,8 +613,8 @@ class TestMinDriver:
                 for e in winner.excluded
             )
         assert any(
-            e.node_indices == (0, 1)
-            and e.units == (micro_unit(0), micro_unit(1))
+            e.unit_indices == (0, 1)
+            and e.macro_units == (micro_unit(0), micro_unit(1))
             and e.phi == pytest.approx(0.005106576483955726, abs=1e-13)
             for e in winner.excluded
         )
@@ -630,7 +634,7 @@ class TestBuDriver:
     def test_micro_system_admissible_and_anchored(self):
         with config.override(**presets.iit4_2023):
             result = complexes(bu_substrate(), (0, 0, 0), bounds=SearchBounds())
-        by_units = {r.system.units: r.phi for r in result.records}
+        by_units = {r.system.macro_units: r.phi for r in result.records}
         full = tuple(micro_unit(i) for i in range(3))
         assert by_units[full] == pytest.approx(0.8300749985576875, abs=1e-13)
 
@@ -638,7 +642,7 @@ class TestBuDriver:
         with config.override(**presets.iit4_2023):
             result = complexes(bu_substrate(), (0, 0, 0), bounds=SearchBounds())
         footprints = {
-            tuple(u.micro_constituents for u in s.units) for s in result.complexes
+            tuple(u.micro_constituents for u in s.macro_units) for s in result.complexes
         }
         assert footprints == {((0,),), ((1,),)}
         assert all(
@@ -673,11 +677,11 @@ class TestTiePath:
             result = complexes(tie_substrate(), (0, 0, 0), bounds=bounds)
         # The top clique is the (0,1,1,1)-mapped mirror pair.
         top = result.ties[0]
-        assert {tuple(u.micro_constituents for u in s.units) for s in top} == {
+        assert {tuple(u.micro_constituents for u in s.macro_units) for s in top} == {
             ((0, 1),),
             ((1, 2),),
         }
-        assert all(s.units[0].mapping == (0, 1, 1, 1) for s in top)
+        assert all(s.macro_units[0].mapping == (0, 1, 1, 1) for s in top)
         phis = {r.system: r.phi for r in result.records}
         a, b = top
         assert numerics.eq(phis[a], phis[b])
@@ -685,8 +689,8 @@ class TestTiePath:
         # The accepted complex is the symmetric three-singleton system.
         assert len(result.complexes) == 1
         winner = result.complexes[0]
-        assert winner.node_indices == (0, 1, 2)
-        assert tuple(u.micro_constituents for u in winner.units) == (
+        assert winner.unit_indices == (0, 1, 2)
+        assert tuple(u.micro_constituents for u in winner.macro_units) == (
             (0,),
             (1,),
             (2,),
@@ -700,9 +704,9 @@ class TestCostGuard:
 
     def test_default_driver_on_cg(self):
         with config.override(**presets.iit4_2023):
-            substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+            substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             result = complexes(substrate, (0, 0, 0, 0))
-        by_units = {r.system.units: r.phi for r in result.records}
+        by_units = {r.system.macro_units: r.phi for r in result.records}
         panel = {
             (micro_unit(0),): 0.003976279885291341,
             (micro_unit(0), micro_unit(1)): 0.044088890564147803,
@@ -718,12 +722,12 @@ class TestCostGuard:
         # complex, at SP1's exact-construction phi golden.
         assert len(result.complexes) == 1
         winner = result.complexes[0]
-        assert winner.units == (
+        assert winner.macro_units == (
             MacroUnit((0, 1), 1, (0, 0, 0, 1)),
             MacroUnit((2, 3), 1, (0, 0, 0, 1)),
         )
-        phis = {r.system.units: r.phi for r in result.records}
-        assert phis[winner.units] == pytest.approx(1.0040208141253277, abs=1e-13)
+        phis = {r.system.macro_units: r.phi for r in result.records}
+        assert phis[winner.macro_units] == pytest.approx(1.0040208141253277, abs=1e-13)
         assert result.ties == ()
 
 
@@ -885,7 +889,7 @@ class TestParallelEquivalenceSweep:
                 parallel = complexes(tie_substrate(), (0, 0, 0), bounds=bounds)
         _results_equal(sequential, parallel)
         assert len(parallel.complexes) == 1
-        assert parallel.complexes[0].node_indices == (0, 1, 2)
+        assert parallel.complexes[0].unit_indices == (0, 1, 2)
         assert len(parallel.ties) == 6
 
 
@@ -949,7 +953,7 @@ class TestParallelCostGuard:
     def test_cg_driver_parallel_matches_golden(self):
         enabled = {"parallel": True, "sequential_threshold": 1}
         with config.override(**presets.iit4_2023):
-            substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+            substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             sequential = complexes(substrate, (0, 0, 0, 0))
             with config.override(
                 parallel=True, parallel_macro_system_evaluation=enabled
@@ -958,12 +962,12 @@ class TestParallelCostGuard:
         _results_equal(sequential, parallel)
         assert len(parallel.complexes) == 1
         winner = parallel.complexes[0]
-        assert winner.units == (
+        assert winner.macro_units == (
             MacroUnit((0, 1), 1, (0, 0, 0, 1)),
             MacroUnit((2, 3), 1, (0, 0, 0, 1)),
         )
-        phis = {r.system.units: r.phi for r in parallel.records}
-        assert phis[winner.units] == pytest.approx(1.0040208141253277, abs=1e-13)
+        phis = {r.system.macro_units: r.phi for r in parallel.records}
+        assert phis[winner.macro_units] == pytest.approx(1.0040208141253277, abs=1e-13)
 
 
 def decaying_chain_substrate():
@@ -984,7 +988,7 @@ def decaying_chain_substrate():
     for row in range(2**n):
         s = np.array([(row >> k) & 1 for k in range(n)])
         tpm[row] = 0.05 + weights @ s
-    return Substrate(tpm, node_labels=("A", "B", "C", "D"))
+    return Substrate(tpm, unit_labels=("A", "B", "C", "D"))
 
 
 class TestRecursiveCondensation:
@@ -992,7 +996,7 @@ class TestRecursiveCondensation:
         substrate = decaying_chain_substrate()
         with config.override(**presets.iit4_2023):
             result = complexes(substrate, (0, 0, 0, 0), bounds=SearchBounds(max_depth=0))
-        footprints = {c.node_indices for c in result.complexes}
+        footprints = {c.unit_indices for c in result.complexes}
         assert footprints == {(0, 1), (2, 3)}
 
     def test_winners_are_complex_objects_with_units_and_records(self):
@@ -1004,9 +1008,9 @@ class TestRecursiveCondensation:
         top = result.complexes[0]
         assert isinstance(top, Complex)
         assert top.is_maximal
-        assert top.node_indices == (0, 1)
-        assert top.units is not None and len(top.units) == 2
-        assert any(e.node_indices == (1, 2) for e in top.excluded)
+        assert top.unit_indices == (0, 1)
+        assert top.macro_units is not None and len(top.macro_units) == 2
+        assert any(e.unit_indices == (1, 2) for e in top.excluded)
         assert result.maximal_complex is top
 
     def test_matches_micro_door_on_the_chain(self):
@@ -1016,8 +1020,8 @@ class TestRecursiveCondensation:
         with config.override(**presets.iit4_2023):
             macro = complexes(substrate, (0, 0, 0, 0), bounds=SearchBounds(max_depth=0))
             micro = micro_complexes(substrate, (0, 0, 0, 0))
-        assert {c.node_indices for c in macro.complexes} == {
-            c.node_indices for c in micro
+        assert {c.unit_indices for c in macro.complexes} == {
+            c.unit_indices for c in micro
         }
 
     def test_iit3_rejected_eagerly(self):
@@ -1070,7 +1074,7 @@ class TestRecursiveCondensation:
         substrate = decaying_chain_substrate()
         with config.override(**presets.iit4_2023):
             found = micro_complexes(substrate, (0, 0, 0, 0))
-        by_idx = {c.node_indices: c for c in found}
+        by_idx = {c.unit_indices: c for c in found}
         ab, cd = by_idx[(0, 1)], by_idx[(2, 3)]
         # {A,B} beat the runner-up {B,C} (phi 0.1041...).
         assert ab.exclusion_margin == pytest.approx(0.21581964583210878, abs=1e-13)
@@ -1101,16 +1105,16 @@ class TestCrossDoorEquivalence:
         with config.override(**presets.iit4_2023):
             micro = micro_complexes(substrate, state)
             macro = complexes(substrate, state, bounds=SearchBounds(max_depth=0))
-        assert {c.node_indices for c in macro.complexes} == {
-            c.node_indices for c in micro
+        assert {c.unit_indices for c in macro.complexes} == {
+            c.unit_indices for c in micro
         }
-        micro_phis = {c.node_indices: float(c.phi) for c in micro}
+        micro_phis = {c.unit_indices: float(c.phi) for c in micro}
         for c in macro.complexes:
             # identity macroing agrees with the direct System path at
             # config precision, not bit-for-bit: the macro construction
             # performs the same arithmetic in a different order, so the
             # values can differ in the last ulps
-            assert float(c.phi) == pytest.approx(micro_phis[c.node_indices], abs=1e-13)
+            assert float(c.phi) == pytest.approx(micro_phis[c.unit_indices], abs=1e-13)
 
     def test_fingerprint_dedupe_shadow_equality(self, monkeypatch):
         """Forcing full escalation (unique fingerprints) changes nothing."""
@@ -1126,11 +1130,11 @@ class TestCrossDoorEquivalence:
         with config.override(**presets.iit4_2023):
             without_skip = complexes(substrate, state, bounds=bounds)
 
-        assert {c.node_indices for c in with_skip.complexes} == {
-            c.node_indices for c in without_skip.complexes
+        assert {c.unit_indices for c in with_skip.complexes} == {
+            c.unit_indices for c in without_skip.complexes
         }
-        assert [{tuple(s.units) for s in clique} for clique in with_skip.ties] == [
-            {tuple(s.units) for s in clique} for clique in without_skip.ties
+        assert [{tuple(s.macro_units) for s in clique} for clique in with_skip.ties] == [
+            {tuple(s.macro_units) for s in clique} for clique in without_skip.ties
         ]
 
     def test_complexes_parallel_equals_sequential_on_the_chain(self):
@@ -1147,8 +1151,8 @@ class TestCrossDoorEquivalence:
                     state,
                     bounds=SearchBounds(max_depth=0),
                 )
-        assert [c.node_indices for c in sequential.complexes] == [
-            c.node_indices for c in parallel.complexes
+        assert [c.unit_indices for c in sequential.complexes] == [
+            c.unit_indices for c in parallel.complexes
         ]
         assert [float(c.phi) for c in sequential.complexes] == [
             float(c.phi) for c in parallel.complexes
@@ -1161,12 +1165,12 @@ class TestCrossDoorEquivalence:
         with config.override(**presets.iit4_2023):
             result = complexes(substrate, (0, 0, 0, 0), bounds=SearchBounds(max_depth=0))
 
-        footprints = [set(c.node_indices) for c in result.complexes]
+        footprints = [set(c.unit_indices) for c in result.complexes]
         for i, a in enumerate(footprints):
             for b in footprints[i + 1 :]:
                 assert not (a & b)
 
-        accepted = {c.node_indices for c in result.complexes}
+        accepted = {c.unit_indices for c in result.complexes}
         for c in result.complexes:
             for record in c.excluded:
                 # every exclusion record names a candidate that overlaps
@@ -1180,10 +1184,10 @@ class TestCrossDoorEquivalence:
                 # complex's exact footprint -- a rival grain over the same
                 # micro units; this sweep is micro-only, so footprints are
                 # unique and the containment check below is valid.)
-                assert set(record.node_indices) & set(c.node_indices)
-                assert record.node_indices not in accepted
+                assert set(record.unit_indices) & set(c.unit_indices)
+                assert record.unit_indices not in accepted
         # the chain makes the higher-phi-excluded case concrete:
-        by_units = {c.node_indices: c for c in result.complexes}
+        by_units = {c.unit_indices: c for c in result.complexes}
         assert any(
             record.phi > float(by_units[(2, 3)].phi)
             for record in by_units[(2, 3)].excluded
@@ -1242,7 +1246,7 @@ class TestPruneResolution:
 
 class TestIICeiling:
     def _cg_systems(self, groups):
-        substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+        substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
         state = (0, 0, 0, 0)
         return [
             MacroSystem.from_micro(
@@ -1300,7 +1304,7 @@ class TestEq16Gate:
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
     def test_intrinsic_units_verdicts_match_off(self, preset):
         with config.override(**preset):
-            substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+            substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             bounds = SearchBounds()
             off = intrinsic_units(substrate, (0, 0, 0, 0), bounds=bounds, prune="off")
             on = intrinsic_units(
@@ -1312,7 +1316,7 @@ class TestEq16Gate:
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
     def test_competing_systems_identical(self, preset):
         with config.override(**preset):
-            substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+            substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             bounds = SearchBounds()
             pool = intrinsic_units(
                 substrate, (0, 0, 0, 0), bounds=bounds, prune="off"
@@ -1332,7 +1336,7 @@ class TestEq16Gate:
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
     def test_is_intrinsic_unit_matches_off(self, preset):
         with config.override(**preset):
-            substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+            substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             bounds = SearchBounds()
             pool = intrinsic_units(
                 substrate, (0, 0, 0, 0), bounds=bounds, prune="off"
@@ -1356,9 +1360,9 @@ class TestEq16Gate:
 def _complexes_equal(off, on):
     assert len(off.complexes) == len(on.complexes)
     for a, b in zip(off.complexes, on.complexes, strict=True):
-        assert a.node_indices == b.node_indices
+        assert a.unit_indices == b.unit_indices
         assert numerics.eq(float(a.sia.phi), float(b.sia.phi))
-        assert a.units == b.units
+        assert a.macro_units == b.macro_units
     assert off.ties == on.ties
 
 
@@ -1372,7 +1376,7 @@ class TestCertifiedComplexes:
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
     def test_equivalent_on_example_1(self, preset):
         with config.override(**preset):
-            substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+            substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             off, on = self._run(substrate, (0, 0, 0, 0))
             _complexes_equal(off, on)
 
@@ -1418,7 +1422,7 @@ class TestCertifiedComplexes:
             _complexes_equal(off, on)
             assert on.complexes[0].excluded == off.complexes[0].excluded
             # A candidate gated without its φₛ ever being computed.
-            substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+            substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             _off, on = self._run(substrate, (0, 0, 0, 0))
         excluded = on.complexes[0].excluded
         assert any(e.gated for e in excluded)
@@ -1437,14 +1441,14 @@ class TestCertifiedComplexes:
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
     def test_gated_record_invariants(self, preset):
         with config.override(**preset):
-            substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+            substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             _off, on = self._run(substrate, (0, 0, 0, 0))
-            accepted = {c.node_indices: float(c.sia.phi) for c in on.complexes}
+            accepted = {c.unit_indices: float(c.sia.phi) for c in on.complexes}
             for record in on.records:
                 assert (record.phi is None) == record.gated
                 if record.gated:
                     assert record.ii_ceiling is not None
-                    fp = set(_system_micro_indices(record.system.units))
+                    fp = set(_system_micro_indices(record.system.macro_units))
                     below_some_winner = any(
                         set(indices) & fp and _strictly_below(record.ii_ceiling, phi)
                         for indices, phi in accepted.items()
@@ -1454,7 +1458,7 @@ class TestCertifiedComplexes:
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
     def test_gate_bites_on_example_1(self, preset):
         with config.override(**preset):
-            substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+            substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             off, on = self._run(substrate, (0, 0, 0, 0))
             evaluated = [r for r in on.records if not r.gated]
             gated = [r for r in on.records if r.gated]
@@ -1464,7 +1468,7 @@ class TestCertifiedComplexes:
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
     def test_gated_exclusion_records_present(self, preset):
         with config.override(**preset):
-            substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+            substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             _off, on = self._run(substrate, (0, 0, 0, 0))
             gated_excl = [
                 excl for c in on.complexes for excl in c.excluded if excl.gated
@@ -1477,7 +1481,7 @@ class TestCertifiedComplexes:
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
     def test_off_matches_prior_shape(self, preset):
         with config.override(**preset):
-            substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+            substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             off = complexes(substrate, (0, 0, 0, 0), bounds=SearchBounds(), prune="off")
             for record in off.records:
                 assert record.phi is not None
@@ -1596,7 +1600,7 @@ class TestCertifiedParallelEquivalence:
     @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
     def test_parallel_equals_sequential(self, preset):
         with config.override(**preset):
-            substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+            substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             seq = complexes(
                 substrate,
                 (0, 0, 0, 0),
@@ -1645,9 +1649,9 @@ def test_grain_search_complexes_print_in_the_substrates_labels():
     with config.override(**presets.iit4_2026):
         found = complexes(substrate, state, bounds=SearchBounds(max_depth=0))
         direct = System(substrate, state, subset=(0, 1)).sia()
-    by_units = {c.node_indices: c for c in found.complexes}
-    assert tuple(by_units[(0, 1)].sia.node_labels) == ("A", "B")
-    assert tuple(by_units[(2,)].sia.node_labels) == ("C",)
+    by_units = {c.unit_indices: c for c in found.complexes}
+    assert tuple(by_units[(0, 1)].sia.unit_labels) == ("A", "B")
+    assert tuple(by_units[(2,)].sia.unit_labels) == ("C",)
     assert str(by_units[(0, 1)].sia.partition) == str(direct.partition)
 
 
@@ -1658,7 +1662,7 @@ def test_macro_units_are_labelled_by_their_joined_micro_labels():
     unit = MacroUnit((0, 1), 1, (0, 1, 1, 0))
     with config.override(**presets.iit4_2026):
         system = MacroSystem.from_micro(substrate, (unit,), (0, 1, 1))
-    assert tuple(system.substrate.node_labels) == ("AB",)
+    assert tuple(system.substrate.unit_labels) == ("AB",)
 
 
 def test_certified_prune_reports_the_rivals_and_margins_of_a_full_evaluation():
@@ -1705,8 +1709,8 @@ def test_certified_prune_reports_exact_exclusion_margins(
     with config.override(**presets.iit4_2026):
         certified = complexes(substrate, state, bounds=bounds, prune="certified")
         full = complexes(substrate, state, bounds=bounds, prune="off")
-    assert [c.node_indices for c in certified.complexes] == [
-        c.node_indices for c in full.complexes
+    assert [c.unit_indices for c in certified.complexes] == [
+        c.unit_indices for c in full.complexes
     ]
     assert any(f.exclusion_margin is not None for f in full.complexes)
     for c, f in zip(certified.complexes, full.complexes, strict=True):
@@ -1925,7 +1929,9 @@ def test_supplied_presentation_recodes_each_update_but_preserves_background():
 
     def rivals(first):
         unit = MacroUnit((first, b), 1, (0, 1, 1, 1), (2,))
-        return {s.units for s in competing_systems(sub, unit, history, bounds=bounds)}
+        return {
+            s.macro_units for s in competing_systems(sub, unit, history, bounds=bounds)
+        }
 
     with config.override(**presets.iit4_2026, parallel=False):
         reference = rivals(a)

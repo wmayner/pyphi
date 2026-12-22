@@ -35,7 +35,7 @@ def test_sparse_het_cause_repertoire_shape():
     s = System(substrate=sub, state=(0, 0, 0), subset=(0, 1, 2))
     r = s.repertoire(Direction.CAUSE, (2,), (0,))  # mechanism k=4, purview k=3
     expected = repertoire_shape(
-        s.node_indices, (0,), alphabet_sizes=sub.factored_tpm.alphabet_sizes
+        s.unit_indices, (0,), alphabet_sizes=sub.factored_tpm.alphabet_sizes
     )
     assert r.shape == tuple(expected)
     assert np.isclose(r.sum(), 1.0)
@@ -46,7 +46,7 @@ def test_sparse_het_effect_repertoire_shape():
     s = System(substrate=sub, state=(0, 0, 0), subset=(0, 1, 2))
     r = s.repertoire(Direction.EFFECT, (0,), (2,))  # mechanism k=3, purview k=4
     expected = repertoire_shape(
-        s.node_indices, (2,), alphabet_sizes=sub.factored_tpm.alphabet_sizes
+        s.unit_indices, (2,), alphabet_sizes=sub.factored_tpm.alphabet_sizes
     )
     assert r.shape == tuple(expected)
     assert np.isclose(r.sum(), 1.0)

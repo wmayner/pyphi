@@ -60,7 +60,7 @@ def _gate_substrate(n_inputs, outputs, labels=None, alphabet=None):
     return Substrate(
         marginals=marginals,
         state_space=tuple(tuple(range(k)) for k in sizes),
-        node_labels=labels,
+        unit_labels=labels,
     )
 
 

@@ -208,7 +208,7 @@ def _fake_structure(distinction_phis, relation_phi, nodes=(0, 1)):
     return SimpleNamespace(
         distinctions=distinctions,
         relations=[relation],
-        sia=SimpleNamespace(node_indices=tuple(nodes)),
+        sia=SimpleNamespace(unit_indices=tuple(nodes)),
     )
 
 
@@ -351,7 +351,7 @@ def test_are_structures_isomorphic_handles_mixed_none_and_concrete_specified_sta
         return SimpleNamespace(
             distinctions=[d1, d2],
             relations=[],
-            sia=SimpleNamespace(node_indices=tuple(sorted(order))),
+            sia=SimpleNamespace(unit_indices=tuple(sorted(order))),
         )
 
     assert auto.are_structures_isomorphic(make_ces((0, 1)), make_ces((1, 0)))

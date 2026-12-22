@@ -35,7 +35,7 @@ def sparse_ring(n: int, noise: float = 0.05) -> Substrate:
     return Substrate.from_factors(
         factors,
         parents=parents_list,
-        node_labels=tuple(f"u{i}" for i in range(n)),
+        unit_labels=tuple(f"u{i}" for i in range(n)),
     )
 
 

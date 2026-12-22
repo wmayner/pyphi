@@ -51,12 +51,12 @@ def test_run_tpm_rejects_ternary_tpm(factored):
     tpm = np.eye(3)
     if factored:
         tpm = FactoredTPM((tpm,))
-    with pytest.raises(ValueError, match="binary state-by-node TPM"):
+    with pytest.raises(ValueError, match="binary state-by-unit TPM"):
         run_tpm(tpm, 2)
 
 
 def test_run_tpm_one_step_is_identity_roundtrip():
-    # A deterministic 2-node state-by-node TPM; running it for 1 step is the
+    # A deterministic 2-node state-by-unit TPM; running it for 1 step is the
     # convert -> matrix_power(1) -> convert round-trip, which returns the input.
     tpm = np.array(
         [
@@ -69,7 +69,7 @@ def test_run_tpm_one_step_is_identity_roundtrip():
 
 def test_run_tpm_correlated_nodes_raise_at_two_steps():
     # Both nodes read node 0 with different noise, so the exact two-step
-    # dynamics are conditionally dependent: no state-by-node TPM represents
+    # dynamics are conditionally dependent: no state-by-unit TPM represents
     # them, and silently returning the lossy round-trip would be wrong
     # (max abs error ~0.043 on this TPM).
     tpm = np.array(
@@ -152,10 +152,10 @@ def test_run_tpm_zero_and_one_step_short_circuit(monkeypatch):
         raise AssertionError("state-by-state conversion should be skipped")
 
     tpm = np.array([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]])
-    expected_zero = convert.state_by_state2state_by_node(np.eye(4))
+    expected_zero = convert.state_by_state2state_by_unit(np.eye(4))
     expected_one = convert.to_multidimensional(tpm)
 
-    monkeypatch.setattr(convert, "state_by_node2state_by_state", fail)
+    monkeypatch.setattr(convert, "state_by_unit2state_by_state", fail)
     np.testing.assert_array_equal(run_tpm(tpm, 0), expected_zero)
     np.testing.assert_array_equal(run_tpm(tpm, 1), expected_one)
 

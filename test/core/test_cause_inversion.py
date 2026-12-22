@@ -102,7 +102,7 @@ def test_unreachable_state_raises():
         f[..., 0] = 1.0  # every unit always outputs 0
     factored = FactoredTPM(factors=factors)
     with pytest.raises(exceptions.StateUnreachableBackwardsError):
-        _cause_marginal_factored(factored, state=(1, 1), node_indices=(0, 1))
+        _cause_marginal_factored(factored, state=(1, 1), unit_indices=(0, 1))
 
 
 def _grid_parents(m=3):
@@ -262,7 +262,7 @@ def test_intractable_contraction_raises(monkeypatch):
     factored = FactoredTPM(factors=factors)
     monkeypatch.setattr(marginalization, "_MAX_INTERMEDIATE_ELEMENTS", 8)
     with pytest.raises(exceptions.IntractableCauseInversionError, match=r"\d+"):
-        _cause_marginal_factored(factored, state=(0,) * n, node_indices=(0, 1))
+        _cause_marginal_factored(factored, state=(0,) * n, unit_indices=(0, 1))
 
 
 def test_cause_marginals_value_semantics():

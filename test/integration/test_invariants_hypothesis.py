@@ -118,7 +118,7 @@ class TestRepertoireProperties:
         s = data.draw(small_system())
         mechanism, purview = data.draw(mechanism_purview_pair(s))
         rep = s.cause_repertoire(mechanism, purview)
-        expected_shape = tuple(repertoire_shape(s.node_indices, purview))
+        expected_shape = tuple(repertoire_shape(s.unit_indices, purview))
         assert rep.shape == expected_shape
 
     @DEFAULT_SETTINGS
@@ -127,7 +127,7 @@ class TestRepertoireProperties:
         s = data.draw(small_system())
         mechanism, purview = data.draw(mechanism_purview_pair(s))
         rep = s.effect_repertoire(mechanism, purview)
-        expected_shape = tuple(repertoire_shape(s.node_indices, purview))
+        expected_shape = tuple(repertoire_shape(s.unit_indices, purview))
         assert rep.shape == expected_shape
 
 
@@ -147,7 +147,7 @@ class TestUnconstrainedInvariants:
         s = data.draw(small_system())
         purview = data.draw(
             st.lists(
-                st.sampled_from(list(s.node_indices)),
+                st.sampled_from(list(s.unit_indices)),
                 min_size=1,
                 unique=True,
             ).map(lambda xs: tuple(sorted(xs)))
@@ -164,7 +164,7 @@ class TestUnconstrainedInvariants:
         s = data.draw(small_system())
         purview = data.draw(
             st.lists(
-                st.sampled_from(list(s.node_indices)),
+                st.sampled_from(list(s.unit_indices)),
                 min_size=1,
                 unique=True,
             ).map(lambda xs: tuple(sorted(xs)))
@@ -200,17 +200,17 @@ class TestMetricInvariants:
         s = data.draw(small_system())
         # Both repertoires must be over the same purview to share shape.
         purview = data.draw(
-            st.lists(st.sampled_from(list(s.node_indices)), min_size=1, unique=True).map(
+            st.lists(st.sampled_from(list(s.unit_indices)), min_size=1, unique=True).map(
                 lambda xs: tuple(sorted(xs))
             )
         )
         mech1 = data.draw(
-            st.lists(st.sampled_from(list(s.node_indices)), min_size=1, unique=True).map(
+            st.lists(st.sampled_from(list(s.unit_indices)), min_size=1, unique=True).map(
                 lambda xs: tuple(sorted(xs))
             )
         )
         mech2 = data.draw(
-            st.lists(st.sampled_from(list(s.node_indices)), min_size=1, unique=True).map(
+            st.lists(st.sampled_from(list(s.unit_indices)), min_size=1, unique=True).map(
                 lambda xs: tuple(sorted(xs))
             )
         )
@@ -250,12 +250,12 @@ class TestMetricInvariants:
         """
         s = data.draw(small_system())
         purview = data.draw(
-            st.lists(st.sampled_from(list(s.node_indices)), min_size=1, unique=True).map(
+            st.lists(st.sampled_from(list(s.unit_indices)), min_size=1, unique=True).map(
                 lambda xs: tuple(sorted(xs))
             )
         )
         mechanism = data.draw(
-            st.lists(st.sampled_from(list(s.node_indices)), min_size=1, unique=True).map(
+            st.lists(st.sampled_from(list(s.unit_indices)), min_size=1, unique=True).map(
                 lambda xs: tuple(sorted(xs))
             )
         )
@@ -529,7 +529,7 @@ class TestStateSpace:
         net = data.draw(small_substrate())
         state = data.draw(binary_state(net.size))
         try:
-            sub = System(net, state, subset=net.node_indices)
+            sub = System(net, state, subset=net.unit_indices)
         except StateUnreachableBackwardsError:
             assume(False)
             return

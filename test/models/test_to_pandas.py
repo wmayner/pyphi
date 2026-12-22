@@ -6,7 +6,7 @@ import pytest
 
 from pyphi import examples
 from pyphi.direction import Direction
-from pyphi.labels import NodeLabels
+from pyphi.labels import UnitLabels
 from pyphi.models.pandas import distribution_rows
 from pyphi.models.pandas import records_to_frame
 from pyphi.models.pandas import state_multiindex
@@ -21,14 +21,14 @@ def _one_row(frame):
 
 
 def test_state_multiindex_binary():
-    labels = NodeLabels(("A", "B"), (0, 1))
+    labels = UnitLabels(("A", "B"), (0, 1))
     mi = state_multiindex(labels, (0, 1))
     assert list(mi.names) == ["A", "B"]
     assert list(mi) == list(all_states(2))
 
 
 def test_state_multiindex_kary():
-    labels = NodeLabels(("A", "B"), (0, 1))
+    labels = UnitLabels(("A", "B"), (0, 1))
     mi = state_multiindex(labels, (0, 1), alphabet=(3, 2))
     assert list(mi) == list(all_states((3, 2)))
 
@@ -241,7 +241,7 @@ def test_system_state_specification_is_concat():
 def test_triggered_tpm_to_pandas_byte_identical():
     from pyphi.matching.triggered_tpm import TriggeredTPM
 
-    labels = NodeLabels(("A", "B", "C"), (0, 1, 2))
+    labels = UnitLabels(("A", "B", "C"), (0, 1, 2))
     sensory = (0,)
     system = (1, 2)
     array = np.random.default_rng(0).random((2, 2, 2))
@@ -249,7 +249,7 @@ def test_triggered_tpm_to_pandas_byte_identical():
         array=array,
         sensory_indices=sensory,
         system_indices=system,
-        node_labels=labels,
+        unit_labels=labels,
     )
 
     result = ttpm.to_pandas()

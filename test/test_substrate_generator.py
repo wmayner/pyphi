@@ -123,7 +123,7 @@ def test_build_substrate_returns_substrate_with_correct_cm():
     sub = build_substrate("parity", W2)
     assert isinstance(sub, Substrate)
     assert np.array_equal(np.asarray(sub.cm), np.array([[0, 1], [1, 0]]))
-    assert [str(label) for label in sub.node_labels] == ["A", "B"]
+    assert [str(label) for label in sub.unit_labels] == ["A", "B"]
 
 
 def test_random_substrate_is_seed_reproducible():

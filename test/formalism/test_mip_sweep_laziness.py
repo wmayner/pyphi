@@ -36,8 +36,8 @@ def _counting_partitions(monkeypatch):
     consumed = []
     original = queries.mechanism_partitions
 
-    def counting(mechanism, purview, node_labels=None):
-        for partition in original(mechanism, purview, node_labels):
+    def counting(mechanism, purview, unit_labels=None):
+        for partition in original(mechanism, purview, unit_labels):
             consumed.append(1)
             yield partition
 

@@ -68,14 +68,14 @@ def test_conceptual_info(s):
 
 def test_sia_empty_system(s_empty):
     assert s_empty.sia() == iit4.NullSystemIrreducibilityAnalysis(
-        node_indices=s_empty.node_indices,
+        unit_indices=s_empty.unit_indices,
         current_state=s_empty.proper_state,
     )
 
 
 def test_sia_disconnected_substrate(reducible):
     assert reducible.sia() == iit4.NullSystemIrreducibilityAnalysis(
-        node_indices=reducible.node_indices,
+        unit_indices=reducible.unit_indices,
         current_state=reducible.proper_state,
     )
 
@@ -121,7 +121,7 @@ def test_sia_edge_cut_all_filters_non_disconnecting_partitions(s, monkeypatch):
 
 @pytest.mark.emd
 @skip_if_no_emd_backend
-@config.override(**presets.iit3, single_micro_nodes_with_selfloops_have_phi=True)
+@config.override(**presets.iit3, single_micro_units_with_selfloops_have_phi=True)
 def test_sia_single_micro_node_selfloops_have_phi(noisy_selfloop_single):
     """Single micro-node with self-loop has nonzero phi under canonical IIT 3.0.
 
@@ -139,7 +139,7 @@ def test_sia_single_micro_node_selfloops_have_phi(noisy_selfloop_single):
     ids=["3.0", "2023", "2026"],
 )
 def test_sia_single_micro_node_selfloops_dont_have_phi(noisy_selfloop_single, preset):
-    with config.override(**preset, single_micro_nodes_with_selfloops_have_phi=False):
+    with config.override(**preset, single_micro_units_with_selfloops_have_phi=False):
         assert noisy_selfloop_single.sia().phi == 0.0
 
 

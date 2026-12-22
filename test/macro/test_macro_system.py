@@ -24,7 +24,7 @@ from test.macro.test_macro_tpm import _bbx_micro_tpm
 
 
 def _cg_macro_system():
-    substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+    substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
     units = (
         MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2})),
         MacroUnit((2, 3), 1, coarse_grain(2, on_counts={2})),
@@ -145,7 +145,7 @@ class TestProtocolSurface:
     def test_tpms_and_shape(self):
         system = _cg_macro_system()
         assert system.size == 2
-        assert system.node_indices == (0, 1)
+        assert system.unit_indices == (0, 1)
         assert np.array_equal(system.cm, np.ones((2, 2)))
         for tpm in (system.cause_marginal, system.effect_marginal):
             for k in range(2):
@@ -161,16 +161,17 @@ class TestProtocolSurface:
                 system.proper_effect_marginal.factor(k), system.effect_marginal.factor(k)
             )
 
-    def test_nodes_use_macro_tpms(self):
+    def test_units_use_macro_tpms(self):
         system = _cg_macro_system()
-        assert len(system.nodes) == 2
+        assert len(system.units) == 2
+        assert len(system.macro_units) == 2
 
     def test_apply_partition_preserves_type_and_fields(self):
         from pyphi.partition import system_partitions
 
         system = _cg_macro_system()
         partition = next(
-            iter(system_partitions(system.node_indices, system.node_labels))
+            iter(system_partitions(system.unit_indices, system.unit_labels))
         )
         cut = system.apply_partition(partition)
         assert isinstance(cut, MacroSystem)
@@ -183,7 +184,7 @@ class TestProtocolSurface:
         b = _cg_macro_system()
         assert a == b
         assert hash(a) == hash(b)
-        substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+        substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
         c = MacroSystem.from_micro(
             substrate,
             (
@@ -195,10 +196,10 @@ class TestProtocolSurface:
         assert a != c
 
 
-def _identity_macro(substrate, state, subset, node_labels):
+def _identity_macro(substrate, state, subset, unit_labels):
     units = tuple(micro_unit(i) for i in subset)
     return MacroSystem.from_micro(
-        substrate, units, (tuple(state),), node_labels=node_labels
+        substrate, units, (tuple(state),), unit_labels=unit_labels
     )
 
 
@@ -208,10 +209,10 @@ def _examples_for_reduction():
     # all-ones-cm twins via Substrate.from_factored.
     basic = EXAMPLES["substrate"]["basic"]()
     xor = EXAMPLES["substrate"]["xor"]()
-    xor_allones = Substrate.from_factored(xor.factored_tpm, node_labels=["A", "B", "C"])
+    xor_allones = Substrate.from_factored(xor.factored_tpm, unit_labels=["A", "B", "C"])
     grid3 = EXAMPLES["substrate"]["grid3"]()
     grid3_allones = Substrate.from_factored(
-        grid3.factored_tpm, node_labels=["A", "B", "C"]
+        grid3.factored_tpm, unit_labels=["A", "B", "C"]
     )
     return [
         (basic, (1, 0, 0)),
@@ -233,7 +234,7 @@ class TestMicroReduction:
     def test_full_system_sia_matches(self, substrate, state):
         with config.override(**presets.iit4_2023):
             subset = tuple(range(substrate.size))
-            labels = [str(label) for label in substrate.node_labels]
+            labels = [str(label) for label in substrate.unit_labels]
             macro = _identity_macro(substrate, state, subset, labels)
             micro = System(substrate, state)
             macro_sia = macro.sia()
@@ -249,7 +250,7 @@ class TestMicroReduction:
     def test_full_system_ces_matches(self, substrate, state):
         with config.override(**presets.iit4_2023):
             subset = tuple(range(substrate.size))
-            labels = [str(label) for label in substrate.node_labels]
+            labels = [str(label) for label in substrate.unit_labels]
             macro = _identity_macro(substrate, state, subset, labels)
             micro = System(substrate, state)
             macro_ces = macro.ces()
@@ -283,7 +284,7 @@ class TestPaperExample1:
 
     def test_micro_panel(self):
         with config.override(**presets.iit4_2023):
-            substrate = Substrate(CG_TPM, node_labels=("A", "B", "C", "D"))
+            substrate = Substrate(CG_TPM, unit_labels=("A", "B", "C", "D"))
             state = (0, 0, 0, 0)
             panel = {
                 (0,): 0.003976279885291341,
@@ -320,7 +321,7 @@ class TestPaperExample1:
                     [0.9212, 0.9212],
                 ]
             )
-            substrate = Substrate(authors_tpm, node_labels=("a", "b"))
+            substrate = Substrate(authors_tpm, unit_labels=("a", "b"))
             phi = System(substrate, (0, 0)).sia().phi
             assert phi == pytest.approx(1.0039763812908649, abs=1e-15)
 
@@ -337,7 +338,7 @@ class TestPaperExample2:
     """
 
     def _macro_system(self):
-        substrate = Substrate(_bbx_micro_tpm(), node_labels=tuple("ABCDEFGH"))
+        substrate = Substrate(_bbx_micro_tpm(), unit_labels=tuple("ABCDEFGH"))
         units = (
             MacroUnit((0, 1, 2, 3), 2, blackbox(4, 2, (2,))),
             MacroUnit((4, 5, 6, 7), 2, blackbox(4, 2, (2,))),
@@ -357,7 +358,7 @@ class TestPaperExample2:
 
     def test_micro_panel(self):
         with config.override(**presets.iit4_2023):
-            substrate = Substrate(_bbx_micro_tpm(), node_labels=tuple("ABCDEFGH"))
+            substrate = Substrate(_bbx_micro_tpm(), unit_labels=tuple("ABCDEFGH"))
             ones = (1,) * 8
             panel = {
                 (0, 2, 4, 6): 0.135185781056239,

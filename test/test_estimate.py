@@ -37,7 +37,7 @@ def _ground_truth_pon(substrate):
     import itertools
 
     ft = substrate.factored_tpm
-    n = ft.n_nodes
+    n = ft.n_units
     pon = np.zeros((2**n, n))
     for state in itertools.product((0, 1), repeat=n):
         row = sum(bit << i for i, bit in enumerate(state))
@@ -403,7 +403,7 @@ def test_observational_twin_nonidentifiability():
     substrate = examples.basic_substrate()
     pon = _ground_truth_pon(substrate)
     rng = np.random.default_rng(1)  # unused by deterministic dynamics
-    # Simulate from the state-by-node multidimensional form (the form
+    # Simulate from the state-by-unit multidimensional form (the form
     # dynamics.simulate documents); both substrates go through the same path.
     traj = np.array(
         dynamics.simulate(
@@ -491,7 +491,7 @@ def _exact_mean_posterior(substrate, tightness=200.0):
         coverage=CoverageReport(
             counts=np.full(pon.shape[0], 1, dtype=np.int64), n_units=n
         ),
-        node_labels=substrate.node_labels,
+        unit_labels=substrate.unit_labels,
         provenance=Provenance.capture(estimator={"regime": "perturbational"}),
     )
 
@@ -501,7 +501,7 @@ def test_mean_substrate_matches_beta_means():
     mean = posterior.mean_substrate()
     expected = posterior.alpha_on / (posterior.alpha_on + posterior.alpha_off)
     np.testing.assert_allclose(_ground_truth_pon(mean), expected)
-    assert list(mean.node_labels) == list(posterior.node_labels)
+    assert list(mean.unit_labels) == list(posterior.unit_labels)
 
 
 def test_screen_off_by_default(grid3_posterior):
@@ -643,7 +643,7 @@ def _posterior_with_mean(p_on, tightness):
         coverage=CoverageReport(
             counts=np.full(p_on.shape[0], 1, dtype=np.int64), n_units=p_on.shape[1]
         ),
-        node_labels=None,
+        unit_labels=None,
         provenance=Provenance.capture(estimator={"regime": "perturbational"}),
     )
 
@@ -892,7 +892,7 @@ def test_complex_phi_samples_are_those_of_each_draws_complex(flipped_copy_poster
         rng = np.random.default_rng(11)
         for units, value in zip(pp.complex_samples, pp.complex_phi_samples, strict=True):
             found = maximal_complex(flipped_copy_posterior.sample(rng=rng), (1, 0))
-            assert units == tuple(found.node_indices)
+            assert units == tuple(found.unit_indices)
             assert value == (float(found.phi) if found else 0.0)
 
 
@@ -1145,7 +1145,7 @@ def test_subset_given_by_label_is_recorded_as_indices():
     following = states.copy()
     following[0, 1] = 1
     posterior = estimate_substrate(
-        (states, following), regime="perturbational", node_labels=("A", "B")
+        (states, following), regime="perturbational", unit_labels=("A", "B")
     )
     by_label = phi_posterior(posterior, (1, 0), n_samples=2, seed=5, subset=("B",))
     by_index = phi_posterior(posterior, (1, 0), n_samples=2, seed=5, subset=(1,))
@@ -1260,10 +1260,10 @@ def test_prior_is_stored_as_a_float():
 def test_node_labels_must_match_the_number_of_units():
     data = (np.zeros((2, 2), dtype=int), np.zeros((2, 2), dtype=int))
     with pytest.raises(ValueError, match="1 labels for 2 units"):
-        estimate_substrate(data, regime="perturbational", node_labels=("A",))
-    posterior = estimate_substrate(data, regime="perturbational", node_labels=["A", "B"])
-    assert posterior.node_labels == ("A", "B")
-    assert tuple(posterior.sample(seed=0).node_labels) == ("A", "B")
+        estimate_substrate(data, regime="perturbational", unit_labels=("A",))
+    posterior = estimate_substrate(data, regime="perturbational", unit_labels=["A", "B"])
+    assert posterior.unit_labels == ("A", "B")
+    assert tuple(posterior.sample(seed=0).unit_labels) == ("A", "B")
 
 
 def test_data_must_have_at_least_one_unit():
@@ -1454,7 +1454,7 @@ def mixed_posterior():
     factors = _noisy_factors(MIXED, _mixed_rule, noise=0.1)
     data = _trials(factors, MIXED, repeats=300, seed=4)
     return estimate_substrate(
-        data, regime="perturbational", alphabet=MIXED, node_labels=("A", "B")
+        data, regime="perturbational", alphabet=MIXED, unit_labels=("A", "B")
     )
 
 
@@ -1504,8 +1504,8 @@ def test_an_explicit_binary_alphabet_is_the_default(alphabet):
 
 def _assert_same_factors(first, second):
     """Both substrates hold the same next-state probabilities, to the bit."""
-    n = first.factored_tpm.n_nodes
-    assert n == second.factored_tpm.n_nodes
+    n = first.factored_tpm.n_units
+    assert n == second.factored_tpm.n_units
     for i in range(n):
         np.testing.assert_array_equal(
             np.asarray(first.factored_tpm.factor(i)),
@@ -1515,8 +1515,8 @@ def _assert_same_factors(first, second):
 
 def test_binary_substrates_are_drawn_with_one_beta_draw_per_cell():
     """An all-binary posterior draws every ON probability in a single call
-    to the generator, so a seed gives the substrate whose state-by-node TPM
-    is that Beta draw; the mean substrate is the one whose state-by-node TPM
+    to the generator, so a seed gives the substrate whose state-by-unit TPM
+    is that Beta draw; the mean substrate is the one whose state-by-unit TPM
     holds the Beta means."""
     posterior = estimate_substrate(
         _binary_data(seed=5), regime="perturbational", prior=0.3
@@ -1753,7 +1753,7 @@ def test_mixed_alphabet_posterior(mixed_posterior):
     sampled = posterior.sample(seed=3)
     for substrate, tolerance in ((mean, 0.06), (sampled, 0.1)):
         assert isinstance(substrate, Substrate)
-        assert tuple(substrate.node_labels) == ("A", "B")
+        assert tuple(substrate.unit_labels) == ("A", "B")
         factors = _distributions(substrate, MIXED)
         assert [factor.shape for factor in factors] == [(3, 2, 3), (3, 2, 2)]
         for factor, expected in zip(factors, truth, strict=True):
@@ -1830,7 +1830,7 @@ def test_parameter_arrays_are_read_only_copies(mixed_posterior):
         regime=binary.regime,
         prior=binary.prior,
         coverage=binary.coverage,
-        node_labels=None,
+        unit_labels=None,
         provenance=binary.provenance,
     )
     on[:] = 99.0
@@ -1857,7 +1857,7 @@ def _fields(posterior):
         "regime": posterior.regime,
         "prior": posterior.prior,
         "coverage": posterior.coverage,
-        "node_labels": posterior.node_labels,
+        "unit_labels": posterior.unit_labels,
         "provenance": posterior.provenance,
     }
 

@@ -15,7 +15,7 @@ import numpy as np
 import pytest
 
 from pyphi import utils
-from pyphi.core.tpm import _node_ops
+from pyphi.core.tpm import _unit_ops
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.core.tpm.factored import _factored_tpm_from_pickle
 from pyphi.display import LOW
@@ -198,7 +198,7 @@ def test_marginalize_out_matches_the_full_rank_average(sizes, units):
     marginal = tpm.marginalize_out(units)
     for i in range(len(sizes)):
         assert marginal.parents(i) == tuple(p for p in parents[i] if p not in units)
-        expected = _node_ops.marginalize_out(tpm.factor(i), units)
+        expected = _unit_ops.marginalize_out(tpm.factor(i), units)
         # Bit for bit: the same averages, taken along the same axes in order.
         np.testing.assert_array_equal(marginal.factor(i), expected)
     for i in range(len(sizes)):
@@ -215,19 +215,19 @@ def test_marginalize_out_rejects_a_unit_out_of_range():
 @pytest.mark.parametrize("sizes", SIZES)
 def test_permute_nodes_matches_the_full_rank_transpose(sizes):
     tables, parents = _random_sparse(11, sizes, max_parents=len(sizes))
-    tpm = FactoredTPM.from_factors(tables, parents, node_labels=[f"u{i}" for i in sizes])
+    tpm = FactoredTPM.from_factors(tables, parents, unit_labels=[f"u{i}" for i in sizes])
     n = len(sizes)
     perm = tuple(int(p) for p in np.random.default_rng(12).permutation(n))
-    permuted = tpm.permute_nodes(perm)
+    permuted = tpm.permute_units(perm)
     assert permuted.alphabet_sizes == tuple(sizes[p] for p in perm)
-    assert permuted.node_labels == tuple(tpm.node_labels[p] for p in perm)
+    assert permuted.unit_labels == tuple(tpm.unit_labels[p] for p in perm)
     for new, old in enumerate(perm):
         expected = np.transpose(tpm.factor(old), (*perm, n))
         np.testing.assert_array_equal(permuted.factor(new), expected)
     inverse = tuple(int(i) for i in np.argsort(perm))
-    assert permuted.permute_nodes(inverse) == tpm
+    assert permuted.permute_units(inverse) == tpm
     with pytest.raises(ValueError, match="permutation"):
-        tpm.permute_nodes((0,) * n)
+        tpm.permute_units((0,) * n)
 
 
 @pytest.mark.parametrize("sizes", SIZES)
@@ -237,7 +237,7 @@ def test_subtpm_matches_conditioning_then_dropping(sizes):
     sub = tpm.subtpm((1,), (sizes[1] - 1,))
     conditioned = tpm.condition({1: sizes[1] - 1})
     free = [i for i in range(len(sizes)) if i != 1]
-    assert sub.n_nodes == len(free)
+    assert sub.n_units == len(free)
     assert sub.alphabet_sizes == tuple(sizes[i] for i in free)
     for new, old in enumerate(free):
         np.testing.assert_array_equal(
@@ -289,30 +289,30 @@ def test_equality_and_hash_ignore_the_sign_of_zero():
 def test_pickle_round_trip_keeps_the_compact_layout(sizes):
     tables, parents = _random_sparse(16, sizes, max_parents=len(sizes))
     tpm = FactoredTPM.from_factors(
-        tables, parents, node_labels=[f"u{i}" for i in range(len(sizes))]
+        tables, parents, unit_labels=[f"u{i}" for i in range(len(sizes))]
     )
     restored = pickle.loads(pickle.dumps(tpm))
     assert restored == tpm
     assert hash(restored) == hash(tpm)
-    assert restored.node_labels == tpm.node_labels
+    assert restored.unit_labels == tpm.unit_labels
     assert [restored.parents(i) for i in range(len(sizes))] == parents
     assert not restored.compact_factor(0).flags.writeable
 
 
 def test_pickles_in_the_full_rank_layout_still_load():
     tables, parents = _random_sparse(17, (2, 3, 2), max_parents=3)
-    tpm = FactoredTPM.from_factors(tables, parents, node_labels=("A", "B", "C"))
+    tpm = FactoredTPM.from_factors(tables, parents, unit_labels=("A", "B", "C"))
     restored = _factored_tpm_from_pickle(
         tuple(np.array(f) for f in tpm.factors),
         tpm.state_space,
         "ndarray",
-        tpm.node_labels,
+        tpm.unit_labels,
     )
     assert restored == tpm
-    assert restored.node_labels == ("A", "B", "C")
+    assert restored.unit_labels == ("A", "B", "C")
 
 
-# --- from_state_by_node ---------------------------------------------------
+# --- from_state_by_unit ---------------------------------------------------
 
 
 def test_from_state_by_node_accepts_both_layouts():
@@ -320,13 +320,13 @@ def test_from_state_by_node_accepts_both_layouts():
     multidimensional = rng.random((2, 2, 2, 3))
     two_dimensional = multidimensional.reshape((8, 3), order="F")
     reference = FactoredTPM.from_joint(multidimensional)
-    assert FactoredTPM.from_state_by_node(multidimensional) == reference
-    assert FactoredTPM.from_state_by_node(two_dimensional) == reference
+    assert FactoredTPM.from_state_by_unit(multidimensional) == reference
+    assert FactoredTPM.from_state_by_unit(two_dimensional) == reference
     np.testing.assert_array_equal(np.asarray(reference), two_dimensional)
-    labelled = FactoredTPM.from_state_by_node(two_dimensional, node_labels="ABC")
-    assert labelled.node_labels == ("A", "B", "C")
-    with pytest.raises(ValueError, match="state-by-node"):
-        FactoredTPM.from_state_by_node(np.zeros((3, 2)))
+    labelled = FactoredTPM.from_state_by_unit(two_dimensional, unit_labels="ABC")
+    assert labelled.unit_labels == ("A", "B", "C")
+    with pytest.raises(ValueError, match="state-by-unit"):
+        FactoredTPM.from_state_by_unit(np.zeros((3, 2)))
 
 
 def test_from_state_by_node_stores_over_the_given_parents():
@@ -337,9 +337,9 @@ def test_from_state_by_node_stores_over_the_given_parents():
     for unit_parents in parents:
         shape = [2 if j in unit_parents else 1 for j in range(n)]
         columns.append(np.broadcast_to(rng.random(shape), (2,) * n))
-    state_by_node = np.stack(columns, axis=-1)
-    tpm = FactoredTPM.from_state_by_node(state_by_node, parents=parents)
-    dense = FactoredTPM.from_joint(state_by_node)
+    state_by_unit = np.stack(columns, axis=-1)
+    tpm = FactoredTPM.from_state_by_unit(state_by_unit, parents=parents)
+    dense = FactoredTPM.from_joint(state_by_unit)
     for i, unit_parents in enumerate(parents):
         assert tpm.parents(i) == tuple(sorted(unit_parents))
         assert tpm.compact_factor(i).shape == (2,) * (len(unit_parents) + 1)
@@ -348,11 +348,11 @@ def test_from_state_by_node_stores_over_the_given_parents():
 
 
 def test_from_state_by_node_rejects_dependence_outside_the_parents():
-    state_by_node = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
+    state_by_unit = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
     # Unit 0 copies itself and unit 1 copies itself.
-    FactoredTPM.from_state_by_node(state_by_node, parents=[(0,), (1,)])
+    FactoredTPM.from_state_by_unit(state_by_unit, parents=[(0,), (1,)])
     with pytest.raises(InvalidTPM, match="outside its parents"):
-        FactoredTPM.from_state_by_node(state_by_node, parents=[(1,), (1,)])
+        FactoredTPM.from_state_by_unit(state_by_unit, parents=[(1,), (1,)])
 
 
 # --- validation of from_factors -------------------------------------------
@@ -382,8 +382,8 @@ def test_from_factors_validates_its_arguments():
         )
     with pytest.raises(InvalidTPM, match="alphabet"):
         FactoredTPM.from_factors([np.ones((2, 1)), good], [(1,), (0,)])
-    with pytest.raises(InvalidTPM, match="node_labels"):
-        FactoredTPM.from_factors([good, good], [(1,), (0,)], node_labels=("A",))
+    with pytest.raises(InvalidTPM, match="unit_labels"):
+        FactoredTPM.from_factors([good, good], [(1,), (0,)], unit_labels=("A",))
 
 
 def test_from_factors_never_aliases_the_tables_it_is_given():
@@ -440,7 +440,7 @@ def test_large_sparse_tpm_is_built_and_queried(n):
         np.testing.assert_array_equal(row, expected)
     elapsed = time.perf_counter() - start
     # Storage is linear in the number of units: eight entries per unit.
-    assert tpm.n_nodes == n
+    assert tpm.n_units == n
     assert tpm._flat.size == 8 * n
     assert all(tpm.compact_factor(i).shape == (2, 2, 2) for i in range(n))
     assert tpm.shape == (*(2,) * n, n)
@@ -481,12 +481,12 @@ def test_large_sparse_tpm_is_built_and_queried(n):
     assert not tpm.is_deterministic()
 
     reverse = tuple(reversed(range(n)))
-    assert tpm.permute_nodes(reverse).permute_nodes(reverse) == tpm
+    assert tpm.permute_units(reverse).permute_units(reverse) == tpm
     sub = tpm.subtpm((0,), (1,))
-    assert sub.n_nodes == n - 1
+    assert sub.n_units == n - 1
     assert sub.parents(0) == (1,)
 
-    assert f"n_nodes={n}" in tpm._describe(LOW).compact
+    assert f"n_units={n}" in tpm._describe(LOW).compact
 
 
 def test_dense_forms_of_a_large_tpm_fail_clearly():

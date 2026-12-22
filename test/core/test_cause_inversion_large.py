@@ -170,6 +170,6 @@ def test_system_level_proper_cause_marginal_on_large_substrate():
     with config.override(validate_system_states=False):
         sys_ = System(sub, state=state, subset=(18, 19, 20, 21))
         proper = sys_.proper_cause_marginal
-    assert proper.n_nodes == 4
+    assert proper.n_units == 4
     for slot in range(4):
         np.testing.assert_allclose(proper.factor(slot).sum(axis=-1), 1.0, atol=1e-10)

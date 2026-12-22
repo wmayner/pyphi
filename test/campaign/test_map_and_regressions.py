@@ -260,7 +260,7 @@ def test_bottleneck_first_reduces_evaluations_and_matches_sequential():
         mechanism, purview, direction = (0, 3), (1, 2), Direction.EFFECT
         full = find_mip(system, direction, mechanism, purview)
         parts, indices = enumerate_partition_stride(
-            mechanism, purview, system.node_labels, 0, 1
+            mechanism, purview, system.unit_labels, 0, 1
         )
         ord_parts, ord_indices = bottleneck_order(parts, indices, system.cm, direction)
         assert ord_indices != indices

@@ -350,9 +350,9 @@ def test_distinct_cuts_match_dense_masks_in_first_seen_order(direction):
     expected = {}
     for d in Direction.both() if direction is Direction.BIDIRECTIONAL else (direction,):
         for inner in compute._ac_mechanism_partitions(
-            t.mechanism_indices(d), t.purview_indices(d), t.node_labels
+            t.mechanism_indices(d), t.purview_indices(d), t.unit_labels
         ):
-            cut = models.DirectedJointPartition(d, inner, t.node_labels)
+            cut = models.DirectedJointPartition(d, inner, t.unit_labels)
             expected.setdefault(cut.cut_matrix(n).tobytes(), cut)
     assert list(compute._get_partitions(t, direction)) == list(expected.values())
 
@@ -361,8 +361,8 @@ def test_distinct_cuts_match_dense_masks_in_first_seen_order(direction):
 def test_directional_cuts_only_deduplicate_custom_schemes(
     transition, direction, monkeypatch
 ):
-    def repeated(mechanism, purview, node_labels):
-        for inner in compute.all_joint_partitions(mechanism, purview, node_labels):
+    def repeated(mechanism, purview, unit_labels):
+        for inner in compute.all_joint_partitions(mechanism, purview, unit_labels):
             yield inner
             yield inner
 

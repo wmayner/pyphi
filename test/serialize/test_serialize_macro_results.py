@@ -30,7 +30,7 @@ def round_trip(obj, fmt):
 
 
 def make_macro_system():
-    sub = Substrate(MIN_TPM, node_labels=("A", "B"))
+    sub = Substrate(MIN_TPM, unit_labels=("A", "B"))
     unit = MacroUnit((0, 1), 1, coarse_grain(2, on_counts={2}))
     return MacroSystem.from_micro(sub, (unit,), ((0, 0),))
 
@@ -49,7 +49,7 @@ def test_macro_system_round_trips(fmt):
     fresh = obj.cause_marginal
     loaded = restored.cause_marginal
     assert loaded.state_space == fresh.state_space
-    for i in range(fresh.n_nodes):
+    for i in range(fresh.n_units):
         assert np.array_equal(loaded.factor(i), fresh.factor(i))
 
 
@@ -66,14 +66,16 @@ def test_macro_history_replays_by_position(fmt, alphabet, preset):
     with preset:
         result = analyze(sub, (alphabet[0],) * 2, grains=True)
         restored = round_trip(result, fmt)
-        before = next(r.system for r in result.records if len(r.system.units) == 2)
-        after = next(r.system for r in restored.records if len(r.system.units) == 2)
+        before = next(r.system for r in result.records if len(r.system.macro_units) == 2)
+        after = next(
+            r.system for r in restored.records if len(r.system.macro_units) == 2
+        )
         rebuilt = MacroSystem.from_micro(
-            after.micro_substrate, after.units, after.micro_history
+            after.micro_substrate, after.macro_units, after.micro_history
         )
         assert before.state == rebuilt.state == (0, 0)
         assert before.sia().phi == rebuilt.sia().phi > 0
-        for i in before.node_indices:
+        for i in before.unit_indices:
             for name in ("cause_marginal", "effect_marginal"):
                 np.testing.assert_array_equal(
                     getattr(before, name).factor(i), getattr(rebuilt, name).factor(i)
@@ -112,7 +114,7 @@ def test_macro_system_save_load_preserves_type(tmp_path, fmt):
 
 @pytest.mark.parametrize("fmt", FORMATS)
 def test_complexes_result_round_trips(fmt):
-    sub = Substrate(MIN_TPM, node_labels=("A", "B"))
+    sub = Substrate(MIN_TPM, unit_labels=("A", "B"))
     with IIT_4_CONFIG:
         result = complexes(sub, (0, 0), bounds=SearchBounds())
         restored = round_trip(result, fmt)
@@ -120,8 +122,8 @@ def test_complexes_result_round_trips(fmt):
         assert len(restored.complexes) == len(result.complexes)
         for fresh, loaded in zip(result.complexes, restored.complexes, strict=True):
             assert float(loaded.phi) == float(fresh.phi)
-            assert loaded.node_indices == fresh.node_indices
-            assert loaded.units == fresh.units
+            assert loaded.unit_indices == fresh.unit_indices
+            assert loaded.macro_units == fresh.macro_units
         assert len(restored.records) == len(result.records)
         for fresh, loaded in zip(result.records, restored.records, strict=True):
             assert loaded.system == fresh.system
@@ -130,3 +132,58 @@ def test_complexes_result_round_trips(fmt):
             assert loaded.gated == fresh.gated
         assert restored.ties == result.ties
         assert float(restored.maximal_complex.phi) == float(result.maximal_complex.phi)
+
+
+def test_legacy_macro_wire_keys_still_load_and_resave_as_macro_units():
+    """Legacy v3 macro payloads using ``units`` / ``node_labels`` / ``node_indices``
+    / ``no_node_labels`` still load and re-save under ``macro_units`` / ``unit_*``."""
+    sub = Substrate(MIN_TPM)
+    with IIT_4_CONFIG:
+        result = complexes(sub, (0, 0), bounds=SearchBounds())
+    doc = json.loads(serialize.dumps(result))
+
+    def rewrite_legacy(node):
+        if isinstance(node, list):
+            for item in node:
+                rewrite_legacy(item)
+            return
+        if not isinstance(node, dict):
+            return
+        if node.get("type") == "unit_labels":
+            node["type"] = "node_labels"
+        elif node.get("type") == "no_unit_labels":
+            node["type"] = "no_node_labels"
+        for new_key, old_key in (
+            ("macro_units", "units"),
+            ("unit_labels", "node_labels"),
+            ("unit_indices", "node_indices"),
+            ("from_units", "from_nodes"),
+            ("to_units", "to_nodes"),
+        ):
+            if new_key in node:
+                node[old_key] = node.pop(new_key)
+        for v in node.values():
+            rewrite_legacy(v)
+
+    rewrite_legacy(doc)
+    raw = json.dumps(doc)
+    assert '"macro_units"' not in raw
+    assert '"unit_labels"' not in raw
+    assert '"unit_indices"' not in raw
+    assert '"units"' in raw
+
+    restored = serialize.loads(raw.encode())
+    assert type(restored) is ComplexesResult
+    assert len(restored.complexes) == len(result.complexes)
+    for fresh, loaded in zip(result.complexes, restored.complexes, strict=True):
+        assert loaded.unit_indices == fresh.unit_indices
+        assert loaded.macro_units == fresh.macro_units
+        assert float(loaded.phi) == float(fresh.phi)
+
+    resaved = serialize.dumps(restored).decode()
+    assert '"macro_units"' in resaved
+    assert '"unit_labels"' in resaved
+    assert '"unit_indices"' in resaved
+    assert '"node_labels"' not in resaved
+    assert '"node_indices"' not in resaved
+    assert '"no_node_labels"' not in resaved

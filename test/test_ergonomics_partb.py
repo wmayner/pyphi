@@ -99,7 +99,7 @@ def test_transition_coerces_custom_state_labels():
     sub = pyphi.Substrate(
         np.array([[0.1, 0.1], [0.1, 0.9], [0.9, 0.1], [0.9, 0.9]]),
         state_space=("off", "on"),
-        node_labels=("A", "B"),
+        unit_labels=("A", "B"),
     )
     t = actual.Transition(sub, ("on", "off"), ("off", "on"), ("A", "B"), ("A", "B"))
     assert t.before_state == (1, 0)
@@ -115,7 +115,7 @@ def test_macro_ergonomics_bounds_defaults_and_custom_labels(tmp_path):
     sub = pyphi.Substrate(
         np.array([[0.1, 0.1], [0.2, 0.8], [0.8, 0.2], [0.9, 0.9]]),
         state_space=("off", "on"),
-        node_labels=("A", "B"),
+        unit_labels=("A", "B"),
     )
     with config.override(**pyphi.iit4_2026, progress_bars=False):
         # bounds defaults cleanly on intrinsic_units and valid_systems

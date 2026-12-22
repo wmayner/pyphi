@@ -193,7 +193,7 @@ def iit4_sia():
 @carrier("IIT_4_0_2023")
 def iit4_null_sia():
     with _iit4_2023():
-        return NullSystemIrreducibilityAnalysis(node_indices=(0, 1))
+        return NullSystemIrreducibilityAnalysis(unit_indices=(0, 1))
 
 
 @carrier("IIT_4_0_2023")
@@ -214,7 +214,7 @@ def analysis():
 def complex_():
     with _iit4_2023():
         return Complex(
-            sia=NullSystemIrreducibilityAnalysis(node_indices=(0, 1)),
+            sia=NullSystemIrreducibilityAnalysis(unit_indices=(0, 1)),
             substrate=examples.basic_substrate(),
             is_maximal=True,
         )
@@ -226,7 +226,7 @@ def iit3_sia():
         return IIT3SystemIrreducibilityAnalysis(
             phi=0.5,
             partition=DirectedBipartition(Direction.CAUSE, (0,), (1,)),
-            node_indices=(0, 1),
+            unit_indices=(0, 1),
             current_state=(1, 0),
         )
 

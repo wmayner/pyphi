@@ -27,7 +27,7 @@ _LARGE_SYSTEM_SKIPS = frozenset(
 
 
 def noisy_ring_arrays(n: int, seed: int) -> tuple[np.ndarray, np.ndarray]:
-    """The state-by-node TPM and connectivity matrix of a seeded noisy ring."""
+    """The state-by-unit TPM and connectivity matrix of a seeded noisy ring."""
     rng = np.random.default_rng(seed)
     cm = np.zeros((n, n), dtype=int)
     for i in range(n):

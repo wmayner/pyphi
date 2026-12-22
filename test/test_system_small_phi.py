@@ -299,22 +299,22 @@ def test_find_mip(direction, system, cut, mechanism, purview, expected):
 
 
 def test_cause_mip(s):
-    mechanism = s.node_indices
-    purview = s.node_indices
+    mechanism = s.unit_indices
+    purview = s.unit_indices
     mip_cause = s.find_mip(Direction.CAUSE, mechanism, purview)
     assert mip_cause == s.cause_mip(mechanism, purview)
 
 
 def test_effect_mip(s):
-    mechanism = s.node_indices
-    purview = s.node_indices
+    mechanism = s.unit_indices
+    purview = s.unit_indices
     mip_effect = s.find_mip(Direction.EFFECT, mechanism, purview)
     assert mip_effect == s.effect_mip(mechanism, purview)
 
 
 def test_phi_cause_mip(s):
-    mechanism = s.node_indices
-    purview = s.node_indices
+    mechanism = s.unit_indices
+    purview = s.unit_indices
     assert s.phi_cause_mip(mechanism, purview) == s.cause_mip(mechanism, purview).phi
 
 
@@ -337,8 +337,8 @@ def test_phi_effect_mip_empty_mechanism(s):
 
 
 def test_phi_effect_mip(s):
-    mechanism = s.node_indices
-    purview = s.node_indices
+    mechanism = s.unit_indices
+    purview = s.unit_indices
     assert s.phi_effect_mip(mechanism, purview) == s.effect_mip(mechanism, purview).phi
 
 
@@ -349,8 +349,8 @@ def test_phi_effect_mip_reducible(s):
 
 
 def test_phi(s):
-    mechanism = s.node_indices
-    purview = s.node_indices
+    mechanism = s.unit_indices
+    purview = s.unit_indices
     assert numerics.eq(0, s.phi(mechanism, purview))
 
 

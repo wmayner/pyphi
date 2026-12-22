@@ -180,7 +180,7 @@ def test_analyze_grains_matches_macro_complexes():
         via_analyze = analyze(substrate, (0, 0), grains=True)
         direct = complexes(substrate, (0, 0), bounds=SearchBounds())
     assert isinstance(via_analyze, ComplexesResult)
-    assert via_analyze.maximal_complex.units == direct.maximal_complex.units
+    assert via_analyze.maximal_complex.macro_units == direct.maximal_complex.macro_units
     assert float(via_analyze.maximal_complex.phi) == pytest.approx(
         float(direct.maximal_complex.phi), abs=1e-13
     )

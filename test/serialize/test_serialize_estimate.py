@@ -60,7 +60,7 @@ def mixed_posterior():
     """A ternary unit and a binary unit, with some states never visited."""
     trajectory = np.array([[0, 0], [2, 1], [1, 1], [2, 0], [0, 1], [2, 1], [1, 0]] * 3)
     return estimate_substrate(
-        trajectory, regime="observational", alphabet=(3, 2), node_labels=("A", "B")
+        trajectory, regime="observational", alphabet=(3, 2), unit_labels=("A", "B")
     )
 
 
@@ -95,7 +95,7 @@ def test_kary_substrate_posterior_round_trip(mixed_posterior, fmt):
         restored.coverage.uncovered_states == mixed_posterior.coverage.uncovered_states
     )
     assert restored.provenance.estimator == mixed_posterior.provenance.estimator
-    assert tuple(restored.node_labels) == ("A", "B")
+    assert tuple(restored.unit_labels) == ("A", "B")
     a = restored.sample(seed=11)
     b = mixed_posterior.sample(seed=11)
     for i in range(2):

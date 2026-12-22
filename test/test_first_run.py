@@ -272,7 +272,7 @@ def test_passing_an_array_where_a_substrate_goes_says_to_build_one():
 
 def test_node_labels_must_be_strings():
     with pytest.raises(ValueError, match="str"):
-        pyphi.Substrate(np.array([[0, 0], [0, 1], [1, 0], [1, 1]]), node_labels=range(2))  # pyright: ignore[reportArgumentType]
+        pyphi.Substrate(np.array([[0, 0], [0, 1], [1, 0], [1, 1]]), unit_labels=range(2))  # pyright: ignore[reportArgumentType]
 
 
 def _write(path, data):
@@ -391,7 +391,7 @@ def test_a_binary_tpm_converts_to_a_state_by_node_array():
     array = np.asarray(substrate.tpm)
     assert array.shape == (8, 3)
     np.testing.assert_array_equal(array, substrate.tpm.to_pandas().to_numpy())
-    assert pyphi.convert.state_by_node2state_by_state(substrate.tpm).shape == (8, 8)
+    assert pyphi.convert.state_by_unit2state_by_state(substrate.tpm).shape == (8, 8)
 
 
 def test_a_multivalued_tpm_points_to_its_table_forms():
@@ -458,7 +458,7 @@ def test_importing_pot_does_not_show_its_syntax_warnings(monkeypatch):
             "does not match the format",
         ),
         (
-            lambda p: p["partition"]["node_indices"].pop(0),
+            lambda p: p["partition"]["unit_indices"].pop(0),
             r"cut_matrix.*shape \(3, 3\).*shape \(2, 2\)",
         ),
     ],

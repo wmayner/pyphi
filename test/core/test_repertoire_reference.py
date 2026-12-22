@@ -155,7 +155,7 @@ def test_partition_repertoire_matches_cut_cm_substrate():
     )
     s = System(substrate=base, state=state, subset=(0, 1, 2))
     part = DirectedBipartition(
-        Direction.EFFECT, from_nodes=(0,), to_nodes=(1, 2), node_labels=s.node_labels
+        Direction.EFFECT, from_units=(0,), to_units=(1, 2), unit_labels=s.unit_labels
     )
     cut_cm = part.apply_cut(base.cm)
     s_cut = s.apply_partition(part)

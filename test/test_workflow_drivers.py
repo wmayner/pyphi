@@ -504,7 +504,7 @@ def test_phi_posterior_reuses_complex_sia_and_matches_direct(monkeypatch):
             draw = post.sample(rng=rng)
             expected_phis.append(float(System(draw, STATE).sia().phi))
             cx = draw.maximal_complex(STATE)
-            expected_complexes.append(tuple(int(i) for i in cx.node_indices))
+            expected_complexes.append(tuple(int(i) for i in cx.unit_indices))
         np.testing.assert_array_equal(pp.samples, expected_phis)
         assert list(pp.complex_samples) == expected_complexes
 
@@ -544,7 +544,7 @@ def test_phi_posterior_screen_reuses_reference_complex_and_matches_full():
         regime="perturbational",
         prior=0.5,
         coverage=CoverageReport(counts=np.full(16, 500, dtype=np.int64), n_units=4),
-        node_labels=None,
+        unit_labels=None,
         provenance=Provenance.capture(),
     )
     with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
@@ -619,7 +619,7 @@ def test_edge_probability_binary_fast_path_matches_general_tv():
 def test_state_by_node_simulate_rejects_invalid_probabilities(bad):
     tpm = np.full((2, 2, 2), 0.5)
     tpm[0, 1, 0] = bad
-    with pytest.raises(ValueError, match="state-by-node TPM"):
+    with pytest.raises(ValueError, match="state-by-unit TPM"):
         dynamics.simulate(tpm, (0, 0), timesteps=5, seed=0)
 
 

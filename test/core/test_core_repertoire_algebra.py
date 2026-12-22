@@ -112,8 +112,8 @@ def test_kernel_clear_via_registry_clears_kernel_cache(cs) -> None:
     from pyphi import cache as cache_module
     from pyphi.core import repertoire_algebra as ra
 
-    ra._single_node_cause_repertoire(cs, 0, frozenset({0, 1}))
-    name = "kernel._single_node_cause_repertoire"
+    ra._single_unit_cause_repertoire(cs, 0, frozenset({0, 1}))
+    name = "kernel._single_unit_cause_repertoire"
     assert cache_module.info()[name].currsize >= 1
 
     cache_module.clear(name)
@@ -130,10 +130,10 @@ def test_kernel_cache_respects_memory_full(monkeypatch, cs) -> None:
 
     monkeypatch.setattr(cache_utils, "memory_full", lambda: True)
 
-    ra._single_node_cause_repertoire(cs, 0, frozenset({0, 1}))
-    ra._single_node_cause_repertoire(cs, 0, frozenset({1, 2}))
+    ra._single_unit_cause_repertoire(cs, 0, frozenset({0, 1}))
+    ra._single_unit_cause_repertoire(cs, 0, frozenset({1, 2}))
 
-    info = cache_module.info()["kernel._single_node_cause_repertoire"]
+    info = cache_module.info()["kernel._single_unit_cause_repertoire"]
     assert info.currsize == 0, (
         f"expected 0 cached entries when memory full, got {info.currsize}"
     )

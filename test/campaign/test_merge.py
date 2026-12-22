@@ -36,7 +36,7 @@ def _stride_entries(system, direction, mechanism, purview, k):
     entries = []
     for i in range(k):
         parts, indices = enumerate_partition_stride(
-            mechanism, purview, system.node_labels, i, k
+            mechanism, purview, system.unit_labels, i, k
         )
         for cell in _round_trip(
             partition_stride_entries(

@@ -17,13 +17,13 @@ def test_cause_marginal_factored_dispatch_matches_joint() -> None:
     joint = JointTPM(joint_arr)
     factored = FactoredTPM.from_joint(joint_arr, state_space=((0, 1), (0, 1), (0, 1)))
     state = (0, 1, 0)
-    node_indices = (0, 1, 2)
+    unit_indices = (0, 1, 2)
 
-    via_joint = cause_marginal(joint, state, node_indices)
-    via_factored = cause_marginal(factored, state, node_indices)
+    via_joint = cause_marginal(joint, state, unit_indices)
+    via_factored = cause_marginal(factored, state, unit_indices)
     assert isinstance(via_joint, CauseMarginals)
     assert isinstance(via_factored, CauseMarginals)
-    for i in node_indices:
+    for i in unit_indices:
         np.testing.assert_allclose(
             via_factored.factor(i), via_joint.factor(i), atol=1e-10
         )
@@ -42,7 +42,7 @@ def test_effect_marginal_factored_dispatch_matches_joint() -> None:
     # Extract P(on) slices from the factored result and compare to the SBN
     # joint result which stores P(node_i=1 | s_t) in the last axis.
     joint_sbn = via_joint.to_array()  # shape: (1, 2, 2, 3)
-    for i in range(factored.n_nodes):
+    for i in range(factored.n_units):
         p_on_factored = via_factored.factor(i)[..., 1]  # shape: (1, 2, 2)
         np.testing.assert_allclose(
             p_on_factored,
@@ -66,7 +66,7 @@ def test_cause_marginal_returns_cause_marginals_for_jointtpm_input() -> None:
     rng = np.random.default_rng(2026)
     joint_arr = rng.uniform(size=(2, 2, 2, 3))
     joint = JointTPM(joint_arr)
-    result = cause_marginal(joint, state=(0, 1, 0), node_indices=(0, 1, 2))
+    result = cause_marginal(joint, state=(0, 1, 0), unit_indices=(0, 1, 2))
     assert isinstance(result, CauseMarginals)
 
 
@@ -75,5 +75,5 @@ def test_cause_marginal_returns_cause_marginals_for_factored_input() -> None:
     rng = np.random.default_rng(2026)
     joint_arr = rng.uniform(size=(2, 2, 2, 3))
     factored = FactoredTPM.from_joint(joint_arr, state_space=((0, 1), (0, 1), (0, 1)))
-    result = cause_marginal(factored, state=(0, 1, 0), node_indices=(0, 1, 2))
+    result = cause_marginal(factored, state=(0, 1, 0), unit_indices=(0, 1, 2))
     assert isinstance(result, CauseMarginals)

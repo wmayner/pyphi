@@ -46,7 +46,7 @@ def test_causally_significant_nodes():
         [1, 0]
     ])
     # fmt: on
-    assert connectivity.causally_significant_nodes(cm) == ()
+    assert connectivity.causally_significant_units(cm) == ()
 
     # fmt: off
     cm = np.array([
@@ -54,7 +54,7 @@ def test_causally_significant_nodes():
         [1, 0]
     ])
     # fmt: on
-    assert connectivity.causally_significant_nodes(cm) == (0, 1)
+    assert connectivity.causally_significant_units(cm) == (0, 1)
 
     # fmt: off
     cm = np.array([
@@ -63,7 +63,7 @@ def test_causally_significant_nodes():
         [0, 1, 1],
     ])
     # fmt: on
-    assert connectivity.causally_significant_nodes(cm) == (1, 2)
+    assert connectivity.causally_significant_units(cm) == (1, 2)
 
 
 def test_relevant_connections():

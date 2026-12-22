@@ -8,7 +8,7 @@ import pytest
 
 import pyphi
 from pyphi import config
-from pyphi.labels import NodeLabels
+from pyphi.labels import UnitLabels
 from pyphi.matching.triggered_tpm import TriggeredTPM
 from pyphi.matching.triggered_tpm import build_triggered_tpm
 from pyphi.matching.triggering import TriggeringCoefficient
@@ -99,7 +99,7 @@ def test_coefficient_never_exceeds_one_at_rounding_scale():
         ),
         sensory_indices=(0,),
         system_indices=(1,),
-        node_labels=NodeLabels(("X", "Y"), (0, 1)),
+        unit_labels=UnitLabels(("X", "Y"), (0, 1)),
     )
     for stimulus in [(0,), (1,)]:
         for state in [(0,), (1,)]:

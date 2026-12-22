@@ -65,20 +65,20 @@ def test_runner_up_gap_survives_save_and_load(fig1a_ab_sia, tmp_path):
     "scheme", ["DIRECTED_SET_PARTITION", "EDGE_CUT_ALL", "EDGE_CUT_BIDIRECTIONAL"]
 )
 def test_distinct_system_partitions_print_differently(scheme):
-    labels = pyphi.labels.NodeLabels(("A", "B", "C"), (0, 1, 2))
+    labels = pyphi.labels.UnitLabels(("A", "B", "C"), (0, 1, 2))
     partitions = list(
-        system_partitions((0, 1, 2), node_labels=labels, partition_scheme=scheme)
+        system_partitions((0, 1, 2), unit_labels=labels, partition_scheme=scheme)
     )
     printed = [concise_partition(p) for p in partitions]
     assert len(set(printed)) == len(partitions)
 
 
 def test_directed_set_partition_names_severed_connections():
-    labels = pyphi.labels.NodeLabels(("A", "B"), (0, 1))
+    labels = pyphi.labels.UnitLabels(("A", "B"), (0, 1))
     printed = {
         concise_partition(p)
         for p in system_partitions(
-            (0, 1), node_labels=labels, partition_scheme="DIRECTED_SET_PARTITION"
+            (0, 1), unit_labels=labels, partition_scheme="DIRECTED_SET_PARTITION"
         )
     }
     assert printed == {
@@ -95,7 +95,7 @@ def test_explain_names_the_mip_when_phi_s_is_zero():
 
     states = pyphi.utils.all_states(3)
     tpm = np.array([[b, c ^ a, a & b] for a, b, c in states], dtype=float)
-    substrate = pyphi.Substrate(tpm, node_labels=("A", "B", "C"))
+    substrate = pyphi.Substrate(tpm, unit_labels=("A", "B", "C"))
     with pyphi.config.override(**pyphi.iit4_2026):
         sia = pyphi.analyze(substrate, (1, 0, 1), compute="sia")
     f = _findings(sia)

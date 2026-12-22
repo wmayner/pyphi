@@ -62,6 +62,6 @@ def test_repertoire_matches_reference(seed, alphabets, dense, direction):
     assert got.shape == expected.shape
     assert np.allclose(got, expected, atol=1e-12)
     assert tuple(got.shape) == tuple(
-        repertoire_shape(s.node_indices, purview, alphabet_sizes=alph)
+        repertoire_shape(s.unit_indices, purview, alphabet_sizes=alph)
     )
     assert np.isclose(got.sum(), 1.0)

@@ -5,8 +5,8 @@ import math
 import numpy as np
 import pytest
 
-from pyphi.core.tpm._node_ops import condition
-from pyphi.core.tpm._node_ops import marginalize_out
+from pyphi.core.tpm._unit_ops import condition
+from pyphi.core.tpm._unit_ops import marginalize_out
 
 
 def test_marginalize_out_uniform_average_keepdims():

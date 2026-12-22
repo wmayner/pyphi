@@ -21,26 +21,26 @@ from .conftest import skip_if_no_emd_backend
 def test_system_validation(s):
     # Wrong state length.
     with pytest.raises(ValueError):
-        s = System(s.substrate, (0, 0), subset=s.node_indices)
+        s = System(s.substrate, (0, 0), subset=s.unit_indices)
     # Wrong state values.
     with pytest.raises(ValueError):
-        s = System(s.substrate, (2, 0, 0), subset=s.node_indices)
+        s = System(s.substrate, (2, 0, 0), subset=s.unit_indices)
     # Disallow impossible states at system level (we don't want to return a
     # phi-value associated with an impossible state).
     net = example_substrates.simple()
     with pytest.raises(exceptions.StateUnreachableError):
-        s = System(net, (0, 1, 0), subset=s.node_indices)
+        s = System(net, (0, 1, 0), subset=s.unit_indices)
 
 
 def test_validate_partition_nodes_equal_system_nodes(s):
-    assert s.node_indices == (0, 1, 2)
+    assert s.unit_indices == (0, 1, 2)
 
     cut = DirectedBipartition(Direction.EFFECT, (0,), (1, 2))  # A-ok
-    System(s.substrate, s.state, subset=s.node_indices, partition=cut)
+    System(s.substrate, s.state, subset=s.unit_indices, partition=cut)
 
     cut = DirectedBipartition(Direction.EFFECT, (0,), (1,))  # missing node 2 in cut
     with pytest.raises(ValueError):
-        System(s.substrate, s.state, subset=s.node_indices, partition=cut)
+        System(s.substrate, s.state, subset=s.unit_indices, partition=cut)
 
     cut = DirectedBipartition(Direction.EFFECT, (0,), (1, 2))  # missing node 2 in system
     with pytest.raises(ValueError):
@@ -50,12 +50,12 @@ def test_validate_partition_nodes_equal_system_nodes(s):
 def test_empty_init(s):
     # Empty mechanism
     s = System(s.substrate, s.state, subset=())
-    assert s.nodes == ()
+    assert s.units == ()
 
 
 def test_default_nodes(s):
     s = System(s.substrate, s.state)
-    assert s.node_indices == (0, 1, 2)
+    assert s.unit_indices == (0, 1, 2)
 
 
 def test_eq(subsys_n0n2, subsys_n1n2):
@@ -92,18 +92,18 @@ def test_hash(s):
     print(hash(s))
 
 
-def test_indices2nodes(s):
-    subsys = s  # 3-node system
-    assert subsys.indices2nodes(()) == ()
-    assert subsys.indices2nodes((1,)) == (subsys.nodes[1],)
-    assert subsys.indices2nodes((0, 2)) == (subsys.nodes[0], subsys.nodes[2])
+def test_indices2units(s):
+    subsys = s  # 3-unit system
+    assert subsys.indices2units(()) == ()
+    assert subsys.indices2units((1,)) == (subsys.units[1],)
+    assert subsys.indices2units((0, 2)) == (subsys.units[0], subsys.units[2])
 
 
 def test_indices2nodes_with_bad_indices(subsys_n1n2):
     with pytest.raises(ValueError):
-        subsys_n1n2.indices2nodes((3, 4))  # indices not in substrate
+        subsys_n1n2.indices2units((3, 4))  # indices not in substrate
     with pytest.raises(ValueError):
-        subsys_n1n2.indices2nodes((0,))  # index n0 in substrate but not subsytem
+        subsys_n1n2.indices2units((0,))  # index n0 in substrate but not subsytem
 
 
 def test_is_partitioned(s):
@@ -111,7 +111,7 @@ def test_is_partitioned(s):
     s = System(
         s.substrate,
         s.state,
-        subset=s.node_indices,
+        subset=s.unit_indices,
         partition=DirectedBipartition(Direction.EFFECT, (0,), (1, 2)),
     )
     assert s.is_partitioned is True
@@ -128,7 +128,7 @@ def test_apply_partition(s):
     cut_s = s.apply_partition(cut)
     assert s.substrate == cut_s.substrate
     assert s.state == cut_s.state
-    assert s.node_indices == cut_s.node_indices
+    assert s.unit_indices == cut_s.unit_indices
     assert cut_s.effect_marginal == s.effect_marginal
     assert cut_s.cause_marginal == s.cause_marginal
     assert np.array_equal(cut_s.cm, cut.apply_cut(s.cm))
@@ -163,7 +163,9 @@ def test_apply_partition_partition_dependent_state_still_differs(s):
     sys_b = s.apply_partition(cut_b)
     # Genuine difference: the two cuts sever different edges.
     assert not np.array_equal(sys_a.cm, sys_b.cm)
-    assert sys_a.nodes != sys_b.nodes
+    assert not np.array_equal(
+        sys_a._index2unit[2].effect_marginal, sys_b._index2unit[2].effect_marginal
+    )
 
 
 def test_partition_indices(s, subsys_n1n2):
@@ -185,14 +187,14 @@ def test_partitioned_mechanisms(s):
 
 
 def test_partition_node_labels(s):
-    assert s.partition_node_labels == s.node_labels
+    assert s.partition_unit_labels == s.unit_labels
 
 
 def test_specify_elements_with_labels(standard):
-    substrate = Substrate(standard.joint_tpm(), node_labels=("A", "B", "C"))
+    substrate = Substrate(standard.joint_tpm(), unit_labels=("A", "B", "C"))
     system = System(substrate, (0, 0, 0), subset=("B", "C"))
-    assert system.node_indices == (1, 2)
-    assert tuple(node.label for node in system.nodes) == ("B", "C")
+    assert system.unit_indices == (1, 2)
+    assert tuple(unit.label for unit in system.units) == ("B", "C")
     with config.override(repr_verbosity=0):
         assert str(system) == "System(B, C)"
 
@@ -311,8 +313,8 @@ def test_proper_cause_marginal_kary_returns_factored_view() -> None:
         sys = System(sub, state=(0, 0))
         proper = sys.proper_cause_marginal
     assert isinstance(proper, FactoredTPM)
-    assert proper.n_nodes == len(sys.node_indices)
-    for i in range(proper.n_nodes):
+    assert proper.n_units == len(sys.unit_indices)
+    for i in range(proper.n_units):
         assert proper.factor(i).shape[-1] == 3
 
 
@@ -327,8 +329,8 @@ def test_proper_cause_marginal_binary_matches_legacy_slice(s) -> None:
     assert isinstance(substrate_cause, CauseMarginals)
     proper = s.proper_cause_marginal
     assert isinstance(proper, FactoredTPM)
-    assert proper.n_nodes == len(s.node_indices)
-    for slot, node in enumerate(s.node_indices):
+    assert proper.n_units == len(s.unit_indices)
+    for slot, node in enumerate(s.unit_indices):
         proper_on = np.squeeze(proper.factor(slot)[..., 1])
         substrate_on = np.squeeze(substrate_cause.factor(node)[..., 1])
         assert np.allclose(proper_on, substrate_on, atol=1e-10)
@@ -349,23 +351,23 @@ def test_proper_effect_marginal_kary_returns_factored_view() -> None:
         sys = System(sub, state=(0, 0))
         proper = sys.proper_effect_marginal
     assert isinstance(proper, FactoredTPM)
-    assert proper.n_nodes == len(sys.node_indices)
-    for i in range(proper.n_nodes):
+    assert proper.n_units == len(sys.unit_indices)
+    for i in range(proper.n_units):
         assert proper.factor(i).shape[-1] == 3
 
 
 def test_proper_effect_marginal_binary_matches_legacy_on_probability(s) -> None:
     """For binary substrates the per-system-unit on-probability slice of
-    ``proper_effect_marginal`` reproduces the legacy state-by-node forward
+    ``proper_effect_marginal`` reproduces the legacy state-by-unit forward
     on-probability column for that unit — the substrate forward factor's
     on-probability as a function of the full input state."""
     from pyphi.core.tpm.factored import FactoredTPM
 
     proper = s.proper_effect_marginal
     assert isinstance(proper, FactoredTPM)
-    assert proper.n_nodes == len(s.node_indices)
+    assert proper.n_units == len(s.unit_indices)
     forward = s.substrate.factored_tpm
-    for slot, node in enumerate(s.node_indices):
+    for slot, node in enumerate(s.unit_indices):
         proper_on = np.squeeze(proper.factor(slot)[..., 1])
         forward_on = np.squeeze(forward.factor(node)[..., 1])
         assert np.allclose(proper_on, forward_on, atol=1e-10)
@@ -378,7 +380,7 @@ def _asymmetric_substrate() -> Substrate:
 
 
 def test_proper_marginals_condition_on_external_indices_overlap() -> None:
-    """When external_indices overlaps node_indices (the TransitionSystem
+    """When external_indices overlaps unit_indices (the TransitionSystem
     pattern), the proper marginals condition on the external units — not the
     complement of the system — and drop only non-system external input dims."""
     from pyphi.core.tpm.marginalization import _effect_marginal_factored
@@ -398,20 +400,20 @@ def test_proper_marginals_condition_on_external_indices_overlap() -> None:
     # Expected: condition on the external units {1: 0, 2: 1}, then drop only
     # the non-system external axis {2}.
     expected = _effect_marginal_factored(substrate.factored_tpm, {1: 0, 2: 1})
-    for slot, node in enumerate(sys_.node_indices):
+    for slot, node in enumerate(sys_.unit_indices):
         e = np.squeeze(expected.factor(node), axis=(2,))
         assert proper.factor(slot).shape == e.shape
         assert np.allclose(proper.factor(slot), e)
     # Consistent with effect_marginal restricted to the system factors.
     effect = sys_.effect_marginal
-    for slot, node in enumerate(sys_.node_indices):
+    for slot, node in enumerate(sys_.unit_indices):
         assert np.allclose(
             proper.factor(slot), np.squeeze(effect.factor(node), axis=(2,))
         )
     # Cause side: same conditioning and squeeze semantics.
     proper_cause = sys_.proper_cause_marginal
     cause = sys_.cause_marginal
-    for slot, node in enumerate(sys_.node_indices):
+    for slot, node in enumerate(sys_.unit_indices):
         e = np.squeeze(cause.factor(node), axis=(2,))
         assert proper_cause.factor(slot).shape == e.shape
         assert np.allclose(proper_cause.factor(slot), e)
@@ -433,12 +435,12 @@ def test_proper_marginals_empty_external_no_crash() -> None:
     proper_cause = sys_.proper_cause_marginal  # raised ValueError before the fix
     proper_effect = sys_.proper_effect_marginal
     for factored in (proper_cause, proper_effect):
-        for slot in range(factored.n_nodes):
+        for slot in range(factored.n_units):
             assert factored.factor(slot).shape == (2, 2, 2)
     # With no external conditioning, the non-system unit is marginalized
     # uniformly — not clamped at its observed state.
     forward = substrate.factored_tpm
-    for slot, node in enumerate(sys_.node_indices):
+    for slot, node in enumerate(sys_.unit_indices):
         expected = forward.factor(node).mean(axis=2)
         assert np.allclose(proper_effect.factor(slot), expected)
         clamped = forward.factor(node)[:, :, state[2], :]
@@ -460,7 +462,7 @@ def test_transition_noise_background_proper_cause_marginal() -> None:
         noise_background=True,
     )
     proper = transition.cause_system.proper_cause_marginal  # raised before the fix
-    assert proper.n_nodes == 2
+    assert proper.n_units == 2
 
 
 # external_indices field tests
@@ -468,12 +470,12 @@ def test_transition_noise_background_proper_cause_marginal() -> None:
 
 
 def test_system_external_indices_default_matches_today(subsys_n1n2) -> None:
-    """When external_indices=None (default), resolves to substrate - node_indices."""
+    """When external_indices=None (default), resolves to substrate - unit_indices."""
     assert subsys_n1n2.external_indices == (0,)
 
 
 def test_system_external_indices_full_system_has_empty_default(s) -> None:
-    """When node_indices covers the whole substrate, default external is ()."""
+    """When unit_indices covers the whole substrate, default external is ()."""
     assert s.external_indices == ()
 
 
@@ -595,13 +597,13 @@ def test_system_external_indices_apply_partition_propagates(s) -> None:
         subset=(0, 1),
         external_indices=(),
     )
-    new_cut = _DBP(Direction.EFFECT, (0,), (1,), s.substrate.node_labels)
+    new_cut = _DBP(Direction.EFFECT, (0,), (1,), s.substrate.unit_labels)
     cut = base.apply_partition(new_cut)
     assert cut.external_indices == ()
 
 
 def test_system_external_indices_overlap_with_node_indices_allowed(s) -> None:
-    """The override may overlap with node_indices (the AC use case).
+    """The override may overlap with unit_indices (the AC use case).
 
     Validation is disabled because the AC use case (freezing an in-system
     unit at observed state) creates conditioned dynamics that may not
@@ -700,7 +702,7 @@ def test_mic_and_mie_accept_purviews_in_any_order_or_as_labels():
     [
         ((0,), [(5,)], "out of range"),
         ((0, 0), None, "more than once"),
-        (("Z",), None, "unknown node labels"),
+        (("Z",), None, "unknown unit labels"),
     ],
 )
 def test_mic_rejects_unknown_units_with_a_clear_message(mechanism, purviews, match):
@@ -872,7 +874,7 @@ def test_state_labels_decoded_once_including_background_and_partition(alphabet):
     sub = Substrate(
         np.array([[0.1, 0.2], [0.3, 0.4], [0.6, 0.7], [0.8, 0.9]]),
         state_space=alphabet,
-        node_labels="AB",
+        unit_labels="AB",
     )
     state, bg = alphabet, alphabet[::-1]
     sys = System(sub, state, background_state=bg)
@@ -962,4 +964,4 @@ def test_mixed_units_across_system_queries():
         ) == system.evaluate_partition(direction, direct, (1,), mip.partition, **opts)
         assert system.find_mice(direction, mixed) == system.find_mice(direction, direct)
         assert system.distinction(mixed) == system.distinction(direct)
-        assert system.indices2nodes(mixed) == system.indices2nodes((1, 0))
+        assert system.indices2units(mixed) == system.indices2units((1, 0))

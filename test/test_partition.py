@@ -325,10 +325,10 @@ def test_first_representative_of_each_directed_cut(include_total):
 )
 def test_joint_partition_order_and_labels(mechanism, purview):
     """Compare every small block assignment, including both empty slots."""
-    from pyphi.labels import NodeLabels
+    from pyphi.labels import UnitLabels
 
     units = (0, 1, 2, 3)
-    labels = NodeLabels(("A", "B", "C", "D"), units)
+    labels = UnitLabels(("A", "B", "C", "D"), units)
     expected = []
     for grouping in partitions(mechanism):
         blocks = (*map(tuple, grouping), ())
@@ -342,10 +342,10 @@ def test_joint_partition_order_and_labels(mechanism, purview):
                         continue
                     expected.append(tuple(zip(blocks, assignment, strict=True)))
 
-    results = list(all_joint_partitions(mechanism, purview, node_labels=labels))
+    results = list(all_joint_partitions(mechanism, purview, unit_labels=labels))
     assert [tuple((p.mechanism, p.purview) for p in cut) for cut in results] == expected
-    assert all(cut.node_labels is labels for cut in results)
-    assert all(part.node_labels is labels for cut in results for part in cut)
+    assert all(cut.unit_labels is labels for cut in results)
+    assert all(part.unit_labels is labels for cut in results for part in cut)
 
 
 def test_all_joint_partitions():
@@ -496,22 +496,22 @@ def test_complete_edge_cut_normalization_matches_connections_cut():
 
 
 def test_part_ordering_ignores_node_labels():
-    """Ordering must match __eq__/__hash__, which ignore node_labels.
+    """Ordering must match __eq__/__hash__, which ignore unit_labels.
 
-    Regression: dataclass(order=True) compared node_labels too, so equal
+    Regression: dataclass(order=True) compared unit_labels too, so equal
     Parts differing only in labels raised TypeError under ``<`` (None vs
-    NodeLabels) and label-distinct tied Parts ordered strictly.
+    UnitLabels) and label-distinct tied Parts ordered strictly.
     """
-    from pyphi.labels import NodeLabels
+    from pyphi.labels import UnitLabels
 
-    labels = NodeLabels("AB", (0, 1))
-    labeled = Part((0,), (1,), node_labels=labels)
+    labels = UnitLabels("AB", (0, 1))
+    labeled = Part((0,), (1,), unit_labels=labels)
     unlabeled = Part((0,), (1,))
     assert labeled == unlabeled
     assert not labeled < unlabeled
     assert not unlabeled < labeled
     assert labeled <= unlabeled and unlabeled >= labeled
-    assert Part((0,), (0,)) < Part((0,), (1,), node_labels=labels)
+    assert Part((0,), (0,)) < Part((0,), (1,), unit_labels=labels)
     assert sorted([labeled, unlabeled, Part((0,), (0,))])[0] == Part((0,), (0,))
 
 
@@ -537,7 +537,7 @@ class TestSchemeRegistrationValidation:
         [
             (partition_types, lambda: ()),
             (partition_types, lambda _m, _p: ()),
-            (partition_types, lambda _m, _p, *, node_labels=None: (node_labels,)),
+            (partition_types, lambda _m, _p, *, unit_labels=None: (unit_labels,)),
             (system_partition_types, lambda _m, _p: ()),
             (system_partition_types, lambda _nodes: ()),
             (system_partition_types, lambda _nodes, labels=None: (labels,)),
@@ -553,7 +553,7 @@ class TestSchemeRegistrationValidation:
     )
     def test_rejects_incompatible_signatures(self, registry, scheme):
         local = type(registry)()
-        with pytest.raises(TypeError, match=r"does not accept.*node_labels"):
+        with pytest.raises(TypeError, match=r"does not accept.*unit_labels"):
             local.register("INVALID")(scheme)
         assert not local
 
@@ -577,8 +577,8 @@ class TestSchemeRegistrationValidation:
             return ()
 
         @system_partition_types.register("TEST_LABELS")
-        def system(nodes, *, node_labels=None):
-            calls.append((nodes, node_labels))
+        def system(nodes, *, unit_labels=None):
+            calls.append((nodes, unit_labels))
             return ()
 
         assert not calls
@@ -629,8 +629,8 @@ def test_complete_joint_partition_handles_empty_and_list_schemes(monkeypatch):
     monkeypatch.setattr(partition_types, "store", partition_types.store.copy())
 
     @partition_types.register("LIST_SCHEME")
-    def list_scheme(m, p, node_labels=None):
-        return [JointBipartition(Part(m, ()), Part((), p), node_labels=node_labels)]
+    def list_scheme(m, p, unit_labels=None):
+        return [JointBipartition(Part(m, ()), Part((), p), unit_labels=unit_labels)]
 
     with config.override({"iit.mechanism_partition_scheme": "LIST_SCHEME"}):
         part = complete_joint_partition((0,), (1,))

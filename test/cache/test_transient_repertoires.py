@@ -40,7 +40,7 @@ def _kernel_size() -> int:
 
 def test_transient_scope_suppresses_admission_but_not_reads():
     cs = _system()
-    idx = cs.node_indices
+    idx = cs.unit_indices
 
     ra.effect_repertoire(cs, idx, idx)
     warm = _kernel_size()
@@ -60,7 +60,7 @@ def test_transient_scope_suppresses_admission_but_not_reads():
 
 def test_transient_scope_is_restored_on_exception():
     cs = _system()
-    idx = cs.node_indices
+    idx = cs.unit_indices
     with pytest.raises(RuntimeError), ra.transient_repertoires():
         raise RuntimeError("boom")
     before = _kernel_size()
@@ -77,7 +77,7 @@ def test_full_state_sweep_admits_only_its_own_result(direction):
     an entry per state, which is what the state count would otherwise cost.
     """
     cs = _system()
-    idx = cs.node_indices
+    idx = cs.unit_indices
     n_states = 2 ** len(idx)
 
     before = _kernel_size()
@@ -95,7 +95,7 @@ def test_full_state_sweep_admits_only_its_own_result(direction):
 def test_sweep_values_match_uncached_computation(direction):
     """Suppressing admission is a memory policy, not a change of value."""
     cs = _system()
-    idx = cs.node_indices
+    idx = cs.unit_indices
 
     unconstrained = np.array(
         ra.unconstrained_forward_repertoire(cs, direction, idx, idx)
@@ -126,8 +126,8 @@ def test_ten_unit_sweep_holds_cache_occupancy_flat(direction):
     from test.golden.perf_fixtures import noisy_ring
 
     substrate = noisy_ring(10, seed=2026)
-    cs = System(substrate, (0,) * 10, subset=substrate.node_indices)
-    idx = cs.node_indices
+    cs = System(substrate, (0,) * 10, subset=substrate.unit_indices)
+    idx = cs.unit_indices
 
     before = _kernel_size()
     ra.unconstrained_forward_repertoire(cs, direction, idx, idx)

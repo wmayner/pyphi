@@ -71,7 +71,7 @@ def test_overrides_keep_unrelated_scientific_settings(system):
         before = config.snapshot()
         result = system.substrate.sia(
             system.state,
-            subset=system.node_indices,
+            subset=system.unit_indices,
             system_measure=resolve_system_measure(GID),
             specification_measure=II,
             partition_scheme="DIRECTED_BIPARTITION",
@@ -269,7 +269,7 @@ def test_distinctions_honor_formalism_and_check_congruent(system):
 
 
 def test_saved_result_interpretation_uses_recorded_precision(system):
-    bundle = analyze(system.substrate, system.state, subset=system.node_indices)
+    bundle = analyze(system.substrate, system.state, subset=system.unit_indices)
     sia = bundle.sia
     assert bool(sia)
     assert sia.integrated_fraction == pytest.approx(1)
@@ -282,7 +282,7 @@ def test_saved_result_interpretation_uses_recorded_precision(system):
 
 
 def test_analysis_exposes_its_snapshot_and_both_deltas(system):
-    first = analyze(system.substrate, system.state, subset=system.node_indices)
+    first = analyze(system.substrate, system.state, subset=system.unit_indices)
     second = analyze(system.substrate, system.state)
     assert first.config == first.ces.config == first.sia.config
     diff = first.diff(second)
@@ -292,7 +292,7 @@ def test_analysis_exposes_its_snapshot_and_both_deltas(system):
 
 @pytest.mark.parametrize("precision", [0, 13])
 def test_comparison_of_saved_structures_uses_recorded_precision(system, precision):
-    first = analyze(system.substrate, system.state, subset=system.node_indices)
+    first = analyze(system.substrate, system.state, subset=system.unit_indices)
     with config.override(precision=precision):
         second = analyze(system.substrate, system.state)
     expected = first.diff(second).changes
@@ -560,7 +560,7 @@ def test_complex_ties_use_the_original_systems_and_their_sias(
         found = substrate.complexes(
             state, candidates=iter([*candidates, subsets[0]]), parallel=False
         )
-        assert [c.node_indices for c in found] == expected
+        assert [c.unit_indices for c in found] == expected
         assert len(calls) == len(candidates)
         for (system, sia), supplied in zip(calls, candidates, strict=True):
             assert system is supplied

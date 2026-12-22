@@ -78,7 +78,7 @@ def _iter_probabilities():
                     except pyphi.exceptions.StateUnreachableError:
                         continue
                     for partition in mechanism_partitions(
-                        mechanism, purview, transition.node_labels
+                        mechanism, purview, transition.unit_labels
                     ):
                         try:
                             yield float(
@@ -267,9 +267,9 @@ def _example_substrate_gaps():
     return gaps
 
 
-def _random_repertoire(rng, n_nodes):
-    """Return a normalized random binary-node joint repertoire of ``n_nodes``."""
-    repertoire = rng.random((2,) * n_nodes)
+def _random_repertoire(rng, n_units):
+    """Return a normalized random binary-node joint repertoire of ``n_units``."""
+    repertoire = rng.random((2,) * n_units)
     return repertoire / repertoire.sum()
 
 
@@ -282,9 +282,9 @@ def _random_gaps(seed=20260710, n_pairs=200):
     rng = np.random.default_rng(seed)
     gaps = []
     for _ in range(n_pairs):
-        n_nodes = int(rng.integers(2, 5))
-        repertoire = _random_repertoire(rng, n_nodes)
-        partitioned = _random_repertoire(rng, n_nodes)
+        n_units = int(rng.integers(2, 5))
+        repertoire = _random_repertoire(rng, n_units)
+        partitioned = _random_repertoire(rng, n_units)
         gaps.extend(_collect_gaps(repertoire, partitioned))
     return gaps
 

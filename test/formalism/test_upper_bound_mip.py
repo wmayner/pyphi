@@ -223,7 +223,7 @@ def test_sparse_cause_selectivity_preserves_positive_likelihoods(monkeypatch, we
             monkeypatch.setattr(ra, "repertoire", forbidden)
             assert (
                 _upper_bound_mip._cause_selectivity_factored(
-                    system.node_indices, _kernels.factor_tables(system), (1, 1, 1)
+                    system.unit_indices, _kernels.factor_tables(system), (1, 1, 1)
                 )
                 == 0.0
             )
@@ -284,10 +284,10 @@ def test_factored_cause_opposing_likelihoods(delta):
     with IIT_4_CONFIG, config.override(precision=13, mip_search="UPPER_BOUND"):
         pyphi.estimate_analysis(substrate, state, compute="sia")
         system = pyphi.System(substrate, state)
-        units = system.node_indices
+        units = system.unit_indices
         tables = _kernels.factor_tables(system)
         result = _upper_bound_mip._exact_cause_specification_factored(
-            units, tables, system.node_labels
+            units, tables, system.unit_labels
         )
         assert result is not None
         spec, sel, _, _, certified = result
@@ -350,7 +350,7 @@ def test_factored_cause_without_supported_histories_is_uncertified():
     with IIT_4_CONFIG, config.override(validate_system_states=False):
         system = _rare_cycle(0, 0, 1)
         result = _upper_bound_mip._exact_cause_specification_factored(
-            system.node_indices, _kernels.factor_tables(system), system.node_labels
+            system.unit_indices, _kernels.factor_tables(system), system.unit_labels
         )
     assert result is not None
     spec, sel, log_p, _, certified = result
@@ -368,7 +368,7 @@ def test_system_mip_upper_bound_lifts_20_unit_cap_without_dense_repertoire():
         (_mixed_alphabet_substrate((2, 3, 2, 2)), (0, 1, 0, 1)),
     ]:
         sys_small = pyphi.System(sub, state)
-        units = sys_small.node_indices
+        units = sys_small.unit_indices
         tables = _kernels.factor_tables(sys_small)
         expected = float(
             ra.repertoire(sys_small, Direction.CAUSE, units, units).squeeze()[state]
@@ -817,9 +817,9 @@ def test_factored_effect_retains_a_close_competitor(preset, steps, stop):
             # The fourth state's upper bound is 1/4. Inspect it either
             # at the budget limit or during ordinary best-first search.
             result = _upper_bound_mip._effect_specification_factored(
-                system.node_indices,
+                system.unit_indices,
                 _kernels.factor_tables(system),
-                system.node_labels,
+                system.unit_labels,
                 max_pops=3 if stop == "budget" else 4,
             )
             assert result is not None
@@ -849,7 +849,7 @@ def test_factored_effect_uncertified_flag_when_budget_hit():
     sys_obj = pyphi.System(sub, (1,) * 8)
     tables = _kernels.factor_tables(sys_obj)
     res = _upper_bound_mip._effect_specification_factored(
-        sys_obj.node_indices, tables, sys_obj.node_labels, max_pops=1
+        sys_obj.unit_indices, tables, sys_obj.unit_labels, max_pops=1
     )
     assert res is not None
     _spec, _sel, _lp, _idiff, certified = res
@@ -891,10 +891,10 @@ def test_compact_factor_tables_respect_sparse_cm():
     sub = examples.basic_substrate()
     sys_obj = pyphi.System(sub, (1, 0, 0))
     tables = _kernels.factor_tables(sys_obj)
-    for u in sys_obj.node_indices:
-        node = sys_obj._index2node[u]
+    for u in sys_obj.unit_indices:
+        node = sys_obj._index2unit[u]
         expected_inps = tuple(
-            i for i in sys_obj.node_indices if node.effect_marginal.shape[i] != 1
+            i for i in sys_obj.unit_indices if node.effect_marginal.shape[i] != 1
         )
         assert tables.effect_inputs[u] == expected_inps
         assert tables.cause_inputs[u] == expected_inps

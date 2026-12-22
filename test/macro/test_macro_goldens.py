@@ -112,12 +112,12 @@ class TestParser:
 
 
 def bbx_substrate():
-    return Substrate(_bbx_micro_tpm(), node_labels=tuple("ABCDEFGH"))
+    return Substrate(_bbx_micro_tpm(), unit_labels=tuple("ABCDEFGH"))
 
 
 MICRO_SUBSTRATES = {
     "bbx_micro": bbx_substrate,
-    "cg_micro": lambda: Substrate(CG_TPM, node_labels=tuple("ABCD")),
+    "cg_micro": lambda: Substrate(CG_TPM, unit_labels=tuple("ABCD")),
     "min_micro": min_substrate,
     "sfn_micro": lambda: dancing_couples(0.0),
     "sfnn_micro": lambda: dancing_couples(0.01),
@@ -181,13 +181,13 @@ def _authors_cg_macro_substrate():
     tpm = np.array(
         [[0.006833, 0.006833], [0.0256, 0.7855], [0.7855, 0.0256], [0.9212, 0.9212]]
     )
-    return Substrate(tpm, node_labels=("a", "b"))
+    return Substrate(tpm, unit_labels=("a", "b"))
 
 
 def _authors_min_macro_substrate():
     """The authors' hand-derived min macro TPM (1 node)."""
     tpm = np.array([[0.05 * 0.05 + 2 * 0.01 * 0.05 / 3], [0.95 * 0.95]])
-    return Substrate(tpm, node_labels=("a",))
+    return Substrate(tpm, unit_labels=("a",))
 
 
 BBX_UNITS = (
@@ -205,7 +205,7 @@ def _bbx_macro_substrate():
     the authors' computed TPM to ~1e-16; SP1)."""
     ones = (1,) * 8
     _, effect = macro_tpms(bbx_substrate(), BBX_UNITS, (ones, ones))
-    return Substrate.from_factored(effect, node_labels=("a", "b"))
+    return Substrate.from_factored(effect, unit_labels=("a", "b"))
 
 
 class TestMacroNetworkGoldens:
@@ -254,7 +254,7 @@ class TestFormalismCandidateGoldens:
     from the macro-network subsystems above, with different values."""
 
     def test_cg_one_unit_candidates(self):
-        substrate = Substrate(CG_TPM, node_labels=tuple("ABCD"))
+        substrate = Substrate(CG_TPM, unit_labels=tuple("ABCD"))
         state = (0, 0, 0, 0)
         with config.override(**presets.iit4_2023):
             for unit in CG_UNITS:
@@ -293,10 +293,10 @@ class TestFormalismCandidateGoldens:
         # exact construction TPM gives the values below (recorded at
         # implementation time).
         state = (0, 0, 0, 0)
-        substrate = Substrate(CG_TPM, node_labels=tuple("ABCD"))
+        substrate = Substrate(CG_TPM, unit_labels=tuple("ABCD"))
         with config.override(**presets.iit4_2023):
             _, effect = macro_tpms(substrate, CG_UNITS, (state,))
-            exact = Substrate.from_factored(effect, node_labels=("a", "b"))
+            exact = Substrate.from_factored(effect, unit_labels=("a", "b"))
             assert System(exact, (0, 0), subset=(0,)).sia().phi == pytest.approx(
                 0.013601643567390003, abs=1e-13
             )

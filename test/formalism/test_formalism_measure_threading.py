@@ -37,7 +37,7 @@ def noisy_copy_system():
         ]
     )
     cm = np.array([[0, 1], [1, 0]])
-    substrate = Substrate(tpm, cm=cm, node_labels=["A", "B"])
+    substrate = Substrate(tpm, cm=cm, unit_labels=["A", "B"])
     return System(substrate, (1, 1))
 
 

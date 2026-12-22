@@ -672,7 +672,7 @@ def _assert_certified_bounds_hold(system):
     Enumerates individual relations to check the per-relation bound, so it
     pins the concrete backend regardless of the ambient default.
     """
-    n = len(system.node_indices)
+    n = len(system.unit_indices)
     with config.override(relation_computation="CONCRETE"):
         ces = _ces(system)
     sum_phi_d = 0.0
@@ -729,7 +729,7 @@ class TestCertifiedBoundsAgainstPipeline:
     @pytest.mark.parametrize("config_name", sorted(DOMAIN_CONFIGS))
     def test_system_phi_bound_on_examples(self, config_name):
         system = EXAMPLES["system"]["basic"]()
-        n = len(system.node_indices)
+        n = len(system.unit_indices)
         with config.override(**DOMAIN_CONFIGS[config_name]):
             sia = new_big_phi.sia(
                 system,
@@ -750,7 +750,7 @@ class TestCertifiedBoundsAgainstPipeline:
             **DOMAIN_CONFIGS[config_name], validate_system_states=False
         ):
             system = data.draw(small_system(min_size=2, max_size=3))
-            n = len(system.node_indices)
+            n = len(system.unit_indices)
             sum_phi_d = 0.0
             for distinction in system.distinctions():
                 phi = float(distinction.phi)
@@ -821,7 +821,7 @@ class TestMeasuredBounds:
             exact_analytical = float(AnalyticalRelations(ces.distinctions).sum_phi())
             measured = bounds.sum_phi_relations_measured_bound(distinctions)
             general = bounds.sum_phi_relations_upper_bound(
-                len(system.node_indices), bound="GENERAL"
+                len(system.unit_indices), bound="GENERAL"
             )
         # Identity: the analytical closed form equals the enumerated sum.
         assert exact_analytical == pytest.approx(exact_concrete, abs=TOL)
@@ -875,7 +875,7 @@ class TestMeasuredBounds:
             marginals.append(f / f.sum(axis=-1, keepdims=True))
         substrate = Substrate(marginals=marginals, state_space=("LOW", "MID", "HIGH"))
         with config.override(**DOMAIN_CONFIGS["iit4_2023"]):
-            system = System(substrate, (0, 0), subset=substrate.node_indices)
+            system = System(substrate, (0, 0), subset=substrate.unit_indices)
             distinctions, sum_phi_r = self._concrete(system)
             measured = bounds.sum_phi_relations_measured_bound(distinctions)
         assert distinctions, "fixture must yield distinctions; adjust seed/state"
@@ -1606,7 +1606,7 @@ class TestSystemEffectPerturbationUpperBound:
             precision=13,
             parallel=False,
             system_partition_include_total=include_total,
-            single_micro_nodes_with_selfloops_have_phi=True,
+            single_micro_units_with_selfloops_have_phi=True,
         ):
             for trial in range(16):
                 n = int(rng.integers(1, 5))
@@ -1647,13 +1647,13 @@ class TestSystemEffectPerturbationUpperBound:
         substrate = Substrate(tpm, cm=np.ones((1, 1), dtype=int))
         system = System(substrate, (0,))
         with config.override(
-            **presets.iit4_2023, single_micro_nodes_with_selfloops_have_phi=True
+            **presets.iit4_2023, single_micro_units_with_selfloops_have_phi=True
         ):
             ub = bounds.system_effect_perturbation_upper_bound(system)
             assert float(ub) == pytest.approx(0.6, abs=1e-15)
             assert float(system.sia().phi) <= float(ub)
         with config.override(
-            **presets.iit4_2023, single_micro_nodes_with_selfloops_have_phi=False
+            **presets.iit4_2023, single_micro_units_with_selfloops_have_phi=False
         ):
             ub_off = bounds.system_effect_perturbation_upper_bound(system)
             assert ub_off.value == 0

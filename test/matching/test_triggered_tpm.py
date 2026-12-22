@@ -8,7 +8,7 @@ import pytest
 
 from pyphi import examples
 from pyphi import utils
-from pyphi.labels import NodeLabels
+from pyphi.labels import UnitLabels
 from pyphi.matching import triggering_coefficient
 from pyphi.matching.triggered_tpm import TriggeredTPM
 from pyphi.matching.triggered_tpm import build_triggered_tpm
@@ -63,7 +63,7 @@ def test_relay_triggered_tpm_hand_computed():
     import pyphi
 
     # 2 binary units; unit 1 (system) next-state = current unit 0 (sensory).
-    # state-by-node shape (2, 2, 2): [a, b] -> P(node ON) for [unit0, unit1].
+    # state-by-unit shape (2, 2, 2): [a, b] -> P(node ON) for [unit0, unit1].
     sbn = np.zeros((2, 2, 2))
     for a in (0, 1):
         for b in (0, 1):
@@ -282,7 +282,7 @@ def test_kary_argmax_ties_are_listed_in_little_endian_order():
         array,
         sensory_indices=(0,),
         system_indices=(1, 2),
-        node_labels=NodeLabels(None, (0, 1, 2)),
+        unit_labels=UnitLabels(None, (0, 1, 2)),
     )
     assert t.argmax_states((0,)) == ((1, 0), (2, 0), (0, 1))
     assert t.argmax_state((0,)) == (1, 0)
@@ -306,15 +306,15 @@ def test_kary_triggering_coefficient_follows_eq_7():
 
 
 def _state_by_node_triggered_tpm(substrate, sensory, system, tau, tau_clamp):
-    """The binary construction on the state-by-node form.
+    """The binary construction on the state-by-unit form.
 
     The clamp-then-noise evolution written for two-state units: one-step
     probabilities of being ON, joined by
-    :func:`pyphi.convert.state_by_node2state_by_state`.
+    :func:`pyphi.convert.state_by_unit2state_by_state`.
     """
     from pyphi import convert
 
-    n = len(substrate.node_indices)
+    n = len(substrate.unit_indices)
     on = np.asarray(substrate.tpm.to_array())[..., 1]
 
     def full(x, y):
@@ -338,7 +338,7 @@ def _state_by_node_triggered_tpm(substrate, sensory, system, tau, tau_clamp):
         return result
 
     def lagged(step_tpm, t):
-        sbs = convert.state_by_node2state_by_state(step_tpm)
+        sbs = convert.state_by_unit2state_by_state(step_tpm)
         return np.eye(sbs.shape[0]) if t == 0 else np.linalg.matrix_power(sbs, t)
 
     noised = lagged(step(None), tau - tau_clamp)
@@ -436,7 +436,7 @@ def _ttpm_from_rows(rows):
     ``rows[x]`` is the response distribution to stimulus ``(x,)``, listed in
     little-endian state order: (0, 0), (1, 0), (0, 1), (1, 1).
     """
-    from pyphi.labels import NodeLabels
+    from pyphi.labels import UnitLabels
     from pyphi.matching.triggered_tpm import TriggeredTPM
 
     array = np.stack([np.reshape(row, (2, 2), order="F") for row in rows])
@@ -444,7 +444,7 @@ def _ttpm_from_rows(rows):
         array,
         sensory_indices=(0,),
         system_indices=(1, 2),
-        node_labels=NodeLabels(("X", "A", "B"), (0, 1, 2)),
+        unit_labels=UnitLabels(("X", "A", "B"), (0, 1, 2)),
     )
 
 
@@ -499,7 +499,7 @@ def _substrate_with_hidden_input(*, hidden_input_used):
 
 def test_build_rejects_interface_missing_an_input_to_the_system():
     substrate = _substrate_with_hidden_input(hidden_input_used=True)
-    labels = substrate.node_labels
+    labels = substrate.unit_labels
     with pytest.raises(ValueError, match="sensory interface") as excinfo:
         build_triggered_tpm(
             substrate, sensory_indices=(0,), system_indices=(1, 2), tau=1, tau_clamp=1

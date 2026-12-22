@@ -35,7 +35,7 @@ def canonical_partition(partition: Any) -> list:
     """Reduce a partition object to a deterministic structural form.
 
     Accepts:
-    - ``DirectedBipartition`` (from_nodes + to_nodes; direction not captured —
+    - ``DirectedBipartition`` (from_units + to_units; direction not captured —
       see note below)
     - ``DirectedJointPartition`` / ``JointPartition`` / ``JointBipartition`` (sequence of Parts)
     - ``NullCut`` / ``TotalCut`` (markers)
@@ -61,11 +61,11 @@ def canonical_partition(partition: Any) -> list:
     if cls_name in {"NullCut", "TotalCut", "_NullCut"}:
         return [["@null"]]
 
-    # DirectedBipartition: (from_nodes, to_nodes)
-    if hasattr(partition, "from_nodes") and hasattr(partition, "to_nodes"):
+    # DirectedBipartition: (from_units, to_units)
+    if hasattr(partition, "from_units") and hasattr(partition, "to_units"):
         return [
-            sorted(int(n) for n in partition.from_nodes),
-            sorted(int(n) for n in partition.to_nodes),
+            sorted(int(n) for n in partition.from_units),
+            sorted(int(n) for n in partition.to_units),
         ]
 
     # JointPartition / JointBipartition / DirectedJointPartition: iterable of Parts
@@ -93,8 +93,8 @@ def canonical_partition(partition: Any) -> list:
     # Structural fallback via the cut matrix (display-independent): captures the
     # exact severed connections for set-partition / edge-cut style partitions
     # without depending on the partition's ``str`` form.
-    if hasattr(partition, "cut_matrix") and hasattr(partition, "node_indices"):
-        indices = tuple(partition.node_indices)
+    if hasattr(partition, "cut_matrix") and hasattr(partition, "unit_indices"):
+        indices = tuple(partition.unit_indices)
         n = max(indices) + 1 if indices else 0
         return partition.cut_matrix(n).astype(int).tolist()
     return [[str(partition)]]

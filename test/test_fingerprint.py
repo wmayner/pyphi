@@ -33,7 +33,7 @@ def test_cm_fingerprint_separates_topologies():
 def test_substrate_fingerprint_ignores_labels():
     s = examples.basic_substrate()
     relabeled = Substrate.from_factored(
-        s.factored_tpm, cm=s.cm, node_labels=("X", "Y", "Z")
+        s.factored_tpm, cm=s.cm, unit_labels=("X", "Y", "Z")
     )
     assert relabeled == s  # same math
     assert s._fingerprint == relabeled._fingerprint
@@ -54,7 +54,7 @@ def test_system_fingerprint_ignores_labels_but_tracks_state_and_cut():
 
     base = examples.basic_substrate()
     relabeled = Substrate.from_factored(
-        base.factored_tpm, cm=base.cm, node_labels=("X", "Y", "Z")
+        base.factored_tpm, cm=base.cm, unit_labels=("X", "Y", "Z")
     )
     s1 = System(base, (0, 0, 0))
     s2 = System(relabeled, (0, 0, 0))
@@ -140,7 +140,7 @@ def test_relabeling_collides_and_agrees(arrays):
     aliased_space = tuple(tuple(f"s{j}" for j in range(2)) for _ in range(n))
     with config.override(**_NO_CM_VALIDATION):
         base = Substrate(tpm, cm)
-        relabeled = Substrate(tpm, cm, node_labels=labels, state_space=aliased_space)
+        relabeled = Substrate(tpm, cm, unit_labels=labels, state_space=aliased_space)
     # Relabeling (node names + state-label strings) never changes the math.
     assert base == relabeled
     assert base._fingerprint == relabeled._fingerprint

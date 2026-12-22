@@ -48,7 +48,7 @@ KARY_SETTINGS = settings(
 def test_kary_to_joint_from_joint_round_trip(factored: FactoredTPM) -> None:
     """Reconstruct every factor, including unequal alphabet sizes."""
     joint = factored.to_joint()
-    n = factored.n_nodes
+    n = factored.n_units
     a = factored.alphabet_sizes
     ss = factored.state_space
     if len(set(a)) == 1:
@@ -68,7 +68,7 @@ def test_kary_to_joint_from_joint_round_trip(factored: FactoredTPM) -> None:
 @given(_factored_strategy(max_nodes=3))
 def test_kary_condition_commutes_with_reconstruction(factored: FactoredTPM) -> None:
     """condition(fixed).to_joint()[0] agrees with the equivalent slice on the joint."""
-    n = factored.n_nodes
+    n = factored.n_units
     if n < 2:
         return
     fixed = {0: 0}
@@ -85,7 +85,7 @@ def test_kary_condition_commutes_with_reconstruction(factored: FactoredTPM) -> N
 @given(_factored_strategy(max_nodes=3))
 def test_kary_factors_each_sum_to_one(factored: FactoredTPM) -> None:
     """Validation invariant — sums must be exactly 1 along the last dim."""
-    for i in range(factored.n_nodes):
+    for i in range(factored.n_units):
         sums = factored.factor(i).sum(axis=-1)
         np.testing.assert_allclose(sums, 1.0, atol=1e-12)
 
@@ -112,5 +112,5 @@ def test_k4_explicit_construction_validates() -> None:
     factored = FactoredTPM(
         factors=[f0_full, f1_full], state_space=((0, 1, 2, 3), (0, 1, 2, 3))
     )
-    assert factored.n_nodes == 2
+    assert factored.n_units == 2
     assert factored.alphabet_sizes == (4, 4)

@@ -229,7 +229,7 @@ def test_nonunique_system_state_surfaces_pre_specificity_phi_on_4u_witness():
     expected = 0.25 * math.log2(16 / 9)
 
     with config.override(
-        **presets.iit4_2023, single_micro_nodes_with_selfloops_have_phi=True
+        **presets.iit4_2023, single_micro_units_with_selfloops_have_phi=True
     ):
         analysis = pyphi.analyze(substrate, state)
         sia = analysis.sia

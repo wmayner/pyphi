@@ -15,7 +15,7 @@ def test_substrate_sia_takes_subset_like_analyze():
         s = examples.iit4_2023_fig1a_substrate()
         expected = pyphi.analyze(s, (0, 1, 1), subset=(0, 1)).phi
         sia = s.sia((0, 1, 1), subset=(0, 1))
-    assert sia.node_indices == (0, 1)
+    assert sia.unit_indices == (0, 1)
     assert sia.phi == pytest.approx(expected)
 
 
@@ -35,7 +35,7 @@ def test_substrate_sia_takes_subset_like_analyze():
         lambda s: pyphi.System(s, (0, 1, 1)).mic((0,), bogus=1),
         lambda s: pyphi.System(s, (0, 1, 1)).mie((0,), bogus=1),
         lambda s: pyphi.System(s, (0, 1, 1)).phi((0,), (1,), bogus=1),
-        lambda s: pyphi.System(s, (0, 1, 1), node_indices=(0, 1)),
+        lambda s: pyphi.System(s, (0, 1, 1), unit_indices=(0, 1)),
     ],
 )
 def test_unknown_keywords_raise(call):
@@ -68,15 +68,15 @@ def test_iit3_sia_rejects_options_it_does_not_use():
 def test_complexes_honors_formalism():
     s = examples.basic_noisy_selfloop_substrate()
     with pyphi.config.override(**pyphi.iit3):
-        expected = [(c.node_indices, round(c.phi, 6)) for c in s.complexes((1, 0, 0))]
+        expected = [(c.unit_indices, round(c.phi, 6)) for c in s.complexes((1, 0, 0))]
     got = [
-        (c.node_indices, round(c.phi, 6))
+        (c.unit_indices, round(c.phi, 6))
         for c in s.complexes((1, 0, 0), formalism="IIT_3_0")
     ]
     assert got == expected
     assert got == [((1, 2), 0.347632)]
     best = s.maximal_complex((1, 0, 0), formalism="IIT_3_0")
-    assert (best.node_indices, round(best.phi, 6)) == expected[0]
+    assert (best.unit_indices, round(best.phi, 6)) == expected[0]
 
 
 def test_system_and_substrate_sia_honor_formalism():
@@ -91,7 +91,7 @@ def test_system_and_substrate_sia_honor_formalism():
 
 def test_system_constructor_takes_subset_keyword_only():
     s = examples.basic_substrate()
-    assert pyphi.System(s, (1, 0, 0), subset=(0, 1)).node_indices == (0, 1)
+    assert pyphi.System(s, (1, 0, 0), subset=(0, 1)).unit_indices == (0, 1)
     with pytest.raises(TypeError):
         pyphi.System(s, (1, 0, 0), (0, 1))
     assert not hasattr(pyphi.System, "from_substrate")
@@ -100,9 +100,9 @@ def test_system_constructor_takes_subset_keyword_only():
 def test_system_keeps_its_subset_through_a_cut():
     system = pyphi.System(examples.basic_substrate(), (1, 0, 0), subset=(0, 1))
     cut = pyphi.models.partitions.DirectedBipartition(
-        pyphi.Direction.EFFECT, (0,), (1,), system.node_labels
+        pyphi.Direction.EFFECT, (0,), (1,), system.unit_labels
     )
-    assert system.apply_partition(cut).node_indices == (0, 1)
+    assert system.apply_partition(cut).unit_indices == (0, 1)
 
 
 def test_replace_keeps_the_subset():
@@ -110,11 +110,11 @@ def test_replace_keeps_the_subset():
     import dataclasses
 
     system = pyphi.System(examples.basic_substrate(), (1, 0, 0), subset=(0, 1))
-    assert system.subset == system.node_indices == (0, 1)
+    assert system.subset == system.unit_indices == (0, 1)
     for replace in (copy.replace, dataclasses.replace):
         changed = replace(system, state=(1, 1, 0))
         assert changed.state == (1, 1, 0)
-        assert changed.node_indices == (0, 1)
+        assert changed.unit_indices == (0, 1)
 
 
 def test_actual_events_take_subset():
@@ -354,4 +354,4 @@ def test_module_complexes_takes_formalism():
         expected = s.complexes((1, 0, 0), formalism="IIT_3_0")
         found = substrate_module.complexes(s, (1, 0, 0), formalism="IIT_3_0")
     assert [c.phi for c in found] == [c.phi for c in expected]
-    assert [c.node_indices for c in found] == [c.node_indices for c in expected]
+    assert [c.unit_indices for c in found] == [c.unit_indices for c in expected]

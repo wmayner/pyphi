@@ -42,7 +42,7 @@ def exchangeable_pair():
         state = (row & 1, (row >> 1) & 1)
         for i in range(2):
             tpm[row, i] = 1 / 16 + 1 / 16 * state[i] + 5 / 8 * state[1 - i]
-    return Substrate(tpm, node_labels=("A", "B"))
+    return Substrate(tpm, unit_labels=("A", "B"))
 
 
 READS_A = MacroUnit((0, 1), 1, blackbox(2, 1, (0,)))
@@ -223,12 +223,18 @@ def _complexes_record(result):
     return (
         [
             (
-                c.node_indices,
-                c.units,
+                c.unit_indices,
+                c.macro_units,
                 _hex(c.phi),
                 c.is_maximal,
                 [
-                    (e.node_indices, _hex(e.phi), e.units, _hex(e.ii_ceiling), e.gated)
+                    (
+                        e.unit_indices,
+                        _hex(e.phi),
+                        e.macro_units,
+                        _hex(e.ii_ceiling),
+                        e.gated,
+                    )
                     for e in c.excluded
                 ],
             )

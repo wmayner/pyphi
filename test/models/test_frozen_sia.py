@@ -47,7 +47,7 @@ def test_new_attributes_cannot_be_added(sia):
 
 
 def test_null_analysis_is_frozen():
-    null = NullSystemIrreducibilityAnalysis(node_indices=(0, 1))
+    null = NullSystemIrreducibilityAnalysis(unit_indices=(0, 1))
     with pytest.raises(dataclasses.FrozenInstanceError):
         null.phi = 1.0
     with pytest.raises(dataclasses.FrozenInstanceError):

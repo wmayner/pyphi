@@ -1,16 +1,16 @@
 import pytest
 
-from pyphi.labels import NodeLabels
+from pyphi.labels import UnitLabels
 
 
 @pytest.fixture
 def nl():
-    return NodeLabels(("A", "B", "C"), (0, 1, 2))
+    return UnitLabels(("A", "B", "C"), (0, 1, 2))
 
 
 def test_defaults():
-    nd = NodeLabels(None, (0, 1, 2))
-    assert nd.labels == ("n0", "n1", "n2")
+    nd = UnitLabels(None, (0, 1, 2))
+    assert nd.labels == ("u0", "u1", "u2")
 
 
 def test_labels2indices(nl):
@@ -59,7 +59,7 @@ def test_contains(nl):
 
 def test_duplicate_node_indices_rejected():
     with pytest.raises(ValueError, match="unique"):
-        NodeLabels(("A", "B"), (0, 0))
+        UnitLabels(("A", "B"), (0, 0))
 
 
 def test_node_labels_hash_is_cached(nl):
@@ -70,7 +70,7 @@ def test_node_labels_hash_is_cached(nl):
 
 
 def test_instantiation_from_other_node_labels_object(nl):
-    copied = NodeLabels(nl, (0, 1, 2))
+    copied = UnitLabels(nl, (0, 1, 2))
     assert copied == nl
 
 
@@ -96,7 +96,7 @@ def test_coerce_to_indices_names_what_is_wrong(nl, nodes, match):
 
 
 def test_mixed_units_resolve_in_sparse_label_frame():
-    labels = NodeLabels(("X", "Y"), (3, 7))
+    labels = UnitLabels(("X", "Y"), (3, 7))
     assert labels.coerce_to_indices((7, "X")) == (3, 7)
     assert labels.coerce_to_labels((7, "X")) == ("Y", "X")
     assert labels.coerce_to_labels(None) == ("X", "Y")

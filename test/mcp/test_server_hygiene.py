@@ -64,16 +64,16 @@ def test_loading_an_example_again_returns_the_same_handle():
 
 def test_building_the_same_substrate_again_returns_the_same_handle():
     tpm = [[0, 0], [0, 1], [1, 0], [1, 1]]
-    first = srv.build_substrate(tpm, node_labels=["A", "B"])
-    again = srv.build_substrate(tpm, node_labels=["A", "B"])
+    first = srv.build_substrate(tpm, unit_labels=["A", "B"])
+    again = srv.build_substrate(tpm, unit_labels=["A", "B"])
     assert (first["reused"], again["reused"]) == (False, True)
     assert again["handle"] == first["handle"]
-    assert again["node_labels"] == ["A", "B"]
+    assert again["unit_labels"] == ["A", "B"]
     # Anything that changes the substrate is a different substrate.
-    relabeled = srv.build_substrate(tpm, node_labels=["X", "Y"])
+    relabeled = srv.build_substrate(tpm, unit_labels=["X", "Y"])
     unlabeled = srv.build_substrate(tpm)
-    wired = srv.build_substrate(tpm, cm=[[1, 1], [1, 1]], node_labels=["A", "B"])
-    changed = srv.build_substrate([[0, 0], [0, 1], [1, 0], [1, 0]], node_labels="AB")
+    wired = srv.build_substrate(tpm, cm=[[1, 1], [1, 1]], unit_labels=["A", "B"])
+    changed = srv.build_substrate([[0, 0], [0, 1], [1, 0], [1, 0]], unit_labels="AB")
     handles = {out["handle"] for out in (first, relabeled, unlabeled, wired, changed)}
     assert len(handles) == 5
 
@@ -151,7 +151,7 @@ def noisy_handle():
     """Two units whose every transition has nonzero probability, so that the
     substrate can be analyzed in each of its four states."""
     tpm = [[0.1, 0.2], [0.3, 0.4], [0.6, 0.7], [0.8, 0.9]]
-    return srv.build_substrate(tpm, node_labels=["A", "B"])["handle"]
+    return srv.build_substrate(tpm, unit_labels=["A", "B"])["handle"]
 
 
 def test_an_evicted_result_names_the_call_that_recomputes_it(noisy_handle, monkeypatch):
@@ -246,7 +246,7 @@ def test_the_substrate_of_a_held_result_is_not_evicted(monkeypatch):
 
 def test_an_evicted_built_substrate_says_what_to_pass_again(monkeypatch):
     monkeypatch.setattr(srv._substrates, "limit", 1)
-    built = srv.build_substrate([[0, 0], [0, 1], [1, 0], [1, 1]], node_labels="PQ")
+    built = srv.build_substrate([[0, 0], [0, 1], [1, 0], [1, 1]], unit_labels="PQ")
     srv.load_example("basic")
     with pytest.raises(KeyError, match="Get it back with build_substrate, passing"):
         srv.describe_substrate(built["handle"])
@@ -286,8 +286,8 @@ def test_list_results_and_forget(basic_handle):
         {
             "handle": basic_handle,
             "from": "load_example(name='basic')",
-            "num_nodes": 3,
-            "node_labels": ["A", "B", "C"],
+            "num_units": 3,
+            "unit_labels": ["A", "B", "C"],
         }
     ]
     full = srv.analyze(basic_handle, BASIC_STATE)["result_ref"]
@@ -757,8 +757,8 @@ def test_load_example_returns_the_examples_state():
 def test_load_example_names_a_candidate_system_smaller_than_the_substrate():
     out = srv.load_example("iit4_2023_fig7_inactivated")
     system = examples.iit4_2023_fig7_inactivated_system()
-    assert len(out["state"]) == out["num_nodes"] == 5
-    assert out["subset"] == [out["node_labels"][i] for i in system.node_indices]
+    assert len(out["state"]) == out["num_units"] == 5
+    assert out["subset"] == [out["unit_labels"][i] for i in system.unit_indices]
     assert len(out["subset"]) == 4
     assert "'subset' is its candidate system" in out["state_note"]
     analyzed = srv.analyze(
@@ -782,7 +782,7 @@ def test_every_example_state_fits_its_substrate():
             assert name not in examples.EXAMPLES["system"]
             continue
         with_state += 1
-        assert len(out["state"]) == out["num_nodes"], name
+        assert len(out["state"]) == out["num_units"], name
         sizes = srv._get_substrate(out["handle"]).factored_tpm.alphabet_sizes
         assert all(0 <= s < k for s, k in zip(out["state"], sizes, strict=True)), name
     assert with_state == len(
@@ -808,7 +808,7 @@ def test_load_example_points_an_earlier_name_to_the_current_one(given, current):
         srv.load_example(given)
     message = str(excinfo.value)
     assert f"Unknown example {given!r}. load_example knows it as {current!r}." in message
-    assert srv.load_example(current)["num_nodes"] > 0
+    assert srv.load_example(current)["num_units"] > 0
 
 
 def test_load_example_suggests_a_close_name():

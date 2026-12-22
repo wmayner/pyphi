@@ -46,7 +46,7 @@ def test_substrate_init_validation(substrate):
 
 
 def test_substrate_rejects_2d_tpm_with_wrong_row_count():
-    # 8 rows with 2 columns is not a state-by-node TPM (2 binary nodes need
+    # 8 rows with 2 columns is not a state-by-unit TPM (2 binary nodes need
     # 2**2 = 4 rows); the reshape heuristic previously re-associated it into
     # a scrambled 2-unit substrate.
     rng = np.random.default_rng(0)
@@ -57,7 +57,7 @@ def test_substrate_rejects_2d_tpm_with_wrong_row_count():
 
 
 def test_substrate_2d_tpm_shape_controls():
-    # Valid 4x2 binary state-by-node is accepted with the correct size.
+    # Valid 4x2 binary state-by-unit is accepted with the correct size.
     good = np.array([[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]])
     assert Substrate(good).size == 2
     # A 2-D array for a non-binary alphabet still raises.
@@ -84,16 +84,16 @@ def test_potential_purviews(s):
 
 def test_node_labels(standard):
     labels = ("A", "B", "C")
-    substrate = Substrate(standard.joint_tpm(), node_labels=labels)
-    assert substrate.node_labels.labels == labels
+    substrate = Substrate(standard.joint_tpm(), unit_labels=labels)
+    assert substrate.unit_labels.labels == labels
 
     labels = ("A", "B")  # Too few labels
     with pytest.raises(ValueError):
-        Substrate(standard.joint_tpm(), node_labels=labels)
+        Substrate(standard.joint_tpm(), unit_labels=labels)
 
     # Auto-generated labels
-    substrate = Substrate(standard.joint_tpm(), node_labels=None)
-    assert substrate.node_labels.labels == ("n0", "n1", "n2")
+    substrate = Substrate(standard.joint_tpm(), unit_labels=None)
+    assert substrate.unit_labels.labels == ("u0", "u1", "u2")
 
 
 def test_num_states(standard):
@@ -119,21 +119,21 @@ def test_size(standard):
 class _StubSia:
     """Minimal SIA stub for iit3_exclusion_cascade tests.
 
-    Supports ``phi`` (for tier grouping) and ``node_indices`` (for
+    Supports ``phi`` (for tier grouping) and ``unit_indices`` (for
     overlap detection and the cascade key). ``__lt__`` keys on
-    ``(phi, node_indices)`` so sorted(...) produces a deterministic
+    ``(phi, unit_indices)`` so sorted(...) produces a deterministic
     ordering.
     """
 
-    def __init__(self, phi, node_indices):
+    def __init__(self, phi, unit_indices):
         self.phi = phi
-        self.node_indices = tuple(node_indices)
+        self.unit_indices = tuple(unit_indices)
 
     def __lt__(self, other):
-        return (self.phi, self.node_indices) < (other.phi, other.node_indices)
+        return (self.phi, self.unit_indices) < (other.phi, other.unit_indices)
 
     def __repr__(self):
-        return f"_StubSia(phi={self.phi}, node_indices={self.node_indices})"
+        return f"_StubSia(phi={self.phi}, unit_indices={self.unit_indices})"
 
 
 def _iit3_cascade(sias):
@@ -143,7 +143,7 @@ def _iit3_cascade(sias):
 
     candidates = [
         Candidate(
-            footprint=frozenset(sia.node_indices),
+            footprint=frozenset(sia.unit_indices),
             phi=float(sia.phi),
             sia_provider=lambda sia=sia: sia,
             system_provider=lambda: None,
@@ -156,28 +156,28 @@ def _iit3_cascade(sias):
 
 def test_iit3_cascade_single_tier_non_overlapping_accepts_all():
     """Tied phi, non-overlapping units: both accepted as complexes."""
-    a = _StubSia(phi=1.0, node_indices=(0, 1))
-    b = _StubSia(phi=1.0, node_indices=(2, 3))
+    a = _StubSia(phi=1.0, unit_indices=(0, 1))
+    b = _StubSia(phi=1.0, unit_indices=(2, 3))
     result = _iit3_cascade(sorted([a, b], reverse=True))
     assert set(result) == {a, b}
 
 
 def test_iit3_cascade_single_tier_overlapping_yields_no_complex():
     """Tied phi, overlapping units: indeterminate clique, no complex."""
-    a = _StubSia(phi=1.0, node_indices=(0, 2))
-    b = _StubSia(phi=1.0, node_indices=(1, 2))
+    a = _StubSia(phi=1.0, unit_indices=(0, 2))
+    b = _StubSia(phi=1.0, unit_indices=(1, 2))
     result = _iit3_cascade(sorted([a, b], reverse=True))
     assert result == []
 
 
 def test_iit3_cascade_multi_tier_lower_phi_accepted_when_higher_is_indeterminate():
     """If the top tier is indeterminate, the next tier still gets evaluated."""
-    a = _StubSia(phi=2.0, node_indices=(0, 2))
+    a = _StubSia(phi=2.0, unit_indices=(0, 2))
     b = _StubSia(
-        phi=2.0, node_indices=(1, 2)
+        phi=2.0, unit_indices=(1, 2)
     )  # ties with a; overlaps; clique indeterminate
     c = _StubSia(
-        phi=1.0, node_indices=(0, 1)
+        phi=1.0, unit_indices=(0, 1)
     )  # different tier; the indeterminate clique
     # didn't cover any units (no winner accepted),
     # so c is evaluated and accepted.
@@ -187,7 +187,7 @@ def test_iit3_cascade_multi_tier_lower_phi_accepted_when_higher_is_indeterminate
 
 def test_iit3_cascade_solo_candidate_accepted():
     """A solo high-phi SIA is accepted without ambiguity."""
-    a = _StubSia(phi=3.0, node_indices=(0, 1, 2))
+    a = _StubSia(phi=3.0, unit_indices=(0, 1, 2))
     result = _iit3_cascade([a])
     assert result == [a]
 
@@ -219,7 +219,7 @@ def test_complexes_dispatches_to_iit3_cascade_under_iit3_version():
     with config.override(**presets.iit3):
         result = substrate_mod.complexes(substrate, state)
     assert len(result) == 1
-    assert tuple(result[0].node_indices) == (0, 1, 2)
+    assert tuple(result[0].unit_indices) == (0, 1, 2)
     assert abs(float(result[0].phi) - 0.1875) < 1e-4
 
 
@@ -315,15 +315,15 @@ class TestInactivate:
         manual = Substrate.from_factored(
             substrate.factored_tpm.condition({4: 0}),
             cm=cm,
-            node_labels=("A", "B", "C", "D", "E"),
+            unit_labels=("A", "B", "C", "D", "E"),
         )
         assert substrate.inactivate({4: 0}) == manual
         assert substrate.inactivate({"E": 0}) == manual
 
     def test_labels_preserved(self):
         substrate = examples.iit4_2023_fig7_substrate()
-        assert tuple(substrate.inactivate({"E": 0}).node_labels) == tuple(
-            substrate.node_labels
+        assert tuple(substrate.inactivate({"E": 0}).unit_labels) == tuple(
+            substrate.unit_labels
         )
 
     def test_frozen_unit_no_longer_inputs_to_others(self):
@@ -364,7 +364,7 @@ def test_a_flat_subset_is_one_candidate(flat):
     substrate = examples.iit4_2023_fig1a_substrate()
     with config.override(**pyphi.iit4_2026):
         sias = substrate.all_sias((1, 0, 0), candidates=flat)
-    assert [s.node_indices for s in sias] == [(0, 1)]
+    assert [s.unit_indices for s in sias] == [(0, 1)]
 
 
 @pytest.mark.parametrize("candidates", ["AB", "all"])
@@ -407,10 +407,10 @@ def test_candidates_naming_one_system_twice_are_evaluated_once(candidates):
         found = substrate.complexes(state, candidates=candidates)
         maximal = substrate.maximal_complex(state, candidates=candidates)
         sias = substrate.all_sias(state, candidates=candidates)
-    assert [c.node_indices for c in found] == [(1, 2)]
+    assert [c.unit_indices for c in found] == [(1, 2)]
     assert found[0].phi == pytest.approx(2.0)
-    assert maximal.node_indices == (1, 2)
-    assert len({s.node_indices for s in sias}) == len(sias)
+    assert maximal.unit_indices == (1, 2)
+    assert len({s.unit_indices for s in sias}) == len(sias)
 
 
 def test_a_candidate_system_is_checked_under_the_formalism_of_the_call():
@@ -464,7 +464,7 @@ def _construction_routes(substrate):
             explicit[(*s, j)] = factors[j][s]
     return {
         "marginals": Substrate(marginals=factors, state_space=space, cm=cm),
-        "state_by_node": Substrate(by_node, cm=cm),
+        "state_by_unit": Substrate(by_node, cm=cm),
         "state_by_node_alphabet": Substrate(by_node, alphabet=2, cm=cm),
         "multidimensional": Substrate(multidimensional, cm=cm),
         "explicit_alphabet": Substrate(explicit, cm=cm),
@@ -486,7 +486,7 @@ def _construction_routes(substrate):
     ],
 )
 def test_every_construction_route_gives_the_same_substrate_and_analysis(kwargs, state):
-    """Marginals, state-by-node, multidimensional and explicit-alphabet TPMs
+    """Marginals, state-by-unit, multidimensional and explicit-alphabet TPMs
     and a FactoredTPM describing the same dynamics build equal substrates,
     and a state-by-state TPM builds one with the same analysis."""
     from pyphi.conf import presets
@@ -567,7 +567,7 @@ def test_create_substrate_specs_build_the_numpy_substrate():
         ]
     )
     by_hand = Substrate(
-        tpm, cm=np.array([[0, 1, 1], [1, 0, 1], [1, 1, 0]]), node_labels=("A", "B", "C")
+        tpm, cm=np.array([[0, 1, 1], [1, 0, 1], [1, 1, 0]]), unit_labels=("A", "B", "C")
     )
     assert create_substrate(specs) == by_hand
     assert create_substrate({2: specs[2], 0: specs[0], 1: specs[1]}) == by_hand
@@ -595,13 +595,13 @@ def test_nonbinary_cm_fails_before_conversion(value):
 )
 def test_factored_routes_keep_alphabets_and_independent_display_labels(route):
     original = Substrate(
-        np.array([[0.2], [0.8]]), state_space=("off", "on"), node_labels=("X",)
+        np.array([[0.2], [0.8]]), state_space=("off", "on"), unit_labels=("X",)
     )
     inherited = route(original.tpm)
-    renamed = route(original.tpm, node_labels=("Y",))
+    renamed = route(original.tpm, unit_labels=("Y",))
     assert inherited.state_space == renamed.state_space == (("off", "on"),)
-    assert tuple(inherited.node_labels) == original.tpm.node_labels == ("X",)
-    assert tuple(renamed.node_labels) == renamed.tpm.node_labels == ("Y",)
+    assert tuple(inherited.unit_labels) == original.tpm.unit_labels == ("X",)
+    assert tuple(renamed.unit_labels) == renamed.tpm.unit_labels == ("Y",)
     assert list(renamed.tpm.to_pandas().columns) == ["Y"]
     assert list(original.tpm.to_pandas().columns) == ["X"]
 
@@ -621,7 +621,7 @@ def test_lesion_averages_only_specified_inputs_and_clamp_replaces_output():
         FactoredTPM(
             [np.stack([1 - a, a], axis=-1), b],
             state_space=(("off", "on"), (-1, 0, 1)),
-            node_labels=("A", "B"),
+            unit_labels=("A", "B"),
         )
     )
     lesion = sub.lesion([("B", 0)])
@@ -648,7 +648,7 @@ def test_lesion_averages_only_specified_inputs_and_clamp_replaces_output():
         )
     assert sub.cm.tolist() == [[1, 1], [1, 1]]
     np.testing.assert_array_equal(sub.tpm.compact_factor(1), b)
-    assert clamped.tpm.node_labels == sub.tpm.node_labels
+    assert clamped.tpm.unit_labels == sub.tpm.unit_labels
     assert clamped.state_space == sub.state_space
     assert clamped.intervene({1: 1}).tpm.compact_factor(1).tolist() == [0, 0, 1]
 
@@ -658,7 +658,7 @@ def test_intervention_matches_dynamics_with_a_fixed_clamp():
     from pyphi.dynamics import simulate
 
     sub = Substrate(
-        np.array([[0, 0], [0, 1], [1, 0], [1, 1]]), node_labels="AB", state_space=(1, 2)
+        np.array([[0, 0], [0, 1], [1, 0], [1, 1]]), unit_labels="AB", state_space=(1, 2)
     )
     clamp = sub.intervene({"A": 2})
     opts = {"initial_state": (1, 0), "timesteps": 5, "seed": 13}
@@ -670,7 +670,7 @@ def test_intervention_matches_dynamics_with_a_fixed_clamp():
         sub.intervene({0: 0})
     with pytest.raises(ValueError, match="more than once"):
         sub.inactivate({0: 1, "A": 2})
-    with pytest.raises(ValueError, match="unknown node"):
+    with pytest.raises(ValueError, match="unknown unit"):
         sub.lesion([("Q", "B")])
 
 

@@ -68,7 +68,7 @@ def _independent_i_diff(
     are evaluated at the *specified* state s' (Eq. 12), not the current
     state.
     """
-    nodes = system.node_indices
+    nodes = system.unit_indices
     rep = np.asarray(system.forward_repertoire(direction, nodes, nodes)).squeeze()
     if direction == Direction.CAUSE:
         # The forward cause array holds the likelihoods p_c(s | sbar);
@@ -171,7 +171,7 @@ def test_cap_never_increases_phi(name: str) -> None:
 def _monad(p_on_from_off: float, p_on_from_on: float) -> Substrate:
     """Single-unit substrate with the given P(ON at t+1 | state at t)."""
     tpm = np.array([[p_on_from_off], [p_on_from_on]])
-    return Substrate(tpm, cm=np.array([[1]]), node_labels=["m"])
+    return Substrate(tpm, cm=np.array([[1]]), unit_labels=["m"])
 
 
 def _paper_monad_phi(p_on_from_off: float, p_on_from_on: float, s: int) -> float:
@@ -221,7 +221,7 @@ def test_monad_phi_matches_paper_formulas(p_on_from_off, p_on_from_on, regime):
     """The monad φ_s equals the from-scratch Eqs. 4-14 value."""
     expected = _paper_monad_phi(p_on_from_off, p_on_from_on, s=1)
     with config.override(
-        **presets.iit4_2026, single_micro_nodes_with_selfloops_have_phi=True
+        **presets.iit4_2026, single_micro_units_with_selfloops_have_phi=True
     ):
         sia = System(_monad(p_on_from_off, p_on_from_on), (1,)).sia()
     assert float(sia.phi) == pytest.approx(expected, abs=1e-10), (
@@ -233,7 +233,7 @@ def test_monad_maximum_matches_paper_fig2c():
     """The paper prints max φ_s = 0.427 at p = 0.744 (Fig. 2C)."""
     p = 0.744
     with config.override(
-        **presets.iit4_2026, single_micro_nodes_with_selfloops_have_phi=True
+        **presets.iit4_2026, single_micro_units_with_selfloops_have_phi=True
     ):
         sia = System(_monad(1.0 - p, p), (1,)).sia()
     assert round(float(sia.phi), 3) == pytest.approx(0.427)

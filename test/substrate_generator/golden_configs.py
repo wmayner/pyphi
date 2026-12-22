@@ -1,6 +1,6 @@
 """Shared substrate specifications for the substrate_generator golden tests.
 
-``GOLDEN_CONFIGS`` maps a config id to ``create_substrate`` ``node_params``. The
+``GOLDEN_CONFIGS`` maps a config id to ``create_substrate`` ``unit_params``. The
 same specs drive both the golden-fixture generator
 (``scripts/gen_substrate_generator_goldens.py``, which builds the equivalent
 substrate with the original ``substrate_modeler`` and records its ``dynamic_tpm``)

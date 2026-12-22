@@ -253,7 +253,7 @@ def antipodal_projection():
     lexicographic ring placement: (0,)-(2,) and (1,)-(3,). An angular
     barycentric layout makes each pair adjacent, shortening the faces.
     """
-    from pyphi.labels import NodeLabels
+    from pyphi.labels import UnitLabels
     from pyphi.visualize.projection import CESProjection
     from pyphi.visualize.projection import DistinctionNode
     from pyphi.visualize.projection import EndpointNode
@@ -300,7 +300,7 @@ def antipodal_projection():
         edges=(),
         mechanism_inclusion=order,
         purview_union_inclusion=order,
-        node_labels=NodeLabels(("A", "B", "C", "D"), (0, 1, 2, 3)),
+        unit_labels=UnitLabels(("A", "B", "C", "D"), (0, 1, 2, 3)),
         endpoints=endpoints,
         faces=faces,
     )

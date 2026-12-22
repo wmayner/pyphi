@@ -222,7 +222,7 @@ def analysis_form(analysis, p):
 
 
 def _system_state_tied(sia):
-    form = sia_form(sia, _identity(max(sia.node_indices) + 1))
+    form = sia_form(sia, _identity(max(sia.unit_indices) + 1))
     return form["tied"] or form.get("cause_tied") or form.get("effect_tied")
 
 
@@ -367,7 +367,7 @@ def test_system_queries_are_invariant_under_unit_permutation(formalism, name):
         measure = config.formalism.iit.specification_measure
         a = pyphi.System(substrate, state, subset=subset)
         b = pyphi.System(permuted, pstate, subset=psubset)
-        units = a.node_indices
+        units = a.unit_indices
         for mechanism in _nonempty_subsets(units):
             pmechanism = permute_units(mechanism, p)
             for purview in _nonempty_subsets(units):
@@ -448,13 +448,13 @@ def test_complexes_and_sweeps_are_invariant_under_unit_permutation(formalism, na
     identity = _identity(substrate.size)
     with _pin(formalism):
         phis = {
-            _back(s.node_indices, identity): s.phi for s in substrate.all_sias(state)
+            _back(s.unit_indices, identity): s.phi for s in substrate.all_sias(state)
         }
-        pphis = {_back(s.node_indices, p): s.phi for s in permuted.all_sias(pstate)}
+        pphis = {_back(s.unit_indices, p): s.phi for s in permuted.all_sias(pstate)}
         found = [
-            (_back(c.node_indices, identity), c) for c in substrate.complexes(state)
+            (_back(c.unit_indices, identity), c) for c in substrate.complexes(state)
         ]
-        pfound = [(_back(c.node_indices, p), c) for c in permuted.complexes(pstate)]
+        pfound = [(_back(c.unit_indices, p), c) for c in permuted.complexes(pstate)]
         sweeps = [
             pyphi.sweep(
                 s, states=[st], subsets="all", formalisms=[formalism], parallel=False
@@ -604,17 +604,17 @@ def test_complexes_match_a_brute_force_exclusion(formalism, kwargs, state):
     expected = _brute_force_complexes(phis)
     assert expected, "the fixture needs an untied, non-empty set of complexes"
     for sia in sias:
-        units = tuple(sorted(sia.node_indices))
+        units = tuple(sorted(sia.unit_indices))
         assert close(sia.phi, phis[units]), units
-    listed = {tuple(sorted(s.node_indices)) for s in sias}
+    listed = {tuple(sorted(s.unit_indices)) for s in sias}
     assert all(phi == 0 for s, phi in phis.items() if s not in listed)
-    assert sorted(tuple(sorted(c.node_indices)) for c in found) == sorted(
+    assert sorted(tuple(sorted(c.unit_indices)) for c in found) == sorted(
         u for u, _ in expected
     )
     for c in found:
-        assert close(c.phi, dict(expected)[tuple(sorted(c.node_indices))])
+        assert close(c.phi, dict(expected)[tuple(sorted(c.unit_indices))])
     assert [c.phi for c in found] == sorted((c.phi for c in found), reverse=True)
-    assert tuple(sorted(maximal.node_indices)) == tuple(sorted(found[0].node_indices))
+    assert tuple(sorted(maximal.unit_indices)) == tuple(sorted(found[0].unit_indices))
     assert found[0].is_maximal and not any(c.is_maximal for c in found[1:])
 
 
@@ -723,12 +723,12 @@ def _units_key(units, p):
 def _grain_form(result, p):
     out = {"complexes": {}, "records": {}, "ties": set()}
     for c in result.complexes:
-        out["complexes"][_back(c.node_indices, p)] = {
+        out["complexes"][_back(c.unit_indices, p)] = {
             "phi": float(c.phi),
-            "units": _units_key(c.units, p),
+            "units": _units_key(c.macro_units, p),
             "margin": c.exclusion_margin,
             "excluded": {
-                (_back(e.node_indices, p), _units_key(e.units, p)): (
+                (_back(e.unit_indices, p), _units_key(e.macro_units, p)): (
                     None if e.phi is None else float(e.phi),
                     bool(e.gated),
                 )
@@ -736,9 +736,13 @@ def _grain_form(result, p):
             },
         }
     for r in result.records:
-        out["records"][_units_key(r.system.units, p)] = (r.phi, r.ii_ceiling, r.gated)
+        out["records"][_units_key(r.system.macro_units, p)] = (
+            r.phi,
+            r.ii_ceiling,
+            r.gated,
+        )
     for clique in result.ties:
-        out["ties"].add(frozenset(_units_key(s.units, p) for s in clique))
+        out["ties"].add(frozenset(_units_key(s.macro_units, p) for s in clique))
     return out
 
 
@@ -789,9 +793,11 @@ def test_grain_search_is_invariant_under_unit_permutation(
             progress=False,
         )
     if len(history) > 1:
-        assert any(u.micro_grain > 1 for r in a.records for u in r.system.units)
+        assert any(u.micro_grain > 1 for r in a.records for u in r.system.macro_units)
     if "apportionment" in bounds:
-        assert any(u.background_apportionment for r in a.records for u in r.system.units)
+        assert any(
+            u.background_apportionment for r in a.records for u in r.system.macro_units
+        )
     x, y = _grain_form(a, _identity(substrate.size)), _grain_form(b, p)
     assert x["complexes"] and any(c["phi"] > TOL for c in x["complexes"].values())
     assert set(x["complexes"]) == set(y["complexes"])

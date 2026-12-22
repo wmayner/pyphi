@@ -62,8 +62,8 @@ def test_marginal():
 
 
 def test_purview_size(s):
-    mechanisms = powerset(s.node_indices)
-    purviews = powerset(s.node_indices)
+    mechanisms = powerset(s.unit_indices)
+    purviews = powerset(s.unit_indices)
 
     for mechanism, purview in zip(mechanisms, purviews, strict=False):
         repertoire = s.cause_repertoire(mechanism, purview)
@@ -71,8 +71,8 @@ def test_purview_size(s):
 
 
 def test_purview(s):
-    mechanisms = powerset(s.node_indices)
-    purviews = powerset(s.node_indices)
+    mechanisms = powerset(s.unit_indices)
+    purviews = powerset(s.unit_indices)
 
     for mechanism, purview in zip(mechanisms, purviews, strict=False):
         repertoire = s.cause_repertoire(mechanism, purview)

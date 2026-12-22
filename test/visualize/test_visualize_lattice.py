@@ -20,7 +20,7 @@ def crossing_projection():
     left of ``d``, so the edges c-b and d-a cross; barycentric ordering
     swaps them.
     """
-    from pyphi.labels import NodeLabels
+    from pyphi.labels import UnitLabels
     from pyphi.visualize.projection import CESProjection
     from pyphi.visualize.projection import DistinctionNode
     from pyphi.visualize.projection import InclusionOrder
@@ -47,7 +47,7 @@ def crossing_projection():
         edges=(),
         mechanism_inclusion=order,
         purview_union_inclusion=order,
-        node_labels=NodeLabels(("A", "B", "C", "D"), (0, 1, 2, 3)),
+        unit_labels=UnitLabels(("A", "B", "C", "D"), (0, 1, 2, 3)),
     )
 
 
