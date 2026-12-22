@@ -24,6 +24,8 @@ Contract:
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping
+from numbers import Integral
 
 import numpy as np
 
@@ -222,10 +224,28 @@ def _relabel_runner_up(runner_up, mapping, unit_labels=None):
     )
 
 
+def _coerce_mapping(mapping):
+    """Return ``mapping`` as a dict from old index to new index.
+
+    A sequence of indices is read as a permutation: entry ``i`` is the new
+    index of old index ``i``. A sequence of pairs is read as mapping items.
+    """
+    if isinstance(mapping, Mapping):
+        return dict(mapping)
+    items = list(mapping)
+    if items and all(isinstance(item, Integral) for item in items):
+        return dict(enumerate(items))
+    return dict(items)
+
+
 def _validate_mapping(mapping, indices):
     """Validate that ``mapping`` is injective and covers ``indices``,
-    returning the mapping restricted to ``indices``."""
-    mapping = dict(mapping)
+    returning the mapping restricted to ``indices``.
+
+    ``mapping`` may be a mapping from old to new index, or a sequence
+    permutation whose ``i``-th entry is the new index of old index ``i``.
+    """
+    mapping = _coerce_mapping(mapping)
     if not set(mapping) >= set(indices):
         raise ValueError(f"mapping must cover all node indices {tuple(indices)}")
     if len(set(mapping.values())) != len(mapping):
@@ -323,6 +343,37 @@ def _relabel_scope(scope, mapping):
     )
 
 
+def _relabel_resolved_distinctions(distinctions, mapping, unit_labels=None):
+    """Return resolved distinctions rewritten through ``mapping``.
+
+    ``Analysis.distinctions`` is a :class:`ResolvedDistinctions`, which
+    carries no SIA. Only the distinctions themselves are rewritten, and a
+    :class:`ResolvedDistinctions` is returned.
+    """
+    if unit_labels is None:
+        unit_labels = distinctions._unit_labels()
+    coerced = _coerce_mapping(mapping)
+    used = set()
+    for d in distinctions:
+        used.update(d.mechanism)
+        used.update(d.cause.purview)
+        used.update(d.effect.purview)
+    state = distinctions.resolution_state
+    if state is not None:
+        used.update(i for i, _, _ in state)
+    mapping = _validate_mapping(coerced, tuple(sorted(used | set(coerced))))
+    scope = _relabel_scope(distinctions.scope, mapping)
+    if state is not None:
+        state = tuple(sorted((mapping[i], cause, effect) for i, cause, effect in state))
+    return ResolvedDistinctions(
+        (relabel_distinction(d, mapping, unit_labels) for d in distinctions),
+        resolution_method=distinctions.resolution_method,
+        scope=scope,
+        config=distinctions.config,
+        resolution_state=state,
+    )
+
+
 def relabel_ces(ces, mapping, unit_labels=None) -> CauseEffectStructure:
     """Return ``ces`` rewritten through the node-index bijection ``mapping``.
 
@@ -337,6 +388,8 @@ def relabel_ces(ces, mapping, unit_labels=None) -> CauseEffectStructure:
             "cannot relabel a structure view; relabel the parent structure "
             "and re-derive the view"
         )
+    if isinstance(ces, ResolvedDistinctions):
+        return _relabel_resolved_distinctions(ces, mapping, unit_labels)
     if unit_labels is None:
         unit_labels = getattr(ces.sia, "unit_labels", None)
     indices = _sia_unit_indices(ces.sia)
