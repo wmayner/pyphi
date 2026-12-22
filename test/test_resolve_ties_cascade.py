@@ -593,3 +593,32 @@ def test_congruent_readings_empty_when_none_congruent():
         )
         == []
     )
+
+
+def test_cascade_level_and_context_validate_postulate_and_op():
+    with pytest.raises(ValueError, match="unknown postulate"):
+        ResolutionContext("Integraton")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="unknown postulate"):
+        CascadeLevel("Bogus", "argmax", lambda x: x)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="unknown cascade op"):
+        CascadeLevel("Integration", "max", lambda x: x)  # type: ignore[arg-type]
+
+
+def test_cascade_filter_eliminating_all_candidates_does_not_crash():
+    candidates = [FakePhiObject("a", phi=1.0), FakePhiObject("b", phi=2.0)]
+    levels = [
+        CascadeLevel("Information", "filter", lambda _: False),
+        CascadeLevel("Integration", "argmax", lambda c: c.phi),
+    ]
+    ctx = ResolutionContext("Composition")
+
+    outcome = cascade(candidates, levels, context=ctx, on_unresolved="defer")
+    assert outcome.outcome == "UNRESOLVED_WITHIN_BUDGET"
+    assert outcome.resolved is None
+    assert outcome.tied_set == ()
+    assert outcome.cascade_level == "Information"
+
+    with pytest.raises(NotAComplex) as exc_info:
+        cascade(candidates, levels, context=ctx, on_unresolved="fail")
+    assert exc_info.value.tied_set == ()
+    assert exc_info.value.cascade_level == "Information"

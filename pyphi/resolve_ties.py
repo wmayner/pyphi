@@ -65,8 +65,20 @@ _POSTULATE_ORDER: tuple[Postulate, ...] = (
 )
 
 
+_POSTULATE_RANK: dict[str, int] = {
+    postulate: idx for idx, postulate in enumerate(_POSTULATE_ORDER)
+}
+
+_VALID_CASCADE_OPS: frozenset[str] = frozenset({"argmax", "argmin", "filter"})
+
+
 def _postulate_rank(postulate: Postulate) -> int:
-    return _POSTULATE_ORDER.index(postulate)
+    rank = _POSTULATE_RANK.get(postulate)
+    if rank is None:
+        raise ValueError(
+            f"unknown postulate {postulate!r}; expected one of {_POSTULATE_ORDER}"
+        )
+    return rank
 
 
 CascadeOp = Literal["argmax", "argmin", "filter"]
@@ -86,6 +98,14 @@ class CascadeLevel:
     postulate: Postulate
     op: CascadeOp
     key: Callable[[Any], Any]
+
+    def __post_init__(self) -> None:
+        _postulate_rank(self.postulate)
+        if self.op not in _VALID_CASCADE_OPS:
+            raise ValueError(
+                f"unknown cascade op {self.op!r}; expected one of "
+                f"{tuple(sorted(_VALID_CASCADE_OPS))}"
+            )
 
 
 CascadeOutcomeStatus = Literal[
@@ -149,6 +169,7 @@ class ResolutionContext:
         max_escalation_level: Postulate,
         memo: dict[Any, Any] | None = None,
     ) -> None:
+        _postulate_rank(max_escalation_level)
         self.max_escalation_level: Postulate = max_escalation_level
         self._memo: dict[Any, Any] = memo if memo is not None else {}
 
@@ -232,7 +253,15 @@ def _apply_level[U](
     if level.op == "filter":
         return tuple(c for c in candidates if level.key(c))
     keys = [level.key(c) for c in candidates]
-    extremum = max(keys) if level.op == "argmax" else min(keys)
+    if level.op == "argmax":
+        extremum = max(keys)
+    elif level.op == "argmin":
+        extremum = min(keys)
+    else:
+        raise ValueError(
+            f"unknown cascade op {level.op!r}; expected one of "
+            f"{tuple(sorted(_VALID_CASCADE_OPS))}"
+        )
     return _tied_with_extremum(candidates, keys, extremum)
 
 
@@ -295,6 +324,8 @@ def cascade[U](
         pre_apply = survivors
         survivors = _apply_level(pre_apply, level)
         last_processed_level = level.postulate
+        if not survivors:
+            return _unresolved(level.postulate)
         if len(survivors) == 1:
             return CascadeOutcome(
                 resolved=survivors[0],
@@ -823,10 +854,6 @@ def resolve_state_tie[K, V: _StateMIP](
     )
 
 
-# Suppress "unused" warning for field — used in CascadeOutcome subclasses
-# that may extend with diagnostic tables.
-
-
 class PhiObjectTieResolutionRegistry(Registry):
     """Storage for functions for resolving ties among phi-objects."""
 
@@ -979,7 +1006,7 @@ def purviews[T](
     """
     strategy = fallback(strategy, config.formalism.iit.purview_tie_resolution)
     assert strategy is not None, "purview_tie_resolution config must be set"
-    yield from resolve(mice, strategy, operation=max, **kwargs)
+    return resolve(mice, strategy, operation=max, **kwargs)
 
 
 def sias[T](

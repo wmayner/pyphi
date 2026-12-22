@@ -440,3 +440,14 @@ def test_iit3_default_mip_tie_resolution_is_raw_phi():
     from pyphi.conf import presets
 
     assert presets.iit3["iit"].mip_tie_resolution == ("PHI", "PARTITION_LEX")
+
+
+def test_purviews_reads_config_eagerly_at_call_time():
+    """purviews() resolves its default strategy at call time inside config.override,
+    matching states(), partitions(), and sias()."""
+    larger = DummyPhiObject(1.0, (0, 1))
+    smaller = DummyPhiObject(1.0, (0,))
+    with config.override(purview_tie_resolution=["PHI", "NEGATIVE_PURVIEW_SIZE"]):
+        it = resolve_ties.purviews([larger, smaller])
+    # Iterating outside the override must still apply NEGATIVE_PURVIEW_SIZE.
+    assert list(it) == [smaller]
