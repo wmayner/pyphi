@@ -6,7 +6,7 @@ from __future__ import annotations
 from fractions import Fraction
 from typing import Any
 
-from pyphi.cost import _fmt as _format_count  # pyright: ignore[reportPrivateUsage]
+from pyphi.cost import format_count
 
 # Soft guards against accidentally starting an hours-long run, not hard limits
 # on what PyPhi can compute. The guard counts the requested analysis's workload
@@ -160,7 +160,7 @@ def refuse_if_large(
             over, key=lambda item: Fraction(item[1], item[2])
         )
         qualifier = "" if exact or not walk_capped else "at least "
-        estimated = f"{qualifier}{_format_count(count)} {axis} (soft limit {limit:,})"
+        estimated = f"{qualifier}{format_count(count)} {axis} (soft limit {limit:,})"
         blames_sia = axis in system_level
     elif walk_capped or (estimate.capped and estimate.relations_closed_form is False):
         estimated = "more work than the guard's own counting budget could measure"

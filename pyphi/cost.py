@@ -430,8 +430,8 @@ def pair_work_units(
     return PURVIEW_EVALUATION_UNITS + part_units
 
 
-def _fmt(value: int) -> str:
-    """Format a count for display; huge counts as a power of ten."""
+def format_count(value: int) -> str:
+    """Format a workload count, displaying huge values as a power of ten."""
     if value < 10**15:
         return f"{value:,}"
     return f"~10^{math.floor(math.log10(value))}"
@@ -657,10 +657,12 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
         q = self._qualifier()
         rows = [
             Row("Units", str(self.n_units)),
-            Row("State space", _fmt(self.state_space_size)),
+            Row("State space", format_count(self.state_space_size)),
         ]
         if self.system_partitions is not None:
-            rows.append(Row("System partitions", f"{q} {_fmt(self.system_partitions)}"))
+            rows.append(
+                Row("System partitions", f"{q} {format_count(self.system_partitions)}")
+            )
         if self.system_solver == "tabulated":
             rows.append(Row("System solver", "tabulated (vectorized)"))
         elif self.system_solver == "dp":
@@ -675,22 +677,25 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             rows.append(
                 Row(
                     "Specified-state evaluations",
-                    _fmt(self.specified_state_evaluations),
+                    format_count(self.specified_state_evaluations),
                 )
             )
         if self.mechanisms is not None:
-            rows.append(Row("Mechanisms", _fmt(self.mechanisms)))
+            rows.append(Row("Mechanisms", format_count(self.mechanisms)))
         if self.mechanism_solver == "upper_bound":
             rows.append(Row("Mechanism solver", "upper bound (local search)"))
         if self.purview_evaluations is not None:
             rows.append(
-                Row("Purview evaluations", f"{q} {_fmt(self.purview_evaluations)}")
+                Row(
+                    "Purview evaluations",
+                    f"{q} {format_count(self.purview_evaluations)}",
+                )
             )
         if self.mechanism_partition_sweeps is not None:
             rows.append(
                 Row(
                     "Mechanism partition sweeps",
-                    f"{q} {_fmt(self.mechanism_partition_sweeps)}",
+                    f"{q} {format_count(self.mechanism_partition_sweeps)}",
                 )
             )
         if self.relations_closed_form is not None:
@@ -701,9 +706,11 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
                 )
             )
         if self.possible_distinctions is not None:
-            rows.append(Row("Possible distinctions", _fmt(self.possible_distinctions)))
+            rows.append(
+                Row("Possible distinctions", format_count(self.possible_distinctions))
+            )
         if self.possible_relations is not None:
-            rows.append(Row("Possible relations", _fmt(self.possible_relations)))
+            rows.append(Row("Possible relations", format_count(self.possible_relations)))
         rows.append(Row("Capped", self.capped))
         return Description(
             title="AnalysisEstimate",
