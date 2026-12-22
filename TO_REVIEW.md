@@ -17,17 +17,15 @@
 5. ✅ **Substrate Construction, Modeling, Topology & Examples Ecosystem** (`c620c06a3..63abdec65`) — `pyphi/substrate_generator/`, `pyphi/automorphism.py`, `pyphi/connectivity.py`, `pyphi/graph.py`, `pyphi/timescale.py`, `pyphi/examples.py`, MCP catalog SSOT, `benchmarks/benchmarks/modeling.py`
 6. ✅ **Relations, Combinatorics, Partition Algebra & Tie Resolution** (`a3ec4729f..d29622bdc`) — `pyphi/combinatorics.py`, `pyphi/partition.py`, `pyphi/relations.py`, `pyphi/resolve_ties.py`, `benchmarks/benchmarks/relations_partitions.py`
 7. ✅ **Measures, Numerics & Distribution/Conversion Primitives** (`e9b59ca9..b8cf670c`) — `pyphi/convert.py`, `pyphi/distribution.py`, `pyphi/numerics.py`, `pyphi/utils.py`, `pyphi/measures/`, `benchmarks/benchmarks/measures_primitives.py`
-8. ✅ **Configuration, Validation, Labels & Contracts** (`f058ecc6..6d430337`) — `pyphi/conf/`, `pyphi/validate.py`, `pyphi/protocols.py`, `pyphi/labels.py`, `pyphi/node.py`, `pyphi/types.py`, `pyphi/registry.py`, `test/test_protocols.py`, `benchmarks/benchmarks/conf_contracts.py`
+8. ✅ **Configuration, Validation, Labels & Contracts** (`f058ecc6..6d430337`) — `pyphi/conf/`, `pyphi/validate.py`, `pyphi/protocols.py`, `pyphi/labels.py`, `pyphi/types.py`, `pyphi/registry.py`, `test/test_protocols.py`, `benchmarks/benchmarks/conf_contracts.py`
 9. ✅ **Domain Models, Display, Explain, Diff & Condensation** (`20424b36..9add7129`) — `pyphi/models/`, `pyphi/display/`, `pyphi/condensation.py`, `pyphi/relabel.py`, `benchmarks/benchmarks/models_display.py`
+10. ✅ **Full `Node` → `Unit` Terminology & Architecture Overhaul** (`3b2c17f9..b41cb884`) — retired `pyphi/node.py` into `pyphi/core/_unit_factors.py`, unified `Substrate.units`/`System.units` on `Unit`/`UnitState`, disambiguated `.macro_units`, completed `node` → `unit` rename across library/config/tests/docs/benchmarks/MCP with v1–v3 serialization compatibility
 
 ---
 
 ## Wave 2 — Remaining Work & Holistic Review Queue
 
-### 10. Full `Node` → `Unit` Terminology & Architecture Overhaul *(in progress)*
-- **Scope**: Retire heavy stateful `pyphi/node.py` (`Node`) into a private per-unit marginal cache on `System`; unify around lightweight `Unit` (`pyphi/core/unit.py`) + `UnitState` + `MacroUnit`; rename `MacroSystem.units`/`Complex.units`/`ExcludedCandidate.units` → `macro_units` with uniform `Substrate.units`/`System.units`; rename `NodeLabels` → `UnitLabels`, `node_labels` → `unit_labels`, `node_indices` → `unit_indices`, `n_nodes` → `n_units`, `from_nodes`/`to_nodes` → `from_units`/`to_units`, `state_by_node` → `state_by_unit` across code, tests, docs, benchmarks, and MCP while keeping v1–v3 serialization readable and actual graph vertices as `nodes`.
-
-### 11. MCP Server & AI Assistant Surface *(capstone)*
+### 11. MCP Server & AI Assistant Surface *(capstone — in progress)*
 - **Scope (~4,570 LOC, 9 files)**: `pyphi/mcp/` — 2,405L `server.py` monolith (`analyze` 215L, `plot` 120L, `_refuse_if_large` 114L, 17 tools), `install.py` (878L), `agents.py` (545L), `registry.py`, `content.py`, `prompts.py`, `resources.py`.
 - **Focus**:
   - Surface major 2.0 capabilities landed in Waves 1–2 (`explain()`, `diff()`, `matching`, `substrate_generator`, `automorphism`, `graph`/DBN, `timescale`, workflow drivers) cleanly in MCP tools/resources using the final `Unit` terminology.
