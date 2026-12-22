@@ -15,7 +15,6 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from functools import cached_property
 from itertools import product
-from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
@@ -26,13 +25,19 @@ from . import connectivity
 from . import convert
 from . import utils
 from . import validate
+from ._substrate_search import _candidate_systems  # noqa: F401
+from ._substrate_search import _evaluate_candidates  # noqa: F401
+from ._substrate_search import _resolved_sia  # noqa: F401
+from ._substrate_search import all_sias
+from ._substrate_search import complexes
+from ._substrate_search import irreducible_purviews
+from ._substrate_search import irreducible_sias
+from ._substrate_search import maximal_complex
+from ._substrate_search import possible_complexes
+from ._substrate_search import reachable_systems
+from ._substrate_search import systems
 from .cache.content import ContentCache
-from .condensation import Candidate
-from .condensation import _config_iit_version
-from .condensation import _sia_unit_indices
-from .condensation import exclusion_cascade
-from .condensation import exclusion_records
-from .condensation import iit3_exclusion_cascade
+from .condensation import _sia_unit_indices  # noqa: F401
 from .core.tpm import _display
 from .core.tpm.factored import FactoredTPM
 from .core.tpm.factored import StateSpace
@@ -48,16 +53,12 @@ from .display import Displayable
 from .display import Row
 from .display import Section
 from .labels import UnitLabels
-from .labels import _is_sequence
 from .models.pandas import ToPandasMixin
 from .serializable import Serializable
 from .types import ConnectivityMatrix
 from .types import Mechanism
 from .types import Purview
 from .types import UnitIndices
-
-if TYPE_CHECKING:
-    from .system import System
 
 # Module-level cache for potential purviews, keyed on the substrate connectivity
 # fingerprint. Shared across every substrate with the same ``cm`` (a single
@@ -242,6 +243,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             self._factored_tpm = FactoredTPM.from_joint(arr, state_space=state_space)
 
         self._cm, self._cm_hash = self._build_cm(cm)
+        self._hash: int | None = None
         self._unit_indices = tuple(range(self.size))
         self._unit_labels = UnitLabels(unit_labels, self._unit_indices)
         labels = tuple(self._unit_labels)
@@ -884,7 +886,11 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         return not self.__eq__(other)
 
     def __hash__(self) -> int:
-        return hash((self._factored_tpm._canonical_dynamics_hash(), self._cm_hash))
+        if self._hash is None:
+            self._hash = hash(
+                (self._factored_tpm._canonical_dynamics_hash(), self._cm_hash)
+            )
+        return self._hash
 
     def to_networkx(self, connectivity: str = "inferred") -> Any:
         """Return a node-labeled :class:`networkx.DiGraph` of the substrate.
@@ -1041,23 +1047,13 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     def plot(self, **kwargs: Any) -> Any:
         """Plot the state-by-state transition matrix in little-endian state order."""
-        from pyphi.core.tpm.factored import _require_dense
         from pyphi.visualize import plot_tpm
+        from pyphi.visualize.connectivity import MAX_TPM_STATES
+        from pyphi.visualize.connectivity import state_by_state
 
-        _require_dense((self.num_states, self.num_states), "state-by-state TPM")
+        max_states = kwargs.get("max_states", MAX_TPM_STATES)
+        matrix = state_by_state(self, max_states=max_states)
         sizes = tuple(int(k) for k in self.tpm.alphabet_sizes)
-        n = len(sizes)
-        num_states = self.num_states
-        # Vectorized state-by-state construction in little-endian state order.
-        reverse = tuple(reversed(range(n)))
-        matrix = np.ones((num_states, 1))
-        for i, size in enumerate(sizes):
-            per_state = (
-                np.broadcast_to(self.tpm.factor(i), (*sizes, size))
-                .transpose(*reverse, n)
-                .reshape(num_states, size)
-            )
-            matrix = (per_state[:, :, None] * matrix[:, None, :]).reshape(num_states, -1)
         if "states" not in kwargs:
             kwargs["states"] = [
                 str(tuple(self.state_space[i][value] for i, value in enumerate(state)))
@@ -1145,445 +1141,14 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         )
 
 
-def irreducible_purviews(
-    cm: ConnectivityMatrix,
-    direction: Direction,
-    mechanism: Mechanism,
-    purviews: Iterable[Purview],
-) -> list[Purview]:
-    """Return all purviews which are irreducible for the mechanism.
-
-    Parameters
-    ----------
-    cm : numpy.ndarray
-        An N × N connectivity matrix.
-    direction : Direction
-        ``CAUSE`` or ``EFFECT``.
-    mechanism : tuple[int, ...]
-        The mechanism in question.
-    purviews : Iterable[tuple[int, ...]]
-        The purviews to check.
-
-    Returns
-    -------
-    list[tuple[int, ...]]
-        All purviews in ``purviews`` which are not reducible over
-        ``mechanism``.
-
-    Raises
-    ------
-    ValueError
-        If ``direction`` is invalid.
-    """
-
-    rows, bits = connectivity._cm_masks(cm)
-
-    def reducible(purview: Purview) -> bool:
-        """Return ``True`` if purview is trivially reducible."""
-        _from, to = direction.order(mechanism, purview)
-        return connectivity._block_reducible_masks(rows, bits, _from, to)
-
-    # TODO: use generator?
-    return [purview for purview in purviews if not reducible(purview)]
-
-
-# ============================================================================
-# Substrate-level system iteration (formalism-agnostic)
-# ============================================================================
-#
-# These helpers walk the powerset of node subsets and yield System (alias
-# for System) instances. They don't depend on a specific formalism;
-# IIT 3.0's ``all_complexes`` and IIT 4.0's ``all_complexes`` both consume
-# them.
-
-
-def reachable_systems(
-    substrate: Substrate,
-    state: tuple[Any, ...],
-    *,
-    subset: Iterable[int | str] | None = None,
-    **system_options: Any,
-) -> Any:
-    """Generate every system over a subset of units whose state is reachable.
-
-    Parameters
-    ----------
-    substrate : Substrate
-        The substrate.
-    state : tuple
-        The state of the substrate's units.
-    subset : optional
-        The units whose nonempty subsets are generated, by index or label.
-        ``None`` uses every unit.
-    **system_options
-        Keyword arguments of :class:`~pyphi.system.System`.
-
-    Yields
-    ------
-    System
-        One system per nonempty subset whose state is reachable, largest
-        first.
-    """
-    import contextlib
-
-    from pyphi import exceptions
-    from pyphi.system import System
-
-    validate.is_substrate(substrate)
-    indices = (
-        substrate.unit_indices
-        if subset is None
-        else substrate.unit_labels.coerce_to_indices(subset)
-    )
-    # Return systems largest to smallest to optimize parallel
-    # resource usage.
-    state = _coerce_state_to_indices(state, substrate.state_space)
-    for units in utils.powerset(indices, nonempty=True, reverse=True):
-        with contextlib.suppress(exceptions.StateUnreachableError):
-            yield System(substrate, state, subset=units, **system_options)
-
-
-def systems(substrate: Substrate, state: tuple[Any, ...], **kwargs: Any) -> Any:
-    """Return a generator of all **possible** systems of a substrate.
-
-    .. note::
-        Does not return systems that are in an impossible state (after
-        conditioning the system TPM on the state of the other nodes).
-    """
-    return reachable_systems(substrate, state, **kwargs)
-
-
-def possible_complexes(
-    substrate: Substrate, state: tuple[Any, ...], **kwargs: Any
-) -> Any:
-    """Return a generator of systems of a substrate that could be a complex.
-
-    The powerset of nodes that have at least one input and one output. Nodes
-    with no inputs or no outputs cannot be part of a main complex because
-    they have no causal link with the rest of the system.
-    """
-    return reachable_systems(
-        substrate, state, subset=substrate.causally_significant_units, **kwargs
-    )
-
-
-# ============================================================================
-# Substrate-level analysis (formalism-agnostic)
-# ============================================================================
-#
-# The per-candidate SIA computation is the only formalism-specific step;
-# iteration, filtering, and condensation are identical across IIT 3.0 and
-# IIT 4.0. These functions resolve the active formalism once at the call
-# site (avoiding per-subprocess config-mismatch hazards under parallel
-# map_reduce) and then map it over the candidate iterator.
-
-
-def _resolved_sia() -> tuple[Any, dict[str, Any]]:
-    """Select the registered evaluator once for all candidates.
-
-    Workers receive the active configuration. The evaluator also checks
-    the background convention pinned by each individual candidate.
-    """
-    from pyphi.conf import config
-    from pyphi.formalism import FORMALISM_REGISTRY
-
-    formalism = FORMALISM_REGISTRY[config.formalism.iit.version]
-    return formalism.evaluate_system, {"progress": False}
-
-
-def _candidate_systems(
-    substrate: Substrate, state: tuple[Any, ...], candidates: Iterable[Any]
-) -> dict[UnitIndices, System]:
-    """The candidate systems ``candidates`` names, each a subset of units or a
-    :class:`~pyphi.system.System` of ``substrate`` in ``state``.
-
-    Candidates that name the same units, however they are spelled, are kept
-    once, at their first occurrence: two copies of one system would tie with
-    each other in the exclusion cascade and exclude each other. A flat
-    sequence of indices or labels, such as ``(0, 1)`` or ``("A", "B")``, is
-    one candidate, as in :func:`pyphi.sweep`.
-    """
-    from pyphi.system import System
-
-    if isinstance(candidates, str):
-        raise TypeError(
-            "candidates is a collection of subsets, such as [(0, 1), ('A', 'C')]; "
-            f"got the string {candidates!r}"
-        )
-    candidates = list(candidates)
-    if candidates and not any(
-        isinstance(c, System) or _is_sequence(c) for c in candidates
-    ):
-        candidates = [candidates]
-    coerced = _coerce_state_to_indices(state, substrate.state_space)
-    systems: dict[UnitIndices, System] = {}
-    for candidate in candidates:
-        if isinstance(candidate, System):
-            if candidate.state != coerced or (
-                candidate.substrate is not substrate and candidate.substrate != substrate
-            ):
-                raise ValueError(
-                    f"candidate system {candidate.unit_indices} in state "
-                    f"{candidate.state} is not a system of this substrate in "
-                    f"state {tuple(state)}; give candidates as subsets of units"
-                )
-            candidate._recheck_state()
-            units = candidate.unit_indices
-        else:
-            units = substrate.unit_labels.coerce_to_indices(candidate)
-        if units in systems:
-            continue
-        systems[units] = (
-            candidate
-            if isinstance(candidate, System)
-            else System(substrate, coerced, subset=units)
-        )
-    return systems
-
-
-def all_sias(
-    substrate: Substrate,
-    state: tuple[Any, ...],
-    *,
-    candidates: Iterable[Any] | None = None,
-    formalism: Any = None,
-    parallel: bool | None = None,
-    progress: bool | None = None,
-) -> list[Any]:
-    """Return SIAs for every candidate system of the substrate.
-
-    Includes reducible (φₛ = 0) candidates. ``candidates`` gives the
-    candidate systems, each as a subset of units (node indices or labels)
-    or as a :class:`~pyphi.system.System` of this substrate in ``state``;
-    candidates that name the same units, such as ``(0, 1)``, ``(1, 0)`` and
-    ``("A", "B")``, are evaluated once, at their first occurrence.
-    A supplied system keeps its partition and background settings.
-    The default is :func:`possible_complexes`, which skips subsets
-    containing nodes that lack either inputs or outputs in the substrate —
-    a mathematically safe optimization, since such candidates are not
-    strongly connected and have φₛ = 0.
-
-    ``formalism`` selects the version of IIT for this call only, as on
-    :func:`pyphi.analyze`. ``parallel`` and ``progress`` govern the
-    evaluation of the candidates; ``None`` defers to
-    ``config.infrastructure.parallel_complex_evaluation``. Each candidate's
-    own analysis runs without a progress bar.
-    """
-    from pyphi.conf import presets
-
-    with presets.use(formalism):
-        results, _ = _evaluate_candidates(
-            substrate, state, candidates, parallel=parallel, progress=progress
-        )
-        return results
-
-
-def _evaluate_candidates(
-    substrate: Substrate,
-    state: tuple[Any, ...],
-    candidates: Iterable[Any] | None,
-    *,
-    parallel: bool | None,
-    progress: bool | None,
-) -> tuple[list[Any], dict[UnitIndices, System]]:
-    """Return ordered SIAs and the explicit systems needed for tie-breaking.
-
-    Rebuilding a supplied system from its indices loses its partition and
-    pinned background. The default powerset stays lazy and needs no lookup.
-    """
-    from pyphi import conf
-    from pyphi.conf import config
-    from pyphi.parallel import map_reduce
-
-    explicit = (
-        {} if candidates is None else _candidate_systems(substrate, state, candidates)
-    )
-    iterable = (
-        possible_complexes(substrate, state) if candidates is None else explicit.values()
-    )
-    sia_fn, map_kwargs = _resolved_sia()
-    overrides = {
-        name: value
-        for name, value in (("parallel", parallel), ("progress", progress))
-        if value is not None
-    }
-    pkwargs = conf.parallel_kwargs(
-        config.infrastructure.parallel_complex_evaluation, **overrides
-    )
-    # The exclusion cascade resolves tiers in input order.
-    pkwargs["ordered"] = True
-    result = map_reduce(
-        sia_fn,
-        iterable,
-        total=2 ** len(substrate) - 1 if candidates is None else len(explicit),
-        map_kwargs=map_kwargs,
-        desc="Evaluating complexes",
-        **pkwargs,
-    )
-    assert result is not None
-    return result, explicit
-
-
-def irreducible_sias(
-    substrate: Substrate,
-    state: tuple[Any, ...],
-    *,
-    candidates: Iterable[Any] | None = None,
-    formalism: Any = None,
-    parallel: bool | None = None,
-    progress: bool | None = None,
-) -> list[Any]:
-    """Return candidate SIAs with φₛ > 0.
-
-    These are *not* complexes — overlapping candidates may both appear in
-    the returned list. The complexes (a subset satisfying exclusion) are
-    obtained from :func:`complexes`. The arguments are as in
-    :func:`all_sias`.
-    """
-    return list(
-        filter(
-            None,
-            all_sias(
-                substrate,
-                state,
-                candidates=candidates,
-                formalism=formalism,
-                parallel=parallel,
-                progress=progress,
-            ),
-        )
-    )
-
-
-def complexes(
-    substrate: Substrate,
-    state: tuple[Any, ...],
-    *,
-    candidates: Iterable[Any] | None = None,
-    formalism: Any = None,
-    parallel: bool | None = None,
-    progress: bool | None = None,
-) -> tuple[Any, ...]:
-    """Return the complexes of the substrate in its current state.
-
-    Complexes are found by recursive exclusion: accept the candidate with the
-    highest φₛ, exclude every candidate that overlaps it, and repeat on the
-    candidates that remain. A candidate that an accepted complex has excluded
-    takes no further part, so a complex can overlap a candidate with higher
-    φₛ when another complex excluded that candidate. The returned tuple is
-    non-overlapping, ordered by φₛ descending. The arguments are as in
-    :func:`all_sias`.
-
-    The search walks SIAs in descending φₛ tiers and groups survivors into
-    overlap cliques per tier. Each multi-candidate clique escalates to the
-    Composition cascade (maximum Φ), and ties at Composition fail the
-    exclusion postulate. The Φ comparison reuses each candidate's SIA
-    and any partition or background settings on the supplied system.
-
-    Notes
-    -----
-    For results computed under an earlier version of IIT (see
-    :doc:`/howto/earlier-versions`): IIT 3.0 provides no paper-canonical
-    system-level tie-break, so under it multi-candidate cliques are skipped
-    as indeterminate and the tier walk continues to the next group.
-    """
-    from pyphi import validate
-    from pyphi.conf import presets
-    from pyphi.models.complex import Complex
-    from pyphi.system import System
-
-    with presets.use(formalism):
-        analyses, explicit = _evaluate_candidates(
-            substrate, state, candidates, parallel=parallel, progress=progress
-        )
-
-        def _as_candidate(sia: Any) -> Candidate:
-            indices = tuple(_sia_unit_indices(sia) or ())
-            supplied = explicit.get(indices)
-
-            def system() -> System:
-                if supplied is not None:
-                    return supplied
-                return System(substrate, state, subset=indices)
-
-            return Candidate(
-                footprint=frozenset(indices),
-                phi=float(sia.phi),
-                sia_provider=lambda: sia,
-                system_provider=system,
-                compute_big_phi=lambda candidate: float(candidate.ces(sia=sia).big_phi),
-            )
-
-        cascade_candidates = [_as_candidate(sia) for sia in analyses if sia]
-        # Release reducible systems and SIAs before building any structures.
-        del analyses
-        explicit.clear()
-        if not cascade_candidates:
-            return ()
-        cascade = (
-            iit3_exclusion_cascade
-            if _config_iit_version() == "IIT_3_0"
-            else exclusion_cascade
-        )
-        outcome = cascade(cascade_candidates)
-        if not outcome.accepted:
-            return ()
-
-        records = exclusion_records(outcome.accepted, cascade_candidates)
-        result = tuple(
-            Complex(
-                sia=cand.sia_provider(),
-                substrate=substrate,
-                is_maximal=(i == 0),
-                excluded=records[tuple(sorted(cand.footprint))],
-            )
-            for i, cand in enumerate(outcome.accepted)
-        )
-        validate.non_overlapping(result)
-        return result
-
-
-def maximal_complex(
-    substrate: Substrate,
-    state: tuple[Any, ...],
-    *,
-    candidates: Iterable[Any] | None = None,
-    formalism: Any = None,
-    parallel: bool | None = None,
-    progress: bool | None = None,
-) -> Any:
-    """Return the complex with maximum φₛ over the substrate.
-
-    Equivalent to the first element of :func:`complexes`; the arguments are
-    as in :func:`all_sias`. Returns a
-    null-object :class:`~pyphi.models.complex.Complex` (falsy, with empty
-    units) when no irreducible candidate exists.
-    """
-    from pyphi.conf import presets
-    from pyphi.models.complex import Complex
-    from pyphi.system import System
-
-    with presets.use(formalism):
-        found = complexes(
-            substrate,
-            state,
-            candidates=candidates,
-            parallel=parallel,
-            progress=progress,
-        )
-        if found:
-            return found[0]
-        # No irreducible candidate; return a null-object Complex over the empty
-        # system (falsy, with empty units).
-        from pyphi.conf import config as _config
-
-        empty = System(substrate, state, subset=())
-        if _config.formalism.iit.version == "IIT_3_0":
-            from pyphi.models.sia import _null_sia
-
-            null_sia = _null_sia(empty)
-        else:
-            from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
-
-            null_sia = NullSystemIrreducibilityAnalysis()
-        return Complex(sia=null_sia, substrate=substrate, is_maximal=True, excluded=())
+__all__ = [
+    "Substrate",
+    "all_sias",
+    "complexes",
+    "irreducible_purviews",
+    "irreducible_sias",
+    "maximal_complex",
+    "possible_complexes",
+    "reachable_systems",
+    "systems",
+]
