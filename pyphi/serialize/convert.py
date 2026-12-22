@@ -2311,9 +2311,8 @@ def _register_sweep_result() -> None:
 
 
 def _register_trajectory_analysis() -> None:
-    from pyphi.data_structures.frozen_map import FrozenMap
-
     from pyphi.analysis import TrajectoryAnalysis
+    from pyphi.data_structures.frozen_map import FrozenMap
     from pyphi.substrate import _StateIndices
 
     def _encode_trajectory(r: TrajectoryAnalysis) -> schema.TrajectoryAnalysisSchema:

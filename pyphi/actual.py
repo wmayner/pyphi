@@ -24,11 +24,12 @@ from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
 from functools import cached_property
-from pyphi.data_structures.frozen_map import FrozenMap
 from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
+
+from pyphi.data_structures.frozen_map import FrozenMap
 
 from . import exceptions
 from . import resolve_ties

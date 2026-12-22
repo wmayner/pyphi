@@ -17,7 +17,6 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import replace
-from pyphi.data_structures.frozen_map import FrozenMap
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -29,6 +28,7 @@ from pyphi.conf import presets
 from pyphi.conf._analysis import analysis_context
 from pyphi.conf.formalism import IITConfig
 from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.data_structures.frozen_map import FrozenMap
 from pyphi.display import FULL
 from pyphi.display import Description
 from pyphi.display import Displayable
