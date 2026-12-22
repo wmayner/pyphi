@@ -246,9 +246,34 @@ partition, the ties and the margins that evaluating every partition returns.
   the search also checks up to $3^s + 2^s - 1$ pairs of sets for the first
   two targets. At ten sources that is 60,072 pairs for over 1.2 million
   possible cuts. A separate pass collects candidates for ties and the
-  partition margin. These searches require positive factors, supported
-  tie rules and at most 4,096 collected candidates. If the search cannot
-  decide, PyPhi falls back to tabulation or the general search.
+  partition margin.
+
+  For 11 to 16 binary sources and 4 to 16 binary targets PyPhi can also
+  bound the second score using two legal cuts. At that score it subtracts
+  the cost allowance for each severed link. A competitive cut has a
+  nonpositive total after subtraction, up to a tolerance for ties and
+  rounding. Fix one target's source set. Every other target must retain
+  that same set or a subset of its complement. The sum of their cheapest
+  choices is a lower bound, even if some choices conflict. This can
+  exclude most combinations before any partition is built. A full
+  retained set on the cause side requires every other set to be full or
+  empty and is handled separately.
+
+  Each traversal visits at most 65,536 choices and each scored batch
+  contains at most 4,096 candidates. A separate pass can resolve an
+  early stop in the first two mechanism partitions. If too many pairs
+  survive on the cause side, PyPhi checks just the assignments with
+  one or two purview blocks, which precede all three-block assignments.
+  For a large batch it can try the survivors among the first 64 cause
+  partitions before reconstructing the rest. If none stops the sweep,
+  the next comparison includes those earlier rows again to retain ties.
+  It scores candidates in the usual order and accepts a partial search
+  only when it reaches a stopping cut. The bounds include a margin for
+  numerical ties and floating-point rounding. These searches require
+  positive factors, products safely above underflow and supported tie
+  rules. If too many cuts compete, PyPhi can still fall back to the
+  general search. Its cost can be prohibitive even at eleven sources
+  and four targets, with over 74 million joint partitions.
 
   Inside `find_mice`, candidate purviews are ordered by
   their exact total-cut upper bound $\varphi(\theta_{\text{total}})$ so
@@ -832,8 +857,8 @@ complexity class. The base is fixed by the formalism.
 - **For IIT 4.0 past the exact ceiling, opt into `mip_search="UPPER_BOUND"`**
   (`with pyphi.config.override(mip_search="UPPER_BOUND"):`) to run
   sensitivity-guided local search for system $\varphi_s$ and 2-block
-  Dinkelbach + greedy multi-block refinement for mechanism MIPs (lifting the
-  10-source general exact separable cap to 16 units per side). Up to $2^{24}$ states (~18 dense units, ~24
+  Dinkelbach + greedy multi-block refinement for mechanism MIPs with up
+  to 16 units per side. Up to $2^{24}$ states (~18 dense units, ~24
   sparse units) specified states $s^*$ are enumerated densely and every
   selected partition is re-evaluated exactly. For fixed $s^*$,
   `sia.partition_score` bounds the minimum normalized score before the

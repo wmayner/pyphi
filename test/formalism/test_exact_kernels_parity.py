@@ -879,23 +879,28 @@ def test_ordering_skips_target_partition_tables(direction, monkeypatch):
 
 
 @pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
-def test_ten_unit_search_keeps_the_exact_margin(monkeypatch, direction):
+@pytest.mark.parametrize("n", [10, 11])
+def test_noisy_parity_search_keeps_the_exact_margin(monkeypatch, direction, n):
     """Noisy parity with a stronger self-connection at each unit."""
     from pyphi.formalism import queries
 
     def no_scalar(*args, **kwargs):
-        pytest.fail("The ten-unit pair must stay in the exact search.")
+        pytest.fail("Noisy parity must stay in the exact search.")
 
     monkeypatch.setattr(queries, "_find_mip_single_state", no_scalar)
-    n = 10
     units = tuple(range(n))
     states = np.arange(2**n)[:, None] >> np.arange(n) & 1
     parity = states.sum(axis=1, keepdims=True) % 2
     off = 0.875 * 0.25**states * 0.5**parity
     with IIT_4_CONFIG, config.override(parallel=False, precision=13):
-        system = System(Substrate(1 - off), (0,) * n)
+        from pyphi import estimate_analysis
+
+        sub = Substrate(1 - off)
+        estimate_analysis(sub, (0,) * n, compute="ces")
+        system = System(sub, (0,) * n)
         mip = system.find_mip(direction, units, units)
-        assert not _mechanism_mip._may_search(direction, n + 1, n + 1)
+        assert _mechanism_mip._may_search(direction, n, n)
+        assert not _mechanism_mip._may_search(direction, 11, 11, binary=False)
 
     # With a proper subset of inputs the OFF factor retains 3/4 of its
     # intact value if the self-link survives, at most (3/4)**2 otherwise.
@@ -955,8 +960,9 @@ def test_asymmetric_exact_search_preserves_winner_and_margin(
     cause = direction == Direction.CAUSE
     mechanism, purview = (targets, sources) if cause else (sources, targets)
     with IIT_4_CONFIG, config.override(parallel=False, precision=13):
-        unsupported = (4, n) if cause else (n, 4)
-        assert not _mechanism_mip._may_search(direction, *unsupported)
+        larger = (4, n) if cause else (n, 4)
+        assert _mechanism_mip._may_search(direction, *larger)
+        assert not _mechanism_mip._may_search(direction, *larger, binary=False)
         assert not _mechanism_mip._may_search(direction, 17, 2)
         assert not _mechanism_mip._may_search(direction, 2, 17)
         sub = Substrate.from_factored(FactoredTPM(factors=factors), cm=cm)

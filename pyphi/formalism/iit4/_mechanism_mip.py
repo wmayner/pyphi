@@ -21,9 +21,10 @@ without building a repertoire for each part of each partition.
 A pair with at most :data:`SEARCH_ABOVE_PARTITIONS`
 partitions has all of them tabulated, in the order of
 :func:`pyphi.partition.all_joint_partitions`, and every one evaluated. A
-larger pair is searched by :mod:`pyphi.formalism.iit4._few_targets_mip`
-for up to three targets, or :mod:`pyphi.formalism.iit4._separable_mip`
-in general. Where the search cannot decide, a pair with at most
+larger pair can use :mod:`pyphi.formalism.iit4._few_targets_mip` for up
+to three targets, :mod:`pyphi.formalism.iit4._separable_mip` for up
+to ten sources, or :mod:`pyphi.formalism.iit4._mask_mip` for larger
+binary pairs. Where the search cannot decide, a pair with at most
 :data:`MAX_TABULATED_PARTITIONS` partitions is tabulated after all. If too
 many candidates survive in a larger binary search, a direct call may still
 share repeated products and scores via :mod:`pyphi.formalism.iit4._mechanism_sweep`.
@@ -68,6 +69,7 @@ from . import _cause_purviews
 from . import _effect_purviews
 from . import _few_targets_mip
 from . import _kernels
+from . import _mask_mip
 from . import _separable_mip
 from . import _upper_bound_mip
 from ._kernels import MechanismFactors
@@ -116,7 +118,9 @@ def _may_tabulate(n_mechanism: int, n_purview: int) -> bool:
     return _joint_partitions(n_mechanism, n_purview) <= MAX_TABULATED_PARTITIONS
 
 
-def _may_search(direction: Direction, n_mechanism: int, n_purview: int) -> bool:
+def _may_search(
+    direction: Direction, n_mechanism: int, n_purview: int, *, binary: bool = True
+) -> bool:
     """Whether the configured search supports this directed pair of sizes."""
     if _strategy()[0] != "NORMALIZED_PHI":
         return False
@@ -127,8 +131,13 @@ def _may_search(direction: Direction, n_mechanism: int, n_purview: int) -> bool:
         if direction == Direction.EFFECT
         else (n_purview, n_mechanism)
     )
-    return _few_targets_mip.supports(direction, sources, targets) or (
-        sources <= _separable_mip.MAX_SOURCES and targets <= _separable_mip.MAX_TARGETS
+    return (
+        _few_targets_mip.supports(direction, sources, targets)
+        or (
+            sources <= _separable_mip.MAX_SOURCES
+            and targets <= _separable_mip.MAX_TARGETS
+        )
+        or (binary and _mask_mip.supports(sources, targets))
     )
 
 
@@ -206,6 +215,9 @@ def config_mechanism_solver(
             and targets <= _separable_mip.MAX_TARGETS
         ):
             return "separable"
+    # Mask-search pairs (11-16 sources x 4-16 targets) remain conservatively
+    # classified as ``"enumerated"`` here because crowded inputs can still
+    # decline to the exhaustive fallback.
     return "tabulated" if raw <= MAX_TABULATED_PARTITIONS else "enumerated"
 
 
@@ -233,10 +245,12 @@ def applicable(
     difference normalized by the number of connections cut, and when every
     component of ``mip_tie_resolution`` is a built-in strategy. A pair too
     large to tabulate also requires normalized φ first in
-    ``mip_tie_resolution``. Exact search supports ten sources (mechanism
-    for effects, purview for causes) and sixteen targets. For up to
-    three targets a subset search supports up to sixteen sources.
-    Upper-bound search supports up to sixteen on each side.
+    ``mip_tie_resolution``. Exact search groups up to ten sources
+    (mechanism for effects, purview for causes) and sixteen targets.
+    With more sources, a subset search for up to three targets and a
+    bounded search over binary masks for larger target sets can handle
+    up to sixteen sources. Upper-bound search supports up to sixteen
+    on each side.
     Anything else is left to the general search.
     """
     return (
@@ -247,7 +261,14 @@ def applicable(
         and _is_ascending_within(purview, system)
         and (
             _may_tabulate(len(mechanism), len(purview))
-            or _may_search(direction, len(mechanism), len(purview))
+            or _may_search(
+                direction,
+                len(mechanism),
+                len(purview),
+                binary=all(
+                    size == 2 for size in system.substrate.factored_tpm.alphabet_sizes
+                ),
+            )
         )
     )
 
@@ -721,7 +742,7 @@ def _select_pending(
     sizes = (len(mechanism), len(purview))
     found = None
     if _joint_partitions(*sizes) > SEARCH_ABOVE_PARTITIONS and _may_search(
-        direction, *sizes
+        direction, *sizes, binary=values.source_sizes is None
     ):
         if config.formalism.iit.mip_search == "UPPER_BOUND":
             found = _upper_bound_mip.search_mechanism_mip(
@@ -1053,6 +1074,29 @@ def _searched(
             # padding above already allows for ties with that row.
             if not shortcircuit or ratio > tolerance:
                 cutoff_ratio = ratio
+    # The early-stop prefix can resolve crowded searches on either side
+    # of the source limit. Only extend the full search for pairs beyond
+    # both the separable and the few-target searches.
+    sources, targets = values.n_sources, values.n_targets
+    extend = _mask_mip.supports(sources, targets)
+    if extend or (
+        shortcircuit
+        and min(sources, targets) >= 2
+        and max(sources, targets) > _separable_mip.MAX_SOURCES
+    ):
+        found = _score_masks(
+            values,
+            direction,
+            n_mechanism,
+            n_purview,
+            tolerance,
+            shortcircuit,
+            cutoff_ratio,
+            review_stop,
+            prefix_only=not extend,
+        )
+        if extend or found is not None:
+            return found
     # For three targets the general search is cheaper below ten sources.
     if _few_targets_mip.supports(direction, values.n_sources, values.n_targets) and (
         values.n_targets < 3 or values.n_sources >= _separable_mip.MAX_SOURCES
@@ -1060,20 +1104,51 @@ def _searched(
         subset = _few_targets_mip.candidates(
             values, direction, tolerance, cutoff_ratio=cutoff_ratio
         )
-        if subset is None:
-            return None
-        return _score_rows(
-            values,
-            subset.shared,
-            subset.partitions.__getitem__,
-            shortcircuit,
-            review_stop=review_stop,
-            last=_separable_mip.last_partition(n_mechanism, n_purview),
+        return (
+            None
+            if subset is None
+            else _score_rows(
+                values,
+                subset.shared,
+                subset.partitions.__getitem__,
+                shortcircuit,
+                review_stop=review_stop,
+                last=_separable_mip.last_partition(n_mechanism, n_purview),
+            )
         )
     search = _separable_mip.Search(
         values, direction, n_mechanism, n_purview, tolerance, roundoff=roundoff
     )
     return _score_separable(search, shortcircuit, cutoff_ratio, review_stop)
+
+
+def _score_masks(
+    values: MechanismFactors,
+    direction: Direction,
+    n_mechanism: int,
+    n_purview: int,
+    tolerance: float,
+    shortcircuit: bool,
+    cutoff_ratio: float | None,
+    review_stop: _separable_mip.StopReview | None,
+    *,
+    prefix_only: bool,
+) -> _Found | None:
+    """Score the mask rows, accepting a prefix only after an early stop."""
+    for shared, parts, prefix in _mask_mip.batches(
+        values, direction, tolerance, shortcircuit, cutoff_ratio, prefix_only=prefix_only
+    ):
+        found = _score_rows(
+            values,
+            shared,
+            parts.__getitem__,
+            shortcircuit,
+            review_stop=review_stop,
+            last=_separable_mip.last_partition(n_mechanism, n_purview),
+        )
+        if not prefix or (found is not None and not found[3]):
+            return found
+    return None
 
 
 def _score_separable(
@@ -1548,7 +1623,7 @@ def _prepare_purviews(
             and system_nodes.issuperset(purview)
             and (
                 _joint_partitions(n_mech, len(purview)) <= MAX_TABULATED_PARTITIONS
-                or _may_search(direction, n_mech, len(purview))
+                or _may_search(direction, n_mech, len(purview), binary=binary)
             )
             for purview in purviews
         ]
