@@ -29,8 +29,8 @@ pyphi.config.progress_bars = False
 ## In-memory caches
 
 By default PyPhi memoizes repertoire and potential-purview computations. These
-caches are process-local: each worker in a parallel run keeps its own copy, and
-nothing is shared across threads.
+caches are process-local. Worker processes have separate copies. Threads in
+the same process can share the byte-bounded stores.
 
 ```{code-cell} python
 pyphi.config.cache_repertoires, pyphi.config.cache_potential_purviews
@@ -62,6 +62,13 @@ with pyphi.config.override(memory_ceiling_bytes=2 * 1024**3):
 ```
 
 ### Inspecting the caches
+
+For each byte-bounded cache, ``pyphi.cache.info()`` reports estimated resident
+bytes (``nbytes``), ``evictions``, successful ``admissions`` and budget
+``rejections`` alongside hits, misses and size. A repeated computation that
+another worker has already stored counts as neither a new admission nor a
+rejection. Clearing a cache resets its counters. Unweighted caches leave
+these four counters at zero.
 
 `pyphi.cache.info()` returns per-cache hit/miss/size statistics for every
 registered cache. After a computation, the repertoire caches show the reuse

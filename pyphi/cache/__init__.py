@@ -85,7 +85,7 @@ def cache(typed: bool = False):
     Notes
     -----
     The decorated function exposes ``cache_info()``, which returns a
-    ``(hits, misses, currsize, nbytes, evictions)`` named tuple;
+    ``(hits, misses, currsize, nbytes, evictions, admissions, rejections)`` named tuple;
     ``cache_clear()``, which empties the cache and resets its statistics; and
     ``__wrapped__``, the underlying function.
     """
@@ -116,9 +116,7 @@ def cache(typed: bool = False):
         def cache_info():
             """Report cache statistics."""
             with store._store_lock:
-                return _CacheInfo(
-                    hits, misses, len(entries), store.nbytes, store.evictions
-                )
+                return _CacheInfo(hits, misses, len(entries), *store.metrics())
 
         def cache_clear():
             """Clear the cache and cache statistics."""
@@ -140,7 +138,7 @@ def cache(typed: bool = False):
                 name=f"{user_function.__module__}.{user_function.__qualname__}",
                 backing=entries,
                 stats=lambda: (hits, misses),
-                weigh=lambda: (store.nbytes, store.evictions),
+                weigh=store.metrics,
                 reset=cache_clear,
             )
         )

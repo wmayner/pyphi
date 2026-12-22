@@ -23,8 +23,8 @@ from pyphi.conf import config
 
 _CacheInfo = namedtuple(
     "CacheInfo",
-    ["hits", "misses", "currsize", "nbytes", "evictions"],
-    defaults=(0, 0),
+    ["hits", "misses", "currsize", "nbytes", "evictions", "admissions", "rejections"],
+    defaults=(0, 0, 0, 0),
 )
 
 
@@ -319,7 +319,7 @@ class ByteBoundedStore:
         self._entries: dict[Any, _Slot] = {}
         self._store_lock = threading.RLock()
         self._on_evict = on_evict
-        self.evictions = 0
+        self.evictions = self.admissions = self.rejections = 0
         self.generation = 0
         self._weight = 0
         with self.lock:
@@ -329,6 +329,10 @@ class ByteBoundedStore:
     def nbytes(self) -> int:
         """Estimated bytes held by this store's entries."""
         return self._weight
+
+    def metrics(self) -> tuple[int, int, int, int]:
+        """Resident bytes, evictions, admissions and refusals for lack of space."""
+        return self.nbytes, self.evictions, self.admissions, self.rejections
 
     def lookup(self, key: Any) -> Any:
         """Read an entry without acquiring a lock and mark it recently used."""
@@ -357,7 +361,9 @@ class ByteBoundedStore:
                 self._entries[key] = slot
                 self.data[key] = value
                 self._weight += weight
+                self.admissions += 1
                 return True
+            self.rejections += 1
             return False
 
     def evict_oldest(self) -> int:
@@ -396,7 +402,7 @@ class ByteBoundedStore:
                 self.generation += 1
                 self.data.clear()
                 self._entries.clear()
-                self.evictions = 0
+                self.evictions = self.admissions = self.rejections = 0
                 self._weight = 0
             _governor.on_clear(freed)
 
