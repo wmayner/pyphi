@@ -742,3 +742,91 @@ def test_effect_emd_skips_singleton_axes_exactly():
     assert distribution.effect_emd(pk, qk) == pytest.approx(
         0.5 * float(np.abs(pk - qk).sum()), abs=1e-15
     )
+
+
+def test_emd_rejects_invalid_direction_and_mismatched_shapes():
+    p = np.ones((2, 3)) / 6
+    q = np.ones((3, 2)) / 6
+    with pytest.raises(ValueError, match="equal shape"):
+        distribution.hamming_emd(p, q)
+    with pytest.raises(ValueError, match="equal shape"):
+        distribution.effect_emd(p, q)
+    with pytest.raises(ValueError):
+        distribution.emd(p, p, direction="NOT_A_DIRECTION")  # type: ignore[arg-type]
+
+
+def test_approximate_specified_state_edge_cases():
+    # Regression: fixed node with P == Q == [0.25, 0.75] must record Q[1]=0.75
+    # (not Q[0]=0.25) so tmp_inform stays 0.0 and node 1 picks state 0 (+0.1875)
+    # rather than state 1 (-0.1251).
+    p = np.outer([0.25, 0.75], [0.25, 0.75])
+    q = np.outer([0.25, 0.75], [0.125, 0.875])
+    assert np.array_equal(
+        distribution.approximate_specified_state(p, q), np.array([[1, 0]])
+    )
+
+    # Regression: equal marginals with float-sum noise and deterministic 0/0
+    # entries must not raise ValueError/IndexError or emit RuntimeWarnings.
+    p_eq = np.outer([0.2, 0.8], [0.3, 0.7])
+    q_eq = np.outer([0.2, 0.8], [0.2, 0.8])
+    assert np.array_equal(
+        distribution.approximate_specified_state(p_eq, q_eq), np.array([[1, 0]])
+    )
+
+    p_det = np.outer([0.0, 1.0], [0.25, 0.75])
+    q_det = np.outer([0.0, 1.0], [0.125, 0.875])
+    with np.errstate(divide="raise", invalid="raise"):
+        assert np.array_equal(
+            distribution.approximate_specified_state(p_det, q_det), np.array([[1, 0]])
+        )
+
+    # Single-node purview works cleanly.
+    single = distribution.approximate_specified_state(
+        np.array([0.2, 0.8]), np.array([0.5, 0.5])
+    )
+    assert np.array_equal(single, np.array([[1]]))
+
+
+def test_measure_caches_registered_and_clearable():
+    import pyphi
+
+    expected_caches = {
+        "measures.precomputed_hamming_matrices",
+        "measures.kary_hamming_matrices",
+        "measures.distribution_measure_params",
+        "measures.satisfies_distribution_measure",
+        "measures.satisfies_state_aware_measure",
+        "measures.satisfies_composite_measure",
+        "measures.satisfies_stateful_distribution_measure",
+    }
+    info = pyphi.cache.info()
+    assert expected_caches.issubset(info)
+
+    # Populate k-ary cache and verify clear_all resets it.
+    distribution._ground_metric((3, 2))
+    assert pyphi.cache.info()["measures.kary_hamming_matrices"].currsize >= 1
+    pyphi.cache.clear_all()
+    assert pyphi.cache.info()["measures.kary_hamming_matrices"].currsize == 0
+
+
+def test_actual_causation_registry_asymmetric_copy_and_dedupe():
+    reg = distribution.ActualCausationMeasureRegistry()
+
+    @reg.register("M1", asymmetric=True)
+    def m1(p, q):
+        return 0.0
+
+    @reg.register("M1", asymmetric=True)
+    def m1_again(p, q):
+        return 0.0
+
+    asym = reg.asymmetric()
+    assert asym == ["M1"]
+    asym.append("MUTATED")
+    assert reg.asymmetric() == ["M1"]
+
+    @reg.register("M1", asymmetric=False)
+    def m1_sym(p, q):
+        return 0.0
+
+    assert reg.asymmetric() == []

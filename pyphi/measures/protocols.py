@@ -39,6 +39,11 @@ from typing import runtime_checkable
 
 from numpy.typing import ArrayLike
 
+from pyphi.cache import registry as _cache_registry
+from pyphi.cache.policy import (
+    _FunctoolsCacheAdapter,  # pyright: ignore[reportPrivateUsage]
+)
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -174,3 +179,15 @@ def satisfies_stateful_distribution_measure(func: Callable[..., object]) -> bool
     """Return True if ``func`` has the (p, q, state) shape of a
     StatefulDistributionMeasure."""
     return _required_params(func) == ["p", "q", "state"]
+
+
+for _cache_name, _cached_fn in (
+    ("measures.satisfies_distribution_measure", satisfies_distribution_measure),
+    ("measures.satisfies_state_aware_measure", satisfies_state_aware_measure),
+    ("measures.satisfies_composite_measure", satisfies_composite_measure),
+    (
+        "measures.satisfies_stateful_distribution_measure",
+        satisfies_stateful_distribution_measure,
+    ),
+):
+    _cache_registry.register(_FunctoolsCacheAdapter(_cache_name, _cached_fn))

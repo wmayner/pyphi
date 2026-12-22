@@ -153,60 +153,57 @@ def _discriminant_gaps(repertoire, partitioned_repertoire):
     """
 
     def joint_to_marginals(rep):
-        rep = np.asarray(rep).squeeze()
-        node_indices = set(range(rep.ndim))
-        complements = [node_indices - {n} for n in tuple(node_indices)]
-        return np.vstack([rep.sum(tuple(c)) for c in complements])
+        rep = np.asarray(rep, dtype=float).squeeze()
+        if rep.ndim == 1:
+            return rep.reshape(1, -1)
+        axes = tuple(range(rep.ndim))
+        return np.vstack([rep.sum(axes[:n] + axes[n + 1 :]) for n in axes])
 
     with np.errstate(divide="ignore", invalid="ignore"):
         P = joint_to_marginals(repertoire)
         Q = joint_to_marginals(partitioned_repertoire)
         purview_size = P.shape[0]
-        specified_P = np.ones((purview_size, 1))
-        specified_Q = np.ones((purview_size, 1))
 
-        is_selective = P >= (1 / 2)
-        informativeness = P / Q
-        is_informative = informativeness >= 1
-        fixed_nodes = np.where(np.sum(is_selective * is_informative, axis=1))[0]
+        is_selective = P >= 0.5
+        informativeness = np.where((P == 0.0) & (Q == 0.0), 0.0, P / Q)
+        is_informative = (informativeness >= 1.0) | pyphi.numerics.eq_mask(
+            informativeness, 1.0
+        )
+        fixed_mask = np.any(is_selective & is_informative, axis=1)
+        fixed_nodes = np.flatnonzero(fixed_mask)
+        inf_states = np.argmax(informativeness, axis=1)
 
-        def informative_state(node):
-            return np.where(informativeness[node, :] == informativeness[node, :].max())[
-                0
-            ]
-
+        tmp_inform = 0.0
         for fixed_node in fixed_nodes:
-            state = np.where(
-                is_selective[fixed_node, :] * is_informative[fixed_node, :]
-            )[0][0]
-            specified_P[fixed_node] = P[fixed_node, state]
-            specified_Q[fixed_node] = Q[fixed_node, informative_state(fixed_node)[0]]
+            state = int(
+                np.flatnonzero(is_selective[fixed_node] & is_informative[fixed_node])[0]
+            )
+            tmp_inform += float(np.log2(P[fixed_node, state] / Q[fixed_node, state]))
 
         if fixed_nodes.size == purview_size:
             return
 
-        nonfixed_nodes = np.setdiff1d(np.arange(purview_size), fixed_nodes)
-        p = np.array([P[n, informative_state(n)] for n in nonfixed_nodes]).flatten()
-        q = np.array([Q[n, informative_state(n)] for n in nonfixed_nodes]).flatten()
+        nonfixed_nodes = np.flatnonzero(~fixed_mask)
+        nonfixed_inf = inf_states[nonfixed_nodes]
+        p = P[nonfixed_nodes, nonfixed_inf]
+        q = Q[nonfixed_nodes, nonfixed_inf]
         discriminants = (p * np.log2(p / q) - (1 - p) * np.log2((1 - p) / (1 - q))) / (
             1 - 2 * p
         )
-        discriminant_indices = np.argsort(discriminants)
-        discriminants = np.sort(discriminants)
 
-        for index, discriminant in zip(
-            discriminant_indices, discriminants, strict=False
-        ):
-            tmp_inform = np.log2(specified_P.prod()) - np.log2(specified_Q.prod())
-            yield abs(float(discriminant) - float(tmp_inform))
+        for index in np.argsort(discriminants):
+            discriminant = float(discriminants[index])
+            yield abs(discriminant - tmp_inform)
 
             nonfixed_node = nonfixed_nodes[index]
+            inf_state = int(inf_states[nonfixed_node])
             if discriminant < tmp_inform:
-                state = int(not informative_state(nonfixed_node)[0])
+                state = 1 - inf_state
             else:
-                state = informative_state(nonfixed_node)[0]
-            specified_P[nonfixed_node] = P[nonfixed_node, state]
-            specified_Q[nonfixed_node] = Q[nonfixed_node, state]
+                state = inf_state
+            tmp_inform += float(
+                np.log2(P[nonfixed_node, state] / Q[nonfixed_node, state])
+            )
 
 
 def _collect_gaps(repertoire, partitioned_repertoire):

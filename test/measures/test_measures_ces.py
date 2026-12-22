@@ -200,3 +200,55 @@ def test_emd_is_symmetric_and_accepts_structures(s):
         assert forward == pytest.approx(2.3125, rel=1e-6)
         assert backward == pytest.approx(forward, rel=1e-9)
         assert ces_distance(ces, ces, system=s) == 0
+
+
+def test_ces_registry_asymmetric_copy_and_dedupe():
+    from pyphi.measures.ces import CESMeasureRegistry
+
+    reg = CESMeasureRegistry()
+
+    @reg.register("CUSTOM", asymmetric=True)
+    def f1(a, b, system=None):
+        return 0.0
+
+    @reg.register("CUSTOM", asymmetric=True)
+    def f2(a, b, system=None):
+        return 0.0
+
+    asym = reg.asymmetric()
+    assert asym == ["CUSTOM"]
+    asym.append("MUTATED")
+    assert reg.asymmetric() == ["CUSTOM"]
+
+    @reg.register("CUSTOM", asymmetric=False)
+    def f3(a, b, system=None):
+        return 0.0
+
+    assert reg.asymmetric() == []
+
+
+@pytest.mark.parametrize(
+    "measure_name",
+    ["KLD", "IIT_4.0_SMALL_PHI", "GENERALIZED_INTRINSIC_DIFFERENCE", "NONEXISTENT"],
+)
+def test_emd_ground_distance_rejects_asymmetric_and_unknown(measure_name):
+    a = np.ones((2, 2)) / 4
+    b = np.ones((2, 2)) / 4
+    with (
+        config.override(mechanism_phi_measure=measure_name, validate_config=False),
+        pytest.raises(ValueError),
+    ):
+        emd_ground_distance(a, b)
+
+
+def test_sum_small_phi_uses_compensated_summation():
+    from types import SimpleNamespace
+
+    from pyphi.measures.ces import sum_small_phi
+
+    c1 = [
+        SimpleNamespace(phi=1e16),
+        SimpleNamespace(phi=1.0),
+        SimpleNamespace(phi=-1e16),
+    ]
+    assert sum_small_phi(c1, []) == 1.0

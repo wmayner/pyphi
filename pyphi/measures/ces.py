@@ -9,6 +9,7 @@ name.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Callable
 from collections.abc import Sequence
 from typing import TYPE_CHECKING
@@ -76,7 +77,10 @@ class CESMeasureRegistry(Registry):
 
         def register_func(func: Callable[..., float]) -> Callable[..., float]:
             if asymmetric:
-                self._asymmetric.append(name)
+                if name not in self._asymmetric:
+                    self._asymmetric.append(name)
+            elif name in self._asymmetric:
+                self._asymmetric.remove(name)
             self.store[name] = func
             return func
 
@@ -84,7 +88,7 @@ class CESMeasureRegistry(Registry):
 
     def asymmetric(self) -> list[str]:
         """Return a list of asymmetric measures."""
-        return self._asymmetric
+        return list(self._asymmetric)
 
 
 measures = CESMeasureRegistry()
@@ -115,29 +119,29 @@ def emd_ground_distance(r1: Repertoire, r2: Repertoire) -> float:
         If the configured mechanism measure is asymmetric.
     """
     measure_name = config.formalism.iit.mechanism_phi_measure
-    asymmetric_metrics = (
-        {
-            name
-            for name, metric in distribution.distribution_measures.items()
-            if getattr(metric, "asymmetric", False)
-        }
-        | {
-            name
-            for name, metric in distribution.stateful_distribution_measures.items()
-            if getattr(metric, "asymmetric", False)
-        }
-        | {
-            name
-            for name, metric in distribution.composite_measures.items()
-            if getattr(metric, "asymmetric", False)
-        }
-    )
-    if measure_name in asymmetric_metrics:
-        raise ValueError(
-            f"The repertoire measure {measure_name} is "
-            "asymmetric and cannot be used as the ground distance for "
-            "the system-level EMD"
+    if measure_name in distribution.distribution_measures:
+        measure = distribution.resolve_distribution_measure(measure_name)
+        if getattr(measure, "asymmetric", False):
+            raise ValueError(
+                f"The repertoire measure {measure_name} is "
+                "asymmetric and cannot be used as the ground distance for "
+                "the system-level EMD"
+            )
+        return distribution.repertoire_distance(
+            r1, r2, direction=None, repertoire_distance=measure
         )
+    for registry in (
+        distribution.stateful_distribution_measures,
+        distribution.composite_measures,
+    ):
+        if measure_name in registry and getattr(
+            registry[measure_name], "asymmetric", False
+        ):
+            raise ValueError(
+                f"The repertoire measure {measure_name} is "
+                "asymmetric and cannot be used as the ground distance for "
+                "the system-level EMD"
+            )
     measure = distribution.resolve_distribution_measure(measure_name)
     return distribution.repertoire_distance(
         r1, r2, direction=None, repertoire_distance=measure
@@ -175,8 +179,16 @@ def emd_concept_distance(c1: Distinction, c2: Distinction, system: System) -> fl
     assert c1.effect is not None
     assert c2.cause is not None
     assert c2.effect is not None
-    cause_purview = tuple(set(c1.cause.purview + c2.cause.purview))
-    effect_purview = tuple(set(c1.effect.purview + c2.effect.purview))
+    cause_purview = (
+        c1.cause.purview
+        if c1.cause.purview == c2.cause.purview
+        else tuple(sorted(set(c1.cause.purview) | set(c2.cause.purview)))
+    )
+    effect_purview = (
+        c1.effect.purview
+        if c1.effect.purview == c2.effect.purview
+        else tuple(sorted(set(c1.effect.purview) | set(c2.effect.purview)))
+    )
     return emd_ground_distance(
         system.expand_cause_repertoire(c1.cause.repertoire, new_purview=cause_purview),
         system.expand_cause_repertoire(c2.cause.repertoire, new_purview=cause_purview),
@@ -262,7 +274,9 @@ def _emd(
     # Add one to the side length for the null concept distances.
     distance_matrix: NDArray[np.float64] = np.empty([N + M + 1] * 2)
     # Ensure that concepts are never moved within their own CES.
-    distance_matrix[:] = np.max(distances) + 1
+    distance_matrix[:] = (
+        max(float(np.max(distances)), float(np.max(distances_to_null))) + 1.0
+    )
     # Set the top-right block to the pairwise CES distances.
     distance_matrix[:N, N:-1] = distances
     # Set the bottom-left block to the same, but transposed.
@@ -352,7 +366,7 @@ def sum_small_phi(
     the arguments changes its sign. The ``system`` argument is accepted for
     a uniform measure signature and is ignored.
     """
-    return sum(_phis(C1)) - sum(_phis(C2))
+    return math.fsum(_phis(C1)) - math.fsum(_phis(C2))
 
 
 def _phis(distinctions: Distinctions | Sequence[Distinction]) -> tuple[float, ...]:

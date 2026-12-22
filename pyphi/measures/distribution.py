@@ -23,6 +23,8 @@ from pyphi import numerics
 from pyphi import utils
 from pyphi import validate
 from pyphi.cache import joblib_memory
+from pyphi.cache import registry as _cache_registry
+from pyphi.cache.policy import _FunctoolsCacheAdapter
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.distribution import flatten
@@ -598,7 +600,10 @@ class ActualCausationMeasureRegistry(Registry):
 
         def register_func(func: Callable[..., float]) -> Callable[..., float]:
             if asymmetric:
-                self._asymmetric.append(name)
+                if name not in self._asymmetric:
+                    self._asymmetric.append(name)
+            elif name in self._asymmetric:
+                self._asymmetric.remove(name)
             # Measure metadata is stored as attributes on the function object.
             func.supports_alphabet = supports_alphabet  # pyright: ignore[reportFunctionMemberAccess]
             self.store[name] = func
@@ -608,7 +613,7 @@ class ActualCausationMeasureRegistry(Registry):
 
     def asymmetric(self) -> list[str]:
         """Return a list of asymmetric measures."""
-        return self._asymmetric
+        return list(self._asymmetric)
 
 
 actual_causation_measures = ActualCausationMeasureRegistry()
@@ -635,6 +640,13 @@ _NUM_PRECOMPUTED_HAMMING_MATRICES = 10
 @functools.cache
 def _precomputed_hamming_matrices() -> list[np.ndarray]:
     return utils.load_data("hamming_matrices", _NUM_PRECOMPUTED_HAMMING_MATRICES)
+
+
+_cache_registry.register(
+    _FunctoolsCacheAdapter(
+        "measures.precomputed_hamming_matrices", _precomputed_hamming_matrices
+    )
+)
 
 
 def _hamming_matrix(N: int) -> np.ndarray:
@@ -689,9 +701,13 @@ def _compute_hamming_matrix(N: int) -> np.ndarray:
     ``_NUM_PRECOMPUTED_HAMMING_MATRICES``. Do not call it directly; use
     ``_hamming_matrix`` instead.
     """
+    if N == 0:
+        return np.zeros((1, 1), dtype=float)
     from scipy.spatial.distance import cdist
 
-    possible_states = np.array(list(utils.all_states(N)))
+    possible_states = (
+        np.arange(1 << N, dtype=np.uint32)[:, None] >> np.arange(N, dtype=np.uint32)
+    ) & 1
     return cdist(possible_states, possible_states, "hamming") * N
 
 
@@ -705,18 +721,34 @@ def _kary_hamming_matrix(alphabet_sizes: tuple[int, ...]) -> np.ndarray:
     by :func:`~pyphi.distribution.flatten` (so the matrix indices align with a
     flattened repertoire).
     """
+    if not alphabet_sizes:
+        return np.zeros((1, 1), dtype=float)
     from scipy.spatial.distance import cdist
 
-    states = np.array(list(utils.all_states(alphabet_sizes)))
+    states = (
+        np.indices(alphabet_sizes, dtype=np.intp)
+        .reshape(len(alphabet_sizes), -1, order="F")
+        .T
+    )
     return cdist(states, states, "hamming") * len(alphabet_sizes)
 
 
 # In-memory k-ary ground metrics, mirroring the precomputed binary matrices:
 # matrices for small state spaces are kept in memory (a filesystem-cache load
 # per EMD call is ~500x slower than the binary path's dict lookup); larger
-# ones stay in the joblib filesystem cache only.
-_kary_hamming_matrices: dict[tuple[int, ...], np.ndarray] = {}
+# ones stay in the joblib filesystem cache only. Bounded and registered so
+# cache.info() / cache.clear_all() observe and release entries.
 _MAX_IN_MEMORY_GROUND_METRIC_STATES = 2**_NUM_PRECOMPUTED_HAMMING_MATRICES
+
+
+@functools.lru_cache(maxsize=64)
+def _cached_kary_hamming_matrix(alphabet_sizes: tuple[int, ...]) -> np.ndarray:
+    return _kary_hamming_matrix(alphabet_sizes)
+
+
+_cache_registry.register(
+    _FunctoolsCacheAdapter("measures.kary_hamming_matrices", _cached_kary_hamming_matrix)
+)
 
 
 def _ground_metric(alphabet_sizes: tuple[int, ...]) -> np.ndarray:
@@ -730,12 +762,7 @@ def _ground_metric(alphabet_sizes: tuple[int, ...]) -> np.ndarray:
     if all(k == 2 for k in alphabet_sizes):
         return _hamming_matrix(len(alphabet_sizes))
     if math.prod(alphabet_sizes) < _MAX_IN_MEMORY_GROUND_METRIC_STATES:
-        matrix = _kary_hamming_matrices.get(alphabet_sizes)
-        if matrix is None:
-            matrix = _kary_hamming_matrices[alphabet_sizes] = _kary_hamming_matrix(
-                alphabet_sizes
-            )
-        return matrix
+        return _cached_kary_hamming_matrix(alphabet_sizes)
     return _kary_hamming_matrix(alphabet_sizes)
 
 
@@ -751,15 +778,16 @@ def hamming_emd(p: ArrayLike, q: ArrayLike) -> float:
     p = np.asarray(p)
     q = np.asarray(q)
     alphabet_sizes: tuple[int, ...] = p.squeeze().shape
+    q_alphabet_sizes: tuple[int, ...] = q.squeeze().shape
+    if alphabet_sizes != q_alphabet_sizes:
+        raise ValueError(
+            "hamming_emd requires distributions of equal shape; got "
+            f"{alphabet_sizes} and {q_alphabet_sizes}"
+        )
     p_flat = flatten(p)
     q_flat = flatten(q)
     assert p_flat is not None
     assert q_flat is not None
-    if p_flat.shape != q_flat.shape:
-        raise ValueError(
-            "hamming_emd requires distributions of equal shape; got "
-            f"{p_flat.shape} and {q_flat.shape}"
-        )
     if np.array_equal(p_flat, q_flat):
         return 0.0
     if len(alphabet_sizes) <= 1:
@@ -809,10 +837,15 @@ def effect_emd(p: ArrayLike, q: ArrayLike) -> float:
     """
     p = np.asarray(p)
     q = np.asarray(q)
+    if p.shape != q.shape:
+        raise ValueError(
+            "effect_emd requires distributions of equal shape; got "
+            f"{p.shape} and {q.shape}"
+        )
     total = 0.0
     for i in range(p.ndim):
         size = p.shape[i]
-        if size == 1 and q.shape[i] == 1:
+        if size == 1:
             continue
         if size == 2:
             total += abs(marginal_zero(p, i) - marginal_zero(q, i))
@@ -858,7 +891,6 @@ def emd(p: ArrayLike, q: ArrayLike, direction: Direction | None = None) -> float
     elif direction == Direction.EFFECT:
         func = effect_emd
     else:
-        # TODO: test that ValueError is raised
         validate.direction(direction)
         raise ValueError(f"Invalid direction: {direction}")
 
@@ -1120,117 +1152,80 @@ def approximate_specified_state(
 
     """
 
-    # TODO: All the marginalization defeats the whole purpose. Config option
-    # must prevent calculating outer product at `system`, and pass node
-    # marginal repertoires instead.
-    def joint_to_marginals(repertoire: np.ndarray) -> np.ndarray:
-        """Converts a joint repertoire in multidimensional form to a 2D array of
+    def joint_to_marginals(rep: np.ndarray) -> np.ndarray:
+        """Convert a joint repertoire in multidimensional form to a 2D array of
         single-node marginal repertoires.
-
-        Parameters
-        ----------
-        repertoire : np.ndarray
-            The joint repertoire of a purview in
-            multidimensional form, e.g., as obtained from
-            :mod:`pyphi.system`. Note that `repertoire` is assumed to be
-            a well-formed probability distribution whose sum over all states
-            equals one.
-
-        Returns
-        -------
-        np.ndarray
-            A 2D array with one row per node in the purview (the
-            marginalized repertoires) and one column per state, in the same
-            order as the argument.
         """
-        # Remove singleton dimensions.
-        repertoire = repertoire.squeeze()
-        # Map each dimension in the squeezed repertoire to a local node index.
-        node_indices = set(range(repertoire.ndim))
-        # All the sets of indices of size n - 1 (i.e. combinations(n, n - 1)).
-        complements = [node_indices - {n} for n in tuple(node_indices)]
-        # Marginalize out all the complementary dimensions for each
-        # node in the repertoire.
-        marginals = [repertoire.sum(tuple(c)) for c in complements]
-        return np.vstack(marginals)
+        rep = np.asarray(rep, dtype=float).squeeze()
+        if rep.ndim == 1:
+            return rep.reshape(1, -1)
+        axes = tuple(range(rep.ndim))
+        return np.vstack([rep.sum(axes[:n] + axes[n + 1 :]) for n in axes])
 
-    P = joint_to_marginals(np.asarray(repertoire))
-    Q = joint_to_marginals(np.asarray(partitioned_repertoire))
+    with np.errstate(divide="ignore", invalid="ignore"):
+        P = joint_to_marginals(np.asarray(repertoire))
+        Q = joint_to_marginals(np.asarray(partitioned_repertoire))
 
-    # Preallocate arrays for the specified states and their corresponding point
-    # probabilities in P and Q.
-    purview_size = P.shape[0]
-    specified_states = np.zeros((purview_size, 1)) * np.nan
-    specified_P = np.ones((purview_size, 1))
-    specified_Q = np.ones((purview_size, 1))
+        purview_size = P.shape[0]
+        specified_states = np.empty(purview_size, dtype=int)
 
-    # Find "fixed" nodes. A fixed node is defined as one for which its most
-    # selective state according to the unpartitioned repertoire (p > 0.5) is
-    # also informative for the node itself, as revealed by partitioning the
-    # mechanism (i.e., p > q).
-    is_selective = P >= (1 / 2)
-    informativeness = P / Q
-    is_informative = informativeness >= 1
-    fixed_nodes = np.where(np.sum(is_selective * is_informative, axis=1))[0]
+        # Find "fixed" nodes: those whose most selective state (p >= 1/2) is
+        # also informative (p >= q, up to numerical tolerance for equal marginals).
+        is_selective = P >= 0.5
+        informativeness = np.where((P == 0.0) & (Q == 0.0), 0.0, P / Q)
+        is_informative = (informativeness >= 1.0) | numerics.eq_mask(
+            informativeness, 1.0
+        )
+        fixed_mask = np.any(is_selective & is_informative, axis=1)
+        fixed_nodes = np.flatnonzero(fixed_mask)
 
-    def informative_state(node):
-        return np.where(informativeness[node, :] == informativeness[node, :].max())[0]
+        # Lowest index wins ties, matching the documented tie-break rule.
+        inf_states = np.argmax(informativeness, axis=1)
 
-    for fixed_node in fixed_nodes:
-        specified_state = np.where(
-            is_selective[fixed_node, :] * is_informative[fixed_node, :]
-        )[0]
+        tmp_inform = 0.0
+        for fixed_node in fixed_nodes:
+            # Tied states (e.g. P == Q == [0.5, 0.5]): lowest index wins.
+            state = int(
+                np.flatnonzero(is_selective[fixed_node] & is_informative[fixed_node])[0]
+            )
+            specified_states[fixed_node] = state
+            tmp_inform += float(np.log2(P[fixed_node, state] / Q[fixed_node, state]))
 
-        # Tied states: if P[ON] == P[OFF] == Q[ON] == Q[OFF] then
-        # |specified_state| > 1, and the first state is taken.
-        specified_state = specified_state[0]
+        if fixed_nodes.size == purview_size:
+            return specified_states.reshape(1, -1)
 
-        specified_states[fixed_node] = specified_state
-        specified_P[fixed_node] = P[fixed_node, specified_state]
-        specified_Q[fixed_node] = Q[fixed_node, informative_state(fixed_node)[0]]
+        # Estimate the state of remaining (non-fixed) nodes greedily by their
+        # discriminant, updating temporary informativeness incrementally.
+        nonfixed_nodes = np.flatnonzero(~fixed_mask)
+        nonfixed_inf = inf_states[nonfixed_nodes]
+        p = P[nonfixed_nodes, nonfixed_inf]
+        q = Q[nonfixed_nodes, nonfixed_inf]
+        discriminants = (p * np.log2(p / q) - (1 - p) * np.log2((1 - p) / (1 - q))) / (
+            1 - 2 * p
+        )
 
-    if fixed_nodes.size == purview_size:
-        return specified_states.astype(int).T
+        # Smaller discriminant -> more likely the true specified state violates
+        # p > q, so consider non-fixed nodes in ascending discriminant order.
+        for index in np.argsort(discriminants):
+            discriminant = float(discriminants[index])
+            nonfixed_node = nonfixed_nodes[index]
+            inf_state = int(inf_states[nonfixed_node])
 
-    # Estimate the state of the remaining (i.e. non-fixed) nodes, one by one,
-    # based on a greedy search on their impact on "temporary informativeness".
+            # Binary units only: the alternative to a node's informative state is
+            # its complement. Exact comparison is intended: this is a documented
+            # approximation, so a sub-precision tie degrades an explicit guess,
+            # not an exact result.
+            if discriminant < tmp_inform:
+                state = 1 - inf_state
+            else:
+                state = inf_state
 
-    nonfixed_nodes = np.setdiff1d(np.arange(purview_size), fixed_nodes)
+            specified_states[nonfixed_node] = state
+            tmp_inform += float(
+                np.log2(P[nonfixed_node, state] / Q[nonfixed_node, state])
+            )
 
-    # First, compute discriminant values for every non-fixed node. This
-    # discriminant will be compared to the temporary informativeness.
-    p = np.array([P[n, informative_state(n)] for n in nonfixed_nodes]).flatten()
-    q = np.array([Q[n, informative_state(n)] for n in nonfixed_nodes]).flatten()
-    discriminants = (p * np.log2(p / q) - (1 - p) * np.log2((1 - p) / (1 - q))) / (
-        1 - 2 * p
-    )
-
-    # The smaller the discriminant of a purview node, the more likely its true
-    # specified state is to violate p > q. Thus we consider nodes in that order.
-    discriminant_indices = np.argsort(discriminants)
-    discriminants = np.sort(discriminants)  # ascending
-
-    for index, discriminant in zip(discriminant_indices, discriminants, strict=False):
-        # The temporary-informativeness, updated as new nodes are included.
-        tmp_inform = np.log2(specified_P.prod()) - np.log2(specified_Q.prod())
-
-        nonfixed_node = nonfixed_nodes[index]
-
-        # Binary units only: the alternative to a node's informative state is
-        # its complement.
-        # If discriminant < tmp_inform, select the state that gives p < q.
-        # Exact comparison is intended: this is a documented approximation, so a
-        # sub-precision tie degrades an explicit guess, not an exact result.
-        if discriminant < tmp_inform:
-            specified_state = int(not informative_state(nonfixed_node)[0])
-        else:
-            specified_state = informative_state(nonfixed_node)[0]
-
-        specified_states[nonfixed_node] = specified_state
-        specified_P[nonfixed_node] = P[nonfixed_node, specified_state]
-        specified_Q[nonfixed_node] = Q[nonfixed_node, specified_state]
-
-    return specified_states.astype(int).T
+    return specified_states.reshape(1, -1)
 
 
 @distribution_measures.register("ID", asymmetric=True)
@@ -1878,6 +1873,13 @@ def _distribution_measure_params(
     """Return ``(parameter_names, accepts_direction)`` for a distribution measure."""
     params = frozenset(inspect.signature(func).parameters)
     return params, "direction" in params
+
+
+_cache_registry.register(
+    _FunctoolsCacheAdapter(
+        "measures.distribution_measure_params", _distribution_measure_params
+    )
+)
 
 
 def repertoire_distance(
