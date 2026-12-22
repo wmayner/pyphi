@@ -225,7 +225,7 @@ def _face_hover_fn(projection):
     """
     endpoint_by_id = {e.id: e for e in projection.endpoints}
     node_by_did = {n.id: n for n in projection.nodes}
-    labels = projection.node_labels
+    labels = projection.unit_labels
 
     def hover(face):
         # Plain (stateless) unit labels, lowercased so they are not mistaken

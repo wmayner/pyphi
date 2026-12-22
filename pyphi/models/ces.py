@@ -204,7 +204,7 @@ class CauseEffectStructure(
 
     def _unit_labels(self) -> Any:
         """The node labels of the structure's units, or ``None``."""
-        labels = getattr(self.sia, "node_labels", None)
+        labels = getattr(self.sia, "unit_labels", None)
         if labels is None:
             labels = self.distinctions._unit_labels()
         return labels
@@ -214,7 +214,7 @@ class CauseEffectStructure(
         index tuple.
 
         A string is a single unit label. Labels and indices are converted by
-        :meth:`pyphi.labels.NodeLabels.coerce_to_indices`, the conversion
+        :meth:`pyphi.labels.UnitLabels.coerce_to_indices`, the conversion
         every unit argument in the library goes through.
 
         Raises
@@ -665,20 +665,20 @@ class CauseEffectStructure(
         because distinction equality also compares purviews, φ, and
         repertoires. The config snapshots are not compared.
         """
-        from pyphi.condensation import _sia_node_indices
+        from pyphi.condensation import _sia_unit_indices
 
         mine = (
-            _sia_node_indices(self.sia),
+            _sia_unit_indices(self.sia),
             getattr(self.sia, "current_state", None),
         )
         theirs = (
-            _sia_node_indices(other.sia),
+            _sia_unit_indices(other.sia),
             getattr(other.sia, "current_state", None),
         )
         if mine != theirs:
             raise ValueError(
                 "structures are not in the same frame: "
-                f"(node_indices, state) {mine} != {theirs}"
+                f"(unit_indices, state) {mine} != {theirs}"
             )
 
     def meet(self, other: CauseEffectStructure) -> InducedSubstructure:
@@ -694,12 +694,12 @@ class CauseEffectStructure(
         common = set(self.distinctions) & set(other.distinctions)
         return self.induce(d.mechanism for d in common)
 
-    def relabel(self, mapping, node_labels=None) -> CauseEffectStructure:
+    def relabel(self, mapping, unit_labels=None) -> CauseEffectStructure:
         """Return this structure rewritten through the node-index bijection
         ``mapping``. See :func:`pyphi.relabel.relabel_ces`."""
         from pyphi.relabel import relabel_ces
 
-        return relabel_ces(self, mapping, node_labels=node_labels)
+        return relabel_ces(self, mapping, unit_labels=unit_labels)
 
     def explain(self) -> Any:
         """Explain the underlying SIA together with this structure's φ totals."""

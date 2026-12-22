@@ -162,6 +162,6 @@ def require_predecessor(tpm: Any, state: Sequence[int]) -> None:
     """Reject a zero normalizer before cancelling an unused background."""
     from pyphi.validate import state_length
 
-    state_length(state, tpm.n_nodes)
+    state_length(state, tpm.n_units)
     if not has_predecessor(tpm, state):
         raise exceptions.StateUnreachableBackwardsError(tuple(state))

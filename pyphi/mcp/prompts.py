@@ -152,7 +152,7 @@ def register(mcp: Any) -> None:
             "state ordering (the first node is the least-significant bit) and "
             "the requirement that the transition probability matrix be "
             "interventional and conditionally independent. Then construct the "
-            "state-by-node transition probability matrix row by row, explain "
+            "state-by-unit transition probability matrix row by row, explain "
             "each row, call build_substrate to create it, and confirm the "
             "result with describe_substrate. Check with the user that the "
             "substrate you built matches their intent."

@@ -811,7 +811,7 @@ def estimate_analysis(
     if not isinstance(substrate, _Substrate):
         hint = (
             "to estimate a System, pass its parts: pyphi.estimate_analysis("
-            "system.substrate, system.state, subset=system.node_indices)"
+            "system.substrate, system.state, subset=system.unit_indices)"
             if isinstance(substrate, _System)
             else "build one with pyphi.Substrate(tpm, cm=cm)"
         )
@@ -1305,16 +1305,16 @@ def _estimate_analysis(
     from pyphi.scope import _normalize_scope
 
     indices = (
-        substrate.node_indices
+        substrate.unit_indices
         if subset is None
-        else substrate.node_labels.coerce_to_indices(subset)
+        else substrate.unit_labels.coerce_to_indices(subset)
     )
     m = len(indices)
     alphabet = substrate.factored_tpm.alphabet_sizes
     state_space_size = 1
     for i in indices:
         state_space_size *= int(alphabet[i])
-    unit_scope = _normalize_scope(scope, substrate.node_labels)
+    unit_scope = _normalize_scope(scope, substrate.unit_labels)
     scope = "full" if compute is None else compute
     version = config.formalism.iit.version
 
@@ -1515,9 +1515,9 @@ def mechanism_workloads(
     from pyphi.scope import enumerate_scoped_mechanisms_from_cm
 
     indices = (
-        substrate.node_indices
+        substrate.unit_indices
         if subset is None
-        else substrate.node_labels.coerce_to_indices(subset)
+        else substrate.unit_labels.coerce_to_indices(subset)
     )
     alphabet = substrate.factored_tpm.alphabet_sizes
     counter = _Counter(limit)
@@ -1525,7 +1525,7 @@ def mechanism_workloads(
     formula = _mechanism_formula(scheme)
     fast_mech = config_uses_fast_mechanism_kernel()
     cm_masks = connectivity._cm_masks(substrate.cm)
-    resolved_scope = _normalize_scope(scope, substrate.node_labels)
+    resolved_scope = _normalize_scope(scope, substrate.unit_labels)
     workloads_acc: dict[tuple[int, ...], list[int]] = {}
 
     def _accumulate(mechanism: tuple[int, ...], direction: Any) -> tuple[int, int]:

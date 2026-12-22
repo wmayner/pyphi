@@ -68,7 +68,7 @@ def get_outputs_from_cm(index: int, cm: ArrayLike) -> tuple[int, ...]:
     return tuple(i for i in range(cm_array.shape[0]) if cm_array[index][i])
 
 
-def causally_significant_nodes(cm: ArrayLike) -> tuple[int, ...]:
+def causally_significant_units(cm: ArrayLike) -> tuple[int, ...]:
     """Return indices of nodes that have both inputs and outputs."""
     cm_array = np.asarray(cm)
     inputs = cm_array.sum(0)

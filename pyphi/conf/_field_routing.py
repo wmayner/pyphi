@@ -58,6 +58,9 @@ RENAMED_FIELDS: dict[str, tuple[str, ...]] = {
     "assume_cuts_cannot_create_new_concepts": (
         "formalism.iit.assume_partitions_cannot_create_new_concepts",
     ),
+    "single_micro_nodes_with_selfloops_have_phi": (
+        "formalism.iit.single_micro_units_with_selfloops_have_phi",
+    ),
     "parallel_cut_evaluation": ("infrastructure.parallel_partition_evaluation",),
     "parallel_concept_evaluation": ("infrastructure.parallel_distinction_evaluation",),
     "maximum_cache_memory_percentage": ("infrastructure.memory_ceiling_percentage",),

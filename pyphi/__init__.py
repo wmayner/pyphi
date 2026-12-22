@@ -122,6 +122,7 @@ if TYPE_CHECKING:
     from .analysis import analyze_trajectory as analyze_trajectory
     from .core.tpm import FactoredTPM as FactoredTPM
     from .core.tpm import JointTPM as JointTPM
+    from .core.unit import Unit as Unit
     from .cost import AnalysisEstimate as AnalysisEstimate
     from .cost import estimate_analysis as estimate_analysis
     from .direction import Direction
@@ -130,12 +131,14 @@ if TYPE_CHECKING:
     from .estimate import SubstratePosterior as SubstratePosterior
     from .estimate import estimate_substrate as estimate_substrate
     from .estimate import phi_posterior as phi_posterior
+    from .labels import UnitLabels as UnitLabels
     from .landscape import LandscapeSection as LandscapeSection
     from .landscape import Perturbation as Perturbation
     from .landscape import landscape_section as landscape_section
     from .landscape import perturb as perturb
     from .landscape import weight_axis as weight_axis
     from .log import enable_logging as enable_logging
+    from .models.state_specification import UnitState as UnitState
     from .optimization import OptimizationResult as OptimizationResult
     from .optimization import optimize as optimize
     from .optimization import weight_axes as weight_axes
@@ -160,6 +163,9 @@ _EXPORT_MODULES = {
     "CESScope": ".scope",
     "FactoredTPM": ".core.tpm",
     "JointTPM": ".core.tpm",
+    "Unit": ".core.unit",
+    "UnitLabels": ".labels",
+    "UnitState": ".models.state_specification",
     "AnalysisEstimate": ".cost",
     "estimate_analysis": ".cost",
     "Direction": ".direction",
@@ -243,6 +249,9 @@ def __getattr__(name: str) -> Any:
 _RENAMED = {
     "Network": "`pyphi.Substrate`",
     "Subsystem": "`pyphi.System`",
+    "Node": "`pyphi.Unit` (substrate-level) or `pyphi.UnitState` (system-level)",
+    "NodeLabels": "`pyphi.UnitLabels`",
+    "node": "`pyphi.core.unit`",
     "compute": "`pyphi.analyze(substrate, state)`",
     "distance": "`pyphi.measures.distribution`",
     "jsonify": "`pyphi.serialize`, `pyphi.save` and `pyphi.load`",
@@ -276,6 +285,9 @@ __all__ = [
     "System",
     "TrajectoryAnalysis",
     "Transition",
+    "Unit",
+    "UnitLabels",
+    "UnitState",
     "analyze",
     "analyze_trajectory",
     "config",

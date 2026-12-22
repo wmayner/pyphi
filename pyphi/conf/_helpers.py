@@ -271,7 +271,7 @@ def parallel_overrides(
 
 # Names that PyPhi 1.x and the 2.0 release candidates used for the units of the
 # candidate system, which every entry point now calls ``subset``.
-_OLD_SUBSET_NAMES = frozenset({"indices", "nodes", "node_indices"})
+_OLD_SUBSET_NAMES = frozenset({"indices", "nodes", "node_indices", "unit_indices"})
 
 
 def reject_unknown_kwargs(

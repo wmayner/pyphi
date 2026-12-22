@@ -35,7 +35,7 @@ from pyphi import utils as _utils
 from pyphi import validate as _validate
 from pyphi.cache.content import ContentCache
 from pyphi.conf import config
-from pyphi.core.tpm import _node_ops
+from pyphi.core.tpm import _unit_ops
 from pyphi.data_structures import FrozenMap
 from pyphi.direction import Direction
 from pyphi.distribution import max_entropy_distribution
@@ -174,7 +174,7 @@ def clear_caches(cs: Any | None = None) -> None:
 
 
 @_memoize
-def _single_node_cause_repertoire(
+def _single_unit_cause_repertoire(
     cs: Any, mechanism_node_index: int, purview_set: frozenset[int]
 ) -> Any:
     """Single-node cause repertoire — building block for full cause
@@ -192,7 +192,7 @@ def _single_node_cause_repertoire(
     the trailing per-node alphabet axis, so the indexing works
     uniformly for any per-node alphabet size.
     """
-    mechanism_node = cs._index2node[mechanism_node_index]
+    mechanism_node = cs._index2unit[mechanism_node_index]
     tpm = mechanism_node.cause_marginal[..., mechanism_node.state]
     # The result is size 1 on every purview node that is not an input to this
     # mechanism node. It is NOT self-contained canonical: it relies on the
@@ -200,11 +200,11 @@ def _single_node_cause_repertoire(
     # ``_cause_repertoire_inner`` to broadcast those size-1 axes up to the full
     # purview alphabet. Keeping them size 1 (rather than broadcasting here) is
     # deliberate — the product over mechanism nodes stays cheap.
-    return _node_ops.marginalize_out(tpm, mechanism_node.inputs - purview_set)
+    return _unit_ops.marginalize_out(tpm, mechanism_node.inputs - purview_set)
 
 
 @_memoize
-def _single_node_effect_repertoire(
+def _single_unit_effect_repertoire(
     cs: Any,
     condition: FrozenMap,
     purview_node_index: int,
@@ -216,30 +216,30 @@ def _single_node_effect_repertoire(
     Conditions the purview node's per-unit marginal on the mechanism state
     (``condition``), marginalizes out the node's inputs that are not part of
     the mechanism, then reshapes to the canonical purview shape. Unlike
-    :func:`_single_node_cause_repertoire`, the result is self-describingly
+    :func:`_single_unit_cause_repertoire`, the result is self-describingly
     canonical (this purview node at full alphabet, every other axis size 1),
     so it does not rely on the caller's allocation to broadcast.
 
     ``direction`` selects whether the effect (``EFFECT``) or cause
     (``CAUSE``) per-unit marginal supplies the factor.
     """
-    purview_node = cs._index2node[purview_node_index]
+    purview_node = cs._index2unit[purview_node_index]
     if direction == Direction.CAUSE:
-        tpm = _node_ops.condition(purview_node.cause_marginal, condition)
+        tpm = _unit_ops.condition(purview_node.cause_marginal, condition)
     elif direction == Direction.EFFECT:
-        tpm = _node_ops.condition(purview_node.effect_marginal, condition)
+        tpm = _unit_ops.condition(purview_node.effect_marginal, condition)
     else:
         _validate.direction(direction)
         raise AssertionError("unreachable")
     nonmechanism_inputs = purview_node.inputs - set(condition)
-    tpm = _node_ops.marginalize_out(tpm, nonmechanism_inputs)
+    tpm = _unit_ops.marginalize_out(tpm, nonmechanism_inputs)
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
     # Unlike the cause builder, the effect builder reshapes to canonical here,
     # so its output is self-describingly canonical (this purview node at full
     # alphabet, every other axis size 1) regardless of the caller's allocation.
     return tpm.reshape(
         repertoire_shape(
-            cs.substrate.node_indices,
+            cs.substrate.unit_indices,
             (purview_node_index,),
             alphabet_sizes=alphabet_sizes,
         )
@@ -358,7 +358,7 @@ def _cause_tail(
     raw = None
     if pair is not None:
         parents = tuple(
-            p for p in cs.substrate.factored_tpm.parents(unit) if p in cs.node_indices
+            p for p in cs.substrate.factored_tpm.parents(unit) if p in cs.unit_indices
         )
     elif conditioned:
         source = cs.effect_marginal
@@ -366,13 +366,13 @@ def _cause_tail(
         raw = source.compact_factor(unit)[..., value]
     elif cs.is_partitioned:
         source = cs.proper_cause_marginal
-        slot = cs.node_indices.index(unit)
-        parents = tuple(cs.node_indices[j] for j in source.parents(slot))
+        slot = cs.unit_indices.index(unit)
+        parents = tuple(cs.unit_indices[j] for j in source.parents(slot))
         raw = source.compact_factor(slot)[..., value]
     else:
         return None
 
-    keep = tuple(p for p in parents if p in cs.node_indices and cs.cm[p, unit])
+    keep = tuple(p for p in parents if p in cs.unit_indices and cs.cm[p, unit])
     drop = tuple(ax for ax, p in enumerate(parents) if p not in keep)
     if pair is None:
         if not drop:
@@ -464,7 +464,7 @@ def _sum_cause_inputs(array: Any, axes: Sequence[int]) -> Any:
     purview state, so these divisors cancel in the normalized product.
     """
     for axis in axes:
-        array = _node_ops.sum_input(array, axis)
+        array = _unit_ops.sum_input(array, axis)
     return array
 
 
@@ -472,7 +472,7 @@ def _cause_input_sums(cs, mechanism, purview_set):
     """Unaveraged factors for a normalized cause distribution."""
     sums = []
     for m in mechanism:
-        node = cs._index2node[m]
+        node = cs._index2unit[m]
         values = node.cause_marginal[..., node.state]
         sums.append(_sum_cause_inputs(values, sorted(node.inputs - purview_set)))
     return sums
@@ -520,15 +520,15 @@ def _cause_repertoire_inner(
         _raise_repertoire_ndim_error(len(alphabet_sizes))
     # Load-bearing: this canonical-shaped allocation establishes the full
     # purview shape, so per-mechanism-node contributions (which are size 1 on
-    # purview nodes they do not constrain — see _single_node_cause_repertoire)
+    # purview nodes they do not constrain — see _single_unit_cause_repertoire)
     # broadcast up correctly. Do not replace with a bare product of the
     # per-node contributions.
     shape = repertoire_shape(
-        cs.substrate.node_indices, purview_set, alphabet_sizes=alphabet_sizes
+        cs.substrate.unit_indices, purview_set, alphabet_sizes=alphabet_sizes
     )
     _validate_array_size(math.prod(shape), "cause repertoire", purview)
     joint = np.ones(shape)
-    factors = [_single_node_cause_repertoire(cs, m, purview_set) for m in mechanism]
+    factors = [_single_unit_cause_repertoire(cs, m, purview_set) for m in mechanism]
     joint *= functools.reduce(np.multiply, factors)
     total = joint.sum()
     if _safe_cause_normalization(joint, total, len(alphabet_sizes)):
@@ -552,13 +552,13 @@ def _effect_repertoire_inner(
     if len(alphabet_sizes) > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
         _raise_repertoire_ndim_error(len(alphabet_sizes))
     shape = repertoire_shape(
-        cs.substrate.node_indices, purview, alphabet_sizes=alphabet_sizes
+        cs.substrate.unit_indices, purview, alphabet_sizes=alphabet_sizes
     )
     _validate_array_size(math.prod(shape), "effect repertoire", purview)
     joint = np.ones(shape)
     return joint * functools.reduce(
         np.multiply,
-        [_single_node_effect_repertoire(cs, condition, p, direction) for p in purview],
+        [_single_unit_effect_repertoire(cs, condition, p, direction) for p in purview],
     )
 
 
@@ -584,21 +584,21 @@ def _compact_mean(table: np.ndarray, axes: tuple[int, ...]) -> np.ndarray:
     """Average inputs in scalar axis order and drop only those dimensions."""
     if not axes:
         return table
-    return _node_ops.marginalize_out(table, axes).squeeze(axis=axes)
+    return _unit_ops.marginalize_out(table, axes).squeeze(axis=axes)
 
 
 def _extract_compact_from_proper_tpm(
     proper_tpm: Any,
-    node_indices: tuple[int, ...],
+    unit_indices: tuple[int, ...],
     cm: Any,
 ) -> tuple[dict[int, np.ndarray], dict[int, tuple[int, ...]]]:
     """Extract per-unit ``(tables, inputs)`` in global node indices from a proper TPM."""
     tables: dict[int, np.ndarray] = {}
     inputs: dict[int, tuple[int, ...]] = {}
-    for slot, unit in enumerate(node_indices):
+    for slot, unit in enumerate(unit_indices):
         compact = proper_tpm.compact_factor(slot)
         local_parents = proper_tpm.parents(slot)
-        global_parents = tuple(node_indices[p] for p in local_parents)
+        global_parents = tuple(unit_indices[p] for p in local_parents)
         drop_axes = tuple(
             ax
             for ax, (parent, sz) in enumerate(
@@ -656,7 +656,7 @@ def compact_directional_unit_factors(
     if cached is not None:
         return cached
 
-    units = tuple(cs.node_indices)
+    units = tuple(cs.unit_indices)
     cm = cs.cm
     eff_tables, eff_inputs = _extract_compact_from_proper_tpm(
         cs.proper_effect_marginal, units, cm
@@ -697,7 +697,7 @@ def compact_unit_factors(
     has_ext = bool(cs.external_indices)
     # An explicit external_indices=() can still leave a proper subset.
     # Its cause factors use Eq. 4 even when no effect inputs are fixed.
-    whole = not has_ext and len(cs.node_indices) == typed_tpm.n_nodes
+    whole = not has_ext and len(cs.unit_indices) == typed_tpm.n_units
     if not whole and _background_conditioning(cs) != "CONDITION_CURRENT_STATE":
         return None
 
@@ -707,11 +707,11 @@ def compact_unit_factors(
         return cached
 
     source_tpm = cs.effect_marginal if has_ext else typed_tpm
-    system_set = frozenset(cs.node_indices)
+    system_set = frozenset(cs.unit_indices)
     cm = cs.cm
     tables: dict[int, np.ndarray] = {}
     inputs: dict[int, tuple[int, ...]] = {}
-    for unit in cs.node_indices:
+    for unit in cs.unit_indices:
         compact = source_tpm.compact_factor(unit)
         parents = source_tpm.parents(unit)
         drop_axes = tuple(
@@ -987,7 +987,7 @@ def cause_repertoire(
             math.prod(alphabet_sizes[u] for u in purview), "cause repertoire", purview
         )
         return max_entropy_distribution(
-            cs.substrate.node_indices, purview, alphabet_sizes
+            cs.substrate.unit_indices, purview, alphabet_sizes
         )
     return _cause_repertoire_inner(cs, mechanism, purview)
 
@@ -1065,7 +1065,7 @@ def expand_repertoire(
     purview = _dist.purview(repertoire_array)
     if purview is None:
         return None
-    expanded_purview = cs.node_indices if new_purview is None else new_purview
+    expanded_purview = cs.unit_indices if new_purview is None else new_purview
     if not set(purview).issubset(expanded_purview):
         raise ValueError("Expanded purview must contain original purview.")
     non_purview_indices = tuple(set(expanded_purview) - set(purview))
@@ -1257,7 +1257,7 @@ def _forward_cause_repertoire_inner(
         mechanism_state = _utils.state_of(mechanism, cs.state)
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
     shape = repertoire_shape(
-        cs.substrate.node_indices, purview, alphabet_sizes=alphabet_sizes
+        cs.substrate.unit_indices, purview, alphabet_sizes=alphabet_sizes
     )
     if not purview:
         # An empty purview constrains nothing; the repertoire is the
@@ -1302,10 +1302,10 @@ def _forward_cause_factor(
 ) -> Any:
     """Probability of one unit's state given each purview state, with the
     unit's inputs outside the purview averaged."""
-    node = cs._index2node[unit]
+    node = cs._index2unit[unit]
     if unit_state == node.state:
-        return _single_node_cause_repertoire(cs, unit, purview_set)
-    return _node_ops.marginalize_out(
+        return _single_unit_cause_repertoire(cs, unit, purview_set)
+    return _unit_ops.marginalize_out(
         node.cause_marginal[..., unit_state], node.inputs - purview_set
     )
 
@@ -1392,8 +1392,8 @@ def _marginalized_effect_factor(
     cached = per_system.get(key)
     if cached is not None:
         return cached
-    node = cs._index2node[unit]
-    table = _node_ops.marginalize_out(node.effect_marginal, node.inputs - kept_inputs)
+    node = cs._index2unit[unit]
+    table = _unit_ops.marginalize_out(node.effect_marginal, node.inputs - kept_inputs)
     inputs = tuple(axis for axis, size in enumerate(table.shape[:-1]) if size != 1)
     variables = (*(("m", axis) for axis in inputs), ("z", unit))
     local_sizes = dict(zip(variables, np.squeeze(table).shape, strict=True))
@@ -1460,7 +1460,7 @@ def unconstrained_forward_effect_repertoire(
     """
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
     shape = repertoire_shape(
-        cs.substrate.node_indices, purview, alphabet_sizes=alphabet_sizes
+        cs.substrate.unit_indices, purview, alphabet_sizes=alphabet_sizes
     )
     if not purview:
         return _freeze(np.array([1.0]).reshape(shape))
@@ -1471,7 +1471,7 @@ def unconstrained_forward_effect_repertoire(
     # Any mechanism unit that feeds into at most one purview unit averages
     # independently inside that unit's own factor and never couples purview
     # units; only mechanism units shared by >= 2 purview units enter VE.
-    nodes = cs._index2node
+    nodes = cs._index2unit
     if len(purview) == 1:
         shared_mech: frozenset[int] = frozenset()
     else:
@@ -2276,7 +2276,7 @@ def _unconstrained_forward_effect_repertoire_by_states(
         _shape
         if _shape is not None
         else repertoire_shape(
-            cs.substrate.node_indices, purview, alphabet_sizes=alphabet_sizes
+            cs.substrate.unit_indices, purview, alphabet_sizes=alphabet_sizes
         )
     )
     if not purview:
@@ -2293,7 +2293,7 @@ def _unconstrained_forward_effect_repertoire_by_states(
         unit_factors = [by_unit[u] for u in ordered_purview]
     else:
         mech_set = frozenset(mechanism)
-        nodes = cs._index2node
+        nodes = cs._index2unit
         unit_factors = []
         for unit in ordered_purview:
             kept = frozenset(nodes[unit].inputs & mech_set)
@@ -2415,7 +2415,7 @@ def unconstrained_forward_cause_repertoire(
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
     result = np.empty(
         repertoire_shape(
-            cs.substrate.node_indices, purview, alphabet_sizes=alphabet_sizes
+            cs.substrate.unit_indices, purview, alphabet_sizes=alphabet_sizes
         )
     )
     result.fill(mean_forward_cause_probability)
@@ -2449,7 +2449,7 @@ def _forward_factors(
     """Reuse the same immutable vectors for every queried outcome."""
     fixed = FrozenMap(zip(mechanism, mechanism_state, strict=True))
     return tuple(
-        _single_node_effect_repertoire(cs, fixed, unit, direction) for unit in purview
+        _single_unit_effect_repertoire(cs, fixed, unit, direction) for unit in purview
     )
 
 
@@ -2577,7 +2577,7 @@ def _forward_possible(
                 return False
     else:
         for unit, value in targets:
-            node = cs._index2node[unit]
+            node = cs._index2unit[unit]
             table = (
                 node.cause_marginal
                 if direction == Direction.CAUSE
@@ -2924,7 +2924,7 @@ def _purview_fingerprint(cs: Any) -> bytes:
     h = hashlib.blake2b(digest_size=24)
     h.update(str(cm.shape[0]).encode())
     h.update(b"|")
-    h.update(np.asarray(cs.node_indices, dtype=np.int64).tobytes())
+    h.update(np.asarray(cs.unit_indices, dtype=np.int64).tobytes())
     h.update(b"|")
     h.update((cm != 0).tobytes())
     return h.digest()
@@ -2992,11 +2992,11 @@ def potential_purviews(
     # depends on this, so a filter of any other kind must update it too.
     if purview_indices is not None:
         purview_indices = tuple(
-            sorted(set(cs.node_indices).intersection(purview_indices))
+            sorted(set(cs.unit_indices).intersection(purview_indices))
         )
     if purviews is not None:
         candidates = _utils.explicit_subsets(
-            cs.node_indices if purview_indices is None else purview_indices,
+            cs.unit_indices if purview_indices is None else purview_indices,
             purviews,
             max_size=max_order,
         )
@@ -3010,7 +3010,7 @@ def potential_purviews(
             return ()
         cm = cs.cm
         units = (
-            tuple(sorted(cs.node_indices))
+            tuple(sorted(cs.unit_indices))
             if purview_indices is None
             else purview_indices
         )
@@ -3069,14 +3069,16 @@ def null_distinction(cs: Any) -> Any:
     return Distinction(mechanism=(), cause=cause, effect=effect)
 
 
-def indices2nodes(cs: Any, indices: tuple[int, ...]) -> Any:
-    """Return the ``Node`` objects for these indices.
+def indices2units(cs: Any, indices: tuple[int, ...]) -> Any:
+    """Return the :class:`~pyphi.models.state_specification.UnitState` objects
+    for these indices.
 
     Raises
     ------
     ValueError
-        If ``indices`` is not a subset of the System's node indices.
+        If ``indices`` is not a subset of the System's unit indices.
     """
-    if set(indices) - set(cs.node_indices):
+    if set(indices) - set(cs.unit_indices):
         raise ValueError("`indices` must be a subset of the System's indices.")
-    return tuple(cs._index2node[n] for n in indices)
+    by_index = {unit.index: unit for unit in cs.units}
+    return tuple(by_index[n] for n in indices)

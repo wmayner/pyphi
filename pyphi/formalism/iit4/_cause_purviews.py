@@ -25,7 +25,7 @@ _MAX_ENTRIES = 1 << 20
 @ra._memoize
 def _padded_cause_factor(system: Any, unit: int) -> Any:
     """Share one unit's padded likelihood across mechanisms."""
-    node = system._index2node[unit]
+    node = system._index2unit[unit]
     factor = node.cause_marginal[..., node.state]
     # Match marginalize_out's ascending axis order. Each binary mean
     # uses the same two terms regardless of strides or padding.
@@ -55,7 +55,7 @@ def by_purview(
 
     axes = range(len(sizes))
     for unit in mechanism:
-        node = system._index2node[unit]
+        node = system._index2unit[unit]
         # Only pad a unit when every input has a slot in the product.
         if not sources.issuperset(node.inputs):
             return None

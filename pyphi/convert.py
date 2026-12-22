@@ -47,12 +47,12 @@ def be2le(i, n):
 le2be = be2le
 
 
-def nodes2indices(nodes):
+def units2indices(nodes):
     """Convert nodes to a tuple of their indices."""
     return tuple(n.index for n in nodes) if nodes else ()
 
 
-def nodes2state(nodes):
+def units2state(nodes):
     """Convert nodes to a tuple of their states."""
     return tuple(n.state for n in nodes) if nodes else ()
 
@@ -232,7 +232,7 @@ le2be_state_by_state = be2le_state_by_state
 
 
 def to_multidimensional(tpm):
-    """Reshape a state-by-node TPM to the multidimensional form.
+    """Reshape a state-by-unit TPM to the multidimensional form.
 
     See documentation for the :class:`~pyphi.substrate.Substrate` object for
     more information on TPM formats.
@@ -251,7 +251,7 @@ def to_multidimensional(tpm):
 
 
 def to_2dimensional(tpm):
-    """Reshape a state-by-node TPM to the 2-dimensional form.
+    """Reshape a state-by-unit TPM to the 2-dimensional form.
 
     See :ref:`tpm-conventions` and documentation for the
     :class:`~pyphi.substrate.Substrate` object for more information on TPM
@@ -267,11 +267,11 @@ def to_2dimensional(tpm):
     return tpm.reshape([S, N], order="F")
 
 
-def state_by_state2state_by_node(tpm):
-    """Convert a state-by-state TPM to a state-by-node TPM.
+def state_by_state2state_by_unit(tpm):
+    """Convert a state-by-state TPM to a state-by-unit TPM.
 
     .. danger::
-        A single state-by-node TPM can represent many distinct
+        A single state-by-unit TPM can represent many distinct
         nondeterministic state-by-state TPMs. The mapping is made one-to-one by
         assuming that the state-by-state TPM is conditionally independent, as
         this function does. **If the given TPM is not conditionally
@@ -280,7 +280,7 @@ def state_by_state2state_by_node(tpm):
     .. note::
         The rows and columns of the state-by-state TPM are assumed to follow
         the little-endian convention, and the rows of the resulting
-        state-by-node TPM also follow the little-endian convention. See the
+        state-by-unit TPM also follow the little-endian convention. See the
         PyPhi documentation on :ref:`tpm-conventions` for more information.
 
     Parameters
@@ -292,7 +292,7 @@ def state_by_state2state_by_node(tpm):
     Returns
     -------
     np.ndarray
-        A state-by-node TPM, with row indices following the little-endian
+        A state-by-unit TPM, with row indices following the little-endian
         convention.
 
     Examples
@@ -301,7 +301,7 @@ def state_by_state2state_by_node(tpm):
     ...                 [0.0, 1.0, 0.0, 0.0],
     ...                 [0.0, 0.2, 0.0, 0.8],
     ...                 [0.0, 0.3, 0.7, 0.0]])
-    >>> state_by_state2state_by_node(tpm)
+    >>> state_by_state2state_by_unit(tpm)
     array([[[0.5, 0. ],
             [1. , 0.8]],
     <BLANKLINE>
@@ -331,18 +331,18 @@ def state_by_state2state_by_node(tpm):
     return sbn_2d.reshape((2,) * N + (N,), order="F")
 
 
-def state_by_node2state_by_state(sbn):
-    """Convert a state-by-node TPM to a state-by-state TPM.
+def state_by_unit2state_by_state(sbn):
+    """Convert a state-by-unit TPM to a state-by-state TPM.
 
     .. important::
-        A nondeterministic state-by-node TPM can have more than one
+        A nondeterministic state-by-unit TPM can have more than one
         representation as a state-by-state TPM. The mapping is made one-to-one
         by assuming the TPMs to be conditionally independent, so **this
         function returns the corresponding conditionally independent
         state-by-state TPM.**
 
     .. note::
-        The rows of the state-by-node TPM are assumed to follow the
+        The rows of the state-by-unit TPM are assumed to follow the
         little-endian convention. The rows and columns of the resulting
         state-by-state TPM both follow the little-endian convention. See the
         PyPhi documentation on :ref:`tpm-conventions` for more information.
@@ -350,7 +350,7 @@ def state_by_node2state_by_state(sbn):
     Parameters
     ----------
     sbn : list[list] or np.ndarray
-        A state-by-node TPM with row indices following the little-endian
+        A state-by-unit TPM with row indices following the little-endian
         convention.
 
     Returns
@@ -369,7 +369,7 @@ def state_by_node2state_by_state(sbn):
     ...                 [1, 0, 0],
     ...                 [1, 1, 1],
     ...                 [1, 0, 1]])
-    >>> state_by_node2state_by_state(tpm)
+    >>> state_by_unit2state_by_state(tpm)
     array([[0., 0., 0., 1., 0., 0., 0., 0.],
            [0., 0., 0., 0., 1., 0., 0., 0.],
            [0., 0., 0., 0., 0., 0., 1., 0.],
@@ -386,7 +386,7 @@ def state_by_node2state_by_state(sbn):
     ...                 [0.4, 0.3, 0.6],
     ...                 [0.4, 0.3, 0.1],
     ...                 [0.5, 0.2, 0.1]])
-    >>> state_by_node2state_by_state(tpm)
+    >>> state_by_unit2state_by_state(tpm)
     array([[0.189, 0.021, 0.081, 0.009, 0.441, 0.049, 0.189, 0.021],
            [0.056, 0.024, 0.504, 0.216, 0.014, 0.006, 0.126, 0.054],
            [0.063, 0.027, 0.567, 0.243, 0.007, 0.003, 0.063, 0.027],
@@ -397,11 +397,11 @@ def state_by_node2state_by_state(sbn):
            [0.36 , 0.36 , 0.09 , 0.09 , 0.04 , 0.04 , 0.01 , 0.01 ]])
     >>> tpm = np.array([[1],
     ...                 [0]])
-    >>> state_by_node2state_by_state(tpm)
+    >>> state_by_unit2state_by_state(tpm)
     array([[0., 1.],
            [1., 0.]])
     >>> tpm = np.array([[[[0.5, 0.5]]]])
-    >>> state_by_node2state_by_state(tpm)
+    >>> state_by_unit2state_by_state(tpm)
     array([[0.25, 0.25, 0.25, 0.25]])
     """
     # First convert to multidimensional form
@@ -442,8 +442,8 @@ _SHORT_NAMES = {
     "l2b_sbs": "le2be_state_by_state",
     "to_md": "to_multidimensional",
     "to_2d": "to_2dimensional",
-    "sbn2sbs": "state_by_node2state_by_state",
-    "sbs2sbn": "state_by_state2state_by_node",
+    "sbn2sbs": "state_by_unit2state_by_state",
+    "sbs2sbn": "state_by_state2state_by_unit",
 }
 
 

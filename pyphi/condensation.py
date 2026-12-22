@@ -27,16 +27,16 @@ from dataclasses import dataclass
 from typing import Any
 
 
-def _sia_node_indices(sia: Any) -> tuple[int, ...] | None:
-    """Return the candidate-system node indices of a SIA, across formalisms.
+def _sia_unit_indices(sia: Any) -> tuple[int, ...] | None:
+    """Return the candidate-system unit indices of a SIA, across formalisms.
 
     IIT 3.0 SIAs carry a ``System`` reference under ``.system``; IIT 4.0
-    SIAs expose ``.node_indices`` directly.
+    SIAs expose ``.unit_indices`` directly.
     """
     system = getattr(sia, "system", None)
     if system is not None:
-        return system.node_indices
-    return getattr(sia, "node_indices", None)
+        return system.unit_indices
+    return getattr(sia, "unit_indices", None)
 
 
 def _structure_phi(system: Any) -> float:
@@ -66,7 +66,7 @@ class Candidate:
     system_provider : Callable
         Zero-argument callable returning the candidate's system, used to
         compute Φ when a φₛ tie escalates to Composition.
-    units : tuple or None
+    macro_units : tuple or None
         The candidate's macro unit structure; ``None`` for a system of
         micro units.
     compute_big_phi : Callable
@@ -78,7 +78,7 @@ class Candidate:
     phi: float
     sia_provider: Callable[[], Any]
     system_provider: Callable[[], Any]
-    units: tuple[Any, ...] | None = None
+    macro_units: tuple[Any, ...] | None = None
     compute_big_phi: Callable[[Any], float] = _structure_phi
 
 
@@ -543,7 +543,9 @@ def exclusion_records(
             if rec is None:
                 cand = excluded_cands[i]
                 rec = ExcludedCandidate(
-                    tuple(sorted(cand.footprint)), cand.phi, units=cand.units
+                    tuple(sorted(cand.footprint)),
+                    cand.phi,
+                    macro_units=cand.macro_units,
                 )
                 cache[i] = rec
             recs.append(rec)

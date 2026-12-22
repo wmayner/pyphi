@@ -32,8 +32,8 @@ def state_of(
     return tuple(substrate_state[n] for n in nodes) if nodes else ()
 
 
-def state_of_system_nodes(
-    node_indices: tuple[int, ...],
+def state_of_system_units(
+    unit_indices: tuple[int, ...],
     nodes: tuple[int, ...],
     system_state: tuple[int, ...],
 ) -> tuple[int, ...]:
@@ -43,7 +43,7 @@ def state_of_system_nodes(
     for only the system nodes.
     """
     # Get indices relative to system indices
-    return state_of(tuple(node_indices.index(n) for n in nodes), system_state)
+    return state_of(tuple(unit_indices.index(n) for n in nodes), system_state)
 
 
 def all_states(

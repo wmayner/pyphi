@@ -64,7 +64,7 @@ class Perception(Displayable, ToPandasMixin, Serializable):
 
     def __post_init__(self) -> None:
         sia = self.ces.sia
-        if tuple(sia.node_indices) != tuple(self.triggered_tpm.system_indices):
+        if tuple(sia.unit_indices) != tuple(self.triggered_tpm.system_indices):
             raise ValueError(
                 "ces system nodes do not match the triggered TPM system units"
             )
@@ -260,7 +260,7 @@ class Perception(Displayable, ToPandasMixin, Serializable):
         rows = [
             Row("Stimulus", self.stimulus),
             Row("System state", tuple(self.ces.sia.current_state)),
-            Row("System units", tuple(self.ces.sia.node_indices)),
+            Row("System units", tuple(self.ces.sia.unit_indices)),
             Row("Distinctions", n_dist),
         ]
         richness_val: float | None = None

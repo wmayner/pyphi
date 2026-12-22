@@ -15,7 +15,7 @@ from pyphi.conf import config
 if TYPE_CHECKING:
     from pyphi.actual import Transition
     from pyphi.direction import Direction
-    from pyphi.labels import NodeLabels
+    from pyphi.labels import UnitLabels
     from pyphi.models.partitions import DirectedJointPartition
     from pyphi.models.partitions import Part
 
@@ -31,12 +31,12 @@ _NICE_DENOMINATORS_SET: frozenset[int] = frozenset(NICE_DENOMINATORS)
 
 
 def labels(
-    indices: tuple[int, ...], node_labels: NodeLabels | None = None
+    indices: tuple[int, ...], unit_labels: UnitLabels | None = None
 ) -> tuple[str, ...]:
     """Get the labels for a tuple of mechanism indices."""
-    if node_labels is None:
+    if unit_labels is None:
         return tuple(map(str, indices))
-    return node_labels.indices2labels(indices)
+    return unit_labels.indices2labels(indices)
 
 
 def fmt_number(p: Any) -> str:
@@ -67,19 +67,19 @@ def fmt_number(p: Any) -> str:
     )
 
 
-def fmt_nodes(nodes: tuple[int, ...], node_labels: NodeLabels | None = None) -> str:
+def fmt_units(nodes: tuple[int, ...], unit_labels: UnitLabels | None = None) -> str:
     """Format nodes, optionally with labels."""
-    return ",".join(labels(nodes, node_labels)) if nodes else EMPTY_SET
+    return ",".join(labels(nodes, unit_labels)) if nodes else EMPTY_SET
 
 
 def fmt_mechanism(
-    indices: tuple[int, ...], node_labels: NodeLabels | None = None
+    indices: tuple[int, ...], unit_labels: UnitLabels | None = None
 ) -> str:
     """Format a mechanism or purview."""
-    return "[" + fmt_nodes(indices, node_labels=node_labels) + "]"
+    return "[" + fmt_units(indices, unit_labels=unit_labels) + "]"
 
 
-def fmt_part(part: Part, node_labels: NodeLabels | None = None) -> str:
+def fmt_part(part: Part, unit_labels: UnitLabels | None = None) -> str:
     """Format a :class:`~pyphi.models.partitions.Part`.
 
     The returned string looks like::
@@ -88,8 +88,8 @@ def fmt_part(part: Part, node_labels: NodeLabels | None = None) -> str:
         ───
          ∅
     """
-    numer = fmt_nodes(part.mechanism, node_labels=node_labels)
-    denom = fmt_nodes(part.purview, node_labels=node_labels)
+    numer = fmt_units(part.mechanism, unit_labels=unit_labels)
+    denom = fmt_units(part.purview, unit_labels=unit_labels)
 
     w = max(3, len(numer), len(denom))
     divider = HORIZONTAL_BAR * w
@@ -104,7 +104,7 @@ def fmt_partition_arrow(
     """Format a :class:`~pyphi.models.partitions.DirectedBipartition` as an
     arrow expression.
 
-    The arrow always points from ``from_nodes`` to ``to_nodes`` — the
+    The arrow always points from ``from_units`` to ``to_units`` — the
     connections the cut severs (matching :meth:`removed_edges` and the
     severed-connections grid). The causal ``direction`` the cut is evaluated
     against is annotated textually.
@@ -115,10 +115,10 @@ def fmt_partition_arrow(
         else:
             name_str = ""
         direction_str = "" if direction is None else f"({direction.name.lower()}) "
-        from_nodes = fmt_mechanism(cut.from_nodes, cut.node_labels)
-        to_nodes = fmt_mechanism(cut.to_nodes, cut.node_labels)
+        from_units = fmt_mechanism(cut.from_units, cut.unit_labels)
+        to_units = fmt_mechanism(cut.to_units, cut.unit_labels)
         symbol = ARROW_RIGHT if direction is None else LINE * 2 + "/ /" + ARROW_RIGHT
-        return f"{name_str}{direction_str}{from_nodes} {symbol} {to_nodes}"
+        return f"{name_str}{direction_str}{from_units} {symbol} {to_units}"
     except AttributeError:
         return str(cut)
 
@@ -129,18 +129,18 @@ def fmt_directed_joint_partition(cut: DirectedJointPartition) -> str:
 
 
 def fmt_extended_purview(
-    extended_purview: Any, node_labels: NodeLabels | None = None
+    extended_purview: Any, unit_labels: UnitLabels | None = None
 ) -> str:
     """Show each minimal purview as a separate alternative."""
     return " or ".join(
-        fmt_mechanism(purview, node_labels=node_labels) for purview in extended_purview
+        fmt_mechanism(purview, unit_labels=unit_labels) for purview in extended_purview
     )
 
 
 def fmt_transition(t: Transition) -> str:
     """Format a :class:`~pyphi.actual.Transition`."""
-    cause = fmt_mechanism(t.cause_indices, t.node_labels)
-    effect = fmt_mechanism(t.effect_indices, t.node_labels)
+    cause = fmt_mechanism(t.cause_indices, t.unit_labels)
+    effect = fmt_mechanism(t.effect_indices, t.unit_labels)
     return f"Transition({cause} {ARROW_RIGHT} {effect})"
 
 

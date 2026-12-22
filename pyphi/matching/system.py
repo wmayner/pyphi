@@ -60,7 +60,7 @@ def _unfold_one_perception(
         system_indices,
         stimulus,
         triggered_state,
-        len(substrate.node_indices),
+        len(substrate.unit_indices),
     )
     ces = System.from_indices(substrate, state, subset=system_indices).ces(scope=scope)
     return Perception(ces=ces, triggered_tpm=triggered_tpm, stimulus=stimulus)
@@ -113,19 +113,19 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
 
     def __post_init__(self) -> None:
         system_indices = _coerce_ordered_indices(
-            self.substrate.node_labels, "system_indices", self.system_indices
+            self.substrate.unit_labels, "system_indices", self.system_indices
         )
         sensory_indices = _coerce_ordered_indices(
-            self.substrate.node_labels, "sensory_indices", self.sensory_indices
+            self.substrate.unit_labels, "sensory_indices", self.sensory_indices
         )
         object.__setattr__(self, "system_indices", system_indices)
         object.__setattr__(self, "sensory_indices", sensory_indices)
-        node_indices = set(self.substrate.node_indices)
+        unit_indices = set(self.substrate.unit_indices)
         system = set(self.system_indices)
         sensory = set(self.sensory_indices)
-        if not system <= node_indices:
+        if not system <= unit_indices:
             raise ValueError(f"system_indices {self.system_indices} not in substrate")
-        if not sensory <= node_indices:
+        if not sensory <= unit_indices:
             raise ValueError(f"sensory_indices {self.sensory_indices} not in substrate")
         if not system or not sensory:
             raise ValueError("system_indices and sensory_indices must be non-empty")
@@ -143,11 +143,11 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
     @property
     def environment_indices(self) -> tuple[int, ...]:
         system = set(self.system_indices)
-        return tuple(i for i in self.substrate.node_indices if i not in system)
+        return tuple(i for i in self.substrate.unit_indices if i not in system)
 
     @property
-    def node_labels(self):
-        return self.substrate.node_labels
+    def unit_labels(self):
+        return self.substrate.unit_labels
 
     @staticmethod
     def _validate_tau(tau: Any, tau_clamp: Any) -> tuple[int, int]:
@@ -393,7 +393,7 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
         sensory_set = set(self.sensory_indices)
         sizes = self.substrate.factored_tpm.alphabet_sizes
         rows = []
-        for idx in self.substrate.node_indices:
+        for idx in self.substrate.unit_indices:
             role = (
                 "system"
                 if idx in system_set
@@ -401,16 +401,16 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
             )
             rows.append(
                 {
-                    "node": int(idx),
-                    "label": str(self.node_labels[idx]),
+                    "unit": int(idx),
+                    "label": str(self.unit_labels[idx]),
                     "role": role,
                     "alphabet_size": int(sizes[idx]),
                 }
             )
-        return records_to_frame(rows, columns=["node", "label", "role", "alphabet_size"])
+        return records_to_frame(rows, columns=["unit", "label", "role", "alphabet_size"])
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
-        labels = self.node_labels
+        labels = self.unit_labels
         sys_str = ", ".join(map(str, labels.indices2labels(self.system_indices)))
         sens_str = ", ".join(map(str, labels.indices2labels(self.sensory_indices)))
         rows = (

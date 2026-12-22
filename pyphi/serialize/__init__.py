@@ -21,6 +21,7 @@ import msgspec
 
 from pyphi._files import write_atomic
 
+from . import _compat
 from . import convert
 from . import schema
 
@@ -34,12 +35,18 @@ its on-probability slice alone. Version 3 adds explicit nonfinite numbers
 and shared references for repeated analyses, repertoires and ties."""
 
 
-class _Document(msgspec.Struct, frozen=True):
+class _Document(msgspec.Struct, frozen=True, omit_defaults=True):
     format_version: int
     payload: schema.Value
-    # The document's node-labels frame: claimed once by the first labeled
+    # The document's unit-labels frame: claimed once by the first labeled
     # payload object, inherited on decode by every object that carries none.
-    node_labels: schema.NodeLabelsSchema | None = None
+    unit_labels: (
+        schema.UnitLabelsSchema | schema.NodeLabelsSchema | None | msgspec.UnsetType
+    ) = msgspec.UNSET
+    # Legacy field name written before the Node→Unit rename; read on decode.
+    node_labels: (
+        schema.UnitLabelsSchema | schema.NodeLabelsSchema | None | msgspec.UnsetType
+    ) = msgspec.UNSET
 
 
 def _codec(fmt: str):
@@ -120,11 +127,11 @@ def _unreadable(data: bytes, fmt: str, error: Exception) -> str:
 
 def dumps(obj: Any, *, format: str = "json") -> bytes:
     payload, frame = convert.encode_document(obj, format=format)
-    doc = _Document(format_version=FORMAT_VERSION, payload=payload, node_labels=frame)
+    doc = _Document(format_version=FORMAT_VERSION, payload=payload, unit_labels=frame)
     return _codec(format).encode(doc)
 
 
-def loads(data: bytes, *, format: str = "json", node_labels: Any = None) -> Any:
+def loads(data: bytes, *, format: str = "json", unit_labels: Any = None) -> Any:
     """Deserialize a document produced by :func:`dumps`.
 
     Parameters
@@ -133,7 +140,7 @@ def loads(data: bytes, *, format: str = "json", node_labels: Any = None) -> Any:
         The serialized document.
     format : {"json", "msgpack"}, optional
         Wire format. Defaults to ``"json"``.
-    node_labels : NodeLabels, optional
+    unit_labels : UnitLabels, optional
         Replacement label frame. If given, it is used in place of the
         document's stored frame; objects carrying their own per-object
         labels keep them.
@@ -160,10 +167,11 @@ def loads(data: bytes, *, format: str = "json", node_labels: Any = None) -> Any:
             f"PyPhi reads format_version {readable}; {reason}"
         )
     try:
+        frame = _compat.renamed(doc, "unit_labels", "node_labels", default=None)
         return convert.decode_document(
             doc.payload,
-            doc.node_labels,
-            node_labels=node_labels,
+            frame,
+            unit_labels=unit_labels,
             format=format,
             format_version=doc.format_version,
         )

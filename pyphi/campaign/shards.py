@@ -67,7 +67,7 @@ __all__ = [
 def enumerate_partition_stride(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
-    node_labels: Any,
+    unit_labels: Any,
     i: int,
     k: int,
 ) -> tuple[list[Any], list[int]]:
@@ -77,7 +77,7 @@ def enumerate_partition_stride(
     stride is materialized; the full enumeration is consumed lazily.
     """
     parts = list(
-        islice(mechanism_partitions(mechanism, purview, node_labels), i, None, k)
+        islice(mechanism_partitions(mechanism, purview, unit_labels), i, None, k)
     )
     return parts, [i + j * k for j in range(len(parts))]
 
@@ -102,7 +102,7 @@ def enumerate_system_partition_stride(
 
     generator = system_partitions(
         system.partition_indices,
-        node_labels=system.node_labels,
+        unit_labels=system.unit_labels,
         partition_scheme=scheme,
         filter_func=filter_func,
     )
@@ -194,7 +194,7 @@ def plan_ces_shards(
 
     if workloads is None:
         workloads = mechanism_workloads(
-            system.substrate, subset=system.node_indices, scope=scope, limit=limit
+            system.substrate, subset=system.unit_indices, scope=scope, limit=limit
         )
     fast_mech = config_uses_fast_mechanism_kernel()
     alphabet = system.substrate.factored_tpm.alphabet_sizes
@@ -295,13 +295,13 @@ def plan_sia_shards(
     """
     from pyphi.formalism.base import FORMALISM_REGISTRY
 
-    est = estimate_analysis(system.substrate, subset=system.node_indices, compute="sia")
+    est = estimate_analysis(system.substrate, subset=system.unit_indices, compute="sia")
     alphabet = system.substrate.factored_tpm.alphabet_sizes
     if est.system_solver == "upper_bound_factored":
         # Factored solver never allocates a full joint repertoire array.
         est_cells = est.specified_state_evaluations or 0
     else:
-        est_cells = math.prod(int(alphabet[u]) for u in system.node_indices)
+        est_cells = math.prod(int(alphabet[u]) for u in system.unit_indices)
     memory = _memory_class(est_cells, memory_floor_bytes)
 
     formalism = FORMALISM_REGISTRY[config.formalism.iit.version]

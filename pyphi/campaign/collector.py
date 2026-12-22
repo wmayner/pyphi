@@ -136,7 +136,7 @@ def _intrinsic_specification(system: Any) -> Any:
     from pyphi.formalism.iit4 import system_intrinsic_specification
     from pyphi.measures.distribution import resolve_mechanism_measure
 
-    n = len(system.node_indices)
+    n = len(system.unit_indices)
     if n > _RESOLUTION_STATE_WARN_UNITS:
         warnings.warn(
             f"no resolution_state was given, so collect will compute "
@@ -173,8 +173,8 @@ def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any)
     return CauseEffectStructure(
         sia=NullSystemIrreducibilityAnalysis(
             system_state=resolution_state,
-            node_indices=system.node_indices,
-            node_labels=system.node_labels,
+            unit_indices=system.unit_indices,
+            unit_labels=system.unit_labels,
         ),
         distinctions=resolved,
         relations=compute_relations(resolved),
@@ -193,7 +193,7 @@ def _build_scope_report(
     from pyphi.models.ces import CauseEffectStructure
     from pyphi.relations import NullRelations
 
-    n = len(system.node_indices)
+    n = len(system.unit_indices)
     is_ces = isinstance(result, CauseEffectStructure)
     resolved = result.distinctions if is_ces else result
     if is_ces and not isinstance(result.relations, NullRelations):
@@ -638,7 +638,7 @@ def _collect_ces(
                     f"manifest config digest mismatch for cell {cell_index}"
                 )
             system = System.from_indices(substrate, tuple(state), subset=tuple(subset))
-            scope = resolve_scope(user_scope, system.node_labels)
+            scope = resolve_scope(user_scope, system.unit_labels)
             structure, report, cell_wall_s = _merge_cell(
                 directory,
                 manifest,

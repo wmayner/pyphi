@@ -58,7 +58,7 @@ def _padded(
         return None
     seen: set[int] = set()
     shared: set[int] = set()
-    inputs = [system._index2node[u].inputs for u in targets]
+    inputs = [system._index2unit[u].inputs for u in targets]
     for parents in inputs:
         shared.update(seen.intersection(parents))
         seen.update(parents)
@@ -135,7 +135,7 @@ def _aligned_binary(
         return None
     inputs = {
         u: sum(
-            1 << i for i, m in enumerate(mechanism) if m in system._index2node[u].inputs
+            1 << i for i, m in enumerate(mechanism) if m in system._index2unit[u].inputs
         )
         for u in targets
     }
@@ -198,7 +198,7 @@ def by_purview(
     targets = tuple(sorted({u for p in purviews for u in p}))
     condition = FrozenMap((m, system.state[m]) for m in mechanism)
     conditioned = {
-        u: ra._single_node_effect_repertoire(system, condition, u, Direction.EFFECT)
+        u: ra._single_unit_effect_repertoire(system, condition, u, Direction.EFFECT)
         for u in targets
     }
     padded = _padded(system, mechanism, targets, purviews)

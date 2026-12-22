@@ -205,11 +205,11 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
         )
 
     def _relatum_labels(self, distinction):
-        node_labels = getattr(distinction, "node_labels", None)
+        unit_labels = getattr(distinction, "unit_labels", None)
         mechanism = distinction.mechanism
-        if node_labels is None:
+        if unit_labels is None:
             return tuple(mechanism)
-        return tuple(node_labels.coerce_to_labels(mechanism))
+        return tuple(unit_labels.coerce_to_labels(mechanism))
 
     def _pandas_record(self):
         # Structured data for analysis: each relatum is a plain label tuple,

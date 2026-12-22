@@ -48,8 +48,8 @@ from .base import FORMALISM_REGISTRY
 if TYPE_CHECKING:
     from pyphi.system import System
     from pyphi.types import Mechanism
-    from pyphi.types import NodeIndices
     from pyphi.types import Purview
+    from pyphi.types import UnitIndices
 
 
 def _never_shortcircuit(_result: Any) -> bool:
@@ -72,7 +72,7 @@ def _check_state(cs: System, purview: Purview, state: Any) -> None:
             f"state must be a StateSpecification, got {type(state).__name__}"
         )
     sizes = cs.substrate.factored_tpm.alphabet_sizes
-    _validate.node_states(state.state, sizes, purview)
+    _validate.unit_states(state.state, sizes, purview)
 
 
 def evaluate_partition(
@@ -147,7 +147,7 @@ def _find_mip_single_state(
     # partitions are consumed lazily and their construction stops with it. A
     # caller-supplied set is a concrete collection and is taken as given.
     if partitions is None:
-        partitions = mechanism_partitions(mechanism, purview, cs.node_labels)
+        partitions = mechanism_partitions(mechanism, purview, cs.unit_labels)
         n_partitions = None
     else:
         partitions = tuple(partitions)
@@ -188,7 +188,7 @@ def _find_mip_single_state(
                 purview,
                 phi=0,
                 specified_state=specified_state,
-                node_labels=cs.node_labels,
+                unit_labels=cs.unit_labels,
                 mechanism_state=_utils.state_of(mechanism, cs.state),
             ),
         )
@@ -212,12 +212,12 @@ def _find_mip_single_state(
     return winner
 
 
-def _sorted_units(nodes: Any) -> NodeIndices:
+def _sorted_units(nodes: Any) -> UnitIndices:
     """Fallback for query providers without substrate label handling."""
     return tuple(sorted(nodes))
 
 
-def _units(cs: Any, nodes: Any, seen: _Seen | None = None) -> NodeIndices:
+def _units(cs: Any, nodes: Any, seen: _Seen | None = None) -> UnitIndices:
     """``nodes`` as sorted node indices of ``cs``, given in any order and,
     for a System, as indices or labels."""
     if seen is not None:
@@ -254,7 +254,7 @@ def _null_mice_reason(
     """
     if not mechanism:
         return NullResultReason.NO_PURVIEWS
-    if purviews is not None and not _utils.explicit_subsets(cs.node_indices, purviews):
+    if purviews is not None and not _utils.explicit_subsets(cs.unit_indices, purviews):
         return NullResultReason.NO_PURVIEWS
     return NullResultReason.CONNECTIVITY_REDUCIBLE
 
@@ -309,7 +309,7 @@ def find_mip(
             mechanism,
             purview,
             specified_state=state,
-            node_labels=cs.node_labels,
+            unit_labels=cs.unit_labels,
             mechanism_state=_utils.state_of(mechanism, cs.state),
         )
 
@@ -459,7 +459,7 @@ def find_mice(
             mechanism,
             (),
             reasons=(null_reason,),
-            node_labels=cs.node_labels,
+            unit_labels=cs.unit_labels,
             mechanism_state=_utils.state_of(mechanism, cs.state),
         )
     )
@@ -638,7 +638,7 @@ def distinction(
                 mechanism,
                 (),
                 reasons=(NullResultReason.OTHER_DIRECTION_REDUCIBLE,),
-                node_labels=cs.node_labels,
+                unit_labels=cs.unit_labels,
                 mechanism_state=_utils.state_of(mechanism, cs.state),
             )
         )
@@ -652,7 +652,7 @@ def distinction(
                 mechanism,
                 (),
                 reasons=(NullResultReason.OTHER_DIRECTION_REDUCIBLE,),
-                node_labels=cs.node_labels,
+                unit_labels=cs.unit_labels,
                 mechanism_state=_utils.state_of(mechanism, cs.state),
             )
         )
@@ -761,7 +761,7 @@ def evaluate_mechanism_partition_stride(
             mechanism,
             purview,
             specified_state=state,
-            node_labels=cs.node_labels,
+            unit_labels=cs.unit_labels,
             mechanism_state=_utils.state_of(mechanism, cs.state),
             **kw,
         )

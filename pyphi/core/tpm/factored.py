@@ -315,13 +315,13 @@ def _resolve_backend(requested: str | None) -> Literal["ndarray", "xarray"]:
 def _validate_structure(
     n: int,
     state_space: tuple[tuple[Any, ...], ...],
-    node_labels: tuple[str, ...] | None,
+    unit_labels: tuple[str, ...] | None,
 ) -> None:
     """Validate the unit count, state labels and node labels of a new TPM."""
     sizes = tuple(len(labels) for labels in state_space)
     if len(state_space) != n:
         raise exceptions.InvalidTPM(
-            f"state_space has {len(state_space)} entries; n_nodes={n}"
+            f"state_space has {len(state_space)} entries; n_units={n}"
         )
     for i, labels in enumerate(state_space):
         if len(set(labels)) != len(labels):
@@ -330,9 +330,9 @@ def _validate_structure(
             )
     if any(size < 2 for size in sizes):
         raise exceptions.InvalidTPM(f"alphabet_sizes must all be >= 2; got {sizes}")
-    if node_labels is not None and len(node_labels) != n:
+    if unit_labels is not None and len(unit_labels) != n:
         raise exceptions.InvalidTPM(
-            f"node_labels has {len(node_labels)} entries; n_nodes={n}"
+            f"unit_labels has {len(unit_labels)} entries; n_units={n}"
         )
 
 
@@ -416,7 +416,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
     backend : {"ndarray", "xarray"}, optional
         Accepted for compatibility and recorded on the instance. Factors are
         stored as NumPy arrays whichever name is given.
-    node_labels : Sequence[str], optional
+    unit_labels : Sequence[str], optional
         Per-unit display labels. They do not affect equality or hashing.
 
     Raises
@@ -442,9 +442,9 @@ class FactoredTPM(Displayable, ToPandasMixin):
         "_flat",
         "_hash",
         "_lookup",
-        "_node_labels",
         "_parents",
         "_state_space",
+        "_unit_labels",
         "_views",
     )
 
@@ -455,7 +455,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
     _flat: NDArray[np.float64]
     _hash: int | None
     _lookup: tuple[Any, ...] | None
-    _node_labels: tuple[str, ...] | None
+    _unit_labels: tuple[str, ...] | None
     _parents: tuple[tuple[int, ...], ...]
     _state_space: tuple[tuple[Any, ...], ...]
     _views: list[NDArray[np.float64] | None]
@@ -465,11 +465,11 @@ class FactoredTPM(Displayable, ToPandasMixin):
         factors: Sequence[ArrayLike],
         state_space: StateSpace = None,
         backend: Literal["ndarray", "xarray"] | None = None,
-        node_labels: Sequence[str] | None = None,
+        unit_labels: Sequence[str] | None = None,
     ) -> None:
         arrays = tuple(np.asarray(f, dtype=np.float64) for f in factors)
         spaces = _normalize_state_space(state_space, arrays)
-        labels = tuple(node_labels) if node_labels is not None else None
+        labels = tuple(unit_labels) if unit_labels is not None else None
         backend_name = _resolve_backend(backend)
         n = len(arrays)
         _validate_structure(n, spaces, labels)
@@ -508,7 +508,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         parents: tuple[tuple[int, ...], ...],
         state_space: tuple[tuple[Any, ...], ...],
         backend_name: Literal["ndarray", "xarray"],
-        node_labels: tuple[str, ...] | None,
+        unit_labels: tuple[str, ...] | None,
     ) -> None:
         """Store validated tables over ascending ``parents``."""
         self._flat, self._compact = _freeze(tables)
@@ -518,7 +518,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         self._backend_name = backend_name
         # Optional per-unit display labels (node names); do not affect equality
         # or hashing — purely for rendering. None falls back to integer indices.
-        self._node_labels = node_labels
+        self._unit_labels = unit_labels
         self._views = [None] * len(tables)
         self._lookup = None
         self._hash = None
@@ -529,7 +529,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         tables: Sequence[NDArray[np.float64]],
         parents: Sequence[tuple[int, ...]],
         state_space: tuple[tuple[Any, ...], ...] | None = None,
-        node_labels: tuple[str, ...] | None = None,
+        unit_labels: tuple[str, ...] | None = None,
         *,
         keep_labels: bool = True,
     ) -> FactoredTPM:
@@ -546,7 +546,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
             tuple(parents),
             self._state_space if state_space is None else state_space,
             self._backend_name,
-            self._node_labels if keep_labels else node_labels,
+            self._unit_labels if keep_labels else unit_labels,
         )
         return out
 
@@ -556,7 +556,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         factors: Sequence[ArrayLike],
         parents: Sequence[Sequence[int]],
         state_space: StateSpace = None,
-        node_labels: Sequence[str] | None = None,
+        unit_labels: Sequence[str] | None = None,
     ) -> FactoredTPM:
         """Build a TPM from each unit's table over its parents.
 
@@ -577,7 +577,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
             may be listed as a parent without the table varying along it.
         state_space : optional
             As for the class constructor.
-        node_labels : Sequence[str], optional
+        unit_labels : Sequence[str], optional
             Per-unit display labels.
 
         Returns
@@ -602,7 +602,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         >>> tpm = FactoredTPM.from_factors(
         ...     [copy] * 100, [((i - 1) % 100,) for i in range(100)]
         ... )
-        >>> tpm.n_nodes, tpm.parents(0), tpm.compact_factor(0).shape
+        >>> tpm.n_units, tpm.parents(0), tpm.compact_factor(0).shape
         (100, (99,), (2, 2))
         >>> state = (1,) + (0,) * 99
         >>> tpm.row(state)[:3, 1].tolist()
@@ -623,7 +623,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
                     f"{parent_lists[i]}, then the unit's own next state"
                 )
         spaces = _normalize_state_space(state_space, arrays)
-        labels = tuple(node_labels) if node_labels is not None else None
+        labels = tuple(unit_labels) if unit_labels is not None else None
         _validate_structure(n, spaces, labels)
         sizes = tuple(len(space) for space in spaces)
         tol = probability_tolerance()
@@ -656,13 +656,13 @@ class FactoredTPM(Displayable, ToPandasMixin):
         return out
 
     @classmethod
-    def from_state_by_node(
+    def from_state_by_unit(
         cls,
         tpm: ArrayLike,
         parents: Sequence[Sequence[int]] | None = None,
-        node_labels: Sequence[str] | None = None,
+        unit_labels: Sequence[str] | None = None,
     ) -> FactoredTPM:
-        """Build a binary TPM from a state-by-node array.
+        """Build a binary TPM from a state-by-unit array.
 
         Parameters
         ----------
@@ -676,7 +676,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
             For each unit, the units it depends on. Each unit's table is then
             stored over those parents only. When ``None``, every unit is
             stored as depending on every unit.
-        node_labels : Sequence[str], optional
+        unit_labels : Sequence[str], optional
             Per-unit display labels.
 
         Returns
@@ -696,7 +696,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         Examples
         --------
         >>> import numpy as np
-        >>> tpm = FactoredTPM.from_state_by_node(
+        >>> tpm = FactoredTPM.from_state_by_unit(
         ...     [[0, 0], [0, 1], [1, 0], [1, 1]], parents=[(1,), (0,)]
         ... )
         >>> tpm.parents(0), tpm.compact_factor(0).shape
@@ -714,14 +714,14 @@ class FactoredTPM(Displayable, ToPandasMixin):
             n = array.ndim - 1
         else:
             raise ValueError(
-                f"a state-by-node TPM has shape (2**n, n) or (2,)*n + (n,); "
+                f"a state-by-unit TPM has shape (2**n, n) or (2,)*n + (n,); "
                 f"got shape {array.shape}"
             )
         if parents is None:
             out = cls.from_joint(array)
-            if node_labels is not None:
-                _validate_structure(n, out._state_space, tuple(node_labels))
-                out._node_labels = tuple(node_labels)
+            if unit_labels is not None:
+                _validate_structure(n, out._state_space, tuple(unit_labels))
+                out._unit_labels = tuple(unit_labels)
             return out
         parent_lists = [tuple(int(p) for p in unit_parents) for unit_parents in parents]
         if len(parent_lists) != n:
@@ -755,7 +755,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
                 )
             tables.append(np.stack([1.0 - p_on, p_on], axis=-1))
             ascending.append(tuple(sorted(unit_parents)))
-        return cls.from_factors(tables, ascending, node_labels=node_labels)
+        return cls.from_factors(tables, ascending, unit_labels=unit_labels)
 
     @property
     def state_space(self) -> tuple[tuple[Any, ...], ...]:
@@ -763,9 +763,9 @@ class FactoredTPM(Displayable, ToPandasMixin):
         return self._state_space
 
     @property
-    def node_labels(self) -> tuple[str, ...] | None:
+    def unit_labels(self) -> tuple[str, ...] | None:
         """Per-unit display labels (node names), or ``None`` for integer indices."""
-        return self._node_labels
+        return self._unit_labels
 
     @property
     def alphabet_sizes(self) -> tuple[int, ...]:
@@ -774,10 +774,10 @@ class FactoredTPM(Displayable, ToPandasMixin):
 
     @property
     def shape(self) -> tuple[int, ...]:
-        return (*self._alphabet_sizes, self.n_nodes)
+        return (*self._alphabet_sizes, self.n_units)
 
     @property
-    def n_nodes(self) -> int:
+    def n_units(self) -> int:
         return len(self._compact)
 
     def __len__(self) -> int:
@@ -814,7 +814,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
 
     def _full_shape(self, i: int) -> tuple[int, ...]:
         """The shape of unit ``i``'s factor in the full-rank layout."""
-        n = self.n_nodes
+        n = self.n_units
         if n + 1 > _MAX_NDIM:
             raise ValueError(
                 f"factor({i}) has one axis per unit and one more, {n + 1} for "
@@ -857,7 +857,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
     @property
     def factors(self) -> tuple[NDArray[np.float64], ...]:
         """Every unit's factor in the full-rank layout of :meth:`factor`."""
-        return tuple(self.factor(i) for i in range(self.n_nodes))
+        return tuple(self.factor(i) for i in range(self.n_units))
 
     def _factor_at(self, i: int, state: Sequence[int]) -> NDArray[np.float64]:
         """Factor ``i``'s distribution at a full input state.
@@ -880,7 +880,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         """
         lookup = self._lookup
         if lookup is None:
-            n = self.n_nodes
+            n = self.n_units
             sizes = np.array(self._alphabet_sizes, dtype=np.intp)
             degree = max((len(parents) for parents in self._parents), default=0)
             parent_index = np.zeros((n, degree), dtype=np.intp)
@@ -939,10 +939,10 @@ class FactoredTPM(Displayable, ToPandasMixin):
         Returns
         -------
         numpy.ndarray
-            A new array of shape ``(n_nodes, max(alphabet_sizes))``. Entry
+            A new array of shape ``(n_units, max(alphabet_sizes))``. Entry
             ``[i, v]`` is the probability that unit ``i`` is in state ``v``
             next; entries past a unit's own alphabet size are 0. For a binary
-            TPM, column 1 is the row of the state-by-node form. Equal to
+            TPM, column 1 is the row of the state-by-unit form. Equal to
             ``to_joint()[tuple(state)]``, without building the joint.
 
         Raises
@@ -1007,7 +1007,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
 
         Accepts either:
 
-        - Binary state-by-node form: shape ``(2,) * n + (n,)``, where the
+        - Binary state-by-unit form: shape ``(2,) * n + (n,)``, where the
           last dim's entry ``i`` is ``P(node_i = 1 | s_t)``. Factor ``i`` is
           built by stacking ``[1 - p_on, p_on]`` along an explicit
           alphabet dim.
@@ -1063,7 +1063,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
                 # Uniform form: need n from joint shape.
                 if ndim < 2 or joint_arr.shape[-1] != ndim - 1:
                     raise ValueError(
-                        f"Cannot infer n_nodes from joint shape "
+                        f"Cannot infer n_units from joint shape "
                         f"{joint_arr.shape} with flat state_space; expected legacy form "
                         f"(2,)*n + (n,) or use per-node state_space."
                     )
@@ -1086,7 +1086,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
 
         if joint_arr.shape[-1] != n:
             raise ValueError(
-                f"Legacy joint shape requires last dim == n_nodes={n}; "
+                f"Legacy joint shape requires last dim == n_units={n}; "
                 f"got shape {joint_arr.shape}."
             )
         if alphabet_sizes != (2,) * n:
@@ -1101,7 +1101,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
             row = sum(s << k for k, s in enumerate(state))
             raise exceptions.InvalidTPM(
                 f"unit {unit} at input state {tuple(state)} (row {row} in "
-                f"state-by-node form): P(unit {unit} = 1) = "
+                f"state-by-unit form): P(unit {unit} = 1) = "
                 f"{float(joint_arr[bad])}, which is not a probability in [0, 1]"
             )
         factors_list: list[NDArray[np.float64]] = []
@@ -1115,19 +1115,19 @@ class FactoredTPM(Displayable, ToPandasMixin):
         """Substrate-unit indices: one entry per output unit (the leading
         factor axes); the trailing alphabet axis is per-unit.
         """
-        return tuple(range(self.n_nodes))
+        return tuple(range(self.n_units))
 
     def _checked_unit(self, unit: Any) -> int:
         """A unit index or label resolved to an ``int`` in range."""
-        from ._node_ops import resolve_unit_index
+        from ._unit_ops import resolve_unit_index
 
-        return resolve_unit_index(unit, self.n_nodes, self._node_labels)
+        return resolve_unit_index(unit, self.n_units, self._unit_labels)
 
     def _checked_fixed(self, fixed: Any) -> dict[int, int]:
         """A conditioning map with its units and states checked to be in range."""
-        from ._node_ops import resolve_fixed_map
+        from ._unit_ops import resolve_fixed_map
 
-        return resolve_fixed_map(fixed, self._alphabet_sizes, self._node_labels)
+        return resolve_fixed_map(fixed, self._alphabet_sizes, self._unit_labels)
 
     def _conditioned(
         self, i: int, fixed: Mapping[int, int]
@@ -1159,10 +1159,10 @@ class FactoredTPM(Displayable, ToPandasMixin):
         IndexError
             If a unit or one of the states is out of range.
         ValueError
-            If a unit label is unknown or the TPM has no ``node_labels``.
+            If a unit label is unknown or the TPM has no ``unit_labels``.
         """
         checked = self._checked_fixed(fixed)
-        conditioned = [self._conditioned(i, checked) for i in range(self.n_nodes)]
+        conditioned = [self._conditioned(i, checked) for i in range(self.n_units)]
         return self._derive(
             [table for table, _ in conditioned],
             [unit_parents for _, unit_parents in conditioned],
@@ -1179,7 +1179,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         ``condition(fixed).factor(i)``.
         """
         table, unit_parents = self._conditioned(i, self._checked_fixed(fixed))
-        shape = [1] * self.n_nodes
+        shape = [1] * self.n_units
         for parent in unit_parents:
             shape[parent] = self._alphabet_sizes[parent]
         self._full_shape(i)  # raises when the full-rank layout does not exist
@@ -1208,7 +1208,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         IndexError
             If a unit is out of range.
         ValueError
-            If a unit label is unknown or the TPM has no ``node_labels``.
+            If a unit label is unknown or the TPM has no ``unit_labels``.
 
         Notes
         -----
@@ -1238,7 +1238,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         return self.to_joint()
 
     def __array__(self, dtype: Any = None, copy: bool | None = None) -> NDArray[Any]:
-        """The state-by-node array: one row per input state in little-endian
+        """The state-by-unit array: one row per input state in little-endian
         order, one column per unit, each entry the probability that the unit
         is in state 1 next.
 
@@ -1252,22 +1252,22 @@ class FactoredTPM(Displayable, ToPandasMixin):
         """
         if any(size != 2 for size in self._alphabet_sizes):
             raise TypeError(
-                "a TPM with multi-valued units has no state-by-node array; use "
+                "a TPM with multi-valued units has no state-by-unit array; use "
                 ".to_pandas() for a table of next-state probabilities or "
                 ".to_joint() for the joint array"
             )
-        _require_dense((*self._alphabet_sizes, self.n_nodes), "state-by-node array")
+        _require_dense((*self._alphabet_sizes, self.n_units), "state-by-unit array")
         on = [
             np.broadcast_to(self.factor(i)[..., 1], self._alphabet_sizes)
-            for i in range(self.n_nodes)
+            for i in range(self.n_units)
         ]
-        array = np.stack(on, axis=-1).reshape((-1, self.n_nodes), order="F")
+        array = np.stack(on, axis=-1).reshape((-1, self.n_units), order="F")
         return array.astype(dtype) if dtype is not None else array
 
     def to_joint(self) -> NDArray[np.float64]:
         """Materialize the joint conditional ``P(s_{t+1} | s_t)`` from the factors.
 
-        Output shape is ``alphabet_sizes + (n_nodes, max_alphabet)``: the
+        Output shape is ``alphabet_sizes + (n_units, max_alphabet)``: the
         per-row last dim holds factor ``i``'s distribution in slots
         ``[:alphabet_sizes[i]]``; trailing slots are zero when alphabets are
         heterogeneous. For uniform alphabets this collapses to
@@ -1284,7 +1284,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
             If the joint would not fit in the available memory, checked
             before anything is allocated.
         """
-        n = self.n_nodes
+        n = self.n_units
         a = self._alphabet_sizes
         max_alphabet = max(a)
         shape = (*a, n, max_alphabet)
@@ -1338,7 +1338,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         parents can have an edge into it, so the cost is the sum over units
         of in-degree times table size.
         """
-        n = self.n_nodes
+        n = self.n_units
         tol = max(10 ** (-config.numerics.precision), 1e-15)
         cm = np.zeros((n, n), dtype=int)
         for b in range(n):
@@ -1356,7 +1356,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         :meth:`from_factors` or size-1 axes, this preserves the declared
         sparsity without scanning factor entries.
         """
-        n = self.n_nodes
+        n = self.n_units
         cm = np.zeros((n, n), dtype=int)
         for b, unit_parents in enumerate(self._parents):
             for a in unit_parents:
@@ -1371,18 +1371,18 @@ class FactoredTPM(Displayable, ToPandasMixin):
         """
         return bool(np.all((self._flat == 0.0) | (self._flat == 1.0)))
 
-    def permute_nodes(self, permutation: Sequence[int]) -> FactoredTPM:
+    def permute_units(self, permutation: Sequence[int]) -> FactoredTPM:
         """Reorder the substrate units by a permutation.
 
         Unit ``permutation[k]`` takes position ``k`` in the result: the factor
         list is reordered, each factor's input axes follow the same
         permutation (so axis ``k`` of :meth:`factor` still indexes the unit
-        now at position ``k``), and ``state_space`` / ``node_labels`` follow.
+        now at position ``k``), and ``state_space`` / ``unit_labels`` follow.
 
         Parameters
         ----------
         permutation : Sequence[int]
-            A permutation of ``range(n_nodes)`` — one entry per unit.
+            A permutation of ``range(n_units)`` — one entry per unit.
 
         Returns
         -------
@@ -1392,10 +1392,10 @@ class FactoredTPM(Displayable, ToPandasMixin):
         Raises
         ------
         ValueError
-            If ``permutation`` is not a permutation of ``range(n_nodes)``.
+            If ``permutation`` is not a permutation of ``range(n_units)``.
         """
         perm = tuple(int(p) for p in permutation)
-        n = self.n_nodes
+        n = self.n_units
         if len(perm) != n:
             raise ValueError(f"permutation must have length {n}; got {len(perm)}")
         if sorted(perm) != list(range(n)):
@@ -1411,12 +1411,12 @@ class FactoredTPM(Displayable, ToPandasMixin):
             tables.append(self._compact[old].transpose((*order, len(order))))
             parents.append(tuple(moved[axis] for axis in order))
         state_space = tuple(self._state_space[p] for p in perm)
-        node_labels = (
-            tuple(self._node_labels[p] for p in perm)
-            if self._node_labels is not None
+        unit_labels = (
+            tuple(self._unit_labels[p] for p in perm)
+            if self._unit_labels is not None
             else None
         )
-        return self._derive(tables, parents, state_space, node_labels, keep_labels=False)
+        return self._derive(tables, parents, state_space, unit_labels, keep_labels=False)
 
     def subtpm(self, fixed_nodes: Sequence[int], state: Sequence[int]) -> FactoredTPM:
         """Return the TPM over the free units, conditioned on the fixed units.
@@ -1444,7 +1444,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
             If no unit is left free.
         """
         fixed = self._checked_fixed(dict(zip(fixed_nodes, state, strict=True)))
-        free = [i for i in range(self.n_nodes) if i not in fixed]
+        free = [i for i in range(self.n_units) if i not in fixed]
         if not free:
             raise ValueError("subtpm needs at least one free unit; every unit is fixed")
         position = {old: new for new, old in enumerate(free)}
@@ -1455,12 +1455,12 @@ class FactoredTPM(Displayable, ToPandasMixin):
             tables.append(table)
             parents.append(tuple(position[p] for p in unit_parents))
         state_space = tuple(self._state_space[i] for i in free)
-        node_labels = (
-            tuple(self._node_labels[i] for i in free)
-            if self._node_labels is not None
+        unit_labels = (
+            tuple(self._unit_labels[i] for i in free)
+            if self._unit_labels is not None
             else None
         )
-        return self._derive(tables, parents, state_space, node_labels, keep_labels=False)
+        return self._derive(tables, parents, state_space, unit_labels, keep_labels=False)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, FactoredTPM):
@@ -1540,7 +1540,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
 
     def unit_labels_for_display(self) -> list[str]:
         """Per-unit display labels: node names if set, else integer indices."""
-        return list(self._node_labels or (str(i) for i in range(self.n_nodes)))
+        return list(self._unit_labels or (str(i) for i in range(self.n_units)))
 
     def grid_section(self) -> Section:
         """The transition-probability grid as a labeled display :class:`Section`.
@@ -1549,12 +1549,12 @@ class FactoredTPM(Displayable, ToPandasMixin):
         one column per ``(unit, next-state)`` pair. Shared by this TPM's own card
         and the embedding :class:`~pyphi.substrate.Substrate` card.
         """
-        n = self.n_nodes
+        n = self.n_units
         a = self._alphabet_sizes
         unit_labels = self.unit_labels_for_display()
         shown_units = min(n, _display.MAX_GRID_COLUMNS)
         if all(size == 2 for size in a):
-            grid = _display.state_by_node_grid(
+            grid = _display.state_by_unit_grid(
                 unit_labels=unit_labels,
                 state_axis_sizes=a,
                 prob_on_for_state=lambda state: [
@@ -1578,7 +1578,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
 
         from pyphi import utils
 
-        n = self.n_nodes
+        n = self.n_units
         a = self._alphabet_sizes
         _require_dense((*a, n), "table of next-state probabilities")
         labels = list(self.unit_labels_for_display())
@@ -1607,14 +1607,14 @@ class FactoredTPM(Displayable, ToPandasMixin):
     def _describe(self, verbosity: int) -> Description:
         from pyphi.display.numbers import format_count
 
-        n = self.n_nodes
+        n = self.n_units
         a = self._alphabet_sizes
         if n <= _display.MAX_GRID_COLUMNS:
-            compact = f"FactoredTPM(n_nodes={n}, alphabet_sizes={a})"
+            compact = f"FactoredTPM(n_units={n}, alphabet_sizes={a})"
         elif a and all(size == a[0] for size in a):
-            compact = f"FactoredTPM(n_nodes={n}, alphabet={a[0]})"
+            compact = f"FactoredTPM(n_units={n}, alphabet={a[0]})"
         else:
-            compact = f"FactoredTPM(n_nodes={n}, alphabet_sizes=({a[0]}, …, {a[-1]}))"
+            compact = f"FactoredTPM(n_units={n}, alphabet_sizes=({a[0]}, …, {a[-1]}))"
         if verbosity == LOW:  # skip building the grid for the one-liner form
             return Description(title="FactoredTPM", compact=compact)
         total_str = format_count(math.prod(a))
@@ -1643,7 +1643,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
             state, would not fit in the available memory.
         """
         xr = _display.require_xarray()
-        n = self.n_nodes
+        n = self.n_units
         state_space = self.state_space
         _require_dense((*self._alphabet_sizes, n, max(self._alphabet_sizes)), "dataset")
         in_dims = tuple(f"u{j}" for j in range(n))
@@ -1671,7 +1671,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
                 self._parents,
                 self._state_space,
                 self._backend_name,
-                self._node_labels,
+                self._unit_labels,
             ),
         )
 
@@ -1681,11 +1681,11 @@ def _factored_tpm_from_compact(
     parents: tuple,
     state_space: tuple,
     backend: str,
-    node_labels: tuple | None = None,
+    unit_labels: tuple | None = None,
 ) -> FactoredTPM:
     """Rebuild a pickled :class:`FactoredTPM` from its tables over parents."""
     out = FactoredTPM.from_factors(
-        tables, parents, state_space=state_space, node_labels=node_labels
+        tables, parents, state_space=state_space, unit_labels=unit_labels
     )
     out._backend_name = _resolve_backend(backend)
     return out
@@ -1695,12 +1695,12 @@ def _factored_tpm_from_pickle(
     factors: tuple,
     state_space: tuple,
     backend: Literal["ndarray", "xarray"],
-    node_labels: tuple | None = None,
+    unit_labels: tuple | None = None,
 ) -> FactoredTPM:
     """Rebuild a :class:`FactoredTPM` pickled in the full-rank layout."""
     return FactoredTPM(
         factors=factors,
         state_space=state_space,
         backend=backend,
-        node_labels=node_labels,
+        unit_labels=unit_labels,
     )

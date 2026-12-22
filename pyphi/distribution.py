@@ -9,9 +9,9 @@ from collections.abc import Iterable
 import numpy as np
 
 from .cache import cache
-from .types import NodeIndices
 from .types import Purview
 from .types import Repertoire
+from .types import UnitIndices
 from .utils import np_immutable
 
 
@@ -119,7 +119,7 @@ def purview_size(repertoire: Repertoire | None) -> int:
 
 
 def repertoire_shape(
-    all_node_indices: NodeIndices | Iterable[int],
+    all_node_indices: UnitIndices | Iterable[int],
     purview: Purview | Iterable[int],
     alphabet_sizes: tuple[int, ...] | None = None,
 ) -> list[int]:
@@ -223,7 +223,7 @@ def unflatten(
 
 @cache()
 def max_entropy_distribution(
-    all_node_indices: NodeIndices,
+    all_node_indices: UnitIndices,
     purview: Purview,
     alphabet_sizes: tuple[int, ...] | None = None,
 ) -> Repertoire:

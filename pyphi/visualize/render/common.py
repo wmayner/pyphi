@@ -85,12 +85,12 @@ def normalize_show(show: Any, elements: tuple[str, ...]) -> tuple[str, ...]:
     return names
 
 
-def unit_labels_str(node_labels: Any, indices: tuple[int, ...]) -> str:
+def unit_labels_str(unit_labels: Any, indices: tuple[int, ...]) -> str:
     """Format unit indices using the configured label separator (``∅`` if empty)."""
     if not indices:
         return EMPTY_SET
     separator = config.infrastructure.label_separator
-    return separator.join(map(str, node_labels.indices2labels(indices))) or EMPTY_SET
+    return separator.join(map(str, unit_labels.indices2labels(indices))) or EMPTY_SET
 
 
 def purview_labels(projection: Any, node: Any) -> tuple[str, str]:
@@ -106,8 +106,8 @@ def purview_labels(projection: Any, node: Any) -> tuple[str, str]:
             projection.endpoints[2 * node.id + 1].label,
         )
     return (
-        unit_labels_str(projection.node_labels, node.cause_purview),
-        unit_labels_str(projection.node_labels, node.effect_purview),
+        unit_labels_str(projection.unit_labels, node.cause_purview),
+        unit_labels_str(projection.unit_labels, node.effect_purview),
     )
 
 
@@ -122,7 +122,7 @@ def distinction_hover_text(
     header = (
         f"<b>{node.label}</b> ({role})" if role is not None else f"<b>{node.label}</b>"
     )
-    mech = unit_labels_str(projection.node_labels, node.mechanism)
+    mech = unit_labels_str(projection.unit_labels, node.mechanism)
     return (
         f"{header}<br>mechanism {mech} = {node.mechanism_state}"
         f"<br>cause {cause} · effect {effect}"

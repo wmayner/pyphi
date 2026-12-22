@@ -230,7 +230,7 @@ TPM_PLOT_MAX_STATES = 4096
 
 
 def _tpm_rows(substrate: Any) -> dict[str, Any]:
-    """The substrate's TPM in state-by-node form, as JSON-ready rows.
+    """The substrate's TPM in state-by-unit form, as JSON-ready rows.
 
     One row per current state, in little-endian order (the first unit varies
     fastest). For binary units each row carries ``p_on``, the probability
@@ -274,8 +274,8 @@ def _tpm_rows(substrate: Any) -> dict[str, Any]:
             row["p_next"] = [[round(float(x), 6) for x in d] for d in dists]
         rows.append(row)
     return {
-        "form": "state-by-node",
-        "units": list(map(str, substrate.node_labels)),
+        "form": "state-by-unit",
+        "units": list(map(str, substrate.unit_labels)),
         "alphabet_sizes": list(sizes),
         "rows": rows,
         "note": (
@@ -292,8 +292,8 @@ def _tpm_rows(substrate: Any) -> dict[str, Any]:
 
 def _substrate_summary(substrate: Any) -> dict[str, Any]:
     return {
-        "num_nodes": substrate.size,
-        "node_labels": list(map(str, substrate.node_labels)),
+        "num_units": substrate.size,
+        "unit_labels": list(map(str, substrate.unit_labels)),
         "num_states": int(np.prod(substrate.tpm.shape[:-1]))
         if hasattr(substrate, "tpm")
         else None,
@@ -569,8 +569,8 @@ def _example_state(name: str, substrate: Any) -> dict[str, Any]:
             ),
         }
     out: dict[str, Any] = {"state": [int(value) for value in system.state]}
-    if tuple(system.node_indices) != tuple(range(substrate.size)):
-        out["subset"] = [str(substrate.node_labels[i]) for i in system.node_indices]
+    if tuple(system.unit_indices) != tuple(range(substrate.size)):
+        out["subset"] = [str(substrate.unit_labels[i]) for i in system.unit_indices]
     out["state_note"] = f"The state of pyphi.examples.{name}_system(), in node order" + (
         "; 'subset' is its candidate system. Pass both to analyze."
         if "subset" in out
@@ -623,7 +623,7 @@ def load_example(name: str) -> dict[str, Any]:
 def build_substrate(
     tpm: list,
     cm: list | None = None,
-    node_labels: list[str] | None = None,
+    unit_labels: list[str] | None = None,
     alphabet: list[int] | None = None,
 ) -> dict[str, Any]:
     """Build a substrate from a transition probability matrix and return a handle.
@@ -632,7 +632,7 @@ def build_substrate(
     ----------
     tpm : list
         The transition probability matrix, as nested lists. For binary units,
-        state-by-node form (one row per system state, one column per node,
+        state-by-unit form (one row per system state, one column per node,
         giving each node's probability of turning on) is the usual input.
         States are ordered little-endian: the FIRST node is the
         least-significant bit, so state (0, 0, 1) is row index 4 in a 3-node
@@ -648,8 +648,8 @@ def build_substrate(
         connection the TPM implies is an error: PyPhi checks the matrix
         against the TPM and raises, naming the missing connections. Omit it
         when unsure rather than guessing.
-    node_labels : list of str, optional
-        Labels for the nodes; defaults to n0, n1, n2, ….
+    unit_labels : list of str, optional
+        Labels for the units; defaults to u0, u1, u2, ….
     alphabet : list of int, optional
         The number of states per node, for multi-valued (k-ary) units, with
         ``tpm`` in the joint form above. Defaults to binary. Note that more
@@ -666,10 +666,10 @@ def build_substrate(
     if cm is not None:
         _rectangular(cm, "connectivity matrix")
         kwargs["cm"] = np.asarray(cm)
-    if node_labels is not None:
-        kwargs["node_labels"] = node_labels
+    if unit_labels is not None:
+        kwargs["unit_labels"] = unit_labels
     array = _rectangular(tpm, "TPM")
-    key = _substrate_key(array, kwargs.get("cm"), node_labels, alphabet)
+    key = _substrate_key(array, kwargs.get("cm"), unit_labels, alphabet)
     handle = _substrates.find(key)
     if handle is not None:
         return {
@@ -687,7 +687,7 @@ def build_substrate(
             )
         kwargs["state_space"] = tuple(tuple(range(k)) for k in alphabet)
     substrate = pyphi.Substrate(array, **kwargs)
-    labels = ", ".join(map(str, substrate.node_labels))
+    labels = ", ".join(map(str, substrate.unit_labels))
     origin = (
         "build_substrate, passing the same arguments again "
         f"({substrate.size} units: {labels})"
@@ -720,7 +720,7 @@ def _rectangular(values: Any, what: str) -> np.ndarray:
 def _substrate_key(
     tpm: np.ndarray,
     cm: np.ndarray | None,
-    node_labels: list[str] | None,
+    unit_labels: list[str] | None,
     alphabet: list[int] | None,
 ) -> tuple[Any, ...]:
     """What identifies the arguments of a ``build_substrate`` call: a digest
@@ -735,7 +735,7 @@ def _substrate_key(
     return (
         "built",
         digest.hexdigest(),
-        None if node_labels is None else tuple(map(str, node_labels)),
+        None if unit_labels is None else tuple(map(str, unit_labels)),
         None if alphabet is None else tuple(int(k) for k in alphabet),
     )
 
@@ -753,12 +753,12 @@ def describe_substrate(handle: str) -> dict[str, Any]:
     -------
     dict
         The substrate's nodes, labels, connectivity, state count, its TPM
-        as state-by-node rows (omitted above ``TPM_MAX_STATES`` states), the
+        as state-by-unit rows (omitted above ``TPM_MAX_STATES`` states), the
         installed PyPhi version, and a reminder of the little-endian
         state-index convention.
     """
     substrate = _get_substrate(handle)
-    labels = list(map(str, substrate.node_labels))
+    labels = list(map(str, substrate.unit_labels))
     example = (1,) + (0,) * (len(labels) - 1)
     binary = all(int(k) == 2 for k in substrate.factored_tpm.alphabet_sizes)
     reading = ", ".join(
@@ -809,10 +809,10 @@ def _subset_indices(substrate: Any, subset: list[UnitIndex | str] | None) -> Any
             "subset must name at least one unit; leave it out to analyze the "
             "whole substrate"
         )
-    return tuple(substrate.node_labels.coerce_to_indices(subset))
+    return tuple(substrate.unit_labels.coerce_to_indices(subset))
 
 
-def _refuse_if_large(estimate: Any, compute: str, n_nodes: int) -> None:
+def _refuse_if_large(estimate: Any, compute: str, n_units: int) -> None:
     """Raise when an analysis's estimated workload exceeds a soft limit.
 
     Every axis the analysis actually walks is checked against its own limit.
@@ -919,7 +919,7 @@ def _refuse_if_large(estimate: Any, compute: str, n_nodes: int) -> None:
         # Already the cheapest analysis the tool offers.
         cheaper = ""
     raise ValueError(
-        f"A '{compute}' analysis of this {n_nodes}-node substrate is "
+        f"A '{compute}' analysis of this {n_units}-node substrate is "
         f"estimated to require {estimated}; it may run for a very long time "
         "and outlive the tool call. Pass confirm_large=true to proceed "
         "anyway, use the estimate_cost tool to inspect the workload, or "
@@ -1276,7 +1276,7 @@ def _scope_from_json(scope: dict[str, Any] | None, substrate: Any) -> Any:
 
     built = CESScope.from_dict(scope)
     return (
-        None if built.is_unconstrained else resolve_scope(built, substrate.node_labels)
+        None if built.is_unconstrained else resolve_scope(built, substrate.unit_labels)
     )
 
 
@@ -2303,8 +2303,8 @@ def list_results() -> dict[str, Any]:
             {
                 "handle": handle,
                 "from": entry.origin,
-                "num_nodes": entry.value.size,
-                "node_labels": list(map(str, entry.value.node_labels)),
+                "num_units": entry.value.size,
+                "unit_labels": list(map(str, entry.value.unit_labels)),
             }
             for handle, entry in _substrates.items()
         ],

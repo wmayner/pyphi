@@ -1717,8 +1717,8 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
             substrate=substrate,
             is_maximal=True,
             excluded=(),
-            units=(),
-            node_indices=(),
+            macro_units=(),
+            unit_indices=(),
         )
 
     def __len__(self) -> int:
@@ -1752,11 +1752,11 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
         constituents and micro grain, and the complex's own record."""
         rows = []
         for complex_ in self.complexes:
-            units, grains = _complex_units(complex_)
+            macro_units, grains = _complex_units(complex_)
             rows.append(
                 {
-                    "node_indices": complex_.node_indices,
-                    "units": units,
+                    "unit_indices": complex_.unit_indices,
+                    "macro_units": macro_units,
                     "grains": grains,
                     **complex_._pandas_record(),
                 }
@@ -1766,13 +1766,13 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
             None
             if rows
             else [
-                "node_indices",
-                "units",
+                "unit_indices",
+                "macro_units",
                 "grains",
                 *(
                     column
                     for column in self.maximal_complex._pandas_record()
-                    if column != "node_indices"
+                    if column != "unit_indices"
                 ),
             ]
         )
@@ -1804,7 +1804,7 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
                     label="Complexes",
                     body=(
                         capped_table(
-                            ("φ_s", "Nodes", "Units", "Grains"),
+                            ("φ_s", "Units", "Macro units", "Grains"),
                             self.complexes,
                             _complex_row,
                             total=len(self.complexes),
@@ -1824,7 +1824,7 @@ class ComplexesResult(Displayable, ToPandasMixin, Serializable):
 
 def _complex_units(complex_) -> tuple[tuple[tuple[int, ...], ...], tuple[int, ...]]:
     """Each unit's micro constituents and each unit's micro grain."""
-    units = complex_.units or ()
+    units = complex_.macro_units or ()
     return (
         tuple(unit.micro_constituents for unit in units),
         tuple(unit.micro_grain for unit in units),
@@ -1837,7 +1837,7 @@ def _complex_row(complex_) -> tuple[str, str, str, str]:
     units, grains = _complex_units(complex_)
     return (
         format_value(complex_.phi),
-        str(complex_.node_indices),
+        str(complex_.unit_indices),
         " ".join("{" + ",".join(map(str, unit)) + "}" for unit in units),
         " ".join(map(str, grains)),
     )
@@ -1922,7 +1922,7 @@ def complexes(
         _compute_ceilings(sweep_systems, ceilings, parallel_kwargs)
         pending = [
             PendingCandidate(
-                footprint=frozenset(_system_micro_indices(system.units)),
+                footprint=frozenset(_system_micro_indices(system.macro_units)),
                 ceiling=ceilings[system][0],
                 payload=system,
             )
@@ -1946,7 +1946,7 @@ def complexes(
                     phi=memo[p.payload],
                     sia_provider=lambda system=p.payload: system.sia(),
                     system_provider=lambda system=p.payload: system,
-                    units=p.payload.units,
+                    macro_units=p.payload.macro_units,
                 )
                 candidates.append(candidate)
                 by_candidate[candidate] = p.payload
@@ -1964,7 +1964,7 @@ def complexes(
                     phi=memo[p.payload],
                     sia_provider=lambda system=p.payload: system.sia(),
                     system_provider=lambda system=p.payload: system,
-                    units=p.payload.units,
+                    macro_units=p.payload.macro_units,
                 )
                 candidates.append(candidate)
                 by_candidate[candidate] = p.payload
@@ -2020,11 +2020,11 @@ def complexes(
         ]
         candidates = [
             Candidate(
-                footprint=frozenset(_system_micro_indices(system.units)),
+                footprint=frozenset(_system_micro_indices(system.macro_units)),
                 phi=phi,
                 sia_provider=lambda system=system: system.sia(),
                 system_provider=lambda system=system: system,
-                units=system.units,
+                macro_units=system.macro_units,
             )
             for system, phi in evaluated
         ]
@@ -2044,7 +2044,7 @@ def complexes(
                 ExcludedCandidate(
                     tuple(sorted(p.footprint)),
                     None,
-                    units=p.payload.units,
+                    macro_units=p.payload.macro_units,
                     ii_ceiling=p.ceiling,
                     gated=True,
                 )
@@ -2059,8 +2059,8 @@ def complexes(
             substrate=substrate,
             is_maximal=(i == 0),
             excluded=records_map[tuple(sorted(cand.footprint))],
-            units=cand.units,
-            node_indices=tuple(sorted(cand.footprint)),
+            macro_units=cand.macro_units,
+            unit_indices=tuple(sorted(cand.footprint)),
         )
         for i, cand in enumerate(outcome.accepted)
     )

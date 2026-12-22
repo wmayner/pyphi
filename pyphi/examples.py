@@ -18,7 +18,7 @@ import numpy as np
 from . import actual
 from .actual import Transition
 from .conf import config
-from .labels import NodeLabels
+from .labels import UnitLabels
 from .substrate import Substrate
 from .substrate_generator import build_substrate, ising
 from .system import System
@@ -302,7 +302,7 @@ def grid3_substrate():
         [0, 1, 1],
     ])
     # fmt: on
-    return Substrate(tpm, cm=cm, node_labels=["A", "B", "C"])
+    return Substrate(tpm, cm=cm, unit_labels=["A", "B", "C"])
 
 
 @register_example
@@ -355,7 +355,7 @@ def basic_substrate(cm: np.ndarray | bool = False):
             [1, 1, 0],
         ])
     # fmt: on
-    return Substrate(tpm, cm=cm, node_labels=LABELS[: tpm.shape[1]])
+    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
 
 
 def basic_state():
@@ -473,7 +473,7 @@ def residue_substrate():
     cm[2:4, 0] = 1
     cm[3:, 1] = 1
 
-    return Substrate(tpm, cm=cm, node_labels=LABELS[: tpm.shape[1]])
+    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
 
 
 @register_example
@@ -521,7 +521,7 @@ def xor_substrate():
         [1, 1, 0],
     ])
     # fmt: on
-    return Substrate(tpm, cm=cm, node_labels=LABELS[: tpm.shape[1]])
+    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
 
 
 @register_example
@@ -638,13 +638,13 @@ def propagation_delay_substrate():
     ``(1, 0, 0, 0, 0, 0, 0, 0, 0)`` is achieved, with corresponding previous
     state ``(0, 0, 1, 0, 1, 0, 0, 0, 0)``.
     """
-    num_nodes = 9
-    num_states = 2**num_nodes
+    num_units = 9
+    num_states = 2**num_units
 
-    tpm = np.zeros((num_states, num_nodes))
+    tpm = np.zeros((num_states, num_units))
 
-    for previous_state_index, previous in enumerate(all_states(num_nodes)):
-        current_state = [0 for i in range(num_nodes)]
+    for previous_state_index, previous in enumerate(all_states(num_units)):
+        current_state = [0 for i in range(num_units)]
         if previous[2] == 1 or previous[7] == 1:
             current_state[0] = 1
         if previous[0] == 1:
@@ -676,7 +676,7 @@ def propagation_delay_substrate():
     ])
     # fmt: on
 
-    return Substrate(tpm, cm=cm, node_labels=LABELS[: tpm.shape[1]])
+    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
 
 
 @register_example
@@ -704,7 +704,7 @@ def macro_substrate():
         [1.0, 1.0, 1.0, 1.0],
     ])
     # fmt: on
-    return Substrate(tpm, node_labels=LABELS[: tpm.shape[1]])
+    return Substrate(tpm, unit_labels=LABELS[: tpm.shape[1]])
 
 
 @register_example
@@ -744,12 +744,12 @@ def blackbox_substrate():
 
     In the documentation example, the state is (0, 0, 0, 0, 0, 0).
     """
-    num_nodes = 6
-    num_states = 2**num_nodes
-    tpm = np.zeros((num_states, num_nodes))
+    num_units = 6
+    num_states = 2**num_units
+    tpm = np.zeros((num_states, num_units))
 
-    for index, previous_state in enumerate(all_states(num_nodes)):
-        current_state = [0 for i in range(num_nodes)]
+    for index, previous_state in enumerate(all_states(num_units)):
+        current_state = [0 for i in range(num_units)]
         if previous_state[5] == 1:
             current_state[0] = 1
             current_state[1] = 1
@@ -773,7 +773,7 @@ def blackbox_substrate():
     ])
     # fmt: on
 
-    return Substrate(tpm, cm, node_labels=LABELS[: tpm.shape[1]])
+    return Substrate(tpm, cm, unit_labels=LABELS[: tpm.shape[1]])
 
 
 @register_example
@@ -793,7 +793,7 @@ def rule110_substrate():
         [0, 0, 0]
     ])
     # fmt: on
-    return Substrate(tpm, node_labels=LABELS[: tpm.shape[1]])
+    return Substrate(tpm, unit_labels=LABELS[: tpm.shape[1]])
 
 
 @register_example
@@ -857,7 +857,7 @@ def rule154_substrate():
         [1, 0, 0, 1, 1],
     ])
     # fmt: on
-    return Substrate(tpm, cm=cm, node_labels=LABELS[: tpm.shape[1]])
+    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
 
 
 @register_example
@@ -952,7 +952,7 @@ def iit3_2014_fig1a_substrate():
         [0, 0, 0, 0, 0, 0],
     ])
     # fmt: on
-    return Substrate(tpm, cm=cm, node_labels=LABELS[: tpm.shape[1]])
+    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
 
 
 @register_example
@@ -984,7 +984,7 @@ def iit3_2014_fig3a_substrate():
         [1, 0, 0, 0],
     ])
     # fmt: on
-    return Substrate(tpm, cm=cm, node_labels=LABELS[: tpm.shape[1]])
+    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
 
 
 @register_example
@@ -1016,7 +1016,7 @@ def iit3_2014_fig3b_substrate():
         [1, 0, 0, 0],
     ])
     # fmt: on
-    return Substrate(tpm, cm=cm, node_labels=LABELS[: tpm.shape[1]])
+    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
 
 
 @register_example
@@ -1054,7 +1054,7 @@ def iit3_2014_fig4_substrate():
         [1, 1, 0],
     ])
     # fmt: on
-    return Substrate(tpm, cm=cm, node_labels=LABELS[: tpm.shape[1]])
+    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
 
 
 @register_example
@@ -1100,7 +1100,7 @@ def iit3_2014_fig5a_substrate():
         [1, 1, 0],
     ])
     # fmt: on
-    return Substrate(tpm, cm=cm, node_labels=LABELS[: tpm.shape[1]])
+    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
 
 
 @register_example
@@ -1146,7 +1146,7 @@ def iit3_2014_fig5b_substrate():
         [0, 1, 0],
     ])
     # fmt: on
-    return Substrate(tpm, cm=cm, node_labels=LABELS[: tpm.shape[1]])
+    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
 
 
 @register_example
@@ -1313,7 +1313,7 @@ def iit3_2014_fig16_substrate():
         [0, 0, 0, 0, 0, 1, 1],
     ])
     # fmt: on
-    return Substrate(tpm, cm=cm, node_labels=LABELS[: tpm.shape[1]])
+    return Substrate(tpm, cm=cm, unit_labels=LABELS[: tpm.shape[1]])
 
 
 # Actual Causation
@@ -1337,7 +1337,7 @@ def actual_causation_substrate():
         [1, 1],
     ])
     # fmt: on
-    return Substrate(tpm, cm, node_labels=("OR", "AND"))
+    return Substrate(tpm, cm, unit_labels=("OR", "AND"))
 
 
 @register_example
@@ -1373,7 +1373,7 @@ def disjunction_conjunction_substrate():
         [0, 0, 0, 0],
     ])
     # fmt: on
-    return Substrate(tpm, cm, node_labels=LABELS[: tpm.shape[1]])
+    return Substrate(tpm, cm, unit_labels=LABELS[: tpm.shape[1]])
 
 
 @register_example
@@ -1411,7 +1411,7 @@ def gomez_p53_mdm2_substrate():
     return Substrate(
         marginals=marginals,
         state_space=((0, 1, 2), (0, 1), (0, 1)),
-        node_labels=("P", "Mc", "Mn"),
+        unit_labels=("P", "Mc", "Mn"),
     )
 
 
@@ -1437,7 +1437,7 @@ def prevention_transition():
         [0, 0, 0],
     ])
     # fmt: on
-    substrate = Substrate(tpm, cm, node_labels=["A", "B", "F"])
+    substrate = Substrate(tpm, cm, unit_labels=["A", "B", "F"])
     x_state = (1, 1, 1)
     y_state = (1, 1, 1)
 
@@ -1456,7 +1456,7 @@ _FROG_SPECIES = {
     # F3: three sensors, three central neurons (CC is the composite super-bug
     # detector), two motors.
     "F3": {
-        "node_labels": ("SL", "SC", "SR", "CL", "CC", "CR", "ML", "MR"),
+        "unit_labels": ("SL", "SC", "SR", "CL", "CC", "CR", "ML", "MR"),
         "weights": [
             [0.0, 0.0, 0.0, 1.0, 0.5, 0.0, 0.0, 0.0],  # SL
             [0.0, 0.0, 0.0, 0.5, 0.9, 0.5, 0.0, 0.0],  # SC
@@ -1475,7 +1475,7 @@ _FROG_SPECIES = {
     # F2: the super-bug detector CC is gone, but CL and CR still jointly form a
     # composite cause (seven units).
     "F2": {
-        "node_labels": ("SL", "SC", "SR", "CL", "CR", "ML", "MR"),
+        "unit_labels": ("SL", "SC", "SR", "CL", "CR", "ML", "MR"),
         "weights": [
             [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],  # SL
             [0.0, 0.0, 0.0, 0.5, 0.5, 0.0, 0.0],  # SC
@@ -1494,7 +1494,7 @@ _FROG_SPECIES = {
     # one central neuron (CL / CR), and one motor (ML / MR) -- the reductionist
     # baseline (eight units).
     "F1": {
-        "node_labels": ("S1", "S2", "S3", "S4", "CL", "CR", "ML", "MR"),
+        "unit_labels": ("S1", "S2", "S3", "S4", "CL", "CR", "ML", "MR"),
         "weights": [
             [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],  # S1
             [0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0],  # S2
@@ -1514,7 +1514,7 @@ _FROG_SPECIES = {
 # fmt: on
 
 
-def _frog_net(weights, node_labels, *, mu=1.0, si=0.3):
+def _frog_net(weights, unit_labels, *, mu=1.0, si=0.3):
     """Build a frog substrate from a connection-weight matrix.
 
     Each unit turns ON in the next state with a probability given by a Gaussian
@@ -1526,7 +1526,7 @@ def _frog_net(weights, node_labels, *, mu=1.0, si=0.3):
     ----------
     weights : array_like
         Square connection-weight matrix in from-to order.
-    node_labels : sequence of str
+    unit_labels : sequence of str
         One label per unit.
     mu : float, optional
         Mean of the Gaussian activation function.
@@ -1545,7 +1545,7 @@ def _frog_net(weights, node_labels, *, mu=1.0, si=0.3):
         activation = incoming @ np.asarray(state)  # total input to each unit
         tpm[index] = np.exp(-0.5 * (((activation - mu) / si) ** 2))
     cm = (weights != 0).astype(float)
-    return Substrate(tpm, cm, node_labels=list(node_labels))
+    return Substrate(tpm, cm, unit_labels=list(unit_labels))
 
 
 def _frog_spec(species):
@@ -1588,7 +1588,7 @@ def frog_substrate(species="F3"):
     causal structures. Nature Neuroscience 24, 1348-1355.
     """
     spec = _frog_spec(species)
-    return _frog_net(spec["weights"], spec["node_labels"])
+    return _frog_net(spec["weights"], spec["unit_labels"])
 
 
 @register_example
@@ -1646,7 +1646,7 @@ def differentiation_micro_tpm(p, epsilon):
     Returns
     -------
     np.ndarray
-        The state-by-node TPM, of shape ``(4, 2)``: one row per current state
+        The state-by-unit TPM, of shape ``(4, 2)``: one row per current state
         in little-endian order, (0, 0), (1, 0), (0, 1), (1, 1), and one
         column per unit, giving the probability that the unit is on next.
         Entries above 1 are set to 1.
@@ -1677,7 +1677,7 @@ def differentiation_macro_tpm(p, epsilon):
     Returns
     -------
     np.ndarray
-        The state-by-node TPM, of shape ``(2, 1)``: the probability that the
+        The state-by-unit TPM, of shape ``(2, 1)``: the probability that the
         macro unit is on next, given that it is off (row 0) or on (row 1).
         Entries above 1 are set to 1.
 
@@ -1705,7 +1705,7 @@ def differentiation_micro_1_system():
     -------
     System
         Both units of the substrate, both off. The units have the default
-        labels ``n0`` and ``n1``.
+        labels ``u0`` and ``u1``.
     """
     return System(
         substrate=Substrate(differentiation_micro_tpm(0.9, 0.01)),
@@ -2110,7 +2110,7 @@ def mayner_2026_monad_substrate(p=0.744):
     maximal at ``p ≈ 0.744`` where φₛ ≈ 0.427 (Fig 2C).
     """
     # Rows are the current state (0, 1); the column is P(unit is ON next).
-    return Substrate(np.array([[1 - p], [p]]), node_labels=("M",))
+    return Substrate(np.array([[1 - p], [p]]), unit_labels=("M",))
 
 
 # --------------------------------------------------------------------------- #
@@ -2145,7 +2145,7 @@ def marshall_2023_fig1_substrate(variant="deterministic"):
     return Substrate(
         marginals=marginals,
         state_space=((0, 1),) * n,
-        node_labels=("A", "B", "C", "D"),
+        unit_labels=("A", "B", "C", "D"),
     )
 
 
@@ -2260,7 +2260,7 @@ def marshall_2023_fig3_substrate(moderate="forward"):
     units = [functools.partial(ising.probability, temperature=1 / 2)] * 6 + [
         functools.partial(ising.probability, temperature=1 / 0.2)
     ] * 2
-    return build_substrate(units, w, node_labels=NodeLabels("ABCDEFGH", range(n)))
+    return build_substrate(units, w, unit_labels=UnitLabels("ABCDEFGH", range(n)))
 
 
 # --------------------------------------------------------------------------- #
@@ -2291,7 +2291,7 @@ def ac_2019_three_candidate_election_substrate():
         parents,
         cm=np.ones((n_voters + 1, n_voters + 1), dtype=int),
         state_space=tuple(tuple(range(k)) for k in sizes),
-        node_labels=(*"ABCDEFG", "W"),
+        unit_labels=(*"ABCDEFG", "W"),
     )
 
 

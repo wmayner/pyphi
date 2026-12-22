@@ -58,7 +58,7 @@ def _relabel_joint(arr: np.ndarray, perm: tuple[int, ...]) -> np.ndarray:
     """Relabel a joint TPM array under ``perm`` (destination ``i`` <- source
     ``perm[i]``).
 
-    ``arr`` has shape ``(*alphabet_sizes, n_nodes, max_alphabet)``: the first
+    ``arr`` has shape ``(*alphabet_sizes, n_units, max_alphabet)``: the first
     ``n`` axes are input-state axes, axis ``-2`` is the output-node axis, and
     axis ``-1`` is the per-node next-state distribution (which travels with its
     node). Permuting the input axes and reindexing the node axis relabels the
@@ -80,7 +80,7 @@ def _rounded_essential_factors(
     """
     ess_parents: list[tuple[int, ...]] = []
     reduced: list[np.ndarray] = []
-    for u in range(ftpm.n_nodes):
+    for u in range(ftpm.n_units):
         table = np.round(ftpm.compact_factor(u), precision) + 0.0
         unit_parents = ftpm.parents(u)
         keep: list[int] = []
@@ -101,7 +101,7 @@ def _rounded_essential_factors(
     return tuple(ess_parents), tuple(reduced)
 
 
-def _node_behavior_signature(reduced_table: np.ndarray, alphabet_size: int) -> bytes:
+def _unit_behavior_signature(reduced_table: np.ndarray, alphabet_size: int) -> bytes:
     """Representation-independent multiset signature of a reduced unit table."""
     rows = reduced_table.reshape(-1, alphabet_size)
     total = int(rows.shape[0])
@@ -189,7 +189,7 @@ def _behavior_colors(
             int(cm[u, u]),
             len(ess_parents[u]),
             int(u in ess_parents[u]),
-            _node_behavior_signature(reduced_tables[u], int(alphabet[u])),
+            _unit_behavior_signature(reduced_tables[u], int(alphabet[u])),
         )
         for u in range(n)
     ]
@@ -699,10 +699,10 @@ def _distinction_record(distinction, mapping):
     return tuple(record), tuple(phis)
 
 
-def _structure_node_indices(ces):
-    from pyphi.condensation import _sia_node_indices
+def _structure_unit_indices(ces):
+    from pyphi.condensation import _sia_unit_indices
 
-    indices = _sia_node_indices(ces.sia)
+    indices = _sia_unit_indices(ces.sia)
     if indices is None:
         raise ValueError("structure's SIA carries no node indices")
     return indices
@@ -739,7 +739,7 @@ def structure_signature(ces, mapping=None) -> StructureSignature:
     to floating-point error occupy the same positions.
     """
     if mapping is None:
-        mapping = {i: i for i in _structure_node_indices(ces)}
+        mapping = {i: i for i in _structure_unit_indices(ces)}
     distinction_entries = sorted(
         _distinction_record(d, mapping) for d in ces.distinctions
     )
@@ -779,7 +779,7 @@ def structure_signature(ces, mapping=None) -> StructureSignature:
     return StructureSignature(records, phis)
 
 
-def _node_structure_profiles(
+def _unit_structure_profiles(
     ces: Any, indices: tuple[int, ...]
 ) -> dict[int, tuple[Any, ...]]:
     """Exact discrete per-node invariant profile for structure isomorphism.
@@ -850,8 +850,8 @@ def are_structures_isomorphic(ces1, ces2) -> bool:
     of units and of distinctions, matching discrete node-profile multisets,
     and sorted distinction φ values agreeing within tolerance.
     """
-    indices1 = tuple(_structure_node_indices(ces1))
-    indices2 = tuple(_structure_node_indices(ces2))
+    indices1 = tuple(_structure_unit_indices(ces1))
+    indices2 = tuple(_structure_unit_indices(ces2))
     if len(indices1) != len(indices2) or len(ces1.distinctions) != len(
         ces2.distinctions
     ):
@@ -865,8 +865,8 @@ def are_structures_isomorphic(ces1, ces2) -> bool:
     if not _all_close(phis1, phis2):
         return False
 
-    prof1 = _node_structure_profiles(ces1, indices1)
-    prof2 = _node_structure_profiles(ces2, indices2)
+    prof1 = _unit_structure_profiles(ces1, indices1)
+    prof2 = _unit_structure_profiles(ces2, indices2)
     buckets1: dict[tuple[Any, ...], list[int]] = {}
     buckets2: dict[tuple[Any, ...], list[int]] = {}
     for u in indices1:

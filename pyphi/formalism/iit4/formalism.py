@@ -146,7 +146,7 @@ def _evaluate_partition_iit4(
         mechanism_state=state_of(mechanism, system.state),
         current_state=state_of(purview, system.state),
         specified_state=kwargs.get("state"),
-        node_labels=system.node_labels,
+        unit_labels=system.unit_labels,
         selectivity=selectivity,
         signed_normalized_phi=signed_normalized_phi,
     )

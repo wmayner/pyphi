@@ -162,7 +162,7 @@ def plot_ces(
     *,
     view: str = "lattice",
     theme: Theme = DEFAULT_THEME,
-    node_labels: Any = None,
+    unit_labels: Any = None,
     fig: Any = None,
     layout: str = "barycentric",
     order: str = "mechanism",
@@ -207,7 +207,7 @@ def plot_ces(
             summarizing the high-degree structure.
     theme : Theme, optional
         Visual theme.
-    node_labels : NodeLabels, optional
+    unit_labels : UnitLabels, optional
         Labels for substrate units. Defaults to the labels carried by the
         distinctions.
     fig : plotly.graph_objects.Figure, optional
@@ -304,7 +304,7 @@ def plot_ces(
         raise TypeError(
             f"geometry must be a HypergraphGeometry, not {type(geometry).__name__}"
         )
-    projection = project_ces(ces_, node_labels=node_labels, max_relations=max_relations)
+    projection = project_ces(ces_, unit_labels=unit_labels, max_relations=max_relations)
     if view == "lattice":
         from .render.lattice import render_lattice
 
@@ -357,7 +357,7 @@ def highlight_phi_fold(
     phi_fold: Any = None,
     *,
     theme: Theme = DEFAULT_THEME,
-    node_labels: Any = None,
+    unit_labels: Any = None,
     fig: Any = None,
     geometry: HypergraphGeometry | None = None,
     show: Any = None,
@@ -392,7 +392,7 @@ def highlight_phi_fold(
     theme : Theme, optional
         Visual theme for the highlighted fold; the dimmed background style is
         derived from it.
-    node_labels : NodeLabels, optional
+    unit_labels : UnitLabels, optional
         Labels for substrate units.
     fig : plotly.graph_objects.Figure, optional
         An existing plotly figure to draw into.
@@ -439,7 +439,7 @@ def highlight_phi_fold(
         ces_ = phi_fold.parent
     ces_ = _as_structure(ces_, "highlight_phi_fold")
 
-    projection = project_ces(ces_, node_labels=node_labels, max_relations=max_relations)
+    projection = project_ces(ces_, unit_labels=unit_labels, max_relations=max_relations)
     dimmed = dataclasses.replace(
         theme,
         colorscale="Greys",

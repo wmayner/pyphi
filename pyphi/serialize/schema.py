@@ -38,13 +38,24 @@ class DistanceResultSchema(msgspec.Struct, frozen=True, tag="distance_result"):
 PhiSchema = NumberSchema | DistanceResultSchema
 
 
+class UnitLabelsSchema(
+    msgspec.Struct, frozen=True, tag="unit_labels", omit_defaults=True
+):
+    labels: tuple[str, ...]
+    unit_indices: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+    # Legacy field name; read on decode, never written.
+    node_indices: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+
+
 class NodeLabelsSchema(msgspec.Struct, frozen=True, tag="node_labels"):
+    """Legacy v1-v3 tag for :class:`UnitLabelsSchema`; read on decode, never written."""
+
     labels: tuple[str, ...]
     node_indices: tuple[int, ...]
 
 
-class NoNodeLabelsSchema(msgspec.Struct, frozen=True, tag="no_node_labels"):
-    """Marker for an object whose ``node_labels`` was ``None`` at encode time.
+class NoUnitLabelsSchema(msgspec.Struct, frozen=True, tag="no_unit_labels"):
+    """Marker for an object whose ``unit_labels`` was ``None`` at encode time.
 
     Within a document, a stored ``None`` means "inherit the document's label
     frame"; this marker records that the object genuinely carried no labels,
@@ -52,9 +63,15 @@ class NoNodeLabelsSchema(msgspec.Struct, frozen=True, tag="no_node_labels"):
     """
 
 
-# A stored per-object ``node_labels``: the labels themselves, the explicit
+class NoNodeLabelsSchema(msgspec.Struct, frozen=True, tag="no_node_labels"):
+    """Legacy v1-v3 marker for :class:`NoUnitLabelsSchema`; read on decode."""
+
+
+# A stored per-object ``unit_labels``: the labels themselves, the explicit
 # no-labels marker, or ``None`` meaning "inherit the document frame".
-NodeLabelsField = NodeLabelsSchema | NoNodeLabelsSchema | None
+UnitLabelsField = (
+    UnitLabelsSchema | NodeLabelsSchema | NoUnitLabelsSchema | NoNodeLabelsSchema | None
+)
 
 
 class StateSpecificationSchema(
@@ -71,7 +88,8 @@ class StateSpecificationSchema(
     tie_peers: tuple["StateSpecificationSchema", ...] | None = ()
     tie_index: int | None = 0
     runner_up_state: tuple[int, ...] | None = None
-    node_labels: NodeLabelsField = None
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
     # Always written; absent only from files saved by 2.0.0rc1 to rc3, which
     # use the field names below instead.
     intrinsic_specification: PhiSchema | msgspec.UnsetType = msgspec.UNSET
@@ -96,38 +114,54 @@ StateSpecSchema = StateSpecificationSchema | SystemStateSpecificationSchema
 # --- Partitions and edge cuts -------------------------------------------------
 
 
-class PartSchema(msgspec.Struct, frozen=True, tag="part"):
+class PartSchema(msgspec.Struct, frozen=True, tag="part", omit_defaults=True):
     mechanism: tuple[int, ...]
     purview: tuple[int, ...]
-    node_labels: NodeLabelsField = None
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
 
 
-class NullCutSchema(msgspec.Struct, frozen=True, tag="null_cut"):
+class NullCutSchema(msgspec.Struct, frozen=True, tag="null_cut", omit_defaults=True):
     indices: tuple[int, ...]
-    node_labels: NodeLabelsField = None
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
 
 
-class DirectedBipartitionSchema(msgspec.Struct, frozen=True, tag="directed_bipartition"):
+class DirectedBipartitionSchema(
+    msgspec.Struct, frozen=True, tag="directed_bipartition", omit_defaults=True
+):
     direction: DirectionSchema
-    from_nodes: tuple[int, ...]
-    to_nodes: tuple[int, ...]
-    node_labels: NodeLabelsField = None
+    from_units: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+    to_units: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+    from_nodes: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+    to_nodes: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
 
 
-class JointPartitionSchema(msgspec.Struct, frozen=True, tag="joint_partition"):
+class JointPartitionSchema(
+    msgspec.Struct, frozen=True, tag="joint_partition", omit_defaults=True
+):
     parts: tuple[PartSchema, ...]
-    node_labels: NodeLabelsField = None
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
 
 
-class JointBipartitionSchema(msgspec.Struct, frozen=True, tag="joint_bipartition"):
+class JointBipartitionSchema(
+    msgspec.Struct, frozen=True, tag="joint_bipartition", omit_defaults=True
+):
     part0: PartSchema
     part1: PartSchema
-    node_labels: NodeLabelsField = None
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
 
 
-class JointTripartitionSchema(msgspec.Struct, frozen=True, tag="joint_tripartition"):
+class JointTripartitionSchema(
+    msgspec.Struct, frozen=True, tag="joint_tripartition", omit_defaults=True
+):
     parts: tuple[PartSchema, ...]
-    node_labels: NodeLabelsField = None
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
 
 
 JointPartitionSchemas = (
@@ -136,31 +170,38 @@ JointPartitionSchemas = (
 
 
 class DirectedJointPartitionSchema(
-    msgspec.Struct, frozen=True, tag="directed_joint_partition"
+    msgspec.Struct, frozen=True, tag="directed_joint_partition", omit_defaults=True
 ):
     direction: DirectionSchema
     partition: JointPartitionSchemas
-    node_labels: NodeLabelsField = None
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
 
 
-class EdgeCutSchema(msgspec.Struct, frozen=True, tag="edge_cut"):
-    node_indices: tuple[int, ...]
+class EdgeCutSchema(msgspec.Struct, frozen=True, tag="edge_cut", omit_defaults=True):
     cut_matrix: bytes
-    node_labels: NodeLabelsField
+    unit_indices: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+    node_indices: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
 
 
-class TotalCutSchema(msgspec.Struct, frozen=True, tag="total_cut"):
-    node_indices: tuple[int, ...]
-    node_labels: NodeLabelsField
+class TotalCutSchema(msgspec.Struct, frozen=True, tag="total_cut", omit_defaults=True):
+    unit_indices: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+    node_indices: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
 
 
 class DirectedSetPartitionSchema(
-    msgspec.Struct, frozen=True, tag="directed_set_partition"
+    msgspec.Struct, frozen=True, tag="directed_set_partition", omit_defaults=True
 ):
-    node_indices: tuple[int, ...]
     cut_matrix: bytes
     set_partition: tuple[tuple[int, ...], ...]
-    node_labels: NodeLabelsField
+    unit_indices: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+    node_indices: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
 
 
 # Any concrete partition / edge cut (the building-block Part is separate).
@@ -211,7 +252,8 @@ class RIASchema(msgspec.Struct, frozen=True, tag="ria", omit_defaults=True):
     repertoire: bytes | None
     partitioned_repertoire: bytes | None
     specified_state: StateSpecificationSchema | SpecifiedStateRefSchema | None
-    node_labels: NodeLabelsField
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
     # State and partition groups.
     ties: TieTableSchema["RIASchema", tuple[int, int]] | None = None
     # Earlier layouts embedded only the first layer of each family.
@@ -330,10 +372,14 @@ class MacroUnitSchema(msgspec.Struct, frozen=True, tag="macro_unit"):
     background_apportionment: tuple[int, ...] = ()
 
 
-class ExcludedCandidateSchema(msgspec.Struct, frozen=True, tag="excluded_candidate"):
-    node_indices: tuple[int, ...]
+class ExcludedCandidateSchema(
+    msgspec.Struct, frozen=True, tag="excluded_candidate", omit_defaults=True
+):
     phi: NumberSchema | None
-    units: tuple[MacroUnitSchema, ...] | None = None
+    unit_indices: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+    node_indices: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+    macro_units: tuple[MacroUnitSchema, ...] | None | msgspec.UnsetType = msgspec.UNSET
+    units: tuple[MacroUnitSchema, ...] | None | msgspec.UnsetType = msgspec.UNSET
     ii_ceiling: NumberSchema | None = None
     gated: bool = False
 
@@ -350,9 +396,11 @@ class IIT3SIASchema(msgspec.Struct, frozen=True, tag="iit3_sia", omit_defaults=T
     distinctions: DistinctionsAnySchema | None
     partitioned_distinctions: DistinctionsAnySchema | None
     partition: PartitionSchema | None
-    node_indices: tuple[int, ...] | None
-    node_labels: NodeLabelsField
     current_state: tuple[int, ...] | None
+    unit_indices: tuple[int, ...] | None | msgspec.UnsetType = msgspec.UNSET
+    node_indices: tuple[int, ...] | None | msgspec.UnsetType = msgspec.UNSET
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
     ties: TieTableSchema["IIT3SIASchema", tuple[int]] | None = None
     tie_peers: tuple["IIT3SIASchema", ...] = ()
     runner_up: RunnerUpSchema | None = None
@@ -373,12 +421,14 @@ class IIT4SIASchema(msgspec.Struct, frozen=True, tag="iit4_sia", omit_defaults=T
     effect: RIASchema | None
     system_state: SystemStateSpecificationSchema | None
     current_state: tuple[int, ...] | None
-    node_indices: tuple[int, ...] | None
-    node_labels: NodeLabelsField
     intrinsic_differentiation: DirectionPhiPairs | None
     reasons: tuple[str, ...] | None
     signed_phi: PhiSchema | None
     signed_normalized_phi: PhiSchema | None
+    unit_indices: tuple[int, ...] | None | msgspec.UnsetType = msgspec.UNSET
+    node_indices: tuple[int, ...] | None | msgspec.UnsetType = msgspec.UNSET
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
     config: dict[str, Any] | None = None
     provenance: ProvenanceSchema | None = None
     ties: TieTableSchema["IIT4SIASchema | NullIIT4SIASchema", tuple[int]] | None = None
@@ -485,27 +535,29 @@ class NullCESSchema(CESSchema, frozen=True, tag="null_ces"):
 StateSpaceSchema = tuple[tuple[int | str | float | bool, ...], ...]
 
 
-class SubstrateSchema(msgspec.Struct, frozen=True, tag="substrate"):
+class SubstrateSchema(msgspec.Struct, frozen=True, tag="substrate", omit_defaults=True):
     """Alphabet-general substrate encoding.
 
-    One conditional factor array per node plus the per-node state space, so
+    One conditional factor array per unit plus the per-unit state space, so
     substrates with any alphabet sizes round-trip.
     """
 
     factors: tuple[bytes, ...]
     state_space: StateSpaceSchema
     cm: bytes
-    node_labels: NodeLabelsField
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
     factors_trimmed: tuple[bool, ...] | None = None
     parents: tuple[tuple[int, ...], ...] | None = None
 
 
-class SystemSchema(msgspec.Struct, frozen=True, tag="system"):
+class SystemSchema(msgspec.Struct, frozen=True, tag="system", omit_defaults=True):
     substrate: SubstrateSchema
     state: tuple[int, ...]
-    node_indices: tuple[int, ...]
     partition: PartitionSchema
     external_indices: tuple[int, ...]
+    unit_indices: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+    node_indices: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
     background_conditioning: str | None = None
     background_state: tuple[int, ...] | None = None
     # Reachability at construction, separate from an explicit permanent pin.
@@ -550,7 +602,8 @@ class AcRIASchema(msgspec.Struct, frozen=True, tag="ac_ria", omit_defaults=True)
     partitioned_probability: float | str | None
     ties: TieTableSchema["AcRIASchema", tuple[int | None]] | None = None
     partition_tie_peers: tuple["AcRIASchema", ...] = ()
-    node_labels: NodeLabelsField = None
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
     reasons: tuple[str, ...] | None = None
 
 
@@ -583,10 +636,12 @@ class AcSIASchema(msgspec.Struct, frozen=True, tag="ac_sia", omit_defaults=True)
     before_state: tuple[int, ...] | None
     after_state: tuple[int, ...] | None
     size: int | None
-    node_indices: tuple[int, ...] | None
     cause_indices: tuple[int, ...] | None
     effect_indices: tuple[int, ...] | None
-    node_labels: NodeLabelsField
+    unit_indices: tuple[int, ...] | None | msgspec.UnsetType = msgspec.UNSET
+    node_indices: tuple[int, ...] | None | msgspec.UnsetType = msgspec.UNSET
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
     reasons: tuple[str, ...] | None = None
     config: dict[str, Any] | None = None
     provenance: ProvenanceSchema | None = None
@@ -610,38 +665,44 @@ class AnalysisSchema(msgspec.Struct, frozen=True, tag="analysis"):
     sia: SIASchema | msgspec.UnsetType = msgspec.UNSET
 
 
-class ComplexSchema(msgspec.Struct, frozen=True, tag="complex"):
+class ComplexSchema(msgspec.Struct, frozen=True, tag="complex", omit_defaults=True):
     sia: SIASchema
     substrate: SubstrateSchema
     is_maximal: bool
     excluded: tuple[ExcludedCandidateSchema, ...]
-    units: tuple[MacroUnitSchema, ...] | None = None
-    node_indices: tuple[int, ...] | None = None
+    macro_units: tuple[MacroUnitSchema, ...] | None | msgspec.UnsetType = msgspec.UNSET
+    units: tuple[MacroUnitSchema, ...] | None | msgspec.UnsetType = msgspec.UNSET
+    unit_indices: tuple[int, ...] | None | msgspec.UnsetType = msgspec.UNSET
+    node_indices: tuple[int, ...] | None | msgspec.UnsetType = msgspec.UNSET
 
 
 # --- Macro systems and the grain search ---------------------------------------
 
 
-class MacroSystemSchema(msgspec.Struct, frozen=True, tag="macro_system"):
+class MacroSystemSchema(
+    msgspec.Struct, frozen=True, tag="macro_system", omit_defaults=True
+):
     """A :class:`~pyphi.macro.system.MacroSystem`.
 
     Carries the System fields over the synthetic macro substrate plus the
-    macro construction: the units, the micro universe and history, and the
-    construction's cause TPM (stored as factors like a substrate, since it
+    macro construction: the macro units, the micro universe and history, and
+    the construction's cause TPM (stored as factors like a substrate, since it
     is not derivable from the macro substrate).
     """
 
     substrate: SubstrateSchema
     state: tuple[int, ...]
-    node_indices: tuple[int, ...]
     partition: PartitionSchema
     external_indices: tuple[int, ...]
-    units: tuple[MacroUnitSchema, ...]
     micro_substrate: SubstrateSchema
     micro_history: tuple[tuple[int, ...], ...]
     cause_factors: tuple[bytes, ...]
     cause_factors_trimmed: tuple[bool, ...]
     cause_state_space: StateSpaceSchema
+    unit_indices: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+    node_indices: tuple[int, ...] | msgspec.UnsetType = msgspec.UNSET
+    macro_units: tuple[MacroUnitSchema, ...] | msgspec.UnsetType = msgspec.UNSET
+    units: tuple[MacroUnitSchema, ...] | msgspec.UnsetType = msgspec.UNSET
     background_conditioning: str | None = None
     background_state: tuple[int, ...] | None = None
 
@@ -669,7 +730,9 @@ class CoverageReportSchema(msgspec.Struct, frozen=True, tag="coverage_report"):
     alphabet: tuple[int, ...] | None = None
 
 
-class SubstratePosteriorSchema(msgspec.Struct, frozen=True, tag="substrate_posterior"):
+class SubstratePosteriorSchema(
+    msgspec.Struct, frozen=True, tag="substrate_posterior", omit_defaults=True
+):
     # An all-binary posterior is held as ``alpha_on`` and ``alpha_off``; any
     # other as ``alpha``, one array of Dirichlet parameters per unit.
     alpha_on: bytes | None
@@ -677,9 +740,10 @@ class SubstratePosteriorSchema(msgspec.Struct, frozen=True, tag="substrate_poste
     regime: str
     prior: NumberSchema
     coverage: CoverageReportSchema
-    node_labels: tuple[str, ...] | None
     provenance: ProvenanceSchema
-    alpha: tuple[bytes, ...] | None = None
+    unit_labels: tuple[str, ...] | None | msgspec.UnsetType = msgspec.UNSET
+    node_labels: tuple[str, ...] | None | msgspec.UnsetType = msgspec.UNSET
+    alpha: tuple[bytes, ...] | None | msgspec.UnsetType = msgspec.UNSET
 
 
 class PhiPosteriorSchema(msgspec.Struct, frozen=True, tag="phi_posterior"):
@@ -1013,7 +1077,8 @@ class TriggeredTPMSchema(
     array: bytes
     sensory_indices: tuple[int, ...]
     system_indices: tuple[int, ...]
-    node_labels: NodeLabelsField = None
+    unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
 
 
 class PerceptionSchema(msgspec.Struct, frozen=True, tag="perception"):
@@ -1077,6 +1142,7 @@ Schema = (
     DirectionSchema
     | NonFiniteSchema
     | DistanceResultSchema
+    | UnitLabelsSchema
     | NodeLabelsSchema
     | StateSpecificationSchema
     | SystemStateSpecificationSchema

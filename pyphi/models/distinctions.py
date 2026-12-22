@@ -220,7 +220,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
     def _unit_labels(self) -> Any:
         """The node labels carried by the distinctions, or ``None``."""
         if self._distinctions:
-            return getattr(self._distinctions[0], "node_labels", None)
+            return getattr(self._distinctions[0], "unit_labels", None)
         return None
 
     def _mechanism_indices(
@@ -234,7 +234,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         index tuple.
 
         A string is a single unit label. Labels and indices are converted by
-        :meth:`pyphi.labels.NodeLabels.coerce_to_indices`, the conversion
+        :meth:`pyphi.labels.UnitLabels.coerce_to_indices`, the conversion
         every unit argument in the library goes through.
 
         Raises

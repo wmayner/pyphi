@@ -72,7 +72,7 @@ _DESCRIPTIONS: dict[NullResultReason, str] = {
     NullResultReason.NO_WEAK_CONNECTIVITY: "not connected",
     NullResultReason.MONAD_WITH_NO_SELFLOOP: "a single unit with no self-loop",
     NullResultReason.MONAD_WITH_SELFLOOP_DEFINED_TO_BE_ZERO_PHI: (
-        "a single unit, and single_micro_nodes_with_selfloops_have_phi is off"
+        "a single unit, and single_micro_units_with_selfloops_have_phi is off"
     ),
     NullResultReason.NONUNIQUE_SYSTEM_STATE: (
         "its tied specified states give different Φ-structures"

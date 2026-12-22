@@ -209,7 +209,7 @@ def _resolve_mechanism_scheme(scheme):
     return scheme
 
 
-def _ac_mechanism_partitions(mechanism, purview, node_labels=None, scheme=None):
+def _ac_mechanism_partitions(mechanism, purview, unit_labels=None, scheme=None):
     """Yield mechanism partitions under the actual-causation partition scheme.
 
     Public requests supply the scheme selected by the AC formalism.
@@ -218,7 +218,7 @@ def _ac_mechanism_partitions(mechanism, purview, node_labels=None, scheme=None):
     (2019), Eq. 7 and Fig. 3B. For first-order occurrences, only the full
     cut is permitted.
     """
-    return _resolve_mechanism_scheme(scheme)(mechanism, purview, node_labels)
+    return _resolve_mechanism_scheme(scheme)(mechanism, purview, unit_labels)
 
 
 def _find_mip(
@@ -276,7 +276,7 @@ def _find_mip(
             mechanism,
             purview,
             reasons=[NullResultReason.EMPTY_PURVIEW],
-            node_labels=transition.node_labels,
+            unit_labels=transition.unit_labels,
         )
 
     probability = _probability.for_ratio(
@@ -285,7 +285,7 @@ def _find_mip(
 
     def candidates():
         for partition in _ac_mechanism_partitions(
-            mechanism, purview, transition.node_labels, mechanism_partition_scheme
+            mechanism, purview, transition.unit_labels, mechanism_partition_scheme
         ):
             partitioned_probability = _probability.for_ratio(
                 transition.partitioned_probability,
@@ -307,7 +307,7 @@ def _find_mip(
                     purview,
                     partition,
                     reasons=[NullResultReason.REDUCIBLE_OVER_PARTITION],
-                    node_labels=transition.node_labels,
+                    unit_labels=transition.unit_labels,
                 )
                 return
             yield AcRepertoireIrreducibilityAnalysis(
@@ -318,7 +318,7 @@ def _find_mip(
                 partition=partition,
                 probability=probability,
                 partitioned_probability=partitioned_probability,
-                node_labels=transition.node_labels,
+                unit_labels=transition.unit_labels,
                 alpha=alpha,
             )
 
@@ -400,7 +400,7 @@ def _find_causal_link(
             mechanism,
             None,
             reasons=[NullResultReason.NO_PURVIEWS],
-            node_labels=transition.node_labels,
+            unit_labels=transition.unit_labels,
         )
         return CausalLink(max_ria)
 
@@ -432,7 +432,7 @@ def _find_causal_link(
                 mechanism,
                 None,
                 reasons=[NullResultReason.NO_POSITIVE_ALPHA],
-                node_labels=transition.node_labels,
+                unit_labels=transition.unit_labels,
             )
         )
     winner = outcome.resolved
@@ -567,10 +567,10 @@ def _evaluate_partition(
         before_state=transition.before_state,
         after_state=transition.after_state,
         size=len(transition),
-        node_indices=transition.node_indices,
+        unit_indices=transition.unit_indices,
         cause_indices=transition.cause_indices,
         effect_indices=transition.effect_indices,
-        node_labels=transition.substrate.node_labels,
+        unit_labels=transition.substrate.unit_labels,
     )
 
 
@@ -581,12 +581,12 @@ def _get_partitions(transition, direction, mechanism_partition_scheme=None):
     )
     scheme = _resolve_mechanism_scheme(mechanism_partition_scheme)
     candidates = (
-        DirectedJointPartition(d, inner, transition.node_labels)
+        DirectedJointPartition(d, inner, transition.unit_labels)
         for d in directions
         for inner in scheme(
             transition.mechanism_indices(d),
             transition.purview_indices(d),
-            transition.node_labels,
+            transition.unit_labels,
         )
     )
     # The built-in generator already guarantees unique edge cuts within
@@ -655,7 +655,7 @@ def _sia(
         log.info("Transition %s is empty; returning null SIA immediately.", transition)
         return _null_ac_sia(transition, direction, reasons=[NullResultReason.NO_SYSTEM])
 
-    if not connectivity.is_weak(transition.substrate.cm, transition.node_indices):
+    if not connectivity.is_weak(transition.substrate.cm, transition.unit_indices):
         log.info(
             "%s is not strongly/weakly connected; returning null SIA immediately.",
             transition,

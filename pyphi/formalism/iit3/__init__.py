@@ -45,7 +45,7 @@ from pyphi.types import Mechanism
 from pyphi.types import Purview
 
 if TYPE_CHECKING:
-    from pyphi.labels import NodeLabels
+    from pyphi.labels import UnitLabels
     from pyphi.system import System
 
 # Create a logger for this module.
@@ -191,7 +191,7 @@ def _compute_distinctions(
         from pyphi.scope import enumerate_scoped_mechanisms
         from pyphi.scope import resolve_scope
 
-        scope = resolve_scope(scope, system.node_labels)
+        scope = resolve_scope(scope, system.unit_labels)
         if any(
             arg is not None
             for arg in (mechanisms, purviews, cause_purviews, effect_purviews)
@@ -210,7 +210,7 @@ def _compute_distinctions(
         if not scope.purviews_unconstrained:
             purview_scope = scope
     elif mechanisms is None:
-        mechanisms = list(utils.powerset(system.node_indices, nonempty=True))
+        mechanisms = list(utils.powerset(system.unit_indices, nonempty=True))
         total = len(mechanisms)
     else:
         with contextlib.suppress(TypeError):
@@ -302,7 +302,7 @@ def ces(
     if scope is not None:
         from pyphi.scope import _normalize_scope
 
-        resolved_scope = _normalize_scope(scope, system.node_labels)
+        resolved_scope = _normalize_scope(scope, system.unit_labels)
         if distinctions is not None:
             raise ValueError("cannot pass both distinctions and scope")
 
@@ -488,14 +488,14 @@ def evaluate_partition(
         phi=phi_,
         partitioned_distinctions=partitioned_ces,
         partition=partitioned_system.partition,
-        node_indices=unpartitioned_system.node_indices,
-        node_labels=unpartitioned_system.substrate.node_labels,
+        unit_indices=unpartitioned_system.unit_indices,
+        unit_labels=unpartitioned_system.substrate.unit_labels,
         current_state=unpartitioned_system.proper_state,
     )
 
 
 def sia_partitions(
-    nodes: tuple[int, ...], node_labels: NodeLabels | None = None
+    nodes: tuple[int, ...], unit_labels: UnitLabels | None = None
 ) -> list[DirectedBipartition]:
     """Return all Φ cuts for the given nodes.
 
@@ -510,7 +510,7 @@ def sia_partitions(
     ----------
     nodes : tuple[int]
         The node indices to partition.
-    node_labels : NodeLabels, optional
+    unit_labels : UnitLabels, optional
         Enables printing the partition with labels.
 
     Returns
@@ -534,7 +534,7 @@ def sia_partitions(
             f"partition schemes: {sorted(valid)}; got {scheme}"
         )
     return system_partition_types[config.formalism.iit.system_partition_scheme](
-        nodes, node_labels=node_labels
+        nodes, unit_labels=unit_labels
     )
 
 
@@ -637,7 +637,7 @@ def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
     Φ is necessarily zero, and a null analysis is returned immediately, when the
     system is empty, is not strongly connected, or is a single micro element
     with no self-loop (or with a self-loop but
-    ``config.formalism.iit.single_micro_nodes_with_selfloops_have_phi`` unset).
+    ``config.formalism.iit.single_micro_units_with_selfloops_have_phi`` unset).
     Otherwise the unpartitioned distinctions are computed once, every system
     partition is evaluated, and the partition of minimum φ is selected.
 
@@ -673,7 +673,7 @@ def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
         log.info("System %s is empty; returning null SIA immediately.", system)
         return _null_sia(system, reasons=[NullResultReason.NO_SYSTEM])
 
-    if not connectivity.is_strong(system.cm, system.node_indices):
+    if not connectivity.is_strong(system.cm, system.unit_indices):
         log.info(
             "%s is not strongly connected; returning null SIA immediately.",
             system,
@@ -685,7 +685,7 @@ def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
     #   bipartitions are over their micro elements.
     if len(system.partition_indices) == 1:
         # If the node lacks a self-loop, phi is trivially zero.
-        if not system.cm[system.node_indices][system.node_indices]:
+        if not system.cm[system.unit_indices][system.unit_indices]:
             log.info(
                 "Single micro nodes %s without selfloops cannot have "
                 "phi; returning null SIA immediately.",
@@ -693,7 +693,7 @@ def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
             )
             return _null_sia(system, reasons=[NullResultReason.MONAD_WITH_NO_SELFLOOP])
         # Even if the node has a self-loop, we may still define phi to be zero.
-        if not config.formalism.iit.single_micro_nodes_with_selfloops_have_phi:
+        if not config.formalism.iit.single_micro_units_with_selfloops_have_phi:
             log.info(
                 "Single micro nodes %s with selfloops cannot have "
                 "phi; returning null SIA immediately.",
@@ -723,11 +723,11 @@ def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
                 Direction.EFFECT,
                 system.partition_indices,
                 system.partition_indices,
-                system.partition_node_labels,
+                system.partition_unit_labels,
             )
         ]
     else:
-        cuts = sia_partitions(system.partition_indices, system.partition_node_labels)
+        cuts = sia_partitions(system.partition_indices, system.partition_unit_labels)
 
     result = _sia_map_reduce(cuts, system, unpartitioned_ces, **kwargs)
 

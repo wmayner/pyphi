@@ -74,13 +74,13 @@ class IIT3SystemIrreducibilityAnalysis(
         the MIP.
     partition : DirectedBipartition
         The minimum-information partition.
-    node_indices : tuple[int, ...]
+    unit_indices : tuple[int, ...]
         Indices of the nodes the analysis was computed over.
-    node_labels : NodeLabels
-        Labels corresponding to ``node_indices``.
+    unit_labels : UnitLabels
+        Labels corresponding to ``unit_indices``.
     current_state : tuple[int, ...]
         The state of the system's units at the time of analysis, one entry
-        per unit in ``node_indices`` (not the state of the whole
+        per unit in ``unit_indices`` (not the state of the whole
         substrate).
     """
 
@@ -94,8 +94,8 @@ class IIT3SystemIrreducibilityAnalysis(
         distinctions: Distinctions | None = None,
         partitioned_distinctions=None,
         partition=None,
-        node_indices=None,
-        node_labels=None,
+        unit_indices=None,
+        unit_labels=None,
         current_state=None,
         config=NO_DEFAULT,
         provenance=NO_DEFAULT,
@@ -115,30 +115,30 @@ class IIT3SystemIrreducibilityAnalysis(
         self.distinctions = distinctions
         self.partitioned_distinctions = partitioned_distinctions
         self.partition = partition
-        self.node_indices = node_indices
-        self.node_labels = node_labels
+        self.unit_indices = unit_indices
+        self.unit_labels = unit_labels
         self.current_state = current_state
         self.reasons = reasons or []
         self.runner_up = runner_up
         self.config, self.provenance = _result_metadata(config, provenance)
 
     def _system_label(self) -> str | None:
-        node_indices = self.node_indices
-        node_labels = self.node_labels
-        if node_labels is not None and node_indices is not None:
+        unit_indices = self.unit_indices
+        unit_labels = self.unit_labels
+        if unit_labels is not None and unit_indices is not None:
             return ",".join(
-                str(label) for label in node_labels.coerce_to_labels(node_indices)
+                str(label) for label in unit_labels.coerce_to_labels(unit_indices)
             )
-        if node_indices is not None:
-            return ",".join(str(i) for i in node_indices)
+        if unit_indices is not None:
+            return ",".join(str(i) for i in unit_indices)
         return None
 
     def _pandas_record(self):
         return {
             "phi": float(self.phi),
             "subset": None
-            if self.node_indices is None
-            else tuple(int(i) for i in self.node_indices),
+            if self.unit_indices is None
+            else tuple(int(i) for i in self.unit_indices),
             "current_state": self.current_state,
             "partition": concise_partition(self.partition)
             if self.partition is not None
@@ -250,7 +250,7 @@ class IIT3SystemIrreducibilityAnalysis(
             return False
         if self.partition != other.partition:
             return False
-        if self.node_indices != other.node_indices:
+        if self.unit_indices != other.unit_indices:
             return False
         # Node labels are names for display and take no part in equality,
         # as for the IIT 4.0 analysis, substrates and partitions.
@@ -278,7 +278,7 @@ class IIT3SystemIrreducibilityAnalysis(
             (
                 self.partitioned_distinctions,
                 self.partition,
-                self.node_indices,
+                self.unit_indices,
                 self.current_state,
             )
         )
@@ -324,8 +324,8 @@ def _null_sia(system, phi=0.0, reasons=None):
         phi=phi,
         partitioned_distinctions=_null_ces(),
         partition=system.partition,
-        node_indices=system.node_indices,
-        node_labels=system.substrate.node_labels,
+        unit_indices=system.unit_indices,
+        unit_labels=system.substrate.unit_labels,
         current_state=system.proper_state,
         reasons=reasons,
     )

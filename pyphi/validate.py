@@ -127,22 +127,22 @@ def connectivity(cm: np.ndarray, factored_tpm: FactoredTPM) -> bool:
     return True
 
 
-def node_labels(node_labels: Sequence[str], node_indices: Sequence[int]) -> None:
+def unit_labels(unit_labels: Sequence[str], unit_indices: Sequence[int]) -> None:
     """Validate that there is one unique string label for each unique node index."""
-    not_text = [label for label in node_labels if not isinstance(label, str)]
+    not_text = [label for label in unit_labels if not isinstance(label, str)]
     if not_text:
         raise ValueError(
             f"node labels must be str; got {not_text!r}. An integer refers to "
             "a unit by its index, so labels are text, such as ('A', 'B')."
         )
-    if len(node_labels) != len(node_indices):
-        raise ValueError(f"Labels {node_labels} must label every node {node_indices}.")
+    if len(unit_labels) != len(unit_indices):
+        raise ValueError(f"Labels {unit_labels} must label every node {unit_indices}.")
 
-    if len(node_labels) != len(set(node_labels)):
-        raise ValueError(f"Labels {node_labels} must be unique.")
+    if len(unit_labels) != len(set(unit_labels)):
+        raise ValueError(f"Labels {unit_labels} must be unique.")
 
-    if len(node_indices) != len(set(node_indices)):
-        raise ValueError(f"Node indices {node_indices} must be unique.")
+    if len(unit_indices) != len(set(unit_indices)):
+        raise ValueError(f"Node indices {unit_indices} must be unique.")
 
 
 def substrate(n: Substrate) -> bool:
@@ -214,7 +214,7 @@ def state_indices(state: Sequence[int]) -> tuple[int, ...]:
     -------
     tuple of int
         One integer per unit. Alphabet bounds are checked by
-        :func:`node_states` when the substrate is known.
+        :func:`unit_states` when the substrate is known.
     """
     if type(state) is tuple:
         for value in state:
@@ -225,7 +225,7 @@ def state_indices(state: Sequence[int]) -> tuple[int, ...]:
     return tuple(map(state_index, state))
 
 
-def node_states(
+def unit_states(
     state: Sequence[int],
     alphabet_sizes: Sequence[int],
     units: Sequence[int] | None = None,
@@ -321,9 +321,9 @@ def transition_states(
     factored = substrate.factored_tpm
     state_length(before_state, substrate.size)
     state_length(after_state, substrate.size)
-    node_states(before_state, factored.alphabet_sizes)
-    node_states(after_state, factored.alphabet_sizes)
-    _transition_support(factored, before_state, after_state, range(factored.n_nodes))
+    unit_states(before_state, factored.alphabet_sizes)
+    unit_states(after_state, factored.alphabet_sizes)
+    _transition_support(factored, before_state, after_state, range(factored.n_units))
 
 
 def _transition_support(
@@ -417,11 +417,11 @@ def _proper_state_in_image_of_conditioned_tpm(system: System) -> bool:
     return _state_in_image(proper, proper_state)
 
 
-def system_partition(partition: _PartitionBase, node_indices: Sequence[int]) -> None:
+def system_partition(partition: _PartitionBase, unit_indices: Sequence[int]) -> None:
     """Check that the partition covers only the given nodes."""
-    if set(partition.indices) != set(node_indices):
+    if set(partition.indices) != set(unit_indices):
         raise ValueError(
-            f"{partition} nodes are not equal to system nodes {node_indices}"
+            f"{partition} nodes are not equal to system nodes {unit_indices}"
         )
 
 
@@ -430,7 +430,7 @@ def system(s: System) -> bool:
 
     Checks its state and partition.
     """
-    node_states(s.state, s.substrate.factored_tpm.alphabet_sizes)
+    unit_states(s.state, s.substrate.factored_tpm.alphabet_sizes)
     system_partition(s.partition, s.partition_indices)
     if config.infrastructure.validate_system_states:
         state_reachable(s)
@@ -452,7 +452,7 @@ def non_overlapping(complexes: Iterable[Any]) -> bool:
     Parameters
     ----------
     complexes : Iterable
-        Objects exposing ``node_indices``.
+        Objects exposing ``unit_indices``.
 
     Returns
     -------
@@ -466,7 +466,7 @@ def non_overlapping(complexes: Iterable[Any]) -> bool:
     """
     seen: set[int] = set()
     for c in complexes:
-        units = set(c.node_indices or ())
+        units = set(c.unit_indices or ())
         overlap = units & seen
         if overlap:
             raise ValueError(

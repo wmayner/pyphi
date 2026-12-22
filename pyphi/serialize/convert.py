@@ -181,7 +181,7 @@ def _check_json_numbers(value: Any, path: str) -> None:
 
 
 def _enc_labels(labels: Any) -> Any:
-    """Encode a ``node_labels`` attribute against the document frame.
+    """Encode a ``unit_labels`` attribute against the document frame.
 
     The first labeled object claims the frame and writes ``None`` into its
     own struct; labels equal to the frame also write ``None``; labels that
@@ -191,7 +191,7 @@ def _enc_labels(labels: Any) -> Any:
     """
     holder = _ENC_FRAME.get()
     if labels is None:
-        return None if holder is None else schema.NoNodeLabelsSchema()
+        return None if holder is None else schema.NoUnitLabelsSchema()
     if holder is not None and labels is holder.label_source:
         return None
     encoded = to_schema(labels)
@@ -212,11 +212,18 @@ def _dec_labels(stored: Any) -> Any:
     The explicit no-labels marker resolves to ``None`` regardless of the
     frame.
     """
-    if type(stored) is schema.NoNodeLabelsSchema:
+    if type(stored) in (schema.NoUnitLabelsSchema, schema.NoNodeLabelsSchema):
         return None
     if stored is not None:
         return from_schema(stored)
     return _DEC_FRAME.get().labels
+
+
+def _dec_labels_of(struct: Any) -> Any:
+    """Resolve ``unit_labels`` (or legacy ``node_labels``) on a schema struct."""
+    return _dec_labels(
+        _compat.renamed(struct, "unit_labels", "node_labels", default=None)
+    )
 
 
 def encode_document(obj: Any, *, format: str) -> tuple[Any, Any]:
@@ -233,18 +240,18 @@ def encode_document(obj: Any, *, format: str) -> tuple[Any, Any]:
 def decode_document(
     payload: Any,
     frame: Any,
-    node_labels: Any = None,
+    unit_labels: Any = None,
     *,
     format: str,
     format_version: int,
 ) -> Any:
     """Decode ``payload`` under a document label frame.
 
-    ``frame`` is the document's stored ``NodeLabelsSchema`` (or ``None``);
-    ``node_labels`` is a caller-supplied domain ``NodeLabels`` that
-    replaces it.
+    ``frame`` is the document's stored ``UnitLabelsSchema`` (or legacy
+    ``NodeLabelsSchema``, or ``None``); ``unit_labels`` is a caller-supplied
+    domain ``UnitLabels`` that replaces it.
     """
-    resolved = node_labels
+    resolved = unit_labels
     if resolved is None and frame is not None:
         resolved = from_schema(frame)
     token = _DEC_FRAME.set(_Decoding(resolved, format_version, format))
@@ -356,13 +363,16 @@ def _register_distance_result() -> None:
     )
 
 
-def _register_node_labels() -> None:
-    from pyphi.labels import NodeLabels
+def _register_unit_labels() -> None:
+    from pyphi.labels import UnitLabels
 
-    _ENCODERS[NodeLabels] = lambda n: schema.NodeLabelsSchema(
-        labels=tuple(n.labels), node_indices=tuple(n.node_indices)
+    _ENCODERS[UnitLabels] = lambda n: schema.UnitLabelsSchema(
+        labels=tuple(n.labels), unit_indices=tuple(n.unit_indices)
     )
-    _DECODERS[schema.NodeLabelsSchema] = lambda s: NodeLabels(s.labels, s.node_indices)
+    _DECODERS[schema.UnitLabelsSchema] = lambda s: UnitLabels(
+        s.labels, _compat.renamed(s, "unit_indices", "node_indices")
+    )
+    _DECODERS[schema.NodeLabelsSchema] = lambda s: UnitLabels(s.labels, s.node_indices)
 
 
 def _encode_state_spec(spec: Any, owner: Any = None) -> Any:
@@ -399,7 +409,7 @@ def _encode_state_spec(spec: Any, owner: Any = None) -> Any:
         runner_up_intrinsic_specification=_enc_optional(
             spec.runner_up_intrinsic_specification
         ),
-        node_labels=_enc_labels(spec.node_labels),
+        unit_labels=_enc_labels(spec.unit_labels),
     )
 
 
@@ -433,7 +443,7 @@ def _decode_state_spec(struct: Any, owner: Any = None) -> Any:
             )
         ),
     )
-    instance.node_labels = _dec_labels(struct.node_labels)
+    instance.unit_labels = _dec_labels_of(struct)
     if owner is None and struct.tie_peers is not None:
         peers = [_decode_state_spec(t, instance) for t in struct.tie_peers]
         if struct.tie_index is not None:
@@ -478,10 +488,10 @@ def _register_part() -> None:
     _ENCODERS[Part] = lambda p: schema.PartSchema(
         mechanism=tuple(p.mechanism),
         purview=tuple(p.purview),
-        node_labels=_enc_labels(p.node_labels),
+        unit_labels=_enc_labels(p.unit_labels),
     )
     _DECODERS[schema.PartSchema] = lambda s: Part(
-        tuple(s.mechanism), tuple(s.purview), node_labels=_dec_labels(s.node_labels)
+        tuple(s.mechanism), tuple(s.purview), unit_labels=_dec_labels_of(s)
     )
 
 
@@ -489,10 +499,10 @@ def _register_null_cut() -> None:
     from pyphi.models.partitions import NullCut
 
     _ENCODERS[NullCut] = lambda c: schema.NullCutSchema(
-        indices=tuple(c.indices), node_labels=_enc_labels(c.node_labels)
+        indices=tuple(c.indices), unit_labels=_enc_labels(c.unit_labels)
     )
     _DECODERS[schema.NullCutSchema] = lambda s: NullCut(
-        tuple(s.indices), _dec_labels(s.node_labels)
+        tuple(s.indices), _dec_labels_of(s)
     )
 
 
@@ -501,15 +511,15 @@ def _register_directed_bipartition() -> None:
 
     _ENCODERS[DirectedBipartition] = lambda p: schema.DirectedBipartitionSchema(
         direction=schema.DirectionSchema(name=p.direction.name),
-        from_nodes=tuple(p.from_nodes),
-        to_nodes=tuple(p.to_nodes),
-        node_labels=_enc_labels(p.node_labels),
+        from_units=tuple(p.from_units),
+        to_units=tuple(p.to_units),
+        unit_labels=_enc_labels(p.unit_labels),
     )
     _DECODERS[schema.DirectedBipartitionSchema] = lambda s: DirectedBipartition(
         from_schema(s.direction),
-        tuple(s.from_nodes),
-        tuple(s.to_nodes),
-        _dec_labels(s.node_labels),
+        tuple(_compat.renamed(s, "from_units", "from_nodes")),
+        tuple(_compat.renamed(s, "to_units", "to_nodes")),
+        _dec_labels_of(s),
     )
 
 
@@ -518,11 +528,11 @@ def _register_joint_partition() -> None:
 
     _ENCODERS[JointPartition] = lambda p: schema.JointPartitionSchema(
         parts=tuple(to_schema(part) for part in p.parts),
-        node_labels=_enc_labels(p.node_labels),
+        unit_labels=_enc_labels(p.unit_labels),
     )
     _DECODERS[schema.JointPartitionSchema] = lambda s: JointPartition(
         *(from_schema(p) for p in s.parts),
-        node_labels=_dec_labels(s.node_labels),
+        unit_labels=_dec_labels_of(s),
     )
 
 
@@ -532,12 +542,12 @@ def _register_joint_bipartition() -> None:
     _ENCODERS[JointBipartition] = lambda p: schema.JointBipartitionSchema(
         part0=to_schema(p[0]),
         part1=to_schema(p[1]),
-        node_labels=_enc_labels(p.node_labels),
+        unit_labels=_enc_labels(p.unit_labels),
     )
     _DECODERS[schema.JointBipartitionSchema] = lambda s: JointBipartition(
         from_schema(s.part0),
         from_schema(s.part1),
-        node_labels=_dec_labels(s.node_labels),
+        unit_labels=_dec_labels_of(s),
     )
 
 
@@ -546,11 +556,11 @@ def _register_joint_tripartition() -> None:
 
     _ENCODERS[JointTripartition] = lambda p: schema.JointTripartitionSchema(
         parts=tuple(to_schema(part) for part in p.parts),
-        node_labels=_enc_labels(p.node_labels),
+        unit_labels=_enc_labels(p.unit_labels),
     )
     _DECODERS[schema.JointTripartitionSchema] = lambda s: JointTripartition(
         *(from_schema(p) for p in s.parts),
-        node_labels=_dec_labels(s.node_labels),
+        unit_labels=_dec_labels_of(s),
     )
 
 
@@ -560,12 +570,12 @@ def _register_directed_joint_partition() -> None:
     _ENCODERS[DirectedJointPartition] = lambda p: schema.DirectedJointPartitionSchema(
         direction=schema.DirectionSchema(name=p.direction.name),
         partition=to_schema(p.partition),
-        node_labels=_enc_labels(p.node_labels),
+        unit_labels=_enc_labels(p.unit_labels),
     )
     _DECODERS[schema.DirectedJointPartitionSchema] = lambda s: DirectedJointPartition(
         from_schema(s.direction),
         from_schema(s.partition),
-        _dec_labels(s.node_labels),
+        _dec_labels_of(s),
     )
 
 
@@ -573,19 +583,22 @@ def _register_edge_cut() -> None:
     from pyphi.models.partitions import EdgeCut
 
     _ENCODERS[EdgeCut] = lambda c: schema.EdgeCutSchema(
-        node_indices=tuple(c.node_indices),
+        unit_indices=tuple(c.unit_indices),
         cut_matrix=arrays.array_to_bytes(np.asarray(c._cut_matrix)),
-        node_labels=_enc_labels(c.node_labels),
+        unit_labels=_enc_labels(c.unit_labels),
     )
 
     def decode(s: schema.EdgeCutSchema) -> EdgeCut:
-        node_indices = _dec_cut_indices(s.node_indices, "node_indices of an edge cut")
+        unit_indices = _dec_cut_indices(
+            _compat.renamed(s, "unit_indices", "node_indices"),
+            "unit_indices of an edge cut",
+        )
         return EdgeCut(
-            node_indices,
+            unit_indices,
             _dec_cut_matrix(
-                s.cut_matrix, len(node_indices), "cut_matrix of an edge cut"
+                s.cut_matrix, len(unit_indices), "cut_matrix of an edge cut"
             ),
-            _dec_labels(s.node_labels),
+            _dec_labels_of(s),
         )
 
     _DECODERS[schema.EdgeCutSchema] = decode
@@ -595,12 +608,15 @@ def _register_complete_edge_cut() -> None:
     from pyphi.models.partitions import TotalCut
 
     _ENCODERS[TotalCut] = lambda c: schema.TotalCutSchema(
-        node_indices=tuple(c.node_indices),
-        node_labels=_enc_labels(c.node_labels),
+        unit_indices=tuple(c.unit_indices),
+        unit_labels=_enc_labels(c.unit_labels),
     )
     _DECODERS[schema.TotalCutSchema] = lambda s: TotalCut(
-        _dec_cut_indices(s.node_indices, "node_indices of a total cut"),
-        _dec_labels(s.node_labels),
+        _dec_cut_indices(
+            _compat.renamed(s, "unit_indices", "node_indices"),
+            "unit_indices of a total cut",
+        ),
+        _dec_labels_of(s),
     )
 
 
@@ -608,24 +624,27 @@ def _register_directed_set_partition() -> None:
     from pyphi.models.partitions import DirectedSetPartition
 
     _ENCODERS[DirectedSetPartition] = lambda c: schema.DirectedSetPartitionSchema(
-        node_indices=tuple(c.node_indices),
+        unit_indices=tuple(c.unit_indices),
         cut_matrix=arrays.array_to_bytes(np.asarray(c._cut_matrix)),
         set_partition=tuple(tuple(part) for part in c.set_partition),
-        node_labels=_enc_labels(c.node_labels),
+        unit_labels=_enc_labels(c.unit_labels),
     )
 
     def decode(s: schema.DirectedSetPartitionSchema) -> DirectedSetPartition:
         kind = "a directed set partition"
-        node_indices = _dec_cut_indices(s.node_indices, f"node_indices of {kind}")
-        n_units = len(node_indices)
+        unit_indices = _dec_cut_indices(
+            _compat.renamed(s, "unit_indices", "node_indices"),
+            f"unit_indices of {kind}",
+        )
+        n_units = len(unit_indices)
         return DirectedSetPartition(
-            node_indices=node_indices,
+            unit_indices=unit_indices,
             cut_matrix=_dec_cut_matrix(s.cut_matrix, n_units, f"cut_matrix of {kind}"),
-            # The blocks hold positions into ``node_indices``.
+            # The blocks hold positions into ``unit_indices``.
             set_partition=_dec_set_partition(
                 s.set_partition, n_units, f"set_partition of {kind}"
             ),
-            node_labels=_dec_labels(s.node_labels),
+            unit_labels=_dec_labels_of(s),
         )
 
     _DECODERS[schema.DirectedSetPartitionSchema] = decode
@@ -659,7 +678,7 @@ def _encode_ria_row(
         repertoire=_enc_array(ria.repertoire),
         partitioned_repertoire=_enc_array(ria.partitioned_repertoire),
         specified_state=reference or _enc_optional(ria.specified_state),
-        node_labels=_enc_labels(ria.node_labels),
+        unit_labels=_enc_labels(ria.unit_labels),
         partition_margin=_enc_optional(ria.partition_margin),
         signed_phi=_enc_optional(ria.signed_phi),
         selectivity=_optional_number(ria.selectivity),
@@ -689,7 +708,7 @@ def _decode_ria_row(struct: Any, earlier: list[Any]) -> Any:
         current_state=_opt_tuple(
             _compat.renamed(struct, "current_state", "purview_state", default=None)
         ),
-        node_labels=_dec_labels(struct.node_labels),
+        unit_labels=_dec_labels_of(struct),
         partition_margin=_dec_optional(struct.partition_margin),
         signed_phi=_dec_optional(struct.signed_phi),
         signed_normalized_phi=_dec_optional(struct.signed_normalized_phi),
@@ -1007,16 +1026,18 @@ def _register_excluded_candidate() -> None:
     from pyphi.models.complex import ExcludedCandidate
 
     _ENCODERS[ExcludedCandidate] = lambda e: schema.ExcludedCandidateSchema(
-        node_indices=tuple(e.node_indices),
+        unit_indices=tuple(e.unit_indices),
         phi=_optional_number(e.phi),
-        units=_encode_optional_units(e.units),
+        macro_units=_encode_optional_units(e.macro_units),
         ii_ceiling=_optional_number(e.ii_ceiling),
         gated=e.gated,
     )
     _DECODERS[schema.ExcludedCandidateSchema] = lambda s: ExcludedCandidate(
-        s.node_indices,
+        _compat.renamed(s, "unit_indices", "node_indices"),
         _dec_optional(s.phi),
-        units=_decode_optional_units(s.units),
+        macro_units=_decode_optional_units(
+            _compat.renamed(s, "macro_units", "units", default=None)
+        ),
         ii_ceiling=_dec_optional(s.ii_ceiling),
         gated=s.gated,
     )
@@ -1081,8 +1102,8 @@ def _encode_iit3_sia(sia: Any) -> Any:
             sia.partitioned_distinctions, sia.config
         ),
         partition=_enc_optional(sia.partition),
-        node_indices=_opt_tuple(sia.node_indices),
-        node_labels=_enc_labels(sia.node_labels),
+        unit_indices=_opt_tuple(sia.unit_indices),
+        unit_labels=_enc_labels(sia.unit_labels),
         current_state=_opt_tuple(sia.current_state),
         runner_up=_enc_runner_up(sia.runner_up),
         reasons=_enc_reasons(sia.reasons),
@@ -1103,8 +1124,10 @@ def _decode_iit3_sia(struct: Any) -> Any:
         distinctions=distinctions,
         partitioned_distinctions=partitioned,
         partition=_dec_optional(struct.partition),
-        node_indices=_opt_tuple(struct.node_indices),
-        node_labels=_dec_labels(struct.node_labels),
+        unit_indices=_opt_tuple(
+            _compat.renamed(struct, "unit_indices", "node_indices", default=None)
+        ),
+        unit_labels=_dec_labels_of(struct),
         current_state=_opt_tuple(struct.current_state),
         runner_up=_dec_runner_up(struct.runner_up),
         reasons=_dec_reasons(struct.reasons),
@@ -1256,8 +1279,8 @@ def _encode_iit4_sia(sia: Any) -> Any:
         effect=_enc_optional(sia.effect),
         system_state=_enc_optional(sia.system_state),
         current_state=_opt_tuple(sia.current_state),
-        node_indices=_opt_tuple(sia.node_indices),
-        node_labels=_enc_labels(sia.node_labels),
+        unit_indices=_opt_tuple(sia.unit_indices),
+        unit_labels=_enc_labels(sia.unit_labels),
         intrinsic_differentiation=_enc_intrinsic_diff(sia.intrinsic_differentiation),
         reasons=_enc_reasons(sia.reasons),
         signed_phi=_enc_optional(sia.signed_phi),
@@ -1288,8 +1311,10 @@ def _decode_iit4_sia(struct: Any) -> Any:
         "effect": effect,
         "system_state": _dec_optional(struct.system_state),
         "current_state": _opt_tuple(struct.current_state),
-        "node_indices": _opt_tuple(struct.node_indices),
-        "node_labels": _dec_labels(struct.node_labels),
+        "unit_indices": _opt_tuple(
+            _compat.renamed(struct, "unit_indices", "node_indices", default=None)
+        ),
+        "unit_labels": _dec_labels_of(struct),
         "intrinsic_differentiation": _dec_intrinsic_diff(
             struct.intrinsic_differentiation
         ),
@@ -1555,39 +1580,39 @@ def _register_substrate() -> None:
 
     def _encode_substrate(s: Substrate) -> schema.SubstrateSchema:
         ftpm = s.factored_tpm
-        if ftpm.n_nodes >= 64:
+        if ftpm.n_units >= 64:
             # Full-rank views exceed NumPy's 64-axis limit; store compact
             # parent-indexed tables alongside each unit's parent indices.
             return schema.SubstrateSchema(
                 factors=tuple(
                     arrays.array_to_bytes(ftpm.compact_factor(i))
-                    for i in range(ftpm.n_nodes)
+                    for i in range(ftpm.n_units)
                 ),
                 state_space=_state_space(ftpm.state_space),
                 cm=arrays.array_to_bytes(np.asarray(s.cm)),
-                node_labels=_enc_labels(s.node_labels),
-                parents=tuple(ftpm.parents(i) for i in range(ftpm.n_nodes)),
+                unit_labels=_enc_labels(s.unit_labels),
+                parents=tuple(ftpm.parents(i) for i in range(ftpm.n_units)),
             )
         encoded = [_encode_factor(f) for f in ftpm.factors]
         return schema.SubstrateSchema(
             factors=tuple(data for data, _ in encoded),
             state_space=_state_space(ftpm.state_space),
             cm=arrays.array_to_bytes(np.asarray(s.cm)),
-            node_labels=_enc_labels(s.node_labels),
+            unit_labels=_enc_labels(s.unit_labels),
             factors_trimmed=tuple(trimmed for _, trimmed in encoded),
         )
 
     _ENCODERS[Substrate] = _encode_substrate
 
     def _decode_substrate(s: schema.SubstrateSchema) -> Substrate:
-        labels = _dec_labels(s.node_labels)
+        labels = _dec_labels_of(s)
         label_tuple = None if labels is None else tuple(labels)
         if s.parents is not None:
             factored = FactoredTPM.from_factors(
                 factors=tuple(arrays.bytes_to_array(f) for f in s.factors),
                 parents=s.parents,
                 state_space=s.state_space,
-                node_labels=label_tuple,
+                unit_labels=label_tuple,
             )
         else:
             trimmed = s.factors_trimmed or (False,) * len(s.factors)
@@ -1597,14 +1622,14 @@ def _register_substrate() -> None:
                 ),
                 state_space=s.state_space,
                 # Substrate construction stamps its labels onto the TPM so its
-                # repr shows node names; mirror that here (from_factored leaves
+                # repr shows unit names; mirror that here (from_factored leaves
                 # the TPM's own labels untouched).
-                node_labels=label_tuple,
+                unit_labels=label_tuple,
             )
         return Substrate.from_factored(
             factored,
             cm=arrays.bytes_to_array(s.cm),
-            node_labels=labels,
+            unit_labels=labels,
         )
 
     _DECODERS[schema.SubstrateSchema] = _decode_substrate
@@ -1616,7 +1641,7 @@ def _register_system() -> None:
     _ENCODERS[System] = lambda s: schema.SystemSchema(
         substrate=to_schema(s.substrate),
         state=tuple(s.state),
-        node_indices=tuple(s.node_indices),
+        unit_indices=tuple(s.unit_indices),
         partition=to_schema(s.partition),
         external_indices=tuple(s.external_indices),
         background_conditioning=s.background_conditioning,
@@ -1647,7 +1672,7 @@ def _register_system() -> None:
             return System.from_indices(
                 substrate=from_schema(s.substrate),
                 state=s.state,
-                subset=s.node_indices,
+                subset=_compat.renamed(s, "unit_indices", "node_indices"),
                 partition=from_schema(s.partition),
                 external_indices=s.external_indices,
                 background_conditioning=s.background_conditioning,
@@ -1746,7 +1771,7 @@ def _encode_ac_ria(ria: Any) -> Any:
         partition=_enc_optional(ria.partition),
         probability=_enc_ac_probability(ria.probability),
         partitioned_probability=_enc_ac_probability(ria.partitioned_probability),
-        node_labels=_enc_labels(ria.node_labels),
+        unit_labels=_enc_labels(ria.unit_labels),
         reasons=_enc_reasons(ria.reasons),
     )
 
@@ -1763,7 +1788,7 @@ def _decode_ac_ria_row(struct: Any) -> Any:
         partition=_dec_optional(struct.partition),
         probability=_dec_ac_probability(struct.probability),
         partitioned_probability=_dec_ac_probability(struct.partitioned_probability),
-        node_labels=_dec_labels(struct.node_labels),
+        unit_labels=_dec_labels_of(struct),
         reasons=_dec_reasons(struct.reasons),
     )
 
@@ -1860,10 +1885,10 @@ def _encode_ac_sia(s: Any) -> Any:
         before_state=_opt_tuple(s.before_state),
         after_state=_opt_tuple(s.after_state),
         size=s.size,
-        node_indices=_opt_tuple(s.node_indices),
+        unit_indices=_opt_tuple(s.unit_indices),
         cause_indices=_opt_tuple(s.cause_indices),
         effect_indices=_opt_tuple(s.effect_indices),
-        node_labels=_enc_labels(s.node_labels),
+        unit_labels=_enc_labels(s.unit_labels),
         reasons=_enc_reasons(s.reasons),
         config=_enc_config(s.config),
         provenance=_enc_optional(s.provenance),
@@ -1886,10 +1911,12 @@ def _decode_ac_sia_row(struct: Any) -> Any:
         if struct.after_state is not None
         else None,
         size=struct.size,
-        node_indices=_opt_tuple(struct.node_indices),
+        unit_indices=_opt_tuple(
+            _compat.renamed(struct, "unit_indices", "node_indices", default=None)
+        ),
         cause_indices=_opt_tuple(struct.cause_indices),
         effect_indices=_opt_tuple(struct.effect_indices),
-        node_labels=_dec_labels(struct.node_labels),
+        unit_labels=_dec_labels_of(struct),
         reasons=_dec_reasons(struct.reasons),
         config=_compat.config_snapshot(struct.config),
         provenance=_dec_optional(struct.provenance),
@@ -1942,16 +1969,18 @@ def _register_complex() -> None:
         substrate=to_schema(c.substrate),
         is_maximal=bool(c.is_maximal),
         excluded=tuple(to_schema(e) for e in c.excluded),
-        units=_encode_optional_units(c.units),
-        node_indices=tuple(c.node_indices),
+        macro_units=_encode_optional_units(c.macro_units),
+        unit_indices=tuple(c.unit_indices),
     )
     _DECODERS[schema.ComplexSchema] = lambda s: Complex(
         sia=from_schema(s.sia),
         substrate=from_schema(s.substrate),
         is_maximal=s.is_maximal,
         excluded=tuple(from_schema(e) for e in s.excluded),
-        units=_decode_optional_units(s.units),
-        node_indices=s.node_indices,
+        macro_units=_decode_optional_units(
+            _compat.renamed(s, "macro_units", "units", default=None)
+        ),
+        unit_indices=_compat.renamed(s, "unit_indices", "node_indices", default=None),
     )
 
 
@@ -1962,14 +1991,14 @@ def _register_macro_system() -> None:
     def _encode_macro_system(m: MacroSystem) -> schema.MacroSystemSchema:
         cause = m.macro_cause_marginal
         assert cause is not None
-        encoded = [_encode_factor(cause.factor(i)) for i in range(cause.n_nodes)]
+        encoded = [_encode_factor(cause.factor(i)) for i in range(cause.n_units)]
         return schema.MacroSystemSchema(
             substrate=to_schema(m.substrate),
             state=tuple(m.state),
-            node_indices=tuple(m.node_indices),
+            unit_indices=tuple(m.unit_indices),
             partition=to_schema(m.partition),
             external_indices=tuple(m.external_indices),
-            units=tuple(to_schema(u) for u in m.units),
+            macro_units=tuple(to_schema(u) for u in m.macro_units),
             micro_substrate=to_schema(m.micro_substrate),
             micro_history=tuple(tuple(s) for s in m.micro_history),
             cause_factors=tuple(data for data, _ in encoded),
@@ -1992,17 +2021,18 @@ def _register_macro_system() -> None:
             state_space=s.cause_state_space,
         )
         micro = from_schema(s.micro_substrate)
+        macro_units = _compat.renamed(s, "macro_units", "units")
         return MacroSystem.from_indices(
             substrate=from_schema(s.substrate),
             state=tuple(s.state),
-            subset=tuple(s.node_indices),
+            subset=tuple(_compat.renamed(s, "unit_indices", "node_indices")),
             partition=from_schema(s.partition),
             external_indices=tuple(s.external_indices),
             background_conditioning=s.background_conditioning,
             background_state=(
                 tuple(s.background_state) if s.background_state is not None else None
             ),
-            units=tuple(from_schema(u) for u in s.units),
+            macro_units=tuple(from_schema(u) for u in macro_units),
             micro_substrate=micro,
             micro_history=tuple(micro.state_from_indices(h) for h in s.micro_history),
             macro_cause_marginal=cause,
@@ -2140,7 +2170,7 @@ def _register_substrate_posterior() -> None:
             regime=p.regime,
             prior=_number(p.prior),
             coverage=to_schema(p.coverage),
-            node_labels=_opt_tuple(p.node_labels),
+            unit_labels=_opt_tuple(p.unit_labels),
             provenance=to_schema(p.provenance),
             alpha=(
                 None
@@ -2154,12 +2184,15 @@ def _register_substrate_posterior() -> None:
             "regime": s.regime,
             "prior": from_schema(s.prior),
             "coverage": from_schema(s.coverage),
-            "node_labels": _opt_tuple(s.node_labels),
+            "unit_labels": _opt_tuple(
+                _compat.renamed(s, "unit_labels", "node_labels", default=None)
+            ),
             "provenance": from_schema(s.provenance),
         }
-        if s.alpha is not None:
+        alpha = None if s.alpha is msgspec.UNSET else s.alpha
+        if alpha is not None:
             return SubstratePosterior(
-                alpha=[arrays.bytes_to_array(unit) for unit in s.alpha], **fields
+                alpha=[arrays.bytes_to_array(unit) for unit in alpha], **fields
             )
         if s.alpha_on is None or s.alpha_off is None:
             raise ValueError(
@@ -2781,7 +2814,7 @@ def _register_optimization_result() -> None:
         if best_sia is not None and "partition" in trajectory.columns:
             trajectory["partition"] = [
                 _upgrade_part_id(
-                    value, best_sia.node_indices, best_substrate.node_labels
+                    value, best_sia.unit_indices, best_substrate.unit_labels
                 )
                 for value in trajectory["partition"]
             ]
@@ -2842,7 +2875,7 @@ def _register_matching() -> None:
             array=arrays.array_to_bytes(np.asarray(t.array, dtype=float)),
             sensory_indices=tuple(int(i) for i in t.sensory_indices),
             system_indices=tuple(int(i) for i in t.system_indices),
-            node_labels=_enc_labels(t.node_labels),
+            unit_labels=_enc_labels(t.unit_labels),
         )
 
     def _decode_ttpm(s: schema.TriggeredTPMSchema) -> Any:
@@ -2850,7 +2883,7 @@ def _register_matching() -> None:
             array=arrays.bytes_to_array(s.array),
             sensory_indices=tuple(s.sensory_indices),
             system_indices=tuple(s.system_indices),
-            node_labels=_dec_labels(s.node_labels),
+            unit_labels=_dec_labels_of(s),
         )
 
     _ENCODERS[TriggeredTPM] = _encode_ttpm
@@ -3028,7 +3061,7 @@ def _do_register() -> None:
     _register_direction()
     _register_scalars()
     _register_distance_result()
-    _register_node_labels()
+    _register_unit_labels()
     _register_state_specification()
     _register_system_state_specification()
     _register_part()

@@ -34,7 +34,7 @@ class ExcludedCandidate(Displayable, ToPandasMixin):
 
     Attributes
     ----------
-    node_indices : tuple[int, ...]
+    unit_indices : tuple[int, ...]
         The excluded candidate's micro units.
     phi : float or None
         The candidate's φₛ value, or ``None`` for a gated candidate —
@@ -53,15 +53,17 @@ class ExcludedCandidate(Displayable, ToPandasMixin):
 
     def __init__(
         self,
-        node_indices: Any,
+        unit_indices: Any,
         phi: Any,
-        units: Any = None,
+        macro_units: Any = None,
         ii_ceiling: Any = None,
         gated: bool = False,
     ) -> None:
-        self.node_indices: tuple[int, ...] = tuple(node_indices)
+        self.unit_indices: tuple[int, ...] = tuple(unit_indices)
         self.phi: float | None = float(phi) if phi is not None else None
-        self.units: tuple[Any, ...] | None = tuple(units) if units is not None else None
+        self.macro_units: tuple[Any, ...] | None = (
+            tuple(macro_units) if macro_units is not None else None
+        )
         self.ii_ceiling: float | None = (
             float(ii_ceiling) if ii_ceiling is not None else None
         )
@@ -69,15 +71,15 @@ class ExcludedCandidate(Displayable, ToPandasMixin):
 
     def _pandas_record(self) -> dict[str, Any]:
         record: dict[str, Any] = {
-            "node_indices": self.node_indices,
+            "unit_indices": self.unit_indices,
             "phi": float(self.phi) if self.phi is not None else None,
         }
         if self.ii_ceiling is not None:
             record["ii_ceiling"] = self.ii_ceiling
         if self.gated:
             record["gated"] = True
-        if self.units is not None:
-            record["units"] = self.units
+        if self.macro_units is not None:
+            record["macro_units"] = self.macro_units
         return record
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
@@ -92,13 +94,13 @@ class ExcludedCandidate(Displayable, ToPandasMixin):
             value = f"φ={format_value(self.phi)}"
         return Description(
             title=cls,
-            compact=f"{cls}({self.node_indices}, {value})",
+            compact=f"{cls}({self.unit_indices}, {value})",
         )
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, ExcludedCandidate):
             return NotImplemented
-        if self.node_indices != other.node_indices or (self.phi is None) != (
+        if self.unit_indices != other.unit_indices or (self.phi is None) != (
             other.phi is None
         ):
             return False
@@ -114,7 +116,7 @@ class ExcludedCandidate(Displayable, ToPandasMixin):
         return numerics.eq(self.ii_ceiling, other.ii_ceiling)
 
     def __hash__(self) -> int:
-        return hash(self.node_indices)
+        return hash(self.unit_indices)
 
 
 class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
@@ -150,30 +152,32 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         substrate: Any,
         is_maximal: bool = False,
         excluded: Any = (),
-        units: Any = None,
-        node_indices: Any = None,
+        macro_units: Any = None,
+        unit_indices: Any = None,
     ) -> None:
         self.sia = sia
         self.substrate = substrate
         self.is_maximal = bool(is_maximal)
         self.excluded: tuple[ExcludedCandidate, ...] = tuple(excluded)
-        self.units: tuple[Any, ...] | None = tuple(units) if units is not None else None
-        self._node_indices: tuple[int, ...] | None = (
-            tuple(node_indices) if node_indices is not None else None
+        self.macro_units: tuple[Any, ...] | None = (
+            tuple(macro_units) if macro_units is not None else None
+        )
+        self._unit_indices: tuple[int, ...] | None = (
+            tuple(unit_indices) if unit_indices is not None else None
         )
 
     @property
-    def node_indices(self) -> tuple[int, ...]:
+    def unit_indices(self) -> tuple[int, ...]:
         """The micro units of this complex (``()`` for a null complex).
 
         For a complex of macro units this is the union of the units' micro
         constituents, not the macro units' own indices.
         """
-        if self._node_indices is not None:
-            return self._node_indices
-        from pyphi.condensation import _sia_node_indices
+        if self._unit_indices is not None:
+            return self._unit_indices
+        from pyphi.condensation import _sia_unit_indices
 
-        return _sia_node_indices(self.sia) or ()
+        return _sia_unit_indices(self.sia) or ()
 
     @property
     # ``OrderableByPhi`` declares ``phi`` as an attribute; here a property.
@@ -243,9 +247,9 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         return replace(base, findings=(*base.findings, *extra))
 
     def _pandas_record(self) -> dict[str, Any]:
-        # ``node_indices`` is the micro footprint; for a grain-search complex,
+        # ``unit_indices`` is the micro footprint; for a grain-search complex,
         # ``subset`` holds indices of the macro system's units.
-        record = {"node_indices": self.node_indices, **self.sia._pandas_record()}
+        record = {"unit_indices": self.unit_indices, **self.sia._pandas_record()}
         record["is_maximal"] = self.is_maximal
         record["exclusion_margin"] = self.exclusion_margin
         record["effectively_tied"] = self.effectively_tied
@@ -266,19 +270,19 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Complex):
             return NotImplemented
-        # node_indices participates so that __hash__ (keyed on it) satisfies
+        # unit_indices participates so that __hash__ (keyed on it) satisfies
         # the equal-objects-hash-equal contract; for macro complexes it holds
         # the micro footprint, distinguishing complexes over different micro
         # constituents whose macro SIAs coincide.
         return (
-            self.node_indices == other.node_indices
+            self.unit_indices == other.unit_indices
             and self.sia == other.sia
             and self.is_maximal == other.is_maximal
             and self.excluded == other.excluded
         )
 
     def __hash__(self) -> int:
-        return hash((self.node_indices, self.is_maximal))
+        return hash((self.unit_indices, self.is_maximal))
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
@@ -286,7 +290,7 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         phi_label = system_phi_label(getattr(self.sia, "config", None), self.sia)
         rows = [
             Row(phi_label, self.phi),
-            Row("Nodes", str(self.node_indices)),
+            Row("Units", str(self.unit_indices)),
             Row("Maximal complex", self.is_maximal),
             Row("Excluded candidates", len(self.excluded) - num_gated),
         ]
@@ -297,13 +301,13 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         if margin is not None:
             rows.append(Row("Selection margin", margin))
             rows.append(Row("Effectively tied", self.effectively_tied))
-        if self.units is not None:
-            rows.insert(2, Row("Units", len(self.units)))
+        if self.macro_units is not None:
+            rows.insert(2, Row("Macro units", len(self.macro_units)))
         return Description(
             title=cls,
             sections=(Section(rows=tuple(rows)),),
             compact=(
-                f"{cls}({self.node_indices}, {phi_label}={format_value(self.phi)},"
+                f"{cls}({self.unit_indices}, {phi_label}={format_value(self.phi)},"
                 f" is_maximal={self.is_maximal})"
             ),
         )

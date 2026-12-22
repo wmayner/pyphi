@@ -465,7 +465,7 @@ def _check_scheme_signature(
     """
     try:
         sig = inspect.signature(func)
-        # A bipartition wrapper consumes node_labels before calling the
+        # A bipartition wrapper consumes unit_labels before calling the
         # underlying generator. Its public signature hides that keyword.
         dispatch = inspect.signature(func, follow_wrapped=False)
     except (TypeError, ValueError):
@@ -473,7 +473,7 @@ def _check_scheme_signature(
     try:
         sig.bind(*dummy_args)
         if labels_by_keyword:
-            dispatch.bind(*dummy_args, node_labels=None)
+            dispatch.bind(*dummy_args, unit_labels=None)
         else:
             dispatch.bind(*dummy_args, None)
     except TypeError as err:
@@ -500,7 +500,7 @@ class PartitionRegistry(Registry):
     --------
     >>> registry = PartitionRegistry()
     >>> @registry.register('NONE')
-    ... def no_partitions(mechanism, purview, node_labels=None):
+    ... def no_partitions(mechanism, purview, unit_labels=None):
     ...     return []
     >>> registry['NONE']((0,), (1,), None)
     []
@@ -523,7 +523,7 @@ class PartitionRegistry(Registry):
                 func,
                 ((0,), (0,)),
                 f"partition scheme {name!r}",
-                "(mechanism, purview, node_labels=None)",
+                "(mechanism, purview, unit_labels=None)",
             )
             self.store[name] = func
             return func
@@ -534,19 +534,19 @@ class PartitionRegistry(Registry):
 partition_types = PartitionRegistry()
 
 
-def mechanism_partitions(mechanism, purview, node_labels=None):
+def mechanism_partitions(mechanism, purview, unit_labels=None):
     """Return a generator over all mechanism-purview partitions, based on the
     current configuration.
     """
     func = partition_types[config.formalism.iit.mechanism_partition_scheme]
-    return func(mechanism, purview, node_labels)
+    return func(mechanism, purview, unit_labels)
 
 
 @partition_types.register("JOINT_BIPARTITION")
 def joint_bipartitions(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
-    node_labels: Any = None,
+    unit_labels: Any = None,
 ) -> Iterable[JointBipartition]:
     r"""Return a generator of all φ bipartitions of a mechanism over a purview.
 
@@ -570,7 +570,7 @@ def joint_bipartitions(
         The mechanism to partition.
     purview : tuple[int]
         The purview to partition.
-    node_labels : NodeLabels or None
+    unit_labels : UnitLabels or None
         Labels for the nodes, attached to each bipartition and its parts and
         used when they are displayed. If ``None`` (the default), node indices
         are displayed.
@@ -598,9 +598,9 @@ def joint_bipartitions(
     for n, d in product(numerators, denominators):
         if (n[0] or d[0]) and (n[1] or d[1]):
             yield JointBipartition(
-                Part(n[0], d[0], node_labels=node_labels),
-                Part(n[1], d[1], node_labels=node_labels),
-                node_labels=node_labels,
+                Part(n[0], d[0], unit_labels=unit_labels),
+                Part(n[1], d[1], unit_labels=unit_labels),
+                unit_labels=unit_labels,
             )
 
 
@@ -623,7 +623,7 @@ def _tripart_compressible(
 def wedge_tripartitions(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
-    node_labels: Any = None,
+    unit_labels: Any = None,
 ) -> Iterable[JointTripartition]:
     """Return an iterator over all wedge partitions.
 
@@ -642,7 +642,7 @@ def wedge_tripartitions(
         A mechanism.
     purview : tuple[int]
         A purview.
-    node_labels : NodeLabels or None
+    unit_labels : UnitLabels or None
         Labels for the nodes, attached to each tripartition and its parts and
         used when they are displayed. If ``None`` (the default), node indices
         are displayed.
@@ -657,7 +657,7 @@ def wedge_tripartitions(
 
     @functools.lru_cache(maxsize=512)
     def pair(m: tuple, p: tuple) -> Part:
-        return Part(m, p, node_labels=node_labels)
+        return Part(m, p, unit_labels=unit_labels)
 
     seen: set[tuple[tuple[tuple, tuple], ...]] = set()
     for n0, n1 in numerators:
@@ -676,7 +676,7 @@ def wedge_tripartitions(
             if key not in seen:
                 seen.add(key)
                 yield JointTripartition(
-                    pair(*p0), pair(*p1), pair(*p2), node_labels=node_labels
+                    pair(*p0), pair(*p1), pair(*p2), unit_labels=unit_labels
                 )
 
 
@@ -684,7 +684,7 @@ def wedge_tripartitions(
 def all_joint_partitions(
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
-    node_labels: Any = None,
+    unit_labels: Any = None,
 ) -> Iterable[JointPartition]:
     """Return all possible partitions of a mechanism and purview.
 
@@ -696,7 +696,7 @@ def all_joint_partitions(
         A mechanism.
     purview : tuple[int]
         A purview.
-    node_labels : NodeLabels or None
+    unit_labels : UnitLabels or None
         Labels for the nodes, attached to each partition and its parts and
         used when they are displayed. If ``None`` (the default), node indices
         are displayed.
@@ -720,10 +720,10 @@ def all_joint_partitions(
     # cache local to this enumeration so it can never mix node labels.
     @functools.lru_cache(maxsize=1024)
     def pair(m, p):
-        return Part(m, p, node_labels=node_labels)
+        return Part(m, p, unit_labels=unit_labels)
 
     # An unsplit mechanism can only occur in the complete cut.
-    yield JointPartition(pair(mechanism, ()), pair((), purview), node_labels=node_labels)
+    yield JointPartition(pair(mechanism, ()), pair((), purview), unit_labels=unit_labels)
     # At most one mechanism block may have no purview. Prune the
     # recursion before it generates any larger partitions.
     for partition in combinatorics.set_partitions(
@@ -732,7 +732,7 @@ def all_joint_partitions(
         k = len(partition)
         blocks = (*map(tuple, partition), ())
         for assignment in _joint_assignments(purview, k):
-            yield JointPartition(*map(pair, blocks, assignment), node_labels=node_labels)
+            yield JointPartition(*map(pair, blocks, assignment), unit_labels=unit_labels)
 
 
 def _joint_assignments(
@@ -818,7 +818,7 @@ class SystemPartitionRegistry(Registry):
     (:class:`pyphi.protocols.SystemPartitionLike` instances) for a set of
     nodes. Used by SIA computations to enumerate cuts of the full system.
 
-    A scheme accepts a sequence of nodes and an optional ``node_labels``
+    A scheme accepts a sequence of nodes and an optional ``unit_labels``
     keyword. Try a local registry before registering the scheme on
     ``system_partition_types`` and selecting it with
     ``pyphi.config["iit.system_partition_scheme"]``.
@@ -827,9 +827,9 @@ class SystemPartitionRegistry(Registry):
     --------
     >>> registry = SystemPartitionRegistry()
     >>> @registry.register('NONE')
-    ... def no_partitions(nodes, node_labels=None):
+    ... def no_partitions(nodes, unit_labels=None):
     ...     return []
-    >>> registry['NONE']((0, 1), node_labels=None)
+    >>> registry['NONE']((0, 1), unit_labels=None)
     []
     """
 
@@ -850,7 +850,7 @@ class SystemPartitionRegistry(Registry):
                 func,
                 ((0, 1),),
                 f"system partition scheme {name!r}",
-                "(nodes, node_labels=None)",
+                "(nodes, unit_labels=None)",
                 labels_by_keyword=True,
             )
             self.store[name] = func
@@ -871,14 +871,14 @@ def _bipartitions_to_directed_bipartitions(func):
     """
 
     @functools.wraps(func)
-    def wrapper(*args, node_labels=None, **kwargs):
+    def wrapper(*args, unit_labels=None, **kwargs):
         bipartitions = func(*args, **kwargs)
         return [
             DirectedBipartition(
                 Direction.EFFECT,
                 bipartition[0],
                 bipartition[1],
-                node_labels=node_labels,
+                unit_labels=unit_labels,
             )
             for bipartition in bipartitions
         ]
@@ -904,7 +904,7 @@ def directed_bipartitions_cut_one(nodes):
 @system_partition_types.register("DIRECTED_BIPARTITION_SEQUENTIAL")
 def directed_bipartitions_sequential(
     nodes: Sequence[int],
-    node_labels: Any = None,
+    unit_labels: Any = None,
 ) -> list[DirectedBipartition]:
     """Yield directed bipartitions by linearly splitting the node sequence.
 
@@ -918,10 +918,10 @@ def directed_bipartitions_sequential(
     for n in range(1, len(nodes_t)):
         part1, part2 = nodes_t[:n], nodes_t[n:]
         partitions.append(
-            DirectedBipartition(Direction.EFFECT, part1, part2, node_labels=node_labels)
+            DirectedBipartition(Direction.EFFECT, part1, part2, unit_labels=unit_labels)
         )
         partitions.append(
-            DirectedBipartition(Direction.EFFECT, part2, part1, node_labels=node_labels)
+            DirectedBipartition(Direction.EFFECT, part2, part1, unit_labels=unit_labels)
         )
     return partitions
 
@@ -966,13 +966,13 @@ def _cut_matrices(n, symmetric=False):
 
 @system_partition_types.register("EDGE_CUT_ALL")
 def all_edge_cuts(
-    node_indices: tuple[int, ...],
-    node_labels: Any = None,
+    unit_indices: tuple[int, ...],
+    unit_labels: Any = None,
 ) -> Iterable[EdgeCut]:
     """Yield every edge cut on the given nodes (with the complete cut)."""
-    yield TotalCut(node_indices, node_labels=node_labels)
-    for cut_matrix in _cut_matrices(len(node_indices)):
-        yield EdgeCut(node_indices, cut_matrix, node_labels=node_labels)
+    yield TotalCut(unit_indices, unit_labels=unit_labels)
+    for cut_matrix in _cut_matrices(len(unit_indices)):
+        yield EdgeCut(unit_indices, cut_matrix, unit_labels=unit_labels)
 
 
 # Single-edge cuts need not disconnect the system, so SIA searches must
@@ -987,13 +987,13 @@ def num_edge_cuts(n: int) -> int:
 
 @system_partition_types.register("EDGE_CUT_BIDIRECTIONAL")
 def bidirectional_edge_cuts(
-    node_indices: tuple[int, ...],
-    node_labels: Any = None,
+    unit_indices: tuple[int, ...],
+    unit_labels: Any = None,
 ) -> Iterable[EdgeCut]:
     """Yield every bidirectional (symmetric) edge cut on the given nodes."""
-    yield TotalCut(node_indices, node_labels=node_labels)
-    for cut_matrix in _cut_matrices(len(node_indices), symmetric=True):
-        yield EdgeCut(node_indices, cut_matrix, node_labels=node_labels)
+    yield TotalCut(unit_indices, unit_labels=unit_labels)
+    for cut_matrix in _cut_matrices(len(unit_indices), symmetric=True):
+        yield EdgeCut(unit_indices, cut_matrix, unit_labels=unit_labels)
 
 
 bidirectional_edge_cuts.may_yield_non_disconnecting_cuts = True  # pyright: ignore[reportAttributeAccessIssue]
@@ -1076,8 +1076,8 @@ def _direction_chunks(
 
 @system_partition_types.register("DIRECTED_SET_PARTITION")
 def directed_set_partitions(
-    node_indices: tuple[int, ...],
-    node_labels: Any = None,
+    unit_indices: tuple[int, ...],
+    unit_labels: Any = None,
 ) -> Iterable[EdgeCut]:
     """Yield each distinct directed set partition in first-occurrence order.
 
@@ -1087,9 +1087,9 @@ def directed_set_partitions(
     vectorized system search. Generate a bounded batch of matrices at
     a time, without retaining the cuts already yielded.
     """
-    n = len(node_indices)
+    n = len(unit_indices)
     if n == 1 or config.formalism.iit.system_partition_include_total:
-        yield TotalCut(node_indices, node_labels=node_labels)
+        yield TotalCut(unit_indices, unit_labels=unit_labels)
     if n < 2:
         return
 
@@ -1107,16 +1107,16 @@ def directed_set_partitions(
             matrices = separate & (outputs[:, :, None] | inputs[:, None, :])
             for matrix in matrices.astype(int):
                 yield DirectedSetPartition(
-                    node_indices, matrix, set_partition=blocks, node_labels=node_labels
+                    unit_indices, matrix, set_partition=blocks, unit_labels=unit_labels
                 )
 
 
-def system_partitions(nodes, node_labels=None, partition_scheme=None, filter_func=None):
+def system_partitions(nodes, unit_labels=None, partition_scheme=None, filter_func=None):
     """Return the currently configured system partitions for the given nodes."""
     partition_scheme = fallback(
         partition_scheme, config.formalism.iit.system_partition_scheme
     )
-    partitions = system_partition_types[partition_scheme](nodes, node_labels=node_labels)
+    partitions = system_partition_types[partition_scheme](nodes, unit_labels=unit_labels)
     if filter_func is not None:
         return filter(filter_func, partitions)
     return partitions

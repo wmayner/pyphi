@@ -66,7 +66,7 @@ def records_to_frame(
     return frame
 
 
-def state_multiindex(node_labels, indices, alphabet=None) -> pd.MultiIndex:
+def state_multiindex(unit_labels, indices, alphabet=None) -> pd.MultiIndex:
     """A MultiIndex over all states of ``indices``, level-named by label.
 
     ``alphabet`` is the per-unit cardinality sequence (k-ary); if ``None`` the
@@ -78,18 +78,18 @@ def state_multiindex(node_labels, indices, alphabet=None) -> pd.MultiIndex:
 
     spec = alphabet if alphabet is not None else len(indices)
     states = list(all_states(spec))
-    names = list(node_labels.coerce_to_labels(indices))
+    names = list(unit_labels.coerce_to_labels(indices))
     return pd.MultiIndex.from_tuples(states, names=names)
 
 
 def distribution_rows(
-    direction, kind, purview, repertoire, node_labels=None
+    direction, kind, purview, repertoire, unit_labels=None
 ) -> list[dict[str, Any]]:
     """Tidy ``{direction, kind, purview, state, probability}`` rows for one
     repertoire.
 
     States are enumerated from the repertoire's per-purview-unit cardinality
-    (k-ary aware). ``purview`` renders as labels when ``node_labels`` is given,
+    (k-ary aware). ``purview`` renders as labels when ``unit_labels`` is given,
     else as integer indices. Returns ``[]`` for a ``None`` repertoire.
     """
     from pyphi import distribution
@@ -107,10 +107,10 @@ def distribution_rows(
     flat = distribution.flatten(repertoire)
     assert flat is not None
     states = list(all_states(alphabet)) if alphabet else [()]
-    if node_labels is None:
+    if unit_labels is None:
         purview_labels: tuple[Any, ...] = tuple(purview)
     else:
-        purview_labels = tuple(node_labels.coerce_to_labels(purview))
+        purview_labels = tuple(unit_labels.coerce_to_labels(purview))
     direction_label = str(direction)
     return [
         {
@@ -131,7 +131,7 @@ class ToPandasMixin:
     so that rows from different results concatenate, and one row per
     element for collections and distributions, with a default
     ``RangeIndex``. Mechanisms and purviews render as tuples of labels;
-    ``subset`` and ``node_indices`` columns hold sorted unit indices.
+    ``subset`` and ``unit_indices`` columns hold sorted unit indices.
     Subclasses implement ``_pandas_record()`` (single objects, which inherit
     the one-row ``_to_pandas``) or override ``_to_pandas()`` (collections and
     distributions).

@@ -783,7 +783,7 @@ def plot_coverage(
 def plot_edge_probability(
     matrix: Any,
     *,
-    node_labels: Sequence[str] | None = None,
+    unit_labels: Sequence[str] | None = None,
     theme: Theme = DEFAULT_THEME,
     fig: go.Figure | None = None,
 ) -> go.Figure:
@@ -794,7 +794,7 @@ def plot_edge_probability(
     matrix : array_like
         Square matrix of edge-firing probabilities in ``[0, 1]``, as returned
         by :meth:`~pyphi.estimate.SubstratePosterior.edge_probability`.
-    node_labels : Sequence[str], optional
+    unit_labels : Sequence[str], optional
         Unit names for rows (sources) and columns (targets).
     theme : Theme, optional
         Visual theme.
@@ -814,13 +814,13 @@ def plot_edge_probability(
         )
     n = arr.shape[0]
     labels = (
-        [str(lbl) for lbl in node_labels]
-        if node_labels is not None
+        [str(lbl) for lbl in unit_labels]
+        if unit_labels is not None
         else [str(i) for i in range(n)]
     )
     if len(labels) != n:
         raise ValueError(
-            f"node_labels length ({len(labels)}) must match matrix size ({n})"
+            f"unit_labels length ({len(labels)}) must match matrix size ({n})"
         )
     figure = go.Figure() if fig is None else fig
     figure.add_trace(

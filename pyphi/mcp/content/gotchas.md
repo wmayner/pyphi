@@ -6,7 +6,7 @@ The subtleties that most often lead to wrong results or wrong interpretations.
 
 PyPhi orders states so the **first node is the least-significant bit** — the
 opposite of ordinary positional notation. In a 3-node system, state `(0, 0, 1)`
-(only the third node on) is row index 4 of a state-by-node TPM, and `(1, 0, 0)`
+(only the third node on) is row index 4 of a state-by-unit TPM, and `(1, 0, 0)`
 (only the first node on) is row index 1. "The first node varies fastest." When
 flattening a repertoire array to one dimension, use Fortran (column-major)
 order. This is the most common source of indexing mistakes. Always pass and

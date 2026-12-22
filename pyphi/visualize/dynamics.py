@@ -20,7 +20,7 @@ _COLORBAR_ATTRIBUTE = "_pyphi_dynamics_colorbar"
 
 def plot_dynamics(
     data: ArrayLike,
-    node_labels: Any = None,
+    unit_labels: Any = None,
     title: str = "",
     fig: Any = None,
     ax: Any = None,
@@ -41,7 +41,7 @@ def plot_dynamics(
         An array of states with shape ``(timesteps, units)``, each entry a
         state index (0 or 1 for a binary unit, 0 to k − 1 for a unit with k
         states).
-    node_labels : optional
+    unit_labels : optional
         Labels for the substrate units, used as y-axis tick labels.
     title : str, optional
         Axes title.
@@ -109,8 +109,8 @@ def plot_dynamics(
     axes.set_title(title)
     axes.set_ylabel("Substrate state")
     axes.set_xlabel("Time")
-    if node_labels is not None:
-        axes.set_yticks(range(len(node_labels)), node_labels)
+    if unit_labels is not None:
+        axes.set_yticks(range(len(unit_labels)), unit_labels)
     previous = getattr(axes, _COLORBAR_ATTRIBUTE, None)
     if previous is not None:
         previous.remove()

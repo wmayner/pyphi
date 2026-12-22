@@ -288,7 +288,7 @@ def _repertoire_comparison(system: Any, sia: Any):
     }
     return {
         direction: {
-            label: s.forward_repertoire(direction, s.node_indices, s.node_indices)
+            label: s.forward_repertoire(direction, s.unit_indices, s.unit_indices)
             for label, s in systems.items()
         }
         for direction in Direction.both()

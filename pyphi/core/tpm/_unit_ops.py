@@ -1,5 +1,5 @@
 # pyright: strict
-"""Per-node-marginal array operations.
+"""Per-unit-marginal array operations.
 
 Marginalization and conditioning over a single unit's conditional
 distribution, stored as a plain ndarray whose leading axes are the joint
@@ -56,11 +56,11 @@ def sum_input(array: NDArray[np.float64], axis: int) -> NDArray[np.float64]:
 
 
 def marginalize_out(
-    array: NDArray[np.float64], node_indices: Iterable[int]
+    array: NDArray[np.float64], unit_indices: Iterable[int]
 ) -> NDArray[np.float64]:
     """Marginalize the given input axes out of a per-unit conditional.
 
-    Averages ``array`` over ``node_indices`` (keeping those axes as
+    Averages ``array`` over ``unit_indices`` (keeping those axes as
     singletons) under a uniform distribution over the marginalized units
     (causal marginalization; Albantakis et al. 2023, Eqs. 3 and 4).
 
@@ -68,7 +68,7 @@ def marginalize_out(
     ----------
     array : numpy.ndarray
         A per-unit conditional whose leading axes index the input state.
-    node_indices : Iterable[int]
+    unit_indices : Iterable[int]
         Input axes to marginalize out.
 
     Returns
@@ -84,7 +84,7 @@ def marginalize_out(
     makes consecutive input states noncontiguous. Selecting an output
     before or after the mean then gives the same result.
     """
-    indices = sorted(set(node_indices))
+    indices = sorted(set(unit_indices))
     if not indices:
         return array
     for axis in indices:
@@ -98,47 +98,47 @@ def marginalize_out(
 
 
 def resolve_unit_index(
-    unit: Any, n_nodes: int, node_labels: tuple[str, ...] | None
+    unit: Any, n_units: int, unit_labels: tuple[str, ...] | None
 ) -> int:
-    """Resolve a unit index or label to an integer index in ``range(n_nodes)``.
+    """Resolve a unit index or label to an integer index in ``range(n_units)``.
 
     Raises
     ------
     ValueError
-        If ``unit`` is a label and the TPM has no ``node_labels`` or does not
+        If ``unit`` is a label and the TPM has no ``unit_labels`` or does not
         contain that label.
     IndexError
-        If ``unit`` is a non-label outside ``range(n_nodes)`` (or a ``bool``).
+        If ``unit`` is a non-label outside ``range(n_units)`` (or a ``bool``).
     """
     if isinstance(unit, str):
-        if node_labels is None:
+        if unit_labels is None:
             raise ValueError(
-                f"TPM has no node_labels; give unit as an integer index, not {unit!r}"
+                f"TPM has no unit_labels; give unit as an integer index, not {unit!r}"
             )
         try:
-            return node_labels.index(unit)
+            return unit_labels.index(unit)
         except ValueError:
             raise ValueError(
-                f"unknown unit label {unit!r}; available labels: {node_labels}"
+                f"unknown unit label {unit!r}; available labels: {unit_labels}"
             ) from None
     if isinstance(unit, bool):
-        raise IndexError(f"unit {unit!r} is out of range for a TPM of {n_nodes} units")
+        raise IndexError(f"unit {unit!r} is out of range for a TPM of {n_units} units")
     index = int(unit)
-    if index != unit or not 0 <= index < n_nodes:
-        raise IndexError(f"unit {unit!r} is out of range for a TPM of {n_nodes} units")
+    if index != unit or not 0 <= index < n_units:
+        raise IndexError(f"unit {unit!r} is out of range for a TPM of {n_units} units")
     return index
 
 
 def resolve_fixed_map(
     fixed: FixedStates,
     alphabet_sizes: tuple[int, ...],
-    node_labels: tuple[str, ...] | None,
+    unit_labels: tuple[str, ...] | None,
 ) -> dict[int, int]:
     """Validate and resolve a ``{unit: state}`` conditioning mapping."""
-    n_nodes = len(alphabet_sizes)
+    n_units = len(alphabet_sizes)
     checked: dict[int, int] = {}
     for unit, value in fixed.items():
-        index = resolve_unit_index(unit, n_nodes, node_labels)
+        index = resolve_unit_index(unit, n_units, unit_labels)
         if isinstance(value, bool):
             raise IndexError(
                 f"state {value!r} is out of range for unit {index}, which "

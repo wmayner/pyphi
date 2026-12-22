@@ -90,7 +90,7 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
     :class:`dataclasses.FrozenInstanceError`. Two pieces of bookkeeping that
     take no part in equality or hashing are attached after construction:
     the tie family (:meth:`set_ties`) and the display labels
-    (:attr:`node_labels`, which can be set once on a specification built
+    (:attr:`unit_labels`, which can be set once on a specification built
     without labels).
 
     Attributes
@@ -135,7 +135,7 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
     # Display-only node labels, stamped by the substrate/system layer (the
     # kernel that builds this value stays label-free). Excluded from equality,
     # hashing, to_dict, and serialization by the leading-underscore convention.
-    _node_labels: Any = None
+    _unit_labels: Any = None
 
     def __init__(
         self,
@@ -148,7 +148,7 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
         _ties: tuple[StateSpecification, ...] = (),
         runner_up_state: tuple[int, ...] | None = None,
         runner_up_intrinsic_specification: float | DistanceResult | None = None,
-        _node_labels: Any = None,
+        _unit_labels: Any = None,
     ) -> None:
         if not isinstance(intrinsic_specification, DistanceResult):
             intrinsic_specification = float(intrinsic_specification)
@@ -169,19 +169,19 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
                 None if runner_up_state is None else state_indices(runner_up_state)
             ),
             runner_up_intrinsic_specification=runner_up_intrinsic_specification,
-            _node_labels=_node_labels,
+            _unit_labels=_unit_labels,
         )
 
     def __setattr__(self, name: str, value: Any) -> None:
-        if name == "node_labels":
+        if name == "unit_labels":
             # Display labels are attached by the layer that knows them, after
             # the label-free kernel has built the specification.
-            if self._node_labels is not None and value is not self._node_labels:
+            if self._unit_labels is not None and value is not self._unit_labels:
                 raise FrozenInstanceError(
-                    "cannot assign to field 'node_labels': this "
+                    "cannot assign to field 'unit_labels': this "
                     "StateSpecification already has node labels"
                 )
-            set_fields(self, _node_labels=value)
+            set_fields(self, _unit_labels=value)
             return
         raise FrozenInstanceError(
             f"cannot assign to field {name!r}: StateSpecification is immutable"
@@ -197,28 +197,28 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
         set_fields(self, _ties=tuple(ties))
 
     @property
-    def node_labels(self) -> Any:
+    def unit_labels(self) -> Any:
         """The substrate node labels, if the labeled layer stamped them; else
         ``None``. Display-only — the kernel builds this value without labels.
 
         Assignable once, on a specification that has no labels yet; a
         specification that has labels refuses other ones.
         """
-        return self._node_labels
+        return self._unit_labels
 
-    @node_labels.setter
-    def node_labels(self, value: Any) -> None:
+    @unit_labels.setter
+    def unit_labels(self, value: Any) -> None:
         # Routed through ``__setattr__``, which holds the rule.
-        self.__setattr__("node_labels", value)
+        self.__setattr__("unit_labels", value)
 
     @property
     def purview_label(self) -> Any:
         """The purview node labels cased by the specified state (see
-        :meth:`pyphi.labels.NodeLabels.label_string`), or the bare purview
+        :meth:`pyphi.labels.UnitLabels.label_string`), or the bare purview
         indices when no labels are attached."""
-        if self._node_labels is None:
+        if self._unit_labels is None:
             return self.purview
-        return self._node_labels.label_string(self.purview, self.state)
+        return self._unit_labels.label_string(self.purview, self.state)
 
     @property
     def ties(self) -> tuple[StateSpecification, ...]:
@@ -317,7 +317,7 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
         ):
             rows.extend(
                 distribution_rows(
-                    self.direction, kind, self.purview, rep, self._node_labels
+                    self.direction, kind, self.purview, rep, self._unit_labels
                 )
             )
         return records_to_frame(rows, columns=_DISTRIBUTION_COLUMNS)

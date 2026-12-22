@@ -259,7 +259,7 @@ def _discounted_probabilities(
         index) and micro unit, the modified probability that the unit is
         in state ``outcome`` at the next micro update.
     """
-    n = factored.n_nodes
+    n = factored.n_units
     constituents = set(units[j].micro_constituents)
     if patron is None:
         patron = _patron_units(units)
@@ -541,7 +541,7 @@ def _background_weights_cause(
     np.ndarray
         ``(2**|W|,)`` over little-endian background states.
     """
-    n = factored.n_nodes
+    n = factored.n_units
     system_set = set(system_indices)
     # With no background, only the existence of a predecessor matters.
     if len(system_set) == n:
@@ -593,9 +593,9 @@ def _background_factors(factored, earliest, keep):
     It cancels in the normalization only when positive.
     """
     relevant = _dyadic.connected_outputs(
-        (factored.parents(i) for i in range(factored.n_nodes)), keep
+        (factored.parents(i) for i in range(factored.n_units)), keep
     )
-    if len(relevant) != factored.n_nodes:
+    if len(relevant) != factored.n_units:
         require_predecessor(factored, earliest)
     return [
         _dyadic.binary(_normalized_factor(factored, i), earliest[i]) for i in relevant
@@ -860,7 +860,7 @@ def _repair_temporal(
         i: units[j].micro_constituents + units[j].background_apportionment
         for i, j in patron.items()
     }
-    rows = [_normalized_factor(factored, i) for i in range(factored.n_nodes)]
+    rows = [_normalized_factor(factored, i) for i in range(factored.n_units)]
     columns = integer_columns(unit, rows, kept, targets)
     active = {
         i
@@ -1142,7 +1142,7 @@ def macro_tpms(substrate, units, micro_history):
 def _macro_tpms(substrate, units, micro_history):
     """Construct macro TPMs from validated units and history."""
     factored = substrate.factored_tpm
-    n = factored.n_nodes
+    n = factored.n_units
     system_indices = _system_micro_indices(units)
     system_set = set(system_indices)
     background_indices = tuple(i for i in range(n) if i not in system_set)

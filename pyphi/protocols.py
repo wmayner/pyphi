@@ -131,7 +131,7 @@ class MechanismPartitionScheme(Protocol):
         self,
         mechanism: Any,
         purview: Any,
-        node_labels: Any = None,
+        unit_labels: Any = None,
     ) -> Iterable[MechanismPartition]: ...
 
 
@@ -152,7 +152,7 @@ class SystemPartitionScheme(Protocol):
     def __call__(
         self,
         nodes: Any,
-        node_labels: Any = None,
+        unit_labels: Any = None,
     ) -> Iterable[SystemPartitionLike]: ...
 
 
@@ -170,10 +170,10 @@ PUBLIC_SYSTEM_ATTRS: frozenset[str] = frozenset(
         "background_conditioning",
         "background_state",
         "substrate",
-        "node_indices",
+        "unit_indices",
         "subset",
-        "node_labels",
-        "nodes",
+        "unit_labels",
+        "units",
         "proper_cause_marginal",
         "proper_cm",
         "proper_effect_marginal",
@@ -182,7 +182,7 @@ PUBLIC_SYSTEM_ATTRS: frozenset[str] = frozenset(
         "connectivity_matrix",
         "partition_indices",
         "partitioned_mechanisms",
-        "partition_node_labels",
+        "partition_unit_labels",
         "is_partitioned",
         "null_distinction",
         "proper_state",
@@ -235,7 +235,7 @@ PUBLIC_SYSTEM_ATTRS: frozenset[str] = frozenset(
         "from_indices",
         "inactivate",
         "potential_purviews",
-        "indices2nodes",
+        "indices2units",
         "cache_info",
         "clear_caches",
         "plot",
@@ -290,10 +290,10 @@ class SystemPublicInterface(Protocol):
     background_conditioning: Any
     background_state: Any
     substrate: Any
-    node_indices: Any
+    unit_indices: Any
     subset: Any
-    node_labels: Any
-    nodes: Any
+    unit_labels: Any
+    units: Any
     proper_cause_marginal: Any
     proper_cm: Any
     proper_effect_marginal: Any
@@ -302,7 +302,7 @@ class SystemPublicInterface(Protocol):
     connectivity_matrix: Any
     partition_indices: Any
     partitioned_mechanisms: Any
-    partition_node_labels: Any
+    partition_unit_labels: Any
     is_partitioned: Any
     null_distinction: Any
     proper_state: Any
@@ -355,7 +355,7 @@ class SystemPublicInterface(Protocol):
     from_indices: Callable[..., Any]
     inactivate: Callable[..., Any]
     potential_purviews: Callable[..., Any]
-    indices2nodes: Callable[..., Any]
+    indices2units: Callable[..., Any]
     cache_info: Callable[..., Any]
     clear_caches: Callable[..., Any]
     plot: Callable[..., Any]
@@ -388,7 +388,7 @@ class SystemInternalInterface(Protocol):
     forward_cause_probability: Callable[..., Any]
     forward_effect_probability: Callable[..., Any]
     forward_probability: Callable[..., Any]
-    indices2nodes: Callable[..., Any]
+    indices2units: Callable[..., Any]
     phi_cause_mip: Callable[..., Any]
     phi_effect_mip: Callable[..., Any]
     phi_max: Callable[..., Any]

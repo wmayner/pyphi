@@ -214,7 +214,7 @@ def _is_ascending_within(units: Sequence[int], system: Any) -> bool:
     return (
         bool(units)
         and list(units) == sorted(set(units))
-        and set(units) <= set(system.node_indices)
+        and set(units) <= set(system.unit_indices)
     )
 
 
@@ -597,7 +597,7 @@ def _ordered_scorer(
             # underflow within a part before taking the product.
             q = system.partitioned_repertoire(
                 direction,
-                _materialize(pos, mechanism, purview, system.node_labels),
+                _materialize(pos, mechanism, purview, system.unit_labels),
                 mechanism_measure=generalized_intrinsic_difference,
                 state=specified_state,
             )
@@ -778,8 +778,8 @@ def _select_pending(
         return None
     shared, signed_phi, positional, complete, beyond, inv_max_phi = found
 
-    node_labels = system.node_labels
-    partition = _partition_reader(positional, mechanism, purview, node_labels)
+    unit_labels = system.unit_labels
+    partition = _partition_reader(positional, mechanism, purview, unit_labels)
 
     ties, signed_normalized = _select(
         values,
@@ -824,7 +824,7 @@ def _select_pending(
                 if further is None:
                     return None
                 nearest = tuple(
-                    _materialize(other, mechanism, purview, node_labels)
+                    _materialize(other, mechanism, purview, unit_labels)
                     for other in further
                 )
         return Selection(
@@ -895,18 +895,18 @@ def _materialize(
     positional: _separable_mip.PositionalPartition,
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
-    node_labels: Any,
+    unit_labels: Any,
 ) -> JointPartition:
     return JointPartition(
         *(
             Part(
                 tuple(mechanism[a] for a in mechanism_part),
                 tuple(purview[j] for j in purview_part),
-                node_labels=node_labels,
+                unit_labels=unit_labels,
             )
             for mechanism_part, purview_part in positional
         ),
-        node_labels=node_labels,
+        unit_labels=unit_labels,
     )
 
 
@@ -1540,7 +1540,7 @@ def _prepare_purviews(
         and _is_ascending_within(mechanism, system)
     )
     if base_applicable:
-        system_nodes = frozenset(system.node_indices)
+        system_nodes = frozenset(system.unit_indices)
         n_mech = len(mechanism)
         applicable_flags = [
             bool(purview)
@@ -1613,11 +1613,11 @@ def _prepare_purviews(
             )
             continue
 
-        labels = system.node_labels
+        labels = system.unit_labels
         if labels is not None:
             for tied in spec_states:
-                if hasattr(tied, "node_labels") and tied.node_labels is None:
-                    tied.node_labels = labels
+                if hasattr(tied, "unit_labels") and tied.unit_labels is None:
+                    tied.unit_labels = labels
 
         rep_sq = np.asarray(rep).squeeze()
         fwd_sq = None if fwd is None else np.asarray(fwd).squeeze()
@@ -1699,7 +1699,7 @@ def _score_prepared_purview(
                 mechanism,
                 purview,
                 reasons=(NullResultReason.UNREACHABLE_STATE,),
-                node_labels=system.node_labels,
+                unit_labels=system.unit_labels,
                 mechanism_state=_utils.state_of(mechanism, system.state),
             )
         )
@@ -1804,7 +1804,7 @@ def find_mice_from_tables(
     sizes = system.substrate.factored_tpm.alphabet_sizes
     guard = 0.0
     if any(size > 2 for size in sizes):
-        targets = mechanism if direction == Direction.CAUSE else system.node_indices
+        targets = mechanism if direction == Direction.CAUSE else system.unit_indices
         guard = 2 * _score_roundoff(len(targets), sizes)
     mip_leader = _strategy()[0]
     can_prune_by_total = (

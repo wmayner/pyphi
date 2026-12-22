@@ -21,7 +21,7 @@ import numpy as np
 
 from pyphi import combinatorics
 from pyphi.conf import config
-from pyphi.labels import NodeLabels
+from pyphi.labels import UnitLabels
 from pyphi.models.fmt import EMPTY_SET
 
 DEFAULT_MAX_ANALYTICAL_RELATIONS = 1000
@@ -233,7 +233,7 @@ class CESProjection:
     edges: Sequence[RelationEdge]
     mechanism_inclusion: InclusionOrder
     purview_union_inclusion: InclusionOrder
-    node_labels: NodeLabels
+    unit_labels: UnitLabels
     endpoints: tuple[EndpointNode, ...] = ()
     faces: Sequence[RelationFaceEdge] = ()
     degree_spectrum: dict[int, tuple[int, float]] = field(default_factory=dict)
@@ -340,14 +340,14 @@ def _unit_indices(units) -> tuple[int, ...]:
     return tuple(sorted(getattr(u, "index", u) for u in units))
 
 
-def _plain_label(indices, node_labels) -> str:
+def _plain_label(indices, unit_labels) -> str:
     """The unit labels of ``indices`` joined by the configured separator,
     with no state casing; the empty-set symbol for no units."""
     separator = config.infrastructure.label_separator
-    return separator.join(map(str, node_labels.indices2labels(indices))) or EMPTY_SET
+    return separator.join(map(str, unit_labels.indices2labels(indices))) or EMPTY_SET
 
 
-def _endpoints(distinctions, node_labels) -> tuple[EndpointNode, ...]:
+def _endpoints(distinctions, unit_labels) -> tuple[EndpointNode, ...]:
     endpoints = []
     for i, d in enumerate(distinctions):
         for j, (direction, mice) in enumerate(
@@ -369,9 +369,9 @@ def _endpoints(distinctions, node_labels) -> tuple[EndpointNode, ...]:
                     # with no specified state (IIT 3.0) is labeled by its
                     # units alone, joined as mechanism labels are.
                     label=(
-                        _plain_label(purview, node_labels)
+                        _plain_label(purview, unit_labels)
                         if state is None
-                        else node_labels.label_string(purview, state)
+                        else unit_labels.label_string(purview, state)
                     ),
                 )
             )
@@ -647,14 +647,14 @@ def _validated_max_relations(max_relations):
     return int(max_relations)
 
 
-def project_ces(ces, node_labels=None, max_relations=None) -> CESProjection:
+def project_ces(ces, unit_labels=None, max_relations=None) -> CESProjection:
     """Project a :class:`~pyphi.models.ces.CauseEffectStructure` into plot-ready data.
 
     Parameters
     ----------
     ces : CauseEffectStructure
         The cause-effect structure to project. Must be relation-closed.
-    node_labels : NodeLabels, optional
+    unit_labels : UnitLabels, optional
         Labels for substrate units. Defaults to the labels carried by the first
         distinction.
     max_relations : int, optional
@@ -697,8 +697,8 @@ def project_ces(ces, node_labels=None, max_relations=None) -> CESProjection:
             "cannot plot a cause-effect structure with no distinctions "
             "(no mechanism specifies an irreducible cause and effect)"
         )
-    if node_labels is None:
-        node_labels = distinctions[0].node_labels
+    if unit_labels is None:
+        unit_labels = distinctions[0].unit_labels
     mechanism_to_id = {tuple(d.mechanism): i for i, d in enumerate(distinctions)}
     relations = ces.relations
     if max_relations is None and not _is_enumerable(relations):
@@ -722,7 +722,7 @@ def project_ces(ces, node_labels=None, max_relations=None) -> CESProjection:
         DistinctionNode(
             id=i,
             mechanism=tuple(d.mechanism),
-            label=node_labels.label_string(d.mechanism, d.mechanism_state),
+            label=unit_labels.label_string(d.mechanism, d.mechanism_state),
             cause_purview=tuple(d.cause_purview),
             effect_purview=tuple(d.effect_purview),
             mechanism_state=tuple(d.mechanism_state),
@@ -738,8 +738,8 @@ def project_ces(ces, node_labels=None, max_relations=None) -> CESProjection:
         edges=LazyTuple(lambda: _edges(strongest, mechanism_to_id)),
         mechanism_inclusion=mechanism_inclusion,
         purview_union_inclusion=purview_union_inclusion,
-        node_labels=node_labels,
-        endpoints=_endpoints(distinctions, node_labels),
+        unit_labels=unit_labels,
+        endpoints=_endpoints(distinctions, unit_labels),
         faces=LazyTuple(lambda: _faces(strongest, mechanism_to_id)),
         degree_spectrum=relations.degree_spectrum(),
         pair_sum_phi=LazyTuple(lambda: _pair_sum_phi(relations, mechanism_to_id)),

@@ -51,7 +51,7 @@ def run_tpm(tpm, time_scale):
     Parameters
     ----------
     tpm : np.ndarray or FactoredTPM
-        A binary state-by-node TPM with shape ``(2**n, n)`` or
+        A binary state-by-unit TPM with shape ``(2**n, n)`` or
         ``(2, ..., 2, n)`` for n nodes.
     time_scale : int
         The number of steps to run the TPM.
@@ -59,16 +59,16 @@ def run_tpm(tpm, time_scale):
     Returns
     -------
     np.ndarray
-        The state-by-node TPM advanced by ``time_scale`` steps.
+        The state-by-unit TPM advanced by ``time_scale`` steps.
 
     Raises
     ------
     ValueError
         If ``time_scale`` is not a nonnegative integer or the input does not
-        have a binary state-by-node shape.
+        have a binary state-by-unit shape.
     pyphi.exceptions.ConditionallyDependentError
         If the iterated dynamics are not conditionally independent, so
-        no state-by-node TPM can represent them. Iterating typically
+        no state-by-unit TPM can represent them. Iterating typically
         introduces conditional dependence between nodes that share inputs,
         even though the single-step TPM is conditionally independent by
         construction.
@@ -86,35 +86,35 @@ def run_tpm(tpm, time_scale):
     """
     steps = _validate_time_scale(time_scale)
     if isinstance(tpm, FactoredTPM) and any(size != 2 for size in tpm.alphabet_sizes):
-        raise ValueError("run_tpm requires a binary state-by-node TPM")
+        raise ValueError("run_tpm requires a binary state-by-unit TPM")
     tpm = np.asarray(tpm)
     if tpm.ndim < 2:
-        raise ValueError("run_tpm requires a binary state-by-node TPM")
+        raise ValueError("run_tpm requires a binary state-by-unit TPM")
     n = tpm.shape[-1]
     if tpm.shape != (2**n, n) and tpm.shape != (2,) * n + (n,):
-        raise ValueError("run_tpm requires a binary state-by-node TPM")
+        raise ValueError("run_tpm requires a binary state-by-unit TPM")
     if steps == 1:
         return np.array(convert.to_multidimensional(tpm), dtype=np.float64, copy=True)
     if steps == 0:
         return np.moveaxis(np.indices((2,) * n, dtype=np.float64), 0, -1).copy()
-    sbs_tpm = convert.state_by_node2state_by_state(tpm)
+    sbs_tpm = convert.state_by_unit2state_by_state(tpm)
     if sparse(sbs_tpm):
         iterated = sparse_time(sbs_tpm, steps)
     else:
         iterated = dense_time(sbs_tpm, steps)
-    sbn_tpm = convert.state_by_state2state_by_node(iterated)
-    # Converting back to state-by-node form assumes conditional independence;
+    sbn_tpm = convert.state_by_state2state_by_unit(iterated)
+    # Converting back to state-by-unit form assumes conditional independence;
     # verify the round trip at the configured probability tolerance so
     # conditional dependence introduced by iteration is never silently dropped.
     tol = probability_tolerance()
     if not np.allclose(
-        convert.state_by_node2state_by_state(sbn_tpm), iterated, atol=tol, rtol=0
+        convert.state_by_unit2state_by_state(sbn_tpm), iterated, atol=tol, rtol=0
     ):
         raise exceptions.ConditionallyDependentError(
             f"the TPM iterated by {steps} steps is not conditionally "
-            "independent, so it cannot be expressed in state-by-node form. "
+            "independent, so it cannot be expressed in state-by-unit form. "
             "Use the state-by-state form instead: "
-            "dense_time(convert.state_by_node2state_by_state(tpm), time_scale)."
+            "dense_time(convert.state_by_unit2state_by_state(tpm), time_scale)."
         )
     return sbn_tpm
 

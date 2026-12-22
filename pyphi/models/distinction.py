@@ -257,7 +257,7 @@ class Distinction(
     @property
     def cause_purview_label(self):
         """str: The cause purview node labels, cased by the specified cause
-        state (see :meth:`pyphi.labels.NodeLabels.label_string`)."""
+        state (see :meth:`pyphi.labels.UnitLabels.label_string`)."""
         return getattr(self.cause, "purview_label", None) or str(self.cause_purview)
 
     @property
@@ -304,7 +304,7 @@ class Distinction(
     @cached_property
     def mechanism_label(self):
         """tuple[str]: The labels of the mechanism nodes."""
-        return self.node_labels.label_string(self.mechanism, self.mechanism_state)
+        return self.unit_labels.label_string(self.mechanism, self.mechanism_state)
 
     def purview(self, direction):
         """Return the purview in the given direction."""
@@ -317,12 +317,12 @@ class Distinction(
         raise ValueError("invalid direction")
 
     @property
-    def node_labels(self):
+    def unit_labels(self):
         assert self.cause is not None
         assert self.effect is not None
-        if self.cause.node_labels != self.effect.node_labels:
+        if self.cause.unit_labels != self.effect.unit_labels:
             raise ValueError("Inconsistent cause and effect node labels!")
-        return self.cause.node_labels
+        return self.cause.unit_labels
 
     def _specified_state_keys(self) -> tuple:
         """Strict-equality key for the specified cause/effect purview states.
@@ -427,7 +427,7 @@ class Distinction(
         # every state as its own column. Display formatting (state casing) is
         # the card's job, not the DataFrame's — see ``_describe`` and
         # ``distinction_table_row``.
-        labels = self.node_labels
+        labels = self.unit_labels
 
         def labelled(nodes):
             if nodes is None:

@@ -33,10 +33,10 @@ reference.
 - `list_examples()` / `load_example(name)` — the standard networks from the IIT
   literature. Start here. `load_example` also returns the state the example
   is defined in, where it has one.
-- `build_substrate(tpm, cm?, node_labels?, alphabet?)` — build your own from a
+- `build_substrate(tpm, cm?, unit_labels?, alphabet?)` — build your own from a
   transition probability matrix.
 - `describe_substrate(handle)` — inspect a substrate: units, connectivity, its
-  TPM as state-by-node rows (up to 256 states), and the PyPhi version serving
+  TPM as state-by-unit rows (up to 256 states), and the PyPhi version serving
   it.
 - `analyze(handle, state, subset?, formalism?, compute?, scope?, congruent?,
   mip_search?, detail?, confirm_large?, parallel?, workers?)` — the workhorse. Returns a

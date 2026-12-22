@@ -755,7 +755,7 @@ class _IIT3SiaLike(Protocol):
     """Structural type for an IIT 3.0 SIA consumed by the cross-subsystem cascade."""
 
     @property
-    def node_indices(self) -> Sequence[int]: ...
+    def unit_indices(self) -> Sequence[int]: ...
 
 
 def resolve_iit3_complex_tie[V: _IIT3SiaLike](
@@ -783,7 +783,7 @@ def resolve_iit3_complex_tie[V: _IIT3SiaLike](
             cascade_level="Exclusion",
             outcome="RESOLVED",
         )
-    representative = min(survivors, key=lambda s: tuple(sorted(s.node_indices)))
+    representative = min(survivors, key=lambda s: tuple(sorted(s.unit_indices)))
     if on_unresolved == "fail":
         raise NotAComplex(
             tied_set=survivors,

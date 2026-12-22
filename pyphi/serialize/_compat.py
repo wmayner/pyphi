@@ -167,6 +167,21 @@ def config_snapshot(data: Any) -> Any:
     from pyphi.conf.snapshot import ConfigSnapshot
 
     formalism = data.get("formalism")
+    iit = formalism.get("iit") if formalism else None
+    if iit and "single_micro_nodes_with_selfloops_have_phi" in iit:
+        old_val = iit["single_micro_nodes_with_selfloops_have_phi"]
+        new_key = "single_micro_units_with_selfloops_have_phi"
+        if new_key in iit and iit[new_key] != old_val:
+            raise ValueError(
+                f"conflicting values for {new_key} and "
+                "single_micro_nodes_with_selfloops_have_phi"
+            )
+        iit = {
+            (new_key if k == "single_micro_nodes_with_selfloops_have_phi" else k): v
+            for k, v in iit.items()
+        }
+        formalism = {**formalism, "iit": iit}
+        data = {**data, "formalism": formalism}
     actual_causation = formalism.get("actual_causation") if formalism else None
     if actual_causation and not REMOVED_ACTUAL_CAUSATION_FIELDS.isdisjoint(
         actual_causation

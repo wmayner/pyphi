@@ -238,7 +238,7 @@ def _build_array_or_factored_stepper(tpm: Any, rng: np.random.Generator):
     arr = np.asarray(tpm, dtype=float)
     layout = _explicit_alphabet_layout(arr)
     if layout is None:
-        return _state_by_node_stepper(arr, rng)
+        return _state_by_unit_stepper(arr, rng)
     _, alphabets = layout
     return _explicit_alphabet_stepper(arr, alphabets, rng)
 
@@ -296,7 +296,7 @@ def mean_dynamics(
     ----------
     tpm : Substrate, FactoredTPM, or numpy.ndarray
         A :class:`~pyphi.substrate.Substrate`, a
-        :class:`~pyphi.core.tpm.factored.FactoredTPM`, a state-by-node
+        :class:`~pyphi.core.tpm.factored.FactoredTPM`, a state-by-unit
         multidimensional binary TPM, or an explicit-alphabet TPM of shape
         ``(*alphabet_sizes, n_units, max_alphabet)``. The state-by-state
         DataFrame form that :func:`simulate` accepts is not supported here.
@@ -343,7 +343,7 @@ def mean_dynamics(
     if _is_dataframe(tpm):
         raise TypeError(
             "mean_dynamics does not support the state-by-state DataFrame form; "
-            "pass a Substrate, FactoredTPM, or state-by-node / explicit-alphabet array"
+            "pass a Substrate, FactoredTPM, or state-by-unit / explicit-alphabet array"
         )
     if rng is not None and seed is not None:
         raise TypeError("give at most one of rng and seed")
@@ -471,7 +471,7 @@ def simulate(
     ----------
     tpm : Substrate, FactoredTPM, pandas.DataFrame or numpy.ndarray
         A substrate, its factored TPM, a state-by-state DataFrame (rows
-        indexed by state tuples), a state-by-node multidimensional binary
+        indexed by state tuples), a state-by-unit multidimensional binary
         TPM, or an explicit-alphabet TPM of shape
         ``(*alphabet_sizes, n_units, max_alphabet)`` (as
         produced by :meth:`~pyphi.substrate.Substrate.joint_tpm`).
@@ -524,7 +524,7 @@ def simulate(
 
     substrate, factored = _unwrap_factored(tpm)
     if factored is not None:
-        N = factored.n_nodes
+        N = factored.n_units
         alphabets = factored.alphabet_sizes
         step = _factored_stepper(factored, rng)
         if initial_state is None:
@@ -564,8 +564,8 @@ def simulate(
         arr = np.asarray(tpm, dtype=float)
         layout = _explicit_alphabet_layout(arr)
         if layout is None:
-            # Binary state-by-node multidimensional TPM.
-            step = _state_by_node_stepper(arr, rng)
+            # Binary state-by-unit multidimensional TPM.
+            step = _state_by_unit_stepper(arr, rng)
             N = number_of_units(arr)
             if initial_state is None:
                 initial_state = tuple(rng.integers(low=0, high=2, size=N))
@@ -737,8 +737,8 @@ def _explicit_alphabet_stepper(tpm, alphabet_sizes, rng):
     return step
 
 
-def _state_by_node_stepper(tpm, rng):
-    """Build a one-step sampler for a multidimensional state-by-node TPM.
+def _state_by_unit_stepper(tpm, rng):
+    """Build a one-step sampler for a multidimensional state-by-unit TPM.
 
     Samples each unit independently from its own ``P(on | state)`` — exact for
     the conditionally-independent TPMs IIT uses, and ``O(N)`` vectorized numpy
@@ -751,7 +751,7 @@ def _state_by_node_stepper(tpm, rng):
     """
     if not np.all(np.isfinite(tpm)) or np.any((tpm < 0.0) | (tpm > 1.0)):
         raise ValueError(
-            "every entry of a state-by-node TPM must be a finite probability in [0, 1]"
+            "every entry of a state-by-unit TPM must be a finite probability in [0, 1]"
         )
 
     def step(state):
@@ -766,7 +766,7 @@ def most_probable_next_state(tpm, state):
     """Return the deterministic most-probable next state.
 
     Deterministic counterpart of the sampled step: each unit takes its
-    most-probable next value (for binary state-by-node TPMs, ON iff
+    most-probable next value (for binary state-by-unit TPMs, ON iff
     P(ON) > 0.5; for explicit-alphabet / factored TPMs or a :class:`Substrate`,
     the argmax over the unit's own alphabet). ``state`` may be a tuple, a list,
     or a one-dimensional array (and accepts state labels for a ``Substrate``).
@@ -774,7 +774,7 @@ def most_probable_next_state(tpm, state):
     if _is_dataframe(tpm):
         raise TypeError(
             "most_probable_next_state does not support the state-by-state DataFrame "
-            "form; pass a Substrate, FactoredTPM, or state-by-node / explicit-alphabet "
+            "form; pass a Substrate, FactoredTPM, or state-by-unit / explicit-alphabet "
             "array"
         )
     substrate, _ = _unwrap_factored(tpm)
@@ -801,7 +801,7 @@ def settle(tpm, initial_state, *, clamp=None, max_steps=None):
     ----------
     tpm : Substrate, FactoredTPM, or np.ndarray
         A :class:`~pyphi.substrate.Substrate`, a
-        :class:`~pyphi.core.tpm.factored.FactoredTPM`, a state-by-node
+        :class:`~pyphi.core.tpm.factored.FactoredTPM`, a state-by-unit
         multidimensional TPM (binary), or an explicit-alphabet TPM of shape
         ``(*alphabet_sizes, n_units, max_alphabet)``.
     initial_state : tuple[int, ...]
@@ -831,7 +831,7 @@ def settle(tpm, initial_state, *, clamp=None, max_steps=None):
     if _is_dataframe(tpm):
         raise TypeError(
             "settle does not support the state-by-state DataFrame form; "
-            "pass a Substrate, FactoredTPM, or state-by-node / explicit-alphabet array"
+            "pass a Substrate, FactoredTPM, or state-by-unit / explicit-alphabet array"
         )
     if max_steps is not None:
         max_steps = as_integer("max_steps", max_steps, minimum=0)
@@ -876,7 +876,7 @@ def number_of_units(tpm: ArrayLike | Any):
     """Number of units of a Substrate, FactoredTPM, or ndarray TPM."""
     _, factored = _unwrap_factored(tpm)
     if factored is not None:
-        return factored.n_nodes
+        return factored.n_units
     arr = np.asarray(tpm)
     layout = _explicit_alphabet_layout(arr)
     if layout is not None:

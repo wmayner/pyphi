@@ -170,7 +170,7 @@ def applicable(
     """
     partition_measure = getattr(system_measure, "partition_measure", None)
     strategy = _strategy_components(config.formalism.iit.sia_tie_resolution)
-    n_units = len(system.node_indices)
+    n_units = len(system.unit_indices)
     directions = tuple(directions)
     if not (
         _kernels.enabled()
@@ -571,7 +571,7 @@ def _system_alphabet_sizes(system: Any) -> tuple[int, ...] | None:
     sizes = system.substrate.factored_tpm.alphabet_sizes
     if all(size == 2 for size in sizes):
         return None
-    return tuple(int(sizes[i]) for i in system.node_indices)
+    return tuple(int(sizes[i]) for i in system.unit_indices)
 
 
 @dataclass(frozen=True)
@@ -611,7 +611,7 @@ class _Evaluator:
     def __init__(
         self, system: Any, specified_states: dict[Direction, tuple[int, ...]]
     ) -> None:
-        units = tuple(system.node_indices)
+        units = tuple(system.unit_indices)
         tables = _kernels.factor_tables(system)
         self._alphabet_sizes = _system_alphabet_sizes(system)
         use_compact = (
@@ -837,7 +837,7 @@ def find_minimum_partition(
     so the partition that stops the sweep need not win. The total cut is
     the first candidate when ``system_partition_include_total`` is set.
     """
-    units = tuple(system.node_indices)
+    units = tuple(system.unit_indices)
     n_units = len(units)
     evaluator = _Evaluator(system, specified_states)
     if evaluator.requires_scalar:
@@ -861,12 +861,12 @@ def find_minimum_partition(
     def partition(row: int) -> Any:
         blocks = rows.blocks(row)
         if blocks is None:
-            return TotalCut(units, node_labels=system.node_labels)
+            return TotalCut(units, unit_labels=system.unit_labels)
         return DirectedSetPartition(
             units,
             cut_matrix(severed[row], n_units),
             set_partition=[list(block) for block in blocks],
-            node_labels=system.node_labels,
+            unit_labels=system.unit_labels,
         )
 
     # Compare in ascending global unit order. Outside the subsystem all

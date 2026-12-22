@@ -164,8 +164,8 @@ class MaximallyIrreducibleCauseOrEffect(
         return self._ria
 
     @property
-    def node_labels(self):
-        return self.ria.node_labels
+    def unit_labels(self):
+        return self.ria.unit_labels
 
     @property
     def partition(self):

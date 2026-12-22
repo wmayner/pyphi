@@ -6,7 +6,7 @@ Two distinct mathematical concepts share this module's
 **Vertex partitions** (IIT 4.0 paper terminology):
 
 - :class:`DirectedBipartition` — a directed bipartition of an index set
-  (Θ(S), Eq. 14-18). Stores ``(direction, from_nodes, to_nodes)``.
+  (Θ(S), Eq. 14-18). Stores ``(direction, from_units, to_units)``.
 - :class:`JointPartition` — a sequence of :class:`Part` blocks, each a
   ``(mechanism, purview)`` pair (Θ(M,Z), Albantakis et al. 2023, Eq. 38). Subclasses
   :class:`JointBipartition` (k=2) and :class:`JointTripartition` (k=3,
@@ -80,7 +80,7 @@ if TYPE_CHECKING:
     # Imported for annotations only: ``pyphi.labels`` imports this package,
     # so a runtime import here would fail whenever ``pyphi.labels`` is the
     # first of the two to be imported.
-    from pyphi.labels import NodeLabels
+    from pyphi.labels import UnitLabels
 
 # Constructors of the partition classes write their fields through this,
 # since assignment on an instance is refused (see :class:`Frozen`).
@@ -100,7 +100,7 @@ def _cut_grid(partition: _PartitionBase) -> Table:
 
     indices = list(partition.indices)
     removed = partition.removed_edges()
-    labels = [fmt.fmt_nodes((i,), partition.node_labels) for i in indices]
+    labels = [fmt.fmt_units((i,), partition.unit_labels) for i in indices]
     return _display.matrix_grid(
         labels,
         lambda r, c: _CUT_MARK if (indices[r], indices[c]) in removed else _NO_CUT_MARK,
@@ -180,18 +180,18 @@ def _summed_log2_alphabet(
     return math.fsum(count * math.log2(size) for size, count in sorted(counts.items()))
 
 
-def _ascending_order(node_indices: tuple[int, ...]) -> list[int] | None:
-    """Return the positions that sort ``node_indices`` ascending.
+def _ascending_order(unit_indices: tuple[int, ...]) -> list[int] | None:
+    """Return the positions that sort ``unit_indices`` ascending.
 
     Returns
     -------
     list[int] or None
-        ``order`` such that ``[node_indices[k] for k in order]`` is
-        ascending, or ``None`` when ``node_indices`` is already ascending.
+        ``order`` such that ``[unit_indices[k] for k in order]`` is
+        ascending, or ``None`` when ``unit_indices`` is already ascending.
     """
-    if all(a <= b for a, b in pairwise(node_indices)):
+    if all(a <= b for a, b in pairwise(unit_indices)):
         return None
-    return sorted(range(len(node_indices)), key=node_indices.__getitem__)
+    return sorted(range(len(unit_indices)), key=unit_indices.__getitem__)
 
 
 class _PartitionBase(Frozen, ToPandasMixin):
@@ -205,7 +205,7 @@ class _PartitionBase(Frozen, ToPandasMixin):
     :class:`dataclasses.FrozenInstanceError`.
     """
 
-    node_labels: NodeLabels | None
+    unit_labels: UnitLabels | None
 
     def _to_pandas(self):
         import pandas as pd
@@ -213,7 +213,7 @@ class _PartitionBase(Frozen, ToPandasMixin):
         indices = list(self.indices)
         n = (max(indices) + 1) if indices else 0
         matrix = self.cut_matrix(n)
-        labels = [str(fmt.fmt_nodes((i,), self.node_labels)) for i in indices]
+        labels = [str(fmt.fmt_units((i,), self.unit_labels)) for i in indices]
         sub = matrix[np.ix_(indices, indices)] if indices else matrix
         return pd.DataFrame(sub, index=pd.Index(labels), columns=pd.Index(labels))
 
@@ -224,7 +224,7 @@ class _PartitionBase(Frozen, ToPandasMixin):
             return f"{n_cut:,} connections"
 
         def label(i: int) -> str:
-            return fmt.fmt_nodes((i,), self.node_labels)
+            return fmt.fmt_units((i,), self.unit_labels)
 
         return ", ".join(
             f"{label(a)}→{label(b)}" for a, b in sorted(self.removed_edges())
@@ -444,13 +444,13 @@ class NullCut(Displayable, _PartitionBase):
     """The empty edge cut: no connections severed."""
 
     _indices: tuple[int, ...]
-    node_labels: NodeLabels | None
+    unit_labels: UnitLabels | None
 
     def __init__(
-        self, indices: tuple[int, ...], node_labels: NodeLabels | None = None
+        self, indices: tuple[int, ...], unit_labels: UnitLabels | None = None
     ) -> None:
         _set(self, "_indices", indices)
-        _set(self, "node_labels", node_labels)
+        _set(self, "unit_labels", unit_labels)
 
     @property
     def is_null(self) -> bool:
@@ -494,7 +494,7 @@ class NullCut(Displayable, _PartitionBase):
 class DirectedBipartition(Displayable, _PartitionBase):
     """A directed bipartition of an index set.
 
-    Severs connections from ``from_nodes`` to ``to_nodes`` in a causal
+    Severs connections from ``from_units`` to ``to_units`` in a causal
     ``direction`` (CAUSE or EFFECT). Corresponds to θ ∈ Θ(S) in IIT 4.0
     Eq. 14-18 in the bipartite case.
 
@@ -502,39 +502,39 @@ class DirectedBipartition(Displayable, _PartitionBase):
     ----------
     direction : Direction
         The causal direction of the cut.
-    from_nodes : tuple[int, ...]
-        Source side; connections from these to ``to_nodes`` are severed.
-    to_nodes : tuple[int, ...]
-        Target side; connections from ``from_nodes`` to these are severed.
-    node_labels : NodeLabels or None
+    from_units : tuple[int, ...]
+        Source side; connections from these to ``to_units`` are severed.
+    to_units : tuple[int, ...]
+        Target side; connections from ``from_units`` to these are severed.
+    unit_labels : UnitLabels or None
         Optional labels for pretty-printing.
     """
 
-    __slots__ = ("direction", "from_nodes", "node_labels", "to_nodes")
+    __slots__ = ("direction", "from_units", "to_units", "unit_labels")
 
     direction: Direction
-    from_nodes: tuple[int, ...]
-    to_nodes: tuple[int, ...]
-    node_labels: NodeLabels | None
+    from_units: tuple[int, ...]
+    to_units: tuple[int, ...]
+    unit_labels: UnitLabels | None
 
     def __init__(
         self,
         direction: Direction,
-        from_nodes: tuple[int, ...],
-        to_nodes: tuple[int, ...],
-        node_labels: NodeLabels | None = None,
+        from_units: tuple[int, ...],
+        to_units: tuple[int, ...],
+        unit_labels: UnitLabels | None = None,
     ) -> None:
         _set(self, "direction", direction)
-        _set(self, "from_nodes", from_nodes)
-        _set(self, "to_nodes", to_nodes)
-        _set(self, "node_labels", node_labels)
+        _set(self, "from_units", from_units)
+        _set(self, "to_units", to_units)
+        _set(self, "unit_labels", unit_labels)
 
     @property
     def indices(self) -> tuple[int, ...]:
-        return tuple(sorted(set(self.from_nodes + self.to_nodes)))
+        return tuple(sorted(set(self.from_units + self.to_units)))
 
     def cut_matrix(self, n: int) -> NDArray[np.int_]:
-        """Connections from ``from_nodes`` to ``to_nodes`` are severed.
+        """Connections from ``from_units`` to ``to_units`` are severed.
 
         Examples
         --------
@@ -546,42 +546,42 @@ class DirectedBipartition(Displayable, _PartitionBase):
                [0, 0, 0]])
         """
         return connectivity.relevant_connections(
-            n, self.from_nodes, self.to_nodes
+            n, self.from_units, self.to_units
         ).astype(np.int_)
 
     def cuts_connections(self, a: tuple[int, ...], b: tuple[int, ...]) -> bool:
         if not a or not b:
             return False
-        return not set(a).isdisjoint(self.from_nodes) and not set(b).isdisjoint(
-            self.to_nodes
+        return not set(a).isdisjoint(self.from_units) and not set(b).isdisjoint(
+            self.to_units
         )
 
     def removed_edges(self) -> frozenset[tuple[int, int]]:
-        # relevant_connections sets cm[f, t] = 1 for f in from_nodes,
-        # t in to_nodes (see connectivity.relevant_connections).
-        return frozenset((f, t) for f in self.from_nodes for t in self.to_nodes)
+        # relevant_connections sets cm[f, t] = 1 for f in from_units,
+        # t in to_units (see connectivity.relevant_connections).
+        return frozenset((f, t) for f in self.from_units for t in self.to_units)
 
     def num_connections_cut(self) -> int:
-        return len(set(self.from_nodes)) * len(set(self.to_nodes))
+        return len(set(self.from_units)) * len(set(self.to_units))
 
     def _severed_sources(
         self,
         direction: Direction | None,  # noqa: ARG002
     ) -> Iterable[tuple[int, int]]:
-        targets = len(set(self.to_nodes))
-        return [(source, targets) for source in set(self.from_nodes)]
+        targets = len(set(self.to_units))
+        return [(source, targets) for source in set(self.from_units)]
 
     @cmp.sametype
     def __eq__(self, other: object) -> bool:
         return (
             # ``cmp.sametype`` guarantees that ``other`` has this class.
             self.direction == other.direction  # pyright: ignore[reportAttributeAccessIssue]
-            and self.from_nodes == other.from_nodes  # pyright: ignore[reportAttributeAccessIssue]
-            and self.to_nodes == other.to_nodes  # pyright: ignore[reportAttributeAccessIssue]
+            and self.from_units == other.from_units  # pyright: ignore[reportAttributeAccessIssue]
+            and self.to_units == other.to_units  # pyright: ignore[reportAttributeAccessIssue]
         )
 
     def __hash__(self) -> int:
-        return hash((self.direction, self.from_nodes, self.to_nodes))
+        return hash((self.direction, self.from_units, self.to_units))
 
     def __len__(self) -> int:
         return 2
@@ -606,23 +606,23 @@ class DirectedJointPartition(Displayable, _PartitionBase):
         Causal direction of the induced edge cut.
     partition : JointPartition
         The joint partition (sequence of (mechanism, purview) parts).
-    node_labels : NodeLabels or None
+    unit_labels : UnitLabels or None
         Optional labels for pretty-printing.
     """
 
     direction: Direction
     partition: JointPartition
-    node_labels: NodeLabels | None
+    unit_labels: UnitLabels | None
 
     def __init__(
         self,
         direction: Direction,
         partition: JointPartition,
-        node_labels: NodeLabels | None = None,
+        unit_labels: UnitLabels | None = None,
     ) -> None:
         _set(self, "direction", direction)
         _set(self, "partition", partition)
-        _set(self, "node_labels", node_labels)
+        _set(self, "unit_labels", unit_labels)
 
     @property
     def indices(self) -> tuple[int, ...]:
@@ -672,42 +672,42 @@ class DirectedJointPartition(Displayable, _PartitionBase):
 class EdgeCut(Displayable, _PartitionBase):
     """An edge cut specified by an explicit binary severance matrix.
 
-    Stores ``(node_indices, _cut_matrix)`` where ``_cut_matrix[i, j] == 1``
-    indicates that the connection from node ``node_indices[i]`` to
-    ``node_indices[j]`` is severed. The full n by n cut matrix is produced
+    Stores ``(unit_indices, _cut_matrix)`` where ``_cut_matrix[i, j] == 1``
+    indicates that the connection from node ``unit_indices[i]`` to
+    ``unit_indices[j]`` is severed. The full n by n cut matrix is produced
     by embedding ``_cut_matrix`` at the rows/cols corresponding to
-    ``node_indices``.
+    ``unit_indices``.
 
     Notes
     -----
-    The stored form is canonical: ``node_indices`` is ascending, and the
+    The stored form is canonical: ``unit_indices`` is ascending, and the
     rows and columns of the matrix follow it. A cut given with its indices
     in another order is reordered on construction, so two descriptions of
     the same severed connections are equal and hash equally. The stored
     matrix is a read-only copy of the one given.
     """
 
-    node_indices: tuple[int, ...]
+    unit_indices: tuple[int, ...]
     _cut_matrix: NDArray[np.int_]
-    node_labels: NodeLabels | None
+    unit_labels: UnitLabels | None
     _hash: int | None
 
     def __init__(
         self,
-        node_indices: tuple[int, ...],
+        unit_indices: tuple[int, ...],
         cut_matrix: NDArray[np.int_],
-        node_labels: NodeLabels | None = None,
+        unit_labels: UnitLabels | None = None,
     ) -> None:
-        node_indices = tuple(node_indices)
+        unit_indices = tuple(unit_indices)
         matrix = np.array(cut_matrix)
-        order = _ascending_order(node_indices)
+        order = _ascending_order(unit_indices)
         if order is not None:
-            node_indices = tuple(node_indices[k] for k in order)
+            unit_indices = tuple(unit_indices[k] for k in order)
             matrix = matrix[np.ix_(order, order)]
         matrix.flags.writeable = False
-        _set(self, "node_indices", node_indices)
+        _set(self, "unit_indices", unit_indices)
         _set(self, "_cut_matrix", matrix)
-        _set(self, "node_labels", node_labels)
+        _set(self, "unit_labels", unit_labels)
         _set(self, "_hash", None)
 
     def __setstate__(self, state: Any) -> None:
@@ -718,17 +718,17 @@ class EdgeCut(Displayable, _PartitionBase):
 
     def relabel(
         self,
-        node_indices: tuple[int, ...],
-        node_labels: NodeLabels | None = None,
+        unit_indices: tuple[int, ...],
+        unit_labels: UnitLabels | None = None,
     ) -> EdgeCut:
         """Return this cut with its nodes renamed.
 
         Parameters
         ----------
-        node_indices : tuple[int, ...]
-            The new index of each node, aligned with :attr:`node_indices`:
-            the node at position ``k`` is renamed to ``node_indices[k]``.
-        node_labels : NodeLabels, optional
+        unit_indices : tuple[int, ...]
+            The new index of each node, aligned with :attr:`unit_indices`:
+            the node at position ``k`` is renamed to ``unit_indices[k]``.
+        unit_labels : UnitLabels, optional
             Labels for the renamed nodes. Defaults to this cut's labels.
 
         Returns
@@ -740,18 +740,18 @@ class EdgeCut(Displayable, _PartitionBase):
         Raises
         ------
         ValueError
-            If ``node_indices`` does not have one entry per node.
+            If ``unit_indices`` does not have one entry per node.
         """
         return EdgeCut(
-            self._relabeled_indices(node_indices),
+            self._relabeled_indices(unit_indices),
             self._cut_matrix,
-            node_labels=self.node_labels if node_labels is None else node_labels,
+            unit_labels=self.unit_labels if unit_labels is None else unit_labels,
         )
 
-    def _relabeled_indices(self, node_indices: tuple[int, ...]) -> tuple[int, ...]:
-        if len(node_indices) != len(self.node_indices):
+    def _relabeled_indices(self, unit_indices: tuple[int, ...]) -> tuple[int, ...]:
+        if len(unit_indices) != len(self.unit_indices):
             raise ValueError("New node indices must have same length as the old.")
-        return tuple(node_indices)
+        return tuple(unit_indices)
 
     def normalization_factor(self, alphabet_sizes: Sequence[int] | None = None) -> float:
         """Return the factor that normalizes φ over this cut.
@@ -779,26 +779,26 @@ class EdgeCut(Displayable, _PartitionBase):
         direction: Direction | None,  # noqa: ARG002
     ) -> Iterable[tuple[int, int]]:
         # Row ``i`` of the matrix lists the connections leaving
-        # ``node_indices[i]``.
+        # ``unit_indices[i]``.
         return [
             (unit, int(count))
             for unit, count in zip(
-                self.node_indices, self._cut_matrix.sum(axis=1), strict=True
+                self.unit_indices, self._cut_matrix.sum(axis=1), strict=True
             )
             if count
         ]
 
     @property
     def indices(self) -> tuple[int, ...]:
-        return self.node_indices
+        return self.unit_indices
 
     def cut_matrix(self, n: int) -> NDArray[np.int_]:
         cm = np.zeros([n, n], dtype=int)
-        cm[np.ix_(self.node_indices, self.node_indices)] = self._cut_matrix
+        cm[np.ix_(self.unit_indices, self.unit_indices)] = self._cut_matrix
         return cm
 
     def cuts_connections(self, a: tuple[int, ...], b: tuple[int, ...]) -> bool:
-        idx = self.node_indices
+        idx = self.unit_indices
         if not a or not b or not idx:
             return False
         n = len(idx)
@@ -817,7 +817,7 @@ class EdgeCut(Displayable, _PartitionBase):
         return bool(cm[np.ix_(rows, cols)].any())
 
     def lex_key(self) -> bytes:
-        idx = self.node_indices
+        idx = self.unit_indices
         if not idx:
             return b""
         n = len(idx)
@@ -829,7 +829,7 @@ class EdgeCut(Displayable, _PartitionBase):
         return cm.tobytes()
 
     def removed_edges(self) -> frozenset[tuple[int, int]]:
-        idx = self.node_indices
+        idx = self.unit_indices
         return frozenset((idx[i], idx[j]) for i, j in np.argwhere(self._cut_matrix))
 
     def num_connections_cut(self) -> int:
@@ -839,7 +839,7 @@ class EdgeCut(Displayable, _PartitionBase):
     def __eq__(self, other: object) -> bool:
         return (
             # ``cmp.sametype`` guarantees that ``other`` has this class.
-            self.node_indices == other.node_indices  # pyright: ignore[reportAttributeAccessIssue]
+            self.unit_indices == other.unit_indices  # pyright: ignore[reportAttributeAccessIssue]
             and np.array_equal(
                 self._cut_matrix,
                 other._cut_matrix,  # pyright: ignore[reportAttributeAccessIssue]
@@ -853,7 +853,7 @@ class EdgeCut(Displayable, _PartitionBase):
             # np.array_equal, which compares values regardless of dtype, so the
             # hash must not distinguish dtypes either.
             cached = hash(
-                (self.node_indices, utils.np_hash(self._cut_matrix.astype(bool)))
+                (self.unit_indices, utils.np_hash(self._cut_matrix.astype(bool)))
             )
             _set(self, "_hash", cached)
         return cached
@@ -886,38 +886,38 @@ class TotalCut(EdgeCut):
     """
 
     def __init__(
-        self, node_indices: tuple[int, ...], node_labels: NodeLabels | None = None
+        self, unit_indices: tuple[int, ...], unit_labels: UnitLabels | None = None
     ) -> None:
-        node_indices = tuple(sorted(node_indices))
-        matrix = np.ones([len(node_indices), len(node_indices)], dtype=int)
+        unit_indices = tuple(sorted(unit_indices))
+        matrix = np.ones([len(unit_indices), len(unit_indices)], dtype=int)
         matrix.flags.writeable = False
-        _set(self, "node_indices", node_indices)
-        _set(self, "node_labels", node_labels)
+        _set(self, "unit_indices", unit_indices)
+        _set(self, "unit_labels", unit_labels)
         _set(self, "_cut_matrix", matrix)
         _set(self, "_hash", None)
 
     def cuts_connections(self, a: tuple[int, ...], b: tuple[int, ...]) -> bool:
-        if not a or not b or not self.node_indices:
+        if not a or not b or not self.unit_indices:
             return False
-        idx = set(self.node_indices)
+        idx = set(self.unit_indices)
         return not idx.isdisjoint(a) and not idx.isdisjoint(b)
 
     def num_connections_cut(self) -> int:
-        n = len(self.node_indices)
+        n = len(self.unit_indices)
         return n * n
 
     def relabel(
         self,
-        node_indices: tuple[int, ...],
-        node_labels: NodeLabels | None = None,
+        unit_indices: tuple[int, ...],
+        unit_labels: UnitLabels | None = None,
     ) -> TotalCut:
         """Return the total cut over the renamed nodes.
 
         See :meth:`EdgeCut.relabel`.
         """
         return TotalCut(
-            self._relabeled_indices(node_indices),
-            node_labels=self.node_labels if node_labels is None else node_labels,
+            self._relabeled_indices(unit_indices),
+            unit_labels=self.unit_labels if unit_labels is None else unit_labels,
         )
 
     def _concise(self) -> str:
@@ -929,12 +929,12 @@ class DirectedSetPartition(EdgeCut):
 
     Stores both the explicit severance matrix (inherited from
     :class:`EdgeCut`) and the semantic set-partition structure
-    (``set_partition``: which positions of ``node_indices`` group together;
+    (``set_partition``: which positions of ``unit_indices`` group together;
     ``parts``: the corresponding node indices). Both are tuples of tuples.
 
     Notes
     -----
-    As for :class:`EdgeCut`, the stored form has ascending ``node_indices``.
+    As for :class:`EdgeCut`, the stored form has ascending ``unit_indices``.
     When the indices are given in another order, the blocks of
     ``set_partition`` are rewritten to the new positions, each block
     ascending and the blocks ordered by their smallest member.
@@ -945,24 +945,24 @@ class DirectedSetPartition(EdgeCut):
 
     def __init__(
         self,
-        node_indices: tuple[int, ...],
+        unit_indices: tuple[int, ...],
         cut_matrix: NDArray[np.int_],
         set_partition: Iterable[Iterable[int]],
-        node_labels: NodeLabels | None = None,
+        unit_labels: UnitLabels | None = None,
     ) -> None:
         blocks = tuple(tuple(block) for block in set_partition)
-        order = _ascending_order(tuple(node_indices))
+        order = _ascending_order(tuple(unit_indices))
         if order is not None:
             position = {old: new for new, old in enumerate(order)}
             blocks = tuple(
                 sorted(tuple(sorted(position[i] for i in block)) for block in blocks)
             )
-        super().__init__(node_indices, cut_matrix, node_labels)
+        super().__init__(unit_indices, cut_matrix, unit_labels)
         _set(self, "set_partition", blocks)
         _set(
             self,
             "parts",
-            tuple(tuple(self.node_indices[i] for i in block) for block in blocks),
+            tuple(tuple(self.unit_indices[i] for i in block) for block in blocks),
         )
 
     @property
@@ -970,13 +970,13 @@ class DirectedSetPartition(EdgeCut):
         return len(self.set_partition)
 
     def _concise(self) -> str:
-        if len(self.node_indices) > 16:
+        if len(self.unit_indices) > 16:
             return (
-                f"{self.num_parts} parts ({len(self.node_indices)} units); "
+                f"{self.num_parts} parts ({len(self.unit_indices)} units); "
                 f"cut {self._severed()}"
             )
-        if self.node_labels is not None:
-            parts = map(self.node_labels.coerce_to_labels, self.parts)
+        if self.unit_labels is not None:
+            parts = map(self.unit_labels.coerce_to_labels, self.parts)
         else:
             parts = (str(list(part)) for part in self.parts)
         # The blocks alone do not identify a directed partition: the parts'
@@ -991,8 +991,8 @@ class DirectedSetPartition(EdgeCut):
 
     def relabel(
         self,
-        node_indices: tuple[int, ...],
-        node_labels: NodeLabels | None = None,
+        unit_indices: tuple[int, ...],
+        unit_labels: UnitLabels | None = None,
     ) -> DirectedSetPartition:
         """Return this partition with its nodes renamed.
 
@@ -1000,10 +1000,10 @@ class DirectedSetPartition(EdgeCut):
         nodes along with the severed connections.
         """
         return DirectedSetPartition(
-            self._relabeled_indices(node_indices),
+            self._relabeled_indices(unit_indices),
             self._cut_matrix,
             set_partition=self.set_partition,
-            node_labels=self.node_labels if node_labels is None else node_labels,
+            unit_labels=self.unit_labels if unit_labels is None else unit_labels,
         )
 
 
@@ -1019,7 +1019,7 @@ class Part:
         Nodes on the mechanism side of this block.
     purview : tuple[int, ...]
         Nodes on the purview side of this block.
-    node_labels : NodeLabels or None
+    unit_labels : UnitLabels or None
         Optional labels used when formatting the block.
 
     Examples
@@ -1034,7 +1034,7 @@ class Part:
     mechanism: tuple[int, ...]
     purview: tuple[int, ...]
     # Excluded from ordering to match __eq__/__hash__, which ignore labels.
-    node_labels: NodeLabels | None = field(default=None, compare=False)
+    unit_labels: UnitLabels | None = field(default=None, compare=False)
 
     def __hash__(self) -> int:
         return hash((self.mechanism, self.purview))
@@ -1045,8 +1045,8 @@ class Part:
         return (self.mechanism == other.mechanism) and (self.purview == other.purview)
 
     def __repr__(self) -> str:
-        m = fmt.fmt_nodes(self.mechanism, node_labels=self.node_labels)
-        p = fmt.fmt_nodes(self.purview, node_labels=self.node_labels)
+        m = fmt.fmt_units(self.mechanism, unit_labels=self.unit_labels)
+        p = fmt.fmt_units(self.purview, unit_labels=self.unit_labels)
         return f"Part({m}/{p})"
 
 
@@ -1063,16 +1063,16 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
     add semantic markers.
     """
 
-    __slots__ = ["_mechanism", "_purview", "node_labels", "parts"]
+    __slots__ = ["_mechanism", "_purview", "parts", "unit_labels"]
 
     parts: tuple[Part, ...]
-    node_labels: NodeLabels | None
+    unit_labels: UnitLabels | None
     _mechanism: tuple[int, ...] | None
     _purview: tuple[int, ...] | None
 
-    def __init__(self, *parts: Part, node_labels: NodeLabels | None = None) -> None:
+    def __init__(self, *parts: Part, unit_labels: UnitLabels | None = None) -> None:
         _set(self, "parts", parts)
-        _set(self, "node_labels", node_labels)
+        _set(self, "unit_labels", unit_labels)
         _set(self, "_mechanism", None)
         _set(self, "_purview", None)
 
@@ -1101,8 +1101,8 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
         if not self.parts:
             return "(empty)"
         part_strs = [
-            f"{fmt.fmt_nodes(p.mechanism, self.node_labels)}"
-            f"/{fmt.fmt_nodes(p.purview, self.node_labels)}"
+            f"{fmt.fmt_units(p.mechanism, self.unit_labels)}"
+            f"/{fmt.fmt_units(p.purview, self.unit_labels)}"
             for p in self.parts
         ]
         return " × ".join(part_strs)
@@ -1139,7 +1139,7 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
 
     def normalize(self) -> Self:
         """Return a copy with parts sorted into a canonical order."""
-        return type(self)(*sorted(self), node_labels=self.node_labels)
+        return type(self)(*sorted(self), unit_labels=self.unit_labels)
 
     def cut_matrix(self, n: int) -> NDArray[np.int_]:
         cm = np.zeros((n, n), dtype=int)

@@ -117,12 +117,12 @@ def _system_graph(system: Any) -> tuple[Any, list[Any]]:
     g = nx.from_numpy_array(system.cm, create_using=nx.DiGraph)
     nx.relabel_nodes(
         g,
-        dict(zip(range(system.substrate.size), system.node_labels, strict=False)),
+        dict(zip(range(system.substrate.size), system.unit_labels, strict=False)),
         copy=False,
     )
     sizes = system.substrate.tpm.alphabet_sizes
     colors = [
-        _node_color(i in system.node_indices, system.state[i], sizes[i])
+        _node_color(i in system.unit_indices, system.state[i], sizes[i])
         for i in range(system.substrate.size)
     ]
     return g, colors
@@ -156,7 +156,7 @@ def plot_system(
     TypeError
         If ``system`` is neither a system nor a substrate.
     """
-    if hasattr(system, "substrate") and hasattr(system, "node_indices"):
+    if hasattr(system, "substrate") and hasattr(system, "unit_indices"):
         g, colors = _system_graph(system)
         kwargs.setdefault("node_color", colors)
         return plot_graph(g, theme=theme, **kwargs)

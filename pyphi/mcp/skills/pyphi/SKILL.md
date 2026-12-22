@@ -38,7 +38,7 @@ written from memory of PyPhi 1.x raises `ImportError`. The full table is
 ```python
 import pyphi
 
-substrate = pyphi.Substrate(tpm, cm=cm, node_labels=labels)
+substrate = pyphi.Substrate(tpm, cm=cm, unit_labels=labels)
 analysis = pyphi.analyze(substrate, state)
 
 analysis.phi           # φₛ, system integrated information

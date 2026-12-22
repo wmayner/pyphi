@@ -57,7 +57,7 @@ from .core.tpm.marginalization import cause_conditioned as _condition_cause
 from .core.tpm.marginalization import cause_marginal as _marginalize_cause
 
 if TYPE_CHECKING:
-    from pyphi.types import NodeIndices
+    from pyphi.types import UnitIndices
 
 
 def _given(**options: Any) -> dict[str, Any]:
@@ -150,6 +150,10 @@ _RENAMED_ATTRIBUTES = {
     "effect_tpm": "effect_marginal",
     "proper_cause_tpm": "proper_cause_marginal",
     "proper_effect_tpm": "proper_effect_marginal",
+    "nodes": "units",
+    "node_labels": "unit_labels",
+    "node_indices": "unit_indices",
+    "indices2nodes": "indices2units",
 }
 
 
@@ -165,16 +169,16 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     The keyword-only ``subset`` argument gives the units of the candidate
     system, by index or label; ``None`` uses every unit of the substrate.
-    The resolved units are the ``node_indices`` attribute.
+    The resolved units are the ``unit_indices`` attribute.
 
     The ``external_indices`` field specifies which substrate units are the
     background when computing repertoires. When ``None`` (the default), it
-    resolves in ``__post_init__`` to ``substrate - node_indices``, the
+    resolves in ``__post_init__`` to ``substrate - unit_indices``, the
     background units W = U \\ S, which under the default convention are
     causally marginalized conditional on the current state (Albantakis et al.
     2023, Eqs. 3-4). An explicit override (used by
     ``TransitionSystem`` for actual-causation analysis) may overlap with
-    ``node_indices``.
+    ``unit_indices``.
 
     The ``background_conditioning`` field pins this System to one
     cause-side background convention. ``None`` (the default) resolves
@@ -197,14 +201,14 @@ class System(Displayable, ToPandasMixin, Serializable):
     external_indices: tuple[int, ...] = field(default=None)  # pyright: ignore[reportAssignmentType]
     background_conditioning: str | None = field(default=None)
     background_state: tuple[Any, ...] | None = field(default=None)
-    node_indices: NodeIndices = field(init=False)
+    unit_indices: UnitIndices = field(init=False)
 
     def __post_init__(self, subset: Iterable[int | str] | None) -> None:
         substrate = self.substrate
         if not isinstance(substrate, Substrate):
             hint = (
                 "to analyze a System, pass its parts: pyphi.analyze("
-                "system.substrate, system.state, subset=system.node_indices)"
+                "system.substrate, system.state, subset=system.unit_indices)"
                 if isinstance(substrate, System)
                 else "build one with pyphi.Substrate(tpm, cm=cm)"
             )
@@ -215,23 +219,23 @@ class System(Displayable, ToPandasMixin, Serializable):
         coerced = _coerce_state_to_indices(self.state, substrate.state_space)
         object.__setattr__(self, "state", coerced)
         if subset is None:
-            object.__setattr__(self, "node_indices", tuple(range(substrate.size)))
+            object.__setattr__(self, "unit_indices", tuple(range(substrate.size)))
         else:
             object.__setattr__(
                 self,
-                "node_indices",
-                substrate.node_labels.coerce_to_indices(subset),
+                "unit_indices",
+                substrate.unit_labels.coerce_to_indices(subset),
             )
         if self.partition is None:
             object.__setattr__(
-                self, "partition", NullCut(self.node_indices, substrate.node_labels)
+                self, "partition", NullCut(self.unit_indices, substrate.unit_labels)
             )
         else:
             cut_idx = getattr(self.partition, "indices", None)
-            if cut_idx is not None and set(cut_idx) != set(self.node_indices):
+            if cut_idx is not None and set(cut_idx) != set(self.unit_indices):
                 raise ValueError(
                     f"{self.partition} nodes are not equal to "
-                    f"system nodes {self.node_indices}"
+                    f"system nodes {self.unit_indices}"
                 )
         # Resolve external_indices: None resolves to substrate-minus-system
         # (the IIT 4.0 extended-background convention). An explicit override
@@ -241,7 +245,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             object.__setattr__(
                 self,
                 "external_indices",
-                tuple(sorted(all_indices - set(self.node_indices))),
+                tuple(sorted(all_indices - set(self.unit_indices))),
             )
         else:
             ext = tuple(self.external_indices)
@@ -391,22 +395,22 @@ class System(Displayable, ToPandasMixin, Serializable):
     def __lt__(self, other: object) -> bool:
         if not isinstance(other, System):
             return NotImplemented
-        return len(self.node_indices) < len(other.node_indices)
+        return len(self.unit_indices) < len(other.unit_indices)
 
     def __le__(self, other: object) -> bool:
         if not isinstance(other, System):
             return NotImplemented
-        return len(self.node_indices) <= len(other.node_indices)
+        return len(self.unit_indices) <= len(other.unit_indices)
 
     def __gt__(self, other: object) -> bool:
         if not isinstance(other, System):
             return NotImplemented
-        return len(self.node_indices) > len(other.node_indices)
+        return len(self.unit_indices) > len(other.unit_indices)
 
     def __ge__(self, other: object) -> bool:
         if not isinstance(other, System):
             return NotImplemented
-        return len(self.node_indices) >= len(other.node_indices)
+        return len(self.unit_indices) >= len(other.unit_indices)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, System):
@@ -414,7 +418,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         return (
             self.substrate == other.substrate
             and self.state == other.state
-            and self.node_indices == other.node_indices
+            and self.unit_indices == other.unit_indices
             and self.partition == other.partition
             and self.external_indices == other.external_indices
             and self.background_conditioning == other.background_conditioning
@@ -426,7 +430,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             (
                 self.substrate,
                 self.state,
-                self.node_indices,
+                self.unit_indices,
                 self.partition,
                 self.external_indices,
                 self.background_conditioning,
@@ -447,7 +451,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         h = hashlib.blake2b(digest_size=32)
         h.update(self.substrate._fingerprint)
         h.update(repr(tuple(self.state)).encode())
-        h.update(repr(tuple(self.node_indices)).encode())
+        h.update(repr(tuple(self.unit_indices)).encode())
         h.update(repr(tuple(self.external_indices)).encode())
         h.update(repr(tuple(sorted(self.partition.indices))).encode())
         h.update(repr(sorted(self.partition.removed_edges())).encode())
@@ -462,18 +466,18 @@ class System(Displayable, ToPandasMixin, Serializable):
         h = hashlib.blake2b(digest_size=24)
         h.update(str(cm.shape[0]).encode())
         h.update(b"|")
-        h.update(np.asarray(self.node_indices, dtype=np.int64).tobytes())
+        h.update(np.asarray(self.unit_indices, dtype=np.int64).tobytes())
         h.update(b"|")
         h.update((cm != 0).tobytes())
         return h.digest()
 
     def __len__(self) -> int:
-        return len(self.node_indices)
+        return len(self.unit_indices)
 
     def _unit_labels(self) -> tuple[str, ...]:
         """The system's per-unit display labels (node names), in node order."""
         return tuple(
-            str(label) for label in self.node_labels.coerce_to_labels(self.node_indices)
+            str(label) for label in self.unit_labels.coerce_to_labels(self.unit_indices)
         )
 
     def _to_pandas(self):
@@ -481,8 +485,8 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         labels = self._unit_labels()
         rows = [
-            {"node": idx, "label": label, "state": self.state[idx]}
-            for label, idx in zip(labels, self.node_indices, strict=True)
+            {"unit": idx, "label": label, "state": self.state[idx]}
+            for label, idx in zip(labels, self.unit_indices, strict=True)
         ]
         return pd.DataFrame(rows)
 
@@ -499,7 +503,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         state_str = _display.format_items(
             [
                 f"{label}={self.state[idx]}"
-                for label, idx in zip(labels, self.node_indices, strict=True)
+                for label, idx in zip(labels, self.unit_indices, strict=True)
             ]
         )
         rows = [
@@ -508,7 +512,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             Row("Substrate", f"{self.substrate.size} units"),
         ]
         if self.external_indices:
-            ext_labels = self.node_labels.coerce_to_labels(self.external_indices)
+            ext_labels = self.unit_labels.coerce_to_labels(self.external_indices)
             rows.append(
                 Row(
                     "Background",
@@ -525,7 +529,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         if not isinstance(self.partition, NullCut):
             rows.append(Row("Partition", concise_partition(self.partition)))
 
-        subset_cm = self.substrate.cm[np.ix_(self.node_indices, self.node_indices)]
+        subset_cm = self.substrate.cm[np.ix_(self.unit_indices, self.unit_indices)]
         sections = [
             Section(rows=tuple(rows)),
             Section(
@@ -550,7 +554,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             sections.append(Section(label="Effect TPM", body=effect.body, tone="effect"))
         return Description(
             title="System",
-            subtitle=f"{len(self.node_indices)} units · {label_str}",
+            subtitle=f"{len(self.unit_indices)} units · {label_str}",
             sections=tuple(sections),
             compact=compact,
         )
@@ -565,7 +569,7 @@ class System(Displayable, ToPandasMixin, Serializable):
     def apply_partition(self, partition: DirectedBipartition) -> System:
         """Return a new System with the given partition applied.
 
-        ``substrate``, ``state``, and ``node_indices`` are unchanged. The
+        ``substrate``, ``state``, and ``unit_indices`` are unchanged. The
         cause/effect marginals depend only on those inputs — the cut enters
         downstream through the cut connectivity matrix when node TPMs
         marginalize out severed inputs — so the marginals are materialized
@@ -574,7 +578,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         """
         from pyphi.core.repertoire_algebra import _MAX_REPERTOIRE_SUBSTRATE_SIZE
 
-        if self._typed_tpm.n_nodes <= _MAX_REPERTOIRE_SUBSTRATE_SIZE:
+        if self._typed_tpm.n_units <= _MAX_REPERTOIRE_SUBSTRATE_SIZE:
             _ = self.cause_marginal
         else:
             _ = self.proper_cause_marginal
@@ -583,7 +587,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         # after a background convention change. Share its unrounded data
         # alongside the two per-convention marginal caches.
         _ = self._cause_tails
-        new = replace(self, subset=self.node_indices, partition=partition)
+        new = replace(self, subset=self.unit_indices, partition=partition)
         for name in (
             "_typed_tpm",
             "_cause_marginals",
@@ -599,8 +603,8 @@ class System(Displayable, ToPandasMixin, Serializable):
     # ---- cached cheap derived properties ----
 
     @cached_property
-    def node_labels(self) -> Any:
-        return self.substrate.node_labels
+    def unit_labels(self) -> Any:
+        return self.substrate.unit_labels
 
     def to_networkx(self, connectivity: str = "inferred") -> Any:
         """Return the substrate's :class:`networkx.DiGraph` with node attributes.
@@ -615,7 +619,7 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def proper_state(self) -> Any:
-        return utils.state_of(self.node_indices, self.state)
+        return utils.state_of(self.unit_indices, self.state)
 
     @cached_property
     def _typed_tpm(self) -> Any:
@@ -669,13 +673,13 @@ class System(Displayable, ToPandasMixin, Serializable):
                     zip(self.external_indices, external_state, strict=True)
                 )
                 marginals = _condition_cause(
-                    self._typed_tpm, self.node_indices, background
+                    self._typed_tpm, self.unit_indices, background
                 )
             else:
                 marginals = _marginalize_cause(
                     self._typed_tpm,
                     self.state,
-                    self.node_indices,
+                    self.unit_indices,
                     _tails=self._cause_tails,
                 )
             self._cause_marginals[convention] = marginals
@@ -694,7 +698,7 @@ class System(Displayable, ToPandasMixin, Serializable):
     def proper_effect_marginal(self) -> FactoredTPM:
         """Effect TPM restricted to system units.
 
-        Per system unit ``i`` in ``node_indices``, the returned FactoredTPM
+        Per system unit ``i`` in ``unit_indices``, the returned FactoredTPM
         carries the forward factor of :attr:`effect_marginal` — the external
         units (``external_indices``) conditioned at the background reference
         state — with all non-system input dims dropped, so the returned
@@ -704,11 +708,11 @@ class System(Displayable, ToPandasMixin, Serializable):
         :attr:`proper_cause_marginal`.
         """
         factored = self.effect_marginal
-        system = set(self.node_indices)
-        position = {node: slot for slot, node in enumerate(self.node_indices)}
+        system = set(self.unit_indices)
+        position = {node: slot for slot, node in enumerate(self.unit_indices)}
         tables = []
         parents = []
-        for i in self.node_indices:
+        for i in self.unit_indices:
             table = factored.compact_factor(i)
             unit_parents = factored.parents(i)
             # Non-system axes left free (neither in the system nor external,
@@ -723,11 +727,11 @@ class System(Displayable, ToPandasMixin, Serializable):
             tables,
             parents,
             state_space=(
-                tuple(self.substrate.state_space[i] for i in self.node_indices)
-                if self.node_indices
+                tuple(self.substrate.state_space[i] for i in self.unit_indices)
+                if self.unit_indices
                 else None
             ),
-            node_labels=self._unit_labels(),
+            unit_labels=self._unit_labels(),
         )
 
     def _restrict_to_system_inputs(self, factor: np.ndarray) -> np.ndarray:
@@ -739,8 +743,8 @@ class System(Displayable, ToPandasMixin, Serializable):
         neither in the system nor external, as under the noise-background
         convention) are marginalized uniformly.
         """
-        system = set(self.node_indices)
-        drop = tuple(j for j in range(self._typed_tpm.n_nodes) if j not in system)
+        system = set(self.unit_indices)
+        drop = tuple(j for j in range(self._typed_tpm.n_units) if j not in system)
         if not drop:
             return factor
         free = tuple(j for j in drop if factor.shape[j] != 1)
@@ -752,7 +756,7 @@ class System(Displayable, ToPandasMixin, Serializable):
     def proper_cause_marginal(self) -> FactoredTPM:
         """Cause TPM restricted to system units.
 
-        Per system unit ``i`` in ``node_indices``, the returned FactoredTPM
+        Per system unit ``i`` in ``unit_indices``, the returned FactoredTPM
         carries the cause factor of :attr:`cause_marginal` — background
         handled per the active convention (the marginalization of Albantakis
         et al. (2023), Eq. 4, or the external units conditioned at the
@@ -766,7 +770,7 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         convention = self._resolved_background_conditioning()
         if convention not in self._proper_cause_marginals:
-            if self._typed_tpm.n_nodes > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
+            if self._typed_tpm.n_units > _MAX_REPERTOIRE_SUBSTRATE_SIZE:
                 self._proper_cause_marginals[convention] = (
                     self._proper_cause_marginal_compact(convention)
                 )
@@ -775,14 +779,14 @@ class System(Displayable, ToPandasMixin, Serializable):
                 self._proper_cause_marginals[convention] = FactoredTPM(
                     factors=[
                         self._restrict_to_system_inputs(marginals.factor(i))
-                        for i in self.node_indices
+                        for i in self.unit_indices
                     ],
                     state_space=(
-                        tuple(self.substrate.state_space[i] for i in self.node_indices)
-                        if self.node_indices
+                        tuple(self.substrate.state_space[i] for i in self.unit_indices)
+                        if self.unit_indices
                         else None
                     ),
-                    node_labels=self._unit_labels(),
+                    unit_labels=self._unit_labels(),
                 )
         return self._proper_cause_marginals[convention]
 
@@ -793,23 +797,23 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         from pyphi.core.tpm.marginalization import cause_marginal_compact
 
-        position = {node: slot for slot, node in enumerate(self.node_indices)}
+        position = {node: slot for slot, node in enumerate(self.unit_indices)}
         compact_tables, compact_inputs = cause_marginal_compact(
-            self._typed_tpm, self.state, self.node_indices, _tails=self._cause_tails
+            self._typed_tpm, self.state, self.unit_indices, _tails=self._cause_tails
         )
-        tables = [compact_tables[i] for i in self.node_indices]
+        tables = [compact_tables[i] for i in self.unit_indices]
         parents = [
-            tuple(position[p] for p in compact_inputs[i]) for i in self.node_indices
+            tuple(position[p] for p in compact_inputs[i]) for i in self.unit_indices
         ]
         return FactoredTPM.from_factors(
             tables,
             parents,
             state_space=(
-                tuple(self.substrate.state_space[i] for i in self.node_indices)
-                if self.node_indices
+                tuple(self.substrate.state_space[i] for i in self.unit_indices)
+                if self.unit_indices
                 else None
             ),
-            node_labels=self._unit_labels(),
+            unit_labels=self._unit_labels(),
         )
 
     @cached_property
@@ -818,24 +822,24 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def proper_cm(self) -> Any:
-        return connectivity.subadjacency(self.cm, self.node_indices)
+        return connectivity.subadjacency(self.cm, self.unit_indices)
 
     @cached_property
     def connectivity_matrix(self) -> Any:
         return self.cm
 
     @cached_property
-    def partition_indices(self) -> NodeIndices:
-        return self.node_indices
+    def partition_indices(self) -> UnitIndices:
+        return self.unit_indices
 
     @cached_property
-    def partition_node_labels(self) -> Any:
-        from pyphi.labels import NodeLabels
+    def partition_unit_labels(self) -> Any:
+        from pyphi.labels import UnitLabels
 
-        if self.partition_indices == self.node_indices:
-            return self.node_labels
-        labels = self.node_labels.coerce_to_labels(self.partition_indices)
-        return NodeLabels(labels, self.partition_indices)
+        if self.partition_indices == self.unit_indices:
+            return self.unit_labels
+        labels = self.unit_labels.coerce_to_labels(self.partition_indices)
+        return UnitLabels(labels, self.partition_indices)
 
     @cached_property
     def is_partitioned(self) -> bool:
@@ -843,48 +847,48 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def size(self) -> int:
-        return len(self.node_indices)
+        return len(self.unit_indices)
 
     @cached_property
     def tpm_size(self) -> int:
         return self.substrate.size
 
     @cached_property
-    def _nodes_by_convention(self) -> dict[str, Any]:
-        return {}
+    def units(self) -> tuple[Any, ...]:
+        """The units of this system in their current states."""
+        from pyphi.models.state_specification import UnitState
 
-    @property
-    def nodes(self) -> Any:
-        from pyphi.node import generate_nodes
-
-        convention = self._resolved_background_conditioning()
-        if convention not in self._nodes_by_convention:
-            self._nodes_by_convention[convention] = generate_nodes(
-                self.cause_marginal,
-                self.effect_marginal,
-                self.cm,
-                self.state,
-                self.node_indices,
-                self.node_labels,
+        return tuple(
+            UnitState(
+                index=i,
+                state=int(self.state[i]),
+                label=self.unit_labels.index2label(i),
             )
-        return self._nodes_by_convention[convention]
+            for i in self.unit_indices
+        )
 
     @cached_property
     def partitioned_mechanisms(self) -> Any:
         return list(self.partition.all_cut_mechanisms())
 
     @cached_property
-    def _index2node_by_convention(self) -> dict[str, dict[int, Any]]:
+    def _index2unit_by_convention(self) -> dict[str, dict[int, Any]]:
         return {}
 
     @property
-    def _index2node(self) -> dict[int, Any]:
+    def _index2unit(self) -> dict[int, Any]:
+        from pyphi.core._unit_factors import build_unit_factors
+
         convention = self._resolved_background_conditioning()
-        if convention not in self._index2node_by_convention:
-            self._index2node_by_convention[convention] = {
-                node.index: node for node in self.nodes
-            }
-        return self._index2node_by_convention[convention]
+        if convention not in self._index2unit_by_convention:
+            self._index2unit_by_convention[convention] = build_unit_factors(
+                self.cause_marginal,
+                self.effect_marginal,
+                self.cm,
+                self.state,
+                self.unit_indices,
+            )
+        return self._index2unit_by_convention[convention]
 
     @cached_property
     def null_distinction(self) -> Any:
@@ -1047,7 +1051,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         if "state" in kwargs and satisfies_composite_measure(mechanism_measure):
             # Check every unit before an impossible part can return zero.
             state = validate.state_indices(kwargs["state"])
-            validate.node_states(
+            validate.unit_states(
                 state, self.substrate.factored_tpm.alphabet_sizes, partition.purview
             )
             kwargs["state"] = state
@@ -1058,7 +1062,7 @@ class System(Displayable, ToPandasMixin, Serializable):
                 mechanism_measure
             ):
                 override = validate.state_indices(kwargs["mechanism_state"])
-                validate.node_states(
+                validate.unit_states(
                     override,
                     self.substrate.factored_tpm.alphabet_sizes,
                     partition.mechanism,
@@ -1456,11 +1460,11 @@ class System(Displayable, ToPandasMixin, Serializable):
         # Stamp display labels here, at the labeled layer; the kernel that
         # builds the specification stays label-free. Cover the tie family so
         # tied-state cards are labeled too.
-        labels = self.node_labels
-        if labels is not None and hasattr(spec, "node_labels"):
+        labels = self.unit_labels
+        if labels is not None and hasattr(spec, "unit_labels"):
             for tied in {spec, *getattr(spec, "ties", ())}:
-                if tied.node_labels is None:
-                    tied.node_labels = labels
+                if tied.unit_labels is None:
+                    tied.unit_labels = labels
         return spec
 
     # ---- formalism queries ----
@@ -1695,7 +1699,7 @@ class System(Displayable, ToPandasMixin, Serializable):
             return None
         from pyphi.scope import _normalize_scope
 
-        return _normalize_scope(scope, self.node_labels)
+        return _normalize_scope(scope, self.unit_labels)
 
     def distinctions(
         self,
@@ -1959,7 +1963,7 @@ class System(Displayable, ToPandasMixin, Serializable):
                 ordered.append(None)
             else:
                 indices = validate.state_indices(state)
-                validate.node_states(indices, sizes, given)
+                validate.unit_states(indices, sizes, given)
                 if order is not None:
                     indices = tuple(indices[i] for i in order)
                 ordered.append(indices)
@@ -2099,10 +2103,10 @@ class System(Displayable, ToPandasMixin, Serializable):
             )
         return ra.potential_purviews(self, direction, mechanism, **kwargs)
 
-    def indices2nodes(self, indices: Any) -> Any:
+    def indices2units(self, indices: Any) -> Any:
         from pyphi.core import repertoire_algebra as ra
 
-        return ra.indices2nodes(self, self.node_labels._ordered_indices(indices))
+        return ra.indices2units(self, self.unit_labels._ordered_indices(indices))
 
     # ---- cache surface + serialization ----
 
@@ -2117,12 +2121,12 @@ class System(Displayable, ToPandasMixin, Serializable):
         ra.clear_caches(self)
 
 
-def _subset(self: System) -> NodeIndices:
-    """The units of the system, as passed to ``subset``: ``node_indices``."""
-    return self.node_indices
+def _subset(self: System) -> UnitIndices:
+    """The units of the system, as passed to ``subset``: ``unit_indices``."""
+    return self.unit_indices
 
 
-# ``subset`` is the constructor's spelling of ``node_indices``. Reading it
+# ``subset`` is the constructor's spelling of ``unit_indices``. Reading it
 # back gives the resolved units, so ``dataclasses.replace`` and
 # ``copy.replace`` keep a system's units. This replaces the InitVar default
 # the dataclass leaves behind as a class attribute.
@@ -2137,7 +2141,11 @@ def _init(self: System, *args: Any, **kwargs: Any) -> None:
     # Point a ported ``Subsystem(network, state, nodes)`` call at the
     # keyword-only ``subset`` instead of a bare argument-count error.
     # ``wraps`` keeps the dataclass signature for help(), inspect and Sphinx.
-    old = [name for name in ("indices", "nodes", "node_indices") if name in kwargs]
+    old = [
+        name
+        for name in ("indices", "nodes", "node_indices", "unit_indices")
+        if name in kwargs
+    ]
     if len(args) > 2 or old:
         given = f"keyword argument {old[0]!r}" if old else "a third positional argument"
         raise TypeError(

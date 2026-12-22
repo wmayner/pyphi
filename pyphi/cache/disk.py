@@ -44,15 +44,15 @@ def _get_serialize() -> Any:
     return mod if mod is not None else __getattr__("serialize")
 
 
-def _decode_or_none(data: bytes, node_labels: Any = None) -> Any | None:
+def _decode_or_none(data: bytes, unit_labels: Any = None) -> Any | None:
     """Deserialize a stored result; ``None`` on any error (a cache miss).
 
     The key already accounts for code, configuration and format changes.
-    ``node_labels`` replaces the stored label frame, so a hit is decoded in
+    ``unit_labels`` replaces the stored label frame, so a hit is decoded in
     the requesting system's labels.
     """
     try:
-        return _get_serialize().loads(data, format="msgpack", node_labels=node_labels)
+        return _get_serialize().loads(data, format="msgpack", unit_labels=unit_labels)
     except Exception:
         _warn_bypass("unreadable result file")
         return None
@@ -359,7 +359,7 @@ def maybe_disk_cached(system: Any, kind: str, user_kwargs: dict, compute: Any) -
         return compute()
     hit = _RESULT_DISK_CACHE.get(key)
     if hit is not None:
-        result = _decode_or_none(hit, node_labels=system.node_labels)
+        result = _decode_or_none(hit, unit_labels=system.unit_labels)
         if result is not None:
             return result
     result = compute()

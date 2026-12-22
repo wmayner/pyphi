@@ -190,7 +190,7 @@ def _replay_binary_cause(
     forward = _dyadic.normalized_binary(stored, unit)
 
     outputs = _dyadic.connected_outputs(
-        (factored.parents(i) for i in range(factored.n_nodes)), keep
+        (factored.parents(i) for i in range(factored.n_units)), keep
     )
     factors: list[_dyadic.Factor] = [
         (
@@ -275,7 +275,7 @@ def _divide_cause_frexp(
                 system,
             )
             forward, scale = _dyadic.integers(factored.factor(unit))
-            background = tuple(i for i in range(factored.n_nodes) if i not in system)
+            background = tuple(i for i in range(factored.n_units) if i not in system)
             total = (forward * weights[..., np.newaxis]).sum(
                 axis=background, keepdims=True
             )
@@ -365,7 +365,7 @@ def _sum_product(
 def _cause_marginal_factored_frexp(
     factored: FactoredTPM,
     state: tuple[int, ...],
-    node_indices: tuple[int, ...],
+    unit_indices: tuple[int, ...],
     slices: list[NDArray[np.float64]],
     relevant: frozenset[int],
     background_axes: tuple[int, ...],
@@ -383,7 +383,7 @@ def _cause_marginal_factored_frexp(
         raise exceptions.StateUnreachableBackwardsError(state)
 
     out_factors: dict[int, NDArray[np.float64]] = {}
-    for i in node_indices:
+    for i in unit_indices:
         forward_i = factored.factor(i)
         _check_intermediate(_merged_elements([forward_i.shape, (*pr_m.shape, 1)]))
         fwd_m, fwd_e = _frexp_from_array(forward_i)
@@ -391,7 +391,7 @@ def _cause_marginal_factored_frexp(
         if background_axes:
             wm, we = _frexp_sum(wm, we, background_axes, keepdims=True)
         out_factors[i] = _divide_cause_frexp(
-            wm, we, norm_m, norm_e, factored, state, node_indices, i, tails
+            wm, we, norm_m, norm_e, factored, state, unit_indices, i, tails
         )
     return CauseMarginals(out_factors)
 
@@ -399,7 +399,7 @@ def _cause_marginal_factored_frexp(
 def _cause_marginal_factored(
     factored: FactoredTPM,
     state: tuple[int, ...],
-    node_indices: tuple[int, ...],
+    unit_indices: tuple[int, ...],
     *,
     _tails: _CauseTails | None = None,
 ) -> CauseMarginals:
@@ -416,20 +416,20 @@ def _cause_marginal_factored(
     likelihood is never materialized over all substrate units, and the
     background weight carries real extent only on background axes some
     system factor depends on. Factors are returned only for output units
-    in ``node_indices``.
+    in ``unit_indices``.
     """
-    n = factored.n_nodes
-    system = frozenset(node_indices)
+    n = factored.n_units
+    system = frozenset(unit_indices)
     background_axes = tuple(k for k in range(n) if k not in system)
 
     # An unused background contributes a scalar that cancels exactly.
     # It still needs positive mass under the full observation.
     relevant = frozenset(
-        p for i in node_indices for p in factored.parents(i) if p not in system
+        p for i in unit_indices for p in factored.parents(i) if p not in system
     )
     if not relevant:
         require_predecessor(factored, state)
-        return CauseMarginals({i: factored.factor(i).copy() for i in node_indices})
+        return CauseMarginals({i: factored.factor(i).copy() for i in unit_indices})
 
     slices = [factored.factor(j)[..., state[j]] for j in range(n)]
     try:
@@ -441,7 +441,7 @@ def _cause_marginal_factored(
             weight = pr_bg / norm
 
             out_factors: dict[int, NDArray[np.float64]] = {}
-            for i in node_indices:
+            for i in unit_indices:
                 forward_i = factored.factor(i)
                 _check_intermediate(
                     _merged_elements([forward_i.shape, (*weight.shape, 1)])
@@ -451,12 +451,12 @@ def _cause_marginal_factored(
                     weighted = sum_axes_pairwise(
                         weighted, background_axes, keepdims=True
                     )
-                _check_binary_rounding(factored, state, node_indices, i, weighted)
+                _check_binary_rounding(factored, state, unit_indices, i, weighted)
                 out_factors[i] = weighted
             return CauseMarginals(out_factors)
     except FloatingPointError:
         return _cause_marginal_factored_frexp(
-            factored, state, node_indices, slices, relevant, background_axes, _tails
+            factored, state, unit_indices, slices, relevant, background_axes, _tails
         )
 
 
@@ -682,7 +682,7 @@ def _compact_sum_product(
 def _cause_marginal_compact_frexp(
     factored: FactoredTPM,
     state: tuple[int, ...],
-    node_indices: tuple[int, ...],
+    unit_indices: tuple[int, ...],
     slices: list[tuple[NDArray[np.float64], tuple[int, ...]]],
     relevant: frozenset[int],
     tails: _CauseTails | None,
@@ -694,7 +694,7 @@ def _cause_marginal_compact_frexp(
     factors and keeps the observed and forward rows consistent.
     """
     alphabet = factored.alphabet_sizes
-    system = frozenset(node_indices)
+    system = frozenset(unit_indices)
     pr_m, pr_e, bg_vars = _compact_sum_product_frexp_raw(slices, relevant, alphabet)
     norm_m, norm_e = _frexp_sum_all(pr_m, pr_e)
     if norm_m <= 0.0:
@@ -702,7 +702,7 @@ def _cause_marginal_compact_frexp(
 
     tables: dict[int, NDArray[np.float64]] = {}
     inputs: dict[int, tuple[int, ...]] = {}
-    for i in node_indices:
+    for i in unit_indices:
         forward_i = factored.compact_factor(i)
         parents_i = factored.parents(i)
         sys_parents = tuple(p for p in parents_i if p in system)
@@ -734,7 +734,7 @@ def _cause_marginal_compact_frexp(
         bg_axes = tuple(ax for ax, p in enumerate(parents_i) if p in bg_parent_set)
         num_m, num_e = _frexp_sum(prod_m, prod_e, bg_axes, keepdims=False)
         tables[i] = _divide_cause_frexp(
-            num_m, num_e, norm_m, norm_e, factored, state, node_indices, i, tails
+            num_m, num_e, norm_m, norm_e, factored, state, unit_indices, i, tails
         )
         inputs[i] = sys_parents
     return tables, inputs
@@ -743,30 +743,30 @@ def _cause_marginal_compact_frexp(
 def cause_marginal_compact(
     factored: FactoredTPM,
     state: tuple[int, ...],
-    node_indices: tuple[int, ...],
+    unit_indices: tuple[int, ...],
     *,
     _tails: _CauseTails | None = None,
 ) -> tuple[dict[int, NDArray[np.float64]], dict[int, tuple[int, ...]]]:
-    """Compact cause factors for ``node_indices`` without NumPy's 64-axis cap.
+    """Compact cause factors for ``unit_indices`` without NumPy's 64-axis cap.
 
     Computes the exact IIT 4.0 Eq. 4 background-marginalized cause factor for
-    each unit ``i`` in ``node_indices`` directly over compact parent-only
+    each unit ``i`` in ``unit_indices`` directly over compact parent-only
     arrays, returning ``(tables, inputs)`` where ``tables[i]`` has shape
     ``(*(alphabet[p] for p in inputs[i]), alphabet[i])`` and ``inputs[i]``
     contains only system parents in ascending unit order.
     """
-    n = factored.n_nodes
+    n = factored.n_units
     alphabet = factored.alphabet_sizes
-    system = frozenset(node_indices)
+    system = frozenset(unit_indices)
 
     relevant = frozenset(
-        p for i in node_indices for p in factored.parents(i) if p not in system
+        p for i in unit_indices for p in factored.parents(i) if p not in system
     )
     if not relevant:
         require_predecessor(factored, state)
         return (
-            {i: factored.compact_factor(i) for i in node_indices},
-            {i: factored.parents(i) for i in node_indices},
+            {i: factored.compact_factor(i) for i in unit_indices},
+            {i: factored.parents(i) for i in unit_indices},
         )
     slices: list[tuple[NDArray[np.float64], tuple[int, ...]]] = [
         (factored.compact_factor(j)[..., state[j]], factored.parents(j))
@@ -782,7 +782,7 @@ def cause_marginal_compact(
 
             tables: dict[int, NDArray[np.float64]] = {}
             inputs: dict[int, tuple[int, ...]] = {}
-            for i in node_indices:
+            for i in unit_indices:
                 forward_i = factored.compact_factor(i)
                 parents_i = factored.parents(i)
                 sys_parents = tuple(p for p in parents_i if p in system)
@@ -813,25 +813,25 @@ def cause_marginal_compact(
                     ax for ax, p in enumerate(parents_i) if p in bg_parent_set
                 )
                 tables[i] = sum_axes_pairwise(weighted, bg_axes)
-                _check_binary_rounding(factored, state, node_indices, i, tables[i])
+                _check_binary_rounding(factored, state, unit_indices, i, tables[i])
                 inputs[i] = sys_parents
             return tables, inputs
     except FloatingPointError:
         return _cause_marginal_compact_frexp(
-            factored, state, node_indices, slices, relevant, _tails
+            factored, state, unit_indices, slices, relevant, _tails
         )
 
 
 def cause_marginal(
     tpm: TPM,
     state: tuple[int, ...],
-    node_indices: tuple[int, ...],
+    unit_indices: tuple[int, ...],
     *,
     _tails: _CauseTails | None = None,
 ) -> CauseMarginals:
     """Cause factors for the system units — IIT 4.0 Eq. 4.
 
-    Returns a :class:`CauseMarginals` mapping each unit in ``node_indices``
+    Returns a :class:`CauseMarginals` mapping each unit in ``unit_indices``
     to its cause factor of shape ``(*alphabet_sizes, k_i)`` in the
     substrate-global axis convention: ``P(s_i,t | s_{M,t+1} = state_M)``
     per output unit, with background units marginalized under
@@ -846,20 +846,20 @@ def cause_marginal(
         within the integer budget.
     """
     if isinstance(tpm, FactoredTPM):
-        return _cause_marginal_factored(tpm, state, node_indices, _tails=_tails)
+        return _cause_marginal_factored(tpm, state, unit_indices, _tails=_tails)
     factored = FactoredTPM.from_joint(tpm.to_array())
-    return cause_marginal(factored, state, node_indices, _tails=_tails)
+    return cause_marginal(factored, state, unit_indices, _tails=_tails)
 
 
 def cause_conditioned(
     tpm: TPM,
-    node_indices: tuple[int, ...],
+    unit_indices: tuple[int, ...],
     background: Mapping[int, int],
 ) -> CauseMarginals:
     """Cause factors with background units conditioned at their observed
     state — the PyPhi 1.x convention.
 
-    Each output unit ``i`` in ``node_indices`` gets the forward factor
+    Each output unit ``i`` in ``unit_indices`` gets the forward factor
     ``P(s_i,t+1 | s_t)`` with the background input axes fixed at
     ``background`` (kept as size-1 dims), in the same
     ``(*alphabet_sizes, k_i)`` substrate-global axis convention as
@@ -871,7 +871,7 @@ def cause_conditioned(
     if not isinstance(tpm, FactoredTPM):
         tpm = FactoredTPM.from_joint(tpm.to_array())
     conditioned = tpm.condition(dict(background))
-    return CauseMarginals({i: conditioned.factor(i) for i in node_indices})
+    return CauseMarginals({i: conditioned.factor(i) for i in unit_indices})
 
 
 def effect_marginal(

@@ -236,7 +236,7 @@ __all__ = [
 _REPLACED = {
     "Concept": "renamed it `Distinction`",
     "Cut": (
-        "replaced it with `DirectedBipartition(direction, from_nodes, to_nodes)`, "
+        "replaced it with `DirectedBipartition(direction, from_units, to_units)`, "
         "applied with `System(..., partition=)`"
     ),
     "ActualCut": (

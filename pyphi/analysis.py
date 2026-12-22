@@ -254,7 +254,7 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
     def _pandas_record(self) -> dict[str, Any]:
         return {
             "formalism": self.formalism,
-            "subset": tuple(int(i) for i in self.system.node_indices),
+            "subset": tuple(int(i) for i in self.system.unit_indices),
             "state": tuple(int(x) for x in self.system.state),
             "current_state": tuple(int(x) for x in self.system.proper_state),
             **_structure_record(self.sia, self.ces),
@@ -690,7 +690,7 @@ def analyze_trajectory(
     progress = check_progress_flag(progress)
     parallel = check_parallel_flag(parallel)
     formalism = presets.canonical(formalism)
-    units = substrate.node_labels.coerce_to_indices(subset)
+    units = substrate.unit_labels.coerce_to_indices(subset)
     # Memoize state coercion by (type, value) so _StateIndices and plain tuples
     # never collide while long trajectories avoid re-validating repeated visits.
     coerced_cache: dict[tuple[type, Any], tuple[int, ...]] = {}

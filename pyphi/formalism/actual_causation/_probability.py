@@ -107,7 +107,7 @@ def observed(
 
         repertoire = ra.cause_repertoire(system, mechanism, purview)
         index = tuple(
-            state[u] if u in purview else 0 for u in system.substrate.node_indices
+            state[u] if u in purview else 0 for u in system.substrate.unit_indices
         )
         value = float(repertoire[index])
         if value >= float_info.min:

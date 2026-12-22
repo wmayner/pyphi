@@ -58,7 +58,7 @@ from .state_specification import UnitState
 from .state_specification import normalization_factor
 
 if TYPE_CHECKING:
-    from pyphi.labels import NodeLabels
+    from pyphi.labels import UnitLabels
 
 
 _ria_dict_attrs = [
@@ -74,7 +74,7 @@ _ria_dict_attrs = [
     "repertoire",
     "partitioned_repertoire",
     "specified_state",
-    "node_labels",
+    "unit_labels",
 ]
 
 
@@ -135,7 +135,7 @@ class RepertoireIrreducibilityAnalysis(
     _reasons: list[NullResultReason] | None
     _normalized_phi: float | None
     _signed_normalized_phi: float | None
-    _node_labels: NodeLabels | None
+    _unit_labels: UnitLabels | None
     _partition_margin: float | None
 
     def __init__(
@@ -150,7 +150,7 @@ class RepertoireIrreducibilityAnalysis(
         specified_state: StateSpecification | None = None,
         mechanism_state: tuple[int, ...] | None = None,
         current_state: tuple[int, ...] | None = None,
-        node_labels: NodeLabels | None = None,
+        unit_labels: UnitLabels | None = None,
         selectivity: float | None = None,
         reasons: list[NullResultReason] | None = None,
         signed_phi: float | DistanceResult | None = None,
@@ -222,7 +222,7 @@ class RepertoireIrreducibilityAnalysis(
                 self._normalized_phi = float(utils.positive_part(signed_norm))
 
         # Optional labels - only used to generate nice labeled reprs
-        self._node_labels = node_labels
+        self._unit_labels = unit_labels
 
     @property
     # ``OrderableByPhi`` declares ``phi`` as an attribute; here a property.
@@ -275,8 +275,8 @@ class RepertoireIrreducibilityAnalysis(
     @property
     def mechanism_label(self):
         """tuple[str]: The labels of the mechanism nodes."""
-        assert self.node_labels is not None
-        return self.node_labels.label_string(
+        assert self.unit_labels is not None
+        return self.unit_labels.label_string(
             self.mechanism,
             # ``mechanism_state`` is optional; a label needs it set.
             self.mechanism_state,  # pyright: ignore[reportArgumentType]
@@ -295,13 +295,13 @@ class RepertoireIrreducibilityAnalysis(
     @property
     def purview_label(self):
         """str: The purview node labels, cased by the specified state (see
-        :meth:`pyphi.labels.NodeLabels.label_string`). Uncased when the
+        :meth:`pyphi.labels.UnitLabels.label_string`). Uncased when the
         analysis specifies no state: null analyses, and IIT 3.0, which has
         no specified states."""
-        assert self.node_labels is not None
+        assert self.unit_labels is not None
         if self.specified_state is None:
-            return fmt.fmt_nodes(self.purview, node_labels=self.node_labels)
-        return self.node_labels.label_string(self.purview, self.specified_state.state)
+            return fmt.fmt_units(self.purview, unit_labels=self.unit_labels)
+        return self.unit_labels.label_string(self.purview, self.specified_state.state)
 
     @property
     def current_state(self):
@@ -462,11 +462,11 @@ class RepertoireIrreducibilityAnalysis(
 
     @functools.cached_property
     def purview_units(self):
-        assert self.node_labels is not None
+        assert self.unit_labels is not None
         assert self.specified_state is not None
         return frozenset(
             (
-                UnitState(index, state, label=self.node_labels.index2label(index))
+                UnitState(index, state, label=self.unit_labels.index2label(index))
                 for index, state in zip(
                     self.specified_state.purview,
                     self.specified_state.state,
@@ -523,9 +523,9 @@ class RepertoireIrreducibilityAnalysis(
         return len(self._partition_ties) - 1
 
     @property
-    def node_labels(self):
-        """NodeLabels for this system."""
-        return self._node_labels
+    def unit_labels(self):
+        """UnitLabels for this system."""
+        return self._unit_labels
 
     def __eq__(self, other: object) -> bool:  # noqa: PLR0911
         # The partition and partitioned repertoire are not considered.
@@ -566,8 +566,8 @@ class RepertoireIrreducibilityAnalysis(
         if verbosity == LOW:
             return Description(title=cls, compact=compact)
 
-        mech = fmt.fmt_mechanism(self.mechanism, self.node_labels)
-        purv = fmt.fmt_mechanism(self.purview, self.node_labels)
+        mech = fmt.fmt_mechanism(self.mechanism, self.unit_labels)
+        purv = fmt.fmt_mechanism(self.purview, self.unit_labels)
         summary: list[Row] = [
             Row(fmt.SMALL_PHI, self.phi),
             Row(f"Normalized {fmt.SMALL_PHI}", self.normalized_phi),
@@ -649,7 +649,7 @@ class RepertoireIrreducibilityAnalysis(
     _dict_attrs = _ria_dict_attrs
 
     def _pandas_record(self):
-        labels = self.node_labels
+        labels = self.unit_labels
         spec = self.specified_state
 
         def labelled(nodes):

@@ -134,7 +134,7 @@ def system_applicable(
     partition_distance = getattr(system_measure, "partition_measure", None)
     if (partition_distance or system_measure) is not generalized_intrinsic_difference:
         return False
-    if len(system.node_indices) < 2:
+    if len(system.unit_indices) < 2:
         return False
     return bool(directions) and set(directions) <= set(Direction.both())
 
@@ -417,7 +417,7 @@ class _SparseSystemEvaluator:
         tables: _kernels.FactorTables | None = None,
         precomputed: dict[Direction, tuple[float, float]] | None = None,
     ) -> None:
-        self.units: tuple[int, ...] = tuple(system.node_indices)
+        self.units: tuple[int, ...] = tuple(system.unit_indices)
         self.n: int = len(self.units)
         self.full_mask: int = (1 << self.n) - 1
         pos = {u: i for i, u in enumerate(self.units)}
@@ -623,13 +623,13 @@ def _blocks_to_severed(blocks: Sequence[int], dirs: Sequence[int], n: int) -> li
 
 def _build_system_partition(
     units: tuple[int, ...],
-    node_labels: Any,
+    unit_labels: Any,
     blocks: Sequence[int] | None,
     dirs: Sequence[int] | None,
 ) -> EdgeCut:
     """Build the ``DirectedSetPartition`` (or ``TotalCut``) for a winner."""
     if blocks is None or dirs is None:
-        return TotalCut(units, node_labels=node_labels)
+        return TotalCut(units, unit_labels=unit_labels)
     n = len(units)
     severed = _blocks_to_severed(blocks, dirs, n)
     cut_matrix = np.zeros((n, n), dtype=int)
@@ -646,7 +646,7 @@ def _build_system_partition(
     return DirectedSetPartition(
         units,
         cut_matrix,
-        node_labels=node_labels,
+        unit_labels=unit_labels,
         set_partition=tuple(parts),
     )
 
@@ -1175,7 +1175,7 @@ def _find_system_mip_with_evaluator(
         best_key = _cut_key(sn, sp)
         if shortcircuit and best_key[0] <= tol:
             return (
-                _build_system_partition(ev.units, system.node_labels, None, None),
+                _build_system_partition(ev.units, system.unit_labels, None, None),
                 [full] * n,
             )
 
@@ -1191,7 +1191,7 @@ def _find_system_mip_with_evaluator(
             if shortcircuit and best_key[0] <= tol:
                 return (
                     _build_system_partition(
-                        ev.units, system.node_labels, best_blocks, best_dirs
+                        ev.units, system.unit_labels, best_blocks, best_dirs
                     ),
                     _blocks_to_severed(best_blocks, best_dirs, n),
                 )
@@ -1220,7 +1220,7 @@ def _find_system_mip_with_evaluator(
                 best_blocks = blocks
                 best_dirs = list(_ALL_DIRS)
 
-    part = _build_system_partition(ev.units, system.node_labels, best_blocks, best_dirs)
+    part = _build_system_partition(ev.units, system.unit_labels, best_blocks, best_dirs)
     severed = (
         [full] * n
         if best_blocks is None or best_dirs is None
@@ -1352,7 +1352,7 @@ def _iter_top_product_states(
 def _exact_cause_specification_factored(
     units: tuple[int, ...],
     tables: _kernels.FactorTables,
-    node_labels: Any,
+    unit_labels: Any,
 ) -> tuple[StateSpecification, float, float, float, bool] | None:
     """Find the two largest cause posteriors before restoring the absolute scale."""
     factors, sizes = _cause_factors(units, tables)
@@ -1403,7 +1403,7 @@ def _exact_cause_specification_factored(
         repertoire=rep_scalar,
         unconstrained_repertoire=uc_scalar,
         runner_up_intrinsic_specification=reported_runner_up,
-        _node_labels=node_labels,
+        _unit_labels=unit_labels,
     )
     if certified:
         spec.set_ties((spec,))
@@ -1435,7 +1435,7 @@ def _eval_effect_unconstrained_log(
 def _effect_specification_factored(
     units: tuple[int, ...],
     tables: _kernels.FactorTables,
-    node_labels: Any,
+    unit_labels: Any,
     *,
     max_pops: int = _MAX_EFFECT_ASTAR_POPS,
 ) -> tuple[StateSpecification, float, float, float, bool] | None:
@@ -1564,7 +1564,7 @@ def _effect_specification_factored(
         unconstrained_repertoire=uc_scalar,
         runner_up_state=runner_state if runner_certified else None,
         runner_up_intrinsic_specification=runner_score if runner_certified else None,
-        _node_labels=node_labels,
+        _unit_labels=unit_labels,
     )
     if certified:
         spec.set_ties((spec,))
@@ -1594,16 +1594,16 @@ def factored_system_intrinsic_specification(
         return None
     if not (_kernels.enabled() and _kernels.supports(system)):
         return None
-    units = tuple(system.node_indices)
+    units = tuple(system.unit_indices)
     tables = _kernels.factor_tables(system)
-    node_labels = system.node_labels
+    unit_labels = system.unit_labels
     specs: dict[Direction, StateSpecification] = {}
     all_certified = True
     for direction in directions:
         if direction == Direction.CAUSE:
-            res = _exact_cause_specification_factored(units, tables, node_labels)
+            res = _exact_cause_specification_factored(units, tables, unit_labels)
         else:
-            res = _effect_specification_factored(units, tables, node_labels)
+            res = _effect_specification_factored(units, tables, unit_labels)
         if res is None:
             return None
         spec, _, _, _, cert = res
@@ -1656,9 +1656,9 @@ def factored_sia(
     ):
         return None
 
-    units = tuple(system.node_indices)
+    units = tuple(system.unit_indices)
     tables = _kernels.factor_tables(system)
-    node_labels = system.node_labels
+    unit_labels = system.unit_labels
 
     specs: dict[Direction, StateSpecification] = {}
     precomputed: dict[Direction, tuple[float, float]] = {}
@@ -1667,9 +1667,9 @@ def factored_sia(
 
     for direction in directions:
         if direction == Direction.CAUSE:
-            res = _exact_cause_specification_factored(units, tables, node_labels)
+            res = _exact_cause_specification_factored(units, tables, unit_labels)
         else:
-            res = _effect_specification_factored(units, tables, node_labels)
+            res = _effect_specification_factored(units, tables, unit_labels)
         if res is None:
             return None
         spec, sel, log_prob, diff_val, cert = res
@@ -1697,8 +1697,8 @@ def factored_sia(
             null_sia = NullSystemIrreducibilityAnalysis(
                 system_state=system_state,
                 current_state=system.proper_state,
-                node_indices=units,
-                node_labels=node_labels,
+                unit_indices=units,
+                unit_labels=unit_labels,
                 reasons=reasons,
                 specified_state_certified=all_certified,
             )
@@ -1718,7 +1718,7 @@ def factored_mip_at_state(
 ) -> Any:
     """Score the best cut found for one supplied state without searching for s*."""
     tables = _kernels.factor_tables(system)
-    units = tuple(system.node_indices)
+    units = tuple(system.unit_indices)
     specified = {d: tuple(system_state.require(d).state) for d in directions}
     precomputed: dict[Direction, tuple[float, float]] = {}
     i_diff: dict[Direction, float] = {}
@@ -1752,7 +1752,7 @@ def _factored_cut_result(
     from . import normalization_factor
 
     units = ev.units
-    node_labels = system.node_labels
+    unit_labels = system.unit_labels
     winner_part, severed = _find_system_mip_with_evaluator(system, ev)
     alphabet_sizes = (
         None if all(s == 2 for s in tables.alphabet_sizes) else tables.alphabet_sizes
@@ -1780,7 +1780,7 @@ def _factored_cut_result(
             mechanism_state=system.proper_state,
             current_state=system.proper_state,
             specified_state=system_state.require(direction),
-            node_labels=node_labels,
+            unit_labels=unit_labels,
             selectivity=sel,
             signed_normalized_phi=(
                 raw_val * norm if alphabet_sizes is not None else None
@@ -1798,8 +1798,8 @@ def _factored_cut_result(
         partition=winner_part,  # pyright: ignore[reportArgumentType]
         system_state=system_state,
         current_state=system.proper_state,
-        node_indices=units,
-        node_labels=node_labels,
+        unit_indices=units,
+        unit_labels=unit_labels,
         intrinsic_differentiation=i_diff,
     )
     return sia_result

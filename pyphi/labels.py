@@ -51,45 +51,45 @@ def _is_sequence(x: object) -> bool:
 
 
 def default_label(index: int) -> str:
-    """Default label for a node."""
-    return f"n{index}"
+    """Default label for a unit."""
+    return f"u{index}"
 
 
 def default_labels(indices: Sequence[int]) -> tuple[str, ...]:
-    """Default labels for several nodes."""
+    """Default labels for several units."""
     return tuple(default_label(i) for i in indices)
 
 
-class NodeLabels(Sequence[str]):
+class UnitLabels(Sequence[str]):
     """Text labels for nodes in a substrate.
 
     Labels can either be instantiated as a tuple of strings:
 
-        >>> NodeLabels(('A', 'IN'), (0, 1))
-        NodeLabels(('A', 'IN'))
+        >>> UnitLabels(('A', 'IN'), (0, 1))
+        UnitLabels(('A', 'IN'))
 
     Or, if all labels are a single character, as a string:
 
-        >>> NodeLabels('AB', (0, 1))
-        NodeLabels(('A', 'B'))
+        >>> UnitLabels('AB', (0, 1))
+        UnitLabels(('A', 'B'))
     """
 
     def __init__(
         self,
         labels: str | Sequence[str] | None,
-        node_indices: Sequence[int],
+        unit_indices: Sequence[int],
     ) -> None:
         if labels is None:
-            labels = default_labels(node_indices)
+            labels = default_labels(unit_indices)
 
         self.labels: tuple[str, ...] = tuple(labels)
-        self.node_indices: tuple[int, ...] = tuple(node_indices)
+        self.unit_indices: tuple[int, ...] = tuple(unit_indices)
 
-        validate.node_labels(self.labels, self.node_indices)
+        validate.unit_labels(self.labels, self.unit_indices)
 
         # Dicts mapping indices to labels and vice versa
-        self._l2i = dict(zip(self.labels, self.node_indices, strict=False))
-        self._i2l = dict(zip(self.node_indices, self.labels, strict=False))
+        self._l2i = dict(zip(self.labels, self.unit_indices, strict=False))
+        self._i2l = dict(zip(self.unit_indices, self.labels, strict=False))
         self._hash: int | None = None
 
     def __len__(self) -> int:
@@ -109,17 +109,17 @@ class NodeLabels(Sequence[str]):
         return self.labels[x]
 
     def __repr__(self) -> str:
-        return f"NodeLabels({self.labels})"
+        return f"UnitLabels({self.labels})"
 
     @cmp.sametype
     def __eq__(self, other: object) -> bool:
-        if not isinstance(other, NodeLabels):
+        if not isinstance(other, UnitLabels):
             return NotImplemented
-        return self.labels == other.labels and self.node_indices == other.node_indices
+        return self.labels == other.labels and self.unit_indices == other.unit_indices
 
     def __hash__(self) -> int:
         if self._hash is None:
-            self._hash = hash((self.labels, self.node_indices))
+            self._hash = hash((self.labels, self.unit_indices))
         return self._hash
 
     def index2label(self, index: int) -> str:
@@ -129,11 +129,11 @@ class NodeLabels(Sequence[str]):
         return self._l2i[label]
 
     def labels2indices(self, labels: Sequence[str]) -> tuple[int, ...]:
-        """Convert a tuple of node labels to node indices."""
+        """Convert a tuple of unit labels to unit indices."""
         unknown = [label for label in labels if label not in self._l2i]
         if unknown:
             raise ValueError(
-                f"unknown node labels {unknown}; the labels are {list(self.labels)}"
+                f"unknown unit labels {unknown}; the labels are {list(self.labels)}"
             )
         return tuple(self._l2i[label] for label in labels)
 
@@ -163,7 +163,7 @@ class NodeLabels(Sequence[str]):
     def _ordered_indices(self, nodes: Iterable[object] | None) -> tuple[int, ...]:
         """Resolve a sequence of units while preserving its order."""
         if nodes is None:
-            return self.node_indices
+            return self.unit_indices
         if not isinstance(nodes, Iterable) or isinstance(nodes, str):  # pyright: ignore[reportUnnecessaryIsInstance]
             raise TypeError(
                 "expected a sequence of node indices or labels, such as (0, 1) "
@@ -175,17 +175,17 @@ class NodeLabels(Sequence[str]):
             if isinstance(node, str):
                 if node not in self._l2i:
                     raise ValueError(
-                        f"unknown node labels {[node]}; "
+                        f"unknown unit labels {[node]}; "
                         f"the labels are {list(self.labels)}"
                     )
                 indices.append(self._l2i[node])
             elif isinstance(node, (bool, np.bool_)):
-                raise ValueError("give node indices or labels, not a boolean mask")
+                raise ValueError("give unit indices or labels, not a boolean mask")
             elif isinstance(node, (int, np.integer)):
                 index = node.__index__()
                 if index not in self._i2l:
                     raise ValueError(
-                        f"node index {index} out of range for units {self.node_indices}"
+                        f"unit index {index} out of range for units {self.unit_indices}"
                     )
                 indices.append(index)
             elif _is_sequence(node):
@@ -194,10 +194,10 @@ class NodeLabels(Sequence[str]):
                 )
             else:
                 raise ValueError(
-                    f"non-integer node index {node!r}; give an integer index or a label"
+                    f"non-integer unit index {node!r}; give an integer index or a label"
                 )
         if len(set(indices)) != len(indices):
-            raise ValueError(f"nodes {indices!r} name a unit more than once")
+            raise ValueError(f"units {indices!r} name a unit more than once")
         return tuple(indices)
 
     def coerce_to_labels(

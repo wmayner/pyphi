@@ -117,7 +117,7 @@ iit3: Mapping[str, Any] = _ReadOnlyMapping(
             system_partition_scheme="DIRECTED_BIPARTITION",
             # Paper-faithful: a single node with a self-loop does not generate
             # phi by itself.
-            single_micro_nodes_with_selfloops_have_phi=False,
+            single_micro_units_with_selfloops_have_phi=False,
             # Two-step purview tie resolution: prefer larger phi, break
             # remaining ties by larger purview. Matches PyPhi 1.x's
             # ``pyphi_config_3.0.yml`` default.

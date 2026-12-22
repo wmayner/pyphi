@@ -267,7 +267,7 @@ def _normalize_subsets(substrate: Any, subsets: Any) -> list[tuple[int, ...]]:
     # was spelled.
     return list(
         dict.fromkeys(
-            substrate.node_labels.coerce_to_indices(subset)
+            substrate.unit_labels.coerce_to_indices(subset)
             for subset in _explicit_axis(subsets, "subsets")
         )
     )

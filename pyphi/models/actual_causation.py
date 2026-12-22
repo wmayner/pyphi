@@ -92,7 +92,7 @@ class AcRepertoireIrreducibilityAnalysis(
         partition,
         probability,
         partitioned_probability,
-        node_labels=None,
+        unit_labels=None,
         reasons=None,
     ):
         self.alpha = alpha
@@ -103,14 +103,14 @@ class AcRepertoireIrreducibilityAnalysis(
         self.partition = partition
         self.probability = probability
         self.partitioned_probability = partitioned_probability
-        self.node_labels = node_labels
+        self.unit_labels = unit_labels
         self.reasons = reasons or []
         self._partition_ties: tuple[AcRepertoireIrreducibilityAnalysis, ...] | None = (
             None
         )
 
     def _pandas_record(self):
-        labels = self.node_labels
+        labels = self.unit_labels
 
         def labelled(nodes):
             if labels is None:
@@ -188,14 +188,14 @@ class AcRepertoireIrreducibilityAnalysis(
     @property
     def mechanism_label(self) -> str:
         """str: Formatted node labels of this analysis's mechanism."""
-        return fmt.fmt_nodes(self.mechanism, node_labels=self.node_labels)
+        return fmt.fmt_units(self.mechanism, unit_labels=self.unit_labels)
 
     @property
     def purview_label(self) -> str:
         """str: Formatted node labels of this analysis's purview."""
         if self.purview is None:
             return fmt.EMPTY_SET
-        return fmt.fmt_nodes(self.purview, node_labels=self.node_labels)
+        return fmt.fmt_units(self.purview, unit_labels=self.unit_labels)
 
     def explain(self) -> Explanation:
         """A typed account of why this actual cause/effect link's α came
@@ -255,8 +255,8 @@ class AcRepertoireIrreducibilityAnalysis(
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
-        mechanism_str = fmt.fmt_mechanism(self.mechanism, self.node_labels)
-        purview_str = fmt.fmt_mechanism(self.purview, self.node_labels)
+        mechanism_str = fmt.fmt_mechanism(self.mechanism, self.unit_labels)
+        purview_str = fmt.fmt_mechanism(self.purview, self.unit_labels)
         partition_str = (
             concise_partition(self.partition) if self.partition is not None else None
         )
@@ -295,7 +295,7 @@ def _null_ac_ria(
     partition=None,
     reasons=None,
     *,
-    node_labels=None,
+    unit_labels=None,
 ):
     """The irreducibility AC analysis for a reducible causal link.
 
@@ -312,7 +312,7 @@ def _null_ac_ria(
         partitioned_probability=None,
         alpha=0.0,
         reasons=reasons,
-        node_labels=node_labels,
+        unit_labels=unit_labels,
     )
 
 
@@ -387,8 +387,8 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
     @property
     def _formatted_purview(self) -> str:
         if self.extended_purview:
-            return fmt.fmt_extended_purview(self.extended_purview, self.node_labels)
-        return fmt.fmt_mechanism(self.purview, self.node_labels)
+            return fmt.fmt_extended_purview(self.extended_purview, self.unit_labels)
+        return fmt.fmt_mechanism(self.purview, self.unit_labels)
 
     @property
     def _purview_key(self):
@@ -400,7 +400,7 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
         return self.purview
 
     def _pandas_record(self):
-        labels = self.node_labels
+        labels = self.unit_labels
 
         def labelled(nodes):
             if labels is None:
@@ -502,13 +502,13 @@ class CausalLink(Displayable, cmp.Orderable, ToPandasMixin, Serializable):
         return dataclasses.replace(result, changes=tuple(changes))
 
     @property
-    def node_labels(self):
-        return self._ria.node_labels
+    def unit_labels(self):
+        return self._ria.unit_labels
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
-        node_labels = self.node_labels
-        mechanism_str = fmt.fmt_mechanism(self.mechanism, node_labels)
+        unit_labels = self.unit_labels
+        mechanism_str = fmt.fmt_mechanism(self.mechanism, unit_labels)
         purview_str = self._formatted_purview
         return Description(
             title=cls,
@@ -604,7 +604,7 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
 
     def _unit_labels(self) -> Any:
         if self.causal_links:
-            return getattr(self.causal_links[0], "node_labels", None)
+            return getattr(self.causal_links[0], "unit_labels", None)
         return None
 
     def _mechanism_indices(
@@ -742,7 +742,7 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
             self.causal_links,
             lambda link: (
                 str(link.direction),
-                fmt.fmt_mechanism(link.mechanism, link.node_labels),
+                fmt.fmt_mechanism(link.mechanism, link.unit_labels),
                 link._formatted_purview,
                 link.alpha,
             ),
@@ -941,10 +941,10 @@ class AcSystemIrreducibilityAnalysis(
         The state of the substrate at time t.
     size : int
         Number of nodes in the transition.
-    node_indices : tuple[int, ...]
+    unit_indices : tuple[int, ...]
         Indices of nodes in the transition.
-    node_labels : NodeLabels
-        Labels corresponding to ``node_indices``.
+    unit_labels : UnitLabels
+        Labels corresponding to ``unit_indices``.
     """
 
     alpha: float  # Override parent to allow None during init
@@ -959,10 +959,10 @@ class AcSystemIrreducibilityAnalysis(
         before_state=None,
         after_state=None,
         size=None,
-        node_indices=None,
+        unit_indices=None,
         cause_indices=None,
         effect_indices=None,
-        node_labels=None,
+        unit_labels=None,
         config=NO_DEFAULT,
         provenance=NO_DEFAULT,
         reasons=None,
@@ -976,10 +976,10 @@ class AcSystemIrreducibilityAnalysis(
         self.before_state = before_state
         self.after_state = after_state
         self.size = size
-        self.node_indices = node_indices
+        self.unit_indices = unit_indices
         self.cause_indices = cause_indices
         self.effect_indices = effect_indices
-        self.node_labels = node_labels
+        self.unit_labels = unit_labels
         self.reasons = reasons or []
         self.config, self.provenance = _result_metadata(config, provenance)
         self._partition_ties: tuple[AcSystemIrreducibilityAnalysis, ...] | None = None
@@ -1036,14 +1036,14 @@ class AcSystemIrreducibilityAnalysis(
         }
 
     def _system_label(self) -> str | None:
-        node_indices = self.node_indices
-        node_labels = self.node_labels
-        if node_labels is not None and node_indices is not None:
+        unit_indices = self.unit_indices
+        unit_labels = self.unit_labels
+        if unit_labels is not None and unit_indices is not None:
             return ",".join(
-                str(label) for label in node_labels.coerce_to_labels(node_indices)
+                str(label) for label in unit_labels.coerce_to_labels(unit_indices)
             )
-        if node_indices is not None:
-            return ",".join(str(i) for i in node_indices)
+        if unit_indices is not None:
+            return ",".join(str(i) for i in unit_indices)
         return None
 
     def _describe(self, verbosity: int) -> Description:
@@ -1159,7 +1159,7 @@ class AcSystemIrreducibilityAnalysis(
             return False
         if self.size != other.size:
             return False
-        if self.node_indices != other.node_indices:
+        if self.unit_indices != other.unit_indices:
             return False
         if self.cause_indices != other.cause_indices:
             return False
@@ -1183,7 +1183,7 @@ class AcSystemIrreducibilityAnalysis(
                 self.before_state,
                 self.after_state,
                 self.size,
-                self.node_indices,
+                self.unit_indices,
                 self.cause_indices,
                 self.effect_indices,
             )
@@ -1204,9 +1204,9 @@ def _null_ac_sia(transition, direction, alpha=0.0, reasons=None):
         before_state=transition.before_state,
         after_state=transition.after_state,
         size=len(transition),
-        node_indices=transition.node_indices,
+        unit_indices=transition.unit_indices,
         cause_indices=transition.cause_indices,
         effect_indices=transition.effect_indices,
-        node_labels=transition.substrate.node_labels,
+        unit_labels=transition.substrate.unit_labels,
         reasons=reasons,
     )

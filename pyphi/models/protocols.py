@@ -27,8 +27,8 @@ class SIAInterface(Protocol):
     phi: Any
     partition: Any
     current_state: tuple[int, ...] | None
-    node_indices: tuple[int, ...] | None
-    node_labels: Any
+    unit_indices: tuple[int, ...] | None
+    unit_labels: Any
     config: Any
 
     def order_by(self) -> Any: ...
@@ -67,8 +67,8 @@ class AcSIAInterface(Protocol):
     partition: Any
     before_state: tuple[int, ...]
     after_state: tuple[int, ...]
-    node_indices: tuple[int, ...] | None
+    unit_indices: tuple[int, ...] | None
     cause_indices: tuple[int, ...] | None
     effect_indices: tuple[int, ...] | None
-    node_labels: Any
+    unit_labels: Any
     config: Any

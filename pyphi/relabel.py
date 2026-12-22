@@ -15,7 +15,7 @@ Contract:
 - Tie back-references are dropped: each relabeled object records only
   itself as its tie. Tie resolution is unaffected (the resolved member
   is what gets relabeled).
-- ``node_labels`` for the target coordinates may be passed; when
+- ``unit_labels`` for the target coordinates may be passed; when
   omitted, the structure's existing labels are reused, so the label of
   index ``j`` after relabeling is whatever the original labeling assigns
   to ``j``.
@@ -88,7 +88,7 @@ def _transpose(array, purview_order, mapping):
     )
 
 
-def relabel_state_specification(spec, mapping, node_labels=None):
+def relabel_state_specification(spec, mapping, unit_labels=None):
     if spec is None:
         return None
     purview, order = _argsorted_map(spec.purview, mapping)
@@ -103,35 +103,35 @@ def relabel_state_specification(spec, mapping, node_labels=None):
         ),
         runner_up_state=_reorder(spec.runner_up_state, order),
         runner_up_intrinsic_specification=spec.runner_up_intrinsic_specification,
-        _node_labels=node_labels,
+        _unit_labels=unit_labels,
     )
 
 
-def relabel_system_state(system_state, mapping, node_labels=None):
+def relabel_system_state(system_state, mapping, unit_labels=None):
     if system_state is None:
         return None
     return dataclasses.replace(
         system_state,
-        cause=relabel_state_specification(system_state.cause, mapping, node_labels),
-        effect=relabel_state_specification(system_state.effect, mapping, node_labels),
+        cause=relabel_state_specification(system_state.cause, mapping, unit_labels),
+        effect=relabel_state_specification(system_state.effect, mapping, unit_labels),
     )
 
 
-def relabel_joint_partition(partition, mapping, node_labels=None):
+def relabel_joint_partition(partition, mapping, unit_labels=None):
     if partition is None:
         return None
     parts = tuple(
         Part(
             mechanism=tuple(sorted(mapping[i] for i in part.mechanism)),
             purview=tuple(sorted(mapping[i] for i in part.purview)),
-            node_labels=node_labels,
+            unit_labels=unit_labels,
         )
         for part in partition
     )
-    return type(partition)(*parts, node_labels=node_labels)
+    return type(partition)(*parts, unit_labels=unit_labels)
 
 
-def _relabel_partition(partition, mapping, node_labels=None):
+def _relabel_partition(partition, mapping, unit_labels=None):
     """Relabel either partition kind: mechanism-level ``JointPartition``
     (a sequence of ``Part`` blocks) or a system-level edge cut."""
     from pyphi.models.partitions import JointPartition
@@ -139,11 +139,11 @@ def _relabel_partition(partition, mapping, node_labels=None):
     if partition is None:
         return None
     if isinstance(partition, JointPartition):
-        return relabel_joint_partition(partition, mapping, node_labels)
-    return _relabel_system_partition(partition, mapping, node_labels)
+        return relabel_joint_partition(partition, mapping, unit_labels)
+    return _relabel_system_partition(partition, mapping, unit_labels)
 
 
-def relabel_ria(ria, mapping, node_labels=None):
+def relabel_ria(ria, mapping, unit_labels=None):
     mechanism, mechanism_order = _argsorted_map(ria.mechanism, mapping)
     purview, purview_order = _argsorted_map(ria.purview, mapping)
     return RepertoireIrreducibilityAnalysis(
@@ -151,17 +151,17 @@ def relabel_ria(ria, mapping, node_labels=None):
         direction=ria.direction,
         mechanism=mechanism,
         purview=purview,
-        partition=_relabel_partition(ria.partition, mapping, node_labels),  # pyright: ignore[reportArgumentType]  # preserves the input partition's kind
+        partition=_relabel_partition(ria.partition, mapping, unit_labels),  # pyright: ignore[reportArgumentType]  # preserves the input partition's kind
         repertoire=_transpose(ria.repertoire, purview_order, mapping),
         partitioned_repertoire=_transpose(
             ria.partitioned_repertoire, purview_order, mapping
         ),
         specified_state=relabel_state_specification(
-            ria.specified_state, mapping, node_labels
+            ria.specified_state, mapping, unit_labels
         ),
         mechanism_state=_reorder(ria.mechanism_state, mechanism_order),
         current_state=_reorder(ria.current_state, purview_order),
-        node_labels=node_labels,
+        unit_labels=unit_labels,
         selectivity=ria.selectivity,
         reasons=ria.reasons,
         signed_phi=ria.signed_phi,
@@ -171,17 +171,17 @@ def relabel_ria(ria, mapping, node_labels=None):
     )
 
 
-def relabel_mice(mice, mapping, node_labels=None):
-    relabeled = type(mice)(relabel_ria(mice._ria, mapping, node_labels))
+def relabel_mice(mice, mapping, unit_labels=None):
+    relabeled = type(mice)(relabel_ria(mice._ria, mapping, unit_labels))
     relabeled.purview_margin = mice.purview_margin
     return relabeled
 
 
-def relabel_distinction(distinction, mapping, node_labels=None):
+def relabel_distinction(distinction, mapping, unit_labels=None):
     return Distinction(
         mechanism=tuple(sorted(mapping[i] for i in distinction.mechanism)),
-        cause=relabel_mice(distinction.cause, mapping, node_labels),
-        effect=relabel_mice(distinction.effect, mapping, node_labels),
+        cause=relabel_mice(distinction.cause, mapping, unit_labels),
+        effect=relabel_mice(distinction.effect, mapping, unit_labels),
     )
 
 
@@ -197,28 +197,28 @@ def _relabel_relations(relations, new_by_old, distinctions):
     raise TypeError(f"cannot relabel relations of type {type(relations).__name__}")
 
 
-def _relabel_system_partition(partition, mapping, node_labels=None):
+def _relabel_system_partition(partition, mapping, unit_labels=None):
     if partition is None:
         return None
     if isinstance(partition, NullCut):
-        return NullCut(tuple(sorted(mapping[i] for i in partition.indices)), node_labels)
+        return NullCut(tuple(sorted(mapping[i] for i in partition.indices)), unit_labels)
     if hasattr(partition, "relabel"):
         return partition.relabel(
-            tuple(mapping[i] for i in partition.node_indices), node_labels
+            tuple(mapping[i] for i in partition.unit_indices), unit_labels
         )
     raise NotImplementedError(
         f"cannot relabel a system partition of type {type(partition).__name__}"
     )
 
 
-def _relabel_runner_up(runner_up, mapping, node_labels=None):
+def _relabel_runner_up(runner_up, mapping, unit_labels=None):
     """Return a runner-up record with its partition rewritten through
     ``mapping``. Its φ values and gap are unchanged."""
     if runner_up is None:
         return None
     return dataclasses.replace(
         runner_up,
-        partition=_relabel_system_partition(runner_up.partition, mapping, node_labels),
+        partition=_relabel_system_partition(runner_up.partition, mapping, unit_labels),
     )
 
 
@@ -235,7 +235,7 @@ def _validate_mapping(mapping, indices):
     return {i: mapping[i] for i in indices}
 
 
-def relabel_sia(sia, mapping, node_labels=None):
+def relabel_sia(sia, mapping, unit_labels=None):
     from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
     from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
 
@@ -244,15 +244,15 @@ def relabel_sia(sia, mapping, node_labels=None):
             "relabel supports IIT 4.0 system irreducibility analyses; got "
             f"{type(sia).__name__}"
         )
-    mapping = _validate_mapping(mapping, sia.node_indices)
-    if node_labels is None:
-        node_labels = sia.node_labels
-    node_indices, order = _argsorted_map(sia.node_indices, mapping)
+    mapping = _validate_mapping(mapping, sia.unit_indices)
+    if unit_labels is None:
+        unit_labels = sia.unit_labels
+    unit_indices, order = _argsorted_map(sia.unit_indices, mapping)
     frame = {
-        "system_state": relabel_system_state(sia.system_state, mapping, node_labels),
+        "system_state": relabel_system_state(sia.system_state, mapping, unit_labels),
         "current_state": _reorder(sia.current_state, order),
-        "node_indices": node_indices,
-        "node_labels": node_labels,
+        "unit_indices": unit_indices,
+        "unit_labels": unit_labels,
     }
     if isinstance(sia, NullSystemIrreducibilityAnalysis):
         # The null constructor supplies its own zero, cut and empty directions.
@@ -270,14 +270,14 @@ def relabel_sia(sia, mapping, node_labels=None):
         normalized_phi=sia.signed_normalized_phi,
         signed_phi=sia.signed_phi,
         signed_normalized_phi=sia.signed_normalized_phi,
-        partition=_relabel_system_partition(sia.partition, mapping, node_labels),
+        partition=_relabel_system_partition(sia.partition, mapping, unit_labels),
         cause=(
-            None if sia.cause is None else relabel_ria(sia.cause, mapping, node_labels)
+            None if sia.cause is None else relabel_ria(sia.cause, mapping, unit_labels)
         ),
         effect=(
-            None if sia.effect is None else relabel_ria(sia.effect, mapping, node_labels)
+            None if sia.effect is None else relabel_ria(sia.effect, mapping, unit_labels)
         ),
-        runner_up=_relabel_runner_up(sia.runner_up, mapping, node_labels),
+        runner_up=_relabel_runner_up(sia.runner_up, mapping, unit_labels),
         **frame,
     )
 
@@ -323,28 +323,28 @@ def _relabel_scope(scope, mapping):
     )
 
 
-def relabel_ces(ces, mapping, node_labels=None) -> CauseEffectStructure:
+def relabel_ces(ces, mapping, unit_labels=None) -> CauseEffectStructure:
     """Return ``ces`` rewritten through the node-index bijection ``mapping``.
 
     ``mapping`` must be injective and cover the structure's node indices.
     All φ values are preserved exactly; see the module docstring for the
     contract on ties, views, and labels.
     """
-    from pyphi.condensation import _sia_node_indices
+    from pyphi.condensation import _sia_unit_indices
 
     if isinstance(ces, StructureView):
         raise ValueError(
             "cannot relabel a structure view; relabel the parent structure "
             "and re-derive the view"
         )
-    if node_labels is None:
-        node_labels = getattr(ces.sia, "node_labels", None)
-    indices = _sia_node_indices(ces.sia)
+    if unit_labels is None:
+        unit_labels = getattr(ces.sia, "unit_labels", None)
+    indices = _sia_unit_indices(ces.sia)
     if indices is None:
         raise ValueError("structure's SIA carries no node indices")
     mapping = _validate_mapping(mapping, indices)
     new_by_old = {
-        d: relabel_distinction(d, mapping, node_labels) for d in ces.distinctions
+        d: relabel_distinction(d, mapping, unit_labels) for d in ces.distinctions
     }
     scope = _relabel_scope(ces.scope, mapping)
     state = ces.distinctions.resolution_state
@@ -358,7 +358,7 @@ def relabel_ces(ces, mapping, node_labels=None) -> CauseEffectStructure:
         resolution_state=state,
     )
     return CauseEffectStructure(
-        sia=relabel_sia(ces.sia, mapping, node_labels),
+        sia=relabel_sia(ces.sia, mapping, unit_labels),
         distinctions=distinctions,
         relations=_relabel_relations(ces.relations, new_by_old, distinctions),
         config=ces.config,

@@ -809,12 +809,12 @@ def plan_ces(
                 substrate_map[label], tuple(state), subset=subset
             )
             system._check_precomputed(sia=sia)
-            resolved = resolve_scope(user_scope, system.node_labels)
+            resolved = resolve_scope(user_scope, system.unit_labels)
             admitted_count = scoped_mechanism_count(
-                system.node_indices, resolved.mechanisms
+                system.unit_indices, resolved.mechanisms
             )
             axis = _workload_axis(
-                workloads, system.node_indices, resolved.mechanisms, admitted_count
+                workloads, system.unit_indices, resolved.mechanisms, admitted_count
             )
             if axis is not None:
                 resolved = replace(resolved, mechanisms=axis)
@@ -827,7 +827,7 @@ def plan_ces(
                 if workloads is not None
                 else mechanism_workloads(
                     substrate_map[label],
-                    subset=system.node_indices,
+                    subset=system.unit_indices,
                     scope=resolved,
                     limit=limit,
                 )
@@ -841,7 +841,7 @@ def plan_ces(
             )
             sia_est = (
                 estimate_analysis(
-                    substrate_map[label], subset=system.node_indices, compute="sia"
+                    substrate_map[label], subset=system.unit_indices, compute="sia"
                 )
                 if needs_sia_tasks
                 else None
@@ -867,7 +867,7 @@ def plan_ces(
                 "connected": len(group_workloads),
                 "ces_specs": ces_specs,
                 "sia_specs": sia_specs,
-                "subset": tuple(system.node_indices),
+                "subset": tuple(system.unit_indices),
                 "partition_scheme": config.formalism.iit.system_partition_scheme,
                 "mechanism_partition_scheme": (
                     config.formalism.iit.mechanism_partition_scheme

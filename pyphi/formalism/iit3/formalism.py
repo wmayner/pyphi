@@ -198,7 +198,7 @@ class IIT3Formalism:
                 if isinstance(state, StateSpecification)
                 else validate.state_indices(state)
             )
-            validate.node_states(
+            validate.unit_states(
                 positions, system.substrate.factored_tpm.alphabet_sizes, purview
             )
             kwargs["state"] = positions
@@ -221,7 +221,7 @@ class IIT3Formalism:
             current_state=state_of(purview, system.state),
             # The distance's index is not a specified state in IIT 3.0.
             specified_state=state if isinstance(state, StateSpecification) else None,
-            node_labels=system.node_labels,
+            unit_labels=system.unit_labels,
             selectivity=None,
         )
 

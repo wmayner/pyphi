@@ -24,10 +24,10 @@ if TYPE_CHECKING:
     import plotly.graph_objects as go
 
 
-def _unit_decomposition_label(units: Any, node_indices: tuple[int, ...]) -> str:
+def _unit_decomposition_label(units: Any, unit_indices: tuple[int, ...]) -> str:
     """Human-readable label for a macro/micro candidate system."""
     if not units:
-        return str(node_indices)
+        return str(unit_indices)
     parts = [
         "{"
         + ",".join(map(str, u.micro_constituents))
@@ -83,20 +83,20 @@ def plot_complexes(
     figure = go.Figure() if fig is None else fig
 
     accepted_keys = {
-        (c.node_indices, tuple(u.micro_constituents for u in (c.units or ())))
+        (c.unit_indices, tuple(u.micro_constituents for u in (c.macro_units or ())))
         for c in result.complexes
     }
 
     rows: list[dict[str, Any]] = []
     for c in result.complexes:
-        label = _unit_decomposition_label(c.units, c.node_indices)
+        label = _unit_decomposition_label(c.macro_units, c.unit_indices)
         rows.append(
             {
                 "label": label,
                 "value": float(c.phi),
                 "kind": "complex",
                 "hover": (
-                    f"<b>Complex {label}</b><br>nodes: {c.node_indices}"
+                    f"<b>Complex {label}</b><br>units: {c.unit_indices}"
                     f"<br>φₛ = {float(c.phi):.4g}"
                     f"<br>excluded rivals: {len(c.excluded)}"
                 ),
@@ -106,7 +106,7 @@ def plot_complexes(
     if show_candidates and result.records:
         candidates: list[dict[str, Any]] = []
         for rec in result.records:
-            sys_units = getattr(rec.system, "units", ())
+            sys_units = getattr(rec.system, "macro_units", ())
             indices = tuple(sorted({i for u in sys_units for i in u.micro_constituents}))
             key = (indices, tuple(u.micro_constituents for u in sys_units))
             if key in accepted_keys:

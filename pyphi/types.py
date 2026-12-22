@@ -13,10 +13,10 @@ from numpy.typing import NDArray
 # Node and State Types
 # =============================================================================
 
-type NodeIndex = int
+type UnitIndex = int
 """Index of a single node in a substrate."""
 
-type NodeIndices = tuple[NodeIndex, ...]
+type UnitIndices = tuple[UnitIndex, ...]
 """Tuple of node indices representing a set of nodes."""
 
 type State = tuple[int, ...]
@@ -26,10 +26,10 @@ Each entry is an index into that node's alphabet: ``0`` or ``1`` for a
 binary node, and ``0..k-1`` for a node with a ``k``-valued alphabet.
 """
 
-type Mechanism = tuple[NodeIndex, ...]
+type Mechanism = tuple[UnitIndex, ...]
 """A mechanism is a set of nodes, represented as a tuple of node indices."""
 
-type Purview = tuple[NodeIndex, ...]
+type Purview = tuple[UnitIndex, ...]
 """A purview is a set of nodes over which a repertoire is defined."""
 
 # =============================================================================

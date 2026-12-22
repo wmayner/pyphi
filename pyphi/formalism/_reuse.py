@@ -91,12 +91,12 @@ def prepare_system_state(
         for candidate in chain((spec,), (tie for tie in spec.ties if tie is not spec)):
             if candidate.direction != direction:
                 raise ValueError(f"system_state has the wrong direction for {direction}")
-            if tuple(candidate.purview) != system.node_indices:
+            if tuple(candidate.purview) != system.unit_indices:
                 raise ValueError(
                     f"system_state specifies units {candidate.purview}, "
-                    f"expected {system.node_indices}"
+                    f"expected {system.unit_indices}"
                 )
-            validate.node_states(candidate.state, sizes, system.node_indices)
+            validate.unit_states(candidate.state, sizes, system.unit_indices)
     # A supplied second direction would enter the state-tie search even
     # though only the requested direction is evaluated over partitions.
     if Direction.CAUSE not in directions and state.cause is not None:
@@ -113,11 +113,11 @@ def check_sia(system: System, sia: Any, *, for_ces: bool = True) -> None:
         raise TypeError(
             f"sia must be a system irreducibility analysis, got {type(sia).__name__}"
         )
-    units = sia.node_indices
-    if units is not None and tuple(units) != system.node_indices:
+    units = sia.unit_indices
+    if units is not None and tuple(units) != system.unit_indices:
         raise ValueError(
             f"sia was computed for units {tuple(units)}, not this "
-            f"system's units {system.node_indices}"
+            f"system's units {system.unit_indices}"
         )
     state = sia.current_state
     # Older IIT 3.0 analyses stored the whole substrate's state.
@@ -165,7 +165,7 @@ def check_distinctions(system: System, distinctions: Distinctions) -> None:
                 f"but this analysis uses {version}."
             )
         _check_settings("distinctions", source, keys=_MECHANISM_FIELDS)
-    units = set(system.node_indices)
+    units = set(system.unit_indices)
     for distinction in distinctions:
         mechanism = tuple(distinction.mechanism)
         purviews = (distinction.cause_purview, distinction.effect_purview)
@@ -174,7 +174,7 @@ def check_distinctions(system: System, distinctions: Distinctions) -> None:
         ):
             raise ValueError(
                 f"the distinction of mechanism {mechanism} lies outside "
-                f"this system's units {system.node_indices}"
+                f"this system's units {system.unit_indices}"
             )
         expected = utils.state_of(mechanism, system.state)
         for side in (distinction.cause, distinction.effect):

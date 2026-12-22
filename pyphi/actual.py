@@ -99,9 +99,9 @@ _DELEGATED_TO_SYSTEM: frozenset[str] = frozenset(
         "cm",
         "proper_cm",
         "connectivity_matrix",
-        "node_labels",
-        "nodes",
-        "_index2node",
+        "unit_labels",
+        "units",
+        "_index2unit",
         "proper_state",
         "size",
         "tpm_size",
@@ -129,7 +129,7 @@ _DELEGATED_TO_SYSTEM: frozenset[str] = frozenset(
         "cause_effect_info",
         "intrinsic_specification",
         "potential_purviews",
-        "indices2nodes",
+        "indices2units",
         "cache_info",
         "clear_caches",
         "to_networkx",
@@ -192,14 +192,14 @@ class TransitionSystem(Serializable):
         validate.state_length(self.before_state, self.substrate.size)
         validate.state_length(self.after_state, self.substrate.size)
         alphabet_sizes = self.substrate.factored_tpm.alphabet_sizes
-        validate.node_states(self.before_state, alphabet_sizes)
-        validate.node_states(self.after_state, alphabet_sizes)
+        validate.unit_states(self.before_state, alphabet_sizes)
+        validate.unit_states(self.after_state, alphabet_sizes)
         # A directional view takes positional states, including when decoded.
         # System interprets an untagged tuple as labels.
         object.__setattr__(self, "before_state", _StateIndices(self.before_state))
         object.__setattr__(self, "after_state", _StateIndices(self.after_state))
         cause, effect = unit_pair(
-            self.substrate.node_labels.coerce_to_indices,
+            self.substrate.unit_labels.coerce_to_indices,
             self.cause_indices,
             self.effect_indices,
         )
@@ -207,7 +207,7 @@ class TransitionSystem(Serializable):
         object.__setattr__(self, "effect_indices", effect)
         if self.partition is None:
             object.__setattr__(
-                self, "partition", NullCut(self.node_indices, self.substrate.node_labels)
+                self, "partition", NullCut(self.unit_indices, self.substrate.unit_labels)
             )
         # The paper (Albantakis et al. 2019, Section 2.4) imposes only the
         # Realization axiom on a transition: p_u(after | before) > 0 over
@@ -217,13 +217,13 @@ class TransitionSystem(Serializable):
         # dynamical TPM with reachability semantics.
 
     @cached_property
-    def node_indices(self) -> tuple[int, ...]:
+    def unit_indices(self) -> tuple[int, ...]:
         return tuple(sorted(set(self.cause_indices) | set(self.effect_indices)))
 
     @property
     def subset(self) -> tuple[int, ...]:
-        """The units of the system: the same as :attr:`node_indices`."""
-        return self.node_indices
+        """The units of the system: the same as :attr:`unit_indices`."""
+        return self.unit_indices
 
     @cached_property
     def state(self) -> tuple[int, ...]:
@@ -235,7 +235,7 @@ class TransitionSystem(Serializable):
     def external_indices(self) -> tuple[int, ...]:
         if self.noise_background:
             return ()
-        all_indices = set(self.substrate.node_indices)
+        all_indices = set(self.substrate.unit_indices)
         return tuple(sorted(all_indices - set(self.cause_indices)))
 
     @cached_property
@@ -244,12 +244,12 @@ class TransitionSystem(Serializable):
         return self.before_state
 
     @cached_property
-    def node_labels(self) -> Any:
-        return self.substrate.node_labels
+    def unit_labels(self) -> Any:
+        return self.substrate.unit_labels
 
     @cached_property
     def proper_state(self) -> Any:
-        return utils.state_of(self.node_indices, self.state)
+        return utils.state_of(self.unit_indices, self.state)
 
     @cached_property
     def _underlying_system(self) -> System:
@@ -257,7 +257,7 @@ class TransitionSystem(Serializable):
             return System(
                 substrate=self.substrate,
                 state=self.state,
-                subset=self.node_indices,
+                subset=self.unit_indices,
                 partition=self.partition,
                 external_indices=self.external_indices,
                 background_conditioning="CONDITION_CURRENT_STATE",
@@ -266,11 +266,11 @@ class TransitionSystem(Serializable):
 
     @cached_property
     def partition_indices(self) -> tuple[int, ...]:
-        return self.node_indices
+        return self.unit_indices
 
     @cached_property
-    def partition_node_labels(self) -> Any:
-        return self.node_labels
+    def partition_unit_labels(self) -> Any:
+        return self.unit_labels
 
     @cached_property
     def is_partitioned(self) -> bool:
@@ -358,10 +358,10 @@ class TransitionSystem(Serializable):
         )
 
     def __len__(self) -> int:
-        return len(self.node_indices)
+        return len(self.unit_indices)
 
     def __str__(self) -> str:
-        labels = self.node_labels.coerce_to_labels(self.node_indices)
+        labels = self.unit_labels.coerce_to_labels(self.unit_indices)
         joined = ", ".join(str(label) for label in labels)
         return f"TransitionSystem({self.direction}, {joined})"
 
@@ -529,7 +529,7 @@ class Transition(Serializable):
         object.__setattr__(self, "before_state", before)
         object.__setattr__(self, "after_state", after)
         cause, effect = unit_pair(
-            self.substrate.node_labels.coerce_to_indices,
+            self.substrate.unit_labels.coerce_to_indices,
             self.cause_indices,
             self.effect_indices,
         )
@@ -537,7 +537,7 @@ class Transition(Serializable):
         object.__setattr__(self, "effect_indices", effect)
         if unpartitioned:
             object.__setattr__(
-                self, "partition", NullCut(self.node_indices, self.substrate.node_labels)
+                self, "partition", NullCut(self.unit_indices, self.substrate.unit_labels)
             )
             validate._transition_support(
                 self.substrate.factored_tpm,
@@ -574,12 +574,12 @@ class Transition(Serializable):
         )
 
     def __len__(self) -> int:
-        return len(self.node_indices)
+        return len(self.unit_indices)
 
     @property
     def size(self) -> int:
         """int: Number of units in this transition."""
-        return len(self.node_indices)
+        return len(self.unit_indices)
 
     def __bool__(self) -> bool:
         return len(self) > 0
@@ -591,12 +591,12 @@ class Transition(Serializable):
         return repr(self)
 
     @cached_property
-    def node_indices(self) -> tuple[int, ...]:
+    def unit_indices(self) -> tuple[int, ...]:
         return tuple(sorted(set(self.cause_indices) | set(self.effect_indices)))
 
     @property
-    def node_labels(self) -> Any:
-        return self.substrate.node_labels
+    def unit_labels(self) -> Any:
+        return self.substrate.unit_labels
 
     @cached_property
     def cause_system(self) -> "TransitionSystem":
@@ -704,13 +704,13 @@ class Transition(Serializable):
         mechanisms, purviews = direction.order(self.cause_indices, self.effect_indices)
         if not set(purview).issubset(purviews):
             raise ValueError(
-                f"{fmt.fmt_mechanism(purview, self.node_labels)} is not a "
+                f"{fmt.fmt_mechanism(purview, self.unit_labels)} is not a "
                 f"{direction} purview in {self}"
             )
 
         if not set(mechanism).issubset(mechanisms):
             raise ValueError(
-                f"{fmt.fmt_mechanism(mechanism, self.node_labels)} is not a "
+                f"{fmt.fmt_mechanism(mechanism, self.unit_labels)} is not a "
                 f"{direction} mechanism in {self}"
             )
 
@@ -757,12 +757,12 @@ class Transition(Serializable):
         # substrate nodes. If repertoire.ndim equals system size, dimensions
         # are for system nodes.
         if repertoire.ndim == system.substrate.size:
-            node_indices = system.substrate.node_indices
+            unit_indices = system.substrate.unit_indices
         else:
-            node_indices = system.node_indices
+            unit_indices = system.unit_indices
 
         index = tuple(
-            purview_state[node] if node in purview else 0 for node in node_indices
+            purview_state[node] if node in purview else 0 for node in unit_indices
         )
         return repertoire[index]
 
@@ -1286,7 +1286,7 @@ def events(
         ``next_state``) is impossible under the substrate dynamics.
     """
     seen: Seen = {}
-    coerce = substrate.node_labels.coerce_to_indices
+    coerce = substrate.unit_labels.coerce_to_indices
     nodes = coerce(read_once(subset, seen))
     mechanisms = unit_groups(coerce, mechanisms, seen)
     previous_state = _coerce_state_to_indices(previous_state, substrate.state_space)
@@ -1317,7 +1317,7 @@ def true_ces(system, previous_state, next_state):
         matter and the system should be conditioned on the current state.
     """
     substrate = system.substrate
-    nodes = system.node_indices
+    nodes = system.unit_indices
     state = system.state
 
     _events = events(substrate, previous_state, state, next_state, subset=nodes)
@@ -1341,10 +1341,10 @@ def _complex_units(substrate, current_state, subset, maximal_complex):
     if subset is not None and maximal_complex is not None:
         raise ValueError("give at most one of subset and maximal_complex")
     if subset is not None:
-        return substrate.node_labels.coerce_to_indices(subset)
+        return substrate.unit_labels.coerce_to_indices(subset)
     if maximal_complex is None:
         maximal_complex = substrate.maximal_complex(current_state)
-    return maximal_complex.node_indices
+    return maximal_complex.unit_indices
 
 
 def true_events(

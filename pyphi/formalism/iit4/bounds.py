@@ -581,7 +581,7 @@ def _effect_perturbation_singleton_variation(
 ) -> Fraction | float:
     """Return ``|p(1 | 0) − p(1 | 1)|`` for a binary singleton unit ``u``."""
     zero: Fraction | float = Fraction(0) if exact else 0.0
-    if not config.formalism.iit.single_micro_nodes_with_selfloops_have_phi:
+    if not config.formalism.iit.single_micro_units_with_selfloops_have_phi:
         return zero
     parents = ftpm.parents(u)
     if u not in parents:
@@ -640,7 +640,7 @@ def _effect_perturbation_min_sender_sum(
     ``|p(1 | 0) − p(1 | 1)|`` (or ``0`` when single-unit self-loops carry no
     φ). Returns ``None`` if ``system`` is cut, empty, or non-binary.
     """
-    units = tuple(system.node_indices)
+    units = tuple(system.unit_indices)
     m = len(units)
     if getattr(system, "is_cut", False) or m == 0:
         return None
@@ -757,7 +757,7 @@ def system_effect_perturbation_upper_bound(system: Any) -> UpperBound:
             "system_effect_perturbation_upper_bound requires a nonempty binary system"
         )
     assert isinstance(min_sum, Fraction)
-    m = len(system.node_indices)
+    m = len(system.unit_indices)
     include_total = bool(config.formalism.iit.system_partition_include_total)
     if m == 1 or strategy0 == "PHI":
         exact_bound = min_sum
@@ -795,7 +795,7 @@ def _effect_perturbation_gating_ceiling(system: Any) -> float | None:
     if min_sum is None:
         return None
     assert isinstance(min_sum, float)
-    m = len(system.node_indices)
+    m = len(system.unit_indices)
     if m == 1:
         return math.nextafter(min_sum, math.inf) if min_sum > 0.0 else 0.0
     strategy0 = _first_sia_strategy()

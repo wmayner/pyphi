@@ -5,7 +5,7 @@ How to turn a description of some units into a valid PyPhi substrate.
 ## The transition probability matrix
 
 A substrate is defined by its **transition probability matrix** (TPM). The
-usual input is **state-by-node** form: one row per current system state, one
+usual input is **state-by-unit** form: one row per current system state, one
 column per node, each entry giving the probability that node turns **on** at the
 next step given that current state.
 
@@ -37,10 +37,10 @@ conditional independence.
 Then build it:
 
 ```python
-build_substrate(tpm=[[...], ...], node_labels=["A", "B", "C"])
+build_substrate(tpm=[[...], ...], unit_labels=["A", "B", "C"])
 ```
 
-Without `node_labels`, the nodes are labeled `n0`, `n1`, `n2`, ….
+Without `unit_labels`, the units are labeled `u0`, `u1`, `u2`, ….
 
 Pass a **connectivity matrix** only if you are sure of the wiring
 (`cm[i][j] = 1` means node i is an input to node j). Extra connections are
@@ -52,7 +52,7 @@ correct, just slower.
 
 For units with more than two states, pass `alphabet=[k_A, k_B, ...]` and give
 the TPM as a joint array of shape `(*alphabet, n_units, max_alphabet)`. (A
-state-by-node table gives each unit's probability of being on, so it describes
+state-by-unit table gives each unit's probability of being on, so it describes
 only binary units.) Entry `[s_A, s_B, ..., i, k]` is the
 probability that unit i is in state k at the next step, given the current
 state `(s_A, s_B, ...)`. A unit with fewer than `max_alphabet` states has zeros

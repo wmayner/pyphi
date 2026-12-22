@@ -59,7 +59,7 @@ from numpy.typing import NDArray
 from pyphi import numerics
 from pyphi.conf import config
 from pyphi.core.repertoire_algebra import _SMALLEST_NORMAL
-from pyphi.core.tpm import _node_ops
+from pyphi.core.tpm import _unit_ops
 from pyphi.direction import Direction
 from pyphi.measures.distribution import pointwise_mutual_information
 from pyphi.measures.distribution import pointwise_mutual_information_vector
@@ -124,7 +124,7 @@ def subset_table(
     input axis by two slots, the conditional at the kept state and its mean
     over the axis, so an entry with several inputs averaged is a nested mean
     taken in ascending input order. This is the order in which
-    :func:`pyphi.core.tpm._node_ops.marginalize_out` averages. Use the
+    :func:`pyphi.core.tpm._unit_ops.marginalize_out` averages. Use the
     same summation order within each input as well, even when a kept
     output axis changes the strides.
 
@@ -134,10 +134,10 @@ def subset_table(
     n_inputs = len(kept_state)
     for axis, state in enumerate(kept_state):
         kept = np.take(table, state, axis=axis)
-        if table.shape[axis] < _node_ops.PAIRWISE_MIN:
+        if table.shape[axis] < _unit_ops.PAIRWISE_MIN:
             averaged = table.mean(axis=axis)
         else:
-            averaged = _node_ops.marginalize_out(table, (axis,)).squeeze(axis=axis)
+            averaged = _unit_ops.marginalize_out(table, (axis,)).squeeze(axis=axis)
         table = np.stack([kept, averaged], axis=axis)
     # Reverse the input axes so that input ``t`` is bit ``t`` of the flat
     # index (the first input is the least significant bit).
@@ -179,7 +179,7 @@ class FactorTables:
     """
 
     def __init__(self, system: Any) -> None:
-        self.units: tuple[int, ...] = tuple(system.node_indices)
+        self.units: tuple[int, ...] = tuple(system.unit_indices)
         self.alphabet_sizes: tuple[int, ...] = tuple(
             int(k) for k in system.substrate.factored_tpm.alphabet_sizes
         )
@@ -226,7 +226,7 @@ class FactorTables:
                 self._keep_cause_tails(system)
                 return
 
-        nodes = system._index2node
+        nodes = system._index2unit
         for unit in self.units:
             node = nodes[unit]
             effect = node.effect_marginal
@@ -608,10 +608,10 @@ def supports(system: Any) -> bool:
         _is_supported_system_type(system)
         and not system.is_partitioned
         and system.background_state is None
-        and set(system.external_indices).isdisjoint(system.node_indices)
-        and len(system.external_indices) + len(system.node_indices)
+        and set(system.external_indices).isdisjoint(system.unit_indices)
+        and len(system.external_indices) + len(system.unit_indices)
         == system.substrate.size
-        and tuple(system.node_indices) == tuple(sorted(system.node_indices))
+        and tuple(system.unit_indices) == tuple(sorted(system.unit_indices))
     )
 
 

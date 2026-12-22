@@ -9,7 +9,7 @@ from typing import runtime_checkable
 import numpy as np
 from numpy.typing import NDArray
 
-from ._node_ops import FixedStates
+from ._unit_ops import FixedStates
 
 
 @runtime_checkable
@@ -27,7 +27,7 @@ class TPM(Protocol):
     def shape(self) -> tuple[int, ...]: ...
 
     @property
-    def n_nodes(self) -> int: ...
+    def n_units(self) -> int: ...
 
     @property
     def alphabet_sizes(self) -> tuple[int, ...]: ...

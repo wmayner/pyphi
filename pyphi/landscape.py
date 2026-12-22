@@ -240,15 +240,15 @@ _RC_PARTITION_ID = re.compile(r"^(\[.*\]|[A-Za-z]+)\|(\[.*\])$")
 
 @functools.cache
 def _set_partition_ids(
-    node_indices: tuple[int, ...], node_labels: Any
+    unit_indices: tuple[int, ...], unit_labels: Any
 ) -> dict[str, str]:
     """Map the release-candidate string of each directed set partition of
-    ``node_indices`` to the string :func:`_part_id` writes for it."""
+    ``unit_indices`` to the string :func:`_part_id` writes for it."""
     from pyphi.partition import DirectedSetPartition
     from pyphi.partition import directed_set_partitions
 
     ids = {}
-    for partition in directed_set_partitions(node_indices, node_labels=node_labels):
+    for partition in directed_set_partitions(unit_indices, unit_labels=unit_labels):
         if not isinstance(partition, DirectedSetPartition):
             continue
         blocks = sorted(sorted(block) for block in partition.set_partition)
@@ -263,13 +263,13 @@ def _is_rc_part_id(value: Any) -> bool:
     )
 
 
-def _upgrade_part_id(value: Any, node_indices: Sequence[int], node_labels: Any) -> Any:
+def _upgrade_part_id(value: Any, unit_indices: Sequence[int], unit_labels: Any) -> Any:
     """The partition string of a table row, in the form :func:`_part_id`
     writes, from the form saved by release candidates 1-3.
 
     Those wrote ``"NullCut"`` or ``"<parts>|<severed connections>"``, where
     ``<parts>`` is a set partition's sorted blocks of positions in
-    ``node_indices`` or the partition type's name. A value in any other form
+    ``unit_indices`` or the partition type's name. A value in any other form
     is returned unchanged.
     """
     from pyphi.direction import Direction
@@ -280,34 +280,34 @@ def _upgrade_part_id(value: Any, node_indices: Sequence[int], node_labels: Any) 
 
     if not isinstance(value, str):
         return value
-    node_indices = tuple(int(i) for i in node_indices)
+    unit_indices = tuple(int(i) for i in unit_indices)
     if value == "NullCut":
-        return _part_id(NullCut(node_indices, node_labels))
+        return _part_id(NullCut(unit_indices, unit_labels))
     match = _RC_PARTITION_ID.match(value)
     if match is None:
         return value
     parts, edges = match.group(1), ast.literal_eval(match.group(2))
-    position = {unit: i for i, unit in enumerate(node_indices)}
-    matrix = np.zeros((len(node_indices), len(node_indices)), dtype=int)
+    position = {unit: i for i, unit in enumerate(unit_indices)}
+    matrix = np.zeros((len(unit_indices), len(unit_indices)), dtype=int)
     for a, b in edges:
         matrix[position[a], position[b]] = 1
     if parts.startswith("["):
         # The saved blocks are sorted, but the string orders them as the
         # partition generator does, so the partition is found among those
         # the generator yields.
-        return _set_partition_ids(node_indices, node_labels).get(value, value)
+        return _set_partition_ids(unit_indices, unit_labels).get(value, value)
     partition: Any
     if parts == "DirectedBipartition":
         partition = DirectedBipartition(
             Direction.EFFECT,
             tuple(sorted({a for a, _ in edges})),
             tuple(sorted({b for _, b in edges})),
-            node_labels,
+            unit_labels,
         )
     elif parts == "TotalCut":
-        partition = TotalCut(node_indices, node_labels)
+        partition = TotalCut(unit_indices, unit_labels)
     elif parts == "EdgeCut":
-        partition = EdgeCut(node_indices, matrix, node_labels)
+        partition = EdgeCut(unit_indices, matrix, unit_labels)
     else:
         return value
     return _part_id(partition)

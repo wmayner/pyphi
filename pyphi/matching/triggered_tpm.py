@@ -18,7 +18,7 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
-from pyphi.labels import NodeLabels
+from pyphi.labels import UnitLabels
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.serializable import Serializable
 
@@ -42,7 +42,7 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
         Substrate indices of the sensory-interface units, in axis order.
     system_indices : tuple of int
         Substrate indices of the system units, in axis order.
-    node_labels : NodeLabels
+    unit_labels : UnitLabels
         Labels for the substrate units, for the labeled ``to_pandas`` view.
     """
 
@@ -50,7 +50,7 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
     _: KW_ONLY
     sensory_indices: tuple[int, ...]
     system_indices: tuple[int, ...]
-    node_labels: NodeLabels
+    unit_labels: UnitLabels
 
     __hash__ = None  # pyright: ignore[reportAssignmentType]
 
@@ -71,7 +71,7 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
         return (
             self.sensory_indices == other.sensory_indices
             and self.system_indices == other.system_indices
-            and self.node_labels == other.node_labels
+            and self.unit_labels == other.unit_labels
             and np.array_equal(self.array, other.array)
         )
 
@@ -137,7 +137,7 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
         self, mechanism: Any, state: Any
     ) -> tuple[tuple[int, ...], tuple[int, ...]]:
         """Validate and sort ``(mechanism, state)`` pairs in unit-index order."""
-        resolved = _coerce_ordered_indices(self.node_labels, "mechanism", mechanism)
+        resolved = _coerce_ordered_indices(self.unit_labels, "mechanism", mechanism)
         if len(set(resolved)) != len(resolved):
             raise ValueError(f"duplicate units in mechanism {resolved}")
         sys_pos = self._system_pos
@@ -199,10 +199,10 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
         from pyphi.models.pandas import state_multiindex
 
         index = state_multiindex(
-            self.node_labels, self.sensory_indices, self.sensory_alphabet_sizes
+            self.unit_labels, self.sensory_indices, self.sensory_alphabet_sizes
         )
         columns = state_multiindex(
-            self.node_labels, self.system_indices, self.system_alphabet_sizes
+            self.unit_labels, self.system_indices, self.system_alphabet_sizes
         )
         # Both sensory and system axes are ordered little-endian (first unit
         # varying fastest), which matches Fortran-order reshape directly.
@@ -213,10 +213,10 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
         n_stimuli = math.prod(self.sensory_alphabet_sizes)
         n_sys_states = math.prod(self.system_alphabet_sizes)
         sensory_labels = ", ".join(
-            map(str, self.node_labels.indices2labels(self.sensory_indices))
+            map(str, self.unit_labels.indices2labels(self.sensory_indices))
         )
         system_labels = ", ".join(
-            map(str, self.node_labels.indices2labels(self.system_indices))
+            map(str, self.unit_labels.indices2labels(self.system_indices))
         )
         rows = (
             Row("Sensory interface", f"{sensory_labels} {self.sensory_indices}"),
@@ -240,7 +240,7 @@ def _full_state(sensory_indices, system_indices, x, s_sys, n):
     return tuple(full)
 
 
-def _coerce_ordered_indices(node_labels, name: str, indices) -> tuple[int, ...]:
+def _coerce_ordered_indices(unit_labels, name: str, indices) -> tuple[int, ...]:
     """Resolve unit labels or indices to an integer tuple, preserving order."""
     if isinstance(indices, str):
         raise TypeError(
@@ -251,7 +251,7 @@ def _coerce_ordered_indices(node_labels, name: str, indices) -> tuple[int, ...]:
     for item in indices:
         if isinstance(item, str):
             try:
-                resolved.append(int(node_labels.label2index(item)))
+                resolved.append(int(unit_labels.label2index(item)))
             except (KeyError, ValueError):
                 raise ValueError(
                     f"{name} {tuple(indices)!r} contains unknown unit label {item!r}"
@@ -296,7 +296,7 @@ def _validate_sensory_interface(substrate, sensory_indices, system_indices) -> N
         if int(source) not in covered
     ]
     if uncovered:
-        labels = substrate.node_labels
+        labels = substrate.unit_labels
         edges = ", ".join(
             f"{labels[source]} -> {labels[target]}"
             for source, target in sorted(uncovered)
@@ -438,10 +438,10 @@ def build_triggered_tpm(
     without constructing the joint TPM of the full substrate.
     """
     sensory_indices = _coerce_ordered_indices(
-        substrate.node_labels, "sensory_indices", sensory_indices
+        substrate.unit_labels, "sensory_indices", sensory_indices
     )
     system_indices = _coerce_ordered_indices(
-        substrate.node_labels, "system_indices", system_indices
+        substrate.unit_labels, "system_indices", system_indices
     )
     _validate_sorted_indices("sensory_indices", sensory_indices)
     _validate_sorted_indices("system_indices", system_indices)
@@ -457,7 +457,7 @@ def build_triggered_tpm(
     )
     # Unclamped steps: each unit's distribution averaged over stimuli in
     # little-endian stimulus order, then state 0 completed to 1 - sum(rest) so
-    # binary and k-ary sums match exact state-by-node rounding.
+    # binary and k-ary sums match exact state-by-unit rounding.
     averaged_grids: list[np.ndarray] = []
     for grid in unit_grids:
         acc = np.zeros_like(grid[0])
@@ -482,5 +482,5 @@ def build_triggered_tpm(
         array=np.ascontiguousarray(array),
         sensory_indices=tuple(sensory_indices),
         system_indices=tuple(system_indices),
-        node_labels=substrate.node_labels,
+        unit_labels=substrate.unit_labels,
     )

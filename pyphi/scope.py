@@ -360,8 +360,8 @@ class CESScope:
         )
 
 
-def _resolve_axis(scope: AxisScope, node_labels: Any) -> AxisScope:
-    coerce = node_labels.coerce_to_indices
+def _resolve_axis(scope: AxisScope, unit_labels: Any) -> AxisScope:
+    coerce = unit_labels.coerce_to_indices
     return AxisScope(
         explicit=None
         if scope.explicit is None
@@ -373,25 +373,25 @@ def _resolve_axis(scope: AxisScope, node_labels: Any) -> AxisScope:
     )
 
 
-def resolve_scope(scope: CESScope, node_labels: Any) -> CESScope:
+def resolve_scope(scope: CESScope, unit_labels: Any) -> CESScope:
     """Return the scope with every unit reference normalized to indices."""
     if not isinstance(scope, CESScope):
         raise TypeError(f"scope must be a CESScope or None; got {type(scope).__name__}")
     return CESScope(
-        mechanisms=_resolve_axis(scope.mechanisms, node_labels),
-        cause_purviews=_resolve_axis(scope.cause_purviews, node_labels),
-        effect_purviews=_resolve_axis(scope.effect_purviews, node_labels),
+        mechanisms=_resolve_axis(scope.mechanisms, unit_labels),
+        cause_purviews=_resolve_axis(scope.cause_purviews, unit_labels),
+        effect_purviews=_resolve_axis(scope.effect_purviews, unit_labels),
         max_purview_order_by_mechanism_order=(
             scope.max_purview_order_by_mechanism_order
         ),
     )
 
 
-def _normalize_scope(scope: Any, node_labels: Any) -> CESScope | None:
+def _normalize_scope(scope: Any, unit_labels: Any) -> CESScope | None:
     """Normalize optional user scopes for estimation, planning and analysis."""
     if scope is None:
         return None
-    resolved = resolve_scope(scope, node_labels)
+    resolved = resolve_scope(scope, unit_labels)
     return None if resolved.is_unconstrained else resolved
 
 
@@ -604,7 +604,7 @@ def _connected_mechanism_adjacencies(
 
 def enumerate_scoped_mechanisms_from_cm(
     cm: Any,
-    node_indices: Iterable[int],
+    unit_indices: Iterable[int],
     scope: CESScope,
     *,
     directions: Iterable[Direction] | None = None,
@@ -621,7 +621,7 @@ def enumerate_scoped_mechanisms_from_cm(
     mechanism set without building a :class:`~pyphi.system.System`.
     """
     mech_axis = scope.mechanisms
-    sys_units = tuple(sorted(node_indices))
+    sys_units = tuple(sorted(unit_indices))
 
     if mech_axis.explicit is not None:
         from pyphi.utils import explicit_subsets
@@ -712,7 +712,7 @@ def enumerate_scoped_mechanisms(
     """
     return enumerate_scoped_mechanisms_from_cm(
         system.cm,
-        system.node_indices,
+        system.unit_indices,
         scope,
         directions=directions,
         only_positive_phi=only_positive_phi,

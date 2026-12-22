@@ -28,14 +28,14 @@ def coerce_units(substrate: Substrate, nodes: Any) -> _Indices:
         if not nodes:
             return nodes
         prev = -1
-        size = len(substrate.node_indices)
+        size = len(substrate.unit_indices)
         for n in nodes:
             if type(n) is not int or n <= prev or n >= size:
                 break
             prev = n
         else:
             return nodes
-    return substrate.node_labels.coerce_to_indices(nodes)
+    return substrate.unit_labels.coerce_to_indices(nodes)
 
 
 def unit_pair(coerce: _Coerce, left: Any, right: Any) -> tuple[_Indices, _Indices]:

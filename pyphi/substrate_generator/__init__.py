@@ -16,7 +16,7 @@ import numpy as np
 from numpy.typing import NDArray
 from scipy.special import expit
 
-from pyphi.labels import NodeLabels
+from pyphi.labels import UnitLabels
 from pyphi.substrate import Substrate
 from pyphi.utils import all_states
 
@@ -128,11 +128,11 @@ def _check_unit_function_kwargs(
             )
 
 
-def _default_labels(n: int) -> NodeLabels:
-    """Default labels: ``A..Z`` up to 26 units, else ``n0, n1, ...``."""
+def _default_labels(n: int) -> UnitLabels:
+    """Default labels: ``A..Z`` up to 26 units, else ``u0, u1, ...``."""
     if n <= len(string.ascii_uppercase):
-        return NodeLabels(string.ascii_uppercase[:n], range(n))
-    return NodeLabels(None, range(n))
+        return UnitLabels(string.ascii_uppercase[:n], range(n))
+    return UnitLabels(None, range(n))
 
 
 def _resolve_unit_functions(
@@ -500,7 +500,7 @@ def build_tpm(
     weights: NDArray[Any],
     **kwargs,
 ):
-    """Build a binary state-by-node TPM from unit functions and a weight matrix.
+    """Build a binary state-by-unit TPM from unit functions and a weight matrix.
 
     Each unit function is evaluated at every one of the ``2**N`` substrate
     states, returning the probability that its node is ON at the next step.
@@ -525,7 +525,7 @@ def build_tpm(
     Returns
     -------
     numpy.ndarray
-        A state-by-node TPM of shape ``(2,) * N + (N,)``; entry
+        A state-by-unit TPM of shape ``(2,) * N + (N,)``; entry
         ``tpm[state + (j,)]`` is the probability that node ``j`` is ON given
         ``state``.
 
@@ -564,7 +564,7 @@ def build_tpm(
 def build_substrate(
     unit_functions: str | Callable | Iterable[str | Callable],
     weights: NDArray[Any],
-    node_labels: NodeLabels | None = None,
+    unit_labels: UnitLabels | None = None,
     **kwargs,
 ):
     """Build a PyPhi substrate from a weight matrix and unit functions.
@@ -580,7 +580,7 @@ def build_substrate(
         probability; a string names an entry in :data:`UNIT_FUNCTIONS`.
     weights : numpy.ndarray
         Square weight matrix describing the substrate's connectivity.
-    node_labels : NodeLabels, optional
+    unit_labels : UnitLabels, optional
         Labels for the nodes. Defaults to ``A, B, C, ...``.
     **kwargs : Any
         Passed through :func:`build_tpm` to every unit function. Each keyword
@@ -596,17 +596,17 @@ def build_substrate(
     if weights.ndim != 2 or weights.shape[0] != weights.shape[1]:
         raise ValueError("weights must be a square matrix")
     N = weights.shape[0]
-    if node_labels is None:
-        node_labels = _default_labels(N)
+    if unit_labels is None:
+        unit_labels = _default_labels(N)
     resolved_funcs = _resolve_unit_functions(unit_functions, N, kwargs)
     cm = (weights != 0).astype(int)
     is_sparse = any(int(cm[:, j].sum()) < N for j in range(N))
     all_local = all(_is_local_builtin(f, j, cm) for j, f in enumerate(resolved_funcs))
     if is_sparse and all_local:
         factored = _build_factored_tpm(resolved_funcs, weights, cm, kwargs)
-        return Substrate.from_factored(factored, cm=cm, node_labels=node_labels)
+        return Substrate.from_factored(factored, cm=cm, unit_labels=unit_labels)
     tpm = build_tpm(resolved_funcs, weights, **kwargs)
-    return Substrate(tpm, cm=cm, node_labels=node_labels)
+    return Substrate(tpm, cm=cm, unit_labels=unit_labels)
 
 
 def _sub_specs(spec: Mapping[str, Any]):
@@ -729,7 +729,7 @@ def _spec_uses_only_builtins(spec: Mapping[str, Any]) -> bool:
     )
 
 
-def _node_function(spec: Mapping[str, Any]) -> Callable:
+def _unit_function(spec: Mapping[str, Any]) -> Callable:
     """Resolve a node spec to a bound unit function ``f(element, weights, state)``."""
     if "composite" in spec:
         return composite(
@@ -742,10 +742,10 @@ def _node_function(spec: Mapping[str, Any]) -> Callable:
 
 
 def create_substrate(
-    node_params: Mapping[int, Mapping[str, Any]] | Sequence[Mapping[str, Any]],
-    node_labels: Sequence[str] | NodeLabels | None = None,
+    unit_params: Mapping[int, Mapping[str, Any]] | Sequence[Mapping[str, Any]],
+    unit_labels: Sequence[str] | UnitLabels | None = None,
     *,
-    labels: Sequence[str] | NodeLabels | None = None,
+    labels: Sequence[str] | UnitLabels | None = None,
 ) -> Substrate:
     """Build a :class:`~pyphi.substrate.Substrate` from per-node specifications.
 
@@ -756,7 +756,7 @@ def create_substrate(
 
     Parameters
     ----------
-    node_params : Mapping[int, Mapping] or Sequence[Mapping]
+    unit_params : Mapping[int, Mapping] or Sequence[Mapping]
         Either an integer-keyed mapping (nodes taken in sorted key order) or an
         ordered iterable of node specs. Each spec is a dict with keys:
 
@@ -767,11 +767,11 @@ def create_substrate(
         - ``"inputs"`` (tuple[int]): the unit's input indices;
         - ``"params"`` (dict): mechanism parameters (e.g. ``input_weights``,
           ``determinism``, ``threshold``, ``weight_scale_mapping``).
-    node_labels : Sequence[str] or NodeLabels, optional
+    unit_labels : Sequence[str] or UnitLabels, optional
         Node labels. Defaults to ``A, B, C, ...``.
-    labels : Sequence[str] or NodeLabels, optional
-        Alias for ``node_labels`` (retained for compatibility). Cannot be
-        combined with ``node_labels``.
+    labels : Sequence[str] or UnitLabels, optional
+        Alias for ``unit_labels`` (retained for compatibility). Cannot be
+        combined with ``unit_labels``.
 
     Returns
     -------
@@ -781,7 +781,7 @@ def create_substrate(
     Raises
     ------
     TypeError
-        If ``node_params`` is a mapping whose keys are not all integers, a spec
+        If ``unit_params`` is a mapping whose keys are not all integers, a spec
         has a key not listed above, or ``params`` or ``combination_params``
         names an option the mechanism or combination does not take.
     ValueError
@@ -807,15 +807,15 @@ def create_substrate(
     unit's own state, so the unit is also connected to itself; this does not
     alter any weight the spec gives for that self-connection.
     """
-    if isinstance(node_params, Mapping):
-        if not all(isinstance(k, int) for k in node_params):
+    if isinstance(unit_params, Mapping):
+        if not all(isinstance(k, int) for k in unit_params):
             raise TypeError(
-                "node_params mapping must be keyed by integer node index; "
+                "unit_params mapping must be keyed by integer node index; "
                 "pass an ordered list otherwise"
             )
-        specs = [node_params[k] for k in sorted(node_params)]
+        specs = [unit_params[k] for k in sorted(unit_params)]
     else:
-        specs = list(node_params)
+        specs = list(unit_params)
     for j, spec in enumerate(specs):
         _check_spec(spec, f"the spec of node {j}")
 
@@ -828,24 +828,24 @@ def create_substrate(
         # A state-dependent unit reads its own state.
         if _is_state_dependent(spec):
             cm[j, j] = 1
-        functions.append(_node_function(spec))
+        functions.append(_unit_function(spec))
 
-    if node_labels is not None and labels is not None:
-        raise TypeError("pass node_labels, not both node_labels and labels")
-    resolved_labels = node_labels if node_labels is not None else labels
+    if unit_labels is not None and labels is not None:
+        raise TypeError("pass unit_labels, not both unit_labels and labels")
+    resolved_labels = unit_labels if unit_labels is not None else labels
     if resolved_labels is None:
         resolved_labels = _default_labels(n)
-    elif not isinstance(resolved_labels, NodeLabels):
-        resolved_labels = NodeLabels(tuple(resolved_labels), range(n))
+    elif not isinstance(resolved_labels, UnitLabels):
+        resolved_labels = UnitLabels(tuple(resolved_labels), range(n))
     # The matrix handed to the unit functions carries a weight of 1 on every
     # connection. Only a weighted mechanism without ``input_weights`` reads it.
     weight_matrix = cm.astype(float)
     is_sparse = any(int(cm[:, j].sum()) < n for j in range(n))
     if is_sparse and all(_spec_uses_only_builtins(spec) for spec in specs):
         factored = _build_factored_tpm(functions, weight_matrix, cm, {})
-        return Substrate.from_factored(factored, cm=cm, node_labels=resolved_labels)
+        return Substrate.from_factored(factored, cm=cm, unit_labels=resolved_labels)
     tpm = build_tpm(functions, weight_matrix)
-    return Substrate(tpm, cm=cm, node_labels=resolved_labels)
+    return Substrate(tpm, cm=cm, unit_labels=resolved_labels)
 
 
 def random_substrate(

@@ -3,7 +3,7 @@
 The joint peer of :class:`~pyphi.core.tpm.factored.FactoredTPM` under the
 :class:`~pyphi.core.tpm.base.TPM` Protocol. A read-only snapshot of the joint
 conditional ``P(sₜ₊₁ | sₜ)`` materialized as one ndarray in the
-explicit-alphabet layout ``(*alphabet_sizes, n_nodes, max_alphabet)``: per
+explicit-alphabet layout ``(*alphabet_sizes, n_units, max_alphabet)``: per
 output unit ``i``, the distribution over its next state occupies slots
 ``[:alphabet_sizes[i]]`` of the trailing axis, and trailing slots are zero when
 alphabets are heterogeneous. Produced by
@@ -37,30 +37,30 @@ from pyphi.utils import all_states
 from pyphi.utils import np_hash
 
 from . import _display
-from ._node_ops import FixedStates
-from ._node_ops import condition as _condition
-from ._node_ops import resolve_fixed_map as _resolve_fixed_map
+from ._unit_ops import FixedStates
+from ._unit_ops import condition as _condition
+from ._unit_ops import resolve_fixed_map as _resolve_fixed_map
 
 
 class JointTPM(Displayable, ToPandasMixin):
     """Read-only joint (dense) form of a substrate TPM. See module docstring."""
 
-    __slots__ = ("_alphabet_sizes", "_array", "_node_labels")
+    __slots__ = ("_alphabet_sizes", "_array", "_unit_labels")
 
     def __init__(
         self,
         data: ArrayLike,
-        node_labels: Sequence[str] | None = None,
+        unit_labels: Sequence[str] | None = None,
         alphabet_sizes: Sequence[int] | None = None,
     ) -> None:
         self._array = np.array(data, dtype=np.float64)  # copy = eager snapshot
         self._array.setflags(write=False)  # read-only value type
-        self._node_labels = tuple(node_labels) if node_labels is not None else None
+        self._unit_labels = tuple(unit_labels) if unit_labels is not None else None
         if alphabet_sizes is None:
             # Unconditioned layout: the leading input axes give the per-unit
             # alphabets. (On conditioned arrays the fixed axes are singletons,
             # so pass the true sizes explicitly.)
-            alphabet_sizes = self._array.shape[: self.n_nodes]
+            alphabet_sizes = self._array.shape[: self.n_units]
         self._alphabet_sizes = tuple(int(s) for s in alphabet_sizes)
 
     @property
@@ -68,17 +68,17 @@ class JointTPM(Displayable, ToPandasMixin):
         return tuple(int(s) for s in self._array.shape)
 
     @property
-    def n_nodes(self) -> int:
+    def n_units(self) -> int:
         # Explicit-alphabet layout: the second-to-last axis is the unit axis.
         return int(self._array.shape[-2])
 
     def __len__(self) -> int:
-        return self.n_nodes
+        return self.n_units
 
     @property
-    def node_labels(self) -> tuple[str, ...] | None:
+    def unit_labels(self) -> tuple[str, ...] | None:
         """Per-unit display labels (node names), or ``None`` for integer indices."""
-        return self._node_labels
+        return self._unit_labels
 
     @property
     def alphabet_sizes(self) -> tuple[int, ...]:
@@ -92,7 +92,7 @@ class JointTPM(Displayable, ToPandasMixin):
     @property
     def _input_axis_sizes(self) -> tuple[int, ...]:
         """Sizes of the input-state axes (conditioned axes are singletons)."""
-        return tuple(int(s) for s in self._array.shape[: self.n_nodes])
+        return tuple(int(s) for s in self._array.shape[: self.n_units])
 
     def to_array(self) -> NDArray[np.float64]:
         return self._array
@@ -108,15 +108,15 @@ class JointTPM(Displayable, ToPandasMixin):
         """Return the joint view with the given input units fixed to a state.
 
         Keys may be integer unit indices or string unit labels (when
-        :attr:`node_labels` is set). The conditioned axes collapse to
+        :attr:`unit_labels` is set). The conditioned axes collapse to
         singletons; the number of dimensions is unchanged, and
         :attr:`alphabet_sizes` still reports the true per-unit output
         alphabets.
         """
-        checked = _resolve_fixed_map(fixed, self._alphabet_sizes, self._node_labels)
+        checked = _resolve_fixed_map(fixed, self._alphabet_sizes, self._unit_labels)
         return JointTPM(
             _condition(self._array, checked),
-            self._node_labels,
+            self._unit_labels,
             alphabet_sizes=self._alphabet_sizes,
         )
 
@@ -135,8 +135,8 @@ class JointTPM(Displayable, ToPandasMixin):
 
     # ---- display ----
 
-    def _unit_labels(self) -> list[str]:
-        return list(self._node_labels or (str(i) for i in range(self.n_nodes)))
+    def unit_labels_for_display(self) -> list[str]:
+        return list(self._unit_labels or (str(i) for i in range(self.n_units)))
 
     def grid_section(self) -> Section:
         """The transition grid as a labeled display :class:`Section`.
@@ -146,13 +146,13 @@ class JointTPM(Displayable, ToPandasMixin):
         array. Binary substrates get one ``P(on)`` column per unit; non-binary
         ones get one column per ``(unit, next-state)`` pair.
         """
-        n = self.n_nodes
+        n = self.n_units
         a = self.alphabet_sizes
         input_sizes = self._input_axis_sizes
         arr = self._array
-        unit_labels = self._unit_labels()
+        unit_labels = self.unit_labels_for_display()
         if all(size == 2 for size in a):
-            grid = _display.state_by_node_grid(
+            grid = _display.state_by_unit_grid(
                 unit_labels=unit_labels,
                 state_axis_sizes=input_sizes,
                 prob_on_for_state=lambda state: [arr[state][i][1] for i in range(n)],
@@ -169,7 +169,7 @@ class JointTPM(Displayable, ToPandasMixin):
         return Section(label=label, body=(grid,))
 
     def _describe(self, verbosity: int) -> Description:
-        n = self.n_nodes
+        n = self.n_units
         a = self._input_axis_sizes
         total = int(np.prod(a)) if a else 1
         compact = f"JointTPM({n} units, {total} states)"
@@ -188,9 +188,9 @@ class JointTPM(Displayable, ToPandasMixin):
     def _to_pandas(self):
         import pandas as pd
 
-        n = self.n_nodes
+        n = self.n_units
         a = self.alphabet_sizes
-        labels = self._unit_labels()
+        labels = self.unit_labels_for_display()
         arr = self._array
         states = list(all_states(self._input_axis_sizes))
         if all(size == 2 for size in a):
@@ -223,7 +223,7 @@ class JointTPM(Displayable, ToPandasMixin):
         the optional ``xarray`` dependency.
         """
         xr = _display.require_xarray()
-        n = self.n_nodes
+        n = self.n_units
         in_dims = tuple(f"u{j}" for j in range(n))
         coords: dict[str, list[int]] = {
             in_dims[j]: list(range(self._input_axis_sizes[j])) for j in range(n)

@@ -140,13 +140,13 @@ def repeated_scores(
         group_index = bisect_right(starts, row) - 1
         blocks = groups[group_index]
         masks = _assignments(len(blocks) - 1, z)[row - starts[group_index]]
-        labels = system.node_labels
+        labels = system.unit_labels
         return JointPartition(
             *(
-                Part(block, tuple(purview[j] for j in subsets[mask]), node_labels=labels)
+                Part(block, tuple(purview[j] for j in subsets[mask]), unit_labels=labels)
                 for block, mask in zip(blocks, masks, strict=True)
             ),
-            node_labels=labels,
+            unit_labels=labels,
         )
 
     # Use a global extremum for each tie key. A chain of pairwise

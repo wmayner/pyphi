@@ -62,7 +62,7 @@ def substrate_to_networkx(
     g = _index_digraph(substrate, connectivity)
     nx.relabel_nodes(
         g,
-        dict(zip(range(substrate.size), substrate.node_labels, strict=False)),
+        dict(zip(range(substrate.size), substrate.unit_labels, strict=False)),
         copy=False,
     )
     return g
@@ -72,12 +72,12 @@ def substrate_from_networkx(
     graph: networkx.DiGraph,
     tpm,
     *,
-    node_labels=None,
+    unit_labels=None,
 ) -> Substrate:
     """Build a :class:`Substrate` from a DiGraph topology plus a TPM.
 
     The graph supplies the connectivity (its adjacency, self-loops kept) and the node
-    order (``node_labels`` if given, else ``list(graph.nodes())``). ``tpm`` is required
+    order (``unit_labels`` if given, else ``list(graph.nodes())``). ``tpm`` is required
     and must accept the forms ``Substrate(tpm=...)`` accepts, with a unit order matching
     the node order. Construction validates connectivity, so a topology that omits a real
     TPM edge is rejected.
@@ -91,17 +91,17 @@ def substrate_from_networkx(
     from pyphi.core.tpm.factored import FactoredTPM
     from pyphi.substrate import Substrate
 
-    nodes = list(node_labels) if node_labels is not None else list(graph.nodes())
+    nodes = list(unit_labels) if unit_labels is not None else list(graph.nodes())
     n = len(nodes)
     # Build the FactoredTPM once to determine the TPM's true unit count
-    # across all accepted forms (state-by-node, multidimensional, explicit-
+    # across all accepted forms (state-by-unit, multidimensional, explicit-
     # alphabet joint, or FactoredTPM) without constructing a throwaway Substrate.
     ftpm = (
         tpm
         if isinstance(tpm, FactoredTPM)
         else FactoredTPM.from_joint(Substrate._coerce_joint_array(tpm))
     )
-    n_units = ftpm.n_nodes
+    n_units = ftpm.n_units
     if n != n_units:
         raise ValueError(
             f"graph has {n} node(s) but the TPM implies {n_units} unit(s); "
@@ -110,7 +110,7 @@ def substrate_from_networkx(
     # ``weight=None`` reads the adjacency: every edge contributes 1 whatever its
     # ``weight`` attribute (parallel edges of a multigraph add up, hence ``!= 0``).
     cm = (nx.to_numpy_array(graph, nodelist=nodes, weight=None) != 0).astype(int)
-    return Substrate(ftpm, cm=cm, node_labels=[str(node) for node in nodes])
+    return Substrate(ftpm, cm=cm, unit_labels=[str(node) for node in nodes])
 
 
 def system_to_networkx(
@@ -119,11 +119,11 @@ def system_to_networkx(
     """Return the substrate graph with per-node state and membership attributes.
 
     Each node gains ``state`` (its current value) and ``in_system`` (whether the
-    node is in ``system.node_indices`` vs the background).
+    node is in ``system.unit_indices`` vs the background).
     """
     g = substrate_to_networkx(system.substrate, connectivity)
-    in_system = set(system.node_indices)
-    for index, label in enumerate(system.substrate.node_labels):
+    in_system = set(system.unit_indices)
+    for index, label in enumerate(system.substrate.unit_labels):
         g.nodes[label]["state"] = int(system.state[index])
         g.nodes[label]["in_system"] = index in in_system
     return g
@@ -144,7 +144,7 @@ def to_adjacency(
     """Return the chosen connectivity matrix as a node-labeled DataFrame."""
     import pandas as pd
 
-    labels = pd.Index(list(substrate.node_labels))
+    labels = pd.Index(list(substrate.unit_labels))
     return pd.DataFrame(
         _edge_matrix(substrate, connectivity), index=labels, columns=labels
     )
@@ -267,7 +267,7 @@ def _dbn_factors(
     child's own distribution axis last.
     """
     ftpm = substrate.factored_tpm
-    labels = list(substrate.node_labels)
+    labels = list(substrate.unit_labels)
     n = substrate.size
     cm = np.asarray(ftpm.infer_cm(), dtype=int)
     for i in range(n):
@@ -287,7 +287,7 @@ def substrate_to_dbn_dict(substrate: Substrate) -> dict:
     not import networkx.
     """
     alphabets = substrate.factored_tpm.alphabet_sizes
-    labels = list(substrate.node_labels)
+    labels = list(substrate.unit_labels)
     variables = {labels[i]: int(alphabets[i]) for i in range(substrate.size)}
     edges: list[tuple[str, str]] = []
     cpds: dict[str, dict] = {}
@@ -308,7 +308,7 @@ def substrate_to_dbn(substrate: Substrate) -> networkx.DiGraph:
     ``time``. Requires the ``visualize`` extra (networkx).
     """
     g = nx.DiGraph()
-    for label in substrate.node_labels:
+    for label in substrate.unit_labels:
         g.add_node((label, 0), time=0)
         g.add_node((label, 1), time=1)
     for child, parents, table in _dbn_factors(substrate):

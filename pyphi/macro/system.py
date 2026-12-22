@@ -78,7 +78,7 @@ def _micro_labels(substrate: Substrate, units) -> tuple[str, ...] | None:
     """Each unit's micro constituents' labels, joined; ``None`` when two
     units would share a label."""
     labels = tuple(
-        "".join(substrate.node_labels.indices2labels(unit.micro_constituents))
+        "".join(substrate.unit_labels.indices2labels(unit.micro_constituents))
         for unit in units
     )
     return labels if len(set(labels)) == len(labels) else None
@@ -93,13 +93,13 @@ class MacroSystem(System):
     ``micro_substrate``.
     """
 
-    units: tuple[MacroUnit, ...] = ()
+    macro_units: tuple[MacroUnit, ...] = ()
     micro_substrate: Substrate | None = None
     micro_history: tuple[tuple[int, ...], ...] = ()
     macro_cause_marginal: FactoredTPM | None = field(default=None, repr=False)
 
     def __post_init__(self, subset: Any) -> None:
-        if self.micro_substrate is None or not self.units:
+        if self.micro_substrate is None or not self.macro_units:
             raise TypeError("MacroSystem must be constructed via MacroSystem.from_micro")
         super().__post_init__(subset)
 
@@ -107,9 +107,9 @@ class MacroSystem(System):
     def from_micro(
         cls,
         substrate: Substrate,
-        units,
+        macro_units,
         micro_history,
-        node_labels=None,
+        unit_labels=None,
     ) -> MacroSystem:
         """Build a MacroSystem from a micro substrate and macro units.
 
@@ -117,13 +117,13 @@ class MacroSystem(System):
         ----------
         substrate : Substrate
             The binary micro universe.
-        units : sequence of MacroUnit
+        macro_units : sequence of MacroUnit
             The system's macro units (Eq. 19 must hold).
         micro_history : sequence of universe states
             Observed universe micro states, oldest first. The construction
             uses the trailing ``max(tau_J)`` entries. A bare state is
             accepted when every unit has micro grain 1.
-        node_labels : optional
+        unit_labels : optional
             Labels for the macro units. If None, each unit is labelled by
             its micro constituents' labels in ``substrate``, joined (``"A"``
             for a unit over micro unit ``A``, ``"AB"`` for a unit over ``A``
@@ -140,23 +140,23 @@ class MacroSystem(System):
             If consecutive states have zero transition probability.
         """
         _require_marginalized_background()
-        units = tuple(units)
-        _validate_units(substrate, units)
-        history = _normalize_history(units, substrate, micro_history)
-        cause_marginal, effect_marginal = _macro_tpms(substrate, units, history)
-        if node_labels is None:
-            node_labels = _micro_labels(substrate, units)
+        macro_units = tuple(macro_units)
+        _validate_units(substrate, macro_units)
+        history = _normalize_history(macro_units, substrate, micro_history)
+        cause_marginal, effect_marginal = _macro_tpms(substrate, macro_units, history)
+        if unit_labels is None:
+            unit_labels = _micro_labels(substrate, macro_units)
         # A macro unit depends on another only where either TPM varies with
         # it; declaring every edge would hide a system that is not strongly
         # connected, which the micro analysis reports as reducible.
         cm = np.maximum(effect_marginal.infer_cm(), cause_marginal.infer_cm())
         macro_substrate = Substrate.from_factored(
-            effect_marginal, cm=cm, node_labels=node_labels
+            effect_marginal, cm=cm, unit_labels=unit_labels
         )
         return cls(
             substrate=macro_substrate,
-            state=_macro_state(units, history),
-            units=units,
+            state=_macro_state(macro_units, history),
+            macro_units=macro_units,
             micro_substrate=substrate,
             micro_history=history,
             macro_cause_marginal=cause_marginal,
@@ -203,7 +203,7 @@ class MacroSystem(System):
             return NotImplemented
         return (
             self.micro_substrate == other.micro_substrate
-            and self.units == other.units
+            and self.macro_units == other.macro_units
             and self.micro_history == other.micro_history
             and self.partition == other.partition
         )
@@ -212,7 +212,7 @@ class MacroSystem(System):
         return hash(
             (
                 self.micro_substrate,
-                self.units,
+                self.macro_units,
                 self.micro_history,
                 self.partition,
             )
@@ -235,10 +235,10 @@ class MacroSystem(System):
         h = hashlib.blake2b(digest_size=32)
         h.update(self.substrate._fingerprint)
         h.update(repr(ccm.alphabet_sizes).encode())
-        for i in range(ccm.n_nodes):
+        for i in range(ccm.n_units):
             h.update((ccm.factor(i) + 0.0).tobytes())
         h.update(repr(tuple(self.state)).encode())
-        h.update(repr(tuple(self.node_indices)).encode())
+        h.update(repr(tuple(self.unit_indices)).encode())
         h.update(repr(tuple(self.external_indices)).encode())
         h.update(repr(tuple(sorted(self.partition.indices))).encode())
         h.update(repr(sorted(self.partition.removed_edges())).encode())

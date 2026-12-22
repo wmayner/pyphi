@@ -20,7 +20,7 @@ assert the ``regime``:
 Estimation is per-unit counting with a conjugate symmetric Dirichlet prior
 on each unit's next-state distribution at every current state (default
 Jeffreys, ``a = 1/2``). For a binary unit this is a Beta prior on its ON
-probability, one per cell of the state-by-node TPM; units with more states
+probability, one per cell of the state-by-unit TPM; units with more states
 are declared with the ``alphabet`` argument of :func:`estimate_substrate`.
 The result is a :class:`SubstratePosterior` — a distribution over
 substrates, never a single point estimate: φₛ of a posterior-mean TPM
@@ -426,7 +426,7 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
         The symmetric prior pseudocount added to every parameter.
     coverage : CoverageReport
         Per-state observation counts (see :class:`CoverageReport`).
-    node_labels : Sequence[str] or None
+    unit_labels : Sequence[str] or None
         Optional labels passed through to sampled substrates.
     provenance : Provenance
         Environment record captured at estimation time.
@@ -445,7 +445,7 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
     regime: str
     prior: float
     coverage: CoverageReport
-    node_labels: Sequence[str] | None
+    unit_labels: Sequence[str] | None
     provenance: Provenance  # pyright: ignore[reportIncompatibleVariableOverride]
 
     def __init__(
@@ -456,7 +456,7 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
         regime: str,
         prior: float,
         coverage: CoverageReport,
-        node_labels: Sequence[str] | None,
+        unit_labels: Sequence[str] | None,
         provenance: Provenance,
         alpha: Sequence[ArrayLike] | None = None,
     ) -> None:
@@ -495,7 +495,7 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
         object.__setattr__(self, "regime", regime)
         object.__setattr__(self, "prior", prior)
         object.__setattr__(self, "coverage", coverage)
-        object.__setattr__(self, "node_labels", node_labels)
+        object.__setattr__(self, "unit_labels", unit_labels)
         object.__setattr__(self, "provenance", provenance)
 
     def __eq__(self, other: object) -> bool:
@@ -512,7 +512,7 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
             and self.regime == other.regime
             and self.prior == other.prior
             and self.coverage == other.coverage
-            and _labels(self.node_labels) == _labels(other.node_labels)
+            and _labels(self.unit_labels) == _labels(other.unit_labels)
         )
 
     @property
@@ -537,8 +537,8 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
 
     def _to_pandas(self) -> pd.DataFrame:
         labels = (
-            [str(x) for x in self.node_labels]
-            if self.node_labels is not None
+            [str(x) for x in self.unit_labels]
+            if self.unit_labels is not None
             else [str(i) for i in range(self.n_units)]
         )
         rows = []
@@ -583,8 +583,8 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
                 f"{covered} / {self.coverage.n_states} states ({total_obs} transitions)",
             ),
         ]
-        if self.node_labels is not None:
-            rows.insert(1, Row("Labels", ", ".join(str(x) for x in self.node_labels)))
+        if self.unit_labels is not None:
+            rows.insert(1, Row("Labels", ", ".join(str(x) for x in self.unit_labels)))
         sections = [Section(rows=tuple(rows))]
         return Description(
             title="SubstratePosterior",
@@ -617,7 +617,7 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
         """Beta ``a`` parameters of an all-binary posterior, shape ``(2**n, n)``.
 
         Entry ``(s, i)`` is ``alpha[i][s, 1]``: cell ``(s, i)`` of the
-        state-by-node TPM is ``Beta(alpha_on[s, i], alpha_off[s, i])`` over
+        state-by-unit TPM is ``Beta(alpha_on[s, i], alpha_off[s, i])`` over
         ``p(unit i is ON at t+1 | current state s)``. Read-only.
 
         Raises
@@ -658,7 +658,7 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
             for p in probabilities
         ]
         return Substrate(
-            marginals=factors, alphabet=alphabet, node_labels=self.node_labels
+            marginals=factors, alphabet=alphabet, unit_labels=self.unit_labels
         )
 
     def sample(
@@ -695,7 +695,7 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
         if self.is_binary:
             p_on = rng.beta(self.alpha_on, self.alpha_off)
             return Substrate(
-                tpm=convert.to_multidimensional(p_on), node_labels=self.node_labels
+                tpm=convert.to_multidimensional(p_on), unit_labels=self.unit_labels
             )
         return self._substrate([_draw_dirichlet(rng, unit) for unit in self.alpha])
 
@@ -717,7 +717,7 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
         if self.is_binary:
             p_on = self.alpha_on / (self.alpha_on + self.alpha_off)
             return Substrate(
-                tpm=convert.to_multidimensional(p_on), node_labels=self.node_labels
+                tpm=convert.to_multidimensional(p_on), unit_labels=self.unit_labels
             )
         return self._substrate(
             [unit / unit.sum(axis=1, keepdims=True) for unit in self.alpha]
@@ -889,7 +889,7 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
             edge_keys = ("n_samples", "seed", "threshold")
             edge_kwargs = {k: kwargs.pop(k) for k in edge_keys if k in kwargs}
             matrix = self.edge_probability(**edge_kwargs)
-            kwargs.setdefault("node_labels", self.node_labels)
+            kwargs.setdefault("unit_labels", self.unit_labels)
             return plot_edge_probability(matrix, **kwargs)
         raise ValueError(
             f"unknown kind {kind!r}; expected 'coverage' or 'edge_probability'"
@@ -1396,7 +1396,7 @@ def _eval_posterior_draw(
             return math.nan, (), 0.0
         return float(target_system.sia().phi), (), 0.0
 
-    complex_units = tuple(int(i) for i in complex_.node_indices)
+    complex_units = tuple(int(i) for i in complex_.unit_indices)
     complex_phi = float(complex_.phi) if complex_ else 0.0
     if target_system is None:
         return math.nan, complex_units, complex_phi
@@ -1406,7 +1406,7 @@ def _eval_posterior_draw(
         phi = complex_phi
     elif complex_:
         for candidate in complex_.excluded:
-            if candidate.node_indices == target_units and candidate.phi is not None:
+            if candidate.unit_indices == target_units and candidate.phi is not None:
                 phi = float(candidate.phi)
                 break
     if phi is None:
@@ -1582,7 +1582,7 @@ def _phi_posterior(
     mean = posterior.mean_substrate()
     units: tuple[int, ...] | None = None
     if subset is not None:
-        units = tuple(int(i) for i in mean.node_labels.coerce_to_indices(subset))
+        units = tuple(int(i) for i in mean.unit_labels.coerce_to_indices(subset))
     target_units = tuple(range(len(mean))) if units is None else units
 
     # The candidate system at the posterior mean: its selection margins show
@@ -1600,7 +1600,7 @@ def _phi_posterior(
             except exceptions.StateUnreachableError:
                 reference = None
             if reference is not None:
-                reference_complex = tuple(int(i) for i in reference.node_indices)
+                reference_complex = tuple(int(i) for i in reference.unit_indices)
                 reference_margins = _selection_margins(reference.sia)
                 # The identity the screen relies on is *which candidate system* is
                 # the maximal complex, so the gate must also cover that selection:
@@ -1614,7 +1614,7 @@ def _phi_posterior(
                     ]
                     complement = tuple(
                         i
-                        for i in mean.causally_significant_nodes
+                        for i in mean.causally_significant_units
                         if i not in reference_complex
                     )
                     if complement:
@@ -1734,7 +1734,7 @@ def estimate_substrate(
     *,
     regime: str,
     prior: float = 0.5,
-    node_labels: Sequence[str] | None = None,
+    unit_labels: Sequence[str] | None = None,
     model: str = "counts",
     alphabet: int | Sequence[int] | None = None,
 ) -> SubstratePosterior:
@@ -1765,7 +1765,7 @@ def estimate_substrate(
         contain cells that are exactly 0 or 1, increasingly often as it
         shrinks, and such draws can make a state unreachable; see
         :attr:`PhiPosterior.p_unreachable`.
-    node_labels : Sequence[str] or None, optional
+    unit_labels : Sequence[str] or None, optional
         Optional labels for the substrate units, one per unit.
     model : str, optional
         Estimation model; only ``"counts"`` is implemented.
@@ -1793,7 +1793,7 @@ def estimate_substrate(
         finite, the data is not a ``(T, n)`` trajectory or pair of such
         arrays with at least one unit, ``alphabet`` does not give one size
         of at least 2 per unit, a data value is not a state index of its
-        unit, or ``node_labels`` does not hold one label per unit.
+        unit, or ``unit_labels`` does not hold one label per unit.
     NotImplementedError
         If ``model`` is not ``"counts"``.
 
@@ -1845,12 +1845,12 @@ def estimate_substrate(
         raise ValueError(
             f"data must have at least one unit (column); got shape {current.shape}"
         )
-    if node_labels is not None:
-        node_labels = tuple(node_labels)
-        if len(node_labels) != n:
+    if unit_labels is not None:
+        unit_labels = tuple(unit_labels)
+        if len(unit_labels) != n:
             raise ValueError(
-                f"node_labels must hold one label per unit: got "
-                f"{len(node_labels)} labels for {n} units"
+                f"unit_labels must hold one label per unit: got "
+                f"{len(unit_labels)} labels for {n} units"
             )
     n_states = math.prod(sizes)
     # Little-endian row index of each current state: the first unit is the
@@ -1883,6 +1883,6 @@ def estimate_substrate(
         regime=regime,
         prior=prior,
         coverage=coverage,
-        node_labels=node_labels,
+        unit_labels=unit_labels,
         provenance=Provenance.capture(estimator=estimator),
     )

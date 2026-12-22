@@ -2,7 +2,7 @@
 """Matrix-grid builders for TPM and substrate display, plus the xarray export.
 
 The grid :class:`~pyphi.display.Table` builders here are shared: a TPM renders
-its own state-by-node card from them, and a :class:`~pyphi.substrate.Substrate`
+its own state-by-unit card from them, and a :class:`~pyphi.substrate.Substrate`
 embeds the same grids (connectivity + TPM) in its card.
 """
 
@@ -52,14 +52,14 @@ def _state_label(state: tuple[int, ...]) -> str:
     return f"({head},…,{tail})"
 
 
-def state_by_node_grid(
+def state_by_unit_grid(
     *,
     unit_labels: Sequence[str],
     state_axis_sizes: Sequence[int],
     prob_on_for_state: Callable[[tuple[int, ...]], Sequence[float]],
     max_cols: int = MAX_GRID_COLUMNS,
 ) -> Table:
-    """A state-by-node matrix grid: rows = current state (little-endian), columns
+    """A state-by-unit matrix grid: rows = current state (little-endian), columns
     = units (labeled by ``unit_labels``), cell = ``P(unit "on" | state)``.
 
     Capped at ``config.infrastructure.repr_max_table_rows`` rows and

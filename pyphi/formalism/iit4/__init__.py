@@ -42,7 +42,7 @@ from pyphi.formalism import iit3
 from pyphi.formalism._reuse import check_relations
 from pyphi.formalism._reuse import prepare_system_state
 from pyphi.formalism.queries import _never_shortcircuit
-from pyphi.labels import NodeLabels
+from pyphi.labels import UnitLabels
 from pyphi.measures.distribution import DistanceResult
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
@@ -161,8 +161,8 @@ def system_intrinsic_specification(
     """
     directions = _resolve_directions(directions)
     alphabet_sizes = system.substrate.factored_tpm.alphabet_sizes
-    n_states = math.prod(int(alphabet_sizes[u]) for u in system.node_indices)
-    if _requires_factored_specification(len(system.node_indices), n_states):
+    n_states = math.prod(int(alphabet_sizes[u]) for u in system.unit_indices)
+    if _requires_factored_specification(len(system.unit_indices), n_states):
         factored = _upper_bound_mip.factored_system_intrinsic_specification(
             system,
             specification_measure=specification_measure,
@@ -171,7 +171,7 @@ def system_intrinsic_specification(
         if factored is not None and factored[1]:
             return factored[0]
         raise ValueError(
-            f"exact system-level specified state over {len(system.node_indices)} "
+            f"exact system-level specified state over {len(system.unit_indices)} "
             f"units ({n_states:,} states) is infeasible: it exceeds dense and "
             "bounded-treewidth elimination limits; pass congruent=False to "
             "pyphi.analyze(..., compute='distinctions', scope=..., congruent=False) "
@@ -181,8 +181,8 @@ def system_intrinsic_specification(
     ii = {
         direction: system.intrinsic_specification(
             direction,
-            mechanism=system.node_indices,
-            purview=system.node_indices,
+            mechanism=system.unit_indices,
+            purview=system.unit_indices,
             specification_measure=specification_measure,
         )
         for direction in directions
@@ -281,8 +281,8 @@ class SystemIrreducibilityAnalysis(
     effect: RepertoireIrreducibilityAnalysis | None = None
     system_state: SystemStateSpecification | None = None
     current_state: tuple[int, ...] | None = None
-    node_indices: tuple[int, ...] | None = None
-    node_labels: NodeLabels | None = None
+    unit_indices: tuple[int, ...] | None = None
+    unit_labels: UnitLabels | None = None
     intrinsic_differentiation: dict | None = None
     reasons: list | None = None
     runner_up: Any = None
@@ -536,7 +536,7 @@ class SystemIrreducibilityAnalysis(
             return False
         if self.current_state != other.current_state:
             return False
-        if self.node_indices != other.node_indices:
+        if self.unit_indices != other.unit_indices:
             return False
         if not numerics.eq(self.phi, other.phi):
             return False
@@ -570,19 +570,19 @@ class SystemIrreducibilityAnalysis(
                 self.partition,
                 self.system_state,
                 self.current_state,
-                self.node_indices,
+                self.unit_indices,
             )
         )
 
     def _system_label(self) -> str | None:
-        node_indices = self.node_indices
-        node_labels = self.node_labels
-        if node_labels is not None and node_indices is not None:
+        unit_indices = self.unit_indices
+        unit_labels = self.unit_labels
+        if unit_labels is not None and unit_indices is not None:
             return ",".join(
-                str(label) for label in node_labels.coerce_to_labels(node_indices)
+                str(label) for label in unit_labels.coerce_to_labels(unit_indices)
             )
-        if node_indices is not None:
-            return ",".join(str(i) for i in node_indices)
+        if unit_indices is not None:
+            return ",".join(str(i) for i in unit_indices)
         return None
 
     def _pandas_record(self):
@@ -605,8 +605,8 @@ class SystemIrreducibilityAnalysis(
                 (self.intrinsic_differentiation or {}).get(Direction.EFFECT)
             ),
             "subset": None
-            if self.node_indices is None
-            else tuple(int(i) for i in self.node_indices),
+            if self.unit_indices is None
+            else tuple(int(i) for i in self.unit_indices),
             "current_state": self.current_state,
             "partition": concise_partition(self.partition)
             if self.partition is not None
@@ -904,18 +904,18 @@ def _attach_provenance(analysis: SystemIrreducibilityAnalysis) -> None:
 
 
 class NullSystemIrreducibilityAnalysis(SystemIrreducibilityAnalysis):
-    def __init__(self, node_indices=None, node_labels=None, **kwargs):
+    def __init__(self, unit_indices=None, unit_labels=None, **kwargs):
         from pyphi.models import NullCut
 
         # NullCut requires indices, use empty tuple if not provided
-        indices = node_indices if node_indices is not None else ()
+        indices = unit_indices if unit_indices is not None else ()
         super().__init__(
             phi=0,
-            partition=NullCut(indices, node_labels),
+            partition=NullCut(indices, unit_labels),
             cause=None,
             effect=None,
-            node_indices=node_indices,
-            node_labels=node_labels,
+            unit_indices=unit_indices,
+            unit_labels=unit_labels,
             **kwargs,
         )
 
@@ -968,8 +968,8 @@ def normalization_factor(
     if hasattr(partition, "normalization_factor"):
         return partition.normalization_factor()  # pyright: ignore[reportAttributeAccessIssue]
     # For EdgeCut, we need to check hasattr before accessing attributes
-    if hasattr(partition, "from_nodes") and hasattr(partition, "to_nodes"):
-        return 1 / (len(partition.from_nodes) * len(partition.to_nodes))  # pyright: ignore[reportAttributeAccessIssue]
+    if hasattr(partition, "from_units") and hasattr(partition, "to_units"):
+        return 1 / (len(partition.from_units) * len(partition.to_units))  # pyright: ignore[reportAttributeAccessIssue]
     # Default fallback
     return 1.0
 
@@ -988,7 +988,7 @@ def _integration_value_for_state(
     ),
 ) -> RepertoireIrreducibilityAnalysis:
     """Compute the integration value for a single specified state."""
-    mechanism = purview = system.node_indices
+    mechanism = purview = system.unit_indices
     if satisfies_composite_measure(repertoire_distance):
         if (
             len(system.substrate.factored_tpm.alphabet_sizes)
@@ -1010,15 +1010,15 @@ def _integration_value_for_state(
             ).squeeze()[specified.state]
     else:
         partitioned_repertoire = cut_system.repertoire(
-            direction, system.node_indices, system.node_indices
+            direction, system.unit_indices, system.unit_indices
         )
     from pyphi.formalism.queries import evaluate_partition
 
     return evaluate_partition(
         system,
         direction,
-        system.node_indices,
-        system.node_indices,
+        system.unit_indices,
+        system.unit_indices,
         partition,
         partitioned_repertoire=partitioned_repertoire,
         mechanism_measure=repertoire_distance,
@@ -1075,7 +1075,7 @@ def intrinsic_differentiation_value(
     p←_c(s̄ | s) before the surprisal is taken; on the effect side the
     forward repertoire is already the conditional distribution p_e(s̄ | s).
     """
-    mechanism = purview = system.node_indices
+    mechanism = purview = system.unit_indices
 
     if (
         len(system.substrate.factored_tpm.alphabet_sizes)
@@ -1207,8 +1207,8 @@ def evaluate_partition(
             partition=partition,
             system_state=system_state,
             current_state=system.proper_state,
-            node_indices=system.node_indices,
-            node_labels=system.node_labels,
+            unit_indices=system.unit_indices,
+            unit_labels=system.unit_labels,
             intrinsic_differentiation=intrinsic_differentiation,
         )
     finally:
@@ -1316,13 +1316,13 @@ def _degenerate_sia_reason(system: System) -> NullResultReason | None:
     """Return the null-result reason for a trivially reducible system, or ``None``."""
     if not system:
         return NullResultReason.NO_SYSTEM
-    if not connectivity.is_strong(system.cm, system.node_indices):
+    if not connectivity.is_strong(system.cm, system.unit_indices):
         return NullResultReason.NO_STRONG_CONNECTIVITY
     # Single macro elements have nontrivial bipartitions over their micro elements.
     if len(system.partition_indices) == 1:
-        if not system.cm[system.node_indices][system.node_indices]:
+        if not system.cm[system.unit_indices][system.unit_indices]:
             return NullResultReason.MONAD_WITH_NO_SELFLOOP
-        if not config.formalism.iit.single_micro_nodes_with_selfloops_have_phi:
+        if not config.formalism.iit.single_micro_units_with_selfloops_have_phi:
             return NullResultReason.MONAD_WITH_SELFLOOP_DEFINED_TO_BE_ZERO_PHI
     return None
 
@@ -1345,7 +1345,7 @@ def _try_factored_upper_bound_sia(
     ):
         return None
     sizes = system.substrate.factored_tpm.alphabet_sizes
-    n_states = math.prod(int(sizes[u]) for u in system.node_indices)
+    n_states = math.prod(int(sizes[u]) for u in system.unit_indices)
     if n_states <= _upper_bound_mip.DENSE_STATE_LIMIT:
         return None
     if not _upper_bound_mip.factored_sia_applicable(
@@ -1554,8 +1554,8 @@ def _sia(
         return NullSystemIrreducibilityAnalysis(
             system_state=system_state,
             current_state=system.proper_state,
-            node_indices=system.node_indices,
-            node_labels=system.node_labels,
+            unit_indices=system.unit_indices,
+            unit_labels=system.unit_labels,
             **kwargs,
         )
 
@@ -1586,7 +1586,7 @@ def _sia(
         and config.formalism.iit.mip_search == "UPPER_BOUND"
     ):
         sizes = system.substrate.factored_tpm.alphabet_sizes
-        n_states = math.prod(int(sizes[u]) for u in system.node_indices)
+        n_states = math.prod(int(sizes[u]) for u in system.unit_indices)
         factored_replay = (
             n_states > _upper_bound_mip.DENSE_STATE_LIMIT
             and _upper_bound_mip.system_applicable(
@@ -1595,9 +1595,9 @@ def _sia(
         )
     if (
         not factored_replay
-        and len(system.node_indices) > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE
+        and len(system.unit_indices) > repertoire._MAX_REPERTOIRE_SUBSTRATE_SIZE
     ):
-        repertoire._raise_repertoire_ndim_error(len(system.node_indices))
+        repertoire._raise_repertoire_ndim_error(len(system.unit_indices))
 
     if partitions is None and not factored_replay:
         filter_func = None
@@ -1621,8 +1621,8 @@ def _sia(
             filter_func = is_disconnecting_partition
 
         partitions = system_partitions(
-            system.node_indices,
-            node_labels=system.node_labels,
+            system.unit_indices,
+            unit_labels=system.unit_labels,
             partition_scheme=partition_scheme,
             filter_func=filter_func,
         )
@@ -1772,12 +1772,12 @@ def _check_system_phi_bounds(
     """
     from pyphi.formalism.iit4 import bounds
 
-    label = f"SIA phi_s (nodes={tuple(system.node_indices)})"
+    label = f"SIA phi_s (nodes={tuple(system.unit_indices)})"
     partition = mip_sia.partition
     if partition is None:
         # A null analysis: φ_s is zero and no partition was selected.
         return
-    n_units = len(system.node_indices)
+    n_units = len(system.unit_indices)
     bounds.check_phi_bound(
         mip_sia.phi,
         lambda: bounds.system_partition_phi_upper_bound(partition),
@@ -1842,10 +1842,10 @@ def _resolve_pair_sias(
         )
         # A sparse replay can finish at Integration. The next steps still
         # require the full structure or a canonicalized joint TPM.
-        if composition or len(system.node_indices) == system.substrate.tpm.n_nodes:
+        if composition or len(system.unit_indices) == system.substrate.tpm.n_units:
             sizes = system.substrate.factored_tpm.alphabet_sizes
-            n_states = math.prod(int(sizes[u]) for u in system.node_indices)
-            if _requires_factored_specification(len(system.node_indices), n_states):
+            n_states = math.prod(int(sizes[u]) for u in system.unit_indices)
+            if _requires_factored_specification(len(system.unit_indices), n_states):
                 raise ValueError(
                     "resolving tied specified states beyond system integration "
                     "is infeasible above the dense repertoire limit"
@@ -1872,20 +1872,20 @@ def _resolve_pair_sias(
         return NullSystemIrreducibilityAnalysis(
             system_state=system_state,
             current_state=system.proper_state,
-            node_indices=system.node_indices,
-            node_labels=system.node_labels,
+            unit_indices=system.unit_indices,
+            unit_labels=system.unit_labels,
             reasons=[NullResultReason.NONUNIQUE_SYSTEM_STATE],
             pre_specificity_phi=tied_phi,
         )
     if chosen_key is None:
         # The canonical tie-break makes per-direction φ reporting
         # invariant under substrate relabeling. The specified states
-        # are indexed over ``system.node_indices``, so
+        # are indexed over ``system.unit_indices``, so
         # canonicalization only aligns with the substrate's node
         # space when the system spans it; for proper subsystems
         # (e.g. candidates in ``complexes()``) we keep the
         # deterministic enumeration-order representative.
-        spans_substrate = len(system.node_indices) == system.substrate.tpm.n_nodes
+        spans_substrate = len(system.unit_indices) == system.substrate.tpm.n_units
         if spans_substrate:
             chosen_key = min(
                 tied_keys,
@@ -1949,26 +1949,26 @@ def sia_stride_search(
         return NullSystemIrreducibilityAnalysis(
             system_state=system_state,
             current_state=system.proper_state,
-            node_indices=system.node_indices,
-            node_labels=system.node_labels,
+            unit_indices=system.unit_indices,
+            unit_labels=system.unit_labels,
             **kwargs,
         )
 
     # Degenerate-case guards, mirroring :func:`sia`.
     if not system:
         return ("short_circuit", _null(reasons=[NullResultReason.NO_SYSTEM]))
-    if not connectivity.is_strong(system.cm, system.node_indices):
+    if not connectivity.is_strong(system.cm, system.unit_indices):
         return (
             "short_circuit",
             _null(reasons=[NullResultReason.NO_STRONG_CONNECTIVITY]),
         )
     if len(system.partition_indices) == 1:
-        if not system.cm[system.node_indices][system.node_indices]:
+        if not system.cm[system.unit_indices][system.unit_indices]:
             return (
                 "short_circuit",
                 _null(reasons=[NullResultReason.MONAD_WITH_NO_SELFLOOP]),
             )
-        if not config.formalism.iit.single_micro_nodes_with_selfloops_have_phi:
+        if not config.formalism.iit.single_micro_units_with_selfloops_have_phi:
             return (
                 "short_circuit",
                 _null(
@@ -2548,7 +2548,7 @@ def _ces(
     if scope is not None:
         from pyphi.scope import _normalize_scope
 
-        resolved_scope = _normalize_scope(scope, system.node_labels)
+        resolved_scope = _normalize_scope(scope, system.unit_labels)
         if distinctions is not None:
             raise ValueError("cannot pass both distinctions and scope")
 
@@ -2608,7 +2608,7 @@ def _ces(
     if config.infrastructure.validate_phi_bounds:
         from pyphi.formalism.iit4 import bounds
 
-        n = len(system.node_indices)
+        n = len(system.unit_indices)
         bounds.check_phi_bound(
             result.sum_phi_distinctions,
             lambda: bounds.sum_phi_distinctions_upper_bound(n),

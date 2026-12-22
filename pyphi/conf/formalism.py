@@ -39,7 +39,7 @@ _IIT_BOOL_FIELDS = (
     "system_partition_include_total",
     "shortcircuit_sia",
     "shortcircuit_distinctions",
-    "single_micro_nodes_with_selfloops_have_phi",
+    "single_micro_units_with_selfloops_have_phi",
 )
 
 REMOVED_ACTUAL_CAUSATION_FIELDS = frozenset({"background_scheme", "alpha_aggregation"})
@@ -208,7 +208,7 @@ class IITConfig:
     structures are identical either way; only the contents of zero-φ
     distinctions differ (the skipped direction is a null result without
     margins or ties). Applies to every formalism."""
-    single_micro_nodes_with_selfloops_have_phi: bool = True
+    single_micro_units_with_selfloops_have_phi: bool = True
     """Whether a single-unit system whose unit has a self-connection can
     have positive φₛ (default ``True``). When ``False``, such systems have
     φₛ = 0 by definition, the PyPhi 1.x convention set by the ``iit3``
