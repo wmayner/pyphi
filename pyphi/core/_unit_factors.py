@@ -29,8 +29,8 @@ class _UnitFactors:
     state: int
     inputs: frozenset[int]
     outputs: frozenset[int]
-    cause_marginal: NDArray[np.floating[Any]]
-    effect_marginal: NDArray[np.floating[Any]]
+    cause_marginal: NDArray[np.float64]
+    effect_marginal: NDArray[np.float64]
 
 
 def build_unit_factors(

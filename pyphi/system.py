@@ -58,6 +58,7 @@ from .core.tpm.marginalization import cause_conditioned as _condition_cause
 from .core.tpm.marginalization import cause_marginal as _marginalize_cause
 
 if TYPE_CHECKING:
+    from pyphi.core._unit_factors import _UnitFactors
     from pyphi.types import UnitIndices
 
 
@@ -922,11 +923,11 @@ class System(Displayable, ToPandasMixin, Serializable):
         return list(self.partition.all_cut_mechanisms())
 
     @cached_property
-    def _index2unit_by_convention(self) -> dict[str, dict[int, Any]]:
+    def _index2unit_by_convention(self) -> dict[str, dict[int, _UnitFactors]]:
         return {}
 
     @property
-    def _index2unit(self) -> dict[int, Any]:
+    def _index2unit(self) -> dict[int, _UnitFactors]:
         from pyphi.core._unit_factors import build_unit_factors
 
         convention = self._resolved_background_conditioning()

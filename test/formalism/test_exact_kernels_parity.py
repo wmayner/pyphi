@@ -2619,6 +2619,80 @@ def test_impossible_intact_event_can_have_a_positive_cut_rounded_to_zero():
             system.mie(pair, purviews=[pair])
 
 
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+@pytest.mark.parametrize("seed", [None, SEED])
+def test_batched_specifications_preserve_states_and_runners_up(
+    direction, seed, monkeypatch
+):
+    """Keep ties and little-endian state order across unequal row sizes."""
+    if seed is None:
+        parity = np.bitwise_count(np.arange(32)) % 2
+        sub = Substrate(np.broadcast_to((0.1 + 0.8 * parity)[:, None], (32, 5)))
+    else:
+        sub = random_substrate(seed, (3, 2, 2, 3, 2))
+    purviews = list(powerset(range(5), nonempty=True))[::-1]
+    # Skip an inapplicable candidate in the middle of the first group.
+    purviews.insert(4, ())
+    gid = generalized_intrinsic_difference
+    batches = []
+    score = _mechanism_mip._gid_specifications
+
+    def counted(direction, rows):
+        batches.append(len(rows))
+        yield from score(direction, rows)
+
+    def prepare():
+        return _mechanism_mip._prepare_purviews(
+            System(sub, (0,) * 5),
+            direction,
+            (0, 1),
+            purviews,
+            gid,
+            gid,
+            compute_bounds=True,
+        )
+
+    with IIT_4_CONFIG:
+        monkeypatch.setattr(_mechanism_mip, "_gid_specifications", counted)
+        actual = prepare()
+        assert batches == [16, 15]
+        batches.clear()
+        monkeypatch.setattr(_mechanism_mip, "_GID_ROW_STATES", 8)
+        mixed = prepare()
+        assert 0 < sum(batches) < 31
+        batches.clear()
+        monkeypatch.setattr(_mechanism_mip, "_GID_ROW_STATES", 0)
+        expected = prepare()
+        assert not batches
+
+    def signature(row):
+        return (
+            row.orig_idx,
+            row.purview,
+            row.upper_bound,
+            row.max_k,
+            None
+            if row.states is None
+            else tuple(
+                (
+                    s.selectivity,
+                    s.probability,
+                    s.specified_state.state,
+                    s.specified_state.intrinsic_specification,
+                    s.specified_state.runner_up_state,
+                    s.specified_state.runner_up_intrinsic_specification,
+                )
+                for s in row.states
+            ),
+        )
+
+    reference = list(map(signature, expected))
+    assert list(map(signature, actual)) == reference
+    assert list(map(signature, mixed)) == reference
+    if seed is None:
+        assert any(row.states and len(row.states) > 1 for row in actual)
+
+
 def test_tiny_intact_probability_is_checked_before_selection():
     """An underflowed likelihood must not enter tie resolution or pruning."""
     pair = (0, 1)

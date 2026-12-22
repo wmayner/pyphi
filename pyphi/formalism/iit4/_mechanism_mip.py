@@ -37,6 +37,7 @@ import math
 import warnings
 from collections.abc import Callable
 from collections.abc import Iterable
+from collections.abc import Iterator
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -61,6 +62,7 @@ from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import satisfies_composite_measure
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
+from pyphi.models.state_specification import StateSpecification
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import partition_types
 
@@ -1439,23 +1441,18 @@ class _PreparedPurview:
     states: tuple[_PreparedState, ...] | None = None
 
 
-def _purview_repertoires_and_states(
+def _purview_repertoires(
     system: Any,
     direction: Direction,
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
     *,
     composite: CompositeMeasure | None,
-    specification_measure: Any,
     effect_pair: _effect_purviews.EffectPair | None,
     use_compact: bool,
     cause_forward: _cause_purviews.ForwardCause | None = None,
 ) -> tuple[Any, Any, Any | None]:
-    """Return ``(rep, fwd, spec_states)`` for one candidate purview.
-
-    ``spec_states`` is ``None`` when the cause repertoire is identically zero
-    (unreachable current state over this purview).
-    """
+    """Return selectivity, forward and unconstrained arrays for a purview."""
     fwd: Any = None
     ue: Any = None
     if composite is not None and direction == Direction.EFFECT:
@@ -1474,7 +1471,7 @@ def _purview_repertoires_and_states(
         if use_compact:
             fwd, rep, ue = ra.compact_cause_repertoire_bundle(system, mechanism, purview)
             if np.all(rep == 0):
-                return rep, fwd, None
+                ue = None
         else:
             fwd = (
                 cause_forward(purview)
@@ -1488,8 +1485,6 @@ def _purview_repertoires_and_states(
             else:
                 rep = ra.cause_repertoire(system, mechanism, purview)
                 fwd = None
-                if np.all(rep == 0):
-                    return rep, None, None
     else:
         rep = (
             ra.compact_repertoire(system, direction, mechanism, purview)
@@ -1497,21 +1492,103 @@ def _purview_repertoires_and_states(
             > ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
             else ra.repertoire(system, direction, mechanism, purview)
         )
-        if direction == Direction.CAUSE and np.all(rep == 0):
-            return rep, None, None
+    return rep, fwd, ue
 
-    if composite is not None and ue is not None:
-        spec_states = ra.intrinsic_specification_from_repertoires(
-            direction, purview, rep, fwd, ue, specification_measure=composite
-        ).ties
+
+# GID is pointwise. Concatenating small rows amortizes the cost of the
+# logarithms and masks without coupling their state searches. At most 4,096
+# entries per operand, independent of the number of candidate purviews.
+_GID_BATCH_ROWS = 16
+_GID_ROW_STATES = 256
+type _GIDRow = tuple[tuple[int, ...], np.ndarray, np.ndarray, np.ndarray]
+type _PurviewSpecification = tuple[
+    np.ndarray, np.ndarray | None, tuple[StateSpecification, ...] | None
+]
+
+
+def _gid_specifications(
+    direction: Direction, rows: list[_GIDRow]
+) -> Iterator[_PurviewSpecification]:
+    """Split the pointwise scores before resolving each purview's state ties."""
+    if len(rows) == 1:
+        _, rep, fwd, ue = rows[0]
+        scores = generalized_intrinsic_difference(fwd, ue, rep).ravel()
     else:
-        spec_states = system.intrinsic_specification(
+        _, selectivity, forward, unconstrained = zip(*rows, strict=True)
+        scores = generalized_intrinsic_difference(
+            np.concatenate(forward, axis=None),
+            np.concatenate(unconstrained, axis=None),
+            np.concatenate(selectivity, axis=None),
+        )
+    offset = 0
+    for purview, rep, fwd, ue in rows:
+        stop = offset + rep.size
+        values = scores[offset:stop].reshape(rep.shape)
+        yield (
+            rep,
+            fwd,
+            ra._specification_from_values(direction, purview, fwd, ue, values).ties,
+        )
+        offset = stop
+
+
+def _purview_specifications(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purviews: Iterable[tuple[int, ...]],
+    *,
+    composite: CompositeMeasure | None,
+    specification_measure: Any,
+    effect_pair: _effect_purviews.EffectPair | None,
+    use_compact: bool,
+    cause_forward: _cause_purviews.ForwardCause | None,
+) -> Iterator[_PurviewSpecification]:
+    """Yield selectivity, forward and tied states in the original purview order."""
+    pending: list[_GIDRow] = []
+    for purview in purviews:
+        rep, fwd, ue = _purview_repertoires(
+            system,
             direction,
             mechanism,
             purview,
-            specification_measure=specification_measure,
-        ).ties
-    return rep, fwd, spec_states
+            composite=composite,
+            effect_pair=effect_pair,
+            use_compact=use_compact,
+            cause_forward=cause_forward,
+        )
+        if (
+            composite is generalized_intrinsic_difference
+            and ue is not None
+            and rep.size <= _GID_ROW_STATES
+            and rep.shape == fwd.shape == ue.shape
+            and (direction != Direction.CAUSE or ue.item(0) >= ra._SMALLEST_NORMAL)
+        ):
+            pending.append((purview, rep, fwd, ue))
+            if len(pending) == _GID_BATCH_ROWS:
+                yield from _gid_specifications(direction, pending)
+                pending.clear()
+            continue
+
+        if pending:
+            yield from _gid_specifications(direction, pending)
+            pending.clear()
+        if composite is not None and ue is not None:
+            states = ra.intrinsic_specification_from_repertoires(
+                direction, purview, rep, fwd, ue, specification_measure=composite
+            ).ties
+        elif direction == Direction.CAUSE and np.all(rep == 0):
+            states = None
+        else:
+            states = system.intrinsic_specification(
+                direction,
+                mechanism,
+                purview,
+                specification_measure=specification_measure,
+            ).ties
+        yield rep, fwd, states
+    if pending:
+        yield from _gid_specifications(direction, pending)
 
 
 def _prepare_purviews(
@@ -1554,13 +1631,12 @@ def _prepare_purviews(
         ]
     else:
         applicable_flags = [False] * len(purviews)
-    has_applicable = any(applicable_flags)
+    applicable_purviews = [
+        p for p, ok in zip(purviews, applicable_flags, strict=True) if ok
+    ]
     use_compact = len(all_sizes) > ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
     effect_pair = cause_forward = None
-    if composite is not None and not use_compact and sum(applicable_flags) > 1:
-        applicable_purviews = [
-            p for p, ok in zip(purviews, applicable_flags, strict=True) if ok
-        ]
+    if composite is not None and not use_compact and len(applicable_purviews) > 1:
         if direction == Direction.EFFECT:
             effect_pair = _effect_purviews.by_purview(
                 system, mechanism, applicable_purviews
@@ -1572,20 +1648,26 @@ def _prepare_purviews(
 
     cause_p_total = (
         math.prod(tables.unconstrained_cause(m) for m in mechanism)
-        if compute_bounds and direction == Direction.CAUSE and has_applicable
+        if compute_bounds and direction == Direction.CAUSE and applicable_purviews
         else 0.0
     )
     effect_unconstrained = (
-        {
-            u: tables.unconstrained_effect(u)
-            for p, ok in zip(purviews, applicable_flags, strict=True)
-            if ok
-            for u in p
-        }
-        if compute_bounds and direction == Direction.EFFECT and has_applicable
+        {u: tables.unconstrained_effect(u) for p in applicable_purviews for u in p}
+        if compute_bounds and direction == Direction.EFFECT
         else {}
     )
 
+    specifications = _purview_specifications(
+        system,
+        direction,
+        mechanism,
+        applicable_purviews,
+        composite=composite,
+        specification_measure=specification_measure,
+        effect_pair=effect_pair,
+        use_compact=use_compact,
+        cause_forward=cause_forward,
+    )
     prepared: list[_PreparedPurview] = []
     for orig_idx, (purview, is_applicable) in enumerate(
         zip(purviews, applicable_flags, strict=True)
@@ -1594,17 +1676,7 @@ def _prepare_purviews(
             prepared.append(_PreparedPurview(orig_idx, purview, math.inf, 0.0))
             continue
 
-        rep, fwd, spec_states = _purview_repertoires_and_states(
-            system,
-            direction,
-            mechanism,
-            purview,
-            composite=composite,
-            specification_measure=specification_measure,
-            effect_pair=effect_pair,
-            use_compact=use_compact,
-            cause_forward=cause_forward,
-        )
+        rep, fwd, spec_states = next(specifications)
         if spec_states is None:
             prepared.append(
                 _PreparedPurview(
