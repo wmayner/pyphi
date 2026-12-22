@@ -82,7 +82,7 @@ class NodeLabels(Sequence[str]):
         if labels is None:
             labels = default_labels(node_indices)
 
-        self.labels: tuple[str, ...] = tuple(label for label in labels)
+        self.labels: tuple[str, ...] = tuple(labels)
         self.node_indices: tuple[int, ...] = tuple(node_indices)
 
         validate.node_labels(self.labels, self.node_indices)
@@ -90,6 +90,7 @@ class NodeLabels(Sequence[str]):
         # Dicts mapping indices to labels and vice versa
         self._l2i = dict(zip(self.labels, self.node_indices, strict=False))
         self._i2l = dict(zip(self.node_indices, self.labels, strict=False))
+        self._hash: int | None = None
 
     def __len__(self) -> int:
         return len(self.labels)
@@ -98,7 +99,7 @@ class NodeLabels(Sequence[str]):
         return iter(self.labels)
 
     def __contains__(self, x: object) -> bool:
-        return x in self.labels
+        return isinstance(x, str) and x in self._l2i
 
     @overload
     def __getitem__(self, x: int) -> str: ...
@@ -117,7 +118,9 @@ class NodeLabels(Sequence[str]):
         return self.labels == other.labels and self.node_indices == other.node_indices
 
     def __hash__(self) -> int:
-        return hash((self.labels, self.node_indices))
+        if self._hash is None:
+            self._hash = hash((self.labels, self.node_indices))
+        return self._hash
 
     def index2label(self, index: int) -> str:
         return self._i2l[index]

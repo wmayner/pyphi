@@ -25,7 +25,6 @@ if TYPE_CHECKING:
 # pylint: disable=redefined-outer-name
 
 
-# TODO: move to `Direction`
 def directions(directions: Iterable[Direction], **kwargs: bool) -> bool:
     """Validate each direction in an iterable.
 
@@ -96,7 +95,9 @@ def connectivity_matrix(cm: np.ndarray) -> bool:
         raise ValueError("Connectivity matrix must be 2-dimensional.")
     if cm.shape[0] != cm.shape[1]:
         raise ValueError("Connectivity matrix must be square.")
-    if not np.all(np.logical_or(cm == 1, cm == 0)):
+    if cm.dtype == np.bool_:
+        return True
+    if not np.all((cm == 1) | (cm == 0)):
         raise ValueError("Connectivity matrix must contain only binary values.")
     return True
 
@@ -127,7 +128,7 @@ def connectivity(cm: np.ndarray, factored_tpm: FactoredTPM) -> bool:
 
 
 def node_labels(node_labels: Sequence[str], node_indices: Sequence[int]) -> None:
-    """Validate that there is one unique string label for each node."""
+    """Validate that there is one unique string label for each unique node index."""
     not_text = [label for label in node_labels if not isinstance(label, str)]
     if not_text:
         raise ValueError(
@@ -139,6 +140,9 @@ def node_labels(node_labels: Sequence[str], node_indices: Sequence[int]) -> None
 
     if len(node_labels) != len(set(node_labels)):
         raise ValueError(f"Labels {node_labels} must be unique.")
+
+    if len(node_indices) != len(set(node_indices)):
+        raise ValueError(f"Node indices {node_indices} must be unique.")
 
 
 def substrate(n: Substrate) -> bool:
@@ -168,7 +172,7 @@ def is_substrate(substrate: object) -> None:
 
     if not isinstance(substrate, Substrate):
         raise ValueError(
-            "Input must be a Substrate (perhaps you passed a System instead?"
+            "Input must be a Substrate (perhaps you passed a System instead?)"
         )
 
 
@@ -261,7 +265,9 @@ def node_states(
 
 def state_length(state: Sequence[int], size: int) -> bool:
     """Check that the state is a sequence with one entry per substrate unit."""
-    if isinstance(state, (str, bytes, Mapping)) or not isinstance(state, Iterable):
+    if isinstance(state, (str, bytes, Mapping)) or not isinstance(
+        state, (Sequence, np.ndarray)
+    ):
         raise TypeError(
             "a state is a sequence with one entry per unit of the substrate, "
             f"such as {(1,) + (0,) * (size - 1)}; got {state!r}"

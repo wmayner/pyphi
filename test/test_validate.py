@@ -22,6 +22,18 @@ def test_validate_direction():
 
 def test_validate_connectivity_matrix_valid(s):
     assert validate.connectivity_matrix(s.substrate.cm)
+    assert validate.connectivity_matrix(s.substrate.cm.astype(bool))
+    with pytest.raises(ValueError, match="square"):
+        validate.connectivity_matrix(np.ones((2, 3), dtype=bool))
+
+
+def test_validate_state_length_rejects_unsized_and_accepts_arrays():
+    assert validate.state_length((0, 1, 0), 3)
+    assert validate.state_length(np.array([0, 1, 0]), 3)
+    with pytest.raises(TypeError, match="sequence"):
+        validate.state_length((x for x in (0, 1, 0)), 3)  # type: ignore[arg-type]
+    with pytest.raises(TypeError, match="sequence"):
+        validate.state_length({0, 1, 2}, 3)  # type: ignore[arg-type]
 
 
 def test_validate_connectivity_matrix_not_square():
@@ -48,7 +60,7 @@ def test_validate_substrate_wrong_cm_size(s):
 
 
 def test_validate_is_substrate(s):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match=r"instead\?\)"):
         validate.is_substrate(s)
     validate.is_substrate(s.substrate)
 
@@ -171,6 +183,8 @@ def test_validate_node_labels():
         validate.node_labels(["A", "B"], (0,))
     with pytest.raises(ValueError):
         validate.node_labels(["A", "A"], (0, 1))
+    with pytest.raises(ValueError, match="unique"):
+        validate.node_labels(["A", "B"], (0, 0))
 
 
 def test_validate_relata_empty():

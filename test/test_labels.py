@@ -52,6 +52,21 @@ def test_len(nl):
 def test_contains(nl):
     assert "B" in nl
     assert "D" not in nl
+    # Non-strings (including unhashable objects) return False without TypeError.
+    assert 0 not in nl
+    assert ["A"] not in nl
+
+
+def test_duplicate_node_indices_rejected():
+    with pytest.raises(ValueError, match="unique"):
+        NodeLabels(("A", "B"), (0, 0))
+
+
+def test_node_labels_hash_is_cached(nl):
+    assert nl._hash is None
+    h = hash(nl)
+    assert nl._hash == h
+    assert hash(nl) == h
 
 
 def test_instantiation_from_other_node_labels_object(nl):

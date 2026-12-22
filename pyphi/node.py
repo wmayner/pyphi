@@ -83,17 +83,8 @@ class Node(Displayable, ToPandasMixin):
         self.effect_marginal = marginalize_out(effect_factor, effect_non_inputs)
         # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-        # Only compute the hash once.
-        self._hash = hash(
-            (
-                index,
-                utils.np_hash(self.cause_marginal),
-                utils.np_hash(self.effect_marginal),
-                self.state,
-                self._inputs,
-                self._outputs,
-            )
-        )
+        # Hash lazily on first use (see ``__hash__``).
+        self._hash: int | None = None
 
     @property
     def inputs(self):
@@ -108,6 +99,8 @@ class Node(Displayable, ToPandasMixin):
     @property
     def label(self):
         """The textual label for this node."""
+        if isinstance(self.node_labels, NodeLabels):
+            return self.node_labels.index2label(self.index)
         return self.node_labels[self.index]
 
     def _pandas_record(self):
@@ -117,14 +110,11 @@ class Node(Displayable, ToPandasMixin):
         return Description(title="Node", compact=self.label)
 
     def __eq__(self, other):
-        """Return whether this node equals the other object.
+        """Return whether this node equals ``other``.
 
-        Two nodes are equal if they belong to the same system and have the
-        same index (their TPMs must be the same in that case, so this method
-        doesn't need to check TPM equality).
-
-        Labels are for display only, so two equal nodes may have different
-        labels.
+        Two nodes are equal when they have the same index, cause and effect
+        marginals, state, inputs, and outputs. Labels are for display only,
+        so two equal nodes may carry different labels.
         """
         if not isinstance(other, Node):
             return NotImplemented
@@ -137,18 +127,23 @@ class Node(Displayable, ToPandasMixin):
             and self.outputs == other.outputs
         )
 
-    def __ne__(self, other):
-        result = self.__eq__(other)
-        if result is NotImplemented:
-            return result
-        return not result
-
     def __lt__(self, other):
         if not isinstance(other, Node):
             return NotImplemented
         return self.index < other.index
 
     def __hash__(self):
+        if self._hash is None:
+            self._hash = hash(
+                (
+                    self.index,
+                    utils.np_hash(self.cause_marginal + 0.0),
+                    utils.np_hash(self.effect_marginal + 0.0),
+                    self.state,
+                    self._inputs,
+                    self._outputs,
+                )
+            )
         return self._hash
 
 

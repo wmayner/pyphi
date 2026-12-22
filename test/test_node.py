@@ -125,3 +125,45 @@ def test_node_comparisons_with_foreign_types():
 
     with pytest.raises(TypeError):
         _ = node < "not a node"
+
+
+def test_node_label_with_subset_node_labels(s):
+    """Regression: Node.label must look up by node index, not positional slot,
+    so proper-subset NodeLabels with non-contiguous indices return the right
+    label instead of indexing out of range or returning the wrong node."""
+    subset_indices = (1, 2)
+    nodes = generate_nodes(
+        s.cause_marginal, s.effect_marginal, s.cm, s.state, subset_indices
+    )
+    assert [n.label for n in nodes] == ["n1", "n2"]
+
+
+def test_node_hash_is_lazy_and_ignores_negative_zero(s, monkeypatch):
+    from pyphi import utils
+
+    calls = 0
+    real_np_hash = utils.np_hash
+
+    def counting_hash(a):
+        nonlocal calls
+        calls += 1
+        return real_np_hash(a)
+
+    monkeypatch.setattr(utils, "np_hash", counting_hash)
+    node = Node(s.cause_marginal, s.effect_marginal, s.cm, 0, 1, s.node_labels)
+    assert calls == 0  # not hashed during __init__
+    h1 = hash(node)
+    assert calls == 2  # cause + effect marginals hashed once
+    assert hash(node) == h1
+    assert calls == 2  # cached thereafter
+
+    # Flip sign of a zero entry on a copy; equality and hash must agree.
+    other = Node(s.cause_marginal, s.effect_marginal, s.cm, 0, 1, s.node_labels)
+    cm_copy = other.cause_marginal.astype(float, copy=True)
+    zeros = np.argwhere(cm_copy == 0.0)
+    assert len(zeros) > 0
+    cm_copy[tuple(zeros[0])] = -0.0
+    other.cause_marginal = cm_copy
+    assert node == other
+    assert hash(node) == hash(other)
+    assert np.signbit(other.cause_marginal[tuple(zeros[0])])
