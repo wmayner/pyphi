@@ -5,7 +5,7 @@ Changelog
 
 2.0.0
 -----
-_2026-10-14_
+_2026-12-22_
 
 PyPhi 2.0 is a comprehensive rework of the library around IIT 4.0 (Albantakis et
 al. 2023; Mayner et al. 2026): new core value types, first-class formalism
@@ -113,9 +113,9 @@ return different numbers without an error.
 - **IIT 3.0 is restored paper-faithfully**, with canonical reference values,
   its own complete preset, and tie resolution matching the 2014 paper.
 - **Paper-aligned naming.** `Network` is now `Substrate`, `Subsystem` is now
-  `System`, `Concept` is now `Distinction`, and the partition/cut vocabulary
-  follows the IIT 4.0 paper throughout (see the rename tables under API
-  changes).
+  `System`, `Node` is now `Unit` / `UnitState` (`NodeLabels` → `UnitLabels`),
+  `Concept` is now `Distinction`, and the partition/cut vocabulary follows
+  the IIT 4.0 paper throughout (see the rename tables under API changes).
 - **New entry points.** `pyphi.analyze()` runs a single analysis and returns
   a uniform bundle; `pyphi.sweep()` runs batches across substrates, states,
   subsets, and formalisms; `pyphi.estimate_analysis()` prices a computation
@@ -128,8 +128,9 @@ return different numbers without an error.
   transparent gzip, `pyphi.save`/`pyphi.load` — with files an order of
   magnitude smaller and every computed field round-tripping.
 - **Distributed computation.** A scheduler abstraction with process, thread,
-  and Dask backends; free-threaded Python support; and `pyphi.campaign` for
-  HTCondor batch campaigns, including scoped cause-effect-structure sharding
+  and Dask backends; free-threaded Python support; and a backend-agnostic
+  `pyphi.campaign` engine (Local, HTCondor, Slurm, and Dask backends) for
+  sweeps, checkpointed maps, and scoped cause-effect-structure sharding
   with exact tie-preserving reassembly and certified scope reports.
 - **An MCP server** (`pyphi-mcp`) exposes PyPhi to AI assistants: building
   substrates, running and inspecting analyses, plotting, cost estimation,
@@ -760,7 +761,60 @@ return different numbers without an error.
   transition probability matrix as state-by-node rows for substrates of up to
   256 states. `describe_substrate` also reports the installed PyPhi version, so
   an assistant can tell which release it is talking to.
+- Added `congruent=False` support for `compute="distinctions"` on `pyphi.analyze`, `pyphi.sweep`, `pyphi.analyze_trajectory`, and the MCP `analyze` tool, enabling single-call scoped unfiltered distinctions on high-treewidth >63-unit substrates (such as 15×15–20×20 2D grids), and made `congruent_distinctions` fail fast before evaluating distinctions when system-level specified-state search is infeasible.
+- Add `bound="BY_ORDER"` to the IIT 4.0 distinction, relation and structure bounds. It uses the common effect transition probabilities to give tighter certified ceilings under exact normalized mechanism partitioning. The bounds report includes these entries when the configuration supports them.
+- Overhauled `pyphi.campaign` into a modular, backend-agnostic distributed orchestration system supporting sweeps (`Campaign.sweep`), intra-system sharded CES and unfiltered distinctions (`Campaign.ces`), and general checkpointed Python maps (`Campaign.map`).
 
+  - Added dry-run `CampaignPlan` inspection (`n_tasks`, `n_cells`, `total_units`, `estimated_cpu_seconds`, `memory_summary()`, `task_kinds()`) and live `Campaign` handles (`Campaign.open`, `.status()`, `.sync()`, `.stage()`, `.run()`, `.submit()`, `.errors()`, `.metrics()`, `.calibrate()`, `.collect()`, `.collect_one()`, `.scope_report()`, `.scope_reports()`).
+  - Added four pluggable execution backends over the same campaign directory: `LocalBackend` (process/thread/sequential respecting CPU budgets and BLAS threading), `HTCondorBackend` (per-task substrate transfers via 3-column `remaining.txt`, shared `logs/campaign.log`, non-clobbering attempt logs, `code_files`/`extra_files` staging onto `PYTHONPATH`, `retry_request_memory`/`auto_memory_retry`, `extra_submit`), `SlurmBackend` (job-array `pyphi.sbatch` with native or Apptainer execution), and `DaskBackend` (coordinator-checkpointed execution without a shared filesystem).
+  - Made `status()` strictly read-only and separated transfer promotion / `remaining.txt` refresh into atomic `sync()`; moved `CESScope`/`AxisScope` to `pyphi.scope` (keeping a compatibility re-export at `pyphi.campaign.scope`); added `pyphi-campaign` CLI (`run`, `run-remaining`, `status`, `sync`, `errors`, `metrics`, `calibrate`, `stage`, `collect`) and MCP tools `campaign_errors` and `campaign_metrics`.
+  - Fixed callable `compute=` scalar/container serialization, solver-aware SIA sharding and weighting for DP/`UPPER_BOUND`/IIT 3.0, exact index-bounded pruning for `ordering="bottleneck_first"`, worker setup-error status classification, collect-time SIA override certification and superseded-shard handling, `validate_phi_bounds` in shard merges, distributed `provenance.wall_time`, connected-mechanism pruning in `mechanism_workloads`, compact `StrideSummary` scores, and `DaskScheduler` single-broadcast `map_kwargs` and adaptive 0-worker startup.
+- Added `pyphi.formalism.iit4.bounds.system_effect_perturbation_upper_bound()`,
+  an `O(m²)` certified upper bound on system integrated information φₛ derived
+  from the current and single-bit-flipped rows of the effective effect TPM.
+  Integrated the bound into certified pruning (`prune="certified"`) in
+  `pyphi.macro` search drivers, tightening ceilings on weakly coupled systems
+  under IIT 4.0 (2026) and enabling certified pruning under IIT 4.0 (2023) with
+  `DIRECTED_SET_PARTITION`.
+- Added structured example discovery helpers `ExampleInfo`, `catalog()`, `example_info()`, and `resolve_example_name()` to `pyphi.examples` (used as the single source of truth by the MCP server), plus unambiguous `logical_and`/`logical_or`/`and_gate`/`or_gate` aliases in `pyphi.substrate_generator.UNIT_FUNCTIONS`.
+- Made `pyphi.estimate_analysis`, `pyphi.cost.mechanism_workloads`, campaign sharding (`plan_sia_shards` / `plan_ces_shards`), and the MCP workload guard solver-aware across tabulated IIT 4.0 SIA (`n <= 8`), exact DP (`n >= 9`), `UPPER_BOUND` local/factored search, exact separable/few-targets mechanism kernels, and IIT 3.0 per-cut CES sweeps. Added `pair_work_units`, `AnalysisEstimate.specified_state_units` / `total_units` / `estimated_seconds`, `estimate_analysis(..., grains=...)`, `estimate_search(..., formalism=...)`, exact weakly-connected-component unscoped counting, uncapped closed-form partition counts in `pyphi.macro.estimate`, and `total_estimated_cpu_seconds` in the MCP `estimate_cost` tool.
+- Add the opt-in `"JOINT"` certified ceiling profile to
+  `pyphi.formalism.iit4.bounds` (`sum_phi_distinctions_upper_bound`,
+  `sum_phi_relations_upper_bound`, `big_phi_upper_bound`, and `report()`),
+  strictly improving on `"BY_ORDER"` for all `n >= 3` under the same exact
+  normalized effect-partition hypotheses (at `n = 4`: `Φ <= 36,352` vs
+  `54,410`), with outward integer rounding via a degree-24 rational upper bound
+  on `1/e` (`IIT4.PyPhiAudit.Joint.choice_rationalS`, `choice_R`, `choice_Phi`).
+- Integrated `pyphi.matching` with the PyPhi 2.0 platform: added Format 3 serialization (`pyphi.save()`/`pyphi.load()` for JSON and MessagePack), `Displayable` cards, and `ToPandasMixin` across all 8 matching types (`TriggeringCoefficient`, `TriggeredTPM`, `Perception`, `Differentiation`, `MatchingResult`, `ExactMatchingResult`, `PerceptualSystem`, `MatchingAnalysis`). Added `Provenance` + `ConfigSnapshot` stamping on `MatchingResult` and `ExactMatchingResult`, `scope=`/`parallel=`/`progress=` support on `PerceptualSystem.perceptions()`, `PerceptualSystem.matching()`, `PerceptualSystem.exact_matching()`, and `MatchingAnalysis.matching()`, fixed `TriggeredTPM`/`Perception`/`Differentiation` equality and custom `state_space` label handling in `PerceptualSystem.perceptions()`, exported top-level `pyphi.matching.matching`, and added `.plot()` hooks (`plot_perception`, `plot_differentiation`, and `ExactMatchingResult` support in `plot_matching`).
+- Decomposed `pyphi/mcp/server.py` into focused `# pyright: strict` internal modules (`_state`, `_guard`, `_summaries`, `_inspect`, `_plot`, `_campaign`) and enabled strict type checking across all `pyphi/mcp/` modules.
+- Added four new MCP tools: `explain`, `diff_results` (with `plot(kind="diff")`), `build_sparse_substrate`, and `generate_substrate`, plus a new `workflows` MCP reference topic covering PyPhi 2.0 modeling, matching, macro grains, and workflow drivers.
+- Fixed 64-bit integer overflow in `_tpm_rows` / `_substrate_summary` that caused an infinite loop on substrates with ≥ 63 units, fixed an `analyze` cache miss when `formalism` was passed explicitly as the active default, rejected boolean values in `state` consistently with `subset`, ensured Matplotlib figures are always closed on save/render errors, vectorized `_tpm_rows`, and aligned remaining MCP prose with `unit` terminology.
+- Added `pre_specificity_phi` on `SystemIrreducibilityAnalysis` (and
+  `NullSystemIrreducibilityAnalysis`) to preserve the common positive φₛ shared
+  by conflicting tied specified states when `NullResultReason.NONUNIQUE_SYSTEM_STATE`
+  nullifies `phi` to `0.0`. Surfaced it in `sia.explain()`, result cards,
+  `to_pandas()`, `relabel_sia()`, serialization, and MCP result summaries.
+- Certify the existing Bound I value for summed relation φ and Φ in resolved binary structures. The derivation uses one distinction per mechanism, the individual φ ceiling and the minimum over relata. Count relation faces with a single inclusion–exclusion sum.
+- Wired `CESScope` / `AxisScope` (exported at top level as `pyphi.CESScope`, `pyphi.AxisScope`, with `CESScope.up_to_order(...)`) into `pyphi.analyze(..., scope=...)`, `System.ces(scope=...)`, `System.distinctions(scope=...)`, `CauseEffectStructure.scope` (display, `.explain()`, relabeling, JSON/msgpack serialization), and the MCP `analyze` tool (which now also accepts `mip_search=`).
+- Added exact connected-induced-subgraph mechanism enumeration (`enumerate_scoped_mechanisms`), compact purview-only local repertoires lifting NumPy's 64-axis barrier, compact IIT 4.0 Eq. 4 causal marginalization (`cause_marginal_compact` — unlocking exact `sia()`/`ces()` on `<= 63`-unit subsets of `>63`-unit sparse substrates without manual `subtpm`), certified exact factored `system_intrinsic_specification`, and `UPPER_BOUND`/scoped-aware `estimate_analysis()` and MCP workload guards, enabling exact partial Φ-structures on 200–400+ unit sparse rings and 2D grids.
+- Added opt-in certified upper-bound MIP search (`config.iit.mip_search = "UPPER_BOUND"`, IIT 4.0 only) for system SIA (sensitivity-guided min-cut + local search over per-unit factors, reaching 18u dense / 24u sparse with exact dense $s^*$ via split-purview elimination & lifted BLAS sweep limit, and 60–100+ sparse units via log-space factored elimination with exact top-2 cause MAP and best-first A\* effect $s^*$ optimality certificates) and mechanism MIPs (vectorized 2-block Dinkelbach + greedy multi-block refinement up to 16 units per side), with `partition_margin=None`/`purview_margin=None` and explicit provenance in `ConfigSnapshot`, display cards, `.explain()`, and `sia.specified_state_certified`.
+- Made `pyphi.visualize` optional dependencies lazy per backend (pure projection helpers `project_ces`, `Theme`, `HypergraphGeometry`, and `state_by_state` now require no plotting packages; Plotly views require only `plotly`; Matplotlib views require only `matplotlib` plus `networkx`/`seaborn` where used). Added Theme-aware Plotly renderers and `.plot()` convenience methods for PyPhi 2.0 result types (`LandscapeSection`, `OptimizationResult`, `PhiPosterior`, `CoverageReport`, `SubstratePosterior`, `SweepResult`, `TrajectoryAnalysis`, `ComplexesResult`, `ResultDiff`, and `MatchingResult`), added `theme=` support and object-oriented Axes handling across Matplotlib helpers, handled non-finite (`+inf`) saturated analytical relation totals safely in `rescale()` and CES views, and exposed `kind="sweep"` in the MCP `plot` tool.
+- Added `sum_phi_scaled()` and `log2_sum_phi()` on all relation backends (backed by exact `combinatorics.ScaledSum`) so structure integrated information Φ stays finite and accurate to < 1 ulp past float64 saturation (e.g. 21-unit structures).
+- Added sharp IIT 4.0 (2026) intrinsic-information upper bound `intrinsic_information_upper_bound(n)` (solving $N = g(2^g + 1)$, strictly tighter than $\log_2 n$) and multi-valued $k$-ary upper-bound functions in `pyphi.formalism.iit4.bounds`.
+- Added `PhiPosterior.p_above(threshold)`, `PhiPosterior.p_unreachable`, `PhiPosterior.reference_complex`, `PhiPosterior.mean_margins`, `PhiPosterior.config`, and graceful `on_unreachable="nan"` handling for unreachable Beta draws in `pyphi.estimate`.
+- Added `MatchingResult.standard_error`, `MatchingResult.differences`, `to_dict()`, and `to_pandas()` in `pyphi.matching`, plus `cause_phi`, `effect_phi`, `intrinsic_information`, and `binding` columns in `LandscapeSection`.
+- Added `pyphi.matching.exact_matching` (and `PerceptualSystem.exact_matching` / `MatchingAnalysis.exact_matching`) computing exact expected matching over all $m^\ell$ sequences in milliseconds (0.29 s end-to-end for 256 stimuli, $\ell = 2..20$), generalized `TriggeredTPM` and `PerceptualSystem` to $k$-ary units, and generalized `estimate_substrate` / `SubstratePosterior` (including JSON/msgpack serialization) to conjugate Dirichlet posteriors for arbitrary $k$-ary alphabets.
+- Exposed `FactoredTPM.compact_factor(i)`, `FactoredTPM.from_factors(tables, parents)`, and vectorized `FactoredTPM.row(state)`.
+- Added `pyphi.analyze_trajectory` (and `TrajectoryAnalysis`) for state-deduplicated trajectory-Φ computation, plus immutable chainable `Substrate.intervene(...)` and `Substrate.lesion(...)`.
+- Added ergonomic mechanism lookup on `CauseEffectStructure`, `Distinctions`, `DirectedAccount`, and `Account` (`ces["A"]`, `analysis.distinctions["A", "B"]`, `directed_account["A"]`, `account[Direction.CAUSE, "A"]`, `.get(...)`, and `in`), `[Direction.CAUSE]` indexing on `Distinction` and `SystemIrreducibilityAnalysis`, `.distinctions`, `.relations`, `.explain()`, `.diff()`, and `.plot()` on `Analysis`, plus `.plot()` on `CauseEffectStructure`, `PhiFold`, `Substrate`, and `System`.
+- Unified `Substrate(tpm, ...)` to accept `FactoredTPM` directly, accepted mixed unit labels/indices uniformly across `NodeLabels`, `Substrate`, `System`, `Transition`, `FactoredTPM`, `JointTPM`, `matching`, and `CauseEffectStructure`, added `System.from_indices` for already-indexed callers, and exposed `parallel=`/`progress=` on `System.ces`/`Substrate.ces`/`System.distinctions`/`System.all_distinctions`, `scope=` on `sweep`/`analyze_trajectory`/`System.all_distinctions`, and uniform `.df`/sequence access (`len`, iteration, indexing) across `TrajectoryAnalysis`, `SweepResult`, `LandscapeSection`, `OptimizationResult`, and `ComplexesResult`.
+- Bounded LRU substrate and result registries in the MCP server (configurable via `PYPHI_MCP_MAX_RESULTS` and `PYPHI_MCP_MAX_SUBSTRATES`) with handle reuse, eviction recovery hints, and new `list_results` and `forget` tools.
+- Made `CESProjection.faces` and `.edges` lazy on first access and replaced brute-force Cartesian product in `Relation._faces` with DFS intersection pruning (speeding up Figure 7 `plot_ces` views from ~11.8 s to 0.03–0.65 s).
+- Unified PyPhi's research and experimental workflow drivers (`pyphi.sweeps`, `pyphi.landscape`, `pyphi.optimization`, `pyphi.estimate`, `pyphi.dynamics`, and `pyphi.analysis.analyze_trajectory`) onto a shared execution and platform layer (`pyphi._workflow`):
+
+  - Attached `HasProvenance`, automatic `Provenance` capture (`wall_time`, `seed`), `PROVENANCE` display-tier (`repr_verbosity=4`) rendering, `ToPandasMixin`, and backward-compatible serialization to `SweepResult`, `TrajectoryAnalysis`, `LandscapeSection`, `Perturbation`, `OptimizationResult`, `SubstratePosterior`, `PhiPosterior`, `CoverageReport`, and `Analysis`.
+  - Recorded full `ConfigSnapshot` objects on `TrajectoryAnalysis`, `LandscapeSection`, `Perturbation`, and `OptimizationResult`, made `Perturbation.switch_distances` honor the recorded precision, exported `CoverageReport`, `SubstratePosterior`, and `PhiPosterior` at the top level of `pyphi`, made 1-D `weight_axis` and `weight_axes` interoperable across `landscape_section`, `perturb`, and `optimize`, and added `on_unreachable=` plus eager bounds/budget/`x0`/NaN-objective validation to `optimize`.
+  - Fixed one-shot iterator consumption across workflow entry points, preserved built-in quantity columns on all-skipped `sweep` and `analyze_trajectory` tables, silenced inner worker progress bars in parallel `sweep(..., progress=False)`, and added eager state/TPM/argument validation across `phi_posterior`, `simulate`, `settle`, `most_probable_next_state`, and `mean_dynamics`.
 
 ### API changes
 
@@ -1256,6 +1310,28 @@ return different numbers without an error.
   and φ_e are positive but the system has no intrinsic information, as
   every deterministic system does. IIT 4.0 null results record the system's
   current state.
+- A MICE whose candidate purviews are all ruled out by connectivity now records `NullResultReason.CONNECTIVITY_REDUCIBLE` instead of `NullResultReason.NO_PURVIEWS`, so its result card and `explain()` say why φ = 0 and why it has no purview. `NO_PURVIEWS` now means only an empty mechanism or an explicit purview list with no valid purview. The Reasons row of every RIA and MICE card gives each reason in plain words instead of its enum name. (#36)
+- Added optional `precision` keyword support across all tolerant helpers in `pyphi.numerics` (`lt`, `eq_mask`, `positive_mask`, `round_to_precision`), optional `alphabet_sizes` support to `pyphi.distribution.unflatten`, safer `allow_pickle=False` default in `pyphi.utils.load_data`, defensive copies in measure registry `asymmetric()` methods, and registered all measure-layer caches (including a bounded k-ary Hamming matrix cache) with `pyphi.cache.registry`.
+- Aligned library terminology with IIT 4.0's "unit" vocabulary across the public API, configuration, MCP server, and documentation:
+  - Retired the heavy stateful `pyphi.node.Node` class into a private per-unit marginal cache on `System` (`pyphi.core._unit_factors`), exposed lightweight `Unit` values via `Substrate.units` and `UnitState` values via `System.units` (uniformly across `System` and `MacroSystem`), and exported `Unit`, `UnitLabels`, and `UnitState` at top level (`pyphi`).
+  - Renamed macro grain attributes `MacroSystem.units`, `Complex.units`, `ExcludedCandidate.units`, and `Candidate.units` to `macro_units` (keeping `IntrinsicUnitsResult.units`).
+  - Renamed `NodeLabels` → `UnitLabels` (default labels `u0`, `u1`, …), `node_labels` → `unit_labels`, `node_indices` → `unit_indices`, `NodeIndex`/`NodeIndices` → `UnitIndex`/`UnitIndices`, `n_nodes` → `n_units`, `from_nodes`/`to_nodes` → `from_units`/`to_units`, `state_by_node` → `state_by_unit`, `causally_significant_nodes` → `causally_significant_units`, `permute_nodes` → `permute_units`, `fmt_nodes` → `fmt_units`, and config option `single_micro_nodes_with_selfloops_have_phi` → `single_micro_units_with_selfloops_have_phi`.
+  - Updated `pyphi.serialize` to write the new `unit_*` / `macro_units` schema fields while continuing to decode format v1–v3 saved files seamlessly.
+- Made `pyphi.config.parallel = True` work uniformly as a master switch by defaulting the five recommended parallel levels (`complex`, `distinction`, `partition`, `purview`, `macro_system`) to `{"parallel": True}` (while keeping `parallel=False` off by default).
+- Unified `parallel=` and `on_unreachable=` across `sweep`, `analyze_trajectory`, `landscape_section`, `optimize`, and `phi_posterior` (renaming `analyze_trajectory(..., unreachable=)` and `phi_posterior(..., on_unreachable="record")` to `on_unreachable="skip"`).
+- Removed `ConfigSnapshot.as_kwargs()` and `FormalismConfig.as_kwargs()` (which dropped colliding fields like `version`); pass `config.override(snapshot)` directly or use `snapshot.as_overrides()`.
+- Added `TrajectoryAnalysis` JSON/msgpack/parquet serialization and display cards, plus `config.infrastructure.repr_max_table_rows` (default `50`) to cap large distinction/result tables in display cards.
+- Mixed-alphabet $k$-ary partition normalization now weights each severed directed edge $a \to b$ by $\log_2 k_a$ bits (the source/earlier-in-time unit's alphabet capacity, generalizing Marshall et al. 2023 Theorem 1). Binary and uniform-$k$ MIP selections are unchanged.
+- Added `SIGNED_NORMALIZED_PHI` after `NORMALIZED_PHI` in IIT 4.0's default `sia_tie_resolution` to distinguish cuts that clamp to zero. `pyphi.landscape` and `pyphi.optimize` (for signed or callable objectives) disable `shortcircuit_sia`. If cuts of different weights still tie, `signed_phi` can depend on unit order. A tie within tolerance can also change `signed_normalized_phi`.
+- Rejected `INTRINSIC_INFORMATION` as `mechanism_phi_measure` at configuration time (`ConfigurationError`); it remains valid as `system_phi_measure` and `specification_measure`.
+- Restored smallest-$|\Phi|$ MIP selection for legacy IIT 3.0 while keeping `sum_small_phi` signed, and aligned `SIA.__bool__` / `Complex.__bool__` to `numerics.is_positive(phi)`.
+- Canonicalized `potential_purviews` ordering to `(len(p), p)`, matching distinction identity to a transitive structural key without repertoires, and `MatchingResult.subsequence_max` to pool windows of equal length (replacing `subsequence` with `window_length` and `gap_by_length`).
+- `MacroSystem.from_micro` and `macro_tpms` now reject micro histories containing zero-probability transitions (`TransitionUnreachableError`), `is_intrinsic_unit` raises `ValueError` when `unit.micro_grain > bounds.max_micro_grain`, `PerceptualSystem` rejects uncovered environment-to-system inputs, and `timescale.run_tpm` explicitly requires binary state-by-node TPMs.
+- Froze core IIT models (`SystemIrreducibilityAnalysis`, `Distinction`, `StateSpecification`, and all partition classes) via `pyphi.models.frozen.Frozen` with read-only cut matrices and canonical `EdgeCut` ordering.
+- Established a single state-label coercion boundary across `System`, `serialize`, `sweep`, and `campaign` so non-zero-based or reversed integer alphabets like `(1, 2)` and `(1, 0)` never double-decode.
+- Harmonized ordering (`<`/`<=`/`>`/`>=` raise `TypeError` across unrelated result types), equality (`ANALYTICAL` == `CONCRETE` structures, unit labels excluded from IIT 3.0 & AC SIA equality/hashing, `-0.0` == `0.0` hashing in `JointTPM` and `np_hashable`), `bool(ces)` (distinction presence), and `CauseEffectStructure.diff()` ΔΦ headlines.
+- Removed dead modules, assets, and unused config options: `pyphi/data/partition_lists/` (−1.55 MB raw / −34.7% wheel), `pyphi/compositional_state.py`, `DeepChainMap`/`AttrDeepChainMap`/`ArrayLike`, unused `_factored_backends*.py`, `redis.conf`/`CACHING.rst`/`caching` extra, dead AC `background_scheme`/`alpha_aggregation` config fields and registries, `actual.nice_true_ces`, and `PhiFormalism.partition_scheme`.
+- Raised minimum versions of PyPhi's core and optional dependencies to floors verified by the test suite on Python 3.13, added `.git_archival.txt` with `export-subst` for source-archive versioning, and removed deleted files from sdist allowlists.
 
 ### Config
 
@@ -1363,6 +1439,182 @@ return different numbers without an error.
   their caches stored entries that were never read back. The per-state loop
   that carries the real cost keeps its own caching one level down, in
   `effect_repertoire`. No computed value changes.
+- Extend exact separable mechanism MIP search (`pyphi.formalism.iit4._separable_mip`
+  and `_mechanism_mip`) via direction-aware routing to support up to 10 source
+  units and 16 target units (`MAX_SOURCES = 10`, `MAX_TARGETS = 16`: up to 10
+  purview × 16 mechanism on cause, or 10 mechanism × 16 purview on effect),
+  cutting 2→11 exact cause/effect searches from `39.7–47.8 s` scalar fallback to
+  `14–16 ms` while preserving exact scores, ties, and margins.
+- Analytical `distinction_importance()` and `sum_phi_by_distinction()`
+  compute all contributions in one pass per sorted overlap group.
+  Concrete rankings share the strengths of the stored relations across all
+  members together, respecting degree filters. Both backends preserve
+  ties between symmetric contributions.
+  Rounding once after summing can change the last bit of a score and
+  the order of closely ranked distinctions.
+- Factor `subset_minima` into `pyphi.formalism.iit4._kernels` and use it in
+  `_separable_mip.Search` (`n_sources >= 8`) to compute scale-padded per-block
+  lower bounds across all source partitions, refining only partitions whose block
+  relaxation admits a nonpositive reduced cost (cutting strict 10×10 full
+  Dinkelbach steps from 78.48 ms to 7.43 ms on cause and 47.19 ms to 7.12 ms on
+  effect while preserving exact row bounds on all competitive partitions).
+- Add keyword-only `max_blocks` pruning to `pyphi.combinatorics.set_partitions`
+  (re-exported as `pyphi.partition.partitions`) so `all_joint_partitions` stops
+  generating mechanism partitions with more than `len(purview) + 1` blocks
+  (cutting an 11-unit mechanism over a 1-unit purview from ~2,150 ms to ~21 ms),
+  and deduplicate `JointPartitionTable`'s binary cut-weight reciprocals into a
+  single `inv_binary_max_phi` array computed via `np.bitwise_count` without
+  allocating `2^n` subset lookup tables.
+- One-step macro TPMs keep only the input axes used by each unit's
+  constituents. This reduces time and memory on sparse substrates. When
+  the units cover the substrate, cause and effect reuse one contraction
+  after checking that the observation is reachable.
+- Screen and confirm reducible complete cuts before invoking exact mechanism MIP
+  search when `shortcircuit=True` (`pyphi.formalism.iit4._mechanism_mip`),
+  allowing reducible pairs (such as an all-tied 10×8 `find_mip` on a specified
+  state, dropping from ~95 ms to 11 ms on cause and 1,055 ms to 10 ms on effect)
+  to return directly without running the partition search or hitting table
+  overflow.
+- Optimized `pyphi.conf` layer construction, cross-field constraint checks, snapshot diff/export, and multi-field `config.override` coalescing (~2–6.6× faster on overrides and `InfrastructureConfig` init, ~21× faster on `ConfigSnapshot.diff`), added an `O(1)` lookup path for `NodeLabels.__contains__`, and fast-pathed boolean matrices in `pyphi.validate.connectivity_matrix`.
+- Composition checks each tied analysis for congruence once, avoiding quadratic
+  work when many states tie for one purview. When the only alternatives were
+  copies of one reading, `ces.distinctions.resolution_method` now reports
+  `"unique"` instead of `"equivalent"`.
+- Accelerated `System.apply_partition` by reusing validated immutable fields and skipping redundant full-substrate `state_reachable` checks on every cut (rechecking only if background conditioning changed), and cached `__hash__` on `Substrate`, `System`, and `MacroSystem`.
+- Extracted substrate candidate-search and complex condensation helpers into `# pyright: strict` `pyphi/_substrate_search.py`, deduplicated `Substrate.plot()` onto `pyphi.visualize.connectivity.state_by_state`, fixed `Direction.BIDIRECTIONAL.flip()` to raise `ValueError`, fixed nondeterministic mechanism ordering in `iit3.evaluate_partition`, fixed progress-bar totals in `_evaluate_candidates`, simplified `pyphi/deferred/deferred_import.py`, and enabled `# pyright: strict` across `pyphi/formalism/iit3/__init__.py` and root utilities.
+- Add a bounded repeated-score replay (`pyphi.formalism.iit4._mechanism_sweep`)
+  for crowded exact binary mechanism-MIP overflows (`TooManyPartitions`) in
+  direct calls outside the tabulated partition limit under the default
+  `("NORMALIZED_PHI", "NEGATIVE_PHI")` tie-resolution keys. The replay supports
+  up to 6 units per side, 8,192 distinct probability products, and 4,096 final
+  ties (falling back to the general search on subnormal products, deferred MICE
+  overflows, or exceeded limits) while preserving exact scores, short-circuit
+  stopping, tie sets, and margins.
+- Improve system partition search on binary feedback cycles under
+  `mip_search="UPPER_BOUND"`. PyPhi tries additional three-block cuts
+  and keeps the better normalized score. The search remains approximate.
+- Compute ordinary enumeration order for separable mechanism MIP candidates and
+  exact system-MIP partitions directly via shared linear partition keys
+  (`pyphi.partition._k_partition_key`), removing target-side partition tables
+  built solely for ordering, and replace `last_partition` enumeration with a
+  closed form. Eliminates major cold-start and peak-memory overhead (3→10 cold
+  cause `1,153 ms → 45 ms`, `+40 → 2.5 MiB` peak; 9→7 public cause `87.59 s → 25 ms`),
+  preserving exact partition order across all joint and system partitions.
+- Keep crowded near-tied exact system-MIP searches in the emitter DP solver (`pyphi.formalism.iit4._system_dp`) by bracketing the runner-up via feasible single-spared-edge cuts, streaming cause-path backtracking, packing candidate rows, and growing the local collection budget up to a hard cap instead of falling back to exhaustive streaming.
+- When a full factor contraction would exceed the table size limit, PyPhi
+  tries a second elimination order before declining the calculation. The
+  new order considers two consecutive products at each step. Existing
+  successful orders and the memory limit stay the same.
+- Speed up planning for factored repertoire and specified-state calculations
+  on sparse systems by updating only the variables affected by each elimination.
+- Retuned default parallel thresholds for complexes, distinctions, and purviews, kept `find_mice` on the fast table kernel when a purview sweep stays below its parallel threshold, throttled `LocalProgressBar` redraws, reused `ThreadPoolExecutor` pools per `(pid, workers)` in `LocalThreadScheduler`, cached default cgroup CPU-budget reads per PID, and fixed explicit `backend="auto"` and `parallel=None`/`progress=None` override handling.
+- Add an exact subset-complement mechanism MIP search
+  (`pyphi.formalism.iit4._few_targets_mip`) for pairs with one or two targets
+  (one or two purview units on effect, or two mechanism units on cause) and up to
+  16 source units, solving Dinkelbach steps in `O(s 2^s)` time and `O(2^s)` space
+  instead of enumerating source set partitions (cutting 11→2 searches from
+  `38–41 s` scalar fallback to `18–22 ms` and 16→1 from `36 s` to `62–63 ms`)
+  while preserving exact scores, ties, and margins.
+- Compute exact mechanism partition margins lazily in
+  `pyphi.formalism.iit4._mechanism_mip` using the shared `_kernels.Neighbors`
+  view and `_kernels.partition_margin` helper, stopping rival partition
+  materialization and evaluation as soon as a zero margin is established while
+  preserving all exact tie sets and positive margins.
+- Compute the exact system partition margin without constructing every near-tied cut. After selecting the minimum partition and its runner-up, the search stops checking the margin as soon as an evaluated competitor establishes a zero gap.
+- Construct macro transition tables faster when the input fixes a single
+  micro state. This includes individual binary units with either convention
+  for the OFF and ON labels.
+- One-step macro units that use no background inputs now check for a
+  common predecessor and skip the background average. Unused source
+  groups copy a single probability to both rows. This avoids rounding
+  in repeated averages and lets compact tables with more than 32 input
+  axes use the same construction.
+- Accelerated `pyphi.matching` core kernels while preserving bit-identical output: vectorized `build_triggered_tpm` and `TriggeredTPM.to_pandas()`, cached per-mechanism marginals on `TriggeredTPM`, replaced the O(m²) `math.fsum` suffix loop in `accumulate_mean_weighted_minimum_among_subsets` with an O(m) exact Shewchuk reverse sum (~21× faster at m=2000), replaced per-window `frozenset` allocations in `MatchingAnalysis.matching()` with incremental integer stimulus-bitmask scanning, and trimmed active DP slices with warning-free overflow guards in `pyphi.matching._overlap`.
+- Vectorized TPM conversions in `pyphi.convert` (`be2le_state_by_state`, `state_by_state2state_by_node`, and `state_by_node2state_by_state` — ~100–430× faster at 8 units), cached `utils.np_hashable.__hash__`, simplified `numerics.positive_mask` (~12× faster), and eliminated per-call registry scans in `pyphi.measures.ces.emd_ground_distance`.
+- Vectorized `substrate_generator` factored TPM construction, extended the sparse factored fast path to `functools.partial`-wrapped built-in unit functions (including `ising.probability`), and vectorized `weights.potentiate_laterals` and `weights.separate_weights`.
+- Accelerated `automorphism` (`substrate_automorphisms`, `substrate_canonical_form`, `are_substrates_isomorphic`) using directed 1-WL color refinement, connected-first shell-maximal backtracking, and representation-independent rounded essential-factor comparison without materializing `2**n` joint arrays; added discrete node-profile bucketing to `are_structures_isomorphic`.
+- Vectorized `ac_2019_three_candidate_election_substrate()` using compact per-unit factors (~50× faster, bit-identical TPM and connectivity).
+- Replaced quadratic overlap-clique, conflict-detection, and exclusion-record scans in `pyphi.condensation` with linear inverted-index union-find, `Counter`-based conflict partitioning, and pre-filtered inverted lookups, and avoided temporary set allocations in cascade coverage filtering.
+- Cached `EdgeCut.__hash__`, added direct `num_connections_cut()`, `cuts_connections()`, and contiguous `lex_key()` fast paths across partition classes, simplified `MICE.damaged_by_cut()` via `cuts_connections()`, and added exact-type fast paths in `cmp.numpy_aware_eq()` and `StateSpecification.is_congruent()`.
+- Generate distinct directed system partitions in bounded batches and skip invalid mechanism–purview block assignments before constructing objects. Preserve the order and representatives of cuts.
+- Add a certified `O(n 2^n)` receiver-cut direct table in
+  `pyphi.formalism.iit4._system_dp` (for 3 to 16 units under default collection
+  caps): when a per-receiver lower-bound relaxation certifies in both directions
+  that every partition through the runner-up threshold either disconnects whole
+  receivers or spares a single external link, score those two families directly
+  in exact directed partition order. Solves the crowded noisy maximizer at `n=14`
+  (16,565 relevant rows, exceeding the 16,384 DP backtracking cap) in ~0.7 s and
+  `n=16` in ~4.0 s with unchanged caps while matching every ordered row, tie, and
+  runner-up.
+- Accelerated `combinatorics` and `relations` closed-form queries: bitmask-encoded `combinations_with_nonempty_intersection` (with `required_prefix` support), exact incremental `_update_bitmask_closure`, inverted-bit-index Möbius inversion (~5× faster density sweeps), incremental bitmask `AnalyticalRelations.strongest`/`max_phi`, symmetric NumPy `binding_matrix` (~3× faster), multinomial unordered-tuple `sum_phi_moment` (~3× faster at `k=3`), and direct incident-only `AnalyticalFoldRelations.strongest` and `materialize` (eliminating exponential scans of non-incident parent relations).
+- Accelerated `partition._cut_matrices` (~10× faster by hoisting triangle indices) and `partition.wedge_tripartitions` (~2.3× faster by filtering compressible/duplicate tuples before model allocation).
+- Raise the exact separable mechanism-MIP cap in
+  `pyphi.formalism.iit4._separable_mip` from 9 to 10 units per side
+  (`MAX_UNITS = 10`, covering up to 115,975 set partitions) by caching interned
+  block tuples, reducing terms once per target and mask, gathering rows in
+  4,096-row batches (`_BATCH_ROWS = 4096`), releasing per-purview bound arrays
+  after ordering, and rejecting source partitions where at least two blocks must
+  go unused (`_can_assign`) before descending. The positive-factor,
+  tie-resolution strategy, and `MAX_COLLECTED = 4096` candidate limits remain
+  unchanged.
+- Optimize batched row-bound gathers and cause-side detour checks in
+  `pyphi.formalism.iit4._separable_mip`: gather targets contiguously via
+  `np.take(costs.T, masks.T, axis=0).transpose(1, 2, 0)` and compute cause-side
+  same-block detours from the first-target minimizer (`alternatives.min(axis=0)`),
+  cutting the 70-case 10-unit guarded harness by ~13% (`48.3 s → 42.0 s`) with
+  bit-identical results.
+- Speed up IIT 4.0 cause searches over many binary purviews by sharing
+  the input averages for each mechanism unit. The search keeps the same
+  order of operations as evaluating each purview separately.
+- Consolidate IIT 4.0 cut-weight and subset-weight calculations across
+  `pyphi.formalism.iit4` (`_kernels`, `_system_mip`, `_system_dp`,
+  `_separable_mip`, and `_upper_bound_mip`) onto shared `np.bitwise_count` and
+  linear doubling helpers (`binary_source_weights`, `subset_weights`, and
+  `mixed_cut_weights`), removing cached `_bit_counts` lookup tables and Python
+  bit-count loops while preserving exact `math.fsum` summation order across
+  mixed alphabet sizes.
+- Slice large dense-binary padded effect products in
+  `pyphi.formalism.iit4._effect_purviews` across leading output coordinates
+  whenever the unpadded binary product fits within `_MAX_PRODUCT_ENTRIES`
+  (`1 << 22`), and prepend output axes so each inner multiplication operates on
+  contiguous rows before transposing back after `mean(axis=0)`. Preserves exact
+  bitwise parity with direct per-purview evaluation while speeding dense 8–10
+  unit effect purview preparation `3.5×–5.4×`.
+- For full contractions of up to twelve variables, PyPhi now finds a
+  feasible elimination order whenever one fits the table size limit.
+  It searches subsets only after both inexpensive ordering rules fail.
+- Reduce temporary memory in sparse cause calculations. Prescribed states
+  now require one logarithm per eliminated variable. For binary units, a
+  direct comparison finds the top two scores without copying the score table.
+- Improved initial Dinkelbach ratio seeding in the exact IIT 4.0 system MIP DP
+  solver (`pyphi.formalism.iit4._system_dp`) by evaluating both one-way
+  bipartition orientations (`A → B` and `B → A`) alongside two-way bipartitions
+  in a single reused buffer, accelerating convergence on asymmetric and dense
+  systems with identical exact results and zero additional peak memory.
+- Temporal macro units built from one-step units now track the sequences of their constituents' outputs. Reading three successive majorities on five sites requires eight histories per starting state in place of 32,768. Black boxes that read only the final frame can skip storing earlier frames. Both directional TPMs retain the full micro transition law. Temporal construction also delays rounding extremely small probabilities until after grouping outputs and averaging over starting states. This can restore a transition previously rounded to zero. Regrouping can change the final bits of other probabilities, so check close ties when reproducing a result.
+- Speed up exact IIT 4.0 mechanism partition searches with three targets
+  and ten to sixteen sources. For effects, the targets are purview units.
+  For causes, they are mechanism units.
+- Optimized visualization projection and layout kernels: replaced O(D³) transitive reduction in `_inclusion_order` with bitmask-accelerated O(D²/w) reduction (~10× faster at 255 distinctions), replaced O(m²) per-atom `ScaledSum` loops in `_pair_sums_closed_form` with a bit-identical O(m) single-pass guard-bit prefix sum (~52× faster at m=600, O(1) after saturation), vectorized pairwise Jaccard distances in `_mice_distance`, and vectorized `Substrate.plot()` state-by-state TPM construction.
+- **Per-unit factor tables (`System.sia`, `find_mip`):** Precomputing each unit's $2^m$ cut factors lets vectorized table lookups score millions of partitions directly instead of rebuilding repertoires from scratch (6u SIA: `35.5 s → 128 ms` first call / `17–44 ms` warm; 7u: `5.15 min → 298 ms`).
+- **Exact $O(4^n)$ Dinkelbach–DP & lower-bound pruning (9–20 unit SIA):** Decomposing directed set partitions by the union $E$ of output-severed parts makes $\varphi_c$, $\varphi_e$, and $K$ additive over blocks, solving exact system MIPs (with ties, runner-up, and partition margin) via Dinkelbach's method and subset-partition DP in $O(4^n)$ worst-case time instead of super-exponential $B_n(3)$ while a certified per-unit lower bound prunes >90% of emitting subsets $E$ upfront and high-bit slice factoring bounds split memory across `uint32` masks (`10u: 0.45 s`, `12u / 3.78B cuts: 1.4 s`, `14u / 420B cuts: 4.3 s`, `16u / 54.3T cuts: 20 s`, `17u / 650T cuts: 100 s`, `18u / 8.05Q cuts: 4.5 min` at 732 MB RSS on a single core, with flat ~40 MB row-budgeted streaming as fallback up to 20 units).
+- **Separable Dinkelbach bounds, 2-block pruning, shared effect factors & `MacroSystem` kernels:** Fixing the source-side partition makes φ additive over target units; Dinkelbach fractional programming warm-starts over 3-column 2-block partitions before lazily building the full set-partition tensor, pruning losing purviews early via certified runner-up cutoffs and filtering `collect()` rows from converged Dinkelbach bounds (`(8, 8)` 2.54B-partition pairs in `207–269 ms`), while `find_mice` shares per-unit effect factors in direct arithmetic order (`_effect_purviews`) and single-pass cause likelihoods, defers `intact_factors` behind exact column-0 total-cut upper bounds $\varphi(\theta_{\text{total}})$ (pruning 49% of dense-system searches), caches binary normalizers, defers `JointPartition`/`beyond()`/`evaluate_partition` on losing purviews, scores `resolve_congruence` directly over per-atom densities, and extends all exact factor-table kernels to `MacroSystem` (cutting 8-unit ring CES `177 s → 20 s`, 9-unit ring CES to `71 s`, 7-unit ring `36 s → 6.8 s`, 7-unit dense `84 s → 14 s`, 6-unit Fig. 6D CES `16.5 min → 4.6 s` warm / `6.4 s` cold, and 6-unit coarse-grained `MacroSystem` SIA / CES to `63 ms / 2.5 s`).
+- **Factor-product and variable-elimination repertoires:** `forward_cause_repertoire` multiplies per-mechanism factors directly and `unconstrained_forward_effect_repertoire` eliminates mechanism units greedily one by one, replacing the 16-unit state-count ceiling with an array-size guard.
+- **Compact parent-only `FactoredTPM`:** Storing each unit's factor strictly over its parents in owned read-only buffers lifts NumPy's 64-dimension storage cap (100-unit build in `10.6 ms`) and speeds 63-unit row lookups `157×`.
+- **Boolean variable elimination for reachability & closed-form cost counting:** `validate.state_reachable` contracts boolean support indicators over sparse parent scopes (`26u: 14.8 s → 2.21 ms`, `6,680×`, avoiding underflow); `estimate_analysis` counts built-in partitions via closed-form sums over Stirling numbers (`10u: 67.9 s → 2.79 ms`, `24,400×`).
+- **Closed-form matching, richness & differentiation:** Replaced relation enumeration and $2^K$ inclusion–exclusion with distinction algebra, overlap-only corrections, and subset-count tables (`Perception.richness` `386×`, `analytical_differentiation` `2,130×` at $K=16$, plus exact analytical `exact_matching` in `314 ms` at 256 stimuli).
+- **Step-by-step macro contraction & hot-path trimming:** Contracting multi-step ($\tau > 1$) macro sequence distributions one step at a time cuts 10-unit runtime `277×` and peak RAM `58×` (with content-fingerprint macro φₛ memoization); cached `Provenance` environment lookups (`108×` per call, captured for winners only), bitmask `block_reducible` (`9.5×`), amortized cache eviction, and hashed campaign stride keys remove constant-factor overhead.
+- Avoid large intermediate tables when checking whether a factored TPM can
+  produce a state. PyPhi tries constant inputs first and searches partial
+  assignments when a Boolean elimination step would exceed 4,194,304 cells.
+  Cause marginalization also skips averaging over background inputs that
+  cannot affect any retained factor. Impossible observations still raise.
+- Eliminated redundant work and memory allocations across experimental workflow drivers:
+
+  - Reused `maximal_complex` SIA and excluded-candidate results in `phi_posterior` (both per-draw evaluation and reference-complex margin screening), cutting unscreened and screened SIA evaluations by up to ~50% with bit-identical results.
+  - Eliminated the 3× `(1 - p_on, p_on)` stack allocation in binary `SubstratePosterior.edge_probability`, and streamed sequential `phi_posterior` draws lazily in `O(1)` substrate memory.
+  - Replaced per-step NumPy allocations in factored `dynamics.simulate` with a direct flat-buffer `O(N + E)` stepper (~3× faster, bit-identical to `joint_tpm`), replaced the 4-D array in `dynamics.mean_dynamics` with an `O(timesteps * n_units)` streaming accumulator with deterministic `parallel=`/`progress=` support via `SeedSequence`, and memoized state coercion plus `.take()` table gathering in `analyze_trajectory` (~6.8× faster on 50k-step trajectories).
+  - Added ASV benchmark coverage for all workflow drivers in `benchmarks/benchmarks/workflows.py`.
 
 ### Fixes
 
@@ -1794,6 +2046,334 @@ return different numbers without an error.
   complete IIT 3.0 example, `pyphi_config_3.0.yml`.
 - The `node_labels` argument of `plot_ces` relabels distinction mechanisms as
   well as purviews.
+- `StateUnreachableError`, `StateUnreachableForwardsError`,
+  `StateUnreachableBackwardsError`, and `TransitionUnreachableError` keep
+  their class, state, and message when pickled or deep-copied. Raising
+  `TransitionUnreachableError` in a `ProcessPoolExecutor` worker no longer
+  breaks the pool. (#151)
+- Actual causation accounts and explanations show all tied minimal purviews as alternatives. Link and account pandas exports include an `extended_purview` column alongside the representative `purview`, with one row per link.
+- Actual causation queries now preserve one-shot inputs, accept the same singleton filters for links and accounts, and count each direction and mechanism once. Constructing an account with conflicting links for the same key raises `ValueError`. Loaded analyses retain positional state indices, including when state labels are integers. Null analyses retain unit labels, and system tables include `cause_indices` and `effect_indices`.
+- Tiny positive transition probabilities no longer imply an impossible observation or a zero information ratio. Built-in PMI and weighted PMI preserve the scale through scoring. Below the normal float range the analysis stores probabilities as `decimal.Decimal`, and direct scalar probability queries raise `FloatingPointError`. Transition construction checks each receiver independently and restricted purview searches enumerate only eligible units.
+- Actual causation system searches retain every minimum partition, including ties at zero. Inspect `partition_ties` for minimum cuts and `nexus_ties` for transitions with maximal strength. JSON and MessagePack retain each alternative's partition ties, both for the causal nexus and for links with multiple minimal purviews.
+- Causal links whose actual cause or effect is indeterminate are compared by all of their tied minimal purviews, not only the representative purview: `CausalLink` equality and hashing, `CausalLink.diff()` and `Account.diff()` now report a change in the tied purviews.
+- System analyses now record the effective IIT version, measures, partition
+  scheme and background conditioning. Saved results use their recorded
+  precision for system-level truth tests, explanations and congruence.
+
+  A one-direction search given both specified states now uses only the
+  requested direction. Previously a tie could trigger a two-sided comparison
+  and turn a positive result into zero.
+
+  When overlapping candidates tie on φₛ, the complex search compares Φ using
+  each supplied system's partition, background settings and completed SIA.
+  Reconstructing candidates from their unit indices could change the winner.
+  Later rounds reuse the Φ values already computed for surviving candidates.
+
+  `System.ces()` checks precomputed results for incompatible scientific settings
+  and rejects distinctions filtered for another specified state. To reuse the
+  same mechanisms across tied states, pass the unfiltered collection from
+  `system.distinctions()`. Its settings and any filtering state survive saving
+  and loading. The lower-level IIT 4.0 structure builder also checks that
+  supplied relations refer to the resolved distinctions.
+
+  `Analysis.config` exposes the settings for replay with
+  `pyphi.config.override(analysis.config)`. For IIT 4.0, `Analysis.diff()`
+  reports both `delta_phi` and `delta_big_phi`. Both `System.distinctions()`
+  and `System.all_distinctions()` accept `formalism=`.
+- Fixed three edge-case bugs in `pyphi.measures.distribution.approximate_specified_state`: fixed nodes with equal unpartitioned and partitioned marginals now record `Q[node, specified_state]` rather than `Q[node, informative_state[0]]`, tied informativeness on non-fixed nodes no longer raises `ValueError` or `IndexError`, and deterministic `0/0` marginals and large purviews no longer trigger warnings or underflow in intermediate products.
+- `pyphi.save` now replaces a checkpoint only after the new file is complete.
+  Concurrent experiment writers in `pyphi.provenance` publish distinct files on
+  filesystems supporting hard links. Experiment JSON data and metadata reject
+  NaN and infinities. Use NPZ or Parquet for nonfinite array or table values.
+  NPZ files exclude pickled objects on every supported NumPy version.
+- Keep the relative likelihoods of rare causes when marginalizing the
+  background or averaging over severed or noisy inputs. Even a correctly
+  rounded marginal can lose a possible state before normalization, changing
+  the specified cause and system integrated information.
+- A stricter event could acquire a positive probability when its superset
+  rounded to zero. For small binary probabilities PyPhi now keeps the
+  smaller normalized entry and takes its exact complement. Both the system
+  cause average and macro construction use that rule for observations
+  and transitions. A direct microscopic reading still returns the stored
+  entry, including when an unused exterior input repeats it. Macro units
+  normalize accepted rows by their sum. A posterior that exceeds the
+  integer budget raises
+  `IntractableCauseInversionError` and leaves reachability undecided.
+- Macro transition construction preserves both stored binary probabilities. A rare OFF outcome can remain reachable even when the ON probability rounds to one.
+- Keep the selected cause or effect and its margin consistent with the
+  individual partition search. Grouping three or more binary probabilities
+  differently could change a state tie or reverse two close purview scores.
+- Preserve exact IIT 4.0 counts for NumPy integer sizes and round exact ceilings upward when converting to float. Measured relation and structure bounds stay finite when the weighted sum fits even if the relation count overflows. The intrinsic-information bound now works at 4,096 bits and above within the finite binary64 input range.
+- Sharded distinctions now follow local congruence and tie handling. Campaigns
+  validate collection inputs, preserve partial map positions with
+  `pyphi.campaign.MISSING`, isolate Slurm array submissions and check staged
+  files on retries. Dask verifies task inputs and supports clusters starting
+  with zero workers. CLI exports support nested results from custom callables.
+
+  Campaign manifest version 2 records the new checksums. Finish existing
+  campaigns using the PyPhi revision that created them, or prepare a fresh
+  directory with this release.
+- Substrate isomorphism and canonical forms recognize unit relabelings that move connectivity or alphabet sizes. For a system with tied specified states and zero φₛ, the selected state and reported structure Φ can change to stay invariant across relabelings.
+- Cancel common likelihood scales before comparing mechanism partitions.
+  For rare causes, taking logarithms of the intact and cut probabilities
+  separately could change the partition selected by `UPPER_BOUND`.
+- Tighten the cause partition upper bound by allowing all purview
+  inputs to stay together while a subset of mechanism units loses
+  its inputs. This includes the case of a single purview unit.
+- Compact cause repertoires now follow the active background convention
+  when switching conventions on a partitioned system and when passing
+  `external_indices=()` for a proper subset. Previously, switching could
+  reuse the old factors, and the empty override could make the calculation
+  use uniform averaging instead of causal marginalization.
+- Average compact transition tables one input at a time. This keeps mechanism ties and zero scores consistent when a substrate is too large for one NumPy axis per unit.
+- Resolve more ties among congruent distinction readings exactly. Above 4,096
+  distinct combinations, a least-member upper bound and bounded branch-and-bound
+  search can recover a larger structure Φ and record
+  `ces.distinctions.resolution_method == "exact"`. If the search cannot certify
+  the deterministic choice, PyPhi still warns and uses greedy selection.
+- `pyphi.estimate_analysis` and the MCP `estimate_cost` tool now include the IIT 4.0 specified-state search for `compute="distinctions"`. Pass `congruent=False` to estimate unfiltered distinctions. The MCP workload check uses the same choice.
+- Dense cause and effect repertoires now raise `ValueError` above 2²⁴
+  entries, including expanded and partitioned distributions. This prevents
+  large allocations on sparse substrates. To evaluate a single forward
+  probability without building the full distribution, use
+  `System.forward_probability`.
+- `pyphi.formalism.all_distinctions` now rejects unsupported filters and misspelled
+  keywords. Use `scope=` to restrict mechanisms and purviews. Previously a call with an
+  unrecognized filter could return results for the full system.
+- Replace full-union effect repertoire marginalization in `find_mice` with
+  shared per-unit conditional factors and identity-padded or axis-aligned
+  unconstrained elimination (`pyphi.formalism.iit4._effect_purviews`) matching
+  direct per-purview evaluation bit for bit at the same configured precision,
+  preventing last-bit rounding differences from adding or dropping purview or
+  state ties and changing $\Phi$ on boundary candidates.
+- `NotAComplex` and `BoundViolationError` keep their class, message, and
+  attributes when pickled, copied, or raised across a `ProcessPoolExecutor`
+  worker boundary.
+- Replaced global-locked `OrderedDict` reads in `ByteBoundedStore` with lock-free CLOCK eviction and lock-free read fast paths in `@cache()` and `ContentCache`, fixed `entry_weight` to account for `numpy.ndarray` objects nested inside containers and dataclasses, unlatched the memory governor budget when stores are cleared, scoped `ContentCache` invalidation per fingerprint so collecting an unrelated carrier does not drop in-flight entries, honored `cache_repertoires=False` on reads, registered large IIT 4.0 kernel partition tables with `pyphi.cache`, reported `nbytes` on `DiskCache`, and required `__pyphi_cache_id__` on custom measures/normalizations/relations for disk-cache keys.
+- Fix false reachability errors for rare but possible events. PyPhi now checks
+  for a common predecessor without multiplying tiny probabilities. Bayesian
+  marginalization tracks exponents on underflow and delays normalization through
+  the weighted sum. Binary background averages near
+  the subnormal range can use integer arithmetic on compact or streamed
+  factors. The 4,096-entry limit applies to each integer table. An unresolved
+  posterior raises `IntractableCauseInversionError`.
+- Rescale extreme finite weights before sampling a transition row to prevent overflow and loss of precision near zero. Reuse prepared rows in state-by-state simulations.
+- Factored system analysis now preserves ties between histories with tiny
+  likelihoods, withholds a uniqueness certificate when no history is possible,
+  and includes a certified unique cause or effect in its own `ties` family.
+- Compute the reported likelihood of a factored cause from its original
+  per-unit probabilities. Reconstructing it from the posterior could report
+  a probability slightly above one, even for a certain outcome.
+- A sparse IIT 4.0 `UPPER_BOUND` search could wrongly certify a unique
+  effect state or overstate its margin when three scores were close.
+  PyPhi now retains the strongest competitor when the winner changes.
+- Keep upper-bound system analyses sparse when a specified state is supplied.
+  If a cause posterior exceeds the elimination limit, raise an error before
+  attempting a dense fallback. A forward cause repertoire with one selected
+  entry now observes the same size limit as the full repertoire. Supplied
+  state ties that still require a full structure or a canonicalized joint
+  TPM above that limit raise a size error.
+- Fixed floating-point probability-sum drift in macro TPM construction and cause/effect background marginalization on large substrates (14+ units), eliminated the unnecessary `2^n × 2^n` transition matrix at `micro_grain=1` and dense state-weight contraction, and updated `InvalidTPM` non-unit-sum messages so sums close to 1 report the exact value and offset instead of `"sum to 1, not 1"`.
+- Use the supplied mechanism state in forward cause repertoires, including
+  when units are given out of order. Forward repertoires in both directions
+  now interpret Boolean state values as 0 and 1. Passing an unknown keyword
+  to the forward cause dispatcher raises `TypeError`.
+- Macro transition probabilities now keep a power-of-two scale through
+  one-step grouping, input averaging and temporal background discounting.
+  This can preserve a representable transition even when individual terms
+  would round to zero. Small one-step tables also recompute subnormal
+  entries from the individual binary64 factors to avoid rounding a
+  constituent product twice. Building a dense temporal transition now takes work
+  proportional to the number of entries.
+- Fixed collection of campaigns with unit labels in their mechanism or purview scopes. Saved scopes now accept both unit labels and indices in JSON and MessagePack. Existing campaigns with labeled scopes can be collected without rerunning the workers.
+- Recursive macro search skips incompatible background assignments. Explicitly constructed hierarchies reject overlapping background assignments among siblings.
+- One-step macro units on large binary substrates now keep the joint
+  posterior on their own background inputs. This avoids expanding unused
+  inputs until after rounding. Adding unrelated macro units no longer
+  disables the check for small positive probabilities in cases where
+  `MacroSystem.from_micro` could reject a reachable state. Wider one-step
+  products can be recomputed in blocks from the stored probabilities.
+  The posterior calculation still has a limit on intermediate table sizes.
+- Overlapping background inputs could make a one-step macro transition
+  appear impossible after rounding. PyPhi now retries the calculation in
+  smaller groups and restores their relative weights before summing. If
+  the integer calculation still exceeds its budget, PyPhi raises
+  `IntractableCauseInversionError` and leaves reachability undecided.
+- `pyphi.macro.is_intrinsic_unit` now checks every supplied macro
+  constituent. A parent can win its own comparison yet contain an
+  ineligible unit. Its verdict then reports `INVALID_CONSTITUENT` with
+  the child and its verdict in `failed_constituent`. Both this check and
+  `competing_systems` reject malformed background apportionments before
+  evaluating a candidate. When excluding the candidate itself, both
+  recognize consistent changes of binary labels and constituent order.
+  Discovery already uses admitted constituents.
+- Intermediate rounding could make a rare macro state appear reachable
+  or hide a reachable one, even when all microscopic transition probabilities
+  were normal numbers. PyPhi now rechecks small probabilities across
+  successive updates, ignores irrelevant output bits and includes the
+  first normal exponent in its check. If the temporal calculation exceeds
+  the integer budget, PyPhi raises `IntractableMacroTransitionError` and
+  leaves reachability undecided.
+- The Marshall et al. (2023) Figure 1 examples use the published truth table. The specified states and system integrated information change accordingly.
+- The MCP `analyze` tool now limits partition enumeration when the exact
+  dynamic program falls back to a sweep. The limit covers all tied specified
+  states in the call. Check the partition count before using `confirm_large=true`
+  to allow the full fallback.
+- Keep mechanism partition ties, stopping points and margins consistent
+  with a direct sweep when scores are close to the configured tolerance.
+  This can change the selected partition and its φ, including for rare
+  causes whose likelihoods differ by very small amounts.
+- Preserve the selected cause and partition margin in exact IIT 4.0
+  searches when averaging over large input alphabets. A change in
+  summation order could reverse close scores or report a zero margin.
+- Fixed `substrate_generator.random_substrate(..., cm=...)` to sample sparse per-unit tables strictly over each unit's declared parents rather than failing connectivity validation or allocating `2**n` states; added domain and input-count validation across `ising`, `unit_functions`, `mechanisms`, and `weights`.
+- Fixed `connectivity.block_cm` on 1-row, 1-column, and zero-column matrices to agree with `block_reducible`; vectorized `_connected` bitmask packing and registered `connectivity.row_masks` and `automorphism.canonical` in `pyphi.cache`.
+- Decoupled pure topology helpers in `pyphi.graph` (`is_strongly_connected`, `strongly_connected_components`, `is_dag`, `in_degree`, `out_degree`) from optional `networkx`, eliminated throwaway `Substrate` construction in `substrate_from_networkx`, and accepted `os.PathLike` paths in `to_graphml`.
+- Fixed `timescale.run_tpm` to reject negative, boolean, and non-integer `time_scale` values with `ValueError`, short-circuit 0- and 1-step runs, and evaluate conditional independence at `config.numerics.precision`.
+- Fixed `EdgeCut.normalization_factor()` returning `inf` with a divide-by-zero warning on an all-zero cut matrix; it now returns `1.0`, matching the k-ary `alphabet_sizes` branch and `state_specification.normalization_factor`.
+- Fixed `JointBipartition` and `JointTripartition` re-declaring parent `__slots__` (which duplicated slot descriptors on every subclass instance), `MICE.set_purview_ties()` passing unmaterialized iterators to tied peers, `_PartitionBase.cuts_connections()` failing on empty index sets, `cmp.numpy_aware_eq()` treating `bytes`/`bytearray` as integer sequences, `display.numbers.format_column()` exhausting single-use iterators, and `StateSpecification.to_pandas()` omitting attached node labels.
+- Validated bijection coverage and injectivity in `relabel_sia()` (matching `relabel_ces()`) and switched `Distinctions.sum_phi()` and `Account._sum_alpha` to compensated summation (`math.fsum`).
+- Improved floating-point accuracy of near-unity `log2(p / q)` calculations in
+  `pyphi.measures.distribution` (`_scalar_log2_ratio` and
+  `pointwise_mutual_information_vector`) and across IIT 4.0 and actual-causation
+  kernels by using Sterbenz-exact `log1p((p - q) / q) / ln(2)` for ratios in
+  `(0.5, 2.0)`. This eliminates catastrophic cancellation near `p ≈ q` (where
+  `log2(p / q)` could lose hundreds to thousands of ULPs or collapse to zero).
+- Rejected duplicate `unit_indices` in `validate.unit_labels` and unsized iterables in `validate.state_length`.
+- Macro units now use the full history and generate complete truth tables
+  when NumPy integers specify grains, dimensions, states or mapping entries.
+  Fixed-width arithmetic could shorten the window, select the wrong entry
+  or silently omit every candidate in an exhaustive mapping search.
+- Save and reload cause-only or effect-only IIT 4.0 analyses in JSON and MessagePack. The missing direction remains `None` on the restored system state.
+- `pyphi.formalism.phi` and `phi_max` now reuse iterator inputs for both the
+  cause and effect calculations. Previously the first calculation could exhaust
+  the mechanism, purview or explicit partitions and silently return zero. A
+  mechanism and purview can also share an iterator in a mechanism MIP search.
+- When `System.partitioned_repertoire` receives a `mechanism_state` for a
+  composite measure or an effect distribution, each part now uses just its own
+  entries. Supply one position per unit in `partition.mechanism` order.
+  Negative, out-of-range, and wrong-length overrides now raise `ValueError`.
+- Near the smallest normal probability, IIT 4.0 mechanism searches now check
+  cuts in part order before discarding them. This preserves both early stops and
+  the error for positive probabilities that underflow, even when the full cut
+  and intact mechanism both have normal probabilities.
+- Products of partition probabilities now return zero for impossible events even
+  when NumPy raises on underflow and the zero follows a tiny partial product.
+  PyPhi still raises `FloatingPointError` for a product of positive probabilities
+  below the smallest normal float.
+- Partition registries now reject custom schemes that cannot accept the labels passed during analysis. Mechanism schemes receive labels as a third positional argument and system schemes receive a `node_labels` keyword.
+- Preserve factored state certification across save and load. IIT 4.0 system results now expose the normalized score before the intrinsic-information cap as `partition_score`. The upper-bound guarantee applies to the minimum of this score for the reported specified state.
+- Fixed `LocalProcessScheduler` prematurely gating generator inputs before checking `sequential_threshold`, wired `System.all_distinctions` through `parallel=`, and sped up greedy congruence tie resolution incrementally.
+- Fixed `Transition` repertoire/probability/ratio methods crashing on unit labels and `Transition.state_probability` silently indexing state 0 on unit labels; added missing `MaximallyIrreducibleCauseOrEffect.__bool__` (and `signed_phi`/`signed_normalized_phi` forwarding), `JointTPM.node_labels`, `PhiFold.plot()`, `pyphi.save()` error forwarding for structure views, and `node_labels=` on `substrate_generator.create_substrate` (retaining `labels=` as an alias).
+- Fixed Windows path formatting and UTF-8 file handling in config/MCP tests, Python 3.14t free-threaded `ContextVar` thread-inheritance isolation in `config.override()` tests, and optional `mcp` / `pytest` compatibility on the lowest-direct CI lane.
+- State overrides and restricted states in system queries now use zero-based
+  positions in each unit's alphabet. An invalid position raises an error even
+  when that input has no effect. Booleans denote 0 and 1, including when
+  replaying a specified state. Stateful information distances follow the given
+  purview order. System construction still accepts alphabet labels.
+
+  IIT 3.0 partition scores now display and serialize when a distance takes
+  a state index. The index selects the distance entry. Only a supplied
+  `StateSpecification` is saved as the result's specified state.
+- Starting from the stored cause factors, preserve the specified cause and its intrinsic information when averaging
+  over inputs or multiplying likelihoods would erase a possible state.
+  System cuts retain the likelihood ratio even if both probabilities
+  underflow. A mechanism partition that needs a positive likelihood below
+  the smallest normal float now reports `FloatingPointError` consistently.
+- Macro cause weights retain relative probabilities when different background
+  states have extremely unlikely transitions. A reachable state can otherwise
+  appear impossible or a valid cause can disappear when units are reordered.
+- Merge congruent reading choices with exactly equal contributions to all relation sums before applying the greedy cutoff. This restores exact joint resolution in symmetric systems whose distinct choices fit the existing search budget.
+- Record how tied readings were selected and preserve that information when saving a structure. Read `ces.big_phi_is_lower_bound` to check whether a scoped result certifies a lower bound for the same specified state. Structure cards flag greedy resolution.
+- Fixed `CauseEffectStructure.relabel()` on disconnected systems and subsystems whose repertoires retain background axes. Relabeling preserves the target labels on state specifications and the absent direction of a cause-only or effect-only analysis.
+- `sum_phi_by_distinction()` preserves repeated query positions for concrete
+  relations. Apportioned sums and fold contributions keep very small
+  densities that would otherwise round to zero before scaling.
+- Registered `combinatorics.stirling_second_row`, `combinatorics.joint_partition_count`, and `partition._part_directions` in `pyphi.cache` and added nonnegative-input guards to combinatorial count helpers and `AnalyticalRelations.sample`/`sum_phi_moment`.
+- Fixed empty `Relation`/`RelationFace` property guards, `NullRelations._share_totals`, and `partition.complete_joint_partition` on empty or list-returning schemes.
+- Fixed `resolve_ties.CascadeLevel`/`ResolutionContext` to reject invalid ops and unknown postulates eagerly (instead of silently falling through to `min`), handled empty survivor sets after `filter` levels in `cascade`, and fixed `resolve_ties.purviews` to read `config.formalism.iit.purview_tie_resolution` at call time rather than lazily during iteration.
+- Keep tied purviews in exact IIT 4.0 searches that stop at the first
+  reducible partition. A later cut could incorrectly discard a purview
+  and change the selected cause or effect.
+- Fixed a crash during concurrent first reads, macro history replay with
+  reordered labels, and loading under a different IIT preset.
+  Saved analyses now share one system analysis, preserve ordered
+  ties and nonfinite scientific values, and store shared repertoires and
+  distinctions once. Estimator provenance is protected from edits through copies.
+  Sweep and campaign exports preserve missing results alongside scalar values.
+  The reader warns when an older JSON file cannot distinguish NaN from `None`.
+  New files require a reader supporting format version 3. Versions 1 and 2
+  remain readable. Missing provenance and normalized repertoire values without
+  a recorded rule stay unknown. Recompute older results if you need alternatives
+  the original writer omitted.
+- Passing an iterator of directions or purviews now gives the same result
+  as passing a tuple. Previously, state specification could exhaust the
+  directions before partition search, and later mechanisms or directions
+  could receive empty or unrestricted purview searches.
+- Partition runner-up ties now use the minimum eligible score at the
+  configured precision. A chain of near-tied values or a coarser precision
+  could previously give different runners-up and reported gaps depending on
+  the search route or enumeration order. The winning partition and φ are
+  selected as before.
+- Evaluate a single forward probability from its per-unit factors without
+  building the full distribution. Both `System.forward_effect_probability`
+  and `System.forward_probability` honor a supplied `mechanism_state` on
+  effect queries, including inputs given in a different order.
+- Retain the effective scope on collected structures. Separate evaluated mechanisms from resolved distinctions and measured relation sums from lower bounds. The report's upper bounds describe the collected profile. The field `sum_phi_r_lower` may now be `None`, including on legacy reports.
+- Count each explicit mechanism and purview once, including reordered sets and references by both label and index. Planning and analysis now check the named sets directly without enumerating unrelated subsets.
+- `System.ces(distinctions=...)` keeps the scope of precomputed distinctions
+  visible, including after a save and reload. This input alone cannot certify
+  a lower bound for the receiving system. Slicing and filtering retain the
+  purview limits and record the selected mechanisms.
+- Fix cause-side tie handling and rival lower bounds in
+  `pyphi.formalism.iit4._separable_mip`: replace `np.argsort`-based detour
+  selection with explicit exclusion of the shared slot so tied reduced costs with
+  different cut weights cannot repeat the forbidden all-same-block cause
+  assignment and prune the true winning purview, mask non-empty cause blocks when
+  `n_targets == 1`, and compute `_next_step_hint` rival bounds over all remaining
+  receiver/block detours.
+- Mechanism and purview searches now read a shared iterator only once, even
+  when it appears in separate candidate lists. Reusing the same iterator
+  could silently turn a mechanism or purview into the empty set and return
+  zero integration.
+- Preserve both the mechanism and purview when the same iterator supplies
+  their units. Restricted intrinsic specifications now read Boolean values
+  and sequences as individual states in the given unit order.
+- Starting from the stored directional factor likelihoods, preserve cause
+  selectivity and per-unit log-probability cut ratios in the sparse
+  `mip_search="UPPER_BOUND"` evaluator (`pyphi.formalism.iit4._upper_bound_mip`)
+  when positive joint likelihoods or cut averages would underflow float64,
+  sharing the same per-unit log ratios across the heuristic sparse search and
+  reported scores.
+- `ces.induce()` and `ces.fold()` count each selected distinction once, even
+  when it is named by both label and index. Folding an analytical fold keeps
+  all relations incident to its selected distinctions.
+- Preserve positional states in dynamics, sweeps and campaigns, including when replaying saved trajectories and sweep tables. Pass these states directly to `analyze_trajectory` or `sweep` even when integer labels differ from their positions.
+- The Bound III construction profile preserves small positive losses near probability one and favors the largest raw loss on equal normalized scores. Its description clarifies the limits of the profile.
+- Keep positional states consistent in actual-causation analyses, partitioned transitions and serialized results when integer state labels differ from their positions.
+- Fix cause-side tie handling in `mip_search="UPPER_BOUND"` mechanism MIP search
+  (`pyphi.formalism.iit4._upper_bound_mip`) by sharing
+  `pyphi.formalism.iit4._separable_mip.optimal_slots` across `_optimal_slots_at_ratio`
+  and `_two_block_mechanism_phase`. Prevents tied reduced costs with unequal cut
+  weights from repeating a forbidden all-same-block cause assignment, which
+  previously could return an illegal cause partition (`n=5`) or understate the
+  true minimum below `EXACT` (`n=9`) under both IIT 4.0 presets.
+- Fixed per-axis `marginalize_out` rounding drift, `PMI`/`GID` extreme-ratio overflow, `FactoredTPM` sub-tolerance boundary roundoff, `APMI` `+inf` fill, `_tied_with_extremum` int/float comparisons, canonical congruence-tie resolution, `automorphism.StructureSignature` tolerance comparisons, and `bounds.py` `n=1` / `TotalCut` / overflow edge cases.
+- Replaced differenced relation fold and per-distinction sums with subtraction-free non-negative formulas, fixed `sample()` integer arithmetic, `phi_mean_std()` scaling, tolerance-clustered `phi_histogram()`, and concrete fold `maximal_relations()`.
+- Fixed macro `_derive_units` loop order for `max_depth >= 2`, unified NumPy/trailing-window micro-history validation, aligned eager and gated exclusion cascades in `pyphi.condensation` to Algorithm A1 post-coverage tiers, fixed `timescale.run_cm` int64 overflow via boolean repeated squaring, fixed actual causation `allow_neg=True` (signed α minimization, preventive link retention, zero-probability limits) and bidirectional `account(t, mechanisms=..., purviews=...)`.
+- Fixed `triggering_coefficient` numerical stability near $q=1$, deterministic triggered-state tie-breaking, `estimate` margin-gated complex identity and IIT 3.0 `screen_margin`, `Substrate.from_networkx` weighted-graph adjacency, `dynamics` row normalization and `clamp` handling, `landscape` `switch_distances` / `weight_axis` / `perturb` / `optimize` edge cases, and `substrate_generator` per-submechanism weight binding, `expit` overflow, zero-sum normalization, and `compensatory_pareto`.
+- Made `config.override()` thread-safe via `contextvars.ContextVar` and propagated caller contexts into `LocalThreadScheduler` workers via `copy_context().run`.
+- Made `get_num_processes()` respect `PYPHI_PARALLEL_WORKERS`, Slurm, HTCondor, cgroup v1/v2 quotas, and CPU affinity; pinned BLAS threads to 1 in loky and HTCondor workers; and disabled nested worker pools at all parallel backends (`local`, `thread`, `dask`).
+- Hardened distributed campaigns (`pyphi.campaign`): apply task `config_overrides`, verify manifest config/task/substrate digests on `collect()`, preserve exact cross-shard `partition_margin` and full `partition_ties`, preserve completed retries and edited memory requests, enforce `min(cgroup, request)` memory ceiling, and record unreachable `System` construction errors cleanly as task outcomes.
+- Fixed `DiskCache` scheme identity and harmless-kwarg cache hits (`progress=False`), unified thread-safe memory-ceiling eviction, and ensured `estimate_analysis` validates `Substrate` input cleanly.
+- Fixed eager registry validation for all string-valued configuration options, empty/comment-only `pyphi_config.yml` handling (and skipped startup registry imports when a local YAML file changes no defaults, speeding cold `import pyphi` ~5×), custom registered `distinction_phi_normalization` names, HTML subscript rendering on underscored labels, `ces.relabel()` & `relabel_sia` runner-up partition relabeling, `ces.components` under `ANALYTICAL`, `ces_distance` on structures, `Displayable` dataclass `__repr__` preservation, and strict validation of malformed serialized inputs.
+- Fixed `plot_ces` `matrix` and `scatter` views to use exact closed-form relation pair sums independent of `max_relations`.
+- Fixed `highlight_phi_fold`, k-ary `plot_dynamics`, `plot_tpm` (`Substrate`/`FactoredTPM`/k-ary/size guard), `plot_repertoires` (cause y-axis label, `Analysis` support, IIT 3.0 error), and `plot_ces` argument validation.
+- Hardened the MCP server: restricted `inspect` attribute traversal, capped `repr` size, guarded `plot(kind="tpm")` above 4,096 states, shared a single `plotly.min.js` per process with `atexit` temp-folder cleanup, serialized saturated `sum_phi_relations`/`big_phi` with `log2_sum_phi_relations`, and made `pyphi-mcp install`/`uninstall` atomic and safe against user-text loss or unbalanced markers.
+- Fixed `marshall_2023_fig3_substrate` default documentation and variant validation.
+- Averaging a large input alphabet could reverse the selected cause.
+  PyPhi now pairs terms in the same order whether it computes one output
+  probability or the full distribution.
 
 ### Documentation
 
@@ -1953,6 +2533,16 @@ return different numbers without an error.
   questions about the theory alongside the PyPhi MCP server for computation.
 - The documentation serves its fonts from the site itself and preloads the
   faces used above the fold; "Open in Colab" links open in a new tab.
+- The campaign guide explains why `ordering="bottleneck_first"` can increase
+  the work on sparse substrates. The IIT 4.0 runner evaluates a reordered
+  stride in full so the merge can apply the early stop in the original order.
+- Revised the 2.0 documentation: redesigned `whats-new-in-2.0.md` around progressive disclosure and a native two-panel performance figure, updated the computational-complexity page with measured scaling of the exact partition searches, corrected the landscape, visualization, configuration, migration, and MCP-server pages, added IIT 4.0 citations to `CITATION.cff`, and completed `Parameters` sections and types across previously incomplete docstrings.
+- The tie-breaking guide now shows how stopping a partition search early can
+  change IIT 4.0 results near zero. It explains how to compare settings and
+  why a full search can still report different signed values when units are
+  reordered.
+- Added a reproducible release benchmark harness (`scripts/benchmark_2_0_release.py`) and figure builder (`scripts/build_release_figures.py`) generating the measured metrics dataset (`docs/_static/pyphi-2.0-metrics.json`), native performance plot (`docs/_static/whats-new-performance.{svg,png}`), and refreshed OpenGraph / GitHub social preview card (`docs/_static/pyphi-social-card.png`).
+- Clarify when scoped Φ bounds a full structure and how congruence affects workload estimates. The scaling benchmark counts analytical relations without enumerating them.
 
 ### Refactor
 

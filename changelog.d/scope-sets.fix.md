@@ -1,1 +1,0 @@
-Count each explicit mechanism and purview once, including reordered sets and references by both label and index. Planning and analysis now check the named sets directly without enumerating unrelated subsets.

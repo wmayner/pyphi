@@ -1,1 +1,0 @@
-Preserve positional states in dynamics, sweeps and campaigns, including when replaying saved trajectories and sweep tables. Pass these states directly to `analyze_trajectory` or `sweep` even when integer labels differ from their positions.

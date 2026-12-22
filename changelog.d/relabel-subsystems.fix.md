@@ -1,1 +1,0 @@
-Fixed `CauseEffectStructure.relabel()` on disconnected systems and subsystems whose repertoires retain background axes. Relabeling preserves the target labels on state specifications and the absent direction of a cause-only or effect-only analysis.

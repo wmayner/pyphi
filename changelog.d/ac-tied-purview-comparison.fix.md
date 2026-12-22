@@ -1,1 +1,0 @@
-Causal links whose actual cause or effect is indeterminate are compared by all of their tied minimal purviews, not only the representative purview: `CausalLink` equality and hashing, `CausalLink.diff()` and `Account.diff()` now report a change in the tied purviews.

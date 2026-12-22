@@ -1,1 +1,0 @@
-`pyphi.estimate_analysis` and the MCP `estimate_cost` tool now include the IIT 4.0 specified-state search for `compute="distinctions"`. Pass `congruent=False` to estimate unfiltered distinctions. The MCP workload check uses the same choice.

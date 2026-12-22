@@ -1,1 +1,0 @@
-Fixed collection of campaigns with unit labels in their mechanism or purview scopes. Saved scopes now accept both unit labels and indices in JSON and MessagePack. Existing campaigns with labeled scopes can be collected without rerunning the workers.

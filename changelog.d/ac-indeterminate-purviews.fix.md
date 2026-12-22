@@ -1,1 +1,0 @@
-Actual causation accounts and explanations show all tied minimal purviews as alternatives. Link and account pandas exports include an `extended_purview` column alongside the representative `purview`, with one row per link.

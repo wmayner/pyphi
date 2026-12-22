@@ -1,1 +1,0 @@
-Compute the exact system partition margin without constructing every near-tied cut. After selecting the minimum partition and its runner-up, the search stops checking the margin as soon as an evaluated competitor establishes a zero gap.

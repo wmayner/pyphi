@@ -1,1 +1,0 @@
-Merge congruent reading choices with exactly equal contributions to all relation sums before applying the greedy cutoff. This restores exact joint resolution in symmetric systems whose distinct choices fit the existing search budget.

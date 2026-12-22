@@ -1,1 +1,0 @@
-Substrate isomorphism and canonical forms recognize unit relabelings that move connectivity or alphabet sizes. For a system with tied specified states and zero φₛ, the selected state and reported structure Φ can change to stay invariant across relabelings.

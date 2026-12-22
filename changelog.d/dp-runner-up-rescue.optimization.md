@@ -1,1 +1,0 @@
-Keep crowded near-tied exact system-MIP searches in the emitter DP solver (`pyphi.formalism.iit4._system_dp`) by bracketing the runner-up via feasible single-spared-edge cuts, streaming cause-path backtracking, packing candidate rows, and growing the local collection budget up to a hard cap instead of falling back to exhaustive streaming.

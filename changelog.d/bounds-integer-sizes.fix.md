@@ -1,1 +1,0 @@
-Preserve exact IIT 4.0 counts for NumPy integer sizes and round exact ceilings upward when converting to float. Measured relation and structure bounds stay finite when the weighted sum fits even if the relation count overflows. The intrinsic-information bound now works at 4,096 bits and above within the finite binary64 input range.

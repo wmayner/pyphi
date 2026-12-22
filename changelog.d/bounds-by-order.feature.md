@@ -1,1 +1,0 @@
-Add `bound="BY_ORDER"` to the IIT 4.0 distinction, relation and structure bounds. It uses the common effect transition probabilities to give tighter certified ceilings under exact normalized mechanism partitioning. The bounds report includes these entries when the configuration supports them.

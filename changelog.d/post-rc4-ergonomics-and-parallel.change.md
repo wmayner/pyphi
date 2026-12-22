@@ -1,4 +1,0 @@
-- Made `pyphi.config.parallel = True` work uniformly as a master switch by defaulting the five recommended parallel levels (`complex`, `distinction`, `partition`, `purview`, `macro_system`) to `{"parallel": True}` (while keeping `parallel=False` off by default).
-- Unified `parallel=` and `on_unreachable=` across `sweep`, `analyze_trajectory`, `landscape_section`, `optimize`, and `phi_posterior` (renaming `analyze_trajectory(..., unreachable=)` and `phi_posterior(..., on_unreachable="record")` to `on_unreachable="skip"`).
-- Removed `ConfigSnapshot.as_kwargs()` and `FormalismConfig.as_kwargs()` (which dropped colliding fields like `version`); pass `config.override(snapshot)` directly or use `snapshot.as_overrides()`.
-- Added `TrajectoryAnalysis` JSON/msgpack/parquet serialization and display cards, plus `config.infrastructure.repr_max_table_rows` (default `50`) to cap large distinction/result tables in display cards.

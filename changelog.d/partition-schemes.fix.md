@@ -1,1 +1,0 @@
-Partition registries now reject custom schemes that cannot accept the labels passed during analysis. Mechanism schemes receive labels as a third positional argument and system schemes receive a `node_labels` keyword.

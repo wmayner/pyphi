@@ -1,1 +1,0 @@
-Vectorized TPM conversions in ``pyphi.convert`` (``be2le_state_by_state``, ``state_by_state2state_by_node``, and ``state_by_node2state_by_state`` — ~100–430× faster at 8 units), cached ``utils.np_hashable.__hash__``, simplified ``numerics.positive_mask`` (~12× faster), and eliminated per-call registry scans in ``pyphi.measures.ces.emd_ground_distance``.
