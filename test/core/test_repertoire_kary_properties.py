@@ -13,6 +13,7 @@ from pyphi import config
 from pyphi.distribution import repertoire_shape
 from pyphi.system import System
 from pyphi.utils import state_of
+from test.hypothesis_utils import example_budget
 from test.reference.repertoire import ref_cause
 from test.reference.repertoire import ref_effect
 
@@ -37,7 +38,7 @@ def _random_substrate(seed, alphabets, dense):
     return marginals, cm, state_space
 
 
-@settings(max_examples=50, deadline=None)
+@settings(max_examples=example_budget(50), deadline=None)
 @given(
     seed=st.integers(0, 2**31 - 1),
     alphabets=st.lists(st.integers(2, 4), min_size=2, max_size=3),

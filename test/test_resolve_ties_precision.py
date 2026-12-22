@@ -13,6 +13,7 @@ from hypothesis import settings
 from hypothesis import strategies as st
 
 from pyphi import resolve_ties
+from test.hypothesis_utils import example_budget
 
 
 @dataclass(frozen=True)
@@ -103,7 +104,7 @@ class TestCascadeClustering:
         assert resolve_ties._apply_level([a, b], level) == (a,)
 
 
-@settings(max_examples=200, deadline=None)
+@settings(max_examples=example_budget(200), deadline=None)
 @given(
     base=st.floats(min_value=0.01, max_value=10.0, allow_nan=False),
     n_twins=st.integers(min_value=2, max_value=5),

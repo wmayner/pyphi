@@ -7,9 +7,10 @@ from hypothesis.extra import numpy as hnp
 
 from pyphi.serialize.arrays import array_to_bytes
 from pyphi.serialize.arrays import bytes_to_array
+from test.hypothesis_utils import example_budget
 
 
-@settings(max_examples=100, suppress_health_check=[HealthCheck.too_slow])
+@settings(max_examples=example_budget(100), suppress_health_check=[HealthCheck.too_slow])
 @given(
     hnp.arrays(
         dtype=st.sampled_from([np.float64, np.float32, np.int64, np.bool_]),

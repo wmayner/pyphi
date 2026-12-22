@@ -11,6 +11,7 @@ from hypothesis import strategies as st
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.core.tpm.marginalization import CauseMarginals
 from pyphi.core.tpm.marginalization import _cause_marginal_factored
+from test.hypothesis_utils import example_budget
 
 
 def _random_kary_factor(n_units: int, alphabet: int, seed: int) -> np.ndarray:
@@ -45,7 +46,7 @@ def test_cause_marginal_factored_per_factor_sums_to_one() -> None:
 
 
 @given(seed=st.integers(min_value=0, max_value=10_000))
-@settings(max_examples=25, deadline=None)
+@settings(max_examples=example_budget(25), deadline=None)
 def test_cause_marginal_factored_binary_gives_valid_distribution(seed: int) -> None:
     """On binary inputs each output factor is a valid probability distribution."""
     factors = [_random_binary_factor(3, seed=seed + i) for i in range(3)]

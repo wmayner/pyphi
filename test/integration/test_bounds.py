@@ -37,6 +37,7 @@ from pyphi.relations import AnalyticalRelations
 from pyphi.substrate import Substrate
 from pyphi.system import System
 from pyphi.utils import all_states
+from test.hypothesis_utils import example_budget
 from test.hypothesis_utils import small_system
 
 
@@ -644,7 +645,7 @@ DOMAIN_CONFIGS = {
 }
 
 PROPERTY_SETTINGS = settings(
-    max_examples=10,
+    max_examples=example_budget(10),
     deadline=None,
     suppress_health_check=[
         HealthCheck.too_slow,
@@ -905,7 +906,7 @@ class TestMeasuredBoundProperty:
     """Soundness of the measured certificate on random small systems."""
 
     @settings(
-        max_examples=25,
+        max_examples=example_budget(25),
         deadline=None,
         suppress_health_check=[
             HealthCheck.too_slow,
