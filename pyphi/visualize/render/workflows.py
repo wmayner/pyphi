@@ -350,7 +350,7 @@ def plot_optimization(
 
     Parameters
     ----------
-    result : OptimizationResult
+    result : pyphi.optimization.OptimizationResult
         Result from :func:`pyphi.optimize`.
     show_population : bool, optional
         Overlay every individual evaluation as a translucent scatter marker.
@@ -865,7 +865,7 @@ def plot_sweep(
 
     Parameters
     ----------
-    result : SweepResult
+    result : pyphi.sweeps.SweepResult
         Result from :func:`pyphi.sweep` or a collected sweep campaign.
     y : str, optional
         Numeric quantity column to plot. Defaults to the first present among
@@ -1041,7 +1041,7 @@ def plot_trajectory(
 
     Parameters
     ----------
-    trajectory : TrajectoryAnalysis
+    trajectory : pyphi.analysis.TrajectoryAnalysis
         Result from :func:`pyphi.analyze_trajectory`.
     y : str or Sequence[str], optional
         Column name(s) of ``trajectory.df`` to plot. Defaults to the primary

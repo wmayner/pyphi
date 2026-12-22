@@ -80,7 +80,7 @@ partitions but still finds the system's specified state to check congruence.
 Restricting mechanisms cannot reduce that search. To price and compute
 unfiltered distinctions, pass `congruent=False` with `compute="distinctions"`
 to both `estimate_analysis` and `analyze`. The default counts the full
-analysis. Passing `scope=` (a {class}`~pyphi.campaign.scope.CESScope`)
+analysis. Passing `scope=` (a {class}`~pyphi.scope.CESScope`)
 prices a scoped partial $\Phi$-structure, and running under
 `pyphi.config.override(mip_search="UPPER_BOUND")` prices the upper-bound search
 including its factored elimination width:

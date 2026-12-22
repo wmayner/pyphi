@@ -13,8 +13,8 @@ protocols, type aliases, utilities) are not listed.
 {class}`~pyphi.core.tpm.factored.FactoredTPM`,
 {class}`~pyphi.core.tpm.joint.JointTPM`, {func}`~pyphi.analyze`,
 {func}`~pyphi.analyze_trajectory`, {func}`~pyphi.sweep`,
-{class}`~pyphi.campaign.scope.CESScope`,
-{class}`~pyphi.campaign.scope.AxisScope`,
+{class}`~pyphi.scope.CESScope`,
+{class}`~pyphi.scope.AxisScope`,
 {func}`~pyphi.cost.estimate_analysis`,
 {class}`~pyphi.cost.AnalysisEstimate`,
 {func}`~pyphi.landscape.landscape_section`,
@@ -76,6 +76,7 @@ rendered from the objects themselves.
 
    pyphi.analysis
    pyphi.sweeps
+   pyphi.scope
    pyphi.cost
    pyphi.conf
    pyphi.formalism

@@ -1152,3 +1152,24 @@ __all__ = [
     "reachable_systems",
     "systems",
 ]
+
+
+# Keep the public search functions' canonical module as ``pyphi.substrate``
+# so Sphinx autosummary, help(), and pickle attribute them here rather than
+# to the private implementation module ``pyphi._substrate_search``.
+def _set_public_module() -> None:
+    for fn in (
+        all_sias,
+        complexes,
+        irreducible_purviews,
+        irreducible_sias,
+        maximal_complex,
+        possible_complexes,
+        reachable_systems,
+        systems,
+    ):
+        fn.__module__ = __name__
+
+
+_set_public_module()
+del _set_public_module
