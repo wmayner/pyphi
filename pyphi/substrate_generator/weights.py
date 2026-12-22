@@ -2,7 +2,6 @@
 """Generate different weight matrices."""
 
 import functools
-from itertools import product
 
 import numpy as np
 
@@ -78,6 +77,9 @@ def _optionally_normalize_inputs(func):
 
 
 def pareto_distribution(n, alpha=1.0):
+    """Power-law decay ``1 / d^α`` for distances ``d = 1, ..., n``."""
+    if n < 1:
+        raise ValueError(f"n must be >= 1; got {n}")
     return np.ones(n) / np.arange(1, n + 1) ** alpha
 
 
@@ -89,6 +91,11 @@ def nearest_neighbor(
     periodic=False,
     **kwargs,
 ):
+    """Build a ``size × size`` weight matrix coupling neighbors up to distance ``k``."""
+    if size < 1:
+        raise ValueError(f"size must be >= 1; got {size}")
+    if k < 0:
+        raise ValueError(f"k must be >= 0; got {k}")
     if periodic:
         k_limit = (size + 1) / 2
     else:
@@ -129,19 +136,22 @@ def pareto(size, alpha=1.0, periodic=False):
 
 
 def potentiate_self(W, node_indicator, amount=0.0):
+    """Add ``amount`` to self-loop weights for units selected by ``node_indicator``."""
     potentiation = np.eye(len(W)) * node_indicator * amount
     return W + potentiation
 
 
 def potentiate_laterals(W, node_indicator, amount=0.0):
-    W = W.copy()
-    for i, j in product(range(W.shape[0]), range(W.shape[1])):
-        if node_indicator[i] != node_indicator[j]:
-            W[i, j] += amount
+    """Add ``amount`` to weights between units with differing ``node_indicator``."""
+    W = np.array(W, copy=True)
+    ind = np.asarray(node_indicator)
+    mask = ind[:, None] != ind[None, :]
+    W[mask] += amount
     return W
 
 
 def lateral_indices_from(W):
+    """Return ``(rows, cols)`` arrays indexing all off-diagonal entries of ``W``."""
     n = len(W)
     idx = list(range(n))
     rows = np.repeat(idx, n - 1)
@@ -150,18 +160,17 @@ def lateral_indices_from(W):
 
 
 def get_laterals(W):
+    """Return ``W`` with its diagonal zeroed."""
     return W * (1 - np.eye(len(W)))
 
 
 def separate_weights(W, node_indicator):
-    """Separate weights between two sets of nodes."""
-    hom = np.zeros(W.shape)
-    het = np.zeros(W.shape)
-    for i, j in product(range(W.shape[0]), range(W.shape[1])):
-        if node_indicator[i] == node_indicator[j]:
-            hom[i, j] = W[i, j]
-        else:
-            het[i, j] = W[i, j]
+    """Split ``W`` into same-group and cross-group weight matrices."""
+    W = np.asarray(W, dtype=float)
+    ind = np.asarray(node_indicator)
+    same = ind[:, None] == ind[None, :]
+    hom = np.where(same, W, 0.0)
+    het = np.where(same, 0.0, W)
     return hom, het
 
 
@@ -255,6 +264,9 @@ def bridge(weights1, weights2, w_forward=1, w_back=0.0):
 
 
 def copy_loop(size):
+    """Build a directed ring of ``size`` copy connections ``i -> (i + 1) % size``."""
+    if size < 1:
+        raise ValueError(f"size must be >= 1; got {size}")
     W = np.eye(size, size, k=1)
     W[-1, 0] = 1.0
     return W

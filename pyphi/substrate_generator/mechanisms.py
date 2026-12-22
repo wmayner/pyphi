@@ -66,6 +66,23 @@ def _logistic(total_input, determinism, threshold):
     return float(expit(determinism * (total_input - threshold)))
 
 
+def _require_input_count(
+    mechanism: str, ins: tuple[int, ...], expected: int, *, at_least: bool = False
+) -> None:
+    """Validate that ``mechanism`` received the required number of inputs."""
+    n = len(ins)
+    if (at_least and n < expected) or (not at_least and n != expected):
+        relation = "at least " if at_least else "exactly "
+        raise ValueError(f"{mechanism} requires {relation}{expected} input(s); got {n}")
+
+
+def _pattern_set(patterns) -> frozenset[tuple[int, ...]]:
+    """Normalize an iterable of binary patterns into a ``frozenset`` of tuples."""
+    if isinstance(patterns, frozenset):
+        return patterns
+    return frozenset(tuple(p) for p in patterns)
+
+
 def _check_weight_count(mechanism, n_expected, input_weights, paired_with="inputs"):
     """Raise unless ``input_weights`` has one weight per paired input."""
     if len(input_weights) != n_expected:
@@ -226,7 +243,7 @@ def sor_gate(
     detector that is ON with a small nonzero probability off-pattern cannot be
     built with this mechanism.
     """
-    patterns = [tuple(p) for p in pattern_selection]
+    patterns = _pattern_set(pattern_selection)
     ins = _ordered_inputs(element, weights, inputs)
     present = tuple(state[i] for i in ins)
     return ceiling if present in patterns else 0.0
@@ -255,9 +272,13 @@ def mismatch_pattern_detector(
 
     The unit reads ``state[element]``, so it has a connection to itself.
     """
+    if selectivity <= 0:
+        raise ValueError(
+            f"mismatch_pattern_detector requires selectivity > 0; got {selectivity}"
+        )
     if not selectivity > 1:
         selectivity = 1 / selectivity
-    patterns = [tuple(p) for p in pattern_selection]
+    patterns = _pattern_set(pattern_selection)
     ins = _ordered_inputs(element, weights, inputs)
     present = tuple(state[i] for i in ins)
     if state[element] == 1:
@@ -283,8 +304,8 @@ def gabor_gate(
     """Gabor-like detector: ``ceiling`` on a preferred input pattern,
     ``floor`` on its complement (anti-pattern), and ``0.5`` otherwise.
     """
-    preferred = [tuple(p) for p in preferred_states]
-    anti = [tuple(int(1 - s) for s in p) for p in preferred]
+    preferred = _pattern_set(preferred_states)
+    anti = frozenset(tuple(int(1 - s) for s in p) for p in preferred)
     ins = _ordered_inputs(element, weights, inputs)
     present = tuple(state[i] for i in ins)
     if present in preferred:
@@ -297,12 +318,14 @@ def gabor_gate(
 def copy_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
     """Single-input copy: output follows the input."""
     ins = _ordered_inputs(element, weights, inputs)
+    _require_input_count("copy", ins, 1)
     return ceiling if state[ins[0]] == 1 else floor
 
 
 def and_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
     """Two-input AND truth table (``ceiling`` only when both inputs are ON)."""
     ins = _ordered_inputs(element, weights, inputs)
+    _require_input_count("and", ins, 2)
     present = (state[ins[0]], state[ins[1]])
     return ceiling if present == (1, 1) else floor
 
@@ -310,6 +333,7 @@ def and_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **
 def or_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
     """Two-input OR truth table (``floor`` only when both inputs are OFF)."""
     ins = _ordered_inputs(element, weights, inputs)
+    _require_input_count("or", ins, 2)
     present = (state[ins[0]], state[ins[1]])
     return floor if present == (0, 0) else ceiling
 
@@ -317,6 +341,7 @@ def or_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **k
 def xor_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
     """Two-input XOR truth table (``ceiling`` iff the inputs differ)."""
     ins = _ordered_inputs(element, weights, inputs)
+    _require_input_count("xor", ins, 2)
     present = (state[ins[0]], state[ins[1]])
     return ceiling if present in {(0, 1), (1, 0)} else floor
 
@@ -324,14 +349,16 @@ def xor_gate(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **
 def democracy(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
     """Activation equal to the mean of the (binary) input states."""
     ins = _ordered_inputs(element, weights, inputs)
-    avg_vote = float(np.mean([state[i] for i in ins]))
+    _require_input_count("democracy", ins, 1, at_least=True)
+    avg_vote = sum(state[i] for i in ins) / len(ins)
     return avg_vote * (ceiling - floor) + floor
 
 
 def majority(element, weights, state, *, floor=0.0, ceiling=1.0, inputs=None, **kwargs):
     """Activation equal to the rounded mean of the (binary) input states."""
     ins = _ordered_inputs(element, weights, inputs)
-    avg_vote = round(float(np.mean([state[i] for i in ins])))
+    _require_input_count("majority", ins, 1, at_least=True)
+    avg_vote = round(sum(state[i] for i in ins) / len(ins))
     return avg_vote * (ceiling - floor) + floor
 
 
@@ -393,6 +420,7 @@ def mismatch_corrector(
     The unit reads ``state[element]``, so it has a connection to itself.
     """
     ins = _ordered_inputs(element, weights, inputs)
+    _require_input_count("mismatch_corrector", ins, 1)
     unit_state = state[element]
     input_state = state[ins[0]]
     if unit_state == input_state:
@@ -491,9 +519,15 @@ def stabilized_sigmoid(
     total_input = sum(
         state[i] * w for i, w in zip(true_inputs, input_weights, strict=True)
     )
+    selectivity = modulation["selectivity"]
+    if selectivity <= 0:
+        raise ValueError(
+            "stabilized_sigmoid requires modulation['selectivity'] > 0; "
+            f"got {selectivity}"
+        )
     mods_on = sum(state[i] for i in modulator)
     if mods_on == 0:
-        mods_on = 1 / modulation["selectivity"]
+        mods_on = 1 / selectivity
     ising_state = state[element] * 2 - 1
     new_threshold = threshold - ising_state * mods_on * modulation["threshold"]
     if mods_on == 0 or modulation["determinism"] == 0:
@@ -530,11 +564,17 @@ def biased_sigmoid(
     where ``y`` is the logistic of the other inputs.
     """
     ins = _ordered_inputs(element, weights, inputs)
+    _require_input_count("biased_sigmoid", ins, 1, at_least=True)
     _check_weight_count("biased_sigmoid", len(ins), input_weights)
     bias_index = ins[-1]
     true_inputs = ins[:-1]
     true_weights = input_weights[:-1]
     bias_factor = input_weights[-1]
+    if bias_factor < 1:
+        raise ValueError(
+            f"biased_sigmoid requires bias_factor >= 1 so probabilities stay in [0, 1]; "
+            f"got {bias_factor}"
+        )
     total_input = sum(
         state[i] * w for i, w in zip(true_inputs, true_weights, strict=True)
     )

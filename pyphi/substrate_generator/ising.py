@@ -58,11 +58,11 @@ def probability(
 
     Raises
     ------
-    NotImplementedError
+    ValueError
         If ``temperature`` is 0.
     """
     if temperature == 0:
-        raise NotImplementedError("temperature is 0: need to decide correct behavior")
+        raise ValueError("temperature must be nonzero")
 
     if constant_log_odds:
         total_input_weight = weights[:, element].sum()
@@ -74,4 +74,4 @@ def probability(
 
     state = utils.binary2spin(state)
     E = energy(element, weights, state)
-    return utils.sigmoid(E, temperature=temperature, field=field)
+    return float(utils.sigmoid(E, temperature=temperature, field=field))

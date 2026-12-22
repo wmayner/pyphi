@@ -9,17 +9,21 @@ from collections.abc import Iterable
 from collections.abc import Mapping
 from collections.abc import Sequence
 from functools import partial
+from numbers import Integral
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.special import expit
 
 from pyphi.labels import NodeLabels
 from pyphi.substrate import Substrate
 from pyphi.utils import all_states
 
 from . import ising
+from . import mechanisms as _mechanisms
 from . import unit_functions
+from . import utils as _sg_utils
 from .mechanism_combinations import MECHANISM_COMBINATIONS
 from .mechanism_combinations import composite
 from .mechanisms import MECHANISMS
@@ -34,15 +38,20 @@ UNIT_FUNCTIONS = {
     "naka_rushton": unit_functions.naka_rushton,
     "or": unit_functions.logical_or_function,
     "and": unit_functions.logical_and_function,
+    "logical_or": unit_functions.logical_or_function,
+    "logical_and": unit_functions.logical_and_function,
     "parity": unit_functions.logical_parity_function,
     "nor": unit_functions.logical_nor_function,
     "nand": unit_functions.logical_nand_function,
     "nparity": unit_functions.logical_nparity_function,
+    "and_gate": _mechanisms.and_gate,
+    "or_gate": _mechanisms.or_gate,
 }
 
 # Register the ported substrate_modeler mechanisms under any name not already
 # bound by the weighted-threshold logical gates above (so ``"and"``/``"or"``
-# keep their existing meaning in :func:`build_substrate`).
+# keep their existing meaning in :func:`build_substrate`, while ``"and_gate"``
+# and ``"or_gate"`` expose the two-input truth-table gates unambiguously).
 UNIT_FUNCTIONS.update(
     {name: func for name, func in MECHANISMS.items() if name not in UNIT_FUNCTIONS}
 )
@@ -155,6 +164,312 @@ def _resolve_unit_functions(
     return [UNIT_FUNCTIONS[f] if isinstance(f, str) else f for f in unit_functions_list]
 
 
+def _unwrap_partial(func: Callable) -> tuple[Callable, dict[str, Any]]:
+    """Unwrap nested keyword-only ``functools.partial`` wrappers."""
+    bound: dict[str, Any] = {}
+    curr: Any = func
+    while isinstance(curr, partial) and not curr.args:
+        if curr.keywords:
+            for key, value in curr.keywords.items():
+                bound.setdefault(key, value)
+        curr = curr.func
+    return curr, bound
+
+
+def _is_local_builtin(func: Callable, element: int, cm: NDArray[np.int_]) -> bool:
+    """Whether ``func`` is a built-in unit function reading only ``cm[:, element]``."""
+    base, bound = _unwrap_partial(func)
+    if base not in _BUILTIN_UNIT_FUNCS:
+        return False
+    if base in _STATE_DEPENDENT_FUNCS and not cm[element, element]:
+        return False
+    explicit_inputs = bound.get("inputs")
+    if explicit_inputs is not None and any(
+        not cm[int(i), element] for i in explicit_inputs
+    ):
+        return False
+    modulation = bound.get("modulation")
+    if isinstance(modulation, Mapping):
+        for mod in modulation.get("modulator", ()):
+            if not cm[int(mod), element]:
+                return False
+    return True
+
+
+def _parent_state_grid(d: int) -> NDArray[np.int8]:
+    """Return ``(2**d, d)`` binary parent states in C-contiguous ``(2,)*d`` order."""
+    if d == 0:
+        return np.empty((1, 0), dtype=np.int8)
+    shifts = np.arange(d - 1, -1, -1, dtype=np.int64)
+    return ((np.arange(1 << d, dtype=np.int64)[:, None] >> shifts) & 1).astype(np.int8)
+
+
+def _vec_ising(
+    w_col: NDArray[np.float64],
+    w_p: NDArray[np.float64],
+    grid: NDArray[np.int8],
+    params: Mapping[str, Any],
+) -> NDArray[np.float64]:
+    temperature = params.get("temperature", 1.0)
+    if temperature == 0:
+        raise ValueError("temperature must be nonzero")
+    if params.get("constant_log_odds", False):
+        total_w = float(w_col.sum())
+        if total_w != 0:
+            temperature = temperature * total_w
+    field = params.get("field", 0.0)
+    energy = (2.0 * grid - 1.0) @ w_p
+    return np.asarray(expit((energy - field) / temperature), dtype=np.float64)
+
+
+def _vec_logical(
+    base: Callable,
+    w_col: NDArray[np.float64],
+    w_p: NDArray[np.float64],
+    grid: NDArray[np.int8],
+) -> NDArray[np.float64]:
+    twi = grid.astype(np.float64) @ w_p
+    if base in (
+        unit_functions.logical_or_function,
+        unit_functions.logical_nor_function,
+    ):
+        res = twi >= 1
+        if base is unit_functions.logical_nor_function:
+            res = ~res
+    elif base in (
+        unit_functions.logical_and_function,
+        unit_functions.logical_nand_function,
+    ):
+        res = twi >= int((w_col > 0).sum())
+        if base is unit_functions.logical_nand_function:
+            res = ~res
+    else:
+        res = (twi % 2) >= 1
+        if base is unit_functions.logical_nparity_function:
+            res = ~res
+    return res.astype(np.float64)
+
+
+def _vec_naka_rushton(
+    w_p: NDArray[np.float64],
+    grid: NDArray[np.int8],
+    params: Mapping[str, Any],
+) -> NDArray[np.float64]:
+    exponent = params.get("exponent", 2.0)
+    threshold = params.get("threshold", 1.0)
+    twi = grid.astype(np.float64) @ w_p
+    if np.any(twi < 0) and not float(exponent).is_integer():
+        raise ValueError(
+            f"naka_rushton received negative weighted input with non-integer "
+            f"exponent {exponent}"
+        )
+    x = twi**exponent
+    denom = x + threshold
+    if np.any(denom == 0):
+        raise ValueError("naka_rushton denominator x**exponent + threshold is 0")
+    return np.asarray(x / denom, dtype=np.float64)
+
+
+def _vec_gaussian(
+    w_p: NDArray[np.float64],
+    grid: NDArray[np.int8],
+    params: Mapping[str, Any],
+) -> NDArray[np.float64]:
+    mu = params.get("mu", 0.0)
+    sigma = params.get("sigma", 0.5)
+    if sigma == 0:
+        raise ValueError("sigma must be nonzero")
+    x = (2.0 * grid - 1.0) @ w_p
+    return np.asarray(np.exp(-0.5 * (((x - mu) / sigma) ** 2)), dtype=np.float64)
+
+
+def _vec_sigmoid(
+    element: int,
+    weights: NDArray[Any],
+    parent_pos: Mapping[int, int],
+    grid: NDArray[np.int8],
+    params: Mapping[str, Any],
+) -> NDArray[np.float64] | None:
+    ins = _mechanisms._ordered_inputs(element, weights, params.get("inputs"))
+    if any(i not in parent_pos for i in ins):
+        return None
+    w = _mechanisms._input_weights(
+        "sigmoid", element, weights, ins, params.get("input_weights")
+    )
+    s = grid[:, [parent_pos[i] for i in ins]].astype(np.float64)
+    if params.get("ising", True):
+        s = 2.0 * s - 1.0
+    y = expit(params.get("determinism", 5.0) * (s @ w - params.get("threshold", 0.0)))
+    return np.asarray(
+        _sg_utils.map_to_floor_and_ceil(
+            y, params.get("floor", 0.0), params.get("ceiling", 1.0)
+        ),
+        dtype=np.float64,
+    )
+
+
+def _vec_resonator(
+    element: int,
+    weights: NDArray[Any],
+    parent_pos: Mapping[int, int],
+    grid: NDArray[np.int8],
+    params: Mapping[str, Any],
+) -> NDArray[np.float64] | None:
+    if (
+        "determinism" not in params
+        or "threshold" not in params
+        or element not in parent_pos
+    ):
+        return None
+    ins = _mechanisms._ordered_inputs(element, weights, params.get("inputs"))
+    if any(i not in parent_pos for i in ins):
+        return None
+    base_w = _mechanisms._input_weights(
+        "resonator", element, weights, ins, params.get("input_weights")
+    )
+    wsm = params.get("weight_scale_mapping")
+    if wsm is None:
+        wsm = _mechanisms.DEFAULT_WEIGHT_SCALE_MAPPING
+    lut = np.array(
+        [[wsm[(0, 0)], wsm[(0, 1)]], [wsm[(1, 0)], wsm[(1, 1)]]], dtype=np.float64
+    )
+    u_state = grid[:, parent_pos[element]]
+    i_states = grid[:, [parent_pos[i] for i in ins]]
+    scales = lut[u_state[:, None], i_states]
+    eff_w = np.where(i_states == u_state[:, None], scales * base_w, -scales * base_w)
+    arg = np.sum((2.0 * i_states - 1.0) * eff_w, axis=1)
+    y = expit(params["determinism"] * (arg - params["threshold"]))
+    return np.asarray(
+        _sg_utils.map_to_floor_and_ceil(
+            y, params.get("floor", 0.0), params.get("ceiling", 1.0)
+        ),
+        dtype=np.float64,
+    )
+
+
+def _vec_gate(
+    base: Callable,
+    element: int,
+    weights: NDArray[Any],
+    parent_pos: Mapping[int, int],
+    grid: NDArray[np.int8],
+    params: Mapping[str, Any],
+) -> NDArray[np.float64] | None:
+    ins = _mechanisms._ordered_inputs(element, weights, params.get("inputs"))
+    if any(i not in parent_pos for i in ins):
+        return None
+    floor = float(params.get("floor", 0.0))
+    ceiling = float(params.get("ceiling", 1.0))
+    cols = [parent_pos[i] for i in ins]
+    if base is _mechanisms.copy_gate:
+        _mechanisms._require_input_count("copy", ins, 1)
+        out = np.where(grid[:, cols[0]] == 1, ceiling, floor)
+    elif base is _mechanisms.and_gate:
+        _mechanisms._require_input_count("and", ins, 2)
+        out = np.where((grid[:, cols[0]] == 1) & (grid[:, cols[1]] == 1), ceiling, floor)
+    elif base is _mechanisms.or_gate:
+        _mechanisms._require_input_count("or", ins, 2)
+        out = np.where((grid[:, cols[0]] == 0) & (grid[:, cols[1]] == 0), floor, ceiling)
+    elif base is _mechanisms.xor_gate:
+        _mechanisms._require_input_count("xor", ins, 2)
+        out = np.where(grid[:, cols[0]] != grid[:, cols[1]], ceiling, floor)
+    elif base is _mechanisms.democracy:
+        _mechanisms._require_input_count("democracy", ins, 1, at_least=True)
+        out = grid[:, cols].mean(axis=1, dtype=np.float64) * (ceiling - floor) + floor
+    else:
+        _mechanisms._require_input_count("majority", ins, 1, at_least=True)
+        avg = np.rint(grid[:, cols].mean(axis=1, dtype=np.float64))
+        out = avg * (ceiling - floor) + floor
+    return np.asarray(out, dtype=np.float64)
+
+
+_LOGICAL_UNIT_FUNCS = frozenset(
+    {
+        unit_functions.logical_or_function,
+        unit_functions.logical_nor_function,
+        unit_functions.logical_and_function,
+        unit_functions.logical_nand_function,
+        unit_functions.logical_parity_function,
+        unit_functions.logical_nparity_function,
+    }
+)
+
+_GATE_UNIT_FUNCS = frozenset(
+    {
+        _mechanisms.copy_gate,
+        _mechanisms.and_gate,
+        _mechanisms.or_gate,
+        _mechanisms.xor_gate,
+        _mechanisms.democracy,
+        _mechanisms.majority,
+    }
+)
+
+
+def _vectorized_unit_probs(
+    func: Callable,
+    element: int,
+    weights: NDArray[Any],
+    parents: tuple[int, ...],
+    grid: NDArray[np.int8],
+    kwargs: Mapping[str, Any],
+) -> NDArray[np.float64] | None:
+    """Vectorized batch evaluation of a built-in unit function over ``grid``.
+
+    Returns an array of shape ``(len(grid),)`` giving ``P(next=1)`` for each
+    row of ``grid``, or ``None`` if ``func`` should use the scalar path.
+    """
+    base, bound = _unwrap_partial(func)
+    if base not in _BUILTIN_UNIT_FUNCS:
+        return None
+    params = {**bound, **kwargs}
+    w_col = np.asarray(weights[:, element], dtype=np.float64)
+    w_p = w_col[list(parents)] if parents else np.empty(0, dtype=np.float64)
+
+    result: NDArray[np.float64] | None = None
+    if base is ising.probability:
+        result = _vec_ising(w_col, w_p, grid, params)
+    elif base in _LOGICAL_UNIT_FUNCS:
+        result = _vec_logical(base, w_col, w_p, grid)
+    elif base is unit_functions.naka_rushton:
+        result = _vec_naka_rushton(w_p, grid, params)
+    elif base is unit_functions.gaussian:
+        result = _vec_gaussian(w_p, grid, params)
+    else:
+        parent_pos = {p: idx for idx, p in enumerate(parents)}
+        if base is _mechanisms.sigmoid:
+            result = _vec_sigmoid(element, weights, parent_pos, grid, params)
+        elif base is _mechanisms.resonator:
+            result = _vec_resonator(element, weights, parent_pos, grid, params)
+        elif base in _GATE_UNIT_FUNCS:
+            result = _vec_gate(base, element, weights, parent_pos, grid, params)
+    return result
+
+
+def _unit_parent_table(
+    unit_func: Callable,
+    element: int,
+    weights: NDArray[Any],
+    parents: tuple[int, ...],
+    n: int,
+    kwargs: Mapping[str, Any],
+) -> NDArray[np.float64]:
+    """Compute one unit's ``(2,) * len(parents)`` ON-probability table."""
+    d = len(parents)
+    grid = _parent_state_grid(d)
+    vec = _vectorized_unit_probs(unit_func, element, weights, parents, grid, kwargs)
+    if vec is not None:
+        return vec.reshape((2,) * d)
+    p_on = np.empty((2,) * d, dtype=np.float64)
+    state = [0] * n
+    parent_states: Iterable[tuple[int, ...]] = all_states(d) if d else ((),)
+    for p_state in parent_states:
+        for k, p_idx in enumerate(parents):
+            state[p_idx] = p_state[k]
+        p_on[p_state] = float(unit_func(element, weights, tuple(state), **kwargs))
+    return p_on
+
+
 def _build_factored_tpm(
     resolved_funcs: Sequence[Callable],
     weights: NDArray[Any],
@@ -174,14 +489,7 @@ def _build_factored_tpm(
     parents_list: list[tuple[int, ...]] = []
     for element, unit_func in enumerate(resolved_funcs):
         parents = tuple(int(i) for i in np.nonzero(cm[:, element])[0])
-        d = len(parents)
-        p_on = np.empty((2,) * d, dtype=np.float64)
-        state = [0] * n
-        parent_states: Iterable[tuple[int, ...]] = all_states(d) if d else ((),)
-        for p_state in parent_states:
-            for k, p_idx in enumerate(parents):
-                state[p_idx] = p_state[k]
-            p_on[p_state] = float(unit_func(element, weights, tuple(state), **kwargs))
+        p_on = _unit_parent_table(unit_func, element, weights, parents, n, kwargs)
         tables.append(np.stack((1.0 - p_on, p_on), axis=-1))
         parents_list.append(parents)
     return FactoredTPM.from_factors(tables, parents_list)
@@ -234,10 +542,22 @@ def build_tpm(
 
     N = weights.shape[0]
     resolved_funcs = _resolve_unit_functions(unit_functions, N, kwargs)
-    tpm = np.zeros([2] * N + [N])
-    for state in all_states(N):
-        for element, unit_func in enumerate(resolved_funcs):
-            tpm[(*state, element)] = unit_func(element, weights, state, **kwargs)
+    cm = (weights != 0).astype(int)
+    tpm = np.empty([2] * N + [N], dtype=np.float64)
+    scalar_elements: list[tuple[int, Callable]] = []
+    for element, unit_func in enumerate(resolved_funcs):
+        if _is_local_builtin(unit_func, element, cm):
+            parents = tuple(int(i) for i in np.nonzero(cm[:, element])[0])
+            p_on = _unit_parent_table(unit_func, element, weights, parents, N, kwargs)
+            parent_set = set(parents)
+            bcast_shape = tuple(2 if j in parent_set else 1 for j in range(N))
+            tpm[..., element] = np.broadcast_to(p_on.reshape(bcast_shape), (2,) * N)
+        else:
+            scalar_elements.append((element, unit_func))
+    if scalar_elements:
+        for state in all_states(N):
+            for element, unit_func in scalar_elements:
+                tpm[(*state, element)] = unit_func(element, weights, state, **kwargs)
     return tpm
 
 
@@ -281,10 +601,7 @@ def build_substrate(
     resolved_funcs = _resolve_unit_functions(unit_functions, N, kwargs)
     cm = (weights != 0).astype(int)
     is_sparse = any(int(cm[:, j].sum()) < N for j in range(N))
-    all_local = all(
-        f in _BUILTIN_UNIT_FUNCS and (f not in _STATE_DEPENDENT_FUNCS or cm[j, j])
-        for j, f in enumerate(resolved_funcs)
-    )
+    all_local = all(_is_local_builtin(f, j, cm) for j, f in enumerate(resolved_funcs))
     if is_sparse and all_local:
         factored = _build_factored_tpm(resolved_funcs, weights, cm, kwargs)
         return Substrate.from_factored(factored, cm=cm, node_labels=node_labels)
@@ -540,30 +857,64 @@ def random_substrate(
 ) -> Substrate:
     """A seeded random binary substrate of ``n`` units.
 
-    Each unit's ON probability, for every previous state, is drawn
-    independently and uniformly from ``(epsilon, 1 − epsilon)`` using an
+    Each unit's ON probability, for every configuration of its parents, is
+    drawn independently and uniformly from ``(epsilon, 1 − epsilon)`` using an
     isolated generator seeded with ``seed``, so the substrate is exactly
-    reproducible from ``(n, seed, epsilon)``.
+    reproducible from ``(n, seed, epsilon, cm)``.
+
+    When ``cm`` is sparse, each unit's conditional table is sampled strictly
+    over its connected parents in factored form (:class:`FactoredTPM`), so the
+    generated TPM respects ``cm`` and scales past the dense ``2ⁿ`` ceiling.
 
     Parameters
     ----------
     n : int
-        Number of binary units.
+        Number of binary units (must be ``>= 1``).
     seed : int
         Seed for the isolated random generator.
     epsilon : float, optional
-        Margin keeping probabilities away from 0 and 1 (deterministic
-        entries); ``0.0`` (the default) permits near-deterministic rows.
+        Margin keeping probabilities away from 0 and 1 (must satisfy
+        ``0 <= epsilon < 0.5``); ``0.0`` (the default) permits
+        near-deterministic rows.
     cm : numpy.ndarray, optional
-        Connectivity matrix. If ``None``, every unit is taken to be connected
-        to every unit, itself included, which is what an independently
-        sampled TPM implies with probability 1.
+        Square ``n × n`` connectivity matrix. If ``None``, every unit is
+        connected to every unit, itself included.
 
     Returns
     -------
     Substrate
         The sampled substrate.
+
+    Raises
+    ------
+    ValueError
+        If ``n < 1``, ``epsilon`` is outside ``[0, 0.5)``, or ``cm`` is not an
+        ``n × n`` matrix.
     """
+    if isinstance(n, bool) or not isinstance(n, Integral) or int(n) < 1:
+        raise ValueError(f"n must be a positive integer; got {n!r}")
+    n = int(n)
+    if not (0.0 <= epsilon < 0.5):
+        raise ValueError(f"epsilon must satisfy 0 <= epsilon < 0.5; got {epsilon!r}")
     rng = np.random.default_rng(seed)
-    tpm = rng.uniform(epsilon, 1.0 - epsilon, size=(2**n, n))
-    return Substrate(tpm, cm=cm)
+    if cm is None:
+        tpm = rng.uniform(epsilon, 1.0 - epsilon, size=(2**n, n))
+        return Substrate(tpm, cm=None)
+    cm_arr = np.asarray(cm)
+    if cm_arr.ndim != 2 or cm_arr.shape != (n, n):
+        raise ValueError(f"cm must have shape ({n}, {n}); got {cm_arr.shape}")
+    cm_bin = (cm_arr != 0).astype(int)
+    if cm_bin.all():
+        tpm = rng.uniform(epsilon, 1.0 - epsilon, size=(2**n, n))
+        return Substrate(tpm, cm=cm_bin)
+    from pyphi.core.tpm.factored import FactoredTPM
+
+    tables: list[NDArray[np.float64]] = []
+    parents_list: list[tuple[int, ...]] = []
+    for j in range(n):
+        parents = tuple(int(i) for i in np.nonzero(cm_bin[:, j])[0])
+        p_on = rng.uniform(epsilon, 1.0 - epsilon, size=(2,) * len(parents))
+        tables.append(np.stack((1.0 - p_on, p_on), axis=-1))
+        parents_list.append(parents)
+    factored = FactoredTPM.from_factors(tables, parents_list)
+    return Substrate.from_factored(factored, cm=cm_bin)

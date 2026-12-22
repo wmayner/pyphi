@@ -279,3 +279,120 @@ def test_random_substrate_is_public_and_fully_connected_by_default():
     assert "random_substrate" in sg.__all__
     substrate = sg.random_substrate(3, seed=0)
     assert np.array_equal(np.asarray(substrate.cm), np.ones((3, 3), dtype=int))
+
+
+def test_random_substrate_sparse_cm_and_validation():
+    from pyphi.substrate_generator import random_substrate
+
+    ring5 = np.roll(np.eye(5, dtype=int), 1, axis=1)
+    sub5 = random_substrate(5, seed=7, epsilon=0.1, cm=ring5)
+    assert np.array_equal(np.asarray(sub5.cm), ring5)
+    assert sub5 == random_substrate(5, seed=7, epsilon=0.1, cm=ring5)
+    for u in range(5):
+        factor = sub5.factored_tpm.compact_factor(u)
+        assert factor.min() >= 0.1 and factor.max() <= 0.9
+
+    # Scales to large sparse substrates without materializing 2**n states.
+    ring40 = np.roll(np.eye(40, dtype=int), 1, axis=1)
+    sub40 = random_substrate(40, seed=0, cm=ring40)
+    assert sub40.size == 40
+    assert all(len(sub40.factored_tpm.parents(u)) == 1 for u in range(40))
+
+    with pytest.raises(ValueError, match="n must be"):
+        random_substrate(0, seed=0)
+    with pytest.raises(ValueError, match="epsilon"):
+        random_substrate(2, seed=0, epsilon=0.6)
+    with pytest.raises(ValueError, match="cm must have shape"):
+        random_substrate(3, seed=0, cm=np.eye(2, dtype=int))
+
+
+def test_partial_ising_uses_sparse_factored_path_and_matches_dense():
+    from functools import partial
+
+    w4 = np.roll(np.eye(4), 1, axis=1) + np.roll(np.eye(4), -1, axis=1)
+    units = [partial(ising.probability, temperature=0.8)] * 4
+    sub_partial = build_substrate(units, w4)
+    sub_named = build_substrate("ising", w4, temperature=0.8)
+    assert np.array_equal(sub_partial.joint_tpm(), sub_named.joint_tpm())
+    assert all(len(sub_partial.factored_tpm.parents(u)) == 2 for u in range(4))
+
+    # 14-unit sparse ring stays compact rather than building 2**14 states.
+    w14 = np.roll(np.eye(14), 1, axis=1)
+    sub14 = build_substrate([partial(ising.probability, temperature=1.0)] * 14, w14)
+    assert sub14.size == 14
+    assert all(len(sub14.factored_tpm.parents(u)) == 1 for u in range(14))
+
+
+def test_unit_function_aliases_and_domain_validation():
+    assert UNIT_FUNCTIONS["logical_and"] is UNIT_FUNCTIONS["and"]
+    assert UNIT_FUNCTIONS["logical_or"] is UNIT_FUNCTIONS["or"]
+    assert "and_gate" in UNIT_FUNCTIONS and "or_gate" in UNIT_FUNCTIONS
+
+    assert type(unit_functions.logical_and_function(0, W3, (0, 1, 1))) is bool
+    assert type(unit_functions.logical_or_function(0, W3, (0, 0, 1))) is bool
+
+    with pytest.raises(ValueError, match="temperature"):
+        ising.probability(0, W3, (0, 1, 1), temperature=0.0)
+    with pytest.raises(ValueError, match="sigma"):
+        unit_functions.gauss(1.0, mu=0.0, sigma=0.0)
+    with pytest.raises(ValueError, match="negative weighted input"):
+        unit_functions.naka_rushton(
+            0, np.array([[0.0, 0.0], [-1.0, 0.0]]), (0, 1), exponent=0.5
+        )
+    with pytest.raises(ValueError, match="denominator"):
+        unit_functions.naka_rushton(0, W3, (0, 0, 0), exponent=2.0, threshold=0.0)
+
+
+def test_mechanisms_and_weights_validation_and_vectorized_parity():
+    from pyphi.substrate_generator import mechanisms
+    from pyphi.substrate_generator import weights
+
+    with pytest.raises(ValueError, match="exactly 1 input"):
+        mechanisms.copy_gate(0, W3, (0, 1, 1), inputs=[1, 2])
+    with pytest.raises(ValueError, match="exactly 2 input"):
+        mechanisms.and_gate(0, W3, (0, 1, 1), inputs=[1])
+    with pytest.raises(ValueError, match="exactly 2 input"):
+        mechanisms.or_gate(0, W3, (0, 1, 1), inputs=[0, 1, 2])
+    with pytest.raises(ValueError, match="exactly 2 input"):
+        mechanisms.xor_gate(0, W3, (0, 1, 1), inputs=[1])
+    with pytest.raises(ValueError, match="at least 1 input"):
+        mechanisms.democracy(0, W3, (0, 1, 1), inputs=[])
+    with pytest.raises(ValueError, match="at least 1 input"):
+        mechanisms.majority(0, W3, (0, 1, 1), inputs=[])
+    with pytest.raises(ValueError, match="selectivity"):
+        mechanisms.mismatch_pattern_detector(
+            0, W3, (0, 1, 1), inputs=[1, 2], selectivity=0.0
+        )
+    with pytest.raises(ValueError, match="selectivity"):
+        mechanisms.stabilized_sigmoid(
+            0,
+            W3,
+            (0, 1, 1),
+            inputs=[1],
+            input_weights=[1.0],
+            determinism=5.0,
+            threshold=0.0,
+            modulation={"modulator": [2], "selectivity": -1.0},
+        )
+    with pytest.raises(ValueError, match="bias_factor"):
+        mechanisms.biased_sigmoid(
+            0, W3, (0, 1, 1), inputs=[1, 2], input_weights=[1.0, 0.5]
+        )
+
+    w = np.arange(16, dtype=float).reshape(4, 4)
+    ind = np.array([0, 0, 1, 1])
+    pot = weights.potentiate_laterals(w, ind, amount=2.5)
+    expected_pot = w.copy()
+    for i in range(4):
+        for j in range(4):
+            if ind[i] != ind[j]:
+                expected_pot[i, j] += 2.5
+    assert np.array_equal(pot, expected_pot)
+    hom, het = weights.separate_weights(w, ind)
+    assert np.array_equal(hom + het, w)
+    assert np.all(hom[:2, 2:] == 0.0) and np.all(het[:2, :2] == 0.0)
+
+    with pytest.raises(ValueError, match="size"):
+        weights.nearest_neighbor(0, 1.0)
+    with pytest.raises(ValueError, match="size must be"):
+        weights.copy_loop(0)
