@@ -150,7 +150,26 @@ def test_analyze_to_pandas_one_row_columns():
         "n_distinctions",
         "sum_phi_d",
         "sum_phi_r",
+        "system_fingerprint",
+        "search_domain",
+        "system_phi_symbol",
+        "null_reason",
+        "precision",
+        "mip_search",
+        "mechanism_mip_search",
+        "specified_state_certified",
+        "state_tie_status",
+        "scope",
+        "reading_status",
+        "reading_selection",
+        "composition_certified",
+        "composition_search_nodes",
+        "composition_search_work",
+        "composition_gap_upper_bound",
+        "big_phi_is_lower_bound",
     }
+    assert df.iloc[0]["system_fingerprint"] == result.sia.system_fingerprint
+    assert df.iloc[0]["system_phi_symbol"] == "φₛ"
     assert math.isclose(float(df.iloc[0]["phi"]), result.phi)
 
 

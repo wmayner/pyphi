@@ -48,12 +48,12 @@ def test_zero_capped_state_tie_skips_composition_escalation(monkeypatch):
     under any of them; the choice is presentational and must not pay for a
     cause-effect structure."""
     from pyphi import examples
-    from pyphi.formalism import iit3
+    from pyphi.formalism import _distinctions
 
     def explode(*args, **kwargs):
         raise AssertionError("Composition escalation must not run for φ_s = 0 ties")
 
-    monkeypatch.setattr(iit3, "_compute_distinctions", explode)
+    monkeypatch.setattr(_distinctions, "compute_distinctions", explode)
     with config.override(**presets.iit4_2026):
         sia = System(examples.xor_substrate(), (0, 0, 0)).sia()
     assert float(sia.phi) == pytest.approx(0.0)
@@ -86,6 +86,9 @@ def test_positive_phi_tie_extrinsic_keeps_canonical(noisy_xor_system, monkeypatc
     assert float(sia.phi) > 0
     assert sia.pre_specificity_phi is None
     assert len(sia.ties) == 2
+    assert sia.state_tie.status == "extrinsic"
+    assert len(sia.state_tie.maximizers) == 2
+    assert sia.state_tie.selected in sia.state_tie.maximizers
     assert tuple(sia.system_state.cause.state) in {(0, 0, 0), (1, 1, 1)}
 
 
@@ -123,6 +126,12 @@ def test_positive_phi_tie_nonisomorphic_is_information_violation(
     assert float(sia.phi) == pytest.approx(0.0)
     assert NullResultReason.NONUNIQUE_SYSTEM_STATE in (sia.reasons or [])
     assert sia.pre_specificity_phi == pytest.approx(expected_tied_phi, abs=1e-13)
+    from pyphi import serialize
+
+    assert sia.state_tie.status == "nonunique"
+    assert sia.state_tie.selected is None
+    assert len(sia.state_tie.maximizers) == 2
+    assert serialize.loads(serialize.dumps(sia)).state_tie == sia.state_tie
     by_kind = {f.kind: f for f in sia.explain().findings}
     assert by_kind["pre_specificity_phi"].value == pytest.approx(
         expected_tied_phi, abs=1e-13

@@ -14,6 +14,9 @@ import pyphi
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.diff import ResultDiff
 from pyphi.models.distinctions import Distinctions
+from pyphi.models.quality import reading_quality
+from pyphi.models.quality import structure_quality
+from pyphi.models.quality import system_quality
 from pyphi.relations import NullRelations
 
 #: Largest state count for which a substrate summary carries its TPM as text.
@@ -255,8 +258,15 @@ def distinctions_summary(
         "num_distinctions": count,
         "sum_phi_distinctions": total,
     }
-    if getattr(distinctions, "resolution_method", None) in ("greedy", "exact"):
-        summary["reading_selection"] = distinctions.resolution_method
+    summary.update(
+        {
+            key: value
+            for key, value in reading_quality(distinctions).items()
+            if value is not None
+        }
+    )
+    if distinctions.system_fingerprint is not None:
+        summary["system_fingerprint"] = distinctions.system_fingerprint
     return summary
 
 
@@ -312,6 +322,9 @@ def result_summary(
                 summary["bound_target"] = (
                     "minimum pre-cap partition score for the reported s*"
                 )
+    summary.update(
+        {key: value for key, value in system_quality(sia).items() if value is not None}
+    )
     add_float("system_phi", sia, "phi")
     add_float("cause_phi", getattr(sia, "cause", None), "phi")
     add_float("effect_phi", getattr(sia, "effect", None), "phi")
@@ -333,8 +346,13 @@ def result_summary(
     if ces is not None:
         add_float("sum_phi_distinctions", ces, "sum_phi_distinctions")
         summary["num_distinctions"] = len(ces.distinctions)
-        if ces.distinctions.resolution_method in ("greedy", "exact"):
-            summary["reading_selection"] = ces.distinctions.resolution_method
+        summary.update(
+            {
+                key: value
+                for key, value in structure_quality(ces).items()
+                if value is not None
+            }
+        )
         if ces.scope is not None:
             summary["scope"] = ces.scope.summary()
             summary["certified_lower_bound"] = ces.big_phi_is_lower_bound

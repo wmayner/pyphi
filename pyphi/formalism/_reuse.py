@@ -106,6 +106,25 @@ def prepare_system_state(
     return state
 
 
+def record_search(system: System, result: Any, domain: str = "configured") -> Any:
+    """Bind the winner and its reusable peers to the same search."""
+    fingerprint = system.fingerprint
+    for peer in (result, *getattr(result, "_ties", ())):
+        object.__setattr__(peer, "system_fingerprint", fingerprint)
+        object.__setattr__(peer, "search_domain", domain)
+    return result
+
+
+def _check_identity(system: System, name: str, result: Any) -> None:
+    fingerprint = getattr(result, "system_fingerprint", None)
+    if fingerprint is not None and fingerprint != system.fingerprint:
+        raise ValueError(
+            f"Precomputed {name} came from different dynamics, "
+            "background_conditioning, background state, partition or grain. "
+            "Recompute it for this system."
+        )
+
+
 def check_sia(system: System, sia: Any, *, for_ces: bool = True) -> None:
     """Check the units, state and scientific settings of a supplied SIA."""
     family = getattr(sia, "_formalism_family", None)
@@ -127,6 +146,7 @@ def check_sia(system: System, sia: Any, *, for_ces: bool = True) -> None:
             f"system's state {system.proper_state}"
         )
     if not for_ces:
+        _check_identity(system, "sia", sia)
         return
     version = config.formalism.iit.version
     if (family == "IIT_3_0") != (version == "IIT_3_0"):
@@ -146,10 +166,11 @@ def check_sia(system: System, sia: Any, *, for_ces: bool = True) -> None:
         )
     if specified is not None:
         prepare_system_state(system, specified, Direction.both())
+    _check_identity(system, "sia", sia)
 
 
 def check_distinctions(system: System, distinctions: Distinctions) -> None:
-    """Check reuse without claiming that the substrate or search was identical."""
+    """Check mechanism dependencies, including the generating system when recorded."""
     if not isinstance(distinctions, Distinctions):
         raise TypeError(
             f"distinctions must be a Distinctions collection, "
@@ -194,6 +215,8 @@ def check_distinctions(system: System, distinctions: Distinctions) -> None:
                     f"distinctions of mechanism {mechanism} do not match {version}. "
                     "Check the formalism of the supplied distinctions."
                 )
+
+    _check_identity(system, "distinctions", distinctions)
 
 
 def check_relations(distinctions: ResolvedDistinctions, relations: Relations) -> None:

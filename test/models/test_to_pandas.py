@@ -245,6 +245,7 @@ def test_triggered_tpm_to_pandas_byte_identical():
     sensory = (0,)
     system = (1, 2)
     array = np.random.default_rng(0).random((2, 2, 2))
+    array /= array.sum(axis=(1, 2), keepdims=True)
     ttpm = TriggeredTPM(
         array=array,
         sensory_indices=sensory,

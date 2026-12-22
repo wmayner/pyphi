@@ -174,7 +174,7 @@ def test_majority_ring_counts_certify_the_full_candidate():
 
 
 @pytest.mark.slow
-def test_shifted_majority_ring_certifies_the_selected_complex():
+def test_shifted_majority_ring_certifies_the_selected_complex(monkeypatch):
     # Shift the outputs two places. Each unit receives from its three
     # predecessors. The whole wins Exclusion strictly. Greedy selection
     # then gives 3.69e23 instead of the maximum of 4.56e23.
@@ -215,6 +215,77 @@ def test_shifted_majority_ring_certifies_the_selected_complex():
         assert full.effect.purview == (0, 2, 4, 5)
         assert result.relations.num_relations() == 58_064_737_729_964_591_086_845_362
         assert result.relations.num_faces() == 831_934_392_047_904_217_775_838_778_876
+
+        # Exhaust the shared budget after finding the maximum but before
+        # proving which tied reading comes first. Do not silently accept
+        # the incumbent as an exact answer.
+        eligible = _composition._CountSearch._eligible
+
+        def exhaust(counts, gap):
+            counts.search.remaining = 0
+            return eligible(counts, gap)
+
+        monkeypatch.setattr(_composition._CountSearch, "_eligible", exhaust)
+        with (
+            config.override(allow_greedy_composition=True),
+            pytest.warns(PyPhiWarning, match="resolving greedily"),
+        ):
+            fallback = system.ces(sia=whole.sia, distinctions=raw)
+        assert fallback.distinctions.resolution_method == "greedy"
+        exact = result.distinctions.composition
+        evidence = fallback.distinctions.composition
+        assert 0 < evidence.search_nodes < exact.search_nodes
+        assert 0 < evidence.search_work < exact.search_work
+        assert exact.gap_upper_bound is None
+        gap = result.relations.sum_phi() - fallback.relations.sum_phi()
+        assert gap > 0
+        assert evidence.gap_upper_bound == math.nextafter(gap, math.inf)
+        assert fallback.sia.phi == result.sia.phi
+        assert fallback.big_phi == pytest.approx(3.686801013590745e23, rel=1e-13)
+
+
+def test_equal_relation_strengths_can_have_different_faces():
+    # Relabel both inputs and outputs. The same physical mechanism
+    # still has two tied effects. Each is contained in its cause.
+    off = np.array([[12, 12], [2, 2], [1, 6], [11, 6]]) / 16
+    results = []
+    with (
+        IIT_4_CONFIG,
+        config.override(
+            precision=13,
+            parallel=False,
+            progress_bars=False,
+            relation_computation="CONCRETE",
+        ),
+    ):
+        for b, table in [(1, off), (0, off[[0, 2, 1, 3], ::-1])]:
+            result = pyphi.Substrate(1 - table).ces((0, 0))
+            assert result.distinctions.resolution_method == "equivalent"
+            evidence = result.distinctions.composition
+            assert evidence.status == "indeterminate"
+            assert (
+                result.distinctions.resolve_congruence(
+                    result.sia.system_state
+                ).composition
+                == evidence
+            )
+            assert evidence.complete and evidence.distinct_witness
+            assert evidence.options[0].mechanism == (b,)
+            assert len(evidence.options[0].groups[0]) == 2
+            for fmt in ("json", "msgpack"):
+                data = pyphi.serialize.dumps(result, format=fmt)
+                restored = pyphi.serialize.loads(data, format=fmt)
+                assert restored.distinctions.composition == evidence
+            tied = next(d for d in result.distinctions if d.mechanism == (b,))
+            assert {r.purview for r in tied.effect.purview_ties} == {(0,), (1,)}
+            assert result.relations.num_relations() == 7
+            results.append(result)
+        left, right = results
+        assert left.big_phi == right.big_phi
+        assert sorted(r.phi for r in left.relations) == sorted(
+            r.phi for r in right.relations
+        )
+        assert {r.relations.num_faces() for r in results} == {41, 57}
 
 
 @pytest.mark.parametrize("size", [499, 500])

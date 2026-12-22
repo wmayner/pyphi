@@ -25,6 +25,7 @@ from numpy.typing import NDArray
 
 from pyphi import numerics
 from pyphi import utils
+from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -157,6 +158,7 @@ class RepertoireIrreducibilityAnalysis(
         partition_margin: float | None = None,
         signed_normalized_phi: float | None = None,
         *,
+        precision: int | None = None,
         _derive_normalization: bool = True,
     ) -> None:
         # ``signed_phi`` is the raw integration value, possibly negative
@@ -175,6 +177,7 @@ class RepertoireIrreducibilityAnalysis(
             self._signed_phi = signed_phi
         else:
             self._signed_phi = float(signed_phi)
+        self.precision = config.numerics.precision if precision is None else precision
         self._direction = direction
         self._mechanism = mechanism
         self._purview = purview
@@ -374,7 +377,8 @@ class RepertoireIrreducibilityAnalysis(
         """Whether the partition or specified-state selection is within
         ``config.numerics.precision`` of a tie."""
         return any(
-            margin is not None and numerics.eq(float(margin), 0.0)
+            margin is not None
+            and numerics.eq(float(margin), 0.0, precision=self.precision)
             for margin in (self.partition_margin, self.state_margin)
         )
 
@@ -545,7 +549,7 @@ class RepertoireIrreducibilityAnalysis(
 
     def __bool__(self):
         """A RepertoireIrreducibilityAnalysis is ``True`` if it has φ > 0."""
-        return numerics.is_positive(self.phi)
+        return numerics.is_positive(self.phi, precision=self.precision)
 
     def __hash__(self) -> int:
         # specified_state must be in __hash__ (not just __eq__): RIA.ties uses

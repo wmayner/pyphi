@@ -669,6 +669,7 @@ def _encode_ria_row(
 ) -> schema.RIASchema:
     return schema.RIASchema(
         phi=to_schema(ria.phi),
+        precision=ria.precision,
         direction=schema.DirectionSchema(name=ria.direction.name),
         mechanism=tuple(ria.mechanism),
         mechanism_state=_opt_tuple(ria.mechanism_state),
@@ -712,6 +713,7 @@ def _decode_ria_row(struct: Any, earlier: list[Any]) -> Any:
         partition_margin=_dec_optional(struct.partition_margin),
         signed_phi=_dec_optional(struct.signed_phi),
         signed_normalized_phi=_dec_optional(struct.signed_normalized_phi),
+        precision=struct.precision,
         _derive_normalization=_DEC_FRAME.get().derive_normalization,
         selectivity=_dec_optional(struct.selectivity),
         reasons=_dec_reasons(struct.reasons),
@@ -900,13 +902,16 @@ def _encode_distinctions(bag: Any, parent: Any = None) -> Any:
         "concepts": tuple(to_schema(c) for c in bag),
         "scope": _enc_optional(bag.scope),
         "resolution_state": bag.resolution_state,
+        "system_fingerprint": bag.system_fingerprint,
         "config": "parent"
         if parent is not None and bag.config == parent
         else _enc_config(bag.config),
     }
     if isinstance(bag, ResolvedDistinctions):
         return schema.ResolvedDistinctionsSchema(
-            **fields, resolution_method=bag.resolution_method
+            **fields,
+            resolution_method=bag.resolution_method,
+            composition=bag.composition,
         )
     if isinstance(bag, UnresolvedDistinctions):
         return schema.UnresolvedDistinctionsSchema(**fields)
@@ -931,10 +936,14 @@ def _decode_distinctions(row: Any, parent: Any = msgspec.UNSET) -> Any:
         "scope": _dec_optional(row.scope),
         "config": snapshot,
         "resolution_state": row.resolution_state,
+        "system_fingerprint": row.system_fingerprint,
     }
     if isinstance(row, schema.ResolvedDistinctionsSchema):
         return ResolvedDistinctions(
-            items, resolution_method=row.resolution_method, **fields
+            items,
+            resolution_method=row.resolution_method,
+            composition=row.composition,
+            **fields,
         )
     cls = (
         UnresolvedDistinctions
@@ -1105,6 +1114,8 @@ def _encode_iit3_sia(sia: Any) -> Any:
         unit_indices=_opt_tuple(sia.unit_indices),
         unit_labels=_enc_labels(sia.unit_labels),
         current_state=_opt_tuple(sia.current_state),
+        system_fingerprint=sia.system_fingerprint,
+        search_domain=sia.search_domain,
         runner_up=_enc_runner_up(sia.runner_up),
         reasons=_enc_reasons(sia.reasons),
         config=_enc_config(sia.config),
@@ -1129,6 +1140,8 @@ def _decode_iit3_sia(struct: Any) -> Any:
         ),
         unit_labels=_dec_labels_of(struct),
         current_state=_opt_tuple(struct.current_state),
+        system_fingerprint=struct.system_fingerprint,
+        search_domain=struct.search_domain,
         runner_up=_dec_runner_up(struct.runner_up),
         reasons=_dec_reasons(struct.reasons),
         config=snapshot,
@@ -1279,6 +1292,8 @@ def _encode_iit4_sia(sia: Any) -> Any:
         effect=_enc_optional(sia.effect),
         system_state=_enc_optional(sia.system_state),
         current_state=_opt_tuple(sia.current_state),
+        system_fingerprint=sia.system_fingerprint,
+        search_domain=sia.search_domain,
         unit_indices=_opt_tuple(sia.unit_indices),
         unit_labels=_enc_labels(sia.unit_labels),
         intrinsic_differentiation=_enc_intrinsic_diff(sia.intrinsic_differentiation),
@@ -1286,6 +1301,7 @@ def _encode_iit4_sia(sia: Any) -> Any:
         signed_phi=_enc_optional(sia.signed_phi),
         signed_normalized_phi=_enc_optional(sia.signed_normalized_phi),
         specified_state_certified=sia.specified_state_certified,
+        state_tie=sia.state_tie,
         partition_score=_optional_number(sia.partition_score),
         pre_specificity_phi=_optional_number(sia.pre_specificity_phi),
         config=_enc_config(sia.config),
@@ -1311,6 +1327,8 @@ def _decode_iit4_sia(struct: Any) -> Any:
         "effect": effect,
         "system_state": _dec_optional(struct.system_state),
         "current_state": _opt_tuple(struct.current_state),
+        "system_fingerprint": struct.system_fingerprint,
+        "search_domain": struct.search_domain,
         "unit_indices": _opt_tuple(
             _compat.renamed(struct, "unit_indices", "node_indices", default=None)
         ),
@@ -1322,6 +1340,7 @@ def _decode_iit4_sia(struct: Any) -> Any:
         "signed_phi": _dec_optional(struct.signed_phi),
         "signed_normalized_phi": _dec_optional(struct.signed_normalized_phi),
         "specified_state_certified": struct.specified_state_certified,
+        "state_tie": struct.state_tie,
         "partition_score": _dec_optional(struct.partition_score),
         "pre_specificity_phi": _dec_optional(struct.pre_specificity_phi),
         "config": snapshot,

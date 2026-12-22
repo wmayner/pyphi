@@ -11,6 +11,9 @@ from typing import Literal
 
 import msgspec
 
+from pyphi._composition_evidence import CompositionEvidence
+from pyphi._composition_evidence import StateTieEvidence
+
 
 class DirectionSchema(msgspec.Struct, frozen=True, tag="direction"):
     name: str
@@ -254,6 +257,7 @@ class RIASchema(msgspec.Struct, frozen=True, tag="ria", omit_defaults=True):
     specified_state: StateSpecificationSchema | SpecifiedStateRefSchema | None
     unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
     node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
+    precision: int | None = None
     # State and partition groups.
     ties: TieTableSchema["RIASchema", tuple[int, int]] | None = None
     # Earlier layouts embedded only the first layer of each family.
@@ -321,6 +325,7 @@ class DistinctionsSchema(
     scope: "CESScopeSchema | None" = None
     config: DistinctionsConfig = None
     resolution_state: tuple[tuple[int, int, int], ...] | None = None
+    system_fingerprint: str | None = None
 
 
 class UnresolvedDistinctionsSchema(
@@ -330,6 +335,7 @@ class UnresolvedDistinctionsSchema(
     scope: "CESScopeSchema | None" = None
     config: DistinctionsConfig = None
     resolution_state: tuple[tuple[int, int, int], ...] | None = None
+    system_fingerprint: str | None = None
 
 
 class ResolvedDistinctionsSchema(
@@ -337,9 +343,11 @@ class ResolvedDistinctionsSchema(
 ):
     concepts: tuple[DistinctionSchema, ...]
     resolution_method: str | None = None
+    composition: CompositionEvidence | None = None
     scope: "CESScopeSchema | None" = None
     config: DistinctionsConfig = None
     resolution_state: tuple[tuple[int, int, int], ...] | None = None
+    system_fingerprint: str | None = None
 
 
 DistinctionsAnySchema = (
@@ -397,6 +405,8 @@ class IIT3SIASchema(msgspec.Struct, frozen=True, tag="iit3_sia", omit_defaults=T
     partitioned_distinctions: DistinctionsAnySchema | None
     partition: PartitionSchema | None
     current_state: tuple[int, ...] | None
+    system_fingerprint: str | None = None
+    search_domain: str | None = None
     unit_indices: tuple[int, ...] | None | msgspec.UnsetType = msgspec.UNSET
     node_indices: tuple[int, ...] | None | msgspec.UnsetType = msgspec.UNSET
     unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
@@ -425,6 +435,8 @@ class IIT4SIASchema(msgspec.Struct, frozen=True, tag="iit4_sia", omit_defaults=T
     reasons: tuple[str, ...] | None
     signed_phi: PhiSchema | None
     signed_normalized_phi: PhiSchema | None
+    system_fingerprint: str | None = None
+    search_domain: str | None = None
     unit_indices: tuple[int, ...] | None | msgspec.UnsetType = msgspec.UNSET
     node_indices: tuple[int, ...] | None | msgspec.UnsetType = msgspec.UNSET
     unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
@@ -434,6 +446,7 @@ class IIT4SIASchema(msgspec.Struct, frozen=True, tag="iit4_sia", omit_defaults=T
     ties: TieTableSchema["IIT4SIASchema | NullIIT4SIASchema", tuple[int]] | None = None
     tie_peers: tuple["IIT4SIASchema", ...] = ()
     specified_state_certified: bool | None = None
+    state_tie: StateTieEvidence | None = None
     partition_score: NumberSchema | None = None
     pre_specificity_phi: NumberSchema | None = None
     partition_margin: PhiSchema | None = None

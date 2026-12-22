@@ -2,12 +2,15 @@
 
 import math
 import pickle
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 import pyphi
+from pyphi import condensation
 from pyphi import config
+from pyphi import serialize
 from pyphi.exceptions import ConditionallyDependentError
 from pyphi.macro.system import MacroSystem
 from pyphi.macro.units import micro_unit
@@ -15,6 +18,7 @@ from pyphi.matching.system import PerceptualSystem
 from pyphi.matching.triggered_tpm import build_triggered_tpm
 from pyphi.matching.triggering import triggering_coefficient
 from pyphi.timescale import run_tpm
+from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
 
 
@@ -146,6 +150,66 @@ def test_invalid_position_is_not_an_index(bad):
         )
 
 
+@pytest.mark.parametrize("preset", [IIT_3_CONFIG, IIT_4_CONFIG])
+def test_reuse_checks_background_after_serialization(preset):
+    with preset, config.override(parallel=False):
+
+        def system(c):
+            return pyphi.System(
+                pyphi.examples.iit4_2023_fig1a_substrate(), (0, 1, c), subset=(0, 1)
+            )
+
+        source = system(1)
+        for name, obj in (
+            ("sia", source.sia()),
+            ("distinctions", source.distinctions()),
+        ):
+            saved = serialize.loads(serialize.dumps(obj))
+            assert system(1).ces(**{name: saved}) == source.ces()
+            with pytest.raises(ValueError, match="background"):
+                system(0).ces(**{name: saved})
+
+
+def test_restricted_search_is_identified():
+    with IIT_4_CONFIG:
+        system = pyphi.System(
+            pyphi.examples.iit4_2023_fig1a_substrate(), (0, 1, 1), subset=(0, 1)
+        )
+        cuts = pyphi.partition.directed_set_partitions(system.unit_indices)
+        result = system.sia(partitions=iter([next(iter(cuts))]))
+        assert result.search_domain == "custom_partitions"
+        with pytest.raises(ValueError, match="search domain"):
+            system.ces(sia=result)
+        assert system.ces(sia=result, allow_unverified=True).sia is result
+
+
+def test_resolution_does_not_reparent_or_reannotate_input():
+    sub = pyphi.Substrate(np.array([[0.9, 0.1], [0.1, 0.9], [0.1, 0.1], [0.5, 0.9]]))
+    with IIT_4_CONFIG:
+        system = pyphi.System(sub, (0, 0))
+        raw = system.distinctions()
+        original = raw[(0,)]
+        margins = [r.purview_margin for r in original.cause.state_ties]
+        for _ in range(2):
+            selected = system.ces(distinctions=raw).distinctions[(0,)]
+            assert original.effect.flip() is original.cause
+            assert selected.effect.flip() is selected.cause
+            assert selected.effect is not original.effect
+            assert margins == [r.purview_margin for r in original.cause.state_ties]
+
+
+def test_mechanism_decisions_keep_precision():
+    with IIT_4_CONFIG, config.override(precision=13):
+        sub = pyphi.Substrate(np.array([[0.5 - 1e-7], [0.5 + 1e-7]]))
+        result = pyphi.System(sub, (0,)).ces()
+        assert result.distinctions[0]
+        payload = serialize.dumps(result)
+    with config.override(precision=6):
+        for ces in [result, serialize.loads(payload)]:
+            distinction = ces.distinctions[0]
+            assert distinction and distinction.cause and distinction.cause.ria
+
+
 def test_pickle_discards_process_hashes_and_preserves_read_only_cm():
     sub = pyphi.examples.iit4_2023_fig1a_substrate()
     system = pyphi.System(sub, (0, 1, 1))
@@ -159,6 +223,50 @@ def test_pickle_discards_process_hashes_and_preserves_read_only_cm():
         object.__setattr__(obj, "_hash", expected)
         assert obj in {copy: 1}
     assert not copy.cm.flags.writeable
+
+
+def test_exclusion_compares_scaled_totals_before_conversion():
+    def candidate(unit, exponent):
+        ces = SimpleNamespace(
+            big_phi=math.inf,
+            sum_phi_distinctions=1.0,
+            relations=SimpleNamespace(sum_phi_scaled=lambda: (0.5, exponent)),
+        )
+        system = SimpleNamespace(ces=lambda: ces)
+        return condensation.Candidate(
+            frozenset((0, unit)), 1.0, lambda: None, lambda: system
+        )
+
+    with IIT_4_CONFIG:
+        small, large = candidate(1, 1027), candidate(2, 1028)
+        accepted, failed = condensation._resolve_phi_tied_group([small, large])
+        assert accepted == [large] and not failed
+        with pytest.raises(ValueError, match="scaled"):
+            condensation.composition_score(SimpleNamespace(big_phi=math.inf))
+
+
+def test_state_escalation_shares_one_identical_unrestricted_sweep(monkeypatch):
+    from pyphi.formalism import _distinctions
+
+    bit = np.bitwise_count(np.arange(8)) % 2
+    sub = pyphi.Substrate(np.broadcast_to((0.1 + 0.8 * bit)[:, None], (8, 3)))
+    original = _distinctions.compute_distinctions
+    calls = []
+
+    def counted(system, **kwargs):
+        calls.append(kwargs.get("scope"))
+        return original(system, **kwargs)
+
+    monkeypatch.setattr(_distinctions, "compute_distinctions", counted)
+    with config.override(**pyphi.iit4_2026, parallel=False, disk_cache_results=False):
+        system = pyphi.System(sub, (0, 0, 0))
+        full = system.ces()
+        assert calls == [None]
+        calls.clear()
+        scope = pyphi.CESScope.up_to_order(1)
+        scoped = system.ces(scope=scope)
+        assert calls == [None, scope]
+        assert scoped.sia == full.sia
 
 
 def test_row_propagation_matches_matrix_powers(monkeypatch):

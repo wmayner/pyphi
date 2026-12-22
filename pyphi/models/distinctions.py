@@ -46,6 +46,7 @@ from typing import Self
 import numpy as np
 
 from pyphi import utils
+from pyphi._composition_evidence import CompositionEvidence
 from pyphi.conf import fallback
 from pyphi.direction import Direction
 from pyphi.display import Description
@@ -65,6 +66,8 @@ from .state_specification import SystemStateSpecification
 if TYPE_CHECKING:
     from pyphi.conf.snapshot import ConfigSnapshot
     from pyphi.scope import CESScope
+
+    from ._composition import SearchStats
 
 _DISTINCTION_COLUMNS = [
     "phi",
@@ -167,14 +170,18 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         scope: CESScope | None = None,
         config: ConfigSnapshot | None = None,
         resolution_state: _ResolutionState | None = None,
+        system_fingerprint: str | None = None,
     ):
         if isinstance(distinctions, Distinctions):
+            if system_fingerprint is None:
+                system_fingerprint = distinctions.system_fingerprint
             if scope is None:
                 scope = distinctions.scope
             if config is None:
                 config = distinctions.config
             if resolution_state is None:
                 resolution_state = distinctions.resolution_state
+        self.system_fingerprint = system_fingerprint
         self._config = config
         self._resolution_state = resolution_state
         self._scope = None if scope is not None and scope.is_unconstrained else scope
@@ -417,6 +424,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
             selected,
             scope=scope,
             config=self.config,
+            system_fingerprint=self.system_fingerprint,
             resolution_state=self.resolution_state,
         )
 
@@ -569,7 +577,9 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         sum share one representative. Beyond :data:`_JOINT_READING_BOUND`
         distinct combinations, a bounded exact search attempts to certify
         the same choice. If it cannot, a greedy pass approximates the
-        maximum and emits a :class:`~pyphi.warnings.PyPhiWarning`.
+        maximum. By default :class:`~pyphi.exceptions.UnresolvedCompositionError`
+        carries that feasible representative. With ``allow_greedy_composition``
+        enabled it is returned with a warning and marked uncertified.
 
         Returns a :class:`ResolvedDistinctions`. Filtering can remove entire
         mechanisms. A different specified state therefore requires the
@@ -582,15 +592,32 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
                 "distinctions were filtered for a different specified system state. "
                 "Pass unfiltered system.distinctions() or omit distinctions."
             )
+        if (
+            isinstance(self, ResolvedDistinctions)
+            and self.resolution_state == state
+            and self.resolution_method is not None
+        ):
+            # The original alternatives may already have been filtered out.
+            # Re-solving this representative cannot certify a stronger result.
+            self.check_composition()
+            return self
         with _use_recorded_precision(self):
-            readings, method = _choose_congruent_readings(list(self), system_state)
-        return ResolvedDistinctions(
+            records: list[CompositionEvidence] = []
+            readings, method = _choose_congruent_readings(
+                list(self), system_state, records=records
+            )
+        result = ResolvedDistinctions(
             readings,
             resolution_method=method,
+            composition=records[0] if records else None,
             scope=self.scope,
             config=self.config,
+            system_fingerprint=self.system_fingerprint,
             resolution_state=state,
         )
+        if method == "greedy":
+            result.check_composition()
+        return result
 
 
 # Limit exhaustive enumeration of distinct contributions to the joint score.
@@ -617,9 +644,7 @@ def _congruent_reading_options(
     """The distinction's congruent readings per direction, in canonical order.
 
     Returns ``None`` when either direction has no congruent reading (the
-    distinction is excluded from the structure). Propagates the
-    purview-selection margin from the original MICE winner to tied peers
-    that never carried it.
+    distinction is excluded from the structure).
     """
     from pyphi.resolve_ties import congruent_distinction_readings
 
@@ -633,14 +658,6 @@ def _congruent_reading_options(
         )
         if not readings:
             return None
-        for reading in readings:
-            # The purview-selection margin describes the purview choice and
-            # is shared across the tie set at the winning purview's φ;
-            # congruence may select a tied peer that never carried the
-            # winner's margin, so propagate it. The partition and state
-            # margins belong to the peer's own RIA and are already correct.
-            if reading is not mice and reading.purview_margin is None:
-                reading.purview_margin = mice.purview_margin
         options[direction] = sorted(readings, key=_reading_key)
     return options[Direction.CAUSE], options[Direction.EFFECT]
 
@@ -705,7 +722,7 @@ def _atom_scaled(densities: Sequence[float]) -> tuple[float, int]:
 
 def _combine_scaled(
     atom_terms: Iterable[tuple[float, int]], self_phi_sum: float
-) -> float:
+) -> tuple[float, int]:
     """Combine per-atom ``(mantissa, exponent)`` terms and self-relation φ."""
     from pyphi import combinatorics
 
@@ -720,7 +737,7 @@ def _combine_scaled(
         total.add(mantissas, shifts=exponents)
     if self_phi_sum > 0.0:
         total.add([self_phi_sum])
-    return float(combinatorics.scaled_to_float(*total.result()))
+    return total.result()
 
 
 def _resolve_greedy_incremental(
@@ -728,9 +745,8 @@ def _resolve_greedy_incremental(
     reading_stats: Sequence[Sequence[tuple[frozenset[Any], float, float]]],
     canonical: Sequence[int],
     variable: Sequence[int],
-    choices: list[tuple[Any, Any]],
-) -> list[tuple[Any, Any]]:
-    """Greedily pick each variable distinction's reading with incremental atom sums."""
+) -> list[int]:
+    """Pick indices greedily using incremental atom sums."""
     import math
 
     from pyphi.resolve_ties import _tied_with_extremum
@@ -756,7 +772,7 @@ def _resolve_greedy_incremental(
         self_phis[i] = 0.0
         base_self_phi = math.fsum(self_phis)
 
-        values: list[float] = []
+        scaled_values = []
         for r_idx in range(len(pairs)):
             u_r, d_r, sp_r = reading_stats[i][r_idx]
             overrides: dict[Any, tuple[float, int]] = {}
@@ -769,7 +785,10 @@ def _resolve_greedy_incremental(
                 else:
                     overrides[atom] = (0.0, 0)
             terms = [overrides.get(atom, scaled) for atom, scaled in atom_scaled.items()]
-            values.append(_combine_scaled(terms, base_self_phi + sp_r))
+            scaled_values.append(_combine_scaled(terms, base_self_phi + sp_r))
+        from pyphi.combinatorics import comparable_scores
+
+        values = comparable_scores(scaled_values)
         # numerics: tolerant — selection among readings.
         tied_indices = _tied_with_extremum(list(range(len(pairs))), values, max(values))
         win_idx = min(
@@ -780,14 +799,13 @@ def _resolve_greedy_incremental(
             ),
         )
         choice_indices[i] = win_idx
-        choices[i] = pairs[win_idx]
         win_union, win_density, win_sp = reading_stats[i][win_idx]
         for atom in win_union:
             densities = atom_densities[atom]
             bisect.insort(densities, win_density)
             atom_scaled[atom] = _atom_scaled(densities)
         self_phis[i] = win_sp
-    return choices
+    return choice_indices
 
 
 def _try_exact_joint(
@@ -795,6 +813,7 @@ def _try_exact_joint(
     reading_stats: list[list[tuple[frozenset[Any], float, float]]],
     canonical: Sequence[int],
     variable: Sequence[int],
+    stats: SearchStats,
 ) -> list | None:
     """Search standard readings in canonical order and restore input order."""
     import itertools
@@ -809,7 +828,7 @@ def _try_exact_joint(
         for a, b in itertools.pairwise(entries[i][1])
     ):
         return None
-    selected = _composition.select([reading_stats[i] for i in canonical])
+    selected = _composition.select([reading_stats[i] for i in canonical], stats=stats)
     if selected is None:
         return None
     indices = dict(zip(canonical, selected, strict=True))
@@ -823,8 +842,137 @@ def _resolve_congruence_jointly(
     return _choose_congruent_readings(distinctions, system_state)[0]
 
 
+def _owned_reading(reading, source):
+    from .mice import MaximallyIrreducibleCauseOrEffect
+
+    if isinstance(reading, MaximallyIrreducibleCauseOrEffect):
+        return reading._owned_copy(source.purview_margin)
+    return reading
+
+
+def _reading_groups(entries, variable, reading_stats):
+    # Keep score classes separate from structural identity. Retain the
+    # original pairs only for variable rows, before the optimizer merges them.
+    original = {}
+    for i in variable:
+        grouped = {}
+        for j, pair in enumerate(entries[i][1]):
+            key = reading_stats[i][j] if reading_stats else j
+            grouped.setdefault(key, []).append(pair)
+        original[i] = tuple(grouped.values())
+    return original
+
+
+def _composition_record(
+    entries, original, variable, selected, method, maxima, resolved, build, stats, gap
+):
+    """Describe joint alternatives without expanding their Cartesian product."""
+    from itertools import chain
+
+    from pyphi._composition_evidence import ReadingOptions
+    from pyphi.automorphism import _unit_structure_profiles
+
+    def reading(mice):
+        state = getattr(getattr(mice, "specified_state", None), "state", None)
+        return tuple(map(int, mice.purview)), None if state is None else tuple(
+            map(int, state)
+        )
+
+    def identity(pair):
+        return reading(pair[0]), reading(pair[1])
+
+    options = tuple(
+        ReadingOptions(
+            tuple(map(int, entries[i][0].mechanism)),
+            tuple(tuple(map(identity, group)) for group in groups),
+        )
+        for i, groups in original.items()
+    )
+    choice = tuple(
+        next(j for j, group in enumerate(groups) if group[0] is selected[i])
+        for i, groups in original.items()
+    )
+    if maxima is None:
+        winners = () if method == "greedy" else (choice,)
+    else:
+        position = dict(zip(variable, range(len(variable)), strict=True))
+        winners = tuple(
+            tuple(combo[position[i]] if i in position else 0 for i in original)
+            for combo in maxima
+        )
+
+    def alternatives():
+        for winner in winners:
+            pairs = list(selected)
+            for i, j in zip(original, winner, strict=True):
+                pairs[i] = original[i][j][0]
+            if choice != winner:
+                yield pairs
+            for i, j in zip(original, winner, strict=True):
+                for peer in original[i][j][1:]:
+                    yield [*pairs[:i], peer, *pairs[i + 1 :]]
+
+    # A necessary invariant for isomorphism supplies cheap, conclusive
+    # witnesses. Bound this diagnostic independently of the score search.
+    from itertools import islice
+    from types import SimpleNamespace
+
+    def profile(items):
+        units = tuple(
+            sorted(
+                set(
+                    chain.from_iterable(
+                        (*d.mechanism, *d.cause.purview, *d.effect.purview)
+                        for d in items
+                    )
+                )
+            )
+        )
+        return sorted(
+            _unit_structure_profiles(SimpleNamespace(distinctions=items), units).values()
+        )
+
+    witness = None
+    from .distinction import Distinction
+
+    if resolved and isinstance(resolved[0], Distinction):
+        reference = None
+        for pairs in islice(alternatives(), 8):
+            if reference is None:
+                reference = profile(resolved)
+            if profile(build(pairs)) != reference:
+                witness = tuple(identity(pairs[i]) for i in original)
+                break
+    return CompositionEvidence(
+        options,
+        choice,
+        winners,
+        method in ("equivalent", "exhaustive"),
+        witness,
+        search_nodes=None if stats is None else stats.nodes,
+        search_work=None if stats is None else stats.work,
+        gap_upper_bound=gap,
+    )
+
+
+def _congruent_entries(distinctions, system_state):
+    """Collect eligible pairs, excluding mechanisms lacking either direction."""
+    entries = []
+    for distinction in distinctions:
+        options = _congruent_reading_options(distinction, system_state)
+        if options is None:
+            continue  # no congruent reading: excluded from the structure
+        causes, effects = options
+        entries.append((distinction, [(c, e) for c in causes for e in effects]))
+
+    return entries
+
+
 def _choose_congruent_readings(
-    distinctions: Sequence, system_state: SystemStateSpecification
+    distinctions: Sequence,
+    system_state: SystemStateSpecification,
+    *,
+    records: list[CompositionEvidence] | None = None,
 ) -> tuple[list, str]:
     """Select each distinction's reading by the Composition appeal.
 
@@ -878,21 +1026,15 @@ def _choose_congruent_readings(
     import math
     import warnings
 
-    entries = []
-    for distinction in distinctions:
-        options = _congruent_reading_options(distinction, system_state)
-        if options is None:
-            continue  # no congruent reading: excluded from the structure
-        causes, effects = options
-        entries.append((distinction, [(c, e) for c in causes for e in effects]))
+    entries = _congruent_entries(distinctions, system_state)
 
     def build(choice_list: list, order: Sequence[int] | None = None) -> list:
         indices = range(len(entries)) if order is None else order
         return [
             type(entries[i][0])(
                 mechanism=entries[i][0].mechanism,
-                cause=choice_list[i][0],
-                effect=choice_list[i][1],
+                cause=_owned_reading(choice_list[i][0], entries[i][0].cause),
+                effect=_owned_reading(choice_list[i][1], entries[i][0].effect),
             )
             for i in indices
         ]
@@ -934,12 +1076,35 @@ def _choose_congruent_readings(
         )
     )
     reading_stats = _build_reading_stats(entries) if use_direct else []
+    original = (
+        _reading_groups(entries, variable, reading_stats) if records is not None else {}
+    )
+
+    def finish(selected, method, maxima=None, *, stats=None, gap=None):
+        resolved = build(selected)
+        if records is not None:
+            records.append(
+                _composition_record(
+                    entries,
+                    original,
+                    variable,
+                    selected,
+                    method,
+                    maxima,
+                    resolved,
+                    build,
+                    stats,
+                    gap,
+                )
+            )
+        return resolved, method
+
     if use_direct:
         variable = _merge_equivalent_readings(entries, reading_stats, variable)
         if not variable:
-            return build(choices), "equivalent"
+            return finish(choices, "equivalent")
 
-    def score_indices(choice_indices: Sequence[int]) -> float:
+    def score_indices(choice_indices: Sequence[int]) -> combinatorics.Score:
         if use_direct:
             by_atom: defaultdict[Any, list[float]] = defaultdict(list)
             self_phis: list[float] = []
@@ -953,7 +1118,7 @@ def _choose_congruent_readings(
             for densities in by_atom.values():
                 combinatorics.accumulate_minimum_among_subsets(total, densities)
             total.add(self_phis)
-            return float(combinatorics.scaled_to_float(*total.result()))
+            return total.result()
         choice_pairs = [entries[k][1][choice_indices[k]] for k in range(len(entries))]
         resolved = ResolvedDistinctions(build(choice_pairs, canonical))
         return float(AnalyticalRelations(resolved).sum_phi())
@@ -963,10 +1128,15 @@ def _choose_congruent_readings(
     if n_combos > _JOINT_READING_BOUND:
         from pyphi.warnings import PyPhiWarning
 
-        if use_direct:
-            selected = _try_exact_joint(entries, reading_stats, canonical, variable)
+        from ._composition import SearchStats
+
+        stats = SearchStats() if use_direct else None
+        if stats is not None:
+            selected = _try_exact_joint(
+                entries, reading_stats, canonical, variable, stats
+            )
             if selected is not None:
-                return build(selected), "exact"
+                return finish(selected, "exact", stats=stats)
 
         warnings.warn(
             "Exact joint resolution could not certify a choice among "
@@ -975,11 +1145,23 @@ def _choose_congruent_readings(
             PyPhiWarning,
             stacklevel=4,
         )
-        if use_direct:
+        if stats is not None:
             greedy = _resolve_greedy_incremental(
-                entries, reading_stats, canonical, variable, choices
+                entries, reading_stats, canonical, variable
             )
-            return build(greedy), "greedy"
+            gap = None
+            if records is not None and stats.upper is not None:
+                # The incremental greedy scores round individual atoms first.
+                # Evaluate the reported choice once with the analytical sum.
+                score = score_indices(greedy)
+                assert isinstance(score, tuple)
+                gap = stats.gap(combinatorics.scaled_to_float(*score))
+            return finish(
+                [pairs[j] for (_, pairs), j in zip(entries, greedy, strict=True)],
+                "greedy",
+                stats=stats,
+                gap=gap,
+            )
         for i in variable:
             pairs = entries[i][1]
             values = []
@@ -987,6 +1169,7 @@ def _choose_congruent_readings(
                 candidate_indices = list(choice_indices)
                 candidate_indices[i] = r_idx
                 values.append(score_indices(candidate_indices))
+            values = combinatorics.comparable_scores(values)
             # numerics: tolerant — selection among readings.
             tied_indices = _tied_with_extremum(
                 list(range(len(pairs))), values, max(values)
@@ -994,7 +1177,7 @@ def _choose_congruent_readings(
             win_idx = min(tied_indices, key=lambda r_idx: _pair_key(pairs[r_idx]))
             choice_indices[i] = win_idx
             choices[i] = pairs[win_idx]
-        return build(choices), "greedy"
+        return finish(choices, "greedy")
 
     def combo_key(combo: tuple[int, ...]) -> tuple:
         return tuple(
@@ -1002,6 +1185,9 @@ def _choose_congruent_readings(
             for i, r_idx in zip(variable, combo, strict=True)
         )
 
+    from pyphi import _work
+
+    _work.charge("Composition work units", n_combos * len(entries))
     combos = list(itertools.product(*(range(len(entries[i][1])) for i in variable)))
     scores = []
     for combo in combos:
@@ -1010,11 +1196,12 @@ def _choose_congruent_readings(
             candidate_indices[i] = r_idx
         scores.append(score_indices(candidate_indices))
     # numerics: tolerant — Φ-tier membership is a selection.
+    scores = combinatorics.comparable_scores(scores)
     tied = _tied_with_extremum(combos, scores, max(scores))
     winner = min(tied, key=combo_key)
     for i, r_idx in zip(variable, winner, strict=True):
         choices[i] = entries[i][1][r_idx]
-    return build(choices), "exhaustive"
+    return finish(choices, "exhaustive", tied)
 
 
 class UnresolvedDistinctions(Distinctions):
@@ -1049,14 +1236,31 @@ class ResolvedDistinctions(Distinctions):
         distinctions: Iterable = (),
         *,
         resolution_method: str | None = None,
+        composition: CompositionEvidence | None = None,
         scope: CESScope | None = None,
         config: ConfigSnapshot | None = None,
         resolution_state: _ResolutionState | None = None,
+        system_fingerprint: str | None = None,
     ):
         super().__init__(
-            distinctions, scope=scope, config=config, resolution_state=resolution_state
+            distinctions,
+            scope=scope,
+            config=config,
+            resolution_state=resolution_state,
+            system_fingerprint=system_fingerprint,
         )
         self._resolution_method = resolution_method
+        self.composition = composition
+
+    def check_composition(self, *, selection: bool = False) -> None:
+        """Require a certified choice for selection or strict reporting."""
+        from pyphi.conf import config
+        from pyphi.exceptions import UnresolvedCompositionError
+
+        if self.resolution_method == "greedy" and (
+            selection or not config.infrastructure.allow_greedy_composition
+        ):
+            raise UnresolvedCompositionError(self)
 
     @property
     def resolution_method(self) -> str | None:

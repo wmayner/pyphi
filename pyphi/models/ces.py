@@ -351,6 +351,13 @@ class CauseEffectStructure(
         )
 
     @property
+    def reading_status(self) -> str | None:
+        """Certainty of the mechanism readings after the Composition appeal."""
+        from .quality import reading_quality
+
+        return reading_quality(self.distinctions)["reading_status"]
+
+    @property
     def big_phi_is_lower_bound(self) -> bool:
         """Whether scoped Φ bounds full Φ for the same system and specified state.
 
@@ -381,7 +388,19 @@ class CauseEffectStructure(
             "mip_search",
             None,
         )
-        return mip_search == "EXACT"
+        sia_snapshot = getattr(self.sia, "config", None)
+        mechanism_snapshot = self.distinctions.config
+        return (
+            mip_search == "EXACT"
+            and (
+                sia_snapshot is None or sia_snapshot.formalism.iit.mip_search == "EXACT"
+            )
+            and (
+                mechanism_snapshot is None
+                or mechanism_snapshot.formalism.iit.mip_search == "EXACT"
+            )
+            and getattr(self.sia, "search_domain", None) == "configured"
+        )
 
     def _to_pandas(self):
         return self.distinctions.to_pandas()
@@ -416,6 +435,12 @@ class CauseEffectStructure(
                 else:
                     big_phi_label = "Φ (scoped)"
                 summary_rows.insert(0, Row(big_phi_label, sum_phi_d + sum_phi_r))
+        if self.reading_status in ("tied", "indeterminate", "unknown"):
+            summary_rows.append(
+                Row(
+                    "Mechanism readings", f"{self.reading_status} (representative shown)"
+                )
+            )
         if self.distinctions.resolution_method == "greedy":
             summary_rows.append(Row("Reading selection", "Greedy (Φ may be suboptimal)"))
         elif self.distinctions.resolution_method == "exact":

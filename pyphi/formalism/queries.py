@@ -861,14 +861,14 @@ def all_distinctions(cs: System, *, scope: Any | None = None, **kwargs: Any) -> 
     purviews. Keyword overrides for parallel distinction evaluation follow
     ``config.infrastructure.parallel_distinction_evaluation``.
     """
-    from pyphi.formalism import iit3
+    from pyphi.formalism import _distinctions
 
     # Individual mechanism and purview filters belong to the lower-level
     # computation. Without a scope this query always covers the full system.
     if scope is None and kwargs:
         _conf.reject_unknown_kwargs("all_distinctions", kwargs)
     with cs._analysis_context():
-        return iit3._compute_distinctions(cs, scope=scope, **kwargs)
+        return _distinctions.compute_distinctions(cs, scope=scope, **kwargs)
 
 
 # ---- system irreducibility ----

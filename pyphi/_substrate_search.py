@@ -21,6 +21,7 @@ from . import validate
 from .condensation import Candidate
 from .condensation import _config_iit_version  # pyright: ignore[reportPrivateUsage]
 from .condensation import _sia_unit_indices  # pyright: ignore[reportPrivateUsage]
+from .condensation import composition_score
 from .condensation import exclusion_cascade
 from .condensation import exclusion_records
 from .condensation import iit3_exclusion_cascade
@@ -389,7 +390,9 @@ def complexes(
                 phi=float(sia.phi),
                 sia_provider=lambda: sia,
                 system_provider=system,
-                compute_big_phi=lambda candidate: float(candidate.ces(sia=sia).big_phi),
+                compute_big_phi=lambda candidate: composition_score(
+                    candidate.ces(sia=sia)
+                ),
             )
 
         cascade_candidates = [_as_candidate(sia) for sia in analyses if sia]

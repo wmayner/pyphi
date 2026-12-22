@@ -167,6 +167,7 @@ def relabel_ria(ria, mapping, unit_labels=None):
         signed_phi=ria.signed_phi,
         partition_margin=ria.partition_margin,
         signed_normalized_phi=ria.signed_normalized_phi,
+        precision=ria.precision,
         _derive_normalization=False,
     )
 
@@ -248,8 +249,25 @@ def relabel_sia(sia, mapping, unit_labels=None):
     if unit_labels is None:
         unit_labels = sia.unit_labels
     unit_indices, order = _argsorted_map(sia.unit_indices, mapping)
+    tie = sia.state_tie
+    if tie is not None:
+
+        def remap(pair):
+            return _reorder(pair[0], order), _reorder(pair[1], order)
+
+        tie = dataclasses.replace(
+            tie,
+            alternatives=tuple(map(remap, tie.alternatives)),
+            maximizers=tuple(map(remap, tie.maximizers)),
+            selected=remap(tie.selected) if tie.selected is not None else None,
+        )
     frame = {
+        "state_tie": tie,
         "system_state": relabel_system_state(sia.system_state, mapping, unit_labels),
+        "system_fingerprint": sia.system_fingerprint
+        if all(i == j for i, j in mapping.items())
+        else None,
+        "search_domain": sia.search_domain,
         "current_state": _reorder(sia.current_state, order),
         "unit_indices": unit_indices,
         "unit_labels": unit_labels,
@@ -323,6 +341,34 @@ def _relabel_scope(scope, mapping):
     )
 
 
+def _relabel_composition(evidence, mapping):
+    if evidence is None:
+        return None
+
+    def reading(item):
+        purview, state = item
+        indices, order = _argsorted_map(purview, mapping)
+        return indices, _reorder(state, order)
+
+    def pair(items):
+        return reading(items[0]), reading(items[1])
+
+    return dataclasses.replace(
+        evidence,
+        options=tuple(
+            dataclasses.replace(
+                row,
+                mechanism=tuple(sorted(mapping[i] for i in row.mechanism)),
+                groups=tuple(tuple(map(pair, group)) for group in row.groups),
+            )
+            for row in evidence.options
+        ),
+        distinct_witness=None
+        if evidence.distinct_witness is None
+        else tuple(map(pair, evidence.distinct_witness)),
+    )
+
+
 def relabel_ces(ces, mapping, unit_labels=None) -> CauseEffectStructure:
     """Return ``ces`` rewritten through the node-index bijection ``mapping``.
 
@@ -353,6 +399,10 @@ def relabel_ces(ces, mapping, unit_labels=None) -> CauseEffectStructure:
     distinctions = ResolvedDistinctions(
         new_by_old.values(),
         resolution_method=ces.distinctions.resolution_method,
+        composition=_relabel_composition(ces.distinctions.composition, mapping),
+        system_fingerprint=ces.distinctions.system_fingerprint
+        if all(i == j for i, j in mapping.items())
+        else None,
         scope=scope,
         config=ces.distinctions.config,
         resolution_state=state,

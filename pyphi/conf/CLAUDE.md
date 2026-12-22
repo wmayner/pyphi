@@ -200,6 +200,13 @@ documentation for it is the `pyphi/conf/__init__.py` module docstring and
   minimum information partition is the one with the smallest |Φ|, and the
   reported Φ keeps its sign.
 
+## Composition (`config.infrastructure`)
+
+- `allow_greedy_composition` defaults to `False`. An exhausted joint search
+  raises `UnresolvedCompositionError` with the feasible distinctions. Set
+  this option only for exploratory reporting. Selecting a system state or
+  resolving exclusion still requires certified scores.
+
 ## Debugging & Output (`config.infrastructure`)
 
 - **Logging**: PyPhi is silent by default (a `NullHandler` on the `pyphi`

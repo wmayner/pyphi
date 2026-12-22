@@ -180,6 +180,7 @@ PUBLIC_SYSTEM_ATTRS: frozenset[str] = frozenset(
         "state",
         # Properties
         "connectivity_matrix",
+        "fingerprint",
         "partition_indices",
         "partitioned_mechanisms",
         "partition_unit_labels",
@@ -300,6 +301,7 @@ class SystemPublicInterface(Protocol):
     state: Any
     # Properties
     connectivity_matrix: Any
+    fingerprint: str
     partition_indices: Any
     partitioned_mechanisms: Any
     partition_unit_labels: Any

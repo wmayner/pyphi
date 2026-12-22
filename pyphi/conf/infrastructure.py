@@ -55,6 +55,7 @@ _BOOL_FIELDS = (
     "validate_conditional_independence",
     "validate_connectivity",
     "validate_phi_bounds",
+    "allow_greedy_composition",
     "validate_config",
 )
 
@@ -341,6 +342,12 @@ class InfrastructureConfig:
     under-count φ) is rejected with a ``ValueError`` naming the missing
     connections. Declaring an unused connection stays legal. Set ``False``
     for a deliberately permissive matrix."""
+
+    allow_greedy_composition: bool = False
+    """Allow an uncertified mechanism reading for exploratory reporting.
+    The default raises ``UnresolvedCompositionError`` with the feasible
+    distinctions. Exclusion and state selection always require certified
+    Composition scores."""
 
     validate_phi_bounds: bool = False
     """When ``True``, every result checks its φ against the certified upper

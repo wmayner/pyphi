@@ -26,6 +26,8 @@ from pyphi import numerics
 from pyphi import resolve_ties
 from pyphi import utils
 from pyphi import validate
+from pyphi._composition_evidence import StatePair
+from pyphi._composition_evidence import StateTieEvidence
 from pyphi.conf import config
 from pyphi.conf import fallback
 from pyphi.conf.snapshot import ConfigSnapshot
@@ -38,7 +40,7 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display.numbers import format_value
-from pyphi.formalism import iit3
+from pyphi.formalism import _distinctions
 from pyphi.formalism._reuse import check_relations
 from pyphi.formalism._reuse import prepare_system_state
 from pyphi.formalism.queries import _never_shortcircuit
@@ -295,6 +297,9 @@ class SystemIrreducibilityAnalysis(
     provenance: Provenance | None = field(
         default_factory=lambda: None if _DEFER_PROVENANCE.get() else Provenance.capture()
     )
+    system_fingerprint: str | None = None
+    search_domain: str | None = None
+    state_tie: StateTieEvidence | None = None
     specified_state_certified: bool | None = None
     """Whether the factored search certified a unique specified state.
 
@@ -575,18 +580,15 @@ class SystemIrreducibilityAnalysis(
         )
 
     def _system_label(self) -> str | None:
-        unit_indices = self.unit_indices
-        unit_labels = self.unit_labels
-        if unit_labels is not None and unit_indices is not None:
-            return ",".join(
-                str(label) for label in unit_labels.coerce_to_labels(unit_indices)
-            )
-        if unit_indices is not None:
-            return ",".join(str(i) for i in unit_indices)
-        return None
+        from pyphi.display.description import system_label
+
+        return system_label(self)
 
     def _pandas_record(self):
+        from pyphi.models.quality import system_quality
+
         return {
+            **system_quality(self),
             "phi": float(self.phi),
             "pre_specificity_phi": _optional_float(self.pre_specificity_phi),
             "normalized_phi": float(self.normalized_phi),
@@ -1523,7 +1525,29 @@ def sia(
         )
 
 
-def _sia(
+def _sia(system: System, **kwargs) -> SystemIrreducibilityAnalysis:
+    """Record the effective competitor domain without consuming iterators twice."""
+    from pyphi.formalism._reuse import record_search
+
+    restrictions = []
+    directions = _resolve_directions(kwargs.get("directions"))
+    kwargs["directions"] = directions
+    if len(directions) == 1:
+        restrictions.append(directions[0].name.lower())
+    if kwargs.get("partitions") is not None:
+        restrictions.append("custom_partitions")
+    elif kwargs.get("partition_scheme") not in (
+        None,
+        config.formalism.iit.system_partition_scheme,
+    ):
+        restrictions.append(f"scheme={kwargs['partition_scheme']}")
+    if kwargs.get("system_state") is not None:
+        restrictions.append("fixed_state")
+    result = _search_sia(system, **kwargs)
+    return record_search(system, result, ",".join(restrictions) or "configured")
+
+
+def _search_sia(
     system: System,
     *,
     system_measure: CompositeMeasure,
@@ -1705,6 +1729,9 @@ def _sia(
         if apply_cap:
             mip_sia = _apply_ii_cap(mip_sia, _alphabet_sizes_unless_binary(system))
     else:
+        from pyphi import _work
+
+        _work.charge("specified-state pairs", len(cause_specs) * len(effect_specs))
         per_pair_sias: dict[tuple, SystemIrreducibilityAnalysis] = {}
         for c in cause_specs:
             for e in effect_specs:
@@ -1824,6 +1851,7 @@ def _resolve_pair_sias(
     outcome = resolve_ties.resolve_state_tie(per_pair_sias, context=ctx)
     chosen_key = outcome.resolved
     tied_keys: list = list(outcome.tied_set or ())
+    alternatives: tuple[StatePair, ...] = tuple(tied_keys)
     information_violation = False
     winners: list = []
     if chosen_key is None:
@@ -1876,6 +1904,7 @@ def _resolve_pair_sias(
             unit_labels=system.unit_labels,
             reasons=[NullResultReason.NONUNIQUE_SYSTEM_STATE],
             pre_specificity_phi=tied_phi,
+            state_tie=StateTieEvidence(alternatives, tuple(winners), "nonunique", None),
         )
     if chosen_key is None:
         # The canonical tie-break makes per-direction φ reporting
@@ -1894,6 +1923,19 @@ def _resolve_pair_sias(
         else:
             chosen_key = tied_keys[0]
     mip_sia = per_pair_sias[chosen_key]
+    if len(alternatives) > 1:
+        status = (
+            "inapplicable"
+            if not winners
+            else "resolved"
+            if len(winners) == 1
+            else "extrinsic"
+        )
+        _set(
+            mip_sia,
+            "state_tie",
+            StateTieEvidence(alternatives, tuple(winners), status, chosen_key),
+        )
 
     _restore_tie_metadata(
         mip_sia,
@@ -2104,9 +2146,14 @@ def _escalate_state_tie_to_composition(
     from pyphi import automorphism
     from pyphi.relations import AnalyticalRelations
 
-    unresolved_distinctions = iit3._compute_distinctions(system)
+    from . import _escalation
+
+    unresolved_distinctions = _escalation.distinctions(system)
     structures: dict = {}
-    big_phis: dict = {}
+    from pyphi.combinatorics import comparable_scores
+    from pyphi.condensation import composition_score
+
+    scores = []
     for key in tied_keys:
         pair_sia = per_pair_sias[key]
         resolved = unresolved_distinctions.resolve_congruence(pair_sia.system_state)
@@ -2116,7 +2163,8 @@ def _escalate_state_tie_to_composition(
             relations=AnalyticalRelations(resolved),
         )
         structures[key] = structure
-        big_phis[key] = float(structure.big_phi)
+        scores.append(composition_score(structure))
+    big_phis = dict(zip(tied_keys, comparable_scores(scores), strict=True))
     best = max(big_phis.values())
     # numerics: tolerant — Φ-tier membership is a selection.
     winners = [key for key in tied_keys if numerics.eq(big_phis[key], best)]
@@ -2458,7 +2506,7 @@ def congruent_distinctions(
         system_state = system_intrinsic_specification(
             system, specification_measure=specification_measure
         )
-        distinctions = iit3._compute_distinctions(system, **kwargs)
+        distinctions = _distinctions.compute_distinctions(system, **kwargs)
         return resolve_intrinsic_congruence(distinctions, system_state)
 
 
@@ -2565,21 +2613,28 @@ def _ces(
         # The structure has already checked the system and its measures.
         # Only explicit SIA options need the public argument checks.
         search = sia if sia_kwargs else _sia
-        analysis = search(
-            system,
-            system_measure=system_measure,
-            specification_measure=specification_measure,
-            **sia_kwargs,
-        )
+        from . import _escalation
+
+        with _escalation.capture(system) as captured:
+            analysis = search(
+                system,
+                system_measure=system_measure,
+                specification_measure=specification_measure,
+                **sia_kwargs,
+            )
+        if (
+            captured
+            and distinctions is None
+            and resolved_scope is None
+            and not ces_kwargs
+        ):
+            distinctions = captured[0]
 
     # Compute distinctions if not provided
     if distinctions is None:
-        # CES building dispatches find_mice through the active formalism;
-        # the iit3 helper is reused because the outer mechanism x purview
-        # iteration is the same in both formalisms.
         if resolved_scope is not None:
             ces_kwargs["scope"] = resolved_scope
-        distinctions = iit3._compute_distinctions(system, **ces_kwargs)
+        distinctions = _distinctions.compute_distinctions(system, **ces_kwargs)
     # Resolve tied specified states against a SIA system_state. When the
     # SIA is null (degenerate substrate, e.g., not strongly connected)
     # we still want a usable bag of distinctions for diagnostics, so

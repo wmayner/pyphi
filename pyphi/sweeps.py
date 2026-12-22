@@ -47,6 +47,10 @@ from pyphi.display import Section
 from pyphi.display.tables import capped_table
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.pandas import ToPandasMixin
+from pyphi.models.quality import ReadingQuality
+from pyphi.models.quality import SystemQuality
+from pyphi.models.quality import reading_quality
+from pyphi.models.quality import system_quality
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.serializable import Serializable
@@ -394,6 +398,7 @@ def _row_sia(result: Any) -> dict[str, Any]:
             state_margins[Direction.EFFECT] if state_margins is not None else None
         ),
         "effectively_tied": getattr(result, "effectively_tied", None),
+        **system_quality(result),
     }
 
 
@@ -413,8 +418,9 @@ _SIA_COLUMNS = (
     "cause_state_margin",
     "effect_state_margin",
     "effectively_tied",
+    *SystemQuality.__annotations__,
 )
-_STRUCTURE_COLUMNS = (
+_STRUCTURE_NUMERIC_COLUMNS = (
     "phi",
     "normalized_phi",
     "big_phi",
@@ -422,8 +428,21 @@ _STRUCTURE_COLUMNS = (
     "sum_phi_d",
     "sum_phi_r",
 )
+_STRUCTURE_COLUMNS = (
+    *_STRUCTURE_NUMERIC_COLUMNS,
+    *SystemQuality.__annotations__,
+    *ReadingQuality.__annotations__,
+    "mechanism_mip_search",
+    "big_phi_is_lower_bound",
+)
 _DISTINCTIONS_NUMERIC_COLUMNS = ("n_distinctions", "sum_phi_d")
-_DISTINCTIONS_COLUMNS = ("n_distinctions", "sum_phi_d", "congruence")
+_DISTINCTIONS_COLUMNS = (
+    "n_distinctions",
+    "sum_phi_d",
+    "congruence",
+    "system_fingerprint",
+    *ReadingQuality.__annotations__,
+)
 
 
 def _quantity_schema(compute: Any) -> tuple[tuple[str, ...], frozenset[str]]:
@@ -431,7 +450,7 @@ def _quantity_schema(compute: Any) -> tuple[tuple[str, ...], frozenset[str]]:
     if compute == "sia":
         return _SIA_COLUMNS, frozenset(_SIA_NUMERIC_COLUMNS)
     if compute is None or compute == "ces":
-        return _STRUCTURE_COLUMNS, frozenset(_STRUCTURE_COLUMNS)
+        return _STRUCTURE_COLUMNS, frozenset(_STRUCTURE_NUMERIC_COLUMNS)
     if compute == "distinctions":
         return _DISTINCTIONS_COLUMNS, frozenset(_DISTINCTIONS_NUMERIC_COLUMNS)
     return (), frozenset()
@@ -454,6 +473,8 @@ def _row_distinctions(result: Any) -> dict[str, Any]:
         "congruence": (
             "unresolved" if isinstance(result, UnresolvedDistinctions) else "resolved"
         ),
+        "system_fingerprint": result.system_fingerprint,
+        **reading_quality(result),
     }
 
 
@@ -495,6 +516,17 @@ def _long_format(df: pd.DataFrame, results: list[Any]) -> pd.DataFrame:
         df = pd.concat(
             [df.drop(columns=list(rows.columns), errors="ignore"), rows], axis=1
         )
+    if (
+        results
+        and {"phi", "is_irreducible", "partition_margin"} <= set(df.columns)
+        and "system_fingerprint" not in df.columns
+        and len(results) == len(df)
+    ):
+        # Historical rows retain their recorded numbers. Recover only the
+        # evidence available on the serialized SIA, never the live config.
+        for key, values in pd.DataFrame([system_quality(r) for r in results]).items():
+            if key not in df.columns:
+                df[key] = values
     axes = [name for name in _AXIS_NAMES if name in df.columns]
     return df.reindex(columns=axes + [c for c in df.columns if c not in _AXIS_NAMES])
 

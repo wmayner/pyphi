@@ -11,6 +11,17 @@ from dataclasses import dataclass
 from typing import Any
 
 
+def system_label(result: Any) -> str | None:
+    """List the units of a system result using its recorded labels."""
+    indices = result.unit_indices
+    if indices is None:
+        return None
+    labels = result.unit_labels
+    return ",".join(
+        map(str, indices if labels is None else labels.coerce_to_labels(indices))
+    )
+
+
 def system_phi_label(config: Any, sia: Any = None) -> str:
     """The label for a system irreducibility value under ``config``'s formalism.
 

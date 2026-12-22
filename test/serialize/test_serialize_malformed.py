@@ -634,3 +634,32 @@ def test_deeply_nested_document_is_a_value_error(factor):
 def test_moderately_nested_sequences_load():
     obj = (1.0, [2.0, (3.0, [4.0])])
     assert serialize.loads(serialize.dumps(obj)) == obj
+
+
+def test_v4_preserves_a_proven_residual_tie():
+    # The two equivalent-score readings with 41 and 57 relation faces
+    # in test/models/test_composition.py, stored at the mechanism level.
+    with config.override(precision=5):
+        bag = serialize.load(TEST_DATA / "serialize/v4_mechanism_tie.json.gz")
+    assert bag.composition.status == "indeterminate"
+    assert bag.composition.selected == (0,)
+    assert bag.composition.distinct_witness[0][1][0] == (1,)
+    assert bag.config.numerics.precision != 5
+    assert bag.system_fingerprint
+
+
+@pytest.mark.parametrize(
+    "field, bad",
+    [
+        ("selected", [-1]),
+        ("selected", [1]),
+        ("maximizers", []),
+        ("distinct_witness", []),
+    ],
+)
+def test_reject_invalid_composition_evidence(field, bad):
+    data = TEST_DATA / "serialize/v4_mechanism_tie.json.gz"
+    doc = json.loads(gzip.decompress(data.read_bytes()))
+    doc["payload"]["composition"][field] = bad
+    with pytest.raises(ValueError):
+        serialize.loads(json.dumps(doc).encode())

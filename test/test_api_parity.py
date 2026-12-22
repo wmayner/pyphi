@@ -401,7 +401,7 @@ class TestBatchResultContainersAndScopeForwarding:
 
     def test_analyze_unfiltered_distinctions_and_high_treewidth_grid(self, monkeypatch):
         """congruent=False unlocks single-call analyze/sweep/trajectory on >63u grids."""
-        from pyphi.formalism import iit3 as _iit3
+        from pyphi.formalism import _distinctions
         from pyphi.models.distinctions import UnresolvedDistinctions
 
         # Build a 15x15 (225-unit) 2D grid past the exact system-s* treewidth ceiling.
@@ -483,14 +483,14 @@ class TestBatchResultContainersAndScopeForwarding:
 
             # Default congruent=True fails fast BEFORE evaluating distinctions.
             calls = 0
-            orig = _iit3._compute_distinctions
+            orig = _distinctions.compute_distinctions
 
             def spy(*args, **kwargs):
                 nonlocal calls
                 calls += 1
                 return orig(*args, **kwargs)
 
-            monkeypatch.setattr(_iit3, "_compute_distinctions", spy)
+            monkeypatch.setattr(_distinctions, "compute_distinctions", spy)
             with pytest.raises(ValueError, match=r"infeasible.*congruent=False"):
                 pyphi.analyze(grid225, state, compute="distinctions", scope=patch_scope)
             assert calls == 0

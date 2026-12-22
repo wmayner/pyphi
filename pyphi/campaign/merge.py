@@ -254,6 +254,15 @@ def merge_sia_strides(
     entries: list[tuple[Any, StrideSummary]], system: Any = None
 ) -> Any:
     """Merge SIA outputs (either a single whole-SIA task or interleaved strides)."""
+    from pyphi.formalism._reuse import record_search
+
+    result = _merge_sia_strides(entries, system)
+    if system is None or getattr(result, "system_fingerprint", None) is not None:
+        return result
+    return record_search(system, result)
+
+
+def _merge_sia_strides(entries: list[tuple[Any, StrideSummary]], system: Any) -> Any:
     for sia, summary in entries:
         if summary.short_circuit:
             return sia

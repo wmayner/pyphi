@@ -25,14 +25,16 @@ from . import _compat
 from . import convert
 from . import schema
 
-FORMAT_VERSION = 3
+FORMAT_VERSION = 4
 """The ``format_version`` that :func:`dumps` writes."""
 
-SUPPORTED_FORMAT_VERSIONS = frozenset({1, 2, 3})
+SUPPORTED_FORMAT_VERSIONS = frozenset({1, 2, 3, 4})
 """The ``format_version`` values that :func:`loads` reads. Version 1 stores
 every TPM factor in full. Version 2 permits storing a binary factor by
 its on-probability slice alone. Version 3 adds explicit nonfinite numbers
-and shared references for repeated analyses, repertoires and ties."""
+and shared references for repeated analyses, repertoires and ties.
+Version 4 records system identity, search domain, numerical precision
+and evidence of ties at the system and mechanism levels."""
 
 
 class _Document(msgspec.Struct, frozen=True, omit_defaults=True):

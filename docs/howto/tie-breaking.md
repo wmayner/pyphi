@@ -237,8 +237,8 @@ combination of readings that maximizes the structure integrated information
 $\Phi$, following the S1 supplement's rule for distinction ties. The
 selection is joint across distinctions, because how much relation structure
 a reading supports depends on which readings the *other* distinctions adopt.
-PyPhi computes the relation sum in closed form and resolves residual
-$\Phi$ ties deterministically.
+PyPhi computes the relation sum in closed form and displays one deterministic
+representative of any residual $\Phi$ tie.
 
 The standard search groups readings with the same purview union of
 unit-state pairs, density and self-relation contribution. These readings
@@ -253,7 +253,7 @@ Check `ces.distinctions.resolution_method` to see how PyPhi chose the readings.
 | `"equivalent"` | Grouping left one combination. |
 | `"exhaustive"` | PyPhi scored every remaining combination, up to 4,096. |
 | `"exact"` | Above 4,096, PyPhi proved which reading the exhaustive rule would choose without scoring every combination. |
-| `"greedy"` | The exact search could not certify a choice. PyPhi warned and selected each distinction's reading in turn. This can fall short of the maximum. |
+| `"greedy"` | The exact search could not certify a choice. With best effort enabled, PyPhi selected each distinction’s reading in turn. This can fall short of the maximum. |
 | `None` | No method was recorded, for example in an older file. |
 
 A relation cannot be stronger than its weakest member. From this bound,
@@ -267,9 +267,85 @@ Finally, PyPhi selects the first combination in deterministic order whose
 relation sum ties the global maximum at the configured precision. Even a
 reading set aside when finding the maximum can win this last comparison.
 
-The method describes only the choice of readings for this structure.
+Both `"equivalent"` and `"exact"` can describe a choice among several
+maximizers. Even if every relation has the same strength across two
+choices, their cause and effect purviews can overlap differently and
+produce different numbers of relation faces. Keep the selected readings
+and unit order if those details matter to your analysis.
+
 Check `ces.big_phi_is_lower_bound` before using scoped $\Phi$ as a lower
 bound for the same specified state.
+
+### Inspecting a tie after Composition
+
+`sia.state_tie` records system state pairs that survived Integration, the
+Φ-maximizing subset, the selected pair and the outcome. The status is
+`resolved` when one pair wins, `extrinsic` for isomorphic maximizers and
+`nonunique` when distinct tied structures disqualify the system. A tie at
+zero or in a single direction has status `inapplicable` because there is
+no appeal to Φ. The record is absent if no tie reached that stage.
+
+`ces.distinctions.composition` records the appeal for mechanisms.
+Its `options` are grouped by mechanism and then by equal contribution to
+the objective. Each entry records a cause and effect with their purviews
+and specified states. Each row in `maximizers` indexes those groups jointly.
+Combining choices from different rows can yield a losing combination.
+`complete` says whether the record covers every maximizing combination.
+`selected` names the groups used for the displayed representative.
+
+For example, the following substrate has two choices of effect for the
+second mechanism. The choices give the same Φ. One has 41 relation faces
+and the other has 57, so a permutation of the units cannot identify them.
+
+```{code-cell} python
+import numpy as np
+
+off = np.array([[12, 12], [2, 2], [1, 6], [11, 6]]) / 16
+with pyphi.config.override(**pyphi.iit4_2023, parallel=False):
+    ces = pyphi.Substrate(1 - off).ces((0, 0))
+evidence = ces.distinctions.composition
+assert ces.reading_status == "indeterminate"
+evidence.options, evidence.selected, evidence.distinct_witness
+```
+
+A different profile of unit participation proves a structural difference.
+PyPhi looks for a witness among at most eight alternatives. In the absence
+of such a witness, `tied` means that multiple readings reached the maximum
+and their intrinsic identity remains open. `unknown` means that the search
+certified the selected reading but did not establish uniqueness.
+`unique` means only one reading survived.
+
+The system-state rule in Albantakis et al. (2023), S1 Text, pp. 2–3,
+addresses intrinsically different structures specified by tied **system
+states**. For a **mechanism** the text specifies the appeal to Φ and leaves
+the consequence of a further tie open. PyPhi retains the computed maximum
+and evidence. It applies no additional exclusion rule to these mechanisms.
+Report the ambiguity when interpreting the faces or purviews of such a
+structure.
+
+### When the budget runs out
+
+A search that cannot certify a maximum raises
+`pyphi.exceptions.UnresolvedCompositionError`. Its `distinctions` attribute
+contains a feasible representative. Its `composition.status` is
+`"uncertified"`. For exploratory reporting, use
+`with pyphi.config.override(allow_greedy_composition=True):` around the
+analysis. A warning accompanies that result. Even with that setting,
+system-state selection and exclusion stop if a comparison would depend
+on an uncertified score.
+
+For the bounded exact search, `composition.search_nodes` counts branches
+visited and `composition.search_work` counts the work units charged by
+the solver across both selection passes. These counters exclude repertoire
+construction and any subsequent greedy pass.
+
+When a finite ceiling is available, `composition.gap_upper_bound` bounds
+how much the analytical relation sum of a greedy choice could improve over
+the same set of eligible readings. The ceiling can be loose. Even a zero
+gap leaves open whether the displayed choice is first among tied winners.
+`None` means no gap was reported. The corresponding table and MCP fields
+are `composition_search_nodes`, `composition_search_work` and
+`composition_gap_upper_bound`.
 
 ## Changing the rules
 

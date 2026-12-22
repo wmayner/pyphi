@@ -86,6 +86,16 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
         return float(self.sia.phi)
 
     @property
+    def system_phi(self) -> float:
+        """System integrated information (φₛ in IIT 4.0, Φ in IIT 3.0)."""
+        return self.phi
+
+    @property
+    def structure_phi(self) -> float | None:
+        """Structure integrated information Φ, undefined under IIT 3.0."""
+        return None if self.formalism == "IIT_3_0" else self.big_phi
+
+    @property
     def config(self) -> ConfigSnapshot | None:
         """Settings of this analysis, or None for a file without a snapshot."""
         return self.sia.config or self.ces.config
@@ -281,6 +291,9 @@ def _structure_record(sia: Any, ces: CauseEffectStructure) -> dict[str, Any]:
     IIT 3.0 defines no relations and no structure integrated information, so
     there ``sum_phi_r`` and ``big_phi`` are NaN rather than zero.
     """
+    from pyphi.models.quality import structure_quality
+    from pyphi.models.quality import system_quality
+
     relations = ces.relations
     iit3 = system_phi_label(ces.config, sia) == "Φ"
     return {
@@ -294,6 +307,8 @@ def _structure_record(sia: Any, ces: CauseEffectStructure) -> dict[str, Any]:
             if isinstance(relations, NullRelations)
             else float(relations.sum_phi())
         ),
+        **system_quality(sia),
+        **structure_quality(ces),
     }
 
 

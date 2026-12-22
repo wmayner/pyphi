@@ -99,6 +99,7 @@ _DELEGATED_TO_SYSTEM: frozenset[str] = frozenset(
         "cm",
         "proper_cm",
         "connectivity_matrix",
+        "fingerprint",
         "unit_labels",
         "units",
         "_index2unit",
