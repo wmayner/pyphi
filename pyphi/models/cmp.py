@@ -198,6 +198,9 @@ golden-fixture comparisons in the test suite. Independent of
 comparison via `numerics.eq`."""
 
 
+_EXACT_SCALAR_TYPES = frozenset((int, bool, str, bytes, bytearray, type(None)))
+
+
 def numpy_aware_eq(a: Any, b: Any) -> bool:  # noqa: PLR0911
     """Return whether two objects are equal via recursion, with float
     leaves compared up to ``EQUALITY_TOLERANCE``.
@@ -208,6 +211,20 @@ def numpy_aware_eq(a: Any, b: Any) -> bool:  # noqa: PLR0911
     iterables element-wise; remaining types via ``==``. Shape-mismatched or
     non-numeric arrays compare unequal rather than raising.
     """
+    ta = type(a)
+    tb = type(b)
+    if ta is float and tb is float:
+        return math.isclose(a, b, rel_tol=EQUALITY_TOLERANCE, abs_tol=EQUALITY_TOLERANCE)
+    if ta is tb and ta in _EXACT_SCALAR_TYPES:
+        return a == b
+    if ta is dict and tb is dict:
+        if len(a) != len(b) or a.keys() != b.keys():
+            return False
+        return all(numpy_aware_eq(value, b[key]) for key, value in a.items())
+    if (ta is tuple or ta is list) and (tb is tuple or tb is list):
+        if len(a) != len(b):
+            return False
+        return all(numpy_aware_eq(x, y) for x, y in zip(a, b, strict=False))
     if isinstance(a, np.ndarray) or isinstance(b, np.ndarray):
         try:
             if np.shape(a) != np.shape(b):
@@ -225,13 +242,13 @@ def numpy_aware_eq(a: Any, b: Any) -> bool:  # noqa: PLR0911
     if isinstance(a, Mapping) or isinstance(b, Mapping):
         if not (isinstance(a, Mapping) and isinstance(b, Mapping)):
             return False
-        if set(a.keys()) != set(b.keys()):
+        if len(a) != len(b) or a.keys() != b.keys():
             return False
         return all(numpy_aware_eq(value, b[key]) for key, value in a.items())
     if (
         (isinstance(a, Iterable) and isinstance(b, Iterable))
-        and not isinstance(a, str)
-        and not isinstance(b, str)
+        and not isinstance(a, (str, bytes, bytearray))
+        and not isinstance(b, (str, bytes, bytearray))
     ):
         # Operands here are sized collections; an unsized iterable raises.
         if len(a) != len(b):  # pyright: ignore[reportArgumentType]

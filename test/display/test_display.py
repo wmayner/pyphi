@@ -1519,3 +1519,18 @@ def test_estimate_and_intrinsic_units_results_render_as_cards():
     df_iu = iu.to_pandas()
     assert len(df_iu) == len(iu.units)
     assert {"micro_constituents", "micro_grain", "mapping"} <= set(df_iu.columns)
+
+
+def test_format_value_nonfinite_and_format_column_generator():
+    from pyphi.display.numbers import format_column
+    from pyphi.display.numbers import format_value
+
+    assert format_value(float("inf")) == "inf"
+    assert format_value(float("-inf")) == "-inf"
+    assert format_value(float("nan")) == "nan"
+    assert format_value(3.0) == "3.0"
+    assert format_value(1e7) == "1e+07"
+
+    # Generators must not be exhausted before type-checking in format_column.
+    assert format_column(x for x in ("a", "bb")) == ["a", "bb"]
+    assert format_column(x for x in (1.5, 10.25)) == [" 1.5 ", "10.25"]

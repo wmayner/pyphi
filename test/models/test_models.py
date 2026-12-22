@@ -1471,3 +1471,88 @@ def test_iit3_sia_hash_stable_across_distinctions_backfill():
     before = hash(sia)
     sia.distinctions = ()
     assert hash(sia) == before
+
+
+def test_mice_set_purview_ties_materializes_generator_for_peers():
+    r1 = ria(phi=0.5, direction=Direction.CAUSE, mechanism=(0,), purview=(1,))
+    r2 = ria(phi=0.5, direction=Direction.CAUSE, mechanism=(0,), purview=(2,))
+    r1.set_state_ties([r1, r2])
+    m1 = models.MaximallyIrreducibleCause(r1)
+    m2 = models.MaximallyIrreducibleCause(r2)
+    # Pass a single-use generator; both self and peers must receive the tuple.
+    m1.set_purview_ties(t for t in (m1, m2))
+    assert m1.purview_ties == (m1, m2)
+    for peer in m1.state_ties:
+        assert peer.purview_ties == (m1, m2)
+
+
+def test_mice_damaged_by_cut_matches_matrix_check():
+    import pyphi
+    from pyphi import examples
+
+    sub = examples.grid3_substrate()
+    sys = pyphi.System(sub, (0, 1, 0))
+    with pyphi.config.override(**pyphi.iit4_2026, progress_bars=False):
+        ces = sys.ces()
+    cm = np.zeros((3, 3), dtype=int)
+    cm[0, 1] = 1
+    cut_sys = pyphi.System(sub, (0, 1, 0), partition=models.EdgeCut((0, 1, 2), cm))
+    for d in ces.distinctions:
+        for mice in (d.cause, d.effect):
+            expected = cut_sys.partition.splits_mechanism(mice.mechanism) or bool(
+                np.any(
+                    mice._relevant_connections(cut_sys)
+                    * cut_sys.partition.cut_matrix(cut_sys.substrate.size)
+                    == 1
+                )
+            )
+            assert mice.damaged_by_cut(cut_sys) is expected
+
+
+def test_numpy_aware_eq_bytes_nan_and_containers():
+    from pyphi.models import cmp
+
+    assert cmp.numpy_aware_eq(b"ab", [97, 98]) is False
+    assert cmp.numpy_aware_eq(bytearray(b"ab"), [97, 98]) is False
+    assert cmp.numpy_aware_eq(b"ab", b"ab") is True
+    assert cmp.numpy_aware_eq(float("nan"), float("nan")) is False
+    assert cmp.numpy_aware_eq({"a": 1.0, "b": (1, 2.0)}, {"a": 1.0, "b": [1, 2.0]})
+    assert not cmp.numpy_aware_eq({"a": 1.0}, {"a": 1.0, "b": 2.0})
+    assert cmp.numpy_aware_eq(1.0, 1) is True
+
+
+def test_state_specification_to_pandas_uses_node_labels():
+    from pyphi.labels import NodeLabels
+    from pyphi.models.state_specification import StateSpecification
+
+    labels = NodeLabels(("A", "B"), (0, 1))
+    rep = np.full((2, 2), 0.25)
+    spec = StateSpecification(
+        direction=Direction.CAUSE,
+        purview=(0, 1),
+        state=(0, 1),
+        intrinsic_specification=0.5,
+        repertoire=rep,
+        unconstrained_repertoire=rep,
+        _node_labels=labels,
+    )
+    df = spec.to_pandas()
+    assert set(df["purview"]) == {("A", "B")}
+
+
+def test_distinctions_sum_phi_uses_compensated_summation():
+    from pyphi.models.distinctions import UnresolvedDistinctions
+
+    class _StubDistinction:
+        def __init__(self, mechanism, phi):
+            self.mechanism = mechanism
+            self.phi = phi
+
+    ds = UnresolvedDistinctions(
+        [
+            _StubDistinction((0,), 1e16),
+            _StubDistinction((1,), 1.0),
+            _StubDistinction((2,), -1e16),
+        ]
+    )
+    assert ds.sum_phi() == 1.0

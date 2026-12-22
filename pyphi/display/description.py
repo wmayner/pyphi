@@ -124,8 +124,11 @@ def card_label_width(description: Description) -> int:
     Every key/value section of a card aligns its values to this width, so
     values line up down the whole card rather than per section.
     """
-    labels: list[str] = []
+    width = 0
     for section in description.sections:
-        labels.extend(row.label for row in section.rows)
-        labels.extend(comp.label for comp in section.body if isinstance(comp, Row))
-    return max((len(label) for label in labels), default=0)
+        for row in section.rows:
+            width = max(width, len(row.label))
+        for comp in section.body:
+            if isinstance(comp, Row):
+                width = max(width, len(comp.label))
+    return width

@@ -27,6 +27,7 @@ ARROW_RIGHT = LINE * 2 + "▶"
 EMPTY_SET = "∅"
 
 NICE_DENOMINATORS = [*list(range(16)), 16, 32, 64, 128]
+_NICE_DENOMINATORS_SET: frozenset[int] = frozenset(NICE_DENOMINATORS)
 
 
 def labels(
@@ -60,7 +61,7 @@ def fmt_number(p: Any) -> str:
         str(nice)
         if (
             numerics.eq(float(fraction), float(nice))
-            and nice.denominator in NICE_DENOMINATORS
+            and nice.denominator in _NICE_DENOMINATORS_SET
         )
         else formatted
     )

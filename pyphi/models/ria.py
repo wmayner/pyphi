@@ -693,8 +693,6 @@ def _null_ria(
     **kwargs: Any,
 ) -> RepertoireIrreducibilityAnalysis:
     """The irreducibility analysis for a reducible mechanism."""
-    # TODO Use properties here to infer mechanism and purview from
-    # partition yet access them with .mechanism and .partition
     return RepertoireIrreducibilityAnalysis(
         direction=direction,
         mechanism=mechanism,

@@ -113,9 +113,6 @@ class ExcludedCandidate(Displayable, ToPandasMixin):
         assert other.ii_ceiling is not None
         return numerics.eq(self.ii_ceiling, other.ii_ceiling)
 
-    def __ne__(self, other: object) -> bool:
-        return not self == other
-
     def __hash__(self) -> int:
         return hash(self.node_indices)
 
@@ -279,9 +276,6 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
             and self.is_maximal == other.is_maximal
             and self.excluded == other.excluded
         )
-
-    def __ne__(self, other: object) -> bool:
-        return not self == other
 
     def __hash__(self) -> int:
         return hash((self.node_indices, self.is_maximal))

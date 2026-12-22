@@ -37,10 +37,11 @@ def format_value(value, sig_figs: int = SIG_FIGS) -> str:
     if isinstance(value, Integral):
         return str(int(value))
     if isinstance(value, Real):
-        formatted = f"{float(value):.{sig_figs}g}"
-        # Keep a decimal point on whole-valued floats (3.0 -> "3.0"); leave
-        # exponential/inf/nan untouched.
-        if not any(c in formatted for c in ".en"):
+        fval = float(value)
+        formatted = f"{fval:.{sig_figs}g}"
+        # Keep a decimal point on whole-valued finite floats (3.0 -> "3.0");
+        # leave scientific notation, inf, and nan untouched.
+        if math.isfinite(fval) and "." not in formatted and "e" not in formatted:
             formatted += ".0"
         return formatted
     return str(value)
@@ -55,8 +56,13 @@ def format_column(values, sig_figs: int = SIG_FIGS) -> list[str]:
     the column then reads as decimal-aligned under any text alignment. A column
     containing any non-numeric value is formatted cell by cell, unpadded.
     """
-    strings = [format_value(v, sig_figs) for v in values]
-    if not all(isinstance(v, Real) and not isinstance(v, bool) for v in values):
+    strings: list[str] = []
+    all_numeric = True
+    for v in values:
+        if all_numeric and (isinstance(v, bool) or not isinstance(v, Real)):
+            all_numeric = False
+        strings.append(format_value(v, sig_figs))
+    if not all_numeric:
         return strings
     parts = [s.partition(".") for s in strings]
     int_w = max((len(whole) for whole, _, _ in parts), default=0)

@@ -34,6 +34,7 @@ the computed collection in :class:`ResolvedDistinctions` directly.
 from __future__ import annotations
 
 import bisect
+import math
 from collections import defaultdict
 from collections.abc import Iterable
 from collections.abc import Sequence
@@ -472,7 +473,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
 
     def sum_phi(self):
         if self._sum_phi is None:
-            self._sum_phi = sum(self.phis)
+            self._sum_phi = math.fsum(d.phi for d in self._distinctions)
         return self._sum_phi
 
     @property

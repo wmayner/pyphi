@@ -296,11 +296,13 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
         )
 
     def is_congruent(self, other: StateSpecification) -> bool:
+        if self.direction != other.direction:
+            return False
         ours = dict(zip(self.purview, self.state, strict=False))
-        theirs = dict(zip(other.purview, other.state, strict=False))
-        mutual = set(ours.keys()) & set(theirs.keys())
-        return self.direction == other.direction and all(
-            ours[purview_node] == theirs[purview_node] for purview_node in mutual
+        return all(
+            ours[node] == state
+            for node, state in zip(other.purview, other.state, strict=False)
+            if node in ours
         )
 
     def _to_pandas(self):
@@ -313,7 +315,11 @@ class StateSpecification(Displayable, ToDictMixin, ToPandasMixin, Serializable):
             ("repertoire", self.repertoire),
             ("unconstrained", self.unconstrained_repertoire),
         ):
-            rows.extend(distribution_rows(self.direction, kind, self.purview, rep))
+            rows.extend(
+                distribution_rows(
+                    self.direction, kind, self.purview, rep, self._node_labels
+                )
+            )
         return records_to_frame(rows, columns=_DISTRIBUTION_COLUMNS)
 
 

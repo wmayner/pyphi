@@ -106,7 +106,7 @@ _TONE_COLOR = {"cause": "#D55C00", "effect": "#009E73"}
 
 def _tone_cls(tone: str | None) -> str:
     """Space-prefixed CSS class for a semantic tone, for appending to a class."""
-    return f" pyphi-{tone}" if tone in ("cause", "effect") else ""
+    return f" pyphi-{tone}" if tone in _TONE_COLOR else ""
 
 
 def _tone_style(tone: str | None) -> str:

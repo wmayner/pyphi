@@ -226,7 +226,6 @@ class Distinction(
             substrate_note=common["substrate_note"],
         )
 
-    # TODO: rename?
     def mice(self, direction):
         if direction is Direction.CAUSE:
             return self.cause

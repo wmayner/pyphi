@@ -13,7 +13,6 @@ from itertools import chain
 from typing import TYPE_CHECKING
 
 import numpy as np
-from more_itertools import flatten
 
 from pyphi import connectivity
 from pyphi import numerics
@@ -42,7 +41,6 @@ if TYPE_CHECKING:
 from . import cmp
 
 
-# TODO: implement as a subclass of RIA?
 class MaximallyIrreducibleCauseOrEffect(
     Displayable,
     cmp.Orderable,
@@ -308,9 +306,10 @@ class MaximallyIrreducibleCauseOrEffect(
 
     def set_purview_ties(self, ties):
         """Set the ties."""
-        self._purview_ties = tuple(ties)
+        ties = ties if isinstance(ties, list) else tuple(ties)
+        self._purview_ties = ties
         # Update purview ties on other tied objects
-        for tie in flatten([self.state_ties, self.partition_ties]):
+        for tie in chain(self.state_ties, self.partition_ties):
             tie._purview_ties = ties
 
     @property
@@ -419,19 +418,16 @@ class MaximallyIrreducibleCauseOrEffect(
         _from, to = self.direction.order(self.mechanism, self.purview)
         return connectivity.relevant_connections(system.substrate.size, _from, to)
 
-    # TODO: pass in `cut` instead? We can infer
-    # system indices from the cut itself, validate, and check.
     def damaged_by_cut(self, system):
         """Return ``True`` if this MICE is affected by the system's cut.
 
         The cut affects the MICE if it either splits the MICE's mechanism
         or splits the connections between the purview and mechanism.
         """
-        return system.partition.splits_mechanism(self.mechanism) or np.any(
-            self._relevant_connections(system)
-            * system.partition.cut_matrix(system.substrate.size)
-            == 1
-        )
+        _from, to = self.direction.order(self.mechanism, self.purview)
+        return system.partition.splits_mechanism(
+            self.mechanism
+        ) or system.partition.cuts_connections(_from, to)
 
     def __getstate__(self):
         dct = self.__dict__.copy()

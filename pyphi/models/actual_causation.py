@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import dataclasses
+import math
 from collections import namedtuple
 from collections.abc import Iterable
 from collections.abc import Sequence
@@ -730,7 +731,7 @@ class Account(Frozen, Displayable, Sequence, ToPandasMixin, Serializable):
     @property
     def _sum_alpha(self):
         """Total alpha across all causal links."""
-        return sum(link.alpha for link in self.causal_links)
+        return math.fsum(link.alpha for link in self.causal_links)
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         cls = type(self).__name__
