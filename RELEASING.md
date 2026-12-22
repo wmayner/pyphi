@@ -65,6 +65,9 @@ defect at least once; skipping one is how regressions ship.
      "latest development version"; also switch the `/en/latest/` URLs in
      `pyphi/__init__.py`, `pyphi/constants.py`, and `pyphi/substrate.py` to
      `/en/stable/`;
+   - remove the temporary `Pre-release` badge and its `[prerelease-badge]` /
+     `[prerelease-url]` definitions (once `<X.Y.Z>` is on PyPI, the
+     `PyPI version` badge reports it directly);
    - check that the logo URLs in `README.md` load from the `main` branch URL.
 9. **Documentation banner and landing page**: the same pre-release wording
    is in three places in `docs/`. Change or remove all three together:
@@ -77,8 +80,10 @@ defect at least once; skipping one is how regressions ship.
 10. **Version metadata**: tag `v<X.Y.Z>`; confirm
     `importlib.metadata.version("pyphi")` reports the tag in a build from
     the tag.
-11. **Docs deploy**: confirm the readthedocs build for the tag is green, and
-    that `https://pyphi.readthedocs.io/en/stable/whats-new-in-2.0.html`
+11. **Docs deploy**: switch Read the Docs's default version from `latest`
+    to `stable` (which also flips the README's `Documentation` badge to
+    `stable`), confirm the Read the Docs build for the tag is green, and
+    confirm that `https://pyphi.readthedocs.io/en/stable/whats-new-in-2.0.html`
     serves the 2.x page.
 
 ## After tagging

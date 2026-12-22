@@ -8,15 +8,17 @@
   </a>
 </p>
 
-[![PyPI version](https://img.shields.io/pypi/v/pyphi?style=flat-square)](https://pypi.org/project/pyphi/)
-[![Python versions](https://img.shields.io/pypi/pyversions/pyphi?style=flat-square)](https://pypi.org/project/pyphi/)
-[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue?style=flat-square)](https://www.gnu.org/licenses/gpl-3.0)
-[![Tests](https://img.shields.io/github/actions/workflow/status/wmayner/pyphi/test.yml?branch=main&style=flat-square&label=tests)](https://github.com/wmayner/pyphi/actions/workflows/test.yml)
-[![Build](https://img.shields.io/github/actions/workflow/status/wmayner/pyphi/build.yml?branch=main&style=flat-square&label=build)](https://github.com/wmayner/pyphi/actions/workflows/build.yml)
-[![Coverage](https://img.shields.io/codecov/c/github/wmayner/pyphi/main?style=flat-square)](https://codecov.io/gh/wmayner/pyphi)
-[![Documentation](https://img.shields.io/readthedocs/pyphi/stable?style=flat-square)](https://pyphi.readthedocs.io/)
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/examples/IIT_4.0_demo.ipynb)
-[![DOI](https://img.shields.io/badge/DOI-10.1371%2Fjournal.pcbi.1006343-blue?style=flat-square)](https://doi.org/10.1371/journal.pcbi.1006343)
+[![PyPI version][pypi-badge]][pypi-url]
+[![Pre-release][prerelease-badge]][prerelease-url]
+[![Python versions][python-badge]][python-url]
+[![License: GPLv3+][license-badge]][license-url]
+[![DOI][doi-badge]][doi-url]\
+[![Tests][tests-badge]][tests-url]
+[![Lint][lint-badge]][lint-url]
+[![Build][build-badge]][build-url]
+[![Coverage][coverage-badge]][coverage-url]
+[![Documentation][docs-badge]][docs-url]
+[![Open in Colab][colab-badge]][colab-url]
 
 PyPhi is a Python platform for research in [Integrated Information Theory
 (IIT)](https://www.iit.wiki). Its core task is computing
@@ -346,3 +348,26 @@ M. Oizumi, A. Hashmi, A. Nere, U. Olcese, P. Rana, and B. Shababo.
 
 Correspondence regarding the PyPhi software should be directed to Will Mayner,
 at [<mayner@wisc.edu>](mailto:mayner@wisc.edu).
+
+[pypi-badge]: https://img.shields.io/pypi/v/pyphi?style=flat-square&logo=pypi&logoColor=white&labelColor=2b3137&color=007c85
+[pypi-url]: https://pypi.org/project/pyphi/
+[prerelease-badge]: https://img.shields.io/github/v/tag/wmayner/pyphi?include_prereleases&sort=semver&filter=v*&label=pre-release&style=flat-square&logo=github&logoColor=white&labelColor=2b3137
+[prerelease-url]: https://pypi.org/project/pyphi/#history
+[python-badge]: https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2Fwmayner%2Fpyphi%2Fmain%2Fpyproject.toml&style=flat-square&logo=python&logoColor=white&labelColor=2b3137&color=007c85
+[python-url]: https://github.com/wmayner/pyphi/blob/main/pyproject.toml
+[license-badge]: https://img.shields.io/badge/license-GPLv3%2B-007c85?style=flat-square&logo=gnu&logoColor=white&labelColor=2b3137
+[license-url]: https://www.gnu.org/licenses/gpl-3.0
+[doi-badge]: https://img.shields.io/badge/DOI-10.1371%2Fjournal.pcbi.1006343-007c85?style=flat-square&logo=doi&logoColor=white&labelColor=2b3137
+[doi-url]: https://doi.org/10.1371/journal.pcbi.1006343
+[tests-badge]: https://img.shields.io/github/actions/workflow/status/wmayner/pyphi/test.yml?branch=main&style=flat-square&label=tests&logo=githubactions&logoColor=white&labelColor=2b3137
+[tests-url]: https://github.com/wmayner/pyphi/actions/workflows/test.yml?query=branch%3Amain
+[lint-badge]: https://img.shields.io/github/actions/workflow/status/wmayner/pyphi/lint.yml?branch=main&style=flat-square&label=lint&logo=githubactions&logoColor=white&labelColor=2b3137
+[lint-url]: https://github.com/wmayner/pyphi/actions/workflows/lint.yml?query=branch%3Amain
+[build-badge]: https://img.shields.io/github/actions/workflow/status/wmayner/pyphi/build.yml?branch=main&style=flat-square&label=build&logo=githubactions&logoColor=white&labelColor=2b3137
+[build-url]: https://github.com/wmayner/pyphi/actions/workflows/build.yml?query=branch%3Amain
+[coverage-badge]: https://img.shields.io/codecov/c/github/wmayner/pyphi/main?style=flat-square&logo=codecov&logoColor=white&labelColor=2b3137
+[coverage-url]: https://app.codecov.io/gh/wmayner/pyphi/tree/main
+[docs-badge]: https://img.shields.io/readthedocs/pyphi?style=flat-square&logo=readthedocs&logoColor=white&labelColor=2b3137
+[docs-url]: https://pyphi.readthedocs.io/
+[colab-badge]: https://img.shields.io/badge/colab-IIT%204.0%20demo-007c85?style=flat-square&logo=googlecolab&logoColor=white&labelColor=2b3137
+[colab-url]: https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/examples/IIT_4.0_demo.ipynb
