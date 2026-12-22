@@ -47,11 +47,15 @@ analysis.big_phi       # Φ, structure integrated information (same as analysis.
 ```
 
 `pyphi.Network` is now `pyphi.Substrate`, `pyphi.Subsystem` is now
-`pyphi.System`, and the whole `pyphi.compute` module is replaced by
+`pyphi.System`, `pyphi.Node`/`NodeLabels` are now `pyphi.Unit`/`UnitState`/
+`UnitLabels`, and the whole `pyphi.compute` module is replaced by
 `pyphi.analyze`. For state time series with repeated states, use
 `pyphi.analyze_trajectory`; to enable multi-core parallelism uniformly, set
 `pyphi.config.parallel = True`. For sparse substrates above 63 units, build
-with `pyphi.Substrate.from_factors(factors, parents=...)`.
+with `pyphi.Substrate.from_factors(factors, parents=...)`. Call
+`analysis.explain()` for typed diagnostic findings and `a.diff(b)` for
+structured result deltas. See `references/workflows.md` for modeling, matching,
+macro grain search, and workflow drivers.
 
 **One rename is silent.** The old `CauseEffectStructure` is now
 `pyphi.models.Distinctions`, and the old `PhiStructure` is now
@@ -78,7 +82,7 @@ published results; `references/configuration.md` covers them.
 
 ## States are little-endian
 
-The first node is the least significant bit, so `(1, 0, 0)` is the first node
+The first unit is the least significant bit, so `(1, 0, 0)` is the first unit
 on and the rest off. Reversing this produces a well-formed, wrong answer.
 
 ## Estimate before running

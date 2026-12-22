@@ -33,8 +33,13 @@ reference.
 - `list_examples()` / `load_example(name)` — the standard networks from the IIT
   literature. Start here. `load_example` also returns the state the example
   is defined in, where it has one.
-- `build_substrate(tpm, cm?, unit_labels?, alphabet?)` — build your own from a
-  transition probability matrix.
+- `build_substrate(tpm, cm?, unit_labels?, alphabet?)` — build a substrate from
+  a dense transition probability matrix.
+- `build_sparse_substrate(factors, parents, unit_labels?, alphabet?)` — build a
+  sparse factored substrate directly (reaches 64–200+ units without a 2^N TPM).
+- `generate_substrate(unit_functions, weights, unit_labels?, params?)` — build
+  a substrate from named built-in mechanisms (`"ising"`, `"sigmoid"`, `"xor"`,
+  `"majority"`, `"naka_rushton"`, …) and a weight matrix.
 - `describe_substrate(handle)` — inspect a substrate: units, connectivity, its
   TPM as state-by-unit rows (up to 256 states), and the PyPhi version serving
   it.
@@ -59,14 +64,22 @@ reference.
   persistently set the server's parallelization configuration.
 - `inspect(result_ref, path?)` — with no path, the result's summary and the
   paths that can be inspected; with a path, that part of the result.
+- `explain(result_ref, path?)` — structured explanation of why a result came
+  out as it did (winning partition, runner-up and gap, binding direction,
+  intrinsic-information requirement binding, ties, null reasons).
+- `diff_results(ref_a, ref_b, path?)` — structured delta between two stored
+  results (Δφₛ, ΔΦ, genuine MIP change, gained/lost/changed distinctions and
+  relations, and config differences), registered as a `result_ref` that can be
+  inspected or plotted with `plot(ref, kind="diff")`.
 - `list_results()` / `forget(refs?, all_results?)` — what the server holds, and
   dropping it. The server keeps its most recently used results and substrates
   and drops the oldest; asking for a dropped handle gives the call that
   recreates it, and repeating a call returns the handle it gave before.
 - `plot(target, kind)` — render PyPhi's built-in visualizations (needs
   `pip install pyphi[visualize]`): `kind="ces"` the Φ-structure,
-  `"repertoires"` the cause/effect repertoires, `"connectivity"` the causal
-  graph, `"tpm"` the transition probability matrix. Each figure is written to a
+  `"repertoires"` the cause/effect repertoires, `"sweep"` a collected campaign
+  sweep, `"diff"` a `diff_results` delta, `"connectivity"` the causal graph,
+  `"tpm"` the transition probability matrix. Each figure is written to a
   temporary file that is removed when the server exits. For a particular view of the
   Φ-structure, an analytically-computed structure, or plotting one you built
   yourself, read `get_iit_reference("visualization")`.
@@ -80,8 +93,10 @@ reference.
   2.0 renamed the core objects and has no compatibility shims.
 
 These tools cover the common path. For anything beyond them — sweeps over many
-systems, macro (coarse-graining), actual causation, relation queries, saving and
-loading results — drive PyPhi through its Python API. Consult the documentation
+systems, macro (coarse-graining), matching, Bayesian TPM/Φ estimation,
+parameter landscapes, optimization, actual causation, symmetries, relation
+queries, saving and loading results — read `get_iit_reference("workflows")` and
+drive PyPhi through its Python API. Consult the documentation
 (`get_iit_reference("documentation")` lists its machine-readable entry points:
 `llms.txt`, per-page markdown sources, and the API inventory at
 https://pyphi.readthedocs.io/en/stable/), or the installed package's own

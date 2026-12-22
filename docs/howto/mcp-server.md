@@ -193,7 +193,7 @@ session and the tool calls behind it.
 **You:** *What example networks does PyPhi have, and what is the "basic" one?*
 
 The assistant calls `list_examples` and `load_example("basic")`. It gets back a
-handle for the substrate plus its shape: three nodes A, B, C — a logic-gate
+handle for the substrate plus its shape: three units A, B, C — a logic-gate
 network where A is an OR, B a COPY, and C an XOR of the others.
 
 **You:** *Compute Φ for it in the state where A and B are on and C is off.*
@@ -240,8 +240,13 @@ below are the only files the server writes.
 - `list_examples` / `load_example` — the standard networks from the IIT
   literature. `load_example` also returns the state the example is defined in,
   where it has one.
-- `build_substrate` — build a substrate from a transition probability matrix.
-- `describe_substrate` — inspect a substrate's nodes, connectivity, state
+- `build_substrate` — build a substrate from a dense transition probability matrix.
+- `build_sparse_substrate` — build a sparse factored substrate directly from
+  per-unit factors and parent lists (reaches 64–200+ units without a 2ⁿ TPM).
+- `generate_substrate` — generate a substrate from built-in unit mechanisms
+  (`"ising"`, `"sigmoid"`, `"majority"`, `"xor"`, `"naka_rushton"`, …) and a
+  weight matrix.
+- `describe_substrate` — inspect a substrate's units, connectivity, state
   convention, its transition probability matrix as state-by-unit rows
   (up to 256 states), and the PyPhi version serving it.
 - `analyze` — compute system integrated information φₛ and the Φ-structure of a
@@ -262,22 +267,33 @@ below are the only files the server writes.
   inspected; with a path, one part (a distinction, the system irreducibility
   analysis) in full. A path names data attributes and positions, such as
   `ces.distinctions[0].cause`; it cannot name a method or a private attribute.
+- `explain` — return a structured explanation (`Explanation`) of why a stored
+  result (or sub-path) came out as it did: winning partition, runner-up and
+  gap, binding direction, intrinsic-information requirement binding, ties, and
+  null-result reasons.
+- `diff_results` — compare two stored results (or sub-paths) into a structured
+  `ResultDiff` (Δφₛ, ΔΦ, genuine MIP change, gained/lost/changed distinctions
+  and relations, and config differences), registered as a `result_ref` for
+  `inspect` or `plot(ref, kind="diff")`.
 - `list_results` / `forget` — list the results and substrates the server
   holds, and drop the ones you name (or every result) to free memory.
 - `plot` — render PyPhi's built-in visualizations (needs the `visualize`
   extra): the cause-effect structure (`kind="ces"`), the cause and effect
-  repertoires (`"repertoires"`), the causal connectivity graph
-  (`"connectivity"`), or the transition probability matrix (`"tpm"`, for a
-  substrate of at most 4,096 states).
+  repertoires (`"repertoires"`), a collected campaign sweep (`"sweep"`), a
+  result diff (`"diff"`), the causal connectivity graph (`"connectivity"`), or
+  the transition probability matrix (`"tpm"`, for a substrate of at most 4,096
+  states).
 - `get_iit_reference` — read the bundled, citation-checked reference on the
-  theory, the equations, and the common pitfalls; its `documentation` topic
-  tells the assistant how to read this site directly (see below).
-- `prepare_campaign`, `prepare_ces_campaign`, `campaign_status` and
-  `collect_campaign` — split a sweep, or the cause-effect structure of one
-  large system, into jobs for an HTCondor cluster, then follow and collect
-  them (see {doc}`campaigns`). The campaign directory must be an absolute
-  path: the server's working directory is wherever its client started it, so a
-  relative path would land somewhere you did not choose.
+  theory, the equations, workflows, and the common pitfalls; its
+  `documentation` topic tells the assistant how to read this site directly (see
+  below).
+- `prepare_campaign`, `prepare_ces_campaign`, `campaign_status`,
+  `campaign_errors`, `campaign_metrics`, and `collect_campaign` — split a
+  sweep, or the cause-effect structure of one large system, into jobs for an
+  HTCondor cluster, then follow, diagnose, calibrate, and collect them (see
+  {doc}`campaigns`). The campaign directory must be an absolute path: the
+  server's working directory is wherever its client started it, so a relative
+  path would land somewhere you did not choose.
 
 **Resources** — the same reference documents, at `pyphi://theory/{topic}`.
 

@@ -105,6 +105,20 @@ Read `summary.congruence` first:
    that ties may make the structure non-unique (see gotchas). If the result
    was computed under an earlier version of IIT, say so.
 
+## Drilling in with `explain` and `diff_results`
+
+- **`explain(result_ref, path?)`** calls `.explain()` on a stored result (or a
+  sub-path like `"sia"` or `"ces.distinctions[0]"`) and returns typed findings:
+  the winning partition, runner-up and selection gap, binding direction
+  (`CAUSE`, `EFFECT`, or `TIED`), intrinsic-information requirement binding,
+  ties, and null-result reasons. Prefer it over inferring those facts from raw
+  fields.
+- **`diff_results(ref_a, ref_b, path?)`** calls `a.diff(b)` between two stored
+  results to report Δφₛ, ΔΦ, whether the MIP genuinely changed (ignoring
+  co-optimal tie reshuffles), gained/lost/changed distinctions and relations,
+  and `config_diff`. Pass its returned `result_ref` to `plot(ref, kind="diff")`
+  for a diverging bar chart of element-level changes.
+
 ## Common misreadings to avoid
 
 - Reporting Φ when asked about φₛ, or vice versa.

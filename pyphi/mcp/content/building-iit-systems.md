@@ -6,11 +6,11 @@ How to turn a description of some units into a valid PyPhi substrate.
 
 A substrate is defined by its **transition probability matrix** (TPM). The
 usual input is **state-by-unit** form: one row per current system state, one
-column per node, each entry giving the probability that node turns **on** at the
+column per unit, each entry giving the probability that unit turns **on** at the
 next step given that current state.
 
-For `n` binary nodes there are 2ⁿ rows. States are ordered **little-endian**:
-the first node is the least-significant bit. So for 3 nodes the rows are, in
+For `n` binary units there are 2ⁿ rows. States are ordered **little-endian**:
+the first unit is the least-significant bit. So for 3 units the rows are, in
 order, the states `(0,0,0), (1,0,0), (0,1,0), (1,1,0), (0,0,1), (1,0,1),
 (0,1,1), (1,1,1)` — the *first* coordinate flips fastest. Getting this order wrong is
 the most common mistake; write the rows out explicitly and check a couple.
@@ -43,7 +43,7 @@ build_substrate(tpm=[[...], ...], unit_labels=["A", "B", "C"])
 Without `unit_labels`, the units are labeled `u0`, `u1`, `u2`, ….
 
 Pass a **connectivity matrix** only if you are sure of the wiring
-(`cm[i][j] = 1` means node i is an input to node j). Extra connections are
+(`cm[i][j] = 1` means unit i is an input to unit j). Extra connections are
 harmless; a matrix that omits a connection the TPM implies raises a
 `ValueError` naming the missing connections. Omitting the matrix is always
 correct, just slower.
@@ -63,9 +63,20 @@ Remember that more states does not necessarily raise Φ, and that a binary
 approximation of a multi-valued system generally does not preserve its causal
 structure.
 
+## Sparse and generated substrates
+
+For sparse substrates (especially above ~12 units, where a dense 2ⁿ table is
+impractical), build directly from local per-unit factors with
+`build_sparse_substrate(factors, parents, unit_labels=...)` (Python:
+`pyphi.Substrate.from_factors`). For named architectures (Ising, sigmoid,
+majority, logic gates, Naka-Rushton, Gaussian), use
+`generate_substrate(unit_functions, weights, unit_labels=..., params=...)`
+(Python: `pyphi.substrate_generator.build_substrate`), which automatically
+builds a sparse `FactoredTPM` when `weights` is sparse.
+
 ## Check your work
 
-After building, call `describe_substrate(handle)` to confirm the node count,
+After building, call `describe_substrate(handle)` to confirm the unit count,
 labels, and connectivity, then `analyze(handle, state)` on a state of interest.
 If a small deterministic system gives a surprising result, suspect a tie from a
 symmetry in the TPM (see the gotchas reference).

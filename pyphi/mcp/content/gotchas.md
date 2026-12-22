@@ -4,13 +4,13 @@ The subtleties that most often lead to wrong results or wrong interpretations.
 
 ## 1. States are little-endian
 
-PyPhi orders states so the **first node is the least-significant bit** — the
-opposite of ordinary positional notation. In a 3-node system, state `(0, 0, 1)`
-(only the third node on) is row index 4 of a state-by-unit TPM, and `(1, 0, 0)`
-(only the first node on) is row index 1. "The first node varies fastest." When
+PyPhi orders states so the **first unit is the least-significant bit** — the
+opposite of ordinary positional notation. In a 3-unit system, state `(0, 0, 1)`
+(only the third unit on) is row index 4 of a state-by-unit TPM, and `(1, 0, 0)`
+(only the first unit on) is row index 1. "The first unit varies fastest." When
 flattening a repertoire array to one dimension, use Fortran (column-major)
 order. This is the most common source of indexing mistakes. Always pass and
-read states as tuples in node order, e.g. `(1, 1, 0)`, and let PyPhi handle the
+read states as tuples in unit order, e.g. `(1, 1, 0)`, and let PyPhi handle the
 indexing.
 
 ## 2. φₛ = 0 means the system does not exist as one whole, not "no structure"
@@ -68,7 +68,7 @@ interpreting one.
 ## 6. Multi-valued (k-ary) units
 
 Units may have more than two states (set with `alphabet`). Then the number of
-states is the **product** of the per-node alphabet sizes, not 2ⁿ. Two
+states is the **product** of the per-unit alphabet sizes, not 2ⁿ. Two
 consequences worth stating: **more states does not mean more Φ** — adding
 causally irrelevant states can lower it — and **binarizing a multi-valued model
 generally does not preserve its causal structure**, so a Boolean approximation
@@ -106,7 +106,7 @@ predecessor (its marginal probability must be positive). Because IIT causally
 marginalizes the background (Albantakis et al. 2023, Eq. 4), that is
 sufficient.
 
-This is common in small deterministic toy models. In the 3-node XOR network
+This is common in small deterministic toy models. In the 3-unit XOR network
 every unit is the XOR of the other two, so every state the network can produce
 has even parity. The four odd-parity states — `(1,0,0)`, `(0,1,0)`, `(0,0,1)`,
 `(1,1,1)` — have no preimage and each raises. They are states the units can be

@@ -294,7 +294,7 @@ system integrated information — whether the system exists as one whole.
 `.big_phi` is Φ, structure integrated information — the sum of φ over the
 Φ-structure's distinctions and relations.
 
-States are little-endian: the first node is the least-significant bit.
+States are little-endian: the first unit is the least-significant bit.
 
 Analyses are superexponential in substrate size. `pyphi.estimate_analysis`
 takes a few seconds to count the work, without computing any φ; call it before
