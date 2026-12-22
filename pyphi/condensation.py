@@ -20,6 +20,7 @@ candidate is neither a complex nor a rival that excludes or is excluded.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -108,6 +109,8 @@ def _config_iit_version() -> str:
 def _find_overlap_cliques(candidates: list[Candidate]) -> list[list[Candidate]]:
     """Group candidates into connected components by footprint overlap."""
     n = len(candidates)
+    if n <= 1:
+        return [list(candidates)] if n else []
     parent = list(range(n))
 
     def find(x: int) -> int:
@@ -121,15 +124,34 @@ def _find_overlap_cliques(candidates: list[Candidate]) -> list[list[Candidate]]:
         if rx != ry:
             parent[rx] = ry
 
-    for i in range(n):
-        for j in range(i + 1, n):
-            if candidates[i].footprint & candidates[j].footprint:
-                union(i, j)
+    owner: dict[int, int] = {}
+    for i, candidate in enumerate(candidates):
+        for unit in candidate.footprint:
+            first = owner.get(unit)
+            if first is None:
+                owner[unit] = i
+            else:
+                union(first, i)
 
     groups: dict[int, list[Candidate]] = {}
     for i in range(n):
         groups.setdefault(find(i), []).append(candidates[i])
     return list(groups.values())
+
+
+def _partition_conflicted(
+    candidates: list[Candidate],
+) -> tuple[list[Candidate], list[Candidate]]:
+    """Split ``candidates`` into (unconflicted, conflicted) by footprint overlap."""
+    unit_counts = Counter(u for c in candidates for u in c.footprint)
+    unconflicted: list[Candidate] = []
+    conflicted: list[Candidate] = []
+    for c in candidates:
+        if any(unit_counts[u] > 1 for u in c.footprint):
+            conflicted.append(c)
+        else:
+            unconflicted.append(c)
+    return unconflicted, conflicted
 
 
 def _fingerprint_key(system: Any):
@@ -190,15 +212,8 @@ def _resolve_phi_tied_group(
     remaining = list(survivors)
     scores: dict[int, float] | None = None
     while remaining:
-        conflicted_ids = {
-            id(c)
-            for c in remaining
-            if any(
-                c.footprint & other.footprint for other in remaining if other is not c
-            )
-        }
-        accepted.extend(c for c in remaining if id(c) not in conflicted_ids)
-        remaining = [c for c in remaining if id(c) in conflicted_ids]
+        unconflicted, remaining = _partition_conflicted(remaining)
+        accepted.extend(unconflicted)
         if not remaining:
             break
 
@@ -213,26 +228,25 @@ def _resolve_phi_tied_group(
             tier = remaining
 
         tier_ids = {id(c) for c in tier}
-        conflicted_tier = [
-            c
-            for c in tier
-            if any(c.footprint & other.footprint for other in tier if other is not c)
-        ]
-        conflicted_tier_ids = {id(c) for c in conflicted_tier}
-        winners = [c for c in tier if id(c) not in conflicted_tier_ids]
+        winners, conflicted_tier = _partition_conflicted(tier)
         failed.extend(tuple(clique) for clique in _find_overlap_cliques(conflicted_tier))
         accepted.extend(winners)
-        remaining = [
-            c
-            for c in remaining
-            if id(c) not in tier_ids
-            and not any(c.footprint & winner.footprint for winner in winners)
-        ]
+        if winners:
+            winner_units = set().union(*(w.footprint for w in winners))
+            remaining = [
+                c
+                for c in remaining
+                if id(c) not in tier_ids and c.footprint.isdisjoint(winner_units)
+            ]
+        else:
+            remaining = [c for c in remaining if id(c) not in tier_ids]
     return accepted, failed
 
 
 def _pop_top_tier(
     remaining: list[tuple[int, Candidate]],
+    *,
+    precision: int | None = None,
 ) -> tuple[list[Candidate], list[tuple[int, Candidate]]]:
     """Pop the highest-φₛ tier from ``remaining``, preserving input order."""
     from pyphi import numerics as _numerics
@@ -241,7 +255,11 @@ def _pop_top_tier(
     level = max(c.phi for _, c in remaining)
     # numerics: exact — ordered by input position; membership is tolerant.
     tier_pairs = sorted(
-        (pair for pair in remaining if _numerics.eq(pair[1].phi, level)),
+        (
+            pair
+            for pair in remaining
+            if _numerics.eq(pair[1].phi, level, precision=precision)
+        ),
         key=lambda pair: pair[0],
     )
     tier_ids = {id(c) for _, c in tier_pairs}
@@ -263,15 +281,19 @@ def exclusion_cascade(candidates: Sequence[Candidate]) -> CondensationOutcome:
     input order.
     """
     from pyphi import numerics as _numerics
+    from pyphi.conf import config as _config
 
+    precision = _config.numerics.precision
     remaining = [
-        (i, c) for i, c in enumerate(candidates) if _numerics.is_positive(c.phi)
+        (i, c)
+        for i, c in enumerate(candidates)
+        if _numerics.is_positive(c.phi, precision=precision)
     ]
     accepted: list[Candidate] = []
     covered: set[int] = set()
     failed: list[tuple[Candidate, ...]] = []
     while remaining:
-        tier, remaining = _pop_top_tier(remaining)
+        tier, remaining = _pop_top_tier(remaining, precision=precision)
         tier_accepted, tier_failed = _resolve_phi_tied_group(tier)
         position = {id(c): i for i, c in enumerate(tier)}
         tier_accepted.sort(key=lambda c: position[id(c)])
@@ -280,7 +302,9 @@ def exclusion_cascade(candidates: Sequence[Candidate]) -> CondensationOutcome:
         if tier_accepted:
             for complex_candidate in tier_accepted:
                 covered |= complex_candidate.footprint
-            remaining = [pair for pair in remaining if not (pair[1].footprint & covered)]
+            remaining = [
+                pair for pair in remaining if pair[1].footprint.isdisjoint(covered)
+            ]
     return CondensationOutcome(tuple(accepted), tuple(failed))
 
 
@@ -333,7 +357,8 @@ def gated_exclusion_cascade(
     from pyphi import numerics as _numerics
     from pyphi.conf import config as _config
 
-    tol = 10.0 ** (-_config.numerics.precision)
+    precision = _config.numerics.precision
+    tol = 10.0 ** (-precision)
     order = {id(p): i for i, p in enumerate(pending)}
     pending_left = list(pending)
     evaluated: list[tuple[int, Candidate]] = []
@@ -352,11 +377,16 @@ def gated_exclusion_cascade(
                 band = [
                     p
                     for p in pending_left
-                    if p.ceiling >= level or _numerics.eq(p.ceiling, level)
+                    if p.ceiling >= level
+                    or _numerics.eq(p.ceiling, level, precision=precision)
                 ]
             else:
                 top = max(p.ceiling for p in pending_left)
-                band = [p for p in pending_left if _numerics.eq(p.ceiling, top)]
+                band = [
+                    p
+                    for p in pending_left
+                    if _numerics.eq(p.ceiling, top, precision=precision)
+                ]
             if not band:
                 break
             band_ids = {id(p) for p in band}
@@ -369,13 +399,13 @@ def gated_exclusion_cascade(
                         f"φₛ = {candidate.phi} exceeds the "
                         f"certified ceiling {p.ceiling}"
                     )
-                if _numerics.is_positive(candidate.phi):
+                if _numerics.is_positive(candidate.phi, precision=precision):
                     evaluated.append((order[id(p)], candidate))
         if not evaluated:
             # Every candidate was forced and found reducible.
             break
         # Resolve the top tier among remaining uncovered candidates.
-        tier, evaluated = _pop_top_tier(evaluated)
+        tier, evaluated = _pop_top_tier(evaluated, precision=precision)
         tier_accepted, tier_failed = _resolve_phi_tied_group(tier)
         position = {id(c): i for i, c in enumerate(tier)}
         tier_accepted.sort(key=lambda c: position[id(c)])
@@ -384,14 +414,16 @@ def gated_exclusion_cascade(
         if tier_accepted:
             for complex_candidate in tier_accepted:
                 covered |= complex_candidate.footprint
-            evaluated = [pair for pair in evaluated if not (pair[1].footprint & covered)]
+            evaluated = [
+                pair for pair in evaluated if pair[1].footprint.isdisjoint(covered)
+            ]
             # Certified skips: pending candidates overlapping accepted coverage.
             still: list[PendingCandidate] = []
             for p in pending_left:
-                if p.footprint & covered:
-                    gated.append(p)
-                else:
+                if p.footprint.isdisjoint(covered):
                     still.append(p)
+                else:
+                    gated.append(p)
             pending_left = still
     return CondensationOutcome(tuple(accepted), tuple(failed)), tuple(gated)
 
@@ -433,15 +465,19 @@ def iit3_exclusion_cascade(candidates: Sequence[Candidate]) -> CondensationOutco
     input order.
     """
     from pyphi import numerics as _numerics
+    from pyphi.conf import config as _config
 
+    precision = _config.numerics.precision
     remaining = [
-        (i, c) for i, c in enumerate(candidates) if _numerics.is_positive(c.phi)
+        (i, c)
+        for i, c in enumerate(candidates)
+        if _numerics.is_positive(c.phi, precision=precision)
     ]
     accepted: list[Candidate] = []
     covered: set[int] = set()
     failed: list[tuple[Candidate, ...]] = []
     while remaining:
-        tier, remaining = _pop_top_tier(remaining)
+        tier, remaining = _pop_top_tier(remaining, precision=precision)
         tier_accepted: list[Candidate] = []
         for clique in _find_overlap_cliques(tier):
             winner = _resolve_clique_iit3(clique)
@@ -454,7 +490,9 @@ def iit3_exclusion_cascade(candidates: Sequence[Candidate]) -> CondensationOutco
             position = {id(c): i for i, c in enumerate(tier)}
             tier_accepted.sort(key=lambda c: position[id(c)])
             accepted.extend(tier_accepted)
-            remaining = [pair for pair in remaining if not (pair[1].footprint & covered)]
+            remaining = [
+                pair for pair in remaining if pair[1].footprint.isdisjoint(covered)
+            ]
     return CondensationOutcome(tuple(accepted), tuple(failed))
 
 
@@ -474,17 +512,40 @@ def exclusion_records(
     units — is recorded. Reads only values the cascade already computed.
     """
     from pyphi import numerics as _numerics
+    from pyphi.conf import config as _config
     from pyphi.models.complex import ExcludedCandidate
 
+    precision = _config.numerics.precision
     accepted_ids = {id(c) for c in accepted}
+    excluded_cands: list[Candidate] = []
+    by_unit: dict[int, list[int]] = {}
+    for cand in candidates:
+        if id(cand) in accepted_ids or not _numerics.is_positive(
+            cand.phi, precision=precision
+        ):
+            continue
+        idx = len(excluded_cands)
+        excluded_cands.append(cand)
+        for unit in cand.footprint:
+            by_unit.setdefault(unit, []).append(idx)
+
+    cache: list[Any] = [None] * len(excluded_cands)
     records: dict[tuple[int, ...], tuple[Any, ...]] = {}
     for acc in accepted:
-        recs = tuple(
-            ExcludedCandidate(tuple(sorted(cand.footprint)), cand.phi, units=cand.units)
-            for cand in candidates
-            if id(cand) not in accepted_ids
-            and acc.footprint & cand.footprint
-            and _numerics.is_positive(cand.phi)
-        )
-        records[tuple(sorted(acc.footprint))] = recs
+        hit_indices: set[int] = set()
+        for unit in acc.footprint:
+            hits = by_unit.get(unit)
+            if hits:
+                hit_indices.update(hits)
+        recs = []
+        for i in sorted(hit_indices):
+            rec = cache[i]
+            if rec is None:
+                cand = excluded_cands[i]
+                rec = ExcludedCandidate(
+                    tuple(sorted(cand.footprint)), cand.phi, units=cand.units
+                )
+                cache[i] = rec
+            recs.append(rec)
+        records[tuple(sorted(acc.footprint))] = tuple(recs)
     return records

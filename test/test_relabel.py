@@ -221,3 +221,22 @@ def test_relabel_subsystem_keeps_background_axes(perm):
         np.testing.assert_allclose(
             actual.unconstrained_repertoire, expected.unconstrained_repertoire
         )
+
+
+def test_relabel_sia_validates_mapping():
+    system = examples.basic_system()
+    with IIT_4_CONFIG:
+        sia = system.sia()
+    with pytest.raises(ValueError, match="cover"):
+        relabel_sia(sia, {0: 1, 1: 0})
+    with pytest.raises(ValueError, match="injective"):
+        relabel_sia(sia, {0: 0, 1: 0, 2: 2})
+
+
+def test_relabel_sia_accepts_superset_mapping_on_subsystem():
+    full = pyphi.System(examples.grid3_substrate(), (0, 1, 0))
+    with IIT_4_CONFIG:
+        sub_sia = pyphi.System(full.substrate, full.state, subset=(0, 1)).sia()
+    renamed = relabel_sia(sub_sia, {0: 1, 1: 0, 2: 2})
+    assert renamed.node_indices == (0, 1)
+    assert float(renamed.phi) == pytest.approx(float(sub_sia.phi))

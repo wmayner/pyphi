@@ -222,6 +222,19 @@ def _relabel_runner_up(runner_up, mapping, node_labels=None):
     )
 
 
+def _validate_mapping(mapping, indices):
+    """Validate that ``mapping`` is injective and covers ``indices``,
+    returning the mapping restricted to ``indices``."""
+    mapping = dict(mapping)
+    if not set(mapping) >= set(indices):
+        raise ValueError(f"mapping must cover all node indices {tuple(indices)}")
+    if len(set(mapping.values())) != len(mapping):
+        raise ValueError("mapping must be injective")
+    # Restrict to the system's own indices so array-axis order is
+    # well-defined for system-shaped repertoires.
+    return {i: mapping[i] for i in indices}
+
+
 def relabel_sia(sia, mapping, node_labels=None):
     from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
     from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
@@ -231,6 +244,7 @@ def relabel_sia(sia, mapping, node_labels=None):
             "relabel supports IIT 4.0 system irreducibility analyses; got "
             f"{type(sia).__name__}"
         )
+    mapping = _validate_mapping(mapping, sia.node_indices)
     if node_labels is None:
         node_labels = sia.node_labels
     node_indices, order = _argsorted_map(sia.node_indices, mapping)
@@ -325,17 +339,10 @@ def relabel_ces(ces, mapping, node_labels=None) -> CauseEffectStructure:
         )
     if node_labels is None:
         node_labels = getattr(ces.sia, "node_labels", None)
-    mapping = dict(mapping)
     indices = _sia_node_indices(ces.sia)
     if indices is None:
         raise ValueError("structure's SIA carries no node indices")
-    if not set(mapping) >= set(indices):
-        raise ValueError(f"mapping must cover all node indices {tuple(indices)}")
-    if len(set(mapping.values())) != len(mapping):
-        raise ValueError("mapping must be injective")
-    # Restrict to the system's own indices so array-axis order is
-    # well-defined for system-shaped repertoires.
-    mapping = {i: mapping[i] for i in indices}
+    mapping = _validate_mapping(mapping, indices)
     new_by_old = {
         d: relabel_distinction(d, mapping, node_labels) for d in ces.distinctions
     }

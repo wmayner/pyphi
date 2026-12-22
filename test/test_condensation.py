@@ -401,3 +401,33 @@ class TestReducibleCandidates:
         pending, evaluate_batch, _ = _lazy(candidates, [1.0, 1.0, 1.0])
         outcome, _ = gated_exclusion_cascade(pending, evaluate_batch)
         assert outcome.accepted == eager.accepted == (candidates[1],)
+
+
+class TestOverlapCliquesAndExclusionRecords:
+    """Linear union-find cliques and inverted-index exclusion records."""
+
+    def test_find_overlap_cliques_transitive_and_edge_cases(self):
+        from pyphi.condensation import _find_overlap_cliques
+
+        assert _find_overlap_cliques([]) == []
+        single = _candidate({0, 1}, 1.0)
+        assert _find_overlap_cliques([single]) == [[single]]
+
+        c0 = _candidate({0, 1}, 1.0)
+        c1 = _candidate({4, 5}, 1.0)
+        c2 = _candidate({1, 2}, 1.0)
+        c3 = _candidate(set(), 1.0)
+        c4 = _candidate({2, 3}, 1.0)
+        cliques = _find_overlap_cliques([c0, c1, c2, c3, c4])
+        assert cliques == [[c0, c2, c4], [c1], [c3]]
+
+    def test_exclusion_records_shared_rival_preserves_order(self):
+        a0 = _candidate({0, 1}, 1.0)
+        a1 = _candidate({2, 3}, 1.0)
+        r0 = _candidate({1, 2}, 0.6)  # overlaps both accepted complexes
+        r1 = _candidate({0}, 0.4)
+        r2 = _candidate({3}, 0.3)
+        zero = _candidate({0, 2}, 0.0)
+        records = exclusion_records([a0, a1], [a0, r0, zero, r1, a1, r2])
+        assert [r.node_indices for r in records[(0, 1)]] == [(1, 2), (0,)]
+        assert [r.node_indices for r in records[(2, 3)]] == [(1, 2), (3,)]
