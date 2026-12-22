@@ -209,14 +209,18 @@ class MacroSystem(System):
         )
 
     def __hash__(self) -> int:
-        return hash(
-            (
-                self.micro_substrate,
-                self.macro_units,
-                self.micro_history,
-                self.partition,
+        cached = self.__dict__.get("_hash")
+        if cached is None:
+            cached = hash(
+                (
+                    self.micro_substrate,
+                    self.macro_units,
+                    self.micro_history,
+                    self.partition,
+                )
             )
-        )
+            object.__setattr__(self, "_hash", cached)
+        return cached
 
     @cached_property
     def _fingerprint(self) -> bytes:

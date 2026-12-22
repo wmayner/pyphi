@@ -18,6 +18,7 @@ from dataclasses import KW_ONLY
 from dataclasses import InitVar
 from dataclasses import dataclass
 from dataclasses import field
+from dataclasses import fields
 from dataclasses import replace
 from functools import cached_property
 from functools import wraps
@@ -426,17 +427,21 @@ class System(Displayable, ToPandasMixin, Serializable):
         )
 
     def __hash__(self) -> int:
-        return hash(
-            (
-                self.substrate,
-                self.state,
-                self.unit_indices,
-                self.partition,
-                self.external_indices,
-                self.background_conditioning,
-                self.background_state,
+        cached = self.__dict__.get("_hash")
+        if cached is None:
+            cached = hash(
+                (
+                    self.substrate,
+                    self.state,
+                    self.unit_indices,
+                    self.partition,
+                    self.external_indices,
+                    self.background_conditioning,
+                    self.background_state,
+                )
             )
-        )
+            object.__setattr__(self, "_hash", cached)
+        return cached
 
     @cached_property
     def _fingerprint(self) -> bytes:
@@ -570,13 +575,24 @@ class System(Displayable, ToPandasMixin, Serializable):
         """Return a new System with the given partition applied.
 
         ``substrate``, ``state``, and ``unit_indices`` are unchanged. The
-        cause/effect marginals depend only on those inputs — the cut enters
-        downstream through the cut connectivity matrix when node TPMs
-        marginalize out severed inputs — so the marginals are materialized
-        on this instance and shared with the new one rather than re-derived.
-
+        cause/effect marginals and state reachability depend only on those
+        inputs — the cut enters downstream through the cut connectivity matrix
+        when unit factors marginalize out severed inputs — so the marginals are
+        materialized on this instance and shared with the new one without
+        re-running state validation on every partition.
         """
+        from pyphi.conf import config as _config
         from pyphi.core.repertoire_algebra import _MAX_REPERTOIRE_SUBSTRATE_SIZE
+
+        if partition is None:
+            partition = NullCut(self.unit_indices, self.substrate.unit_labels)
+        else:
+            cut_idx = getattr(partition, "indices", None)
+            if cut_idx is not None and set(cut_idx) != set(self.unit_indices):
+                raise ValueError(
+                    f"{partition} units are not equal to "
+                    f"system units {self.unit_indices}"
+                )
 
         if self._typed_tpm.n_units <= _MAX_REPERTOIRE_SUBSTRATE_SIZE:
             _ = self.cause_marginal
@@ -587,17 +603,45 @@ class System(Displayable, ToPandasMixin, Serializable):
         # after a background convention change. Share its unrounded data
         # alongside the two per-convention marginal caches.
         _ = self._cause_tails
-        new = replace(self, subset=self.unit_indices, partition=partition)
+
+        cls = type(self)
+        new: System = object.__new__(cls)
+        src = self.__dict__
+        dst = new.__dict__
+        if cls is System:
+            dst["substrate"] = self.substrate
+            dst["state"] = self.state
+            dst["partition"] = partition
+            dst["external_indices"] = self.external_indices
+            dst["background_conditioning"] = self.background_conditioning
+            dst["background_state"] = self.background_state
+            dst["unit_indices"] = self.unit_indices
+        else:
+            for f in fields(cls):
+                dst[f.name] = partition if f.name == "partition" else src[f.name]
+
         for name in (
+            "_checked_conditioning",
             "_typed_tpm",
             "_cause_marginals",
             "_cause_tails",
             "_proper_cause_marginals",
             "effect_marginal",
             "proper_effect_marginal",
+            "unit_labels",
+            "proper_state",
+            "size",
+            "tpm_size",
+            "units",
         ):
-            if name in self.__dict__:
-                new.__dict__[name] = self.__dict__[name]
+            if name in src:
+                dst[name] = src[name]
+
+        if _config.infrastructure.validate_system_states:
+            if "_checked_conditioning" not in dst:
+                new._validate_state_reachable()
+            else:
+                new._recheck_state()
         return new
 
     # ---- cached cheap derived properties ----
