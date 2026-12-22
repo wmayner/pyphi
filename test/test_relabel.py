@@ -245,8 +245,14 @@ def test_relabel_sia_accepts_superset_mapping_on_subsystem():
 def _triad_analysis():
     tpm = np.array(
         [
-            [0, 0, 0], [0, 0, 1], [0, 0, 1], [0, 0, 1],
-            [1, 1, 0], [1, 1, 1], [1, 1, 1], [1, 1, 1],
+            [0, 0, 0],
+            [0, 0, 1],
+            [0, 0, 1],
+            [0, 0, 1],
+            [1, 1, 0],
+            [1, 1, 1],
+            [1, 1, 1],
+            [1, 1, 1],
         ],
         dtype=float,
     )
@@ -256,9 +262,18 @@ def _triad_analysis():
 
 
 def _distinction_signature(distinctions):
-    items = distinctions.distinctions if hasattr(distinctions, "distinctions") else distinctions
+    items = (
+        distinctions.distinctions
+        if hasattr(distinctions, "distinctions")
+        else distinctions
+    )
     return sorted(
-        (tuple(d.mechanism), tuple(d.cause.purview), tuple(d.effect.purview), float(d.phi))
+        (
+            tuple(d.mechanism),
+            tuple(d.cause.purview),
+            tuple(d.effect.purview),
+            float(d.phi),
+        )
         for d in items
     )
 
@@ -278,8 +293,8 @@ def test_relabel_accepts_tuple_permutation_for_sia_and_ces():
 
 
 def test_relabel_ces_accepts_resolved_distinctions():
-    from pyphi.models.distinctions import ResolvedDistinctions
     from pyphi import relabel
+    from pyphi.models.distinctions import ResolvedDistinctions
 
     ps = _triad_analysis()
     distinctions = ps.distinctions
