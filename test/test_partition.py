@@ -597,3 +597,51 @@ class TestSchemeRegistrationValidation:
             assert not list(mechanism_partitions((1,), (0,), labels))
             assert not list(system_partitions((0, 1), labels))
         assert calls == [((1,), (0,), labels), ((0, 1), labels)]
+
+
+def test_wedge_tripartitions_count_matches_closed_form_and_is_deduplicated():
+    from pyphi.combinatorics import wedge_tripartition_count
+
+    for m in range(1, 5):
+        for p in range(1, 4):
+            got = list(wedge_tripartitions(tuple(range(m)), tuple(range(m, m + p))))
+            assert len(got) == wedge_tripartition_count(m, p)
+            assert len(set(got)) == len(got)
+
+
+def test_asymmetric_cut_matrices_complete_and_unique():
+    from pyphi.partition import _cut_matrices
+
+    for n in (2, 3, 4):
+        mats = list(_cut_matrices(n, symmetric=False))
+        expected = 2 ** (n * (n - 1)) - 1
+        assert len(mats) == expected
+        assert len({m.tobytes() for m in mats}) == expected
+        assert all((m.diagonal() == 0).all() for m in mats)
+
+
+def test_complete_joint_partition_handles_empty_and_list_schemes(monkeypatch):
+    from pyphi.partition import complete_joint_partition
+
+    with pytest.raises(ValueError, match="no mechanism partitions exist"):
+        complete_joint_partition((), (0,))
+
+    monkeypatch.setattr(partition_types, "store", partition_types.store.copy())
+
+    @partition_types.register("LIST_SCHEME")
+    def list_scheme(m, p, node_labels=None):
+        return [JointBipartition(Part(m, ()), Part((), p), node_labels=node_labels)]
+
+    with config.override({"iit.mechanism_partition_scheme": "LIST_SCHEME"}):
+        part = complete_joint_partition((0,), (1,))
+        assert part.mechanism == (0,) and part.purview == (1,)
+
+
+def test_part_directions_cache_is_registered():
+    import pyphi
+    from pyphi.partition import _part_directions
+
+    _part_directions(3)
+    assert "partition.part_directions" in pyphi.cache.info()
+    pyphi.cache.clear_all()
+    assert pyphi.cache.info()["partition.part_directions"].currsize == 0

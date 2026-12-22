@@ -15,6 +15,8 @@ from numpy.typing import NDArray
 
 from . import combinatorics
 from .cache import cache
+from .cache.policy import _FunctoolsCacheAdapter
+from .cache.registry import register as _register_cache
 from .conf import config, fallback
 from .direction import Direction
 from .models.partitions import (
@@ -28,8 +30,6 @@ from .models.partitions import (
     JointTripartition,
 )
 from .registry import Registry
-
-# TODO: move purely combinatorial functions to `combinatorics`
 
 
 @cache()
@@ -65,7 +65,6 @@ def bipartition_indices(N: int) -> list[tuple[tuple[int, ...], tuple[int, ...]]]
     return result
 
 
-# TODO? rename to `bipartitions`
 def bipartition(seq: Sequence, nontrivial: bool = False) -> list[tuple[tuple, tuple]]:
     """Return a list of bipartitions for a sequence.
 
@@ -86,13 +85,13 @@ def bipartition(seq: Sequence, nontrivial: bool = False) -> list[tuple[tuple, tu
     >>> bipartition((1,2,3))
     [((), (1, 2, 3)), ((1,), (2, 3)), ((2,), (1, 3)), ((1, 2), (3,))]
     """
-    bipartitions = [
-        (tuple(seq[i] for i in part0_idx), tuple(seq[j] for j in part1_idx))
-        for part0_idx, part1_idx in bipartition_indices(len(seq))
-    ]
+    indices = bipartition_indices(len(seq))
     if nontrivial:
-        return bipartitions[1:]
-    return bipartitions
+        indices = indices[1:]
+    return [
+        (tuple(seq[i] for i in part0_idx), tuple(seq[j] for j in part1_idx))
+        for part0_idx, part1_idx in indices
+    ]
 
 
 @cache()
@@ -133,7 +132,6 @@ def directed_bipartition_indices(
     return indices + reversed_indices
 
 
-# TODO? [optimization] optimize this to use indices rather than nodes
 def directed_bipartition(
     seq: Sequence, nontrivial: bool = False
 ) -> list[tuple[tuple, tuple]]:
@@ -164,16 +162,15 @@ def directed_bipartition(
          ((2, 3), (1,)),
          ((1, 2, 3), ())]
     """
-    bipartitions = [
-        (tuple(seq[i] for i in part0_idx), tuple(seq[j] for j in part1_idx))
-        for part0_idx, part1_idx in directed_bipartition_indices(len(seq))
-    ]
+    indices = directed_bipartition_indices(len(seq))
     if nontrivial:
-        # The first and last partitions have a part that is empty; skip them.
-        # NOTE: This depends on the implementation of
-        # `directed_partition_indices`.
-        return bipartitions[1:-1]
-    return bipartitions
+        # The first and last partitions have an empty part; skip them before
+        # indexing into ``seq``.
+        indices = indices[1:-1]
+    return [
+        (tuple(seq[i] for i in part0_idx), tuple(seq[j] for j in part1_idx))
+        for part0_idx, part1_idx in indices
+    ]
 
 
 def bipartition_of_one(seq):
@@ -332,8 +329,7 @@ def _f(mu, nu, sigma, n, a, k, collection):
     if mu == 2:
         yield _visit(n, a, k, collection)
     else:
-        for v in _f(mu - 1, nu - 1, (mu + sigma) % 2, n, a, k, collection):
-            yield v
+        yield from _f(mu - 1, nu - 1, (mu + sigma) % 2, n, a, k, collection)
     if nu == mu + 1:
         a[mu] = mu - 1
         yield _visit(n, a, k, collection)
@@ -346,19 +342,15 @@ def _f(mu, nu, sigma, n, a, k, collection):
         else:
             a[mu] = mu - 1
         if (a[nu] + sigma) % 2 == 1:
-            for v in _b(mu, nu - 1, 0, n, a, k, collection):
-                yield v
+            yield from _b(mu, nu - 1, 0, n, a, k, collection)
         else:
-            for v in _f(mu, nu - 1, 0, n, a, k, collection):
-                yield v
+            yield from _f(mu, nu - 1, 0, n, a, k, collection)
         while a[nu] > 0:
             a[nu] = a[nu] - 1
             if (a[nu] + sigma) % 2 == 1:
-                for v in _b(mu, nu - 1, 0, n, a, k, collection):
-                    yield v
+                yield from _b(mu, nu - 1, 0, n, a, k, collection)
             else:
-                for v in _f(mu, nu - 1, 0, n, a, k, collection):
-                    yield v
+                yield from _f(mu, nu - 1, 0, n, a, k, collection)
 
 
 def _b(mu, nu, sigma, n, a, k, collection):
@@ -372,19 +364,15 @@ def _b(mu, nu, sigma, n, a, k, collection):
         a[mu] = 0
     elif nu > mu + 1:
         if (a[nu] + sigma) % 2 == 1:
-            for v in _f(mu, nu - 1, 0, n, a, k, collection):
-                yield v
+            yield from _f(mu, nu - 1, 0, n, a, k, collection)
         else:
-            for v in _b(mu, nu - 1, 0, n, a, k, collection):
-                yield v
+            yield from _b(mu, nu - 1, 0, n, a, k, collection)
         while a[nu] < mu - 1:
             a[nu] = a[nu] + 1
             if (a[nu] + sigma) % 2 == 1:
-                for v in _f(mu, nu - 1, 0, n, a, k, collection):
-                    yield v
+                yield from _f(mu, nu - 1, 0, n, a, k, collection)
             else:
-                for v in _b(mu, nu - 1, 0, n, a, k, collection):
-                    yield v
+                yield from _b(mu, nu - 1, 0, n, a, k, collection)
         if (mu + sigma) % 2 == 1:
             a[nu - 1] = 0
         else:
@@ -392,8 +380,7 @@ def _b(mu, nu, sigma, n, a, k, collection):
     if mu == 2:
         yield _visit(n, a, k, collection)
     else:
-        for v in _b(mu - 1, nu - 1, (mu + sigma) % 2, n, a, k, collection):
-            yield v
+        yield from _b(mu - 1, nu - 1, (mu + sigma) % 2, n, a, k, collection)
 
 
 def k_partitions(collection, k):
@@ -617,6 +604,21 @@ def joint_bipartitions(
             )
 
 
+def _tripart_compressible(
+    p0: tuple[tuple, tuple],
+    p1: tuple[tuple, tuple],
+    p2: tuple[tuple, tuple],
+) -> bool:
+    """Return whether two nonempty parts can merge without changing the cut.
+
+    For example, ``A/∅ × B/∅ × ∅/CD`` is causally equivalent to ``AB/∅ × ∅/CD``.
+    """
+    for (xm, xp), (ym, yp) in ((p0, p1), (p0, p2), (p1, p2)):
+        if (xm or xp) and (ym or yp) and (not (xm or ym) or not (xp or yp)):
+            return True
+    return False
+
+
 @partition_types.register("WEDGE_TRIPARTITION")
 def wedge_tripartitions(
     mechanism: tuple[int, ...],
@@ -651,59 +653,31 @@ def wedge_tripartitions(
         All unique tripartitions of this mechanism and purview.
     """
     numerators = bipartition(mechanism)
-    denominators = directed_tripartition(purview)
+    denominators = list(directed_tripartition(purview))
 
-    yielded = set()
+    @functools.lru_cache(maxsize=512)
+    def pair(m: tuple, p: tuple) -> Part:
+        return Part(m, p, node_labels=node_labels)
 
-    def valid(factoring):
-        """Return whether the factoring should be considered."""
-        # pylint: disable=too-many-boolean-expressions
-        numerator, denominator = factoring
-        return (
-            (numerator[0] or denominator[0])
-            and (numerator[1] or denominator[1])
-            and (
-                (numerator[0] and numerator[1])
-                or not denominator[0]
-                or not denominator[1]
-            )
-        )
-
-    for n, d in filter(valid, product(numerators, denominators)):
-        # Normalize order of parts to remove duplicates.
-        tripart = JointTripartition(
-            Part(n[0], d[0], node_labels=node_labels),
-            Part(n[1], d[1], node_labels=node_labels),
-            Part((), d[2], node_labels=node_labels),
-            node_labels=node_labels,
-        ).normalize()
-
-        def nonempty(part):
-            """Check that the part is not empty."""
-            return part.mechanism or part.purview
-
-        def compressible(tripart):
-            """Check if the tripartition can be transformed into a causally
-            equivalent partition by combing two of its parts; e.g., A/∅ × B/∅ ×
-            ∅/CD is equivalent to AB/∅ × ∅/CD so we don't include it.
-            """
-            pairs = [
-                (tripart[0], tripart[1]),
-                (tripart[0], tripart[2]),
-                (tripart[1], tripart[2]),
-            ]
-            for x, y in pairs:
-                if (
-                    nonempty(x)
-                    and nonempty(y)
-                    and (x.mechanism + y.mechanism == () or x.purview + y.purview == ())
-                ):
-                    return True
-            return False
-
-        if not compressible(tripart) and tripart not in yielded:
-            yielded.add(tripart)
-            yield tripart
+    seen: set[tuple[tuple[tuple, tuple], ...]] = set()
+    for n0, n1 in numerators:
+        both_m = bool(n0 and n1)
+        for d0, d1, d2 in denominators:
+            if not (n0 or d0) or not (n1 or d1):
+                continue
+            if not both_m and d0 and d1:
+                continue
+            # Sort raw (mechanism, purview) tuples to match JointTripartition.normalize()
+            # and filter compressible or duplicate cuts before allocating models.
+            p0, p1, p2 = sorted(((n0, d0), (n1, d1), ((), d2)))
+            if _tripart_compressible(p0, p1, p2):
+                continue
+            key = (p0, p1, p2)
+            if key not in seen:
+                seen.add(key)
+                yield JointTripartition(
+                    pair(*p0), pair(*p1), pair(*p2), node_labels=node_labels
+                )
 
 
 @partition_types.register("JOINT_PARTITION_ALL")
@@ -802,7 +776,13 @@ def complete_joint_partition(mechanism, purview):
     CompleteJointPartition
         Partition with empty cross-connections.
     """
-    n_parts = len(next(mechanism_partitions(mechanism, purview)))
+    first = next(iter(mechanism_partitions(mechanism, purview)), None)
+    if first is None:
+        raise ValueError(
+            "no mechanism partitions exist for "
+            f"mechanism={mechanism!r}, purview={purview!r}"
+        )
+    n_parts = len(first)
     parts = [Part((), ())] * (n_parts - 2) + [Part((), purview), Part(mechanism, ())]
     return CompleteJointPartition(*parts)
 
@@ -909,7 +889,7 @@ def _bipartitions_to_directed_bipartitions(func):
 @system_partition_types.register("DIRECTED_BIPARTITION")
 @_bipartitions_to_directed_bipartitions
 def directed_bipartitions(nodes):
-    """Yield every nontrivial directed bipartition of the given nodes."""
+    """Return every nontrivial directed bipartition of the given nodes."""
     # Don't consider trivial partitions where one part is empty
     return directed_bipartition(nodes, nontrivial=True)
 
@@ -917,7 +897,7 @@ def directed_bipartitions(nodes):
 @system_partition_types.register("DIRECTED_BIPARTITION_CUT_ONE")
 @_bipartitions_to_directed_bipartitions
 def directed_bipartitions_cut_one(nodes):
-    """Yield directed bipartitions where one part has a single node."""
+    """Return directed bipartitions where one part has a single node."""
     return directed_bipartition_of_one(nodes)
 
 
@@ -966,19 +946,21 @@ def _cut_matrices(n, symmetric=False):
     if symmetric:
         repeat = repeat // 2
     mid = repeat // 2
+    upper = np.triu_indices(n, k=1)
+    lower = None if symmetric else np.tril_indices(n, k=-1)
     # Skip first all-zero combination since they are all zeros
     for combination in itertools.islice(product([0, 1], repeat=repeat), 1, None):
-        cm = np.zeros([n, n], dtype=int)
+        cm = np.zeros((n, n), dtype=int)
         if symmetric:
             # Fill the upper triangle and mirror it: ``triu_indices`` and
             # ``tril_indices`` enumerate mirror-image cells at the same flat
             # position only for n <= 3, so assigning the same combination to
             # both would produce asymmetric matrices from n = 4 on.
-            cm[np.triu_indices(n, k=1)] = combination
+            cm[upper] = combination
             cm += cm.T
         else:
-            cm[np.triu_indices(n, k=1)] = combination[:mid]
-            cm[np.tril_indices(n, k=-1)] = combination[mid:]
+            cm[upper] = combination[:mid]
+            cm[lower] = combination[mid:]
         yield cm
 
 
@@ -1071,6 +1053,9 @@ def _part_directions(n_parts: int) -> NDArray[np.int8]:
     result = _part_directions_chunk(n_parts, 0, 3**n_parts)
     result.setflags(write=False)
     return result
+
+
+_register_cache(_FunctoolsCacheAdapter("partition.part_directions", _part_directions))
 
 
 def _direction_chunks(
