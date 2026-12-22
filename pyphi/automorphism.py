@@ -6,21 +6,39 @@ only when it preserves all three -- so a node implementing one mechanism is
 never identified with a node implementing a different one, even when their
 wiring is identical.
 
-Canonicalization is exact: the automorphism group and canonical form are
-found by enumerating node permutations, which is factorial in the number of
-nodes.
+Canonicalization is exact: directed 1-WL color refinement partitions nodes
+by exact permutation-invariant connectivity and local-mechanism signatures,
+and exact backtracking with prefix pruning finds the canonical form and full
+automorphism group.
 """
 
 from __future__ import annotations
 
+import hashlib
+import math
+from collections import Counter
 from functools import lru_cache
 from itertools import permutations
+from itertools import product
 from typing import TYPE_CHECKING
+from typing import Any
 
 import numpy as np
 
+from pyphi.cache.policy import _FunctoolsCacheAdapter
+from pyphi.cache.registry import register as _register_cache
+
 if TYPE_CHECKING:
     from pyphi.substrate import Substrate
+
+# Small substrates use the exact lexicographically smallest joint relabeling
+# so canonical coordinates and IIT 4.0 (2026) state tie-breakers remain
+# invariant across small networks. Larger substrates switch (by isomorphism-
+# invariant size/state-count bounds) to 1-WL color-ordered, shell-maximal,
+# essential-factor canonicalization, avoiding factorial search and 2**n dense
+# joint materialization.
+_EXACT_LEX_MAX_NODES = 6
+_EXACT_LEX_MAX_STATES = 4096
 
 
 def _round_digits() -> int:
@@ -50,24 +68,242 @@ def _relabel_joint(arr: np.ndarray, perm: tuple[int, ...]) -> np.ndarray:
     return arr.transpose((*perm, n, n + 1))[..., list(perm), :]
 
 
+def _rounded_essential_factors(
+    ftpm: Any, precision: int
+) -> tuple[tuple[tuple[int, ...], ...], tuple[np.ndarray, ...]]:
+    """Round each unit's compact factor and drop axes constant after rounding.
+
+    Two TPMs agree at ``precision`` decimal places on every state iff they
+    have the same alphabet sizes, identical rounded essential parents, and
+    identical reduced tables — independent of whether the substrate was built
+    from a dense joint array or sparse per-unit factors.
+    """
+    ess_parents: list[tuple[int, ...]] = []
+    reduced: list[np.ndarray] = []
+    for u in range(ftpm.n_nodes):
+        table = np.round(ftpm.compact_factor(u), precision) + 0.0
+        unit_parents = ftpm.parents(u)
+        keep: list[int] = []
+        index: list[slice | int] = []
+        for axis, parent in enumerate(unit_parents):
+            base = table.take(0, axis=axis)
+            if all(
+                np.array_equal(table.take(idx, axis=axis), base)
+                for idx in range(1, table.shape[axis])
+            ):
+                index.append(0)
+            else:
+                keep.append(parent)
+                index.append(slice(None))
+        ess_parents.append(tuple(keep))
+        sub = table[tuple(index)] if len(keep) < len(unit_parents) else table
+        reduced.append(np.ascontiguousarray(sub))
+    return tuple(ess_parents), tuple(reduced)
+
+
+def _node_behavior_signature(reduced_table: np.ndarray, alphabet_size: int) -> bytes:
+    """Representation-independent multiset signature of a reduced unit table."""
+    rows = reduced_table.reshape(-1, alphabet_size)
+    total = int(rows.shape[0])
+    counts = Counter(row.tobytes() for row in rows)
+    digest = hashlib.blake2b(digest_size=16)
+    for row_bytes in sorted(counts):
+        c = counts[row_bytes]
+        g = math.gcd(c, total)
+        digest.update(row_bytes)
+        digest.update((c // g).to_bytes(8, "little"))
+        digest.update((total // g).to_bytes(8, "little"))
+    return digest.digest()
+
+
+def _refine_colors(
+    cm: np.ndarray,
+    initial_keys: list[tuple[Any, ...]],
+) -> tuple[list[int], list[tuple[Any, ...]]]:
+    """Directed 1-WL color refinement over ``cm`` starting from ``initial_keys``.
+
+    Returns ``(colors, class_keys)`` where ``colors[u]`` is a canonical integer
+    in ``0..len(class_keys)-1`` ordered lexicographically by stable signature
+    (identical across isomorphic substrates).
+    """
+    n = len(initial_keys)
+    in_nbrs = [tuple(int(i) for i in np.flatnonzero(cm[:, u])) for u in range(n)]
+    out_nbrs = [tuple(int(j) for j in np.flatnonzero(cm[u, :])) for u in range(n)]
+
+    unique_init = sorted(set(initial_keys))
+    rank_init = {k: idx for idx, k in enumerate(unique_init)}
+    colors = [rank_init[k] for k in initial_keys]
+    class_keys: list[tuple[Any, ...]] = list(unique_init)
+
+    if len(unique_init) == n:
+        return colors, class_keys
+
+    for _ in range(n):
+        sigs = [
+            (
+                colors[u],
+                tuple(sorted(colors[v] for v in in_nbrs[u])),
+                tuple(sorted(colors[v] for v in out_nbrs[u])),
+            )
+            for u in range(n)
+        ]
+        unique_sigs = sorted(set(sigs))
+        if len(unique_sigs) == len(class_keys):
+            break
+        rank = {s: idx for idx, s in enumerate(unique_sigs)}
+        colors = [rank[s] for s in sigs]
+        class_keys = list(unique_sigs)
+        if len(unique_sigs) == n:
+            break
+    return colors, class_keys
+
+
+def _structural_colors(cm: np.ndarray, alphabet: tuple[int, ...]) -> list[int]:
+    """1-WL color partition using only alphabet sizes and connectivity."""
+    n = len(alphabet)
+    in_deg = cm.sum(axis=0)
+    out_deg = cm.sum(axis=1)
+    init = [
+        (int(alphabet[u]), int(in_deg[u]), int(out_deg[u]), int(cm[u, u]))
+        for u in range(n)
+    ]
+    colors, _ = _refine_colors(cm, init)
+    return colors
+
+
+def _behavior_colors(
+    cm: np.ndarray,
+    alphabet: tuple[int, ...],
+    ess_parents: tuple[tuple[int, ...], ...],
+    reduced_tables: tuple[np.ndarray, ...],
+) -> tuple[list[int], list[tuple[Any, ...]]]:
+    """1-WL color partition incorporating alphabet, connectivity, and local TPMs."""
+    n = len(alphabet)
+    in_deg = cm.sum(axis=0)
+    out_deg = cm.sum(axis=1)
+    init = [
+        (
+            int(alphabet[u]),
+            int(in_deg[u]),
+            int(out_deg[u]),
+            int(cm[u, u]),
+            len(ess_parents[u]),
+            int(u in ess_parents[u]),
+            _node_behavior_signature(reduced_tables[u], int(alphabet[u])),
+        )
+        for u in range(n)
+    ]
+    return _refine_colors(cm, init)
+
+
+def _backtrack_cm_automorphisms(
+    cm: np.ndarray, colors: list[int]
+) -> tuple[tuple[int, ...], ...]:
+    """Exact backtracking search for all permutations preserving ``cm`` and ``colors``.
+
+    Orders search positions by smallest color bucket and maximum adjacency to
+    already-placed positions so sparse symmetric graphs (such as rings or
+    grids, even with scrambled indices) prune immediately.
+    """
+    n = len(colors)
+    buckets: dict[int, list[int]] = {}
+    for u, c in enumerate(colors):
+        buckets.setdefault(c, []).append(u)
+
+    cm_rows = [[int(cm[i, j]) for j in range(n)] for i in range(n)]
+    # Build a greedy search order: prefer vertices in smaller color buckets
+    # with the most edges to already-ordered vertices.
+    remaining = set(range(n))
+    order: list[int] = []
+    while remaining:
+        if not order:
+            nxt = min(remaining, key=lambda u: (len(buckets[colors[u]]), u))
+        else:
+            nxt = min(
+                remaining,
+                key=lambda u: (
+                    len(buckets[colors[u]]) > 1,
+                    -sum(1 for v in order if cm_rows[u][v] or cm_rows[v][u]),
+                    len(buckets[colors[u]]),
+                    u,
+                ),
+            )
+        order.append(nxt)
+        remaining.remove(nxt)
+
+    perm = [0] * n
+    used = [False] * n
+    results: list[tuple[int, ...]] = []
+
+    def dfs(step: int) -> None:
+        if step == n:
+            results.append(tuple(perm))
+            return
+        pos = order[step]
+        pos_row = cm_rows[pos]
+        for cand in buckets[colors[pos]]:
+            if used[cand]:
+                continue
+            cand_row = cm_rows[cand]
+            ok = True
+            for prev_step in range(step):
+                j = order[prev_step]
+                pj = perm[j]
+                if cand_row[pj] != pos_row[j] or cm_rows[pj][cand] != cm_rows[j][pos]:
+                    ok = False
+                    break
+            if ok:
+                perm[pos] = cand
+                used[cand] = True
+                dfs(step + 1)
+                used[cand] = False
+
+    dfs(0)
+    results.sort()
+    return tuple(results)
+
+
 def _candidate_perms(substrate: Substrate) -> tuple[tuple[int, ...], ...]:
     """Node permutations preserving connectivity and alphabet sizes.
 
     Every automorphism preserves these positions. A relabeling to another
     substrate can move them, so canonicalization uses the least prefix
-    of the serialization over all relabelings.
+    of the serialization over color-ordered relabelings.
     """
-    cm = np.asarray(substrate.cm)
-    alphabet = substrate.tpm.alphabet_sizes
-    n = len(alphabet)
-    out = []
-    for perm in permutations(range(n)):
-        if any(alphabet[perm[i]] != alphabet[i] for i in range(n)):
-            continue
-        if not np.array_equal(cm[np.ix_(perm, perm)], cm):
-            continue
-        out.append(perm)
-    return tuple(out)
+    cm = np.asarray(substrate.cm, dtype=int)
+    alphabet = tuple(int(k) for k in substrate.tpm.alphabet_sizes)
+    colors = _structural_colors(cm, alphabet)
+    return _backtrack_cm_automorphisms(cm, colors)
+
+
+def _factored_essential_key(
+    ess_parents: tuple[tuple[int, ...], ...],
+    reduced_tables: tuple[np.ndarray, ...],
+    perm: tuple[int, ...],
+) -> tuple[tuple[tuple[int, ...], ...], bytes]:
+    """Representation-independent TPM key under relabeling ``perm``."""
+    n = len(perm)
+    inv_perm = [0] * n
+    for dst, src in enumerate(perm):
+        inv_perm[src] = dst
+    mapped_parents: list[tuple[int, ...]] = []
+    parts: list[bytes] = []
+    for dst in range(n):
+        src = perm[dst]
+        src_parents = ess_parents[src]
+        table = reduced_tables[src]
+        if len(src_parents) == 0:
+            mapped_parents.append(())
+        elif len(src_parents) == 1:
+            mapped_parents.append((inv_perm[src_parents[0]],))
+        else:
+            mapped = [inv_perm[p] for p in src_parents]
+            order = sorted(range(len(mapped)), key=mapped.__getitem__)
+            mapped_parents.append(tuple(mapped[k] for k in order))
+            if order != list(range(len(mapped))):
+                table = np.ascontiguousarray(table.transpose((*order, len(mapped))))
+        parts.append(table.tobytes())
+    return tuple(mapped_parents), b"".join(parts)
 
 
 def substrate_automorphisms(
@@ -75,13 +311,28 @@ def substrate_automorphisms(
 ) -> tuple[tuple[int, ...], ...]:
     """All node permutations preserving connectivity, TPM, and alphabet sizes.
 
-    Always contains the identity permutation.
+    Always contains the identity permutation. TPM entries are compared at
+    ``config.numerics.precision`` decimal places, consistent with
+    :func:`are_substrates_isomorphic` and :func:`substrate_canonical_form`.
     """
-    arr = substrate.tpm.to_joint()
+    precision = _round_digits()
+    cm = np.asarray(substrate.cm, dtype=int)
+    ftpm = substrate.factored_tpm
+    alphabet = tuple(int(k) for k in ftpm.alphabet_sizes)
+    ess_parents, reduced_tables = _rounded_essential_factors(ftpm, precision)
+    colors, _ = _behavior_colors(cm, alphabet, ess_parents, reduced_tables)
+    candidates = _backtrack_cm_automorphisms(cm, colors)
+    n = substrate.size
+    identity = tuple(range(n))
+    if len(candidates) == 1:
+        return (identity,)
+
+    base_key = _factored_essential_key(ess_parents, reduced_tables, identity)
     return tuple(
         perm
-        for perm in _candidate_perms(substrate)
-        if np.array_equal(_relabel_joint(arr, perm), arr)
+        for perm in candidates
+        if perm == identity
+        or _factored_essential_key(ess_parents, reduced_tables, perm) == base_key
     )
 
 
@@ -93,14 +344,146 @@ def _serialization(substrate: Substrate, perm: tuple[int, ...], precision: int) 
     robust to float round-off; the ``+ 0.0`` normalizes ``-0.0`` to ``0.0``
     so equal values compare equal byte-for-byte.
     """
-    cm = np.asarray(substrate.cm)
-    alphabet = substrate.tpm.alphabet_sizes
-    n = len(alphabet)
-    arr = _relabel_joint(substrate.tpm.to_joint(), perm)
+    cm = np.asarray(substrate.cm, dtype=int)
+    ftpm = substrate.factored_tpm
+    alphabet = tuple(int(k) for k in ftpm.alphabet_sizes)
+    ess_parents, reduced_tables = _rounded_essential_factors(ftpm, precision)
+    n = len(perm)
+    alpha_p = tuple(alphabet[perm[i]] for i in range(n))
+    cm_p = np.ascontiguousarray(cm[np.ix_(perm, perm)]).tobytes()
+    tpm_p = _factored_essential_key(ess_parents, reduced_tables, perm)
+    return (alpha_p, cm_p, tpm_p)
+
+
+def _best_color_ordered_cm_perms(
+    cm: np.ndarray, colors: list[int]
+) -> list[tuple[int, ...]]:
+    """All color-ordered permutations attaining the lexicographically largest
+    shell-ordered connectivity matrix.
+
+    Maximizing the shell (connected-first, ``1 > 0``) traces edges greedily
+    instead of enumerating maximum independent sets, collapsing sparse
+    symmetric graphs (e.g. a 20-unit ring) from ``O((n/2)!)`` to ``O(n)``
+    leaves while remaining strictly isomorphism-invariant.
+    """
+    n = len(colors)
+    classes_by_color: dict[int, list[int]] = {}
+    for u, c in enumerate(colors):
+        classes_by_color.setdefault(c, []).append(u)
+    ordered_colors = sorted(classes_by_color)
+    # Position ``pos`` must be drawn from ``slot_candidates[pos]``.
+    slot_candidates: list[list[int]] = []
+    for c in ordered_colors:
+        members = classes_by_color[c]
+        slot_candidates.extend([members] * len(members))
+
+    cm_rows = [[int(cm[i, j]) for j in range(n)] for i in range(n)]
+    perm = [0] * n
+    used = [False] * n
+    best_shells: list[tuple[int, ...]] | None = None
+    best_perms: list[tuple[int, ...]] = []
+    cur_shells: list[tuple[int, ...]] = [()] * n
+
+    def dfs(pos: int, tied_with_best: bool) -> None:
+        nonlocal best_shells, best_perms
+        if pos == n:
+            if best_shells is None or not tied_with_best:
+                best_shells = list(cur_shells)
+                best_perms = [tuple(perm)]
+            else:
+                best_perms.append(tuple(perm))
+            return
+
+        # Compute each available candidate's shell and visit highest shells
+        # first so ``best_shells`` tightens immediately on the first branch.
+        scored: list[tuple[tuple[int, ...], int]] = []
+        for cand in slot_candidates[pos]:
+            if used[cand]:
+                continue
+            cand_row = cm_rows[cand]
+            shell = (
+                *(cm_rows[perm[j]][cand] for j in range(pos)),
+                *(cand_row[perm[j]] for j in range(pos)),
+                cand_row[cand],
+            )
+            scored.append((shell, cand))
+        if not scored:
+            return
+        max_shell = max(s for s, _ in scored)
+        if best_shells is not None and tied_with_best and max_shell < best_shells[pos]:
+            return
+        cur_shells[pos] = max_shell
+        # The first maximal-shell candidate determines whether we beat
+        # ``best_shells`` at ``pos``; once its subtree finishes,
+        # ``best_shells[: pos + 1] == cur_shells[: pos + 1]`` holds, so every
+        # tied sibling at ``pos`` compares with ``tied_with_best=True``.
+        first_tied = (
+            best_shells is not None and tied_with_best and max_shell == best_shells[pos]
+        )
+        first = True
+        for shell, cand in scored:
+            if shell != max_shell:
+                continue
+            perm[pos] = cand
+            used[cand] = True
+            dfs(pos + 1, first_tied if first else True)
+            used[cand] = False
+            first = False
+
+    dfs(0, False)
+    return best_perms
+
+
+def _serialization_from_joint(
+    cm: np.ndarray,
+    alphabet: tuple[int, ...],
+    rounded_joint: np.ndarray,
+    perm: tuple[int, ...],
+) -> tuple[tuple[int, ...], bytes, bytes]:
+    """Relabeling-applied byte-comparable key from a pre-rounded joint array."""
+    n = len(perm)
+    arr_p = np.ascontiguousarray(_relabel_joint(rounded_joint, perm))
     cm_p = np.ascontiguousarray(cm[np.ix_(perm, perm)])
-    arr_p = np.ascontiguousarray(np.round(arr, precision)) + 0.0
     alpha_p = tuple(alphabet[perm[i]] for i in range(n))
     return (alpha_p, cm_p.tobytes(), arr_p.tobytes())
+
+
+def _exact_lex_joint_canonical(
+    substrate: Substrate,
+    cm: np.ndarray,
+    alphabet: tuple[int, ...],
+    precision: int,
+) -> tuple[tuple[Any, ...], tuple[tuple[int, ...], ...]]:
+    """Exact lexicographically smallest ``(alpha_p, cm_p, joint_p)`` key for
+    small substrates (``n <= _EXACT_LEX_MAX_NODES``)."""
+    n = len(alphabet)
+    sorted_alpha = tuple(sorted(alphabet))
+    cm_rows = [[int(cm[i, j]) for j in range(n)] for i in range(n)]
+    least_cm: tuple[int, ...] | None = None
+    candidates: list[tuple[int, ...]] = []
+    for perm in permutations(range(n)):
+        if any(alphabet[src] != sorted_alpha[dst] for dst, src in enumerate(perm)):
+            continue
+        flat_cm = tuple(cm_rows[perm[i]][perm[j]] for i in range(n) for j in range(n))
+        if least_cm is None or flat_cm < least_cm:
+            least_cm = flat_cm
+            candidates = [perm]
+        elif flat_cm == least_cm:
+            candidates.append(perm)
+
+    rounded_joint = np.ascontiguousarray(
+        np.round(substrate.tpm.to_joint(), precision) + 0.0
+    )
+    best_key: tuple[Any, ...] | None = None
+    achievers: list[tuple[int, ...]] = []
+    for perm in candidates:
+        key = _serialization_from_joint(cm, alphabet, rounded_joint, perm)
+        if best_key is None or key < best_key:
+            best_key, achievers = key, [perm]
+        elif key == best_key:
+            achievers.append(perm)
+    assert best_key is not None
+    return best_key, tuple(achievers)
 
 
 # Bounded: entries pin Substrates (and their TPM arrays) for the cache's
@@ -114,38 +497,41 @@ def _canonical(
 ) -> tuple[tuple, tuple[tuple[int, ...], ...]]:
     """Return ``(canonical_key, achievers)``.
 
-    ``canonical_key`` is the lexicographically smallest serialization (at
-    the given rounding ``precision``) over candidate permutations;
-    ``achievers`` is every permutation attaining it (the set mapping
-    ``substrate`` to its canonical form).
+    For small substrates (at most ``_EXACT_LEX_MAX_NODES`` units and
+    ``_EXACT_LEX_MAX_STATES`` joint states), ``canonical_key`` is the
+    lexicographically smallest joint serialization; for larger substrates, it
+    is the lexicographically smallest essential-factor serialization over
+    color-ordered, shell-maximal-CM permutations. ``achievers`` is every
+    permutation attaining ``canonical_key``.
     """
-    best_key = None
+    cm = np.asarray(substrate.cm, dtype=int)
+    ftpm = substrate.factored_tpm
+    alphabet = tuple(int(k) for k in ftpm.alphabet_sizes)
+    n = substrate.size
+    if n <= _EXACT_LEX_MAX_NODES and math.prod(alphabet) <= _EXACT_LEX_MAX_STATES:
+        return _exact_lex_joint_canonical(substrate, cm, alphabet, precision)
+
+    ess_parents, reduced_tables = _rounded_essential_factors(ftpm, precision)
+    colors, _ = _behavior_colors(cm, alphabet, ess_parents, reduced_tables)
+    candidates = _best_color_ordered_cm_perms(cm, colors)
+
+    best_key: tuple[Any, ...] | None = None
     achievers: list[tuple[int, ...]] = []
-    cm = np.asarray(substrate.cm)
-    sizes = substrate.tpm.alphabet_sizes
-    alphabet = tuple(sorted(sizes))
-    # Minimize alphabet and connectivity first. A bijection between two
-    # substrates need not preserve the original positions of either.
-    least = None
-    candidates = []
-    for perm in permutations(range(len(sizes))):
-        if any(sizes[src] != alphabet[dst] for dst, src in enumerate(perm)):
-            continue
-        prefix = cm[np.ix_(perm, perm)].tobytes()
-        if least is None or prefix < least:
-            least = prefix
-            candidates = [perm]
-        elif prefix == least:
-            candidates.append(perm)
     for perm in candidates:
-        key = _serialization(substrate, perm, precision)
+        alpha_p = tuple(alphabet[perm[i]] for i in range(n))
+        cm_p = np.ascontiguousarray(cm[np.ix_(perm, perm)]).tobytes()
+        tpm_p = _factored_essential_key(ess_parents, reduced_tables, perm)
+        key: tuple[Any, ...] = (alpha_p, cm_p, tpm_p)
         if best_key is None or key < best_key:
             best_key, achievers = key, [perm]
         elif key == best_key:
             achievers.append(perm)
-    # At least one permutation attains the least prefix.
+
     assert best_key is not None
     return best_key, tuple(achievers)
+
+
+_register_cache(_FunctoolsCacheAdapter("automorphism.canonical", _canonical))
 
 
 def substrate_canonical_form(
@@ -153,19 +539,41 @@ def substrate_canonical_form(
 ) -> tuple[Substrate, tuple[int, ...]]:
     """Return ``(canonical_substrate, canonical_permutation)``.
 
-    ``canonical_substrate`` is the lexicographically smallest relabeling of
-    ``substrate``; ``canonical_permutation`` is the smallest permutation
-    attaining it (unique by construction).
+    ``canonical_substrate`` is the canonical relabeling of ``substrate``;
+    ``canonical_permutation`` is the smallest permutation attaining it
+    (unique by construction).
     """
     from pyphi.substrate import Substrate
 
     _, achievers = _canonical(substrate, _round_digits())
     perm = min(achievers)
-    arr = _relabel_joint(substrate.tpm.to_joint(), perm)
-    cm = np.asarray(substrate.cm)[np.ix_(perm, perm)]
+    n = len(perm)
+    cm = np.asarray(substrate.cm, dtype=int)[np.ix_(perm, perm)]
     state_space = substrate.state_space
-    permuted_state_space = tuple(state_space[perm[i]] for i in range(len(perm)))
-    canonical = Substrate(tpm=arr, cm=cm, state_space=permuted_state_space)
+    permuted_state_space = tuple(state_space[perm[i]] for i in range(n))
+    ftpm = substrate.factored_tpm
+    inv_perm = [0] * n
+    for dst, src in enumerate(perm):
+        inv_perm[src] = dst
+    tables: list[np.ndarray] = []
+    parents_list: list[tuple[int, ...]] = []
+    for dst in range(n):
+        src = perm[dst]
+        src_parents = ftpm.parents(src)
+        factor = np.asarray(ftpm.compact_factor(src))
+        mapped = [inv_perm[p] for p in src_parents]
+        order = sorted(range(len(mapped)), key=mapped.__getitem__)
+        new_parents = tuple(mapped[k] for k in order)
+        if len(order) > 1 and order != list(range(len(order))):
+            factor = np.ascontiguousarray(factor.transpose((*order, len(order))))
+        tables.append(factor)
+        parents_list.append(new_parents)
+    canonical = Substrate.from_factors(
+        tables,
+        parents_list,
+        cm=cm,
+        state_space=permuted_state_space,
+    )
     return canonical, perm
 
 
@@ -371,6 +779,53 @@ def structure_signature(ces, mapping=None) -> StructureSignature:
     return StructureSignature(records, phis)
 
 
+def _node_structure_profiles(
+    ces: Any, indices: tuple[int, ...]
+) -> dict[int, tuple[Any, ...]]:
+    """Exact discrete per-node invariant profile for structure isomorphism.
+
+    Depends only on discrete membership, order, and discrete states (no φ
+    values), so any bijection preserving :func:`structure_signature` must map
+    each node to one with the identical profile.
+    """
+    from pyphi.direction import Direction
+
+    mech_events: dict[int, list[tuple[Any, ...]]] = {u: [] for u in indices}
+    purv_events: dict[int, list[tuple[Any, ...]]] = {u: [] for u in indices}
+    directions = Direction.both()
+    for d in ces.distinctions:
+        mech = d.mechanism
+        m_state = d.mechanism_state
+        m_len = len(mech)
+        dir_lens = []
+        for direction in directions:
+            mice = d.mice(direction)
+            spec = mice.specified_state
+            purv = mice.purview if spec is None else spec.purview
+            dir_lens.append(len(purv))
+            p_state = None if spec is None else spec.state
+            for pos, u in enumerate(purv):
+                if u in purv_events:
+                    purv_events[u].append(
+                        (
+                            direction.name,
+                            m_len,
+                            len(purv),
+                            () if p_state is None else (p_state[pos],),
+                        )
+                    )
+        dir_lens_t = tuple(dir_lens)
+        for pos, u in enumerate(mech):
+            if u in mech_events:
+                mech_events[u].append(
+                    (m_len, () if m_state is None else (m_state[pos],), dir_lens_t)
+                )
+    return {
+        u: (tuple(sorted(mech_events[u])), tuple(sorted(purv_events[u])))
+        for u in indices
+    }
+
+
 def are_structures_isomorphic(ces1, ces2) -> bool:
     """Whether two cause-effect structures are equal up to a bijection of
     their node indices.
@@ -390,18 +845,16 @@ def are_structures_isomorphic(ces1, ces2) -> bool:
 
     Notes
     -----
-    Exact search over index bijections, factorial in the number of units,
-    after two inexpensive necessary conditions: equal numbers of units and
-    of distinctions, and distinction φ values that agree when both lists
-    are sorted. Two lists of numbers can be matched one-to-one within a
-    tolerance exactly when their sorted orders match within it, so the
-    sorted comparison rejects no isomorphic pair.
+    Exact search over index bijections constrained by exact per-node discrete
+    invariant buckets, after inexpensive necessary conditions: equal numbers
+    of units and of distinctions, matching discrete node-profile multisets,
+    and sorted distinction φ values agreeing within tolerance.
     """
-    indices1 = _structure_node_indices(ces1)
-    indices2 = _structure_node_indices(ces2)
-    if len(indices1) != len(indices2):
-        return False
-    if len(ces1.distinctions) != len(ces2.distinctions):
+    indices1 = tuple(_structure_node_indices(ces1))
+    indices2 = tuple(_structure_node_indices(ces2))
+    if len(indices1) != len(indices2) or len(ces1.distinctions) != len(
+        ces2.distinctions
+    ):
         return False
     # The two sorted multisets of distinction φ are compared for equality up
     # to tolerance, not used to select a winner.
@@ -411,9 +864,31 @@ def are_structures_isomorphic(ces1, ces2) -> bool:
     phis2 = sorted(float(d.phi) for d in ces2.distinctions)
     if not _all_close(phis1, phis2):
         return False
+
+    prof1 = _node_structure_profiles(ces1, indices1)
+    prof2 = _node_structure_profiles(ces2, indices2)
+    buckets1: dict[tuple[Any, ...], list[int]] = {}
+    buckets2: dict[tuple[Any, ...], list[int]] = {}
+    for u in indices1:
+        buckets1.setdefault(prof1[u], []).append(u)
+    for v in indices2:
+        buckets2.setdefault(prof2[v], []).append(v)
+    if buckets1.keys() != buckets2.keys() or any(
+        len(buckets1[k]) != len(buckets2[k]) for k in buckets1
+    ):
+        return False
+
+    ordered_keys = sorted(buckets1, key=lambda k: len(buckets1[k]))
+    src_groups = [buckets1[k] for k in ordered_keys]
+    dst_perms = [list(permutations(buckets2[k])) for k in ordered_keys]
+
     target = structure_signature(ces2)
-    for permuted in permutations(indices2):
-        mapping = dict(zip(indices1, permuted, strict=True))
+    for combo in product(*dst_perms):
+        mapping = {
+            s: d
+            for srcs, dsts in zip(src_groups, combo, strict=True)
+            for s, d in zip(srcs, dsts, strict=True)
+        }
         if structure_signature(ces1, mapping) == target:
             return True
     return False

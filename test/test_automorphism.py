@@ -269,3 +269,89 @@ def test_structure_signature_follows_config_precision():
         assert auto.structure_signature(a) == auto.structure_signature(b)
     with config.override(precision=13):
         assert auto.structure_signature(a) != auto.structure_signature(b)
+
+
+def test_automorphisms_and_canonical_form_scale_on_sparse_rings():
+    import pyphi
+    from pyphi.substrate import Substrate
+    from pyphi.substrate_generator import build_substrate
+
+    def ring_weights(n):
+        return np.roll(np.eye(n), 1, axis=1) + np.roll(np.eye(n), -1, axis=1)
+
+    rng = np.random.default_rng(123)
+    # 9-unit asymmetric ring (unique canonical labeling, trivial automorphism group).
+    w9 = ring_weights(9)
+    w9[0, 1] = 2.0
+    s9 = build_substrate("ising", w9, temperature=1.0)
+    perm9 = tuple(rng.permutation(9).tolist())
+    s9_perm = build_substrate("ising", w9[np.ix_(perm9, perm9)], temperature=1.0)
+    assert auto.substrate_automorphisms(s9) == (tuple(range(9)),)
+    assert auto.are_substrates_isomorphic(s9, s9_perm)
+
+    # Dense-constructed and sparse-factored substrates canonicalize identically.
+    s9_dense = Substrate(s9.joint_tpm(), cm=s9.cm)
+    c_fact, p_fact = auto.substrate_canonical_form(s9)
+    c_dense, p_dense = auto.substrate_canonical_form(s9_dense)
+    assert p_fact == p_dense
+    assert c_fact == c_dense
+    assert auto.are_substrates_isomorphic(s9_dense, s9_perm)
+
+    # 20-unit symmetric undirected ring (D_20 -> 40 automorphisms, never materializes 2**20).
+    w20 = ring_weights(20)
+    s20 = build_substrate("ising", w20, temperature=1.0)
+    perm20 = tuple(rng.permutation(20).tolist())
+    s20_perm = build_substrate("ising", w20[np.ix_(perm20, perm20)], temperature=1.0)
+    assert len(auto.substrate_automorphisms(s20)) == 40
+    assert auto.are_substrates_isomorphic(s20, s20_perm)
+    c20, _ = auto.substrate_canonical_form(s20)
+    assert c20.size == 20
+
+    # Canonicalization cache is registered and cleared by pyphi.cache.clear_all().
+    assert "automorphism.canonical" in pyphi.cache.info()
+    assert pyphi.cache.info()["automorphism.canonical"].currsize >= 1
+    pyphi.cache.clear_all()
+    assert pyphi.cache.info()["automorphism.canonical"].currsize == 0
+
+
+def test_substrate_automorphisms_respects_config_precision():
+    from pyphi.conf import config
+    from pyphi.substrate import Substrate
+
+    # Nearly symmetric 2-node substrate differing by 1e-13 between swapped nodes.
+    tpm = np.array([[0.2, 0.2], [0.6, 0.4], [0.4, 0.6 + 1e-13], [0.8, 0.8]])
+    sub = Substrate(tpm)
+    with config.override(precision=12):
+        assert set(auto.substrate_automorphisms(sub)) == {(0, 1), (1, 0)}
+    with config.override(precision=14):
+        assert auto.substrate_automorphisms(sub) == ((0, 1),)
+
+
+def test_are_structures_isomorphic_handles_mixed_none_and_concrete_specified_states():
+    from types import SimpleNamespace
+
+    def make_ces(order):
+        a, b = order
+        d1 = SimpleNamespace(
+            mechanism=(a,),
+            mechanism_state=(1,),
+            phi=0.5,
+            mice=lambda _d: SimpleNamespace(purview=(a,), phi=0.5, specified_state=None),
+        )
+        d2 = SimpleNamespace(
+            mechanism=(b,),
+            mechanism_state=(1,),
+            phi=0.5,
+            mice=lambda _d: SimpleNamespace(
+                purview=(a, b),
+                phi=0.5,
+                specified_state=SimpleNamespace(purview=(a, b), state=(0, 1)),
+            ),
+        )
+        return SimpleNamespace(
+            distinctions=[d1, d2],
+            relations=[],
+            sia=SimpleNamespace(node_indices=tuple(sorted(order))),
+        )
+
+    assert auto.are_structures_isomorphic(make_ces((0, 1)), make_ces((1, 0)))
