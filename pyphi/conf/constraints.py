@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import difflib
 import importlib
+import sys
 from collections.abc import Callable
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -126,6 +127,17 @@ def check_config_constraints(config: Any) -> None:
 _FORMALISM_UNAVAILABLE = object()
 
 
+def _get_module(name: str) -> Any | None:
+    """Return an imported module by name, or ``None`` if unavailable."""
+    mod = sys.modules.get(name)
+    if mod is not None:
+        return mod
+    try:
+        return importlib.import_module(name)
+    except ImportError:
+        return None
+
+
 def _active_formalism(version: str) -> Any:
     """Return the formalism instance for ``version``.
 
@@ -135,17 +147,16 @@ def _active_formalism(version: str) -> Any:
     :data:`_FORMALISM_UNAVAILABLE`). Imported lazily: ``pyphi.formalism``
     depends on ``pyphi.conf``, so a module-level import would be circular.
     """
-    try:
-        from pyphi.formalism.base import FORMALISM_REGISTRY
-    except ImportError:
+    mod = _get_module("pyphi.formalism.base")
+    if mod is None:
+        return _FORMALISM_UNAVAILABLE
+    registry = getattr(mod, "FORMALISM_REGISTRY", None)
+    if registry is None:
         return _FORMALISM_UNAVAILABLE
 
-    if not isinstance(version, str):
+    if type(version) is not str and not isinstance(version, str):
         return None
-    try:
-        return FORMALISM_REGISTRY[version]
-    except KeyError:
-        return None
+    return registry.store.get(version)
 
 
 def _compatible_measures(version: str) -> frozenset[str] | None | object:
@@ -154,7 +165,8 @@ def _compatible_measures(version: str) -> frozenset[str] | None | object:
     formalism = _active_formalism(version)
     if formalism is None or formalism is _FORMALISM_UNAVAILABLE:
         return formalism
-    return frozenset(formalism.compatible_measures)
+    measures = formalism.compatible_measures
+    return measures if type(measures) is frozenset else frozenset(measures)
 
 
 def _strategy_components(strategy: Any) -> tuple[str, ...] | None:
@@ -163,6 +175,14 @@ def _strategy_components(strategy: Any) -> tuple[str, ...] | None:
     A strategy is one registered name or a sequence of them. Returns ``None``
     for any other value.
     """
+    t = type(strategy)
+    if t is str:
+        return (strategy,)
+    if t is tuple:
+        for c in strategy:
+            if type(c) is not str and not isinstance(c, str):
+                return None
+        return strategy
     if isinstance(strategy, str):
         return (strategy,)
     if isinstance(strategy, Sequence) and all(isinstance(c, str) for c in strategy):
@@ -181,12 +201,16 @@ def _require_registered_partition_scheme(
     on ``pyphi.conf``. The check is skipped while that module cannot be
     imported yet (the bootstrap window).
     """
-    try:
-        from pyphi import partition
-    except ImportError:
+    mod = _get_module("pyphi.partition")
+    if mod is None:
         return
-    registered = getattr(partition, registry_name).store
-    _require_registered(f"formalism.{path}", scheme, registered, "partition scheme")
+    registry = getattr(mod, registry_name, None)
+    if registry is None:
+        return
+    store = registry.store
+    if type(scheme) is str and scheme in store:
+        return
+    _require_registered(f"formalism.{path}", scheme, store, "partition scheme")
 
 
 def _require_registered(
@@ -206,6 +230,8 @@ def _require_registered(
     accepted by it, which also covers a measure that is registered but
     belongs to another formalism.
     """
+    if type(value) is str and value in known:
+        return
     if isinstance(value, str) and value in known:
         return
     close = difflib.get_close_matches(str(value), sorted(known), n=1)
@@ -334,10 +360,10 @@ def _measure_compatible_with_version(config: Any) -> str | None:
     iit = config.formalism.iit
     version = iit.version
 
-    compatible = _compatible_measures(version)
-    if compatible is _FORMALISM_UNAVAILABLE:
+    formalism = _active_formalism(version)
+    if formalism is _FORMALISM_UNAVAILABLE:
         return None  # bootstrap window; see _FORMALISM_UNAVAILABLE
-    if compatible is None:
+    if formalism is None:
         from pyphi.formalism.base import FORMALISM_REGISTRY
 
         return (
@@ -345,7 +371,12 @@ def _measure_compatible_with_version(config: Any) -> str | None:
             f"formalism. Fix: set formalism.iit.version to one of "
             f"{sorted(FORMALISM_REGISTRY.store)}."
         )
-    assert isinstance(compatible, frozenset)
+    raw_compatible = formalism.compatible_measures
+    compatible = (
+        raw_compatible
+        if type(raw_compatible) is frozenset
+        else frozenset(raw_compatible)
+    )
 
     # A value that is not a string names no measure. It is reported here
     # because the membership tests below raise ``TypeError`` on an unhashable
@@ -357,10 +388,9 @@ def _measure_compatible_with_version(config: Any) -> str | None:
         "ces_measure",
     ):
         value = getattr(iit, field_name)
-        if not isinstance(value, str):
+        if type(value) is not str and not isinstance(value, str):
             _require_registered_measure(field_name, value)
 
-    formalism = _active_formalism(version)
     # A formalism may accept a measure for systems but not for mechanisms
     # (or the reverse); without a declaration for the role, every measure
     # the formalism defines is accepted in it.
@@ -374,7 +404,13 @@ def _measure_compatible_with_version(config: Any) -> str | None:
     for field_name, role_attribute in fields_to_check:
         measure = getattr(iit, field_name)
         declared = getattr(formalism, role_attribute, None)
-        accepted = compatible if declared is None else frozenset(declared)
+        accepted = (
+            compatible
+            if declared is None
+            else declared
+            if type(declared) is frozenset
+            else frozenset(declared)
+        )
         if measure not in accepted:
             return _phi_measure_violation(
                 field_name, measure, version, accepted, compatible
@@ -465,15 +501,31 @@ def _mechanism_partition_scheme_compatible_with_version(config: Any) -> str | No
     declare ``compatible_mechanism_partition_schemes = None`` and are not
     constrained.
     """
-    iit = config.formalism.iit
-    for path, scheme in (
-        ("iit.mechanism_partition_scheme", iit.mechanism_partition_scheme),
-        (
-            "actual_causation.mechanism_partition_scheme",
-            config.formalism.actual_causation.mechanism_partition_scheme,
-        ),
-    ):
-        _require_registered_partition_scheme(path, scheme, "partition_types")
+    formalism_cfg = config.formalism
+    iit = formalism_cfg.iit
+    ac_scheme = formalism_cfg.actual_causation.mechanism_partition_scheme
+    mod = _get_module("pyphi.partition")
+    if mod is not None:
+        registry = getattr(mod, "partition_types", None)
+        if registry is not None:
+            store = registry.store
+            if not (
+                type(iit.mechanism_partition_scheme) is str
+                and iit.mechanism_partition_scheme in store
+            ):
+                _require_registered(
+                    "formalism.iit.mechanism_partition_scheme",
+                    iit.mechanism_partition_scheme,
+                    store,
+                    "partition scheme",
+                )
+            if not (type(ac_scheme) is str and ac_scheme in store):
+                _require_registered(
+                    "formalism.actual_causation.mechanism_partition_scheme",
+                    ac_scheme,
+                    store,
+                    "partition scheme",
+                )
     version = iit.version
     formalism = _active_formalism(version)
     if formalism is None or formalism is _FORMALISM_UNAVAILABLE:
@@ -541,19 +593,30 @@ def _tie_resolution_strategies_registered(config: Any) -> str | None:
     check is skipped (every post-import ``override`` / ``load_yaml`` still
     validates).
     """
-    try:
-        from pyphi.resolve_ties import phi_object_tie_resolution_strategies
-    except ImportError:
+    mod = _get_module("pyphi.resolve_ties")
+    if mod is None:
         return None
-    valid = set(phi_object_tie_resolution_strategies.store)
+    registry = getattr(mod, "phi_object_tie_resolution_strategies", None)
+    if registry is None:
+        return None
+    valid = registry.store
     iit = config.formalism.iit
-    for field_name in (
-        "state_tie_resolution",
-        "mip_tie_resolution",
-        "purview_tie_resolution",
-        "sia_tie_resolution",
+    for field_name, strategy in (
+        ("state_tie_resolution", iit.state_tie_resolution),
+        ("mip_tie_resolution", iit.mip_tie_resolution),
+        ("purview_tie_resolution", iit.purview_tie_resolution),
+        ("sia_tie_resolution", iit.sia_tie_resolution),
     ):
-        strategy = getattr(iit, field_name)
+        t = type(strategy)
+        if t is str:
+            if strategy in valid:
+                continue
+        elif t is tuple and strategy:
+            for component in strategy:
+                if type(component) is not str or component not in valid:
+                    break
+            else:
+                continue
         components = _strategy_components(strategy)
         if not components:
             raise UnregisteredValueError(
@@ -597,6 +660,14 @@ _REGISTRY_KEYED_OPTIONS: tuple[tuple[str, str, str, str], ...] = (
 )
 
 
+_REGISTRY_KEYED_OPTIONS_PARSED: tuple[
+    tuple[str, tuple[str, ...], str, str, str], ...
+] = tuple(
+    (path, tuple(path.split(".")), module_name, registry_name, kind)
+    for path, module_name, registry_name, kind in _REGISTRY_KEYED_OPTIONS
+)
+
+
 @register_constraint("registry_keyed_options_registered")
 def _registry_keyed_options_registered(config: Any) -> str | None:
     """Each option in :data:`_REGISTRY_KEYED_OPTIONS` must name a registered
@@ -608,15 +679,26 @@ def _registry_keyed_options_registered(config: Any) -> str | None:
     imported lazily; a check whose module cannot be imported yet (the
     bootstrap window) is skipped.
     """
-    for path, module_name, registry_name, kind in _REGISTRY_KEYED_OPTIONS:
-        try:
-            registry = getattr(importlib.import_module(module_name), registry_name)
-        except (ImportError, AttributeError):
+    formalism = config.formalism
+    for path, parts, module_name, registry_name, kind in _REGISTRY_KEYED_OPTIONS_PARSED:
+        mod = _get_module(module_name)
+        if mod is None:
             continue
-        value: Any = config
-        for part in path.split("."):
-            value = getattr(value, part)
-        _require_registered(path, value, set(registry), kind)
+        registry = getattr(mod, registry_name, None)
+        if registry is None:
+            continue
+        if parts[0] == "formalism":
+            value: Any = formalism
+            for part in parts[1:]:
+                value = getattr(value, part)
+        else:
+            value = config
+            for part in parts:
+                value = getattr(value, part)
+        known = getattr(registry, "store", registry)
+        if type(value) is str and value in known:
+            continue
+        _require_registered(path, value, known, kind)
     return None
 
 
@@ -671,11 +753,15 @@ def _system_measure_matches_requirement(config: Any) -> str | None:
         return None
     if not getattr(formalism, "uses_system_phi_measure", False):
         return None
-    from pyphi.measures.distribution import resolve_system_measure
-
+    dist_mod = _get_module("pyphi.measures.distribution")
+    if dist_mod is None:
+        return None
+    measure = dist_mod.composite_measures.store.get(iit.system_phi_measure)
+    if measure is None:
+        measure = dist_mod.resolve_system_measure(iit.system_phi_measure)
     required = getattr(formalism, "applies_intrinsic_information_requirement", False)
     applied = getattr(
-        resolve_system_measure(iit.system_phi_measure),
+        measure,
         "applies_intrinsic_information_requirement",
         False,
     )
@@ -718,24 +804,23 @@ def _mip_search_compatible_with_version(config: Any) -> str | None:
 def _actual_causation_formalism_registered(config: Any) -> str | None:
     """The actual-causation version must be registered, and its alpha measure
     one that version accepts."""
-    try:
-        from pyphi.formalism.base import ACTUAL_CAUSATION_FORMALISM_REGISTRY
-    except ImportError:
+    mod = _get_module("pyphi.formalism.base")
+    if mod is None:
         return None  # bootstrap window; see _FORMALISM_UNAVAILABLE
-    registry = ACTUAL_CAUSATION_FORMALISM_REGISTRY
-    if not len(registry):
+    registry = getattr(mod, "ACTUAL_CAUSATION_FORMALISM_REGISTRY", None)
+    if registry is None or not registry.store:
         return None  # the formalisms are still being registered
     ac = config.formalism.actual_causation
     _require_registered(
         "formalism.actual_causation.version",
         ac.version,
-        set(registry),
+        registry.store,
         "actual-causation formalism",
     )
     _require_registered(
         "formalism.actual_causation.alpha_measure",
         ac.alpha_measure,
-        registry[ac.version].compatible_measures,
+        registry.store[ac.version].compatible_measures,
         "alpha measures",
         accepted_by=ac.version,
     )

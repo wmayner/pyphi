@@ -29,6 +29,19 @@ _VALID_BACKGROUND_CONDITIONING = frozenset(
 )
 _VALID_MIP_SEARCH = frozenset({"EXACT", "UPPER_BOUND"})
 
+_IIT_SEQ_FIELDS = (
+    "mip_tie_resolution",
+    "purview_tie_resolution",
+    "sia_tie_resolution",
+)
+_IIT_BOOL_FIELDS = (
+    "assume_partitions_cannot_create_new_concepts",
+    "system_partition_include_total",
+    "shortcircuit_sia",
+    "shortcircuit_distinctions",
+    "single_micro_nodes_with_selfloops_have_phi",
+)
+
 REMOVED_ACTUAL_CAUSATION_FIELDS = frozenset({"background_scheme", "alpha_aggregation"})
 """Names that are not options of :class:`ActualCausationConfig` but may appear
 under ``formalism.actual_causation`` in a configuration file or in the
@@ -251,26 +264,16 @@ class IITConfig:
     def __post_init__(self) -> None:
         # A frozen config must not share mutable containers with callers,
         # presets, or snapshots; sequence-valued fields are stored as tuples.
-        for name in (
-            "mip_tie_resolution",
-            "purview_tie_resolution",
-            "sia_tie_resolution",
-        ):
+        for name in _IIT_SEQ_FIELDS:
             value = getattr(self, name)
-            if isinstance(value, list):
+            if type(value) is list:
                 object.__setattr__(self, name, tuple(value))
-        for name in (
-            "assume_partitions_cannot_create_new_concepts",
-            "system_partition_include_total",
-            "shortcircuit_sia",
-            "shortcircuit_distinctions",
-            "single_micro_nodes_with_selfloops_have_phi",
-        ):
+        for name in _IIT_BOOL_FIELDS:
             value = getattr(self, name)
-            if not isinstance(value, bool):
+            if type(value) is not bool:
                 raise ValueError(f"{name} must be bool; got {type(value).__name__}")
         if (
-            not isinstance(self.background_conditioning, str)
+            type(self.background_conditioning) is not str
             or self.background_conditioning not in _VALID_BACKGROUND_CONDITIONING
         ):
             from pyphi.conf._field_routing import ConfigurationError
@@ -280,10 +283,7 @@ class IITConfig:
                 f"{self.background_conditioning!r} is not one of "
                 f"{sorted(_VALID_BACKGROUND_CONDITIONING)}."
             )
-        if (
-            not isinstance(self.mip_search, str)
-            or self.mip_search not in _VALID_MIP_SEARCH
-        ):
+        if type(self.mip_search) is not str or self.mip_search not in _VALID_MIP_SEARCH:
             from pyphi.conf._field_routing import ConfigurationError
 
             raise ConfigurationError(

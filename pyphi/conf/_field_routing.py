@@ -148,15 +148,17 @@ def _build_field_map() -> dict[str, tuple[str, str | None]]:
 
 FIELD_TO_LAYER: dict[str, tuple[str, str | None]] = _build_field_map()
 
+_COLLIDING_FORMALISM_FIELDS: frozenset[str] = frozenset(
+    {f.name for f in fields(IITConfig)} & {f.name for f in fields(ActualCausationConfig)}
+)
+
 
 def colliding_formalism_fields() -> set[str]:
     """Field names existing in both IIT and AC sub-namespaces.
 
     Excluded from :data:`FIELD_TO_LAYER` — flat writes to these raise.
     """
-    iit_field_names = {f.name for f in fields(IITConfig)}
-    ac_field_names = {f.name for f in fields(ActualCausationConfig)}
-    return iit_field_names & ac_field_names
+    return set(_COLLIDING_FORMALISM_FIELDS)
 
 
 def layer_path(field_name: str) -> str:
@@ -233,7 +235,7 @@ def unknown_option_hint(name: str) -> str:
     if key in REMOVED_FIELDS:
         reason = REMOVED_FIELDS[key]
         return f"PyPhi 2.0 removed it: {reason}." if reason else "PyPhi 2.0 removed it."
-    candidates = sorted(set(FIELD_TO_LAYER) | colliding_formalism_fields())
+    candidates = sorted(set(FIELD_TO_LAYER) | _COLLIDING_FORMALISM_FIELDS)
     close = difflib.get_close_matches(key, candidates, n=1)
     if close:
         return f"Did you mean {close[0]!r}?"
@@ -258,7 +260,7 @@ def write_hint(path: str, value: Any) -> str:
     )
 
 
-_LAYER_PATHS: dict[type, str] = {
+_LAYER_PATHS: dict[type[object], str] = {
     NumericsConfig: "numerics",
     InfrastructureConfig: "infrastructure",
     FormalismConfig: "formalism",
@@ -266,20 +268,35 @@ _LAYER_PATHS: dict[type, str] = {
     ActualCausationConfig: "formalism.actual_causation",
 }
 
+_LAYER_FIELD_NAMES: dict[type[object], frozenset[str]] = {
+    cls: frozenset(f.name for f in fields(cls))
+    for cls in (
+        NumericsConfig,
+        InfrastructureConfig,
+        FormalismConfig,
+        IITConfig,
+        ActualCausationConfig,
+    )
+}
 
-def layer_write_error(layer: Any, name: str, value: Any) -> ConfigurationError:
+
+def layer_write_error(layer: object, name: str, value: Any) -> ConfigurationError:
     """Return the error for assigning ``value`` to ``name`` on a frozen layer.
 
     The layers are immutable; the message shows how to change the option on
     ``pyphi.config`` instead.
     """
-    cls_name = type(layer).__name__
-    if name not in {f.name for f in fields(layer)}:
+    layer_cls = type(layer)
+    cls_name = layer_cls.__name__
+    known = _LAYER_FIELD_NAMES.get(layer_cls)
+    if known is None:
+        known = frozenset(f.name for f in fields(layer))  # pyright: ignore[reportArgumentType]
+    if name not in known:
         return ConfigurationError(
             f"{cls_name} has no option {name!r}. {unknown_option_hint(name)}"
         )
     return ConfigurationError(
         f"{cls_name} objects are read-only. "
-        f"{write_hint(f'{_LAYER_PATHS[type(layer)]}.{name}', value)} For a "
+        f"{write_hint(f'{_LAYER_PATHS[layer_cls]}.{name}', value)} For a "
         f"modified copy of this object, use dataclasses.replace(obj, {name}=...)."
     )

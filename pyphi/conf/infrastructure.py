@@ -9,14 +9,13 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from dataclasses import field
-from dataclasses import fields
 from typing import Any
 
 import numpy as np
 
 from pyphi.conf._helpers import read_only
 from pyphi.conf._helpers import yaml_repr
+from pyphi.data_structures import FrozenMap
 
 _VALID_REPR_VERBOSITY = frozenset({0, 1, 2, 3, 4})
 
@@ -34,35 +33,107 @@ _PARALLEL_LEVEL_FIELDS = (
 )
 
 # The complete key set of every per-level parallel dict (the keys of
-# ``_default_parallel_dict``).
+# ``_default_parallel_map``).
 _PARALLEL_LEVEL_KEYS = frozenset(
     {"parallel", "sequential_threshold", "chunksize", "progress"}
 )
 
+_NUMPY_SCALAR = (np.bool_, np.integer)
 
-def _default_parallel_dict(
+_BOOL_FIELDS = (
+    "parallel",
+    "cache_repertoires",
+    "cache_potential_purviews",
+    "cache_macro_construction",
+    "clear_system_caches_after_computing_sia",
+    "disk_cache_results",
+    "progress_bars",
+    "print_fractions",
+    "welcome_off",
+    "agent_note_off",
+    "validate_system_states",
+    "validate_conditional_independence",
+    "validate_connectivity",
+    "validate_phi_bounds",
+    "validate_config",
+)
+
+
+def _default_parallel_map(
     sequential_threshold: int,
     chunksize: int,
     *,
     parallel: bool = True,
     progress: bool = True,
-) -> dict[str, Any]:
-    return {
-        "parallel": parallel,
-        "sequential_threshold": sequential_threshold,
-        "chunksize": chunksize,
-        "progress": progress,
-    }
+) -> FrozenMap[str, Any]:
+    return FrozenMap(
+        {
+            "parallel": parallel,
+            "sequential_threshold": sequential_threshold,
+            "chunksize": chunksize,
+            "progress": progress,
+        }
+    )
+
+
+_PARALLEL_LEVEL_DEFAULTS: dict[str, FrozenMap[str, Any]] = {
+    "parallel_complex_evaluation": _default_parallel_map(
+        2**5, 2**6, parallel=True, progress=True
+    ),
+    "parallel_partition_evaluation": _default_parallel_map(
+        2**6, 2**12, parallel=True, progress=False
+    ),
+    "parallel_distinction_evaluation": _default_parallel_map(
+        2**4, 2**4, parallel=True, progress=True
+    ),
+    "parallel_purview_evaluation": _default_parallel_map(
+        2**9, 2**8, parallel=True, progress=True
+    ),
+    "parallel_mechanism_partition_evaluation": _default_parallel_map(
+        2**13, 2**12, parallel=False, progress=True
+    ),
+    "parallel_relation_evaluation": _default_parallel_map(
+        2**13, 2**12, parallel=False, progress=True
+    ),
+    "parallel_macro_system_evaluation": _default_parallel_map(
+        2**4, 2**6, parallel=True, progress=True
+    ),
+}
 
 
 def _check_bool(name: str, value: Any) -> None:
-    if not isinstance(value, bool):
+    if type(value) is not bool:
         raise ValueError(f"{name} must be bool; got {type(value).__name__}")
 
 
 def _check_int(name: str, value: Any) -> None:
-    if not isinstance(value, int) or isinstance(value, bool):
+    if type(value) is not int and (
+        not isinstance(value, int) or isinstance(value, bool)
+    ):
         raise ValueError(f"{name} must be int; got {type(value).__name__}")
+
+
+def _coerce_bool(obj: object, name: str) -> None:
+    value = getattr(obj, name)
+    if type(value) is bool:
+        return
+    if isinstance(value, np.bool_):
+        object.__setattr__(obj, name, bool(value))
+        return
+    raise ValueError(f"{name} must be bool; got {type(value).__name__}")
+
+
+def _coerce_int(obj: object, name: str) -> int:
+    value = getattr(obj, name)
+    if type(value) is int:
+        return value
+    if isinstance(value, np.integer):
+        coerced = int(value)
+        object.__setattr__(obj, name, coerced)
+        return coerced
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value
+    raise ValueError(f"{name} must be int; got {type(value).__name__}")
 
 
 @read_only
@@ -95,11 +166,9 @@ class InfrastructureConfig:
     # parallel=False. Workers always run with nested parallelism disabled so
     # outer levels never oversubscribe cores. The chunksize governs chunk
     # granularity only.
-    parallel_complex_evaluation: Mapping[str, Any] = field(
-        default_factory=lambda: _default_parallel_dict(
-            2**5, 2**6, parallel=True, progress=True
-        )
-    )
+    parallel_complex_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
+        "parallel_complex_evaluation"
+    ]
     """Parallelism for the candidate systems of a complexes search: a mapping with the
     keys ``parallel`` (whether this level runs in parallel when the master switch
     is on; ``True`` by default), ``sequential_threshold`` (workloads with fewer
@@ -107,11 +176,9 @@ class InfrastructureConfig:
     and ``progress`` (show a progress bar). A partial mapping merges over the
     level's defaults; unknown keys are rejected. The master switch ``parallel``
     must also be on. See :doc:`/howto/parallel`."""
-    parallel_partition_evaluation: Mapping[str, Any] = field(
-        default_factory=lambda: _default_parallel_dict(
-            2**6, 2**12, parallel=True, progress=False
-        )
-    )
+    parallel_partition_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
+        "parallel_partition_evaluation"
+    ]
     """Parallelism for the system partitions of a system irreducibility analysis: a
     mapping with the keys ``parallel`` (whether this level runs in parallel when
     the master switch is on; ``True`` by default), ``sequential_threshold``
@@ -119,11 +186,9 @@ class InfrastructureConfig:
     ``chunksize`` (items per task), and ``progress`` (show a progress bar). A
     partial mapping merges over the level's defaults; unknown keys are rejected.
     The master switch ``parallel`` must also be on. See :doc:`/howto/parallel`."""
-    parallel_distinction_evaluation: Mapping[str, Any] = field(
-        default_factory=lambda: _default_parallel_dict(
-            2**4, 2**4, parallel=True, progress=True
-        )
-    )
+    parallel_distinction_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
+        "parallel_distinction_evaluation"
+    ]
     """Parallelism for the mechanisms of a cause-effect structure: a mapping with the
     keys ``parallel`` (whether this level runs in parallel when the master switch
     is on; ``True`` by default), ``sequential_threshold`` (workloads with fewer
@@ -131,11 +196,9 @@ class InfrastructureConfig:
     and ``progress`` (show a progress bar). A partial mapping merges over the
     level's defaults; unknown keys are rejected. The master switch ``parallel``
     must also be on. See :doc:`/howto/parallel`."""
-    parallel_purview_evaluation: Mapping[str, Any] = field(
-        default_factory=lambda: _default_parallel_dict(
-            2**9, 2**8, parallel=True, progress=True
-        )
-    )
+    parallel_purview_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
+        "parallel_purview_evaluation"
+    ]
     """Parallelism for the candidate purviews of a mechanism: a mapping with the keys
     ``parallel`` (whether this level runs in parallel when the master switch is
     on; ``True`` by default), ``sequential_threshold`` (workloads with fewer
@@ -143,10 +206,8 @@ class InfrastructureConfig:
     and ``progress`` (show a progress bar). A partial mapping merges over the
     level's defaults; unknown keys are rejected. The master switch ``parallel``
     must also be on. See :doc:`/howto/parallel`."""
-    parallel_mechanism_partition_evaluation: Mapping[str, Any] = field(
-        default_factory=lambda: _default_parallel_dict(
-            2**13, 2**12, parallel=False, progress=True
-        )
+    parallel_mechanism_partition_evaluation: Mapping[str, Any] = (
+        _PARALLEL_LEVEL_DEFAULTS["parallel_mechanism_partition_evaluation"]
     )
     """Parallelism for the partitions of a mechanism and purview: a mapping with the
     keys ``parallel`` (whether this level may run in parallel; ``False`` by
@@ -155,11 +216,9 @@ class InfrastructureConfig:
     (show a progress bar). A partial mapping merges over the level's defaults;
     unknown keys are rejected. The master switch ``parallel`` must also be on.
     See :doc:`/howto/parallel`."""
-    parallel_relation_evaluation: Mapping[str, Any] = field(
-        default_factory=lambda: _default_parallel_dict(
-            2**13, 2**12, parallel=False, progress=True
-        )
-    )
+    parallel_relation_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
+        "parallel_relation_evaluation"
+    ]
     """Parallelism for the relations of a Φ-structure under concrete relation
     computation: a mapping with the keys ``parallel`` (whether this level may
     run in parallel; ``False`` by default), ``sequential_threshold`` (workloads
@@ -167,11 +226,9 @@ class InfrastructureConfig:
     (items per task), and ``progress`` (show a progress bar). A partial mapping
     merges over the level's defaults; unknown keys are rejected. The master
     switch ``parallel`` must also be on. See :doc:`/howto/parallel`."""
-    parallel_macro_system_evaluation: Mapping[str, Any] = field(
-        default_factory=lambda: _default_parallel_dict(
-            2**4, 2**6, parallel=True, progress=True
-        )
-    )
+    parallel_macro_system_evaluation: Mapping[str, Any] = _PARALLEL_LEVEL_DEFAULTS[
+        "parallel_macro_system_evaluation"
+    ]
     """Parallelism for the candidate macro systems of a grain search: a mapping with
     the keys ``parallel`` (whether this level runs in parallel when the master
     switch is on; ``True`` by default), ``sequential_threshold`` (workloads with
@@ -310,28 +367,13 @@ class InfrastructureConfig:
         # as immutable (and hashable) FrozenMaps. A partial mapping merges
         # over that level's tuned defaults (so setting one key never resets
         # the others to a call-site fallback); unknown keys are rejected.
-        from pyphi.data_structures import FrozenMap
-
-        # NumPy booleans and integers are accepted wherever Python ones are.
-        for f in fields(self):
-            value = getattr(self, f.name)
-            if isinstance(value, np.bool_ | np.integer):
-                object.__setattr__(self, f.name, value.item())
-        level_defaults = None
         for name in _PARALLEL_LEVEL_FIELDS:
             value = getattr(self, name)
+            if type(value) is FrozenMap and value._dict.keys() == _PARALLEL_LEVEL_KEYS:
+                continue  # already normalized (defaults and snapshots)
             if not isinstance(value, Mapping):
                 raise ValueError(f"{name} must be a Mapping; got {type(value).__name__}")
-            if isinstance(value, FrozenMap) and set(value) == _PARALLEL_LEVEL_KEYS:
-                continue  # already normalized (the common case: snapshots)
-            if level_defaults is None:
-                level_defaults = {
-                    # The parallel-level fields are declared with a ``default_factory``.
-                    f.name: f.default_factory()  # pyright: ignore[reportCallIssue]
-                    for f in fields(self)
-                    if f.name in _PARALLEL_LEVEL_FIELDS
-                }
-            default = level_defaults[name]
+            default = _PARALLEL_LEVEL_DEFAULTS[name]
             unknown = sorted(set(value) - _PARALLEL_LEVEL_KEYS)
             if unknown:
                 from pyphi.conf._field_routing import ConfigurationError
@@ -340,7 +382,7 @@ class InfrastructureConfig:
                     f"{name} has unknown key(s) {unknown}; valid keys: {sorted(default)}"
                 )
             merged = {
-                key: v.item() if isinstance(v, np.bool_ | np.integer) else v
+                key: v.item() if isinstance(v, _NUMPY_SCALAR) else v
                 for key, v in {**default, **dict(value)}.items()
             }
             _check_bool(f"{name}['parallel']", merged["parallel"])
@@ -350,15 +392,18 @@ class InfrastructureConfig:
                 if merged[key] < least:
                     raise ValueError(f"{name}[{key!r}] must be at least {least}")
             object.__setattr__(self, name, FrozenMap(merged))
-        _check_bool("parallel", self.parallel)
-        _check_int("parallel_workers", self.parallel_workers)
-        if self.parallel_workers == 0:
+
+        for name in _BOOL_FIELDS:
+            _coerce_bool(self, name)
+
+        workers = _coerce_int(self, "parallel_workers")
+        if workers == 0:
             raise ValueError(
                 "parallel_workers must not be 0; use a positive number of "
                 "workers, or -1 for every core (-2 for all but one, and so on)"
             )
         if (
-            not isinstance(self.parallel_backend, str)
+            type(self.parallel_backend) is not str
             or self.parallel_backend not in _PARALLEL_BACKENDS
         ):
             from pyphi.conf._field_routing import ConfigurationError
@@ -367,53 +412,29 @@ class InfrastructureConfig:
                 f"infrastructure.parallel_backend={self.parallel_backend!r} is "
                 f"not one of {sorted(_PARALLEL_BACKENDS)}."
             )
-        _check_int(
-            "memory_ceiling_percentage",
-            self.memory_ceiling_percentage,
-        )
-        if not 0 <= self.memory_ceiling_percentage <= 100:
+        pct = _coerce_int(self, "memory_ceiling_percentage")
+        if not 0 <= pct <= 100:
             raise ValueError(
-                "memory_ceiling_percentage must be between 0 and 100; got "
-                f"{self.memory_ceiling_percentage}"
+                f"memory_ceiling_percentage must be between 0 and 100; got {pct}"
             )
         if self.memory_ceiling_bytes is not None:
-            _check_int("memory_ceiling_bytes", self.memory_ceiling_bytes)
-            if self.memory_ceiling_bytes < 0:
+            ceiling_bytes = _coerce_int(self, "memory_ceiling_bytes")
+            if ceiling_bytes < 0:
                 raise ValueError(
                     "memory_ceiling_bytes must be a number of bytes (0 keeps the "
-                    f"caches empty) or None; got {self.memory_ceiling_bytes}"
+                    f"caches empty) or None; got {ceiling_bytes}"
                 )
-        _check_bool("cache_repertoires", self.cache_repertoires)
-        _check_bool("cache_potential_purviews", self.cache_potential_purviews)
-        _check_bool("cache_macro_construction", self.cache_macro_construction)
-        _check_bool(
-            "clear_system_caches_after_computing_sia",
-            self.clear_system_caches_after_computing_sia,
-        )
-        _check_bool("disk_cache_results", self.disk_cache_results)
-        _check_bool("progress_bars", self.progress_bars)
-        _check_bool("print_fractions", self.print_fractions)
-        _check_bool("welcome_off", self.welcome_off)
-        _check_bool("agent_note_off", self.agent_note_off)
-        _check_bool("validate_system_states", self.validate_system_states)
-        _check_bool(
-            "validate_conditional_independence", self.validate_conditional_independence
-        )
-        _check_bool("validate_connectivity", self.validate_connectivity)
-        _check_bool("validate_phi_bounds", self.validate_phi_bounds)
-        _check_bool("validate_config", self.validate_config)
-        _check_int("repr_verbosity", self.repr_verbosity)
-        if self.repr_verbosity not in _VALID_REPR_VERBOSITY:
+        verbosity = _coerce_int(self, "repr_verbosity")
+        if verbosity not in _VALID_REPR_VERBOSITY:
             raise ValueError(
-                f"repr_verbosity={self.repr_verbosity!r} not in "
-                f"{sorted(_VALID_REPR_VERBOSITY)}"
+                f"repr_verbosity={verbosity!r} not in {sorted(_VALID_REPR_VERBOSITY)}"
             )
-        _check_int("repr_max_table_rows", self.repr_max_table_rows)
-        if self.repr_max_table_rows < 0:
-            raise ValueError(
-                f"repr_max_table_rows must be at least 0; got {self.repr_max_table_rows}"
-            )
-        if not isinstance(self.label_separator, str):
+        max_rows = _coerce_int(self, "repr_max_table_rows")
+        if max_rows < 0:
+            raise ValueError(f"repr_max_table_rows must be at least 0; got {max_rows}")
+        if type(self.label_separator) is not str and not isinstance(
+            self.label_separator, str
+        ):
             raise ValueError(
                 f"label_separator must be str; got {type(self.label_separator).__name__}"
             )

@@ -14,7 +14,6 @@ from __future__ import annotations
 import difflib
 from collections.abc import Iterable
 from collections.abc import Mapping
-from copy import copy
 from dataclasses import asdict
 from typing import Any
 
@@ -93,6 +92,7 @@ PARALLEL_KWARGS = [
     "size_func",
     "backend",
 ]
+_PARALLEL_KWARGS_SET = frozenset(PARALLEL_KWARGS)
 
 
 def parallel_kwargs(
@@ -107,22 +107,26 @@ def parallel_kwargs(
     """
     from pyphi.conf import config
 
-    if user_kwargs.get("parallel") is not None:
-        user_kwargs["parallel"] = check_parallel_flag(user_kwargs["parallel"])
-    if user_kwargs.get("progress") is not None:
-        user_kwargs["progress"] = check_progress_flag(user_kwargs["progress"])
-    kwargs = copy(dict(option_kwargs))
-    if not config.infrastructure.progress_bars:
+    if user_kwargs:
+        if user_kwargs.get("parallel") is not None:
+            user_kwargs["parallel"] = check_parallel_flag(user_kwargs["parallel"])
+        if user_kwargs.get("progress") is not None:
+            user_kwargs["progress"] = check_progress_flag(user_kwargs["progress"])
+    kwargs = dict(option_kwargs)
+    infra = config.infrastructure
+    if not infra.progress_bars:
         kwargs["progress"] = False
-    if not config.infrastructure.parallel:
+    if not infra.parallel:
         kwargs["parallel"] = False
-    kwargs.update(
-        {
-            k: v
-            for k, v in user_kwargs.items()
-            if k in PARALLEL_KWARGS and not (k in ("parallel", "progress") and v is None)
-        }
-    )
+    if user_kwargs:
+        kwargs.update(
+            {
+                k: v
+                for k, v in user_kwargs.items()
+                if k in _PARALLEL_KWARGS_SET
+                and not (v is None and k in {"parallel", "progress"})
+            }
+        )
     return kwargs
 
 
@@ -296,13 +300,21 @@ def reject_unknown_kwargs(
     TypeError
         If a name in ``kwargs`` is not in ``allowed``.
     """
-    allowed = list(allowed)
+    if not kwargs:
+        return
+    allowed_set = (
+        _PARALLEL_KWARGS_SET
+        if allowed is PARALLEL_KWARGS
+        else allowed
+        if isinstance(allowed, (set, frozenset))
+        else frozenset(allowed)
+    )
     for name in kwargs:
-        if name in allowed:
+        if name in allowed_set:
             continue
         message = f"{caller}() got an unexpected keyword argument {name!r}"
-        close = difflib.get_close_matches(name, allowed, n=1)
-        if name in _OLD_SUBSET_NAMES and "subset" in allowed:
+        close = difflib.get_close_matches(name, sorted(allowed_set), n=1)
+        if name in _OLD_SUBSET_NAMES and "subset" in allowed_set:
             message += "; pass the units of the candidate system as subset=..."
         elif close:
             message += f". Did you mean {close[0]!r}?"

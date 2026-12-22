@@ -374,3 +374,51 @@ class TestEveryWritePathReportsATypoAlike:
             config.override({"iit.version": "IIT_3_0"}),
         ):
             pass
+
+
+class TestCoalescedOverrideOrderingAndHelpers:
+    def test_override_leaf_before_and_after_wholesale_subnamespace(self):
+        with config.override(
+            {"iit": pyphi.iit3["iit"], "iit.ces_measure": "SUM_SMALL_PHI"}
+        ):
+            assert config.formalism.iit.version == "IIT_3_0"
+            assert config.formalism.iit.ces_measure == "SUM_SMALL_PHI"
+
+        with config.override(
+            {"iit.shortcircuit_sia": False, "iit": pyphi.iit4_2026["iit"]}
+        ):
+            assert config.formalism.iit.shortcircuit_sia is True
+
+    def test_override_invalid_first_duplicate_still_raises(self):
+        with (
+            pytest.raises(ValueError, match="precision must be int"),
+            config.override({"precision": "bad", "numerics.precision": 8}),
+        ):
+            pass
+
+    def test_len_and_dir_match_config_contents(self):
+        assert len(config) == len(list(config))
+        d1 = dir(config)
+        d1.append("MUTATED")
+        assert "MUTATED" not in dir(config)
+
+    def test_snapshot_without_parallelism_and_diff(self):
+        from pyphi.conf.infrastructure import _PARALLEL_LEVEL_FIELDS
+
+        with config.override(parallel=True, precision=8):
+            snap = config.snapshot()
+        seq = snap.without_parallelism()
+        assert seq.infrastructure.parallel is False
+        for name in _PARALLEL_LEVEL_FIELDS:
+            assert getattr(seq.infrastructure, name)["parallel"] is False
+        diff = snap.diff(seq)
+        assert "infrastructure.parallel" in diff
+        assert snap.diff(snap) == {}
+
+    def test_reject_unknown_kwargs_with_set_and_generator(self):
+        from pyphi.conf._helpers import reject_unknown_kwargs
+
+        reject_unknown_kwargs("f", {"a": 1}, allowed={"a", "b"})
+        reject_unknown_kwargs("f", {"a": 1}, allowed=(k for k in ("a", "b")))
+        with pytest.raises(TypeError, match="Did you mean 'chunksize'"):
+            reject_unknown_kwargs("f", {"chunksiz": 4})

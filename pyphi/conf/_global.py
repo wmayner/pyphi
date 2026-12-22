@@ -53,11 +53,12 @@ from typing import Literal
 
 import yaml
 
+from pyphi.conf._field_routing import _COLLIDING_FORMALISM_FIELDS
+from pyphi.conf._field_routing import _LAYER_FIELD_NAMES
 from pyphi.conf._field_routing import FIELD_TO_LAYER
 from pyphi.conf._field_routing import FILE_VERSION_ADVICE
 from pyphi.conf._field_routing import ConfigurationError
 from pyphi.conf._field_routing import UnregisteredValueError
-from pyphi.conf._field_routing import colliding_formalism_fields
 from pyphi.conf._field_routing import unknown_option_hint
 from pyphi.conf._field_routing import version_advice
 from pyphi.conf.formalism import ActualCausationConfig
@@ -78,6 +79,30 @@ _FORMALISM_SUBNAMESPACES: frozenset[str] = frozenset(
 )
 """Names of the formalism sub-namespaces ('iit', 'actual_causation') —
 recognized as dotted-path roots that imply a leading 'formalism.'."""
+
+_SUB_TYPES: dict[str, type] = {
+    "iit": IITConfig,
+    "actual_causation": ActualCausationConfig,
+}
+_NUM_LEAF_FIELDS: int = (
+    len(_LAYER_FIELD_NAMES[NumericsConfig])
+    + len(_LAYER_FIELD_NAMES[IITConfig])
+    + len(_LAYER_FIELD_NAMES[ActualCausationConfig])
+    + len(_LAYER_FIELD_NAMES[InfrastructureConfig])
+)
+_DIR_ENTRIES: list[str] = sorted(
+    set(FIELD_TO_LAYER.keys())
+    | {
+        "formalism",
+        "infrastructure",
+        "numerics",
+        "override",
+        "snapshot",
+        "install_snapshot",
+        "load_yaml",
+        "to_yaml",
+    }
+)
 
 
 def _normalize_config_path(path: str) -> str:
@@ -101,7 +126,10 @@ def _rebuild_nested(current: Any, parts: list[str], value: Any, full_path: str) 
             f"Unknown config path: {full_path!r}; "
             f"{full_path.rsplit('.', len(parts))[0]!r} is an option, not a section."
         )
-    if parts[0] not in {f.name for f in fields(current)}:
+    known = _LAYER_FIELD_NAMES.get(type(current))
+    if known is None:
+        known = frozenset(f.name for f in fields(current))
+    if parts[0] not in known:
         raise ConfigurationError(
             f"Unknown config path: {full_path!r}. {unknown_option_hint(parts[0])}"
         )
@@ -424,7 +452,7 @@ class _GlobalConfig:
 
     def to_yaml(self, path: str | Path) -> None:
         """Write the current config as nested-format YAML."""
-        with open(path, "w") as f:
+        with open(path, "w", encoding="utf-8") as f:
             yaml.safe_dump(self._as_nested_dict(), f, sort_keys=False)
 
     def _as_nested_dict(self) -> dict[str, Any]:
@@ -558,7 +586,7 @@ class _GlobalConfig:
 
     def __len__(self) -> int:
         """Return the number of leaf fields across all layers."""
-        return sum(1 for _ in self)
+        return _NUM_LEAF_FIELDS
 
     def keys(self) -> list[str]:
         """Return a list of dotted leaf paths in declaration order."""
@@ -592,18 +620,7 @@ class _GlobalConfig:
         don't have to memorize which setting lives in which layer.
         Also includes the layer objects themselves and the methods.
         """
-        leaves = list(FIELD_TO_LAYER.keys())
-        own = [
-            "formalism",
-            "infrastructure",
-            "numerics",
-            "override",
-            "snapshot",
-            "install_snapshot",
-            "load_yaml",
-            "to_yaml",
-        ]
-        return sorted(set(leaves + own))
+        return list(_DIR_ENTRIES)
 
     def __getattribute__(self, name: str) -> Any:
         # Normal attribute syntax uses interned names. The properties also
@@ -653,7 +670,7 @@ class _GlobalConfig:
                 "Field 'version' is ambiguous (exists in both formalism.iit and "
                 f"formalism.actual_causation). {version_advice(value)}"
             )
-        if field_name in colliding_formalism_fields():
+        if field_name in _COLLIDING_FORMALISM_FIELDS:
             raise ConfigurationError(
                 f"Field {field_name!r} is ambiguous (exists in both "
                 "formalism.iit and formalism.actual_causation). Qualify it: "
@@ -693,7 +710,7 @@ def _read_config_attribute(config: _GlobalConfig, name: str) -> Any:
             return _read_via_target(config, FIELD_TO_LAYER[field_name], field_name)
     if name in FIELD_TO_LAYER:
         return _read_via_target(config, FIELD_TO_LAYER[name], name)
-    if name in colliding_formalism_fields():
+    if name in _COLLIDING_FORMALISM_FIELDS:
         raise AttributeError(
             f"{name!r} is ambiguous (exists in both formalism.iit and "
             "formalism.actual_causation). Use a qualified form: "
@@ -717,6 +734,100 @@ def _warn_uppercase(name: str, stacklevel: int = 3) -> None:
     )
 
 
+def _flush_pending(
+    cfg: _GlobalConfig,
+    pending: dict[tuple[str, str | None], dict[str, Any]],
+    pending_subs: dict[str, Any],
+) -> None:
+    """Apply coalesced per-layer edits with at most one ``replace`` per layer."""
+    infra_edits = pending.pop(("infrastructure", None), None)
+    if infra_edits:
+        cfg._replace_layer("infrastructure", replace(cfg.infrastructure, **infra_edits))
+    numerics_edits = pending.pop(("numerics", None), None)
+    if numerics_edits:
+        cfg._replace_layer("numerics", replace(cfg.numerics, **numerics_edits))
+    iit_edits = pending.pop(("formalism", "iit"), None)
+    ac_edits = pending.pop(("formalism", "actual_causation"), None)
+    if iit_edits or ac_edits or pending_subs:
+        formalism = cfg.formalism
+        formalism_updates: dict[str, Any] = {}
+        if "iit" in pending_subs or iit_edits:
+            base_iit = pending_subs.pop("iit", formalism.iit)
+            formalism_updates["iit"] = (
+                replace(base_iit, **iit_edits) if iit_edits else base_iit
+            )
+        if "actual_causation" in pending_subs or ac_edits:
+            base_ac = pending_subs.pop("actual_causation", formalism.actual_causation)
+            formalism_updates["actual_causation"] = (
+                replace(base_ac, **ac_edits) if ac_edits else base_ac
+            )
+        cfg._replace_layer("formalism", replace(formalism, **formalism_updates))
+
+
+def _apply_override_values(cfg: _GlobalConfig, new_values: Mapping[str, Any]) -> None:
+    """Apply ``new_values`` in insertion order, coalescing same-layer edits."""
+    pending: dict[tuple[str, str | None], dict[str, Any]] = {}
+    pending_subs: dict[str, Any] = {}
+    for name, value in new_values.items():
+        if "." in name:
+            norm = _normalize_config_path(name)
+            parts = norm.split(".")
+            if (
+                len(parts) == 2
+                and parts[0] in ("infrastructure", "numerics")
+                and parts[1] in _LAYER_FIELD_NAMES[_LAYER_TYPES[parts[0]]]
+            ):
+                target: tuple[str, str | None] = (parts[0], None)
+                leaf = parts[1]
+            elif (
+                len(parts) == 3
+                and parts[0] == "formalism"
+                and parts[1] in _FORMALISM_SUBNAMESPACES
+                and parts[2] in _LAYER_FIELD_NAMES[_SUB_TYPES[parts[1]]]
+            ):
+                target = ("formalism", parts[1])
+                leaf = parts[2]
+            else:
+                _flush_pending(cfg, pending, pending_subs)
+                cfg._assign_path(name, value)
+                continue
+        else:
+            field_name = name.lower() if name.isupper() else name
+            if field_name != name and field_name in FIELD_TO_LAYER:
+                _warn_uppercase(name, stacklevel=5)
+            if field_name == "iit" and isinstance(value, IITConfig):
+                from pyphi.conf.presets import _keep_strategy
+
+                current_iit = pending_subs.get("iit", cfg.formalism.iit)
+                iit_edits = pending.pop(("formalism", "iit"), None)
+                if iit_edits:
+                    current_iit = replace(current_iit, **iit_edits)
+                pending_subs["iit"] = _keep_strategy(value, current_iit)
+                continue
+            if field_name == "actual_causation" and isinstance(
+                value, ActualCausationConfig
+            ):
+                pending.pop(("formalism", "actual_causation"), None)
+                pending_subs["actual_causation"] = value
+                continue
+            if field_name in FIELD_TO_LAYER:
+                target = FIELD_TO_LAYER[field_name]
+                leaf = field_name
+            else:
+                _flush_pending(cfg, pending, pending_subs)
+                cfg._assign(name, value)
+                continue
+        bucket = pending.get(target)
+        if bucket is not None and leaf in bucket:
+            _flush_pending(cfg, pending, pending_subs)
+            bucket = None
+        if bucket is None:
+            pending[target] = {leaf: value}
+        else:
+            bucket[leaf] = value
+    _flush_pending(cfg, pending, pending_subs)
+
+
 class _OverrideContext(contextlib.ContextDecorator):
     """Scoped override returned by :meth:`_GlobalConfig.override`.
 
@@ -738,11 +849,8 @@ class _OverrideContext(contextlib.ContextDecorator):
         saved = self._config.snapshot()
         tokens = _set_active(self._base if self._base is not None else saved)
         try:
-            for name, value in self._new_values.items():
-                if "." in name:
-                    self._config._assign_path(name, value)
-                else:
-                    self._config._assign(name, value)
+            if self._new_values:
+                _apply_override_values(self._config, self._new_values)
             if self._config.infrastructure.validate_config:
                 from pyphi.conf.constraints import check_config_constraints
 
