@@ -38,6 +38,8 @@ from pyphi.display import Section
 from pyphi.models.pandas import ToPandasMixin
 
 if TYPE_CHECKING:
+    from pyphi.analysis import AnalysisRequest
+    from pyphi.analysis import Product
     from pyphi.substrate import Substrate
 
 __all__ = [
@@ -541,6 +543,12 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
     walk_capped: bool | None = None
     mechanism_solver: str | None = None
     solver_distinction_units: int | None = None
+    iit3_per_cut_units: int | None = None
+
+    @property
+    def conditional_composition(self) -> bool:
+        """Whether a state tie may require a full distinction search."""
+        return self.system_solver not in (None, "iit3")
 
     @property
     def distinction_units(self) -> int | None:
@@ -587,8 +595,8 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             return _DP_SIA_BASE_UNITS + (3**self.n_units) // _DP_SIA_UNITS_DIVISOR
         if self.system_solver == "iit3":
             per_cut = (
-                self.distinction_units
-                if self.distinction_units is not None
+                self.iit3_per_cut_units
+                if self.iit3_per_cut_units is not None
                 else max(
                     1, (1 << (2 * self.n_units)) * _IIT3_PER_CUT_STATE_SQUARED_FACTOR
                 )
@@ -640,6 +648,8 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             "compute": self.compute,
             "system_partitions": self.system_partitions,
             "system_solver": self.system_solver,
+            "system_partition_units": self.system_partition_units,
+            "conditional_composition": self.conditional_composition,
             "mechanism_solver": self.mechanism_solver,
             "specified_state_evaluations": self.specified_state_evaluations,
             "mechanisms": self.mechanisms,
@@ -673,6 +683,8 @@ class AnalysisEstimate(Displayable, ToPandasMixin):
             rows.append(Row("System solver", "upper bound (factored elimination)"))
         elif self.system_solver == "iit3":
             rows.append(Row("System solver", "IIT 3.0 (per-cut CES)"))
+        if self.conditional_composition and self.compute in ("sia", "ces", None):
+            rows.append(Row("If system states tie", "Full distinctions may be required"))
         if self.specified_state_evaluations is not None:
             rows.append(
                 Row(
@@ -728,7 +740,7 @@ def estimate_analysis(
     *,
     subset: Any = None,
     formalism: str | None = None,
-    compute: str | None = None,
+    compute: Product | None = None,
     congruent: bool = True,
     grains: Any = None,
     limit: int = 1_000_000,
@@ -810,8 +822,7 @@ def estimate_analysis(
     >>> est.system_partitions
     22
     """
-    from pyphi.analysis import _validate_congruent
-    from pyphi.analysis import _validate_scope
+    from pyphi.analysis import AnalysisRequest
     from pyphi.substrate import Substrate as _Substrate
     from pyphi.system import System as _System
 
@@ -829,43 +840,13 @@ def estimate_analysis(
             "is whatever the callable does; estimate the computation it runs "
             "('sia', 'ces' or 'distinctions') instead"
         )
-    if compute == "full":
-        compute = None
-    if compute not in (None, "sia", "ces", "distinctions"):
-        raise ValueError(
-            f"unknown compute: {compute!r}; expected 'sia', 'ces', "
-            "'distinctions', 'full', or None for the full analysis"
-        )
-    _validate_scope(scope, compute)
-    _validate_congruent(congruent, compute)
-
-    if grains is not None and grains is not False:
+    request = AnalysisRequest.resolve(
+        compute, scope=scope, congruent=congruent, grains=grains, subset=subset
+    )
+    if request.bounds is not None:
         from pyphi.macro.estimate import estimate_search
-        from pyphi.macro.search import SearchBounds
 
-        if subset is not None:
-            raise ValueError(
-                "grains cannot be combined with subset: the grain search "
-                "assembles candidate systems over the whole universe"
-            )
-        if compute is not None:
-            raise ValueError(
-                "grains cannot be combined with compute: the grain search "
-                "estimates its candidate-system sweep"
-            )
-        if scope is not None:
-            raise ValueError(
-                "grains cannot be combined with scope: the grain search "
-                "evaluates candidate systems at the SIA level"
-            )
-        if grains is True:
-            bounds = SearchBounds()
-        elif isinstance(grains, SearchBounds):
-            bounds = grains
-        else:
-            raise ValueError(
-                f"grains must be True, False, or a SearchBounds instance; got {grains!r}"
-            )
+        bounds = request.bounds
         if state is not None:
             if bounds.max_micro_grain == 1:
                 if len(state) != substrate.size:
@@ -897,9 +878,7 @@ def estimate_analysis(
     from pyphi.conf import presets
 
     with presets.use(formalism):
-        return _estimate_analysis(
-            substrate, subset, compute, limit, scope, congruent=congruent
-        )
+        return _estimate_analysis(substrate, subset, request, limit)
 
 
 def _axis_candidates(indices, axis, counter):
@@ -1300,11 +1279,8 @@ def _count_unscoped_distinctions(
 def _estimate_analysis(
     substrate: Substrate,
     subset: Any,
-    compute: str | None,
+    request: AnalysisRequest,
     limit: int,
-    scope: Any | None,
-    *,
-    congruent: bool,
 ) -> AnalysisEstimate:
     """Count the workload of one analysis under the active configuration."""
     from pyphi.conf import config
@@ -1321,15 +1297,14 @@ def _estimate_analysis(
     state_space_size = 1
     for i in indices:
         state_space_size *= int(alphabet[i])
-    unit_scope = _normalize_scope(scope, substrate.unit_labels)
+    compute, congruent = request.compute, request.congruent
+    assert not callable(compute)
+    unit_scope = _normalize_scope(request.scope, substrate.unit_labels)
     scope = "full" if compute is None else compute
     version = config.formalism.iit.version
 
-    # A cause-effect structure embeds its own system irreducibility analysis
-    # (Eq. 58), so it pays the system-partition axis too. Only
-    # ``"distinctions"`` skips that axis.
-    counts_system_partitions = scope in ("full", "sia", "ces")
-    counts_distinctions = scope in ("full", "ces", "distinctions")
+    counts_system_partitions = request.needs_system_search
+    counts_distinctions = request.needs_distinctions
 
     # Classify the active system MIP solver before running the walk so
     # tabulated, DP, upper-bound, and IIT 3.0 regimes price the work run.
@@ -1379,6 +1354,7 @@ def _estimate_analysis(
     purview_evaluations = None
     sweeps = None
     distinction_work_units: int | None = None
+    iit3_per_cut_units = None
     try:
         if counts_system_partitions and (
             system_solver not in ("upper_bound", "upper_bound_factored") or m <= 64
@@ -1418,6 +1394,22 @@ def _estimate_analysis(
                     counter,
                     fast_mech=fast_mech,
                 )
+        if system_solver == "iit3":
+            # Every cut evaluates unrestricted concepts even if only a
+            # scoped structure (or just the SIA) was requested.
+            if counts_distinctions and unit_scope is None:
+                iit3_per_cut_units = distinction_work_units
+            else:
+                scheme = _mechanism_scheme()
+                _, _, _, iit3_per_cut_units, capped_cuts = _count_unscoped_distinctions(
+                    substrate,
+                    indices,
+                    scheme,
+                    _mechanism_formula(scheme),
+                    counter,
+                    fast_mech=False,
+                )
+                walk_capped |= capped_cuts
     except _LimitReached as reached:
         walk_capped = True
         if counts_system_partitions and system_partition_count is None:
@@ -1463,6 +1455,7 @@ def _estimate_analysis(
         walk_capped=walk_capped,
         mechanism_solver=mechanism_solver,
         solver_distinction_units=distinction_work_units,
+        iit3_per_cut_units=iit3_per_cut_units,
     )
 
 

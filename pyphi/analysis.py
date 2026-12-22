@@ -11,6 +11,7 @@ the whole substrate instead, returning its complexes.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
@@ -20,6 +21,7 @@ from dataclasses import replace
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import Literal
 
 from pyphi import numerics
 from pyphi._workflow import append_provenance_section
@@ -315,16 +317,86 @@ def _structure_record(sia: Any, ces: CauseEffectStructure) -> dict[str, Any]:
 _COMPUTE_NAMES = ("sia", "ces", "distinctions", "full")
 
 
+type Product = Literal["sia", "ces", "distinctions", "full"]
+type Compute = Product | Callable[[System], Any] | None
+
+
+@dataclass(frozen=True, slots=True)
+class AnalysisRequest:
+    """The validated product and candidate limits shared by cost and execution."""
+
+    compute: Compute
+    scope: Any
+    congruent: bool
+    bounds: Any = None
+
+    @classmethod
+    def resolve(
+        cls,
+        compute: Compute,
+        *,
+        scope: Any = None,
+        congruent: bool = True,
+        grains: Any = None,
+        subset: Any = None,
+    ) -> AnalysisRequest:
+        """Normalize names and validate scientific restrictions before dispatch."""
+        _check_compute(compute)
+        if not callable(compute) and compute == "full":
+            compute = None
+        _validate_scope(scope, compute)
+        _validate_congruent(congruent, compute)
+        if grains is None or grains is False:
+            return cls(compute, scope, congruent)
+        return cls(
+            compute, scope, congruent, _grain_bounds(grains, subset, compute, scope)
+        )
+
+    @property
+    def needs_system_search(self) -> bool:
+        """Does a built-in request require system partition evaluation?"""
+        return self.compute != "distinctions"
+
+    @property
+    def needs_distinctions(self) -> bool:
+        """Does the requested output include distinctions?"""
+        return self.compute != "sia"
+
+
+def _grain_bounds(grains, subset, compute, scope):
+    from pyphi.macro.search import SearchBounds
+
+    if subset is not None:
+        raise ValueError(
+            "grains cannot be combined with subset: the grain search "
+            "assembles candidate systems over the whole universe"
+        )
+    if compute is not None:
+        raise ValueError(
+            "grains cannot be combined with compute: the grain search "
+            "returns its ComplexesResult"
+        )
+    if scope is not None:
+        raise ValueError(
+            "grains cannot be combined with scope: the grain search "
+            "evaluates candidate systems at the SIA level"
+        )
+    if grains is True:
+        bounds = SearchBounds()
+    elif isinstance(grains, SearchBounds):
+        bounds = grains
+    else:
+        raise ValueError(
+            f"grains must be True, False, or a SearchBounds instance; got {grains!r}"
+        )
+    return bounds
+
+
 def _normalize_compute(
     compute: Any, *, scope: Any = None, congruent: bool = True
 ) -> Any:
     """Validate the requested computation once, before iterating systems."""
-    _check_compute(compute)
-    if isinstance(compute, str) and compute == "full":
-        compute = None
-    _validate_scope(scope, compute)
-    _validate_congruent(congruent, compute)
-    return compute
+    return AnalysisRequest.resolve(compute, scope=scope, congruent=congruent).compute
 
 
 def _check_compute(compute: Any) -> None:
@@ -391,7 +463,7 @@ def analyze(
     *,
     subset: Any = None,
     formalism: str | None = None,
-    compute: Any = None,
+    compute: Compute = None,
     scope: Any = None,
     congruent: bool = True,
     grains: Any = None,
@@ -489,35 +561,10 @@ def analyze(
     TypeError
         If ``scope`` is neither ``None`` nor a :class:`~pyphi.scope.CESScope`.
     """
-    compute = _normalize_compute(compute, scope=scope, congruent=congruent)
-
-    bounds: Any = None
-    if grains is not None and grains is not False:
-        from pyphi.macro.search import SearchBounds
-
-        if subset is not None:
-            raise ValueError(
-                "grains cannot be combined with subset: the grain search "
-                "assembles candidate systems over the whole universe"
-            )
-        if compute is not None:
-            raise ValueError(
-                "grains cannot be combined with compute: the grain search "
-                "returns its ComplexesResult"
-            )
-        if scope is not None:
-            raise ValueError(
-                "grains cannot be combined with scope: the grain search "
-                "evaluates candidate systems at the SIA level"
-            )
-        if grains is True:
-            bounds = SearchBounds()
-        elif isinstance(grains, SearchBounds):
-            bounds = grains
-        else:
-            raise ValueError(
-                f"grains must be True, False, or a SearchBounds instance; got {grains!r}"
-            )
+    request = AnalysisRequest.resolve(
+        compute, scope=scope, congruent=congruent, grains=grains, subset=subset
+    )
+    bounds = request.bounds
 
     # Grain search owns its parallel levels. Isolate assignments even when
     # a caller supplies a custom compute function and no other options.
@@ -535,9 +582,9 @@ def analyze(
             )
         return _run_compute(
             System(substrate, state, subset=subset),
-            compute,
-            scope=scope,
-            congruent=congruent,
+            request.compute,
+            scope=request.scope,
+            congruent=request.congruent,
         )
 
 
@@ -643,7 +690,7 @@ def analyze_trajectory(
     *,
     subset: Any = None,
     formalism: Any = None,
-    compute: Any = "sia",
+    compute: Compute = "sia",
     scope: Any = None,
     congruent: bool = True,
     on_unreachable: str = "raise",

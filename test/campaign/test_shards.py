@@ -257,3 +257,31 @@ def test_shards_preserve_fast_tabulated_sia_and_separable_mechanism_kernels():
         )
         assert ces_specs
         assert all(s.payload_kind != "partition_stride" for s in ces_specs)
+
+
+def test_state_tie_reserve_prices_multiple_mips_and_only_one_unrestricted_sweep():
+    from pyphi.campaign.plan import _cell_weights
+    from pyphi.cost import estimate_analysis
+    from test.formalism.test_state_tie_escalation import _noisy_xor_substrate
+
+    sub = _noisy_xor_substrate()
+    state = (0, 0, 0)
+    cells = [("xor", "IIT_4_0_2026", sub.unit_indices, state)]
+    with config.override(**presets.iit4_2026, **PIN):
+        system = System(sub, state)
+        base = estimate_analysis(sub, compute="sia")
+        full = estimate_analysis(sub, compute="ces")
+        (spec,) = plan_sia_shards(system, units_per_job=1e12)
+        assert spec.units == 2 * base.system_partition_units + full.distinction_units
+        for compute, scope in (
+            ("sia", None),
+            ("ces", None),
+            ("ces", CESScope.up_to_order(1)),
+        ):
+            weights, capped = _cell_weights(cells, {"xor": sub}, compute, scope, True)
+            requested = estimate_analysis(sub, compute=compute, scope=scope)
+            expected = requested.total_units + base.system_partition_units
+            if compute == "sia" or scope is not None:
+                expected += full.distinction_units
+            assert weights == [expected]
+            assert capped == [False]

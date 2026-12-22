@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import math
 import warnings
+from dataclasses import dataclass
+from dataclasses import replace
 from itertools import islice
 from typing import Any
 
@@ -33,6 +35,7 @@ from pyphi.campaign.models import PurviewRangeShardSpec
 from pyphi.campaign.models import ShardSpec
 from pyphi.campaign.models import SIAShardSpec
 from pyphi.conf import config
+from pyphi.cost import AnalysisEstimate
 from pyphi.cost import MechanismWorkload
 from pyphi.cost import estimate_analysis
 from pyphi.cost import mechanism_workloads
@@ -277,6 +280,73 @@ def plan_ces_shards(
     return [*_pack_mechanism_specs(whole, units_per_job), *specs]
 
 
+@dataclass(frozen=True)
+class _StateReserve:
+    """Additional work for competing specified states of one campaign cell."""
+
+    pairs: int = 1
+    composition: int = 0
+    capped: bool = False
+
+    def extra_units(self, estimate: AnalysisEstimate) -> int:
+        """Charge one MIP per competing pair and at most one raw sweep."""
+        return (self.pairs - 1) * (
+            estimate.system_partition_units or 0
+        ) + self.composition
+
+
+def _state_reserve(
+    system: Any, estimate: AnalysisEstimate, *, reuse: bool = False
+) -> _StateReserve:
+    """Probe small cells for tied intrinsic specifications without computing φ.
+
+    Keep planning bounded even for very large factored systems. A tie may
+    resolve at Integration. Reserve the full sweep only once and only if
+    the enclosing request hasn't already priced and retained it.
+    """
+    from pyphi.formalism.iit4 import _has_no_cause_or_effect
+    from pyphi.formalism.iit4 import _spec_candidates
+    from pyphi.formalism.iit4 import system_intrinsic_specification
+    from pyphi.measures.distribution import resolve_mechanism_measure
+
+    if not estimate.conditional_composition or not system.unit_indices:
+        return _StateReserve()
+    if estimate.state_space_size > 4096:
+        return _StateReserve(capped=True)
+    spec = system_intrinsic_specification(
+        system,
+        specification_measure=resolve_mechanism_measure(
+            config.formalism.iit.specification_measure
+        ),
+    )
+    if config.formalism.iit.shortcircuit_sia and _has_no_cause_or_effect(spec):
+        return _StateReserve()
+    pairs = len(_spec_candidates(spec.cause)) * len(_spec_candidates(spec.effect))
+    if pairs <= 1 or reuse:
+        return _StateReserve(max(1, pairs))
+    full = estimate_analysis(
+        system.substrate,
+        subset=system.unit_indices,
+        compute="distinctions",
+        congruent=False,
+    )
+    return _StateReserve(pairs, full.distinction_units or 0, full.capped)
+
+
+def _reserve_shards(
+    specs: list[SIAShardSpec], reserve: _StateReserve
+) -> list[SIAShardSpec]:
+    # Strided SIAs resolve their joint state only in the collector.
+    return [
+        replace(
+            spec,
+            units=spec.units * reserve.pairs
+            + (reserve.composition if spec.mode == "whole" else 0),
+        )
+        for spec in specs
+    ]
+
+
 def plan_sia_shards(
     system: Any,
     units_per_job: float,
@@ -293,9 +363,23 @@ def plan_sia_shards(
     :meth:`System.sia` directly (preserving all fast solvers). Only
     multi-shard enumerated sweeps emit interleaved ``mode="stride"`` tasks.
     """
+    est = estimate_analysis(system.substrate, subset=system.unit_indices, compute="sia")
+    specs = _base_sia_shards(
+        system, est, units_per_job, memory_floor_bytes, force_strides
+    )
+    return _reserve_shards(specs, _state_reserve(system, est))
+
+
+def _base_sia_shards(
+    system: Any,
+    est: AnalysisEstimate,
+    units_per_job: float,
+    memory_floor_bytes: int,
+    force_strides: bool = False,
+) -> list[SIAShardSpec]:
+    """Group by partition scheme before reserving state-specific work."""
     from pyphi.formalism.base import FORMALISM_REGISTRY
 
-    est = estimate_analysis(system.substrate, subset=system.unit_indices, compute="sia")
     alphabet = system.substrate.factored_tpm.alphabet_sizes
     if est.system_solver == "upper_bound_factored":
         # Factored solver never allocates a full joint repertoire array.
