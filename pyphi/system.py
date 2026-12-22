@@ -426,6 +426,12 @@ class System(Displayable, ToPandasMixin, Serializable):
             and self.background_state == other.background_state
         )
 
+    def __getstate__(self) -> dict[str, Any]:
+        """Recompute the hash in the receiving process, including for macro systems."""
+        state = self.__dict__.copy()
+        state.pop("_hash", None)
+        return state
+
     def __hash__(self) -> int:
         cached = self.__dict__.get("_hash")
         if cached is None:

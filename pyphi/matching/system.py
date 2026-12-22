@@ -8,7 +8,6 @@ from functools import partial
 from typing import TYPE_CHECKING
 from typing import Any
 
-from pyphi._workflow import as_integer
 from pyphi._workflow import run_batch
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -23,10 +22,9 @@ from .matching import MatchingAnalysis
 from .matching import MatchingResult
 from .perception import Perception
 from .triggered_tpm import TriggeredTPM
-from .triggered_tpm import _coerce_ordered_indices
 from .triggered_tpm import _full_state
+from .triggered_tpm import _interface_indices
 from .triggered_tpm import _validate_sensory_interface
-from .triggered_tpm import _validate_sorted_indices
 from .triggered_tpm import build_triggered_tpm
 
 if TYPE_CHECKING:
@@ -112,30 +110,11 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
     sensory_indices: tuple[int, ...]
 
     def __post_init__(self) -> None:
-        system_indices = _coerce_ordered_indices(
-            self.substrate.unit_labels, "system_indices", self.system_indices
+        sensory, system = _interface_indices(
+            self.substrate.unit_labels, self.sensory_indices, self.system_indices
         )
-        sensory_indices = _coerce_ordered_indices(
-            self.substrate.unit_labels, "sensory_indices", self.sensory_indices
-        )
-        object.__setattr__(self, "system_indices", system_indices)
-        object.__setattr__(self, "sensory_indices", sensory_indices)
-        unit_indices = set(self.substrate.unit_indices)
-        system = set(self.system_indices)
-        sensory = set(self.sensory_indices)
-        if not system <= unit_indices:
-            raise ValueError(f"system_indices {self.system_indices} not in substrate")
-        if not sensory <= unit_indices:
-            raise ValueError(f"sensory_indices {self.sensory_indices} not in substrate")
-        if not system or not sensory:
-            raise ValueError("system_indices and sensory_indices must be non-empty")
-        if system & sensory:
-            raise ValueError(
-                "system_indices and sensory_indices must be disjoint; "
-                f"got overlap {sorted(system & sensory)}"
-            )
-        _validate_sorted_indices("system_indices", self.system_indices)
-        _validate_sorted_indices("sensory_indices", self.sensory_indices)
+        object.__setattr__(self, "system_indices", system)
+        object.__setattr__(self, "sensory_indices", sensory)
         _validate_sensory_interface(
             self.substrate, self.sensory_indices, self.system_indices
         )
@@ -148,14 +127,6 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
     @property
     def unit_labels(self):
         return self.substrate.unit_labels
-
-    @staticmethod
-    def _validate_tau(tau: Any, tau_clamp: Any) -> tuple[int, int]:
-        tau_i = as_integer("tau", tau, minimum=1)
-        clamp_i = as_integer("tau_clamp", tau_clamp, minimum=0)
-        if clamp_i > tau_i:
-            raise ValueError(f"require 0 <= tau_clamp <= tau; got {clamp_i}, {tau_i}")
-        return tau_i, clamp_i
 
     def triggered_tpm(self, *, tau: int, tau_clamp: int) -> TriggeredTPM:
         """The fixed-lag response distribution Pr(Sₜ | ∂S_{t−τ} = x).
@@ -181,13 +152,12 @@ class PerceptualSystem(Displayable, ToPandasMixin, Serializable):
         receives independent noise in place of its sensory input during the
         unclamped steps; see :func:`build_triggered_tpm`.
         """
-        tau_i, clamp_i = self._validate_tau(tau, tau_clamp)
         return build_triggered_tpm(
             self.substrate,
             sensory_indices=self.sensory_indices,
             system_indices=self.system_indices,
-            tau=tau_i,
-            tau_clamp=clamp_i,
+            tau=tau,
+            tau_clamp=tau_clamp,
         )
 
     def triggered_states(self, *, tau: int, tau_clamp: int) -> dict:

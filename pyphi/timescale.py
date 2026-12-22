@@ -13,6 +13,7 @@ from scipy.sparse import csc_matrix
 from . import convert
 from . import exceptions
 from .core.tpm.factored import FactoredTPM
+from .core.tpm.factored import checked_on_probabilities
 from .core.tpm.factored import probability_tolerance
 
 
@@ -87,6 +88,11 @@ def run_tpm(tpm, time_scale):
     steps = _validate_time_scale(time_scale)
     if isinstance(tpm, FactoredTPM) and any(size != 2 for size in tpm.alphabet_sizes):
         raise ValueError("run_tpm requires a binary state-by-unit TPM")
+    tol = probability_tolerance()
+    if isinstance(tpm, FactoredTPM) and not steps:
+        return np.moveaxis(
+            np.indices(tpm.alphabet_sizes, dtype=np.float64), 0, -1
+        ).copy()
     tpm = np.asarray(tpm)
     if tpm.ndim < 2:
         raise ValueError("run_tpm requires a binary state-by-unit TPM")
@@ -98,25 +104,22 @@ def run_tpm(tpm, time_scale):
     if steps == 0:
         return np.moveaxis(np.indices((2,) * n, dtype=np.float64), 0, -1).copy()
     sbs_tpm = convert.state_by_unit2state_by_state(tpm)
-    if sparse(sbs_tpm):
-        iterated = sparse_time(sbs_tpm, steps)
-    else:
-        iterated = dense_time(sbs_tpm, steps)
-    sbn_tpm = convert.state_by_state2state_by_unit(iterated)
-    # Converting back to state-by-unit form assumes conditional independence;
-    # verify the round trip at the configured probability tolerance so
-    # conditional dependence introduced by iteration is never silently dropped.
-    tol = probability_tolerance()
-    if not np.allclose(
-        convert.state_by_unit2state_by_state(sbn_tpm), iterated, atol=tol, rtol=0
+    power = sparse_time if sparse(sbs_tpm) else dense_time
+    iterated = power(sbs_tpm, steps)
+    if np.any(iterated == 0) and not np.array_equal(
+        iterated > 0, power(sbs_tpm > 0, steps)
     ):
+        raise FloatingPointError("Markov power lost positive transition probabilities")
+    try:
+        factors = convert._binary_marginals(iterated, tolerance=tol)
+    except exceptions.ConditionallyDependentError as exc:
         raise exceptions.ConditionallyDependentError(
             f"the TPM iterated by {steps} steps is not conditionally "
             "independent, so it cannot be expressed in state-by-unit form. "
             "Use the state-by-state form instead: "
             "dense_time(convert.state_by_unit2state_by_state(tpm), time_scale)."
-        )
-    return sbn_tpm
+        ) from exc
+    return checked_on_probabilities(factors)
 
 
 def run_cm(cm, time_scale):

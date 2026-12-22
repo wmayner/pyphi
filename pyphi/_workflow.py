@@ -147,47 +147,6 @@ def run_batch[T, R](
         return [worker(item) for item in iterator]
 
 
-def as_integer(name: str, value: Any, *, minimum: int | None = None) -> int:
-    """Coerce ``value`` to a Python ``int`` via ``__index__``, rejecting bools.
-
-    Parameters
-    ----------
-    name : str
-        Argument name for error messages.
-    value : Any
-        Integer-like value (Python ``int`` or NumPy integer).
-    minimum : int or None, optional
-        Inclusive lower bound to enforce when provided.
-
-    Returns
-    -------
-    int
-        Coerced Python integer.
-
-    Raises
-    ------
-    TypeError
-        If ``value`` is a bool or does not implement ``__index__``.
-    ValueError
-        If ``minimum`` is given and ``value < minimum``.
-    """
-    if isinstance(value, (bool, np.bool_)):
-        raise TypeError(
-            f"{name} must be an integer (got {type(value).__name__}: {value!r})"
-        )
-    try:
-        number = operator.index(value)
-    except TypeError:
-        raise TypeError(
-            f"{name} must be an integer (got {type(value).__name__}: {value!r})"
-        ) from None
-    if minimum is not None and number < minimum:
-        if minimum == 0:
-            raise ValueError(f"{name} must be at least 0 (non-negative), got {number}")
-        raise ValueError(f"{name} must be at least {minimum}, got {number}")
-    return number
-
-
 def materialize_state(state: Any) -> tuple[Any, ...]:
     """Materialize a state iterable once while preserving ``_StateIndices``."""
     if isinstance(state, tuple):

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import operator
 from collections.abc import Callable
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -10,12 +11,54 @@ from typing import TYPE_CHECKING
 from typing import Any
 from typing import cast
 
+import numpy as np
+
 if TYPE_CHECKING:
     from pyphi.substrate import Substrate
 
 type _Indices = tuple[int, ...]
 type _Coerce = Callable[[Any], _Indices]
 type Seen = dict[int, tuple[Iterator[Any], tuple[Any, ...]]]
+
+
+def as_integer(name: str, value: Any, *, minimum: int | None = None) -> int:
+    """Coerce ``value`` to a Python ``int`` via ``__index__``, rejecting bools.
+
+    Parameters
+    ----------
+    name : str
+        Argument name for error messages.
+    value : Any
+        Integer-like value (Python ``int`` or NumPy integer).
+    minimum : int or None, optional
+        Inclusive lower bound to enforce when provided.
+
+    Returns
+    -------
+    int
+        Coerced Python integer.
+
+    Raises
+    ------
+    TypeError
+        If ``value`` is a bool or does not implement ``__index__``.
+    ValueError
+        If ``minimum`` is given and ``value < minimum``.
+    """
+    if isinstance(value, (bool, np.bool_)):
+        kind = type(cast(object, value)).__name__
+        raise TypeError(f"{name} must be an integer (got {kind}: {value!r})")
+    try:
+        number = operator.index(value)
+    except TypeError:
+        raise TypeError(
+            f"{name} must be an integer (got {type(value).__name__}: {value!r})"
+        ) from None
+    if minimum is not None and number < minimum:
+        if minimum == 0:
+            raise ValueError(f"{name} must be at least 0 (non-negative), got {number}")
+        raise ValueError(f"{name} must be at least {minimum}, got {number}")
+    return number
 
 
 def coerce_units(substrate: Substrate, nodes: Any) -> _Indices:

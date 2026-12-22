@@ -41,6 +41,7 @@ from .condensation import _sia_unit_indices  # noqa: F401
 from .core.tpm import _display
 from .core.tpm.factored import FactoredTPM
 from .core.tpm.factored import StateSpace
+from .core.tpm.factored import _repair_roundoff
 from .core.tpm.factored import first_improbable_entry
 from .core.tpm.factored import format_nonunit_sum
 from .core.tpm.factored import probability_tolerance
@@ -239,7 +240,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
         elif marginals is not None:
             self._factored_tpm = FactoredTPM(factors=marginals, state_space=state_space)
         else:
-            arr = self._coerce_joint_array(tpm, state_space=state_space)
+            arr = self._coerce_joint_array(tpm, state_space=state_space, cm=cm)
             self._factored_tpm = FactoredTPM.from_joint(arr, state_space=state_space)
 
         self._cm, self._cm_hash = self._build_cm(cm)
@@ -264,12 +265,13 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     def _coerce_joint_array(
         tpm: NDArray[np.float64] | dict[str, Any] | Any,
         state_space: StateSpace = None,
+        cm: ArrayLike | None = None,
     ) -> NDArray[np.float64]:
         """Coerce supported ``tpm=`` argument forms to a joint ndarray.
 
         Accepts binary 2-D state-by-unit, 2-D state-by-state, and
         multidimensional state-by-unit arrays, normalizing them to
-        multidimensional state-by-unit form so callers don't have to
+        a multidimensional form so callers need not
         pre-reshape. Also accepts the explicit-alphabet shape
         ``(*alphabet_sizes, n_units, max_alphabet)`` produced by
         :meth:`joint_tpm`, which is forwarded as-is to ``FactoredTPM.from_joint``.
@@ -365,21 +367,22 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                     f"{format_nonunit_sum(float(sums[row]), tol)}, not 1; each row "
                     "is the distribution of next states given that input state"
                 )
-            sbn = convert.state_by_state2state_by_unit(arr)
-            check_independence = _config.infrastructure.validate_conditional_independence
-            if check_independence and not np.allclose(
-                arr - convert.state_by_unit2state_by_state(sbn), 0.0, atol=tol, rtol=0
-            ):
-                raise exceptions.ConditionallyDependentError(
-                    "the state-by-state TPM is not conditionally independent: "
-                    "the units' next states depend on one another given the "
-                    "input state, so the TPM is not the product of one "
-                    "distribution per unit. This indicates a common cause "
-                    "missing from the substrate; add it as a unit. See "
-                    "https://pyphi.readthedocs.io/en/latest/theory/"
-                    "conditional-independence.html"
-                )
-            return sbn.astype(np.float64)
+            check = _config.infrastructure.validate_conditional_independence
+            factors = convert._binary_marginals(
+                _repair_roundoff(arr), tolerance=tol if check else None
+            )
+            if cm is not None and np.shape(cm) == (n_units, n_units):
+                # A supplied topology declares exact constancies. Recover
+                # those blurred by summing rounded products, only within
+                # floating-point roundoff relative to *each* letter.
+                for source, target in np.argwhere(np.asarray(cm) == 0):
+                    table = factors[..., target, :]
+                    base = np.take(table, [0], axis=source)
+                    if np.allclose(
+                        table, base, atol=0, rtol=4 * n_units * np.finfo(float).eps
+                    ):
+                        table[...] = base
+            return factors
         try:
             return convert.to_multidimensional(arr)
         except ValueError as error:
@@ -884,6 +887,16 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     def __ne__(self, other: object) -> bool:
         return not self.__eq__(other)
+
+    def __getstate__(self) -> dict[str, Any]:
+        """Exclude the process-local hash from worker payloads."""
+        return {**self.__dict__, "_hash": None}
+
+    def __setstate__(self, state: dict[str, Any]) -> None:
+        """Restore the immutable connectivity matrix after transport."""
+        self.__dict__.update(state)
+        self._hash = None
+        utils.np_immutable(self._cm)
 
     def __hash__(self) -> int:
         if self._hash is None:

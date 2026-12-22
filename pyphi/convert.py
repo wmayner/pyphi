@@ -267,6 +267,55 @@ def to_2dimensional(tpm):
     return tpm.reshape([S, N], order="F")
 
 
+def _binary_marginals(tpm, *, tolerance=None):
+    """Sum both letters directly and optionally check independence.
+
+    The support of a nonnegative row is contained in the Cartesian product
+    of its projections. Equal cardinalities therefore establish equality
+    of support, even where multiplying positive entries would underflow.
+    """
+    from .exceptions import ConditionallyDependentError
+
+    states = tpm.shape[0]
+    n = states.bit_length() - 1
+    columns = np.arange(states)
+    factors = np.empty((states, n, 2))
+    for unit in range(n):
+        on = (columns & (1 << unit)) != 0
+        for value, mask in enumerate((~on, on)):
+            factors[:, unit, value] = np.ascontiguousarray(tpm[:, mask]).sum(axis=1)
+    if tolerance is not None:
+        support = np.count_nonzero(factors, axis=2).prod(axis=1)
+        different = support != np.count_nonzero(tpm, axis=1)
+        # Bound the temporary joint by processing whole rows in blocks.
+        batch = max(1, (1 << 18) // states)
+        with np.errstate(under="ignore"):
+            for start in range(0, states, batch):
+                rows = slice(start, start + batch)
+                joint = np.ones((len(factors[rows]), 1))
+                for letter in factors[rows].transpose(1, 0, 2):
+                    joint = (letter[:, :, None] * joint[:, None, :]).reshape(
+                        len(joint), -1
+                    )
+                different[rows] |= ~np.isclose(
+                    joint,
+                    tpm[rows],
+                    rtol=max(tolerance, n * np.finfo(float).eps),
+                    atol=0,
+                ).all(axis=1)
+        if different.any():
+            row = int(different.argmax())
+            raise ConditionallyDependentError(
+                f"the state-by-state TPM is not conditionally independent "
+                f"at row {row} (input state {le_index2state(row, n)}): "
+                "the product of the marginals changes the support or relative "
+                "probability of a next state. Keep the joint transition law "
+                "or model the common cause explicitly. See "
+                "https://pyphi.readthedocs.io/en/latest/theory/conditional-independence.html"
+            )
+    return factors.reshape((2,) * n + (n, 2), order="F")
+
+
 def state_by_state2state_by_unit(tpm):
     """Convert a state-by-state TPM to a state-by-unit TPM.
 
@@ -276,6 +325,10 @@ def state_by_state2state_by_unit(tpm):
         assuming that the state-by-state TPM is conditionally independent, as
         this function does. **If the given TPM is not conditionally
         independent, the conditional dependencies are silently lost.**
+        A small OFF tail that an ON-only array would distort raises a
+        ``ValueError``. Pass the original
+        square array directly to ``Substrate`` to check independence and
+        retain both letters.
 
     .. note::
         The rows and columns of the state-by-state TPM are assumed to follow
@@ -320,15 +373,9 @@ def state_by_state2state_by_unit(tpm):
     N = assume_integer(log2(S))
     if N == 0:
         return np.empty((0,), dtype=float)
-    # Column n has 1 in rows corresponding to next states where node n is ON
-    # under the little-endian convention.
-    node_on = (
-        (np.arange(S, dtype=np.intp)[:, None] >> np.arange(N, dtype=np.intp)) & 1
-    ).astype(float)
-    # Sum probabilities over next states where each node is ON via a single
-    # matrix multiply, then reshape into multidimensional little-endian form.
-    sbn_2d = tpm @ node_on
-    return sbn_2d.reshape((2,) * N + (N,), order="F")
+    from .core.tpm.factored import checked_on_probabilities
+
+    return checked_on_probabilities(_binary_marginals(tpm))
 
 
 def state_by_unit2state_by_state(sbn):
@@ -427,6 +474,13 @@ def state_by_unit2state_by_state(sbn):
         p_on = sbn_2d[:, i : i + 1]
         sbs = np.concatenate((sbs * (1.0 - p_on), sbs * p_on), axis=1)
 
+    # Nondeterministic binary factors double the number of reachable
+    # states. Detect underflow even when the rounded row still sums to 1.
+    expected = 1 << np.count_nonzero((sbn_2d > 0) & (sbn_2d < 1), axis=1)
+    if not np.array_equal(np.count_nonzero(sbs, axis=1), expected):
+        raise FloatingPointError(
+            "Joint conversion lost positive transition probabilities"
+        )
     return sbs
 
 

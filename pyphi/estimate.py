@@ -58,8 +58,8 @@ from numpy.typing import NDArray
 from . import convert
 from . import exceptions
 from . import numerics
+from ._units import as_integer
 from ._workflow import append_provenance_section
-from ._workflow import as_integer
 from ._workflow import materialize_state
 from ._workflow import materialize_subset
 from ._workflow import run_batch

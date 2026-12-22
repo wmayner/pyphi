@@ -1,0 +1,222 @@
+"""Small exact checks at model, composition and analysis boundaries."""
+
+import math
+import pickle
+
+import numpy as np
+import pytest
+
+import pyphi
+from pyphi import config
+from pyphi.exceptions import ConditionallyDependentError
+from pyphi.macro.system import MacroSystem
+from pyphi.macro.units import micro_unit
+from pyphi.matching.system import PerceptualSystem
+from pyphi.matching.triggered_tpm import build_triggered_tpm
+from pyphi.matching.triggering import triggering_coefficient
+from pyphi.timescale import run_tpm
+from test.conftest import IIT_4_CONFIG
+
+
+def factors(exponent):
+    t = 2.0**-exponent
+    return np.array([[3 * t, 1 - 3 * t], [t, 1 - t]]), np.array([[0.9, 0.1], [0.1, 0.9]])
+
+
+@pytest.mark.parametrize("exponent", [22, 26, 45])
+def test_joint_projection_cannot_create_an_impossible_state(exponent):
+    q = 2.0**-exponent
+    joint = np.array(
+        [
+            [1 - 2 * q, q, q, 0],
+            [1 - 1.5 * q, q, q / 2, 0],
+            [0.5, 0, 0.5, 0],
+            [0.25, 0.75, 0, 0],
+        ]
+    )
+    assert np.all(joint.sum(axis=1) == 1)
+    with (
+        config.override(validate_conditional_independence=True),
+        pytest.raises(ConditionallyDependentError),
+    ):
+        pyphi.Substrate(joint)
+
+    step = np.array([[2 * q, 0], [0, 2 * q], [0, 0], [0.5, 0]])
+    kernel = pyphi.convert.state_by_unit2state_by_state(step)
+    assert not (kernel @ kernel)[:, 3].any()
+    with pytest.raises(ConditionallyDependentError):
+        run_tpm(step, 2)
+
+
+@pytest.mark.parametrize("exponent", [45, 54, 60, 900])
+def test_square_and_explicit_tables_preserve_both_letters(exponent):
+    a, _ = factors(exponent)
+    if exponent >= 54:
+        with pytest.raises(ValueError, match="OFF"):
+            pyphi.convert.state_by_state2state_by_unit(a)
+    for sub in (pyphi.Substrate(a), pyphi.Substrate(marginals=[a])):
+        np.testing.assert_array_equal(sub.tpm.compact_factor(0), a)
+        np.testing.assert_allclose(
+            pyphi.System(sub, (0,)).cause_repertoire((0,), (0,)).ravel(), [0.75, 0.25]
+        )
+        if exponent >= 54:
+            with pytest.raises(ValueError, match="OFF"):
+                run_tpm(sub.tpm, 1)
+            with pytest.raises(ValueError, match="OFF"):
+                np.asarray(sub.tpm)
+            np.testing.assert_array_equal(run_tpm(sub.tpm, 0), [[0], [1]])
+
+
+def test_markov_product_reports_underflow():
+    tiny = 2.0**-600
+    with pytest.raises(FloatingPointError, match="positive"):
+        pyphi.convert.state_by_unit2state_by_state(np.full((4, 2), tiny))
+    with pytest.raises(FloatingPointError, match="positive"):
+        run_tpm(np.full((4, 2), tiny), 2)
+    with pytest.raises(FloatingPointError, match="positive"):
+        run_tpm(np.array([[0.0], [tiny]]), 2)
+
+
+@pytest.mark.parametrize("exponent", [45, 60])
+def test_weak_absolute_edge_survives_all_representations(exponent):
+    a, b = factors(exponent)
+    sub = pyphi.Substrate.from_factors([a, b], [(1,), (0,)])
+    cm = sub.tpm.infer_cm()
+    assert cm[1, 0]
+    cpd = sub.to_dbn_dict()["cpds"][sub.unit_labels[0]]
+    assert cpd["parents"] == [sub.unit_labels[1]]
+    np.testing.assert_array_equal(cpd["table"], a)
+    with IIT_4_CONFIG, config.override(precision=13, parallel=False):
+        systems = [
+            pyphi.System(sub, (0, 0)),
+            pyphi.System(pyphi.Substrate(sub.tpm, cm=cm), (0, 0)),
+            MacroSystem.from_micro(sub, [micro_unit(0), micro_unit(1)], (0, 0)),
+        ]
+        for system in systems:
+            np.testing.assert_allclose(
+                system.cause_repertoire((0,), (1,)).ravel(), [0.75, 0.25]
+            )
+            assert system.cause_mip((0,), (1,)).phi == pytest.approx(
+                0.75 * math.log2(1.5)
+            )
+            assert len(system.ces().distinctions) == 1
+    extra = pyphi.Substrate.from_factors([a, b, b], [(1,), (0,), (2,)])
+    with pytest.raises(ValueError, match="sensory interface"):
+        PerceptualSystem(extra, system_indices=(0,), sensory_indices=(2,))
+
+
+@pytest.mark.parametrize("exponent", [43, 45, 60, 900])
+def test_matching_uses_likelihood_ratio_at_rare_probabilities(exponent):
+    a, b = factors(exponent)
+    sub = pyphi.Substrate.from_factors([a, b], [(1,), (0,)])
+    ps = PerceptualSystem(sub, system_indices=(0,), sensory_indices=(1,))
+    with config.override(precision=13):
+        tpm = ps.triggered_tpm(tau=1, tau_clamp=1)
+        coeff = triggering_coefficient(tpm, (0,), (0,), (0,))
+        assert coeff.value == pytest.approx(math.log2(1.5) / (exponent - 1))
+        free = ps.triggered_tpm(tau=1, tau_clamp=0)
+        assert free.row((0,))[0] == 2.0 ** (1 - exponent)
+
+
+@pytest.mark.parametrize("bad", [True, np.bool_(False), 0.9, -1, 2])
+def test_invalid_position_is_not_an_index(bad):
+    _, b = factors(45)
+    with pytest.raises((ValueError, TypeError)):
+        pyphi.Substrate.from_factors([b], [(bad,)])
+    sub = pyphi.Substrate.from_factors([b, b], [(1,), (0,)])
+    tpm = build_triggered_tpm(
+        sub, system_indices=(0,), sensory_indices=(1,), tau=1, tau_clamp=1
+    )
+    if isinstance(bad, (bool, np.bool_)):
+        # Boolean state letters have the same meaning as throughout PyPhi.
+        np.testing.assert_array_equal(tpm.row((bad,)), tpm.row((int(bad),)))
+        assert tpm.row((bad,)).shape == (2,)
+        assert tpm.conditional_probability((0,), (bad,), (1,)) == b[1, int(bad)]
+        return
+    for stim in [(bad,), (), (0, 1)]:
+        with pytest.raises((ValueError, TypeError)):
+            tpm.row(stim)
+        with pytest.raises((ValueError, TypeError)):
+            tpm.argmax_states(stim)
+    with pytest.raises((ValueError, TypeError)):
+        tpm.conditional_probability((0,), (bad,), (1,))
+    with pytest.raises((ValueError, TypeError)):
+        build_triggered_tpm(
+            sub, system_indices=(bad,), sensory_indices=(1,), tau=1, tau_clamp=1
+        )
+
+
+def test_pickle_discards_process_hashes_and_preserves_read_only_cm():
+    sub = pyphi.examples.iit4_2023_fig1a_substrate()
+    system = pyphi.System(sub, (0, 1, 1))
+    macro = MacroSystem.from_micro(sub, [micro_unit(i) for i in range(3)], (0, 1, 1))
+    for obj in (macro, system, sub):
+        expected = hash(obj)
+        # Emulate a foreign process with a different hash seed.
+        object.__setattr__(obj, "_hash", expected ^ 1)
+        copy = pickle.loads(pickle.dumps(obj))
+        assert hash(copy) == expected
+        object.__setattr__(obj, "_hash", expected)
+        assert obj in {copy: 1}
+    assert not copy.cm.flags.writeable
+
+
+def test_row_propagation_matches_matrix_powers(monkeypatch):
+    from pyphi.matching import triggered_tpm as module
+
+    rng = np.random.default_rng(99)
+    # 128 system states, two stimuli. Exercise full, partial and zero clamps.
+    sub = pyphi.Substrate(rng.uniform(0.05, 0.95, size=(256, 8)))
+    axes = {"system_indices": tuple(range(7)), "sensory_indices": (7,)}
+
+    def unused(*args):
+        pytest.fail("small-lag row propagation should not power complete matrices")
+
+    monkeypatch.setattr(module, "_lagged", unused)
+    grids = module._factor_distributions_grid(sub.factored_tpm, (7,), tuple(range(7)))
+    free = module._joint_step_matrices([g.mean(axis=0) for g in grids])
+    for c in (0, 3, 8):
+        response = build_triggered_tpm(sub, tau=8, tau_clamp=c, **axes)
+        for x in range(2):
+            clamped = module._joint_step_matrices([g[x] for g in grids])
+            expected = (
+                np.linalg.matrix_power(clamped, c) @ np.linalg.matrix_power(free, 8 - c)
+            ).mean(axis=0)
+            np.testing.assert_allclose(
+                response.row((x,)).ravel(order="F"), expected, rtol=1e-13, atol=0
+            )
+            assert response.argmax_state((x,)) == np.unravel_index(
+                expected.argmax(), (2,) * 7, order="F"
+            )
+
+
+@pytest.mark.parametrize("states,lag,clamp", [(16, 4, 2), (128, 128, 64), (128, 8, 3)])
+def test_triggered_response_dispatch_and_batching(monkeypatch, states, lag, clamp):
+    from pyphi.matching import triggered_tpm as module
+
+    rng = np.random.default_rng(561)
+    grids = [
+        rng.dirichlet([1, 1], size=(4, states)) for _ in range(states.bit_length() - 1)
+    ]
+    free = module._joint_step_matrices([grid.mean(axis=0) for grid in grids])
+    transitions = module._joint_step_matrices(grids)
+    expected = (
+        np.linalg.matrix_power(transitions, clamp)
+        @ np.linalg.matrix_power(free, lag - clamp)
+    ).mean(axis=1)
+    sizes = []
+    power = module._lagged
+
+    def record(array, t):
+        sizes.append(array.shape)
+        return power(array, t)
+
+    monkeypatch.setattr(module, "_lagged", record)
+    rows = module._response_rows(grids, free, lag, clamp)
+    np.testing.assert_allclose(rows, expected, atol=0, rtol=1e-13)
+    if states == 16:
+        assert sizes == [(16, 16), (4, 16, 16)]
+    elif lag == 128:
+        assert sizes == [(128, 128), *[(1, 128, 128)] * 4]
+    else:
+        assert not sizes

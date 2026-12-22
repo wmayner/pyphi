@@ -44,10 +44,10 @@ import pandas as pd
 from numpy.typing import NDArray
 
 from pyphi._progress import tqdm
+from pyphi._units import as_integer
 from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
 from pyphi._workflow import WeightAxis
 from pyphi._workflow import append_provenance_section
-from pyphi._workflow import as_integer
 from pyphi._workflow import formalism_preset
 from pyphi._workflow import materialize_state
 from pyphi._workflow import materialize_subset
