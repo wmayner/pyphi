@@ -142,3 +142,30 @@ def test_lt_le_read_config_at_call_time():
 def test_lt_le_cast_numpy_scalars_to_bool():
     assert numerics.lt(np.float64(0.5), np.float64(0.6)) is True
     assert numerics.le(np.float64(0.6), np.float64(0.5)) is False
+
+
+def test_explicit_precision_on_all_tolerant_helpers():
+    with pyphi.config.override(precision=10):
+        assert not numerics.lt(0.5, 0.50001, precision=3)
+        assert numerics.lt(0.5, 0.50001)
+        arr = np.array([0.0, 1e-5, 0.5, 0.50001])
+        np.testing.assert_array_equal(
+            numerics.eq_mask(arr, 0.5, precision=3), [False, False, True, True]
+        )
+        np.testing.assert_array_equal(
+            numerics.positive_mask(arr, precision=3), [False, False, True, True]
+        )
+        assert numerics.round_to_precision(0.123456, precision=3) == pytest.approx(0.123)
+
+
+def test_positive_mask_edge_cases_match_is_positive():
+    values = np.array(
+        [0.0, -0.0, 1e-13, 1e-13 * (1 + 1e-6), -1e-12, 1.0, np.inf, -np.inf, np.nan]
+    )
+    for precision in (13, 6, 0):
+        expected = np.array(
+            [numerics.is_positive(float(v), precision=precision) for v in values]
+        )
+        np.testing.assert_array_equal(
+            numerics.positive_mask(values, precision=precision), expected
+        )

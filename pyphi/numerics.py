@@ -40,13 +40,14 @@ def eq(x: float, y: float, *, precision: int | None = None) -> bool:
     return math.isclose(x, y, rel_tol=epsilon, abs_tol=epsilon)
 
 
-def lt(x: float, y: float) -> bool:
-    """Return whether ``x`` is less than ``y`` beyond
-    ``config.numerics.precision``: strictly less and not within the
-    tolerance of equal. For the reversed comparisons use ``lt(y, x)`` /
-    ``le(y, x)``."""
+def lt(x: float, y: float, *, precision: int | None = None) -> bool:
+    """Return whether ``x`` is less than ``y`` beyond the given or configured
+    precision: strictly less and not within the tolerance of equal.
+
+    For the reversed comparisons use ``lt(y, x)`` / ``le(y, x)``.
+    """
     # Need ``bool`` to cast from numpy to native Boolean
-    return not eq(x, y) and bool(x < y)
+    return not eq(x, y, precision=precision) and bool(x < y)
 
 
 def le(x: float, y: float, *, precision: int | None = None) -> bool:
@@ -72,16 +73,18 @@ def is_nonpositive(x: float) -> bool:
     return bool(x <= 0)
 
 
-def eq_mask(array: np.ndarray, value: float) -> np.ndarray:
-    """Return a boolean mask of the elements equal to ``value`` up to
-    ``config.numerics.precision``.
+def eq_mask(
+    array: np.ndarray, value: float, *, precision: int | None = None
+) -> np.ndarray:
+    """Return a boolean mask of the elements equal to ``value`` at the given
+    or configured precision.
 
     Elementwise-equivalent to :func:`eq`. The comparison replicates
     ``math.isclose`` — a symmetric relative tolerance with an absolute
     floor, and non-finite values equal only to themselves — which differs
     from ``np.isclose``'s asymmetric additive form.
     """
-    epsilon = _epsilon()
+    epsilon = _epsilon(precision)
     a = np.asarray(array, dtype=float)
     if not math.isfinite(value):
         return a == value
@@ -96,19 +99,26 @@ def eq_mask(array: np.ndarray, value: float) -> np.ndarray:
     return np.isfinite(a) & (np.abs(a - value) <= tol)
 
 
-def positive_mask(array: np.ndarray) -> np.ndarray:
-    """Return a boolean mask of the elements positive up to
-    ``config.numerics.precision``.
+def positive_mask(array: np.ndarray, *, precision: int | None = None) -> np.ndarray:
+    """Return a boolean mask of the elements positive at the given or
+    configured precision.
 
     Equivalent to applying :func:`is_positive` elementwise. Values within
     the tolerance of zero (for example, the surprisal ``-log2(p)`` of a
     probability that is 1 up to floating-point noise) are masked out.
     """
-    epsilon = _epsilon()
+    epsilon = _epsilon(precision)
     a = np.asarray(array)
-    return (a > 0) & ~np.isclose(a, 0.0, rtol=epsilon, atol=epsilon)
+    if epsilon >= 1.0:
+        return np.isposinf(a)
+    # For any positive finite ``a`` with ``epsilon < 1``, ``max(epsilon * a,
+    # epsilon) < a`` iff ``a > epsilon``; ``NaN`` and ``-inf`` yield ``False``
+    # and ``+inf`` yields ``True``, matching ``is_positive`` elementwise.
+    return np.asarray(a > epsilon, dtype=bool)
 
 
-def round_to_precision(x: float) -> float:
-    """Return ``x`` rounded to ``config.numerics.precision`` decimal places."""
-    return round(x, int(config.numerics.precision))
+def round_to_precision(x: float, *, precision: int | None = None) -> float:
+    """Return ``x`` rounded to the given or configured decimal places."""
+    if precision is None:
+        precision = config.numerics.precision
+    return round(x, int(precision))

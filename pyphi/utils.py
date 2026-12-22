@@ -15,11 +15,13 @@ from typing import Any
 import numpy as np
 
 
-# TODO(states) refactor
 def substate(
     nodes: tuple[int, ...], state: tuple[int, ...], node_subset: tuple[int, ...]
 ) -> tuple[int, ...]:
     """Return the state restricted to ``node_subset`` using ``nodes`` indexing."""
+    if len(node_subset) > 4:
+        index_of = {node: i for i, node in enumerate(nodes)}
+        return tuple(state[index_of[n]] for n in node_subset)
     return tuple(state[nodes.index(n)] for n in node_subset)
 
 
@@ -83,9 +85,15 @@ def all_states(
     [()]
     """
     if isinstance(spec, int):
+        if spec < 0:
+            raise ValueError(f"number of nodes must be non-negative; got {spec}")
         alphabet_sizes: tuple[int, ...] = (2,) * spec
     else:
         alphabet_sizes = tuple(spec)
+        if any(k < 0 for k in alphabet_sizes):
+            raise ValueError(
+                f"alphabet sizes must be non-negative; got {alphabet_sizes}"
+            )
 
     ranges = [range(k) for k in alphabet_sizes]
     if big_endian:
@@ -133,13 +141,16 @@ class np_hashable:
 
     def __init__(self, array: np.ndarray) -> None:
         self._array = np_immutable(array.copy())
+        self._hash: int | None = None
 
     def __hash__(self) -> int:
-        array = self._array
-        if array.dtype.kind in "biuf":
-            # Adding 0.0 turns ``-0.0`` into ``0.0``.
-            array = np.add(array, 0.0, dtype=np.float64)
-        return np_hash(array)
+        if self._hash is None:
+            array = self._array
+            if array.dtype.kind in "biuf":
+                # Adding 0.0 turns ``-0.0`` into ``0.0``.
+                array = np.add(array, 0.0, dtype=np.float64)
+            self._hash = np_hash(array)
+        return self._hash
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, np_hashable):
@@ -264,11 +275,22 @@ def powerset(
     return chain.from_iterable(combinations(iterable, r) for r in seq_sizes)
 
 
-def load_data(directory: str, num: int) -> list[np.ndarray]:
+def load_data(
+    directory: str, num: int, *, allow_pickle: bool = False
+) -> list[np.ndarray]:
     """Load numpy data from the data directory.
 
     The files should be stored in ``../data/<directory>`` and named
     ``0.npy, 1.npy, ... <num - 1>.npy``.
+
+    Parameters
+    ----------
+    directory : str
+        Subdirectory under ``pyphi/data/``.
+    num : int
+        Number of files to load (``0.npy`` through ``<num - 1>.npy``).
+    allow_pickle : bool, optional
+        Whether to allow loading pickled object arrays (default ``False``).
 
     Returns
     -------
@@ -281,7 +303,7 @@ def load_data(directory: str, num: int) -> list[np.ndarray]:
     def get_path(i: int) -> Path:  # pylint: disable=missing-docstring
         return root / "data" / directory / f"{i}.npy"
 
-    return [np.load(get_path(i), allow_pickle=True) for i in range(num)]
+    return [np.load(get_path(i), allow_pickle=allow_pickle) for i in range(num)]
 
 
 def _try_len(iterable: object) -> int | None:

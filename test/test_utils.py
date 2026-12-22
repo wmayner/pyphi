@@ -127,3 +127,39 @@ def test_try_len_multiple_iterables(iterables):
         default=None,
     )
     assert utils.try_len(*iterables) == expected
+
+
+def test_np_hashable_caches_hash(monkeypatch):
+    calls = 0
+    real_np_hash = utils.np_hash
+
+    def counting_hash(a):
+        nonlocal calls
+        calls += 1
+        return real_np_hash(a)
+
+    monkeypatch.setattr(utils, "np_hash", counting_hash)
+    wrapped = utils.np_hashable(np.array([[1.0, -0.0], [0.5, 2.0]]))
+    first = hash(wrapped)
+    second = hash(wrapped)
+    third = hash(wrapped)
+    assert first == second == third
+    assert calls == 1
+
+
+def test_substate_small_and_large():
+    nodes = tuple(range(10))
+    state = tuple(i % 2 for i in range(10))
+    for subset in ((0, 3), (9, 7, 5, 3, 1, 0)):
+        assert utils.substate(nodes, state, subset) == tuple(
+            state[nodes.index(n)] for n in subset
+        )
+
+
+def test_all_states_rejects_negative_sizes():
+    import pytest
+
+    with pytest.raises(ValueError, match="non-negative"):
+        list(utils.all_states(-1))
+    with pytest.raises(ValueError, match="non-negative"):
+        list(utils.all_states((2, -1)))
