@@ -75,6 +75,12 @@ TOPICS: dict[str, tuple[str, str]] = {
         "Plotting the Φ-structure with plot_ces: the five views, the "
         "analytical max_relations rule, hand-built structures, and export.",
     ),
+    "workflows": (
+        "workflows.md",
+        "Script-level PyPhi 2.0 ecosystems: sparse/generated substrates, "
+        "explain/diff, symmetries, macro grains, matching, and research "
+        "workflow drivers (estimate, sweep, landscape, optimize, dynamics).",
+    ),
     "reproducible-work": (
         "reproducible-work.md",
         "Writing a PyPhi script whose results can be rerun and cited: "

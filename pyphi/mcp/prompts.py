@@ -1,3 +1,4 @@
+# pyright: strict
 """Reusable prompts for common IIT workflows.
 
 Prompts are user-invokable templates that a client surfaces (for example, in a
@@ -22,7 +23,7 @@ def register(mcp: Any) -> None:
     """
 
     @mcp.prompt()
-    def explain_result(result_ref: str) -> str:
+    def explain_result(result_ref: str) -> str:  # pyright: ignore[reportUnusedFunction]
         """Narrate an analysis result in plain language.
 
         Parameters
@@ -34,8 +35,9 @@ def register(mcp: Any) -> None:
             f"Explain the IIT analysis result {result_ref} in plain language "
             "for someone new to the theory.\n\n"
             "First read the 'interpreting-results' and 'gotchas' reference "
-            "topics with get_iit_reference. Then use inspect() on the result "
-            "to read its parts. In your explanation, cover:\n"
+            "topics with get_iit_reference. Then use explain() and inspect() "
+            "on the result to read its findings (winning partition, runner-up, "
+            "binding direction, ties) and its parts. In your explanation, cover:\n"
             "- What are φₛ and Φ here; remember that φₛ=0 means the system "
             "does not exist as one whole: either it is reducible, or it "
             "provides itself no repertoire of alternatives (ii(s) = 0; see "
@@ -47,7 +49,7 @@ def register(mcp: Any) -> None:
         )
 
     @mcp.prompt()
-    def migrate_code(code: str) -> str:
+    def migrate_code(code: str) -> str:  # pyright: ignore[reportUnusedFunction]
         """Rewrite pre-2.0 PyPhi code for PyPhi 2.0.
 
         Parameters
@@ -71,7 +73,9 @@ def register(mcp: Any) -> None:
         )
 
     @mcp.prompt()
-    def campaign_walkthrough(description: str = "") -> str:
+    def campaign_walkthrough(  # pyright: ignore[reportUnusedFunction]
+        description: str = "",
+    ) -> str:
         """Plan a cluster campaign for a large system, step by step.
 
         Parameters
@@ -123,9 +127,10 @@ def register(mcp: Any) -> None:
             "as ready.\n"
             "6. Hand-off. Give me the exact cluster steps: build the "
             "container image, copy the campaign directory to the access "
-            "point, condor_submit pyphi.sub; then campaign_status to "
-            "monitor (resubmission is just condor_submit again), and "
-            "collect_campaign when done. In the scope report, distinguish "
+            "point, condor_submit pyphi.sub; then campaign_status (plus "
+            "campaign_errors and campaign_metrics for diagnostics and "
+            "calibration) to monitor (resubmission is just condor_submit "
+            "again), and collect_campaign when done. In the scope report, distinguish "
             "sum_phi_r_observed from sum_phi_r_lower. Only claim the latter "
             "as a bound for the same specified state when it has a value. "
             "The upper bounds cover only the collected distinctions.\n\n"
@@ -134,7 +139,9 @@ def register(mcp: Any) -> None:
         )
 
     @mcp.prompt()
-    def build_system_walkthrough(description: str) -> str:
+    def build_system_walkthrough(  # pyright: ignore[reportUnusedFunction]
+        description: str,
+    ) -> str:
         """Turn a description of some units into a valid substrate.
 
         Parameters
@@ -149,11 +156,12 @@ def register(mcp: Any) -> None:
             f"{description}\n\n"
             "First read the 'building-systems' and 'gotchas' reference topics "
             "with get_iit_reference, paying attention to the little-endian "
-            "state ordering (the first node is the least-significant bit) and "
+            "state ordering (the first unit is the least-significant bit) and "
             "the requirement that the transition probability matrix be "
             "interventional and conditionally independent. Then construct the "
-            "state-by-unit transition probability matrix row by row, explain "
-            "each row, call build_substrate to create it, and confirm the "
-            "result with describe_substrate. Check with the user that the "
+            "state-by-unit transition probability matrix row by row (or use "
+            "build_sparse_substrate / generate_substrate for sparse or named "
+            "mechanisms), explain each row, create the substrate, and confirm "
+            "the result with describe_substrate. Check with the user that the "
             "substrate you built matches their intent."
         )

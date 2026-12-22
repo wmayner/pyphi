@@ -1,3 +1,4 @@
+# pyright: strict
 """IIT reference material, exposed as resources and a tool.
 
 The same Markdown documents are surfaced two ways so an agent can reach them
@@ -23,7 +24,7 @@ def register(mcp: Any) -> None:
         The server application to register on.
     """
 
-    def _make_reader(topic: str):
+    def _make_reader(topic: str) -> Any:
         def read() -> str:
             return content.load(topic)
 
@@ -38,7 +39,7 @@ def register(mcp: Any) -> None:
         )(_make_reader(topic))
 
     @mcp.tool()
-    def get_iit_reference(topic: str = "") -> str:
+    def get_iit_reference(topic: str = "") -> str:  # pyright: ignore[reportUnusedFunction]
         """Read the grounded IIT reference the server ships with.
 
         Read the relevant topic *before* building substrates or interpreting Φ,

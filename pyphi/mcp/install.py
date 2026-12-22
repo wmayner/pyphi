@@ -1,3 +1,4 @@
+# pyright: strict
 """Registration of the PyPhi MCP server with a client, and of the PyPhi facts
 an assistant needs before it acts.
 
@@ -24,6 +25,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any
+from typing import cast
 
 from pyphi.mcp import agents
 
@@ -59,7 +61,7 @@ system integrated information — whether the system exists as one whole.
 `.big_phi` is Φ, structure integrated information — the sum of φ over the
 Φ-structure's distinctions and relations.
 
-States are little-endian: the first node is the least-significant bit.
+States are little-endian: the first unit is the least-significant bit.
 
 Analyses are superexponential in substrate size. `pyphi.estimate_analysis`
 takes a few seconds to count the work, without computing any φ; call it before
@@ -223,7 +225,7 @@ def _read_config(path: Path) -> tuple[dict[str, Any], str]:
             f"{path} holds a JSON {_json_kind(config)} where the client's "
             "configuration is an object. Nothing was changed."
         )
-    return config, text
+    return cast(dict[str, Any], config), text
 
 
 def _json_kind(value: Any) -> str:
@@ -256,7 +258,7 @@ def _servers(config: dict[str, Any], path: Path) -> dict[str, Any]:
             "where an object mapping server names to launch commands is "
             "expected. Nothing was changed."
         )
-    return servers
+    return cast(dict[str, Any], servers)
 
 
 def _dump(config: dict[str, Any], original: str) -> str:
@@ -589,7 +591,7 @@ def install(
         _locate_block(_read(instructions), instructions)
     _servers(_read_config(path)[0], path)
 
-    actions = []
+    actions: list[str] = []
     changed = write_registration(path, entry, force=force)
     if changed:
         actions.append(f"registered the pyphi server in {path}")
@@ -649,7 +651,7 @@ def uninstall(
         _locate_block(_read(instructions), instructions)
     _servers(_read_config(path)[0], path)
 
-    actions = []
+    actions: list[str] = []
     if remove_registration(path):
         actions.append(f"removed the pyphi server from {path}")
     if not project:
@@ -837,7 +839,7 @@ def run(args: argparse.Namespace) -> int:
                     claude = args.directory / CLAUDE_FILE
                     if needs_claude_import(claude):
                         print(f"\n{claude}: the line `{CLAUDE_IMPORT}`, for Claude Code")
-                lines = []
+                lines: list[str] = []
                 if args.skills is not False:
                     lines += agents.describe(names=args.agent, paths=args.agent_path)
                 if args.iit_expert is not False:

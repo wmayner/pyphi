@@ -1,3 +1,4 @@
+# pyright: strict
 """Delivery of the PyPhi agent skills to the coding agents installed on a
 machine.
 
@@ -158,7 +159,7 @@ def chosen(
         If a name is not a key of :data:`AGENTS`.
     """
     root = Path.home() if home is None else Path(home)
-    targets = []
+    targets: list[Target] = []
     for name in names:
         try:
             probe, display = AGENTS[name]
@@ -228,7 +229,7 @@ def _version() -> str:
 
 def _remove_marked(path: Path, names: Iterable[str]) -> list[str]:
     """Delete each named skill under ``path`` that holds the sentinel file."""
-    removed = []
+    removed: list[str] = []
     for name in names:
         destination = path / name
         if (destination / SENTINEL).is_file():
@@ -413,7 +414,7 @@ def remove_step(
     *, names: list[str], paths: list[Path], home: Path | None = None
 ) -> list[str]:
     """Delete the installed skills and report what was removed."""
-    actions = []
+    actions: list[str] = []
     for target in resolve(names, paths, home=home):
         removed = remove(target)
         if removed:
@@ -492,7 +493,7 @@ def plugin_step(
             f"Install the IIT Expert plugin (skill + connector) for {displayed}?"
         ):
             return manual
-    actions = []
+    actions: list[str] = []
     for target in runnable:
         commands = PLUGIN_COMMANDS[target.name]
         print(f"installing the IIT Expert plugin in {target.display}...", flush=True)
@@ -513,7 +514,7 @@ def describe_plugin(
     *, names: list[str], paths: list[Path], home: Path | None = None
 ) -> list[str]:
     """Return what :func:`plugin_step` would run, running nothing."""
-    lines = []
+    lines: list[str] = []
     for target in _agents(names, paths, home):
         commands = PLUGIN_COMMANDS.get(target.name)
         how = _shown(commands) if commands is not None else CURSOR_STEPS

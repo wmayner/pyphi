@@ -1,3 +1,4 @@
+# pyright: strict
 """Bounded stores for the objects the server holds between tool calls.
 
 The server hands out short handles for the substrates it builds and the
@@ -98,7 +99,7 @@ class Entry:
     value: Any
     origin: str
     key: Hashable | None = None
-    info: dict[str, Any] = field(default_factory=dict)
+    info: dict[str, Any] = field(default_factory=lambda: {})
 
 
 class Registry:
@@ -226,7 +227,7 @@ class Registry:
             self._entries.move_to_end(handle)
         return handle
 
-    def entry(self, handle: str) -> Entry:
+    def entry(self, handle: Any) -> Entry:
         """Return the entry held under ``handle``, and count it as used.
 
         Raises
