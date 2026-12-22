@@ -253,3 +253,19 @@ def test_relation_orders_by_phi():
     # Equality and hashing remain set semantics.
     assert lo == relations.Relation(["a"])
     assert lo != hi
+
+
+def test_empty_relation_and_face_and_null_share_totals():
+    empty_face = relations.RelationFace((), phi=0.0)
+    assert empty_face.overlap == set()
+    assert empty_face.congruent_overlap == set()
+    assert not bool(empty_face)
+
+    empty_rel = relations.Relation(())
+    assert empty_rel.purview == frozenset()
+    assert empty_rel.phi == 0.0
+    assert not bool(empty_rel)
+
+    nr = relations.NullRelations()
+    assert nr._share_totals([(0,), (1,)]) == ({(0,): 0, (1,): 0}, 1)
+    assert nr._sum_shares([(0,), (1,)]) == 0.0

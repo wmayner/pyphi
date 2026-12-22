@@ -15,9 +15,12 @@ from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
 from functools import cached_property
+from numbers import Integral
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import NoReturn
+
+import numpy as np
 
 from . import combinatorics
 from . import conf
@@ -96,7 +99,7 @@ class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
     @cached_property
     def overlap(self):
         """The set of elements that are in the purview of every relatum."""
-        return set.intersection(*map(set, self.relata_purviews))
+        return set.intersection(*map(set, self.relata_purviews)) if len(self) else set()
 
     @cached_property
     def congruent_overlap(self):
@@ -107,7 +110,7 @@ class RelationFace(Displayable, ToPandasMixin, cmp.OrderableByPhi, frozenset):
         purviews such that each relatum specifies the same state for each
         element.
         """
-        return set.intersection(*self.relata_units)
+        return set.intersection(*self.relata_units) if len(self) else set()
 
     # Alias
     @property
@@ -289,6 +292,8 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
         that every relatum's cause or effect specifies in a common state. For
         a self-relation, the units its cause and effect specify in a common
         state."""
+        if len(self) == 0:
+            return frozenset()
         if self.is_self_relation:
             distinction = next(iter(self))
             return frozenset(
@@ -300,6 +305,8 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
 
     @cached_property
     def phi(self) -> float:  # pyright: ignore[reportIncompatibleVariableOverride]  # Overrides OrderableByPhi.phi with cached_property
+        if len(self) == 0:
+            return 0.0
         return float(
             len(self.purview) * min(self.distinction_phi_per_unique_purview_unit())
         )
@@ -709,9 +716,10 @@ class Relations(Displayable, ToPandasMixin, Serializable):
 
     def sum_phi_moment(self, k: int = 2) -> float:
         """Return Σφ_r^k over all relations, including self-relations."""
-        if k < 1:
+        if isinstance(k, bool) or not isinstance(k, Integral) or k < 1:
             raise ValueError(f"moment order must be a positive integer: {k}")
-        return math.fsum(float(relation.phi) ** k for relation in self)  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
+        power = int(k)
+        return math.fsum(float(relation.phi) ** power for relation in self)  # pyright: ignore[reportGeneralTypeIssues]  # iterable in subclasses
 
     def phi_mean_std(self) -> tuple[float, float]:
         """Return the population mean and standard deviation of φ_r.
@@ -867,16 +875,20 @@ class Relations(Displayable, ToPandasMixin, Serializable):
             purview = sorted(relation.purview)
             atoms.update(purview)
             weight = float(relation.phi) / len(purview)
-            for a in purview:
-                for b in purview:
+            for idx, a in enumerate(purview):
+                weights[a, a] += weight
+                for b in purview[idx + 1 :]:
                     weights[a, b] += weight
         ordered = sorted(atoms)
+        pos = {atom: i for i, atom in enumerate(ordered)}
+        arr = np.zeros((len(ordered), len(ordered)), dtype=np.float64)
+        for (a, b), weight in weights.items():
+            i, j = pos[a], pos[b]
+            arr[i, j] = weight
+            arr[j, i] = weight
         import pandas as pd
 
-        matrix = pd.DataFrame(0.0, index=pd.Index(ordered), columns=pd.Index(ordered))
-        for (a, b), weight in weights.items():
-            matrix.loc[a, b] = weight
-        return matrix
+        return pd.DataFrame(arr, index=pd.Index(ordered), columns=pd.Index(ordered))
 
     def strongest(
         self,
@@ -1048,6 +1060,9 @@ class NullRelations(Relations):
 
     def _num_relations(self):
         return 0
+
+    def _share_totals(self, keys):
+        return dict.fromkeys(keys, 0), 1
 
     def __len__(self):
         return 0
@@ -1225,6 +1240,124 @@ class RelationSample:
         return estimate + self.sum_phi_self_relations, stderr
 
 
+def _encode_distinction_bitmasks(
+    distinctions: list,
+) -> tuple[list[int], list[float]]:
+    """Encode each distinction's purview-union as an integer bitmask and density."""
+    atom_bits: dict[Any, int] = {}
+    masks: list[int] = []
+    densities: list[float] = []
+    for d in distinctions:
+        mask = 0
+        for atom in d.purview_union:
+            bit = atom_bits.get(atom)
+            if bit is None:
+                bit = 1 << len(atom_bits)
+                atom_bits[atom] = bit
+            mask |= bit
+        masks.append(mask)
+        densities.append(float(d.phi) / len(d.purview_union))
+    return masks, densities
+
+
+def _max_phi_from_bitmasks(
+    masks: list[int],
+    densities: list[float],
+    self_relations: Iterable[Relation],
+    *,
+    seed_prefix: int | None = None,
+) -> float:
+    """Return the maximum φ_r over self-relations and degree-2 pairs via bitmasks."""
+    # numerics: exact — seeds a running max; callers compare tolerantly.
+    best = max((float(relation.phi) for relation in self_relations), default=0.0)
+    n = len(masks)
+    i_limit = n if seed_prefix is None else seed_prefix
+    for i in range(i_limit):
+        mi = masks[i]
+        di = densities[i]
+        for j in range(i + 1, n):
+            overlap = mi & masks[j]
+            if overlap:
+                dj = densities[j]
+                phi = overlap.bit_count() * (di if di < dj else dj)
+                # numerics: exact — running max; callers compare tolerantly.
+                best = max(best, phi)
+    return best
+
+
+def _strongest_from_bitmasks(
+    ds: list,
+    masks: list[int],
+    densities: list[float],
+    self_relations: Iterable[Relation],
+    *,
+    seed_prefix: int | None = None,
+    k: int | None = None,
+    min_phi: float | None = None,
+    max_degree: int | None = None,
+) -> Iterator[Relation]:
+    """Yield relations in descending φ_r order using incremental bitmask overlaps.
+
+    When ``seed_prefix`` is set, ``ds[:seed_prefix]`` holds the seed
+    distinctions and the heap explores only combinations containing at least
+    one index ``< seed_prefix``, never touching non-incident relations.
+    """
+    if k is not None and k <= 0:
+        return
+    if max_degree is not None and max_degree < 1:
+        return
+
+    heap: list = []
+    counter = itertools.count()
+
+    def push(phi: float, payload: Any) -> None:
+        # numerics: exact — heap ordering is a total order over floats;
+        # the min_phi threshold at yield time is tolerant.
+        heapq.heappush(heap, (-phi, next(counter), payload))
+
+    for relation in self_relations:
+        push(float(relation.phi), relation)
+
+    n = len(ds)
+    if max_degree is None or max_degree >= 2:
+        i_limit = n if seed_prefix is None else seed_prefix
+        for i in range(i_limit):
+            mi = masks[i]
+            di = densities[i]
+            for j in range(i + 1, n):
+                overlap = mi & masks[j]
+                if overlap:
+                    dj = densities[j]
+                    min_d = di if di < dj else dj
+                    push(overlap.bit_count() * min_d, ((i, j), overlap, min_d))
+
+    yielded = 0
+    while heap:
+        negative_phi, _, payload = heapq.heappop(heap)
+        phi = -negative_phi
+        if min_phi is not None and not (phi > min_phi or numerics.eq(phi, min_phi)):
+            return
+        if isinstance(payload, Relation):
+            relation = payload
+        else:
+            indices, overlap, min_d = payload
+            relation = Relation(ds[i] for i in indices)
+            if max_degree is None or len(indices) < max_degree:
+                for nxt in range(indices[-1] + 1, n):
+                    new_overlap = overlap & masks[nxt]
+                    if new_overlap:
+                        d_nxt = densities[nxt]
+                        new_min = d_nxt if d_nxt < min_d else min_d
+                        push(
+                            new_overlap.bit_count() * new_min,
+                            ((*indices, nxt), new_overlap, new_min),
+                        )
+        yield relation
+        yielded += 1
+        if k is not None and yielded >= k:
+            return
+
+
 class AnalyticalRelations(Relations):
     """A closed-form summary of the relations among a set of distinctions.
 
@@ -1361,10 +1494,13 @@ class AnalyticalRelations(Relations):
         Parameters
         ----------
         n : int
-            The number of draws (with replacement).
+            The number of draws (with replacement). Must be a nonnegative integer.
         seed : int
             Seed for the isolated random generator. Required.
         """
+        if isinstance(n, bool) or not isinstance(n, Integral) or n < 0:
+            raise ValueError(f"n must be a nonnegative integer; got {n!r}")
+        draws = int(n)
         rng = random.Random(seed)
         index = self._atom_index
         atoms = sorted(index)
@@ -1373,7 +1509,7 @@ class AnalyticalRelations(Relations):
         normalization = cumulative[-1] if cumulative else 0
         sampled = []
         if normalization > 0:
-            for _ in range(n):
+            for _ in range(draws):
                 draw = rng.randrange(normalization)
                 atom = atoms[bisect.bisect_right(cumulative, draw)]
                 group = index[atom]
@@ -1410,20 +1546,58 @@ class AnalyticalRelations(Relations):
         return combinatorics.scaled_to_float(*self._sum_phi_moment_scaled(k))
 
     def _sum_phi_moment_scaled(self, k: int) -> tuple[float, int]:
-        if k < 1:
+        if isinstance(k, bool) or not isinstance(k, Integral) or k < 1:
             raise ValueError(f"moment order must be a positive integer: {k}")
+        power = int(k)
         index = self._atom_index
         atoms = sorted(index)
         total = combinatorics.ScaledSum()
-        for combo in itertools.product(atoms, repeat=k):
-            group = set(index[combo[0]])
-            for atom in combo[1:]:
-                group &= set(index[atom])
-            if len(group) >= 2:
+        if power == 1:
+            for group in index.values():
+                if len(group) >= 2:
+                    combinatorics.accumulate_minimum_among_subsets(
+                        total, *self._group_values(group, power=1)
+                    )
+        elif power == 2:
+            atom_sets = [set(index[a]) for a in atoms]
+            m = len(atoms)
+            for i in range(m):
+                gi = index[atoms[i]]
+                if len(gi) < 2:
+                    continue
                 combinatorics.accumulate_minimum_among_subsets(
-                    total, *self._group_values(list(group), power=k)
+                    total, *self._group_values(gi, power=2)
                 )
-        total.add([float(relation.phi) ** k for relation in self.self_relations])
+                si = atom_sets[i]
+                for j in range(i + 1, m):
+                    group = [d for d in index[atoms[j]] if d in si]
+                    if len(group) >= 2:
+                        combinatorics.accumulate_minimum_among_subsets(
+                            total, *self._group_values(group, power=2), multiplicity=2
+                        )
+        else:
+            atom_sets = [set(index[a]) for a in atoms]
+            fact_k = math.factorial(power)
+            for combo in itertools.combinations_with_replacement(
+                range(len(atoms)), power
+            ):
+                counts = Counter(combo)
+                distinct = tuple(counts)
+                group_set = set(atom_sets[distinct[0]])
+                for idx in distinct[1:]:
+                    group_set &= atom_sets[idx]
+                    if len(group_set) < 2:
+                        break
+                if len(group_set) >= 2:
+                    mult = fact_k // math.prod(
+                        math.factorial(c) for c in counts.values()
+                    )
+                    combinatorics.accumulate_minimum_among_subsets(
+                        total,
+                        *self._group_values(list(group_set), power=power),
+                        multiplicity=mult,
+                    )
+        total.add([float(relation.phi) ** power for relation in self.self_relations])
         return total.result()
 
     def _relation_counts_by_degree(self) -> dict[int, int]:
@@ -1591,19 +1765,8 @@ class AnalyticalRelations(Relations):
         least ``φ_r(S)``. The scan is ``O(D^2)``.
         """
         ds = list(self.distinctions)
-        unions = [frozenset(d.purview_union) for d in ds]
-        densities = [self._density(d) for d in ds]
-        # numerics: exact — seeds a running max; callers compare tolerantly.
-        best = max(
-            (float(relation.phi) for relation in self.self_relations),
-            default=0.0,
-        )
-        for i, j in itertools.combinations(range(len(ds)), 2):
-            overlap = unions[i] & unions[j]
-            if overlap:
-                # numerics: exact — running max; callers compare tolerantly.
-                best = max(best, len(overlap) * min(densities[i], densities[j]))
-        return best
+        masks, densities = _encode_distinction_bitmasks(ds)
+        return _max_phi_from_bitmasks(masks, densities, self.self_relations)
 
     def strongest(
         self,
@@ -1638,55 +1801,17 @@ class AnalyticalRelations(Relations):
             Do not yield or expand relations with more than this many
             relata.
         """
-        if k is not None and k <= 0:
-            return
         ds = list(self.distinctions)
-        unions = [frozenset(d.purview_union) for d in ds]
-        densities = [self._density(d) for d in ds]
-
-        def phi_of(indices):
-            overlap = frozenset.intersection(*(unions[i] for i in indices))
-            if not overlap:
-                return None
-            return len(overlap) * min(densities[i] for i in indices)
-
-        heap: list = []
-        counter = itertools.count()
-
-        def push(phi, payload):
-            # numerics: exact — heap ordering is a total order over floats;
-            # the min_phi threshold at yield time is tolerant.
-            heapq.heappush(heap, (-phi, next(counter), payload))
-
-        if max_degree is None or max_degree >= 1:
-            for relation in self.self_relations:
-                push(float(relation.phi), relation)
-        if max_degree is None or max_degree >= 2:
-            for i, j in itertools.combinations(range(len(ds)), 2):
-                phi = phi_of((i, j))
-                if phi is not None:
-                    push(phi, (i, j))
-
-        yielded = 0
-        while heap:
-            negative_phi, _, payload = heapq.heappop(heap)
-            phi = -negative_phi
-            if min_phi is not None and not (phi > min_phi or numerics.eq(phi, min_phi)):
-                return
-            if isinstance(payload, Relation):
-                relation = payload
-            else:
-                relation = Relation(ds[i] for i in payload)
-                if max_degree is None or len(payload) < max_degree:
-                    for nxt in range(payload[-1] + 1, len(ds)):
-                        extended = (*payload, nxt)
-                        extended_phi = phi_of(extended)
-                        if extended_phi is not None:
-                            push(extended_phi, extended)
-            yield relation
-            yielded += 1
-            if k is not None and yielded >= k:
-                return
+        masks, densities = _encode_distinction_bitmasks(ds)
+        yield from _strongest_from_bitmasks(
+            ds,
+            masks,
+            densities,
+            self.self_relations,
+            k=k,
+            min_phi=min_phi,
+            max_degree=max_degree,
+        )
 
     def materialize(
         self, max_degree: int | None = None, min_phi: float | None = None
@@ -1709,25 +1834,35 @@ class AnalyticalRelations(Relations):
         """Return the atom-pair binding matrix, in closed form.
 
         Each entry is one sum-of-minimum over the distinctions shared by the
-        atom pair — ``O(A²)`` sorted dot products for ``A`` atoms, never
-        touching a relation.
+        atom pair — ``O(A²)`` sorted dot products over the upper triangle for
+        ``A`` atoms, mirrored by symmetry, never touching a relation.
         """
         index = self._atom_index
         atoms = sorted(a for a in index if len(index[a]) >= 2)
-        import pandas as pd
-
-        matrix = pd.DataFrame(0.0, index=pd.Index(atoms), columns=pd.Index(atoms))
-        for a in atoms:
-            members = set(index[a])
-            for b in atoms:
-                group = [d for d in index[b] if d in members]
+        m = len(atoms)
+        arr = np.zeros((m, m), dtype=np.float64)
+        atom_sets = [set(index[a]) for a in atoms]
+        for i in range(m):
+            gi = index[atoms[i]]
+            total = combinatorics.ScaledSum()
+            combinatorics.accumulate_minimum_among_subsets(
+                total, *self._group_values(gi)
+            )
+            arr[i, i] = combinatorics.scaled_to_float(*total.result())
+            si = atom_sets[i]
+            for j in range(i + 1, m):
+                group = [d for d in index[atoms[j]] if d in si]
                 if len(group) >= 2:
                     total = combinatorics.ScaledSum()
                     combinatorics.accumulate_minimum_among_subsets(
                         total, *self._group_values(group)
                     )
-                    matrix.loc[a, b] = combinatorics.scaled_to_float(*total.result())
-        return matrix
+                    val = combinatorics.scaled_to_float(*total.result())
+                    arr[i, j] = val
+                    arr[j, i] = val
+        import pandas as pd
+
+        return pd.DataFrame(arr, index=pd.Index(atoms), columns=pd.Index(atoms))
 
     def phi_histogram(self) -> dict[float, int]:
         """Return ``{φ_r: count}`` over all relations, in closed form.
@@ -2030,6 +2165,13 @@ class AnalyticalFoldRelations(AnalyticalRelations):
         """
         return super().binding_matrix()
 
+    def _seed_ordered_distinctions(self) -> tuple[list, int]:
+        """Return ``(ordered_distinctions, num_seeds)`` with seeds placed first."""
+        seed_set = set(self._seeds)
+        seeds = [d for d in self.distinctions if d in seed_set]
+        non_seeds = [d for d in self.distinctions if d not in seed_set]
+        return [*seeds, *non_seeds], len(seeds)
+
     def max_phi(self) -> float:
         """Return the maximum φ_r over the incident relations.
 
@@ -2041,27 +2183,11 @@ class AnalyticalFoldRelations(AnalyticalRelations):
         incident pair with overlap containing ``O(S)`` and the same minimum
         density.
         """
-        seed_set = set(self._seeds)
-        ds = list(self.distinctions)
-        unions = [frozenset(d.purview_union) for d in ds]
-        densities = [self._density(d) for d in ds]
-        # numerics: exact — seeds a running max; callers compare tolerantly.
-        best = max(
-            (
-                float(relation.phi)
-                for relation in self.self_relations
-                if not seed_set.isdisjoint(relation)
-            ),
-            default=0.0,
+        ds, n_seeds = self._seed_ordered_distinctions()
+        masks, densities = _encode_distinction_bitmasks(ds)
+        return _max_phi_from_bitmasks(
+            masks, densities, self.self_relations, seed_prefix=n_seeds
         )
-        for i, j in itertools.combinations(range(len(ds)), 2):
-            if ds[i] not in seed_set and ds[j] not in seed_set:
-                continue
-            overlap = unions[i] & unions[j]
-            if overlap:
-                # numerics: exact — running max; callers compare tolerantly.
-                best = max(best, len(overlap) * min(densities[i], densities[j]))
-        return best
 
     def strongest(
         self,
@@ -2071,35 +2197,43 @@ class AnalyticalFoldRelations(AnalyticalRelations):
     ) -> Iterator[Relation]:
         """Yield the incident relations in descending φ_r order.
 
-        Filters the parent's descending stream by seed incidence, so the
-        order is exact; non-incident relations are popped and discarded, so
-        the cost tracks the parent stream's, not the incident count.
+        Orders seed distinctions first so the best-first heap explores only
+        incident pairs and their extensions, never popping or discarding
+        non-incident parent relations.
         """
-        if k is not None and k <= 0:
-            return
-        seed_set = set(self._seeds)
-        yielded = 0
-        for relation in self._full.strongest(
-            k=None, min_phi=min_phi, max_degree=max_degree
-        ):
-            if seed_set.isdisjoint(relation):
-                continue
-            yield relation
-            yielded += 1
-            if k is not None and yielded >= k:
-                return
+        ds, n_seeds = self._seed_ordered_distinctions()
+        masks, densities = _encode_distinction_bitmasks(ds)
+        yield from _strongest_from_bitmasks(
+            ds,
+            masks,
+            densities,
+            self.self_relations,
+            seed_prefix=n_seeds,
+            k=k,
+            min_phi=min_phi,
+            max_degree=max_degree,
+        )
 
     def materialize(
         self, max_degree: int | None = None, min_phi: float | None = None
     ) -> ConcreteRelations:
         """Return the incident relations as an explicit
-        :class:`ConcreteRelations`."""
-        seed_set = set(self._seeds)
-        return ConcreteRelations(
-            relation
-            for relation in self._full.materialize(max_degree, min_phi)
-            if not seed_set.isdisjoint(relation)
-        )
+        :class:`ConcreteRelations`, enumerating only incident combinations."""
+        if max_degree is not None and max_degree < 1:
+            return ConcreteRelations()
+        ds, n_seeds = self._seed_ordered_distinctions()
+        incident: list[Relation] = [
+            rel for rel in self.self_relations if _passes(rel, max_degree, min_phi)
+        ]
+        if n_seeds > 0 and (max_degree is None or max_degree >= 2):
+            unions = [frozenset(d.purview_union) for d in ds]
+            for combo in combinatorics.combinations_with_nonempty_intersection(
+                unions, min_size=2, max_size=max_degree, required_prefix=n_seeds
+            ):
+                rel = Relation(ds[i] for i in combo)
+                if _passes(rel, max_degree, min_phi):
+                    incident.append(rel)
+        return ConcreteRelations(incident)
 
     def sample(self, n: int, *, seed: int) -> RelationSample:
         """Not supported on folds: sample the parent structure and restrict

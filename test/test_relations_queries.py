@@ -756,3 +756,57 @@ def test_analytical_relations_equal_concrete_ones_and_satisfy_eq59(
         assert analysis.big_phi == approx(
             ces.sum_phi_distinctions + ces.relations.sum_phi()
         )
+
+
+def test_sum_phi_moment_and_sample_input_validation(structures):
+    _, _, concrete, analytical = structures
+    for bad_k in (0, -1, True, 1.5):
+        with pytest.raises(ValueError, match="positive integer"):
+            concrete.sum_phi_moment(bad_k)
+        with pytest.raises(ValueError, match="positive integer"):
+            analytical.sum_phi_moment(bad_k)
+    for bad_n in (-1, True, 2.5):
+        with pytest.raises(ValueError, match="nonnegative integer"):
+            analytical.sample(bad_n, seed=0)
+    empty_sample = analytical.sample(0, seed=0)
+    assert len(empty_sample) == 0
+
+
+def test_analytical_higher_moments_and_weak_fold_exact_parity():
+    """Verify multinomial moment folding (k=1..4) and direct incident-only
+    AnalyticalFoldRelations.strongest/materialize on a multi-density structure
+    whose weak seed sits below stronger non-seed relations."""
+    import random
+
+    from pyphi.models.distinctions import ResolvedDistinctions
+
+    rng = random.Random(314)
+    ds = []
+    for i in range(10):
+        c = {a for a in range(5) if rng.random() < 0.4} or {i % 5}
+        e = {a for a in range(5) if rng.random() < 0.4} or {(i + 1) % 5}
+        ds.append(_StubDistinction((i,), round(rng.uniform(0.05, 1.0), 3), c, e))
+    rd = ResolvedDistinctions(ds)
+    ar = relations.AnalyticalRelations(rd)
+    cr = ar.materialize()
+    for k in (1, 2, 3, 4):
+        assert ar.sum_phi_moment(k) == pytest.approx(cr.sum_phi_moment(k), rel=1e-11)
+
+    weak = [min(ds, key=lambda d: d.phi / len(d.purview_union))]
+    fold = relations.AnalyticalFoldRelations(rd, weak)
+    incident = relations.ConcreteRelations(r for r in cr if weak[0] in r)
+    assert fold.materialize() == incident
+    assert fold.materialize(max_degree=0) == relations.ConcreteRelations()
+    assert fold.materialize(max_degree=2) == relations.ConcreteRelations(
+        r for r in incident if len(r) <= 2
+    )
+    assert fold.max_phi() == pytest.approx(incident.max_phi())
+    stream = list(fold.strongest())
+    assert [float(r.phi) for r in stream] == pytest.approx(
+        sorted((float(r.phi) for r in incident), reverse=True)
+    )
+    assert set(stream) == set(incident)
+    top5 = list(fold.strongest(k=5))
+    assert [float(r.phi) for r in top5] == pytest.approx(
+        sorted((float(r.phi) for r in incident), reverse=True)[:5]
+    )
