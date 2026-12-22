@@ -232,21 +232,59 @@ def test_apply_boundary_conditions():
     assert np.array_equal(connectivity.apply_boundary_conditions_to_cm((1,), cm), answer)
 
 
-def _array_reducible(cm, source, target):
+def _bipartite_reducible_oracle(cm, source, target):
+    """Independent bipartite connected-components oracle via scipy."""
+    from scipy.sparse.csgraph import connected_components
+
     if not source or not target:
         return True
-    edges = cm[np.ix_(source, target)]
-    if not edges.sum(0).all() or not edges.sum(1).all():
+    edges = np.asarray(cm)[np.ix_(source, target)] != 0
+    nrows, ncols = edges.shape
+    if not edges.any(axis=0).all() or not edges.any(axis=1).all():
         return True
-    return len(source) > 1 and len(target) > 1 and connectivity.block_cm(edges)
+    adj = np.zeros((nrows + ncols, nrows + ncols), dtype=int)
+    adj[:nrows, nrows:] = edges
+    adj[nrows:, :nrows] = edges.T
+    return int(connected_components(adj, directed=False)[0]) > 1
+
+
+def test_block_cm_edge_cases_match_block_reducible():
+    cases = [
+        (np.array([[1]]), False),
+        (np.array([[0]]), True),
+        (np.array([[1, 1]]), False),
+        (np.array([[1, 0]]), True),
+        (np.array([[1], [1]]), False),
+        (np.array([[1], [0]]), True),
+        (np.array([[1, 0], [1, 0]]), True),
+        (np.array([[1, 0], [0, 1]]), True),
+        (np.zeros((0, 2), dtype=int), True),
+    ]
+    for mat, expected in cases:
+        assert connectivity.block_cm(mat) is expected
+        nrows, ncols = mat.shape
+        assert (
+            connectivity.block_reducible(mat, tuple(range(nrows)), tuple(range(ncols)))
+            is expected
+        )
+
+
+def test_row_masks_cache_is_registered():
+    import pyphi
+
+    connectivity.block_reducible(np.eye(3, dtype=int), (0, 1), (0, 1))
+    assert "connectivity.row_masks" in pyphi.cache.info()
+    pyphi.cache.clear_all()
+    assert pyphi.cache.info()["connectivity.row_masks"].currsize == 0
 
 
 def test_exhaustive_bipartite_graphs_through_five_by_five():
     from itertools import combinations_with_replacement
     from itertools import permutations
 
-    # The induced submatrix is the entire input to the old predicate.
-    # Independent row and column permutations simply relabel its vertices.
+    # Independent row and column permutations simply relabel the bipartite
+    # vertices. Test both block_reducible and block_cm against the independent
+    # connected-components oracle across every non-isomorphic matrix up to 5x5.
     for ncols in range(1, 6):
         bits = np.arange(ncols)
         masks = range(1 << ncols)
@@ -268,9 +306,9 @@ def test_exhaustive_bipartite_graphs_through_five_by_five():
                 )
                 cm = (np.array(rows)[:, None] >> bits) & 1
                 source, target = tuple(range(nrows)), tuple(range(ncols))
-                assert connectivity.block_reducible(
-                    cm, source, target
-                ) == _array_reducible(cm, source, target)
+                expected = _bipartite_reducible_oracle(cm, source, target)
+                assert connectivity.block_reducible(cm, source, target) is expected
+                assert connectivity.block_cm(cm) is expected
 
 
 def test_random_submatrices_and_mutations():
@@ -283,7 +321,7 @@ def test_random_submatrices_and_mutations():
                 target = tuple(rng.permutation(n)[: rng.integers(n + 1)])
                 assert connectivity.block_reducible(
                     cm, source, target
-                ) == _array_reducible(cm, source, target)
+                ) == _bipartite_reducible_oracle(cm, source, target)
             cm[0, 0] = False
             assert connectivity.block_reducible(cm, (0,), (0,))
             cm[0, 0] = True

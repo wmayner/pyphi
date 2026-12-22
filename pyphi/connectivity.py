@@ -9,6 +9,9 @@ import numpy as np
 from numpy.typing import ArrayLike
 from numpy.typing import NDArray
 
+from pyphi.cache.policy import _FunctoolsCacheAdapter
+from pyphi.cache.registry import register as _register_cache
+
 
 def subadjacency(
     cm: ArrayLike, source: tuple[int, ...], target: tuple[int, ...] | None = None
@@ -49,7 +52,7 @@ def apply_boundary_conditions_to_cm(
     """Remove connections to or from external nodes."""
     cm_array = np.asarray(cm).copy()
     cm_array[external_indices, :] = 0  # Zero-out row
-    cm_array[:, external_indices] = 0  # Zero-out columnt
+    cm_array[:, external_indices] = 0  # Zero-out column
     return cm_array
 
 
@@ -138,43 +141,12 @@ def block_cm(cm: ArrayLike) -> bool:
     does not change the structure of the graph.
     """
     cm_array = np.asarray(cm)
-    if np.any(cm_array.sum(1) == 0):
+    if cm_array.size == 0:
         return True
-    if np.all(cm_array.sum(1) == 1):
-        return True
-
-    outputs = list(range(cm_array.shape[1]))
-
-    # CM helpers:
-    def outputs_of(nodes: list[int] | NDArray[np.intp]) -> NDArray[np.intp]:
-        """Return all nodes that `nodes` connect to (output to)."""
-        return np.where(cm_array[nodes, :].sum(0))[0]
-
-    def inputs_to(nodes: list[int] | NDArray[np.intp]) -> NDArray[np.intp]:
-        """Return all nodes which connect to (input to) `nodes`."""
-        return np.where(cm_array[:, nodes].sum(1))[0]
-
-    # Start: source node with most outputs
-    sources = [int(np.argmax(cm_array.sum(1)))]
-    sinks = outputs_of(sources)
-    sink_inputs = inputs_to(sinks)
-
-    while True:
-        if np.array_equal(sink_inputs, sources):
-            # sources exclusively connect to sinks.
-            # There are no other nodes which connect sink nodes,
-            # hence set(sources) + set(sinks) form a component
-            # which is not connected to the rest of the graph
-            return True
-
-        # Recompute sources, sinks, and sink_inputs
-        sources = sink_inputs
-        sinks = outputs_of(sources)
-        sink_inputs = inputs_to(sinks)
-
-        # Considering all output nodes?
-        if np.array_equal(sinks, outputs):
-            return False
+    if cm_array.ndim != 2:
+        raise ValueError(f"connectivity matrix must be 2-D; got shape {cm_array.shape}")
+    nrows, ncols = cm_array.shape
+    return block_reducible(cm_array, tuple(range(nrows)), tuple(range(ncols)))
 
 
 @lru_cache(maxsize=8)
@@ -187,6 +159,9 @@ def _row_masks(
     return [int.from_bytes(row, "little") for row in packed], [
         1 << j for j in range(shape[1])
     ]
+
+
+_register_cache(_FunctoolsCacheAdapter("connectivity.row_masks", _row_masks))
 
 
 def _cm_masks(cm: ArrayLike) -> tuple[list[int], list[int]]:
@@ -275,17 +250,17 @@ def _connected(cm: ArrayLike, nodes: tuple[int, ...] | None, connection: str) ->
     n = cm_arr.shape[0]
     if n <= 1:
         return True
-    nonzero = cm_arr != 0
-    fwd = [0] * n
-    rev = [0] * n
-    for i in range(n):
-        row = nonzero[i]
-        mask = 0
-        for j in range(n):
-            if row[j]:
-                mask |= 1 << j
-                rev[j] |= 1 << i
-        fwd[i] = mask
+    nonzero = np.ascontiguousarray(cm_arr != 0)
+    fwd = [
+        int.from_bytes(row, "little")
+        for row in np.packbits(nonzero, axis=1, bitorder="little")
+    ]
+    rev = [
+        int.from_bytes(row, "little")
+        for row in np.packbits(
+            np.ascontiguousarray(nonzero.T), axis=1, bitorder="little"
+        )
+    ]
     if connection == "weak":
         undir = [fwd[i] | rev[i] for i in range(n)]
         return _reaches_all(undir, n)

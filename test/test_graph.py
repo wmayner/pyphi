@@ -365,3 +365,51 @@ def test_substrate_to_dbn_methods_delegate():
     g_func = graph.substrate_to_dbn(sub)
     assert set(g_method.edges()) == set(g_func.edges())
     assert set(g_method.nodes()) == set(g_func.nodes())
+
+
+def test_topology_helpers_do_not_require_networkx(monkeypatch):
+    """Pure topology queries run on the edge matrix without touching networkx."""
+
+    class _BlockedNX:
+        def __getattr__(self, name):
+            raise AssertionError(f"networkx.{name} should not be called")
+
+    monkeypatch.setattr(graph, "nx", _BlockedNX())
+    sub = _asymmetric_dbn_substrate()
+    assert graph.is_strongly_connected(sub) is False
+    assert set(graph.strongly_connected_components(sub)) == {(0,), (1,), (2,)}
+    assert graph.is_dag(sub) is False  # A has a self-loop
+    assert graph.in_degree(sub) == {0: 1, 1: 2, 2: 0}
+    assert graph.out_degree(sub) == {0: 2, 1: 0, 2: 1}
+
+
+def test_from_networkx_constructs_substrate_once_and_accepts_factored_tpm(monkeypatch):
+    sub = pyphi.examples.grid3_substrate()
+    g = sub.to_networkx()
+
+    calls = 0
+    real_init = Substrate.__init__
+
+    def counted_init(self, *args, **kwargs):
+        nonlocal calls
+        calls += 1
+        return real_init(self, *args, **kwargs)
+
+    monkeypatch.setattr(Substrate, "__init__", counted_init)
+    rebuilt = Substrate.from_networkx(g, sub.joint_tpm())
+    assert calls == 1
+    assert rebuilt == sub
+
+    rebuilt_factored = Substrate.from_networkx(g, sub.factored_tpm)
+    assert calls == 2
+    assert rebuilt_factored == sub
+
+
+def test_to_graphml_accepts_pathlike(tmp_path):
+    import networkx as nx
+
+    sub = pyphi.examples.grid3_substrate()
+    path = tmp_path / "grid3_pathlike.graphml"
+    graph.to_graphml(sub, path)
+    reread = nx.read_graphml(path)
+    assert set(reread.nodes()) == set(sub.node_labels)

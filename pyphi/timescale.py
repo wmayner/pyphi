@@ -13,13 +13,27 @@ from scipy.sparse import csc_matrix
 from . import convert
 from . import exceptions
 from .core.tpm.factored import FactoredTPM
+from .core.tpm.factored import probability_tolerance
+
+
+def _validate_time_scale(time_scale: int) -> int:
+    """Validate that ``time_scale`` is a nonnegative integer (not bool)."""
+    if isinstance(time_scale, bool) or not isinstance(time_scale, Integral):
+        raise ValueError("time_scale must be a nonnegative integer")
+    steps = int(time_scale)
+    if steps < 0:
+        raise ValueError("time_scale must be a nonnegative integer")
+    return steps
 
 
 def sparse(matrix, threshold=0.1):
     """Return whether ``matrix`` is sparse enough to benefit from a
     scipy sparse matrix power: at most ``threshold`` of its entries are
     nonzero."""
-    return np.sum(matrix > 0) / matrix.size <= threshold
+    arr = np.asarray(matrix)
+    if arr.size == 0:
+        return True
+    return bool(np.sum(arr > 0) / arr.size <= threshold)
 
 
 def sparse_time(tpm, time_scale):
@@ -50,7 +64,8 @@ def run_tpm(tpm, time_scale):
     Raises
     ------
     ValueError
-        If the input does not have a binary state-by-node shape.
+        If ``time_scale`` is not a nonnegative integer or the input does not
+        have a binary state-by-node shape.
     pyphi.exceptions.ConditionallyDependentError
         If the iterated dynamics are not conditionally independent, so
         no state-by-node TPM can represent them. Iterating typically
@@ -69,6 +84,7 @@ def run_tpm(tpm, time_scale):
 
     See :mod:`pyphi.macro` for the coarse-grained TPMs of Marshall et al.
     """
+    steps = _validate_time_scale(time_scale)
     if isinstance(tpm, FactoredTPM) and any(size != 2 for size in tpm.alphabet_sizes):
         raise ValueError("run_tpm requires a binary state-by-node TPM")
     tpm = np.asarray(tpm)
@@ -77,18 +93,25 @@ def run_tpm(tpm, time_scale):
     n = tpm.shape[-1]
     if tpm.shape != (2**n, n) and tpm.shape != (2,) * n + (n,):
         raise ValueError("run_tpm requires a binary state-by-node TPM")
+    if steps == 1:
+        return np.array(convert.to_multidimensional(tpm), dtype=np.float64, copy=True)
+    if steps == 0:
+        return np.moveaxis(np.indices((2,) * n, dtype=np.float64), 0, -1).copy()
     sbs_tpm = convert.state_by_node2state_by_state(tpm)
     if sparse(sbs_tpm):
-        iterated = sparse_time(sbs_tpm, time_scale)
+        iterated = sparse_time(sbs_tpm, steps)
     else:
-        iterated = dense_time(sbs_tpm, time_scale)
+        iterated = dense_time(sbs_tpm, steps)
     sbn_tpm = convert.state_by_state2state_by_node(iterated)
     # Converting back to state-by-node form assumes conditional independence;
-    # verify the round trip so conditional dependence introduced by iteration
-    # is never silently discarded.
-    if not np.allclose(convert.state_by_node2state_by_state(sbn_tpm), iterated):
+    # verify the round trip at the configured probability tolerance so
+    # conditional dependence introduced by iteration is never silently dropped.
+    tol = probability_tolerance()
+    if not np.allclose(
+        convert.state_by_node2state_by_state(sbn_tpm), iterated, atol=tol, rtol=0
+    ):
         raise exceptions.ConditionallyDependentError(
-            f"the TPM iterated by {time_scale} steps is not conditionally "
+            f"the TPM iterated by {steps} steps is not conditionally "
             "independent, so it cannot be expressed in state-by-node form. "
             "Use the state-by-state form instead: "
             "dense_time(convert.state_by_node2state_by_state(tpm), time_scale)."
@@ -119,11 +142,7 @@ def run_cm(cm, time_scale):
     ValueError
         If ``time_scale`` is not a nonnegative integer or the matrix is not square.
     """
-    if isinstance(time_scale, bool) or not isinstance(time_scale, Integral):
-        raise ValueError("time_scale must be a nonnegative integer")
-    steps = int(time_scale)
-    if steps < 0:
-        raise ValueError("time_scale must be a nonnegative integer")
+    steps = _validate_time_scale(time_scale)
     cm = np.asarray(cm)
     if cm.ndim != 2 or cm.shape[0] != cm.shape[1]:
         raise ValueError("connectivity matrix must be square")

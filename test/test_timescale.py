@@ -136,3 +136,48 @@ def test_run_tpm_branches_agree():
         ]
     )
     assert np.allclose(sparse_time(sbs, 2), dense_time(sbs, 2))
+
+
+@pytest.mark.parametrize("steps", [-1, 1.5, 2.0, True, False, "2"])
+def test_run_tpm_rejects_invalid_steps(steps):
+    tpm = np.array([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]])
+    with pytest.raises(ValueError, match="nonnegative integer"):
+        run_tpm(tpm, steps)
+
+
+def test_run_tpm_zero_and_one_step_short_circuit(monkeypatch):
+    from pyphi import convert
+
+    def fail(*args, **kwargs):
+        raise AssertionError("state-by-state conversion should be skipped")
+
+    tpm = np.array([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]])
+    expected_zero = convert.state_by_state2state_by_node(np.eye(4))
+    expected_one = convert.to_multidimensional(tpm)
+
+    monkeypatch.setattr(convert, "state_by_node2state_by_state", fail)
+    np.testing.assert_array_equal(run_tpm(tpm, 0), expected_zero)
+    np.testing.assert_array_equal(run_tpm(tpm, 1), expected_one)
+
+
+def test_run_tpm_ci_check_follows_config_precision():
+    from pyphi.conf import config
+
+    # Mildly correlated 2-step dynamics: max deviation from product is ~2.5e-7,
+    # accepted at precision=5 (tol=1e-5) and rejected at precision=13 (tol=1e-13).
+    eps = 1e-3
+    tpm = np.array(
+        [
+            [[0.5 - eps, 0.5 - eps], [0.5 - eps, 0.5 - eps]],
+            [[0.5 + eps, 0.5 + eps], [0.5 + eps, 0.5 + eps]],
+        ]
+    )
+    with config.override(precision=5):
+        out = run_tpm(tpm, 2)
+        assert out.shape == (2, 2, 2)
+    with config.override(precision=13), pytest.raises(ConditionallyDependentError):
+        run_tpm(tpm, 2)
+
+
+def test_sparse_handles_empty_matrix():
+    assert sparse(np.zeros((0, 0))) is True

@@ -10,11 +10,13 @@ conditional probability distribution over its inferred parents).
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterator
 from typing import TYPE_CHECKING
 
 import numpy as np
 
+from pyphi import connectivity as _connectivity
 from pyphi.deferred.deferred_import import networkx as nx
 
 if TYPE_CHECKING:
@@ -86,14 +88,20 @@ def substrate_from_networkx(
     ignored: an edge of any weight, 0 included, is a connection, and parallel edges of a
     multigraph count as one.
     """
+    from pyphi.core.tpm.factored import FactoredTPM
     from pyphi.substrate import Substrate
 
     nodes = list(node_labels) if node_labels is not None else list(graph.nodes())
     n = len(nodes)
-    # Let the canonical constructor determine the TPM's true unit count (robust
-    # across the accepted tpm shapes — state-by-node, multidimensional, and the
-    # explicit-alphabet joint form, whose last axis is the alphabet, not nodes).
-    n_units = Substrate(tpm).size
+    # Build the FactoredTPM once to determine the TPM's true unit count
+    # across all accepted forms (state-by-node, multidimensional, explicit-
+    # alphabet joint, or FactoredTPM) without constructing a throwaway Substrate.
+    ftpm = (
+        tpm
+        if isinstance(tpm, FactoredTPM)
+        else FactoredTPM.from_joint(Substrate._coerce_joint_array(tpm))
+    )
+    n_units = ftpm.n_nodes
     if n != n_units:
         raise ValueError(
             f"graph has {n} node(s) but the TPM implies {n_units} unit(s); "
@@ -102,7 +110,7 @@ def substrate_from_networkx(
     # ``weight=None`` reads the adjacency: every edge contributes 1 whatever its
     # ``weight`` attribute (parallel edges of a multigraph add up, hence ``!= 0``).
     cm = (nx.to_numpy_array(graph, nodelist=nodes, weight=None) != 0).astype(int)
-    return Substrate(tpm, cm=cm, node_labels=[str(node) for node in nodes])
+    return Substrate(ftpm, cm=cm, node_labels=[str(node) for node in nodes])
 
 
 def system_to_networkx(
@@ -121,9 +129,13 @@ def system_to_networkx(
     return g
 
 
-def to_graphml(substrate: Substrate, path: str, connectivity: str = "inferred") -> None:
+def to_graphml(
+    substrate: Substrate,
+    path: str | os.PathLike[str],
+    connectivity: str = "inferred",
+) -> None:
     """Write the substrate graph to a GraphML file."""
-    nx.write_graphml(substrate_to_networkx(substrate, connectivity), path)
+    nx.write_graphml(substrate_to_networkx(substrate, connectivity), os.fspath(path))
 
 
 def to_adjacency(
@@ -138,32 +150,93 @@ def to_adjacency(
     )
 
 
+def _tarjan_scc(matrix: np.ndarray) -> list[tuple[int, ...]]:
+    """Iterative Tarjan strongly connected components over adjacency ``matrix``."""
+    n = int(matrix.shape[0])
+    adj = [tuple(int(j) for j in np.flatnonzero(matrix[i])) for i in range(n)]
+    index = [-1] * n
+    lowlink = [0] * n
+    on_stack = [False] * n
+    tarjan_stack: list[int] = []
+    components: list[tuple[int, ...]] = []
+    next_index = 0
+
+    for start in range(n):
+        if index[start] != -1:
+            continue
+        index[start] = lowlink[start] = next_index
+        next_index += 1
+        tarjan_stack.append(start)
+        on_stack[start] = True
+        call_stack: list[tuple[int, int]] = [(start, 0)]
+        while call_stack:
+            v, nbr_pos = call_stack[-1]
+            nbrs = adj[v]
+            if nbr_pos < len(nbrs):
+                call_stack[-1] = (v, nbr_pos + 1)
+                w = nbrs[nbr_pos]
+                if index[w] == -1:
+                    index[w] = lowlink[w] = next_index
+                    next_index += 1
+                    tarjan_stack.append(w)
+                    on_stack[w] = True
+                    call_stack.append((w, 0))
+                elif on_stack[w]:
+                    lowlink[v] = min(lowlink[v], index[w])
+            else:
+                call_stack.pop()
+                if call_stack:
+                    parent = call_stack[-1][0]
+                    lowlink[parent] = min(lowlink[parent], lowlink[v])
+                if lowlink[v] == index[v]:
+                    comp: list[int] = []
+                    while True:
+                        w = tarjan_stack.pop()
+                        on_stack[w] = False
+                        comp.append(w)
+                        if w == v:
+                            break
+                    components.append(tuple(sorted(comp)))
+    return components
+
+
 def is_strongly_connected(substrate: Substrate, connectivity: str = "inferred") -> bool:
     """Whether the substrate graph is strongly connected (a complex must be)."""
-    return nx.is_strongly_connected(_index_digraph(substrate, connectivity))
+    return _connectivity.is_strong(_edge_matrix(substrate, connectivity))
 
 
 def strongly_connected_components(
     substrate: Substrate, connectivity: str = "inferred"
 ) -> list[tuple[int, ...]]:
     """Strongly connected components as tuples of node indices."""
-    return [
-        tuple(sorted(component))
-        for component in nx.strongly_connected_components(
-            _index_digraph(substrate, connectivity)
-        )
-    ]
+    return _tarjan_scc(_edge_matrix(substrate, connectivity))
 
 
 def is_dag(substrate: Substrate, connectivity: str = "inferred") -> bool:
     """Whether the substrate graph is acyclic."""
-    return nx.is_directed_acyclic_graph(_index_digraph(substrate, connectivity))
+    matrix = _edge_matrix(substrate, connectivity)
+    n = int(matrix.shape[0])
+    adj = [tuple(int(j) for j in np.flatnonzero(matrix[i])) for i in range(n)]
+    in_deg = [int(d) for d in matrix.sum(axis=0)]
+    queue = [i for i in range(n) if in_deg[i] == 0]
+    visited = 0
+    while queue:
+        u = queue.pop()
+        visited += 1
+        for v in adj[u]:
+            in_deg[v] -= 1
+            if in_deg[v] == 0:
+                queue.append(v)
+    return visited == n
 
 
 def simple_cycles(
     substrate: Substrate, connectivity: str = "inferred"
 ) -> list[list[int]]:
-    """All simple cycles as lists of node indices."""
+    """All simple cycles as lists of node indices.
+
+    Requires the ``visualize`` extra (``networkx``).
+    """
     return [
         list(cycle)
         for cycle in nx.simple_cycles(_index_digraph(substrate, connectivity))
@@ -172,12 +245,14 @@ def simple_cycles(
 
 def in_degree(substrate: Substrate, connectivity: str = "inferred") -> dict[int, int]:
     """In-degree per node index."""
-    return dict(_index_digraph(substrate, connectivity).in_degree())
+    matrix = _edge_matrix(substrate, connectivity)
+    return {i: int(d) for i, d in enumerate(matrix.sum(axis=0))}
 
 
 def out_degree(substrate: Substrate, connectivity: str = "inferred") -> dict[int, int]:
     """Out-degree per node index."""
-    return dict(_index_digraph(substrate, connectivity).out_degree())
+    matrix = _edge_matrix(substrate, connectivity)
+    return {i: int(d) for i, d in enumerate(matrix.sum(axis=1))}
 
 
 def _dbn_factors(
