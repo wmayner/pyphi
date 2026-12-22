@@ -9,6 +9,7 @@ a worker exception must not leave orphaned work running in the executors.
 from __future__ import annotations
 
 import time
+from concurrent.futures import wait
 
 import pytest
 
@@ -92,9 +93,13 @@ def test_worker_exception_cancels_pending_process_chunks():
         progress=False,
         total=512,
     )
-    with pytest.raises(ValueError, match="boom"):
-        mr.run()
-    assert any(future.cancelled() for future in mr._futures)
+    try:
+        with pytest.raises(ValueError, match="boom"):
+            mr.run()
+        assert any(future.cancelled() for future in mr._futures)
+    finally:
+        # Prefetched work cannot be cancelled. Leave the reusable pool idle.
+        wait(mr._futures)
 
 
 def test_worker_exception_cancels_pending_thread_futures():
