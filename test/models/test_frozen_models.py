@@ -167,6 +167,63 @@ def test_joint_partition_lazy_views_still_compute():
     assert partition.mechanism is partition.mechanism
 
 
+def test_joint_partition_subclasses_do_not_duplicate_slots():
+    assert P.JointBipartition.__slots__ == ()
+    assert P.JointTripartition.__slots__ == ()
+    for slot in P.JointPartition.__slots__:
+        assert getattr(P.JointBipartition, slot) is getattr(P.JointPartition, slot)
+        assert getattr(P.JointTripartition, slot) is getattr(P.JointPartition, slot)
+    jb = P.JointBipartition(P.Part((0,), (1,)), P.Part((1,), (0,)))
+    jt = P.JointTripartition(P.Part((0,), (1,)), P.Part((1,), ()), P.Part((), (0,)))
+    assert jb.mechanism == (0, 1)
+    assert jt.purview == (0, 1)
+
+
+def test_edge_cut_zero_normalization_factor_and_fast_methods():
+    zero = P.EdgeCut((0, 1, 2), np.zeros((3, 3), dtype=int))
+    assert zero.num_connections_cut() == 0
+    assert zero.normalization_factor() == 1.0
+    assert zero.normalization_factor(alphabet_sizes=[2, 2, 2]) == 1.0
+
+    # Contiguous and non-contiguous EdgeCut fast paths agree with _PartitionBase
+    cm = np.array([[0, 1, 0], [0, 0, 1], [1, 0, 0]], dtype=int)
+    for indices in ((0, 1, 2), (1, 3, 5)):
+        ec = P.EdgeCut(indices, cm)
+        assert ec.num_connections_cut() == len(ec.removed_edges()) == 3
+        assert ec.lex_key() == P._PartitionBase.lex_key(ec)
+        assert hash(ec) == hash(pickle.loads(pickle.dumps(ec)))
+        for a in ((), (indices[0],), (indices[0], indices[2]), (9,)):
+            for b in ((), (indices[1],), (indices[1], indices[2]), (9,)):
+                assert ec.cuts_connections(a, b) == (
+                    bool(a and b) and P._PartitionBase.cuts_connections(ec, a, b)
+                )
+
+    # NullCut, TotalCut, DirectedBipartition, JointPartition fast paths
+    null_empty = P.NullCut(())
+    assert null_empty.cuts_connections((), ()) is False
+    assert P._PartitionBase.cuts_connections(null_empty, (), ()) is False
+    assert null_empty.num_connections_cut() == 0
+
+    tc = P.TotalCut((0, 2))
+    assert tc.num_connections_cut() == len(tc.removed_edges()) == 4
+    assert tc.cuts_connections((0,), (2,)) is True
+    assert tc.cuts_connections((0,), (0,)) is True
+    assert tc.cuts_connections((0,), (1,)) is False
+    assert hash(tc) == hash(pickle.loads(pickle.dumps(tc)))
+
+    db = P.DirectedBipartition(pyphi.Direction.EFFECT, (0, 1), (1, 2))
+    assert db.num_connections_cut() == len(db.removed_edges()) == 4
+    assert db.cuts_connections((0,), (2,)) is True
+    assert db.cuts_connections((2,), (0,)) is False
+    assert db.cuts_connections((), (2,)) is False
+
+    jb = P.JointBipartition(P.Part((0, 1), (0,)), P.Part((2,), (1, 2)))
+    assert jb.num_connections_cut() == len(jb.removed_edges())
+    # Degenerate overlapping-mechanism JointPartition falls back safely
+    overlap = P.JointPartition(P.Part((0, 1), (0,)), P.Part((1, 2), (1, 2)))
+    assert overlap.num_connections_cut() == len(overlap.removed_edges())
+
+
 def test_distinction_is_frozen(analysis):
     distinction = analysis.ces.distinctions[0]
     before = hash(distinction)

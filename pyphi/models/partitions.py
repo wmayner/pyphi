@@ -299,6 +299,8 @@ class _PartitionBase(Frozen, ToPandasMixin):
 
     def cuts_connections(self, a: tuple[int, ...], b: tuple[int, ...]) -> bool:
         """Whether this partition severs any connection from ``a`` to ``b``."""
+        if not a or not b:
+            return False
         n = max(self.indices + a + b) + 1
         return bool(self.cut_matrix(n)[np.ix_(a, b)].any())
 
@@ -461,8 +463,18 @@ class NullCut(Displayable, _PartitionBase):
     def cut_matrix(self, n: int) -> NDArray[np.int_]:
         return np.zeros((n, n), dtype=int)
 
+    def cuts_connections(
+        self,
+        a: tuple[int, ...],  # noqa: ARG002
+        b: tuple[int, ...],  # noqa: ARG002
+    ) -> bool:
+        return False
+
     def removed_edges(self) -> frozenset[tuple[int, int]]:
         return frozenset()
+
+    def num_connections_cut(self) -> int:
+        return 0
 
     def _concise(self) -> str:
         return f"NullCut({self.indices})"
@@ -537,10 +549,20 @@ class DirectedBipartition(Displayable, _PartitionBase):
             n, self.from_nodes, self.to_nodes
         ).astype(np.int_)
 
+    def cuts_connections(self, a: tuple[int, ...], b: tuple[int, ...]) -> bool:
+        if not a or not b:
+            return False
+        return not set(a).isdisjoint(self.from_nodes) and not set(b).isdisjoint(
+            self.to_nodes
+        )
+
     def removed_edges(self) -> frozenset[tuple[int, int]]:
         # relevant_connections sets cm[f, t] = 1 for f in from_nodes,
         # t in to_nodes (see connectivity.relevant_connections).
         return frozenset((f, t) for f in self.from_nodes for t in self.to_nodes)
+
+    def num_connections_cut(self) -> int:
+        return len(set(self.from_nodes)) * len(set(self.to_nodes))
 
     def _severed_sources(
         self,
@@ -668,6 +690,7 @@ class EdgeCut(Displayable, _PartitionBase):
     node_indices: tuple[int, ...]
     _cut_matrix: NDArray[np.int_]
     node_labels: NodeLabels | None
+    _hash: int | None
 
     def __init__(
         self,
@@ -685,11 +708,13 @@ class EdgeCut(Displayable, _PartitionBase):
         _set(self, "node_indices", node_indices)
         _set(self, "_cut_matrix", matrix)
         _set(self, "node_labels", node_labels)
+        _set(self, "_hash", None)
 
     def __setstate__(self, state: Any) -> None:
         super().__setstate__(state)
         # An unpickled array is writeable; restore the read-only flag.
         self._cut_matrix.flags.writeable = False
+        _set(self, "_hash", None)
 
     def relabel(
         self,
@@ -744,7 +769,8 @@ class EdgeCut(Displayable, _PartitionBase):
             the number of severed connections.
         """
         if alphabet_sizes is None:
-            return float(1 / np.sum(self._cut_matrix))
+            total = self.num_connections_cut()
+            return float(1 / total) if total else 1.0
         maximum = self.max_possible_phi(alphabet_sizes)
         return float(1 / maximum) if maximum else 1.0
 
@@ -771,9 +797,43 @@ class EdgeCut(Displayable, _PartitionBase):
         cm[np.ix_(self.node_indices, self.node_indices)] = self._cut_matrix
         return cm
 
+    def cuts_connections(self, a: tuple[int, ...], b: tuple[int, ...]) -> bool:
+        idx = self.node_indices
+        if not a or not b or not idx:
+            return False
+        n = len(idx)
+        if idx[0] == 0 and idx[-1] == n - 1 and idx == tuple(range(n)):
+            rows = [u for u in a if 0 <= u < n]
+            cols = [v for v in b if 0 <= v < n]
+        else:
+            pos = {u: i for i, u in enumerate(idx)}
+            rows = [pos[u] for u in a if u in pos]
+            cols = [pos[v] for v in b if v in pos]
+        if not rows or not cols:
+            return False
+        cm = self._cut_matrix
+        if len(rows) * len(cols) <= 64:
+            return any(cm.item(r, c) for r in rows for c in cols)
+        return bool(cm[np.ix_(rows, cols)].any())
+
+    def lex_key(self) -> bytes:
+        idx = self.node_indices
+        if not idx:
+            return b""
+        n = len(idx)
+        if idx[0] == 0 and idx[-1] == n - 1 and idx == tuple(range(n)):
+            return self._cut_matrix.astype(np.uint8, order="C").tobytes()
+        size = idx[-1] + 1
+        cm = np.zeros((size, size), dtype=np.uint8)
+        cm[np.ix_(idx, idx)] = self._cut_matrix
+        return cm.tobytes()
+
     def removed_edges(self) -> frozenset[tuple[int, int]]:
         idx = self.node_indices
         return frozenset((idx[i], idx[j]) for i, j in np.argwhere(self._cut_matrix))
+
+    def num_connections_cut(self) -> int:
+        return int(np.count_nonzero(self._cut_matrix))
 
     @cmp.sametype
     def __eq__(self, other: object) -> bool:
@@ -787,10 +847,16 @@ class EdgeCut(Displayable, _PartitionBase):
         )
 
     def __hash__(self) -> int:
-        # Normalize the matrix dtype before hashing: __eq__ uses
-        # np.array_equal, which compares values regardless of dtype, so the
-        # hash must not distinguish dtypes either.
-        return hash((self.node_indices, utils.np_hash(self._cut_matrix.astype(bool))))
+        cached = self._hash
+        if cached is None:
+            # Normalize the matrix dtype before hashing: __eq__ uses
+            # np.array_equal, which compares values regardless of dtype, so the
+            # hash must not distinguish dtypes either.
+            cached = hash(
+                (self.node_indices, utils.np_hash(self._cut_matrix.astype(bool)))
+            )
+            _set(self, "_hash", cached)
+        return cached
 
     def _concise(self) -> str:
         return f"EdgeCut ({self._severed()})"
@@ -828,6 +894,17 @@ class TotalCut(EdgeCut):
         _set(self, "node_indices", node_indices)
         _set(self, "node_labels", node_labels)
         _set(self, "_cut_matrix", matrix)
+        _set(self, "_hash", None)
+
+    def cuts_connections(self, a: tuple[int, ...], b: tuple[int, ...]) -> bool:
+        if not a or not b or not self.node_indices:
+            return False
+        idx = set(self.node_indices)
+        return not idx.isdisjoint(a) and not idx.isdisjoint(b)
+
+    def num_connections_cut(self) -> int:
+        n = len(self.node_indices)
+        return n * n
 
     def relabel(
         self,
@@ -1079,6 +1156,19 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
             edges.update((m, o) for m in part.mechanism for o in outside)
         return frozenset(edges)
 
+    def num_connections_cut(self) -> int:
+        n_purview = len(set(self.purview))
+        seen_mechs: set[int] = set()
+        total = 0
+        for part in self.parts:
+            mechs = set(part.mechanism)
+            if not seen_mechs.isdisjoint(mechs):
+                # Overlapping mechanism blocks across parts: fall back to exact edge set.
+                return len(self.removed_edges())
+            seen_mechs.update(mechs)
+            total += len(mechs) * (n_purview - len(set(part.purview)))
+        return total
+
     def _severed_sources(self, direction: Direction | None) -> Iterable[tuple[int, int]]:
         # ``removed_edges`` lists each severed connection as (mechanism unit,
         # purview unit) whatever the direction. The unit at the earlier end,
@@ -1107,7 +1197,7 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
 class JointBipartition(JointPartition):
     """A :class:`JointPartition` with exactly two parts."""
 
-    __slots__ = JointPartition.__slots__
+    __slots__ = ()
 
 
 class JointTripartition(JointPartition):
@@ -1117,4 +1207,4 @@ class JointTripartition(JointPartition):
     across the first two parts.
     """
 
-    __slots__ = JointPartition.__slots__
+    __slots__ = ()
