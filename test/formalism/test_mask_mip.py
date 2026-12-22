@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import itertools
 import math
+import warnings
 
 import numpy as np
 import pytest
@@ -19,6 +20,7 @@ from pyphi.formalism.iit4 import _mask_mip as masks
 from pyphi.formalism.iit4 import _mechanism_mip as mip
 from pyphi.formalism.iit4 import _separable_mip
 from pyphi.partition import all_joint_partitions
+from pyphi.warnings import MechanismFallbackWarning
 from test.conftest import IIT_4_CONFIG
 from test.formalism.test_exact_kernels_parity import mip_summary
 
@@ -163,7 +165,9 @@ def test_public_winner_and_margin(direction, monkeypatch):
         ),
     ):
         estimate_analysis(sub, state, compute="ces")
-        result = System(sub, state).find_mip(direction, *pair)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", MechanismFallbackWarning)
+            result = System(sub, state).find_mip(direction, *pair)
     assert len(result.partition_ties) == len(result.state_ties) == 1
     assert result.specified_state.state == (1,) * len(pair[1])
     retained = {
@@ -422,8 +426,19 @@ def test_crowded_public_search_defers_without_choosing_a_cut(direction, monkeypa
     ):
         estimate_analysis(sub, state, compute="ces")
         system = System(sub, state)
-        with pytest.raises(Deferred):
+        # The count is asymmetric in mechanism and purview. Both pairs
+        # have eleven sources, with the purview supplying them for causes.
+        count = "74,150,619" if direction == Direction.CAUSE else "74,152,651"
+        with (
+            pytest.warns(MechanismFallbackWarning, match=count),
+            pytest.raises(Deferred),
+        ):
             system.find_mip(direction, *pair)
+        # The warning can stop a run before even the first scalar call.
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", MechanismFallbackWarning)
+            with pytest.raises(MechanismFallbackWarning, match=count):
+                system.find_mip(direction, *pair)
 
 
 @pytest.mark.parametrize("sources", [2, 3, 4, 5])

@@ -275,6 +275,25 @@ partition, the ties and the margins that evaluating every partition returns.
   general search. Its cost can be prohibitive even at eleven sources
   and four targets, with over 74 million joint partitions.
 
+  When the exact binary mask search hands a specified state to the
+  general search, ``MechanismFallbackWarning`` gives the full partition
+  count for that state before enumeration starts. An early stop can
+  reduce the actual work. For a direct call, turn this warning into an
+  exception to decline enumeration in the calling process.
+
+  ```python
+  import warnings
+  from pyphi.warnings import MechanismFallbackWarning
+
+  with warnings.catch_warnings():
+      warnings.simplefilter("error", MechanismFallbackWarning)
+      result = system.find_mip(direction, mechanism, purview)
+  ```
+
+  This warning applies only to that fallback. An unsupported pair can
+  start with general enumeration. Use ``pyphi.estimate_analysis`` when
+  planning a full analysis.
+
   Inside `find_mice`, candidate purviews are ordered by
   their exact total-cut upper bound $\varphi(\theta_{\text{total}})$ so
   purviews bounded below the current runner-up skip partition searches

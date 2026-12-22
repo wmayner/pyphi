@@ -16,6 +16,7 @@ Both delegate to the algorithms in :mod:`pyphi.formalism.iit4` (the
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from sys import float_info
 from typing import Any
@@ -23,6 +24,7 @@ from typing import ClassVar
 from typing import Literal
 from typing import cast
 
+from pyphi.combinatorics import joint_partition_count
 from pyphi.conf import ConfigurationError
 from pyphi.conf import config
 from pyphi.formalism.base import check_measure_compatible
@@ -33,8 +35,10 @@ from pyphi.measures.protocols import DistributionMeasure
 from pyphi.measures.protocols import StateAwareMeasure
 from pyphi.measures.protocols import StatefulDistributionMeasure
 from pyphi.parallel import map_reduce
+from pyphi.warnings import MechanismFallbackWarning
 
 from . import _alphabet_sizes_unless_binary  # pyright: ignore[reportPrivateUsage]
+from . import _mask_mip
 from . import _mechanism_mip
 from . import ces as _ces  # pyright: ignore[reportUnknownVariableType]
 from . import sia as _sia  # pyright: ignore[reportUnknownVariableType]
@@ -397,6 +401,23 @@ def _find_mip_single_state_from_tables(
             _find_mip_single_state,  # pyright: ignore[reportPrivateUsage]
         )
 
+        # Only this handoff starts the scalar search. Earlier mask probes
+        # can still be resolved by another exact path or a pruning bound.
+        mechanism, purview = kwargs["mechanism"], kwargs["purview"]
+        direction = kwargs["direction"]
+        sources, targets = direction.order(mechanism, purview)
+        if config.formalism.iit.mip_search == "EXACT" and _mask_mip.supports(
+            len(sources), len(targets)
+        ):
+            count = joint_partition_count(len(mechanism), len(purview))
+            warnings.warn(
+                f"The binary mask search could not certify a {direction.name.lower()} "
+                f"MIP for {len(sources)} sources and {len(targets)} targets. "
+                f"Falling back to enumeration of up to {count:,} joint partitions "
+                "for this specified state.",
+                MechanismFallbackWarning,
+                stacklevel=2,
+            )
         mip = _find_mip_single_state(system, specified_state, **kwargs)
     return mip
 
