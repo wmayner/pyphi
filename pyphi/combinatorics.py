@@ -9,6 +9,7 @@ import math
 import operator
 import sys
 from collections import Counter
+from collections import defaultdict
 from collections.abc import Generator
 from collections.abc import Iterable
 from collections.abc import Sequence
@@ -16,12 +17,28 @@ from typing import Any
 
 import numpy as np
 
-# TODO: move relevant functions from utils here
+from pyphi.cache.policy import _FunctoolsCacheAdapter
+from pyphi.cache.registry import register as _register_cache
 
 
-# TODO(docs) finish documenting
 def pair_indices(n: int, m: int | None = None, k: int = 0) -> Generator[tuple[int, int]]:
-    """Return indices of unordered pairs."""
+    """Yield index pairs ``(i, j)`` with ``0 <= i < min(n, m)`` and ``j >= i + k``.
+
+    Parameters
+    ----------
+    n : int
+        First dimension (or sole dimension when ``m`` is ``None``).
+    m : int, optional
+        Second dimension. Defaults to ``n``.
+    k : int, optional
+        Diagonal offset (default ``0``, which includes ``(i, i)``; pass ``1``
+        for strictly upper-triangular pairs ``i < j``).
+
+    Yields
+    ------
+    tuple[int, int]
+        Index pairs ``(i, j)``.
+    """
     if m is None:
         m = n
     n, m = sorted([n, m])
@@ -30,28 +47,60 @@ def pair_indices(n: int, m: int | None = None, k: int = 0) -> Generator[tuple[in
             yield i, j
 
 
-# TODO(docs) finish documenting
 def pairs(seq: Sequence, k: int = 0) -> Generator[tuple[Any, Any]]:
-    """Return unordered pairs of elements from a sequence.
+    """Yield unordered pairs ``(seq[i], seq[j])`` with ``j >= i + k``.
 
-    NOTE: This is *not* the Cartesian product.
+    Note that this is *not* the Cartesian product; pass ``k=1`` to omit
+    self-pairs ``(seq[i], seq[i])``.
+
+    Parameters
+    ----------
+    seq : Sequence
+        Sequence of elements to pair.
+    k : int, optional
+        Minimum index separation ``j - i`` (default ``0``).
+
+    Yields
+    ------
+    tuple[Any, Any]
+        Pairs of elements from ``seq``.
     """
     for i, j in pair_indices(len(seq), k=k):
         yield seq[i], seq[j]
 
 
+def _encode_set_bitmasks(sets: Sequence[frozenset]) -> list[int]:
+    """Encode a sequence of sets as integer bitmasks over their element union."""
+    elem_to_bit: dict[Any, int] = {}
+    masks: list[int] = []
+    for s in sets:
+        mask = 0
+        for elem in s:
+            bit = elem_to_bit.get(elem)
+            if bit is None:
+                bit = 1 << len(elem_to_bit)
+                elem_to_bit[elem] = bit
+            mask |= bit
+        masks.append(mask)
+    return masks
+
+
 def combinations_with_nonempty_intersection(
-    sets: Sequence[frozenset], min_size: int = 0, max_size: int | None = None
+    sets: Sequence[frozenset],
+    min_size: int = 0,
+    max_size: int | None = None,
+    *,
+    required_prefix: int | None = None,
 ) -> Generator[frozenset[int]]:
     """Yield index-combinations whose set-intersection is nonempty.
 
     Each yielded ``frozenset`` holds indices ``i`` into ``sets`` such that the
     intersection of the corresponding sets is nonempty. Combinations are
-    enumerated by depth-first search over indices in increasing order, pruning a
-    whole subtree as soon as the running intersection becomes empty (sound
-    because intersection is monotone non-increasing under adding elements).
-    Singletons are never yielded; the effective minimum size is
-    ``max(2, min_size)``.
+    enumerated by depth-first search over bitmask-encoded sets in increasing
+    index order, pruning a whole subtree as soon as the running intersection
+    becomes empty (sound because intersection is monotone non-increasing under
+    adding elements). Singletons are never yielded; the effective minimum size
+    is ``max(2, min_size)``.
 
     Parameters
     ----------
@@ -62,15 +111,24 @@ def combinations_with_nonempty_intersection(
     max_size : int or None
         The maximum size of the combinations to yield. If ``None`` (the
         default), there is no upper bound.
+    required_prefix : int or None, optional
+        If given, yield only combinations containing at least one index in
+        ``range(required_prefix)`` without exploring combinations outside that
+        prefix.
     """
     n = len(sets)
     effective_min = max(2, min_size)
-    upper = n if max_size is None else max_size
+    upper = n if max_size is None else min(n, max_size)
     if upper < effective_min:
         return
+    start_limit = n if required_prefix is None else min(n, max(0, required_prefix))
+    if start_limit == 0:
+        return
+
+    masks = _encode_set_bitmasks(sets)
 
     def _extend(
-        start: int, chosen: list[int], running: frozenset
+        start: int, chosen: list[int], running: int
     ) -> Generator[frozenset[int]]:
         size = len(chosen)
         if size >= effective_min:
@@ -78,15 +136,15 @@ def combinations_with_nonempty_intersection(
         if size >= upper:
             return
         for i in range(start, n):
-            new_running = running & sets[i]
+            new_running = running & masks[i]
             if new_running:
                 chosen.append(i)
                 yield from _extend(i + 1, chosen, new_running)
                 chosen.pop()
 
-    for i in range(n):
-        if sets[i]:
-            yield from _extend(i + 1, [i], sets[i])
+    for i in range(start_limit):
+        if masks[i]:
+            yield from _extend(i + 1, [i], masks[i])
 
 
 def num_subsets_larger_than_one_element(n: int) -> int:
@@ -98,7 +156,9 @@ def num_subsets_larger_than_one_element(n: int) -> int:
             = 2^n    - (n choose 1)             - |{ø}|
             = 2^n    - n                        - 1
     """
-    return 2**n - n - 1
+    if n < 0:
+        raise ValueError(f"n must be nonnegative; got {n}")
+    return (1 << n) - n - 1
 
 
 def saturating_pow2(exponents: Any) -> np.ndarray:
@@ -354,12 +414,14 @@ def _ascending(
 
 
 def accumulate_minimum_among_subsets(
-    total: ScaledSum, values: Any, marked: Any = None
+    total: ScaledSum, values: Any, marked: Any = None, *, multiplicity: int = 1
 ) -> None:
     """Add to ``total`` the sum of ``min(S)`` over subsets ``S`` with ``|S| > 1``.
 
     When ``marked`` is given, only the subsets containing at least one
-    marked element are summed.
+    marked element are summed. ``multiplicity`` scales every added term by a
+    positive integer in exact arithmetic (used for multinomial symmetry
+    folding).
 
     Parameters
     ----------
@@ -369,6 +431,8 @@ def accumulate_minimum_among_subsets(
         The non-negative values.
     marked : array_like of bool, optional
         Flags aligned with ``values``.
+    multiplicity : int, optional
+        Positive integer multiplier applied to every term (default ``1``).
 
     Notes
     -----
@@ -386,17 +450,29 @@ def accumulate_minimum_among_subsets(
     so the restricted sum is never formed as a difference of two larger
     sums.
     """
+    if multiplicity < 1:
+        raise ValueError(f"multiplicity must be >= 1; got {multiplicity}")
     ordered, above, is_marked, marked_above, _ = _ascending(values, marked)
     if ordered.size < 2:
         return
     if is_marked is None or marked_above is None:
-        total.add(ordered[:-1], shifts=above[:-1])
-        total.add(-ordered[:-1])
-        return
-    active = (above > 0) & (is_marked | (marked_above > 0))
-    total.add(ordered[active], shifts=above[active])
-    lower = np.where(is_marked, 0, above - marked_above)
-    total.add(-ordered[active], shifts=lower[active])
+        pos_vals = ordered[:-1]
+        hi_shifts = above[:-1]
+        lo_shifts: Any = 0
+    else:
+        active = (above > 0) & (is_marked | (marked_above > 0))
+        pos_vals = ordered[active]
+        if pos_vals.size == 0:
+            return
+        hi_shifts = above[active]
+        lo_shifts = np.where(is_marked, 0, above - marked_above)[active]
+    neg_vals = -pos_vals
+    m = multiplicity
+    while m:
+        bit = (m & -m).bit_length() - 1
+        total.add(pos_vals, shifts=hi_shifts + bit if bit else hi_shifts)
+        total.add(neg_vals, shifts=lo_shifts + bit if bit else lo_shifts)
+        m &= m - 1
 
 
 def accumulate_minimum_of_size_among_subsets(
@@ -826,37 +902,119 @@ def intersection_closure(sets: Iterable[frozenset]) -> set[frozenset]:
 
 
 def _update_bitmask_closure(closure: set[int], new_masks: Iterable[int]) -> None:
-    """Extend an intersection closure of nonnegative bitmasks in place."""
-    added = [m for m in new_masks if m and m not in closure]
+    """Extend an intersection-closed set of nonnegative bitmasks in place.
+
+    Because ``closure`` is already closed under bitwise ``&``, every new
+    element in ``cl(closure | added)`` is a nonempty intersection of one or
+    more masks in ``added`` with at most one mask from ``closure``. One pass
+    of ``added`` against ``closure`` and ``added`` seeds the frontier, and
+    subsequent waves only need to intersect the frontier with ``added``.
+    """
+    added = [m for m in dict.fromkeys(new_masks) if m and m not in closure]
     if not added:
         return
-    base = list(closure) + added
-    frontier = set(added)
+    existing = list(closure)
+    closure.update(added)
+    frontier: set[int] = set()
+    for idx, a in enumerate(added):
+        for c in existing:
+            if (inter := a & c) and inter not in closure:
+                frontier.add(inter)
+        for b in added[idx + 1 :]:
+            if (inter := a & b) and inter not in closure:
+                frontier.add(inter)
     while frontier:
         closure |= frontier
         frontier = {
             inter
             for p in frontier
-            for s in base
-            if (inter := p & s) and inter not in closure
+            for a in added
+            if (inter := p & a) and inter not in closure
         }
-        if frontier:
-            base.extend(frontier)
 
 
 def _bitmask_mobius_counts(
     closure: Iterable[int], mask_counts: Counter[int]
 ) -> dict[int, int]:
-    """Möbius inversion over bitmask intersection closure with multiplicities."""
-    items = list(mask_counts.items())
+    """Möbius inversion over bitmask intersection closure with multiplicities.
+
+    Maintains inverted bit indices for both ``mask_counts`` and discovered
+    strict supersets in ``exact`` so superset lookups run as C-level
+    ``set.intersection`` calls (and O(1) lookups for 1-bit masks) rather than
+    quadratic scans over the closure.
+    """
+    items_by_bit: defaultdict[int, set[int]] = defaultdict(set)
+    max_item_bits = 0
+    for s in mask_counts:
+        b = s.bit_count()
+        max_item_bits = max(max_item_bits, b)
+        mm = s
+        while mm:
+            lsb = mm & -mm
+            items_by_bit[lsb].add(s)
+            mm ^= lsb
+
+    closure_by_bits: defaultdict[int, list[int]] = defaultdict(list)
+    for p in closure:
+        b = p.bit_count()
+        if b <= max_item_bits:
+            closure_by_bits[b].append(p)
+
     exact: dict[int, int] = {}
-    for p in sorted(closure, key=int.bit_count, reverse=True):
-        m = sum(mult for s, mult in items if (p & s) == p)
-        if m < 2:
+    exact_by_bit: defaultdict[int, set[int]] = defaultdict(set)
+    exact_sum_by_bit: defaultdict[int, int] = defaultdict(int)
+    for b in range(max_item_bits, 0, -1):
+        p_list = closure_by_bits.get(b)
+        if not p_list:
             continue
-        count = ((1 << m) - m - 1) - sum(c for q, c in exact.items() if (p & q) == p)
-        if count:
-            exact[p] = count
+        newly_added: list[tuple[int, int]] = []
+        for p in p_list:
+            if b == 1:
+                supersets = items_by_bit.get(p)
+                if not supersets:
+                    continue
+                m = sum(mask_counts[s] for s in supersets)
+                if m < 2:
+                    continue
+                sub = exact_sum_by_bit.get(p, 0)
+            else:
+                bits: list[int] = []
+                bit_sets: list[set[int]] = []
+                mm = p
+                ok = True
+                while mm:
+                    lsb = mm & -mm
+                    bs = items_by_bit.get(lsb)
+                    if not bs:
+                        ok = False
+                        break
+                    bits.append(lsb)
+                    bit_sets.append(bs)
+                    mm ^= lsb
+                if not ok:
+                    continue
+                bit_sets.sort(key=len)
+                m = sum(mask_counts[s] for s in bit_sets[0].intersection(*bit_sets[1:]))
+                if m < 2:
+                    continue
+                e_sets = [exact_by_bit.get(lsb) for lsb in bits]
+                if all(e_sets):
+                    nonempty = [s for s in e_sets if s is not None]
+                    nonempty.sort(key=len)
+                    sub = sum(exact[q] for q in nonempty[0].intersection(*nonempty[1:]))
+                else:
+                    sub = 0
+            count = ((1 << m) - m - 1) - sub
+            if count:
+                exact[p] = count
+                newly_added.append((p, count))
+        for p, count in newly_added:
+            mm = p
+            while mm:
+                lsb = mm & -mm
+                exact_by_bit[lsb].add(p)
+                exact_sum_by_bit[lsb] += count
+                mm ^= lsb
     return exact
 
 
@@ -998,9 +1156,11 @@ def set_partitions(
     return partitions
 
 
-@functools.cache
+@functools.lru_cache(maxsize=256)
 def stirling_second_row(n: int) -> tuple[int, ...]:
     """Row ``n`` of Stirling numbers of the second kind ``S(n, 0..n)``."""
+    if n < 0:
+        raise ValueError(f"n must be nonnegative; got {n}")
     row = [0] * (n + 1)
     row[0] = 1
     for i in range(1, n + 1):
@@ -1012,7 +1172,7 @@ def stirling_second_row(n: int) -> tuple[int, ...]:
 
 def stirling_second(n: int, k: int) -> int:
     """Number of partitions of ``n`` labeled elements into ``k`` nonempty blocks."""
-    if k < 0 or k > n:
+    if n < 0 or k < 0 or k > n:
         return 0
     return stirling_second_row(n)[k]
 
@@ -1024,13 +1184,15 @@ def bell_number(n: int) -> int:
     return sum(stirling_second_row(n))
 
 
-@functools.cache
+@functools.lru_cache(maxsize=512)
 def joint_partition_count(m: int, p: int) -> int:
     """Count disintegrating joint partitions of ``m`` mechanism and ``p`` purview units.
 
     Matches :func:`pyphi.partition.all_joint_partitions` in closed form without
     enumerating partitions.
     """
+    if m < 0 or p < 0:
+        raise ValueError(f"m and p must be nonnegative; got ({m}, {p})")
     if not m or not p:
         return 0
     return sum(
@@ -1041,16 +1203,30 @@ def joint_partition_count(m: int, p: int) -> int:
 
 def joint_bipartition_count(m: int, p: int) -> int:
     """Number of joint bipartitions of ``m`` mechanism and ``p`` purview units."""
-    return 2 ** (m + p - 1) - 1 if m and p else 0
+    if m < 0 or p < 0:
+        raise ValueError(f"m and p must be nonnegative; got ({m}, {p})")
+    return (1 << (m + p - 1)) - 1 if m and p else 0
 
 
 def wedge_tripartition_count(m: int, p: int) -> int:
     """Number of wedge tripartitions of ``m`` mechanism and ``p`` purview units."""
-    return (2 ** (m - 1) - 1) * (3**p - 1) + 1 if m and p else 0
+    if m < 0 or p < 0:
+        raise ValueError(f"m and p must be nonnegative; got ({m}, {p})")
+    return ((1 << (m - 1)) - 1) * (3**p - 1) + 1 if m and p else 0
 
 
 def directed_set_partition_count(n: int, *, include_total: bool = False) -> int:
     """Number of directed set partitions of ``n`` units (closed form)."""
+    if n < 0:
+        raise ValueError(f"n must be nonnegative; got {n}")
     return int(n == 1 or include_total) + sum(
-        stirling_second(n, k) * (3**k - 2 ** (k + 1) + 2) for k in range(2, n + 1)
+        stirling_second(n, k) * (3**k - (1 << (k + 1)) + 2) for k in range(2, n + 1)
     )
+
+
+_register_cache(
+    _FunctoolsCacheAdapter("combinatorics.stirling_second_row", stirling_second_row)
+)
+_register_cache(
+    _FunctoolsCacheAdapter("combinatorics.joint_partition_count", joint_partition_count)
+)

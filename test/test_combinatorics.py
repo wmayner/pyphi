@@ -348,3 +348,91 @@ def test_accumulate_minimum_by_size_matches_per_size(with_marked):
         assert combinatorics.scaled_to_float(*totals[size].result()) == pytest.approx(
             combinatorics.scaled_to_float(*ref.result()), rel=1e-13, abs=1e-13
         )
+
+
+def test_combinations_with_nonempty_intersection_required_prefix():
+    rng = random.Random(77)
+    sets = [frozenset(i for i in range(6) if rng.random() < 0.5) for _ in range(10)]
+    all_combos = list(combinatorics.combinations_with_nonempty_intersection(sets))
+    for prefix in (0, 1, 3, len(sets)):
+        got = list(
+            combinatorics.combinations_with_nonempty_intersection(
+                sets, required_prefix=prefix
+            )
+        )
+        expected = [c for c in all_combos if any(i < prefix for i in c)]
+        assert got == expected
+
+
+@pytest.mark.parametrize("multiplicity", [1, 2, 3, 6, 12, 24])
+@pytest.mark.parametrize("with_marked", [False, True])
+def test_accumulate_minimum_among_subsets_multiplicity(multiplicity, with_marked):
+    values = [0.2, 0.5, 0.5, 1.1, 2.3]
+    marked = [False, True, False, True, False] if with_marked else None
+    scaled = combinatorics.ScaledSum()
+    combinatorics.accumulate_minimum_among_subsets(
+        scaled, values, marked, multiplicity=multiplicity
+    )
+    repeated = combinatorics.ScaledSum()
+    for _ in range(multiplicity):
+        combinatorics.accumulate_minimum_among_subsets(repeated, values, marked)
+    assert combinatorics.scaled_to_float(*scaled.result()) == pytest.approx(
+        combinatorics.scaled_to_float(*repeated.result()), rel=1e-13, abs=1e-13
+    )
+
+
+def test_incremental_bitmask_closure_and_mobius_match_brute_force():
+    from collections import Counter
+
+    for seed in range(5):
+        rng = random.Random(seed + 100)
+        batches = [[rng.getrandbits(7) for _ in range(3)] for _ in range(5)]
+        closure: set[int] = set()
+        counts: Counter[int] = Counter()
+        seen_masks: list[int] = []
+        for batch in batches:
+            for mask in batch:
+                if mask:
+                    counts[mask] += 1
+                    seen_masks.append(mask)
+            combinatorics._update_bitmask_closure(closure, batch)
+            got = combinatorics._bitmask_mobius_counts(closure, counts)
+            expected: dict[int, int] = {}
+            for r in range(2, len(seen_masks) + 1):
+                for combo in itertools.combinations(seen_masks, r):
+                    inter = combo[0]
+                    for m in combo[1:]:
+                        inter &= m
+                    if inter:
+                        expected[inter] = expected.get(inter, 0) + 1
+            assert got == expected
+
+
+def test_combinatorial_count_guards_and_cache_registration():
+    import pyphi
+
+    with pytest.raises(ValueError, match="nonnegative"):
+        combinatorics.num_subsets_larger_than_one_element(-1)
+    with pytest.raises(ValueError, match="nonnegative"):
+        combinatorics.stirling_second_row(-1)
+    with pytest.raises(ValueError, match="nonnegative"):
+        combinatorics.joint_partition_count(-1, 2)
+    with pytest.raises(ValueError, match="nonnegative"):
+        combinatorics.joint_bipartition_count(2, -1)
+    with pytest.raises(ValueError, match="nonnegative"):
+        combinatorics.wedge_tripartition_count(-1, 2)
+    with pytest.raises(ValueError, match="nonnegative"):
+        combinatorics.directed_set_partition_count(-1)
+    with pytest.raises(ValueError, match="multiplicity"):
+        combinatorics.accumulate_minimum_among_subsets(
+            combinatorics.ScaledSum(), [1.0, 2.0], multiplicity=0
+        )
+
+    assert combinatorics.stirling_second(4, 2) == 7
+    assert combinatorics.joint_partition_count(2, 2) == 9
+    info = pyphi.cache.info()
+    assert "combinatorics.stirling_second_row" in info
+    assert "combinatorics.joint_partition_count" in info
+    pyphi.cache.clear_all()
+    assert pyphi.cache.info()["combinatorics.stirling_second_row"].currsize == 0
+    assert pyphi.cache.info()["combinatorics.joint_partition_count"].currsize == 0
