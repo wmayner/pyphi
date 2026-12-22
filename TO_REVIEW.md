@@ -20,13 +20,8 @@
 8. ✅ **Configuration, Validation, Labels & Contracts** (`f058ecc6..6d430337`) — `pyphi/conf/`, `pyphi/validate.py`, `pyphi/protocols.py`, `pyphi/labels.py`, `pyphi/types.py`, `pyphi/registry.py`, `test/test_protocols.py`, `benchmarks/benchmarks/conf_contracts.py`
 9. ✅ **Domain Models, Display, Explain, Diff & Condensation** (`20424b36..9add7129`) — `pyphi/models/`, `pyphi/display/`, `pyphi/condensation.py`, `pyphi/relabel.py`, `benchmarks/benchmarks/models_display.py`
 10. ✅ **Full `Node` → `Unit` Terminology & Architecture Overhaul** (`3b2c17f9..b41cb884`) — retired `pyphi/node.py` into `pyphi/core/_unit_factors.py`, unified `Substrate.units`/`System.units` on `Unit`/`UnitState`, disambiguated `.macro_units`, completed `node` → `unit` rename across library/config/tests/docs/benchmarks/MCP with v1–v3 serialization compatibility
+11. ✅ **MCP Server & AI Assistant Surface** (`d0ed5907..c2711f84`) — decomposed `pyphi/mcp/server.py` into 6 `# pyright: strict` modules (`_state`, `_guard`, `_summaries`, `_inspect`, `_plot`, `_campaign`) with strict typing across all 15 MCP files; fixed ≥63u int64 overflow hang, `analyze` cache-key miss, boolean state validation, and Matplotlib figure leaks; vectorized `tpm_rows`; added `explain`, `diff_results` (+ `plot(kind="diff")`), `build_sparse_substrate`, `generate_substrate`, `workflows.md`, unit prose sweep, and `benchmarks/benchmarks/mcp_server.py`
 
 ---
 
-## Wave 2 — Remaining Work & Holistic Review Queue
-
-### 11. MCP Server & AI Assistant Surface *(capstone — in progress)*
-- **Scope (~4,570 LOC, 9 files)**: `pyphi/mcp/` — 2,405L `server.py` monolith (`analyze` 215L, `plot` 120L, `_refuse_if_large` 114L, 17 tools), `install.py` (878L), `agents.py` (545L), `registry.py`, `content.py`, `prompts.py`, `resources.py`.
-- **Focus**:
-  - Surface major 2.0 capabilities landed in Waves 1–2 (`explain()`, `diff()`, `matching`, `substrate_generator`, `automorphism`, `graph`/DBN, `timescale`, workflow drivers) cleanly in MCP tools/resources using the final `Unit` terminology.
-  - Decompose `server.py` into focused internal tool modules while preserving FastMCP schemas and `test_server_hygiene.py` invariants; add MCP tool latency/memory benchmarks.
+All planned Wave 1 and Wave 2 holistic engineering reviews are complete and merged to `main`.
