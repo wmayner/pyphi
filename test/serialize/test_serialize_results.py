@@ -482,7 +482,21 @@ class TestRC3Files:
         fresh = self._fresh("ces", [(0, 1, 2), (0, 1)])
         assert isinstance(loaded.df.index, pd.RangeIndex)
         assert {"subset", "state", "big_phi", "sum_phi_d"} <= set(loaded.df.columns)
-        pd.testing.assert_frame_equal(loaded.df, fresh.df)
+        # The old artifact contains neither model identity nor evidence of
+        # the winning reading. Loading it must not certify either.
+        absent = [
+            "system_fingerprint",
+            "search_domain",
+            "reading_selection",
+            "reading_status",
+            "composition_certified",
+            "mechanism_mip_search",
+        ]
+        assert loaded.df[absent].isna().all().all()
+        assert fresh.df[absent].notna().all().all()
+        pd.testing.assert_frame_equal(
+            loaded.df, fresh.df.assign(**dict.fromkeys(absent))
+        )
         assert loaded.skipped == fresh.skipped
 
     def test_single_index_sia_sweep_loads_long_format(self):
@@ -490,7 +504,12 @@ class TestRC3Files:
         loaded = SweepResult.load(RC3_DATA / "rc3_fig1a_sia_sweep.json.gz")
         fresh = self._fresh("sia", "full")
         assert isinstance(loaded.df.index, pd.RangeIndex)
-        pd.testing.assert_frame_equal(loaded.df, fresh.df)
+        absent = ["system_fingerprint", "search_domain"]
+        assert loaded.df[absent].isna().all().all()
+        assert fresh.df[absent].notna().all().all()
+        pd.testing.assert_frame_equal(
+            loaded.df, fresh.df.assign(**dict.fromkeys(absent))
+        )
         # Recomputed φ can differ from the stored value in the last bits
         # across platforms.
         assert [r.phi for r in loaded.results] == pytest.approx(

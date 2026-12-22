@@ -24,7 +24,9 @@ from functools import cached_property
 from functools import wraps
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import Literal
 from typing import Self
+from typing import overload
 
 import numpy as np
 
@@ -58,6 +60,10 @@ from .core.tpm.marginalization import cause_conditioned as _condition_cause
 from .core.tpm.marginalization import cause_marginal as _marginalize_cause
 
 if TYPE_CHECKING:
+    from pyphi.core._unit_factors import _UnitFactors
+    from pyphi.models.ces import CauseEffectStructure
+    from pyphi.models.distinctions import Distinctions
+    from pyphi.models.distinctions import ResolvedDistinctions
     from pyphi.types import UnitIndices
 
 
@@ -426,6 +432,12 @@ class System(Displayable, ToPandasMixin, Serializable):
             and self.background_state == other.background_state
         )
 
+    def __getstate__(self) -> dict[str, Any]:
+        """Recompute the hash in the receiving process, including for macro systems."""
+        state = self.__dict__.copy()
+        state.pop("_hash", None)
+        return state
+
     def __hash__(self) -> int:
         cached = self.__dict__.get("_hash")
         if cached is None:
@@ -463,6 +475,11 @@ class System(Displayable, ToPandasMixin, Serializable):
         h.update(repr(self.background_conditioning).encode())
         h.update(repr(self.background_state).encode())
         return h.digest()
+
+    @property
+    def fingerprint(self) -> str:
+        """Label-independent mathematical identity, including background and grain."""
+        return self._fingerprint.hex()
 
     @cached_property
     def _purview_fingerprint(self) -> bytes:
@@ -916,11 +933,11 @@ class System(Displayable, ToPandasMixin, Serializable):
         return list(self.partition.all_cut_mechanisms())
 
     @cached_property
-    def _index2unit_by_convention(self) -> dict[str, dict[int, Any]]:
+    def _index2unit_by_convention(self) -> dict[str, dict[int, _UnitFactors]]:
         return {}
 
     @property
-    def _index2unit(self) -> dict[int, Any]:
+    def _index2unit(self) -> dict[int, _UnitFactors]:
         from pyphi.core._unit_factors import build_unit_factors
 
         convention = self._resolved_background_conditioning()
@@ -1652,11 +1669,12 @@ class System(Displayable, ToPandasMixin, Serializable):
         *,
         formalism: Any = None,
         sia: Any = None,
-        distinctions: Any = None,
+        distinctions: Distinctions | None = None,
+        allow_unverified: bool = False,
         scope: Any = None,
         parallel: bool | None = None,
         progress: bool | None = None,
-    ) -> Any:
+    ) -> CauseEffectStructure:
         """Return the cause-effect structure of this system (Eq. 57).
 
         The result is a :class:`CauseEffectStructure`: the distinctions plus
@@ -1677,6 +1695,10 @@ class System(Displayable, ToPandasMixin, Serializable):
             A filtered collection can have lost mechanisms needed by another
             state. The result retains the collection's scope for reporting.
             Pass ``scope=`` directly to compute a certifiable lower bound.
+        allow_unverified : bool, optional
+            Accept an older or manually supplied result without a system
+            fingerprint, or an explicitly restricted system search. Known
+            incompatibilities are still rejected.
         scope : CESScope, optional
             Restrict which mechanisms and purviews are evaluated (see
             :class:`~pyphi.scope.CESScope`). Cannot be combined with
@@ -1709,7 +1731,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         -----
         Reuse checks the analysis's units and state, the distinctions'
         mechanisms, purviews and mechanism states, and the available
-        settings and congruence state. You must ensure the same dynamics
+        settings and congruence state. The system fingerprint includes dynamics
         and background state. Older files can lack some of these records.
         The search strategy may differ between stages, for example when
         combining an upper-bound system search with exact distinctions.
@@ -1728,6 +1750,20 @@ class System(Displayable, ToPandasMixin, Serializable):
         )
 
         def _compute() -> Any:
+            if not allow_unverified and (
+                (sia is not None and getattr(sia, "search_domain", None) != "configured")
+                or any(
+                    item is not None
+                    and getattr(item, "system_fingerprint", None) is None
+                    for item in (sia, distinctions)
+                )
+            ):
+                self._check_precomputed(sia=sia, distinctions=distinctions)
+                raise ValueError(
+                    "Precomputed input has an unverified system identity or "
+                    "a restricted search domain. Recompute it or pass "
+                    "allow_unverified=True to use this input intentionally."
+                )
             version = config.formalism.iit.version
             if version == "IIT_3_0":
                 from pyphi.formalism.iit3 import ces
@@ -1736,7 +1772,10 @@ class System(Displayable, ToPandasMixin, Serializable):
             return FORMALISM_REGISTRY[version].build_ces(self, **options)
 
         with self._analysis_context(formalism, parallel=parallel, progress=progress):
-            return maybe_disk_cached(self, "ces", options, _compute)
+            result = maybe_disk_cached(self, "ces", options, _compute)
+            if getattr(result.distinctions, "resolution_method", None) == "greedy":
+                result.distinctions.check_composition()
+            return result
 
     def _normalize_scope(self, scope: Any) -> Any:
         if scope is None:
@@ -1744,6 +1783,28 @@ class System(Displayable, ToPandasMixin, Serializable):
         from pyphi.scope import _normalize_scope
 
         return _normalize_scope(scope, self.unit_labels)
+
+    @overload
+    def distinctions(
+        self,
+        *,
+        formalism: Any = None,
+        congruent: Literal[True],
+        scope: Any = None,
+        parallel: bool | None = None,
+        progress: bool | None = None,
+    ) -> ResolvedDistinctions: ...
+
+    @overload
+    def distinctions(
+        self,
+        *,
+        formalism: Any = None,
+        congruent: bool = False,
+        scope: Any = None,
+        parallel: bool | None = None,
+        progress: bool | None = None,
+    ) -> Distinctions: ...
 
     def distinctions(
         self,
@@ -1753,7 +1814,7 @@ class System(Displayable, ToPandasMixin, Serializable):
         scope: Any = None,
         parallel: bool | None = None,
         progress: bool | None = None,
-    ) -> Any:
+    ) -> Distinctions:
         """Return the :class:`Distinctions` of this system.
 
         The set of irreducible cause-effect distinctions specified by

@@ -63,6 +63,39 @@ class MaximallyIrreducibleCauseOrEffect(
         self._purview_ties = None
         self._purview_margin = None
 
+    def _owned_copy(self, margin):
+        """Copy the wrapper graph, sharing the underlying repertoire analyses.
+
+        Tie groups may contain their owner, share peers and form cycles.
+        Each resolved distinction needs its own parent links and margins.
+        """
+        root = type(self)(self._ria)
+        copies = {id(self): root}
+        groups = {}
+        pending = [self]
+        while pending:
+            original = pending.pop()
+            owner = copies[id(original)]
+            owner._purview_margin = original._purview_margin
+            for field in ("_state_ties", "_partition_ties", "_purview_ties"):
+                group = getattr(original, field)
+                if group is None:
+                    continue
+                if id(group) not in groups:
+                    peers = []
+                    for peer in group:
+                        if id(peer) not in copies:
+                            copies[id(peer)] = type(peer)(peer._ria)
+                            pending.append(peer)
+                        peers.append(copies[id(peer)])
+                    groups[id(group)] = (
+                        peers if isinstance(group, list) else tuple(peers)
+                    )
+                setattr(owner, field, groups[id(group)])
+        if root._purview_margin is None:
+            root._purview_margin = margin
+        return root
+
     @property
     def phi(self):
         """float: The difference between the mechanism's unpartitioned and
@@ -215,7 +248,9 @@ class MaximallyIrreducibleCauseOrEffect(
         within ``config.numerics.precision`` of a tie."""
         return (
             self.purview_margin is not None
-            and numerics.eq(float(self.purview_margin), 0.0)
+            and numerics.eq(
+                float(self.purview_margin), 0.0, precision=self.ria.precision
+            )
         ) or self.ria.effectively_tied
 
     def explain(self):
@@ -366,7 +401,7 @@ class MaximallyIrreducibleCauseOrEffect(
 
     def __bool__(self) -> bool:
         """A MICE is ``True`` if φ > 0."""
-        return numerics.is_positive(self.phi)
+        return numerics.is_positive(self.phi, precision=self.ria.precision)
 
     _dict_attrs = _ria_dict_attrs
 

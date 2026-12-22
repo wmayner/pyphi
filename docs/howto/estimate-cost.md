@@ -89,6 +89,41 @@ including its factored elimination width:
 pyphi.estimate_analysis(substrate, compute="sia").system_partitions
 ```
 
+## When a state tie adds work
+
+The estimate describes one system search. Under IIT 4.0,
+`conditional_composition` flags a possible appeal to the structure.
+If multiple states maximize intrinsic specification, each competing
+cause–effect pair needs its own partition search. A positive tie at
+Integration can require a single unrestricted sweep over mechanisms,
+even for `compute="sia"` or a scoped structure. Estimate both the ordinary
+request and this possible additional sweep before scheduling a large run.
+
+```{code-cell} python
+ordinary = pyphi.estimate_analysis(substrate, compute="sia")
+extra = pyphi.estimate_analysis(substrate, compute="distinctions", congruent=False)
+ordinary.conditional_composition, extra.distinction_units, extra.capped
+```
+
+A full unscoped structure can reuse the unrestricted sweep. A scoped
+structure still needs its own sweep. Under IIT 3.0 the per-cut concept
+work belongs to the ordinary estimate even if only the SIA is requested.
+
+Campaigns check the actual specified states for cells with at most 4,096
+states. For tied specifications their task weights include the competing
+partition searches and reserve the possible sweep before the winner is
+known. A strided campaign resolves the tie at collection, so its plan
+reports that extra work separately. Larger state spaces carry a partial
+estimate. This planning probe computes no integrated information.
+
+The MCP server checks a shared allowance before repeated searches,
+unrestricted Composition and concrete relation expansion. Its concrete
+relation limit uses a planning estimate of 2 KiB per relation and at
+most one quarter of the process memory allowance, capped at 250,000
+relations. Actual memory use varies. A refusal can be retried with
+`confirm_large=true` when adequate resources are available. The exact
+Composition solver's own limits still apply.
+
 ## What to reduce
 
 - **Connectivity.** Pass the real connectivity matrix if you know it.

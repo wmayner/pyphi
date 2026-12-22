@@ -308,7 +308,7 @@ def plot_ces(
     if view == "lattice":
         from .render.lattice import render_lattice
 
-        return render_lattice(
+        figure = render_lattice(
             projection,
             theme,
             fig=fig,
@@ -318,7 +318,7 @@ def plot_ces(
             size_by=size_by,
             color_by="phi" if color_by is None else color_by,
         )
-    if view == "hypergraph":
+    elif view == "hypergraph":
         from .render.hypergraph import render_hypergraph
 
         kwargs: dict[str, Any] = {}
@@ -330,26 +330,59 @@ def plot_ces(
             kwargs["degrees"] = degrees
         if star_min_degree is not None:
             kwargs["star_min_degree"] = star_min_degree
-        return render_hypergraph(projection, theme, fig=fig, layout=layout, **kwargs)
-    if view == "scatter":
+        figure = render_hypergraph(projection, theme, fig=fig, layout=layout, **kwargs)
+    elif view == "scatter":
         from .render.scatter import render_scatter
 
-        return render_scatter(
+        figure = render_scatter(
             projection,
             theme,
             fig=fig,
             size_by=size_by,
             color_by="role" if color_by is None else color_by,
         )
-    if view == "matrix":
+    elif view == "matrix":
         from .render.matrix import render_matrix
 
-        return render_matrix(projection, theme, fig=fig)
-    if view == "spectrum":
+        figure = render_matrix(projection, theme, fig=fig)
+    elif view == "spectrum":
         from .render.spectrum import render_relation_spectrum
 
-        return render_relation_spectrum(projection, theme, fig=fig)
-    raise AssertionError(f"unhandled view {view!r}")
+        figure = render_relation_spectrum(projection, theme, fig=fig)
+    else:
+        raise AssertionError(f"unhandled view {view!r}")
+    return _label_coverage(figure, ces_)
+
+
+def _label_coverage(figure: Any, structure: Any) -> Any:
+    """Identify a restricted or representative structure on the exported plot."""
+    labels = []
+    scope = getattr(structure, "scope", None)
+    if scope is not None:
+        from html import escape
+
+        labels.append("Scope " + escape(scope.summary()))
+        if getattr(structure, "big_phi_is_lower_bound", False):
+            labels.append("Φ lower bound")
+    status = getattr(structure, "reading_status", None)
+    if status in ("indeterminate", "unknown", "tied"):
+        labels.append(f"Representative shown ({status} readings)")
+    elif status == "uncertified":
+        labels.append("Greedy reading, Φ uncertified")
+    if labels:
+        figure.add_annotation(
+            x=0,
+            y=1.01,
+            xref="paper",
+            yref="paper",
+            xanchor="left",
+            yanchor="bottom",
+            text=" · ".join(labels),
+            showarrow=False,
+        )
+        margin = figure.layout.margin.t or 0
+        figure.update_layout(margin_t=max(65, margin))
+    return figure
 
 
 def highlight_phi_fold(

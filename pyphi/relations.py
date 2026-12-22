@@ -2292,6 +2292,14 @@ relation_computations = RelationComputationsRegistry()
 def concrete_relations(
     distinctions: Iterable[Distinction], **kwargs: Any
 ) -> ConcreteRelations:
+    from pyphi import _work
+
+    if budget := _work.current():
+        # The interactive analysis uses all degrees. Count the actual
+        # intersections after congruence and before allocating any relations.
+        budget.charge(
+            "concrete relations", AnalyticalRelations(distinctions).num_relations()
+        )
     return ConcreteRelations(all_relations(distinctions, **kwargs))
 
 

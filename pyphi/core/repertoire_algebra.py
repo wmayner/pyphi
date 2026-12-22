@@ -19,14 +19,17 @@ import math
 import weakref
 from collections.abc import Callable
 from collections.abc import Iterator
+from collections.abc import Mapping
 from collections.abc import Sequence
 from contextvars import ContextVar
 from functools import wraps
 from typing import Any
 from typing import Never
+from typing import Protocol
 from typing import cast
 
 import numpy as np
+from numpy.typing import NDArray
 
 from pyphi import connectivity as _connectivity
 from pyphi import distribution as _dist
@@ -35,6 +38,7 @@ from pyphi import utils as _utils
 from pyphi import validate as _validate
 from pyphi.cache.content import ContentCache
 from pyphi.conf import config
+from pyphi.core._unit_factors import _UnitFactors
 from pyphi.core.tpm import _unit_ops
 from pyphi.data_structures import FrozenMap
 from pyphi.direction import Direction
@@ -54,6 +58,21 @@ from pyphi.models import _null_ria
 from pyphi.models.state_specification import StateSpecification
 from pyphi.substrate import irreducible_purviews
 from pyphi.validate import state_index as _state_index
+
+type _Probabilities = NDArray[np.float64]
+type _Scaled = tuple[_Probabilities, NDArray[np.int64]]
+type _Tail = tuple[_Probabilities, NDArray[np.int64], tuple[int, ...]]
+
+
+class _CauseInputs(Protocol):
+    """The indexed evidence required to form a cause likelihood."""
+
+    @property
+    def state(self) -> tuple[int, ...]: ...
+
+    @property
+    def _index2unit(self) -> Mapping[int, _UnitFactors]: ...
+
 
 # One ContentCache per memoized function name.
 _kernel_caches: dict[str, ContentCache] = {}
@@ -175,8 +194,8 @@ def clear_caches(cs: Any | None = None) -> None:
 
 @_memoize
 def _single_unit_cause_repertoire(
-    cs: Any, mechanism_node_index: int, purview_set: frozenset[int]
-) -> Any:
+    cs: _CauseInputs, mechanism_node_index: int, purview_set: frozenset[int]
+) -> _Probabilities:
     """Single-node cause repertoire — building block for full cause
     repertoires.
 
@@ -253,8 +272,8 @@ subnormal and has lost some or all of its significant bits."""
 
 
 def _rescaled_product(
-    shape: tuple[int, ...], factors: list[Any], *, max_exponent: int = 0
-) -> Any:
+    shape: tuple[int, ...], factors: Sequence[_Probabilities], *, max_exponent: int = 0
+) -> _Probabilities:
     """Product of non-negative arrays rescaled by a common power of two.
 
     The default places the largest positive entry in ``[0.5, 1)``. The
@@ -338,9 +357,7 @@ def _probability_product(probabilities: list[float]) -> float:
     )
 
 
-def _cause_tail(
-    cs: Any, unit: int, value: int
-) -> tuple[np.ndarray, np.ndarray, tuple[int, ...]] | None:
+def _cause_tail(cs: _CauseInputs, unit: int, value: int) -> _Tail | None:
     """Recover a cause likelihood before a marginal rounded to binary64.
 
     Eq. 4 can have a positive result below the least representable
@@ -418,12 +435,12 @@ def _safe_cause_normalization(joint: np.ndarray, total: float, n: int) -> bool:
 
 
 def _cause_product(
-    cs: Any,
+    cs: _CauseInputs,
     mechanism: tuple[int, ...],
     purview: frozenset[int],
     shape: tuple[int, ...],
-    sums: list[Any],
-) -> Any:
+    sums: Sequence[_Probabilities],
+) -> _Probabilities:
     """Retain the scale of small cause factors through the final product."""
     tails = [_cause_tail(cs, u, cs.state[u]) for u in mechanism]
     if all(tail is None for tail in tails):
@@ -437,7 +454,12 @@ def _cause_product(
         return _dist.normalize(np.ldexp(m, np.where(pos, e - e[pos].max(), 0)))
 
 
-def _scaled_cause_likelihoods(shape, purview, sums, tails):
+def _scaled_cause_likelihoods(
+    shape: tuple[int, ...],
+    purview: frozenset[int],
+    sums: Sequence[_Probabilities],
+    tails: Sequence[_Tail | None],
+) -> _Scaled:
     """Multiply likelihoods while retaining each state's own binary scale."""
     from pyphi.core.tpm.marginalization import _frexp_from_array
     from pyphi.core.tpm.marginalization import _frexp_mul
@@ -456,7 +478,7 @@ def _scaled_cause_likelihoods(shape, purview, sums, tails):
     return m, e
 
 
-def _sum_cause_inputs(array: Any, axes: Sequence[int]) -> Any:
+def _sum_cause_inputs(array: _Probabilities, axes: Sequence[int]) -> _Probabilities:
     """Sum nonnegative entries before normalizing a tiny cause likelihood.
 
     Averaging can round half the least positive float to zero. The number
@@ -468,7 +490,9 @@ def _sum_cause_inputs(array: Any, axes: Sequence[int]) -> Any:
     return array
 
 
-def _cause_input_sums(cs, mechanism, purview_set):
+def _cause_input_sums(
+    cs: _CauseInputs, mechanism: tuple[int, ...], purview_set: frozenset[int]
+) -> list[_Probabilities]:
     """Unaveraged factors for a normalized cause distribution."""
     sums = []
     for m in mechanism:
@@ -478,7 +502,13 @@ def _cause_input_sums(cs, mechanism, purview_set):
     return sums
 
 
-def _scaled_cause_probability(cs, mechanism, purview, shape, index) -> tuple[float, int]:
+def _scaled_cause_probability(
+    cs: _CauseInputs,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    shape: tuple[int, ...],
+    index: tuple[int, ...],
+) -> tuple[float, int]:
     """An observed cause probability as a mantissa and binary exponent.
 
     Unlike a normalized array, a single entry can keep its own scale even
@@ -2703,6 +2733,19 @@ def intrinsic_specification_from_repertoires(
     assert not isinstance(dist, (int, float)), (
         "Distance measures should return array when state is None"
     )
+    return _specification_from_values(
+        direction, purview, forward_repertoire, unconstrained_repertoire, dist
+    )
+
+
+def _specification_from_values(
+    direction: Direction,
+    purview: tuple[int, ...],
+    forward_repertoire: Any,
+    unconstrained_repertoire: Any,
+    dist: np.ndarray,
+) -> StateSpecification:
+    """Resolve one purview's states in little-endian order, retaining all ties."""
     dist = dist.squeeze()
     # Vectorized over the full state space. The array flattened in Fortran
     # order matches ``all_states`` enumeration order (index 0 varies fastest),

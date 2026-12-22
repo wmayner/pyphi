@@ -19,7 +19,7 @@ from numpy.typing import ArrayLike
 
 from . import utils
 from ._progress import tqdm
-from ._workflow import as_integer
+from ._units import as_integer
 from ._workflow import materialize_state
 from ._workflow import run_batch
 from .conf import config

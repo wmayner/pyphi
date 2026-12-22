@@ -40,6 +40,7 @@ from pyphi.macro.units import micro_unit
 from pyphi.substrate import Substrate
 from pyphi.system import System
 from test.conftest import IIT_4_CONFIG
+from test.hypothesis_utils import example_budget
 from test.macro.test_macro_criteria import bu_substrate
 from test.macro.test_macro_criteria import min_substrate
 from test.macro.test_macro_tpm import CG_TPM
@@ -1092,7 +1093,7 @@ class TestCrossDoorEquivalence:
     the same candidate landscape: every subset of micro units, evaluated
     as identity-unit systems (which reproduce System results exactly)."""
 
-    @settings(max_examples=8, deadline=None)
+    @settings(max_examples=example_budget(8), deadline=None)
     @given(st.integers(min_value=0, max_value=10**6))
     def test_doors_agree_at_micro_grain(self, seed):
         from pyphi.substrate import complexes as micro_complexes
@@ -1620,7 +1621,7 @@ class TestCertifiedParallelEquivalence:
 
 
 @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
-@settings(max_examples=10, deadline=None)
+@settings(max_examples=example_budget(10), deadline=None)
 @given(data=st.data())
 def test_certified_equals_off_on_random_substrates(preset, data):
     tpm = data.draw(

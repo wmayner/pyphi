@@ -6,7 +6,8 @@ from __future__ import annotations
 from fractions import Fraction
 from typing import Any
 
-from pyphi.cost import _fmt as _format_count  # pyright: ignore[reportPrivateUsage]
+from pyphi import _work
+from pyphi.cost import format_count
 
 # Soft guards against accidentally starting an hours-long run, not hard limits
 # on what PyPhi can compute. The guard counts the requested analysis's workload
@@ -65,6 +66,39 @@ def scope_from_json(scope: dict[str, Any] | None, substrate: Any) -> Any:
     built = CESScope.from_dict(scope)
     return (
         None if built.is_unconstrained else resolve_scope(built, substrate.unit_labels)
+    )
+
+
+# Allow for a lazy relation, its container and cached purview and φ.
+# This is a planning allowance, not a bound on Python allocator overhead.
+RELATION_BYTES = 2048
+RELATION_LIMIT = 250_000
+
+
+def runtime_budget(
+    estimate: Any, *, partition_limit: int, solver_limit: int
+) -> _work.Budget:
+    """Reserve tied-state searches, Composition work and concrete relation space."""
+    from pyphi.cache.cache_utils import memory_limit_bytes
+    from pyphi.models import _composition
+
+    if estimate.system_solver in (
+        "dp",
+        "tabulated",
+        "upper_bound",
+        "upper_bound_factored",
+    ):
+        pairs = solver_limit // max(1, estimate.system_partition_units or 0)
+    else:
+        pairs = partition_limit // max(1, estimate.system_partitions or 0)
+    return _work.Budget(
+        {
+            "specified-state pairs": pairs,
+            "Composition work units": _composition._MAX_WORK,  # pyright: ignore[reportPrivateUsage]
+            "concrete relations": min(
+                RELATION_LIMIT, memory_limit_bytes() // (4 * RELATION_BYTES)
+            ),
+        }
     )
 
 
@@ -137,10 +171,20 @@ def refuse_if_large(
             True,
         ),
     )
+    if solver == "iit3":
+        axes += (
+            (
+                "IIT 3.0 per-cut concept work units",
+                estimate.system_partition_units,
+                ces_sweep_limit,
+                False,
+            ),
+        )
     # Unfiltered distinctions skip both system searches.
     system_level = (
         "system partitions",
         "system DP work units",
+        "IIT 3.0 per-cut concept work units",
         "upper-bound system work units",
         "specified-state evaluations",
     )
@@ -160,7 +204,7 @@ def refuse_if_large(
             over, key=lambda item: Fraction(item[1], item[2])
         )
         qualifier = "" if exact or not walk_capped else "at least "
-        estimated = f"{qualifier}{_format_count(count)} {axis} (soft limit {limit:,})"
+        estimated = f"{qualifier}{format_count(count)} {axis} (soft limit {limit:,})"
         blames_sia = axis in system_level
     elif walk_capped or (estimate.capped and estimate.relations_closed_form is False):
         estimated = "more work than the guard's own counting budget could measure"
@@ -177,7 +221,7 @@ def refuse_if_large(
             ", or use compute='distinctions', congruent=False for unfiltered "
             "distinctions without the system-level searches"
         )
-    elif compute in ("full", "ces"):
+    elif compute in ("full", "ces") and solver != "iit3":
         cheaper = ", or use compute='sia' for a cheaper system-level result"
     else:
         # Already the cheapest analysis the tool offers.

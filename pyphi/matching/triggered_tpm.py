@@ -14,6 +14,11 @@ import numpy as np
 
 from pyphi import numerics
 from pyphi import utils
+from pyphi import validate
+from pyphi._units import as_integer
+from pyphi.core.tpm.factored import _repair_roundoff
+from pyphi.core.tpm.factored import first_improbable_entry
+from pyphi.core.tpm.factored import probability_tolerance
 from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
@@ -55,15 +60,25 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
     __hash__ = None  # pyright: ignore[reportAssignmentType]
 
     def __post_init__(self) -> None:
-        arr = np.ascontiguousarray(self.array, dtype=float)
+        sensory, system = _interface_indices(
+            self.unit_labels, self.sensory_indices, self.system_indices
+        )
+        arr = np.array(self.array, order="C", dtype=float, copy=True)
+        if arr.ndim != len(sensory) + len(system) or any(size < 1 for size in arr.shape):
+            raise ValueError(
+                "expected one nonempty response axis per sensory and system unit"
+            )
+        tolerance = probability_tolerance()
+        if first_improbable_entry(arr, tolerance) is not None:
+            raise ValueError("expected finite response probabilities in [0, 1]")
+        rows = arr.reshape(-1, math.prod(arr.shape[len(sensory) :]))
+        if not np.allclose(rows.sum(axis=-1), 1.0, atol=tolerance, rtol=0):
+            raise ValueError("response probabilities must sum to one for each stimulus")
+        arr = _repair_roundoff(rows).reshape(arr.shape)
         arr.flags.writeable = False
         object.__setattr__(self, "array", arr)
-        object.__setattr__(
-            self, "sensory_indices", tuple(int(i) for i in self.sensory_indices)
-        )
-        object.__setattr__(
-            self, "system_indices", tuple(int(i) for i in self.system_indices)
-        )
+        object.__setattr__(self, "sensory_indices", sensory)
+        object.__setattr__(self, "system_indices", system)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, TriggeredTPM):
@@ -101,7 +116,9 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
 
     def row(self, stimulus: tuple[int, ...]) -> np.ndarray:
         """The system-state distribution for one stimulus."""
-        return self.array[tuple(stimulus)]
+        indices = validate.state_indices(stimulus)
+        validate.unit_states(indices, self.sensory_alphabet_sizes)
+        return self.array[indices]
 
     def argmax_states(self, stimulus: tuple[int, ...]) -> tuple[tuple[int, ...], ...]:
         """Every most-probable system state for a stimulus.
@@ -138,18 +155,18 @@ class TriggeredTPM(Displayable, ToPandasMixin, Serializable):
     ) -> tuple[tuple[int, ...], tuple[int, ...]]:
         """Validate and sort ``(mechanism, state)`` pairs in unit-index order."""
         resolved = _coerce_ordered_indices(self.unit_labels, "mechanism", mechanism)
-        if len(set(resolved)) != len(resolved):
-            raise ValueError(f"duplicate units in mechanism {resolved}")
         sys_pos = self._system_pos
         if not all(m in sys_pos for m in resolved):
             raise ValueError(
                 f"mechanism {resolved} is not a subset of system_indices "
                 f"{self.system_indices}"
             )
-        if len(state) != len(resolved):
-            raise ValueError(f"state {state} length != mechanism {resolved} length")
-        pairs = sorted(zip(resolved, state, strict=True))
-        return tuple(m for m, _ in pairs), tuple(int(s) for _, s in pairs)
+        values = validate.state_indices(state)
+        validate.unit_states(
+            values, self.system_alphabet_sizes, tuple(sys_pos[m] for m in resolved)
+        )
+        pairs = sorted(zip(resolved, values, strict=True))
+        return tuple(m for m, _ in pairs), tuple(s for _, s in pairs)
 
     def _marginalize_system(
         self, distribution: np.ndarray, mechanism: Any, state: Any
@@ -242,23 +259,27 @@ def _full_state(sensory_indices, system_indices, x, s_sys, n):
 
 def _coerce_ordered_indices(unit_labels, name: str, indices) -> tuple[int, ...]:
     """Resolve unit labels or indices to an integer tuple, preserving order."""
-    if isinstance(indices, str):
-        raise TypeError(
-            f"{name} must be a sequence of unit indices or labels, such as "
-            f"(0, 1) or ('A', 'B'); got {indices!r}"
-        )
-    resolved: list[int] = []
-    for item in indices:
-        if isinstance(item, str):
-            try:
-                resolved.append(int(unit_labels.label2index(item)))
-            except (KeyError, ValueError):
-                raise ValueError(
-                    f"{name} {tuple(indices)!r} contains unknown unit label {item!r}"
-                ) from None
-        else:
-            resolved.append(int(item))
-    return tuple(resolved)
+    if indices is None:
+        raise TypeError(f"{name} must be a sequence of unit indices or labels")
+    try:
+        return unit_labels._ordered_indices(indices)
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid {name} (expected distinct units without duplicates): {exc}"
+        ) from exc
+
+
+def _interface_indices(labels, sensory_indices, system_indices):
+    """Resolve and validate both axes before indexing the system factors."""
+    sensory = _coerce_ordered_indices(labels, "sensory_indices", sensory_indices)
+    system = _coerce_ordered_indices(labels, "system_indices", system_indices)
+    if not sensory or not system:
+        raise ValueError("system_indices and sensory_indices must be non-empty")
+    if not set(sensory).isdisjoint(system):
+        raise ValueError("system_indices and sensory_indices must be disjoint")
+    _validate_sorted_indices("sensory_indices", sensory)
+    _validate_sorted_indices("system_indices", system)
+    return sensory, system
 
 
 def _validate_sorted_indices(name: str, indices) -> None:
@@ -373,6 +394,10 @@ def _joint_step_matrices(unit_grids: list[np.ndarray]) -> np.ndarray:
         # New unit varies slower than all units already folded into ``joint``,
         # matching ``np.multiply.outer(distribution, joint).ravel()``.
         joint = (grid[..., :, None] * joint[..., None, :]).reshape(*lead_shape, -1)
+    if joint.min() == 0:
+        support = math.prod(np.count_nonzero(grid, axis=-1) for grid in unit_grids)
+        if np.any(np.count_nonzero(joint, axis=-1) != support):
+            raise FloatingPointError("A positive response probability underflowed")
     return joint
 
 
@@ -380,7 +405,78 @@ def _lagged(step: np.ndarray, t: int) -> np.ndarray:
     """The ``t``-step state-by-state TPM of a one-step one."""
     if t == 0:
         return np.eye(step.shape[0])
-    return np.linalg.matrix_power(step, t)
+    result = np.linalg.matrix_power(step, t)
+    if result.min() == 0 and not np.array_equal(
+        result > 0, np.linalg.matrix_power(step > 0, t)
+    ):
+        raise FloatingPointError("A positive lagged response probability underflowed")
+    return result
+
+
+def _propagate(distribution: np.ndarray, transition: np.ndarray) -> np.ndarray:
+    """Apply a transition and verify any zeros by Boolean reachability."""
+    result = distribution @ transition
+    if result.min() == 0 and not np.array_equal(
+        result > 0, (distribution > 0) @ (transition > 0)
+    ):
+        raise FloatingPointError(
+            "A positive propagated response probability underflowed"
+        )
+    return result
+
+
+def _uniform_response(transition: np.ndarray) -> np.ndarray:
+    """Average over initial states, retaining every attainable response."""
+    result = transition.mean(axis=-2)
+    if result.min() == 0 and np.any((result == 0) & np.any(transition, axis=-2)):
+        raise FloatingPointError("A positive mean response probability underflowed")
+    return result
+
+
+def _response_rows(
+    grids: list[np.ndarray],
+    noised: np.ndarray | None,
+    tau: int,
+    clamp: int,
+) -> np.ndarray:
+    """Propagate a uniform row for short lags, square matrices for long ones."""
+    n_stimuli, n_states = grids[0].shape[:2]
+    # With 128 states the crossover was between 32 and 64 steps. At
+    # 256 states it moved to 256 steps. Stay below the measured crossover.
+    direct = n_states >= 128 and tau <= min(n_states, n_states**2 // 512)
+    free = tau - clamp
+    if not direct and noised is not None:
+        noised = _lagged(noised, free)
+    if not clamp:
+        assert noised is not None
+        row = _uniform_response(noised)
+        if direct:
+            for _ in range(free - 1):
+                row = _propagate(row, noised)
+        return np.broadcast_to(row, (n_stimuli, n_states))
+
+    rows = np.empty((n_stimuli, n_states))
+    if direct:
+        for stimulus in range(n_stimuli):
+            step = _joint_step_matrices([grid[stimulus] for grid in grids])
+            row = _uniform_response(step)
+            for _ in range(clamp - 1):
+                row = _propagate(row, step)
+            if noised is not None:
+                for _ in range(free):
+                    row = _propagate(row, noised)
+            rows[stimulus] = row
+    else:
+        # Batch small matrices to amortize NumPy dispatch. Limit a block
+        # to 128 KiB of transitions, or one matrix if it is larger.
+        block = max(1, (1 << 14) // n_states**2)
+        for start in range(0, n_stimuli, block):
+            batch = slice(start, start + block)
+            step = _joint_step_matrices([grid[batch] for grid in grids])
+            clamped = _lagged(step, clamp)
+            composed = clamped if noised is None else _propagate(clamped, noised)
+            rows[batch] = _uniform_response(composed)
+    return rows
 
 
 def build_triggered_tpm(
@@ -437,14 +533,13 @@ def build_triggered_tpm(
     The one-step transitions are read from the substrate's per-unit factors
     without constructing the joint TPM of the full substrate.
     """
-    sensory_indices = _coerce_ordered_indices(
-        substrate.unit_labels, "sensory_indices", sensory_indices
+    tau = as_integer("tau", tau, minimum=1)
+    tau_clamp = as_integer("tau_clamp", tau_clamp, minimum=0)
+    if tau_clamp > tau:
+        raise ValueError(f"require 0 <= tau_clamp <= tau; got {tau_clamp}, {tau}")
+    sensory_indices, system_indices = _interface_indices(
+        substrate.unit_labels, sensory_indices, system_indices
     )
-    system_indices = _coerce_ordered_indices(
-        substrate.unit_labels, "system_indices", system_indices
-    )
-    _validate_sorted_indices("sensory_indices", sensory_indices)
-    _validate_sorted_indices("system_indices", system_indices)
     _validate_sensory_interface(substrate, sensory_indices, system_indices)
     factored_tpm = substrate.factored_tpm
     sizes = factored_tpm.alphabet_sizes
@@ -455,29 +550,27 @@ def build_triggered_tpm(
     unit_grids = _factor_distributions_grid(
         factored_tpm, sensory_indices, system_indices
     )
-    # Unclamped steps: each unit's distribution averaged over stimuli in
-    # little-endian stimulus order, then state 0 completed to 1 - sum(rest) so
-    # binary and k-ary sums match exact state-by-unit rounding.
-    averaged_grids: list[np.ndarray] = []
-    for grid in unit_grids:
-        acc = np.zeros_like(grid[0])
-        for s in range(n_stimuli):
-            acc += grid[s]
-        acc /= n_stimuli
-        acc[:, 0] = 1.0 - acc[:, 1:].sum(axis=1)
-        averaged_grids.append(acc)
-
-    noised = _lagged(_joint_step_matrices(averaged_grids), tau - tau_clamp)
-    clamped_steps = _joint_step_matrices(unit_grids)  # (n_stimuli, n_sys, n_sys)
-    rows = []
-    for s in range(n_stimuli):
-        clamped = _lagged(clamped_steps[s], tau_clamp)
-        composed = clamped @ noised
-        rows.append(composed.mean(axis=0))  # marginalize initial system state
+    free_steps = tau - tau_clamp
+    noised = None
+    if free_steps:
+        averaged_grids = []
+        for grid in unit_grids:
+            acc = np.zeros_like(grid[0])
+            for stimulus in grid:
+                acc += stimulus
+            acc /= n_stimuli
+            # Match ON-only rounding where the complement is accurate.
+            # Retain a directly summed small letter when subtraction loses it.
+            off = 1.0 - acc[:, 1:].sum(axis=1)
+            safe = np.abs(off - acc[:, 0]) <= (64 * np.finfo(float).eps) * acc[:, 0]
+            acc[safe, 0] = off[safe]
+            averaged_grids.append(acc)
+        noised = _joint_step_matrices(averaged_grids)
+    rows = _response_rows(unit_grids, noised, tau, tau_clamp)
 
     # ``rows`` is (stimuli, system states) with both in little-endian order
     # (first unit varying fastest), which is Fortran order over the axes.
-    array = np.array(rows).reshape(sensory_sizes + system_sizes, order="F")
+    array = rows.reshape(sensory_sizes + system_sizes, order="F")
     return TriggeredTPM(
         array=np.ascontiguousarray(array),
         sensory_indices=tuple(sensory_indices),

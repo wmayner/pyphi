@@ -267,7 +267,12 @@ def test_phi_posterior_has_value_equality_a_card_and_a_frame(grid3_phi_posterior
     with pytest.raises(TypeError):
         hash(pp)
     frame = pp.to_pandas()
-    assert list(frame.columns) == ["draw", "phi", "complex", "complex_phi"]
+    assert list(frame.columns[:4]) == ["draw", "phi", "complex", "complex_phi"]
+    assert (frame["seed"] == pp.seed).all()
+    assert (frame["regime"] == pp.regime).all()
+    assert (frame["prior"] == pp.provenance.estimator["prior"]).all()
+    assert frame["uncovered_states"].iloc[0] == pp.coverage.uncovered_states
+    assert (frame["prior_only_rows"] == len(pp.coverage.uncovered_states)).all()
     assert len(frame) == len(pp.samples)
     assert list(frame["complex"]) == list(pp.complex_samples)
     np.testing.assert_array_equal(frame["complex_phi"], pp.complex_phi_samples)

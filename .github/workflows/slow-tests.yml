@@ -76,3 +76,19 @@ jobs:
       # -rs lists every skipped test with its reason at the end of the log.
       - name: Run full suite with slow tests
         run: uv run --all-extras pytest --slow --tb=short -v -rs
+
+  # Run fresh examples even if the commit has already passed the slow suite.
+  properties:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install the scientific test dependencies
+        run: uv sync --locked --python 3.13 --group dev --all-extras
+      - name: Run up to 1,000 examples of every property
+        run: |
+          uv run --all-extras pytest -m hypothesis --slow --hypothesis-profile=nightly \
+            --hypothesis-show-statistics --tb=short -rs

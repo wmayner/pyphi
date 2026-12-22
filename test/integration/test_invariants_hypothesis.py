@@ -27,22 +27,23 @@ from pyphi import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.distribution import repertoire_shape
+from pyphi.exceptions import StateUnreachableError
 from pyphi.partition import bipartition
 from pyphi.partition import directed_bipartition
 from pyphi.partition import joint_bipartitions
 from pyphi.substrate import Substrate
 from pyphi.system import System
 from test.hypothesis_utils import binary_state
+from test.hypothesis_utils import example_budget
 from test.hypothesis_utils import mechanism_purview_pair
 from test.hypothesis_utils import small_substrate
 from test.hypothesis_utils import small_system
 
 # Hypothesis settings: keep examples low because each draw constructs a real
 # System and computes repertoires (~tens of ms apiece on 3 nodes).
-# CI-friendly: 25-50 examples per test, no per-example deadline because TPM
-# construction has occasional slow paths.
+# The nightly profile expands the local budgets to 1,000 per property.
 DEFAULT_SETTINGS = settings(
-    max_examples=30,
+    max_examples=example_budget(30),
     deadline=None,
     suppress_health_check=[
         HealthCheck.too_slow,
@@ -280,7 +281,7 @@ class TestMetricInvariants:
         assert abs(float(d)) < 1e-10
 
     @settings(
-        max_examples=15,
+        max_examples=example_budget(15),
         deadline=None,
         suppress_health_check=[
             HealthCheck.too_slow,
@@ -308,7 +309,7 @@ class TestMetricInvariants:
             except ImportError:
                 pytest.skip("EMD backend (POT) not installed")
                 return
-            except Exception:
+            except StateUnreachableError:
                 assume(False)
                 return
 
@@ -443,7 +444,7 @@ class TestSignedPhi:
     """
 
     @settings(
-        max_examples=10,
+        max_examples=example_budget(10),
         deadline=None,
         suppress_health_check=[
             HealthCheck.too_slow,
@@ -457,7 +458,7 @@ class TestSignedPhi:
         s = data.draw(small_system())
         try:
             sia = s.sia()
-        except Exception:
+        except StateUnreachableError:
             assume(False)
             return
 
@@ -474,7 +475,7 @@ class TestSignedPhi:
         )
 
     @settings(
-        max_examples=10,
+        max_examples=example_budget(10),
         deadline=None,
         suppress_health_check=[
             HealthCheck.too_slow,
@@ -492,7 +493,7 @@ class TestSignedPhi:
         s = data.draw(small_system())
         try:
             ria = s.find_mip(Direction.CAUSE, (0,), (0,))
-        except Exception:
+        except StateUnreachableError:
             assume(False)
             return
 

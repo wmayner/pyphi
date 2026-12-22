@@ -34,6 +34,7 @@ from hypothesis import settings
 from hypothesis import strategies as st
 
 from pyphi.measures import distribution as measures
+from test.hypothesis_utils import example_budget
 
 getcontext().prec = 60
 _LN2 = Decimal(2).ln()
@@ -96,7 +97,7 @@ def _adversarial_pq(draw):
 
 
 class TestInformationDensityPrecision:
-    @settings(max_examples=300, deadline=None)
+    @settings(max_examples=example_budget(300), deadline=None)
     @given(pq=_adversarial_pq())
     def test_float64_matches_decimal_oracle(self, pq) -> None:
         p, q = pq
@@ -124,7 +125,7 @@ class TestInformationDensityPrecision:
 
 
 class TestPointwiseMutualInformationPrecision:
-    @settings(max_examples=200, deadline=None)
+    @settings(max_examples=example_budget(200), deadline=None)
     @given(pq=_adversarial_pq())
     def test_pmi_float64_matches_decimal_oracle(self, pq) -> None:
         p, q = pq

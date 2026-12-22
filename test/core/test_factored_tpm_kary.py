@@ -12,6 +12,7 @@ from hypothesis import settings
 from hypothesis import strategies as st
 
 from pyphi.core.tpm.factored import FactoredTPM
+from test.hypothesis_utils import example_budget
 
 ALPHABET_SIZES = st.integers(min_value=2, max_value=5)
 
@@ -37,13 +38,13 @@ def _factored_strategy(draw: st.DrawFn, max_nodes: int = 4) -> FactoredTPM:
 
 
 KARY_SETTINGS = settings(
-    max_examples=50,
+    max_examples=example_budget(50),
     deadline=None,
     suppress_health_check=[HealthCheck.too_slow],
 )
 
 
-@settings(parent=KARY_SETTINGS, max_examples=500)
+@settings(parent=KARY_SETTINGS, max_examples=example_budget(500))
 @given(_factored_strategy())
 def test_kary_to_joint_from_joint_round_trip(factored: FactoredTPM) -> None:
     """Reconstruct every factor, including unequal alphabet sizes."""

@@ -261,8 +261,9 @@ metadata = provenance.read_metadata(path)
 
 ## Reading older results
 
-New files use `format_version` 3. Upgrade all readers before sharing these
-files with collaborators. This reader also supports versions 1 and 2 of
+New files use `format_version` 4 to preserve system identity, search
+domain and tie evidence. An earlier reader must be upgraded to interpret
+these fields. This reader also supports versions 1 through 3 of
 the PyPhi 2 format. Files written by PyPhi 1.x's `jsonify` require
 {doc}`recomputation </migration/migration-2.0>`.
 

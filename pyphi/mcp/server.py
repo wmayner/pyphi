@@ -21,6 +21,7 @@ from __future__ import annotations
 import atexit
 import difflib
 from dataclasses import asdict
+from dataclasses import replace
 from importlib import metadata
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,7 @@ from pyphi.conf._helpers import PARALLEL_LEVELS
 from pyphi.conf.infrastructure import InfrastructureConfig
 from pyphi.cost import estimate_analysis
 from pyphi.cost import runtime_seconds
+from pyphi.formalism.iit4 import _escalation
 from pyphi.formalism.iit4 import _system_mip
 
 from . import _campaign
@@ -629,17 +631,18 @@ def analyze(
     if detail not in ("summary", "full"):
         raise ValueError(f"unknown detail: {detail!r}; expected 'summary' or 'full'")
     compute_arg = _compute_arg(compute)
-    from pyphi.analysis import (
-        _validate_congruent as validate_congruent,  # pyright: ignore[reportPrivateUsage]
-    )
+    from pyphi.analysis import AnalysisRequest
 
-    congruent = validate_congruent(congruent, compute_arg)
     substrate = _get_substrate(handle)
     indices = _subset_indices(substrate, subset)
     canonical_formalism, formalism_overrides = _formalism_overrides(
         formalism, mip_search
     )
     resolved_scope = _guard.scope_from_json(scope, substrate)
+    request = AnalysisRequest.resolve(
+        compute_arg, scope=resolved_scope, congruent=congruent
+    )
+    congruent = request.congruent
     coerced_state = _coerce_state(state)
 
     # Parallelism never changes a result, so it is no part of what identifies
@@ -659,6 +662,34 @@ def analyze(
         ref = _results.find(key)
         reused = ref is not None
         if ref is None:
+
+            def check_composition() -> None:
+                # Scope governs the requested output. The preceding state
+                # selection always compares full candidate structures.
+                if request.compute in (None, "ces") and resolved_scope is None:
+                    return  # Already priced, with the same unrestricted sweep.
+                full = estimate_analysis(
+                    substrate, subset=indices, compute="ces", limit=_GUARD_COUNT_BUDGET
+                )
+                if resolved_scope is not None:
+                    # The scoped sweep is independent of the full sweep.
+                    full = replace(
+                        full,
+                        mechanism_partition_sweeps=(full.mechanism_partition_sweeps or 0)
+                        + (estimate.mechanism_partition_sweeps or 0),
+                        solver_distinction_units=(full.distinction_units or 0)
+                        + (estimate.distinction_units or 0),
+                    )
+                try:
+                    _refuse_if_large(full, "sia", full.n_units)
+                except ValueError as exc:
+                    raise ValueError(
+                        f"A specified-state tie requires unrestricted Composition. {exc}"
+                    ) from exc
+
+            from pyphi import _work
+
+            budget = None
             fallback_rows: int | None = None
             if not confirm_large:
                 estimate = estimate_analysis(
@@ -674,6 +705,11 @@ def analyze(
                     compute,
                     substrate.size if indices is None else len(indices),
                 )
+                budget = _guard.runtime_budget(
+                    estimate,
+                    partition_limit=_SIA_PARTITION_LIMIT,
+                    solver_limit=_SIA_DP_UNIT_LIMIT,
+                )
                 if estimate.system_solver == "dp":
                     fallback_rows = _SIA_PARTITION_LIMIT
 
@@ -681,6 +717,8 @@ def analyze(
                 with (
                     pyphi.config.override(**_parallel_overrides(parallel, workers)),
                     _system_mip.fallback_limit(fallback_rows),
+                    _work.using(budget),
+                    _escalation.guard(None if confirm_large else check_composition),
                 ):
                     result = pyphi.analyze(
                         substrate,
@@ -824,7 +862,12 @@ def estimate_cost(
     return {
         "card": str(estimate),
         # The tool's own spelling of the full analysis, as its argument takes it.
-        "estimate": {**asdict(estimate), "compute": estimate.compute or "full"},
+        "estimate": {
+            **asdict(estimate),
+            "compute": estimate.compute or "full",
+            "conditional_composition": estimate.conditional_composition,
+            "system_partition_units": estimate.system_partition_units,
+        },
         "estimated_cpu_seconds": (None if units is None else runtime_seconds(units)),
         "total_estimated_cpu_seconds": estimate.estimated_seconds,
         "estimated_cpu_seconds_covers": (

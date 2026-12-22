@@ -167,3 +167,25 @@ class ClosedFormsAndMatching:
 
         payload = dumps(self.exact_res, format="msgpack")
         loads(payload, format="msgpack")
+
+
+class TriggeredResponse:
+    """Short row propagation and long matrix powers on the same substrate."""
+
+    params = [3, 160]
+    param_names = ["lag"]
+
+    def setup(self, lag: int) -> None:
+        self.substrate = _binary_perceptual_substrate(2, 7)
+        self.options = dict(
+            sensory_indices=(0, 1),
+            system_indices=tuple(range(2, 9)),
+            tau=lag,
+            tau_clamp=lag // 2,
+        )
+
+    def time_response(self, lag: int) -> None:
+        build_triggered_tpm(self.substrate, **self.options)
+
+    def peakmem_response(self, lag: int) -> None:
+        build_triggered_tpm(self.substrate, **self.options)

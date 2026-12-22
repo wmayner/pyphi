@@ -137,6 +137,30 @@ def test_optimize_concentrates_above_random_mean():
     assert result.trajectory["objective"].max() == pytest.approx(result.best_objective)
 
 
+def test_rejects_different_dynamics_when_rebuilding_the_winner():
+    # Both substrates are reducible and have the same score. Comparing
+    # only the objective cannot detect this change in the transition law.
+    seen = set()
+
+    def builder(theta):
+        key = tuple(theta)
+        probability = 0.25 if key in seen else 0.5
+        seen.add(key)
+        return pyphi.Substrate(np.full((4, 2), probability))
+
+    with pytest.raises(ValueError, match="winning candidate changed"):
+        optimize(
+            builder,
+            (0, 0),
+            [(0.0, 1.0)],
+            formalism="IIT_4_0_2026",
+            seed=7,
+            maxiter=1,
+            popsize=5,
+            parallel=False,
+        )
+
+
 def test_optimize_is_reproducible():
     axis = weight_axes(
         [ising.probability] * 3, FIG1A_WEIGHTS, [(0, 1)], temperature=0.25
@@ -576,6 +600,8 @@ def test_numpy_typed_arguments_produce_plain_settings(typed_and_plain_results):
     typed, plain = typed_and_plain_results
     assert {key: type(value) for key, value in typed.settings.items()} == {
         "backend": str,
+        "selection": str,
+        "verified_mip_search": str,
         "popsize": int,
         "maxiter": int,
         "tol": float,

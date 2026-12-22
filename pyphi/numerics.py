@@ -34,6 +34,11 @@ def _epsilon(precision: int | None = None) -> float:
     return 10 ** (-int(precision))
 
 
+def probability_increase(p: float, q: float) -> bool:
+    """Return whether p exceeds q beyond relative error, even for rare events."""
+    return bool(p > q and not math.isclose(p, q, rel_tol=_epsilon(), abs_tol=0.0))
+
+
 def eq(x: float, y: float, *, precision: int | None = None) -> bool:
     """Return whether two values are equal at the given or configured precision."""
     epsilon = _epsilon(precision)

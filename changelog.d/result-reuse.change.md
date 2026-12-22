@@ -1,0 +1,1 @@
+Record system fingerprints and search domains. Reusing restricted or unverified results requires `allow_unverified=True`. Reject known mismatches and preserve precision and parent links when resolving distinctions.

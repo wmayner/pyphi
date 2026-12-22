@@ -84,13 +84,20 @@ jobs:
       - name: Install dependencies
         run: uv sync --python 3.13 --group dev --all-extras
 
-      # Start a separate history after fixing the benchmark import path.
+      - name: Check benchmark imports and renderer setup on the installed wheel
+        run: |
+          uv build --wheel
+          wheel=$(echo dist/*.whl)
+          extras=$(uv run python scripts/check_benchmarks.py extras)
+          uv run --python 3.13 --no-project --isolated --with "$wheel$extras" python -I scripts/check_benchmarks.py smoke
+
+      # Start a separate history after fixing benchmark extras.
       - name: Restore accumulated ASV results
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: benchmarks/results
-          key: asv-results-v2-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: asv-results-v2-
+          key: asv-results-v3-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: asv-results-v3-
 
       - name: Configure ASV machine
         working-directory: benchmarks
@@ -117,6 +124,7 @@ jobs:
           uv run asv continuous --factor 1.5 "$BASE" HEAD --show-stderr \
             > "$RUNNER_TEMP/asv-continuous.log" 2>&1 || true
           cat "$RUNNER_TEMP/asv-continuous.log"
+          uv run python ../scripts/check_benchmarks.py coverage "$BASE" "$HEAD_SHA"
           uv run python ../scripts/format_asv_regression.py \
             --log "$RUNNER_TEMP/asv-continuous.log" \
             --base "$BASE" \
@@ -129,7 +137,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: benchmarks/results
-          key: asv-results-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          key: asv-results-v3-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Open/update regression issue
         if: steps.detect.outputs.regressed == 'true'

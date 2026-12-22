@@ -26,6 +26,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from pyphi.combinatorics import Score
+from pyphi.combinatorics import comparable_scores
+
 
 def _sia_unit_indices(sia: Any) -> tuple[int, ...] | None:
     """Return the candidate-system unit indices of a SIA, across formalisms.
@@ -39,8 +42,35 @@ def _sia_unit_indices(sia: Any) -> tuple[int, ...] | None:
     return getattr(sia, "unit_indices", None)
 
 
-def _structure_phi(system: Any) -> float:
-    return float(system.ces().big_phi)
+def composition_score(ces: Any) -> Score:
+    """Return the certified Composition objective, retaining overflow scale."""
+    import math
+
+    from pyphi.combinatorics import ScaledSum
+
+    distinctions = getattr(ces, "distinctions", None)
+    if (
+        distinctions is not None
+        and getattr(distinctions, "resolution_method", None) == "greedy"
+    ):
+        distinctions.check_composition(selection=True)
+    value = float(ces.big_phi)
+    if math.isfinite(value):
+        return value
+    scaled = getattr(getattr(ces, "relations", None), "sum_phi_scaled", None)
+    if scaled is None:
+        raise ValueError(
+            "Cannot select on a nonfinite Φ without a scaled relation total"
+        )
+    total = ScaledSum()
+    m, e = scaled()
+    total.add([m], shifts=[e])
+    total.add([float(ces.sum_phi_distinctions)])
+    return total.result()
+
+
+def _structure_phi(system: Any) -> Score:
+    return composition_score(system.ces())
 
 
 @dataclass(frozen=True)
@@ -79,7 +109,7 @@ class Candidate:
     sia_provider: Callable[[], Any]
     system_provider: Callable[[], Any]
     macro_units: tuple[Any, ...] | None = None
-    compute_big_phi: Callable[[Any], float] = _structure_phi
+    compute_big_phi: Callable[[Any], Score] = _structure_phi
 
 
 @dataclass(frozen=True)
@@ -161,7 +191,7 @@ def _fingerprint_key(system: Any):
     return key if key is not None else object()
 
 
-def _composition_scores(candidates: list[Candidate]) -> dict[int, float]:
+def _composition_scores(candidates: list[Candidate]) -> dict[int, Score]:
     """Compute Φ once per distinct system for all rounds of a tied group.
 
     Return only scores keyed by candidate identity so the systems can be
@@ -210,7 +240,7 @@ def _resolve_phi_tied_group(
     accepted: list[Candidate] = []
     failed: list[tuple[Candidate, ...]] = []
     remaining = list(survivors)
-    scores: dict[int, float] | None = None
+    scores: dict[int, Score] | None = None
     while remaining:
         unconflicted, remaining = _partition_conflicted(remaining)
         accepted.extend(unconflicted)
@@ -221,9 +251,14 @@ def _resolve_phi_tied_group(
         if scores is None:
             scores = _composition_scores(remaining)
         if scores:
-            best = max(scores[id(c)] for c in remaining)
+            values = comparable_scores(scores[id(c)] for c in remaining)
+            best = max(values)
             # numerics: tolerant — Φ-tier membership is a selection.
-            tier = [c for c in remaining if _numerics.eq(scores[id(c)], best)]
+            tier = [
+                c
+                for c, value in zip(remaining, values, strict=True)
+                if _numerics.eq(value, best)
+            ]
         else:
             tier = remaining
 

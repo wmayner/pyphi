@@ -407,7 +407,7 @@ results. Use `pyphi.Analysis.load(path)` to check the stored type. The
 extensions `.json`, `.mpk`, and `.msgpack` select the format. A final `.gz`
 adds compression.
 
-PyPhi 2 writes `format_version` 3 and reads versions 1 through 3.
+PyPhi 2 writes `format_version` 4 and reads versions 1 through 4.
 Older readers cannot open version 3. Recompute older results if complete
 tie families matter, as earlier files may omit alternatives. See
 {doc}`Save and load results </howto/save-load>` for details.
@@ -480,6 +480,40 @@ fail with an ordinary `AttributeError` or `TypeError` that does not give the
 replacement. Files saved by rc1–rc4 still load; a sweep table saved by
 a release candidate loads in the long format described below. Everything else
 that changed between the release candidates and 2.0.0 is in the tables here.
+
+### Auditing earlier analyses
+
+Check these cases first when reproducing work from an earlier release candidate.
+
+- Recompute IIT 4.0 analyses with units that have different numbers of
+  states. For partition selection each cut connection now counts
+  `log₂(k)` bits, where `k` is the number of states of its source.
+  For cause purviews the source is on the purview side. In rc4 every
+  connection counted equally. The winning system cut, distinctions,
+  relations and Φ can all change.
+- A square TPM now preserves both binary letters. A joint law that changes
+  support under factorization is rejected even at very small probabilities.
+  Recheck rare-state posteriors, multi-step TPMs and connectivity inferred
+  from small differences. See {doc}`../theory/conditional-independence`.
+- Matching checks stimulus length, unit order and each state position.
+  Boolean state letters mean 0 or 1. Unit and parent indices must be
+  integers. Triggering tests for a relative probability increase, so a
+  large likelihood ratio can matter even for rare events.
+- A computed SIA or collection of distinctions carries a system fingerprint.
+  A change of dynamics, grain or background requires recomputation. For
+  deliberate use of a restricted partition search or an older result without
+  a fingerprint, pass `system.ces(..., allow_unverified=True)`. This accepts
+  missing evidence only. Known conflicts still fail.
+- Read `analysis.system_phi` for system integration and
+  `analysis.structure_phi` for structure Φ. The latter is `None` under
+  IIT 3.0. For scoped and tied answers keep the added metadata columns when
+  exporting a table. A displayed reading may represent several tied choices.
+  See {doc}`../howto/tie-breaking` for the evidence and the explicit
+  best-effort option.
+- A state tie may require the full distinction search even when a request
+  asks only for a system value. The MCP server checks this extra work at
+  the point of escalation. Under IIT 3.0 it prices unrestricted concepts
+  for each cut. A previously accepted request may require confirmation.
 
 ### Results that change without an error
 

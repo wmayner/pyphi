@@ -101,6 +101,8 @@ from hypothesis import given  # noqa: E402
 from hypothesis import settings  # noqa: E402
 from hypothesis import strategies as st  # noqa: E402
 
+from test.hypothesis_utils import example_budget  # noqa: E402
+
 
 @st.composite
 def _small_substrate_arrays(draw):
@@ -131,7 +133,7 @@ def _small_substrate_arrays(draw):
     return tpm, cm
 
 
-@settings(max_examples=150, deadline=None)
+@settings(max_examples=example_budget(150), deadline=None)
 @given(_small_substrate_arrays())
 def test_relabeling_collides_and_agrees(arrays):
     tpm, cm = arrays
@@ -147,7 +149,7 @@ def test_relabeling_collides_and_agrees(arrays):
     assert base._cm_fingerprint == relabeled._cm_fingerprint
 
 
-@settings(max_examples=150, deadline=None)
+@settings(max_examples=example_budget(150), deadline=None)
 @given(_small_substrate_arrays(), _small_substrate_arrays())
 def test_math_difference_separates(a, b):
     with config.override(**_NO_CM_VALIDATION):

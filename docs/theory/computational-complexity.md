@@ -381,15 +381,32 @@ density reaches a threshold and whose purview union includes that
 unit-state pair. There are $2^k-k-1$ subsets of at least two such
 readings. Summing these counts weighted by the increments between
 successive density thresholds recovers that pair's contribution to the
-relation sum. Self-relations contribute separately.
+relation sum. Each distinction with a single reading contributes a fixed
+hit through its own density. PyPhi counts it once and removes it after
+that threshold. Only distinctions with several readings need to be
+checked at every threshold. Self-relations contribute separately.
 
 The count is convex in $k$. A straight line joining the counts at the
 smallest and largest possible $k$ therefore gives an upper bound. Summed
 over thresholds, these lines give a score that can be maximized separately
 for each distinction. If even that score is too small, the search can skip
-the entire branch. In the worst case the search is still exponential.
-PyPhi limits its work and warns before falling back to a greedy choice,
-which can miss the maximum. See {doc}`../howto/tie-breaking` for the
+the entire branch.
+
+Many thresholds can have the same set of qualifying options for a given
+distinction. PyPhi adds their slopes before updating those options. If
+fixing one distinction at a time fails to settle the maximum, PyPhi can
+spend the work saved on another split. For one threshold, either every
+distinction that can reach it does so, or at least one misses it. In the
+first branch each such distinction must pick a qualifying reading. In
+the second the upper endpoint of the count decreases by one, tightening
+the line. This search requires that the analytical sum discard no bits
+before its final rounding. It also checks that no earlier reading ties
+the maximum at the configured precision.
+
+In the worst case the search is still exponential.
+PyPhi bounds its work. An uncertified search raises
+`UnresolvedCompositionError` by default. Exploratory greedy selection
+requires `allow_greedy_composition=True` and can miss the maximum. See {doc}`../howto/tie-breaking` for the
 methods recorded in `ces.distinctions.resolution_method`.
 
 ### Connectivity matters as much as size

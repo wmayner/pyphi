@@ -5,6 +5,7 @@ from hypothesis import strategies as st
 
 from pyphi import automorphism as auto
 from test import example_substrates as es
+from test.hypothesis_utils import example_budget
 
 
 def test_relabel_joint_maps_and_xor_to_xor_and():
@@ -98,7 +99,7 @@ def test_canonical_state_idempotent_on_canonical_substrate():
     assert auto.canonical_state(canon, canon_state) == auto.canonical_state(s, state)
 
 
-@settings(max_examples=50)
+@settings(max_examples=example_budget(50))
 @given(bits=st.lists(st.integers(0, 1), min_size=2, max_size=2))
 def test_canonical_state_orbit_invariant(bits):
     # and_xor and xor_and are related by sigma=(1,0): state s on and_xor

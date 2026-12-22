@@ -57,7 +57,7 @@ class ContentCache:
                 name=name,
                 backing=self._cache,
                 stats=lambda: (self.hits, self.misses),
-                weigh=lambda: (self._store.nbytes, self._store.evictions),
+                weigh=self._store.metrics,
                 reset=self.clear,
             )
         )

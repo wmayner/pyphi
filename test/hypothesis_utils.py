@@ -5,11 +5,19 @@ from itertools import tee as _tee
 
 import numpy as np
 from hypothesis import assume
+from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.strategies import composite
 
 from pyphi.substrate import Substrate
 from pyphi.system import System
+
+
+def example_budget(local: int) -> int:
+    """Honor the nightly profile while preserving small per-test smoke budgets."""
+    if settings.get_current_profile_name() == "nightly":
+        return settings.default.max_examples
+    return local
 
 
 class PrettyIter:
