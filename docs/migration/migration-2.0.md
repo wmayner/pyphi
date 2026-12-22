@@ -27,7 +27,9 @@ topic is tagged with who it affects:
 | --- | --- | --- |
 | `pyphi.Network` | `pyphi.Substrate` | [1.x] |
 | `pyphi.Subsystem(network, state, nodes)` | `pyphi.System(substrate, state, subset=nodes)` | [1.x] |
-| `network.tpm` (an array) | `substrate.tpm` (a `FactoredTPM`; `np.asarray(substrate.tpm)` gives the state-by-node array when every unit is binary) | [1.x] |
+| `pyphi.node.Node`, `subsystem.nodes` | `pyphi.Unit` (`substrate.units`) and `pyphi.UnitState` (`system.units`) | [both] |
+| `NodeLabels`, `node_labels`, `node_indices` | `UnitLabels`, `unit_labels`, `unit_indices` | [both] |
+| `network.tpm` (an array) | `substrate.tpm` (a `FactoredTPM`; `np.asarray(substrate.tpm)` gives the state-by-unit array when every unit is binary) | [1.x] |
 | `pyphi.compute.*` | `pyphi.analyze(...)` | [1.x] |
 | `subsystem.cause_tpm`, `proper_cause_tpm` | `system.cause_marginal`, `proper_cause_marginal` | [4.0-branch] |
 | `subsystem.effect_tpm`, `proper_effect_tpm` | `system.effect_marginal`, `proper_effect_marginal` | [4.0-branch] |
@@ -43,7 +45,7 @@ topic is tagged with who it affects:
 | `pyphi.convert.b2l`, `l2b`, `l2s`, `b2s`, `s2l`, `s2b` | `be2le`, `le2be`, `le_index2state`, `be_index2state`, `state2le_index`, `state2be_index` | [1.x] |
 | `pyphi.convert.b2l_sbs`, `l2b_sbs` | `be2le_state_by_state`, `le2be_state_by_state` | [1.x] |
 | `pyphi.convert.to_md`, `to_2d` | `to_multidimensional`, `to_2dimensional` | [1.x] |
-| `pyphi.convert.sbn2sbs`, `sbs2sbn` | `state_by_node2state_by_state`, `state_by_state2state_by_node` | [1.x] |
+| `pyphi.convert.sbn2sbs`, `sbs2sbn` | `state_by_unit2state_by_state`, `state_by_state2state_by_unit` | [1.x] |
 | `pyphi.new_big_phi` (`phi_structure`, `sia`) | `pyphi.formalism.iit4` (`ces`, `sia`) | [4.0-branch] |
 | `pyphi.network_generator` | `pyphi.substrate_generator` | [4.0-branch] |
 | `pyphi.metrics` | `pyphi.measures` | [4.0-branch] |
@@ -160,7 +162,7 @@ values are the names in {mod}`pyphi.measures`.
 | `PICK_SMALLEST_PURVIEW` [1.x] | `formalism.iit.purview_tie_resolution`; the values are given below |
 | `ASSUME_CUTS_CANNOT_CREATE_NEW_CONCEPTS` | `formalism.iit.assume_partitions_cannot_create_new_concepts` |
 | `SHORTCIRCUIT_SIA` | `formalism.iit.shortcircuit_sia` |
-| `SINGLE_MICRO_NODES_WITH_SELFLOOPS_HAVE_PHI` | `formalism.iit.single_micro_nodes_with_selfloops_have_phi` |
+| `SINGLE_MICRO_NODES_WITH_SELFLOOPS_HAVE_PHI` | `formalism.iit.single_micro_units_with_selfloops_have_phi` |
 | `PRECISION` | `numerics.precision` |
 | `PARALLEL`, `PARALLEL_WORKERS`, `PARALLEL_BACKEND` | `infrastructure.parallel`, `parallel_workers`, `parallel_backend` |
 | `PARALLEL_COMPLEX_EVALUATION`, `PARALLEL_PURVIEW_EVALUATION`, `PARALLEL_MECHANISM_PARTITION_EVALUATION`, `PARALLEL_RELATION_EVALUATION` | the same names, lowercase, under `infrastructure`. These took a boolean in 1.x and now take a mapping; see below |
@@ -229,9 +231,9 @@ an `AttributeError`, or an `ImportError` when the module is gone.
 | `subsystem.network` | `system.substrate` |
 | `sia.cut`, on IIT 3.0, IIT 4.0 and actual-causation results | `sia.partition` |
 | `sia.ces`, `sia.partitioned_ces` | `sia.distinctions`, `sia.partitioned_distinctions` |
-| `major_complex.subsystem`, `major_complex.subsystem.nodes` | `complex.sia` and `complex.node_indices` |
+| `major_complex.subsystem`, `major_complex.subsystem.nodes` | `complex.sia` and `complex.unit_indices` |
 | `causal_nexus(...).transition` | `cause_indices` and `effect_indices` on the result |
-| `pyphi.models.Cut(from_nodes, to_nodes)` with `Subsystem(..., cut=)` | `pyphi.models.DirectedBipartition(direction, from_nodes, to_nodes)` with `System(..., partition=)` |
+| `pyphi.models.Cut(from_nodes, to_nodes)` with `Subsystem(..., cut=)` | `pyphi.models.DirectedBipartition(direction, from_units, to_units)` with `System(..., partition=)` |
 | `pyphi.compute.conceptual_info` | `pyphi.formalism.iit3.conceptual_info` |
 | `pyphi.distance.hamming_emd` | `pyphi.measures.distribution.hamming_emd` |
 | `pyphi.tpm.marginalize_out`, `node.tpm_on` | removed with the `pyphi.tpm` module; a substrate's TPM is a `FactoredTPM` (`pyphi.FactoredTPM`) with one conditional distribution per unit |
@@ -596,7 +598,7 @@ different numbers. Recompute results from any of these.
   and `prepare_ces(sia=)` raise a `ValueError` for results computed on another
   system.
 - **Macro unit labels.** A `MacroSystem` built by `MacroSystem.from_micro`
-  without `node_labels`, including every complex the grain search returns,
+  without `unit_labels`, including every complex the grain search returns,
   labels each unit by its micro constituents' labels (`"C"`, `"AB"`) where rc3
   used `n0`, `n1`. Code that looked up a macro unit by its default label needs
   the new label.
@@ -629,7 +631,7 @@ different numbers. Recompute results from any of these.
   the old shape). The `specified_state` column of `RepertoireIrreducibilityAnalysis`
   and `MaximallyIrreducibleCause/Effect` frames is a tuple, and a new
   `intrinsic_specification` column holds the intrinsic specification.
-  `Complex.to_pandas()` has a `node_indices` column, and `Analysis.to_pandas()`
+  `Complex.to_pandas()` has a `unit_indices` column, and `Analysis.to_pandas()`
   starts with `formalism`, `subset`, `state` (the substrate's state, as in a
   sweep's rows) and `current_state` (the subset's state) columns. The
   `partition` column of `LandscapeSection.df` and `OptimizationResult.to_pandas()`
@@ -650,7 +652,8 @@ different numbers. Recompute results from any of these.
 | `TransitionSystem.from_substrate(substrate, before_state, after_state, cause_indices, effect_indices, direction, partition)` | `TransitionSystem(...)` with the same arguments |
 | `MacroSystem.from_substrate(...)`, which always raised a `TypeError` | `MacroSystem.from_micro(...)` |
 | `System(substrate, state, node_indices)`, positional or as `node_indices=`; `Substrate.sia(state, indices)` and `ces`, positional or as `indices=` | `subset=`, keyword-only. The `TypeError` says so |
-| `MacroSystem(substrate, state, node_indices, ...)` | `MacroSystem(substrate, state, units, ...)` with `subset=` keyword-only; `MacroSystem.from_micro` is unchanged |
+| `MacroSystem(substrate, state, node_indices, ...)` | `MacroSystem(substrate, state, macro_units=..., ...)` with `subset=` keyword-only; `MacroSystem.from_micro` is preferred |
+| `Node`, `NodeLabels`, `node_labels`, `node_indices`, `n_nodes`, `from_nodes`/`to_nodes`, `state_by_node`, `single_micro_nodes_with_selfloops_have_phi`; `MacroSystem.units`, `Complex.units`, `ExcludedCandidate.units` | `Unit` (`substrate.units`) / `UnitState` (`system.units`), `UnitLabels`, `unit_labels`, `unit_indices`, `n_units`, `from_units`/`to_units`, `state_by_unit`, `single_micro_units_with_selfloops_have_phi`; `macro_units` on `MacroSystem`, `Complex`, and `ExcludedCandidate`. Saved v1–v3 files still load |
 | `pyphi.actual.events(..., nodes)`, and `indices=` on `true_events` and `extrinsic_events` | `subset=` on all three, keyword-only |
 | `major_complex=` on `true_events` and `extrinsic_events` | `maximal_complex=` |
 | `pyphi.substrate.reachable_systems(substrate, indices, state)` | `reachable_systems(substrate, state, subset=...)` |

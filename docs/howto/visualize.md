@@ -213,7 +213,7 @@ one (or several, overlaid) as a bar panel — here the system's cause repertoire
 over its past states:
 
 ```{code-cell} python
-repertoire = system.cause_repertoire(system.node_indices, system.node_indices)
+repertoire = system.cause_repertoire(system.unit_indices, system.unit_indices)
 fig, ax = viz.plot_distribution(repertoire)
 ```
 
@@ -234,7 +234,7 @@ fig, axes = viz.plot_repertoires(system, sia)
 
 `plot_dynamics` draws a state raster: time on the x-axis, units on the y-axis,
 cell brightness for each unit's state along a trajectory. Simulate one from a
-multidimensional state-by-node TPM (with a seeded generator, so it reproduces):
+multidimensional state-by-unit TPM (with a seeded generator, so it reproduces):
 
 ```{code-cell} python
 from pyphi import convert, dynamics
@@ -243,7 +243,7 @@ tpm = convert.to_multidimensional(examples.xor_substrate().tpm.to_pandas().value
 trajectory = dynamics.simulate(
     tpm, initial_state=(1, 0, 0), timesteps=20, rng=np.random.default_rng(0)
 )
-fig, ax = viz.plot_dynamics(np.array(trajectory), node_labels=list(system.node_labels))
+fig, ax = viz.plot_dynamics(np.array(trajectory), unit_labels=list(system.unit_labels))
 ```
 
 Any array of shape `(timesteps, units)` works, so a recorded or synthetic

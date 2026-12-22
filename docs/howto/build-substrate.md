@@ -27,7 +27,7 @@ pyphi.config.progress_bars = False
 
 ## From a transition probability matrix
 
-The usual input is **state-by-node** form: one row per current state, one
+The usual input is **state-by-unit** form: one row per current state, one
 column per unit, each entry the probability that the unit is ON at the next
 step. Rows are ordered so that the **first unit changes fastest** (PyPhi's
 little-endian convention): for three units the rows are the states
@@ -44,7 +44,7 @@ tpm = np.array([
     [0.9, 0.9, 0.9],   # (0, 1, 1)
     [0.1, 0.9, 0.1],   # (1, 1, 1)
 ])
-substrate = pyphi.Substrate(tpm, node_labels=("A", "B", "C"))
+substrate = pyphi.Substrate(tpm, unit_labels=("A", "B", "C"))
 substrate
 ```
 
@@ -88,7 +88,7 @@ w = np.array([
     [0.1, 0.3, 0.2, 0.4],
     [0.4, 0.1, 0.3, 0.2],
 ])
-logistic = build_substrate("sigmoid", w, determinism=3.0, node_labels=("A", "B", "C", "D"))
+logistic = build_substrate("sigmoid", w, determinism=3.0, unit_labels=("A", "B", "C", "D"))
 logistic
 ```
 
@@ -141,7 +141,7 @@ rows = np.ravel_multi_index(current.T[::-1], (2, 2, 2))
 next_state = (rng.random((200, 3)) < tpm[rows]).astype(int)
 
 posterior = pyphi.estimate_substrate(
-    (current, next_state), regime="perturbational", node_labels=("A", "B", "C")
+    (current, next_state), regime="perturbational", unit_labels=("A", "B", "C")
 )
 posterior.mean_substrate()
 ```
@@ -154,7 +154,7 @@ uncertainty through an analysis; see {ref}`the what's-new tour
 
 ## Units with more than two states
 
-The state-by-node and state-by-state inputs are for binary units. A unit
+The state-by-unit and state-by-state inputs are for binary units. A unit
 with more states is given in factored form: `marginals=`, one array per
 unit of shape `(*alphabet_sizes, k_i)` holding the unit's next-state
 distribution for every current state, together with `alphabet=` (one size

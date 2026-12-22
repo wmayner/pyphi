@@ -145,7 +145,7 @@ subset:
 
 ```{code-cell} python
 for complex_ in substrate.complexes(state):
-    print(complex_.node_indices, round(float(complex_.phi), 4))
+    print(complex_.unit_indices, round(float(complex_.phi), 4))
 ```
 
 The substrate condenses into two complexes: the single unit `C`, and the pair

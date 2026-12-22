@@ -66,7 +66,7 @@ tpm = np.array(
         [0.95, 0.95],
     ]
 )
-substrate = Substrate(tpm, node_labels=("A", "B"))
+substrate = Substrate(tpm, unit_labels=("A", "B"))
 ```
 
 ## Pre-flight the cost
@@ -147,14 +147,14 @@ len(temporal.complexes)
 
 {func}`pyphi.analyze <pyphi.analyze>` with `grains` returns a
 `ComplexesResult`. Its `complexes` are the winners of the exclusion cascade,
-each a `Complex` with its micro footprint (`node_indices`), its φₛ, and its
+each a `Complex` with its micro footprint (`unit_indices`), its φₛ, and its
 macro units. Iterate them to see which units won and at which grain (each
 unit's `update_grain` is its temporal window):
 
 ```{code-cell} python
 for complex_ in result.complexes:
-    grains = tuple(unit.update_grain for unit in complex_.units)
-    print(complex_.node_indices, round(complex_.phi, 6), grains)
+    grains = tuple(unit.update_grain for unit in complex_.macro_units)
+    print(complex_.unit_indices, round(complex_.phi, 6), grains)
 ```
 
 Every winner reports its `exclusion_margin` — how far it finished ahead of the
@@ -172,7 +172,7 @@ winner is a coarse-graining of both units, and its strongest beaten rival is a
 
 ```{code-cell} python
 rival = max(winner.excluded, key=lambda candidate: candidate.phi)
-rival.node_indices, round(rival.phi, 6)
+rival.unit_indices, round(rival.phi, 6)
 ```
 
 In a condensation with several complexes, `excluded` can also hold candidates

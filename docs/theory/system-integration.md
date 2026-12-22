@@ -141,7 +141,7 @@ whole substrate:
 
 ```{code-cell} python
 for complex_ in substrate.complexes((0, 1, 1)):
-    print(complex_.node_indices, round(float(complex_.phi), 4))
+    print(complex_.unit_indices, round(float(complex_.phi), 4))
 ```
 
 Two non-overlapping complexes remain: the single unit $\{C\}$ and the pair

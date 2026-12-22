@@ -665,7 +665,7 @@ tpm = np.array(
         [0.95, 0.95],
     ]
 )
-substrate = Substrate(tpm, node_labels=("A", "B"))
+substrate = Substrate(tpm, unit_labels=("A", "B"))
 
 estimate = SearchBounds().estimate(substrate)
 estimate.distinct_systems_upper_bound

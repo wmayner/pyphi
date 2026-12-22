@@ -251,7 +251,7 @@ use {func}`~pyphi.actual.nexus`. Each result is a system irreducibility analysis
 whose cause and effect units identify the transition it describes.
 
 ```{code-cell} python
-labels = substrate.node_labels
+labels = substrate.unit_labels
 for candidate in actual.nexus(substrate, X_state, Y_state):
     cause = ",".join(labels[i] for i in candidate.cause_indices)
     effect = ",".join(labels[i] for i in candidate.effect_indices)

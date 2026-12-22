@@ -242,7 +242,7 @@ below are the only files the server writes.
   where it has one.
 - `build_substrate` — build a substrate from a transition probability matrix.
 - `describe_substrate` — inspect a substrate's nodes, connectivity, state
-  convention, its transition probability matrix as state-by-node rows
+  convention, its transition probability matrix as state-by-unit rows
   (up to 256 states), and the PyPhi version serving it.
 - `analyze` — compute system integrated information φₛ and the Φ-structure of a
   substrate in a state, optionally on multiple cores for that call

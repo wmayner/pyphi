@@ -28,7 +28,7 @@ library.**
 | Mutable? | Yes (state changes in place) | No (`frozen=True` dataclass) |
 
 So migration **never** maps `Unit → Unit`. Instead, a unit's *behavior* (its
-mechanism + inputs + params) becomes one entry in a `node_params` dict consumed
+mechanism + inputs + params) becomes one entry in a `unit_params` dict consumed
 by `pyphi.substrate_generator.create_substrate()`, which builds a stateless
 `pyphi.Substrate`.
 
@@ -36,10 +36,10 @@ by `pyphi.substrate_generator.create_substrate()`, which builds a stateless
 
 | concept | `substrate_modeler` | current PyPhi |
 |---|---|---|
-| dynamics container | `Substrate(units, state)` — stateful, owns TPM logic | `Substrate(tpm, cm, node_labels)` — **stateless** value type |
+| dynamics container | `Substrate(units, state)` — stateful, owns TPM logic | `Substrate(tpm, cm, unit_labels)` — **stateless** value type |
 | where state is stored | on the substrate and on each unit | on `System`, not on the substrate |
 | analyzable object | `pyphi` `Subsystem` (old) | `pyphi.System` |
-| per-node construction | build `Unit`/`CompositeUnit` objects, pass a list to `Substrate(...)` | pass a `node_params` dict to `create_substrate(...)` |
+| per-node construction | build `Unit`/`CompositeUnit` objects, pass a list to `Substrate(...)` | pass a `unit_params` dict to `create_substrate(...)` |
 
 The original analyzed the substrate's **`dynamic_tpm`** (present state = past
 state). PyPhi has no separate "present" and "past" — a single static
@@ -57,7 +57,7 @@ Porting a script is therefore two independent jobs:
 
 ## 2. Construction: the canonical rebuild with `create_substrate`
 
-`create_substrate(node_params)` mirrors the original's per-node construction most
+`create_substrate(unit_params)` mirrors the original's per-node construction most
 directly: each node names a `mechanism`, its `inputs`, and a `params` dict.
 
 ```python
@@ -79,7 +79,7 @@ system = pyphi.System(substrate, (1, 0, 0))
 
 The translation from `substrate_modeler` is mechanical:
 
-| `substrate_modeler` | `create_substrate` `node_params` entry |
+| `substrate_modeler` | `create_substrate` `unit_params` entry |
 |---|---|
 | `Unit(index=j, inputs=I, mechanism=M, params=P, label=L)` | `j: {"mechanism": M, "inputs": I, "params": P}` (label via the `labels` arg) |
 | a unit's `state` / `input_state` | dropped — state is passed to `System`, not the substrate |
@@ -98,7 +98,7 @@ What `create_substrate` does for you:
 - **Binds each node's params independently** (so two nodes can use the same
   mechanism with different params — no shared-parameter limitation).
 
-`node_params` may be an integer-keyed dict (sorted by index) or an ordered list.
+`unit_params` may be an integer-keyed dict (sorted by index) or an ordered list.
 
 ---
 
@@ -248,11 +248,11 @@ removed** — those operations are now methods on `System` and `Substrate`.
 
 | old `substrate_modeler` / old PyPhi | current PyPhi |
 |---|---|
-| `pyphi.network.Network(tpm, cm)` | `pyphi.Substrate(tpm, cm, node_labels)` |
+| `pyphi.network.Network(tpm, cm)` | `pyphi.Substrate(tpm, cm, unit_labels)` |
 | `pyphi.subsystem.Subsystem(net, state, nodes)` | `pyphi.System(sub, state, subset=nodes)` |
 | `substrate.get_network(state)` | the `Substrate` is stateless — build it once; state goes to the `System` |
 | `substrate.get_subsystem(state, nodes)` | `System(sub, state, subset=nodes)` |
-| `substrate.dynamic_tpm` | `sub.tpm` (a `FactoredTPM`; `np.asarray(sub.tpm.to_joint())[..., 1]` for the state-by-node ON-probabilities) |
+| `substrate.dynamic_tpm` | `sub.tpm` (a `FactoredTPM`; `np.asarray(sub.tpm.to_joint())[..., 1]` for the state-by-unit ON-probabilities) |
 | `compute.big_phi(subsystem)` | `system.sia().phi`: IIT 3.0's Φ under the `iit3` preset (see *IIT version* below), and $\varphi_s$ under the IIT 4.0 default |
 | `compute.ces(subsystem)` | `system.ces()` |
 | `compute.major_complex(network, state)` | `sub.maximal_complex(state)` |
@@ -329,7 +329,7 @@ W = np.array([
 substrate = build_substrate(
     unit_functions=["or", "and", "parity"],   # xor == parity
     weights=W,
-    node_labels=("A", "B", "C"),
+    unit_labels=("A", "B", "C"),
 )
 
 system = pyphi.System(substrate, (1, 0, 0))
@@ -351,8 +351,8 @@ substrate, use `create_substrate` with `resonator` / composite specs (§2, §4).
 
 1. For each old `Unit` / `CompositeUnit`, record its `mechanism` (or sub-units +
    `mechanism_combination`), `inputs`, `params`, and `label`.
-2. Build a `node_params` dict: one entry per node, keyed by index.
-3. `substrate = create_substrate(node_params, labels=...)`.
+2. Build a `unit_params` dict: one entry per node, keyed by index.
+3. `substrate = create_substrate(unit_params, labels=...)`.
 4. `system = pyphi.System(substrate, state, subset=nodes)`.
 5. Replace every old `compute.*` / `Subsystem` / `Network` call using §6.
 6. If reproducing pre-4.0 numbers, wrap analysis in

@@ -28,7 +28,7 @@ background
 
 transition probability matrix (TPM)
   The substrate's probabilities of next states given current states, in
-  state-by-node form: one row per current state (first unit changing
+  state-by-unit form: one row per current state (first unit changing
   fastest), one column per unit. {doc}`../howto/build-substrate`;
   {ref}`tpm-conventions`.
 

@@ -76,7 +76,7 @@ tpm = np.array(
         [0.95, 0.95],
     ]
 )
-substrate = Substrate(tpm, node_labels=("A", "B"))
+substrate = Substrate(tpm, unit_labels=("A", "B"))
 state = (0, 0)
 ```
 
@@ -205,7 +205,7 @@ len(result.complexes)
 
 ```{code-cell} python
 winner = result.complexes[0]
-winner.units
+winner.macro_units
 ```
 
 The search, given every possible 2-constituent mapping, finds exactly the
@@ -254,7 +254,7 @@ tpm4 = np.array(
         [0.96, 0.96, 0.96, 0.96],
     ]
 )
-substrate4 = Substrate(tpm4, node_labels=("A", "B", "C", "D"))
+substrate4 = Substrate(tpm4, unit_labels=("A", "B", "C", "D"))
 ```
 
 ```{code-cell} python
@@ -264,7 +264,7 @@ len(result.complexes)
 ```
 
 ```{code-cell} python
-for unit in result.complexes[0].units:
+for unit in result.complexes[0].macro_units:
     print(unit.constituents, unit.mapping)
 ```
 
@@ -325,7 +325,7 @@ The following substrate is one where a temporal unit wins. It is a three-unit
 deterministic system given as a function table: entry `i` is the index of the
 state the system moves to from state `i`, with states written in little-endian
 order (`A` is bit 0). A short loop turns the table into an 8 × 3
-state-by-node TPM:
+state-by-unit TPM:
 
 ```{code-cell} python
 # state index -> next-state index; little-endian, A = bit 0
@@ -336,7 +336,7 @@ for state_index, next_index in enumerate(fn_table):
     for bit in range(3):
         tpm[state_index, bit] = (next_index >> bit) & 1
 
-substrate = Substrate(tpm, node_labels=("A", "B", "C"))
+substrate = Substrate(tpm, unit_labels=("A", "B", "C"))
 history = [(0, 0, 1), (0, 0, 0)]
 ```
 
@@ -350,8 +350,8 @@ result = pyphi.analyze(
 )
 
 for complex_ in result.complexes:
-    grains = [unit.micro_grain for unit in complex_.units]
-    print(complex_.node_indices, f"{float(complex_.phi):.4f}", grains)
+    grains = [unit.micro_grain for unit in complex_.macro_units]
+    print(complex_.unit_indices, f"{float(complex_.phi):.4f}", grains)
 ```
 
 Both complexes are temporal: each is a single update-grain-2 unit — `{A}` with
@@ -360,7 +360,7 @@ over `A`:
 
 ```{code-cell} python
 winner = result.maximal_complex
-winner.units[0], round(winner.exclusion_margin, 6)
+winner.macro_units[0], round(winner.exclusion_margin, 6)
 ```
 
 Its `exclusion_margin` is how far it beats the strongest overlapping
@@ -373,12 +373,12 @@ micro_universe = max(
     (
         candidate
         for candidate in winner.excluded
-        if candidate.node_indices == (0, 1, 2)
-        and all(unit.update_grain == 1 for unit in candidate.units)
+        if candidate.unit_indices == (0, 1, 2)
+        and all(unit.update_grain == 1 for unit in candidate.macro_units)
     ),
     key=lambda candidate: candidate.phi,
 )
-print(micro_universe.node_indices, round(micro_universe.phi, 4))
+print(micro_universe.unit_indices, round(micro_universe.phi, 4))
 ```
 
 The full micro universe reaches φₛ ≈ 0.2075, yet the temporal unit over `A`

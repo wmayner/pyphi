@@ -132,7 +132,7 @@ pair `(0, 1)`. Which one PyPhi reports depends entirely on
 
 ```{code-cell} python
 system = pyphi.examples.basic_system()
-system.state, list(system.node_labels)
+system.state, list(system.unit_labels)
 ```
 
 Under the default (`"PHI"` alone), the two purviews are tied on $\varphi$ and

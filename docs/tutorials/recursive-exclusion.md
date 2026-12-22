@@ -69,7 +69,7 @@ for row in range(2**n):
     state = np.array([(row >> k) & 1 for k in range(n)])
     tpm[row] = 0.05 + weights @ state
 
-substrate = pyphi.Substrate(tpm, node_labels=("A", "B", "C", "D"))
+substrate = pyphi.Substrate(tpm, unit_labels=("A", "B", "C", "D"))
 state = (0, 0, 0, 0)
 ```
 
@@ -83,7 +83,7 @@ neighbors.
 found = substrate.complexes(state)
 
 for complex_ in found:
-    print(complex_.node_indices, float(complex_.phi))
+    print(complex_.unit_indices, float(complex_.phi))
 ```
 
 Both $\{A,B\}$ *and* $\{C,D\}$ are complexes. A non-recursive reading of
@@ -105,7 +105,7 @@ cd = found[1]
 phi = float(cd.phi)
 for record in sorted(cd.excluded, key=lambda r: -r.phi):
     beaten = record.phi < phi or numerics.eq(record.phi, phi)
-    print(f"{record.node_indices}  φₛ={record.phi:.4f}  [{'beaten' if beaten else 'excluded earlier'}]")
+    print(f"{record.unit_indices}  φₛ={record.phi:.4f}  [{'beaten' if beaten else 'excluded earlier'}]")
 ```
 
 $\{C,D\}$'s records contain candidates with **higher** $\varphi_s$ than
@@ -124,7 +124,7 @@ earlier by another complex do not enter the margin:
 ```{code-cell} python
 for complex_ in found:
     print(
-        complex_.node_indices,
+        complex_.unit_indices,
         f"φₛ={float(complex_.phi):.4f}",
         f"margin={complex_.exclusion_margin:.4f}",
     )

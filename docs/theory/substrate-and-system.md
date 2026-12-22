@@ -47,7 +47,7 @@ substrate
 ```
 
 The repr shows the transition probability matrix (TPM) $\mathcal{T}_U$ in
-state-by-node form: one row per current state, one column per unit, giving the
+state-by-unit form: one row per current state, one column per unit, giving the
 probability that each unit turns on at the next step. The **connectivity
 matrix** records which units influence which — the causal wiring that the TPM
 quantifies:
@@ -84,7 +84,7 @@ system
 ```
 
 Here `subset` selects the units $S = \{A, B\}$, which the system records as
-`system.node_indices`; the remaining unit $C$ is causally marginalized, so the
+`system.unit_indices`; the remaining unit $C$ is causally marginalized, so the
 analysis sees $A$ and $B$ from their own intrinsic perspective: $C$ is held at
 its current state for effects, and its past states are weighted by their
 probability given the current state for causes.

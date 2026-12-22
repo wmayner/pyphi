@@ -26,7 +26,7 @@ import pyphi
 pyphi.config.progress_bars = False
 ```
 
-(state-by-node-form)=
+(state-by-unit-form)=
 ## State-by-node form
 
 The usual input. Entry $(i, j)$ is the probability that unit $j$ is ON at
@@ -41,7 +41,7 @@ tpm = np.array([
     [0.5, 0.6],   # (0, 1)
     [0.7, 0.8],   # (1, 1)
 ])
-substrate = pyphi.Substrate(tpm, node_labels=("A", "B"))
+substrate = pyphi.Substrate(tpm, unit_labels=("A", "B"))
 substrate.tpm.to_pandas()
 ```
 
@@ -52,8 +52,8 @@ directly:
 substrate.tpm.to_pandas().loc[(1, 0)]
 ```
 
-(multidimensional-state-by-node-form)=
-## Multidimensional state-by-node form
+(multidimensional-state-by-unit-form)=
+## Multidimensional state-by-unit form
 
 The same matrix reshaped to $n + 1$ dimensions: the first $n$ index the
 current state of each unit and the last holds the probabilities of each
@@ -77,7 +77,7 @@ form.
 
 ```{warning}
 A state-by-state matrix can encode dependencies between units' next states
-that no state-by-node or factored matrix can, so the conversion loses
+that no state-by-unit or factored matrix can, so the conversion loses
 information unless the matrix is conditionally independent, which is the
 case PyPhi requires; see {ref}`conditional-independence`. A matrix that is
 not is rejected with a
@@ -101,7 +101,7 @@ for k in alphabet:
     factor = rng.random((*alphabet, k))
     marginals.append(factor / factor.sum(axis=-1, keepdims=True))
 ternary = pyphi.Substrate(
-    marginals=marginals, state_space=((0, 1, 2), (0, 1)), node_labels=("P", "M")
+    marginals=marginals, state_space=((0, 1, 2), (0, 1)), unit_labels=("P", "M")
 )
 ternary.tpm.state_space
 ```
@@ -117,8 +117,8 @@ NumPy's 64-axis limit), pass parent-only factor tables to
 
 ```{tip}
 {mod}`pyphi.convert` converts between the joint forms
-({func}`~pyphi.convert.state_by_state2state_by_node`,
-{func}`~pyphi.convert.state_by_node2state_by_state`,
+({func}`~pyphi.convert.state_by_state2state_by_unit`,
+{func}`~pyphi.convert.state_by_unit2state_by_state`,
 {func}`~pyphi.convert.to_multidimensional`,
 {func}`~pyphi.convert.to_2dimensional`) and between states and row indices
 ({func}`~pyphi.convert.state2le_index`,

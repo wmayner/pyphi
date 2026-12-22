@@ -36,7 +36,7 @@ influence within the same step, which a complete model rules out. The joint
 transition therefore factors into one term per unit.
 
 This is what lets a substrate be described by per-unit transition probabilities
-(a state-by-node transition probability matrix) rather than by joint transitions,
+(a state-by-unit transition probability matrix) rather than by joint transitions,
 and it is what allows a partition to be applied to individual connections: noising
 one unit's inputs changes that unit's factor and leaves the others as they were.
 The assumption is the second equation of the IIT 4.0 formalism (Albantakis et
@@ -71,16 +71,16 @@ except pyphi.exceptions.ConditionallyDependentError as error:
 
 ## Recovering an independent representation
 
-Every state-by-node matrix corresponds to a unique conditionally independent
-state-by-state matrix. Converting a conditionally dependent matrix to state-by-node
+Every state-by-unit matrix corresponds to a unique conditionally independent
+state-by-state matrix. Converting a conditionally dependent matrix to state-by-unit
 form and back reveals the independent representation PyPhi would assume — the two
 units become independent, each flipping with probability one-half:
 
 ```{code-cell} python
 from pyphi import convert
 
-sbn = convert.state_by_state2state_by_node(pyphi.examples.cond_depend_tpm())
-convert.state_by_node2state_by_state(sbn)
+sbn = convert.state_by_state2state_by_unit(pyphi.examples.cond_depend_tpm())
+convert.state_by_unit2state_by_state(sbn)
 ```
 
 The dependence in the original matrix can always be restored by adding the

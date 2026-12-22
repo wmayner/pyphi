@@ -134,7 +134,7 @@ single sensor but the *joint* occurrence of all three sensors — a composite
 cause that no first-order analysis can represent:
 
 ```{code-cell} python
-labels = substrate.node_labels
+labels = substrate.unit_labels
 for link in account:
     mechanism = ",".join(labels[i] for i in link.mechanism)
     purview = ",".join(labels[i] for i in link.purview)
