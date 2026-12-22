@@ -569,8 +569,12 @@ def test_dynamics_accept_2d_state_by_unit_tpm():
             tpm_md, state
         )
     np.testing.assert_array_equal(
-        mean_dynamics(tpm_2d, repetitions=3, timesteps=6, seed=5, parallel=False, progress=False),
-        mean_dynamics(tpm_md, repetitions=3, timesteps=6, seed=5, parallel=False, progress=False),
+        mean_dynamics(
+            tpm_2d, repetitions=3, timesteps=6, seed=5, parallel=False, progress=False
+        ),
+        mean_dynamics(
+            tpm_md, repetitions=3, timesteps=6, seed=5, parallel=False, progress=False
+        ),
     )
 
 
