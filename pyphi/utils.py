@@ -117,8 +117,15 @@ def np_hash(a: np.ndarray | None) -> int:
     # Ensure that hashes are equal whatever the ordering in memory (C or
     # Fortran)
     a = np.ascontiguousarray(a)
+    # Include the shape and dtype so that arrays with identical raw bytes
+    # but different shapes or dtypes (e.g. (2, 2) vs (4,), or int32 vs
+    # float64) do not collide.
+    digest = hashlib.sha1()
+    digest.update(repr(tuple(a.shape)).encode())
+    digest.update(a.dtype.str.encode())
+    digest.update(a.tobytes())
     # Compute the digest and return a decimal int
-    return int(hashlib.sha1(a.view(a.dtype)).hexdigest(), 16)
+    return int(digest.hexdigest(), 16)
 
 
 class np_hashable:
