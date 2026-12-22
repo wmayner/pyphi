@@ -6,12 +6,10 @@ different representations that these functions convert between.
 """
 
 import logging
-from itertools import product
 from math import log2
 
 import numpy as np
 
-from .utils import all_states
 from .utils import assume_integer
 
 # Create a logger for this module.
@@ -30,7 +28,13 @@ def reverse_bits(i, n):
     >>> reverse_bits(1, 2)
     2
     """
-    return int(bin(i)[2:].zfill(n)[::-1], 2)
+    if n < 0:
+        raise ValueError(f"bit width n must be non-negative; got {n}")
+    result = 0
+    for _ in range(n):
+        result = (result << 1) | (i & 1)
+        i >>= 1
+    return result
 
 
 def be2le(i, n):
@@ -76,7 +80,15 @@ def state2be_index(state):
     >>> state2be_index((1, 1, 1, 0, 0, 0, 0, 0))
     224
     """
-    return int("".join(str(int(n)) for n in state), 2)
+    index = 0
+    for node_state in state:
+        bit = int(node_state)
+        if bit not in (0, 1):
+            raise ValueError(
+                f"state entries must be binary (0 or 1); got {node_state!r}"
+            )
+        index = (index << 1) | bit
+    return index
 
 
 def state2le_index(state):
@@ -102,7 +114,15 @@ def state2le_index(state):
     >>> state2le_index((1, 1, 1, 0, 0, 0, 0, 0))
     7
     """
-    return int("".join(str(int(n)) for n in state[::-1]), 2)
+    index = 0
+    for shift, node_state in enumerate(state):
+        bit = int(node_state)
+        if bit not in (0, 1):
+            raise ValueError(
+                f"state entries must be binary (0 or 1); got {node_state!r}"
+            )
+        index |= bit << shift
+    return index
 
 
 def le_index2state(i, number_of_nodes):
@@ -193,12 +213,19 @@ def be2le_state_by_state(tpm):
            [ 4,  6,  5,  7],
            [12, 14, 13, 15]])
     """
-    le = np.empty(tpm.shape, dtype=tpm.dtype)
+    tpm = np.asarray(tpm)
+    if tpm.ndim != 2 or tpm.shape[0] != tpm.shape[1]:
+        raise ValueError(
+            f"state-by-state TPM must be a 2-D square array; got shape {tpm.shape}"
+        )
     N = tpm.shape[0]
     n = assume_integer(log2(N))
-    for i, j in product(range(N), repeat=2):
-        le[i, j] = tpm[be2le(i, n), be2le(j, n)]
-    return le
+    perm = np.arange(N, dtype=np.intp)
+    rev = np.zeros(N, dtype=np.intp)
+    for _ in range(n):
+        rev = (rev << 1) | (perm & 1)
+        perm >>= 1
+    return tpm[np.ix_(rev, rev)]
 
 
 le2be_state_by_state = be2le_state_by_state
@@ -210,8 +237,8 @@ def to_multidimensional(tpm):
     See documentation for the :class:`~pyphi.substrate.Substrate` object for
     more information on TPM formats.
     """
-    # Cast to np.array
-    tpm = np.array(tpm)
+    # Cast to float np.array
+    tpm = np.array(tpm, dtype=float)
     # Get the number of nodes in the previous state
     n_prev = assume_integer(log2(np.prod(tpm.shape[:-1])))
     # Get the number of nodes in the next state
@@ -220,7 +247,7 @@ def to_multidimensional(tpm):
     # little-endian convention (least-significant bits correspond to low-index
     # nodes). Note that this does not change the actual memory layout (C- or
     # Fortran-contiguous), so there is no performance loss.
-    return tpm.reshape([2] * n_prev + [n_next], order="F").astype(float)
+    return tpm.reshape([2] * n_prev + [n_next], order="F")
 
 
 def to_2dimensional(tpm):
@@ -230,14 +257,14 @@ def to_2dimensional(tpm):
     :class:`~pyphi.substrate.Substrate` object for more information on TPM
     representations.
     """
-    # Cast to np.array
-    tpm = np.array(tpm)
+    # Cast to float np.array
+    tpm = np.array(tpm, dtype=float)
     # Get the number of previous states
     S = int(np.prod(tpm.shape[:-1]))
     # Get the number of next states
     N = int(tpm.shape[-1])
     # Reshape
-    return tpm.reshape([S, N], order="F").astype(float)
+    return tpm.reshape([S, N], order="F")
 
 
 def state_by_state2state_by_node(tpm):
@@ -281,26 +308,27 @@ def state_by_state2state_by_node(tpm):
            [[1. , 0. ],
             [0.3, 0.7]]])
     """
-    # Cast to np.array.
-    tpm = np.array(tpm)
+    # Cast to float np.ndarray.
+    tpm = np.asarray(tpm, dtype=float)
+    if tpm.ndim != 2 or tpm.shape[0] != tpm.shape[1]:
+        raise ValueError(
+            f"state-by-state TPM must be a 2-D square array; got shape {tpm.shape}"
+        )
     # Get the number of states from the length of one side of the TPM.
     S = tpm.shape[-1]
     # Get the number of nodes from the number of states.
     N = assume_integer(log2(S))
-    # Initialize the new state-by node TPM.
-    sbn_tpm = np.zeros([2] * N + [N])
-    # Map indices to state-tuples with the little-endian convention.
-    states = {i: le_index2state(i, N) for i in range(S)}
-    # Get an array for each node with 1 in positions that correspond to that
-    # node being on in the next state, and a 0 otherwise.
-    node_on = np.array([[states[i][n] for i in range(S)] for n in range(N)])
-    on_probabilities = [tpm * node_on[n] for n in range(N)]
-    for i, state in states.items():
-        # Get the probability of each node being on given the previous state i,
-        # i.e., a row of the state-by-node TPM.
-        # Assign that row to the ith state in the state-by-node TPM.
-        sbn_tpm[state] = [np.sum(on_probabilities[n][i]) for n in range(N)]
-    return sbn_tpm
+    if N == 0:
+        return np.empty((0,), dtype=float)
+    # Column n has 1 in rows corresponding to next states where node n is ON
+    # under the little-endian convention.
+    node_on = (
+        (np.arange(S, dtype=np.intp)[:, None] >> np.arange(N, dtype=np.intp)) & 1
+    ).astype(float)
+    # Sum probabilities over next states where each node is ON via a single
+    # matrix multiply, then reshape into multidimensional little-endian form.
+    sbn_2d = tpm @ node_on
+    return sbn_2d.reshape((2,) * N + (N,), order="F")
 
 
 def state_by_node2state_by_state(sbn):
@@ -389,36 +417,15 @@ def state_by_node2state_by_state(sbn):
     n_prev = sbn.ndim - 1
     n_next = sbn.shape[-1]
 
-    # First make the OFF probabilities explicit; the last dimension will
-    # correspond to OFF/ON probability
-    sbn = np.stack([1 - sbn, sbn], axis=-1)
+    # Reshape rows in little-endian (Fortran) order: shape (2**n_prev, n_next).
+    sbn_2d = sbn.reshape((1 << n_prev, n_next), order="F")
 
-    # Preallocate the state-by-state TPM
-    sbs = np.empty([2**n_prev, 2**n_next], dtype=sbn.dtype)
-
-    def fill_row(sbs_row_idx, prev_state):
-        # Overall approach: get the marginal conditional probabilities for each
-        # node, then take the product to get the joint
-
-        # Condition on the previous state corresponding to this row
-        pr_conditioned_on_mech = sbn[prev_state]
-        # Get indices for the next states
-        sbs_col_idx = list(reversed(np.mgrid[[slice(0, 2)] * n_next]))
-        # Get the marginal distributions over next states for each element
-        pr_marginal = [
-            pr_conditioned_on_mech[i, idx.reshape(-1)]
-            for i, idx in enumerate(sbs_col_idx)
-        ]
-        # Take the product across elements to get the conditional joint distribution
-        row = np.prod(pr_marginal, axis=0)
-        # Fill state-by-state row with the joint distribution
-        sbs[sbs_row_idx, :] = row
-
-    if not n_prev:
-        fill_row(0, ())
-    else:
-        for sbs_row_idx, prev_state in enumerate(all_states(n_prev)):
-            fill_row(sbs_row_idx, prev_state)
+    # Build the conditional joint distribution across next-state nodes
+    # incrementally in little-endian column order (node 0 varies fastest).
+    sbs = np.ones((1 << n_prev, 1), dtype=sbn_2d.dtype)
+    for i in range(n_next):
+        p_on = sbn_2d[:, i : i + 1]
+        sbs = np.concatenate((sbs * (1.0 - p_on), sbs * p_on), axis=1)
 
     return sbs
 

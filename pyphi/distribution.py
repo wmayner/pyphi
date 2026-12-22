@@ -35,7 +35,6 @@ def normalize(a: Repertoire) -> Repertoire:
     return a / sum_a
 
 
-# TODO? remove this? doesn't seem to be used anywhere
 def uniform_distribution(number_of_nodes: int) -> Repertoire:
     """Return the uniform distribution over a set of binary nodes.
 
@@ -53,10 +52,11 @@ def uniform_distribution(number_of_nodes: int) -> Repertoire:
         The uniform distribution over the ``2 ** number_of_nodes`` states,
         shaped with one length-2 dimension per node.
     """
+    if number_of_nodes < 0:
+        raise ValueError(f"number_of_nodes must be non-negative; got {number_of_nodes}")
     # The size of the state space for binary nodes is 2^(number of nodes).
-    number_of_states = 2**number_of_nodes
-    # Generate the maximum entropy distribution
-    return (np.ones(number_of_states) / number_of_states).reshape([2] * number_of_nodes)
+    number_of_states = 1 << number_of_nodes
+    return np.full((2,) * number_of_nodes, 1.0 / number_of_states)
 
 
 def marginal_zero(repertoire: Repertoire, node_index: int) -> np.floating:
@@ -183,7 +183,11 @@ def flatten(
 
 
 def unflatten(
-    repertoire: Repertoire, purview: Purview, N: int, big_endian: bool = False
+    repertoire: Repertoire,
+    purview: Purview,
+    N: int,
+    big_endian: bool = False,
+    alphabet_sizes: tuple[int, ...] | None = None,
 ) -> Repertoire:
     """Unflatten a repertoire.
 
@@ -200,6 +204,9 @@ def unflatten(
         The size of the substrate.
     big_endian : bool, optional
         If ``True``, assume the flat repertoire is in big-endian order.
+    alphabet_sizes : tuple[int, ...] or None, optional
+        Per-node alphabet sizes indexed by node index. When ``None`` (the
+        default), all purview nodes are treated as binary (alphabet size 2).
 
     Returns
     -------
@@ -208,7 +215,10 @@ def unflatten(
         node.
     """
     order = "C" if big_endian else "F"
-    return repertoire.reshape(repertoire_shape(range(N), purview), order=order)
+    return repertoire.reshape(
+        repertoire_shape(range(N), purview, alphabet_sizes=alphabet_sizes),
+        order=order,
+    )
 
 
 @cache()

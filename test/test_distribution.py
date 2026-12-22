@@ -14,9 +14,14 @@ def test_normalize():
 
 
 def test_uniform_distribution():
+    import pytest
+
     assert np.array_equal(
         distribution.uniform_distribution(3), (np.ones(8) / 8).reshape([2] * 3)
     )
+    assert np.array_equal(distribution.uniform_distribution(0), np.array(1.0))
+    with pytest.raises(ValueError, match="non-negative"):
+        distribution.uniform_distribution(-1)
 
 
 def test_purview_max_entropy_distribution():
@@ -135,3 +140,24 @@ def test_unflatten():
         1,
         1,
     )
+
+
+def test_unflatten_kary_roundtrip():
+    alphabet_sizes = (3, 2, 4)
+    purview = (0, 2)
+    shape = distribution.repertoire_shape(
+        range(3), purview, alphabet_sizes=alphabet_sizes
+    )
+    rep = np.arange(12, dtype=float).reshape(shape)
+    rep /= rep.sum()
+    for big_endian in (False, True):
+        flat = distribution.flatten(rep, big_endian=big_endian)
+        restored = distribution.unflatten(
+            flat,
+            purview,
+            3,
+            big_endian=big_endian,
+            alphabet_sizes=alphabet_sizes,
+        )
+        assert restored.shape == tuple(shape)
+        assert np.array_equal(restored, rep)
