@@ -11,4 +11,4 @@ build:
     - asdf install uv latest
     - asdf global uv latest
     - uv sync --group docs --all-extras
-    - uv run --group docs sphinx-build -W --keep-going -b html docs $READTHEDOCS_OUTPUT/html
+    - uv run --group docs --all-extras sphinx-build -W --keep-going -b html docs $READTHEDOCS_OUTPUT/html
