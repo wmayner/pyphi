@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
 from functools import cached_property
-from types import MappingProxyType
+from pyphi.data_structures.frozen_map import FrozenMap
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -626,7 +626,7 @@ class Transition(Serializable):
 
     @cached_property
     def system(self) -> Mapping[Direction, "TransitionSystem"]:
-        return MappingProxyType(
+        return FrozenMap(
             {
                 Direction.CAUSE: self.cause_system,
                 Direction.EFFECT: self.effect_system,

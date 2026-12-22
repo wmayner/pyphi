@@ -2311,7 +2311,7 @@ def _register_sweep_result() -> None:
 
 
 def _register_trajectory_analysis() -> None:
-    from types import MappingProxyType
+    from pyphi.data_structures.frozen_map import FrozenMap
 
     from pyphi.analysis import TrajectoryAnalysis
     from pyphi.substrate import _StateIndices
@@ -2338,7 +2338,7 @@ def _register_trajectory_analysis() -> None:
             _compat.trajectory_scalars(unique, frame)
         return TrajectoryAnalysis(
             states=tuple(map(_StateIndices, s.states)),
-            unique_results=MappingProxyType(unique),
+            unique_results=FrozenMap(unique),
             skipped=tuple(map(_StateIndices, s.skipped)),
             _frame=frame,
             config=_compat.config_snapshot(s.config),

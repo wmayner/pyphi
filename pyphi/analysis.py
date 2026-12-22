@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import replace
-from types import MappingProxyType
+from pyphi.data_structures.frozen_map import FrozenMap
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -760,7 +760,7 @@ def analyze_trajectory(
         quantities = unique_quantities
     return TrajectoryAnalysis(
         path,
-        MappingProxyType(unique),
+        FrozenMap(unique),
         tuple(skipped),
         pd.concat(
             [frame, quantities.drop(columns=list(frame.columns), errors="ignore")],
