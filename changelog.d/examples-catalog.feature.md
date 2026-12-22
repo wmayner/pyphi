@@ -1,0 +1,1 @@
+- Added structured example discovery helpers ``ExampleInfo``, ``catalog()``, ``example_info()``, and ``resolve_example_name()`` to ``pyphi.examples`` (used as the single source of truth by the MCP server), plus unambiguous ``logical_and``/``logical_or``/``and_gate``/``or_gate`` aliases in ``pyphi.substrate_generator.UNIT_FUNCTIONS``.

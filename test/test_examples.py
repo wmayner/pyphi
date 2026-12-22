@@ -233,3 +233,47 @@ def test_marshall_2023_fig3_cluster_phi_of_each_variant(moderate, expected):
         substrate = examples.marshall_2023_fig3_substrate(moderate)
         cluster = System(substrate, (0,) * 8, subset=(0, 1, 2, 3, 4))
         assert round(float(cluster.sia().phi), 2) == expected
+
+
+def test_examples_catalog_info_and_legacy_name_resolution():
+    cat = examples.catalog("substrate")
+    assert set(cat) == set(examples.EXAMPLES["substrate"])
+    basic = examples.example_info("basic")
+    assert isinstance(basic, examples.ExampleInfo)
+    assert basic.name == "basic"
+    assert basic.category == "substrate"
+    assert basic.factory is examples.basic_substrate
+    assert basic.has_system is True
+    assert basic.has_transition is False
+    assert basic.description and "\n" not in basic.description
+
+    frog = examples.example_info("frog")
+    assert frog.has_system is False
+    assert frog.has_transition is True
+
+    assert examples.resolve_example_name("basic") == "basic"
+    assert examples.resolve_example_name("basic_network") == "basic"
+    assert examples.resolve_example_name("fig4") == "iit3_2014_fig4"
+    assert examples.resolve_example_name("frog_example") == "frog"
+    assert examples.resolve_example_name("xor_subsystem") == "xor"
+    assert examples.resolve_example_name("unknown_xyz") is None
+
+    with pytest.raises(KeyError, match="Known as 'iit3_2014_fig4'"):
+        examples.example_info("fig4")
+    with pytest.raises(KeyError, match="Did you mean 'xor'"):
+        examples.example_info("xorr")
+    with pytest.raises(ValueError, match="category must be one of"):
+        examples.catalog("bogus")
+
+
+def test_ac_2019_three_candidate_election_compact_factors():
+    sub = examples.ac_2019_three_candidate_election_substrate()
+    assert sub.size == 8
+    assert np.array_equal(np.asarray(sub.cm), np.ones((8, 8), dtype=int))
+    for i in range(7):
+        assert sub.factored_tpm.parents(i) == (i,)
+        np.testing.assert_array_equal(sub.factored_tpm.compact_factor(i), np.eye(3))
+    assert sub.factored_tpm.parents(7) == tuple(range(7))
+    # 5 votes for candidate 0, 2 for candidate 1 -> W = 1; 3-3-1 tie -> W = 0.
+    assert sub.factored_tpm.row((0, 0, 0, 0, 0, 1, 1, 0))[7, 1] == 1.0
+    assert sub.factored_tpm.row((0, 0, 0, 1, 1, 1, 2, 0))[7, 0] == 1.0

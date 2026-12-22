@@ -517,35 +517,22 @@ def list_examples() -> dict[str, str]:
     from the IIT literature (XOR, the basic 3-node logic-gate system, the IIT
     4.0 paper figures, and more).
     """
-    import inspect
-
-    out = {}
-    for name, func in sorted(examples.EXAMPLES["substrate"].items()):
-        paragraph = inspect.cleandoc(func.__doc__ or "").split("\n\n")[0]
-        out[name] = " ".join(paragraph.replace("``", "").split()) or "(no description)"
-    return out
+    return {
+        name: info.description for name, info in examples.catalog("substrate").items()
+    }
 
 
 def _current_example_name(name: str) -> str | None:
     """The name ``load_example`` knows an example by, for an earlier name of
     it or for the name of its function in ``pyphi.examples``; None if there
     is no such example."""
-    candidate = name
-    # ``*_network`` and ``*_subsystem`` became ``*_substrate`` and ``*_system``.
-    for old, new in (("_network", "_substrate"), ("_subsystem", "_system")):
-        if candidate.endswith(old):
-            candidate = candidate.removesuffix(old) + new
-    candidate = getattr(examples, "_RENAMED", {}).get(candidate, candidate)
-    for suffix in ("_substrate", "_system"):
-        candidate = candidate.removesuffix(suffix)
-    if candidate != name and candidate in examples.EXAMPLES["substrate"]:
-        return candidate
-    return None
+    resolved = examples.resolve_example_name(name, category="substrate")
+    return resolved if resolved is not None and resolved != name else None
 
 
 def _unknown_example(name: str) -> str:
     """The message for an example name ``load_example`` does not know."""
-    known = sorted(examples.EXAMPLES["substrate"])
+    known = list(examples.catalog("substrate"))
     message = f"Unknown example {name!r}."
     current = _current_example_name(name) if isinstance(name, str) else None
     if current is not None:
@@ -566,8 +553,12 @@ def _example_state(name: str, substrate: Any) -> dict[str, Any]:
     when it is not the whole substrate. An example with no such system gets
     a note saying so.
     """
-    function = examples.EXAMPLES["system"].get(name)
-    system = function() if function is not None else None
+    info = examples.example_info(name, category="substrate")
+    system = (
+        examples.example_info(name, category="system").factory()
+        if info.has_system
+        else None
+    )
     if system is None or system.substrate != substrate:
         return {
             "state": None,
@@ -609,14 +600,16 @@ def load_example(name: str) -> dict[str, Any]:
         ``reused`` true.
     """
     try:
-        func = examples.EXAMPLES["substrate"][name]
-    except (KeyError, TypeError):
+        info = examples.example_info(name, category="substrate")
+    except KeyError:
         raise KeyError(_unknown_example(name)) from None
     key = ("example", name)
     handle = _substrates.find(key)
     reused = handle is not None
     if handle is None:
-        handle = _register_substrate(func(), _call_text("load_example", name=name), key)
+        handle = _register_substrate(
+            info.factory(), _call_text("load_example", name=name), key
+        )
     substrate = _get_substrate(handle)
     return {
         "handle": handle,

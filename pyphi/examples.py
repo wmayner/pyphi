@@ -4,9 +4,14 @@
 # pylint: disable=too-many-lines
 # flake8: noqa
 
+import difflib
 import functools
+import inspect
 import string
 from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -29,6 +34,7 @@ EXAMPLES = defaultdict(dict)
 __all__ = [
     "EXAMPLES",
     "EXAMPLE_CATEGORIES",
+    "ExampleInfo",
     "ac_2019_three_candidate_election_substrate",
     "actual_causation_substrate",
     "basic_noisy_selfloop_substrate",
@@ -37,12 +43,14 @@ __all__ = [
     "basic_substrate",
     "basic_system",
     "blackbox_substrate",
+    "catalog",
     "cond_depend_tpm",
     "cond_independ_tpm",
     "differentiation_macro_tpm",
     "differentiation_micro_1_system",
     "differentiation_micro_tpm",
     "disjunction_conjunction_substrate",
+    "example_info",
     "frog_substrate",
     "frog_transition",
     "gomez_p53_mdm2_substrate",
@@ -92,6 +100,7 @@ __all__ = [
     "register_example",
     "residue_substrate",
     "residue_system",
+    "resolve_example_name",
     "rule110_substrate",
     "rule110_system",
     "rule154_substrate",
@@ -99,6 +108,155 @@ __all__ = [
     "xor_substrate",
     "xor_system",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class ExampleInfo:
+    """Metadata for a registered built-in example.
+
+    Attributes
+    ----------
+    name : str
+        Short example name (e.g. ``"basic"``, ``"iit4_2023_fig1a"``).
+    category : str
+        One of :data:`EXAMPLE_CATEGORIES`.
+    factory : Callable[..., Any]
+        Constructor function registered for this example.
+    description : str
+        Single-line summary derived from the first paragraph of the
+        constructor's docstring.
+    has_system : bool
+        Whether a paired ``<name>_system`` constructor is registered.
+    has_transition : bool
+        Whether a paired ``<name>_transition`` constructor is registered.
+    """
+
+    name: str
+    category: str
+    factory: Callable[..., Any]
+    description: str
+    has_system: bool = False
+    has_transition: bool = False
+
+
+def _summarize_docstring(func: Callable[..., Any]) -> str:
+    """Extract a clean one-line summary from ``func``'s first docstring paragraph."""
+    paragraph = inspect.cleandoc(func.__doc__ or "").split("\n\n")[0]
+    return " ".join(paragraph.replace("``", "").split()) or "(no description)"
+
+
+def _validate_category(category: str) -> None:
+    """Raise ``ValueError`` if ``category`` is not in :data:`EXAMPLE_CATEGORIES`."""
+    if category not in EXAMPLE_CATEGORIES:
+        raise ValueError(
+            f"category must be one of {EXAMPLE_CATEGORIES}, got {category!r}"
+        )
+
+
+def _build_example_info(
+    name: str, category: str, func: Callable[..., Any]
+) -> ExampleInfo:
+    return ExampleInfo(
+        name=name,
+        category=category,
+        factory=func,
+        description=_summarize_docstring(func),
+        has_system=name in EXAMPLES["system"],
+        has_transition=name in EXAMPLES["transition"],
+    )
+
+
+def catalog(category: str = "substrate") -> dict[str, ExampleInfo]:
+    """Return a sorted mapping of registered examples in ``category``.
+
+    Parameters
+    ----------
+    category : str
+        One of :data:`EXAMPLE_CATEGORIES` (default ``"substrate"``).
+
+    Returns
+    -------
+    dict[str, ExampleInfo]
+        Sorted mapping from short example name to its :class:`ExampleInfo`.
+    """
+    _validate_category(category)
+    return {
+        name: _build_example_info(name, category, func)
+        for name, func in sorted(EXAMPLES[category].items())
+    }
+
+
+def _normalize_legacy_name(name: str) -> str:
+    """Map PyPhi 1.x / release-candidate names to current module attribute names."""
+    candidate = name
+    for old, new in (("_network", "_substrate"), ("_subsystem", "_system")):
+        if candidate.endswith(old):
+            candidate = candidate.removesuffix(old) + new
+    return _RENAMED.get(candidate, candidate)
+
+
+def resolve_example_name(name: str, category: str = "substrate") -> str | None:
+    """Resolve an example name, legacy alias, or function name to its canonical
+    short name in ``category``.
+
+    Parameters
+    ----------
+    name : str
+        Short example name (e.g. ``"basic"``), full function name (e.g.
+        ``"basic_substrate"``), or legacy name (e.g. ``"fig4"``,
+        ``"basic_network"``, ``"frog_example"``).
+    category : str
+        One of :data:`EXAMPLE_CATEGORIES` (default ``"substrate"``).
+
+    Returns
+    -------
+    str or None
+        The canonical short name registered under ``EXAMPLES[category]``, or
+        ``None`` if no matching example exists.
+    """
+    _validate_category(category)
+    if not isinstance(name, str):
+        return None
+    if name in EXAMPLES[category]:
+        return name
+    candidate = _normalize_legacy_name(name)
+    for suffix in ("_substrate", "_system", "_tpm", "_transition"):
+        candidate = candidate.removesuffix(suffix)
+    if candidate in EXAMPLES[category]:
+        return candidate
+    return None
+
+
+def example_info(name: str, category: str = "substrate") -> ExampleInfo:
+    """Return :class:`ExampleInfo` for a registered example.
+
+    Parameters
+    ----------
+    name : str
+        Canonical short name in ``EXAMPLES[category]``.
+    category : str
+        One of :data:`EXAMPLE_CATEGORIES` (default ``"substrate"``).
+
+    Raises
+    ------
+    KeyError
+        If ``name`` is not registered in ``category``, including a hint when
+        ``name`` is a renamed/legacy alias or close typo.
+    """
+    _validate_category(category)
+    func = EXAMPLES[category].get(name) if isinstance(name, str) else None
+    if func is not None:
+        return _build_example_info(name, category, func)
+    known = sorted(EXAMPLES[category])
+    message = f"Unknown {category} example {name!r}."
+    resolved = resolve_example_name(name, category) if isinstance(name, str) else None
+    if resolved is not None:
+        message += f" Known as {resolved!r}."
+    else:
+        close = difflib.get_close_matches(str(name), known, n=3)
+        if close:
+            message += f" Did you mean {' or '.join(map(repr, close))}?"
+    raise KeyError(f"{message} Available: {', '.join(known)}.")
 
 
 def register_example(func):
@@ -2118,22 +2276,20 @@ def ac_2019_three_candidate_election_substrate():
     strict majority of votes, or 0 for a tie. Voters repeat their state.
     """
     n_voters = 7
+    voter_states = np.indices((3,) * n_voters)
+    counts = np.stack([(voter_states == c).sum(axis=0) for c in range(3)], axis=-1)
+    best = counts.max(axis=-1, keepdims=True)
+    unique_best = (counts == best).sum(axis=-1) == 1
+    winner = np.where(unique_best, counts.argmax(axis=-1) + 1, 0)
+    winner_table = np.eye(4, dtype=np.float64)[winner]
+    voter_table = np.eye(3, dtype=np.float64)
+    factors = [voter_table] * n_voters + [winner_table]
+    parents = [(i,) for i in range(n_voters)] + [tuple(range(n_voters))]
     sizes = (3,) * n_voters + (4,)
-    marginals = []
-    for i in range(n_voters):
-        factor = np.zeros((*sizes, 3))
-        for state in np.ndindex(*sizes):
-            factor[(*state, state[i])] = 1.0
-        marginals.append(factor)
-    factor = np.zeros((*sizes, 4))
-    for state in np.ndindex(*sizes):
-        counts = [state[:n_voters].count(c) for c in range(3)]
-        best = max(counts)
-        winner = counts.index(best) + 1 if counts.count(best) == 1 else 0
-        factor[(*state, winner)] = 1.0
-    marginals.append(factor)
-    return Substrate(
-        marginals=marginals,
+    return Substrate.from_factors(
+        factors,
+        parents,
+        cm=np.ones((n_voters + 1, n_voters + 1), dtype=int),
         state_space=tuple(tuple(range(k)) for k in sizes),
         node_labels=(*"ABCDEFG", "W"),
     )
@@ -2155,11 +2311,7 @@ _RENAMED = {
 
 def __getattr__(name: str):
     message = f"module {__name__!r} has no attribute {name!r}"
-    # ``*_network`` and ``*_subsystem`` became ``*_substrate`` and ``*_system``.
-    for old, new in (("_network", "_substrate"), ("_subsystem", "_system")):
-        if name.endswith(old):
-            name = name.removesuffix(old) + new
-    renamed = _RENAMED.get(name, name)
+    renamed = _normalize_legacy_name(name)
     if renamed in globals():
         message += f". PyPhi 2.0 renamed it `{renamed}`"
     raise AttributeError(message)
