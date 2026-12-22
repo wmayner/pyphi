@@ -747,7 +747,7 @@ def test_load_example_returns_the_examples_state():
     assert out["state"] == list(system.state)
     assert "subset" not in out
     assert out["state_note"] == (
-        "The state of pyphi.examples.basic_system(), in node order. Pass it "
+        "The state of pyphi.examples.basic_system(), in unit order. Pass it "
         "to analyze as 'state'."
     )
     analyzed = srv.analyze(out["handle"], out["state"], compute="sia")

@@ -198,6 +198,7 @@ def test_reference_topics_load():
         "parallelization",
         "campaigns",
         "visualization",
+        "workflows",
         "documentation",
         "reproducible-work",
     }
@@ -1225,3 +1226,251 @@ def test_guard_upper_bound_distinction_axis_and_total_seconds(basic_handle):
     sia_cost = srv.estimate_cost(basic_handle, compute="sia")
     assert sia_cost["estimated_cpu_seconds"] is None
     assert sia_cost["total_estimated_cpu_seconds"] > 0.0
+
+
+def test_workflows_topic_covers_2_0_ecosystems():
+    doc = content.load("workflows")
+    for name in (
+        "Substrate.from_factors",
+        "substrate_generator",
+        "automorphism",
+        "matching",
+        "estimate_tpm",
+        "landscape_section",
+        "optimize",
+        "explain()",
+        "diff(b)",
+    ):
+        assert name in doc
+
+
+def test_substrate_summary_and_describe_do_not_overflow_past_63_units():
+    """num_states uses arbitrary-precision math.prod so >=63u sparse substrates
+    never overflow int64 to negative/zero and never attempt to list 2^N rows."""
+    for n in (63, 64, 70):
+        factor = [[0.7, 0.3], [0.2, 0.8]]
+        parents = [[(i - 1) % n] for i in range(n)]
+        built = srv.build_sparse_substrate([factor] * n, parents)
+        assert built["num_units"] == n
+        assert built["num_states"] == 1 << n
+        assert "omitted" in built["tpm"]
+        desc = srv.describe_substrate(built["handle"])
+        assert desc["num_states"] == 1 << n
+        assert "omitted" in desc["tpm"]
+
+
+def test_vectorized_tpm_rows_matches_factor_at_on_asymmetric_kary():
+    """Vectorized _tpm_rows matches per-state _factor_at on heterogeneous k-ary."""
+    from pyphi.mcp import _summaries
+
+    rng = np.random.default_rng(123)
+    # Two units: alphabet sizes 3 and 2.
+    f0 = rng.dirichlet([1.0, 1.0, 1.0], size=(3, 2))
+    f1 = rng.dirichlet([1.0, 1.0], size=(3, 2))
+    sub = pyphi.Substrate.from_factors([f0, f1], [(0, 1), (0, 1)], alphabet=[3, 2])
+    table = _summaries.tpm_rows(sub)
+    assert len(table["rows"]) == 6
+    for row in table["rows"]:
+        state = tuple(row["state"])
+        expected = [
+            [round(float(x), 6) for x in sub.factored_tpm._factor_at(i, state)]
+            for i in range(2)
+        ]
+        assert row["p_next"] == expected
+
+
+def test_analyze_reuses_cache_when_default_formalism_passed_explicitly(basic_handle):
+    first = srv.analyze(basic_handle, BASIC_STATE, compute="sia")
+    explicit = srv.analyze(
+        basic_handle,
+        BASIC_STATE,
+        compute="sia",
+        formalism=pyphi.config.formalism.iit.version,
+    )
+    assert explicit["reused"] is True
+    assert explicit["result_ref"] == first["result_ref"]
+
+
+def test_boolean_state_is_rejected_in_analyze_and_prepare_ces_campaign(
+    basic_handle, tmp_path
+):
+    from mcp.server.fastmcp.exceptions import ToolError
+
+    with pytest.raises(ToolError, match="boolean"):
+        _call_tool(
+            "analyze",
+            {"handle": basic_handle, "state": [True, False, False], "compute": "sia"},
+        )
+    with pytest.raises(ValueError, match="boolean"):
+        srv.analyze(basic_handle, [True, False, False], compute="sia")
+    with pytest.raises(ValueError, match="boolean"):
+        srv.prepare_ces_campaign(
+            basic_handle, [True, False, False], str(tmp_path / "camp")
+        )
+
+
+def test_explain_tool_on_analysis_sia_and_distinction_paths(basic_handle):
+    import json
+
+    ref = srv.analyze(basic_handle, BASIC_STATE)["result_ref"]
+    root = srv.explain(ref)
+    assert root["path"] == "(root)"
+    assert root["type"] == "Analysis"
+    assert root["findings"]
+    assert root["card"]
+    json.dumps(root, allow_nan=False)
+
+    sia = srv.explain(ref, "sia")
+    assert sia["type"] == "SystemIrreducibilityAnalysis"
+    kinds = {f["kind"] for f in sia["findings"]}
+    assert "winning_partition" in kinds
+    assert "binding_direction" in kinds
+    json.dumps(sia, allow_nan=False)
+
+    dist = srv.explain(ref, "ces.distinctions[0]")
+    assert dist["type"] == "Distinction"
+    json.dumps(dist, allow_nan=False)
+
+    with pytest.raises(ValueError, match="does not support explain"):
+        srv.explain(ref, "sia.phi")
+
+
+def test_diff_results_tool_reuses_inspects_and_plots(basic_handle):
+    import json
+
+    ref_a = srv.analyze(basic_handle, [1, 1, 0])["result_ref"]
+    ref_b = srv.analyze(basic_handle, [1, 0, 0])["result_ref"]
+    delta = srv.diff_results(ref_a, ref_b)
+    assert delta["reused"] is False
+    assert delta["result_ref"].startswith("res")
+    assert delta["delta_phi_symbol"]
+    assert isinstance(delta["mip_changed"], bool)
+    assert isinstance(delta["changes"], list)
+    assert delta["card"]
+    json.dumps(delta, allow_nan=False)
+
+    # Repeated diff reuses the cached ResultDiff handle.
+    again = srv.diff_results(ref_a, ref_b)
+    assert again["reused"] is True
+    assert again["result_ref"] == delta["result_ref"]
+
+    # Sub-path diff and config_diff across formalisms.
+    ref_2026 = srv.analyze(basic_handle, [1, 1, 0], formalism="IIT_4_0_2026")[
+        "result_ref"
+    ]
+    cross = srv.diff_results(ref_a, ref_2026, path="sia")
+    assert cross["path"] == "sia"
+    assert cross["config_diff"]
+
+    # list_results and inspect work on stored ResultDiff handles.
+    listed = {r["result_ref"]: r for r in srv.list_results()["results"]}
+    assert delta["result_ref"] in listed
+    assert listed[delta["result_ref"]]["type"] == "ResultDiff"
+    inspected = srv.inspect(delta["result_ref"])
+    assert inspected["type"] == "ResultDiff"
+
+    if HAS_VIZ:
+        plotted = srv.plot(delta["result_ref"], kind="diff")
+        assert isinstance(plotted, str)
+        assert ".html" in plotted
+
+
+def test_build_sparse_substrate_small_kary_and_validation():
+    # Binary 2-unit ring built via sparse factors.
+    factors = [[[0.9, 0.1], [0.2, 0.8]], [[0.8, 0.2], [0.1, 0.9]]]
+    parents = [[1], [0]]
+    built = srv.build_sparse_substrate(factors, parents, unit_labels=["A", "B"])
+    assert built["reused"] is False
+    assert built["num_units"] == 2
+    assert built["unit_labels"] == ["A", "B"]
+    assert built["connectivity_matrix"] == [[0, 1], [1, 0]]
+
+    # Identical call returns the same handle.
+    again = srv.build_sparse_substrate(factors, parents, unit_labels=["A", "B"])
+    assert again["reused"] is True
+    assert again["handle"] == built["handle"]
+
+    # Analyze runs cleanly on the sparse handle.
+    res = srv.analyze(built["handle"], [0, 0], compute="sia")
+    assert res["summary"]["system_phi"] > 0.0
+
+    # Validation errors are clear.
+    with pytest.raises(ValueError, match="at least one unit factor"):
+        srv.build_sparse_substrate([], [])
+    with pytest.raises(ValueError, match="one parent list per unit"):
+        srv.build_sparse_substrate(factors, [[1]])
+    with pytest.raises(ValueError, match="not booleans"):
+        srv.build_sparse_substrate(factors, [[True], [0]])
+
+
+def test_generate_substrate_ising_sparse_and_validation():
+    # 3-unit Ising ring.
+    weights = [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]]
+    gen = srv.generate_substrate(
+        "ising", weights, unit_labels=["X", "Y", "Z"], params={"temperature": 1.0}
+    )
+    assert gen["reused"] is False
+    assert gen["num_units"] == 3
+    assert gen["unit_labels"] == ["X", "Y", "Z"]
+    assert gen["connectivity_matrix"] == [[0, 1, 0], [0, 0, 1], [1, 0, 0]]
+
+    # Identical call is reused.
+    again = srv.generate_substrate(
+        "ising", weights, unit_labels=["X", "Y", "Z"], params={"temperature": 1.0}
+    )
+    assert again["reused"] is True
+    assert again["handle"] == gen["handle"]
+
+    # Analyze works on generated substrate.
+    res = srv.analyze(gen["handle"], [0, 0, 0], compute="sia")
+    assert res["summary"]["system_phi"] >= 0.0
+
+    # 20-unit sparse Ising ring builds cleanly without dense 2^20 allocation.
+    n = 20
+    ring = [[1.0 if (j - i) % n == 1 else 0.0 for j in range(n)] for i in range(n)]
+    gen20 = srv.generate_substrate("ising", ring, params={"temperature": 1.0})
+    assert gen20["num_units"] == 20
+    assert gen20["num_states"] == 1 << 20
+    assert "omitted" in gen20["tpm"]
+
+    # Unknown mechanism suggests close match; non-square weights raise.
+    with pytest.raises(ValueError, match="Did you mean 'ising'"):
+        srv.generate_substrate("isng", weights)
+    with pytest.raises(ValueError, match="square 2-D matrix"):
+        srv.generate_substrate("ising", [[1.0, 0.0]])
+
+
+@pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")
+def test_ces_views_match_library_views():
+    from pyphi import visualize
+    from pyphi.mcp import _plot
+
+    assert _plot.CES_VIEWS == visualize._VIEWS
+
+
+@pytest.mark.skipif(not HAS_VIZ, reason="plotting needs the visualize extra")
+def test_plot_closes_matplotlib_figures_on_errors(basic_handle, monkeypatch):
+    import matplotlib.pyplot as plt
+
+    from pyphi import visualize
+
+    before = plt.get_fignums()
+
+    def boom(*_args, **_kwargs):
+        raise RuntimeError("plot_graph exploded")
+
+    monkeypatch.setattr(visualize, "plot_graph", boom)
+    with pytest.raises(RuntimeError, match="plot_graph exploded"):
+        srv.plot(basic_handle, kind="connectivity")
+    assert plt.get_fignums() == before
+
+    # Savefig failure inside _render_figure also closes the figure.
+    from matplotlib.figure import Figure
+
+    def bad_save(self, *_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(Figure, "savefig", bad_save)
+    with pytest.raises(OSError, match="disk full"):
+        srv.plot(basic_handle, kind="tpm")
+    assert plt.get_fignums() == before
