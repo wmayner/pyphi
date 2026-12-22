@@ -1,3 +1,4 @@
+# pyright: strict
 # log.py
 """Utilities for logging and progress bars."""
 
@@ -5,18 +6,19 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import Any
 
 from tqdm import tqdm
 
 _LOG_FORMAT = "%(asctime)s [%(name)s] %(levelname)s %(processName)s: %(message)s"
 
 
-class TqdmHandler(logging.StreamHandler):
+class TqdmHandler(logging.StreamHandler[Any]):
     """Logging handler that writes through ``tqdm`` in order to not break
     progress bars.
     """
 
-    def emit(self, record):
+    def emit(self, record: logging.LogRecord) -> None:
         try:
             msg = self.format(record)
             tqdm.write(msg, file=self.stream, end=self.terminator)

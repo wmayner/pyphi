@@ -75,7 +75,19 @@ class Direction(IntEnum):
         return (cls.CAUSE, cls.EFFECT, cls.BIDIRECTIONAL)
 
     def flip(self) -> "Direction":
-        """Return the other direction."""
-        if self == Direction.CAUSE:
+        """Return the opposite single direction (``CAUSE`` ↔ ``EFFECT``).
+
+        Raises
+        ------
+        ValueError
+            If called on ``Direction.BIDIRECTIONAL``.
+        """
+        if self is Direction.CAUSE:
             return Direction.EFFECT
-        return Direction.CAUSE
+        if self is Direction.EFFECT:
+            return Direction.CAUSE
+
+        from . import validate
+
+        validate.direction(self)
+        raise AssertionError(f"Unexpected direction: {self}")

@@ -314,7 +314,11 @@ class IIT3SystemIrreducibilityAnalysis(
         self._ties = list(ties)
 
 
-def _null_sia(system, phi=0.0, reasons=None):
+def _null_sia(
+    system: Any,
+    phi: float = 0.0,
+    reasons: Any | None = None,
+) -> IIT3SystemIrreducibilityAnalysis:
     """Return an IIT3SystemIrreducibilityAnalysis with zero phi.
 
     This is the analysis result for a reducible system. ``reasons`` records

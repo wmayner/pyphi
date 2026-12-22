@@ -482,7 +482,7 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
         return tuple(distinction.phi for distinction in self)
 
     @property
-    def mechanisms(self) -> tuple:
+    def mechanisms(self) -> tuple[tuple[int, ...], ...]:
         """tuple: The mechanism of each distinction, in order."""
         return tuple(distinction.mechanism for distinction in self)
 

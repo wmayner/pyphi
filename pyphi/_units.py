@@ -1,3 +1,4 @@
+# pyright: strict
 """Shared handling of units and explicit candidates at query boundaries."""
 
 from __future__ import annotations
@@ -7,6 +8,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import cast
 
 if TYPE_CHECKING:
     from pyphi.substrate import Substrate
@@ -25,17 +27,18 @@ def coerce_units(substrate: Substrate, nodes: Any) -> _Indices:
         )
     # Already sorted, in-range index tuples dominate the internal calls.
     if type(nodes) is tuple:
-        if not nodes:
-            return nodes
+        raw = cast(tuple[Any, ...], nodes)
+        if not raw:
+            return cast(_Indices, raw)
         prev = -1
         size = len(substrate.unit_indices)
-        for n in nodes:
+        for n in raw:
             if type(n) is not int or n <= prev or n >= size:
                 break
             prev = n
         else:
-            return nodes
-    return substrate.unit_labels.coerce_to_indices(nodes)
+            return cast(_Indices, raw)
+    return substrate.unit_labels.coerce_to_indices(cast(Any, nodes))
 
 
 def unit_pair(coerce: _Coerce, left: Any, right: Any) -> tuple[_Indices, _Indices]:
@@ -47,16 +50,19 @@ def unit_pair(coerce: _Coerce, left: Any, right: Any) -> tuple[_Indices, _Indice
 def read_once(value: Any, seen: Seen, *, nested: bool = False) -> Any:
     """Share iterator contents within one request, even across argument roles."""
     if type(value) is tuple or not isinstance(value, Iterator):
-        return value
+        return cast(Any, value)
+    iterator = cast(Iterator[Any], value)
     # Keep a strong reference so generators cannot reuse an earlier iterator's id.
-    key = id(value)
+    key = id(iterator)
     if key not in seen:
         # Group iterators (e.g. itertools.groupby) can expire as soon as
         # the outer iterator advances. Read each group while it is live.
-        items = (
-            tuple(read_once(group, seen) for group in value) if nested else tuple(value)
+        items: tuple[Any, ...] = (
+            tuple(read_once(group, seen) for group in iterator)
+            if nested
+            else tuple(iterator)
         )
-        seen[key] = (value, items)
+        seen[key] = (iterator, items)
     return seen[key][1]
 
 
@@ -83,7 +89,7 @@ def unit_groups(
     """Read explicit AC candidates. A bare label or index denotes a singleton."""
     if groups is None or isinstance(groups, NonemptySubsets):
         return groups
-    from pyphi.labels import _is_sequence
+    from pyphi.labels import _is_sequence  # pyright: ignore[reportPrivateUsage]
 
     return tuple(
         coerce(read_once(group, seen) if _is_sequence(group) else (group,))

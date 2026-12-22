@@ -408,7 +408,7 @@ PyPhi — notes for AI assistants
   of φ over the Φ-structure's distinctions and relations. Reporting one as the
   other is the most common mistake made with this library.
 
-  States are little-endian — the first node is the least-significant bit.
+  States are little-endian — the first unit is the least-significant bit.
 
   Read the bundled reference before interpreting any result: through the MCP
   server's get_iit_reference("theory") and ("gotchas") where it is connected,

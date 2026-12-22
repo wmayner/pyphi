@@ -1,3 +1,4 @@
+# pyright: strict
 # formalism/iit3/__init__.py
 """IIT 3.0 (Oizumi et al. 2014) algorithms.
 
@@ -18,6 +19,7 @@ import logging
 from collections.abc import Iterable
 from typing import TYPE_CHECKING
 from typing import Any
+from typing import cast
 
 from more_itertools import collapse
 
@@ -35,7 +37,7 @@ from pyphi.models import IIT3SystemIrreducibilityAnalysis
 from pyphi.models import NullResultReason
 from pyphi.models import ResolvedDistinctions
 from pyphi.models import UnresolvedDistinctions
-from pyphi.models import _null_sia
+from pyphi.models import _null_sia  # pyright: ignore[reportPrivateUsage]
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.explanation import runner_up_from_candidates
 from pyphi.parallel import map_reduce
@@ -50,6 +52,18 @@ if TYPE_CHECKING:
 
 # Create a logger for this module.
 log = logging.getLogger(__name__)
+
+
+def _mech_cost(mechanism: Mechanism) -> int:
+    return 1 << len(mechanism)
+
+
+def _item_cost(item: tuple[Mechanism, Any, Any]) -> int:
+    return 1 << len(item[0])
+
+
+def _abs_phi(candidate: IIT3SystemIrreducibilityAnalysis) -> float:
+    return abs(float(candidate.phi))
 
 
 def _check_active_version(system: System) -> None:
@@ -72,9 +86,10 @@ def _check_active_version(system: System) -> None:
             f"pyphi.config.override(**pyphi.conf.presets.iit3)"
         )
     check_background_conditioning_compatible(
-        FORMALISM_REGISTRY[version], system._resolved_background_conditioning()
+        FORMALISM_REGISTRY[version],
+        system._resolved_background_conditioning(),  # pyright: ignore[reportPrivateUsage]
     )
-    system._recheck_state()
+    system._recheck_state()  # pyright: ignore[reportPrivateUsage]
 
 
 def concept(
@@ -218,7 +233,9 @@ def _compute_distinctions(
             total = len(mechanisms)  # pyright: ignore[reportArgumentType]
 
     if purviews is not None or cause_purviews is not None or effect_purviews is not None:
-        from pyphi.formalism.queries import _directional_purviews
+        from pyphi.formalism.queries import (
+            _directional_purviews,  # pyright: ignore[reportPrivateUsage]
+        )
 
         cause_purviews, effect_purviews = _directional_purviews(
             system, purviews, cause_purviews, effect_purviews
@@ -243,10 +260,10 @@ def _compute_distinctions(
         return concept(system, mechanism, **kw, progress=False)
 
     reduce_func = _only_positive_phi if only_positive_phi else _any_phi
-    parallel_kwargs = conf.parallel_kwargs(
+    parallel_kwargs: dict[str, Any] = conf.parallel_kwargs(
         dict(config.infrastructure.parallel_distinction_evaluation), **kwargs
     )
-    concepts = map_reduce(
+    concepts: Any = map_reduce(
         compute_concept,
         mechanisms,
         map_kwargs={
@@ -259,7 +276,7 @@ def _compute_distinctions(
         total=total,
         # Larger mechanisms span larger cause/effect repertoires; a cheap
         # directional proxy for per-mechanism cost.
-        size_func=lambda mechanism: 2 ** len(mechanism),
+        size_func=_mech_cost,
         **parallel_kwargs,
     )
     # ``find_mice`` may return tied specified states under the active
@@ -276,8 +293,8 @@ def ces(
     sia: IIT3SystemIrreducibilityAnalysis | None = None,
     distinctions: Distinctions | None = None,
     scope: Any | None = None,
-    sia_kwargs: dict | None = None,
-    distinctions_kwargs: dict | None = None,
+    sia_kwargs: dict[str, Any] | None = None,
+    distinctions_kwargs: dict[str, Any] | None = None,
 ) -> CauseEffectStructure:
     """Compute the cause-effect structure of a system under IIT 3.0.
 
@@ -295,28 +312,34 @@ def ces(
 
     _check_active_version(system)
     start = time.perf_counter()
-    sia_kwargs = sia_kwargs or {}
-    distinctions_kwargs = dict(distinctions_kwargs or {})
+    sia_kwargs_dict: dict[str, Any] = dict(sia_kwargs or {})
+    distinctions_kwargs_dict: dict[str, Any] = dict(distinctions_kwargs or {})
 
     resolved_scope: Any = None
     if scope is not None:
-        from pyphi.scope import _normalize_scope
+        from pyphi.scope import _normalize_scope  # pyright: ignore[reportPrivateUsage]
 
         resolved_scope = _normalize_scope(scope, system.unit_labels)
         if distinctions is not None:
             raise ValueError("cannot pass both distinctions and scope")
 
-    system._check_precomputed(sia=sia, distinctions=distinctions)
+    system._check_precomputed(  # pyright: ignore[reportPrivateUsage]
+        sia=sia, distinctions=distinctions
+    )
     if sia is None:
-        sia = _sia(system, **sia_kwargs)
+        sia = _sia(system, **sia_kwargs_dict)
     if distinctions is None:
         cached = sia.distinctions
-        if cached is not None and not distinctions_kwargs and resolved_scope is None:
+        if (
+            cached is not None
+            and not distinctions_kwargs_dict
+            and resolved_scope is None
+        ):
             distinctions = cached
         else:
             if resolved_scope is not None:
-                distinctions_kwargs["scope"] = resolved_scope
-            distinctions = _compute_distinctions(system, **distinctions_kwargs)
+                distinctions_kwargs_dict["scope"] = resolved_scope
+            distinctions = _compute_distinctions(system, **distinctions_kwargs_dict)
 
     if not isinstance(distinctions, ResolvedDistinctions):
         distinctions = ResolvedDistinctions(distinctions)
@@ -331,11 +354,11 @@ def ces(
 
 
 def _only_positive_phi(concepts: Iterable[Any]) -> list[Distinction]:
-    return list(filter(None, collapse(concepts)))
+    return list(filter(None, cast(Iterable[Distinction | None], collapse(concepts))))
 
 
 def _any_phi(concepts: Iterable[Any]) -> list[Distinction]:
-    return list(collapse(concepts))
+    return list(cast(Iterable[Distinction], collapse(concepts)))
 
 
 def conceptual_info(system: System, **kwargs: Any) -> float:
@@ -378,32 +401,34 @@ def _compute_partitioned_distinctions(
     """Compute a partitioned system's distinctions, reusing any unpartitioned
     MIC (when no edge entering the mechanism is cut) or MIE (when no edge
     leaving the mechanism is cut)."""
-    uncut_by_mech = {d.mechanism: d for d in unpartitioned_ces}
+    uncut_by_mech: dict[Mechanism, Distinction] = {
+        d.mechanism: d for d in cast(Iterable[Distinction], unpartitioned_ces)
+    }
     items: list[tuple[Mechanism, Any, Any]] = []
     for m in mechanisms:
         d = uncut_by_mech.get(m)
-        reused_cause = (
+        reused_cause: Any = (
             d.cause
             if d is not None and d.cause is not None and not cut_matrix[:, m].any()
             else None
         )
-        reused_effect = (
+        reused_effect: Any = (
             d.effect
             if d is not None and d.effect is not None and not cut_matrix[m, :].any()
             else None
         )
         items.append((m, reused_cause, reused_effect))
-    parallel_kwargs = conf.parallel_kwargs(
+    parallel_kwargs: dict[str, Any] = conf.parallel_kwargs(
         dict(config.infrastructure.parallel_distinction_evaluation), **kwargs
     )
-    concepts = map_reduce(
+    concepts: Any = map_reduce(
         _compute_partitioned_concept,
         items,
         map_kwargs={"system": partitioned_system},
         reduce_func=_only_positive_phi,
         desc="Computing distinctions",
         total=len(items),
-        size_func=lambda item: 2 ** len(item[0]),
+        size_func=_item_cost,
         **parallel_kwargs,
     )
     return UnresolvedDistinctions(concepts, config=config.snapshot())
@@ -450,14 +475,18 @@ def evaluate_partition(
 
     partitioned_system = unpartitioned_system.apply_partition(partition)
 
+    unpart_mechs = unpartitioned_ces.mechanisms
     if config.formalism.iit.assume_partitions_cannot_create_new_concepts:
-        mechanisms = list(unpartitioned_ces.mechanisms)
+        mechanisms: list[Mechanism] = list(unpart_mechs)
     else:
         # Mechanisms can only produce concepts if they were concepts in the
-        # original system, or the partition splits the mechanism.
-        mechanisms = set(
-            list(unpartitioned_ces.mechanisms)
-            + list(partitioned_system.partitioned_mechanisms)
+        # original system, or the partition splits the mechanism. Sort
+        # deterministically by (order, indices) so partitioned distinctions
+        # do not depend on PYTHONHASHSEED.
+        part_mechs = cast(Iterable[Mechanism], partitioned_system.partitioned_mechanisms)
+        mechanisms = sorted(
+            set(unpart_mechs) | set(part_mechs),
+            key=lambda m: (len(m), m),
         )
 
     kwargs = {"progress": False, **kwargs}
@@ -533,9 +562,8 @@ def sia_partitions(
             "IIT 3.0 calculations must use one of the following system "
             f"partition schemes: {sorted(valid)}; got {scheme}"
         )
-    return system_partition_types[config.formalism.iit.system_partition_scheme](
-        nodes, unit_labels=unit_labels
-    )
+    scheme_fn: Any = system_partition_types[config.formalism.iit.system_partition_scheme]
+    return list(scheme_fn(nodes, unit_labels=unit_labels))
 
 
 def _ces(system: System, **kwargs: Any) -> Distinctions:
@@ -595,10 +623,10 @@ def _sia_map_reduce(
 
     kwargs = {**dict(config.infrastructure.parallel_partition_evaluation), **kwargs}
     null = _null_sia(system, reasons=[NullResultReason.NO_VALID_PARTITIONS])
-    cuts = list(cuts)
-    candidates = map_reduce(
+    cut_list = list(cuts)
+    candidates: Any = map_reduce(
         evaluate_partition,
-        cuts,
+        cut_list,
         map_kwargs={
             "unpartitioned_system": system,
             "unpartitioned_ces": unpartitioned_ces,
@@ -612,21 +640,24 @@ def _sia_map_reduce(
     ties = tuple(resolve_ties.iit3_sias(candidates, default=null))
     if not ties:
         return null
-    winner = ties[0]
+    winner: IIT3SystemIrreducibilityAnalysis = ties[0]
     # A short-circuited sweep evaluated only a prefix of the cuts, so its
     # next-best candidate is not the runner-up over all of them.
-    if len(candidates) == len(cuts):
+    if len(candidates) == len(cut_list):
         winner.runner_up = runner_up_from_candidates(
             candidates,
             abs(float(winner.phi)),
-            key=lambda candidate: abs(float(candidate.phi)),
+            key=_abs_phi,
         )
     # Capture the peers tied at the minimal |Φ| before any lex-based
-    # tiebreaker collapses the set to a single winner. These peers are
-    # equally valid MIPs for the system; preserving them on the winner lets
-    # callers (serialization, diagnostic display, and fixtures comparing
-    # across tied alternatives) see the full tie set.
-    phi_ties = tuple(resolve_ties.iit3_sias(candidates, strategy="NONE", default=null))
+    # tiebreaker collapses the set to a single winner. Skip the redundant pass
+    # when the active strategy is already ``"NONE"``.
+    strategy = config.formalism.iit.sia_tie_resolution
+    phi_ties = (
+        ties
+        if strategy == "NONE"
+        else tuple(resolve_ties.iit3_sias(candidates, strategy="NONE", default=null))
+    )
     winner.set_ties(list(phi_ties) if len(phi_ties) > 1 else [winner])
     return winner
 
@@ -684,18 +715,19 @@ def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
     # Single macro element systems have nontrivial bipartitions because their
     #   bipartitions are over their micro elements.
     if len(system.partition_indices) == 1:
-        # If the node lacks a self-loop, phi is trivially zero.
-        if not system.cm[system.unit_indices][system.unit_indices]:
+        unit = system.unit_indices[0]
+        # If the unit lacks a self-loop, phi is trivially zero.
+        if not system.cm[unit, unit]:
             log.info(
-                "Single micro nodes %s without selfloops cannot have "
+                "Single micro unit %s without self-loop cannot have "
                 "phi; returning null SIA immediately.",
                 system,
             )
             return _null_sia(system, reasons=[NullResultReason.MONAD_WITH_NO_SELFLOOP])
-        # Even if the node has a self-loop, we may still define phi to be zero.
+        # Even if the unit has a self-loop, we may still define phi to be zero.
         if not config.formalism.iit.single_micro_units_with_selfloops_have_phi:
             log.info(
-                "Single micro nodes %s with selfloops cannot have "
+                "Single micro unit %s with self-loop cannot have "
                 "phi; returning null SIA immediately.",
                 system,
             )

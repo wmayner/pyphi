@@ -1,53 +1,41 @@
+# pyright: strict
 # deferred_import.py
+"""Lazy proxies for optional third-party modules."""
+
+from __future__ import annotations
+
+import importlib
+from types import ModuleType
+from typing import Any
 
 from pyphi.exceptions import MissingOptionalDependenciesError
 
 
-# TODO(optional-deps) convert to factory pattern
-class DeferredPlotly:
-    _plotly = None
+class _DeferredModule:
+    """Import an optional module on first attribute access."""
 
-    def __init__(self):
-        pass
+    __slots__ = ("_extra", "_module", "_name")
 
-    @classmethod
-    def plotly(cls):
-        if cls._plotly is None:
+    def __init__(self, name: str, *, extra: str) -> None:
+        self._name = name
+        self._extra = extra
+        self._module: ModuleType | None = None
+
+    def _load(self) -> ModuleType:
+        if self._module is None:
             try:
-                import plotly
-
-                cls._plotly = plotly
+                self._module = importlib.import_module(self._name)
             except ModuleNotFoundError as exc:
+                if (exc.name or "").split(".")[0] != self._name:
+                    raise
                 raise MissingOptionalDependenciesError(
-                    MissingOptionalDependenciesError.MSG.format(dependencies="visualize")
+                    MissingOptionalDependenciesError.MSG.format(dependencies=self._extra)
                 ) from exc
-        return cls._plotly
+        return self._module
 
-    def __getattr__(self, attr):
-        return getattr(self.plotly(), attr)
-
-
-plotly = DeferredPlotly()
+    def __getattr__(self, attr: str) -> Any:
+        return getattr(self._load(), attr)
 
 
-class DeferredNetworkX:
-    _networkx = None
-
-    @classmethod
-    def networkx(cls):
-        if cls._networkx is None:
-            try:
-                import networkx
-
-                cls._networkx = networkx
-            except ModuleNotFoundError as exc:
-                raise MissingOptionalDependenciesError(
-                    MissingOptionalDependenciesError.MSG.format(dependencies="visualize")
-                ) from exc
-        return cls._networkx
-
-    def __getattr__(self, attr):
-        return getattr(self.networkx(), attr)
-
-
-networkx = DeferredNetworkX()
+plotly = _DeferredModule("plotly", extra="visualize")
+networkx = _DeferredModule("networkx", extra="visualize")

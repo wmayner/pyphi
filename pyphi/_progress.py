@@ -1,3 +1,4 @@
+# pyright: strict
 """The progress bar PyPhi uses."""
 
 import warnings
@@ -21,4 +22,4 @@ class tqdm(_tqdm):
 
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         kwargs.setdefault("delay", DELAY)
-        super().__init__(*args, **kwargs)
+        super().__init__(*args, **kwargs)  # pyright: ignore[reportUnknownMemberType]
