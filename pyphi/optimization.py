@@ -360,6 +360,12 @@ class OptimizationResult(HasProvenance, Displayable, ToPandasMixin, Serializable
         rows = [
             Row("Goal", f"{self.goal} {self.quantity_name}"),
             Row("Best objective", self.best_objective),
+            Row(
+                "Selection",
+                "Best sampled candidate"
+                if self.best_sia is not None
+                else "No reachable candidate",
+            ),
             Row("Best parameters", f"({params})"),
             Row("Evaluations", self.n_evaluations),
             Row("Unreachable", self.n_unreachable),
@@ -774,7 +780,31 @@ def optimize(
         best_objective = math.nan
         best_params = np.asarray(outcome.x, dtype=float)
         best_sia = None
-    best_substrate = builder(best_params)
+    # Rebuild under the same scientific settings as the workers and
+    # independently verify the selected SIA. A stochastic builder must
+    # never silently attach a new substrate to a previous evaluation.
+    with config.override(
+        formalism=resolved_config.formalism, numerics=resolved_config.numerics
+    ):
+        best_substrate = builder(best_params.copy())
+        if best_sia is not None:
+            _, verified = _analyze(
+                best_substrate,
+                state_arg,
+                subset_arg,
+                formalism,
+                every_partition=every_partition,
+                apply_context=False,
+            )
+            if (
+                verified.system_fingerprint != best_sia.system_fingerprint
+                or verified != best_sia
+            ):
+                raise ValueError(
+                    "The winning candidate changed on re-evaluation. "
+                    "Use a deterministic substrate builder."
+                )
+            best_sia = verified
 
     return OptimizationResult(
         best_params=best_params,
@@ -788,6 +818,10 @@ def optimize(
         quantity_name=quantity_name,
         settings={
             "backend": "scipy.differential_evolution",
+            "selection": "best_sampled" if best_sia is not None else "unreachable",
+            "verified_mip_search": resolved_config.formalism.iit.mip_search
+            if best_sia is not None
+            else None,
             "popsize": popsize,
             "maxiter": maxiter,
             "tol": tol,

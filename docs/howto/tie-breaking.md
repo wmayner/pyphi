@@ -480,6 +480,12 @@ $\varphi_s\approx 1.46\times10^{-13}$ and a zero margin. The full search
 still uses the configured tolerance. At precision 14 the positive cut no
 longer ties the zero cut and both searches give zero.
 
+The effect reaches complex selection. At precision 13, repeat the same
+experiment across all six orders of the three units. Under both IIT 4
+presets the early stop selects the full system in four orders and no
+complex in two. The full comparison selects the full system in all six.
+At precision 14 both searches select only A in every order.
+
 For results near the threshold, compare both settings of `shortcircuit_sia`
 and check sensitivity to `precision`. Keep the preset fixed as in this
 example. Passing `formalism=` directly to `analyze` reapplies the preset,
