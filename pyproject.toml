@@ -110,6 +110,7 @@ dev = [
     "pytest>=9.0.3",
     "pytest-cov",
     "pytest-timeout>=2.4",
+    "pytest-xdist>=3.9.0",
     "ruff",
     "towncrier>=24.8.0",
     "twine",
