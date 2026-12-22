@@ -103,7 +103,7 @@ else:
 class NetworkFixture:
     name: str
     builder: Callable[[], Any]
-    n_nodes: int
+    n_units: int
 
 
 def _logistic3_k8_system() -> Any:
@@ -448,7 +448,7 @@ def run_trial(
         "generation": GENERATION,
         "measurement": measurement,
         "network": network_name,
-        "n_nodes": fixture.n_nodes,
+        "n_units": fixture.n_units,
         "seed": seed,
         "trial": trial,
         "wall_ns": wall_end_ns - wall_start_ns,

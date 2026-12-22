@@ -1,4 +1,4 @@
-"""Benchmarks for configuration, validation, node labels, and node construction."""
+"""Benchmarks for configuration, validation, unit labels, and unit factors."""
 
 from __future__ import annotations
 
@@ -12,8 +12,8 @@ from pyphi.conf import _helpers
 from pyphi.conf import presets
 from pyphi.conf.constraints import check_config_constraints
 from pyphi.conf.infrastructure import InfrastructureConfig
-from pyphi.labels import NodeLabels
-from pyphi.node import generate_nodes
+from pyphi.core._unit_factors import build_unit_factors
+from pyphi.labels import UnitLabels
 
 
 class ConfigOverrides:
@@ -72,28 +72,27 @@ class ConfigSnapshotsAndHelpers:
         _helpers.reject_unknown_kwargs("bench", self.valid_kwargs)
 
 
-class LabelsValidationAndNodes:
-    """NodeLabels lookups, connectivity validation, and Node generation."""
+class LabelsValidationAndUnits:
+    """UnitLabels lookups, connectivity validation, and unit-factor construction."""
 
     def setup(self) -> None:
-        self.nl100 = NodeLabels(tuple(f"n{i}" for i in range(100)), tuple(range(100)))
+        self.ul100 = UnitLabels(tuple(f"u{i}" for i in range(100)), tuple(range(100)))
         self.cm32_bool = np.ones((32, 32), dtype=bool)
         sub = examples.rule154_substrate()
         self.sys5 = System(sub, (0,) * sub.size)
 
-    def time_node_labels_contains_100u(self) -> None:
-        _ = "missing" in self.nl100
+    def time_unit_labels_contains_100u(self) -> None:
+        _ = "missing" in self.ul100
 
     def time_connectivity_matrix_32x32_bool(self) -> None:
         validate.connectivity_matrix(self.cm32_bool)
 
-    def time_generate_nodes_5u(self) -> None:
+    def time_build_unit_factors_5u(self) -> None:
         s = self.sys5
-        generate_nodes(
+        build_unit_factors(
             s.cause_marginal,
             s.effect_marginal,
             s.cm,
             s.state,
-            s.node_indices,
-            s.node_labels,
+            s.unit_indices,
         )

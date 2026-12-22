@@ -85,8 +85,8 @@ class RepertoireCache:
         ):
             self.system = build_system(self.fixture)
             if warm:
-                for mechanism in self.system.node_indices:
-                    for purview in self.system.node_indices:
+                for mechanism in self.system.unit_indices:
+                    for purview in self.system.unit_indices:
                         self.system.cause_repertoire((mechanism,), (purview,))
                         self.system.effect_repertoire((mechanism,), (purview,))
 
@@ -96,8 +96,8 @@ class RepertoireCache:
             config.override(cache_repertoires=True, parallel=False, progress_bars=False),
         ):
             system = self.system
-            for mechanism in system.node_indices:
-                for purview in system.node_indices:
+            for mechanism in system.unit_indices:
+                for purview in system.unit_indices:
                     system.cause_repertoire((mechanism,), (purview,))
                     system.effect_repertoire((mechanism,), (purview,))
 

@@ -374,7 +374,7 @@ def _build_system_partition(
     from pyphi.direction import Direction
     from pyphi.models.partitions import DirectedSetPartition
 
-    n = len(system.node_indices)
+    n = len(system.unit_indices)
     units = set(range(n))
     cut_matrix = np.zeros([n, n], dtype=int)
     for part, name in zip(blocks, directions, strict=True):
@@ -388,9 +388,9 @@ def _build_system_partition(
         if direction == Direction.BIDIRECTIONAL:
             cut_matrix[np.ix_(target, source)] = 1
     return DirectedSetPartition(
-        system.node_indices,
+        system.unit_indices,
         cut_matrix,
-        node_labels=system.node_labels,
+        unit_labels=system.unit_labels,
         set_partition=[list(part) for part in blocks],
     )
 
@@ -425,7 +425,7 @@ def work_sia_ring(params: dict[str, Any]) -> dict[str, Any]:
         own = {
             p.cut_matrix(n).astype(np.uint8).tobytes()
             for p in system_partitions(
-                system.node_indices, node_labels=system.node_labels
+                system.unit_indices, unit_labels=system.unit_labels
             )
         }
         mine = {
@@ -472,7 +472,7 @@ def work_sia_example(params: dict[str, Any]) -> dict[str, Any]:
 
     make = getattr(examples, params["example"] + "_system")
     timings, sia = _cold_then_warm(make, lambda s: s.sia(), params["repeats"])
-    units = len(make().node_indices)
+    units = len(make().unit_indices)
     return {
         "timings": timings,
         "info": {
@@ -493,7 +493,7 @@ def work_ces_example(params: dict[str, Any]) -> dict[str, Any]:
     return {
         "timings": timings,
         "info": {
-            "units": len(make().node_indices),
+            "units": len(make().unit_indices),
             "distinctions": len(distinctions),
             "sum_phi_distinctions": float(sum(float(d.phi) for d in distinctions)),
         },
@@ -534,7 +534,7 @@ def work_mechanism_mip(params: dict[str, Any]) -> dict[str, Any]:
     enumerate_seconds, sample = _timed(
         lambda: list(
             itertools.islice(
-                all_joint_partitions(units, units, node_labels=system.node_labels),
+                all_joint_partitions(units, units, unit_labels=system.unit_labels),
                 0,
                 size * stride,
                 stride,
@@ -662,7 +662,7 @@ def _matching_structures(substrate: Any, sensory: Any, system: Any) -> tuple[Any
         substrate, system_indices=system, sensory_indices=sensory
     )
     triggered = perceptual.triggered_tpm(tau=3, tau_clamp=3)
-    n = len(substrate.node_indices)
+    n = len(substrate.unit_indices)
     structures = {}
     with pyphi.config.override(relation_computation="ANALYTICAL"):
         for stimulus in itertools.product((0, 1), repeat=len(sensory)):

@@ -597,7 +597,7 @@ def _compute_fig7_structure() -> dict[str, Any]:
     state = (0, 0, 0, 0, 0)
     with pyphi.config.override(parallel=False, progress_bars=False):
         analysis = pyphi.analyze(
-            sub, state, subset=tuple(sub.node_labels), formalism="IIT_4_0_2026"
+            sub, state, subset=tuple(sub.unit_labels), formalism="IIT_4_0_2026"
         )
     assert analysis.ces is not None
 
@@ -642,7 +642,7 @@ def _compute_fig7_structure() -> dict[str, Any]:
 
     triangles = sorted(tri_map.items(), key=lambda kv: kv[1], reverse=True)[:220]
     return {
-        "labels": tuple(sub.node_labels),
+        "labels": tuple(sub.unit_labels),
         "cm": np.asarray(sub.cm, dtype=int),
         "phi_s": float(analysis.phi),
         "distinctions": dists,

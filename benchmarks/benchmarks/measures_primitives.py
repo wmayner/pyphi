@@ -16,22 +16,22 @@ from pyphi.measures import distribution as mdist
 
 
 class Conversions:
-    """State-by-state and state-by-node TPM conversion throughput (8 units)."""
+    """State-by-state and state-by-unit TPM conversion throughput (8 units)."""
 
     def setup(self) -> None:
         rng = np.random.default_rng(42)
         n = 8
         self.sbn_8 = rng.random((1 << n, n))
-        self.sbs_8 = convert.state_by_node2state_by_state(self.sbn_8)
+        self.sbs_8 = convert.state_by_unit2state_by_state(self.sbn_8)
 
     def time_be2le_state_by_state_8u(self) -> None:
         convert.be2le_state_by_state(self.sbs_8)
 
-    def time_state_by_state2state_by_node_8u(self) -> None:
-        convert.state_by_state2state_by_node(self.sbs_8)
+    def time_state_by_state2state_by_unit_8u(self) -> None:
+        convert.state_by_state2state_by_unit(self.sbs_8)
 
-    def time_state_by_node2state_by_state_8u(self) -> None:
-        convert.state_by_node2state_by_state(self.sbn_8)
+    def time_state_by_unit2state_by_state_8u(self) -> None:
+        convert.state_by_unit2state_by_state(self.sbn_8)
 
 
 class NumericsAndUtils:

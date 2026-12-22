@@ -127,8 +127,8 @@ def main():
     import substrate_modeler.unit as un
 
     fixtures = {}
-    for config_id, node_params in GOLDEN_CONFIGS.items():
-        specs = [node_params[k] for k in sorted(node_params)]
+    for config_id, unit_params in GOLDEN_CONFIGS.items():
+        specs = [unit_params[k] for k in sorted(unit_params)]
         units = [_build_unit(un, j, spec) for j, spec in enumerate(specs)]
         dynamic_tpm = np.asarray(subs.Substrate(units).dynamic_tpm, dtype=float)
         fixtures[config_id] = dynamic_tpm

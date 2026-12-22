@@ -72,7 +72,7 @@ BINARY = [
 def study_a(substrate, state) -> dict:
     """complexes()/major_complex: n(n-1) ceiling vs candidate phi_s (n>=2)."""
     sias = all_sias(substrate, state)
-    cands = [(len(s.node_indices), float(s.phi)) for s in sias if s.node_indices]
+    cands = [(len(s.unit_indices), float(s.phi)) for s in sias if s.unit_indices]
     if not cands:
         return {"candidates": 0}
     global_max = max(phi for _, phi in cands)
@@ -94,7 +94,7 @@ def study_b(substrate, state) -> dict:
     """MICE search: |M||Z| cap vs running-best small-phi, descending-cap order."""
     cs = System(substrate, state)
     total = skippable = 0
-    for mechanism in utils.powerset(cs.node_indices, nonempty=True):
+    for mechanism in utils.powerset(cs.unit_indices, nonempty=True):
         for direction in (Direction.CAUSE, Direction.EFFECT):
             purviews = _ra.potential_purviews(cs, direction, mechanism, None)
             if not purviews:
@@ -126,7 +126,7 @@ def main() -> None:
     with config.override(**presets.iit4_2023):
         for name, factory, state in BINARY:
             substrate = factory()
-            print(f"\n{name}  state={state}  (n={len(substrate.node_indices)})")
+            print(f"\n{name}  state={state}  (n={len(substrate.unit_indices)})")
             print(f"  [A] complexes n(n-1) bite: {study_a(substrate, state)}")
             print(f"  [B] MICE |M||Z| bite:       {study_b(substrate, state)}")
 

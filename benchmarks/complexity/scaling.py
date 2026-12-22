@@ -71,7 +71,7 @@ def majority_ring(n: int, beta: float = 4.0) -> tuple[np.ndarray, np.ndarray]:
 
 def ring_substrate(n: int, beta: float = 4.0) -> Substrate:
     tpm, cm = majority_ring(n, beta)
-    return Substrate(tpm, cm=cm, node_labels=pyphi.examples.LABELS[:n])
+    return Substrate(tpm, cm=cm, unit_labels=pyphi.examples.LABELS[:n])
 
 
 @dataclass

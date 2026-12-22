@@ -369,7 +369,7 @@ def _sys_partition_workload(substrate_weights_seed=None, coupling_scale=1.0):
     }
     pool = list(
         itertools.islice(
-            system_partitions(system.node_indices, node_labels=system.node_labels),
+            system_partitions(system.unit_indices, unit_labels=system.unit_labels),
             4096,
         )
     )
