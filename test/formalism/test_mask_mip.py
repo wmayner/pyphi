@@ -399,12 +399,14 @@ def test_near_ties_with_small_positive_products(direction):
 
 @pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
 def test_crowded_public_search_defers_without_choosing_a_cut(direction, monkeypatch):
-    """Equal loss per severed link leaves millions of competitive cuts."""
+    """Independent drivers with early stopping off leave 191K+ tied zero cuts."""
     n = 11
     state = (0,) * n
     tpm = np.full((1 << n, n), 0.5)
-    degree = np.bitwise_count(np.arange(1 << n))
-    tpm[:, :4] = 1 - 0.875 * 0.75 ** degree[:, None]
+    x = np.arange(1 << n)
+    for j in range(4):
+        driver_on = ((x >> j) & 1).astype(bool)
+        tpm[:, j] = np.where(driver_on, 1.0 - 0.375, 1.0 - 0.875)
     sub = Substrate(tpm)
     pair = (tuple(range(n)), tuple(range(4)))
     if direction == Direction.CAUSE:
@@ -421,7 +423,11 @@ def test_crowded_public_search_defers_without_choosing_a_cut(direction, monkeypa
     with (
         IIT_4_CONFIG,
         config.override(
-            parallel=False, progress_bars=False, precision=13, mip_search="EXACT"
+            parallel=False,
+            progress_bars=False,
+            precision=13,
+            mip_search="EXACT",
+            shortcircuit_sia=False,
         ),
     ):
         estimate_analysis(sub, state, compute="ces")

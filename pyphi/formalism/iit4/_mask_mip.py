@@ -35,6 +35,7 @@ from pyphi.partition import _joint_assignments  # pyright: ignore[reportPrivateU
 
 from . import _few_targets_mip
 from . import _kernels
+from . import _product_bounds
 from . import _separable_mip
 
 _MAX_VISITS = 65_536
@@ -333,6 +334,8 @@ def batches(
     cutoff_ratio: float | None,
     *,
     prefix_only: bool,
+    precision: int | None = None,
+    strategy: tuple[str, ...] = ("NORMALIZED_PHI", "NEGATIVE_PHI"),
 ) -> Iterator[_Batch]:
     """Yield ordered rows, their partitions and whether they cover only a prefix.
 
@@ -397,6 +400,21 @@ def batches(
         raise _separable_mip.BelowCutoff
     upper = max(0.0, float(np.partition(norm, 1)[1]))
     threshold = upper * (1 + max(pad, 1e-9)) + pad
-    found = _collect(terms - threshold * weights, cause, pad)
+    try:
+        found = _collect(terms - threshold * weights, cause, pad)
+    except _separable_mip.TooManyPartitions:
+        if precision is not None and strategy[:2] == (
+            "NORMALIZED_PHI",
+            "NEGATIVE_PHI",
+        ):
+            cert = _product_bounds.certify_complete_cut(values, direction, precision)
+            if cert is not None:
+                if cutoff_ratio is not None and cert.rival_normalized < cutoff_ratio:
+                    raise _separable_mip.BelowCutoff from None
+                yield _locate(
+                    {cert.complete, cert.rival}, direction, values.n_sources, False
+                )
+                return
+        raise
     if len(found) >= 2:
         yield _locate(found, direction, values.n_sources, False)

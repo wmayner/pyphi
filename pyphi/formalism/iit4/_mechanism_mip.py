@@ -1138,7 +1138,14 @@ def _score_masks(
 ) -> _Found | None:
     """Score the mask rows, accepting a prefix only after an early stop."""
     for shared, parts, prefix in _mask_mip.batches(
-        values, direction, tolerance, shortcircuit, cutoff_ratio, prefix_only=prefix_only
+        values,
+        direction,
+        tolerance,
+        shortcircuit,
+        cutoff_ratio,
+        prefix_only=prefix_only,
+        precision=int(config.numerics.precision),
+        strategy=_strategy(),
     ):
         found = _score_rows(
             values,

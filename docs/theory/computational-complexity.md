@@ -271,9 +271,18 @@ partition, the ties and the margins that evaluating every partition returns.
   only when it reaches a stopping cut. The bounds include a margin for
   numerical ties and floating-point rounding. These searches require
   positive factors, products safely above underflow and supported tie
-  rules. If too many cuts compete, PyPhi can still fall back to the
-  general search. Its cost can be prohibitive even at eleven sources
-  and four targets, with over 74 million joint partitions.
+  rules. When too many cuts compete on near-uniform or equal-rate tables
+  under a tie strategy beginning with ``("NORMALIZED_PHI", "NEGATIVE_PHI")``,
+  PyPhi also attempts a binary64 product-interval screen
+  (``pyphi.formalism.iit4._product_bounds``) over up to 4,000,000
+  representable product values per pair: if every non-complete cut is
+  certified to stay strictly above zero, within tolerance of the complete
+  cut's normalized score, and strictly below the complete cut's raw φ, any
+  legal cut with normalized φ at or below the complete cut's certifies the
+  complete cut as the unique winner with zero partition margin without
+  enumerating the tied normalized candidates. If that screen also declines,
+  PyPhi falls back to the general search. Its cost can be prohibitive even
+  at eleven sources and four targets, with over 74 million joint partitions.
 
   When the exact binary mask search hands a specified state to the
   general search, ``MechanismFallbackWarning`` gives the full partition
