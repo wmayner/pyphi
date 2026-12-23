@@ -18,7 +18,6 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from dataclasses import dataclass
 from dataclasses import replace
-from types import MappingProxyType
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import Literal
@@ -31,6 +30,7 @@ from pyphi.conf import presets
 from pyphi.conf._analysis import analysis_context
 from pyphi.conf.formalism import IITConfig
 from pyphi.conf.snapshot import ConfigSnapshot
+from pyphi.data_structures.frozen_map import FrozenMap
 from pyphi.display import FULL
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -820,7 +820,7 @@ def analyze_trajectory(
         quantities = unique_quantities
     return TrajectoryAnalysis(
         path,
-        MappingProxyType(unique),
+        FrozenMap(unique),
         tuple(skipped),
         pd.concat(
             [frame, quantities.drop(columns=list(frame.columns), errors="ignore")],

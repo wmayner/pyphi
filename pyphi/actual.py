@@ -634,6 +634,12 @@ class Transition(Serializable):
             }
         )
 
+    def __getstate__(self) -> dict[str, Any]:
+        # The cached read-only view cannot be pickled; it is rebuilt on access.
+        state = self.__dict__.copy()
+        state.pop("system", None)
+        return state
+
     def __getattr__(self, name: str) -> Any:
         # Called only when normal attribute lookup fails.
         message = f"{type(self).__name__!r} object has no attribute {name!r}"
