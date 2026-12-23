@@ -26,6 +26,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Mapping
 from numbers import Integral
+from typing import overload
 
 import numpy as np
 
@@ -374,7 +375,21 @@ def _relabel_resolved_distinctions(distinctions, mapping, unit_labels=None):
     )
 
 
-def relabel_ces(ces, mapping, unit_labels=None) -> CauseEffectStructure:
+@overload
+def relabel_ces(
+    ces: ResolvedDistinctions, mapping, unit_labels=None
+) -> ResolvedDistinctions: ...
+
+
+@overload
+def relabel_ces(
+    ces: CauseEffectStructure, mapping, unit_labels=None
+) -> CauseEffectStructure: ...
+
+
+def relabel_ces(
+    ces: CauseEffectStructure | ResolvedDistinctions, mapping, unit_labels=None
+) -> CauseEffectStructure | ResolvedDistinctions:
     """Return ``ces`` rewritten through the node-index bijection ``mapping``.
 
     ``mapping`` must be injective and cover the structure's node indices.
