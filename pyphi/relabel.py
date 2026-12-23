@@ -9,7 +9,7 @@ recomputation.
 
 Contract:
 
-- Only complete structures are supported. Structure views
+- Pass a complete structure or its resolved distinctions. Structure views
   (folds, induced substructures) raise — relabel the parent and
   re-derive the view. IIT 3.0 SIAs raise ``NotImplementedError``.
 - Tie back-references are dropped: each relabeled object records only
@@ -24,6 +24,9 @@ Contract:
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Mapping
+from numbers import Integral
+from typing import overload
 
 import numpy as np
 
@@ -223,10 +226,28 @@ def _relabel_runner_up(runner_up, mapping, unit_labels=None):
     )
 
 
+def _coerce_mapping(mapping):
+    """Return ``mapping`` as a dict from old index to new index.
+
+    A sequence of indices is read as a permutation: entry ``i`` is the new
+    index of old index ``i``. A sequence of pairs is read as mapping items.
+    """
+    if isinstance(mapping, Mapping):
+        return dict(mapping)
+    items = list(mapping)
+    if items and all(isinstance(item, Integral) for item in items):
+        return dict(enumerate(items))
+    return dict(items)
+
+
 def _validate_mapping(mapping, indices):
     """Validate that ``mapping`` is injective and covers ``indices``,
-    returning the mapping restricted to ``indices``."""
-    mapping = dict(mapping)
+    returning the mapping restricted to ``indices``.
+
+    ``mapping`` may be a mapping from old to new index, or a sequence
+    permutation whose ``i``-th entry is the new index of old index ``i``.
+    """
+    mapping = _coerce_mapping(mapping)
     if not set(mapping) >= set(indices):
         raise ValueError(f"mapping must cover all node indices {tuple(indices)}")
     if len(set(mapping.values())) != len(mapping):
@@ -237,6 +258,11 @@ def _validate_mapping(mapping, indices):
 
 
 def relabel_sia(sia, mapping, unit_labels=None):
+    """Relabel an IIT 4.0 SIA by mapping each old unit index to its new index.
+
+    Pass a mapping or a permutation whose entry at index i gives the new
+    index of unit i. Extra indices are allowed for a subsystem.
+    """
     from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
     from pyphi.formalism.iit4 import SystemIrreducibilityAnalysis
 
@@ -369,12 +395,40 @@ def _relabel_composition(evidence, mapping):
     )
 
 
-def relabel_ces(ces, mapping, unit_labels=None) -> CauseEffectStructure:
-    """Return ``ces`` rewritten through the node-index bijection ``mapping``.
+def _distinction_indices(distinctions, mapping):
+    """Use the recorded system frame, including units absent from the readings."""
+    if distinctions.resolution_state is not None:
+        return tuple(i for i, _, _ in distinctions.resolution_state)
+    # Older files can lack a frame. Retain any additional axes supplied
+    # by the caller, since these may occur in full-system repertoires.
+    used = set(mapping)
+    for d in distinctions:
+        used.update(d.mechanism)
+        used.update(d.cause.purview)
+        used.update(d.effect.purview)
+    return tuple(sorted(used))
 
-    ``mapping`` must be injective and cover the structure's node indices.
-    All φ values are preserved exactly; see the module docstring for the
-    contract on ties, views, and labels.
+
+@overload
+def relabel_ces(
+    ces: ResolvedDistinctions, mapping, unit_labels=None
+) -> ResolvedDistinctions: ...
+
+
+@overload
+def relabel_ces(
+    ces: CauseEffectStructure, mapping, unit_labels=None
+) -> CauseEffectStructure: ...
+
+
+def relabel_ces(
+    ces: CauseEffectStructure | ResolvedDistinctions, mapping, unit_labels=None
+) -> CauseEffectStructure | ResolvedDistinctions:
+    """Relabel a complete Φ-structure or its resolved distinctions.
+
+    Pass an injective mapping covering the system, or a permutation whose
+    entry at index i gives the new index of unit i. The result has the
+    same kind as the input. See the module docstring for ties and labels.
     """
     from pyphi.condensation import _sia_unit_indices
 
@@ -383,30 +437,39 @@ def relabel_ces(ces, mapping, unit_labels=None) -> CauseEffectStructure:
             "cannot relabel a structure view; relabel the parent structure "
             "and re-derive the view"
         )
-    if unit_labels is None:
-        unit_labels = getattr(ces.sia, "unit_labels", None)
-    indices = _sia_unit_indices(ces.sia)
-    if indices is None:
-        raise ValueError("structure's SIA carries no node indices")
+    if isinstance(ces, ResolvedDistinctions):
+        source = ces
+        mapping = _coerce_mapping(mapping)
+        indices = _distinction_indices(source, mapping)
+        if unit_labels is None:
+            unit_labels = source._unit_labels()
+    else:
+        source = ces.distinctions
+        indices = _sia_unit_indices(ces.sia)
+        if indices is None:
+            raise ValueError("structure's SIA carries no unit indices")
+        if unit_labels is None:
+            unit_labels = getattr(ces.sia, "unit_labels", None)
+
     mapping = _validate_mapping(mapping, indices)
-    new_by_old = {
-        d: relabel_distinction(d, mapping, unit_labels) for d in ces.distinctions
-    }
+    new_by_old = {d: relabel_distinction(d, mapping, unit_labels) for d in source}
     scope = _relabel_scope(ces.scope, mapping)
-    state = ces.distinctions.resolution_state
+    state = source.resolution_state
     if state is not None:
         state = tuple(sorted((mapping[i], cause, effect) for i, cause, effect in state))
     distinctions = ResolvedDistinctions(
         new_by_old.values(),
-        resolution_method=ces.distinctions.resolution_method,
-        composition=_relabel_composition(ces.distinctions.composition, mapping),
-        system_fingerprint=ces.distinctions.system_fingerprint
+        resolution_method=source.resolution_method,
+        composition=_relabel_composition(source.composition, mapping),
+        system_fingerprint=source.system_fingerprint
         if all(i == j for i, j in mapping.items())
         else None,
         scope=scope,
-        config=ces.distinctions.config,
+        config=source.config,
         resolution_state=state,
     )
+    if isinstance(ces, ResolvedDistinctions):
+        return distinctions
     return CauseEffectStructure(
         sia=relabel_sia(ces.sia, mapping, unit_labels),
         distinctions=distinctions,
