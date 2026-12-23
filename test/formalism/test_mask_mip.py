@@ -18,6 +18,7 @@ from pyphi.formalism import queries
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _mask_mip as masks
 from pyphi.formalism.iit4 import _mechanism_mip as mip
+from pyphi.formalism.iit4 import _product_bounds
 from pyphi.formalism.iit4 import _separable_mip
 from pyphi.partition import all_joint_partitions
 from pyphi.warnings import MechanismFallbackWarning
@@ -243,6 +244,9 @@ def test_public_overflow_restarts_at_first_partition(direction, monkeypatch):
         assert not seen
 
         monkeypatch.setattr(_separable_mip, "MAX_COLLECTED", 1)
+        monkeypatch.setattr(
+            _product_bounds, "certify_zero_tie_family", lambda *_a, **_kw: None
+        )
         result = run()
         assert seen == expected
         assert result.phi == 0 and result.partition_margin is None
@@ -399,14 +403,10 @@ def test_near_ties_with_small_positive_products(direction):
 
 @pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
 def test_crowded_public_search_defers_without_choosing_a_cut(direction, monkeypatch):
-    """Independent drivers with early stopping off leave 191K+ tied zero cuts."""
+    """Non-dyadic flat factors with stopping off cannot certify exact-zero ties and defer."""
     n = 11
     state = (0,) * n
-    tpm = np.full((1 << n, n), 0.5)
-    x = np.arange(1 << n)
-    for j in range(4):
-        driver_on = ((x >> j) & 1).astype(bool)
-        tpm[:, j] = np.where(driver_on, 1.0 - 0.375, 1.0 - 0.875)
+    tpm = np.full((1 << n, n), 0.3)
     sub = Substrate(tpm)
     pair = (tuple(range(n)), tuple(range(4)))
     if direction == Direction.CAUSE:

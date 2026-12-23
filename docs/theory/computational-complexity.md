@@ -280,7 +280,19 @@ partition, the ties and the margins that evaluating every partition returns.
   cut's normalized score, and strictly below the complete cut's raw φ, any
   legal cut with normalized φ at or below the complete cut's certifies the
   complete cut as the unique winner with zero partition margin without
-  enumerating the tied normalized candidates. If that screen also declines,
+  enumerating the tied normalized candidates. When exact-zero ties dominate
+  (flat tables or decoupled/driver tables whose intact factor product is
+  exact in binary64 across multiplication orders), PyPhi also certifies
+  exact-zero symbolic families (``AllJointPartitionsFamily`` and
+  ``ComponentPreservingFamily``) using an outward-rounded exterior
+  separation bound: under ``shortcircuit_sia=True`` this locates the exact
+  first-zero stop directly when every earlier exterior cut stays strictly
+  above tolerance, and under ``shortcircuit_sia=False`` it exposes the
+  complete mathematical tie set as a compact, canonically ordered, lazily
+  iterable ``Sequence`` (``pyphi.models._lazy_ties.PartitionTieSequence``,
+  with arbitrary-precision ``.size``, $O(\mathrm{poly}(m + p))$ random
+  access/ranking, $O(m + p)$ ``diff`` membership checks, and compact
+  Format 4 JSON/msgpack serialization). If those screens decline,
   PyPhi falls back to the general search. Its cost can be prohibitive even
   at eleven sources and four targets, with over 74 million joint partitions.
 

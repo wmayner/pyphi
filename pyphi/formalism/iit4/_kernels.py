@@ -995,6 +995,7 @@ class Selection:
     runner_up: Any | None
     nearest: Iterable[Any]
     complete: bool
+    symbolic_ties: Any | None = None
 
 
 def partition_margin(winner: float, others: Iterable[float]) -> float | None:

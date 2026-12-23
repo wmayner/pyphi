@@ -61,6 +61,10 @@ from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import pointwise_mutual_information
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import satisfies_composite_measure
+from pyphi.models._lazy_ties import AllJointPartitionsFamily
+from pyphi.models._lazy_ties import ComponentPreservingFamily
+from pyphi.models._lazy_ties import PartitionFamily
+from pyphi.models._lazy_ties import PartitionTieSequence
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
 from pyphi.models.state_specification import StateSpecification
@@ -72,6 +76,7 @@ from . import _effect_purviews
 from . import _few_targets_mip
 from . import _kernels
 from . import _mask_mip
+from . import _product_bounds
 from . import _separable_mip
 from . import _upper_bound_mip
 from ._kernels import MechanismFactors
@@ -765,34 +770,20 @@ def _select_pending(
                     roundoff=roundoff,
                 )
             except _separable_mip.TooManyPartitions:
-                # On a deferred search preserve the ordinary fallback through
-                # direct state specification. The direct call below can replay
-                # the scalar sweep.
-                if (
-                    direct
-                    and not _may_tabulate(*sizes)
-                    and values.source_sizes is None
-                    and _strategy() == ("NORMALIZED_PHI", "NEGATIVE_PHI")
-                ):
-                    from . import _mechanism_sweep
-
-                    selection = _mechanism_sweep.repeated_scores(
-                        system,
-                        direction,
-                        mechanism,
-                        purview,
-                        specified_state,
-                        values.selectivity,
-                        shortcircuit,
-                    )
-                    if selection is not None:
-                        phi = selection.signed_phi[0]
-                        return _PendingSelection(
-                            phi,
-                            phi * (1.0 / selection.ties[0].num_connections_cut()),
-                            lambda: selection.ties[0],
-                            lambda: selection,
-                        )
+                pending = _resolve_too_many_partitions(
+                    system,
+                    values,
+                    direction,
+                    mechanism,
+                    purview,
+                    specified_state,
+                    shortcircuit=shortcircuit,
+                    phi_cutoff=phi_cutoff,
+                    roundoff=roundoff,
+                    direct=direct,
+                )
+                if pending is not None:
+                    return pending
     if found is None and _may_tabulate(*sizes):
         found = _tabulated(
             values, direction, *sizes, shortcircuit, review_stop=stop_check
@@ -1021,6 +1012,130 @@ def _may_stop_at_complete_cut(values: MechanismFactors, tolerance: float) -> boo
     return float(values.selectivity) * (p - q) <= 2 * tolerance * p
 
 
+def _resolve_too_many_partitions(
+    system: Any,
+    values: MechanismFactors,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    specified_state: tuple[int, ...],
+    *,
+    shortcircuit: bool,
+    phi_cutoff: float | None,
+    roundoff: float,
+    direct: bool,
+) -> _PendingSelection | None:
+    """Resolve a search-budget deferral via symbolic zero-ties or direct replay."""
+    precision = int(config.numerics.precision)
+    strategy = _strategy()
+    zero_cert = _product_bounds.certify_zero_tie_family(
+        values,
+        direction,
+        mechanism,
+        purview,
+        precision,
+        strategy,
+        shortcircuit=shortcircuit,
+    )
+    if zero_cert is not None:
+        tol = max(10.0**-precision, roundoff)
+        if _cutoff_ratio(values, phi_cutoff, tol, shortcircuit) is not None:
+            raise _separable_mip.BelowCutoff
+        return _pending_from_zero_cert(zero_cert, mechanism, purview, system.unit_labels)
+    if (
+        direct
+        and not _may_tabulate(len(mechanism), len(purview))
+        and values.source_sizes is None
+        and strategy == ("NORMALIZED_PHI", "NEGATIVE_PHI")
+    ):
+        from . import _mechanism_sweep
+
+        selection = _mechanism_sweep.repeated_scores(
+            system,
+            direction,
+            mechanism,
+            purview,
+            specified_state,
+            values.selectivity,
+            shortcircuit,
+        )
+        if selection is not None:
+            phi = selection.signed_phi[0]
+            return _PendingSelection(
+                phi,
+                phi * (1.0 / selection.ties[0].num_connections_cut()),
+                lambda: selection.ties[0],
+                lambda: selection,
+            )
+    return None
+
+
+def _cutoff_ratio(
+    values: MechanismFactors,
+    phi_cutoff: float | None,
+    tolerance: float,
+    shortcircuit: bool,
+) -> float | None:
+    """Convert a purview φ floor into a padded normalized-φ cutoff, if active."""
+    if phi_cutoff is None:
+        return None
+    k_max = values.n_targets * (
+        values.n_sources
+        if values.source_sizes is None
+        else math.fsum(math.log2(size) for size in values.source_sizes)
+    )
+    pad = max((10.0 + k_max) * tolerance, 1e-9) * max(1.0, abs(phi_cutoff))
+    if phi_cutoff <= pad:
+        return None
+    ratio = (phi_cutoff - pad) / k_max
+    if shortcircuit and ratio <= tolerance:
+        return None
+    return ratio
+
+
+def _pending_from_zero_cert(
+    cert: _product_bounds.ZeroTieCertificate,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    unit_labels: Any,
+) -> _PendingSelection:
+    """Build a :class:`_PendingSelection` from a certified zero-tie family."""
+    family: PartitionFamily = (
+        AllJointPartitionsFamily(mechanism, purview, unit_labels=unit_labels)
+        if cert.components is None
+        else ComponentPreservingFamily(
+            mechanism, purview, cert.components, unit_labels=unit_labels
+        )
+    )
+    winner_partition = family.unrank(0)
+
+    def build_selection() -> Selection:
+        if cert.single_prefix_stop:
+            return Selection(
+                ties=(winner_partition,),
+                signed_phi=(0.0,),
+                runner_up=None,
+                nearest=(),
+                complete=False,
+                symbolic_ties=None,
+            )
+        return Selection(
+            ties=(winner_partition,),
+            signed_phi=(0.0,),
+            runner_up=None,
+            nearest=(family.unrank(1),),
+            complete=True,
+            symbolic_ties=family,
+        )
+
+    return _PendingSelection(
+        0.0,
+        0.0,
+        lambda: winner_partition,
+        build_selection,
+    )
+
+
 def _searched(
     values: MechanismFactors,
     direction: Direction,
@@ -1060,22 +1175,7 @@ def _searched(
             review_stop(first, lambda _: whole)
         if _kernels.first_reducible(np.maximum(first, 0.0)) is not None:
             return shared, first, lambda _: whole, n_mechanism == 1, lambda: (), None
-    cutoff_ratio: float | None = None
-    if phi_cutoff is not None:
-        k_max = values.n_targets * (
-            values.n_sources
-            if values.source_sizes is None
-            else math.fsum(math.log2(size) for size in values.source_sizes)
-        )
-        pad = max((10.0 + k_max) * tolerance, 1e-9) * max(1.0, abs(phi_cutoff))
-        if phi_cutoff > pad:
-            ratio = (phi_cutoff - pad) / k_max
-            # A sweep may stop before reaching the trial cut. The stopping
-            # row has raw φ ≤ tolerance and cut weight ≥ 1, so it certifies
-            # the same bound only when the ratio exceeds tolerance. The
-            # padding above already allows for ties with that row.
-            if not shortcircuit or ratio > tolerance:
-                cutoff_ratio = ratio
+    cutoff_ratio = _cutoff_ratio(values, phi_cutoff, tolerance, shortcircuit)
     # The early-stop prefix can resolve crowded searches on either side
     # of the source limit. Only extend the full search for pairs beyond
     # both the separable and the few-target searches.
@@ -1243,9 +1343,34 @@ def _evaluate_selection(
                 stacklevel=2,
             )
             return None
-    for tie in ties:
-        tie.set_partition_ties(ties)
-    winner = ties[0]
+    if selection.symbolic_ties is not None:
+        family = selection.symbolic_ties
+        winner = ties[0]
+        # Spot-check additional symbolic members through evaluate_partition.
+        probe_indices = {1, family.size - 1} if family.size > 1 else set()
+        for probe_idx in sorted(probe_indices):
+            probe = evaluate(family.unrank(probe_idx))
+            # numerics: exact — self-check of the tables at a fixed tolerance.
+            if not math.isclose(
+                float(probe.signed_phi),
+                selection.signed_phi[0],
+                rel_tol=1e-11,
+                abs_tol=1e-11,
+            ):
+                warnings.warn(
+                    "The factor tables certify zero integrated information "
+                    f"over {probe.partition}, but evaluating the partition "
+                    f"gives {float(probe.signed_phi)!r}. Searching partitions "
+                    "one at a time instead; please report this.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                return None
+        winner.set_partition_ties(PartitionTieSequence(winner, family, zero_loss=True))
+    else:
+        for tie in ties:
+            tie.set_partition_ties(ties)
+        winner = ties[0]
     if selection.nearest and winner.normalized_phi is not None:
         # All selected ties have already been evaluated and checked.
         winner.partition_margin = _kernels.partition_margin(
