@@ -109,10 +109,18 @@ jobs:
         working-directory: benchmarks
         env:
           BASE: ${{ needs.changed.outputs.base }}
+          # The last successful nightly still used NodeLabels. ASV imports
+          # today's fixtures against both wheels, so restart comparisons at
+          # the verified public main revision with the Unit API.
+          UNIT_BASELINE: 07793e66fbf3d200e4a05bd84daab8b7dc0250ca
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           if [[ -z $BASE ]] || ! git merge-base --is-ancestor "$BASE" HEAD; then
             BASE=$(git rev-parse HEAD~1)
+          elif git merge-base --is-ancestor "$UNIT_BASELINE" HEAD &&
+               ! git merge-base --is-ancestor "$UNIT_BASELINE" "$BASE"; then
+            echo "Using the first verified Unit API baseline instead of $BASE"
+            BASE=$UNIT_BASELINE
           fi
           HEAD_SHA=$(git rev-parse HEAD)
           echo "Comparing $BASE with $HEAD_SHA"

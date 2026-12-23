@@ -2617,7 +2617,7 @@ did not record.
 
 ### Refactor
 
-- Benchmark imports and rendering checks exercise installed wheel extras.
+- Benchmark imports and rendering checks exercise installed wheel extras. Nightly comparisons resume from a baseline compatible with the Unit API ([#143](https://github.com/wmayner/pyphi/issues/143)).
   CI compares measured workload coverage and checks release metadata with
   locked tooling.
 
