@@ -364,9 +364,10 @@ winner.macro_units[0], round(winner.exclusion_margin, 6)
 ```
 
 Its `exclusion_margin` is how far it beats the strongest overlapping
-alternative. The whole substrate `{A, B, C}` evaluated at micro time (every unit at
-update grain 1) is itself integrated, and appears in the winner's `excluded`
-record:
+alternative. The strongest candidate over the whole substrate `{A, B, C}` at
+micro time (every unit at update grain 1) has two units: `A`, and `B` and `C`
+merged into one unit that reads out `C`. It is itself integrated, and appears
+in the winner's `excluded` record:
 
 ```{code-cell} python
 micro_universe = max(
@@ -381,10 +382,11 @@ micro_universe = max(
 print(micro_universe.unit_indices, round(micro_universe.phi, 4))
 ```
 
-The full micro universe reaches φₛ ≈ 0.2075, yet the temporal unit over `A`
-alone reaches 0.5083. That unit reads `A` every second step, and that view of
-the substrate has more than twice the integrated information of the whole
-system read update by update.
+This two-unit system reaches φₛ ≈ 0.2075 (the three micro units have φₛ = 0),
+yet the temporal unit over `A` alone reaches 0.5083. That unit reads `A` every
+second step, and that view of the substrate has more than twice the integrated
+information of the best candidate that reads the whole substrate update by
+update.
 
 Temporal wins are not automatic. On a symmetric substrate — a deterministic
 rotation, say — the integration criterion rejects a pair decomposition before
