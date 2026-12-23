@@ -200,6 +200,28 @@ def _factored_stepper(factored_tpm: Any, rng):
     return step_general
 
 
+def _as_array_tpm(tpm: Any) -> np.ndarray:
+    """Return an ndarray TPM, reshaping a 2-D state-by-unit TPM.
+
+    A binary state-by-unit TPM may be given in its 2-D form of shape
+    ``(2**n_units, n_units)``, as accepted by :class:`~pyphi.substrate.Substrate`.
+    The steppers index multidimensional state-by-unit TPMs by state tuple, so
+    the 2-D form is reshaped to ``(2,) * n_units + (n_units,)``.
+    """
+    arr = np.asarray(tpm, dtype=float)
+    if arr.ndim == 2:
+        from . import convert
+
+        n_units = arr.shape[1]
+        if n_units == 0 or arr.shape[0] != 2**n_units:
+            raise ValueError(
+                "a 2-D state-by-unit TPM must have shape (2**n_units, n_units); "
+                f"got shape {arr.shape}"
+            )
+        arr = convert.to_multidimensional(arr)
+    return arr
+
+
 def _deterministic_stepper(tpm: Any):
     """Build a reusable deterministic most-probable-next-state stepper."""
     _, factored = _unwrap_factored(tpm)
@@ -212,7 +234,7 @@ def _deterministic_stepper(tpm: Any):
 
         return step_factored
 
-    arr = np.asarray(tpm, dtype=float)
+    arr = _as_array_tpm(tpm)
     layout = _explicit_alphabet_layout(arr)
     if layout is not None:
         _, alphabets = layout
@@ -235,7 +257,7 @@ def _build_array_or_factored_stepper(tpm: Any, rng: np.random.Generator):
     _, factored = _unwrap_factored(tpm)
     if factored is not None:
         return _factored_stepper(factored, rng)
-    arr = np.asarray(tpm, dtype=float)
+    arr = _as_array_tpm(tpm)
     layout = _explicit_alphabet_layout(arr)
     if layout is None:
         return _state_by_unit_stepper(arr, rng)
@@ -561,7 +583,7 @@ def simulate(
             labels = df.index
             initial_state = tuple(labels[int(rng.integers(len(labels)))])
     else:
-        arr = np.asarray(tpm, dtype=float)
+        arr = _as_array_tpm(tpm)
         layout = _explicit_alphabet_layout(arr)
         if layout is None:
             # Binary state-by-unit multidimensional TPM.

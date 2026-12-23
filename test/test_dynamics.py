@@ -544,3 +544,47 @@ def test_trajectory_from_integer_labels_round_trips_through_analysis():
         trajectory = pyphi.analyze_trajectory(sub, path, compute="sia")
         assert list(trajectory.states) == expected
         assert list(pyphi.sweep(sub, states=path).df.state) == expected
+
+
+def _wave96_tpm_2d():
+    eps = 0.05
+    tpm = np.zeros((8, 3))
+    for i in range(8):
+        w, s, c = convert.le_index2state(i, 3)
+        for k, d in enumerate((s, w ^ c, s)):
+            tpm[i, k] = (1.0 - eps) * d + eps * (1.0 - d)
+    return tpm
+
+
+def test_dynamics_accept_2d_state_by_unit_tpm():
+    """A 2-D state-by-unit TPM must behave exactly like its multidimensional form."""
+    tpm_2d = _wave96_tpm_2d()
+    tpm_md = convert.to_multidimensional(tpm_2d)
+    for state in itertools.product((0, 1), repeat=3):
+        assert simulate(tpm_2d, initial_state=state, timesteps=20, seed=3) == simulate(
+            tpm_md, initial_state=state, timesteps=20, seed=3
+        )
+        assert settle(tpm_2d, state) == settle(tpm_md, state)
+        assert most_probable_next_state(tpm_2d, state) == most_probable_next_state(
+            tpm_md, state
+        )
+    np.testing.assert_array_equal(
+        mean_dynamics(
+            tpm_2d, repetitions=3, timesteps=6, seed=5, parallel=False, progress=False
+        ),
+        mean_dynamics(
+            tpm_md, repetitions=3, timesteps=6, seed=5, parallel=False, progress=False
+        ),
+    )
+
+
+def test_dynamics_2d_state_by_unit_tpm_follows_little_endian_rows():
+    # Deterministic copy network: unit 0' = unit 1, unit 1' = unit 0.
+    tpm_2d = np.array([[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [1.0, 1.0]])
+    assert most_probable_next_state(tpm_2d, (1, 0)) == (0, 1)
+    assert most_probable_next_state(tpm_2d, (0, 1)) == (1, 0)
+
+
+def test_dynamics_rejects_malformed_2d_tpm_with_value_error():
+    with pytest.raises(ValueError, match="2-D state-by-unit TPM"):
+        simulate(np.full((5, 3), 0.5), initial_state=(0, 0, 0), timesteps=2, seed=0)
