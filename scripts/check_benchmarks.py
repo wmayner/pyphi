@@ -19,7 +19,7 @@ def wheel_extras():
 
 
 def smoke():
-    """Import each workload and execute every renderer with installed PyPhi."""
+    """Import each workload and run conversion and rendering checks on the wheel."""
     import pyphi
 
     if Path(pyphi.__file__).resolve().parent == BENCHMARKS.parent / "pyphi":
@@ -31,6 +31,9 @@ def smoke():
     sys.path.insert(0, str(BENCHMARKS))
     for path in sorted((BENCHMARKS / "benchmarks").glob("[a-z]*.py")):
         import_module("benchmarks." + path.stem)
+    conversions = import_module("benchmarks.measures_primitives").Conversions()
+    conversions.setup()
+    conversions.time_state_by_state2state_by_unit_8u()
     renderers = import_module("benchmarks.visualize").CESRenderers()
     renderers.setup()
     try:
