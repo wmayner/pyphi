@@ -49,6 +49,7 @@ from pyphi.serializable import Serializable
 
 from . import cmp
 from . import fmt
+from ._lazy_ties import PartitionTieSequence
 from .diff import Change
 from .diff import ResultDiff
 from .diff import _diff_common
@@ -130,7 +131,7 @@ class RepertoireIrreducibilityAnalysis(
     _repertoire: NDArray[np.float64] | None
     _partitioned_repertoire: NDArray[np.float64] | None
     _specified_state: StateSpecification | None
-    _partition_ties: tuple[RepertoireIrreducibilityAnalysis, ...]
+    _partition_ties: tuple[RepertoireIrreducibilityAnalysis, ...] | PartitionTieSequence
     _state_ties: tuple[RepertoireIrreducibilityAnalysis, ...]
     _selectivity: float | None
     _reasons: list[NullResultReason] | None
@@ -486,23 +487,39 @@ class RepertoireIrreducibilityAnalysis(
 
     @property
     def state_ties(self):
+        if (
+            isinstance(self._partition_ties, PartitionTieSequence)
+            and self is not self._partition_ties.winner
+        ):
+            return self._partition_ties.winner._state_ties
         return self._state_ties
 
     def set_state_ties(self, ties):
         ties = tuple(ties)
         self._state_ties = ties
-        # Update tie references in partition ties
-        for tie in self.partition_ties:
-            tie._state_ties = ties
+        # Update tie references in partition ties without materializing lazy sets.
+        if isinstance(self._partition_ties, PartitionTieSequence):
+            self._partition_ties.winner._state_ties = ties
+        else:
+            for tie in self.partition_ties:
+                tie._state_ties = ties
 
     @property
     def partition_ties(self):
         """The RIAs of the mechanism partitions that the
-        ``mip_tie_resolution`` cascade leaves tied, this one among them."""
+        ``mip_tie_resolution`` cascade leaves tied, this one among them.
+
+        For certified exact-zero symbolic families (such as flat or decoupled
+        tables with millions or billions of co-optimal partitions), this
+        returns a compact, canonically ordered, lazily iterable ``Sequence``
+        exposing exact arbitrary-precision cardinality via ``.size`` and
+        random access/slicing without materializing all ties.
+        """
         return self._partition_ties
 
     def set_partition_ties(self, ties):
-        ties = tuple(ties)
+        if not isinstance(ties, PartitionTieSequence):
+            ties = tuple(ties)
         self._partition_ties = ties
         # Update tie references in state ties
         for tie in self.state_ties:
@@ -514,16 +531,18 @@ class RepertoireIrreducibilityAnalysis(
         # must key on (RIA, partition) or co-optimal MIPs with distinct
         # partitions would collapse to one tie.
         return unique_everseen(
-            chain.from_iterable([self._state_ties, self._partition_ties]),
+            chain.from_iterable([self.state_ties, self._partition_ties]),
             key=lambda ria: (ria, ria.partition),
         )
 
     @property
     def num_state_ties(self):
-        return len(self._state_ties) - 1
+        return len(self.state_ties) - 1
 
     @property
     def num_partition_ties(self):
+        if isinstance(self._partition_ties, PartitionTieSequence):
+            return self._partition_ties.size - 1
         return len(self._partition_ties) - 1
 
     @property

@@ -219,6 +219,22 @@ def _phi_of(result: Any) -> Any:
     return getattr(result, "alpha", None) if hasattr(result, "alpha") else result.phi
 
 
+def _lazy_partition_ties_of(result: Any) -> Any:
+    """Return a lazy partition-tie sequence if ``result`` carries one."""
+    from pyphi.models._lazy_ties import MappedMiceTieSequence
+    from pyphi.models._lazy_ties import PartitionTieSequence
+
+    pties = getattr(result, "_partition_ties", None)
+    if isinstance(pties, (PartitionTieSequence, MappedMiceTieSequence)):
+        return pties
+    ria = getattr(result, "_ria", None)
+    if ria is not None:
+        ria_pties = getattr(ria, "_partition_ties", None)
+        if isinstance(ria_pties, PartitionTieSequence):
+            return ria_pties
+    return None
+
+
 def _mip_changed(a: Any, b: Any) -> bool:
     """True iff b's MIP partition is not one a could co-optimally have chosen.
 
@@ -230,6 +246,15 @@ def _mip_changed(a: Any, b: Any) -> bool:
     b_part = getattr(b, "partition", None)
     if a_part is None or b_part is None:
         return a_part is not b_part
+    lazy_pties = _lazy_partition_ties_of(a)
+    if lazy_pties is not None:
+        if lazy_pties.contains_cut(b_part):
+            return False
+        b_key = b_part.lex_key()
+        state_ties = getattr(a, "state_ties", None) or ()
+        return all(
+            t.partition is None or t.partition.lex_key() != b_key for t in state_ties
+        )
     ties = getattr(a, "ties", None)
     if ties:
         a_tie_keys = {t.partition.lex_key() for t in ties if t.partition is not None}

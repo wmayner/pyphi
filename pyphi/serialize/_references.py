@@ -65,6 +65,14 @@ AC_RIA_FIELDS = ("_partition_ties",)
 AC_SIA_FIELDS = ("_partition_ties", "_nexus_ties")
 
 
+def _is_symbolic_tie_group(group: Any) -> bool:
+    """True for compact lazy tie sequences encoded outside the finite peer table."""
+    from pyphi.models._lazy_ties import MappedMiceTieSequence
+    from pyphi.models._lazy_ties import PartitionTieSequence
+
+    return isinstance(group, (PartitionTieSequence, MappedMiceTieSequence))
+
+
 class TieTable:
     """Index reachable identities once, retaining each ordered group of peers.
 
@@ -103,10 +111,13 @@ class TieTable:
         return self._by_group[key]
 
     def links(self, fields: tuple[str, ...]) -> tuple[tuple[int | None, ...], ...]:
-        """Traverse the growing node list, preserving uncomputed groups."""
+        """Traverse the growing node list, preserving uncomputed or symbolic groups."""
         return tuple(
             tuple(
-                None if (group := getattr(node, name)) is None else self.group(group)
+                None
+                if (group := getattr(node, name)) is None
+                or _is_symbolic_tie_group(group)
+                else self.group(group)
                 for name in fields
             )
             for node in self.nodes
@@ -133,6 +144,8 @@ def attach_ties(nodes: list[Any], table: Any, fields: tuple[str, ...]) -> None:
         groups.append(items if j in lists else tuple(items))
     for i, (node, row) in enumerate(zip(nodes, table.links, strict=True)):
         for name, index in zip(fields, row, strict=True):
+            if index is None and _is_symbolic_tie_group(getattr(node, name, None)):
+                continue
             members = None if index is None else at(groups, index, f"ties.links[{i}]")
             # Some results are frozen and some setters propagate a selection
             # to other groups. These are the final links, including cycles.

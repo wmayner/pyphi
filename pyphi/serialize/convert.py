@@ -664,6 +664,83 @@ def _opt_tuple(values: Any) -> Any:
     return tuple(values) if values is not None else None
 
 
+def _enc_symbolic_partition_ties(
+    ties: Any,
+) -> schema.SymbolicPartitionTiesSchema | None:
+    from pyphi.models._lazy_ties import AllJointPartitionsFamily
+    from pyphi.models._lazy_ties import ComponentPreservingFamily
+    from pyphi.models._lazy_ties import PartitionTieSequence
+
+    if not isinstance(ties, PartitionTieSequence):
+        return None
+    family = ties.partitions
+    if isinstance(family, AllJointPartitionsFamily):
+        return schema.AllJointPartitionsTiesSchema(zero_loss=ties.zero_loss)
+    if isinstance(family, ComponentPreservingFamily):
+        return schema.ComponentPreservingTiesSchema(
+            components=family.components, zero_loss=ties.zero_loss
+        )
+    raise TypeError(
+        f"No serializer registered for symbolic partition family {type(family).__name__}"
+    )
+
+
+def _dec_symbolic_partition_ties(
+    instance: Any, stored: schema.SymbolicPartitionTiesSchema | None
+) -> None:
+    if stored is None:
+        return
+    from pyphi.models._lazy_ties import AllJointPartitionsFamily
+    from pyphi.models._lazy_ties import ComponentPreservingFamily
+    from pyphi.models._lazy_ties import PartitionTieSequence
+    from pyphi.models.ria import RepertoireIrreducibilityAnalysis
+
+    if isinstance(stored, schema.AllJointPartitionsTiesSchema):
+        family: Any = AllJointPartitionsFamily(
+            instance.mechanism, instance.purview, unit_labels=instance.unit_labels
+        )
+    elif isinstance(stored, schema.ComponentPreservingTiesSchema):
+        family = ComponentPreservingFamily(
+            instance.mechanism,
+            instance.purview,
+            stored.components,
+            unit_labels=instance.unit_labels,
+        )
+    else:
+        raise TypeError(f"Unknown symbolic partition tie schema {type(stored).__name__}")
+
+    first_partition = family.unrank(0)
+    if instance.partition == first_partition:
+        winner = instance
+    else:
+        signed_norm = 0.0 if stored.zero_loss else instance.signed_normalized_phi
+        winner = RepertoireIrreducibilityAnalysis(
+            phi=instance.signed_phi,
+            direction=instance.direction,
+            mechanism=instance.mechanism,
+            purview=instance.purview,
+            partition=first_partition,
+            repertoire=None,
+            partitioned_repertoire=None,
+            specified_state=instance.specified_state,
+            mechanism_state=instance.mechanism_state,
+            current_state=instance.current_state,
+            unit_labels=instance.unit_labels,
+            selectivity=instance.selectivity,
+            reasons=instance.reasons,
+            signed_phi=instance.signed_phi,
+            partition_margin=instance.partition_margin,
+            signed_normalized_phi=signed_norm,
+            precision=instance.precision,
+            _derive_normalization=not stored.zero_loss and signed_norm is None,
+        )
+        winner._repertoire = instance._repertoire
+        winner._partitioned_repertoire = instance._partitioned_repertoire
+    seq = PartitionTieSequence(winner, family, zero_loss=stored.zero_loss)
+    object.__setattr__(winner, "_partition_ties", seq)
+    object.__setattr__(instance, "_partition_ties", seq)
+
+
 def _encode_ria_row(
     ria: Any, reference: schema.SpecifiedStateRefSchema | None = None
 ) -> schema.RIASchema:
@@ -680,6 +757,7 @@ def _encode_ria_row(
         partitioned_repertoire=_enc_array(ria.partitioned_repertoire),
         specified_state=reference or _enc_optional(ria.specified_state),
         unit_labels=_enc_labels(ria.unit_labels),
+        symbolic_partition_ties=_enc_symbolic_partition_ties(ria._partition_ties),
         partition_margin=_enc_optional(ria.partition_margin),
         signed_phi=_enc_optional(ria.signed_phi),
         selectivity=_optional_number(ria.selectivity),
@@ -692,7 +770,7 @@ def _decode_ria_row(struct: Any, earlier: list[Any]) -> Any:
     from pyphi.models.ria import RepertoireIrreducibilityAnalysis
 
     spec = struct.specified_state
-    return RepertoireIrreducibilityAnalysis(
+    instance = RepertoireIrreducibilityAnalysis(
         phi=from_schema(struct.phi),
         direction=from_schema(struct.direction),
         mechanism=tuple(struct.mechanism),
@@ -718,6 +796,8 @@ def _decode_ria_row(struct: Any, earlier: list[Any]) -> Any:
         selectivity=_dec_optional(struct.selectivity),
         reasons=_dec_reasons(struct.reasons),
     )
+    _dec_symbolic_partition_ties(instance, struct.symbolic_partition_ties)
+    return instance
 
 
 def _singleton(ties: Any, owner: Any, kind: type = tuple) -> bool:
@@ -726,11 +806,16 @@ def _singleton(ties: Any, owner: Any, kind: type = tuple) -> bool:
 
 def _encode_rias(roots: list[Any]) -> tuple[Any, dict[int, int]]:
     """Encode one ordered family including every RIA used by a wrapper."""
+    from pyphi.models._lazy_ties import PartitionTieSequence
+
     first = roots[0]
     if (
         len(roots) == 1
         and _singleton(first._state_ties, first)
-        and _singleton(first._partition_ties, first)
+        and (
+            _singleton(first._partition_ties, first)
+            or isinstance(first._partition_ties, PartitionTieSequence)
+        )
     ):
         return _encode_ria_row(first), {id(first): 0}
 
@@ -798,6 +883,8 @@ def _register_mice() -> None:
     )
 
     def encode(mice: Any) -> Any:
+        from pyphi.models._lazy_ties import MappedMiceTieSequence
+
         kind = structs[type(mice)]
         margin = _enc_optional(mice.purview_margin)
         if (
@@ -808,7 +895,10 @@ def _register_mice() -> None:
             return kind(ria=to_schema(mice.ria), purview_margin=margin, ties=singletons)
         if (
             mice._state_ties is None
-            and mice._partition_ties is None
+            and (
+                mice._partition_ties is None
+                or isinstance(mice._partition_ties, MappedMiceTieSequence)
+            )
             and (mice._purview_ties is None or _singleton(mice._purview_ties, mice))
         ):
             return kind(

@@ -245,6 +245,28 @@ class TieTableSchema[Peer, Link](msgspec.Struct, frozen=True, omit_defaults=True
     list_groups: tuple[int, ...] = ()
 
 
+class AllJointPartitionsTiesSchema(
+    msgspec.Struct, frozen=True, tag="symbolic_ties_all_joint", omit_defaults=True
+):
+    """Every partition in ``all_joint_partitions(mechanism, purview)`` is tied."""
+
+    zero_loss: bool = True
+
+
+class ComponentPreservingTiesSchema(
+    msgspec.Struct, frozen=True, tag="symbolic_ties_components", omit_defaults=True
+):
+    """Partitions keeping every ``(mechanism_slice, purview_slice)`` component intact."""
+
+    components: tuple[tuple[tuple[int, ...], tuple[int, ...]], ...]
+    zero_loss: bool = True
+
+
+SymbolicPartitionTiesSchema = (
+    AllJointPartitionsTiesSchema | ComponentPreservingTiesSchema
+)
+
+
 class RIASchema(msgspec.Struct, frozen=True, tag="ria", omit_defaults=True):
     phi: PhiSchema
     direction: DirectionSchema
@@ -258,8 +280,9 @@ class RIASchema(msgspec.Struct, frozen=True, tag="ria", omit_defaults=True):
     unit_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
     node_labels: UnitLabelsField | msgspec.UnsetType = msgspec.UNSET
     precision: int | None = None
-    # State and partition groups.
-    ties: TieTableSchema["RIASchema", tuple[int, int]] | None = None
+    # State and partition groups (partition slot is None when symbolic).
+    ties: TieTableSchema["RIASchema", tuple[int, int | None]] | None = None
+    symbolic_partition_ties: SymbolicPartitionTiesSchema | None = None
     # Earlier layouts embedded only the first layer of each family.
     partition_tie_peers: tuple["RIASchema", ...] = ()
     state_tie_peers: tuple["RIASchema", ...] = ()
