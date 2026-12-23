@@ -89,6 +89,7 @@ including its factored elimination width:
 pyphi.estimate_analysis(substrate, compute="sia").system_partitions
 ```
 
+(estimate-state-tie)=
 ## When a state tie adds work
 
 The estimate describes one system search. Under IIT 4.0,

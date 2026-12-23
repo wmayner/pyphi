@@ -57,8 +57,8 @@ Allow for every worker when setting it manually.
 
 These thresholds govern cache admission. Working arrays, queued results and
 other allocations can still take total memory above the threshold. For a
-large analysis, first check the cost of [resolving a system-state
-tie](estimate-cost.md#when-a-state-tie-adds-work). Reduce `parallel_workers`
+large analysis, first check the cost of
+{ref}`resolving a system-state tie <estimate-state-tie>`. Reduce `parallel_workers`
 or set `cache_repertoires=False` to trade additional computation for less
 retained memory.
 
