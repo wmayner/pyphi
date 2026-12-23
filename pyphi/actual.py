@@ -24,12 +24,11 @@ from dataclasses import dataclass
 from dataclasses import field
 from dataclasses import replace
 from functools import cached_property
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 from typing import Any
 
 import numpy as np
-
-from pyphi.data_structures.frozen_map import FrozenMap
 
 from . import exceptions
 from . import resolve_ties
@@ -627,12 +626,18 @@ class Transition(Serializable):
 
     @cached_property
     def system(self) -> Mapping[Direction, "TransitionSystem"]:
-        return FrozenMap(
+        return MappingProxyType(
             {
                 Direction.CAUSE: self.cause_system,
                 Direction.EFFECT: self.effect_system,
             }
         )
+
+    def __getstate__(self) -> dict[str, Any]:
+        # The cached read-only view cannot be pickled; it is rebuilt on access.
+        state = self.__dict__.copy()
+        state.pop("system", None)
+        return state
 
     def __getattr__(self, name: str) -> Any:
         # Called only when normal attribute lookup fails.

@@ -35,7 +35,7 @@ def test_transition_pickles_after_system_is_cached():
     tr = pyphi.Transition(sub, (1, 1, 1), (1, 1, 1), (0, 1, 2), (0, 1, 2))
     pickle.dumps(tr)  # before .system is accessed
     _ = pyphi.actual.account(tr)
-    assert isinstance(tr.system, FrozenMap)
+    assert "system" in vars(tr)
     restored = pickle.loads(pickle.dumps(tr))
     assert dict(restored.system).keys() == dict(tr.system).keys()
     assert restored == tr
