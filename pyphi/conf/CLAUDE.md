@@ -69,10 +69,9 @@ documentation for it is the `pyphi/conf/__init__.py` module docstring and
 
 - **`version`**: `"IIT_3_0"` / `"IIT_4_0_2023"` / `"IIT_4_0_2026"`
   (default: `"IIT_4_0_2026"`)
-- **`shortcircuit_sia`** (default true) allows early stopping on raw φ
-  within tolerance of zero. Tie resolution uses the partitions visited.
-  A larger raw φ can win a normalized tie even against a zero cut.
-  Near zero, compare with the option disabled.
+- **`shortcircuit_sia`** (default true) allows an exact IIT 4.0 sweep to
+  stop at the first nonpositive signed loss. Disable for full signed
+  comparisons, partition ties and margins.
 - **`shortcircuit_distinctions`**: Skip the remaining MICE search when a
   distinction is already known reducible (default: true)
 - **`background_conditioning`**: cause-side background handling —
@@ -194,8 +193,8 @@ documentation for it is the `pyphi/conf/__init__.py` module docstring and
   `("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")`
   (pinned by both IIT 4.0 presets). `SIGNED_NORMALIZED_PHI` is the normalized
   φₛ before the positive-part clamp. It can separate cuts that clamp to
-  zero. All numerical stages use the configured tolerance. Scores and
-  partitions can depend on unit order near a tie.
+  zero. IIT 4.0 exact searches refine near ties using the likelihoods.
+  `precision` still governs state and purview ties among positive scores.
   The IIT 3.0 preset uses `("PHI", "PARTITION_LEX")`; under IIT 3.0 the
   minimum information partition is the one with the smallest |Φ|, and the
   reported Φ keeps its sign.

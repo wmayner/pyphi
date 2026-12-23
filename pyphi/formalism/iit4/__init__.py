@@ -46,6 +46,7 @@ from pyphi.formalism._reuse import prepare_system_state
 from pyphi.formalism.queries import _never_shortcircuit
 from pyphi.labels import UnitLabels
 from pyphi.measures.distribution import DistanceResult
+from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.measures.distribution import resolve_system_measure
 from pyphi.measures.protocols import CompositeMeasure
@@ -67,6 +68,7 @@ from pyphi.models.explanation import binding_direction_finding
 from pyphi.models.explanation import requirement_binding_finding
 from pyphi.models.explanation import runner_up_from_candidates
 from pyphi.models.explanation import sia_runner_up_key
+from pyphi.models.explanation import sia_runner_up_strategy
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.models.partitions import DirectedBipartition
 from pyphi.models.partitions import EdgeCut
@@ -88,7 +90,7 @@ from pyphi.relations import relations as compute_relations
 from pyphi.serializable import Serializable
 from pyphi.system import System
 
-from . import _kernels
+from . import _partition_scores
 from . import _system_mip
 from . import _upper_bound_mip
 
@@ -260,12 +262,10 @@ class SystemIrreducibilityAnalysis(
 
     Notes
     -----
-    With ``shortcircuit_sia=True`` (the default), the partition sweep can
-    stop at a raw φ that counts as zero. Tie resolution still applies to
-    the partitions seen so far. The selected partition can differ from
-    the one that stopped the sweep. Its signed values can depend on the
-    order of the units. Even the clamped φₛ can change if partitions tie
-    within tolerance on normalized φ but differ on raw φ.
+    With ``shortcircuit_sia=True`` (the default), the exact search can stop
+    at the first nonpositive signed loss. For a fixed specified state
+    this proves a zero minimum. The signed loss of the witness can
+    depend on the order of the units.
 
     Set ``shortcircuit_sia=False`` to disable the early stop. The exact
     search then resolves ties over the full set of candidate partitions.
@@ -495,9 +495,7 @@ class SystemIrreducibilityAnalysis(
         defined).
         """
         ii = self.intrinsic_information
-        if ii is None or not numerics.is_positive(
-            ii, precision=_recorded_precision(self)
-        ):
+        if ii is None or not numerics.strictly_positive(ii):
             return None
         return float(self.phi) / ii
 
@@ -556,8 +554,8 @@ class SystemIrreducibilityAnalysis(
         )
 
     def __bool__(self):
-        """Whether φₛ is positive at the precision of this analysis."""
-        return numerics.is_positive(self.phi, precision=_recorded_precision(self))
+        """Whether the selected system has strictly positive φₛ."""
+        return numerics.strictly_positive(self.phi)
 
     __iter__ = None  # non-iterable: supports Direction lookup via __getitem__
 
@@ -1234,16 +1232,9 @@ def _has_no_cause_or_effect(system_state):
 
     Notes
     -----
-    Intrinsic specification that is zero up to ``config.numerics.precision``
-    (including a floating-point residue of a mathematically zero value)
-    specifies nothing, and forces φ_s, a minimum over directions, to zero.
-
-    The test covers every member of a direction's tied family, not only
-    its representative. The family is the set of states within tolerance
-    of the maximal intrinsic specification, so it can hold one state whose
-    value is zero within tolerance and another whose value is positive (a
-    representative at 0.75 tolerances beside a peer at 1.25). Such a
-    direction does specify a state, and the full search decides φ_s.
+    Test the whole family of tied specifications. If any member has
+    positive intrinsic specification, even below the configured
+    comparison tolerance, the partition search must run.
     """
     reasons = []
     for direction, reason in zip(
@@ -1253,7 +1244,7 @@ def _has_no_cause_or_effect(system_state):
     ):
         candidates = _spec_candidates(system_state[direction])
         if candidates and not any(
-            numerics.is_positive(candidate.intrinsic_specification)
+            numerics.strictly_positive(candidate.intrinsic_specification)
             for candidate in candidates
         ):
             reasons.append(reason)
@@ -1864,7 +1855,7 @@ def _resolve_pair_sias(
         # is undefined and the tie falls through to the canonical
         # representative.
         composition = (
-            numerics.is_positive(float(per_pair_sias[tied_keys[0]].phi))
+            numerics.strictly_positive(float(per_pair_sias[tied_keys[0]].phi))
             and system_state.cause is not None
             and system_state.effect is not None
         )
@@ -1949,7 +1940,8 @@ def _resolve_pair_sias(
         tuple(
             pair_sia
             for pair_sia in per_pair_sias.values()
-            if numerics.eq(float(pair_sia.phi), float(mip_sia.phi))
+            if bool(pair_sia) == bool(mip_sia)
+            and numerics.eq(float(pair_sia.phi), float(mip_sia.phi))
         )
     )
     return mip_sia
@@ -2310,7 +2302,15 @@ def _find_mip_for_fixed_state(
     candidates = list(sias) if sias is not None else []
     if not candidates:
         candidates = [default_sia]
-    ties = tuple(resolve_ties.sias(candidates))
+    measure = getattr(system_measure, "partition_measure", None) or system_measure
+    replay = (
+        _partition_scores.Replay(
+            system, {d: tuple(system_state.require(d).state) for d in directions}
+        )
+        if measure is generalized_intrinsic_difference
+        else None
+    )
+    ties = tuple(resolve_ties.sias(candidates, partition_replay=replay))
     mip_sia = ties[0]
     # The runner-up and the margin are only meaningful when every partition
     # was evaluated: a short-circuited sweep yields a truncated prefix that
@@ -2326,7 +2326,11 @@ def _find_mip_for_fixed_state(
         _set(
             mip_sia,
             "runner_up",
-            runner_up_from_candidates(
+            _partition_scores.runner_up(
+                mip_sia, candidates, config.formalism.iit.sia_tie_resolution, replay
+            )
+            if replay
+            else runner_up_from_candidates(
                 candidates,
                 runner_up_key(mip_sia),
                 key=runner_up_key,
@@ -2341,7 +2345,11 @@ def _find_mip_for_fixed_state(
         gap = min(float(c.normalized_phi) for c in others) - float(
             mip_sia.normalized_phi
         )
-        _set(mip_sia, "partition_margin", max(0.0, gap))
+        _set(
+            mip_sia,
+            "partition_margin",
+            replay.margin(mip_sia, others) if replay else max(0.0, gap),
+        )
     for tied_mip in ties:
         _attach_provenance(tied_mip)
         tied_mip.resolve_system_state()
@@ -2422,6 +2430,9 @@ def _find_mip_from_tables(
             return None
     mip_sia = ties[0]
     if selection.complete:
+        replay = _partition_scores.Replay(
+            system, {d: tuple(system_state.require(d).state) for d in directions}
+        )
         runner_up_key, key_is_normalized = sia_runner_up_key(
             config.formalism.iit.sia_tie_resolution
         )
@@ -2436,17 +2447,17 @@ def _find_mip_from_tables(
                     normalized_phi=(
                         runner_up.normalized_phi if key_is_normalized else None
                     ),
-                    gap=float(runner_up_key(runner_up)) - float(runner_up_key(mip_sia)),
+                    gap=replay.gap(
+                        mip_sia,
+                        runner_up,
+                        sia_runner_up_strategy(config.formalism.iit.sia_tie_resolution),
+                        float(runner_up_key(mip_sia)),
+                        float(runner_up_key(runner_up)),
+                    ),
                 ),
             )
         if selection.nearest:
-            margin = _kernels.partition_margin(
-                float(mip_sia.normalized_phi),
-                (
-                    float(evaluate(partition).normalized_phi)
-                    for partition in selection.nearest
-                ),
-            )
+            margin = replay.margin(mip_sia, (evaluate(p) for p in selection.nearest))
             _set(mip_sia, "partition_margin", margin)
     for tied_mip in ties:
         _attach_provenance(tied_mip)

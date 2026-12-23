@@ -53,6 +53,7 @@ from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
 from pyphi.measures.distribution import generalized_intrinsic_difference
+from pyphi.models.explanation import sia_runner_up_strategy
 from pyphi.models.partitions import DirectedSetPartition
 from pyphi.models.partitions import TotalCut
 from pyphi.partition import _MAX_CACHED_PART_DIRECTIONS
@@ -62,6 +63,7 @@ from pyphi.partition import directed_set_partitions
 from pyphi.partition import system_partition_types
 
 from . import _kernels
+from . import _partition_scores as scores
 from . import _system_dp
 from ._kernels import Selection
 
@@ -614,6 +616,8 @@ class _Evaluator:
         units = tuple(system.unit_indices)
         tables = _kernels.factor_tables(system)
         self._alphabet_sizes = _system_alphabet_sizes(system)
+        self.replay = scores.Replay(system, specified_states)
+        self.exact_products = tables.exact_products
         use_compact = (
             len(system.substrate.factored_tpm.alphabet_sizes)
             > ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
@@ -643,6 +647,51 @@ class _Evaluator:
                     ra.forward_probability(system, direction, units, units, state)
                 )
             self._directions.append((float(rep[state]), probability, factors))
+
+    def loss(self, row: NDArray[np.integer]) -> scores.Loss:
+        """Refine one row of severed-source masks without constructing a cut."""
+        units = self.replay.system.unit_indices
+        return self.replay.edges(
+            frozenset(
+                (source, target)
+                for target, mask in zip(units, row.tolist(), strict=True)
+                for bit, source in enumerate(units)
+                if mask & (1 << bit)
+            )
+        )
+
+    def crowded_losses(
+        self,
+        severed: NDArray[np.integer],
+        rows: NDArray[np.intp],
+    ) -> dict[int, scores.Loss]:
+        """Avoid repeated logarithms for crowded binary comparisons."""
+        if (
+            len(rows) < 32
+            or self._alphabet_sizes is not None
+            or severed.shape[1] > 14
+            or self.replay.laws[0].tables.cause_tails
+        ):
+            return {}
+        result = {}
+        for offset in range(0, len(rows), 4096):
+            batch = rows[offset : offset + 4096]
+            losses = self.replay.binary_losses(severed[batch])
+            result.update(zip(batch.tolist(), losses, strict=True))
+        return result
+
+    def stop(
+        self, severed: NDArray[np.integer], signed: NDArray[np.float64]
+    ) -> int | None:
+        """Stop at the first proven nonpositive loss, in enumeration order."""
+        if self.exact_products:
+            return _kernels.first_reducible(signed)
+        for row in np.flatnonzero(signed <= scores.GUARD):
+            if signed[row] >= -scores.GUARD:
+                signed[row] = self.loss(severed[row]).raw_value()
+            if signed[row] <= 0:
+                return int(row)
+        return None
 
     def signed_phi(self, severed: NDArray[np.integer]) -> NDArray[np.float64]:
         """Return φ over each row before the positive-part operator.
@@ -683,7 +732,7 @@ def _tabulated_rows(evaluator: _Evaluator, n_units: int) -> _Rows:
     signed_phi = evaluator.signed_phi(severed)
     n_evaluated = len(signed_phi)
     if config.formalism.iit.shortcircuit_sia:
-        stop = _kernels.first_reducible(np.maximum(signed_phi, 0.0))
+        stop = evaluator.stop(severed, signed_phi)
         if stop is not None:
             n_evaluated = stop + 1
     return _Rows(
@@ -709,21 +758,18 @@ def _streamed_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
     order, so the sweep stops at the same row. A row is dropped only when
     its normalized φ exceeds a bound that no selected row can exceed:
 
-    - the minimum partition and its ties have the least normalized φ, up to
-      the tolerance;
-    - the runner-up has the least normalized φ among the rows that exceed
-      the minimum partition's beyond the configured tolerance
-      (:func:`pyphi.formalism.iit4._kernels.runner_up_row`);
+    - the minimum and its ties have the least normalized φ,
+    - the runner-up has the least strictly larger normalized φ,
     - the partition margin is measured to the least normalized φ among the
       other rows.
 
     So, writing v for the least normalized φ seen that exceeds the least by
-    more than four times the tolerance scaled by one plus the least score,
+    more than four times the roundoff guard scaled by one plus the least score,
     keep all rows up to :func:`._system_dp.runner_up_ceiling` applied to v.
     The bound only falls as rows arrive, so a row dropped under an earlier
     bound is never needed later.
     """
-    tolerance = 10.0 ** -int(config.numerics.precision)
+    tolerance = scores.GUARD
     shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
     include_total = bool(config.formalism.iit.system_partition_include_total)
     block_iter = _iter_directed_blocks(n_units)
@@ -757,7 +803,7 @@ def _streamed_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
             signed_phi = evaluator.signed_phi(severed)
             stop = None
             if shortcircuit:
-                stop = _kernels.first_reducible(np.maximum(signed_phi, 0.0))
+                stop = evaluator.stop(severed, signed_phi)
                 if stop is not None:
                     severed, owner = severed[: stop + 1], owner[: stop + 1]
                     signed_phi = signed_phi[: stop + 1]
@@ -832,9 +878,8 @@ def find_minimum_partition(
     -----
     Resolve ties in the same order as the general search. With
     ``shortcircuit_sia``, only partitions up to and including the first
-    whose clamped raw φ is within tolerance of zero are eligible.
-    ``sia_tie_resolution`` first compares normalized φ (Eq. 23) by default,
-    so the partition that stops the sweep need not win. The total cut is
+    whose signed φ is nonpositive are eligible. This cut attains the
+    minimum normalized loss of zero (Eq. 23). The total cut is
     the first candidate when ``system_partition_include_total`` is set.
     """
     units = tuple(system.unit_indices)
@@ -886,14 +931,26 @@ def find_minimum_partition(
         "PARTITION_LEX": lambda rows: [lex_key(row) for row in rows],
     }
     strategy = config.formalism.iit.sia_tie_resolution
-    ties = _kernels.resolve_rows(strategy, n_evaluated, keys, minimize=True)
+
+    floor = float(normalized.min())
+    close = np.flatnonzero(normalized <= floor + scores.GUARD * max(1, floor))
+    crowded = evaluator.crowded_losses(severed, close)
+
+    @functools.cache
+    def replay(row: int) -> scores.Loss:
+        if row in crowded:
+            return crowded[row]
+        return evaluator.loss(severed[row])
+
+    ties = _kernels.resolve_rows(strategy, n_evaluated, keys, replay=replay)
     winner = int(ties[0])
 
     runner_up = None
     nearest: Iterable[Any] = ()
     if rows.complete:
-        ranking = _runner_up_values(strategy, keys, n_evaluated)
-        runner_up = _kernels.runner_up_row(ranking, float(ranking[winner]), lex_key)
+        name = sia_runner_up_strategy(strategy)
+        ranking = keys[name](np.arange(n_evaluated, dtype=np.intp))
+        runner_up = scores.runner_row(ranking, winner, name, replay, lex_key)
         nearest = _kernels.Neighbors(
             _kernels.nearest_rows(signed_normalized, winner), partition
         )
@@ -904,22 +961,6 @@ def find_minimum_partition(
         nearest=nearest,
         complete=rows.complete,
     )
-
-
-def _runner_up_values(
-    strategy: str | Sequence[str], keys: dict[str, Any], n_rows: int
-) -> NDArray[np.float64]:
-    """Return the quantity by which the runner-up is ranked, for every row.
-
-    The key of the first component of ``strategy`` that is a φ value, and
-    φ itself when there is none, as in
-    :func:`pyphi.models.explanation.sia_runner_up_key`.
-    """
-    rows = np.arange(n_rows, dtype=np.intp)
-    for name in _strategy_components(strategy):
-        if name in ("NORMALIZED_PHI", "NEGATIVE_NORMALIZED_PHI", "PHI", "NEGATIVE_PHI"):
-            return keys[name](rows)
-    return keys["PHI"](rows)
 
 
 __all__ = [

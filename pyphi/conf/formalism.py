@@ -185,19 +185,14 @@ class IITConfig:
     shortcircuit_sia: bool = True
     """When ``True`` (default), an IIT 4.0 system with no specified cause
     or effect can return a null result before the partition search.
-    System and mechanism partition sweeps can stop at the first raw φ
-    that counts as zero at the configured precision.
+    Exact system and mechanism partition searches can stop at the first
+    nonpositive signed loss. A positive loss cannot tie zero under the
+    default rules. A truncated search has no partition margin.
 
-    Tie resolution uses the partitions seen up to the stop. The default
-    rules compare normalized φ before preferring larger raw φ. A partition
-    that ties a zero score after normalization can therefore win with
-    positive raw φ. Near zero, the result can depend on unit order and on
-    whether the sweep stops early. A truncated sweep has no partition
-    margin. Signed values refer to the selected partition, which can
-    differ from the one that stopped the sweep.
-
-    Set ``False`` to disable these early stops. The configured tolerance
-    still applies to ties. See :doc:`/howto/tie-breaking`. This option
+    Set ``False`` to compare all partitions. This can change the selected
+    zero cut, its signed loss and its ties. For a fixed specified state
+    the default comparisons give the same clamped loss either way.
+    See :doc:`/howto/tie-breaking`. This option
     does not affect IIT 3.0's own early exits."""
     shortcircuit_distinctions: bool = True
     """When ``True`` (default), evaluating a distinction stops early on
@@ -227,7 +222,8 @@ class IITConfig:
     """How a tie among a mechanism's candidate partitions at the minimum is
     broken, a list of strategies applied in order. The default
     ``("NORMALIZED_PHI", "NEGATIVE_PHI")`` keeps the partitions with the
-    smallest normalized φ, then those with the largest raw φ; the ``iit3``
+    smallest normalized φ, then those with the largest raw φ among
+    genuine ties. The ``iit3``
     preset uses ``("PHI", "PARTITION_LEX")``. See
     :doc:`/howto/tie-breaking`."""
     purview_tie_resolution: str | Sequence[str] = "PHI"
@@ -249,11 +245,9 @@ class IITConfig:
     "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")`` keeps the
     partitions with the smallest normalized φ, then those with the smallest
     normalized φ before the positive-part clamp ``|·|⁺``, then the largest raw
-    φ, then the first in lexicographic order. All three numerical
-    comparisons use the configured precision. The signed comparison
-    distinguishes losses that the positive-part clamp maps to zero.
-    A positive normalized loss within tolerance can also survive both
-    comparisons and win on raw φ. Even in a full search an exact tie
+    φ, then the first in lexicographic order. The exact search refines
+    close comparisons from the probabilities. Signed normalized φ
+    distinguishes cuts that clamp to zero. Even in a full search a tie
     on signed normalized φ between two negative losses can leave the
     choice to unit order. Then ``signed_phi`` can differ if the cuts
     have different weights. The ``iit3`` preset uses

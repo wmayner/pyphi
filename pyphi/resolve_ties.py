@@ -15,6 +15,7 @@ from typing import Any
 from typing import Literal
 from typing import Protocol
 from typing import TypeVar
+from typing import cast
 
 from . import numerics
 from .conf import config
@@ -835,8 +836,10 @@ def resolve_state_tie[K, V: _StateMIP](
     winning key from ``per_state_mips`` (or ``None`` when budget caps
     escalation short of resolution).
     """
+    keys = list(per_state_mips)
+    positive = [key for key in keys if per_state_mips[key].phi > 0]
     return cascade(
-        list(per_state_mips.keys()),
+        positive or keys,
         levels=[
             CascadeLevel(
                 postulate="Integration",
@@ -922,6 +925,9 @@ def resolve[T](
     strategy: str | list[str],
     operation: Callable[..., Any],
     default: Any = NO_DEFAULT,
+    *,
+    partition_replay: Any = None,
+    exact_partition: bool = False,
 ) -> Iterator[T]:
     """Filter φ-objects to those extremal under ``strategy``.
 
@@ -945,6 +951,10 @@ def resolve[T](
         :func:`min`.
     default : Any, optional
         Yielded when ``objects`` is empty.
+    partition_replay : callable, optional
+        Reconstruct ambiguous IIT 4.0 scores from the fixed-state law.
+    exact_partition : bool, optional
+        Compare supplied partition scores directly when no law is available.
 
     Yields
     ------
@@ -969,7 +979,45 @@ def resolve[T](
         key_function = phi_object_tie_resolution_strategies[name]
         keys = [key_function(obj) for obj in survivors]
         extremum = operation(keys)
-        survivors = list(_tied_with_extremum(survivors, keys, extremum))
+        if (
+            partition_replay is not None
+            and name
+            in {
+                "PHI",
+                "NEGATIVE_PHI",
+                "NORMALIZED_PHI",
+                "NEGATIVE_NORMALIZED_PHI",
+                "SIGNED_NORMALIZED_PHI",
+            }
+            and extremum is not None
+        ):
+            import numpy as np
+
+            from .formalism.iit4._partition_scores import refine_minimum
+
+            rows = refine_minimum(
+                np.arange(len(keys)),
+                np.asarray(keys, dtype=float),
+                name,
+                lambda row, pool=survivors: partition_replay(
+                    cast(Any, pool[row]).partition
+                ),
+            )
+            survivors = [survivors[i] for i in rows]
+        elif exact_partition:
+            survivors = [
+                obj for obj, key in zip(survivors, keys, strict=True) if key == extremum
+            ]
+        else:
+            survivors = list(_tied_with_extremum(survivors, keys, extremum))
+            if (
+                operation is max
+                and name in ("PHI", "NORMALIZED_PHI")
+                and config.formalism.iit.version != "IIT_3_0"
+                and extremum > 0
+            ):
+                # An irreducible state or purview cannot tie a reducible one.
+                survivors = [obj for obj in survivors if key_function(obj) > 0]
     yield from survivors
 
 
@@ -994,7 +1042,13 @@ def partitions[T](
     """
     strategy = fallback(strategy, config.formalism.iit.mip_tie_resolution)
     assert strategy is not None, "MIP_TIE_RESOLUTION config must be set"
-    return resolve(mips, strategy, operation=min, **kwargs)
+    return resolve(
+        mips,
+        strategy,
+        operation=min,
+        exact_partition=config.formalism.iit.version != "IIT_3_0",
+        **kwargs,
+    )
 
 
 def purviews[T](
@@ -1018,7 +1072,13 @@ def sias[T](
     """
     strategy = fallback(strategy, config.formalism.iit.sia_tie_resolution)
     assert strategy is not None, "sia_tie_resolution config must be set"
-    return resolve(analyses, strategy, operation=min, **kwargs)
+    return resolve(
+        analyses,
+        strategy,
+        operation=min,
+        exact_partition=config.formalism.iit.version != "IIT_3_0",
+        **kwargs,
+    )
 
 
 def iit3_sias[T](

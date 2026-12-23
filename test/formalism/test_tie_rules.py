@@ -30,6 +30,7 @@ from pyphi.conf import presets
 from pyphi.conf.formalism import IITConfig
 from pyphi.formalism import iit3
 from test import example_substrates as es
+from test.conftest import IIT_4_CONFIG
 
 NEW_DEFAULT = (
     "NORMALIZED_PHI",
@@ -106,13 +107,14 @@ class TestSignedNormalizedPhiStrategy:
                 resolve_ties.sias(candidates, strategy=list(WITHOUT_SIGNED_LEVEL))
             ) == [b]
 
-    def test_noise_level_signed_values_stay_tied(self) -> None:
+    def test_distinct_signed_values_precede_lexical_order(self) -> None:
         a = _Analysis(0.0, -0.1, 0.0, b"\x02")
         b = _Analysis(0.0, -0.1 + 3e-16, 0.0, b"\x01")
         for candidates in ([a, b], [b, a]):
-            # Tied on the signed level within tolerance; the lexicographic
-            # level decides.
-            assert list(resolve_ties.sias(candidates, strategy=list(NEW_DEFAULT))) == [b]
+            with IIT_4_CONFIG:
+                assert list(
+                    resolve_ties.sias(candidates, strategy=list(NEW_DEFAULT))
+                ) == [a]
 
     def test_missing_signed_value_falls_back_to_normalized_phi(self) -> None:
         a = _Analysis(0.25, None, 0.5, b"\x01")

@@ -38,8 +38,10 @@ from pyphi.parallel import map_reduce
 from pyphi.warnings import MechanismFallbackWarning
 
 from . import _alphabet_sizes_unless_binary  # pyright: ignore[reportPrivateUsage]
+from . import _kernels
 from . import _mask_mip
 from . import _mechanism_mip
+from . import _partition_scores as scores
 from . import ces as _ces  # pyright: ignore[reportUnknownVariableType]
 from . import sia as _sia  # pyright: ignore[reportUnknownVariableType]
 
@@ -118,8 +120,6 @@ def _evaluate_partition_iit4(
         and mechanism_measure is generalized_intrinsic_difference
         and (forward_pr < float_info.min or partitioned_pr < float_info.min)
     ):
-        from . import _kernels
-
         phi: Any = selectivity * _kernels.system_log_ratio(
             system, direction, specified_state, partition
         )
@@ -129,6 +129,22 @@ def _evaluate_partition_iit4(
             partitioned_forward_repertoire=partitioned_pr,
             selectivity_repertoire=selectivity,
         )
+
+    if (
+        mechanism_measure is generalized_intrinsic_difference
+        # numerics: exact — screen for recomputation, never classify a tie.
+        and abs(float(phi)) <= max(scores.GUARD, scores.REPORT_GUARD * selectivity)
+        and selectivity
+        and (system_partition or partitioned_repertoire is None)
+        and hasattr(partition, "removed_edges")
+        and not _kernels.factor_tables(system).exact_products
+    ):
+        law = scores.DirectionLaw(
+            system, direction, mechanism, purview, specified_state, selectivity
+        )
+        phi = law.loss(
+            partition.removed_edges(), reverse=law.cause and not system_partition
+        ).raw_value()
 
     alphabet_sizes = _alphabet_sizes_unless_binary(system)
     signed_normalized_phi = (

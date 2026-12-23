@@ -1,7 +1,8 @@
 """Precision-awareness of the resolve_ties selection engine.
 
-Every selection must (a) treat sub-tolerance float differences as ties
-and (b) return the same winner set regardless of candidate order.
+Ordinary tolerant comparisons cluster small float differences. IIT 4.0
+partitions compare available scores directly, refining from the original
+probabilities when a fixed-state law is available.
 """
 
 import itertools
@@ -13,6 +14,8 @@ from hypothesis import settings
 from hypothesis import strategies as st
 
 from pyphi import resolve_ties
+from test.conftest import IIT_3_CONFIG
+from test.conftest import IIT_4_CONFIG
 from test.hypothesis_utils import example_budget
 
 
@@ -44,26 +47,22 @@ def _mips(*specs):
 
 
 class TestResolveClustering:
-    def test_noise_tied_candidates_both_survive_default_strategy(self):
-        # Default mip_tie_resolution = ["NORMALIZED_PHI", "NEGATIVE_PHI"]:
-        # sub-tolerance gaps on both keys must not drop either candidate.
+    def test_partition_precision_depends_on_formalism(self):
         a, b = _mips((0.3, 0.15, 1), (0.3 + NOISE, 0.15 + NOISE, 2))
-        survivors = list(resolve_ties.partitions([a, b]))
-        assert set(survivors) == {a, b}
+        with IIT_3_CONFIG:
+            assert set(resolve_ties.partitions([a, b], strategy="PHI")) == {a, b}
+        with IIT_4_CONFIG:
+            assert list(resolve_ties.partitions([a, b])) == [a]
 
     def test_genuine_difference_still_selects(self):
         a, b = _mips((0.3, 0.15, 1), (0.4, 0.2, 2))
         survivors = list(resolve_ties.partitions([a, b]))
         assert survivors == [a]  # min normalized_phi
 
-    def test_lexicographic_tolerance_per_component(self):
-        # Component 1 tied within tolerance -> decision falls to component 2,
-        # even though exact comparison of component 1 would differ.
+    def test_small_normalized_advantage_precedes_larger_raw_loss(self):
         a, b = _mips((0.5, 0.15 + NOISE, 1), (0.2, 0.15, 2))
-        # operation=min over NORMALIZED_PHI: tied -> NEGATIVE_PHI: min(-phi)
-        # = max phi -> a (phi 0.5) wins.
-        survivors = list(resolve_ties.partitions([a, b]))
-        assert survivors == [a]
+        with IIT_4_CONFIG:
+            assert list(resolve_ties.partitions([a, b])) == [b]
 
     def test_permutation_invariance_exhaustive(self):
         mips = _mips(
@@ -135,7 +134,8 @@ def test_property_twins_always_coselected(base, n_twins, n_others, seed):
     ]
     pool = twins + others
     rng.shuffle(pool)
-    survivors = set(resolve_ties.partitions(pool))
+    with IIT_3_CONFIG:
+        survivors = set(resolve_ties.partitions(pool, strategy="PHI"))
     assert survivors == set(twins)  # twins are the min tier, all co-selected
 
 
@@ -230,8 +230,8 @@ class TestMixedIntegerAndFloatKeys:
         ) == ("a", "b")
 
     def test_selection_with_an_integer_zero_phi(self):
-        # End to end through the cascade: an exact integer zero beside a
-        # noise-level float must both survive the phi levels.
+        # A literal zero always beats a positive partition loss.
         a, b = _mips((0, 0, 1), (NOISE, NOISE, 2))
         for candidates in ([a, b], [b, a]):
-            assert set(resolve_ties.partitions(candidates)) == {a, b}
+            with IIT_4_CONFIG:
+                assert list(resolve_ties.partitions(candidates)) == [a]

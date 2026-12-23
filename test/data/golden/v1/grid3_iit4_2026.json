@@ -3357,19 +3357,19 @@
       "direction": "EFFECT",
       "phi": 0.0,
       "normalized_phi": 0.0,
-      "signed_normalized_phi": 0.0,
+      "signed_normalized_phi": -0.02438939027005593,
       "partition": [
         [
           [],
-          [
-            1
-          ]
+          []
         ],
         [
           [
             0
           ],
-          []
+          [
+            1
+          ]
         ],
         [
           [

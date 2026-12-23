@@ -75,6 +75,7 @@ from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 
 from . import _kernels
+from . import _partition_scores
 
 if TYPE_CHECKING:
     from ._system_mip import _Evaluator
@@ -419,7 +420,7 @@ class Search:
     n_units : int
         Number of units in the system (``2 <= n_units <= MAX_STREAMED_UNITS``).
     tolerance : float
-        Numerical tie tolerance (``10 ** -precision``).
+        Guard for collecting rows near a comparison boundary.
     max_collected : int, optional
         Initial per-probe candidate budget; defaults to ``MAX_COLLECTED``.
     hard_limit : int, optional
@@ -1115,7 +1116,7 @@ def _shortcircuit_near_zero(
     include_total: bool,
     bar: Any,
 ) -> _Rows | None:
-    """Return eligible rows if raw φ counts as zero before the last cut."""
+    """Return eligible rows if signed φ is nonpositive before the last cut."""
     from ._system_mip import _Rows
 
     reach = 4.0 * tolerance * search.total_weight
@@ -1126,7 +1127,7 @@ def _shortcircuit_near_zero(
     rows, _ = _assemble_rows(
         evaluator, near_zero, n_units, include_total=include_total, complete=False
     )
-    stop = _kernels.first_reducible(np.maximum(rows.signed_phi, 0.0))
+    stop = evaluator.stop(rows.severed, rows.signed_phi)
     if stop is None:
         return None
     cand_idx = stop - int(include_total)
@@ -1150,7 +1151,6 @@ def runner_up_ceiling(above: float, tolerance: float) -> float:
     y − above ≤ tolerance · max(1, y). For tolerance below one
     (at most 0.1), doubling the tolerance covers the relative term.
     Keep the separate rounding allowance for the two evaluation routes.
-    At precision zero all finite nonnegative scores can tie.
     """
     if tolerance >= 1.0:
         return math.inf
@@ -1230,7 +1230,7 @@ def _try_receiver_cuts(
         return None
     rows = _receiver_cut_rows(search.evaluator, n, include_total)
     if shortcircuit:
-        reducible = _kernels.first_reducible(np.maximum(rows.signed_phi, 0.0))
+        reducible = search.evaluator.stop(rows.severed, rows.signed_phi)
         if reducible is not None:
             return None
     return rows
@@ -1425,7 +1425,7 @@ def search_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
         ):
             return None
 
-    tolerance = 10.0 ** -int(config.numerics.precision)
+    tolerance = _partition_scores.GUARD
     shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
     include_total = bool(config.formalism.iit.system_partition_include_total)
 
@@ -1447,10 +1447,7 @@ def search_rows(evaluator: _Evaluator, n_units: int) -> _Rows | None:
         probe[row + 1, 1:] = 0
         probe[row + 2, 0] = 0
         probe[row + 2, 1:] = 1
-        if (
-            _kernels.first_reducible(np.maximum(evaluator.signed_phi(probe), 0.0))
-            is not None
-        ):
+        if evaluator.stop(probe, evaluator.signed_phi(probe)) is not None:
             return None
 
     search = Search(evaluator, n_units, tolerance)

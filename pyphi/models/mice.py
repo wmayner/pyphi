@@ -438,7 +438,7 @@ class MaximallyIrreducibleCauseOrEffect(
 
     def __bool__(self) -> bool:
         """A MICE is ``True`` if φ > 0."""
-        return numerics.is_positive(self.phi, precision=self.ria.precision)
+        return bool(self.ria)
 
     _dict_attrs = _ria_dict_attrs
 

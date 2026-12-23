@@ -474,8 +474,8 @@ def test_ties_and_complex_use_recorded_precision(system):
         assert sia.tied_selections == ()
         assert not complex_.effectively_tied
         assert bool(complex_) == bool(sia) is True
-        # Files with no snapshot still follow the live tolerance.
-        assert not replace(sia, config=None)
+        # Irreducibility is independent of the recorded and live precisions.
+        assert replace(sia, config=None)
 
 
 @skip_if_no_emd_backend

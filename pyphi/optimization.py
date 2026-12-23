@@ -21,11 +21,11 @@ ties can also shift a switch. A population method needs no continuity,
 but flat regions in the clamped objective can hide useful differences
 between candidates.
 
-A sweep that stops at a raw φ within tolerance of zero can select a
+A sweep that stops at a nonpositive signed φ can select a
 different partition and report different signed values. :func:`optimize`
 therefore disables ``shortcircuit_sia`` for signed quantities and callables.
-For the clamped quantities it keeps the active setting. Near zero even
-the clamped values can differ. See the notes of :mod:`pyphi.landscape`.
+For the clamped quantities it keeps the active setting. See the notes of
+:mod:`pyphi.landscape`.
 """
 
 from __future__ import annotations
@@ -588,9 +588,8 @@ def optimize(
     even when φₛ = 0. For these objectives the search sets
     ``shortcircuit_sia=False`` to avoid a truncated partition sweep.
     With ``quantity="phi"`` or ``"normalized_phi"`` the search keeps the
-    active setting (the preset's when ``formalism`` is given). Near zero,
-    resolving numerical ties over more partitions can change even these
-    values. To compare with a landscape section, use the same preset and
+    active setting (the preset's when ``formalism`` is given).
+    To compare signed values with a landscape section, use the same preset and
     disable the early stop. The result records the setting in
     ``config_snapshot`` and ``config``. See :mod:`pyphi.landscape`.
 

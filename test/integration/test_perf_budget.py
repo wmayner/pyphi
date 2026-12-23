@@ -224,10 +224,13 @@ def test_compact_scope_budget():
 def test_near_tie_budget():
     sia = _timed(12, scale_case("near_tie"))
     assert sia.system_state.cause.state == sia.system_state.effect.state == (1,) * 5
-    assert sia.partition.num_connections_cut() == 16
+    # The 1,061 directed cuts give 65 distinct (product, weight) pairs.
+    # Ten cuts each at weights 6 and 12 attain the same minimum. The
+    # 12-link cuts win on raw φ. The next product has a positive gap.
+    assert sia.partition.num_connections_cut() == 12
     assert sia.partition_margin == 0.0
-    assert sia.runner_up is None
-    assert sia.phi == pytest.approx(7.215718199844907e-13, rel=0, abs=1e-15)
+    assert sia.runner_up.gap == pytest.approx(3.336902609334857e-18, rel=1e-13, abs=0)
+    assert sia.phi == pytest.approx(5.769371133357109e-13, rel=1e-13, abs=0)
 
 
 def test_composition_budget():

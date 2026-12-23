@@ -174,9 +174,10 @@ The intrinsic-information term of $\varphi_s$ (Mayner, Marshall & Tononi,
 partition. This $O(1)$ step leaves the number of partitions searched
 unchanged. With {attr}`~pyphi.conf.formalism.IITConfig.shortcircuit_sia`
 enabled, a system with no specified cause or effect can return before the
-sweep. A raw $\varphi$ within tolerance of zero can also end a system or
-mechanism partition sweep. Which cuts remain available to resolve a
-normalized tie can affect the reported value. See {ref}`tie-early-stop`.
+sweep. A system or mechanism sweep can stop at a cut with nonpositive
+signed loss. The first such cut establishes a zero minimum. Its signed
+value and the available ties may differ from a full search.
+See {ref}`tie-early-stop`.
 
 For binary units with conditionally independent outputs,
 {mod}`pyphi.formalism.iit4.bounds` implements upper bounds from
@@ -185,8 +186,7 @@ Zaeemzadeh & Tononi (2024). Distinction φ is at most $|M|\,|Z|$
 that preserves self-connections (Table 2). The general bound on the sum
 of distinction φ is $n^2 2^{n-1}$ (Eq. 6). The bound on the sum of
 relation φ is $O(n^2\,2^{\,2^n})$. The tighter `BY_ORDER` and `JOINT`
-bounds require exact minimization of normalized effect loss. A numerical
-tie can favor a different cut.
+bounds require exact minimization of normalized effect loss.
 
 Alongside these worst-case, size-based ceilings, the same module provides
 *measured* certificates: given a computed distinction set,
@@ -211,6 +211,16 @@ are. Under the default settings PyPhi tabulates the factors once per system
 and reads the value of each partition from the table, instead of building a
 partitioned system for each partition. The search returns the minimum
 partition, the ties and the margins that evaluating every partition returns.
+
+Near a decision boundary PyPhi recomputes likelihood ratios from the
+directional probability tables using rational arithmetic. A ratio of one
+proves equality of the two probabilities. With binary inputs, unequal
+cut weights can often be compared by raising the ratios to integer powers.
+For other comparisons the solver encloses logarithms at increasing
+precision. It raises an arithmetic error if an ordering cannot be established.
+A large background contraction that exceeds the integer replay budget
+uses the stored conditioned factors. The original probabilities and
+reported scores are still limited by their floating-point representation.
 
 - **System partitions.** Different assignments of directions can sever the
   same connections, so the distinct directed set partitions are fewer than
@@ -251,8 +261,7 @@ partition, the ties and the margins that evaluating every partition returns.
   For 11 to 16 binary sources and 4 to 16 binary targets PyPhi can also
   bound the second score using two legal cuts. At that score it subtracts
   the cost allowance for each severed link. A competitive cut has a
-  nonpositive total after subtraction, up to a tolerance for ties and
-  rounding. Fix one target's source set. Every other target must retain
+  nonpositive total after subtraction, allowing for rounding. Fix one target's source set. Every other target must retain
   that same set or a subset of its complement. The sum of their cheapest
   choices is a lower bound, even if some choices conflict. This can
   exclude most combinations before any partition is built. A full
@@ -269,27 +278,24 @@ partition, the ties and the margins that evaluating every partition returns.
   the next comparison includes those earlier rows again to retain ties.
   It scores candidates in the usual order and accepts a partial search
   only when it reaches a stopping cut. The bounds include a margin for
-  numerical ties and floating-point rounding. These searches require
+  floating-point rounding at both ends of the comparison. These searches require
   positive factors, products safely above underflow and supported tie
   rules. Two further checks can resolve a crowded search.
 
-  - For a tie strategy beginning with `("NORMALIZED_PHI", "NEGATIVE_PHI")`,
-    the complete cut wins uniquely if it survives the normalized comparison
-    and beats every other survivor in raw φ. The solver bounds products
-    for each cut count and checks for an earlier stop. It checks up to
-    4,000,000 representable product values. A legal rival at or below the
-    winning normalized score proves the reported margin is zero.
+  - If every lost input strictly decreases its target probability,
+    subtracting a common log loss per severed link shifts all normalized
+    scores by the same amount. The solver computes the residual from
+    integer products before rounding, then retries the search. Identical
+    losses per link give an exact normalized tie. The complete cut then
+    wins on raw loss under the default mechanism rule.
   - On a flat or decoupled table, many cuts can preserve every required
-    connection. The solver checks that every multiplication order gives
-    the intact product exactly. For cuts that break a dependency it tracks
-    each distinct rational product with its largest possible cut count.
-    This bounds the smallest positive normalized loss at each product.
-    The table allows 4,096 products and 65,536 transitions. Each check
-    evaluates both scalar and vector scores throughout the possible
-    binary64 rounding intervals.
+    connection. The solver verifies that each target is maximal at its
+    intact value and identifies exactly the sets of retained inputs
+    that preserve it. A product can stay unchanged only if all of its
+    factors stay unchanged. This yields a family of zero cuts without
+    enumerating the cuts that break a dependency.
 
-  If every exterior cut clears the raw and normalized tolerances, the
-  first preserving partition is the unique winner with early stopping.
+  The first preserving partition wins with early stopping.
   With stopping disabled and a compatible tie strategy, `partition_ties`
   is a lazy sequence in ordinary enumeration order. Accessing one member
   does not construct the preceding partitions. For a mechanism of size
@@ -798,7 +804,7 @@ Several options change how much of the search PyPhi performs.
 | `relation_computation` | `ANALYTICAL` (default); set `CONCRETE` to enumerate | exact reformulation (yields the count and summed φ, not individual relations) | removes the $2^D$ relation enumeration; the CES then scales like its distinctions alone |
 | `mechanism_partition_scheme` | `JOINT_PARTITION_ALL` (default) / `WEDGE_TRIPARTITION` / `JOINT_BIPARTITION` | formalism choice | per-(mechanism, purview) partition count Bell-weighted $> 2^{m-1}3^p > 2^{m+p-1}$; the default is nonetheless the fastest, because only it is searched from tables |
 | `prune` (grain search) | `"certified"` (default); `"off"` evaluates everything | exact reformulation (identical complexes, ties, and verdicts; skipped candidates report their certified ceiling) | skips candidate partition sweeps certified below an overlapping accepted complex by the intrinsic-information requirement (2026) and/or the O(m²) single-sender effect-perturbation bound (2023 and 2026); saves most when mapped variants or weakly coupled competitors dominate the candidate set |
-| {attr}`~pyphi.conf.formalism.IITConfig.shortcircuit_sia` | `True` | early exit | skips the sweep if a system has no cause or effect and can stop system and mechanism sweeps at a raw φ within tolerance of zero (see {ref}`tie-early-stop`) |
+| {attr}`~pyphi.conf.formalism.IITConfig.shortcircuit_sia` | `True` | early exit | skips the sweep if a system has no cause or effect and can stop system and mechanism sweeps at zero clamped φ (see {ref}`tie-early-stop`) |
 | `shortcircuit_distinctions` | `True` | exact early-exit | skips a distinction's remaining search for its maximally irreducible cause and effect (MICE) once one direction is found reducible; on reducible mechanisms this saves an entire purview sweep |
 | `parallel` | `False` → `True` | exact | constant factor set by the number of cores |
 | `mip_search` (4.0) | `"EXACT"` → `"UPPER_BOUND"` | approximation (upper bound on the minimum partition score before the cap at fixed $s^*$) | replaces exhaustive partition sweeps with sensitivity-guided local search / 2-block Dinkelbach + factored $s^*$ elimination past $2^{24}$ states; reaches 18u dense and 64–200+ sparse units |

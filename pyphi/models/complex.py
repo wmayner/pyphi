@@ -259,12 +259,14 @@ class Complex(Displayable, cmp.OrderableByPhi, ToPandasMixin, Serializable):
         return self.sia.order_by()
 
     def __bool__(self) -> bool:
-        """Return whether φₛ is positive at the precision of the analysis.
+        """Return whether the system is irreducible under its formalism.
 
         A null complex is falsy, and so is a complex whose value is negative
         (possible only for IIT 3.0 with ``ces_measure="SUM_SMALL_PHI"``),
         matching the truth value of the analysis it wraps.
         """
+        if hasattr(type(self.sia), "__bool__"):
+            return bool(self.sia)
         return numerics.is_positive(self.phi, precision=_recorded_precision(self.sia))
 
     def __eq__(self, other: object) -> bool:

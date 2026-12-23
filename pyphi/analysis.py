@@ -46,7 +46,6 @@ from pyphi.models.pandas import ToPandasMixin
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
 from pyphi.provenance import _recorded_formalism
-from pyphi.provenance import _recorded_precision
 from pyphi.relations import NullRelations
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
@@ -250,13 +249,12 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
             # An irreducible system whose φₛ is zero only because it has no
             # intrinsic information: say so, since nothing else on the card does.
             sides = dict(getattr(findings.get("binding_direction"), "detail", ()))
-            precision = _recorded_precision(self)
             if (
                 binding is not None
                 and binding.value == "differentiation"
-                and numerics.is_zero(ii, precision=precision)
+                and numerics.is_nonpositive(ii)
                 and sides
-                and numerics.is_positive(min(sides.values()), precision=precision)
+                and numerics.strictly_positive(min(sides.values()))
             ):
                 rows.append(
                     Row(f"Why {self._phi_label} = 0", "no repertoire of alternatives")

@@ -349,12 +349,11 @@ class RepertoireIrreducibilityAnalysis(
         competing mechanism partition.
 
         Zero when a competitor's normalized φ is at or below the
-        selected value. A later rule can select a partition slightly
-        above the minimum within tolerance. :attr:`partition_ties`
-        lists only the partitions that the whole cascade leaves tied.
+        selected value. :attr:`partition_ties` lists the partitions
+        remaining after every tie breaker. A positive margin can
+        trigger :attr:`effectively_tied` for sensitivity analysis.
         ``None`` when there is no competitor or the sweep stops early.
-        Set ``shortcircuit_sia=False`` to disable the early stop. Near
-        zero, this can change which partition wins. Excluded
+        Set ``shortcircuit_sia=False`` to disable the early stop. Excluded
         from equality and hashing.
         """
         return self._partition_margin
@@ -580,6 +579,8 @@ class RepertoireIrreducibilityAnalysis(
 
     def __bool__(self):
         """A RepertoireIrreducibilityAnalysis is ``True`` if it has φ > 0."""
+        if self.selectivity is not None:
+            return numerics.strictly_positive(self.phi)
         return numerics.is_positive(self.phi, precision=self.precision)
 
     def __hash__(self) -> int:

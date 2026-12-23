@@ -483,11 +483,11 @@ def test_cause_probe_follows_the_joint_sweep(sources):
 
 
 @pytest.mark.parametrize("probe", [3, 64])
-def test_short_cause_prefix_keeps_earlier_normalized_ties(monkeypatch, probe):
-    """A raw zero may come after a positive, normalized co-winner."""
+def test_short_cause_prefix_prefers_a_zero_to_any_earlier_positive(monkeypatch, probe):
+    """Only a nonpositive signed score can stop this search."""
     monkeypatch.setattr(masks, "_MAX_PREFIX_PAIRS", 0)
     # A three-row probe ends before the first zero. The next batch must
-    # still contain its positive earlier co-winners in their original order.
+    # still find the first zero in the original order.
     monkeypatch.setattr(masks, "_CAUSE_PROBE_ROWS", probe)
     table = mip.joint_partition_table(4, 4)
     f = np.where(np.arange(16) & (1 << np.arange(4))[:, None], 0.75, 0.625)
@@ -503,7 +503,7 @@ def test_short_cause_prefix_keeps_earlier_normalized_ties(monkeypatch, probe):
         assert tuple(result[0][-1]) == (1, 14, 14, 14)
         selected = _selection(values, result, table, d)
         assert selected == _selection(values, reference, table, d)
-        assert selected[4] > 1e-13
+        assert selected[4] == 0
 
 
 @pytest.mark.parametrize("loss", [2.0**-42, 0.25])

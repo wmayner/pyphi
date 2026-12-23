@@ -320,9 +320,7 @@ def exclusion_cascade(candidates: Sequence[Candidate]) -> CondensationOutcome:
 
     precision = _config.numerics.precision
     remaining = [
-        (i, c)
-        for i, c in enumerate(candidates)
-        if _numerics.is_positive(c.phi, precision=precision)
+        (i, c) for i, c in enumerate(candidates) if _numerics.strictly_positive(c.phi)
     ]
     accepted: list[Candidate] = []
     covered: set[int] = set()
@@ -434,7 +432,7 @@ def gated_exclusion_cascade(
                         f"φₛ = {candidate.phi} exceeds the "
                         f"certified ceiling {p.ceiling}"
                     )
-                if _numerics.is_positive(candidate.phi, precision=precision):
+                if _numerics.strictly_positive(candidate.phi):
                     evaluated.append((order[id(p)], candidate))
         if not evaluated:
             # Every candidate was forced and found reducible.
@@ -555,9 +553,12 @@ def exclusion_records(
     excluded_cands: list[Candidate] = []
     by_unit: dict[int, list[int]] = {}
     for cand in candidates:
-        if id(cand) in accepted_ids or not _numerics.is_positive(
-            cand.phi, precision=precision
-        ):
+        positive = (
+            _numerics.is_positive(cand.phi, precision=precision)
+            if _config_iit_version() == "IIT_3_0"
+            else _numerics.strictly_positive(cand.phi)
+        )
+        if id(cand) in accepted_ids or not positive:
             continue
         idx = len(excluded_cands)
         excluded_cands.append(cand)

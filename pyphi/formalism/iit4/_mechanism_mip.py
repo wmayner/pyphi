@@ -41,13 +41,13 @@ from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 from typing import cast
 
 import numpy as np
 from numpy.typing import NDArray
 
-from pyphi import numerics
 from pyphi import resolve_ties
 from pyphi._progress import tqdm
 from pyphi.cache.policy import _FunctoolsCacheAdapter
@@ -76,6 +76,7 @@ from . import _effect_purviews
 from . import _few_targets_mip
 from . import _kernels
 from . import _mask_mip
+from . import _partition_scores as scores
 from . import _product_bounds
 from . import _separable_mip
 from . import _upper_bound_mip
@@ -449,7 +450,7 @@ def _select(
     signed_phi: NDArray[np.float64],
     lex_key: Callable[[int], bytes],
     inv_max_phi: NDArray[np.float64] | None = None,
-    reread: Callable[[int], float] | None = None,
+    replay: Callable[[int], scores.Loss] | None = None,
     roundoff: float = 0.0,
 ) -> tuple[NDArray[np.intp], NDArray[np.float64]]:
     """Apply ``mip_tie_resolution`` to evaluated partitions.
@@ -466,8 +467,8 @@ def _select(
         The canonical key of a row's partition.
     inv_max_phi : numpy.ndarray, optional
         Precomputed ``1.0 / maximum_possible_phi`` for binary tabulated rows.
-    reread : callable, optional
-        Evaluate a row in the general sweep's order of operations.
+    replay : callable, optional
+        Refine a row from the unaveraged likelihoods.
     roundoff : float, optional
         Guard band for a decision that could change with evaluation order.
 
@@ -488,51 +489,20 @@ def _select(
     def constant(rows: NDArray[np.intp]) -> list[int]:
         return [0] * len(rows)
 
-    def numeric(
-        rows: NDArray[np.intp], data: NDArray[np.float64], sign: int = 1
-    ) -> NDArray[np.float64]:
-        nonlocal reread
-        keys = data[rows]
-        if sign < 0:
-            keys = -keys
-        if reread is None:
-            return keys
-        # Either endpoint can move slightly when the factors are grouped
-        # by part. Check the boundary of isclose, including relative ties.
-        lo = float(keys.min())
-        tol = 10.0 ** -int(config.numerics.precision)
-        limit = lo + tol * max(1.0, abs(lo), lo / (1.0 - tol) if tol < 1 else 0.0)
-        width = roundoff * max(1.0, abs(limit))
-        if not np.any(np.abs(keys - limit) <= width):
-            return keys
-
-        # Replay all plausible survivors, including the extremum itself.
-        # A changed winner can carry a different raw φ into purview selection.
-        check = rows[keys <= limit + width]
-        if len(check) == 1:
-            return keys
-        signed_phi[check] = [reread(int(row)) for row in check]
-        # Every survivor of this key has now been scored in part order.
-        reread = None
-        signed_normalized[check] = values.signed_normalized_phi(
-            signed_phi[check], shared[check]
-        )
-        phi[check] = np.maximum(signed_phi[check], 0.0)
-        normalized[check] = np.maximum(signed_normalized[check], 0.0)
-        return sign * data[rows]
-
     keys = {
-        "NORMALIZED_PHI": lambda rows: numeric(rows, normalized),
-        "NEGATIVE_NORMALIZED_PHI": lambda rows: numeric(rows, normalized, -1),
-        "SIGNED_NORMALIZED_PHI": lambda rows: numeric(rows, signed_normalized),
-        "PHI": lambda rows: numeric(rows, phi),
-        "NEGATIVE_PHI": lambda rows: numeric(rows, phi, -1),
+        "NORMALIZED_PHI": lambda rows: normalized[rows],
+        "NEGATIVE_NORMALIZED_PHI": lambda rows: -normalized[rows],
+        "SIGNED_NORMALIZED_PHI": lambda rows: signed_normalized[rows],
+        "PHI": lambda rows: phi[rows],
+        "NEGATIVE_PHI": lambda rows: -phi[rows],
         # Every partition has the same purview.
         "PURVIEW_SIZE": constant,
         "NEGATIVE_PURVIEW_SIZE": constant,
         "PARTITION_LEX": lambda rows: [lex_key(int(row)) for row in rows],
     }
-    ties = _kernels.resolve_rows(_strategy(), len(signed_phi), keys, minimize=True)
+    ties = _kernels.resolve_rows(
+        _strategy(), len(signed_phi), keys, replay=replay, guard=roundoff
+    )
     return ties, signed_normalized
 
 
@@ -564,76 +534,6 @@ class _PendingSelection:
     def to_selection(self) -> Selection | None:
         """Materialize ties, nearest neighbors, and optional ``beyond()``."""
         return self._to_selection()
-
-
-def _ordered_scorer(
-    system: Any,
-    direction: Direction,
-    mechanism: tuple[int, ...],
-    purview: tuple[int, ...],
-    specified_state: tuple[int, ...],
-    values: MechanismFactors,
-    *,
-    direct: bool,
-) -> Callable[[_separable_mip.PositionalPartition], float]:
-    """Score partitions in the order of operations of the general sweep.
-
-    The unpartitioned probability and selectivity are fixed. Reuse each
-    unit likelihood, part probability and score only within this call.
-    """
-    probability = (
-        values.probability
-        if direct or values.source_sizes is None
-        else ra.checked_forward_probability(
-            system, direction, mechanism, purview, specified_state
-        )
-    )
-    effect = direction == Direction.EFFECT
-
-    @functools.cache
-    def unit(target: int, sources: tuple[int, ...]) -> float:
-        # Binary subset means agree bit for bit with singleton likelihoods.
-        if values.source_sizes is None:
-            mask = sum(1 << i for i in sources)
-            return float(values.factors[target, mask])
-        m, z = (sources, (target,)) if effect else ((target,), sources)
-        return float(
-            ra.forward_probability(
-                system,
-                direction,
-                tuple(mechanism[i] for i in m),
-                tuple(purview[i] for i in z),
-                tuple(specified_state[i] for i in z),
-            )
-        )
-
-    @functools.cache
-    def part(m: tuple[int, ...], z: tuple[int, ...]) -> float:
-        sources, targets = (m, z) if effect else (z, m)
-        return math.prod((unit(i, sources) for i in targets), start=1.0)
-
-    @functools.cache
-    def score(q: float) -> float:
-        return float(
-            generalized_intrinsic_difference(probability, q, values.selectivity)
-        )
-
-    def evaluate(pos: _separable_mip.PositionalPartition) -> float:
-        probabilities = [part(m, z) for m, z in pos]
-        if 0.0 in probabilities:
-            # Let the general path distinguish impossible events from
-            # underflow within a part before taking the product.
-            q = system.partitioned_repertoire(
-                direction,
-                _materialize(pos, mechanism, purview, system.unit_labels),
-                mechanism_measure=generalized_intrinsic_difference,
-                state=specified_state,
-            )
-        else:
-            q = ra._probability_product(probabilities)
-        return score(q)
-
-    return evaluate
 
 
 def _partition_reader(
@@ -714,37 +614,30 @@ def _select_pending(
     if values.source_sizes is not None:
         alphabets = system.substrate.factored_tpm.alphabet_sizes
     roundoff = _score_roundoff(values.n_targets, alphabets)
-    scorer: Callable[[_separable_mip.PositionalPartition], float] | None = None
-
-    def ordered_score(pos: _separable_mip.PositionalPartition) -> float:
-        nonlocal scorer
-        if scorer is None:
-            scorer = _ordered_scorer(
-                system,
-                direction,
-                mechanism,
-                purview,
-                specified_state,
-                values,
-                direct=direct,
-            )
-        return scorer(pos)
+    replay = scores.Replay(
+        system,
+        {direction: specified_state},
+        pair=(mechanism, purview),
+        selectivity=values.selectivity,
+    )
+    roundoff = max(roundoff, scores.GUARD)
 
     def review_stop(
-        scores: NDArray[np.float64],
+        signed: NDArray[np.float64],
         partition_at: Callable[[int], _separable_mip.PositionalPartition],
     ) -> None:
-        # A different stop can remove the winning partition from the sweep.
-        tol = 10.0 ** -int(config.numerics.precision)
-        for row in np.flatnonzero(scores <= tol + roundoff):
-            # Never materialize the rest of an all-zero table.
-            if scores[row] < tol - roundoff:
+        for row in np.flatnonzero(signed <= roundoff):
+            if signed[row] < -roundoff:
                 break
-            scores[row] = ordered_score(partition_at(int(row)))
-            if not numerics.is_positive(float(scores[row])):
+            part = _materialize(
+                partition_at(int(row)), mechanism, purview, system.unit_labels
+            )
+            signed[row] = replay(part).raw_value()
+            if signed[row] <= 0:
                 break
 
-    stop_check = review_stop if review else None
+    exact_products = _kernels.factor_tables(system).exact_products
+    stop_check = None if exact_products else review_stop
 
     sizes = (len(mechanism), len(purview))
     found = None
@@ -768,6 +661,7 @@ def _select_pending(
                     phi_cutoff=phi_cutoff,
                     review_stop=stop_check,
                     roundoff=roundoff,
+                    replay=replay,
                 )
             except _separable_mip.TooManyPartitions:
                 pending = _resolve_too_many_partitions(
@@ -781,6 +675,7 @@ def _select_pending(
                     phi_cutoff=phi_cutoff,
                     roundoff=roundoff,
                     direct=direct,
+                    replay=replay,
                 )
                 if pending is not None:
                     return pending
@@ -795,13 +690,29 @@ def _select_pending(
     unit_labels = system.unit_labels
     partition = _partition_reader(positional, mechanism, purview, unit_labels)
 
+    @functools.cache
+    def replay_row(row: int) -> scores.Loss:
+        if exact_products:
+            # Every factor and product fits in the binary64 significand.
+            if not values.probability or not values.selectivity:
+                return scores.ZERO
+            masks = shared[row]
+            q = math.prod(values.factors[np.arange(len(masks)), masks].tolist())
+            k = values.n_sources * len(masks) - int(np.bitwise_count(masks).sum())
+            return scores.Loss(
+                Fraction(values.probability) / Fraction(q),
+                Fraction(values.selectivity),
+                1 << k,
+            )
+        return replay.laws[0].retained(shared[row])
+
     ties, signed_normalized = _select(
         values,
         shared,
         signed_phi,
         lambda row: partition(row).lex_key(),
         inv_max_phi=inv_max_phi,
-        reread=(lambda row: ordered_score(positional(row))) if review else None,
+        replay=replay_row,
         roundoff=roundoff,
     )
     winner = int(ties[0])
@@ -817,7 +728,24 @@ def _select_pending(
     elif compare_states and not binary:
         # Mixed purviews have a separate guard. Settle state ties before
         # choosing the score to compare across purviews.
-        score = ordered_score(positional(winner))
+        probability = ra.checked_forward_probability(
+            system, direction, mechanism, purview, specified_state
+        )
+        q = ra.partitioned_repertoire(
+            system,
+            direction,
+            partition(winner),
+            mechanism_measure=cast(CompositeMeasure, generalized_intrinsic_difference),
+            state=specified_state,
+        )
+        score = float(
+            generalized_intrinsic_difference(probability, q, values.selectivity)
+        )
+    # numerics: exact — screen for replay before comparing purviews.
+    if not exact_products and abs(float(signed_phi[winner])) <= max(
+        roundoff, scores.REPORT_GUARD * values.selectivity
+    ):
+        score = replay_row(winner).raw_value()
     if score is not None:
         signed_phi[winner] = score
         if inv_max_phi is not None:
@@ -892,10 +820,8 @@ def find_minimum_partition(
     -----
     Resolve ties in the same order as the general search. With
     ``shortcircuit_sia``, only partitions up to and including the first
-    whose clamped raw φ is within tolerance of zero are eligible.
-    ``mip_tie_resolution`` first compares normalized φ by default
-    (Albantakis et al. 2023, Eq. 43), so the partition that stops the
-    sweep need not win.
+    whose signed φ is nonpositive are eligible. This cut minimizes
+    normalized φ (Albantakis et al. 2023, Eq. 43).
     """
     pending = _select_pending(
         system, direction, mechanism, purview, specified_state, repertoire
@@ -1024,6 +950,7 @@ def _resolve_too_many_partitions(
     phi_cutoff: float | None,
     roundoff: float,
     direct: bool,
+    replay: scores.Replay,
 ) -> _PendingSelection | None:
     """Resolve a search-budget deferral via symbolic zero-ties or direct replay."""
     precision = int(config.numerics.precision)
@@ -1033,9 +960,9 @@ def _resolve_too_many_partitions(
         direction,
         mechanism,
         purview,
-        precision,
         strategy,
         shortcircuit=shortcircuit,
+        counts=replay.laws[0].binary_counts if values.source_sizes is None else None,
     )
     if zero_cert is not None:
         tol = max(10.0**-precision, roundoff)
@@ -1151,6 +1078,7 @@ def _searched(
     phi_cutoff: float | None = None,
     review_stop: _separable_mip.StopReview | None = None,
     roundoff: float = 0.0,
+    replay: scores.Replay | None = None,
 ) -> _Found | None:
     """Find the partitions of a large pair that a sweep could select."""
     if not (
@@ -1165,9 +1093,9 @@ def _searched(
         >= _kernels.MIN_REORDERED_PRODUCT
     ):
         return None
-    # Widen only candidate collection and cutoff guards. The ordered
-    # comparison and the stopping rule use the configured precision.
-    tolerance = max(10.0 ** -int(config.numerics.precision), roundoff)
+    # Widen candidate collection only. The final comparison replays
+    # ambiguous rows, including every possible stopping boundary.
+    tolerance = max(scores.GUARD, roundoff)
     if shortcircuit and _may_stop_at_complete_cut(values, tolerance):
         # The complete cut comes first. If it stops the sweep, even a
         # tie among all partitions requires only this row.
@@ -1201,6 +1129,7 @@ def _searched(
             cutoff_ratio,
             review_stop,
             prefix_only=not extend,
+            replay=replay,
         )
         if extend or found is not None:
             return found
@@ -1240,6 +1169,7 @@ def _score_masks(
     review_stop: _separable_mip.StopReview | None,
     *,
     prefix_only: bool,
+    replay: scores.Replay | None = None,
 ) -> _Found | None:
     """Score the mask rows, accepting a prefix only after an early stop."""
     for shared, parts, prefix in _mask_mip.batches(
@@ -1249,7 +1179,7 @@ def _score_masks(
         shortcircuit,
         cutoff_ratio,
         prefix_only=prefix_only,
-        precision=int(config.numerics.precision),
+        replay=replay,
         strategy=_strategy(),
     ):
         found = _score_rows(
@@ -1374,14 +1304,19 @@ def _evaluate_selection(
     for tie in ties:
         tie.set_partition_ties(ties)
     winner = ties[0]
-    if selection.nearest and winner.normalized_phi is not None:
+    if selection.complete and len(ties) > 1 and _strategy()[0] == "NORMALIZED_PHI":
+        # A second surviving minimum already proves the margin is zero.
+        winner.partition_margin = 0.0
+    elif selection.nearest and winner.normalized_phi is not None:
         # All selected ties have already been evaluated and checked.
-        winner.partition_margin = _kernels.partition_margin(
-            float(winner.normalized_phi),
-            (
-                float(evaluate(partition).normalized_phi)
-                for partition in selection.nearest
-            ),
+        replay = scores.Replay(
+            system,
+            {direction: tuple(specified_state.state)},
+            pair=(mechanism, purview),
+            selectivity=winner.selectivity,
+        )
+        winner.partition_margin = replay.margin(
+            winner, (evaluate(p) for p in selection.nearest)
         )
     return winner
 
@@ -1419,11 +1354,19 @@ def _same_cause_factors(
         if unit in tables.cause_tails:
             return False
         likelihood = tables.cause_likelihood(unit)
+        exact = tables.cause_counts.get(unit)
+        if system.external_indices and unit not in tables.cause_counts:
+            exact = scores.background_counts(system, unit, tables.cause_inputs[unit])
+            tables.cause_counts[unit] = exact
         for axis, source in enumerate(tables.cause_inputs[unit]):
             if source in varying:
                 slices = np.moveaxis(likelihood, axis, 0)
                 if not np.array_equal(slices[0], slices[1]):
                     return False
+                if exact is not None:
+                    counts = np.moveaxis(exact[0], axis, 0)
+                    if not np.array_equal(counts[0], counts[1]):
+                        return False
     return True
 
 

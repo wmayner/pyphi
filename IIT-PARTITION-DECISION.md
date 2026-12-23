@@ -1,81 +1,60 @@
 # When does a partition rule out irreducibility?
 
-**Open decision for the IIT authors.** For a fixed specified state, if any
-partition has zero loss, can another partition with positive loss establish
-irreducibility? Should the same answer hold when the smallest loss is
-strictly positive but within numerical tolerance of zero?
+**Settled for both IIT 4.0 presets.** For a fixed specified state, a
+single valid cut with zero clamped loss establishes reducibility. If every
+cut has positive loss, the minimum is positive however small it is.
+The same rule applies to a system and to a mechanism in a given direction
+over a given purview. Other specified states are evaluated separately.
 
-PyPhi currently uses **A** below for both IIT 4.0 presets. The decision
-concerns a single system cause–effect state or a single mechanism, purview,
-direction and specified state. Other candidate states are evaluated separately.
+## Why the rule follows from the minimum
 
-## Why the answer changes a scientific result
+Let a cut have signed loss L, raw loss max(0, L) and capacity K. Every
+valid cut has K > 0. Dividing by K preserves the distinction between zero
+and a positive loss. A negative signed loss therefore rules out
+irreducibility just as surely as an unchanged probability does.
 
-Consider three units ABC in state 000 under `iit4_2026` at precision 13.
-The tolerance τ is 10⁻¹³. All 22 system partitions have strictly positive
-loss. The smallest raw loss is 8.68317 × 10⁻¹⁴.
+Both presets minimize normalized loss. The preference for larger raw loss
+applies only after a genuine tie. The system rule also compares signed
+normalized losses among tied cuts. See [Albantakis et al. (2023), Eqs.
+19–23 and 41–44](https://doi.org/10.1371/journal.pcbi.1011465). For the
+2026 preset, the intrinsic-information requirement can further limit the
+reported system value after the partition is chosen.
 
-| Search in PyPhi | Reported φₛ | Complexes |
-| --- | ---: | --- |
-| Stop at the first raw loss within tolerance | 8.68317 × 10⁻¹⁴ | None |
-| Compare all partitions | 2.60495 × 10⁻¹³ | ABC |
+## What PyPhi records
 
-Both cuts sever two connections. Their normalized losses differ by
-8.68317 × 10⁻¹⁴, so they tie at this precision. The full search then
-prefers the larger raw loss. At precision 14, both searches select the
-smaller loss and ABC qualifies in both. A rule covering only literal
-zeros leaves the disagreement at precision 13 unresolved.
+With the default early stop the first disqualifying partition is sufficient
+evidence. PyPhi reports that cut's signed loss, a clamped loss of zero and
+no margin if the sweep was truncated. Set `shortcircuit_sia=False` to
+resolve the full set of partitions. This can change the representative,
+its signed loss and the surviving ties. The clamped minimum stays zero.
 
-> To reproduce this case, arrange A → B → C → A in a cycle. Each unit's
-> probability of turning on is ¼ if its predecessor is off and ¾ if both
-> neighbors are on. If only the predecessor is on, use ¼ + δ, where δ
-> is 4 × 2⁻⁴³ for predecessor A and 12 × 2⁻⁴³ for predecessor B or C.
+The exact search screens candidates with floating-point arithmetic.
+Close comparisons use the stored conditional probabilities, recomputing
+means and products as rational numbers. The sign follows directly from
+the likelihood ratio. Weighted log comparisons use exact power identities
+and higher-precision bounds where needed. An unresolved ordering raises
+an arithmetic error. PyPhi also raises if a refined nonzero loss or gap
+would round to zero on output. Information lost before the probabilities reached
+PyPhi cannot be recovered. For large background contractions the stored
+conditioned factors define the input to this comparison.
 
-## Which rule should govern eligibility?
+`precision` still governs other decisions, including comparisons among
+positive state and purview candidates, and flags small margins for
+sensitivity analysis. The optional `UPPER_BOUND` search remains a
+heuristic. The interpretation of distinct structures that survive every
+postulate remains a separate question for the IIT authors.
 
-Here **raw loss** means φ after clamping negative values to zero and before
-normalization. A literal zero therefore includes a negative `signed_phi`
-that was clamped to zero. In a binary system, normalized loss is raw loss
-divided by the number of severed connections. The comparison with zero
-uses τ = 10⁻ᵖ at precision `p`.
+## Reproducible checks
 
-In exact arithmetic, dividing a positive loss by a finite positive cut
-weight always leaves it above zero. The question is whether to preserve
-that ordering when two normalized values tie at the chosen precision.
+| Example | Result with the default comparisons |
+| --- | --- |
+| CE1, a zero versus a positive two-link cut | The two-unit system has zero loss. Only B qualifies as a complex. |
+| CE2, the [three-unit example](docs/howto/tie-breaking.md#when-a-cut-counts-as-zero) | Only A qualifies in all six orders at precision 13. |
+| CE3, two small positive losses | Both label orders select φₛ ≈ 9.22587 × 10⁻¹⁴. |
+| CE4, 16 sources and four targets | One zero witness suffices at precision 6. The full search represents 348,524,008 zero partitions lazily. |
+| CE5, a weak three-unit cycle | All 22 cuts have positive loss. ABC qualifies with φₛ ≈ 8.68317 × 10⁻¹⁴. |
 
-| Choice | Rule for a fixed specified state | Consequence |
-| --- | --- | --- |
-| **A. Current rule** | Minimize normalized loss within tolerance. Among surviving ties, prefer larger raw loss. Systems also compare signed normalized loss before raw loss. | A positive loss can win even when a cut loses exactly zero. Stopping early can change eligibility. |
-| **B. Literal zero** | Any cut with raw loss exactly zero rules out irreducibility. Otherwise use the current comparisons. | The ABC disagreement persists. Stopping at a small positive loss can also hide a later exact zero. |
-| **C. Zero within tolerance** | Any cut with raw loss at or below τ rules out irreducibility. Otherwise use the current comparisons. | Early stopping and full search agree on eligibility for this fixed state. A state can be ineligible even when every cut has positive loss. |
-
-With `shortcircuit_sia=True`, PyPhi currently stops at the first raw loss
-at or below τ, then compares **all cuts seen so far**. Even the stopping cut
-can lose. In a two-unit example, a cut losing exactly zero competes with a
-cut losing 1.62086 × 10⁻¹³ over two connections. The latter wins with
-stopping both on and off. At the mechanism level, a 16-source, four-target
-example at precision 6 has 348,524,008 exact-zero partitions, yet the full
-comparison favors a positive loss.
-
-## Answers needed
-
-1. **Systems and mechanisms.** Which rule should apply to system partitions
-   (`sia_tie_resolution`) and which to mechanism partitions
-   (`mip_tie_resolution`)? If the rules differ, what justifies the difference?
-2. **Reported evidence.** When a state is ineligible, which partition should
-   represent it? Should PyPhi report its actual clamped and signed losses,
-   including a small positive value under C, or display zero separately
-   from the measured loss?
-3. **Early stopping.** Must stopping preserve eligibility alone, or also the
-   selected partition, its signed value and every tied alternative? Is the
-   first disqualifying cut sufficient evidence?
-
-A decision about eligibility alone does not determine the reported
-partition or its value. It also leaves the separate question of specificity
-among tied, irreducible structures open.
-
-The [counterexample dossier](docs/superpowers/specs/2026-12-22-mask-mip-lazy-ties-and-zero-semantics.md)
-gives the transition probabilities and results in Part II. The examples
-above are CE5, CE1 and CE4 respectively. CE3 shows how even a full search
-can depend on unit order. The [executable example for CE2](docs/howto/tie-breaking.md#when-a-cut-counts-as-zero)
-shows how this affects distinctions and relations.
+The [original dossier](docs/superpowers/specs/2026-12-22-mask-mip-lazy-ties-and-zero-semantics.md)
+records the earlier behavior. The regression tests are in
+[test_partition_scores.py](test/formalism/test_partition_scores.py) and
+[test_lazy_ties.py](test/formalism/test_lazy_ties.py).

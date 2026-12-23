@@ -109,6 +109,27 @@ def evaluate_partition(
     )
 
 
+def _partition_replay(cs: System, candidates: list[Any], measure: Any = None) -> Any:
+    """Return the likelihoods for an IIT 4.0 partition sweep."""
+    if not candidates or config.formalism.iit.version == "IIT_3_0":
+        return None
+    from pyphi.formalism.iit4._partition_scores import Replay
+    from pyphi.measures.distribution import generalized_intrinsic_difference
+
+    if measure is not None and measure is not generalized_intrinsic_difference:
+        return None
+
+    first = candidates[0]
+    if first.specified_state is None:
+        return None
+    return Replay(
+        cs,
+        {first.direction: tuple(first.specified_state.state)},
+        pair=(first.mechanism, first.purview),
+        selectivity=first.selectivity,
+    )
+
+
 def _partition_total(
     known: int | None, mechanism: tuple[int, ...], purview: tuple[int, ...]
 ) -> int:
@@ -179,9 +200,11 @@ def _find_mip_single_state(
     assert candidate_mips is not None, "map_reduce() should not return None"
     candidates = list(candidate_mips)
 
+    replay = _partition_replay(cs, candidates, kwargs.get("mechanism_measure"))
     ties = tuple(
         resolve_ties.partitions(
             candidates,
+            partition_replay=replay,
             default=_null_ria(
                 direction,
                 mechanism,
@@ -208,7 +231,9 @@ def _find_mip_single_state(
     ):
         # numerics: exact — reported margin, not a selection.
         gap = min(float(c.normalized_phi) for c in others) - float(winner.normalized_phi)
-        winner.partition_margin = max(0.0, gap)
+        winner.partition_margin = (
+            replay.margin(winner, others) if replay else max(0.0, gap)
+        )
     return winner
 
 
@@ -407,7 +432,7 @@ def phi(
     if purview and (partitions := kwargs.get("partitions")) is not None:
         kwargs["partitions"] = tuple(partitions)
     cause_phi = phi_cause_mip(cs, mechanism, purview, **kwargs)
-    if not numerics.is_positive(float(cause_phi)):
+    if numerics.is_nonpositive(float(cause_phi)):
         return cause_phi
     return min(cause_phi, phi_effect_mip(cs, mechanism, purview, **kwargs))
 
@@ -645,7 +670,7 @@ def distinction(
         return Distinction(mechanism=mechanism, cause=cause, effect=effect)
 
     cause = find_mice(cs, Direction.CAUSE, mechanism, purviews=cause_purviews, **kwargs)
-    if shortcircuit and not numerics.is_positive(float(cause.phi)):
+    if shortcircuit and not cause:
         effect = MaximallyIrreducibleEffect(
             _null_ria(
                 Direction.EFFECT,
@@ -837,7 +862,12 @@ def evaluate_mechanism_partition_stride(
 
     eval_indices = [idx for idx, _ in evaluated]
     candidates = [ria for _, ria in evaluated]
-    ties = tuple(resolve_ties.partitions(candidates, default=_null(phi=0)))
+    replay = _partition_replay(cs, candidates)
+    ties = tuple(
+        resolve_ties.partitions(
+            candidates, default=_null(phi=0), partition_replay=replay
+        )
+    )
     for tie in ties:
         tie.set_partition_ties(ties)
     winner = ties[0]
@@ -850,7 +880,9 @@ def evaluate_mechanism_partition_stride(
     ):
         # numerics: exact — reported margin, not a selection.
         gap = min(float(c.normalized_phi) for c in others) - float(winner.normalized_phi)
-        winner.partition_margin = max(0.0, gap)
+        winner.partition_margin = (
+            replay.margin(winner, others) if replay else max(0.0, gap)
+        )
     return winner, eval_indices, candidates
 
 

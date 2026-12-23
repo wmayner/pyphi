@@ -221,7 +221,7 @@ class Candidates:
         The partitions.
     complete : bool
         Whether the candidates represent a full sweep. A truncated sweep
-        ends at the first partition whose clamped raw φ counts as zero.
+        ends at the first partition whose signed φ is nonpositive.
     signed_phi : numpy.ndarray, optional
         Scores already evaluated when deciding where to stop.
     """
@@ -335,7 +335,7 @@ class Search:
     n_mechanism, n_purview : int
         The sizes of the mechanism and the purview.
     tolerance : float
-        The tolerance within which two values of φ are equal.
+        A roundoff guard for collecting plausible minima.
     roundoff : float, optional
         Absolute error allowed when comparing tabulated and ordered scores.
 
@@ -370,9 +370,8 @@ class Search:
         self.direction = direction
         self.n_mechanism = n_mechanism
         self.n_purview = n_purview
-        # A tighter tie rule cannot reduce the rounding error in the
-        # log sums. Widen only candidate collection. The ordered sweep
-        # still applies the configured tolerance to the scores.
+        # Widen candidate collection to allow for rounding in the log
+        # sums. Refine ambiguous comparisons from the input probabilities.
         self.roundoff = max(roundoff, _kernels._ROUNDING)
         self._padding = 4 * max(tolerance, self.roundoff)
         self.n_targets = values.n_targets
@@ -731,13 +730,12 @@ class Search:
         Parameters
         ----------
         shortcircuit : bool
-            Whether a sweep stops at the first clamped raw φ within
-            tolerance of zero.
+            Whether to stop at the first nonpositive signed φ.
         cutoff_ratio : float, optional
             When given, abort and raise :class:`BelowCutoff` as soon as a valid
             partition certifies normalized φ strictly below ``cutoff_ratio``.
         review_stop : callable, optional
-            Rescore possible stopping rows in part order before truncation.
+            Refine the sign of possible stopping rows before truncation.
 
         Returns
         -------
@@ -761,8 +759,8 @@ class Search:
         if cutoff_ratio is not None and least < cutoff_ratio:
             raise BelowCutoff
         if shortcircuit and least <= self._padding:
-            # A partition whose normalized φ ties with zero has φ at most the
-            # tolerance times its maximum possible φ, up to rounding.
+            # Recover all rows whose sign could be affected by roundoff.
+            # Multiplying by the maximum capacity bounds their raw loss.
             reach = self._padding * self.total_weight
             near_zero = self._ordered(self.collect(0.0, reach), complete=False)
             if len(near_zero.partitions):

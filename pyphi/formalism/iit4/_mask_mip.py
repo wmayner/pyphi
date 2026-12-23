@@ -35,6 +35,7 @@ from pyphi.partition import _joint_assignments  # pyright: ignore[reportPrivateU
 
 from . import _few_targets_mip
 from . import _kernels
+from . import _partition_scores
 from . import _product_bounds
 from . import _separable_mip
 
@@ -334,7 +335,7 @@ def batches(
     cutoff_ratio: float | None,
     *,
     prefix_only: bool,
-    precision: int | None = None,
+    replay: _partition_scores.Replay | None = None,
     strategy: tuple[str, ...] = ("NORMALIZED_PHI", "NEGATIVE_PHI"),
 ) -> Iterator[_Batch]:
     """Yield ordered rows, their partitions and whether they cover only a prefix.
@@ -400,21 +401,32 @@ def batches(
         raise _separable_mip.BelowCutoff
     upper = max(0.0, float(np.partition(norm, 1)[1]))
     threshold = upper * (1 + max(pad, 1e-9)) + pad
+    found: set[_Row]
     try:
         found = _collect(terms - threshold * weights, cause, pad)
     except _separable_mip.TooManyPartitions:
-        if precision is not None and strategy[:2] == (
-            "NORMALIZED_PHI",
-            "NEGATIVE_PHI",
-        ):
-            cert = _product_bounds.certify_complete_cut(values, direction, precision)
-            if cert is not None:
-                if cutoff_ratio is not None and cert.rival_normalized < cutoff_ratio:
-                    raise _separable_mip.BelowCutoff from None
-                yield _locate(
-                    {cert.complete, cert.rival}, direction, values.n_sources, False
-                )
-                return
-        raise
+        if strategy[:2] != ("NORMALIZED_PHI", "NEGATIVE_PHI"):
+            raise
+        counts = (
+            _product_bounds.factor_counts(values)
+            if replay is None
+            else replay.laws[0].binary_counts
+        )
+        terms = _product_bounds.centered_costs(counts)
+        if terms is None:
+            raise
+        if not np.any(terms):
+            # Every normalized loss ties. The complete cut uniquely
+            # maximizes raw φ. One other legal cut proves a zero margin.
+            empty = (0,) * values.n_targets
+            found = {empty, (1, *empty[1:])}
+        else:
+            trials = _trials(terms, weights, direction)
+            costs = np.sum(terms[np.arange(values.n_targets), trials], axis=1)
+            ratios = costs / weights[trials].sum(axis=1)
+            second = float(np.partition(ratios, 1)[1])
+            # Scaled terms are at most 17 and the sum has at most 16
+            # terms. Final comparison uses the original rational ratios.
+            found = _collect(terms - second * weights, cause, 1e-10)
     if len(found) >= 2:
         yield _locate(found, direction, values.n_sources, False)

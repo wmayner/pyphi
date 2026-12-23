@@ -252,7 +252,7 @@ def test_zero_tie_certification_matches_exhaustive_small_tables(
         rep = sys_obj.repertoire(direction, m, z)
         values = mip.mechanism_factors(sys_obj, direction, m, z, tuple(first.state), rep)
         cert = pb.certify_zero_tie_family(
-            values, direction, m, z, 13, mip._strategy(), shortcircuit=shortcircuit
+            values, direction, m, z, mip._strategy(), shortcircuit=shortcircuit
         )
         assert cert is not None
 
@@ -295,9 +295,8 @@ def test_zero_tie_certification_matches_exhaustive_small_tables(
                 )
 
 
-def test_zero_tie_certification_respects_precision_and_strategy_guards() -> None:
-    # CE4: 16x4 cause drivers at precision=6 has exterior cuts tying zero
-    # (normalized_phi ~ 6.77e-7 <= 1e-6), so certification MUST decline!
+def test_zero_tie_certification_is_independent_of_precision() -> None:
+    # CE4. Even a positive exterior loss smaller than 1e-6 cannot tie zero.
     sub, now = _driver_substrate(16, 4)
     with IIT_4_CONFIG, config.override(parallel=False, progress_bars=False):
         estimate_analysis(sub, now, compute="ces")
@@ -314,30 +313,16 @@ def test_zero_tie_certification_respects_precision_and_strategy_guards() -> None
         values = mip.mechanism_factors(
             sys_obj, Direction.CAUSE, m, z, tuple(first.state), rep
         )
-        assert (
-            pb.certify_zero_tie_family(
-                values,
-                Direction.CAUSE,
-                m,
-                z,
-                6,
-                ("NORMALIZED_PHI", "NEGATIVE_PHI"),
-                shortcircuit=False,
-            )
-            is None
-        )
-        assert (
-            pb.certify_zero_tie_family(
-                values,
-                Direction.CAUSE,
-                m,
-                z,
-                6,
-                ("NORMALIZED_PHI", "NEGATIVE_PHI"),
-                shortcircuit=True,
-            )
-            is None
-        )
+        for stop in (True, False):
+            with (
+                config.override(precision=6, shortcircuit_sia=stop),
+                warnings.catch_warnings(),
+            ):
+                warnings.simplefilter("error", MechanismFallbackWarning)
+                result = sys_obj.find_mip(Direction.CAUSE, m, z, state=first)
+            assert result.phi == result.signed_phi == 0
+            assert len(result.partition_ties) == (1 if stop else 348_524_008)
+            assert result.partition_margin == (None if stop else 0.0)
         # At precision=13, PARTITION_LEX must decline for shortcircuit=False
         # (it breaks exact-zero ties) but succeeds for shortcircuit=True
         # (exterior separation proves a unique first-zero survivor).
@@ -347,7 +332,6 @@ def test_zero_tie_certification_respects_precision_and_strategy_guards() -> None
                 Direction.CAUSE,
                 m,
                 z,
-                13,
                 ("NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX"),
                 shortcircuit=False,
             )
@@ -359,7 +343,6 @@ def test_zero_tie_certification_respects_precision_and_strategy_guards() -> None
                 Direction.CAUSE,
                 m,
                 z,
-                13,
                 ("NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX"),
                 shortcircuit=True,
             )

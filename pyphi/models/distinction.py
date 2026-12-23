@@ -387,7 +387,7 @@ class Distinction(
 
     def __bool__(self):
         """A distinction is ``True`` if φ > 0."""
-        return numerics.is_positive(self.phi, precision=self.cause.ria.precision)
+        return bool(self.cause) and bool(self.effect)
 
     def is_congruent(self, system_state):
         return all(

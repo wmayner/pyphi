@@ -1,0 +1,223 @@
+"""IIT 4.0 partition comparisons at and below the old tolerance."""
+
+from __future__ import annotations
+
+from fractions import Fraction
+from itertools import permutations
+from itertools import product
+
+import numpy as np
+import pytest
+
+from pyphi import Direction
+from pyphi import Substrate
+from pyphi import System
+from pyphi import config
+from pyphi import examples
+from pyphi import iit4_2023
+from pyphi import iit4_2026
+from pyphi.campaign.merge import merge_sia_strides
+from pyphi.campaign.merge import merge_stride_rias
+from pyphi.campaign.runner import partition_stride_entries
+from pyphi.campaign.runner import sia_stride_entries
+from pyphi.formalism.iit4 import _kernels
+from pyphi.formalism.iit4 import _system_mip
+from pyphi.formalism.iit4._partition_scores import Loss
+from pyphi.partition import mechanism_partitions
+from pyphi.partition import system_partitions
+from test.conftest import IIT_4_CONFIG
+
+
+def _weak_cycle():
+    """CE5. All 22 directed cuts have positive losses. Exactly one minimizes."""
+    tpm = np.empty((8, 3))
+    for state, unit in product(range(8), range(3)):
+        i, k = (unit - 1) % 3, (unit + 1) % 3
+        delta = (4, 12, 12)[i] * 2.0**-43
+        tpm[state, unit] = 0.25
+        if state & (1 << i):
+            tpm[state, unit] = 0.75 if state & (1 << k) else 0.25 + delta
+    return tpm
+
+
+def _cases():
+    u = 2.0**-43
+    yield pytest.param(
+        np.array([[1 / 8, 0.5], [1 / 8, 0.5 + 3 * u], [1 / 8, 0.5 + u], [7 / 8, 7 / 8]]),
+        0.0,
+        (1,),
+        id="literal-zero",
+    )
+    a, b, e = 0.25, 0.875, 3 * 2.0**-44
+    yield pytest.param(
+        np.array(
+            [
+                [a, a, a],
+                [a + e, a, a],
+                [a, a, a + 4 * e],
+                [a + e, a, b],
+                [a + 4 * e, a, a],
+                [a + 5 * e, b, a],
+                [b, a, a + 4 * e],
+                [b + e, b, b],
+            ]
+        ),
+        0.0,
+        (0,),
+        id="zero-before-positive",
+    )
+    a, b, v = 0.25, 0.75, 2.0**-44
+    yield pytest.param(
+        np.array([[a, b], [a, b - 5 * v], [b, b], [a - 3 * v, a]]),
+        9.225868330984342e-14,
+        (0, 1),
+        id="unequal-positive",
+    )
+    yield pytest.param(
+        _weak_cycle(), 8.683170193881154e-14, (0, 1, 2), id="positive-cycle"
+    )
+
+
+@pytest.mark.parametrize("table,expected,complex_units", list(_cases()))
+@pytest.mark.parametrize("preset", [iit4_2023, iit4_2026])
+@pytest.mark.parametrize("stop", [True, False])
+def test_eligibility_survives_early_stop_and_relabeling(
+    table, expected, complex_units, preset, stop
+):
+    n = table.shape[1]
+    with config.override(
+        **preset,
+        shortcircuit_sia=stop,
+        parallel=False,
+        precision=13,
+        progress_bars=False,
+    ):
+        for order in permutations(range(n)):
+            rows = [
+                sum(((row >> i) & 1) << u for i, u in enumerate(order))
+                for row in range(1 << n)
+            ]
+            substrate = Substrate(table[rows][:, order])
+            now = (0,) * n
+            result = System(substrate, now).sia()
+            assert result.phi == pytest.approx(expected, rel=1e-13, abs=0)
+            assert bool(result) is bool(expected)
+            assert [
+                tuple(sorted(order[i] for i in c.unit_indices))
+                for c in substrate.complexes(now)
+            ] == [complex_units]
+            if expected or not stop:
+                assert 0 < result.partition_margin < 1e-13
+                assert result.runner_up.gap == result.partition_margin
+
+
+@pytest.mark.parametrize("precision", [6, 13, 17])
+def test_cycle_minimum_agrees_across_searches_and_strides(monkeypatch, precision):
+    with (
+        IIT_4_CONFIG,
+        config.override(precision=precision, parallel=False, progress_bars=False),
+    ):
+        sub = Substrate(_weak_cycle())
+        now = (0, 0, 0)
+        system = System(sub, now)
+        cuts = list(system_partitions(system.unit_indices, system.unit_labels))
+        assert len(cuts) == 22
+        table = system.sia()
+        with _kernels.disabled():
+            scalar = System(sub, now).sia()
+        monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 2)
+        dp = System(sub, now).sia()
+        entries = []
+        for j in reversed(range(3)):
+            cells = sia_stride_entries(
+                system,
+                cuts[j::3],
+                list(range(j, len(cuts), 3)),
+                "DIRECTED_SET_PARTITION",
+                (j, 3),
+            )
+            entries.extend((cell.result, cell.summary) for cell in cells)
+        merged = merge_sia_strides(entries, system)
+        for result in (table, scalar, dp, merged):
+            assert result.partition == cuts[2]
+            # Posterior P(000 | 000) times log2 of the intact/noised ratio.
+            posterior = Fraction(3710851743744, 18691697672171)
+            delta = Fraction(4, 2**43)
+            expected = -float(posterior) * np.log1p(-float(delta * 2 / 3)) / np.log(2)
+            assert result.phi == pytest.approx(expected, rel=1e-14, abs=0)
+            assert result.partition_margin == pytest.approx(
+                8.6831701938851e-14, rel=1e-13, abs=0
+            )
+            assert result.runner_up.gap == result.partition_margin
+
+
+def test_grid_average_that_rounds_to_intact_is_strictly_smaller():
+    # Noising A and C averages all eight ON cells of B. The intact case
+    # fixes A=1 and C=0. For both, C's contribution is unchanged.
+    with IIT_4_CONFIG, config.override(precision=6, parallel=False, progress_bars=False):
+        system = System(examples.grid3_substrate(), (1, 0, 0))
+        cells = system.substrate.factored_tpm.compact_factor(1)[..., 1]
+        intact = sum(map(Fraction, cells[1, :, 0].tolist())) / 2
+        noised = sum(map(Fraction, cells.ravel().tolist())) / 8
+        assert float(noised) == float(intact) == 0.5
+        assert intact - noised == Fraction(7, 1 << 60)
+        m, z = (0, 2), (1, 2)
+        cuts = list(mechanism_partitions(m, z, system.unit_labels))
+        direction = Direction.EFFECT
+        r = system.find_mip(direction, m, z)
+
+        def evaluate(cut):
+            return system.evaluate_partition(
+                direction, m, z, cut, state=r.specified_state
+            )
+
+        losses = list(map(evaluate, cuts))
+        witness = next(i for i, x in enumerate(losses) if not x)
+        assert any(0 < x.phi < 1e-17 for x in losses[:witness])
+        assert r.partition == cuts[witness]
+        assert r.signed_phi < 0
+        entries = []
+        for j in range(2):
+            cells = partition_stride_entries(
+                system,
+                direction,
+                m,
+                z,
+                cuts[j::2],
+                list(range(j, len(cuts), 2)),
+                "JOINT_PARTITION_ALL",
+                (j, 2),
+            )
+            entries.extend((cell.result, cell.summary) for cell in cells)
+        merged = merge_stride_rias(entries, system=system)
+        assert merged.partition == r.partition
+        assert merged.signed_phi == r.signed_phi
+
+
+def test_exact_weighted_log_comparison_and_sub_ulp_gap():
+    def score(p, base, scale=1):
+        return Loss(Fraction(p), Fraction(scale), base)
+
+    assert score(4, 16).compare(score(2, 4)) == 0
+    assert score(2, 4).compare(score(3, 9)) == 0
+    assert score(5, 10).compare(score(25, 100)) == 0
+    assert score(3, 3).compare(score(4, 2, Fraction(1, 2))) == 0
+    smaller = score(3, 9)
+    larger = score(3 + Fraction(1, 1 << 180), 9)
+    assert smaller.value() == larger.value()
+    assert larger.compare(smaller) == 1
+    assert larger.difference(smaller) == pytest.approx(
+        2.0**-180 / (3 * np.log(9)), abs=0, rel=1e-15
+    )
+    assert score(Fraction(1, 2), 3).key("NORMALIZED_PHI").compare(score(1, 2)) == 0
+
+
+def test_underflow_cannot_turn_a_proven_positive_loss_into_a_zero():
+    # Half the least subnormal rounds to zero before taking a logarithm.
+    # The corresponding bit loss is larger by a factor of 1 / ln(2).
+    for sign in (1, -1):
+        loss = Loss(1 + Fraction(sign, 1 << 1075), Fraction(1))
+        assert loss.raw_value() == sign * 2.0**-1074
+        smaller = Loss(loss.ratio, Fraction(1, 2))
+        with pytest.raises(FloatingPointError, match="rounded to zero"):
+            smaller.raw_value()

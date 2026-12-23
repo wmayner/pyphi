@@ -1,20 +1,12 @@
 # pyright: strict
 # numerics.py
-"""Tolerant scalar comparison of φ, Φ, and α values.
+"""Scalar comparisons of φ, Φ, and α values.
 
-Floating-point results that are mathematically equal can differ by
-roughly 1e-15 when computed through different code paths: distinct
-algebraic routes to the same value produce different bit patterns, and
-summation order is not associative. Integrated-information theory
-treats ties between candidates (partitions, purviews, states, systems)
-as meaningful, so detecting them requires comparison up to a tolerance
-rather than exact equality.
-
-These predicates are the only tolerant scalar comparisons in the
-library. Values themselves are plain :class:`float`\\ s with exact
-comparison semantics; tolerance applies where a comparison decides an
-outcome. Selection among competing φ-objects goes through
-:mod:`pyphi.resolve_ties`, which clusters candidates with :func:`eq`.
+Use tolerant comparisons for quantities such as competing positive
+purview scores and sensitivity flags. In an exact IIT 4.0 partition
+search, close losses are compared using the underlying likelihoods
+in :mod:`pyphi.formalism.iit4._partition_scores`. Eligibility then
+requires strict positivity.
 
 The tolerance is ``10**-precision``. Comparisons use
 ``config.numerics.precision`` at call time (default 13) unless a result
@@ -70,6 +62,11 @@ def is_positive(x: float, *, precision: int | None = None) -> bool:
     """Return whether ``x`` is positive at the given or configured precision."""
     # Need ``bool`` to cast from numpy to native Boolean
     return not eq(x, 0, precision=precision) and bool(x > 0)
+
+
+def strictly_positive(x: float) -> bool:
+    """Return whether a refined IIT 4.0 loss is strictly positive."""
+    return bool(x > 0)
 
 
 def is_nonpositive(x: float) -> bool:

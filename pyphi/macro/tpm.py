@@ -1253,6 +1253,17 @@ def _macro_tpms(substrate, units, micro_history):
             small_cause = None
         factors_cause.append(cause)
 
+        # A one-bit asymmetry in a contraction can break an exact tie
+        # between cuts of different sizes. Round bounded aggregate tables
+        # from their integer contractions, including ordinary probabilities.
+        if (
+            full_replay
+            and len(unit.micro_constituents) > 1
+            and (packed or (not one_step and _dyadic.fits((), sequence_dist.size)))
+        ):
+            small_effect = np.ones_like(effect, dtype=bool)
+            if cause_weights is not None:
+                small_cause = np.ones_like(cause, dtype=bool)
         if small_effect is None and small_cause is None:
             continue
         if not one_step:

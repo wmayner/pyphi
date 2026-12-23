@@ -17,6 +17,7 @@ tabulated one.
 from __future__ import annotations
 
 import itertools
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -1047,12 +1048,11 @@ def test_three_target_cutoff_uses_a_legal_trial(direction, monkeypatch):
             _mechanism_mip._searched(values, direction, *shape, False, phi_cutoff=14)
 
 
-def test_purview_cutoff_respects_an_earlier_reducible_partition():
+def test_purview_cutoff_continues_past_a_small_positive_partition():
     # At precision 6, each total cut has K = 42 and φ close to 62.7e-6.
     # The next cut isolates unit 0, with K = 2 and φ = 0.995e-6.
-    # Its normalized φ ties the first cut, whose larger raw φ wins.
-    # Cutting only the weak inputs would give a much smaller ratio,
-    # but the ordinary sweep never gets past the second cut.
+    # Both losses are positive. The ordinary sweep must continue to
+    # the strictly smaller ratio obtained by cutting just the weak inputs.
     sizes = (2, 4, 4, 4, 4, 8, 8, 8, 8)
     factors = []
     parents = []
@@ -1096,7 +1096,7 @@ def test_purview_cutoff_respects_an_earlier_reducible_partition():
     assert actual.purview == reference.purview == purviews[0]
     assert actual.phi == reference.phi
     assert actual.purview_margin == reference.purview_margin == 0.0
-    assert actual.phi == pytest.approx(62.6e-6, abs=1e-14, rel=0)
+    assert actual.phi == pytest.approx(12e-9, abs=1e-14, rel=0)
 
 
 @pytest.mark.parametrize("targets", [2, 3, 4])
@@ -1159,14 +1159,14 @@ def test_separable_search_keeps_the_winning_cause(
     assert spy.calls == 1 and spy.declined == 0
     assert result.partition.num_connections_cut() == 2
     assert any(p.mechanism == (detached,) and not p.purview for p in result.partition)
-    if stop:
-        assert 0 <= result.phi <= 10.0**-precision
-        assert result.partition_margin is None
-    else:
-        # Intact and cut products differ by 1 ULP at mantissa ≈ 1.5, so
-        # log2(p / q) = (2/3) * 2**-52 / ln(2) ≈ 2.136e-16.
-        assert 2e-16 < result.phi < 3e-16
-        assert 6e-16 < result.partition_margin < 7e-16
+    # Uniformly noising two inputs replaces a with (a + 3b) / 4.
+    # Form the relative difference before rounding either product.
+    a, b = (Fraction(float(x)) for x in cells[detached])
+    expected = (
+        result.selectivity * np.log1p(float(3 * (a - b) / (a + 3 * b))) / np.log(2)
+    )
+    assert result.phi == pytest.approx(expected, abs=0, rel=1e-14)
+    assert result.partition_margin > 0
 
 
 def test_single_cause_receiver_can_only_take_the_complete_cut():

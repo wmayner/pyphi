@@ -315,7 +315,7 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
         return (relatum.phi / len(relatum.purview_union) for relatum in self)
 
     def __bool__(self):
-        return numerics.is_positive(self.phi)
+        return numerics.strictly_positive(self.phi)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Relation):

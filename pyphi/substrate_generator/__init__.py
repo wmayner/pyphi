@@ -204,22 +204,32 @@ def _parent_state_grid(d: int) -> NDArray[np.int8]:
     return ((np.arange(1 << d, dtype=np.int64)[:, None] >> shifts) & 1).astype(np.int8)
 
 
-def _vec_ising(
+def _ising_logits(
     w_col: NDArray[np.float64],
     w_p: NDArray[np.float64],
     grid: NDArray[np.int8],
     params: Mapping[str, Any],
 ) -> NDArray[np.float64]:
-    temperature = params.get("temperature", 1.0)
-    if temperature == 0:
-        raise ValueError("temperature must be nonzero")
-    if params.get("constant_log_odds", False):
-        total_w = float(w_col.sum())
-        if total_w != 0:
-            temperature = temperature * total_w
+    temperature = ising._temperature(
+        w_col, params.get("temperature", 1.0), params.get("constant_log_odds", False)
+    )
     field = params.get("field", 0.0)
-    energy = (2.0 * grid - 1.0) @ w_p
-    return np.asarray(expit((energy - field) / temperature), dtype=np.float64)
+    # All energies share one dyadic scale. Sum exactly so that permuting
+    # equal inputs cannot change a later minimum partition.
+    from pyphi.core.tpm import _dyadic
+
+    if not len(w_p):
+        return np.full(len(grid), -field / temperature)
+    coefficients, scale = _dyadic.integers(w_p)
+    if sum(map(abs, coefficients)) < 1 << 63:
+        coefficients = coefficients.astype(np.int64)
+    energy = (2 * grid - 1) @ coefficients
+    scaled = (
+        np.ldexp(energy.astype(float), 1 - scale.bit_length())
+        if energy.dtype != object
+        else np.asarray(energy / scale, dtype=float)
+    )
+    return (scaled - field) / temperature
 
 
 def _vec_logical(
@@ -428,7 +438,7 @@ def _vectorized_unit_probs(
 
     result: NDArray[np.float64] | None = None
     if base is ising.probability:
-        result = _vec_ising(w_col, w_p, grid, params)
+        result = ising._probabilities(_ising_logits(w_col, w_p, grid, params))[1]
     elif base in _LOGICAL_UNIT_FUNCS:
         result = _vec_logical(base, w_col, w_p, grid)
     elif base is unit_functions.naka_rushton:
@@ -489,8 +499,20 @@ def _build_factored_tpm(
     parents_list: list[tuple[int, ...]] = []
     for element, unit_func in enumerate(resolved_funcs):
         parents = tuple(int(i) for i in np.nonzero(cm[:, element])[0])
-        p_on = _unit_parent_table(unit_func, element, weights, parents, n, kwargs)
-        tables.append(np.stack((1.0 - p_on, p_on), axis=-1))
+        base, bound = _unwrap_partial(unit_func)
+        if base is ising.probability:
+            w = np.asarray(weights[:, element], dtype=float)
+            logits = _ising_logits(
+                w,
+                w[list(parents)],
+                _parent_state_grid(len(parents)),
+                {**bound, **kwargs},
+            )
+            p_off, p_on = ising._probabilities(logits.reshape((2,) * len(parents)))
+        else:
+            p_on = _unit_parent_table(unit_func, element, weights, parents, n, kwargs)
+            p_off = 1.0 - p_on
+        tables.append(np.stack((p_off, p_on), axis=-1))
         parents_list.append(parents)
     return FactoredTPM.from_factors(tables, parents_list)
 
@@ -602,7 +624,10 @@ def build_substrate(
     cm = (weights != 0).astype(int)
     is_sparse = any(int(cm[:, j].sum()) < N for j in range(N))
     all_local = all(_is_local_builtin(f, j, cm) for j, f in enumerate(resolved_funcs))
-    if is_sparse and all_local:
+    if all_local and (
+        is_sparse
+        or any(_unwrap_partial(f)[0] is ising.probability for f in resolved_funcs)
+    ):
         factored = _build_factored_tpm(resolved_funcs, weights, cm, kwargs)
         return Substrate.from_factored(factored, cm=cm, unit_labels=unit_labels)
     tpm = build_tpm(resolved_funcs, weights, **kwargs)

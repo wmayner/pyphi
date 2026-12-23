@@ -372,7 +372,7 @@ def _merge_cell(
     for (mechanism, direction, purview), entries in stride_entries.items():
         if f"stride:{mechanism}:{direction}:{purview}" in missing_groups:
             continue
-        merged = merge_stride_rias(entries)
+        merged = merge_stride_rias(entries, system=system)
         purview_rias.setdefault((mechanism, direction), {})[purview] = merged
 
     # Per-purview RIAs -> MICE -> distinctions for split mechanisms.

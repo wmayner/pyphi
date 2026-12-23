@@ -561,7 +561,7 @@ def _certified_ceiling(system, *, floor_phi: float | None = None):
         pert == 0.0
         or (
             floor_phi is not None
-            and _numerics.is_positive(floor_phi)
+            and _numerics.strictly_positive(floor_phi)
             and _strictly_below(pert, floor_phi)
         )
     ):
@@ -614,7 +614,7 @@ def _compute_ceilings(systems, ceilings, parallel_kwargs=None, *, floors=None) -
             pert == 0.0
             or (
                 floor_phi is not None
-                and _numerics.is_positive(floor_phi)
+                and _numerics.strictly_positive(floor_phi)
                 and _strictly_below(pert, floor_phi)
             )
         ):
@@ -843,7 +843,7 @@ def _f(
             mode == "certified"
             and system not in memo
             and phi_V is not None
-            and _numerics.is_positive(phi_V)
+            and _numerics.strictly_positive(phi_V)
         ):
             if system not in ceilings:
                 ceilings[system] = _certified_ceiling(system, floor_phi=phi_V)
@@ -1034,7 +1034,7 @@ def _warm_certified_class(
     for system, phi_V in zip(combo_systems, combo_gate_phi, strict=True):
         if system in ceilings:
             continue
-        if phi_V is None or not _numerics.is_positive(phi_V):
+        if phi_V is None or not _numerics.strictly_positive(phi_V):
             min_gate_phi[system] = None
         elif system not in min_gate_phi or (
             min_gate_phi[system] is not None and phi_V < min_gate_phi[system]
@@ -1048,7 +1048,7 @@ def _warm_certified_class(
             continue
         if (
             phi_V is not None
-            and _numerics.is_positive(phi_V)
+            and _numerics.strictly_positive(phi_V)
             and _strictly_below(ceilings[system][0], phi_V)
         ):
             continue
@@ -1254,7 +1254,7 @@ def _f_for_unit(
             parallel_kwargs,
             floors=dict.fromkeys(to_ceiling, phi_V) if phi_V is not None else None,
         )
-        if phi_V is not None and _numerics.is_positive(phi_V):
+        if phi_V is not None and _numerics.strictly_positive(phi_V):
             survivors = [
                 s for s in to_ceiling if not _strictly_below(ceilings[s][0], phi_V)
             ]
@@ -1999,7 +1999,7 @@ def complexes(
                     p
                     for p in sweep_gated
                     if p.footprint & accepted_candidate.footprint
-                    and _numerics.is_positive(p.ceiling)
+                    and _numerics.strictly_positive(p.ceiling)
                 ),
                 key=lambda p: -p.ceiling,
             )
@@ -2050,7 +2050,7 @@ def complexes(
                 )
                 for p in sweep_gated
                 if accepted_candidate.footprint & p.footprint
-                and _numerics.is_positive(p.ceiling)
+                and _numerics.strictly_positive(p.ceiling)
             )
             records_map[key] = records_map[key] + extra
     winners = tuple(

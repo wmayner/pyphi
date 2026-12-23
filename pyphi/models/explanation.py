@@ -127,6 +127,12 @@ _NORMALIZED_STRATEGIES = frozenset({"NORMALIZED_PHI", "NEGATIVE_NORMALIZED_PHI"}
 _PHI_VALUED_STRATEGIES = _NORMALIZED_STRATEGIES | {"PHI", "NEGATIVE_PHI"}
 
 
+def sia_runner_up_strategy(strategy: Any) -> str:
+    """Return the first rankable partition score, defaulting to raw φ."""
+    components = (strategy,) if isinstance(strategy, str) else tuple(strategy)
+    return next((name for name in components if name in _PHI_VALUED_STRATEGIES), "PHI")
+
+
 def sia_runner_up_key(strategy: Any) -> tuple[Any, bool]:
     """The ranking key matching an SIA tie-resolution strategy.
 
@@ -138,14 +144,8 @@ def sia_runner_up_key(strategy: Any) -> tuple[Any, bool]:
     """
     from pyphi.resolve_ties import phi_object_tie_resolution_strategies
 
-    components = (strategy,) if isinstance(strategy, str) else tuple(strategy)
-    for component in components:
-        if component in _PHI_VALUED_STRATEGIES:
-            return (
-                phi_object_tie_resolution_strategies[component],
-                component in _NORMALIZED_STRATEGIES,
-            )
-    return (lambda m: m.phi), False
+    name = sia_runner_up_strategy(strategy)
+    return phi_object_tie_resolution_strategies[name], name in _NORMALIZED_STRATEGIES
 
 
 def _runner_up_index(
