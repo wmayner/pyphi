@@ -182,3 +182,10 @@ def test_np_hash_equal_for_equal_arrays_regardless_of_memory_order():
     assert not view.flags.c_contiguous
     assert utils.np_hash(view) == utils.np_hash(np.ascontiguousarray(view))
     assert utils.np_hash(None) == hash(None)
+
+
+def test_np_hash_preserves_scalar_shape_and_structured_fields():
+    assert utils.np_hash(np.zeros(())) != utils.np_hash(np.zeros(1))
+    assert utils.np_hash(np.zeros(1, dtype=[("i", "i8")])) != utils.np_hash(
+        np.zeros(1, dtype=[("j", "i8")])
+    )

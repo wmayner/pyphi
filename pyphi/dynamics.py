@@ -212,8 +212,8 @@ def _as_array_tpm(tpm: Any) -> np.ndarray:
     if arr.ndim == 2:
         from . import convert
 
-        n_units = arr.shape[1]
-        if n_units == 0 or arr.shape[0] != 2**n_units:
+        rows, n_units = arr.shape
+        if n_units == 0 or rows.bit_count() != 1 or rows.bit_length() != n_units + 1:
             raise ValueError(
                 "a 2-D state-by-unit TPM must have shape (2**n_units, n_units); "
                 f"got shape {arr.shape}"
@@ -319,7 +319,8 @@ def mean_dynamics(
     tpm : Substrate, FactoredTPM, or numpy.ndarray
         A :class:`~pyphi.substrate.Substrate`, a
         :class:`~pyphi.core.tpm.factored.FactoredTPM`, a state-by-unit
-        multidimensional binary TPM, or an explicit-alphabet TPM of shape
+        binary TPM of shape ``(2**n, n)`` or ``(2, ..., 2, n)``, or an
+        explicit-alphabet TPM of shape
         ``(*alphabet_sizes, n_units, max_alphabet)``. The state-by-state
         DataFrame form that :func:`simulate` accepts is not supported here.
     repetitions : int, optional
@@ -412,7 +413,7 @@ def mean_dynamics(
         tpm_model = factored
     else:
         clamp_dict = dict(clamp)
-        tpm_model = np.asarray(tpm, dtype=float)
+        tpm_model = _as_array_tpm(tpm)
 
     alphabets = (
         factored.alphabet_sizes if factored is not None else _alphabet_sizes(tpm_model)
@@ -493,8 +494,8 @@ def simulate(
     ----------
     tpm : Substrate, FactoredTPM, pandas.DataFrame or numpy.ndarray
         A substrate, its factored TPM, a state-by-state DataFrame (rows
-        indexed by state tuples), a state-by-unit multidimensional binary
-        TPM, or an explicit-alphabet TPM of shape
+        indexed by state tuples), a binary state-by-unit TPM of shape
+        ``(2**n, n)`` or ``(2, ..., 2, n)``, or an explicit-alphabet TPM of shape
         ``(*alphabet_sizes, n_units, max_alphabet)`` (as
         produced by :meth:`~pyphi.substrate.Substrate.joint_tpm`).
     initial_state : Iterable[int], optional
@@ -824,7 +825,8 @@ def settle(tpm, initial_state, *, clamp=None, max_steps=None):
     tpm : Substrate, FactoredTPM, or np.ndarray
         A :class:`~pyphi.substrate.Substrate`, a
         :class:`~pyphi.core.tpm.factored.FactoredTPM`, a state-by-unit
-        multidimensional TPM (binary), or an explicit-alphabet TPM of shape
+        binary TPM of shape ``(2**n, n)`` or ``(2, ..., 2, n)``, or an
+        explicit-alphabet TPM of shape
         ``(*alphabet_sizes, n_units, max_alphabet)``.
     initial_state : tuple[int, ...]
         The starting state (accepts state labels when ``tpm`` is a ``Substrate``).

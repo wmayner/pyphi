@@ -546,7 +546,7 @@ def test_trajectory_from_integer_labels_round_trips_through_analysis():
         assert list(pyphi.sweep(sub, states=path).df.state) == expected
 
 
-def _wave96_tpm_2d():
+def _noisy_three_unit_tpm_2d():
     eps = 0.05
     tpm = np.zeros((8, 3))
     for i in range(8):
@@ -558,7 +558,7 @@ def _wave96_tpm_2d():
 
 def test_dynamics_accept_2d_state_by_unit_tpm():
     """A 2-D state-by-unit TPM must behave exactly like its multidimensional form."""
-    tpm_2d = _wave96_tpm_2d()
+    tpm_2d = _noisy_three_unit_tpm_2d()
     tpm_md = convert.to_multidimensional(tpm_2d)
     for state in itertools.product((0, 1), repeat=3):
         assert simulate(tpm_2d, initial_state=state, timesteps=20, seed=3) == simulate(
