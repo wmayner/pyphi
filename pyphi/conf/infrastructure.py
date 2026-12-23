@@ -252,9 +252,11 @@ class InfrastructureConfig:
     evict least recently used entries to admit new ones; ``0`` keeps them
     empty. The denominator is the
     process's cgroup allowance where it has one (a scheduler-managed job, a
-    container) and total physical memory otherwise."""
+    container) and total physical memory otherwise. Local worker processes
+    split the amount left after accounting for the parent's resident memory.
+    This governs cache admission. Other allocations may exceed the budget."""
     memory_ceiling_bytes: int | None = None
-    """An absolute ceiling on the process's resident memory, above which the
+    """Per-process resident-memory threshold above which the
     in-memory caches hold their occupancy steady by evicting least recently
     used entries (default ``None``). Replaces ``memory_ceiling_percentage``
     when set, for an allowance no cgroup reports; ``0`` keeps them empty.
@@ -264,8 +266,8 @@ class InfrastructureConfig:
     the ceiling less the interpreter, the substrate, and working space."""
     cache_repertoires: bool = True
     """Cache the repertoires computed within a system (default ``True``).
-    ``False`` recomputes them on every use, which is slower but bounds
-    memory."""
+    ``False`` recomputes them on every use, reducing memory retained
+    across calculations at the cost of additional work."""
     cache_potential_purviews: bool = True
     """Cache each mechanism's connectivity-pruned candidate purviews on the
     substrate (default ``True``)."""

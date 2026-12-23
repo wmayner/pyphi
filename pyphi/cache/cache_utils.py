@@ -11,6 +11,7 @@ import weakref
 from collections import namedtuple
 from collections.abc import Callable
 from collections.abc import Mapping
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -117,11 +118,30 @@ def memory_full():
     return _governor.resident_bytes() >= _ceiling_bytes()
 
 
-def _ceiling_bytes() -> int:
-    settings = config.infrastructure
+# Set only during a task in a local process pool. Keep the runtime
+# allowance separate from the configuration recorded on scientific results.
+_worker_share: ContextVar[int | None] = ContextVar("pyphi_worker_share", default=None)
+
+
+def _local_worker_share(num_workers: int, settings: Any) -> int | None:
+    """Divide a percentage budget after accounting for the parent's RSS.
+
+    The parent and all local workers draw on the same machine or cgroup.
+    Explicit byte limits already apply to individual processes.
+    """
+    if settings.memory_ceiling_bytes is not None:
+        return None
+    return max(0, _ceiling_bytes(settings) - _governor.resident_bytes()) // num_workers
+
+
+def _ceiling_bytes(settings: Any = None) -> int:
+    if settings is None:
+        settings = config.infrastructure
     if settings.memory_ceiling_bytes is not None:
         return settings.memory_ceiling_bytes
-    return memory_limit_bytes() * settings.memory_ceiling_percentage // 100
+    ceiling = memory_limit_bytes() * settings.memory_ceiling_percentage // 100
+    share = _worker_share.get()
+    return ceiling if share is None else min(share, ceiling)
 
 
 _lock = threading.RLock()

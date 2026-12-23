@@ -131,3 +131,47 @@ def test_concurrent_thread_dispatch_copies_each_callers_execution_context():
         futures = [callers.submit(run, *case) for case in cases]
         for (formalism, precision), future in zip(cases, futures, strict=True):
             assert future.result() == [(formalism, precision, formalism)]
+
+
+def _worker_budget(_):
+    from pyphi.cache import cache_utils
+
+    return (
+        cache_utils._ceiling_bytes(),
+        config.infrastructure.memory_ceiling_bytes,
+        os.getpid(),
+    )
+
+
+def test_local_processes_share_percentage_budget_only(monkeypatch):
+    from pyphi.cache import cache_utils
+    from pyphi.parallel.backends import local_process
+
+    monkeypatch.setattr(local_process, "get_num_processes", lambda: 2)
+    monkeypatch.setattr(cache_utils, "memory_limit_bytes", lambda: 1600)
+    monkeypatch.setattr(cache_utils._governor, "resident_bytes", lambda: 200)
+
+    def dispatch(backend):
+        return map_reduce(
+            _worker_budget,
+            list(range(4)),
+            backend=backend,
+            parallel=True,
+            chunksize=1,
+            sequential_threshold=1,
+            progress=False,
+        )
+
+    with config.override(
+        parallel=True, parallel_workers=2, memory_ceiling_percentage=50
+    ):
+        assert cache_utils._ceiling_bytes() == 800
+        assert all(row == (800, None, os.getpid()) for row in dispatch("thread"))
+        for limit, setting, pid in dispatch("process"):
+            assert (limit, setting) == (300, None)
+            assert pid != os.getpid()
+        with config.override(memory_ceiling_bytes=1234):
+            assert all(row[:2] == (1234, 1234) for row in dispatch("process"))
+        monkeypatch.setattr(cache_utils._governor, "resident_bytes", lambda: 900)
+        assert all(row[:2] == (0, None) for row in dispatch("process"))
+        assert cache_utils._ceiling_bytes() == 800

@@ -105,6 +105,17 @@ extra = pyphi.estimate_analysis(substrate, compute="distinctions", congruent=Fal
 ordinary.conditional_composition, extra.distinction_units, extra.capped
 ```
 
+A larger system can finish sooner when it has a unique specified state.
+For example, in an all-OFF noisy ring where each unit copies the XOR of
+itself and its two neighbors with probability 0.9, four cause states survive
+Integration at 12 units. The upper-bound partition search still needs
+Composition. The 11- and 13-unit rings avoid this sweep.
+
+When setting `mip_search="UPPER_BOUND"` with `config.override`, leave
+`formalism` unset in both `estimate_analysis` and `analyze`. An explicit
+version reapplies its complete preset, including `mip_search="EXACT"`.
+See {doc}`cache` for memory settings when using several worker processes.
+
 A full unscoped structure can reuse the unrestricted sweep. A scoped
 structure still needs its own sweep. Under IIT 3.0 the per-cut concept
 work belongs to the ordinary estimate even if only the SIA is requested.

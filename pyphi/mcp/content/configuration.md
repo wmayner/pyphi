@@ -156,6 +156,8 @@ The file is consulted only from the working directory, only at import time.
 | `parallel` | infrastructure | Master switch for parallelism; flipping `parallel=True` enables the five recommended parallel levels automatically. See `get_iit_reference("parallelization")`. |
 | `progress_bars` | infrastructure | Show progress bars during long computations. |
 | `cache_repertoires` | infrastructure | Memoize repertoire computations (on by default). |
+| `memory_ceiling_percentage` | infrastructure | Cache admission threshold. Local process workers share the remaining percentage budget after parent RSS. |
+| `memory_ceiling_bytes` | infrastructure | Per-process cache admission threshold in bytes. Overrides the percentage. Working arrays can exceed the threshold. |
 | `disk_cache_results` | infrastructure | Persist whole results to disk (off by default). |
 | `version` | formalism.iit | The version of IIT; set it through a preset (see above). |
 | `mip_search` | formalism.iit | `"EXACT"` (default) or `"UPPER_BOUND"` (IIT 4.0 only). The latter searches a subset of partitions and leaves `partition_margin=None`. For the same specified state, `sia.partition_score` bounds the minimum score before the cap from above. This guarantee does not extend to φₛ or its capped normalization. See `get_iit_reference("performance")`. |

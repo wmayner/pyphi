@@ -19,10 +19,12 @@ from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
 from concurrent.futures import as_completed
+from functools import partial
 from typing import Any
 
 from joblib.externals.loky import get_reusable_executor
 
+from pyphi.cache import cache_utils
 from pyphi.conf import config
 from pyphi.conf import fallback
 from pyphi.parallel import _in_worker
@@ -41,6 +43,15 @@ from ._common import run_sequential
 from .progress import LocalProgressBar
 
 log = logging.getLogger(__name__)
+
+
+def _process_with_budget(share: int | None, *args: Any) -> Any:
+    """Scope the cache allowance to this dispatch, even on a reused worker."""
+    token = cache_utils._worker_share.set(share)
+    try:
+        return _process_chunk(*args)
+    finally:
+        cache_utils._worker_share.reset(token)
 
 
 class LocalMapReduce:
@@ -201,7 +212,8 @@ class LocalMapReduce:
             return self.result
 
         snapshot = self.snapshot if self.snapshot is not None else config.snapshot()
-        process_chunk = _make_worker_fn(_process_chunk, snapshot)
+        share = cache_utils._local_worker_share(num_workers, snapshot.infrastructure)
+        process_chunk = _make_worker_fn(partial(_process_with_budget, share), snapshot)
 
         # Use loky's reusable executor for cloudpickle support
         executor = get_reusable_executor(max_workers=num_workers, env=BLAS_ENV)
