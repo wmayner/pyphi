@@ -35,7 +35,7 @@ two quantities are different and must not be reported as one another.
 PyPhi computes IIT as stated by Albantakis et al. (2023) and Mayner, Marshall &
 Tononi (2026). To reproduce results published under earlier versions of IIT,
 see `Reproduce results from earlier versions of IIT
-<https://pyphi.readthedocs.io/en/latest/howto/earlier-versions.html>`_.
+<https://pyphi.readthedocs.io/en/stable/howto/earlier-versions.html>`_.
 
 :meth:`Substrate.complexes <pyphi.substrate.Substrate.complexes>` finds the
 complexes of a substrate in a state. :func:`~pyphi.sweep` runs one
@@ -63,7 +63,7 @@ the defaults apply. At runtime, assign an option (``pyphi.config.precision =
 <https://raw.githubusercontent.com/wmayner/pyphi/main/pyphi_config.yml>`_
 shows the override file structure; :mod:`pyphi.conf` and the
 `Configuration options reference
-<https://pyphi.readthedocs.io/en/latest/reference/configuration.html>`_
+<https://pyphi.readthedocs.io/en/stable/reference/configuration.html>`_
 document every option and its default.
 
 Citation and support

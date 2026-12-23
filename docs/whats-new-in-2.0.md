@@ -223,11 +223,21 @@ and `exact_matching` (Mayner, Juel & Tononi 2024).
 
 ### Correctness, rigor & reliability
 
-- **Deterministic tie-breaking** uses the same rules across serial, threaded,
-  process, and cluster backends. Even in a full search, reordering units can
-  change `signed_phi` when cuts of different weights have the same negative
-  `signed_normalized_phi`. If the scores tie only within tolerance, both
-  signed values can change. See [Tie-breaking](howto/tie-breaking.md).
+- **Minimum partitions.** For a fixed state in either IIT 4.0 preset, a
+  single cut with zero clamped loss establishes reducibility. A positive
+  minimum counts however small it is. The exact search refines close
+  comparisons from the underlying probabilities. A full sweep can select
+  a different zero cut and report a different signed value.
+- **Ambiguous structures.** More than one set of cause and effect purviews
+  can maximize Φ. Inspect `ces.reading_status` and
+  `ces.distinctions.composition` before interpreting individual relations.
+  An indeterminate result displays one representative and preserves the
+  evidence of different readings. An uncertified search raises
+  `UnresolvedCompositionError` by default. See [Tie-breaking](howto/tie-breaking.md).
+- **Large mechanism searches.** Symbolic families let you count and
+  index tied cuts without building them all. PyPhi emits
+  `MechanismFallbackWarning` before a binary mask search falls back
+  to exhaustive enumeration.
 - **Fail-fast configuration & formalism integrity:** incompatible measure,
   scheme, and formalism combinations are rejected at configuration time, and
   mixed-alphabet $k$-ary normalization weights severed edges by

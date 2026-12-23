@@ -3,10 +3,8 @@ message: "If you use PyPhi in your research, please cite the article in preferre
 title: PyPhi
 abstract: "A Python platform for research in Integrated Information Theory (IIT): computing integrated information (Φ), cause–effect structures, and related quantities and objects."
 type: software
-# The latest tagged version. Set both fields to the release on release day
-# (RELEASING.md, step 7).
-version: 2.0.0rc4
-date-released: "2026-10-13"
+version: 2.0.0
+date-released: "2026-12-23"
 repository-code: "https://github.com/wmayner/pyphi"
 url: "https://pyphi.readthedocs.io"
 license: GPL-3.0-or-later

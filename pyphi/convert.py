@@ -311,7 +311,7 @@ def _binary_marginals(tpm, *, tolerance=None):
                 "the product of the marginals changes the support or relative "
                 "probability of a next state. Keep the joint transition law "
                 "or model the common cause explicitly. See "
-                "https://pyphi.readthedocs.io/en/latest/theory/conditional-independence.html"
+                "https://pyphi.readthedocs.io/en/stable/theory/conditional-independence.html"
             )
     return factors.reshape((2,) * n + (n, 2), order="F")
 

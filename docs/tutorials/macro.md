@@ -34,7 +34,7 @@ search rediscover the coarse-graining example from the paper.
 :tags: [remove-cell, skip-execution]
 
 # Colab: install PyPhi first. Skip this cell in a local environment that has it.
-!python -m pip install -U git+https://github.com/wmayner/pyphi.git@main
+%pip install "pyphi>=2,<3"
 ```
 
 ```{code-cell} python

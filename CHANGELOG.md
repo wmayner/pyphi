@@ -5,7 +5,7 @@ Changelog
 
 2.0.0
 -----
-_2026-12-22_
+_2026-12-23_
 
 PyPhi 2.0 is a comprehensive rework of the library around IIT 4.0 (Albantakis et
 al. 2023; Mayner et al. 2026): new core value types, first-class formalism
@@ -14,12 +14,22 @@ multi-valued units, closed-form relations, distributed computation, and
 rebuilt configuration, serialization, and display. Changes are described
 relative to PyPhi 1.2.0.
 
-For a narrative tour see [What's new in 2.0](docs/whats-new-in-2.0.md); for
-porting existing code, see the migration guide (the `migration` reference topic
-and `migrate_code` prompt on the MCP server). If you used a 2.0 release
-candidate (rc1 to rc4), read the guide's section "Upgrading from a 2.0 release
-candidate", which lists the names that changed since rc4 and the calls that now
-return different numbers without an error.
+**Python 3.13 or later is required.** Start with [What's new in 2.0](docs/whats-new-in-2.0.md)
+and the [migration guide](docs/migration/migration-2.0.md). The MCP server
+also provides the `migration` topic and the `migrate_code` prompt.
+
+### Upgrading from rc1–rc4
+
+Revisit analyses with weak connections, mixed alphabets, rare transitions
+or ambiguous cause and effect readings. A small positive minimum can now
+qualify a complex. An indeterminate structure can have several readings
+with the same Φ and different relation faces. See [Auditing earlier
+analyses](docs/migration/migration-2.0.md#auditing-earlier-analyses) for
+the changes that can affect scientific results.
+
+Upgrade readers before sharing new files. PyPhi 2.0.0 writes format 5
+and reads formats 1 through 5. Older files cannot supply evidence they
+did not record.
 
 ### Highlights
 
@@ -140,6 +150,20 @@ return different numbers without an error.
   and Gómez et al. (2020) to their published values, with every deviation from a quoted value documented alongside it.
 
 ### API additions
+
+- Read `analysis.system_phi` for φₛ and `analysis.structure_phi` for Φ.
+  Exports include scope, bounds, search settings and reading status.
+  Posterior tables record sampling assumptions. Optimization verifies
+  the best sampled candidate by replaying its analysis.
+- Inspect `sia.state_tie` for system-state alternatives and
+  `ces.distinctions.composition` for joint mechanism choices. A displayed
+  representative can be one of several maximizing Φ-structures.
+- Large families of tied IIT 4.0 mechanism partitions can be lazy sequences.
+  Use `partition_ties.size` for the count of a symbolic family and index
+  or slice it in enumeration order. JSON and MessagePack retain the winner,
+  the chosen partition and the tied states when saving any member.
+- Byte-bounded caches report admissions and budget rejections through
+  `pyphi.cache.info()`.
 
 **Analysis entry points**
 
@@ -785,7 +809,7 @@ return different numbers without an error.
   normalized effect-partition hypotheses (at `n = 4`: `Φ <= 36,352` vs
   `54,410`), with outward integer rounding via a degree-24 rational upper bound
   on `1/e` (`IIT4.PyPhiAudit.Joint.choice_rationalS`, `choice_R`, `choice_Phi`).
-- Integrated `pyphi.matching` with the PyPhi 2.0 platform: added Format 3 serialization (`pyphi.save()`/`pyphi.load()` for JSON and MessagePack), `Displayable` cards, and `ToPandasMixin` across all 8 matching types (`TriggeringCoefficient`, `TriggeredTPM`, `Perception`, `Differentiation`, `MatchingResult`, `ExactMatchingResult`, `PerceptualSystem`, `MatchingAnalysis`). Added `Provenance` + `ConfigSnapshot` stamping on `MatchingResult` and `ExactMatchingResult`, `scope=`/`parallel=`/`progress=` support on `PerceptualSystem.perceptions()`, `PerceptualSystem.matching()`, `PerceptualSystem.exact_matching()`, and `MatchingAnalysis.matching()`, fixed `TriggeredTPM`/`Perception`/`Differentiation` equality and custom `state_space` label handling in `PerceptualSystem.perceptions()`, exported top-level `pyphi.matching.matching`, and added `.plot()` hooks (`plot_perception`, `plot_differentiation`, and `ExactMatchingResult` support in `plot_matching`).
+- Integrated `pyphi.matching` with the PyPhi 2.0 platform: added serialization (`pyphi.save()`/`pyphi.load()` for JSON and MessagePack), `Displayable` cards, and `ToPandasMixin` across all 8 matching types (`TriggeringCoefficient`, `TriggeredTPM`, `Perception`, `Differentiation`, `MatchingResult`, `ExactMatchingResult`, `PerceptualSystem`, `MatchingAnalysis`). Added `Provenance` + `ConfigSnapshot` stamping on `MatchingResult` and `ExactMatchingResult`, `scope=`/`parallel=`/`progress=` support on `PerceptualSystem.perceptions()`, `PerceptualSystem.matching()`, `PerceptualSystem.exact_matching()`, and `MatchingAnalysis.matching()`, fixed `TriggeredTPM`/`Perception`/`Differentiation` equality and custom `state_space` label handling in `PerceptualSystem.perceptions()`, exported top-level `pyphi.matching.matching`, and added `.plot()` hooks (`plot_perception`, `plot_differentiation`, and `ExactMatchingResult` support in `plot_matching`).
 - Decomposed `pyphi/mcp/server.py` into focused `# pyright: strict` internal modules (`_state`, `_guard`, `_summaries`, `_inspect`, `_plot`, `_campaign`) and enabled strict type checking across all `pyphi/mcp/` modules.
 - Added four new MCP tools: `explain`, `diff_results` (with `plot(kind="diff")`), `build_sparse_substrate`, and `generate_substrate`, plus a new `workflows` MCP reference topic covering PyPhi 2.0 modeling, matching, macro grains, and workflow drivers.
 - Fixed 64-bit integer overflow in `_tpm_rows` / `_substrate_summary` that caused an infinite loop on substrates with ≥ 63 units, fixed an `analyze` cache miss when `formalism` was passed explicitly as the active default, rejected boolean values in `state` consistently with `subset`, ensured Matplotlib figures are always closed on save/render errors, vectorized `_tpm_rows`, and aligned remaining MCP prose with `unit` terminology.
@@ -817,6 +841,17 @@ return different numbers without an error.
   - Fixed one-shot iterator consumption across workflow entry points, preserved built-in quantity columns on all-skipped `sweep` and `analyze_trajectory` tables, silenced inner worker progress bars in parallel `sweep(..., progress=False)`, and added eager state/TPM/argument validation across `phi_posterior`, `simulate`, `settle`, `most_probable_next_state`, and `mean_dynamics`.
 
 ### API changes
+
+- If joint selection among tied readings cannot certify its answer,
+  PyPhi raises `UnresolvedCompositionError`. Exploratory analyses can set
+  `allow_greedy_composition=True`. The result reports search effort and a
+  conservative bound on the gap when a finite ceiling is available.
+- A binary mask search emits `MechanismFallbackWarning` before falling back
+  to exhaustive enumeration. It reports the partition count for the specified
+  state. Treat it as an exception to stop before the sweep.
+- Reuse checks the system fingerprint and search domain. For restricted
+  or unverified inputs, pass `allow_unverified=True`. Known mismatches
+  still fail. Resolved distinctions retain precision and parent links.
 
 **Renames to match the IIT 4.0 paper**
 
@@ -1322,7 +1357,7 @@ return different numbers without an error.
 - Removed `ConfigSnapshot.as_kwargs()` and `FormalismConfig.as_kwargs()` (which dropped colliding fields like `version`); pass `config.override(snapshot)` directly or use `snapshot.as_overrides()`.
 - Added `TrajectoryAnalysis` JSON/msgpack/parquet serialization and display cards, plus `config.infrastructure.repr_max_table_rows` (default `50`) to cap large distinction/result tables in display cards.
 - Mixed-alphabet $k$-ary partition normalization now weights each severed directed edge $a \to b$ by $\log_2 k_a$ bits (the source/earlier-in-time unit's alphabet capacity, generalizing Marshall et al. 2023 Theorem 1). Binary and uniform-$k$ MIP selections are unchanged.
-- Added `SIGNED_NORMALIZED_PHI` after `NORMALIZED_PHI` in IIT 4.0's default `sia_tie_resolution` to distinguish cuts that clamp to zero. `pyphi.landscape` and `pyphi.optimize` (for signed or callable objectives) disable `shortcircuit_sia`. If cuts of different weights still tie, `signed_phi` can depend on unit order. A tie within tolerance can also change `signed_normalized_phi`.
+- Added `SIGNED_NORMALIZED_PHI` after `NORMALIZED_PHI` in IIT 4.0's default `sia_tie_resolution` to distinguish cuts that clamp to zero. `pyphi.landscape` and `pyphi.optimize` (for signed or callable objectives) disable `shortcircuit_sia`. If cuts of different weights still tie, `signed_phi` can depend on unit order.
 - Rejected `INTRINSIC_INFORMATION` as `mechanism_phi_measure` at configuration time (`ConfigurationError`); it remains valid as `system_phi_measure` and `specification_measure`.
 - Restored smallest-$|\Phi|$ MIP selection for legacy IIT 3.0 while keeping `sum_small_phi` signed, and aligned `SIA.__bool__` / `Complex.__bool__` to `numerics.is_positive(phi)`.
 - Canonicalized `potential_purviews` ordering to `(len(p), p)`, matching distinction identity to a transitive structural key without repertoires, and `MatchingResult.subsequence_max` to pool windows of equal length (replacing `subsequence` with `window_length` and `gap_by_length`).
@@ -1357,6 +1392,17 @@ return different numbers without an error.
   `parallel_relation_evaluation` 1024 → 8192.
 
 ### Optimizations
+
+- The joint search counts fixed readings once, shares work across density
+  thresholds and can branch on the number of readings that reach a threshold.
+  It certifies the larger relation sum on the shifted seven-unit majority ring
+  within the original search budget.
+- For large binary mechanism searches, integer likelihoods detect unchanged
+  products and remove common per-link losses from near-uniform masks.
+  Tied states can share a certified zero selection while retaining their
+  own evaluations and diagnostics.
+- Small purviews share pointwise intrinsic specification computations within
+  a mechanism and direction. Each retains its own states, ties and runner-up.
 
 - Removed a configuration-write overhead that serialized the entire config
   to disk on every `config.override` and config assignment. Hot paths that
@@ -1624,6 +1670,34 @@ return different numbers without an error.
 
 ### Fixes
 
+- Both IIT 4.0 presets refine close partition comparisons from the underlying
+  probabilities. For a fixed state, a positive minimum counts however small
+  it is. A single zero cut establishes reducibility. Disable
+  `shortcircuit_sia` for the full sweep and a margin when a rival exists.
+  If a refined nonzero loss or gap cannot be represented on output,
+  PyPhi raises `FloatingPointError`. Ising generation preserves symmetry
+  under input permutations. Small macro systems use more accurate averages.
+- Preserve rare binary letters and weak causal dependencies in inferred
+  connectivity and dynamic Bayesian network exports. Reject changes of
+  support during factorization and time iteration.
+- Matching validates stimuli, units and parent indices, preserves rare
+  responses and uses a relative probability test for triggering. Short
+  lags on large state spaces propagate response rows directly.
+- Workload checks cover unrestricted Composition when a state tie escalates
+  and per-cut work under IIT 3.0. Full structures can reuse the mechanism
+  sweep. Campaign weights account for competing specified states. MCP tools
+  share search allowances and check concrete relation size before expansion.
+- Local process workers divide the percentage-based cache allowance after
+  subtracting parent resident memory. Explicit byte thresholds remain per
+  process. Working arrays and results can still exceed these thresholds (#161).
+- Substrates and systems recompute process-local hashes on unpickling and
+  restore read-only connectivity. `np_hash` includes shape and dtype (#153).
+- Dynamics accepts two-dimensional binary state-by-unit arrays in
+  little-endian order (#154). Transitions and trajectory analyses now
+  support pickling and deep copying after computation (#155).
+- `relabel_sia` and `relabel_ces` accept index permutations. `relabel_ces`
+  also accepts resolved distinctions and preserves composition evidence (#156).
+
 - Fixed the IIT 4.0 (2026) intrinsic-information requirement (Eq. 23) being
   applied per partition inside the system-MIP search, which could change the
   selected MIP and make the reported 2026 system φ exceed the 2023 value.
@@ -1831,17 +1905,10 @@ return different numbers without an error.
   carry different cause-effect power — they support different relations and
   different structure Φ — but previously compared equal and collapsed in sets,
   so two Φ-structures with different Φ could compare equal.
-- Distinction tie resolution now follows the S1 postulate cascade over every
-  tied reading. Congruence with the system's specified state is a requirement
-  (a non-congruent reading is excluded); among the congruent readings of each
-  distinction, the combination that maximizes the structure integrated
-  information Φ is selected (computed jointly across distinctions via the
-  analytical Σφ_r, since a reading's relation support depends on the other
-  distinctions' readings), with residual Φ-ties closed deterministically.
-  Beyond 4096 tied combinations a greedy per-distinction pass approximates the
-  joint maximum with a warning. Previously the selection fell to enumeration
-  order, which understated Φ (basic: 1.0 → 1.125) and made Φ depend on node
-  labels; Φ is now invariant under relabeling.
+- PyPhi filters mechanism readings for congruence and maximizes Φ jointly
+  across distinctions. A residual Φ tie has a deterministic representative.
+  Inspect `ces.reading_status` for evidence that the maximizing structures
+  differ intrinsically.
 
   Two published 2023-paper figure reproductions change under the exact rule:
   Fig 6D's Φ becomes 12395 (published: 11452) and Fig 7B's relation count and Φ
@@ -2136,7 +2203,7 @@ return different numbers without an error.
   distinct combinations, a least-member upper bound and bounded branch-and-bound
   search can recover a larger structure Φ and record
   `ces.distinctions.resolution_method == "exact"`. If the search cannot certify
-  the deterministic choice, PyPhi still warns and uses greedy selection.
+  the deterministic choice, greedy selection requires explicit opt-in.
 - `pyphi.estimate_analysis` and the MCP `estimate_cost` tool now include the IIT 4.0 specified-state search for `compute="distinctions"`. Pass `congruent=False` to estimate unfiltered distinctions. The MCP workload check uses the same choice.
 - Dense cause and effect repertoires now raise `ValueError` above 2²⁴
   entries, including expanded and partitioned distributions. This prevents
@@ -2226,7 +2293,7 @@ return different numbers without an error.
   states in the call. Check the partition count before using `confirm_large=true`
   to allow the full fallback.
 - Keep mechanism partition ties, stopping points and margins consistent
-  with a direct sweep when scores are close to the configured tolerance.
+  with a direct sweep when scores are close to zero.
   This can change the selected partition and its φ, including for rare
   causes whose likelihoods differ by very small amounts.
 - Preserve the selected cause and partition margin in exact IIT 4.0
@@ -2289,7 +2356,7 @@ return different numbers without an error.
 - Macro cause weights retain relative probabilities when different background
   states have extremely unlikely transitions. A reachable state can otherwise
   appear impossible or a valid cause can disappear when units are reordered.
-- Merge congruent reading choices with exactly equal contributions to all relation sums before applying the greedy cutoff. This restores exact joint resolution in symmetric systems whose distinct choices fit the existing search budget.
+- Merge congruent reading choices with exactly equal contributions to all relation sums before counting combinations for the joint search. This restores exact joint resolution in symmetric systems whose distinct choices fit the existing search budget.
 - Record how tied readings were selected and preserve that information when saving a structure. Read `ces.big_phi_is_lower_bound` to check whether a scoped result certifies a lower bound for the same specified state. Structure cards flag greedy resolution.
 - Fixed `CauseEffectStructure.relabel()` on disconnected systems and subsystems whose repertoires retain background axes. Relabeling preserves the target labels on state specifications and the absent direction of a cause-only or effect-only analysis.
 - `sum_phi_by_distinction()` preserves repeated query positions for concrete
@@ -2308,7 +2375,7 @@ return different numbers without an error.
   distinctions once. Estimator provenance is protected from edits through copies.
   Sweep and campaign exports preserve missing results alongside scalar values.
   The reader warns when an older JSON file cannot distinguish NaN from `None`.
-  New files require a reader supporting format version 3. Versions 1 and 2
+  New files require a reader supporting format version 5. Versions 1 to 4
   remain readable. Missing provenance and normalized repertoire values without
   a recorded rule stay unknown. Recompute older results if you need alternatives
   the original writer omitted.
@@ -2316,11 +2383,9 @@ return different numbers without an error.
   as passing a tuple. Previously, state specification could exhaust the
   directions before partition search, and later mechanisms or directions
   could receive empty or unrestricted purview searches.
-- Partition runner-up ties now use the minimum eligible score at the
-  configured precision. A chain of near-tied values or a coarser precision
-  could previously give different runners-up and reported gaps depending on
-  the search route or enumeration order. The winning partition and φ are
-  selected as before.
+- Partition runners-up use the least strictly higher score. Close gaps
+  are refined before subtraction, including when both values round to
+  the same floating-point number.
 - Evaluate a single forward probability from its per-unit factors without
   building the full distribution. Both `System.forward_effect_probability`
   and `System.forward_probability` honor a supplied `mechanism_state` on
@@ -2551,6 +2616,10 @@ return different numbers without an error.
 - Clarify when scoped Φ bounds a full structure and how congruence affects workload estimates. The scaling benchmark counts analytical relations without enumerating them.
 
 ### Refactor
+
+- Benchmark imports and rendering checks exercise installed wheel extras.
+  CI compares measured workload coverage and checks release metadata with
+  locked tooling.
 
 - The computational core is layered: stateless repertoire algebra and TPM
   kernels in `pyphi.core`, formalism strategy objects in `pyphi.formalism`

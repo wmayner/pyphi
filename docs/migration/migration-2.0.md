@@ -486,6 +486,24 @@ that changed between the release candidates and 2.0.0 is in the tables here.
 
 Check these cases first when reproducing work from an earlier release candidate.
 
+- Recompute IIT 4.0 results near zero or a partition tie. For a fixed
+  specified state, a cut with zero clamped loss wins over every positive
+  loss in an exact search. A small positive minimum can qualify a complex.
+  `precision` still affects state and purview selection and sensitivity
+  flags. Set `shortcircuit_sia=False` for the full partition sweep.
+- Inspect `ces.reading_status` before interpreting a particular Φ-structure.
+  Equal Φ can hide intrinsically distinct readings. The reported structure
+  is a representative when the status is `"indeterminate"`. If the search
+  cannot certify a maximum, it raises `UnresolvedCompositionError` by
+  default. Opt in to `allow_greedy_composition=True` only for exploratory use.
+- New saves use format 5. Upgrade all readers before writing new files.
+  Versions 1 through 4 remain readable. Only newer files can record the
+  full evidence for symbolic families of partition ties.
+- Large tie families can be lazy sequences. Use
+  `ria.partition_ties.size` for the count of a symbolic family and index
+  or slice it directly. A binary mask search emits `MechanismFallbackWarning`
+  before falling back to exhaustive enumeration. Treat that warning as an
+  exception when the full search would exceed your budget.
 - Recompute IIT 4.0 analyses with units that have different numbers of
   states. For partition selection each cut connection now counts
   `log₂(k)` bits, where `k` is the number of states of its source.

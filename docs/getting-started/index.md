@@ -38,12 +38,10 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
-Then install PyPhi. Version 2.0 is out as a release candidate, so until the
-final release the version has to be given; a bare `pip install pyphi` installs
-1.2 instead.
+Then install PyPhi from PyPI.
 
 ```bash
-uv pip install "pyphi>=2.0.0rc1"
+uv pip install pyphi
 ```
 
 Optional features are available as extras: `visualize` (plotting), `emd`
@@ -53,7 +51,7 @@ Optional features are available as extras: `visualize` (plotting), `emd`
 Install one or more with, e.g.:
 
 ```bash
-uv pip install "pyphi[visualize,emd]>=2.0.0rc1"
+uv pip install "pyphi[visualize,emd]"
 ```
 
 To install the latest development version:
@@ -65,7 +63,7 @@ uv pip install "git+https://github.com/wmayner/pyphi@main"
 ### Using pip
 
 ```bash
-pip install "pyphi>=2.0.0rc1"                             # 2.0 release candidate
+pip install pyphi
 pip install "git+https://github.com/wmayner/pyphi@main"   # latest development version
 ```
 
@@ -78,7 +76,7 @@ readable here; leave them on for real computations, where they are helpful.
 :tags: [remove-cell, skip-execution]
 
 # Colab: install PyPhi first. Skip this cell in a local environment that has it.
-!python -m pip install -U git+https://github.com/wmayner/pyphi.git@main
+%pip install "pyphi>=2,<3"
 ```
 
 ```{code-cell} python

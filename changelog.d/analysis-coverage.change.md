@@ -1,1 +1,0 @@
-Expose `system_phi` and `structure_phi` on analyses and report scope, search settings, bounds and reading status in exports. Posterior tables record sampling assumptions. Optimization verifies the best sampled candidate.
