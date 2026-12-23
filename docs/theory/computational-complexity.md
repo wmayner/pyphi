@@ -271,30 +271,48 @@ partition, the ties and the margins that evaluating every partition returns.
   only when it reaches a stopping cut. The bounds include a margin for
   numerical ties and floating-point rounding. These searches require
   positive factors, products safely above underflow and supported tie
-  rules. When too many cuts compete on near-uniform or equal-rate tables
-  under a tie strategy beginning with ``("NORMALIZED_PHI", "NEGATIVE_PHI")``,
-  PyPhi also attempts a binary64 product-interval screen
-  (``pyphi.formalism.iit4._product_bounds``) over up to 4,000,000
-  representable product values per pair: if every non-complete cut is
-  certified to stay strictly above zero, within tolerance of the complete
-  cut's normalized score, and strictly below the complete cut's raw φ, any
-  legal cut with normalized φ at or below the complete cut's certifies the
-  complete cut as the unique winner with zero partition margin without
-  enumerating the tied normalized candidates. When exact-zero ties dominate
-  (flat tables or decoupled/driver tables whose intact factor product is
-  exact in binary64 across multiplication orders), PyPhi also certifies
-  exact-zero symbolic families (``AllJointPartitionsFamily`` and
-  ``ComponentPreservingFamily``) using an outward-rounded exterior
-  separation bound: under ``shortcircuit_sia=True`` this locates the exact
-  first-zero stop directly when every earlier exterior cut stays strictly
-  above tolerance, and under ``shortcircuit_sia=False`` it exposes the
-  complete mathematical tie set as a compact, canonically ordered, lazily
-  iterable ``Sequence`` (``pyphi.models._lazy_ties.PartitionTieSequence``,
-  with arbitrary-precision ``.size``, $O(\mathrm{poly}(m + p))$ random
-  access/ranking, $O(m + p)$ ``diff`` membership checks, and compact
-  Format 4 JSON/msgpack serialization). If those screens decline,
-  PyPhi falls back to the general search. Its cost can be prohibitive even
-  at eleven sources and four targets, with over 74 million joint partitions.
+  rules. Two further checks can resolve a crowded search.
+
+  - For a tie strategy beginning with `("NORMALIZED_PHI", "NEGATIVE_PHI")`,
+    the complete cut wins uniquely if it survives the normalized comparison
+    and beats every other survivor in raw φ. The solver bounds products
+    for each cut count and checks for an earlier stop. It checks up to
+    4,000,000 representable product values. A legal rival at or below the
+    winning normalized score proves the reported margin is zero.
+  - On a flat or decoupled table, many cuts can preserve every required
+    connection. The solver checks that every multiplication order gives
+    the intact product exactly. For cuts that break a dependency it tracks
+    each distinct rational product with its largest possible cut count.
+    This bounds the smallest positive normalized loss at each product.
+    The table allows 4,096 products and 65,536 transitions. Each check
+    evaluates both scalar and vector scores throughout the possible
+    binary64 rounding intervals.
+
+  If every exterior cut clears the raw and normalized tolerances, the
+  first preserving partition is the unique winner with early stopping.
+  With stopping disabled and a compatible tie strategy, `partition_ties`
+  is a lazy sequence in ordinary enumeration order. Accessing one member
+  does not construct the preceding partitions. For a mechanism of size
+  $m$ and a purview of size $p$, let $b = \min(m,p+1)$. The mechanism
+  counting tables use $O(mb)$ integer entries for all partitions and
+  $O(mb^2)$ for component constraints. Each step of purview ranking counts
+  feasible prefixes by the number of open blocks, using at most $O(pb)$
+  arithmetic operations per candidate branch.
+
+  The sequence's `.size` is exact even when `len` would overflow.
+  Prefer indexing or slicing to converting the whole sequence to a list.
+  Membership and `index` distinguish tied analyses by partition, even
+  when the analyses compare equal. Format 5 saves the generating rule
+  and references to the winners in both JSON and MessagePack.
+
+  A cause query can share a zero selection across tied specified states
+  if every varying input leaves each target likelihood unchanged for
+  every setting of the other inputs. Both selectivity and forward
+  probability must agree exactly. The solver evaluates the selected
+  partitions separately for each state.
+
+  If a check is inconclusive, the general search can still be prohibitive.
+  Eleven sources and four targets already allow over 74 million partitions.
 
   When the exact binary mask search hands a specified state to the
   general search, ``MechanismFallbackWarning`` gives the full partition

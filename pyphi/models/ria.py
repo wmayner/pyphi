@@ -530,6 +530,18 @@ class RepertoireIrreducibilityAnalysis(
         # RIA equality deliberately ignores the partition, so deduplication
         # must key on (RIA, partition) or co-optimal MIPs with distinct
         # partitions would collapse to one tie.
+        if isinstance(self._partition_ties, PartitionTieSequence):
+            # The symbolic stream is already unique. Only the finite state
+            # group can overlap it, so never retain the emitted partition peers.
+            states = dict.fromkeys((ria, ria.partition) for ria in self.state_ties)
+            return chain(
+                (ria for ria, _ in states),
+                (
+                    ria
+                    for ria in self._partition_ties
+                    if (ria, ria.partition) not in states
+                ),
+            )
         return unique_everseen(
             chain.from_iterable([self.state_ties, self._partition_ties]),
             key=lambda ria: (ria, ria.partition),

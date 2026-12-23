@@ -1109,6 +1109,8 @@ def _pending_from_zero_cert(
     )
     winner_partition = family.unrank(0)
 
+    # One pending selection may serve many tied states of this purview.
+    @functools.cache
     def build_selection() -> Selection:
         if cert.single_prefix_stop:
             return Selection(
@@ -1119,11 +1121,14 @@ def _pending_from_zero_cert(
                 complete=False,
                 symbolic_ties=None,
             )
+        # Every other family member is an exact zero-margin witness.
+        # Resolve these ranks once even when many states share the proof.
+        nearest = (family[1],) if family.size == 2 else (family[1], family[-1])
         return Selection(
             ties=(winner_partition,),
             signed_phi=(0.0,),
             runner_up=None,
-            nearest=(family.unrank(1),),
+            nearest=nearest,
             complete=True,
             symbolic_ties=family,
         )
@@ -1328,6 +1333,29 @@ def _evaluate_selection(
             mechanism_measure=mechanism_measure,
         )
 
+    if selection.symbolic_ties is not None:
+        # The certificate promises bit-for-bit intact products. A tolerance
+        # here could turn a positive loss into a family of exact zeros.
+        winner = evaluate(selection.ties[0])
+        for checked in (winner, *(evaluate(p) for p in selection.nearest)):
+            # numerics: exact — verify the promised zero loss before sharing evidence.
+            if float(checked.signed_phi) != 0.0 or not np.array_equal(
+                checked.partitioned_repertoire, winner.repertoire
+            ):
+                warnings.warn(
+                    "The factor tables certify an unchanged probability "
+                    f"over {checked.partition}, but evaluating the partition "
+                    "disagrees. Searching partitions one at a time instead. "
+                    "Please report this.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                return None
+        winner.set_partition_ties(PartitionTieSequence(winner, selection.symbolic_ties))
+        if winner.normalized_phi is not None:
+            winner.partition_margin = 0.0
+        return winner
+
     ties = tuple(evaluate(partition) for partition in selection.ties)
     for tied, expected in zip(ties, selection.signed_phi, strict=True):
         # numerics: exact — self-check of the tables at a fixed tolerance.
@@ -1343,34 +1371,9 @@ def _evaluate_selection(
                 stacklevel=2,
             )
             return None
-    if selection.symbolic_ties is not None:
-        family = selection.symbolic_ties
-        winner = ties[0]
-        # Spot-check additional symbolic members through evaluate_partition.
-        probe_indices = {1, family.size - 1} if family.size > 1 else set()
-        for probe_idx in sorted(probe_indices):
-            probe = evaluate(family.unrank(probe_idx))
-            # numerics: exact — self-check of the tables at a fixed tolerance.
-            if not math.isclose(
-                float(probe.signed_phi),
-                selection.signed_phi[0],
-                rel_tol=1e-11,
-                abs_tol=1e-11,
-            ):
-                warnings.warn(
-                    "The factor tables certify zero integrated information "
-                    f"over {probe.partition}, but evaluating the partition "
-                    f"gives {float(probe.signed_phi)!r}. Searching partitions "
-                    "one at a time instead; please report this.",
-                    RuntimeWarning,
-                    stacklevel=2,
-                )
-                return None
-        winner.set_partition_ties(PartitionTieSequence(winner, family, zero_loss=True))
-    else:
-        for tie in ties:
-            tie.set_partition_ties(ties)
-        winner = ties[0]
+    for tie in ties:
+        tie.set_partition_ties(ties)
+    winner = ties[0]
     if selection.nearest and winner.normalized_phi is not None:
         # All selected ties have already been evaluated and checked.
         winner.partition_margin = _kernels.partition_margin(
@@ -1383,6 +1386,87 @@ def _evaluate_selection(
     return winner
 
 
+def _same_cause_factors(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    specified_states: Sequence[StateSpecification],
+) -> bool:
+    """Whether every binary mask gives identical factors for all specified states.
+
+    If changing a source leaves every target likelihood identical for every
+    setting of all other inputs, fixing or averaging any subset of inputs
+    preserves that identity, including after the successive binary means.
+    Callers separately verify selectivity and unpartitioned probability.
+    """
+    if (
+        direction != Direction.CAUSE
+        or len(specified_states) < 2
+        or not _mask_mip.supports(len(purview), len(mechanism))
+        or config.formalism.iit.mip_search != "EXACT"
+        or any(size != 2 for size in system.substrate.factored_tpm.alphabet_sizes)
+    ):
+        return False
+    first = tuple(specified_states[0].state)
+    varying = {
+        unit
+        for i, unit in enumerate(purview)
+        if any(spec.state[i] != first[i] for spec in specified_states)
+    }
+    tables = _kernels.factor_tables(system)
+    for unit in mechanism:
+        if unit in tables.cause_tails:
+            return False
+        likelihood = tables.cause_likelihood(unit)
+        for axis, source in enumerate(tables.cause_inputs[unit]):
+            if source in varying:
+                slices = np.moveaxis(likelihood, axis, 0)
+                if not np.array_equal(slices[0], slices[1]):
+                    return False
+    return True
+
+
+def shared_zero_selection(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    specified_states: Sequence[StateSpecification],
+    repertoire: Any,
+) -> Selection | None:
+    """Share only the zero selection. Evaluate each state and its ties separately."""
+    if not _same_cause_factors(system, direction, mechanism, purview, specified_states):
+        return None
+    first = tuple(specified_states[0].state)
+    # State ties are ordinarily approximate. Here even one differing bit
+    # in either scalar can move a partition across a selection boundary.
+    rep = np.asarray(repertoire).squeeze()
+    probability = ra.checked_forward_probability(
+        system, direction, mechanism, purview, first
+    )
+    for spec in specified_states[1:]:
+        state = tuple(spec.state)
+        if (
+            float(rep[state]) != float(rep[first])
+            or ra.checked_forward_probability(
+                system, direction, mechanism, purview, state
+            )
+            != probability
+        ):
+            return None
+    selection = find_minimum_partition(
+        system, direction, mechanism, purview, first, repertoire
+    )
+    if selection is not None and (
+        selection.symbolic_ties is not None
+        # numerics: exact — only reuse a literal zero from a stopped search.
+        or (not selection.complete and selection.signed_phi == (0.0,))
+    ):
+        return selection
+    return None
+
+
 def find_mip(
     system: Any,
     specified_state: Any,
@@ -1391,6 +1475,8 @@ def find_mip(
     purview: tuple[int, ...],
     repertoire: Any,
     mechanism_measure: Any,
+    *,
+    selection: Selection | None = None,
 ) -> Any:
     """Find the minimum partition for one specified state from factor tables.
 
@@ -1416,6 +1502,9 @@ def find_mip(
         The cause or effect repertoire of the mechanism over the purview.
     mechanism_measure : callable
         The measure of the difference a partition makes.
+    selection : Selection or None, optional
+        A selection already proved to hold for every specified state in
+        this query.
 
     Returns
     -------
@@ -1425,11 +1514,17 @@ def find_mip(
         an evaluated partition, in which case the caller runs the general
         search.
     """
-    selection = find_minimum_partition(
-        system, direction, mechanism, purview, tuple(specified_state.state), repertoire
-    )
     if selection is None:
-        return None
+        selection = find_minimum_partition(
+            system,
+            direction,
+            mechanism,
+            purview,
+            tuple(specified_state.state),
+            repertoire,
+        )
+        if selection is None:
+            return None
     return _evaluate_selection(
         system,
         specified_state,
@@ -2018,6 +2113,31 @@ def _score_prepared_purview(
         if pending is None:
             return mice_class(general_find_mip(system, direction, mechanism, purview))
         pending_states.append(_PendingState(ps.specified_state, pending, purview))
+        # Keep the same cutoff and selection as the first prepared state.
+        # Every tied state still enters the state and purview comparisons.
+        if (
+            len(item.states) > 1
+            and ps is item.states[0]
+            # Even a positive loss within tolerance needs its own search.
+            and pending.signed_phi_0 == 0.0
+            and all(
+                other.selectivity == ps.selectivity
+                and other.probability == ps.probability
+                for other in item.states[1:]
+            )
+            and _same_cause_factors(
+                system,
+                direction,
+                mechanism,
+                purview,
+                tuple(other.specified_state for other in item.states),
+            )
+        ):
+            pending_states.extend(
+                _PendingState(other.specified_state, pending, purview)
+                for other in item.states[1:]
+            )
+            break
     if not pending_states:
         return _PRUNED_PURVIEW
     best_state = next(iter(resolve_ties.states(pending_states)))

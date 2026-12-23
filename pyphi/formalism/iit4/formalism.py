@@ -379,7 +379,7 @@ def _resolve_mip_measures(
 
 
 def _find_mip_single_state_from_tables(
-    system: Any, specified_state: Any, **kwargs: Any
+    system: Any, specified_state: Any, *, shared_selection: Any = None, **kwargs: Any
 ) -> Any:
     """Find the minimum partition for one specified state from factor tables.
 
@@ -395,6 +395,7 @@ def _find_mip_single_state_from_tables(
         kwargs["purview"],
         kwargs["repertoire"],
         kwargs["mechanism_measure"],
+        selection=shared_selection,
     )
     if mip is None:
         from pyphi.formalism.queries import (
@@ -472,6 +473,12 @@ def _find_mip_iit4(
         system, direction, mechanism, purview, mechanism_measure
     ):
         find_single_state = _find_mip_single_state_from_tables
+        if len(specified_states) > 1:
+            shared = _mechanism_mip.shared_zero_selection(
+                system, direction, mechanism, purview, specified_states, repertoire
+            )
+            if shared is not None:
+                find_single_state = partial(find_single_state, shared_selection=shared)
 
     # Specified-state ties are resolved positionally downstream, so
     # results must arrive in input order, not completion order.

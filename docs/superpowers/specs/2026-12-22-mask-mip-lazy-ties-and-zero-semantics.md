@@ -1,6 +1,14 @@
 # Mask MIP Next Stage: Compact Lazy `partition_ties` & Exact-Zero Semantics Dossier
 
-**Status:** Draft proposal & evidence dossier for review (uncommitted; do not alter selection semantics without author sign-off).
+**Implementation status.** The search and lazy sequences are implemented under Policy A.
+Part I records the original proposal. Current behavior is documented in
+[Computational complexity](../../theory/computational-complexity.md) and
+[Save and load results](../../howto/save-load.md). The implementation uses
+`.size` for cardinality, independent arrays on materialized peers and
+Format 5 owner references. Counting tables have polynomial storage.
+Every retained exterior product interval is checked with both scoring paths.
+The policy question in Part II remains open for the IIT authors.
+
 **Base branch:** `audit/pyphi-2-integration` (`38714398`) + companion implementation branch `mask-mip-product-bounds`.
 **Scope:**
 - **Part I** — Design proposal for compact, canonically ordered, lazily iterable `partition_ties` preserving the complete mathematical tie set.
@@ -8,7 +16,7 @@
 
 ---
 
-## Context: State After `_product_bounds.py` Integration
+## Historical baseline after complete-cut certification
 
 On `mask-mip-product-bounds` (branched cleanly from `audit/pyphi-2-integration` at `38714398`), integrating the binary64 outward-rounded product-interval screen (`pyphi/formalism/iit4/_product_bounds.py`) resolves all **460** single-winner deferrals across the 3,168-case stress grid and **56 of 70** public precision-13 deferrals without modifying any selection semantics:
 
@@ -32,7 +40,7 @@ No traversal budget increase can materialize billions of `RepertoireIrreducibili
 
 ---
 
-# Part I: Compact, Ordered, Lazily Iterable `partition_ties`
+# Part I. Original proposal for compact partition ties
 
 ## 1. Design Goals & Non-Negotiable Invariants
 
@@ -284,8 +292,8 @@ SymbolicPartitionTiesSchema = (
 3. **Phase 3 — `_mask_mip` certification & stress-grid benchmark**:
    - Add `flat` and `ComponentPreservingFamily` detection + 2-state `_product_bounds` exterior separation certificate to `_mask_mip` / `_product_bounds`.
    - Verify **0 regressions** across all small-table exhaustive parity tests, **102 → 6** precision-13 stress-grid deferrals (all 48 `flat` + all 48 `drivers` resolved), and **14 → 0** remaining public precision-13 deferrals with zero `MechanismFallbackWarning`!
-4. **Phase 4 (Optional, after IIT author decision in Part II) — Repeated-driver `stop=True` prefix-zero**:
-   - Address the final 6 precision-13 deferrals (repeated drivers with $t > s$ and `shortcircuit_sia=True`) by locating the first exact zero directly via the closed-form skipped-split formula and certifying (under whatever semantics the authors settle in Part II) whether any earlier cut in the prefix qualifies.
+4. **Phase 4 is complete under the current selection policy.** All six repeated-driver cases at precision 13 with early stopping now resolve. The first component-preserving partition wins when all earlier cuts are separated from zero in both raw and normalized loss. Cases without this proof still defer.
+
 
 ---
 
@@ -424,11 +432,17 @@ Separates a **literal-zero-only** veto from a **raw-tolerance** veto.
 |---|---|---|---|---|---|---|---|
 | **A. Current cascade** *(status quo)* | Minimize $\tilde{\varphi}$ (tol $\tau$) $\to$ maximize raw $\varphi$ (tol $\tau$) | Positive (`AB`) | Flips (`[]` vs `ABC`) | Flips (`[]` vs `AB`) | Positive (`2.85e-5`) | Flips (`[]` vs `ABC`) | No |
 | **B. Literal exact-zero veto** | If any candidate has clamped $\varphi = 0$, restrict pool to $\varphi = 0$ cuts | Zero (`B`) | Zero (`[]`) | Still flips | Zero (`0.0`) | **Still flips** (`[]` vs `ABC`) | No (fails on CE5) |
-| **C. Raw-tolerance veto** | If any candidate has clamped $\varphi \le \tau$ (the stopping predicate), restrict pool to $\varphi \le \tau$ cuts | Zero (`B`) | Zero (`[]`) | *Still flips at boundary $L \le \tau < H$ unless $L \le \tau$ vetoes $H$* — **resolves CE3 too!** ($L = 0.923\tau \le \tau$ vetoes $H = 1.538\tau$) | Zero (`0.0`) | Zero (`[]`, agrees in both modes) | **Yes** (for any fixed specified state) |
+| **C. Raw-tolerance veto** | If any candidate has clamped $\varphi \le \tau$, restrict the pool to these cuts | Pair ineligible (`B`) | Ineligible (`[]`) | Pair ineligible in both orders | Ineligible | Ineligible in both modes at precision 13 (`[]`) | Yes, for a fixed specified state |
+
+Eligibility and the reported witness are distinct decisions. Under C, CE5
+still has a strictly positive raw loss. It falls within tolerance, so it is
+ineligible even though its raw value is nonzero. The policy alone does not
+determine which witness, signed value or tied alternatives an early stop
+must report. CE4 concerns a mechanism and CE1–3 and CE5 concern systems.
 
 ### Questions for the Authors
 
 1. **System & mechanism eligibility**: Should a partition with $\varphi = 0$ (Policy B) or $\varphi \le \tau$ (Policy C) rule out any positive-$\varphi$ survivor, or is Policy A's normalized-first cascade the intended numerical rule (accepting that `shortcircuit_sia=True` is an approximation near $\tau$)?
 2. **Scope symmetry**: Should systems (`sia_tie_resolution`) and mechanisms (`mip_tie_resolution`) follow the same rule?
 3. **Witness identity & signed values**: Under Policy B or C, when multiple zero/near-zero cuts exist, how should the winning witness and its `signed_phi` (which can be strictly negative under preventative causes) be selected?
-4. **Impact on solver architecture**: Under Policy A (current semantics), Part I's symbolic tie families remain 100% sound via the exterior-separation certificate (which automatically declines on precision-sensitive cases like CE4 at `prec=6`). Under Policy B or C, exact-zero and prefix-zero detection in `_mask_mip` becomes even simpler and resolves the remaining 6 repeated-driver `stop=True` deferrals directly without needing an exterior tolerance proof.
+4. **Early stopping.** Does the search need to preserve every tied witness and signed value when the selected state is ineligible, or is the first witness sufficient?

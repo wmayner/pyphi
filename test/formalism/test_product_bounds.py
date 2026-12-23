@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 import warnings
+from fractions import Fraction
+from itertools import product
 
 import numpy as np
 import pytest
@@ -288,3 +290,61 @@ def test_find_mice_uses_product_bounds_on_equal_rate_purview(direction, monkeypa
     assert mice.partition.num_connections_cut() == n * t
     assert mice.ria.partition_margin == 0.0
     assert len(mice.partition_ties) == 1
+
+
+def test_complete_cut_checks_interior_scalar_values(monkeypatch):
+    # Exercise an interior discrepancy even when the vector values and
+    # both scalar endpoints are unambiguous.
+    q = 0.75
+    middle = int(np.float64(q).view(np.uint64))
+    lower = int(np.float64(0.5).view(np.uint64))
+    intervals = ((0, 0), (middle - 1, middle + 1), (lower, lower))
+    assert pb._verify_intervals(1.0, 1.0, intervals, 1, 2, 0.1) is not None
+    original = pb._scalar_log2_ratio
+
+    def perturbed(p, y):
+        return 0.0 if y == q else original(p, y)
+
+    monkeypatch.setattr(pb, "_scalar_log2_ratio", perturbed)
+    assert pb._verify_intervals(1.0, 1.0, intervals, 1, 2, 0.1) is None
+
+
+def test_exterior_products_retain_maximum_cut_count_per_value():
+    # Include repeated values and equal products formed from different rows.
+    f = np.array(
+        [[0.2, 0.5, 0.2, 0.5], [0.625, 0.625, 0.875, 0.875], [0.2, 0.2, 0.5, 0.5]]
+    )
+    products = pb._exterior_products(f)
+    assert products is not None
+    numerators, scale = products
+    expected = {}
+    for choices in product(range(4), repeat=3):
+        values = [row[mask] for row, mask in zip(f, choices, strict=True)]
+        if np.array_equal(values, f[:, -1]):
+            continue
+        q = math.prod(Fraction.from_float(float(x)) for x in values)
+        count = sum(2 - mask.bit_count() for mask in choices)
+        expected[q] = max(count, expected.get(q, 0))
+    assert {Fraction(n, scale): count for n, count in numerators.items()} == expected
+
+
+@pytest.mark.parametrize(
+    "limit", ["_MAX_EXTERIOR_PRODUCTS", "_MAX_EXTERIOR_TRANSITIONS"]
+)
+def test_exterior_budget_declines_without_truncation(limit, monkeypatch):
+    f = np.array([[0.625, 0.875, 0.625, 0.875], [0.625, 0.625, 0.875, 0.875]])
+    values = _kernels.MechanismFactors(f, 0.5, 0.875**2, None)
+    assert pb._exterior_is_separated(values, 2, 1e-13)
+    monkeypatch.setattr(pb, limit, 1)
+    assert not pb._exterior_is_separated(values, 2, 1e-13)
+
+
+def test_exterior_checks_values_below_the_upper_endpoint(monkeypatch):
+    f = np.array([[0.625, 0.875, 0.625, 0.875], [0.625, 0.625, 0.875, 0.875]])
+    values = _kernels.MechanismFactors(f, 0.5, 0.875**2, None)
+    original = pb._scalar_log2_ratio
+    assert pb._exterior_is_separated(values, 2, 1e-13)
+    monkeypatch.setattr(
+        pb, "_scalar_log2_ratio", lambda p, q: 0.0 if q == 0.625**2 else original(p, q)
+    )
+    assert not pb._exterior_is_separated(values, 2, 1e-13)

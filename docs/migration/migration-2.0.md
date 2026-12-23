@@ -407,8 +407,9 @@ results. Use `pyphi.Analysis.load(path)` to check the stored type. The
 extensions `.json`, `.mpk`, and `.msgpack` select the format. A final `.gz`
 adds compression.
 
-PyPhi 2 writes `format_version` 4 and reads versions 1 through 4.
-Older readers cannot open version 3. Recompute older results if complete
+PyPhi 2 writes `format_version` 5 and reads versions 1 through 5.
+Version 5 preserves large partition tie families and their winners.
+Upgrade older readers before opening new files. Recompute older results if complete
 tie families matter, as earlier files may omit alternatives. See
 {doc}`Save and load results </howto/save-load>` for details.
 

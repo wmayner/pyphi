@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import gc
 import sys
 import warnings
+import weakref
+from itertools import islice
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -28,6 +32,7 @@ from pyphi.models._lazy_ties import AllJointPartitionsFamily
 from pyphi.models._lazy_ties import ComponentPreservingFamily
 from pyphi.models._lazy_ties import MappedMiceTieSequence
 from pyphi.models._lazy_ties import PartitionTieSequence
+from pyphi.models._lazy_ties import _PinnedKPartitionCodec
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
 from pyphi.partition import all_joint_partitions
@@ -178,9 +183,40 @@ def test_billion_scale_and_above_sys_maxsize_cardinality() -> None:
         part = huge[idx]
         assert part in huge
         assert huge.rank(part) == idx
+    assert huge and not huge[0:0]
+    assert next(iter(huge[:-1])) == huge[0]
+    assert next(reversed(huge)) == huge[-1]
+    assert huge.index(huge[-1]) == huge.size - 1
+    assert huge[::-1].index(huge[0]) == huge.size - 1
+    assert huge[1:][::-1][:2].index(huge[-2]) == 1
+    with pytest.raises(ValueError):
+        huge.index(huge[-1], 0, sys.maxsize)
+    with pytest.raises(ValueError):
+        huge[:-1].index(huge[-1])
     head = list(huge[:3])
     assert len(head) == 3
     assert head[0] == huge[0]
+
+
+@pytest.mark.parametrize("positions", [range(8), range(8, 16), range(1, 16, 2)])
+def test_single_rank_path_counts_only_immediate_branches(positions, monkeypatch):
+    """Every position needs at most one count per available label plus one."""
+    calls = 0
+    original = _PinnedKPartitionCodec._count_prefix
+
+    def count(*args):
+        nonlocal calls
+        calls += 1
+        return original(*args)
+
+    monkeypatch.setattr(_PinnedKPartitionCodec, "_count_prefix", count)
+    components = tuple(((i,), (j,)) for i, j in enumerate(positions))
+    family = ComponentPreservingFamily(tuple(range(8)), tuple(range(16)), components)
+    for i in (0, 1, family.size // 2, family.size - 1):
+        calls = 0
+        part = family[i]
+        assert family.rank(part) == i
+        assert 0 < calls <= 2 * 16 * (8 + 2)
 
 
 # ---- 2. Exhaustive small-table parity & guard tests for certify_zero_tie_family ----
@@ -250,6 +286,7 @@ def test_zero_tie_certification_matches_exhaustive_small_tables(
             assert isinstance(got.partition_ties, PartitionTieSequence)
             assert got.partition_ties[0] is got
             for g_tie, r_tie in zip(got.partition_ties, ref.partition_ties, strict=True):
+                assert g_tie.partition_margin == r_tie.partition_margin
                 assert g_tie.phi == r_tie.phi == 0.0
                 assert g_tie.signed_phi == r_tie.signed_phi == 0.0
                 assert g_tie.normalized_phi == r_tie.normalized_phi == 0.0
@@ -386,6 +423,21 @@ def test_public_11x4_lazy_ties_no_fallback_and_full_model_surface(
     peer = ria.partition_ties[17]
     assert peer in ria.partition_ties
     assert peer.partition == ria.partition_ties.partitions[17]
+    assert ria.partition_ties.index(peer) == 17
+    assert ria.partition_ties.count(peer) == 1
+    assert ria.partition_ties[::-1].index(peer) == expected_count - 18
+    assert peer not in ria.partition_ties[:17]
+    with pytest.raises(ValueError):
+        ria.partition_ties.index(object())
+
+    # Arrays are owned by the materialized analysis, as in ordinary evaluation.
+    for name in ("repertoire", "partitioned_repertoire"):
+        before = getattr(ria, name).copy()
+        assert float(before) > 0
+        getattr(peer, name)[...] = 0.0
+        assert np.array_equal(getattr(ria, name), before)
+        assert np.array_equal(getattr(ria.partition_ties[1], name), before)
+    peer = ria.partition_ties[17]
     ria.set_state_ties((ria, peer))
     assert peer.state_ties == (ria, peer)
     ria.set_state_ties((ria,))
@@ -424,6 +476,9 @@ def test_public_11x4_lazy_ties_no_fallback_and_full_model_surface(
     assert mice.partition_ties[0] is mice
     m_peer = mice.partition_ties[17]
     assert m_peer in mice.partition_ties
+    assert mice.partition_ties.index(m_peer) == 17
+    assert mice.partition_ties[1::2].index(m_peer) == 8
+    assert mice.partition_ties.count(m_peer) == 1
     mice.set_purview_ties((mice,))
     assert m_peer.purview_ties == (mice,)
     copied = mice._owned_copy(0.0)
@@ -509,8 +564,17 @@ def test_repeated_driver_stop_certifies_exact_first_zero_without_fallback(
     assert ria.partition[0].purview == (b,)
 
 
-def test_public_11x4_multi_state_tie_serialization_roundtrip() -> None:
-    """Multi-state-tie RIA where every tied state carries 191,738 symbolic partition ties."""
+def test_public_11x4_multi_state_tie_serialization_roundtrip(monkeypatch) -> None:
+    """One proof serves 128 states, each with its own 191,738 partition ties."""
+    searches = 0
+    original = mip.find_minimum_partition
+
+    def counted(*args, **kwargs):
+        nonlocal searches
+        searches += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(mip, "find_minimum_partition", counted)
     sub, now = _driver_substrate(11, 4)
     m, z = tuple(range(4)), tuple(range(11))
     with (
@@ -531,6 +595,17 @@ def test_public_11x4_multi_state_tie_serialization_roundtrip() -> None:
         estimate_analysis(sub, now, compute="ces")
         sys_obj = System(sub, now)
         ria = sys_obj.find_mip(Direction.CAUSE, m, z)
+        assert searches == 1
+        assert len({id(t.partition_ties) for t in ria.state_ties}) == 128
+        for peer in (ria.state_ties[0], ria.state_ties[-1]):
+            single = sys_obj.find_mip(Direction.CAUSE, m, z, state=peer.specified_state)
+            assert single.partition == peer.partition
+            assert single.specified_state == peer.specified_state
+            assert single.phi == peer.phi
+            assert single.partition_margin == peer.partition_margin
+            assert single.num_partition_ties == peer.num_partition_ties
+            assert peer.partition_ties.winner is peer
+        assert searches == 3
 
     assert len(ria.state_ties) == 128
     assert isinstance(ria.partition_ties, PartitionTieSequence)
@@ -546,3 +621,142 @@ def test_public_11x4_multi_state_tie_serialization_roundtrip() -> None:
     assert isinstance(loaded.partition_ties, PartitionTieSequence)
     assert loaded.partition_ties.size == 191_738
     assert loaded.state_ties[-1].partition_ties.size == 191_738
+
+
+@pytest.mark.parametrize("stop", [True, False])
+def test_mice_scores_identical_driver_states_once(monkeypatch, stop):
+    """Purview search shares the proof while preserving all state witnesses."""
+    searches = 0
+    original = mip._select_pending
+
+    def counted(*args, **kwargs):
+        nonlocal searches
+        searches += 1
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(mip, "_select_pending", counted)
+    with (
+        IIT_4_CONFIG,
+        config.override(
+            precision=13, shortcircuit_sia=stop, parallel=False, progress_bars=False
+        ),
+        warnings.catch_warnings(),
+    ):
+        warnings.simplefilter("error", MechanismFallbackWarning)
+        sub, now = _driver_substrate(11, 4)
+        estimate_analysis(sub, now, compute="ces")
+        m, z = tuple(range(4)), tuple(range(11))
+        system = System(sub, now)
+        result = system.find_mice(Direction.CAUSE, m, purviews=[z])
+        assert searches == 1
+        assert len(result.state_ties) == 128
+        reference = system.find_mip(Direction.CAUSE, m, z)
+        assert searches == 2
+        for peer, expected in zip(
+            result.ria.state_ties, reference.state_ties, strict=True
+        ):
+            assert peer.specified_state == expected.specified_state
+            assert peer.partition == expected.partition
+            assert peer.phi == expected.phi == 0.0
+            assert peer.partition_margin == expected.partition_margin
+            assert peer.partition_ties[0] is peer
+            assert peer.num_partition_ties == (0 if stop else 191_737)
+
+
+def test_combined_ties_release_streamed_partitions():
+    """The finite state group is the only deduplication set needed."""
+    from pathlib import Path
+
+    saved = Path(__file__).parents[1] / "data/serialize/v5_symbolic_peer.json.gz"
+    ria = serialize.load(saved).ria
+    stream = ria.ties
+    assert list(islice(stream, 128)) == list(ria.state_ties)
+    first = next(stream)
+    assert first.partition == ria.partition_ties.partitions[1]
+    ref = weakref.ref(first)
+    del first
+    for _ in range(50):
+        next(stream)
+    gc.collect()
+    assert ref() is None
+
+
+def test_shared_selection_requires_identical_inputs_and_scalars(monkeypatch):
+    sub, now = _driver_substrate(11, 4)
+    m, z = tuple(range(4)), tuple(range(11))
+    direction = Direction.CAUSE
+    with (
+        IIT_4_CONFIG,
+        config.override(
+            precision=13, shortcircuit_sia=False, parallel=False, progress_bars=False
+        ),
+    ):
+        estimate_analysis(sub, now, compute="ces")
+        system = System(sub, now)
+        spec = system.intrinsic_specification(
+            direction, m, z, specification_measure=generalized_intrinsic_difference
+        )
+        states = spec.ties[:2]
+        rep = system.repertoire(direction, m, z)
+
+        def shared(repertoire):
+            return mip.shared_zero_selection(system, direction, m, z, states, repertoire)
+
+        assert shared(rep) is not None
+        changed = rep.copy()
+        index = tuple(states[1].state)
+        changed.squeeze()[index] = np.nextafter(changed.squeeze()[index], 1.0)
+        assert shared(changed) is None
+
+        original = mip.ra.checked_forward_probability
+
+        def adjusted(*args):
+            value = original(*args)
+            return float(np.nextafter(value, 1.0)) if args[-1] == index else value
+
+        with monkeypatch.context() as patch:
+            patch.setattr(mip.ra, "checked_forward_probability", adjusted)
+            assert shared(rep) is None
+
+        # A changed input can affect a single counterfactual entry while
+        # the two specified states retain identical unpartitioned values.
+        source = next(i for i in z if states[0].state[i] != states[1].state[i])
+        tables = _kernels.factor_tables(system)
+        likelihood = tables.cause_likelihood(0).copy()
+        idx = [1] * likelihood.ndim
+        idx[tables.cause_inputs[0].index(source)] = 0
+        likelihood[tuple(idx)] = np.nextafter(likelihood[tuple(idx)], 1.0)
+        read = tables.cause_likelihood
+        monkeypatch.setattr(
+            tables, "cause_likelihood", lambda u: likelihood if u == 0 else read(u)
+        )
+        assert shared(rep) is None
+
+
+@pytest.mark.parametrize("change", ["score", "product"])
+def test_symbolic_self_check_rejects_a_single_nonzero_bit(monkeypatch, change):
+    with IIT_4_CONFIG:
+        units = (0, 1)
+        cert = pb.ZeroTieCertificate(components=None, single_prefix_stop=False)
+        selection = mip._pending_from_zero_cert(cert, units, units, None).to_selection()
+        last = selection.symbolic_ties[-1]
+
+        def evaluate(_system, _direction, _m, _z, part, **kwargs):
+            altered = part == last
+            return SimpleNamespace(
+                partition=part,
+                signed_phi=np.nextafter(0.0, 1.0)
+                if altered and change == "score"
+                else 0.0,
+                repertoire=0.5,
+                partitioned_repertoire=np.nextafter(0.5, 1.0)
+                if altered and change == "product"
+                else 0.5,
+            )
+
+        monkeypatch.setattr(mip, "evaluate_partition", evaluate)
+        with pytest.warns(RuntimeWarning, match="unchanged probability"):
+            result = mip._evaluate_selection(
+                None, None, Direction.CAUSE, units, units, None, None, selection
+            )
+        assert result is None

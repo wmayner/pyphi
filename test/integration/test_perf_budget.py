@@ -16,6 +16,7 @@ from pyphi import System
 from pyphi import config
 from pyphi import estimate_analysis
 from pyphi.conf import presets
+from pyphi.models._lazy_ties import ComponentPreservingFamily
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import directed_set_partitions
 from test.example_substrates import and_xor_substrate
@@ -393,3 +394,18 @@ def test_relation_queries_budget():
         (m, expected) for m in sorted(names)
     ]
     assert incident == (float(1 << (n - 1)),) * n
+
+
+@pytest.mark.parametrize(
+    "positions,reference_ms",
+    [(range(8), 1.2), (range(8, 16), 6.7), (range(1, 16, 2), 5.6)],
+)
+def test_driver_family_last_partition_budget(positions, reference_ms):
+    """The routine last-partition probe must also be cheap with late pins."""
+
+    def compute():
+        components = tuple(((i,), (j,)) for i, j in enumerate(positions))
+        family = ComponentPreservingFamily(tuple(range(8)), tuple(range(16)), components)
+        return family.rank(family[-1])
+
+    assert _timed(reference_ms, compute) == 4_538_436_782

@@ -6,16 +6,16 @@ joint partitions (for example, all joint partitions on a flat table, or all
 component-preserving partitions on a decoupled/driver table), the number of
 co-winners can reach billions or exceed ``sys.maxsize``.
 
-This module preserves the **complete mathematical tie set** in exact
-:func:`pyphi.partition.all_joint_partitions` enumeration order using
-:math:`O(m + p)` memory, :math:`O(1)` exact arbitrary-precision cardinality
-(:attr:`~PartitionTieSequence.size`), :math:`O(m + p)` structural membership
-tests, lazy streaming iteration, and polynomial-time random access/ranking.
+The sequences follow :func:`pyphi.partition.all_joint_partitions` order.
+Their exact sizes and structural membership tests require no enumeration.
+For m mechanism units and p purview units, let b = min(m, p + 1). The
+mechanism tables use O(mb) integer entries for all partitions or O(mb²)
+for component constraints. Ranking uses polynomial time and space,
+independent of the number of preceding partitions.
 """
 
 from __future__ import annotations
 
-import itertools
 import math
 import operator
 import sys
@@ -31,7 +31,6 @@ from typing import overload
 from pyphi import combinatorics
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
-from pyphi.partition import all_joint_partitions
 
 if TYPE_CHECKING:
     from pyphi.labels import UnitLabels
@@ -196,67 +195,46 @@ def _rank_permutation[T](items: Sequence[T], perm: Sequence[T]) -> int:
 # ---- Generic lazy slice view ----
 
 
-def _slice_bounds(slc: slice, size: int) -> tuple[int, int, int]:
-    """Arbitrary-precision equivalent of ``slice.indices(size)``."""
-    step = 1 if slc.step is None else operator.index(slc.step)
-    if step == 0:
-        raise ValueError("slice step cannot be zero")
-    if step > 0:
-        if slc.start is None:
-            start = 0
-        else:
-            start = operator.index(slc.start)
-            start = max(0, start + size) if start < 0 else min(size, start)
-        if slc.stop is None:
-            stop = size
-        else:
-            stop = operator.index(slc.stop)
-            stop = max(0, stop + size) if stop < 0 else min(size, stop)
-    else:
-        if slc.start is None:
-            start = size - 1
-        else:
-            start = operator.index(slc.start)
-            start = max(-1, start + size) if start < 0 else min(size - 1, start)
-        if slc.stop is None:
-            stop = -1
-        else:
-            stop = operator.index(slc.stop)
-            stop = max(-1, stop + size) if stop < 0 else min(size - 1, stop)
-    return start, stop, step
+class _RankedSequence[T](Sequence[T], ABC):
+    """A sequence of distinct members with an exact rank and cardinality."""
 
-
-class _LazySliceSequence[T](Sequence[T]):
-    """Read-only lazy slice over any sequence supporting ``.size`` and ``item_at``."""
-
-    __slots__ = ("_size", "_source", "_start", "_step")
-
-    def __init__(self, source: Any, start: int, stop: int, step: int) -> None:
-        self._source = source
-        self._start = start
-        self._step = step
-        if step > 0:
-            self._size = max(0, (stop - start + step - 1) // step)
-        else:
-            self._size = max(0, (start - stop - step - 1) // (-step))
+    __slots__ = ()
 
     @property
-    def size(self) -> int:
-        return self._size
+    @abstractmethod
+    def size(self) -> int: ...
+
+    @abstractmethod
+    def item_at(self, index: int) -> T: ...
+
+    @abstractmethod
+    def _position(self, value: object) -> int: ...
 
     def __len__(self) -> int:
-        return _safe_len(self._size)
+        return _safe_len(self.size)
 
-    def __iter__(self) -> Iterator[T]:
-        if self._size == 0:
-            return
-        if self._step == 1 and hasattr(self._source, "iter_range"):
-            yield from self._source.iter_range(self._start, self._start + self._size)
-            return
-        pos = self._start
-        for _ in range(self._size):
-            yield self._source.item_at(pos)
-            pos += self._step
+    def __bool__(self) -> bool:
+        return self.size != 0
+
+    def __reversed__(self) -> Iterator[T]:
+        return iter(self[::-1])
+
+    def count(self, value: Any) -> int:
+        return int(value in self)
+
+    def index(self, value: Any, start: int = 0, stop: int | None = None) -> int:
+        """Return the position of the given member, including its partition."""
+        pos = self._position(value)
+        if pos not in range(self.size)[start:stop]:
+            raise ValueError("member outside the requested range")
+        return pos
+
+    def __contains__(self, item: object) -> bool:
+        try:
+            self._position(item)
+        except ValueError:
+            return False
+        return True
 
     @overload
     def __getitem__(self, index: int) -> T: ...
@@ -264,26 +242,55 @@ class _LazySliceSequence[T](Sequence[T]):
     def __getitem__(self, index: slice) -> _LazySliceSequence[T]: ...
     def __getitem__(self, index: int | slice) -> T | _LazySliceSequence[T]:
         if isinstance(index, slice):
-            start, stop, step = _slice_bounds(index, self._size)
-            new_start = self._start + start * self._step
-            new_step = self._step * step
-            new_size = (
-                max(0, (stop - start + step - 1) // step)
-                if step > 0
-                else max(0, (start - stop - step - 1) // (-step))
-            )
-            if new_size == 0:
-                return _LazySliceSequence(self._source, 0, 0, 1)
-            new_stop = new_start + new_size * new_step
-            return _LazySliceSequence(self._source, new_start, new_stop, new_step)
-        idx = _normalize_index(index, self._size)
-        return self._source.item_at(self._start + idx * self._step)
+            return self._slice(index)
+        return self.item_at(_normalize_index(index, self.size))
+
+    def _slice(self, index: slice) -> _LazySliceSequence[T]:
+        return _LazySliceSequence(self, range(self.size)[index])
+
+    def iter_range(self, start: int, stop: int) -> Iterator[T]:
+        if start == 0:
+            # islice limits stop to sys.maxsize. range accepts any Python int.
+            for _, item in zip(range(stop), self, strict=False):
+                yield item
+        else:
+            for idx in range(start, stop):
+                yield self.item_at(idx)
+
+
+class _LazySliceSequence[T](_RankedSequence[T]):
+    """A range of positions in one underlying sequence, even after nested slices."""
+
+    __slots__ = ("_indices", "_source")
+
+    def __init__(self, source: _RankedSequence[T], indices: range) -> None:
+        self._source = source
+        self._indices = indices
+
+    @property
+    def size(self) -> int:
+        r = self._indices
+        return (r[-1] - r[0]) // r.step + 1 if r else 0
+
+    def _slice(self, index: slice) -> _LazySliceSequence[T]:
+        return _LazySliceSequence(self._source, self._indices[index])
+
+    def item_at(self, index: int) -> T:
+        return self._source.item_at(self._indices[index])
+
+    def _position(self, value: object) -> int:
+        return self._indices.index(self._source.index(value))
+
+    def __iter__(self) -> Iterator[T]:
+        r = self._indices
+        if r.step == 1:
+            yield from self._source.iter_range(r.start, r.stop)
+        else:
+            for idx in r:
+                yield self._source.item_at(idx)
 
     def __repr__(self) -> str:
-        return (
-            f"{type(self).__name__}(size={self._size:,}, "
-            f"start={self._start:,}, step={self._step})"
-        )
+        return f"{type(self).__name__}(size={self.size:,}, indices={self._indices!r})"
 
 
 # ---- Symbolic PartitionFamily hierarchy ----
@@ -319,7 +326,7 @@ def _canonical_cut_signature(
     return frozenset(nonempty_parts), False
 
 
-class PartitionFamily(Sequence[JointPartition], ABC):
+class PartitionFamily(_RankedSequence[JointPartition], ABC):
     """Abstract base for compact, canonically ordered sets of ``JointPartition``s."""
 
     mechanism: tuple[int, ...]
@@ -353,54 +360,13 @@ class PartitionFamily(Sequence[JointPartition], ABC):
     def item_at(self, index: int) -> JointPartition:
         return self.unrank(index)
 
-    def iter_range(self, start: int, stop: int) -> Iterator[JointPartition]:
-        if start == 0 and stop == self.size:
-            yield from self
-            return
-        if start == 0:
-            yield from itertools.islice(self, stop)
-            return
-        for idx in range(start, stop):
-            yield self.unrank(idx)
-
-    def __len__(self) -> int:
-        return _safe_len(self.size)
-
-    def count(self, value: Any) -> int:
-        return 1 if value in self else 0
-
-    @overload
-    def __getitem__(self, index: int) -> JointPartition: ...
-    @overload
-    def __getitem__(self, index: slice) -> _LazySliceSequence[JointPartition]: ...
-    def __getitem__(
-        self, index: int | slice
-    ) -> JointPartition | _LazySliceSequence[JointPartition]:
-        if isinstance(index, slice):
-            start, stop, step = _slice_bounds(index, self.size)
-            return _LazySliceSequence(self, start, stop, step)
-        return self.unrank(_normalize_index(index, self.size))
-
     def __contains__(self, item: object) -> bool:
-        if not isinstance(item, JointPartition):
-            return False
-        return self.contains(item)
+        return isinstance(item, JointPartition) and self.contains(item)
 
-    def index(
-        self,
-        value: Any,
-        start: int = 0,
-        stop: int = sys.maxsize,
-    ) -> int:
+    def _position(self, value: object) -> int:
         if not isinstance(value, JointPartition):
-            raise ValueError(f"{value!r} is not in {type(self).__name__}")
-        pos = self.rank(value)
-        n = self.size
-        lo = start + n if start < 0 else start
-        hi = stop + n if stop < 0 else stop
-        if lo <= pos < hi:
-            return pos
-        raise ValueError(f"{value!r} is not in range [{start}, {stop})")
+            raise ValueError("expected a joint partition")
+        return self.rank(value)
 
 
 # ---- Family 1: AllJointPartitionsFamily ----
@@ -503,7 +469,7 @@ def _parse_joint_blocks(
 
 
 class AllJointPartitionsFamily(PartitionFamily):
-    """All disintegrating partitions in exact :func:`all_joint_partitions` order."""
+    """All cuts in :func:`~pyphi.partition.all_joint_partitions` order."""
 
     def __init__(
         self,
@@ -539,6 +505,9 @@ class AllJointPartitionsFamily(PartitionFamily):
         )
 
     def __iter__(self) -> Iterator[JointPartition]:
+        # Importing pyphi.partition first initializes this model package.
+        from pyphi.partition import all_joint_partitions
+
         yield from cast(
             "Iterator[JointPartition]",
             all_joint_partitions(
@@ -716,21 +685,13 @@ def _normalize_components(
 
 
 class _PinnedKPartitionCodec:
-    """Knuth Gray-code ``k_partitions(p, r)`` codec constrained by pinned groups."""
+    """Rank purview blocks in Knuth order subject to pinned groups.
 
-    __slots__ = (
-        "_fast_label",
-        "_fast_path",
-        "_free_only",
-        "_group_min",
-        "_group_of",
-        "_k",
-        "_max_pinned_min",
-        "_memo",
-        "_p",
-        "_r",
-        "_rem_free_le",
-    )
+    Each group must occupy a different block. At most one additional
+    block may contain only free positions. Knuth's order fixes a suffix
+    first. For counting compatible prefixes the open, unreserved labels
+    are interchangeable until a group's first pin chooses one of them.
+    """
 
     def __init__(
         self,
@@ -739,422 +700,163 @@ class _PinnedKPartitionCodec:
         free_only: bool,
     ) -> None:
         self._p = p
-        self._k = len(groups)
-        self._free_only = free_only
-        self._r = self._k + int(free_only)
-        ordered = sorted(groups, key=lambda g: g[0])
-        self._group_min = tuple(g[0] for g in ordered)
-        self._max_pinned_min = max(self._group_min)
-        group_of = [-1] * p
-        for g_idx, g in enumerate(ordered):
-            for pos in g:
-                group_of[pos] = g_idx
-        self._group_of = tuple(group_of)
+        self._r = len(groups) + int(free_only)
+        groups = tuple(sorted(groups, key=lambda group: group[0]))
+        self._first = tuple(group[0] for group in groups)
+        self._group = [-1] * p
+        for g, positions in enumerate(groups):
+            for pos in positions:
+                self._group[pos] = g
+        self._free = [0]
+        for group_id in self._group:
+            self._free.append(self._free[-1] + int(group_id == -1))
+        self._fixed = self._free[self._first[-1]] == 0
 
-        rem_free = [0] * p
-        acc = 0
-        first_free = p
-        for pos in range(p):
-            if group_of[pos] == -1:
-                acc += 1
-                if first_free == p:
-                    first_free = pos
-            rem_free[pos] = acc
-        self._rem_free_le = tuple(rem_free)
-        self._fast_path = first_free > self._max_pinned_min
-        self._fast_label = tuple(group_of)
-        self._memo: dict[tuple[int, int, tuple[int, ...], bool], int] = {}
+    def _count_prefix(self, n: int, blocks: int, labels: tuple[int, ...]) -> int:
+        """Count prefixes using exactly ``blocks`` labels in first-use order.
 
-    def _base_mu_eq_1(
-        self, pos: int, group_labels: tuple[int, ...], free_only_closed: bool
-    ) -> int:
-        owner = -1
-        for g, lbl in enumerate(group_labels):
-            if lbl > 0:
-                return 0
-            if lbl == 0:
-                if owner != -1:
-                    return 0
-                owner = g
-        for x in range(pos + 1):
-            g = self._group_of[x]
-            if g != -1:
-                if owner == -1:
-                    owner = g
-                elif owner != g:
-                    return 0
-        if not free_only_closed:
-            return 1 if owner == -1 else 0
-        return 1 if owner != -1 else 0
-
-    def _base_mu_eq_nu(
-        self, pos: int, group_labels: tuple[int, ...], free_only_closed: bool
-    ) -> int:
-        mu = pos + 1
-        used_by: dict[int, int] = {}
-        for g, lbl in enumerate(group_labels):
-            if lbl >= 0:
-                if lbl >= mu or lbl in used_by:
-                    return 0
-                used_by[lbl] = g
-        assigned_g: dict[int, int] = {
-            g: lbl for g, lbl in enumerate(group_labels) if lbl >= 0
-        }
-        for x in range(mu):
-            g = self._group_of[x]
-            if g == -1:
-                continue
-            prev_lbl = assigned_g.get(g)
-            if prev_lbl is not None and prev_lbl != x:
-                return 0
-            prev_g = used_by.get(x)
-            if prev_g is not None and prev_g != g:
-                return 0
-            assigned_g[g] = x
-            used_by[x] = g
-        if not free_only_closed:
-            return 1 if len(used_by) == mu - 1 else 0
-        return 1 if len(used_by) == mu else 0
-
-    def _step_new(
-        self,
-        pos: int,
-        mu: int,
-        group_labels: tuple[int, ...],
-        free_only_closed: bool,
-        lbl: int,
-    ) -> tuple[int, tuple[int, ...], bool] | None:
-        g = self._group_of[pos]
-        if g == -1:
-            owner = next(
-                (idx_g for idx_g, gl in enumerate(group_labels) if gl == lbl), -1
-            )
-            if owner != -1:
-                if self._group_min[owner] < pos:
-                    return None
-                new_gl = list(group_labels)
-                new_gl[owner] = -2
-                return mu - 1, tuple(new_gl), free_only_closed
-            return None if free_only_closed else (mu - 1, group_labels, True)
-        if (
-            pos != self._group_min[g]
-            or group_labels[g] not in (-1, lbl)
-            or any(idx_g != g and gl == lbl for idx_g, gl in enumerate(group_labels))
-        ):
-            return None
-        new_gl = list(group_labels)
-        new_gl[g] = -2
-        return mu - 1, tuple(new_gl), free_only_closed
-
-    def _step_attach(
-        self,
-        pos: int,
-        mu: int,
-        group_labels: tuple[int, ...],
-        free_only_closed: bool,
-        lbl: int,
-    ) -> tuple[int, tuple[int, ...], bool] | None:
-        g = self._group_of[pos]
-        if g == -1 or group_labels[g] == lbl:
-            return mu, group_labels, free_only_closed
-        if group_labels[g] != -1 or any(
-            idx_g != g and gl == lbl for idx_g, gl in enumerate(group_labels)
-        ):
-            return None
-        new_gl = list(group_labels)
-        new_gl[g] = lbl
-        return mu, tuple(new_gl), free_only_closed
-
-    def _step_general(
-        self,
-        pos: int,
-        mu: int,
-        group_labels: tuple[int, ...],
-        free_only_closed: bool,
-        is_new: bool,
-        lbl: int,
-    ) -> tuple[int, tuple[int, ...], bool] | None:
-        if is_new:
-            return self._step_new(pos, mu, group_labels, free_only_closed, lbl)
-        return self._step_attach(pos, mu, group_labels, free_only_closed, lbl)
-
-    def _count_general(
-        self, pos: int, mu: int, group_labels: tuple[int, ...], free_only_closed: bool
-    ) -> int:
-        if mu < 1 or pos + 1 < mu:
+        A suffix pin reserves its label. A group confined to the prefix
+        has label −1 until its first pin, and a closed group has label −2.
+        After each position, ``ways[j]`` counts prefixes with j open labels.
+        This takes O(n × blocks) operations and O(blocks + groups) space.
+        """
+        if n < blocks or blocks < len(labels) - labels.count(-2):
             return 0
-        if mu == 1:
-            return self._base_mu_eq_1(pos, group_labels, free_only_closed)
-        if mu == pos + 1:
-            return self._base_mu_eq_nu(pos, group_labels, free_only_closed)
-        key = (pos, mu, group_labels, free_only_closed)
-        cached = self._memo.get(key)
-        if cached is not None:
-            return cached
-        total = 0
-        nxt = self._step_general(pos, mu, group_labels, free_only_closed, True, mu - 1)
-        if nxt is not None:
-            total += self._count_general(pos - 1, *nxt)
-        for lbl in range(mu):
-            nxt = self._step_general(pos, mu, group_labels, free_only_closed, False, lbl)
-            if nxt is not None:
-                total += self._count_general(pos - 1, *nxt)
-        self._memo[key] = total
-        return total
+        if self._fixed:
+            # Every group begins before the first free position. All
+            # labels are known, and only the extra block must be filled.
+            k = len(labels)
+            free = self._free[n]
+            if blocks > k:
+                return (k + 1) ** free - k**free
+            return k**free
+        reserved = [False] * blocks
+        for label in labels:
+            if label >= 0:
+                reserved[label] = True
+        slots = [0]
+        for taken in reserved:
+            slots.append(slots[-1] + int(not taken))
+        ways = [1] + [0] * blocks
+        assigned = 0
+        for pos in range(n):
+            group = self._group[pos]
+            if group >= 0 and self._first[group] != pos:
+                # Repeated pins have exactly one choice.
+                continue
+            label = labels[group] if group >= 0 else None
+            # Iterate backwards so that opening a block does not reuse it
+            # at the same position.
+            for j in range(min(pos + 1, blocks), -1, -1):
+                if label is None:
+                    attach, open_new = j, True
+                elif label == -1:
+                    attach = max(0, slots[j] - assigned)
+                    open_new = j > 0 and not reserved[j - 1]
+                else:
+                    attach, open_new = int(label < j), label == j - 1
+                ways[j] = attach * ways[j] + (ways[j - 1] if j and open_new else 0)
+            if label == -1:
+                assigned += 1
+        return ways[blocks]
 
-    def _count_fast(self, pos: int, mu: int) -> int:
-        if pos < 0:
-            return 1 if mu == 0 else 0
-        rem_f = self._rem_free_le[pos]
-        if mu == self._k + 1:
-            return 0 if rem_f == 0 else (self._k + 1) ** rem_f - self._k**rem_f
-        if pos >= self._max_pinned_min:
-            return self._k**rem_f
-        return 1
-
-    def _fast_branches(
-        self, pos: int, mu: int, direction: int
-    ) -> list[tuple[bool, int, int]]:
-        g = self._fast_label[pos]
-        if g != -1:
-            if pos == self._group_min[g]:
-                return [(True, mu - 1, mu - 1)] if g == mu - 1 else []
-            return [(False, g, mu)] if g < mu else []
-        can_attach = mu == self._k or (pos > 0 and self._rem_free_le[pos - 1] > 0)
-        branches: list[tuple[bool, int, int]] = []
-        if direction == 1:
-            if mu == self._k + 1:
-                branches.append((True, self._k, self._k))
-            if can_attach:
-                branches.extend((False, lbl, mu) for lbl in range(mu - 1, -1, -1))
-        else:
-            if can_attach:
-                branches.extend((False, lbl, mu) for lbl in range(mu))
-            if mu == self._k + 1:
-                branches.append((True, self._k, self._k))
-        return branches
-
-    def unrank(self, idx: int) -> tuple[tuple[int, ...], ...]:
-        p, r = self._p, self._r
-        if r == 1:
-            return (tuple(range(p)),)
-        if r == p:
-            return tuple((i,) for i in range(p))
-        a = [0] * p
-        mu = r
-        nu = p
-        sigma = 0
-        direction = 1
-        if self._fast_path:
-            while 1 < mu < nu:
-                pos = nu - 1
-                for is_new, lbl, next_mu in self._fast_branches(pos, mu, direction):
-                    cnt = self._count_fast(pos - 1, next_mu)
-                    if idx < cnt:
-                        a[pos] = lbl
-                        if is_new:
-                            sigma = (mu + sigma) % 2
-                            mu = next_mu
-                        else:
-                            if (lbl + sigma) % 2:
-                                direction = -direction
-                            sigma = 0
-                        nu -= 1
-                        break
-                    idx -= cnt
-            if mu == nu:
-                for j in range(nu):
-                    a[j] = j
-        else:
-            gl = (-1,) * self._k
-            closed = not self._free_only
-            while 1 < mu < nu:
-                pos = nu - 1
-                ordered_moves = (
-                    [(True, mu - 1), *((False, lbl) for lbl in range(mu - 1, -1, -1))]
-                    if direction == 1
-                    else [*((False, lbl) for lbl in range(mu)), (True, mu - 1)]
+    def _branches(
+        self, n: int, blocks: int, labels: tuple[int, ...], sigma: int, direction: int
+    ) -> Iterator[tuple[int, int, int, tuple[int, ...], int, int]]:
+        """Yield the feasible Knuth moves and their subtree sizes."""
+        pos = n - 1
+        group = self._group[pos]
+        # The extra move closes the last label at its first occurrence.
+        moves = range(blocks, -1, -1) if direction == 1 else range(blocks + 1)
+        for move in moves:
+            closes = move == blocks
+            label = blocks - 1 if closes else move
+            remaining = blocks - int(closes)
+            if remaining > pos or (remaining == 0 and pos):
+                continue
+            if (
+                self._fixed
+                and group >= 0
+                and (label != group or closes != (self._first[group] == pos))
+            ):
+                continue
+            updated = labels
+            if group >= 0:
+                if labels[group] not in (-1, label):
+                    continue
+                if labels[group] == -1 and label in labels:
+                    continue
+                updated = (*labels[:group], label, *labels[group + 1 :])
+            if closes and label in updated:
+                owner = updated.index(label)
+                if self._first[owner] < pos:
+                    continue
+                updated = (*updated[:owner], -2, *updated[owner + 1 :])
+            count = self._count_prefix(pos, remaining, updated)
+            if count:
+                parity = (blocks + sigma) % 2 if closes else 0
+                reverse = not closes and (label + sigma) % 2
+                yield (
+                    count,
+                    label,
+                    remaining,
+                    updated,
+                    parity,
+                    -direction if reverse else direction,
                 )
-                for is_new, lbl in ordered_moves:
-                    nxt = self._step_general(pos, mu, gl, closed, is_new, lbl)
-                    if nxt is None:
-                        continue
-                    cnt = self._count_general(pos - 1, *nxt)
-                    if cnt == 0:
-                        continue
-                    if idx < cnt:
-                        a[pos] = lbl
-                        if is_new:
-                            sigma = (mu + sigma) % 2
-                        else:
-                            if (lbl + sigma) % 2:
-                                direction = -direction
-                            sigma = 0
-                        mu, gl, closed = nxt
-                        nu -= 1
-                        break
-                    idx -= cnt
-            if mu == nu:
-                for j in range(nu):
-                    a[j] = j
-        blocks: list[list[int]] = [[] for _ in range(r)]
-        for pos, lbl in enumerate(a):
-            blocks[lbl].append(pos)
-        return tuple(tuple(b) for b in blocks)
 
     def rank(self, blocks: tuple[tuple[int, ...], ...]) -> int:
-        p, r = self._p, self._r
-        if r <= 1 or r == p:
-            return 0
-        labels = [0] * p
-        is_new_arr = [False] * p
-        for lbl, block in enumerate(blocks):
-            is_new_arr[block[0]] = True
+        """Sum the sizes of the preceding subtrees along one path."""
+        target = [0] * self._p
+        for label, block in enumerate(blocks):
             for pos in block:
-                labels[pos] = lbl
-        mu = r
-        nu = p
-        sigma = 0
-        direction = 1
-        total_rank = 0
-        if self._fast_path:
-            while 1 < mu < nu:
-                pos = nu - 1
-                target = (is_new_arr[pos], labels[pos])
-                for is_new, lbl, next_mu in self._fast_branches(pos, mu, direction):
-                    if (is_new, lbl) == target:
-                        if is_new:
-                            sigma = (mu + sigma) % 2
-                            mu = next_mu
-                        else:
-                            if (lbl + sigma) % 2:
-                                direction = -direction
-                            sigma = 0
-                        nu -= 1
-                        break
-                    total_rank += self._count_fast(pos - 1, next_mu)
-            return total_rank
-
-        gl = (-1,) * self._k
-        closed = not self._free_only
-        while 1 < mu < nu:
-            pos = nu - 1
-            target = (is_new_arr[pos], labels[pos])
-            ordered_moves = (
-                [(True, mu - 1), *((False, lbl) for lbl in range(mu - 1, -1, -1))]
-                if direction == 1
-                else [*((False, lbl) for lbl in range(mu)), (True, mu - 1)]
-            )
-            for is_new, lbl in ordered_moves:
-                nxt = self._step_general(pos, mu, gl, closed, is_new, lbl)
-                if nxt is None:
-                    continue
-                if (is_new, lbl) == target:
-                    if is_new:
-                        sigma = (mu + sigma) % 2
-                    else:
-                        if (lbl + sigma) % 2:
-                            direction = -direction
-                        sigma = 0
-                    mu, gl, closed = nxt
-                    nu -= 1
+                target[pos] = label
+        rank = 0
+        remaining = self._r
+        labels = (-1,) * len(self._first)
+        sigma, direction = 0, 1
+        for n in range(self._p, 0, -1):
+            wanted = target[n - 1]
+            closes = blocks[wanted][0] == n - 1
+            for count, label, after, updated, parity, step in self._branches(
+                n, remaining, labels, sigma, direction
+            ):
+                if label == wanted and after == remaining - int(closes):
+                    remaining, labels, sigma, direction = after, updated, parity, step
                     break
-                total_rank += self._count_general(pos - 1, *nxt)
-        return total_rank
+                rank += count
+            else:
+                raise ValueError("partition violates pinned groups")
+        return rank
 
-    def iter_all(self) -> Iterator[tuple[tuple[int, ...], ...]]:
-        p, r = self._p, self._r
-        if r == 1:
-            yield (tuple(range(p)),)
-            return
-        if r == p:
-            yield tuple((i,) for i in range(p))
-            return
-        a = [0] * p
+    def unrank(self, idx: int) -> tuple[tuple[int, ...], ...]:
+        """Return one partition, skipping all earlier subtrees."""
+        return next(self.iter_all(idx))
 
-        def emit() -> tuple[tuple[int, ...], ...]:
-            blocks: list[list[int]] = [[] for _ in range(r)]
-            for pos, lbl in enumerate(a):
-                blocks[lbl].append(pos)
-            return tuple(tuple(b) for b in blocks)
+    def iter_all(self, skip: int = 0) -> Iterator[tuple[tuple[int, ...], ...]]:
+        """Stream partitions starting at the given rank in filtered Knuth order."""
+        result = [0] * self._p
 
-        if self._fast_path:
-
-            def dfs_fast(
-                nu: int, mu: int, sigma: int, direction: int
-            ) -> Iterator[tuple[tuple[int, ...], ...]]:
-                if mu == 1:
-                    for j in range(nu):
-                        a[j] = 0
-                    yield emit()
-                    return
-                if mu == nu:
-                    for j in range(nu):
-                        a[j] = j
-                    yield emit()
-                    return
-                pos = nu - 1
-                for is_new, lbl, next_mu in self._fast_branches(pos, mu, direction):
-                    if self._count_fast(pos - 1, next_mu) == 0:
-                        continue
-                    a[pos] = lbl
-                    if is_new:
-                        yield from dfs_fast(nu - 1, next_mu, (mu + sigma) % 2, direction)
-                    else:
-                        next_dir = -direction if (lbl + sigma) % 2 else direction
-                        yield from dfs_fast(nu - 1, mu, 0, next_dir)
-
-            yield from dfs_fast(p, r, 0, 1)
-            return
-
-        def dfs_general(
-            nu: int,
-            mu: int,
-            sigma: int,
-            direction: int,
-            gl: tuple[int, ...],
-            closed: bool,
+        def visit(
+            n: int, remaining: int, labels: tuple[int, ...], sigma: int, direction: int
         ) -> Iterator[tuple[tuple[int, ...], ...]]:
-            if mu == 1:
-                if self._base_mu_eq_1(nu - 1, gl, closed):
-                    for j in range(nu):
-                        a[j] = 0
-                    yield emit()
+            nonlocal skip
+            if not n:
+                blocks: list[list[int]] = [[] for _ in range(self._r)]
+                for pos, label in enumerate(result):
+                    blocks[label].append(pos)
+                yield tuple(tuple(block) for block in blocks)
                 return
-            if mu == nu:
-                if self._base_mu_eq_nu(nu - 1, gl, closed):
-                    for j in range(nu):
-                        a[j] = j
-                    yield emit()
-                return
-            pos = nu - 1
-            ordered_moves = (
-                [(True, mu - 1), *((False, lbl) for lbl in range(mu - 1, -1, -1))]
-                if direction == 1
-                else [*((False, lbl) for lbl in range(mu)), (True, mu - 1)]
-            )
-            for is_new, lbl in ordered_moves:
-                nxt = self._step_general(pos, mu, gl, closed, is_new, lbl)
-                if nxt is None or self._count_general(pos - 1, *nxt) == 0:
+            for count, label, after, updated, parity, step in self._branches(
+                n, remaining, labels, sigma, direction
+            ):
+                if skip >= count:
+                    skip -= count
                     continue
-                a[pos] = lbl
-                next_mu, next_gl, next_closed = nxt
-                if is_new:
-                    yield from dfs_general(
-                        nu - 1,
-                        next_mu,
-                        (mu + sigma) % 2,
-                        direction,
-                        next_gl,
-                        next_closed,
-                    )
-                else:
-                    next_dir = -direction if (lbl + sigma) % 2 else direction
-                    yield from dfs_general(
-                        nu - 1, next_mu, 0, next_dir, next_gl, next_closed
-                    )
+                result[n - 1] = label
+                yield from visit(n - 1, after, updated, parity, step)
 
-        yield from dfs_general(p, r, 0, 1, (-1,) * self._k, not self._free_only)
+        yield from visit(self._p, self._r, (-1,) * len(self._first), 0, 1)
 
 
 class ComponentPreservingFamily(PartitionFamily):
@@ -1607,12 +1309,13 @@ class ComponentPreservingFamily(PartitionFamily):
 # ---- Lazy RIA & MICE tie sequences ----
 
 
-class PartitionTieSequence(Sequence["RepertoireIrreducibilityAnalysis"]):
+class PartitionTieSequence(_RankedSequence["RepertoireIrreducibilityAnalysis"]):
     """Compact, ordered, lazily iterable view of partition-tied RIAs.
 
     ``ties[0]`` is always the exact winning :class:`RepertoireIrreducibilityAnalysis`
     instance (``ties[0] is winner``). Remaining ties are materialized on demand
-    with shared immutable arrays and dynamic ``_state_ties`` linkage.
+    with independent repertoire arrays. Membership, count and index include
+    the partition even though RIA equality alone ignores it.
     """
 
     __slots__ = ("_family", "_winner", "_zero_loss")
@@ -1661,22 +1364,20 @@ class PartitionTieSequence(Sequence["RepertoireIrreducibilityAnalysis"]):
             mechanism=w.mechanism,
             purview=w.purview,
             partition=partition,
-            repertoire=None,
-            partitioned_repertoire=None,
+            repertoire=w.repertoire,
+            partitioned_repertoire=w.partitioned_repertoire,
             specified_state=w.specified_state,
             mechanism_state=w.mechanism_state,
             current_state=w.current_state,
             unit_labels=w.unit_labels,
             selectivity=w.selectivity,
-            reasons=w.reasons,
+            reasons=None if w.reasons is None else list(w.reasons),
             signed_phi=w.signed_phi,
-            partition_margin=w.partition_margin,
+            partition_margin=None,
             signed_normalized_phi=signed_norm,
             precision=w.precision,
             _derive_normalization=not self._zero_loss and signed_norm is None,
         )
-        ria._repertoire = w._repertoire  # pyright: ignore[reportPrivateUsage]
-        ria._partitioned_repertoire = w._partitioned_repertoire  # pyright: ignore[reportPrivateUsage]
         object.__setattr__(ria, "_partition_ties", self)
         ria._state_ties = w._state_ties  # pyright: ignore[reportPrivateUsage]
         return ria
@@ -1707,12 +1408,6 @@ class PartitionTieSequence(Sequence["RepertoireIrreducibilityAnalysis"]):
     def partition_index(self, partition: JointPartition) -> int:
         return self._family.rank(partition)
 
-    def __len__(self) -> int:
-        return _safe_len(self._family.size)
-
-    def count(self, value: Any) -> int:
-        return 1 if value in self else 0
-
     def __iter__(self) -> Iterator[RepertoireIrreducibilityAnalysis]:
         it = iter(self._family)
         try:
@@ -1723,22 +1418,12 @@ class PartitionTieSequence(Sequence["RepertoireIrreducibilityAnalysis"]):
         for part in it:
             yield self._materialize_ria(part)
 
-    @overload
-    def __getitem__(self, index: int) -> RepertoireIrreducibilityAnalysis: ...
-    @overload
-    def __getitem__(
-        self, index: slice
-    ) -> _LazySliceSequence[RepertoireIrreducibilityAnalysis]: ...
-    def __getitem__(
-        self, index: int | slice
-    ) -> (
-        RepertoireIrreducibilityAnalysis
-        | _LazySliceSequence[RepertoireIrreducibilityAnalysis]
-    ):
-        if isinstance(index, slice):
-            start, stop, step = _slice_bounds(index, self.size)
-            return _LazySliceSequence(self, start, stop, step)
-        return self.item_at(_normalize_index(index, self.size))
+    def _position(self, value: object) -> int:
+        from pyphi.models.ria import RepertoireIrreducibilityAnalysis
+
+        if not isinstance(value, RepertoireIrreducibilityAnalysis) or value not in self:
+            raise ValueError("not a member of this partition family")
+        return self._family.rank(value.partition)
 
     def __contains__(self, item: object) -> bool:
         from pyphi.models.ria import RepertoireIrreducibilityAnalysis
@@ -1757,7 +1442,7 @@ class PartitionTieSequence(Sequence["RepertoireIrreducibilityAnalysis"]):
         )
 
 
-class MappedMiceTieSequence(Sequence["MaximallyIrreducibleCauseOrEffect"]):
+class MappedMiceTieSequence(_RankedSequence["MaximallyIrreducibleCauseOrEffect"]):
     """Lazy ``Sequence[MICE]`` view wrapping an owner's lazy RIA ``partition_ties``."""
 
     __slots__ = ("_owner", "_ria_ties")
@@ -1767,6 +1452,8 @@ class MappedMiceTieSequence(Sequence["MaximallyIrreducibleCauseOrEffect"]):
         owner: MaximallyIrreducibleCauseOrEffect,
         ria_ties: PartitionTieSequence,
     ) -> None:
+        if owner.ria is not ria_ties.winner:
+            raise ValueError("the MICE owner must wrap the first partition")
         self._owner = owner
         self._ria_ties = ria_ties
 
@@ -1793,21 +1480,12 @@ class MappedMiceTieSequence(Sequence["MaximallyIrreducibleCauseOrEffect"]):
         return wrapped
 
     def item_at(self, index: int) -> MaximallyIrreducibleCauseOrEffect:
-        if index == 0:
-            return self._owner
         return self._wrap(self._ria_ties.item_at(index))
 
     def iter_range(
         self, start: int, stop: int
     ) -> Iterator[MaximallyIrreducibleCauseOrEffect]:
-        if start == 0 and stop == self.size:
-            yield from self
-            return
-        for offset, ria in enumerate(self._ria_ties.iter_range(start, stop)):
-            if start + offset == 0:
-                yield self._owner
-            else:
-                yield self._wrap(ria)
+        return map(self._wrap, self._ria_ties.iter_range(start, stop))
 
     def contains_partition(self, partition: JointPartition) -> bool:
         return self._ria_ties.contains_partition(partition)
@@ -1815,38 +1493,15 @@ class MappedMiceTieSequence(Sequence["MaximallyIrreducibleCauseOrEffect"]):
     def contains_cut(self, partition: JointPartition) -> bool:
         return self._ria_ties.contains_cut(partition)
 
-    def __len__(self) -> int:
-        return _safe_len(self._ria_ties.size)
-
-    def count(self, value: Any) -> int:
-        return 1 if value in self else 0
-
     def __iter__(self) -> Iterator[MaximallyIrreducibleCauseOrEffect]:
-        it = iter(self._ria_ties)
-        try:
-            next(it)
-        except StopIteration:
-            return
-        yield self._owner
-        for ria in it:
-            yield self._wrap(ria)
+        return map(self._wrap, self._ria_ties)
 
-    @overload
-    def __getitem__(self, index: int) -> MaximallyIrreducibleCauseOrEffect: ...
-    @overload
-    def __getitem__(
-        self, index: slice
-    ) -> _LazySliceSequence[MaximallyIrreducibleCauseOrEffect]: ...
-    def __getitem__(
-        self, index: int | slice
-    ) -> (
-        MaximallyIrreducibleCauseOrEffect
-        | _LazySliceSequence[MaximallyIrreducibleCauseOrEffect]
-    ):
-        if isinstance(index, slice):
-            start, stop, step = _slice_bounds(index, self.size)
-            return _LazySliceSequence(self, start, stop, step)
-        return self.item_at(_normalize_index(index, self.size))
+    def _position(self, value: object) -> int:
+        from pyphi.models.mice import MaximallyIrreducibleCauseOrEffect
+
+        if not isinstance(value, MaximallyIrreducibleCauseOrEffect) or value not in self:
+            raise ValueError("not a member of this partition family")
+        return self._ria_ties.index(value.ria)
 
     def __contains__(self, item: object) -> bool:
         from pyphi.models.mice import MaximallyIrreducibleCauseOrEffect

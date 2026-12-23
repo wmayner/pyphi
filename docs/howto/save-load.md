@@ -261,10 +261,15 @@ metadata = provenance.read_metadata(path)
 
 ## Reading older results
 
-New files use `format_version` 4 to preserve system identity, search
-domain and tie evidence. An earlier reader must be upgraded to interpret
-these fields. This reader also supports versions 1 through 3 of
-the PyPhi 2 format. Files written by PyPhi 1.x's `jsonify` require
+New files use `format_version` 5. A large family of tied partitions is
+stored as a rule for generating the partitions and a reference to the
+winning analysis. Saving a different member preserves its position,
+the winner and the other tied states. JSON and MessagePack store the
+same evidence.
+
+Upgrade older readers before opening version 5 files. This reader also
+supports versions 1 through 4 of the PyPhi 2 format. Files written by
+PyPhi 1.x's `jsonify` require
 {doc}`recomputation </migration/migration-2.0>`.
 
 - Earlier writers could omit tied alternatives. Recompute the search if you

@@ -1,5 +1,5 @@
 # pyright: strict
-"""Certify a unique complete-cut MIP with zero margin via binary64 product bounds.
+"""Certify complete cuts and exact-zero families using binary64 product bounds.
 
 When the binary mask search (:mod:`._mask_mip`) exceeds its candidate budget on
 near-uniform or equal-rate factor tables, millions of partitions can tie on
@@ -25,6 +25,11 @@ Finally, any legal non-complete partition whose normalized φ is at or below
 ``C``'s normalized φ certifies ``partition_margin == 0.0`` under the
 :func:`pyphi.formalism.iit4._kernels.partition_margin` contract (which stops
 at any exact witness of zero without requiring the true nearest rival).
+
+For an exact-zero family the exterior search retains distinct rational
+products and their largest cut counts. Both certificates evaluate the
+scalar and vector scores throughout every retained rounding interval.
+No monotonicity or error bound for a platform logarithm is required.
 """
 
 from __future__ import annotations
@@ -52,10 +57,9 @@ from . import _separable_mip
 
 _MAX_INTERVAL_SAMPLES = 4_000_000
 _CHUNK_SIZE = 262_144
-# Conservative ULP margin between vectorized SIMD log1p/log2 and scalar libm
-# log1p/log2; when this padding affects a borderline decision (precision >= 15),
-# the interval is re-evaluated with exact scalar _scalar_log2_ratio.
-_VEC_SCALAR_ULP_PAD = 8.0
+# Bound the sparse product table even when every mask has a different value.
+_MAX_EXTERIOR_PRODUCTS = 4096
+_MAX_EXTERIOR_TRANSITIONS = 65_536
 # Tie-resolution criteria that leave all exact-zero partitions identically tied.
 _ZERO_TIE_STRATEGIES = frozenset(
     {"NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "PHI", "NEGATIVE_PHI"}
@@ -134,6 +138,24 @@ def _outward(num: int, den: int, *, up: bool) -> int | None:
     return int(np.float64(v).view(np.uint64))
 
 
+def _rounded_interval(
+    lo: int, lo_den: int, hi: int, hi_den: int, terms: int
+) -> tuple[int, int] | None:
+    """Enclose all normal binary64 products, in any multiplication order."""
+    if lo * (1 << 401) < lo_den:
+        return None
+    # Each of at most terms - 1 multiplications introduces a relative
+    # error at most 2⁻⁵³. All factors are in (0, 1], so every intermediate
+    # product is normal if the smallest final product clears the guard.
+    z = 1 << 53
+    base = z ** (terms - 1)
+    low = _outward(lo * (z - 1) ** (terms - 1), lo_den * base, up=False)
+    high = _outward(hi * (z + 1) ** (terms - 1), hi_den * base, up=True)
+    if low is None or high is None or low > high:
+        return None
+    return low, high
+
+
 def _endpoints(f: NDArray[np.float64]) -> tuple[tuple[int, int], ...] | None:
     """Return inclusive binary64 bit-order limits for every cut count ``k``."""
     t, width = f.shape
@@ -146,66 +168,33 @@ def _endpoints(f: NDArray[np.float64]) -> tuple[tuple[int, int], ...] | None:
     upper, b = _extrema(np.maximum.reduceat(factors, start, axis=1), max)
     if len(lower) != s * t + 1 or len(upper) != s * t + 1:
         return None
-    # Guard that every partial product stays safely inside normal binary64.
-    if min(lower) * (1 << 401) < a:
-        return None
-    # At most t - 1 nontrivial multiplications; any parenthesization is
-    # enclosed by [(1 - 2^-53)^(t-1), (1 + 2^-53)^(t-1)].
-    z = 1 << 53
-    lo_mul = (z - 1) ** (t - 1)
-    hi_mul = (z + 1) ** (t - 1)
-    base = z ** (t - 1)
     bounds: list[tuple[int, int]] = []
     for lo_num, hi_num in zip(lower, upper, strict=True):
-        lo_bits = _outward(lo_num * lo_mul, a * base, up=False)
-        hi_bits = _outward(hi_num * hi_mul, b * base, up=True)
-        if lo_bits is None or hi_bits is None or lo_bits > hi_bits:
+        interval = _rounded_interval(lo_num, a, hi_num, b, t)
+        if interval is None:
             return None
-        bounds.append((lo_bits, hi_bits))
+        bounds.append(interval)
     return tuple(bounds)
 
 
 def _interval_raw_bounds(
-    pi: float, p: float, lo: int, hi: int, *, exact_scalar: bool
+    pi: float, p: float, lo: int, hi: int
 ) -> tuple[float, float] | None:
-    """Return ``(min_raw, max_raw)`` over every binary64 float in ``[lo, hi]``.
-
-    When ``exact_scalar=False``, evaluates the vectorized kernel across every
-    float in bounded chunks plus exact scalar endpoints and pads outward by
-    ``_VEC_SCALAR_ULP_PAD`` ULPs to enclose scalar ``_scalar_log2_ratio``.
-    When ``exact_scalar=True``, evaluates both vectorized and scalar paths on
-    every float in ``[lo, hi]`` with zero ULP-gap assumption.
-    """
+    """Bound both scoring paths over every binary64 value in the interval."""
     vmin = math.inf
     vmax = -math.inf
     for start in range(lo, hi + 1, _CHUNK_SIZE):
         end = min(hi + 1, start + _CHUNK_SIZE)
         q = np.arange(start, end, dtype=np.uint64).view(np.float64)
-        vec = _kernels.integrated_information(pi, p, q)
-        if not bool(np.all(np.isfinite(vec))):
-            return None
-        vmin = min(vmin, float(vec.min()))
-        vmax = max(vmax, float(vec.max()))
-        if exact_scalar:
-            sca = np.fromiter(
-                (pi * _scalar_log2_ratio(p, float(y)) for y in q),
-                np.float64,
-                len(q),
-            )
-            if not bool(np.all(np.isfinite(sca))):
+        vector = _kernels.integrated_information(pi, p, q)
+        scalar = np.fromiter(
+            (pi * _scalar_log2_ratio(p, y) for y in q.tolist()), np.float64, len(q)
+        )
+        for scores in (vector, scalar):
+            if not bool(np.all(np.isfinite(scores))):
                 return None
-            vmin = min(vmin, float(sca.min()))
-            vmax = max(vmax, float(sca.max()))
-    if not exact_scalar:
-        for bits in (lo, hi):
-            y = float(np.uint64(bits).view(np.float64))
-            sv = float(pi * _scalar_log2_ratio(p, y))
-            if not math.isfinite(sv):
-                return None
-            vmin = min(vmin, sv)
-            vmax = max(vmax, sv)
-        vmin -= _VEC_SCALAR_ULP_PAD * math.ulp(abs(vmin))
-        vmax += _VEC_SCALAR_ULP_PAD * math.ulp(abs(vmax))
+            vmin = min(vmin, float(scores.min()))
+            vmax = max(vmax, float(scores.max()))
     return vmin, vmax
 
 
@@ -292,7 +281,7 @@ def _verify_intervals(
     Returns ``(lower_normalized, raw_lower, raw_upper)`` when every interval
     certifies uniqueness and no early stop, else ``None``.
     """
-    c_bounds = _interval_raw_bounds(pi, p, *interval[total], exact_scalar=True)
+    c_bounds = _interval_raw_bounds(pi, p, *interval[total])
     if c_bounds is None or c_bounds[0] <= eps:
         return None
     complete_lo, complete_hi = c_bounds
@@ -304,26 +293,12 @@ def _verify_intervals(
     for k in range(first, total):
         lo, hi = interval[k]
         inv_k = 1.0 / k
-        bounds = _interval_raw_bounds(pi, p, lo, hi, exact_scalar=False)
+        bounds = _interval_raw_bounds(pi, p, lo, hi)
         if bounds is None:
             return None
         a, b = bounds
         if not _passes_bounds(a, b, inv_k, eps, complete_lo, complete_best_hi):
-            # Re-check with exact scalar evaluation ONLY if the unpadded
-            # vectorized range could plausibly pass (avoids Python loops on
-            # clear rejections while recovering precision >= 15 borderline hits).
-            pad_a = a + _VEC_SCALAR_ULP_PAD * math.ulp(abs(a))
-            pad_b = b - _VEC_SCALAR_ULP_PAD * math.ulp(abs(b))
-            if not _passes_bounds(
-                pad_a, pad_b, inv_k, eps, complete_lo, complete_best_hi
-            ):
-                return None
-            exact = _interval_raw_bounds(pi, p, lo, hi, exact_scalar=True)
-            if exact is None or not _passes_bounds(
-                exact[0], exact[1], inv_k, eps, complete_lo, complete_best_hi
-            ):
-                return None
-            a, b = exact
+            return None
         raw_lower = min(raw_lower, a)
         raw_upper = max(raw_upper, b)
         lower = min(lower, a * inv_k)
@@ -534,145 +509,74 @@ def _dependency_components(
     return tuple(components), has_free_s, has_free_t
 
 
-def _exterior_upper_bounds(
-    f: NDArray[np.float64], supports: tuple[int, ...]
-) -> tuple[float | None, ...] | None:
-    """Outward-rounded binary64 upper product bound ``hi_broken[k]`` per cut count ``k``.
+def _exterior_products(
+    f: NDArray[np.float64],
+) -> tuple[dict[int, int], int] | None:
+    """Map each broken-support product numerator to its largest cut count.
 
-    For each severed-link count ``k``, computes the exact rational maximum product
-    over all target mask choices where at least one target breaks its minimal
-    support ``(mask & M_i) != M_i``, then rounds ``hi_broken[k] * (1 + 2^-53)^(t-1)``
-    upward to binary64. Entries with no reachable broken combination are ``None``.
+    All denominators divide one power of two. Choosing masks independently
+    includes every legal partition. At a fixed product the greatest number
+    of severed links gives the smallest positive normalized score. Keep the
+    intact path separate even if a broken product happens to equal it.
     """
-    t, width = f.shape
-    s = width.bit_length() - 1
-    idx = np.arange(width, dtype=np.intp)
-    cut_counts = s - np.bitwise_count(idx)
-
+    width = f.shape[1]
+    cuts = width.bit_length() - 1 - np.bitwise_count(np.arange(width, dtype=np.intp))
     scale = 1
-    intact_dp: list[int | None] = [1]
-    broken_dp: list[int | None] = [None]
-
-    for i in range(t):
-        row = f[i]
-        mask_i = supports[i]
-        is_intact = (idx & mask_i) == mask_i
-        intact_val = float(row[-1])
-        intact_n, intact_d = intact_val.as_integer_ratio()
-        broken_max_f: list[float | None] = [None] * (s + 1)
-        all_max_f: list[float | None] = [None] * (s + 1)
-        intact_ok: list[bool] = [False] * (s + 1)
-        for x in range(s + 1):
-            at_x = cut_counts == x
-            if bool(np.any(at_x & is_intact)):
-                intact_ok[x] = True
-            broken_at_x = at_x & ~is_intact
-            if bool(np.any(broken_at_x)):
-                bmax = float(row[broken_at_x].max())
-                broken_max_f[x] = bmax
-                all_max_f[x] = max(bmax, intact_val) if intact_ok[x] else bmax
-            elif intact_ok[x]:
-                all_max_f[x] = intact_val
-
-        ratios_b: list[tuple[int, int] | None] = [
-            None if v is None else v.as_integer_ratio() for v in broken_max_f
-        ]
-        ratios_a: list[tuple[int, int] | None] = [
-            None if v is None else v.as_integer_ratio() for v in all_max_f
-        ]
-        den = intact_d
-        for pair in (*ratios_b, *ratios_a):
-            if pair is not None and pair[1] > den:
-                den = pair[1]
-        scale *= den
-        intact_step = intact_n * (den // intact_d)
-        step_b: list[int | None] = [
-            None if p is None else p[0] * (den // p[1]) for p in ratios_b
-        ]
-        step_a: list[int | None] = [
-            None if p is None else p[0] * (den // p[1]) for p in ratios_a
-        ]
-
-        prev_len = len(intact_dp)
-        new_len = prev_len + s
-        next_intact: list[int | None] = [None] * new_len
-        next_broken: list[int | None] = [None] * new_len
-        for k in range(new_len):
-            lo_x = max(0, k + 1 - prev_len)
-            hi_x = min(k, s)
-            best_b: int | None = None
-            has_i = False
-            i_val = 0
-            for x in range(lo_x, hi_x + 1):
-                prev_k = k - x
-                pi_val = intact_dp[prev_k]
-                pb_val = broken_dp[prev_k]
-                if pi_val is not None:
-                    if intact_ok[x]:
-                        has_i = True
-                        i_val = pi_val * intact_step
-                    sb = step_b[x]
-                    if sb is not None:
-                        cand = pi_val * sb
-                        if best_b is None or cand > best_b:
-                            best_b = cand
-                if pb_val is not None:
-                    sa = step_a[x]
-                    if sa is not None:
-                        cand = pb_val * sa
-                        if best_b is None or cand > best_b:
-                            best_b = cand
-            if has_i:
-                next_intact[k] = i_val
-            next_broken[k] = best_b
-        intact_dp = next_intact
-        broken_dp = next_broken
-
-    z = 1 << 53
-    hi_mul = (z + 1) ** (t - 1)
-    base = z ** (t - 1)
-    bounds: list[float | None] = []
-    for num in broken_dp:
-        if num is None:
-            bounds.append(None)
-            continue
-        hi_bits = _outward(num * hi_mul, scale * base, up=True)
-        if hi_bits is None:
+    intact = 1
+    intact_cuts = 0
+    broken: dict[int, int] = {}
+    budget = _MAX_EXTERIOR_TRANSITIONS
+    for row in f:
+        values, inverse = np.unique(row, return_inverse=True)
+        budget -= (len(broken) + 1) * len(values)
+        if budget < 0:
             return None
-        bounds.append(float(np.uint64(hi_bits).view(np.float64)))
-    return tuple(bounds)
+        largest = np.zeros(len(values), dtype=np.intp)
+        np.maximum.at(largest, inverse, cuts)
+        fractions = [float(x).as_integer_ratio() for x in values]
+        den = max(d for _, d in fractions)
+        scale *= den
+        steps = [num * (den // d) for num, d in fractions]
+        keep = int(inverse[-1])
+        next_broken: dict[int, int] = {}
+        for i, factor in enumerate(steps):
+            count = int(largest[i])
+            # _minimal_supports proved that exactly the masks retaining
+            # every required source produce the intact value.
+            if i != keep:
+                product = intact * factor
+                next_broken[product] = max(
+                    next_broken.get(product, 0), intact_cuts + count
+                )
+            for num, prev in broken.items():
+                product = num * factor
+                next_broken[product] = max(next_broken.get(product, 0), prev + count)
+            if len(next_broken) > _MAX_EXTERIOR_PRODUCTS:
+                return None
+        intact *= steps[keep]
+        intact_cuts += int(largest[keep])
+        broken = next_broken
+    return broken, scale
 
 
 def _exterior_is_separated(
-    values: _kernels.MechanismFactors,
-    supports: tuple[int, ...],
-    first: int,
-    eps: float,
+    values: _kernels.MechanismFactors, first: int, eps: float
 ) -> bool:
-    """Certify that every broken-component cut stays strictly above ``eps``
-    in both raw φ and normalized φ."""
-    upper = _exterior_upper_bounds(values.factors, supports)
-    if upper is None:
+    """Prove raw and normalized separation for every broken-support cut."""
+    products = _exterior_products(values.factors)
+    if products is None:
         return False
-    pi = float(values.selectivity)
+    numerators, scale = products
     p = float(values.probability)
-    total = values.n_sources * values.n_targets
-    for k in range(first, total + 1):
-        hi_q = upper[k]
-        if hi_q is None:
+    pi = float(values.selectivity)
+    for num, k in numerators.items():
+        if k < first:
             continue
-        if hi_q >= p:
+        interval = _rounded_interval(num, scale, num, scale, values.n_targets)
+        if interval is None:
             return False
-        edge_scalar = float(pi * _scalar_log2_ratio(p, hi_q))
-        edge_vec = float(
-            _kernels.integrated_information(pi, p, np.array([hi_q], dtype=np.float64))[0]
-        )
-        if not (math.isfinite(edge_scalar) and math.isfinite(edge_vec)):
-            return False
-        edge = min(edge_scalar, edge_vec)
-        guard = max(1e-12 * abs(edge), 64.0 * math.ulp(abs(edge)))
-        raw_lo = edge - guard
-        if raw_lo <= eps or raw_lo * (1.0 / k) <= eps:
+        bounds = _interval_raw_bounds(pi, p, *interval)
+        if bounds is None or bounds[0] <= eps or bounds[0] * (1.0 / k) <= eps:
             return False
     return True
 
@@ -711,7 +615,7 @@ def _certify_component_family(
     if family.size < 1 or (not shortcircuit and family.size < 2):
         return None
     first = values.n_sources if direction == Direction.CAUSE else values.n_targets
-    if not _exterior_is_separated(values, supports, first, 10.0**-precision):
+    if not _exterior_is_separated(values, first, 10.0**-precision):
         return None
     return ZeroTieCertificate(components=components, single_prefix_stop=shortcircuit)
 

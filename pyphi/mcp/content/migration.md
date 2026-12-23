@@ -312,8 +312,9 @@ ces = pyphi.load("ces.json")     # or CauseEffectStructure.load("ces.json")
 
 The extensions `.json`, `.mpk`, and `.msgpack` select the format. A final
 `.gz` adds compression. Use `pyphi.Analysis.load(path)` to check the stored
-type. PyPhi 2 writes `format_version` 4 and reads versions 1 through 4.
-Older readers cannot open version 3. Earlier files may omit ties or
+type. PyPhi 2 writes `format_version` 5 and reads versions 1 through 5.
+Version 5 preserves large partition tie families and their winners.
+Upgrade older readers before opening new files. Earlier files may omit ties or
 provenance. Recompute if complete alternatives matter. A missing record
 stays unknown on load.
 
