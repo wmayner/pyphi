@@ -448,10 +448,10 @@ def _find_mip_single_state_from_tables(
         ):
             count = joint_partition_count(len(mechanism), len(purview))
             warnings.warn(
-                f"The binary mask search could not certify a {direction.name.lower()} "
-                f"MIP for {len(sources)} sources and {len(targets)} targets. "
-                f"Falling back to enumeration of up to {count:,} joint partitions "
-                "for this specified state.",
+                f"The exact mechanism search could not certify a "
+                f"{direction.name.lower()} MIP for {len(sources)} sources and "
+                f"{len(targets)} targets. Falling back to enumeration of up to "
+                f"{count:,} joint partitions for this specified state.",
                 MechanismFallbackWarning,
                 stacklevel=2,
             )

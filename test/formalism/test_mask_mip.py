@@ -248,7 +248,17 @@ def test_public_overflow_restarts_at_first_partition(direction, monkeypatch):
         monkeypatch.setattr(
             _product_bounds, "certify_zero_tie_family", lambda *_a, **_kw: None
         )
-        result = run()
+        # The DP can still prove this early stop after the mask budget
+        # is exhausted. The scalar path must start over if it too declines.
+        assert mip_summary(run()) == mip_summary(reference)
+        assert not seen
+
+        def decline(*args, **kwargs):
+            raise _separable_mip.TooManyPartitions
+
+        monkeypatch.setattr(mip._lagrangian_mip, "search", decline)
+        with pytest.warns(MechanismFallbackWarning, match="joint partitions"):
+            result = run()
         assert seen == expected
         assert result.phi == 0 and result.partition_margin is None
         assert mip_summary(result) == mip_summary(reference)
@@ -369,13 +379,30 @@ def test_scope_and_budget(monkeypatch):
             assert search() is None
         f[3, 1] = 0.5
         mixed = _kernels.MechanismFactors(f, 0.5, 2**-4, (3,) * n)
-        assert mip._searched(mixed, Direction.EFFECT, n, 4, False) is None
+        assert not list(
+            masks.batches(mixed, Direction.EFFECT, 1e-13, False, None, prefix_only=False)
+        )
+        with pytest.raises(_separable_mip.TooManyPartitions):
+            mip._searched(mixed, Direction.EFFECT, n, 4, False)
         f[:, -1] = 0.875
         values = _kernels.MechanismFactors(f, 0.5, 0.875**4, None)
         monkeypatch.setattr(masks, "_MAX_VISITS", 1)
         # The search by source block takes over from the mask search.
         assert search() is not None
         monkeypatch.setattr(_block_mip, "MAX_NODES", 1)
+        with pytest.raises(_separable_mip.TooManyPartitions):
+            list(
+                masks.batches(
+                    values, Direction.EFFECT, 1e-13, False, None, prefix_only=False
+                )
+            )
+        # The general solver can still finish the pair after both limits.
+        assert search() is not None
+
+        def decline(*args, **kwargs):
+            raise _separable_mip.TooManyPartitions
+
+        monkeypatch.setattr(mip._lagrangian_mip, "search", decline)
         with pytest.raises(_separable_mip.TooManyPartitions):
             search()
 

@@ -10,7 +10,7 @@ class PyPhiWarning(UserWarning):
 
 
 class MechanismFallbackWarning(PyPhiWarning):
-    """An exact binary mask search is falling back to partition enumeration."""
+    """An exact mechanism MIP search is falling back to partition enumeration."""
 
 
 class MissingOptionalDependenciesWarning(PyPhiWarning):

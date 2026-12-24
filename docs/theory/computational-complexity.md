@@ -325,10 +325,25 @@ reported scores are still limited by their floating-point representation.
   probability must agree exactly. The solver evaluates the selected
   partitions separately for each state.
 
+  For 11–16 sources and 4–16 targets, a subset dynamic program also
+  handles mixed alphabets and binary searches that exhaust their
+  candidate budgets. It subtracts a trial normalized score times each
+  cut's capacity from the loss. A negative reduced cost means that a
+  better partition exists. Relaxing the constraint that each target
+  uses at most one source block gives a lower bound by dynamic programming
+  over disjoint source subsets. A second bound uses target subsets when
+  there are few targets. Branching resolves conflicting assignments.
+  The search restores enumeration order and uses the usual score and tie
+  rules on the remaining candidates. An inconclusive bound or exhausted
+  budget leaves the exhaustive fallback available.
+
+  These checks are per mechanism, purview and specified state. They do
+  not bound the number of those triples in a complete analysis.
+
   If a check is inconclusive, the general search can still be prohibitive.
   Eleven sources and four targets already allow over 74 million partitions.
 
-  When the exact binary mask search hands a specified state to the
+  When exact search in this size range hands a specified state to the
   general search, ``MechanismFallbackWarning`` gives the full partition
   count for that state before enumeration starts. An early stop can
   reduce the actual work. For a direct call, turn this warning into an

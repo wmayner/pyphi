@@ -76,6 +76,7 @@ from . import _cause_purviews
 from . import _effect_purviews
 from . import _few_targets_mip
 from . import _kernels
+from . import _lagrangian_mip
 from . import _mask_mip
 from . import _partition_scores as scores
 from . import _product_bounds
@@ -146,7 +147,7 @@ def _may_search(
             sources <= _separable_mip.MAX_SOURCES
             and targets <= _separable_mip.MAX_TARGETS
         )
-        or (binary and _mask_mip.supports(sources, targets))
+        or (_mask_mip if binary else _lagrangian_mip).supports(sources, targets)
     )
 
 
@@ -1147,7 +1148,7 @@ def _searched(
         and min(sources, targets) >= 2
         and max(sources, targets) > _separable_mip.MAX_SOURCES
     ):
-        found = _score_masks(
+        found = _score_large(
             values,
             direction,
             n_mechanism,
@@ -1184,6 +1185,98 @@ def _searched(
         values, direction, n_mechanism, n_purview, tolerance, roundoff=roundoff
     )
     return _score_separable(search, shortcircuit, cutoff_ratio, review_stop)
+
+
+def _score_large(
+    values: MechanismFactors,
+    direction: Direction,
+    n_mechanism: int,
+    n_purview: int,
+    tolerance: float,
+    shortcircuit: bool,
+    cutoff_ratio: float | None,
+    review_stop: _separable_mip.StopReview | None,
+    *,
+    prefix_only: bool,
+    replay: scores.Replay | None = None,
+) -> _Found | None:
+    """Run the binary search first and use subset DP for remaining large pairs."""
+    if values.source_sizes is None:
+        try:
+            return _score_masks(
+                values,
+                direction,
+                n_mechanism,
+                n_purview,
+                tolerance,
+                shortcircuit,
+                cutoff_ratio,
+                review_stop,
+                prefix_only=prefix_only,
+                replay=replay,
+            )
+        except _separable_mip.TooManyPartitions:
+            if prefix_only:
+                raise
+    if prefix_only:
+        return None
+    return _score_lagrangian(
+        values,
+        direction,
+        n_mechanism,
+        n_purview,
+        tolerance,
+        shortcircuit,
+        cutoff_ratio,
+        review_stop,
+        replay=replay,
+    )
+
+
+def _score_lagrangian(
+    values: MechanismFactors,
+    direction: Direction,
+    n_mechanism: int,
+    n_purview: int,
+    tolerance: float,
+    shortcircuit: bool,
+    cutoff_ratio: float | None,
+    review_stop: _separable_mip.StopReview | None,
+    *,
+    replay: scores.Replay | None = None,
+) -> _Found | None:
+    """Score candidates from the Lagrangian subset-partition DP."""
+    result = _lagrangian_mip.search(
+        values,
+        direction,
+        tolerance,
+        shortcircuit,
+        cutoff_ratio,
+        review_stop=review_stop,
+        replay=replay,
+        strategy=_strategy(),
+    )
+    if result is None:
+        return None
+    scored = _score_rows(
+        values,
+        result.shared,
+        result.partitions.__getitem__,
+        shortcircuit,
+        review_stop=review_stop,
+        last=_separable_mip.last_partition(n_mechanism, n_purview),
+    )
+    if scored is None:
+        return None
+    shared, signed_phi, partition, complete, _, inv_max_phi = scored
+    return (
+        shared,
+        signed_phi,
+        partition,
+        complete and result.complete,
+        result.beyond,
+        inv_max_phi,
+    )
 
 
 def _score_masks(

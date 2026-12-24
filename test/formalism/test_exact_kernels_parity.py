@@ -901,7 +901,8 @@ def test_noisy_parity_search_keeps_the_exact_margin(monkeypatch, direction, n):
         system = System(sub, (0,) * n)
         mip = system.find_mip(direction, units, units)
         assert _mechanism_mip._may_search(direction, n, n)
-        assert not _mechanism_mip._may_search(direction, 11, 11, binary=False)
+        assert _mechanism_mip._may_search(direction, 11, 11, binary=False)
+        assert not _mechanism_mip._may_search(direction, 17, 11, binary=False)
 
     # With a proper subset of inputs the OFF factor retains 3/4 of its
     # intact value if the self-link survives, at most (3/4)**2 otherwise.
@@ -963,7 +964,8 @@ def test_asymmetric_exact_search_preserves_winner_and_margin(
     with IIT_4_CONFIG, config.override(parallel=False, precision=13):
         larger = (4, n) if cause else (n, 4)
         assert _mechanism_mip._may_search(direction, *larger)
-        assert not _mechanism_mip._may_search(direction, *larger, binary=False)
+        assert _mechanism_mip._may_search(direction, *larger, binary=False)
+        assert not _mechanism_mip._may_search(direction, 17, 4, binary=False)
         assert not _mechanism_mip._may_search(direction, 17, 2)
         assert not _mechanism_mip._may_search(direction, 2, 17)
         sub = Substrate.from_factored(FactoredTPM(factors=factors), cm=cm)
