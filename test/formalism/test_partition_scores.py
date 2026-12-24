@@ -5,6 +5,7 @@ from __future__ import annotations
 from fractions import Fraction
 from itertools import permutations
 from itertools import product
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -296,6 +297,59 @@ def test_binary_weighted_scores_match_rational_cross_powers():
             assert left.compare(right) == (a > b) - (a < b)
 
 
+@pytest.mark.parametrize("exponent", [-1100, -1060, -300, -40, -10, -2, 0, 1, 40, 1100])
+def test_values_are_accurate_at_every_probability_ratio(exponent):
+    """Compare reported values to bounds on the exact weighted logarithm."""
+    rng = np.random.default_rng(exponent + 2000)
+    for _ in range(20):
+        a, b, scale = (Fraction(float(x)) for x in rng.uniform(0.5, 1, size=3))
+        loss = Loss(a / b * Fraction(2) ** exponent, scale, 4)
+        low, high = loss.bounds(60)
+        assert abs(Fraction(loss.value()) - low) <= Fraction(2) ** -48 * abs(high)
+
+
+def test_comparisons_agree_with_enclosed_logarithms():
+    """Vary the relative gap across the binary64 rounding boundary."""
+    rng = np.random.default_rng(3)
+    bases = (2, 4, 1 << 20, 3, 6)
+    decided = set()
+    for exponent in range(-60, 1, 4):
+        for base, other in product(bases, repeat=2):
+            p, scale = (Fraction(float(x)) for x in rng.uniform(0.1, 1, size=2))
+            left = Loss(p if rng.random() < 0.5 else 1 / p, scale, base)
+            # Move the selectivity off the one that makes the scores equal.
+            equal = Loss(left.ratio, Fraction(1), other).value()
+            shift = 1 + Fraction(int(rng.choice((-1, 1)))) * Fraction(2) ** exponent
+            right = Loss(left.ratio, Fraction(left.value() / equal) * shift, other)
+            order = left.compare(right)
+            assert order == left._compare_bounds(right) == -right.compare(left)
+            decided.add(order)
+    assert decided >= {-1, 1}
+
+
+def test_lesser_direction_of_two_strongly_preventative_cuts():
+    """Close negative losses with unequal selectivities keep their exact order."""
+    rng = np.random.default_rng(5)
+    chosen = set()
+    for _ in range(50):
+        a, b, scale = (Fraction(float(x)) for x in rng.uniform(0.5, 1, size=3))
+        left = Loss(a / (1 << 40), scale)
+        right = Loss(b / (1 << 40), Fraction(1))
+        # Cause and effect scores differ by one part in a hundred million.
+        matched = left.bounds(40)[0] / right.bounds(40)[0]
+        shift = 1 + Fraction(int(rng.choice((-1, 1))), 10**8)
+        right = Loss(right.ratio, matched * shift)
+        replay = scores.Replay(None, {})
+        vars(replay)["laws"] = tuple(
+            SimpleNamespace(cause=False, loss=lambda *_, loss=loss, **__: loss)
+            for loss in (left, right)
+        )
+        least = left if left._compare_bounds(right) < 0 else right
+        assert replay.edges(frozenset()) is least
+        chosen.add(least is left)
+    assert chosen == {True, False}
+
+
 def test_exact_weighted_log_comparison_and_sub_ulp_gap():
     def score(p, base, scale=1):
         return Loss(Fraction(p), Fraction(scale), base)
@@ -323,3 +377,38 @@ def test_underflow_cannot_turn_a_proven_positive_loss_into_a_zero():
         smaller = Loss(loss.ratio, Fraction(1, 2))
         with pytest.raises(FloatingPointError, match="rounded to zero"):
             smaller.raw_value()
+
+
+def test_mixed_bases_and_extreme_ratios():
+    """Check cross-powers and sign shortcuts against logarithm bounds."""
+    pairs = [
+        # Mixed power-of-two and non-power-of-two bases with distinct selectivities.
+        (
+            Loss(Fraction(889, 709), Fraction(11, 7), 4),
+            Loss(Fraction(681, 334), Fraction(3, 5), 9),
+        ),
+        # Near-unity ratios differing only at 180-bit precision.
+        (
+            Loss(Fraction((1 << 180) + 5, 1 << 180), Fraction(1, 3), 16),
+            Loss(Fraction((1 << 180) + 6, 1 << 180), Fraction(1, 3), 16),
+        ),
+        # Ratios beyond binary64 range (> 2**1024).
+        (
+            Loss(Fraction(3 << 1200, 1), Fraction(1, 2), 8),
+            Loss(Fraction(5 << 1200, 1), Fraction(1, 2), 16),
+        ),
+        # Opposite-sign losses.
+        (
+            Loss(Fraction(5, 4), Fraction(1, 3), 4),
+            Loss(Fraction(3, 4), Fraction(2, 3), 9),
+        ),
+        # Subnormal delta near unity.
+        (
+            Loss(Fraction((1 << 1000) + 1, 1 << 1000), Fraction(1), 4),
+            Loss(Fraction((1 << 1000) + 2, 1 << 1000), Fraction(1), 8),
+        ),
+    ]
+    for left, right in pairs:
+        exact = left._compare_bounds(right)
+        assert left.compare(right) == exact
+        assert right.compare(left) == -exact

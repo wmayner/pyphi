@@ -76,20 +76,28 @@ class Loss:
         return value
 
     def value(self) -> float:
-        """Evaluate a raw loss without first rounding the probability ratio."""
-        if self.ratio == 1 or not self.selectivity:
+        """Evaluate a raw loss without first rounding the probability ratio.
+
+        Notes
+        -----
+        The logarithm of a ratio near one is taken from the exact change,
+        log1p(p/q - 1). Below one half the change is close to -1, where its
+        rounding would be magnified by up to q/p, and the logarithm of the
+        ratio itself is accurate. A ratio outside the normal range is split.
+        """
+        p, q = self.ratio.numerator, self.ratio.denominator
+        if p == q or not self.selectivity:
             return 0.0
-        delta = self.ratio - 1
-        if abs(delta) < 1:
-            change = float(delta)
-            if -1 < change < 1:
-                return float(self.selectivity) * math.log1p(change) / math.log(self.base)
+        if q <= 2 * p < 4 * q:
+            change = (p - q) / q
+            return float(self.selectivity) * math.log1p(change) / math.log(self.base)
         try:
-            log_ratio = math.log2(float(self.ratio))
-        except (ValueError, OverflowError):
-            log_ratio = math.log2(self.ratio.numerator) - math.log2(
-                self.ratio.denominator
-            )
+            ratio = p / q
+        except OverflowError:
+            ratio = 0.0
+        log_ratio = (
+            math.log2(ratio) if ratio >= float_info.min else math.log2(p) - math.log2(q)
+        )
         return float(self.selectivity) * log_ratio / math.log2(self.base)
 
     def key(self, name: str) -> Loss:
@@ -119,9 +127,20 @@ class Loss:
             return 0
         a, b = self.ratio.numerator, self.ratio.denominator
         c, d = other.ratio.numerator, other.ratio.denominator
-        if a == b or c == d:
+        # With equal normalization and selectivity the logarithm is monotone.
+        if not self.selectivity:
+            a = b
+        if not other.selectivity:
+            c = d
+        if (
+            a == b
+            or c == d
+            or (self.base == other.base and self.selectivity == other.selectivity)
+        ):
             left, right = a * d, b * c
             return (left > right) - (left < right)
+        if (a < b) != (c < d):
+            return -1 if a < b else 1
         if self.base == other.base and a == c and b == d:
             return (1 if a > b else -1) * (
                 (self.selectivity > other.selectivity)
@@ -487,8 +506,7 @@ class Replay:
             if best is None:
                 best = loss
                 continue
-            gap = loss.value() - best.value()
-            if gap < -GUARD or (abs(gap) <= GUARD and loss.compare(best) < 0):
+            if loss.compare(best) < 0:
                 best = loss
         assert best is not None
         return best
