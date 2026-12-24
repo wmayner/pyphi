@@ -66,43 +66,16 @@ did not record.
   2026, Eq. 23). Select `"IIT_4_0_2023"` for system φ without the
   requirement, or `"IIT_3_0"` for IIT 3.0. Under the default, deterministic
   systems compute φₛ = 0.
-- **Orders-of-magnitude exact speedups across the stack** (zero approximation;
-  fast IIT 4.0 kernels re-evaluate selected partitions through the reference
-  `evaluate_partition` with automatic fallback):
-  - *Per-unit factor tables, exact O(4ⁿ) Dinkelbach–DP & lower-bound pruning:*
-    6-unit SIA drops from 35.5 s to 128 ms (17–44 ms cached), 7-unit from
-    5.15 min to 298 ms, and decomposing directed set partitions by emitting
-    subset $E$ with certified per-unit lower-bound pruning and `uint32` masks
-    reduces 9–20 unit SIA from super-exponential $B_n(3)$ to exact $O(4^n)$ DP
-    (10u / 40.1M cuts in 0.45 s, 12u / 3.78B cuts in 1.4 s, 14u / 420B cuts in
-    4.3 s, 16u / 54.3T cuts in 20 s, 17u / 650T cuts in 100 s, 18u / 8.05Q
-    cuts in 4.5 min at 732 MB RSS on one core, with flat-memory row-budgeted
-    streaming as fallback).
-  - *Separable Dinkelbach bounds, 2-block pruning, union marginalization & MacroSystem kernels:*
-    warm-starts Dinkelbach over 3-column 2-block partitions with lazy full
-    set-partition tensors, certified runner-up cutoffs (`BelowCutoff`), and
-    bound-filtered candidate enumeration; shares one full-union effect
-    repertoire per mechanism and single-pass cause likelihoods; defers
-    `intact_factors` behind exact column-0 total-cut upper bounds (49% fewer
-    dense-system searches); defers partition/margin materialization on losing
-    purviews; scores congruence ties directly over per-atom densities; and
-    enables exact factor-table kernels on `MacroSystem` — cutting 6-unit
-    Fig. 6D CES from 16.5 min to 4.6 s warm (6.4 s cold), 8-unit ring CES to
-    20 s, 9-unit ring CES (373 distinctions) to 71 s, 7-unit dense CES from
-    84 s to 14 s, and 6-unit coarse-grained `MacroSystem` SIA / CES to
-    63 ms / 2.5 s on one core.
-  - *Variable-elimination & closed-form engines:* factor-product/VE forward
-    repertoires, compact parent-only `FactoredTPM` (157× faster 63u lookups;
-    lifts NumPy's 64-dim storage cap), boolean-VE `validate.state_reachable`
-    (26u: 14.8 s → 2.2 ms, 6,680×), closed-form Stirling-sum
-    `estimate_analysis` (10u: 67.9 s → 2.8 ms, 24,400×), closed-form
-    `Perception.richness` (386×), suffix-table `analytical_differentiation`
-    (2,130×), exact analytical `exact_matching` (314 ms at 256 stimuli),
-    step-by-step macro sequence contraction (277× faster, 58× less RAM at 10u),
-    and lazy/DFS-pruned exact `plot_ces` views (52–54× faster).
-  - *Infrastructure:* content-addressed caches, reduced-dimension cause-side
-    inversion, removal of per-override config serialization (~60–300×),
-    winner-only provenance (108×), and state-deduplicated `analyze_trajectory`.
+- **Faster exact searches.** IIT 4.0 searches reuse per-unit factor tables,
+  reduce system cuts to subset partition problems and prune mechanism
+  partitions with certified bounds. The selected partitions are checked
+  against the reference implementation. Large cause-state ties and
+  repeated cut scores share storage. See the [measured results and
+  benchmark revisions](docs/whats-new-in-2.0.md#performance).
+- **Other optimizations** include compact parent-only TPMs, variable
+  elimination for reachability, closed-form cost estimates and matching,
+  step-by-step macro contraction, lazy visualization and content-addressed
+  caches.
 - **New research tools**: substrate estimation from data with uncertainty
   propagation (`pyphi.estimate`), continuous parameter landscapes and
   optimization (`pyphi.landscape`, `pyphi.optimize`), and certified upper
@@ -1655,14 +1628,26 @@ did not record.
   probe) while retaining exact ordinary scoring, ties, and partition margins,
   and falling back cleanly to the general search when too many cuts compete.
 - Optimized visualization projection and layout kernels: replaced O(D³) transitive reduction in `_inclusion_order` with bitmask-accelerated O(D²/w) reduction (~10× faster at 255 distinctions), replaced O(m²) per-atom `ScaledSum` loops in `_pair_sums_closed_form` with a bit-identical O(m) single-pass guard-bit prefix sum (~52× faster at m=600, O(1) after saturation), vectorized pairwise Jaccard distances in `_mice_distance`, and vectorized `Substrate.plot()` state-by-state TPM construction.
-- **Per-unit factor tables (`System.sia`, `find_mip`):** Precomputing each unit's $2^m$ cut factors lets vectorized table lookups score millions of partitions directly instead of rebuilding repertoires from scratch (6u SIA: `35.5 s → 128 ms` first call / `17–44 ms` warm; 7u: `5.15 min → 298 ms`).
-- **Exact $O(4^n)$ Dinkelbach–DP & lower-bound pruning (9–20 unit SIA):** Decomposing directed set partitions by the union $E$ of output-severed parts makes $\varphi_c$, $\varphi_e$, and $K$ additive over blocks, solving exact system MIPs (with ties, runner-up, and partition margin) via Dinkelbach's method and subset-partition DP in $O(4^n)$ worst-case time instead of super-exponential $B_n(3)$ while a certified per-unit lower bound prunes >90% of emitting subsets $E$ upfront and high-bit slice factoring bounds split memory across `uint32` masks (`10u: 0.45 s`, `12u / 3.78B cuts: 1.4 s`, `14u / 420B cuts: 4.3 s`, `16u / 54.3T cuts: 20 s`, `17u / 650T cuts: 100 s`, `18u / 8.05Q cuts: 4.5 min` at 732 MB RSS on a single core, with flat ~40 MB row-budgeted streaming as fallback up to 20 units).
-- **Separable Dinkelbach bounds, 2-block pruning, shared effect factors & `MacroSystem` kernels:** Fixing the source-side partition makes φ additive over target units; Dinkelbach fractional programming warm-starts over 3-column 2-block partitions before lazily building the full set-partition tensor, pruning losing purviews early via certified runner-up cutoffs and filtering `collect()` rows from converged Dinkelbach bounds (`(8, 8)` 2.54B-partition pairs in `207–269 ms`), while `find_mice` shares per-unit effect factors in direct arithmetic order (`_effect_purviews`) and single-pass cause likelihoods, defers `intact_factors` behind exact column-0 total-cut upper bounds $\varphi(\theta_{\text{total}})$ (pruning 49% of dense-system searches), caches binary normalizers, defers `JointPartition`/`beyond()`/`evaluate_partition` on losing purviews, scores `resolve_congruence` directly over per-atom densities, and extends all exact factor-table kernels to `MacroSystem` (cutting 8-unit ring CES `177 s → 20 s`, 9-unit ring CES to `71 s`, 7-unit ring `36 s → 6.8 s`, 7-unit dense `84 s → 14 s`, 6-unit Fig. 6D CES `16.5 min → 4.6 s` warm / `6.4 s` cold, and 6-unit coarse-grained `MacroSystem` SIA / CES to `63 ms / 2.5 s`).
+- Per-unit factor tables let `System.sia` and `find_mip` evaluate cuts by
+  lookup. For 9–20 units the system search decomposes directed partitions
+  by the union of output-severed parts and uses Dinkelbach's method and
+  subset partition dynamic programming. A streamed search bounds the
+  memory used by the fallback.
+- For mechanism partitions, fixing the source partition makes the objective
+  additive over targets. The search starts with two-block partitions and
+  uses bounds to skip losing candidates while retaining runner-up and
+  margin information. `System` and `MacroSystem` share these kernels.
 - **Factor-product and variable-elimination repertoires:** `forward_cause_repertoire` multiplies per-mechanism factors directly and `unconstrained_forward_effect_repertoire` eliminates mechanism units greedily one by one, replacing the 16-unit state-count ceiling with an array-size guard.
-- **Compact parent-only `FactoredTPM`:** Storing each unit's factor strictly over its parents in owned read-only buffers lifts NumPy's 64-dimension storage cap (100-unit build in `10.6 ms`) and speeds 63-unit row lookups `157×`.
-- **Boolean variable elimination for reachability & closed-form cost counting:** `validate.state_reachable` contracts boolean support indicators over sparse parent scopes (`26u: 14.8 s → 2.21 ms`, `6,680×`, avoiding underflow); `estimate_analysis` counts built-in partitions via closed-form sums over Stirling numbers (`10u: 67.9 s → 2.79 ms`, `24,400×`).
-- **Closed-form matching, richness & differentiation:** Replaced relation enumeration and $2^K$ inclusion–exclusion with distinction algebra, overlap-only corrections, and subset-count tables (`Perception.richness` `386×`, `analytical_differentiation` `2,130×` at $K=16$, plus exact analytical `exact_matching` in `314 ms` at 256 stimuli).
-- **Step-by-step macro contraction & hot-path trimming:** Contracting multi-step ($\tau > 1$) macro sequence distributions one step at a time cuts 10-unit runtime `277×` and peak RAM `58×` (with content-fingerprint macro φₛ memoization); cached `Provenance` environment lookups (`108×` per call, captured for winners only), bitmask `block_reducible` (`9.5×`), amortized cache eviction, and hashed campaign stride keys remove constant-factor overhead.
+- `FactoredTPM` stores each unit's factor over its parents in owned,
+  read-only buffers, lifting NumPy's dimension limit for sparse substrates.
+- `validate.state_reachable` contracts Boolean support indicators.
+  `estimate_analysis` uses sums over Stirling numbers for built-in schemes.
+- Closed-form distinction algebra, overlap corrections and subset counts
+  accelerate `Perception.richness`, `analytical_differentiation` and
+  `exact_matching`.
+- Macro sequence contractions advance one time step at a time. Macro
+  analyses reuse content fingerprints. Provenance capture caches environment
+  lookups, and `block_reducible` uses bit masks.
 - Avoid large intermediate tables when checking whether a factored TPM can
   produce a state. PyPhi tries constant inputs first and searches partial
   assignments when a Boolean elimination step would exceed 4,194,304 cells.

@@ -253,35 +253,39 @@ and `exact_matching` (Mayner, Juel & Tononi 2024).
 (whats-new-exact-searches)=
 ## Performance
 
-PyPhi 2.0 replaces per-partition repertoire reconstruction with exact
-combinatorial and factor-table algorithms. None of these speedups approximates
-the formalism: fast IIT 4.0 searches only *select* winning, tied, and runner-up
-partitions, then re-evaluate them through the reference `evaluate_partition`
-(falling back automatically if they ever disagree by more than $10^{-11}$).
+PyPhi 2.0 uses factor tables and combinatorial searches to find minimum
+partitions. The exact IIT 4.0 kernels check selected partitions against
+`evaluate_partition` and fall back to the general search on disagreement.
+The separate `UPPER_BOUND` option is a heuristic.
+
+The figure reports a **13 December 2026 development benchmark**. The
+baseline was `134a8f31`, ten commits after rc4. The candidate was a working
+tree based on `d92c60a0` with changes to 25 source files. Further changes to
+partition comparisons, tie handling and memory use followed this measurement.
 
 ```{figure} _static/whats-new-performance.svg
-:alt: Three-panel scientific plot. Top: log-scale wall time of exact System.sia() for 3 to 16 units on one core, comparing PyPhi 2.0 (reaching 54 trillion cuts in 1.6 min) against 2.0.0rc4. Middle: measured exact speedups across 10 workloads from 20x to 30,200x. Bottom: opt-in UPPER_BOUND and CESScope milestones from 64 to 225 units.
+:alt: Single-core system analysis from 3 to 16 units, speedups on ten workloads, and opt-in upper bounds and scoped computations on systems of 64 to 225 units.
 :class: dark-light
 :width: 100%
 
-Single-core wall time of exact `System.sia()` on a noisy-majority ring (top;
-dashed line extrapolates `2.0.0rc4` past 7 units to ~3.66 days at 10 units
-while PyPhi 2.0 reaches 16 units / 54 trillion cuts in 1.6 min), measured exact
-speedups across 10 workloads (middle), and opt-in `UPPER_BOUND` / `CESScope`
-milestones from 64 to 225 units (bottom). Exact timings are medians of up to
-three fresh single-core processes.
+On a noisy-majority ring the development build reached 16 units in
+97 seconds. The dashed line estimates baseline times for 8–10 units
+from sampled partitions. The ten speedups in the middle panel compare
+measured times. The bottom panel shows the scope and certificates for
+the larger, opt-in analyses.
 ```
 
 Expand any item below for the intuition behind each speedup (see
 [Computational complexity](theory/computational-complexity.md) for scaling
 tables):
 
-::::{dropdown} Per-unit factor tables (`System.sia`, `find_mip`) — up to 1,040×
+::::{dropdown} Per-unit factor tables (`System.sia`, `find_mip`) — up to 1,009×
 Any partitioned repertoire factors into one term per unit depending only on
 which of that unit's inputs are cut. Precomputing each unit's $2^m$ factors
 once lets vectorized table lookups score millions of partitions instead of
-rebuilding repertoires from scratch (6-unit Fig. 6D SIA: 35.4 s → 0.10 s first
-call, 17 ms warm; 7-unit ring: 5.15 min → 306 ms). Implemented in
+rebuilding repertoires from scratch. In the recorded benchmark, the first
+call for Fig. 6D took 182 ms, down from 35.4 s. Subsequent calls took
+about 15 ms. The seven-unit ring took 306 ms, down from 5.15 min. See
 `pyphi.formalism.iit4._kernels` and `_system_mip`.
 ::::
 
@@ -306,13 +310,14 @@ took about an hour.
 Implemented in `pyphi.formalism.iit4._system_dp` and `_system_mip`.
 ::::
 
-::::{dropdown} Separable Dinkelbach bounds, 2-block pruning & deferred CES — 8u ring in 20 s, 9u in 71 s, Fig. 6D in 4.6 s
+::::{dropdown} Separable Dinkelbach bounds, 2-block pruning & deferred CES
 Above 10,000 joint partitions, fixing the source-side partition makes $\varphi$
 additive over target units. Dinkelbach's fractional-programming method
 warm-starts over the $2^{S-1}-1$ three-column 2-block partitions before
 lazily constructing the full set-partition tensor, pruning losing purviews
 early via certified runner-up cutoffs and filtering `collect()` rows from the
-converged Dinkelbach bounds (`(8, 8)` irreducible pairs in 207–269 ms).
+converged Dinkelbach bounds. In the recorded eight-by-eight examples the
+first call took 113 ms for causes and 126 ms for effects.
 Inside `find_mice`, purviews share per-unit effect factors with bounded
 sliced/padded or axis-aligned elimination in direct arithmetic order
 (`_effect_purviews`) and single-pass cause likelihoods, defer `intact_factors`
@@ -322,7 +327,7 @@ defer `JointPartition`/`beyond()`/`evaluate_partition` on losing purviews, and
 score congruence ties directly over per-atom densities — cutting 8-unit ring CES
 from 177 s to 20 s, 9-unit ring CES (373 distinctions, $2.7 \times 10^{63}$
 relations) to 71 s, 7-unit ring to 6.8 s, 7-unit dense from 84 s to 14 s, and
-6-unit Fig. 6D CES from 16.5 min to 4.6 s warm / 6.4 s cold. Both `System`
+6-unit Fig. 6D CES from 16.5 min to 5.15 s on the first call. Both `System`
 and `MacroSystem` use these exact kernels (6-unit coarse-grained `MacroSystem`
 SIA in 63 ms, full CES in 2.5 s). Implemented in
 `pyphi.formalism.iit4._separable_mip`, `_mechanism_mip`, `_effect_purviews`,
@@ -383,7 +388,7 @@ See
 Previously every unit's factor sat in an $n$-dimensional array padded with
 singleton axes, hitting NumPy's 64-dimension limit and bloating indexing.
 Storing each unit strictly over its parents in owned read-only buffers lifts
-the 64-unit storage cap (100-unit build in 10.6 ms; 63-unit row lookups $158\times$
+the 64-unit storage cap (100-unit build in 10.7 ms; 63-unit row lookups $158\times$
 faster, 6.65 ms → 42.0 µs) and pairs with compact local repertoires and compact
 Eq. 4 causal marginalization to analyze `<= 63`-unit subsets, factored
 `UPPER_BOUND` SIAs, and scoped partial $\Phi$-structures well past 63 units.
@@ -410,7 +415,7 @@ relations or ran $2^K$ inclusion–exclusion. Closed-form distinction algebra,
 overlap-only $D_p$ corrections, and cancellation-free subset-count tables speed
 differentiation $2{,}290\times$ (20.1 s → 8.77 ms at $K=16$) and richness
 $468\times$ (799 ms → 1.71 ms), and unlock closed-form `exact_matching`
-(314 ms at 256 stimuli).
+(306 ms at 256 stimuli).
 ::::
 
 ::::{dropdown} Step-by-step macro contraction & memoization — 659×, 58× less RAM
@@ -438,25 +443,27 @@ imports on unchanged YAML removed constant-factor drag across the codebase.
 ::::
 
 ::::{dropdown} Benchmark methodology & reproducibility
-All timings in the figure above were collected single-threaded
-(`OMP_NUM_THREADS=1`, `parallel=False`) in fresh subprocesses on a shared Intel
-Xeon Gold 6138, comparing pre-optimization `2.0.0rc4` (`134a8f31`) against the
-current PyPhi 2.0 exact kernels (including exact Dinkelbach–DP and separable
-CES kernels) plus five opt-in `UPPER_BOUND` / `CESScope` frontier runs (median
-of up to three fresh processes). Across every system size both versions ran
-(3–7 units), $\varphi_s$ agrees to $2.2 \times 10^{-16}$; where `2.0.0rc4` was
-extrapolated (8–10 units), the per-partition sample estimator matched measured
-runs within 3%. Re-run locally with `scripts/benchmark_2_0_release.py`; raw
-measurements live in `docs/_static/pyphi-2.0-metrics.json`.
+The figure uses one thread per process (`OMP_NUM_THREADS=1`,
+`parallel=False`) on a shared Intel Xeon Gold 6138. The headline time is
+the median of up to three fresh processes. Longer baseline runs and
+sampled sweeps ran once. On the three- through seven-unit rings both
+versions completed, $\varphi_s$ agreed within $2.2 \times 10^{-16}$.
+
+The [recorded measurements](https://github.com/wmayner/pyphi/blob/main/docs/_static/pyphi-2.0-metrics.json)
+include the revisions, modified paths, parameters, individual timings and
+extrapolations. `scripts/build_release_figures.py --only performance`
+redraws the chart from that file. For a new comparison, use
+`scripts/benchmark_2_0_release.py` with separate baseline and candidate
+checkouts and their own Python environments.
 ::::
 
 ## Papers & verification
 
-PyPhi 2.0 implements ten IIT papers across four formalisms (231 distinct
-paper-reproduction test cases passing), backed by 9,116 collected tests, 53
-`# pyright: strict` modules (0 pyright errors), empirically verified Python
-3.13+ dependency floors in CI, and a compact ~1.09 MB wheel (14% smaller than
-earlier 2.0 release candidates).
+PyPhi 2.0 implements ten IIT papers across four formalisms. The table
+reports the paper checks recorded with the benchmark. The release suite
+also exercises the source doctests, exact searches, numerical boundaries
+and supported dependency versions. See the
+[release checks](https://github.com/wmayner/pyphi/blob/main/RELEASING.md).
 
 ::::{dropdown} Implemented papers (10 papers, 231 passing test cases)
 | Year | Paper | Topic | Passing tests |
