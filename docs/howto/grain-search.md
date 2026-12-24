@@ -168,10 +168,12 @@ round(winner.exclusion_margin, 6), winner.effectively_tied
 
 Each winner also records the candidates it excluded, in `excluded`. Here the
 winner is a coarse-graining of both units, and its strongest beaten rival is a
-*blackboxing* of the same two units:
+*blackboxing* of the same two units. A candidate that the search skipped has
+`phi=None`, so the example leaves it out:
 
 ```{code-cell} python
-rival = max(winner.excluded, key=lambda candidate: candidate.phi)
+evaluated = [candidate for candidate in winner.excluded if candidate.phi is not None]
+rival = max(evaluated, key=lambda candidate: candidate.phi)
 rival.unit_indices, round(rival.phi, 6)
 ```
 
@@ -187,8 +189,8 @@ overlapping candidates, see the
 is the realized version of the pre-flight estimate. Because a system's φₛ is
 at most its intrinsic information, the search may skip some candidates'
 partition sweeps; those records carry `gated=True` and an upper bound in place
-of an exact φₛ. (The version of IIT pinned on this page does not bound φₛ this
-way, so every record here is exact.) Here the lengths match: the worst case of eight candidate systems was reached exactly.
+of an exact φₛ. One record here is gated. The lengths match: the worst case of
+eight candidate systems was reached exactly.
 
 ```{code-cell} python
 len(result.records), estimate.distinct_systems_upper_bound
