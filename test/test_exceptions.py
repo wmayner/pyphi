@@ -16,6 +16,8 @@ from pyphi.exceptions import TransitionUnreachableError
 from pyphi.exceptions import UnresolvedCompositionError
 from pyphi.exceptions import WorkLimitExceeded
 from pyphi.formalism.actual_causation._probability import _Underflow
+from pyphi.formalism.iit4._mask_mip import CertifiedZero
+from pyphi.formalism.iit4._product_bounds import ZeroTieCertificate
 from pyphi.formalism.iit4.bounds import BoundViolationError
 from pyphi.formalism.iit4.bounds import UpperBound
 from pyphi.models.distinctions import ResolvedDistinctions
@@ -47,6 +49,7 @@ _CASES: tuple[tuple[type[BaseException], tuple[object, ...]], ...] = (
     (NotAComplex, ([("a",), ("b",)], "Existence")),
     (NotAComplex, ([("a",), ("b",)], "Integration", "budget exhausted")),
     (BoundViolationError, ("system", 1.5, _BOUND)),
+    (CertifiedZero, (ZeroTieCertificate((((0,), (1,)),), True),)),
     (_Underflow, (Decimal("1e-400"),)),
     (_LimitReached, ()),
     (_LimitReached, (42,)),
