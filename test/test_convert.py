@@ -171,6 +171,24 @@ def test_to_2dimensional():
         assert np.array_equal(convert.to_2dimensional(nd), tpm)
 
 
+def test_binary_marginals_preserve_both_ordered_sums():
+    """Compare both letters bit for bit across layouts and row batches."""
+    rng = np.random.default_rng(42)
+    for n in (1, 4, 6, 7, 8, 10):
+        size = 1 << n
+        columns = np.arange(size)
+        tpm = rng.random((size, size))
+        tpm[:, ::2] *= 2.0**-900
+        tpm /= tpm.sum(axis=1, keepdims=True)
+        for table in (tpm, tpm.T, tpm[::-1, ::-1]):
+            factors = convert._binary_marginals(table).reshape(size, n, 2, order="F")
+            for unit in range(n):
+                on = (columns & (1 << unit)) != 0
+                for letter, mask in enumerate((~on, on)):
+                    expected = np.ascontiguousarray(table[:, mask]).sum(axis=1)
+                    np.testing.assert_array_equal(factors[:, unit, letter], expected)
+
+
 def test_state_by_state2state_by_node():
     result = convert.state_by_state2state_by_unit(state_by_state)
     expected = convert.to_multidimensional(state_by_unit)

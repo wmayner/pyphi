@@ -52,6 +52,7 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
@@ -192,6 +193,11 @@ class FactorTables:
         self.inputs: dict[int, tuple[int, ...]] = self.effect_inputs
         self._effect: dict[int, NDArray[np.float64]] = {}
         self._cause: dict[int, NDArray[np.float64]] = {}
+        # A target's exact mean depends on the output letter (None for
+        # causes) and the fixed or averaged inputs, even across mechanisms.
+        self.exact_means: dict[
+            tuple[int, int | None, tuple[int | slice, ...]], Fraction
+        ] = {}
         self.cause_counts: dict[int, tuple[NDArray[np.object_], int] | None] = {}
         self.cause_tails: dict[int, tuple[NDArray[np.float64], NDArray[np.int64]]] = {}
         self._effect_tables: dict[int, NDArray[np.float64]] = {}

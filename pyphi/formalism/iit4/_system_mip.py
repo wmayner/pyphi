@@ -664,21 +664,24 @@ class _Evaluator:
         self,
         severed: NDArray[np.integer],
         rows: NDArray[np.intp],
-    ) -> dict[int, scores.Loss]:
-        """Avoid repeated logarithms for crowded binary comparisons."""
+        fallback: Callable[[int], scores.Loss],
+    ) -> Callable[[int], scores.Loss]:
+        """Index repeated products once for selection and the runner-up."""
         if (
             len(rows) < 32
             or self._alphabet_sizes is not None
             or severed.shape[1] > 14
             or self.replay.laws[0].tables.cause_tails
         ):
-            return {}
-        result = {}
+            return fallback
+        losses: list[scores.Loss] = []
+        inverse = np.empty(len(rows), dtype=np.intp)
         for offset in range(0, len(rows), 4096):
             batch = rows[offset : offset + 4096]
-            losses = self.replay.binary_losses(severed[batch])
-            result.update(zip(batch.tolist(), losses, strict=True))
-        return result
+            unique, indices = self.replay.binary_losses(severed[batch])
+            inverse[offset : offset + len(batch)] = indices + len(losses)
+            losses.extend(unique)
+        return scores.GroupedReplay(rows, losses, inverse, fallback)
 
     def stop(
         self, severed: NDArray[np.integer], signed: NDArray[np.float64]
@@ -934,14 +937,12 @@ def find_minimum_partition(
 
     floor = float(normalized.min())
     close = np.flatnonzero(normalized <= floor + scores.GUARD * max(1, floor))
-    crowded = evaluator.crowded_losses(severed, close)
 
     @functools.cache
-    def replay(row: int) -> scores.Loss:
-        if row in crowded:
-            return crowded[row]
+    def scalar_loss(row: int) -> scores.Loss:
         return evaluator.loss(severed[row])
 
+    replay = evaluator.crowded_losses(severed, close, scalar_loss)
     ties = _kernels.resolve_rows(strategy, n_evaluated, keys, replay=replay)
     winner = int(ties[0])
 
@@ -951,9 +952,16 @@ def find_minimum_partition(
         name = sia_runner_up_strategy(strategy)
         ranking = keys[name](np.arange(n_evaluated, dtype=np.intp))
         runner_up = scores.runner_row(ranking, winner, name, replay, lex_key)
-        nearest = _kernels.Neighbors(
-            _kernels.nearest_rows(signed_normalized, winner), partition
-        )
+        neighbors = _kernels.nearest_rows(signed_normalized, winner)
+        if isinstance(replay, scores.GroupedReplay) and len(neighbors) > 1:
+            # Evaluate a likely witness of a zero margin first. The ordinary
+            # margin check still verifies it, with all rivals available.
+            peer = replay.peer(winner)
+            if peer is not None:
+                i = int(neighbors.searchsorted(peer))
+                if i < len(neighbors) and neighbors[i] == peer:
+                    neighbors[0], neighbors[i] = neighbors[i], neighbors[0]
+        nearest = _kernels.Neighbors(neighbors, partition)
     return Selection(
         ties=tuple(partition(int(row)) for row in ties),
         signed_phi=tuple(float(signed_phi[row]) for row in ties),

@@ -1407,6 +1407,9 @@ did not record.
   until scoring, and identical cause tables can share storage even when the
   declared connectivity is dense. Every declared connection still participates
   in partition search. (#161)
+- Close IIT 4.0 partition comparisons reuse exact conditional means and
+  repeated likelihood products. Binary TPM conversion sums both letters
+  in column order while gathering adjacent columns together. (#143)
 
 - Removed a configuration-write overhead that serialized the entire config
   to disk on every `config.override` and config assignment. Hot paths that

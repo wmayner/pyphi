@@ -278,12 +278,29 @@ def _binary_marginals(tpm, *, tolerance=None):
 
     states = tpm.shape[0]
     n = states.bit_length() - 1
+    # Gather OFF and ON separately in ascending column order. A contiguous
+    # last axis preserves the pairwise sum of each letter, even for tiny tails.
     columns = np.arange(states)
-    factors = np.empty((states, n, 2))
-    for unit in range(n):
-        on = (columns & (1 << unit)) != 0
-        for value, mask in enumerate((~on, on)):
-            factors[:, unit, value] = np.ascontiguousarray(tpm[:, mask]).sum(axis=1)
+    if n <= 6:
+        # All units fit in one small gather (at most 6 * 64**2 entries).
+        letters = (columns >> np.arange(n)[:, None]) & 1
+        order = np.argsort(letters, axis=1, kind="stable")
+        grouped = tpm.take(order, axis=1)
+        factors = grouped.reshape(states, n, 2, states // 2).sum(axis=-1)
+    else:
+        # Bit u alternates in runs of 2**u columns. Move whole runs at a
+        # time, bounding the working set independently of the number of rows.
+        factors = np.empty((states, n, 2))
+        batch = max(1, (1 << 18) // states)
+        for start in range(0, states, batch):
+            rows = np.ascontiguousarray(tpm[start : start + batch])
+            for unit in range(n):
+                width = 1 << unit
+                runs = columns[: states // width].reshape(-1, 2).T
+                grouped = rows.reshape(len(rows), -1, width).take(runs, axis=1)
+                factors[start : start + batch, unit] = grouped.reshape(
+                    len(rows), 2, -1
+                ).sum(axis=-1)
     if tolerance is not None:
         support = np.count_nonzero(factors, axis=2).prod(axis=1)
         different = support != np.count_nonzero(tpm, axis=1)

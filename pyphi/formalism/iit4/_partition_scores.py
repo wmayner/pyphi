@@ -8,7 +8,7 @@ no logarithm. Rounding a mean or a product before comparing it can lose
 even that sign.
 
 Only candidates near a decision boundary need this arithmetic. Keep the
-cache local to a fixed state and reuse a target's mean across cuts.
+means on the system's factor tables so tied states can share them.
 """
 
 from __future__ import annotations
@@ -35,6 +35,8 @@ from pyphi.direction import Direction
 # adds comparisons. It never declares two values equal.
 GUARD = 1e-13
 _DIGITS = (40, 100, 250, 625, 1600)
+_AVERAGE = slice(None)
+_MAX_SHARED_MEANS = 512
 
 # When p/q is within sqrt(machine epsilon) of one, rounding p and q
 # first can lose half the significand of the reported log ratio.
@@ -92,11 +94,8 @@ class Loss:
 
     def key(self, name: str) -> Loss:
         """Return the signed, clamped or negated comparison key for this rule."""
-        if (
-            not self.selectivity
-            or self.ratio == 1
-            or (self.ratio < 1 and name != "SIGNED_NORMALIZED_PHI")
-        ):
+        p, q = self.ratio.numerator, self.ratio.denominator
+        if not self.selectivity or p == q or (p < q and name != "SIGNED_NORMALIZED_PHI"):
             return ZERO
         if name in ("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI"):
             return self
@@ -118,34 +117,34 @@ class Loss:
         """Compare scores, proving common ties by rational identities."""
         if self is other:
             return 0
-        if self.base == other.base and self.ratio == other.ratio:
-            if self.ratio == 1:
-                return 0
-            sign = 1 if self.ratio > 1 else -1
-            return sign * (
+        a, b = self.ratio.numerator, self.ratio.denominator
+        c, d = other.ratio.numerator, other.ratio.denominator
+        if a == b or c == d:
+            left, right = a * d, b * c
+            return (left > right) - (left < right)
+        if self.base == other.base and a == c and b == d:
+            return (1 if a > b else -1) * (
                 (self.selectivity > other.selectivity)
                 - (self.selectivity < other.selectivity)
             )
-        if (
-            (self.base == other.base and self.selectivity == other.selectivity)
-            or self.ratio == 1
-            or other.ratio == 1
-        ):
-            return (self.ratio > other.ratio) - (self.ratio < other.ratio)
-        # For binary sources compare (p/q) raised to reciprocal-weight
-        # cross products. Avoid enormous powers for unequal selectivities.
+        # Compare (a/b)**m with (c/d)**n. Equal selectivities cancel
+        # exactly, and binary cut capacities are integer logarithms.
         if self.base == other.base:
-            relative = self.selectivity / other.selectivity
+            m = n = 1
         elif self.base.bit_count() == other.base.bit_count() == 1:
-            relative = (self.selectivity * (other.base.bit_length() - 1)) / (
-                other.selectivity * (self.base.bit_length() - 1)
-            )
+            m, n = other.base.bit_length() - 1, self.base.bit_length() - 1
         else:
-            relative = None
-        if relative is not None and max(relative.numerator, relative.denominator) <= 512:
-            a = self.ratio**relative.numerator
-            b = other.ratio**relative.denominator
-            return (a > b) - (a < b)
+            return self._compare_bounds(other)
+        if self.selectivity != other.selectivity:
+            m *= self.selectivity.numerator * other.selectivity.denominator
+            n *= other.selectivity.numerator * self.selectivity.denominator
+        common = math.gcd(m, n)
+        m //= common
+        n //= common
+        if max(m, n) <= 512:
+            left = a**m * d**n
+            right = c**n * b**m
+            return (left > right) - (left < right)
         return self._compare_bounds(other)
 
     def _compare_bounds(self, other: Loss) -> int:
@@ -305,14 +304,21 @@ class DirectionLaw:
             if self.cause and unit not in self.tables.cause_counts:
                 self.tables.cause_counts[unit] = background_counts(system, unit, inputs)
         self.given = selectivity
-        self.means: dict[tuple[int, tuple[int, ...]], Fraction] = {}
+        self.specified = specified
+        self.means: dict[tuple[int, int | None, tuple[int | slice, ...]], Fraction] = {}
 
     def mean(self, unit: int, kept: tuple[int, ...]) -> Fraction:
         """Average each omitted input independently, before any rounding."""
         raw, inputs = self.laws[unit]
-        key = unit, tuple(filter(kept.__contains__, inputs))
-        if key not in self.means:
-            index = tuple(self.fixed[i] if i in kept else slice(None) for i in inputs)
+        index = tuple(self.fixed[i] if i in kept else _AVERAGE for i in inputs)
+        key = unit, None if self.cause else self.specified[unit], index
+        shared = self.tables.exact_means
+        if key in shared:
+            return shared[key]
+        # Bound storage across states. Further means live only as long as
+        # this comparison and can still be reused across its partitions.
+        means = shared if len(shared) < _MAX_SHARED_MEANS else self.means
+        if key not in means:
             cells = np.asarray(raw[index])
             exact = self.tables.cause_counts.get(unit) if self.cause else None
             if exact is not None:
@@ -330,8 +336,8 @@ class DirectionLaw:
             else:
                 counts, scale = _dyadic.integers(cells)
                 value = Fraction(int(counts.sum()), scale * cells.size)
-            self.means[key] = value
-        return self.means[key]
+            means[key] = value
+        return means[key]
 
     @cached_property
     def intact(self) -> Fraction:
@@ -487,7 +493,9 @@ class Replay:
         assert best is not None
         return best
 
-    def binary_losses(self, severed: NDArray[np.integer]) -> list[Loss]:
+    def binary_losses(
+        self, severed: NDArray[np.integer]
+    ) -> tuple[list[Loss], NDArray[np.intp]]:
         """Share the comparison across equal integer products and cut weights.
 
         For a crowded binary system each direction has a single common
@@ -503,10 +511,13 @@ class Replay:
             intact.append(math.prod(counts[:, -1]))
             products.append(np.prod(counts[np.arange(len(counts)), retained], axis=1))
         weights = np.bitwise_count(severed).sum(axis=1).tolist()
-        groups: dict[tuple[int, ...], Loss] = {}
+        groups: dict[tuple[int, ...], int] = {}
         losses = []
-        for row in zip(weights, *products, strict=True):
-            if row not in groups:
+        inverse = np.empty(len(weights), dtype=np.intp)
+        for i, row in enumerate(zip(weights, *products, strict=True)):
+            group = groups.setdefault(row, len(losses))
+            inverse[i] = group
+            if group == len(losses):
                 best = None
                 for law, p, q in zip(self.laws, intact, row[1:], strict=True):
                     score = (
@@ -517,9 +528,8 @@ class Replay:
                     if best is None or score.compare(best) < 0:
                         best = score
                 assert best is not None
-                groups[row] = best
-            losses.append(groups[row])
-        return losses
+                losses.append(best)
+        return losses, inverse
 
     def gap(self, winner: Any, rival: Any, name: str, a: float, b: float) -> float:
         """Refine a close difference after both candidate signs are known."""
@@ -548,10 +558,47 @@ class Replay:
         )
 
 
+@dataclass(slots=True)
+class GroupedReplay:
+    """Exact losses indexed by a sorted subset of system partition rows."""
+
+    rows: NDArray[np.intp]
+    losses: list[Loss]
+    inverse: NDArray[np.intp]
+    fallback: Callable[[int], Loss]
+
+    def __call__(self, row: int) -> Loss:
+        index = int(self.rows.searchsorted(row))
+        if index < len(self.rows) and self.rows[index] == row:
+            return self.losses[self.inverse[index]]
+        return self.fallback(row)
+
+    def peer(self, row: int) -> int | None:
+        """Find another cut with the same exact products and cut weight."""
+        i = int(self.rows.searchsorted(row))
+        if i == len(self.rows) or self.rows[i] != row:
+            return None
+        peers = np.flatnonzero(self.inverse == self.inverse[i])
+        if len(peers) < 2:
+            return None
+        return int(self.rows[peers[1] if peers[0] == i else peers[0]])
+
+
 def _groups(
     rows: NDArray[np.intp], replay: Callable[[int], Loss]
 ) -> tuple[list[Loss], NDArray[np.intp]]:
     """Group repeated score objects without hashing their large fractions."""
+    if isinstance(replay, GroupedReplay):
+        if np.array_equal(rows, replay.rows):
+            return replay.losses, replay.inverse
+        positions = np.searchsorted(replay.rows, rows)
+        if np.all(positions < len(replay.rows)) and np.array_equal(
+            replay.rows[positions], rows
+        ):
+            # The runner-up and secondary rules see subsets of the same
+            # rows. Remap groups, retaining the original candidate order.
+            groups, inverse = np.unique(replay.inverse[positions], return_inverse=True)
+            return [replay.losses[i] for i in groups], inverse
     indices = {}
     unique = []
     inverse = []
@@ -590,9 +637,11 @@ def refine_minimum(
             ties = [i]
         elif order == 0:
             ties.append(i)
-    if len(losses) == len(candidates):
+    if len(losses) == len(candidates) and not isinstance(replay, GroupedReplay):
         return candidates[ties]
-    return candidates[np.isin(inverse, ties)]
+    selected = np.zeros(len(losses), dtype=bool)
+    selected[ties] = True
+    return candidates[selected[inverse]]
 
 
 def runner_row(
