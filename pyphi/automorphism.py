@@ -17,9 +17,12 @@ from __future__ import annotations
 import hashlib
 import math
 from collections import Counter
+from collections.abc import Sequence
+from functools import cache
 from functools import lru_cache
 from itertools import permutations
 from itertools import product
+from operator import itemgetter
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -30,6 +33,7 @@ from pyphi.cache.registry import register as _register_cache
 
 if TYPE_CHECKING:
     from pyphi.substrate import Substrate
+    from pyphi.system import System
 
 # Small substrates use the exact lexicographically smallest joint relabeling
 # so canonical coordinates and IIT 4.0 (2026) state tie-breakers remain
@@ -39,6 +43,14 @@ if TYPE_CHECKING:
 # joint materialization.
 _EXACT_LEX_MAX_NODES = 6
 _EXACT_LEX_MAX_STATES = 4096
+
+# The most tied relabelings compared when choosing among tied states: every
+# order of seven interchangeable units.
+_MAX_TIE_RELABELINGS = 5040
+
+
+class _TooManyRelabelingsError(Exception):
+    """More relabelings tie than the caller allows."""
 
 
 def _round_digits() -> int:
@@ -356,7 +368,7 @@ def _serialization(substrate: Substrate, perm: tuple[int, ...], precision: int) 
 
 
 def _best_color_ordered_cm_perms(
-    cm: np.ndarray, colors: list[int]
+    cm: np.ndarray, colors: list[int], limit: int | None = None
 ) -> list[tuple[int, ...]]:
     """All color-ordered permutations attaining the lexicographically largest
     shell-ordered connectivity matrix.
@@ -364,7 +376,8 @@ def _best_color_ordered_cm_perms(
     Maximizing the shell (connected-first, ``1 > 0``) traces edges greedily
     instead of enumerating maximum independent sets, collapsing sparse
     symmetric graphs (e.g. a 20-unit ring) from ``O((n/2)!)`` to ``O(n)``
-    leaves while remaining strictly isomorphism-invariant.
+    leaves while remaining strictly isomorphism-invariant. Raises
+    :class:`_TooManyRelabelingsError` if more than ``limit`` permutations tie.
     """
     n = len(colors)
     classes_by_color: dict[int, list[int]] = {}
@@ -392,6 +405,8 @@ def _best_color_ordered_cm_perms(
                 best_perms = [tuple(perm)]
             else:
                 best_perms.append(tuple(perm))
+                if limit is not None and len(best_perms) > limit:
+                    raise _TooManyRelabelingsError
             return
 
         # Compute each available candidate's shell and visit highest shells
@@ -493,7 +508,7 @@ def _exact_lex_joint_canonical(
 # precision changes.
 @lru_cache(maxsize=64)
 def _canonical(
-    substrate: Substrate, precision: int
+    substrate: Substrate, precision: int, limit: int | None = None
 ) -> tuple[tuple, tuple[tuple[int, ...], ...]]:
     """Return ``(canonical_key, achievers)``.
 
@@ -502,7 +517,8 @@ def _canonical(
     lexicographically smallest joint serialization; for larger substrates, it
     is the lexicographically smallest essential-factor serialization over
     color-ordered, shell-maximal-CM permutations. ``achievers`` is every
-    permutation attaining ``canonical_key``.
+    permutation attaining ``canonical_key``. ``limit`` bounds the search over
+    larger substrates.
     """
     cm = np.asarray(substrate.cm, dtype=int)
     ftpm = substrate.factored_tpm
@@ -513,7 +529,7 @@ def _canonical(
 
     ess_parents, reduced_tables = _rounded_essential_factors(ftpm, precision)
     colors, _ = _behavior_colors(cm, alphabet, ess_parents, reduced_tables)
-    candidates = _best_color_ordered_cm_perms(cm, colors)
+    candidates = _best_color_ordered_cm_perms(cm, colors, limit)
 
     best_key: tuple[Any, ...] | None = None
     achievers: list[tuple[int, ...]] = []
@@ -598,6 +614,78 @@ def canonical_state(substrate: Substrate, state: tuple[int, ...]) -> tuple[int, 
     """
     _, achievers = _canonical(substrate, _round_digits())
     return min(tuple(state[perm[i]] for i in range(len(perm))) for perm in achievers)
+
+
+def canonical_state_pair(
+    system: System, pairs: Sequence[tuple[tuple[int, ...] | None, ...]]
+) -> tuple[tuple[int, ...] | None, ...]:
+    """Choose one (cause, effect) state pair independently of unit order.
+
+    Parameters
+    ----------
+    system : System
+        The system that specifies the states.
+    pairs : sequence of tuple
+        The candidate (cause state, effect state) pairs over the system's
+        units. ``None`` marks a direction that was not evaluated.
+
+    Returns
+    -------
+    tuple
+        The pair with the least :func:`canonical_state` of the cause, then of
+        the effect, over the connections the effect TPM uses.
+
+    Notes
+    -----
+    Remaining ties go to the least joint image under the relabelings that also
+    minimize the current state, cause TPM and declared connectivity. Pairs
+    that still tie are related by an automorphism of the whole system, so they
+    support isomorphic structures. With more than 5,040 tied relabelings, or
+    beyond the dense repertoire limit, the pairs are compared by their sorted
+    per-unit (current, cause, effect) states instead, and the first of the
+    least pairs is returned.
+    """
+    from pyphi.core.repertoire_algebra import _MAX_FORWARD_ARRAY_ENTRIES
+    from pyphi.substrate import Substrate
+
+    precision = _round_digits()
+    current = system.proper_state
+    tpm = system.proper_effect_marginal
+    # A direction without a state gets the same one in every pair.
+    filled = {tuple(s or current for s in pair): pair for pair in pairs}
+    try:
+        if math.prod(tpm.alphabet_sizes) > _MAX_FORWARD_ARRAY_ENTRIES:
+            raise _TooManyRelabelingsError
+        substrate = Substrate.from_factored(tpm, cm=tpm.infer_cm())
+        _, perms = _canonical(substrate, precision, _MAX_TIE_RELABELINGS)
+    except _TooManyRelabelingsError:
+        columns = min(filled, key=lambda pair: sorted(zip(current, *pair, strict=True)))
+        return filled[columns]
+
+    images = [itemgetter(*perm) for perm in perms]
+
+    @cache
+    def canonical(state):
+        return min(image(state) for image in images)
+
+    canonicals = {pair: tuple(map(canonical, pair)) for pair in filled}
+    least = min(canonicals.values())
+    tied = [pair for pair in filled if canonicals[pair] == least]
+    if len(tied) == 1:
+        return filled[tied[0]]
+
+    factors = _rounded_essential_factors(system.proper_cause_marginal, precision)
+    frames = [
+        (
+            image(current),
+            _factored_essential_key(*factors, perm),
+            system.proper_cm[np.ix_(perm, perm)].tobytes(),
+        )
+        for image, perm in zip(images, perms, strict=True)
+    ]
+    frame = min(frames)
+    fixed = [image for image, f in zip(images, frames, strict=True) if f == frame]
+    return filled[min(tied, key=lambda pair: min(tuple(map(i, pair)) for i in fixed))]
 
 
 def _map_aligned(indices, aligned, mapping):

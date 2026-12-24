@@ -202,6 +202,9 @@ system, the system is not a complex under any reading,
 so nothing remains for $\Phi$ to adjudicate. The ladder stops: no
 cause–effect structure is computed, and the reported state is a canonical,
 relabeling-invariant representative whose choice is presentational.
+If more than 5,040 relabelings of the units are equivalent, as with many
+interchangeable units, PyPhi compares only the sorted per-unit states and then
+takes the first remaining state in index order.
 
 A noisy XOR loop shows the Composition step live. At $(0, 0, 0)$ its two
 specified cause readings tie at a positive $\varphi_s$, and the
