@@ -807,9 +807,10 @@ def _encode_rias(roots: list[Any]) -> tuple[Any, dict[int, int]]:
     first = roots[0]
     if (
         len(roots) == 1
-        and _singleton(first._state_ties, first)
+        and (first._state_ties is None or _singleton(first._state_ties, first))
         and (
-            _singleton(first._partition_ties, first)
+            first._partition_ties is None
+            or _singleton(first._partition_ties, first)
             or (
                 isinstance(first._partition_ties, PartitionTieSequence)
                 and first._partition_ties.winner is first

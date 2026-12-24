@@ -91,6 +91,9 @@ class TieTable:
         self.groups: list[tuple[int, ...]] = []
         self._by_group: dict[int, int] = {}
         self._list_groups: list[int] = []
+        # Pin transient group containers (e.g. singleton views from untied
+        # properties) so Python cannot recycle their id() during discovery.
+        self._keepalive: list[Any] = []
         for root in roots:
             self._visit(root)
 
@@ -105,6 +108,7 @@ class TieTable:
         """Index a group and add its unseen members to the traversal."""
         key = id(members)
         if key not in self._by_group:
+            self._keepalive.append(members)
             row = tuple(self._visit(peer) for peer in members)
             if len(set(row)) != len(row):
                 raise ValueError("a tie group repeats a member")
@@ -125,7 +129,14 @@ class TieTable:
     def links(self, fields: tuple[str, ...]) -> tuple[tuple[Any, ...], ...]:
         """Discover the finite graph, visiting each symbolic owner once."""
         return tuple(
-            tuple(self._link(getattr(node, name)) for name in fields)
+            tuple(
+                self._link(
+                    (node,)
+                    if fields == RIA_FIELDS and getattr(node, name) is None
+                    else getattr(node, name)
+                )
+                for name in fields
+            )
             for node in self.nodes
         )
 

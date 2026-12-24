@@ -306,13 +306,14 @@ class IIT3SystemIrreducibilityAnalysis(
         JSON round-trips via ``_tie_peers``.
         """
         try:
-            return self._ties
+            ties = self._ties
         except AttributeError:
-            self._ties = [self]
-            return self._ties
+            return [self]
+        return ties if ties else [self]
 
     def set_ties(self, ties: list[Any]) -> None:
-        self._ties = list(ties)
+        items = list(ties)
+        self._ties = () if (len(items) == 1 and items[0] is self) else items
 
 
 def _null_sia(

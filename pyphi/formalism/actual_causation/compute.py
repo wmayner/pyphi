@@ -13,7 +13,6 @@ from __future__ import annotations
 import functools
 import logging
 from decimal import Decimal
-from itertools import batched
 from itertools import chain
 from math import inf
 from typing import TYPE_CHECKING
@@ -25,7 +24,7 @@ from pyphi import conf
 from pyphi import connectivity
 from pyphi import numerics
 from pyphi import resolve_ties
-from pyphi._progress import tqdm
+from pyphi._selection import AcSiaSelectionFold
 from pyphi._units import NonemptySubsets
 from pyphi.conf import config
 from pyphi.direction import Direction
@@ -42,6 +41,7 @@ from pyphi.models import DirectedJointPartition
 from pyphi.models import NullResultReason
 from pyphi.models import _null_ac_ria
 from pyphi.models import _null_ac_sia
+from pyphi.parallel import map_fold
 from pyphi.parallel import map_reduce
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import partition_types
@@ -607,20 +607,6 @@ def _get_partitions(transition, direction, mechanism_partition_scheme=None):
             yield partition
 
 
-def _partition_analyses(cuts, map_kwargs, options):
-    """Bound the number of full accounts retained by the eager map backend."""
-    # Each batch must still be large enough to trigger parallel dispatch.
-    size = max(64, options["sequential_threshold"]) if options["parallel"] else 64
-    for batch in batched(cuts, size, strict=False):
-        yield from map_reduce(
-            _evaluate_partition,
-            batch,
-            map_kwargs=map_kwargs,
-            ordered=True,
-            **options,
-        )
-
-
 def _sia(
     transition,
     direction=Direction.BIDIRECTIONAL,
@@ -690,22 +676,19 @@ def _sia(
         **options,
     )
     # Zero is a possible minimum, not a certificate of a unique MIP.
-    show_progress = options["progress"]
-    options["progress"] = False
-    candidates = _partition_analyses(
+    outcome = map_fold(
+        _evaluate_partition,
         cuts,
-        {
+        folder=AcSiaSelectionFold(),
+        map_kwargs={
             "transition": transition,
             "direction": direction,
             "unpartitioned_account": unpartitioned_account,
             "algorithms": algorithms,
         },
-        options,
-    )
-    if show_progress:
-        candidates = iter(tqdm(candidates, desc="Evaluating transition partitions"))
-    outcome = resolve_ties._resolve_ac_search(
-        candidates, resolve_ties.resolve_ac_sia_tie
+        ordered=True,
+        desc="Evaluating transition partitions",
+        **options,
     )
     if outcome is None:
         log.info("No partitions to evaluate; returning null AC SIA.")

@@ -497,8 +497,13 @@ def _ac_alpha_ties[V: _AcAnalysis](
     for candidate in candidates:
         score = candidate.alpha
         if best is None or (score > best if maximize else score < best):
-            if best is not None and not numerics.eq(score, best):
-                contenders.clear()
+            if best is not None:
+                if not numerics.eq(score, best):
+                    contenders.clear()
+                else:
+                    # Prune entries that fell outside the new extremum's tie band
+                    # so slow monotonic drifts cannot retain stale contenders.
+                    contenders = [c for c in contenders if numerics.eq(c.alpha, score)]
             best = score
         elif not numerics.eq(score, best):
             continue

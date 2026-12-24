@@ -131,16 +131,23 @@ def test_find_mice_tied_purview_winner_independent_of_result_order(monkeypatch):
     with config.override(**presets.iit4_2026):
         baseline = queries.find_mice(system, Direction.CAUSE, (0,), parallel=False)
 
-        real_map_reduce = queries.map_reduce
+        def reversed_map_fold(fn, items, *, folder, map_kwargs=None, **_kwargs):
+            evaluated = [
+                (i, fn(item, **(map_kwargs or {}))) for i, item in enumerate(items)
+            ]
+            acc = folder.create()
+            for idx, value in reversed(evaluated):
+                acc.add(value, idx)
+            return acc.finish(complete=True, evaluated=len(evaluated))
 
-        def reversed_map_reduce(fn, items, **kwargs):
-            results = real_map_reduce(
-                fn, items, **{**kwargs, "parallel": False, "progress": False}
-            )
-            return list(reversed(list(results)))
-
-        monkeypatch.setattr(queries, "map_reduce", reversed_map_reduce)
-        adversarial = queries.find_mice(system, Direction.CAUSE, (0,))
+        monkeypatch.setattr(queries, "map_fold", reversed_map_fold)
+        adversarial = queries.find_mice(
+            system,
+            Direction.CAUSE,
+            (0,),
+            parallel=True,
+            sequential_threshold=1,
+        )
 
     assert len(baseline.purview_ties) >= 2, "case must be a genuine phi tie"
     assert adversarial.purview == baseline.purview
@@ -155,18 +162,18 @@ def test_state_mip_map_reduce_collects_in_input_order(monkeypatch):
     from pyphi.formalism import queries
 
     captured = []
-    real_map_reduce = iit4_formalism.map_reduce
+    real_map_fold = iit4_formalism.map_fold
 
-    def capturing_map_reduce(fn, items, *more_items, **kwargs):
+    def capturing_map_fold(fn, items, *more_items, **kwargs):
         captured.append(kwargs)
-        return real_map_reduce(fn, items, *more_items, **kwargs)
+        return real_map_fold(fn, items, *more_items, **kwargs)
 
-    monkeypatch.setattr(iit4_formalism, "map_reduce", capturing_map_reduce)
+    monkeypatch.setattr(iit4_formalism, "map_fold", capturing_map_fold)
     with config.override(**presets.iit4_2026):
         system = System(examples.basic_substrate(), (1, 0, 0))
         queries.find_mip(system, Direction.CAUSE, (0,), (0, 1))
 
-    assert captured, "the state-MIP path should invoke map_reduce"
+    assert captured, "the state-MIP path should invoke map_fold"
     assert all(kwargs.get("ordered") is True for kwargs in captured)
 
 

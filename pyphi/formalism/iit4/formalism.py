@@ -24,6 +24,7 @@ from typing import ClassVar
 from typing import Literal
 from typing import cast
 
+from pyphi._selection import state_selection_fold
 from pyphi.combinatorics import joint_partition_count
 from pyphi.conf import ConfigurationError
 from pyphi.conf import config
@@ -35,7 +36,7 @@ from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
 from pyphi.measures.protocols import StateAwareMeasure
 from pyphi.measures.protocols import StatefulDistributionMeasure
-from pyphi.parallel import map_reduce
+from pyphi.parallel import map_fold
 from pyphi.warnings import MechanismFallbackWarning
 
 from . import _alphabet_sizes_unless_binary  # pyright: ignore[reportPrivateUsage]
@@ -481,8 +482,6 @@ def _find_mip_iit4(
     over candidate purview states; ``mechanism_measure`` drives the
     per-partition phi.
     """
-    from pyphi import resolve_ties
-
     if state is None:
         specified_states = system.intrinsic_specification(
             direction,
@@ -492,6 +491,9 @@ def _find_mip_iit4(
         ).ties
     else:
         specified_states = [state]
+
+    if partitions is not None and len(specified_states) > 1:
+        partitions = tuple(partitions)
 
     from functools import partial
 
@@ -518,9 +520,15 @@ def _find_mip_iit4(
     # Specified-state ties are resolved positionally downstream, so
     # results must arrive in input order, not completion order.
     state_parallel_kwargs: dict[str, Any] = {**parallel_kwargs, "ordered": True}
-    mips = map_reduce(
+    strategy = config.formalism.iit.state_tie_resolution
+    assert strategy is not None, "STATE_TIE_RESOLUTION config must be set"
+    selection = map_fold(
         partial(find_single_state, system),
         specified_states,
+        folder=state_selection_fold(
+            strategy=strategy,
+            positive_beats_zero=config.formalism.iit.version != "IIT_3_0",
+        ),
         map_kwargs={
             "direction": direction,
             "mechanism": mechanism,
@@ -534,7 +542,7 @@ def _find_mip_iit4(
         **state_parallel_kwargs,
     )
 
-    ties = tuple(resolve_ties.states(mips))
+    ties = selection.ties
     for tie in ties:
         tie.set_state_ties(ties)
     return ties[0]

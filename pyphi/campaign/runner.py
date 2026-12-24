@@ -32,7 +32,6 @@ from pyphi.campaign.integrity import load_artifact
 from pyphi.campaign.integrity import parse_memory
 from pyphi.campaign.integrity import resolve_callable_ref
 from pyphi.campaign.integrity import verify_staged_inputs
-from pyphi.campaign.merge import _pin_key
 from pyphi.campaign.models import CampaignTaskOutput
 from pyphi.campaign.models import CellOutput
 from pyphi.campaign.models import CESShardTask
@@ -311,42 +310,22 @@ def partition_stride_entries(
     stride: tuple[int, int] = (0, 1),
 ) -> list[CellOutput]:
     """Evaluate one mechanism partition-stride cell, returning one entry per pin."""
-    from pyphi.formalism.queries import evaluate_mechanism_partition_stride
+    from pyphi.formalism.queries import evaluate_mechanism_partition_stride_summary
 
     pins = _mechanism_state_pins(system, direction, mechanism, purview)
-    partition_indices = dict(zip(parts, indices, strict=True))
     entries: list[CellOutput] = []
     for pin in pins or (None,):
-        pin_ria, eval_indices, candidates = evaluate_mechanism_partition_stride(
+        pin_ria, summary = evaluate_mechanism_partition_stride_summary(
             system,
             direction,
             mechanism,
             purview,
             parts,
             indices,
+            scheme=scheme,
+            stride=stride,
             state=pin,
         )
-        if candidates and pin_ria.partition in partition_indices:
-            summary = _build_stride_summary(
-                pin_ria,
-                pin_ria.partition_ties,
-                stride,
-                len(parts),
-                partition_indices,
-                eval_indices,
-                candidates,
-                config.formalism.iit.mip_tie_resolution,
-                scheme=scheme,
-                pin_key=_pin_key(pin_ria),
-            )
-        else:
-            summary = StrideSummary(
-                stride=stride,
-                partition_count=0,
-                evaluated_count=0,
-                scheme=scheme,
-                pin_key=_pin_key(pin_ria),
-            )
         entries.append(
             CellOutput(status="ok", result=pin_ria, traceback=None, summary=summary)
         )
@@ -405,7 +384,16 @@ def sia_stride_entries(
 
     from pyphi.formalism.iit4 import sia_stride_search
 
-    kind, payload = sia_stride_search(system, parts, return_candidates=True)
+    kind, payload = sia_stride_search(
+        system,
+        parts,
+        stride_summary_spec={
+            "indices": indices,
+            "stride": stride,
+            "partition_count": len(parts),
+            "scheme": scheme,
+        },
+    )
     if kind == "short_circuit":
         return [
             CellOutput(
@@ -423,27 +411,7 @@ def sia_stride_entries(
         ]
 
     entries: list[CellOutput] = []
-    partition_indices = dict(zip(parts, indices, strict=True))
-    for key, pair_sia, candidates in payload:
-        ties = getattr(pair_sia, "ties", None) or (pair_sia,)
-        eval_indices = [partition_indices[c.partition] for c in candidates]
-        pair_key = (
-            None if key[0] is None else tuple(int(x) for x in key[0]),
-            None if key[1] is None else tuple(int(x) for x in key[1]),
-        )
-        summary = _build_stride_summary(
-            pair_sia,
-            ties,
-            stride,
-            len(parts),
-            partition_indices,
-            eval_indices,
-            candidates,
-            config.formalism.iit.sia_tie_resolution,
-            scheme=scheme,
-            pair_key=pair_key,
-            system_level=True,
-        )
+    for _key, pair_sia, summary in payload:
         entries.append(
             CellOutput(status="ok", result=pair_sia, traceback=None, summary=summary)
         )

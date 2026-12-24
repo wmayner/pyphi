@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 import warnings
 from collections.abc import Iterable
+from collections.abc import Sequence
 from contextlib import AbstractContextManager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -28,6 +29,9 @@ from pyphi import utils
 from pyphi import validate
 from pyphi._composition_evidence import StatePair
 from pyphi._composition_evidence import StateTieEvidence
+from pyphi._selection import ReplaySpec
+from pyphi._selection import StrideSummaryFold
+from pyphi._selection import iit4_system_partition_fold
 from pyphi.conf import config
 from pyphi.conf import fallback
 from pyphi.conf.snapshot import ConfigSnapshot
@@ -78,6 +82,8 @@ from pyphi.models.partitions import concise_partition
 from pyphi.models.ria import RepertoireIrreducibilityAnalysis
 from pyphi.models.state_specification import StateSpecification
 from pyphi.models.state_specification import SystemStateSpecification
+from pyphi.parallel import false as _false
+from pyphi.parallel import map_fold
 from pyphi.parallel import map_reduce
 from pyphi.partition import system_partition_types
 from pyphi.partition import system_partitions
@@ -381,13 +387,16 @@ class SystemIrreducibilityAnalysis(
     @property
     def ties(self):
         try:
-            return self._ties
+            ties = self._ties
         except AttributeError:
-            _set(self, "_ties", [self])
-            return self._ties
+            return [self]
+        return ties if ties else [self]
 
     def set_ties(self, ties):
-        _set(self, "_ties", ties)
+        if len(ties) == 1 and ties[0] is self:
+            _set(self, "_ties", ())
+        else:
+            _set(self, "_ties", ties)
 
     @property
     def state_margins(self) -> dict[Direction, float | None]:
@@ -1538,7 +1547,7 @@ def _sia(system: System, **kwargs) -> SystemIrreducibilityAnalysis:
     return record_search(system, result, ",".join(restrictions) or "configured")
 
 
-def _search_sia(
+def _search_sia(  # noqa: C901
     system: System,
     *,
     system_measure: CompositeMeasure,
@@ -1614,8 +1623,9 @@ def _search_sia(
     ):
         repertoire._raise_repertoire_ndim_error(len(system.unit_indices))
 
+    partition_filter = None
+    partition_total: int | None = None
     if partitions is None and not factored_replay:
-        filter_func = None
         # Edge-cut schemes can yield cuts that leave the system strongly
         # connected; Eqs. 14-16 require the MIP search to consider only
         # disconnecting partitions.
@@ -1633,14 +1643,18 @@ def _search_sia(
                     )
                 ) or len(system) == 1
 
-            filter_func = is_disconnecting_partition
-
-        partitions = system_partitions(
-            system.unit_indices,
-            unit_labels=system.unit_labels,
-            partition_scheme=partition_scheme,
-            filter_func=filter_func,
-        )
+            partition_filter = is_disconnecting_partition
+        elif (
+            partition_scheme == "DIRECTED_SET_PARTITION"
+            and system_partition_types[partition_scheme]
+            is _system_mip.directed_set_partitions
+        ):
+            partition_total = _system_mip._directed_set_partition_count(
+                len(system),
+                bool(config.formalism.iit.system_partition_include_total),
+            )
+    elif isinstance(partitions, Sequence):
+        partition_total = len(partitions)
 
     if system_state is None:
         system_state = system_intrinsic_specification(
@@ -1659,15 +1673,20 @@ def _search_sia(
         dict(config.infrastructure.parallel_partition_evaluation), **kwargs
     )
 
+    # A direction with no specified state (not requested, or null) contributes
+    # a single ``None`` candidate so the cascade's Cartesian product ranges
+    # over the other direction's ties alone.
+    cause_specs = _spec_candidates(system_state.cause) or (None,)
+    effect_specs = _spec_candidates(system_state.effect) or (None,)
+    multiple_state_pairs = len(cause_specs) > 1 or len(effect_specs) > 1
+
     # Per Albantakis et al. 2023 S1: when cause/effect specified states
     # tie at maximal intrinsic specification, the canonical winner is the
     # joint ``(cause_spec, effect_spec)`` pair whose system phi
-    # ``φ_s = min(φ_c, φ_e)`` is greatest. The cascade enumerates the
-    # Cartesian product of tied specs and selects via
-    # :func:`resolve_ties.resolve_state_tie`. ``partitions`` is
-    # materialized so each per-pair MIP search can iterate it
-    # independently. The table search enumerates the scheme's partitions
-    # itself, so they are materialized only if the general search runs.
+    # ``φ_s = min(φ_c, φ_e)`` is greatest. Scheme partitions are streamed
+    # lazily per state pair without materializing them; a caller-supplied
+    # one-shot iterator is materialized only if multiple state pairs need to
+    # replay it.
     fast_finder = _make_fast_mip_finder(
         system,
         scheme_partitions=scheme_partitions,
@@ -1675,10 +1694,40 @@ def _search_sia(
         system_measure=system_measure,
         directions=directions,
     )
-    remaining: Any = partitions
+    # Construct the first lazy scheme partition generator upfront (zero cuts
+    # evaluated until iterated) so callers and tests observing scheme dispatch
+    # see it without ever materializing the sequence.
+    initial_scheme_stream: Iterable | None = (
+        system_partitions(
+            system.unit_indices,
+            unit_labels=system.unit_labels,
+            partition_scheme=partition_scheme,
+            filter_func=partition_filter,
+        )
+        if scheme_partitions
+        else None
+    )
+    supplied_partitions: Any = partitions
+
+    def _iter_fallback_partitions() -> Iterable:
+        nonlocal initial_scheme_stream, supplied_partitions, partition_total
+        if scheme_partitions:
+            if initial_scheme_stream is not None:
+                stream = initial_scheme_stream
+                initial_scheme_stream = None
+                return stream
+            return system_partitions(
+                system.unit_indices,
+                unit_labels=system.unit_labels,
+                partition_scheme=partition_scheme,
+                filter_func=partition_filter,
+            )
+        if multiple_state_pairs and not isinstance(supplied_partitions, Sequence):
+            supplied_partitions = tuple(supplied_partitions)
+            partition_total = len(supplied_partitions)
+        return supplied_partitions
 
     def find_mip(pair_state: SystemStateSpecification) -> SystemIrreducibilityAnalysis:
-        nonlocal remaining
         if factored_replay:
             return _upper_bound_mip.factored_mip_at_state(system, pair_state, directions)
         if fast_finder is not None:
@@ -1686,23 +1735,16 @@ def _search_sia(
             if found is not None:
                 return found
         _system_mip.charge_general_fallback(len(system))
-        if not isinstance(remaining, (list, tuple)):
-            remaining = list(remaining)
         return _find_mip_for_fixed_state(
             system=system,
             system_state=pair_state,
-            partitions=remaining,
+            partitions=_iter_fallback_partitions(),
             system_measure=system_measure,
             directions=directions,
             parallel_kwargs=parallel_kwargs,
             default_sia=default_sia,
+            total_partitions=partition_total,
         )
-
-    # A direction with no specified state (not requested, or null) contributes
-    # a single ``None`` candidate so the cascade's Cartesian product ranges
-    # over the other direction's ties alone.
-    cause_specs = _spec_candidates(system_state.cause) or (None,)
-    effect_specs = _spec_candidates(system_state.effect) or (None,)
 
     # Eq. 23 (2026): the requirement is applied to each SIA as soon as its
     # MIP is chosen — the MIP itself is selected on normalized φ without
@@ -1953,6 +1995,7 @@ def sia_stride_search(
     directions: Iterable[Direction] | None = None,
     *,
     return_candidates: bool = False,
+    stride_summary_spec: dict[str, Any] | None = None,
 ) -> tuple[str, Any]:
     """One campaign stride's SIA search: every (cause, effect) specified-state
     pair's MIP over ``partitions``, without the intrinsic-information
@@ -2023,7 +2066,8 @@ def sia_stride_search(
     parallel_kwargs = conf.parallel_kwargs(
         dict(config.infrastructure.parallel_partition_evaluation)
     )
-    partitions = list(partitions)
+    if not isinstance(partitions, Sequence):
+        partitions = list(partitions)
     pairs = []
     for c in _spec_candidates(system_state.cause) or (None,):
         for e in _spec_candidates(system_state.effect) or (None,):
@@ -2031,6 +2075,15 @@ def sia_stride_search(
                 c.state if c is not None else None,
                 e.state if e is not None else None,
             )
+            pair_stride_spec = None
+            if stride_summary_spec is not None:
+                pair_stride_spec = {
+                    **stride_summary_spec,
+                    "pair_key": (
+                        None if key[0] is None else tuple(int(x) for x in key[0]),
+                        None if key[1] is None else tuple(int(x) for x in key[1]),
+                    ),
+                }
             found = _find_mip_for_fixed_state(
                 system=system,
                 system_state=_build_untied_system_state(c, e),
@@ -2040,10 +2093,11 @@ def sia_stride_search(
                 parallel_kwargs=parallel_kwargs,
                 default_sia=default_sia,
                 return_candidates=return_candidates,
+                stride_summary_spec=pair_stride_spec,
             )
-            if return_candidates:
-                pair_sia, candidates = found
-                pairs.append((key, pair_sia, candidates))
+            if return_candidates or pair_stride_spec is not None:
+                pair_sia, extra = found
+                pairs.append((key, pair_sia, extra))
             else:
                 pairs.append((key, found))
     return ("pairs", pairs)
@@ -2256,16 +2310,16 @@ def _find_mip_for_fixed_state(
     parallel_kwargs: dict,
     default_sia: SystemIrreducibilityAnalysis,
     return_candidates: bool = False,
+    total_partitions: int | None = None,
+    stride_summary_spec: dict[str, Any] | None = None,
 ) -> Any:
     """Find the MIP for a given (fixed) system state.
 
-    Runs the partition map-reduce with the supplied ``system_state``,
-    selects the MIP via :func:`resolve_ties.sias`, and back-propagates
-    the chosen state onto each tied MIP's ``system_state``.
+    Streams candidate partitions through a bounded-memory selection fold so
+    peak memory depends on the surviving tie set rather than the full
+    partition space, while preserving exact selection, ties, runner-up,
+    partition margin, and short-circuit semantics.
     """
-    if not isinstance(partitions, (list, tuple)):
-        partitions = list(partitions)
-
     # ``intrinsic_differentiation`` depends only on (direction, system, the
     # direction's specified state), not the partition, so compute it once here
     # and pass it to every partition rather than rebuilding it in each
@@ -2276,86 +2330,141 @@ def _find_mip_for_fixed_state(
         )
         for direction in directions
     }
-
-    sias = map_reduce(
-        evaluate_partition,
-        partitions,
-        map_kwargs={
-            "system": system,
-            "system_state": system_state,
-            "system_measure": system_measure,
-            "directions": directions,
-            "intrinsic_differentiation": precomputed_intrinsic_differentiation,
-            # Only the analyses that are kept record the configuration and
-            # environment; see ``_attach_provenance``.
-            "capture_provenance": False,
-        },
-        shortcircuit_func=(
-            utils.is_falsy
-            if config.formalism.iit.shortcircuit_sia
-            else _never_shortcircuit
-        ),
-        desc="Evaluating partitions",
-        **parallel_kwargs,
-    )
-
-    candidates = list(sias) if sias is not None else []
-    if not candidates:
-        candidates = [default_sia]
+    eval_map_kwargs = {
+        "system": system,
+        "system_state": system_state,
+        "system_measure": system_measure,
+        "directions": directions,
+        "intrinsic_differentiation": precomputed_intrinsic_differentiation,
+        # Only the analyses that are kept record the configuration and
+        # environment; see ``_attach_provenance``.
+        "capture_provenance": False,
+    }
+    shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
     measure = getattr(system_measure, "partition_measure", None) or system_measure
-    replay = (
-        _partition_scores.Replay(
-            system, {d: tuple(system_state.require(d).state) for d in directions}
+    replay_spec = (
+        ReplaySpec(
+            system=system,
+            states={d: tuple(system_state.require(d).state) for d in directions},
         )
         if measure is generalized_intrinsic_difference
         else None
     )
-    ties = tuple(resolve_ties.sias(candidates, partition_replay=replay))
-    mip_sia = ties[0]
-    # The runner-up and the margin are only meaningful when every partition
-    # was evaluated: a short-circuited sweep yields a truncated prefix that
-    # says nothing about the full partition set.
-    complete_sweep = len(candidates) == len(partitions)
-    if complete_sweep:
-        # Rank the runner-up by the same quantity that selected the MIP
-        # (normalized φ under the default strategy), so the reported
-        # runner-up is the actual nearest competitor.
-        runner_up_key, key_is_normalized = sia_runner_up_key(
-            config.formalism.iit.sia_tie_resolution
+    replay = replay_spec.build() if replay_spec is not None else None
+
+    if return_candidates:
+        if not isinstance(partitions, (list, tuple)):
+            partitions = list(partitions)
+        sias = map_reduce(
+            evaluate_partition,
+            partitions,
+            map_kwargs=eval_map_kwargs,
+            shortcircuit_func=(utils.is_falsy if shortcircuit else _never_shortcircuit),
+            desc="Evaluating partitions",
+            **parallel_kwargs,
         )
-        _set(
-            mip_sia,
-            "runner_up",
-            _partition_scores.runner_up(
-                mip_sia, candidates, config.formalism.iit.sia_tie_resolution, replay
+        candidates = list(sias) if sias is not None else []
+        if not candidates:
+            candidates = [default_sia]
+        ties = tuple(resolve_ties.sias(candidates, partition_replay=replay))
+        mip_sia = ties[0]
+        complete_sweep = len(candidates) == len(partitions)
+        if complete_sweep:
+            runner_up_key, key_is_normalized = sia_runner_up_key(
+                config.formalism.iit.sia_tie_resolution
             )
-            if replay
-            else runner_up_from_candidates(
-                candidates,
-                runner_up_key(mip_sia),
-                key=runner_up_key,
-                normalized=key_is_normalized,
-            ),
+            _set(
+                mip_sia,
+                "runner_up",
+                _partition_scores.runner_up(
+                    mip_sia, candidates, config.formalism.iit.sia_tie_resolution, replay
+                )
+                if replay
+                else runner_up_from_candidates(
+                    candidates,
+                    runner_up_key(mip_sia),
+                    key=runner_up_key,
+                    normalized=key_is_normalized,
+                ),
+            )
+        others = [candidate for candidate in candidates if candidate is not mip_sia]
+        if others and complete_sweep:
+            # numerics: exact — reported margin, not a selection.
+            gap = min(float(c.normalized_phi) for c in others) - float(
+                mip_sia.normalized_phi
+            )
+            _set(
+                mip_sia,
+                "partition_margin",
+                replay.margin(mip_sia, others) if replay else max(0.0, gap),
+            )
+        for tied_mip in ties:
+            _attach_provenance(tied_mip)
+            tied_mip.resolve_system_state()
+            tied_mip.set_ties(ties)
+        return mip_sia, candidates
+
+    total = total_partitions
+    if total is None and isinstance(partitions, Sequence):
+        total = len(partitions)
+
+    inner_fold = iit4_system_partition_fold(
+        strategy=config.formalism.iit.sia_tie_resolution,
+        replay=replay,
+        replay_spec=replay_spec,
+        default=default_sia,
+    )
+    fold_kwargs = {k: v for k, v in parallel_kwargs.items() if k != "ordered"}
+    if stride_summary_spec is not None:
+        stride_fold = StrideSummaryFold(
+            inner_fold,
+            global_indices=stride_summary_spec["indices"],
+            stride=stride_summary_spec["stride"],
+            partition_count=stride_summary_spec["partition_count"],
+            strategy=config.formalism.iit.sia_tie_resolution,
+            scheme=stride_summary_spec["scheme"],
+            shortcircuit=shortcircuit,
+            iit4=True,
+            system_level=True,
+            pair_key=stride_summary_spec.get("pair_key"),
         )
-    others = [candidate for candidate in candidates if candidate is not mip_sia]
-    if others and complete_sweep:
-        # Reports the margin to the nearest competitor; the MIP was already
-        # selected above via resolve_ties.sias.
-        # numerics: exact — reported margin, not a selection.
-        gap = min(float(c.normalized_phi) for c in others) - float(
-            mip_sia.normalized_phi
+        selection, summary = map_fold(
+            evaluate_partition,
+            partitions,
+            folder=stride_fold,
+            map_kwargs=eval_map_kwargs,
+            ordered=True,
+            total=total,
+            shortcircuit_func=utils.is_falsy if shortcircuit else _false,
+            desc="Evaluating partitions",
+            **fold_kwargs,
         )
-        _set(
-            mip_sia,
-            "partition_margin",
-            replay.margin(mip_sia, others) if replay else max(0.0, gap),
+    else:
+        selection = map_fold(
+            evaluate_partition,
+            partitions,
+            folder=inner_fold,
+            map_kwargs=eval_map_kwargs,
+            ordered=True,
+            total=total,
+            shortcircuit_func=utils.is_falsy if shortcircuit else _false,
+            desc="Evaluating partitions",
+            **fold_kwargs,
         )
+        summary = None
+
+    ties = selection.ties
+    mip_sia = ties[0]
+    if selection.complete and selection.evaluated > 0:
+        _set(mip_sia, "runner_up", selection.runner_up)
+    if selection.margin is not None:
+        _set(mip_sia, "partition_margin", selection.margin)
     for tied_mip in ties:
         _attach_provenance(tied_mip)
         tied_mip.resolve_system_state()
         tied_mip.set_ties(ties)
-    if return_candidates:
-        return mip_sia, candidates
+    if stride_summary_spec is not None:
+        return mip_sia, summary
     return mip_sia
 
 

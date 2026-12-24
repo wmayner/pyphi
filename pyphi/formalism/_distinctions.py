@@ -16,6 +16,8 @@ from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.models import Distinction
 from pyphi.models import UnresolvedDistinctions
+from pyphi.parallel import FilterFold
+from pyphi.parallel import map_fold
 from pyphi.parallel import map_reduce
 from pyphi.types import Mechanism
 from pyphi.types import Purview
@@ -153,26 +155,40 @@ def compute_distinctions(
                 kw[key] = candidates
         return distinction(system, mechanism, **kw, progress=False)
 
-    reduce_func = only_positive_distinctions if only_positive_phi else _any_phi
     parallel_kwargs: dict[str, Any] = conf.parallel_kwargs(
         dict(config.infrastructure.parallel_distinction_evaluation), **kwargs
     )
-    concepts: Any = map_reduce(
-        compute_concept,
-        mechanisms,
-        map_kwargs={
-            "cause_purviews": cause_purviews,
-            "effect_purviews": effect_purviews,
-            "purview_scope": purview_scope,
-        },
-        reduce_func=reduce_func,
-        desc="Computing distinctions",
-        total=total,
-        # Larger mechanisms span larger cause/effect repertoires; a cheap
-        # directional proxy for per-mechanism cost.
-        size_func=_mech_cost,
-        **parallel_kwargs,
-    )
+    map_kwargs = {
+        "cause_purviews": cause_purviews,
+        "effect_purviews": effect_purviews,
+        "purview_scope": purview_scope,
+    }
+    if only_positive_phi:
+        concepts: Any = map_fold(
+            compute_concept,
+            mechanisms,
+            folder=FilterFold(bool),
+            map_kwargs=map_kwargs,
+            desc="Computing distinctions",
+            total=total,
+            # Larger mechanisms span larger cause/effect repertoires; a cheap
+            # directional proxy for per-mechanism cost.
+            size_func=_mech_cost,
+            **parallel_kwargs,
+        )
+    else:
+        concepts = map_reduce(
+            compute_concept,
+            mechanisms,
+            map_kwargs=map_kwargs,
+            reduce_func=_any_phi,
+            desc="Computing distinctions",
+            total=total,
+            # Larger mechanisms span larger cause/effect repertoires; a cheap
+            # directional proxy for per-mechanism cost.
+            size_func=_mech_cost,
+            **parallel_kwargs,
+        )
     # ``find_mice`` may return tied specified states under the active
     # formalism (IIT 4.0 in particular), so the conservative answer is
     # ``UnresolvedDistinctions``. Callers in IIT 4.0 phi_structure

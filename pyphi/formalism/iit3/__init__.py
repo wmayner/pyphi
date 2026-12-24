@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import cast
@@ -23,10 +24,10 @@ from typing import cast
 from pyphi import conf
 from pyphi import connectivity
 from pyphi import numerics
+from pyphi._selection import iit3_system_partition_fold
 from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.formalism._distinctions import compute_distinctions as _compute_distinctions
-from pyphi.formalism._distinctions import only_positive_distinctions
 from pyphi.measures.ces import ces_distance
 from pyphi.models import DirectedBipartition
 from pyphi.models import Distinction
@@ -37,8 +38,8 @@ from pyphi.models import ResolvedDistinctions
 from pyphi.models import UnresolvedDistinctions
 from pyphi.models import _null_sia  # pyright: ignore[reportPrivateUsage]
 from pyphi.models.ces import CauseEffectStructure
-from pyphi.models.explanation import runner_up_from_candidates
-from pyphi.parallel import map_reduce
+from pyphi.parallel import FilterFold
+from pyphi.parallel import map_fold
 from pyphi.partition import system_partition_types
 from pyphi.relations import NullRelations
 from pyphi.types import Mechanism
@@ -54,10 +55,6 @@ log = logging.getLogger(__name__)
 
 def _item_cost(item: tuple[Mechanism, Any, Any]) -> int:
     return 1 << len(item[0])
-
-
-def _abs_phi(candidate: IIT3SystemIrreducibilityAnalysis) -> float:
-    return abs(float(candidate.phi))
 
 
 def _check_active_version(system: System) -> None:
@@ -262,11 +259,11 @@ def _compute_partitioned_distinctions(
     parallel_kwargs: dict[str, Any] = conf.parallel_kwargs(
         dict(config.infrastructure.parallel_distinction_evaluation), **kwargs
     )
-    concepts: Any = map_reduce(
+    concepts: Any = map_fold(
         _compute_partitioned_concept,
         items,
+        folder=FilterFold(bool),
         map_kwargs={"system": partitioned_system},
-        reduce_func=only_positive_distinctions,
         desc="Computing distinctions",
         total=len(items),
         size_func=_item_cost,
@@ -460,45 +457,36 @@ def _sia_map_reduce(
     smaller magnitude; stopping there would make the selected partition
     depend on the order of evaluation.
     """
-    from pyphi import resolve_ties
-
     kwargs = {**dict(config.infrastructure.parallel_partition_evaluation), **kwargs}
+    kwargs.pop("ordered", None)
     null = _null_sia(system, reasons=[NullResultReason.NO_VALID_PARTITIONS])
-    cut_list = list(cuts)
-    candidates: Any = map_reduce(
+    total = len(cuts) if isinstance(cuts, Sequence) else None
+    fold = iit3_system_partition_fold(
+        strategy=config.formalism.iit.sia_tie_resolution,
+        default=null,
+    )
+    selection = map_fold(
         evaluate_partition,
-        cut_list,
+        cuts,
+        folder=fold,
         map_kwargs={
             "unpartitioned_system": system,
             "unpartitioned_ces": unpartitioned_ces,
         },
+        ordered=True,
+        total=total,
         shortcircuit_func=_has_zero_phi,
         desc="Evaluating cuts",
         **kwargs,
     )
-    if not candidates:
+    if selection.evaluated == 0 or not selection.ties:
         return null
-    ties = tuple(resolve_ties.iit3_sias(candidates, default=null))
-    if not ties:
-        return null
-    winner: IIT3SystemIrreducibilityAnalysis = ties[0]
+    winner: IIT3SystemIrreducibilityAnalysis = selection.ties[0]
     # A short-circuited sweep evaluated only a prefix of the cuts, so its
     # next-best candidate is not the runner-up over all of them.
-    if len(candidates) == len(cut_list):
-        winner.runner_up = runner_up_from_candidates(
-            candidates,
-            abs(float(winner.phi)),
-            key=_abs_phi,
-        )
-    # Capture the peers tied at the minimal |Φ| before any lex-based
-    # tiebreaker collapses the set to a single winner. Skip the redundant pass
-    # when the active strategy is already ``"NONE"``.
-    strategy = config.formalism.iit.sia_tie_resolution
-    phi_ties = (
-        ties
-        if strategy == "NONE"
-        else tuple(resolve_ties.iit3_sias(candidates, strategy="NONE", default=null))
-    )
+    if selection.complete:
+        winner.runner_up = selection.runner_up
+    phi_ties = selection.phi_ties
     winner.set_ties(list(phi_ties) if len(phi_ties) > 1 else [winner])
     return winner
 

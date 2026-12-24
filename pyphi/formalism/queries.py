@@ -17,6 +17,7 @@ The kernel never imports this module.
 from __future__ import annotations
 
 from collections.abc import Iterable
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -27,6 +28,10 @@ from pyphi import numerics
 from pyphi import resolve_ties
 from pyphi import utils as _utils
 from pyphi import validate as _validate
+from pyphi._selection import ReplaySpec
+from pyphi._selection import StrideSummaryFold
+from pyphi._selection import mechanism_partition_fold
+from pyphi._selection import purview_selection_fold
 from pyphi._units import Seen as _Seen
 from pyphi._units import read_once
 from pyphi._units import unit_pair
@@ -40,7 +45,8 @@ from pyphi.models import MaximallyIrreducibleEffect
 from pyphi.models import _null_ria
 from pyphi.models.explanation import NullResultReason
 from pyphi.models.state_specification import StateSpecification
-from pyphi.parallel import map_reduce
+from pyphi.parallel import false as _false
+from pyphi.parallel import map_fold
 from pyphi.partition import mechanism_partitions
 
 from .base import FORMALISM_REGISTRY
@@ -147,6 +153,58 @@ def _partition_total(
     return partition_sweep_count(len(mechanism), len(purview))
 
 
+def _eval_mechanism_partition(
+    partition: Any,
+    *,
+    cs: System,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    repertoire: Any,
+    state: Any,
+    eval_kwargs: dict[str, Any],
+) -> Any:
+    """Top-level picklable evaluator for mechanism-partition sweeps."""
+    return evaluate_partition(
+        cs,
+        direction,
+        mechanism,
+        purview,
+        partition,
+        repertoire=repertoire,
+        state=state,
+        **eval_kwargs,
+    )
+
+
+def _mechanism_replay_spec(
+    cs: System,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    specified_state: Any,
+    repertoire: Any,
+    measure: Any = None,
+) -> ReplaySpec | None:
+    """Build a picklable IIT 4.0 likelihood-replay spec for one pin, if applicable."""
+    if config.formalism.iit.version == "IIT_3_0" or specified_state is None:
+        return None
+    from pyphi.measures.distribution import generalized_intrinsic_difference
+
+    if measure is not None and measure is not generalized_intrinsic_difference:
+        return None
+    if repertoire is None or isinstance(repertoire, (int, float)):
+        return None
+    state_tuple = tuple(specified_state.state)
+    selectivity = float(np.asarray(repertoire).squeeze()[state_tuple])
+    return ReplaySpec(
+        system=cs,
+        states={direction: state_tuple},
+        pair=(mechanism, purview),
+        selectivity=selectivity,
+    )
+
+
 def _find_mip_single_state(
     cs: System,
     specified_state: Any,
@@ -160,80 +218,75 @@ def _find_mip_single_state(
 ) -> Any:
     """Find the MIP for a single specified-state pin.
 
-    Used by formalism MIP-search routines to evaluate all candidate
-    mechanism partitions for a (state, direction, mechanism, purview)
-    combination.
+    Streams candidate mechanism partitions through a bounded-memory
+    selection fold so peak memory depends on the surviving tie set rather
+    than the total number of partitions evaluated, while preserving exact
+    selection, ties, partition margins, and short-circuit semantics.
     """
     # The sweep below stops at the first reducible partition, so the scheme's
     # partitions are consumed lazily and their construction stops with it. A
-    # caller-supplied set is a concrete collection and is taken as given.
+    # caller-supplied set is preserved lazily unless it is already a Sequence.
     if partitions is None:
         partitions = mechanism_partitions(mechanism, purview, cs.unit_labels)
-        n_partitions = None
+        total: int | None = _partition_total(None, mechanism, purview)
+    elif isinstance(partitions, Sequence):
+        total = len(partitions)
     else:
-        partitions = tuple(partitions)
-        n_partitions = len(partitions)
+        total = None
 
-    def _eval(partition: Any) -> Any:
-        return evaluate_partition(
-            cs,
-            direction,
-            mechanism,
-            purview,
-            partition,
-            repertoire=repertoire,
-            state=specified_state,
-            **kwargs,
-        )
-
-    candidate_mips = map_reduce(
-        _eval,
+    null_ria = _null_ria(
+        direction,
+        mechanism,
+        purview,
+        phi=0,
+        specified_state=specified_state,
+        unit_labels=cs.unit_labels,
+        mechanism_state=_utils.state_of(mechanism, cs.state),
+    )
+    replay_spec = _mechanism_replay_spec(
+        cs,
+        direction,
+        mechanism,
+        purview,
+        specified_state,
+        repertoire,
+        kwargs.get("mechanism_measure"),
+    )
+    replay = replay_spec.build() if replay_spec is not None else None
+    fold = mechanism_partition_fold(
+        strategy=config.formalism.iit.mip_tie_resolution,
+        exact_partition=config.formalism.iit.version != "IIT_3_0",
+        replay=replay,
+        replay_spec=replay_spec,
+        default=null_ria,
+    )
+    shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
+    fold_kwargs = {k: v for k, v in parallel_kwargs.items() if k != "ordered"}
+    selection = map_fold(
+        _eval_mechanism_partition,
         partitions,
-        shortcircuit_func=(
-            _utils.is_falsy
-            if config.formalism.iit.shortcircuit_sia
-            else _never_shortcircuit
-        ),
+        folder=fold,
+        map_kwargs={
+            "cs": cs,
+            "direction": direction,
+            "mechanism": mechanism,
+            "purview": purview,
+            "repertoire": repertoire,
+            "state": specified_state,
+            "eval_kwargs": kwargs,
+        },
+        ordered=True,
+        total=total,
+        shortcircuit_func=_utils.is_falsy if shortcircuit else _false,
         desc="Evaluating mechanism partitions",
-        **parallel_kwargs,
+        **fold_kwargs,
     )
-    assert candidate_mips is not None, "map_reduce() should not return None"
-    candidates = list(candidate_mips)
-
-    replay = _partition_replay(cs, candidates, kwargs.get("mechanism_measure"))
-    ties = tuple(
-        resolve_ties.partitions(
-            candidates,
-            partition_replay=replay,
-            default=_null_ria(
-                direction,
-                mechanism,
-                purview,
-                phi=0,
-                specified_state=specified_state,
-                unit_labels=cs.unit_labels,
-                mechanism_state=_utils.state_of(mechanism, cs.state),
-            ),
-        )
-    )
+    ties = selection.ties
     for tie in ties:
         tie.set_partition_ties(ties)
     winner = ties[0]
-    # The margin is only meaningful when every partition was evaluated: a
-    # short-circuited sweep yields a truncated prefix whose gap says nothing
-    # about the full partition set.
-    others = [c for c in candidates if c is not winner]
-    if (
-        others
-        and winner.normalized_phi is not None
-        and all(c.normalized_phi is not None for c in others)
-        and len(candidates) == _partition_total(n_partitions, mechanism, purview)
-    ):
-        # numerics: exact — reported margin, not a selection.
-        gap = min(float(c.normalized_phi) for c in others) - float(winner.normalized_phi)
-        winner.partition_margin = (
-            replay.margin(winner, others) if replay else max(0.0, gap)
-        )
+    if selection.margin is not None:
+        winner.partition_margin = selection.margin
     return winner
 
 
@@ -359,9 +412,6 @@ def find_mip(
     if direction == Direction.CAUSE and np.all(rep == 0):
         return null_mip(reasons=(NullResultReason.UNREACHABLE_STATE,))
 
-    if partitions is not None:
-        partitions = tuple(partitions)
-
     parallel_kwargs = _conf.parallel_kwargs(
         dict(config.infrastructure.parallel_mechanism_partition_evaluation),
         **kwargs,
@@ -440,6 +490,23 @@ def phi(
 # ---- MICE / MIE search ----
 
 
+def _eval_purview_mice(
+    purview: tuple[int, ...],
+    *,
+    system: System,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    mice_class: type[Any],
+) -> Any:
+    """Evaluate one candidate purview and wrap its MIP in ``mice_class``."""
+    return mice_class(find_mip(system, direction, mechanism, purview))
+
+
+def _purview_cost(purview: tuple[int, ...]) -> int:
+    """Cheap per-purview work proxy (repertoire state count ``2**|purview|``)."""
+    return 1 << len(purview)
+
+
 def find_mice(
     cs: System,
     direction: Direction,
@@ -492,9 +559,6 @@ def find_mice(
     if not purviews_list:
         return no_purviews
 
-    def _find_mip(purview: tuple[int, ...]) -> Any:
-        return find_mip(cs, direction, mechanism, purview)
-
     parallel_kwargs = _conf.parallel_kwargs(
         dict(config.infrastructure.parallel_purview_evaluation),
         **kwargs,
@@ -542,25 +606,36 @@ def find_mice(
         )
 
     if winner is None:
-        mip_results = map_reduce(
-            _find_mip,
+        strategy = config.formalism.iit.purview_tie_resolution
+        assert strategy is not None, "purview_tie_resolution config must be set"
+        selection = map_fold(
+            _eval_purview_mice,
             purviews_list,
+            folder=purview_selection_fold(
+                strategy=strategy,
+                default=no_purviews,
+                positive_beats_zero=config.formalism.iit.version != "IIT_3_0",
+                sort_by_index=True,
+            ),
+            map_kwargs={
+                "system": cs,
+                "direction": direction,
+                "mechanism": mechanism,
+                "mice_class": mice_class,
+            },
             total=len(purviews_list),
             desc="Evaluating purviews",
             # Cost ~ repertoire state space over the purview (2**|purview|);
             # heterogeneous across purviews, cheap and exact.
-            size_func=lambda purview: 2 ** len(purview),
+            size_func=_purview_cost,
             **parallel_kwargs,
         )
-
-        return finalize_mice(
-            direction,
-            mip_results,
-            purviews_list,
-            system=cs,
-            mechanism=mechanism,
-            default=no_purviews,
-        )
+        ties = selection.ties
+        for tie in ties:
+            tie.set_purview_ties(ties)
+        winner = ties[0]
+        if selection.margin is not None:
+            winner.purview_margin = selection.margin
     _validate_mice_bounds(winner, cs, direction, mechanism)
     return winner
 
@@ -884,6 +959,167 @@ def evaluate_mechanism_partition_stride(
             replay.margin(winner, others) if replay else max(0.0, gap)
         )
     return winner, eval_indices, candidates
+
+
+def evaluate_mechanism_partition_stride_summary(
+    cs: System,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    partitions: Iterable[Any],
+    indices: Iterable[int],
+    *,
+    scheme: str,
+    stride: tuple[int, int],
+    state: Any | None = None,
+) -> tuple[Any, Any]:
+    """Evaluate a mechanism-partition stride and return ``(winner, StrideSummary)``.
+
+    Streams ascending strides through :class:`~pyphi._selection.StrideSummaryFold`
+    so dominated partition analyses are discarded immediately. Reordered
+    (``bottleneck_first``) strides delegate to
+    :func:`evaluate_mechanism_partition_stride` and summarize the sorted prefix.
+    """
+    from pyphi.campaign.merge import _pin_key
+    from pyphi.campaign.models import StrideSummary
+
+    mechanism, purview = _unit_pair(cs, mechanism, purview)
+    if state is not None:
+        if config.formalism.iit.version == "IIT_3_0":
+            raise ValueError("passing `state` is not supported with IIT 3.0")
+        _check_state(cs, purview, state)
+
+    def _null(**kw: Any) -> Any:
+        return _null_ria(
+            direction,
+            mechanism,
+            purview,
+            specified_state=state,
+            unit_labels=cs.unit_labels,
+            mechanism_state=_utils.state_of(mechanism, cs.state),
+            **kw,
+        )
+
+    def _empty_summary(ria: Any) -> StrideSummary:
+        return StrideSummary(
+            stride=stride,
+            partition_count=0,
+            evaluated_count=0,
+            scheme=scheme,
+            pin_key=_pin_key(ria),
+        )
+
+    if not purview:
+        ria = _null(reasons=(NullResultReason.EMPTY_PURVIEW,))
+        return ria, _empty_summary(ria)
+
+    if (
+        len(cs.substrate.factored_tpm.alphabet_sizes)
+        > _ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
+        and config.formalism.iit.version != "IIT_3_0"
+    ):
+        if direction == Direction.CAUSE:
+            _, rep, _ = _ra.compact_cause_repertoire_bundle(cs, mechanism, purview)
+        elif direction == Direction.EFFECT:
+            rep = _ra.compact_effect_repertoire(cs, mechanism, purview)
+        else:
+            _validate.direction(direction)
+            raise AssertionError("unreachable")
+    else:
+        rep = _ra.repertoire(cs, direction, mechanism, purview)
+
+    if direction == Direction.CAUSE and np.all(rep == 0):
+        ria = _null(reasons=(NullResultReason.UNREACHABLE_STATE,))
+        return ria, _empty_summary(ria)
+
+    parts_seq = partitions if isinstance(partitions, Sequence) else list(partitions)
+    idx_seq = indices if isinstance(indices, Sequence) else list(indices)
+    if len(parts_seq) != len(idx_seq):
+        raise ValueError("partitions and indices must have the same length")
+    if not parts_seq:
+        ria = _null(phi=0)
+        return ria, _empty_summary(ria)
+
+    reordered = any(idx_seq[i] > idx_seq[i + 1] for i in range(len(idx_seq) - 1))
+    if reordered:
+        from pyphi.campaign.runner import _build_stride_summary
+
+        pin_ria, eval_indices, candidates = evaluate_mechanism_partition_stride(
+            cs,
+            direction,
+            mechanism,
+            purview,
+            parts_seq,
+            idx_seq,
+            state=state,
+        )
+        partition_indices = dict(zip(parts_seq, idx_seq, strict=True))
+        if candidates and pin_ria.partition in partition_indices:
+            summary = _build_stride_summary(
+                pin_ria,
+                pin_ria.partition_ties,
+                stride,
+                len(parts_seq),
+                partition_indices,
+                eval_indices,
+                candidates,
+                config.formalism.iit.mip_tie_resolution,
+                scheme=scheme,
+                pin_key=_pin_key(pin_ria),
+            )
+            return pin_ria, summary
+        return pin_ria, _empty_summary(pin_ria)
+
+    shortcircuit = bool(config.formalism.iit.shortcircuit_sia)
+    iit4 = config.formalism.iit.version != "IIT_3_0"
+    replay_spec = _mechanism_replay_spec(cs, direction, mechanism, purview, state, rep)
+    replay = replay_spec.build() if replay_spec is not None else None
+    default_ria = _null(phi=0)
+    inner_fold = mechanism_partition_fold(
+        strategy=config.formalism.iit.mip_tie_resolution,
+        exact_partition=iit4,
+        replay=replay,
+        replay_spec=replay_spec,
+        default=default_ria,
+    )
+    stride_fold = StrideSummaryFold(
+        inner_fold,
+        global_indices=idx_seq,
+        stride=stride,
+        partition_count=len(parts_seq),
+        strategy=config.formalism.iit.mip_tie_resolution,
+        scheme=scheme,
+        shortcircuit=shortcircuit,
+        iit4=iit4,
+        system_level=False,
+        pin_key=_pin_key(default_ria),
+    )
+    acc = stride_fold.create()
+    evaluated = 0
+    complete = True
+    for pos, part in enumerate(parts_seq):
+        ria = evaluate_partition(
+            cs,
+            direction,
+            mechanism,
+            purview,
+            part,
+            repertoire=rep,
+            state=state,
+        )
+        acc.add(ria, pos)
+        evaluated += 1
+        if shortcircuit and not ria:
+            complete = evaluated == len(parts_seq)
+            break
+    selection, summary = acc.finish(complete=complete, evaluated=evaluated)
+    ties = selection.ties
+    for tie in ties:
+        tie.set_partition_ties(ties)
+    winner = ties[0]
+    if selection.margin is not None:
+        winner.partition_margin = selection.margin
+    return winner, summary
 
 
 def all_distinctions(cs: System, *, scope: Any | None = None, **kwargs: Any) -> Any:

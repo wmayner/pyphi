@@ -1379,7 +1379,7 @@ class PartitionTieSequence(_RankedSequence["RepertoireIrreducibilityAnalysis"]):
             _derive_normalization=not self._zero_loss and signed_norm is None,
         )
         object.__setattr__(ria, "_partition_ties", self)
-        ria._state_ties = w._state_ties  # pyright: ignore[reportPrivateUsage]
+        ria._state_ties = w.state_ties  # pyright: ignore[reportPrivateUsage]
         return ria
 
     def item_at(self, index: int) -> RepertoireIrreducibilityAnalysis:

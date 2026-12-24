@@ -131,8 +131,10 @@ class RepertoireIrreducibilityAnalysis(
     _repertoire: NDArray[np.float64] | None
     _partitioned_repertoire: NDArray[np.float64] | None
     _specified_state: StateSpecification | None
-    _partition_ties: tuple[RepertoireIrreducibilityAnalysis, ...] | PartitionTieSequence
-    _state_ties: tuple[RepertoireIrreducibilityAnalysis, ...]
+    _partition_ties: (
+        tuple[RepertoireIrreducibilityAnalysis, ...] | PartitionTieSequence | None
+    )
+    _state_ties: tuple[RepertoireIrreducibilityAnalysis, ...] | None
     _selectivity: float | None
     _reasons: list[NullResultReason] | None
     _normalized_phi: float | None
@@ -194,8 +196,8 @@ class RepertoireIrreducibilityAnalysis(
         self._repertoire = _repertoire(repertoire)
         self._partitioned_repertoire = _repertoire(partitioned_repertoire)
         self._specified_state = specified_state
-        self._partition_ties = (self,)
-        self._state_ties = (self,)
+        self._partition_ties = None
+        self._state_ties = None
         self._selectivity = selectivity
         self._reasons = reasons
         self._partition_margin = (
@@ -485,23 +487,24 @@ class RepertoireIrreducibilityAnalysis(
         return self.specified_state.is_congruent(specified_state)
 
     @property
-    def state_ties(self):
+    def state_ties(self) -> tuple[RepertoireIrreducibilityAnalysis, ...]:
         if (
             isinstance(self._partition_ties, PartitionTieSequence)
             and self is not self._partition_ties.winner
         ):
-            return self._partition_ties.winner._state_ties
-        return self._state_ties
+            return self._partition_ties.winner.state_ties
+        return (self,) if self._state_ties is None else self._state_ties
 
     def set_state_ties(self, ties):
         ties = tuple(ties)
-        self._state_ties = ties
+        self._state_ties = None if (len(ties) == 1 and ties[0] is self) else ties
         # Update tie references in partition ties without materializing lazy sets.
         if isinstance(self._partition_ties, PartitionTieSequence):
-            self._partition_ties.winner._state_ties = ties
-        else:
-            for tie in self.partition_ties:
-                tie._state_ties = ties
+            winner = self._partition_ties.winner
+            winner._state_ties = None if (len(ties) == 1 and ties[0] is winner) else ties
+        elif self._partition_ties is not None:
+            for tie in self._partition_ties:
+                tie._state_ties = None if (len(ties) == 1 and ties[0] is tie) else ties
 
     @property
     def partition_ties(self):
@@ -514,15 +517,23 @@ class RepertoireIrreducibilityAnalysis(
         exposing exact arbitrary-precision cardinality via ``.size`` and
         random access/slicing without materializing all ties.
         """
-        return self._partition_ties
+        return (self,) if self._partition_ties is None else self._partition_ties
 
     def set_partition_ties(self, ties):
-        if not isinstance(ties, PartitionTieSequence):
+        if isinstance(ties, PartitionTieSequence):
+            self._partition_ties = ties
+        else:
             ties = tuple(ties)
-        self._partition_ties = ties
+            self._partition_ties = None if (len(ties) == 1 and ties[0] is self) else ties
         # Update tie references in state ties
-        for tie in self.state_ties:
-            tie._partition_ties = ties
+        if self._state_ties is not None:
+            for tie in self._state_ties:
+                if isinstance(ties, PartitionTieSequence):
+                    tie._partition_ties = ties
+                else:
+                    tie._partition_ties = (
+                        None if (len(ties) == 1 and ties[0] is tie) else ties
+                    )
 
     @property
     def ties(self):
@@ -542,16 +553,23 @@ class RepertoireIrreducibilityAnalysis(
                 ),
             )
         return unique_everseen(
-            chain.from_iterable([self.state_ties, self._partition_ties]),
+            chain.from_iterable([self.state_ties, self.partition_ties]),
             key=lambda ria: (ria, ria.partition),
         )
 
     @property
     def num_state_ties(self):
-        return len(self.state_ties) - 1
+        if (
+            isinstance(self._partition_ties, PartitionTieSequence)
+            and self is not self._partition_ties.winner
+        ):
+            return self._partition_ties.winner.num_state_ties
+        return 0 if self._state_ties is None else len(self._state_ties) - 1
 
     @property
     def num_partition_ties(self):
+        if self._partition_ties is None:
+            return 0
         if isinstance(self._partition_ties, PartitionTieSequence):
             return self._partition_ties.size - 1
         return len(self._partition_ties) - 1
