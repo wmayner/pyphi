@@ -43,6 +43,29 @@ _MAX_SHARED_MEANS = 512
 REPORT_GUARD = math.sqrt(math.ulp(1.0))
 
 
+def _canonical_dyadic(num: int, shift: int) -> tuple[int, int]:
+    """Return canonical ``(odd_num, shift)`` for ``num / 2**shift``, or ``(0, 0)``."""
+    if num == 0:
+        return 0, 0
+    tz = (num & -num).bit_length() - 1
+    return num >> tz, shift - tz
+
+
+def _dyadic_from_float(value: float) -> tuple[int, int]:
+    """Express a binary64 float as canonical ``(odd_num, shift)``."""
+    if value == 0.0:
+        return 0, 0
+    n, d = value.as_integer_ratio()
+    return _canonical_dyadic(n, d.bit_length() - 1)
+
+
+def _float_list_to_ints(values: list[float]) -> list[int]:
+    """Scale binary64 floats to exact Python integers with a common binary divisor."""
+    ratios = [v.as_integer_ratio() for v in values]
+    max_shift = max(d.bit_length() for _, d in ratios) - 1
+    return [n << (max_shift - (d.bit_length() - 1)) for n, d in ratios]
+
+
 def _log_bounds(value: Fraction, digits: int) -> tuple[Fraction, Fraction]:
     """Enclose ln(value) between adjacent decimals around rounded operations."""
     with localcontext() as ctx:
@@ -135,12 +158,11 @@ class Loss:
         if (
             a == b
             or c == d
+            or (a < b) != (c < d)
             or (self.base == other.base and self.selectivity == other.selectivity)
         ):
             left, right = a * d, b * c
             return (left > right) - (left < right)
-        if (a < b) != (c < d):
-            return -1 if a < b else 1
         if self.base == other.base and a == c and b == d:
             return (1 if a > b else -1) * (
                 (self.selectivity > other.selectivity)
@@ -301,30 +323,100 @@ class DirectionLaw:
     ) -> None:
         from . import _kernels
 
-        self.tables = _kernels.factor_tables(system)
-        self.cause = direction == Direction.CAUSE
+        tables = _kernels.factor_tables(system)
+        self.tables = tables
+        cause = direction == Direction.CAUSE
+        self.cause = cause
         self.sources, self.targets = (
-            (purview, mechanism) if self.cause else (mechanism, purview)
+            (purview, mechanism) if cause else (mechanism, purview)
         )
         specified = dict(zip(purview, state, strict=True))
-        self.fixed = specified if self.cause else dict(enumerate(self.tables.state))
-        self.laws = {}
-        for unit in self.targets:
-            raw, inputs, _ = (
-                self.tables.system_likelihood(unit, direction, specified)
-                if not self.cause
-                else (
-                    self.tables.cause_likelihood(unit),
-                    self.tables.cause_inputs[unit],
-                    (),
-                )
-            )
-            self.laws[unit] = (raw, inputs)
-            if self.cause and unit not in self.tables.cause_counts:
-                self.tables.cause_counts[unit] = background_counts(system, unit, inputs)
+        self.fixed = specified if cause else tables._state_map
+        laws: dict[int, tuple[NDArray[np.float64], tuple[int, ...]]] = {}
+        if cause:
+            c_inputs = tables.cause_inputs
+            c_counts = tables.cause_counts
+            full_sys = tables._full_system
+            for unit in self.targets:
+                inputs = c_inputs[unit]
+                laws[unit] = (tables.cause_likelihood(unit), inputs)
+                if not full_sys and unit not in c_counts:
+                    c_counts[unit] = background_counts(system, unit, inputs)
+        else:
+            e_inputs = tables.effect_inputs
+            e_tables = tables._effect
+            for unit in self.targets:
+                laws[unit] = (e_tables[unit][..., specified[unit]], e_inputs[unit])
+        self.laws = laws
         self.given = selectivity
         self.specified = specified
         self.means: dict[tuple[int, int | None, tuple[int | slice, ...]], Fraction] = {}
+        self._dyadic_local: dict[
+            tuple[int, int | None, tuple[int | slice, ...]], tuple[int, int]
+        ] = {}
+
+    def _mean_dyadic(
+        self, unit: int, kept: tuple[int, ...] | frozenset[int]
+    ) -> tuple[int, int] | None:
+        """Exact canonical dyadic ``(odd_num, shift)`` mean, or ``None``."""
+        raw, inputs = self.laws[unit]
+        fixed = self.fixed
+        index = tuple(fixed[i] if i in kept else _AVERAGE for i in inputs)
+        key = (unit, None if self.cause else self.specified[unit], index)
+        shared = self.tables._dyadic_means
+        cached = shared.get(key)
+        if cached is not None:
+            return cached
+        local = self._dyadic_local
+        cached = local.get(key)
+        if cached is not None:
+            return cached
+        if self.cause and (
+            self.tables.cause_counts.get(unit) is not None
+            or unit in self.tables.cause_tails
+        ):
+            return None
+        cells = raw[index]
+        if not isinstance(cells, np.ndarray) or cells.ndim == 0:
+            val = _dyadic_from_float(float(cells))
+        else:
+            sz = cells.size
+            if sz == 1:
+                val = _dyadic_from_float(float(cells.item()))
+            elif sz & (sz - 1) != 0:
+                return None
+            else:
+                total = 0
+                max_shift = 0
+                for f in cells.ravel().tolist():
+                    if f == 0.0:
+                        continue
+                    n, d = f.as_integer_ratio()
+                    sh = d.bit_length() - 1
+                    if sh > max_shift:
+                        total <<= sh - max_shift
+                        max_shift = sh
+                    elif sh < max_shift:
+                        n <<= max_shift - sh
+                    total += n
+                val = _canonical_dyadic(total, max_shift + (sz.bit_length() - 1))
+        if len(shared) < _MAX_SHARED_MEANS:
+            shared[key] = val
+        else:
+            local[key] = val
+        return val
+
+    @cached_property
+    def _intact_dyadic(self) -> tuple[int, int] | None:
+        """Return the exact product of intact means if they are all dyadic."""
+        num, shift = 1, 0
+        for target in self.targets:
+            mean = self._mean_dyadic(target, self.sources)
+            if mean is None:
+                return None
+            num *= mean[0]
+            shift += mean[1]
+        return num, shift
 
     def mean(self, unit: int, kept: tuple[int, ...]) -> Fraction:
         """Average each omitted input independently, before any rounding."""
@@ -407,6 +499,54 @@ class DirectionLaw:
             total += int(np.sum(math.prod(cells)))
         return self.intact * scale / total
 
+    def _binary_count_rows(self) -> list[list[int]]:
+        """Return integer likelihood rows indexed by retained mask."""
+        n_src = len(self.sources)
+        src_pos = {u: idx for idx, u in enumerate(self.sources)}
+        n_masks = 1 << n_src
+        masks = np.arange(n_masks, dtype=np.intp)
+        rows: list[list[int]] = []
+        for target, (raw, inputs) in self.laws.items():
+            exact = self.tables.cause_counts.get(target) if self.cause else None
+            omitted = tuple(i for i, u in enumerate(inputs) if u not in src_pos)
+            kept_inputs = [u for u in inputs if u in src_pos]
+            if exact is not None:
+                counts = exact[0]
+                row_arr = (
+                    np.asarray(counts.sum(axis=omitted), dtype=object)
+                    if omitted
+                    else counts
+                )
+                vals = [int(x) for x in row_arr.ravel(order="C")]
+            elif omitted:
+                counts, _ = _dyadic.integers(raw)
+                row_arr = np.asarray(counts.sum(axis=omitted), dtype=object)
+                vals = [int(x) for x in row_arr.ravel(order="C")]
+            else:
+                vals = _float_list_to_ints(raw.ravel(order="C").tolist())
+            d = len(kept_inputs)
+            fixed = self.fixed
+            for ax in range(d - 1, -1, -1):
+                fixed_bit = fixed[kept_inputs[ax]]
+                step = 1 << (d - 1 - ax)
+                new_vals: list[int] = []
+                append = new_vals.append
+                for base in range(0, len(vals), step << 1):
+                    for off in range(step):
+                        append(vals[base + off] + vals[base + step + off])
+                    kbase = base + (step if fixed_bit else 0)
+                    for off in range(step):
+                        append(vals[kbase + off] << 1)
+                vals = new_vals
+            if d == 0:
+                rows.append([vals[0]] * n_masks)
+            else:
+                index = np.zeros(n_masks, dtype=np.intp)
+                for ax, u in enumerate(kept_inputs):
+                    index |= ((masks >> src_pos[u]) & 1) << (d - 1 - ax)
+                rows.append([vals[i] for i in index.tolist()])
+        return rows
+
     @cached_property
     def binary_counts(self) -> NDArray[np.object_]:
         """Integer likelihoods by retained mask, with one divisor per target.
@@ -415,59 +555,100 @@ class DirectionLaw:
         the cells where the source was retained. Sum unconstrained inputs
         first. Their common divisor cancels in every likelihood ratio.
         """
-        masks = np.arange(1 << len(self.sources), dtype=np.intp)
-        rows = []
-        for target, (raw, inputs) in self.laws.items():
-            exact = self.tables.cause_counts.get(target) if self.cause else None
-            counts, _ = exact if exact is not None else _dyadic.integers(raw)
-            omitted = tuple(i for i, u in enumerate(inputs) if u not in self.sources)
-            row = np.asarray(counts.sum(axis=omitted), dtype=object)
-            index = np.zeros_like(masks)
-            for axis, source in enumerate(u for u in inputs if u in self.sources):
-                kept = np.take(row, self.fixed[source], axis=axis)
-                row = np.stack([row.sum(axis=axis), kept * 2], axis=axis, dtype=object)
-                index |= ((masks >> self.sources.index(source)) & 1) << axis
-            rows.append(row.ravel(order="F")[index])
-        return np.asarray(rows, dtype=object)
+        return np.asarray(self._binary_count_rows(), dtype=object)
+
+    def _dyadic_loss_for_kept(
+        self,
+        kept_per_target: list[tuple[int, ...]],
+        base: int,
+    ) -> Loss | None:
+        """Evaluate a partition loss in canonical dyadic arithmetic, or ``None``."""
+        intact = self._intact_dyadic
+        if intact is None:
+            return None
+        p_num, p_shift = intact
+        if p_num == 0:
+            return ZERO
+        q_num = 1
+        q_shift = 0
+        for target, kept in zip(self.targets, kept_per_target, strict=True):
+            dm = self._mean_dyadic(target, kept)
+            if dm is None:
+                return None
+            dn, ds = dm
+            if dn == 0:
+                q_num = 0
+                break
+            q_num *= dn
+            q_shift += ds
+        if q_num == p_num and q_shift == p_shift:
+            return ZERO
+        dshift = q_shift - p_shift
+        ratio = (
+            Fraction(p_num << dshift, q_num)
+            if dshift >= 0
+            else Fraction(p_num, q_num << (-dshift))
+        )
+        return Loss(ratio, self.selectivity, max(2, base))
+
+    def _score(self, inputs: Iterable[tuple[int, ...]]) -> Loss:
+        """Evaluate the same cut law for retained masks and removed edges.
+
+        Every severed source contributes its alphabet size to the capacity.
+        A target with no severed inputs has the same intact and cut means.
+        """
+        if self.given == 0:
+            return ZERO
+        kept_per_target = list(inputs)
+        base = 1
+        active = False
+        sizes = self.tables.alphabet_sizes
+        for target, kept in zip(self.targets, kept_per_target, strict=True):
+            if len(kept) == len(self.sources):
+                continue
+            parents = self.laws[target][1]
+            for source in self.sources:
+                if source not in kept:
+                    base *= sizes[source]
+                    if source in parents:
+                        active = True
+        if not active:
+            return ZERO
+        fast = self._dyadic_loss_for_kept(kept_per_target, base)
+        if fast is not None:
+            return fast
+        if not self.intact:
+            return ZERO
+        # Background conditioning and nonbinary alphabets may need general
+        # rational means. Reduce the product only once.
+        p, q = self.intact.as_integer_ratio()
+        for target, kept in zip(self.targets, kept_per_target, strict=True):
+            mean = self.mean(target, kept)
+            p *= mean.denominator
+            q *= mean.numerator
+        if p == q:
+            return ZERO
+        return Loss(Fraction(p, q), self.selectivity, max(2, base))
 
     def retained(self, masks: NDArray[np.integer]) -> Loss:
         """Score a mechanism cut directly from the retained source masks."""
-        if not self.intact or self.given == 0:
-            return ZERO
-        product = Fraction(1)
-        base = 1
-        for target, mask in zip(self.targets, masks.tolist(), strict=True):
-            kept = []
-            for bit, source in enumerate(self.sources):
-                if mask & (1 << bit):
-                    kept.append(source)
-                else:
-                    base *= self.tables.alphabet_sizes[source]
-            product *= self.mean(target, tuple(kept))
-        if product == self.intact:
-            return ZERO
-        return Loss(self.intact / product, self.selectivity, max(2, base))
+        return self._score(
+            tuple(s for bit, s in enumerate(self.sources) if mask & (1 << bit))
+            for mask in masks.tolist()
+        )
 
     def loss(
         self, removed: frozenset[tuple[int, int]], *, reverse: bool = False
     ) -> Loss:
         """Compute a signed loss from the actual connections removed."""
-        if not self.intact or self.given == 0:
-            return ZERO
-        q = Fraction(1)
-        base = 1
-        for target in self.targets:
-            kept = []
-            for source in self.sources:
-                edge = (target, source) if reverse else (source, target)
-                if edge in removed:
-                    base *= self.tables.alphabet_sizes[source]
-                else:
-                    kept.append(source)
-            q *= self.mean(target, tuple(kept))
-        if q == self.intact:
-            return ZERO
-        return Loss(self.intact / q, self.selectivity, max(2, base))
+        return self._score(
+            tuple(
+                source
+                for source in self.sources
+                if ((target, source) if reverse else (source, target)) not in removed
+            )
+            for target in self.targets
+        )
 
 
 class Replay:
@@ -517,37 +698,89 @@ class Replay:
         """Share the comparison across equal integer products and cut weights.
 
         For a crowded binary system each direction has a single common
-        denominator. Gather retained masks in batches and compare only one
-        representative of each exact score, preserving the original order.
+        denominator. Deduplicate rows by the commutative multiset of target
+        counts before computing big-integer products or rational reductions,
+        preserving the original row order.
         """
-        full = (1 << severed.shape[1]) - 1
+        n_rows, n_targets = severed.shape
+        full = (1 << n_targets) - 1
         retained = full ^ severed
-        intact = []
-        products = []
+        weights = np.bitwise_count(severed).sum(axis=1, dtype=np.int64).tolist()
+        radix = n_targets + 1
+        law_data: list[tuple[DirectionLaw, list[Any], dict[Any, Fraction | None]]] = []
         for law in self.laws:
-            counts = law.binary_counts
-            intact.append(math.prod(counts[:, -1]))
-            products.append(np.prod(counts[np.arange(len(counts)), retained], axis=1))
-        weights = np.bitwise_count(severed).sum(axis=1).tolist()
-        groups: dict[tuple[int, ...], int] = {}
-        losses = []
-        inverse = np.empty(len(weights), dtype=np.intp)
-        for i, row in enumerate(zip(weights, *products, strict=True)):
-            group = groups.setdefault(row, len(losses))
-            inverse[i] = group
-            if group == len(losses):
+            counts_rows = law._binary_count_rows()
+            p = 1
+            for row in counts_rows:
+                p *= row[-1]
+            val_to_id: dict[int, int] = {}
+            id_to_val: list[int] = []
+            id_table = np.empty((n_targets, len(counts_rows[0])), dtype=np.intp)
+            for t_idx, row in enumerate(counts_rows):
+                for m_idx, value in enumerate(row):
+                    vid = val_to_id.get(value)
+                    if vid is None:
+                        vid = len(id_to_val)
+                        val_to_id[value] = vid
+                        id_to_val.append(value)
+                    id_table[t_idx, m_idx] = vid
+            n_uniq = len(id_to_val)
+            # Base-(n_targets + 1) encoding is an exact bijection on multisets
+            # of size n_targets over n_uniq values whenever radix**n_uniq < 2**64.
+            if 0 < n_uniq < 64 and radix**n_uniq < (1 << 64):
+                pows = np.array([radix**v for v in range(n_uniq)], dtype=np.uint64)
+                tags = pows[id_table[0, retained[:, 0]]].copy()
+                for t_idx in range(1, n_targets):
+                    tags += pows[id_table[t_idx, retained[:, t_idx]]]
+                row_tags: list[Any] = tags.tolist()
+                tag_to_ratio: dict[Any, Fraction | None] = {}
+                for i, tag in enumerate(row_tags):
+                    if tag not in tag_to_ratio:
+                        if p == 0:
+                            tag_to_ratio[tag] = None
+                        else:
+                            q = 1
+                            r_row = retained[i]
+                            for t_idx in range(n_targets):
+                                q *= counts_rows[t_idx][int(r_row[t_idx])]
+                            tag_to_ratio[tag] = None if p == q else Fraction(p, q)
+            else:
+                row_ids = np.sort(id_table[np.arange(n_targets), retained], axis=1)
+                row_tags = [tuple(r) for r in row_ids.tolist()]
+                tag_to_ratio = {}
+                for pat in row_tags:
+                    if pat not in tag_to_ratio:
+                        if p == 0:
+                            tag_to_ratio[pat] = None
+                        else:
+                            q = 1
+                            for vid in pat:
+                                q *= id_to_val[vid]
+                            tag_to_ratio[pat] = None if p == q else Fraction(p, q)
+            law_data.append((law, row_tags, tag_to_ratio))
+
+        groups: dict[tuple[Any, ...], int] = {}
+        losses: list[Loss] = []
+        inv_list = [0] * n_rows
+        tag_cols = [ld[1] for ld in law_data]
+        sels = [ld[0].selectivity for ld in law_data]
+        ratio_maps = [ld[2] for ld in law_data]
+        for i, key in enumerate(zip(weights, *tag_cols, strict=True)):
+            group = groups.get(key)
+            if group is None:
+                group = len(losses)
+                groups[key] = group
                 best = None
-                for law, p, q in zip(self.laws, intact, row[1:], strict=True):
-                    score = (
-                        Loss(Fraction(p, q), law.selectivity, 1 << row[0])
-                        if p and p != q
-                        else ZERO
-                    )
+                base = 1 << key[0]
+                for sel, rmap, tag in zip(sels, ratio_maps, key[1:], strict=True):
+                    ratio = rmap[tag]
+                    score = ZERO if ratio is None else Loss(ratio, sel, base)
                     if best is None or score.compare(best) < 0:
                         best = score
                 assert best is not None
                 losses.append(best)
-        return losses, inverse
+            inv_list[i] = group
+        return losses, np.asarray(inv_list, dtype=np.intp)
 
     def gap(self, winner: Any, rival: Any, name: str, a: float, b: float) -> float:
         """Refine a close difference after both candidate signs are known."""

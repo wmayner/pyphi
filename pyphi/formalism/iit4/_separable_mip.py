@@ -99,9 +99,8 @@ PositionalPartition = tuple[tuple[tuple[int, ...], tuple[int, ...]], ...]
 :func:`pyphi.partition.all_joint_partitions`, units named by position."""
 
 
-type StopReview = Callable[
-    [NDArray[np.float64], Callable[[int], PositionalPartition]], None
-]
+type StopReview = Callable[[NDArray[np.float64], NDArray[np.integer]], None]
+"""Refines signed φ in place, given each row's masks of retained sources."""
 
 
 class TooManyPartitions(Exception):
@@ -768,7 +767,7 @@ class Search:
                 if phi is None:
                     return None
                 if review_stop is not None:
-                    review_stop(phi, near_zero.partitions.__getitem__)
+                    review_stop(phi, near_zero.shared)
                 stop = _kernels.first_reducible(np.maximum(phi, 0.0))
                 # A sweep that stops at the last partition is complete, and
                 # is handled as one below.

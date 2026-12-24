@@ -198,6 +198,10 @@ class FactorTables:
         self.exact_means: dict[
             tuple[int, int | None, tuple[int | slice, ...]], Fraction
         ] = {}
+        self._dyadic_means: dict[
+            tuple[int, int | None, tuple[int | slice, ...]], tuple[int, int]
+        ] = {}
+        self._state_map: dict[int, int] = dict(enumerate(self.state))
         self.cause_counts: dict[int, tuple[NDArray[np.object_], int] | None] = {}
         self.cause_tails: dict[int, tuple[NDArray[np.float64], NDArray[np.int64]]] = {}
         self._effect_tables: dict[int, NDArray[np.float64]] = {}
@@ -1045,6 +1049,9 @@ class Selection:
     nearest: Iterable[Any]
     complete: bool
     symbolic_ties: Any | None = None
+    replay: Any | None = None
+    runner_up_gap: float | None = None
+    zero_margin: bool = False
 
 
 def partition_margin(winner: float, others: Iterable[float]) -> float | None:

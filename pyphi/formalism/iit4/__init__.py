@@ -2430,7 +2430,7 @@ def _find_mip_from_tables(
             return None
     mip_sia = ties[0]
     if selection.complete:
-        replay = _partition_scores.Replay(
+        replay = selection.replay or _partition_scores.Replay(
             system, {d: tuple(system_state.require(d).state) for d in directions}
         )
         runner_up_key, key_is_normalized = sia_runner_up_key(
@@ -2438,6 +2438,19 @@ def _find_mip_from_tables(
         )
         if selection.runner_up is not None:
             runner_up = evaluate(selection.runner_up)
+            # Reuse the precomputed exact gap when the runner-up key is the
+            # uncapped normalized score (under the 2026 cap, raw phi can be
+            # capped independently of the GID replay).
+            if key_is_normalized and selection.runner_up_gap is not None:
+                gap = selection.runner_up_gap
+            else:
+                gap = replay.gap(
+                    mip_sia,
+                    runner_up,
+                    sia_runner_up_strategy(config.formalism.iit.sia_tie_resolution),
+                    float(runner_up_key(mip_sia)),
+                    float(runner_up_key(runner_up)),
+                )
             _set(
                 mip_sia,
                 "runner_up",
@@ -2447,16 +2460,12 @@ def _find_mip_from_tables(
                     normalized_phi=(
                         runner_up.normalized_phi if key_is_normalized else None
                     ),
-                    gap=replay.gap(
-                        mip_sia,
-                        runner_up,
-                        sia_runner_up_strategy(config.formalism.iit.sia_tie_resolution),
-                        float(runner_up_key(mip_sia)),
-                        float(runner_up_key(runner_up)),
-                    ),
+                    gap=gap,
                 ),
             )
-        if selection.nearest:
+        if selection.zero_margin:
+            _set(mip_sia, "partition_margin", 0.0)
+        elif selection.nearest:
             margin = replay.margin(mip_sia, (evaluate(p) for p in selection.nearest))
             _set(mip_sia, "partition_margin", margin)
     for tied_mip in ties:

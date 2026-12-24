@@ -947,20 +947,30 @@ def find_minimum_partition(
     winner = int(ties[0])
 
     runner_up = None
+    runner_up_gap: float | None = None
+    zero_margin = False
     nearest: Iterable[Any] = ()
     if rows.complete:
         name = sia_runner_up_strategy(strategy)
         ranking = keys[name](np.arange(n_evaluated, dtype=np.intp))
         runner_up = scores.runner_row(ranking, winner, name, replay, lex_key)
+        if runner_up is not None:
+            a, b = float(ranking[winner]), float(ranking[runner_up])
+            if not (a == b == 0.0) and abs(b - a) <= scores.GUARD * max(1, abs(a)):
+                runner_up_gap = (
+                    replay(runner_up).key(name).difference(replay(winner).key(name))
+                )
         neighbors = _kernels.nearest_rows(signed_normalized, winner)
-        if isinstance(replay, scores.GroupedReplay) and len(neighbors) > 1:
-            # Evaluate a likely witness of a zero margin first. The ordinary
-            # margin check still verifies it, with all rivals available.
+        if isinstance(replay, scores.GroupedReplay):
             peer = replay.peer(winner)
             if peer is not None:
-                i = int(neighbors.searchsorted(peer))
-                if i < len(neighbors) and neighbors[i] == peer:
-                    neighbors[0], neighbors[i] = neighbors[i], neighbors[0]
+                # A distinct directed partition with identical exact products
+                # and cut weight proves the normalized margin is identically 0.
+                zero_margin = True
+                if len(neighbors) > 1:
+                    i = int(neighbors.searchsorted(peer))
+                    if i < len(neighbors) and neighbors[i] == peer:
+                        neighbors[0], neighbors[i] = neighbors[i], neighbors[0]
         nearest = _kernels.Neighbors(neighbors, partition)
     return Selection(
         ties=tuple(partition(int(row)) for row in ties),
@@ -968,6 +978,9 @@ def find_minimum_partition(
         runner_up=None if runner_up is None else partition(runner_up),
         nearest=nearest,
         complete=rows.complete,
+        replay=evaluator.replay,
+        runner_up_gap=runner_up_gap,
+        zero_margin=zero_margin,
     )
 
 

@@ -27,6 +27,7 @@ from typing import cast
 from pyphi.combinatorics import joint_partition_count
 from pyphi.conf import ConfigurationError
 from pyphi.conf import config
+from pyphi.direction import Direction
 from pyphi.formalism.base import check_measure_compatible
 from pyphi.formalism.base import check_specification_measure_compatible
 from pyphi.measures.distribution import generalized_intrinsic_difference
@@ -137,14 +138,32 @@ def _evaluate_partition_iit4(
         and selectivity
         and (system_partition or partitioned_repertoire is None)
         and hasattr(partition, "removed_edges")
-        and not _kernels.factor_tables(system).exact_products
     ):
-        law = scores.DirectionLaw(
-            system, direction, mechanism, purview, specified_state, selectivity
-        )
-        phi = law.loss(
-            partition.removed_edges(), reverse=law.cause and not system_partition
-        ).raw_value()
+        tables = _kernels.factor_tables(system)
+        if not tables.exact_products:
+            removed = partition.removed_edges()
+            cause = direction == Direction.CAUSE
+            sources, targets = (purview, mechanism) if cause else (mechanism, purview)
+            inputs_map = tables.cause_inputs if cause else tables.effect_inputs
+            reverse = cause and not system_partition
+            active_severed = False
+            for target in targets:
+                inputs = inputs_map[target]
+                for source in sources:
+                    if source in inputs:
+                        edge = (target, source) if reverse else (source, target)
+                        if edge in removed:
+                            active_severed = True
+                            break
+                if active_severed:
+                    break
+            if not active_severed:
+                phi = 0.0
+            else:
+                law = scores.DirectionLaw(
+                    system, direction, mechanism, purview, specified_state, selectivity
+                )
+                phi = law.loss(removed, reverse=reverse).raw_value()
 
     alphabet_sizes = _alphabet_sizes_unless_binary(system)
     signed_normalized_phi = (

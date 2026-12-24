@@ -628,17 +628,11 @@ def _select_pending(
     )
     roundoff = max(roundoff, scores.GUARD)
 
-    def review_stop(
-        signed: NDArray[np.float64],
-        partition_at: Callable[[int], _separable_mip.PositionalPartition],
-    ) -> None:
+    def review_stop(signed: NDArray[np.float64], shared: NDArray[np.integer]) -> None:
         for row in np.flatnonzero(signed <= roundoff):
             if signed[row] < -roundoff:
                 break
-            part = _materialize(
-                partition_at(int(row)), mechanism, purview, system.unit_labels
-            )
-            signed[row] = replay(part).raw_value()
+            signed[row] = replay.laws[0].retained(shared[row]).raw_value()
             if signed[row] <= 0:
                 break
 
@@ -917,7 +911,7 @@ def _score_rows(
     complete = True
     if shortcircuit:
         if review_stop is not None:
-            review_stop(signed_phi, partition)
+            review_stop(signed_phi, shared)
         stop = _kernels.first_reducible(np.maximum(signed_phi, 0.0))
         if stop is not None:
             n = stop + 1
@@ -1111,7 +1105,7 @@ def _searched(
             return None
         whole = ((tuple(range(n_mechanism)), ()), ((), tuple(range(n_purview))))
         if review_stop is not None:
-            review_stop(first, lambda _: whole)
+            review_stop(first, shared)
         if _kernels.first_reducible(np.maximum(first, 0.0)) is not None:
             return shared, first, lambda _: whole, n_mechanism == 1, lambda: (), None
     cutoff_ratio = _cutoff_ratio(values, phi_cutoff, tolerance, shortcircuit)
