@@ -2157,11 +2157,16 @@ def _search_reducible(
     s, t = values.n_sources, values.n_targets
     cause = direction == Direction.CAUSE
     if shortcircuit:
-        hit = (
-            _first_zero_cause_prefix(terms, values, pad, review_stop)
-            if cause
-            else _first_zero_effect_prefix(terms, values, pad, review_stop)
-        )
+        # The prefix trees visit mechanism splits with two or more
+        # blocks. The one-block split has exactly one legal assignment,
+        # the complete cut, and comes first in all_joint_partitions.
+        hit = _check_prefix_leaf({(0,) * t}, direction, s, values, review_stop)
+        if hit is None:
+            hit = (
+                _first_zero_cause_prefix(terms, values, pad, review_stop)
+                if cause
+                else _first_zero_effect_prefix(terms, values, pad, review_stop)
+            )
         if hit is None:
             raise _separable_mip.TooManyPartitions
         shared, parts = hit

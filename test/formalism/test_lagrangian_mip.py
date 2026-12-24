@@ -267,6 +267,18 @@ def test_small_table_reducible_unique_zero_and_preventative_parity(
         _compare_result_against_tabulated(values_prev, direction, m, z, shortcircuit)
 
 
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+def test_complete_cut_precedes_every_other_nonpositive_cut(direction: Direction) -> None:
+    """Even a direct DP call must include the one-block mechanism split."""
+    # Every target has probability 1/2 at the current input and 3/4
+    # elsewhere. Releasing any input therefore increases its probability.
+    kept = np.bitwise_count(np.arange(16)).astype(float)
+    likelihood = 0.75 - 0.25 * np.exp2(kept - 4)
+    values = _kernels.MechanismFactors(np.tile(likelihood, (4, 1)), 0.5, 0.5**4, None)
+    with IIT_4_CONFIG:
+        _compare_result_against_tabulated(values, direction, 4, 4, shortcircuit=True)
+
+
 # ---- 3. Ryan-Foster bit-branching gap closure ----
 
 

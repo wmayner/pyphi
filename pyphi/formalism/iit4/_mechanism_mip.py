@@ -24,7 +24,9 @@ partitions has all of them tabulated, in the order of
 larger pair can use :mod:`pyphi.formalism.iit4._few_targets_mip` for up
 to three targets, :mod:`pyphi.formalism.iit4._separable_mip` for up
 to ten sources, or :mod:`pyphi.formalism.iit4._mask_mip` for larger
-binary pairs. Where the search cannot decide, a pair with at most
+binary pairs. :mod:`pyphi.formalism.iit4._lagrangian_mip` handles larger
+mixed alphabets and binary searches that exhaust the mask and block
+budgets. Where the search cannot decide, a pair with at most
 :data:`MAX_TABULATED_PARTITIONS` partitions is tabulated after all. If too
 many candidates survive in a larger binary search, a direct call may still
 share repeated products and scores via :mod:`pyphi.formalism.iit4._mechanism_sweep`.
