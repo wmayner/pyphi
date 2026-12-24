@@ -698,9 +698,12 @@ class _PinnedKPartitionCodec:
         p: int,
         groups: tuple[tuple[int, ...], ...],
         free_only: bool,
+        *,
+        extra_blocks: int | None = None,
     ) -> None:
+        extra = int(free_only) if extra_blocks is None else extra_blocks
         self._p = p
-        self._r = len(groups) + int(free_only)
+        self._r = len(groups) + extra
         groups = tuple(sorted(groups, key=lambda group: group[0]))
         self._first = tuple(group[0] for group in groups)
         self._group = [-1] * p
@@ -710,7 +713,7 @@ class _PinnedKPartitionCodec:
         self._free = [0]
         for group_id in self._group:
             self._free.append(self._free[-1] + int(group_id == -1))
-        self._fixed = self._free[self._first[-1]] == 0
+        self._fixed = extra <= 1 and bool(groups) and self._free[self._first[-1]] == 0
 
     def _count_prefix(self, n: int, blocks: int, labels: tuple[int, ...]) -> int:
         """Count prefixes using exactly ``blocks`` labels in first-use order.
@@ -1304,6 +1307,147 @@ class ComponentPreservingFamily(PartitionFamily):
             f"purview={self.purview!r}, components={len(self.components)}, "
             f"size={self._size:,})"
         )
+
+
+def first_component_preserving_partition(
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    components: Sequence[tuple[Sequence[int], Sequence[int]]],
+    unit_labels: UnitLabels | None = None,
+) -> JointPartition | None:
+    """Return the first disintegrating partition keeping every component intact.
+
+    Matches the first qualifying entry in
+    :func:`~pyphi.partition.all_joint_partitions` order, including cases with
+    both free mechanism units and free purview units.
+    """
+    mech = _validate_units(mechanism, "mechanism")
+    purv = _validate_units(purview, "purview")
+    norm_comps = _normalize_components(mech, purv, components)
+    if not norm_comps:
+        return AllJointPartitionsFamily(mech, purv, unit_labels).unrank(0)
+
+    m, p = len(mech), len(purv)
+    mech_pos = {u: i for i, u in enumerate(mech)}
+    purv_pos = {u: i for i, u in enumerate(purv)}
+    used_m = {mech_pos[u] for mc, _ in norm_comps for u in mc}
+    used_p = {purv_pos[u] for _, pc in norm_comps for u in pc}
+    if len(used_m) == m or len(used_p) == p:
+        family = ComponentPreservingFamily(mech, purv, norm_comps, unit_labels)
+        return family.unrank(0) if family.size >= 1 else None
+
+    comp_of_m = [-1] * m
+    comp_p_masks: list[int] = []
+    for cid, (mc, pc) in enumerate(norm_comps):
+        for u in mc:
+            comp_of_m[mech_pos[u]] = cid
+        comp_p_masks.append(sum(1 << purv_pos[u] for u in pc))
+    n_free_p = p - len(used_p)
+    max_b = min(m, p + 1)
+
+    def find_first_mech(
+        pos: int,
+        blocks: list[list[int]],
+        block_pmask: list[int],
+        comp_blk: dict[int, int],
+    ) -> tuple[list[list[int]], list[int]] | None:
+        if pos < 0:
+            free_blocks = sum(1 for pm in block_pmask if pm == 0)
+            return (
+                (blocks, block_pmask)
+                if len(blocks) >= 2 and free_blocks <= 1 + n_free_p
+                else None
+            )
+
+        cid = comp_of_m[pos]
+        if cid >= 0 and cid in comp_blk:
+            target_blk = comp_blk[cid]
+            blocks[target_blk].insert(0, pos)
+            res = find_first_mech(pos - 1, blocks, block_pmask, comp_blk)
+            if res is None:
+                blocks[target_blk].pop(0)
+            return res
+
+        pm_add = comp_p_masks[cid] if cid >= 0 else 0
+        for j in range(len(blocks)):
+            blocks[j].insert(0, pos)
+            old_pm = block_pmask[j]
+            block_pmask[j] = old_pm | pm_add
+            if cid >= 0:
+                comp_blk[cid] = j
+            res = find_first_mech(pos - 1, blocks, block_pmask, comp_blk)
+            if res is not None:
+                return res
+            if cid >= 0:
+                del comp_blk[cid]
+            block_pmask[j] = old_pm
+            blocks[j].pop(0)
+
+        if len(blocks) < max_b:
+            new_comp_blk = {c: idx + 1 for c, idx in comp_blk.items()}
+            if cid >= 0:
+                new_comp_blk[cid] = 0
+            return find_first_mech(
+                pos - 1,
+                [[pos], *blocks],
+                [pm_add, *block_pmask],
+                new_comp_blk,
+            )
+        return None
+
+    cid0 = comp_of_m[m - 1]
+    init_pm = [comp_p_masks[cid0] if cid0 >= 0 else 0]
+    init_cb = {cid0: 0} if cid0 >= 0 else {}
+    mech_res = find_first_mech(m - 2, [[m - 1]], init_pm, init_cb)
+    if mech_res is None:
+        return None
+    m_blocks, b_pmasks = mech_res
+    k = len(m_blocks)
+    pinned_slots = [j for j, pm in enumerate(b_pmasks) if pm != 0]
+    free_slots = [j for j, pm in enumerate(b_pmasks) if pm == 0]
+    pinned_groups = tuple(
+        tuple(i for i in range(p) if (b_pmasks[j] >> i) & 1) for j in pinned_slots
+    )
+    n_pin = len(pinned_groups)
+
+    for r in (k - 1, k, k + 1):
+        if r < max(1, n_pin) or r > p:
+            continue
+        extra = r - n_pin
+        if extra > n_free_p:
+            continue
+        codec = _PinnedKPartitionCodec(
+            p, pinned_groups, free_only=extra > 0, extra_blocks=extra
+        )
+        knuth_blocks = codec.unrank(0)
+        sorted_blocks = sorted(knuth_blocks)
+        block_for_pos = {pos: kb for kb in sorted_blocks for pos in kb}
+        assignment: list[tuple[int, ...]] = [()] * (k + 1)
+        used_blocks: set[tuple[int, ...]] = set()
+        for slot, g in zip(pinned_slots, pinned_groups, strict=True):
+            kb = block_for_pos[g[0]]
+            assignment[slot] = kb
+            used_blocks.add(kb)
+        remaining_items: list[tuple[int, ...]] = []
+        if r <= k:
+            remaining_items.append(())
+        remaining_items.extend(kb for kb in sorted_blocks if kb not in used_blocks)
+        open_slots = free_slots if r < k else [*free_slots, k]
+        for slot, item in zip(open_slots, remaining_items, strict=True):
+            assignment[slot] = item
+        parts = [
+            Part(
+                tuple(mech[i] for i in mb),
+                tuple(purv[j] for j in pb),
+                unit_labels=unit_labels,
+            )
+            for mb, pb in zip(m_blocks, assignment[:-1], strict=True)
+        ]
+        parts.append(
+            Part((), tuple(purv[j] for j in assignment[-1]), unit_labels=unit_labels)
+        )
+        return JointPartition(*parts, unit_labels=unit_labels)
+    return None
 
 
 # ---- Lazy RIA & MICE tie sequences ----

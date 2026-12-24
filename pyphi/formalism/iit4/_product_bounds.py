@@ -20,6 +20,7 @@ from pyphi.core.tpm import _dyadic
 from pyphi.direction import Direction
 from pyphi.models._lazy_ties import AllJointPartitionsFamily
 from pyphi.models._lazy_ties import ComponentPreservingFamily
+from pyphi.models._lazy_ties import first_component_preserving_partition
 
 from . import _kernels
 
@@ -200,32 +201,32 @@ def _dependency_components(
     return tuple(components), has_free_s, has_free_t
 
 
-def _zero_tie_eligible(
-    values: _kernels.MechanismFactors,
-    direction: Direction,
-    strategy: Sequence[str],
-    shortcircuit: bool,
-) -> bool:
-    return (
-        bool(strategy)
-        and strategy[0] in ("NORMALIZED_PHI", "PHI")
-        and (shortcircuit or set(strategy) <= _ZERO_TIE_STRATEGIES)
-        and _in_domain(values, direction)
-        and _exact_intact_product(values.factors[:, -1], float(values.probability))
-    )
-
-
 def _certify_component_family(
     supports: tuple[int, ...],
     direction: Direction,
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
     shortcircuit: bool,
+    *,
+    exact_product: bool,
 ) -> ZeroTieCertificate | None:
     components, has_free_m, has_free_p = _dependency_components(
         supports, direction, mechanism, purview
     )
     if has_free_m and has_free_p:
+        if not shortcircuit:
+            return None
+        if first_component_preserving_partition(mechanism, purview, components) is None:
+            return None
+        return ZeroTieCertificate(components=components, single_prefix_stop=True)
+    if (
+        not shortcircuit
+        and not exact_product
+        and (len(components) != 1 or has_free_p or direction != Direction.EFFECT)
+    ):
+        # Without exact binary64 associativity, lazy PartitionTieSequence peers
+        # share partitioned_repertoire bit-for-bit only when every active target
+        # stays in a single part in the original factor order.
         return None
     family = ComponentPreservingFamily(mechanism, purview, components)
     if family.size < 1 or (not shortcircuit and family.size < 2):
@@ -250,20 +251,40 @@ def certify_zero_tie_family(
     Verify the exact means as well as the binary64 values stored in
     each lazy peer's partitioned repertoire.
     """
-    if not _zero_tie_eligible(values, direction, strategy, shortcircuit):
+    exact_product = _exact_intact_product(
+        values.factors[:, -1], float(values.probability)
+    )
+    if not (
+        bool(strategy)
+        and strategy[0] in ("NORMALIZED_PHI", "PHI")
+        and (shortcircuit or set(strategy) <= _ZERO_TIE_STRATEGIES)
+        and _in_domain(values, direction)
+        and (exact_product or counts is not None)
+    ):
         return None
     supports = _minimal_supports(values.factors)
-    if supports is None or np.any(values.factors > values.factors[:, -1:]):
-        return None
-    if counts is not None and (
-        np.any(counts > counts[:, -1:]) or _minimal_supports(counts) != supports
+    if (
+        supports is None
+        or np.any(values.factors > values.factors[:, -1:])
+        or (
+            counts is not None
+            and (
+                np.any(counts > counts[:, -1:]) or _minimal_supports(counts) != supports
+            )
+        )
     ):
         return None
     if all(m == 0 for m in supports):
-        family_all = AllJointPartitionsFamily(mechanism, purview)
-        if not shortcircuit and family_all.size < 2:
+        if not shortcircuit and (
+            not exact_product or AllJointPartitionsFamily(mechanism, purview).size < 2
+        ):
             return None
         return ZeroTieCertificate(components=None, single_prefix_stop=shortcircuit)
     return _certify_component_family(
-        supports, direction, mechanism, purview, shortcircuit
+        supports,
+        direction,
+        mechanism,
+        purview,
+        shortcircuit,
+        exact_product=exact_product,
     )

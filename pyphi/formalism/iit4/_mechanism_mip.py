@@ -65,6 +65,7 @@ from pyphi.models._lazy_ties import AllJointPartitionsFamily
 from pyphi.models._lazy_ties import ComponentPreservingFamily
 from pyphi.models._lazy_ties import PartitionFamily
 from pyphi.models._lazy_ties import PartitionTieSequence
+from pyphi.models._lazy_ties import first_component_preserving_partition
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
 from pyphi.models.state_specification import StateSpecification
@@ -1027,6 +1028,36 @@ def _pending_from_zero_cert(
     unit_labels: Any,
 ) -> _PendingSelection:
     """Build a :class:`_PendingSelection` from a certified zero-tie family."""
+    if cert.single_prefix_stop:
+        if cert.components is None:
+            winner_partition = AllJointPartitionsFamily(
+                mechanism, purview, unit_labels=unit_labels
+            ).unrank(0)
+        else:
+            found_first = first_component_preserving_partition(
+                mechanism, purview, cert.components, unit_labels=unit_labels
+            )
+            assert found_first is not None
+            winner_partition = found_first
+
+        @functools.cache
+        def build_prefix_selection() -> Selection:
+            return Selection(
+                ties=(winner_partition,),
+                signed_phi=(0.0,),
+                runner_up=None,
+                nearest=(),
+                complete=False,
+                symbolic_ties=None,
+            )
+
+        return _PendingSelection(
+            0.0,
+            0.0,
+            lambda: winner_partition,
+            build_prefix_selection,
+        )
+
     family: PartitionFamily = (
         AllJointPartitionsFamily(mechanism, purview, unit_labels=unit_labels)
         if cert.components is None
@@ -1039,15 +1070,6 @@ def _pending_from_zero_cert(
     # One pending selection may serve many tied states of this purview.
     @functools.cache
     def build_selection() -> Selection:
-        if cert.single_prefix_stop:
-            return Selection(
-                ties=(winner_partition,),
-                signed_phi=(0.0,),
-                runner_up=None,
-                nearest=(),
-                complete=False,
-                symbolic_ties=None,
-            )
         # Every other family member is an exact zero-margin witness.
         # Resolve these ranks once even when many states share the proof.
         nearest = (family[1],) if family.size == 2 else (family[1], family[-1])
