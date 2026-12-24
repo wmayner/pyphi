@@ -70,8 +70,8 @@ did not record.
   reduce system cuts to subset partition problems and prune mechanism
   partitions with certified bounds. The selected partitions are checked
   against the reference implementation. Large cause-state ties and
-  repeated cut scores share storage. See the [measured results and
-  benchmark revisions](docs/whats-new-in-2.0.md#performance).
+  repeated cut scores share storage. See the [historical timings and
+  benchmark methodology](docs/whats-new-in-2.0.md#performance).
 - **Other optimizations** include compact parent-only TPMs, variable
   elimination for reachability, closed-form cost estimates and matching,
   step-by-step macro contraction, lazy visualization and content-addressed
@@ -2604,7 +2604,7 @@ did not record.
   change IIT 4.0 results near zero. It explains how to compare settings and
   why a full search can still report different signed values when units are
   reordered.
-- Added a reproducible release benchmark harness (`scripts/benchmark_2_0_release.py`) and figure builder (`scripts/build_release_figures.py`) generating the measured metrics dataset (`docs/_static/pyphi-2.0-metrics.json`), native performance plot (`docs/_static/whats-new-performance.{svg,png}`), and refreshed OpenGraph / GitHub social preview card (`docs/_static/pyphi-social-card.png`).
+- Added a release benchmark harness (`scripts/benchmark_2_0_release.py`) and a figure builder (`scripts/build_release_figures.py`). The builder reads the standard benchmark report and the extended development archive. It includes only completed, measured comparisons in the workload panel.
 - Clarify when scoped Φ bounds a full structure and how congruence affects workload estimates. The scaling benchmark counts analytical relations without enumerating them.
 
 ### Refactor

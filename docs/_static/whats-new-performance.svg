@@ -398,7 +398,7 @@ z
     <text style="font-weight: 600; font-size: 9px; font-family: 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #0072b2" x="419.805609" y="186.120494" transform="rotate(-0 419.805609 186.120494)">PyPhi 2.0 development build</text>
    </g>
    <g id="text_30">
-    <text style="font-size: 8px; font-family: 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #80858c; opacity: 0.85" x="419.805609" y="199.337262" transform="rotate(-0 419.805609 199.337262)">Snapshot from 2026-12-13</text>
+    <text style="font-size: 8px; font-family: 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #80858c; opacity: 0.85" x="419.805609" y="199.337262" transform="rotate(-0 419.805609 199.337262)">Report dated 2026-12-13</text>
    </g>
    <g id="text_31">
     <text style="font-weight: 600; font-size: 10.6px; font-family: 'DejaVu Sans', sans-serif; text-anchor: start; fill: #80858c" x="54.72" y="18.4" transform="rotate(-0 54.72 18.4)">Exact system analysis scaling (3–16 units)</text>
@@ -604,7 +604,7 @@ L 339.625138 274.636688
      </g>
     </g>
     <g id="text_49">
-     <text style="font-size: 9.1px; font-family: 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #80858c" x="279.072" y="469.368593" transform="rotate(-0 279.072 469.368593)">Speedup over 134a8f31 (1 core, exact outputs)</text>
+     <text style="font-size: 9.1px; font-family: 'DejaVu Sans', sans-serif; text-anchor: middle; fill: #80858c" x="279.072" y="469.368593" transform="rotate(-0 279.072 469.368593)">Speedup over 134a8f31 (1 core)</text>
     </g>
    </g>
    <g id="matplotlib.axis_5">
@@ -1040,7 +1040,7 @@ z
    </g>
   </g>
   <g id="text_95">
-   <text style="font-weight: 600; font-size: 10.6px; font-family: 'DejaVu Sans', sans-serif; text-anchor: start; fill: #80858c" x="54.72" y="263.612219" transform="rotate(-0 54.72 263.612219)">Speedup across 10 measured exact workloads</text>
+   <text style="font-weight: 600; font-size: 10.6px; font-family: 'DejaVu Sans', sans-serif; text-anchor: start; fill: #80858c" x="54.72" y="263.612219" transform="rotate(-0 54.72 263.612219)">Time comparisons across 10 workloads</text>
   </g>
   <g id="text_96">
    <text style="font-weight: 600; font-size: 10.6px; font-family: 'DejaVu Sans', sans-serif; text-anchor: start; fill: #80858c" x="54.72" y="501.165625" transform="rotate(-0 54.72 501.165625)">Opt-in scaling beyond exact ceilings (64–225 units)</text>

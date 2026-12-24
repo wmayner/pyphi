@@ -46,7 +46,7 @@ One-call `pyphi.analyze`, frozen results, five plot views, and `pyphi-mcp`.
 :::{grid-item-card} Exact speedups & scale
 :link: whats-new-exact-searches
 :link-type: ref
-Orders-of-magnitude faster exact searches (18u SIA in 4.5 min to about an hour, depending on the substrate); opt-in `UPPER_BOUND` and `CESScope` reach 100–400 sparse units.
+Compare exact searches on rings of 3–16 units and explore opt-in `UPPER_BOUND` and `CESScope` calculations on larger sparse systems.
 :::
 ::::
 
@@ -258,10 +258,11 @@ partitions. The exact IIT 4.0 kernels check selected partitions against
 `evaluate_partition` and fall back to the general search on disagreement.
 The separate `UPPER_BOUND` option is a heuristic.
 
-The figure reports a **13 December 2026 development benchmark**. The
-baseline was `134a8f31`, ten commits after rc4. The candidate was a working
-tree based on `d92c60a0` with changes to 25 source files. Further changes to
-partition comparisons, tie handling and memory use followed this measurement.
+The figure shows **historical development timings**. The 13 December 2026
+report pairs the baseline at `134a8f31` (ten commits after rc4) with updated
+candidate timings labeled `63c499f0`. The archive contains raw runs from
+8 December only. See the methodology below for the limits of this comparison.
+Partition comparisons, tie handling and memory use changed again before release.
 
 ```{figure} _static/whats-new-performance.svg
 :alt: Single-core system analysis from 3 to 16 units, speedups on ten workloads, and opt-in upper bounds and scoped computations on systems of 64 to 225 units.
@@ -271,8 +272,10 @@ partition comparisons, tie handling and memory use followed this measurement.
 On a noisy-majority ring the development build reached 16 units in
 97 seconds. The dashed line estimates baseline times for 8–10 units
 from sampled partitions. The ten speedups in the middle panel compare
-measured times. The bottom panel shows the scope and certificates for
-the larger, opt-in analyses.
+measured times. Two workloads also changed their outputs. The capped cost
+estimate stops at a different lower bound, and the matrix plot includes all
+relations where the baseline used only the strongest 1,000. The bottom panel
+shows the scope and certificates for the larger, opt-in analyses.
 ```
 
 Expand any item below for the intuition behind each speedup (see
@@ -299,14 +302,13 @@ subset-partition dynamic programming to purely exponential $O(4^n)$ worst-case
 time — while a certified per-unit lower bound prunes over 90% of emitting
 subsets $E$ upfront and high-bit slice factoring bounds split memory across
 `uint32` masks up to 20 units (with flat ~40 MB row-budgeted streaming as
-fallback). On one core of the sparse ring family: 10 units in 0.45 s, 12
-units (3.78B cuts) in 1.4 s, 14 units (420B cuts) in 4.3 s, 16 units (54.3T
-cuts) in 20 s, 17 units (650T cuts) in 100 s, and 18 units (8.05Q cuts) in
-4.5 min at 732 MB RSS (on the 3-neighbor noisy-majority ring in the chart
-above: 10 units in 0.69 s, 12 in 2.05 s, 14 in 10.4 s, 16 in 1.6 min).
-The time depends on the substrate: on a sparse random one (3 inputs per
-unit, a quarter of them inhibitory, Ising units at temperature 1/4), 18 units
-took about an hour.
+fallback). On the three-neighbor noisy-majority ring in the figure,
+the search took 0.69 s at 10 units, 2.05 s at 12 units, 10.4 s at 14 units
+and 1.6 min at 16 units. Separate development runs outside this dataset
+illustrate how the substrate affects cost. At 18 units an exact single-core
+search took 4.5 min on a sparse ring and about an hour on a sparse random
+network of Ising units with three inputs each, one quarter inhibitory,
+at temperature 1/4.
 Implemented in `pyphi.formalism.iit4._system_dp` and `_system_mip`.
 ::::
 
@@ -324,12 +326,10 @@ sliced/padded or axis-aligned elimination in direct arithmetic order
 behind exact column-0 total-cut upper bounds (pruning 49% of dense-system
 searches upfront), cache binary normalizers,
 defer `JointPartition`/`beyond()`/`evaluate_partition` on losing purviews, and
-score congruence ties directly over per-atom densities — cutting 8-unit ring CES
-from 177 s to 20 s, 9-unit ring CES (373 distinctions, $2.7 \times 10^{63}$
-relations) to 71 s, 7-unit ring to 6.8 s, 7-unit dense from 84 s to 14 s, and
-6-unit Fig. 6D CES from 16.5 min to 5.15 s on the first call. Both `System`
-and `MacroSystem` use these exact kernels (6-unit coarse-grained `MacroSystem`
-SIA in 63 ms, full CES in 2.5 s). Implemented in
+score congruence ties directly over per-atom densities. In the recorded
+comparison the six-unit Fig. 6D CES took 5.15 s on the first call, down
+from 16.5 min. Both `System` and `MacroSystem` use these exact kernels.
+Implemented in
 `pyphi.formalism.iit4._separable_mip`, `_mechanism_mip`, `_effect_purviews`,
 `_kernels`, `pyphi.models.distinctions`, and `pyphi.core.repertoire_algebra`.
 ::::
@@ -449,12 +449,21 @@ the median of up to three fresh processes. Longer baseline runs and
 sampled sweeps ran once. On the three- through seven-unit rings both
 versions completed, $\varphi_s$ agreed within $2.2 \times 10^{-16}$.
 
-The [recorded measurements](https://github.com/wmayner/pyphi/blob/main/docs/_static/pyphi-2.0-metrics.json)
-include the revisions, modified paths, parameters, individual timings and
-extrapolations. `scripts/build_release_figures.py --only performance`
-redraws the chart from that file. For a new comparison, use
-`scripts/benchmark_2_0_release.py` with separate baseline and candidate
-checkouts and their own Python environments.
+The [benchmark archive](https://github.com/wmayner/pyphi/blob/main/docs/_static/pyphi-2.0-metrics.json)
+contains two sets of results. The `trees` and `raw_runs` fields describe
+the 8 December comparison against a working tree based on `d92c60a0` with
+25 modified source files. The [13 December update](https://github.com/wmayner/pyphi/commit/4d7154c0c651843e692d5761682c87b4f5665eb6)
+kept those records and the baseline times, replaced the candidate summaries
+and added larger systems. The field `versions.candidate_commit` identifies
+that update's candidate. The raw records cannot independently verify the
+updated timings or reconstruct the exact working tree.
+
+`scripts/build_release_figures.py --only performance` redraws the chart
+from the summaries. For a new comparison, run
+`scripts/benchmark_2_0_release.py --long-baselines` with separate baseline
+and candidate checkouts and their own Python environments. The standard
+harness covers rings through ten units. The larger examples in the archive
+come from additional measurements.
 ::::
 
 ## Papers & verification
