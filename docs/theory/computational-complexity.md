@@ -280,8 +280,16 @@ reported scores are still limited by their floating-point representation.
   only when it reaches a stopping cut. The bounds include a margin for
   floating-point rounding at both ends of the comparison. These searches require
   positive factors, products safely above underflow and supported tie
-  rules. Two further checks can resolve a crowded search.
+  rules. Three further steps can resolve a crowded search.
 
+  - Once the disjoint sets of retained inputs are fixed, each target
+    independently keeps its cheapest set or none. The solver branches only
+    on these sets, of which there are at most as many as partitions of
+    one more item than there are inputs, whatever the number of targets.
+    This resolves targets that share inputs, such as a ring of parity
+    gates. It gives up after pricing $2^{26}$ partial choices across all attempts, when
+    more than $2^{18}$ states are waiting, or when
+    more than 4,096 partitions remain in contention.
   - If every lost input strictly decreases its target probability,
     subtracting a common log loss per severed link shifts all normalized
     scores by the same amount. The solver computes the residual from

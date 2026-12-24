@@ -15,6 +15,7 @@ from pyphi import config
 from pyphi import estimate_analysis
 from pyphi.direction import Direction
 from pyphi.formalism import queries
+from pyphi.formalism.iit4 import _block_mip
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _mask_mip as masks
 from pyphi.formalism.iit4 import _mechanism_mip as mip
@@ -372,8 +373,69 @@ def test_scope_and_budget(monkeypatch):
         f[:, -1] = 0.875
         values = _kernels.MechanismFactors(f, 0.5, 0.875**4, None)
         monkeypatch.setattr(masks, "_MAX_VISITS", 1)
+        # The search by source block takes over from the mask search.
+        assert search() is not None
+        monkeypatch.setattr(_block_mip, "MAX_NODES", 1)
         with pytest.raises(_separable_mip.TooManyPartitions):
             search()
+
+
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+@pytest.mark.parametrize(("m", "z"), [(3, 3), (3, 4), (4, 3), (4, 4)])
+def test_block_search_matches_every_partition(direction, m, z):
+    """Collect exactly the partitions whose total cost is within the ceiling."""
+    cause = direction == Direction.CAUSE
+    s, t = (z, m) if cause else (m, z)
+    table = mip.joint_partition_table(m, z)
+    ref = table.purview_of if cause else table.mechanism_of
+    rng = np.random.default_rng([161, m, z, int(cause)])
+    for quantile in (0, 0.01, 0.2, 1):
+        costs = rng.normal(size=(t, 1 << s))
+        total = costs[np.arange(t), ref].sum(axis=1)
+        ceiling = float(np.quantile(total, quantile)) + 1e-9
+        expected = {tuple(row) for row in ref[total <= ceiling].tolist()}
+        found, complete = _block_mip.collect(costs, cause, ceiling, len(ref))
+        assert complete
+        assert found == expected
+    costs = rng.normal(size=(t, 1 << s))
+    found, complete = _block_mip.collect(costs, cause, np.inf, 5)
+    assert not complete
+    assert len(found) == 6
+
+
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+def test_block_search_finds_every_tie_on_a_ring(direction):
+    """Resolve a 12-unit XOR ring without enumerating its partitions.
+
+    Rotations and reflections leave the ring and its state unchanged, so
+    they must map each minimum partition to another minimum partition.
+    """
+    n = 12
+    states = (np.arange(2**n)[:, None] >> np.arange(n)) & 1
+    parity = states ^ np.roll(states, 1, axis=1) ^ np.roll(states, -1, axis=1)
+    units = tuple(range(n))
+
+    def image(partition, sign, shift):
+        return frozenset(
+            tuple(
+                tuple(sorted((sign * i + shift) % n for i in side))
+                for side in (part.mechanism, part.purview)
+            )
+            for part in partition
+        )
+
+    with IIT_4_CONFIG, warnings.catch_warnings():
+        warnings.simplefilter("error", MechanismFallbackWarning)
+        system = System(Substrate(np.where(parity, 0.9, 0.1)), (0,) * n)
+        result = system.find_mip(direction, units, units)
+    assert result.phi > 0
+    assert set(result.specified_state.state) == {0}
+    ties = {image(tie.partition, 1, 0) for tie in result.partition_ties}
+    images = {
+        image(result.partition, sign, shift) for sign in (1, -1) for shift in range(n)
+    }
+    assert len(ties) == len(result.partition_ties) == 6
+    assert ties == images
 
 
 @pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
@@ -551,3 +613,17 @@ def test_crowded_cause_stops_in_two_purview_blocks(sources, monkeypatch):
     assert b == c == d
     assert a & 1 and b & 14 == 14
     assert a ^ b == (1 << sources) - 1
+
+
+def test_block_budget_counts_assignments_and_restarts(monkeypatch):
+    """Decline instead of returning any rows after the shared budget expires."""
+    costs = np.zeros((4, 16))
+    budget = _block_mip.Budget()
+    result, complete = _block_mip.collect(costs, False, 0, 10000, budget=budget)
+    assert complete and budget.visited > len(result) > 0
+    monkeypatch.setattr(_block_mip, "MAX_NODES", budget.visited)
+    with pytest.raises(_separable_mip.TooManyPartitions):
+        _block_mip.collect(costs, False, 0, 10000, budget=budget)
+    monkeypatch.setattr(_block_mip, "_MAX_OPEN", 1)
+    with pytest.raises(_separable_mip.TooManyPartitions):
+        _block_mip.collect(costs, False, 0, 10000)

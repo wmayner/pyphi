@@ -664,8 +664,9 @@ def _select_pending(
                     roundoff=roundoff,
                     replay=replay,
                 )
-            except _separable_mip.TooManyPartitions:
+            except (_mask_mip.CertifiedZero, _separable_mip.TooManyPartitions) as reason:
                 pending = _resolve_too_many_partitions(
+                    reason,
                     system,
                     values,
                     direction,
@@ -940,6 +941,7 @@ def _may_stop_at_complete_cut(values: MechanismFactors, tolerance: float) -> boo
 
 
 def _resolve_too_many_partitions(
+    reason: _mask_mip.CertifiedZero | _separable_mip.TooManyPartitions,
     system: Any,
     values: MechanismFactors,
     direction: Direction,
@@ -956,14 +958,18 @@ def _resolve_too_many_partitions(
     """Resolve a search-budget deferral via symbolic zero-ties or direct replay."""
     precision = int(config.numerics.precision)
     strategy = _strategy()
-    zero_cert = _product_bounds.certify_zero_tie_family(
-        values,
-        direction,
-        mechanism,
-        purview,
-        strategy,
-        shortcircuit=shortcircuit,
-        counts=replay.laws[0].binary_counts if values.source_sizes is None else None,
+    zero_cert = (
+        reason.certificate
+        if isinstance(reason, _mask_mip.CertifiedZero)
+        else _product_bounds.certify_zero_tie_family(
+            values,
+            direction,
+            mechanism,
+            purview,
+            strategy,
+            shortcircuit=shortcircuit,
+            counts=replay.laws[0].binary_counts if values.source_sizes is None else None,
+        )
     )
     if zero_cert is not None:
         tol = max(10.0**-precision, roundoff)

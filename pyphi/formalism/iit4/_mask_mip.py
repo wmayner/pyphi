@@ -33,6 +33,7 @@ from numpy.typing import NDArray
 from pyphi.direction import Direction
 from pyphi.partition import _joint_assignments  # pyright: ignore[reportPrivateUsage]
 
+from . import _block_mip
 from . import _few_targets_mip
 from . import _kernels
 from . import _partition_scores
@@ -306,6 +307,47 @@ def _collect(costs: _Costs, cause: bool, pad: float) -> set[_Row]:
     return found
 
 
+class CertifiedZero(Exception):
+    """Hand a proven zero family directly to the selection layer."""
+
+    def __init__(self, certificate: _product_bounds.ZeroTieCertificate) -> None:
+        super().__init__(certificate)
+        self.certificate = certificate
+
+
+def _collect_blocks(
+    values: _kernels.MechanismFactors,
+    terms: _Costs,
+    weights: _Costs,
+    upper: float,
+    cause: bool,
+    pad: float,
+) -> set[_Row]:
+    """Collect every competitor by source block, tightening the second score.
+
+    Rows found below the current bound on the second normalized score
+    lower it. Without such progress the limit was reached by near ties.
+    """
+    limit = _separable_mip.MAX_COLLECTED
+    budget = _block_mip.Budget()
+    while True:
+        threshold = upper * (1 + max(pad, 1e-9)) + pad
+        found, complete = _block_mip.collect(
+            terms - threshold * weights, cause, pad, limit, budget=budget
+        )
+        if complete:
+            return found
+        rows = np.array(sorted(found), dtype=np.intp)
+        phi = values.signed_phi(rows)
+        if phi is None:
+            raise _separable_mip.TooManyPartitions
+        norm = values.signed_normalized_phi(phi, rows)
+        second = max(0.0, float(np.partition(norm, 1)[1]))
+        if second >= upper * (1 - 1e-9):
+            raise _separable_mip.TooManyPartitions
+        upper = second
+
+
 def _locate(rows: set[_Row], direction: Direction, sources: int, prefix: bool) -> _Batch:
     """Reconstruct partitions and restore the order of all joint partitions."""
     ranked = sorted(
@@ -403,7 +445,23 @@ def batches(
     threshold = upper * (1 + max(pad, 1e-9)) + pad
     found: set[_Row]
     try:
-        found = _collect(terms - threshold * weights, cause, pad)
+        try:
+            found = _collect(terms - threshold * weights, cause, pad)
+        except _separable_mip.TooManyPartitions:
+            # A crowded family of zeros can be exponentially larger than
+            # the collector. Prove it before expanding the source blocks.
+            if replay is not None and replay.pair is not None:
+                cert = _product_bounds.certify_zero_tie_family(
+                    values,
+                    direction,
+                    *replay.pair,
+                    strategy,
+                    shortcircuit=shortcircuit,
+                    counts=replay.laws[0].binary_counts,
+                )
+                if cert is not None:
+                    raise CertifiedZero(cert) from None
+            found = _collect_blocks(values, terms, weights, upper, cause, pad)
     except _separable_mip.TooManyPartitions:
         if strategy[:2] != ("NORMALIZED_PHI", "NEGATIVE_PHI"):
             raise
