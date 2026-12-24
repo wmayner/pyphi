@@ -55,6 +55,7 @@ from .display import Row
 from .display import Section
 from .labels import UnitLabels
 from .models.pandas import ToPandasMixin
+from .numerics import relatively_close
 from .serializable import Serializable
 from .types import ConnectivityMatrix
 from .types import Mechanism
@@ -375,13 +376,15 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
                 # A supplied topology declares exact constancies. Recover
                 # those blurred by summing rounded products, only within
                 # floating-point roundoff relative to *each* letter.
-                for source, target in np.argwhere(np.asarray(cm) == 0):
-                    table = factors[..., target, :]
-                    base = np.take(table, [0], axis=source)
-                    if np.allclose(
-                        table, base, atol=0, rtol=4 * n_units * np.finfo(float).eps
-                    ):
-                        table[...] = base
+                rtol = 4 * n_units * np.finfo(float).eps
+                states = tuple(range(n_units - 1))
+                for source, absent in enumerate(np.asarray(cm) == 0):
+                    if not absent.any():
+                        continue
+                    first, second = np.moveaxis(factors, source, 0)
+                    close = relatively_close(second, first, rtol)
+                    equal = absent & close.all(axis=(*states, -1))
+                    second[..., equal, :] = first[..., equal, :]
             return factors
         try:
             return convert.to_multidimensional(arr)

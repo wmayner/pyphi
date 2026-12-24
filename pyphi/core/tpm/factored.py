@@ -42,6 +42,7 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.models.pandas import ToPandasMixin
+from pyphi.numerics import relatively_close
 
 from . import _display
 
@@ -75,8 +76,8 @@ def probability_tolerance() -> float:
 
 def checked_on_probabilities(factors: NDArray[np.float64]) -> NDArray[np.float64]:
     """Return binary ON probabilities if their complements preserve the OFF law."""
-    on = factors[..., 1]
-    if not np.allclose(1.0 - on, factors[..., 0], atol=0, rtol=probability_tolerance()):
+    off, on = factors[..., 0], factors[..., 1]
+    if not relatively_close(1.0 - on, off, probability_tolerance()).all():
         raise ValueError(
             "The ON-only TPM would lose OFF probabilities. Keep both letters "
             "in the explicit factors or use the state-by-state TPM."

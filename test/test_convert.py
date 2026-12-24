@@ -1,6 +1,8 @@
+from fractions import Fraction
 from math import log2
 
 import numpy as np
+import pytest
 
 from pyphi import convert
 
@@ -171,22 +173,85 @@ def test_to_2dimensional():
         assert np.array_equal(convert.to_2dimensional(nd), tpm)
 
 
-def test_binary_marginals_preserve_both_ordered_sums():
-    """Compare both letters bit for bit across layouts and row batches."""
-    rng = np.random.default_rng(42)
-    for n in (1, 4, 6, 7, 8, 10):
-        size = 1 << n
-        columns = np.arange(size)
-        tpm = rng.random((size, size))
-        tpm[:, ::2] *= 2.0**-900
-        tpm /= tpm.sum(axis=1, keepdims=True)
-        for table in (tpm, tpm.T, tpm[::-1, ::-1]):
-            factors = convert._binary_marginals(table).reshape(size, n, 2, order="F")
-            for unit in range(n):
-                on = (columns & (1 << unit)) != 0
-                for letter, mask in enumerate((~on, on)):
-                    expected = np.ascontiguousarray(table[:, mask]).sum(axis=1)
-                    np.testing.assert_array_equal(factors[:, unit, letter], expected)
+def letters_of(table):
+    """Both letters of every unit, as an array of shape (states, units, 2)."""
+    size = len(table)
+    return convert._binary_marginals(table).reshape(
+        size, size.bit_length() - 1, 2, order="F"
+    )
+
+
+def exact_letters(row):
+    """Sum the stored entries of one row as rationals, by unit and letter."""
+    terms = [Fraction(p) for p in row.tolist()]
+    return [
+        [
+            sum(p for s, p in enumerate(terms) if s >> unit & 1 == letter)
+            for letter in (0, 1)
+        ]
+        for unit in range(len(terms).bit_length() - 1)
+    ]
+
+
+def absorbing_rows(size):
+    """One dominant entry per row beside entries that each round it upward.
+
+    An addition moves a sum in [1/2, 1) by a whole unit in the last place
+    when the other term is just over half of one, so the error counts the
+    additions that the dominant entry takes part in.
+    """
+    table = np.full((size, size), 2.0**-54 * (1 + 2.0**-20))
+    np.fill_diagonal(table, 0.75)
+    return table
+
+
+@pytest.mark.parametrize("n", range(1, 9))
+def test_binary_marginals_error_grows_with_units_not_states(n):
+    """Each letter is a balanced sum, so n - 1 roundings bound its error."""
+    rng = np.random.default_rng(n)
+    size = 1 << n
+    wide = rng.random((size, size)) ** 20
+    wide[:, ::3] *= 2.0**-900
+    wide[:, ::5] = 0
+    for table in (absorbing_rows(size), wide):
+        actual = letters_of(table)
+        for state in range(0, size, max(1, size // 8)):
+            exact = exact_letters(table[state])
+            for unit, letter in np.ndindex(n, 2):
+                value, reference = (
+                    Fraction(actual[state, unit, letter]),
+                    exact[unit][letter],
+                )
+                assert abs(value - reference) <= (n - 1) * reference / 2**53
+                assert (value > 0) == (reference > 0)
+
+
+@pytest.mark.parametrize("n", [1, 3, 8, 10])
+def test_binary_marginals_depend_only_on_the_row(n):
+    """Memory layout, position and batch leave every bit unchanged.
+
+    Inferred connectivity compares the factor's rows exactly, so equal input
+    rows must have equal marginals.
+    """
+    rng = np.random.default_rng(n)
+    size = 1 << n
+    table = rng.random((size, size)) ** 8
+    expected = letters_of(table)
+    for same in (np.asfortranarray(table), np.repeat(table, 2, axis=1)[:, ::2]):
+        np.testing.assert_array_equal(letters_of(same), expected)
+    order = rng.integers(size, size=size)
+    np.testing.assert_array_equal(letters_of(table[order]), expected[order])
+    np.testing.assert_array_equal(letters_of(table[::-1]), expected[::-1])
+
+
+@pytest.mark.parametrize(("n", "noise"), [(7, 1e-3), (8, 2e-3), (9, 3e-3)])
+def test_on_only_export_accepts_ordinary_noise(n, noise):
+    """Rounding in the sums must not exhaust the tolerance on the OFF tail."""
+    rng = np.random.default_rng(n)
+    on = np.where(rng.random((1 << n, n)) < 0.5, noise, 1 - noise)
+    joint = convert.state_by_unit2state_by_state(on)
+    result = convert.to_2dimensional(convert.state_by_state2state_by_unit(joint))
+    np.testing.assert_allclose(result, on, rtol=1e-13, atol=0)
 
 
 def test_state_by_state2state_by_node():
@@ -422,3 +487,18 @@ def test_sbn_sbs_roundtrip_and_edge_cases():
     assert convert.state_by_state2state_by_unit(np.array([[1.0]])).shape == (0,)
     with pytest.raises(ValueError, match="square"):
         convert.state_by_state2state_by_unit(np.ones((2, 4)))
+
+
+def test_binary_marginals_empty_and_tiny_off_tail():
+    assert convert._binary_marginals(np.ones((1, 1))).shape == (0, 2)
+    # Only one OFF entry is nonzero, even though its ON complement rounds to 1.
+    tiny = np.nextafter(0.0, 1.0)
+    table = np.zeros((4, 4))
+    table[:, 0] = tiny
+    table[:, -1] = 1
+    for view in (table, np.asfortranarray(table), table[::-1]):
+        factors = letters_of(view)
+        assert np.all(factors[..., 0] == tiny)
+        assert np.all(factors[..., 1] == 1)
+        with pytest.raises(ValueError, match="OFF probabilities"):
+            convert.state_by_state2state_by_unit(view)

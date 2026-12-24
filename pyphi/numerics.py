@@ -119,6 +119,21 @@ def positive_mask(array: np.ndarray, *, precision: int | None = None) -> np.ndar
     return np.asarray(a > epsilon, dtype=bool)
 
 
+def relatively_close(x: np.ndarray, y: np.ndarray, rtol: float) -> np.ndarray:
+    """Return a boolean mask of the elements of ``x`` within ``rtol`` of ``y``.
+
+    The difference is measured relative to ``y`` alone, with no absolute
+    floor, so a rare probability is compared at its own scale and zero is close
+    only to zero. A non-finite reference is close to nothing.
+
+    Notes
+    -----
+    For finite input this is ``np.isclose(x, y, rtol=rtol, atol=0)``, whose
+    fixed overhead exceeds the comparison itself below a few thousand elements.
+    """
+    return np.isfinite(y) & (np.abs(x - y) <= rtol * np.abs(y))
+
+
 def round_to_precision(x: float, *, precision: int | None = None) -> float:
     """Return ``x`` rounded to the given or configured decimal places."""
     if precision is None:
