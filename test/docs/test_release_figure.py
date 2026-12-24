@@ -6,6 +6,7 @@ import matplotlib
 import pytest
 
 from scripts.build_release_figures import METRICS_PATH
+from scripts.build_release_figures import _baseline_label
 from scripts.build_release_figures import build_performance_figure
 
 
@@ -39,3 +40,12 @@ def test_release_figure_uses_report_date_and_measured_workloads(tmp_path, archiv
     assert f"Time comparisons across {count} workloads" in text
     assert ("Cost estimate, 10 units" in text) is archive
     assert png.stat().st_size > 0
+
+
+def test_baseline_follows_the_runs_when_reusing_measurements():
+    metrics = {"trees": {"baseline": {"commit": "aaaaaaaabbbb"}}}
+    assert _baseline_label(metrics) == "aaaaaaaa"
+    runs = [{"tree": "baseline", "commit": "bbbbbbbbcccc"}]
+    assert _baseline_label({**metrics, "raw_runs": runs}) == "bbbbbbbb"
+    runs.append({"tree": "baseline", "commit": "ddddddddaaaa"})
+    assert _baseline_label({**metrics, "raw_runs": runs}) == "mixed baselines"

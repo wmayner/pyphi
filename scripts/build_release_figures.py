@@ -73,6 +73,18 @@ WORKLOAD_ORDER = [
 ]
 
 
+def _baseline_label(metrics: dict[str, Any]) -> str:
+    """Use the measured revisions when a report reuses older baseline runs."""
+    commits = {
+        run["commit"]
+        for run in metrics.get("raw_runs", ())
+        if run.get("tree") == "baseline" and run.get("commit")
+    }
+    if len(commits) > 1:
+        return "mixed baselines"
+    return next(iter(commits), metrics["trees"]["baseline"]["commit"])[:8]
+
+
 def _generated_at(metrics: dict[str, Any]) -> str:
     """Read the harness start time or the archived chart's refresh timestamp."""
     generated = metrics["generated"]
@@ -313,7 +325,7 @@ def _draw_performance_figure(
         }
     )
 
-    baseline = metrics["trees"]["baseline"]["commit"][:8]
+    baseline = _baseline_label(metrics)
     sia = metrics["sia_scaling"]
     if not sia or any("candidate_seconds" not in r for r in sia):
         raise ValueError(

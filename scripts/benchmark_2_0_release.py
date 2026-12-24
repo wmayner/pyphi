@@ -2944,6 +2944,11 @@ def _headline(summary: dict[str, Any], statistic: str) -> float:
     return summary["cold"]
 
 
+def _has_timings(run: dict[str, Any]) -> bool:
+    """Untimed runs have null timings in raw logs and no key after strip_none."""
+    return run["status"] == "ok" and bool(run["result"].get("timings"))
+
+
 def merge_replicates(runs: list[dict[str, Any]], statistic: str) -> dict[str, Any]:
     """Return one record for a run made in several fresh processes.
 
@@ -2952,7 +2957,7 @@ def merge_replicates(runs: list[dict[str, Any]], statistic: str) -> dict[str, An
     call, its repeats and its results belong together. Its timings gain
     ``replicates``: the headline time of every process, in the order run.
     """
-    timed = [r for r in runs if r["status"] == "ok" and r["result"]["timings"]]
+    timed = [r for r in runs if _has_timings(r)]
     if len(timed) < 2:
         finished = [r for r in runs if r["status"] == "ok"]
         return (timed or finished or runs)[0]
@@ -3100,7 +3105,7 @@ def assemble_workloads(
             entry["baseline"] = {"method": "unavailable", "note": spec["baseline_note"]}
             if baseline and baseline["status"] == "ok":
                 entry["baseline"]["info"] = baseline["result"]["info"]
-        elif baseline and baseline["status"] == "ok" and baseline["result"]["timings"]:
+        elif baseline and _has_timings(baseline):
             summary = _timing_summary(baseline["result"])
             entry["baseline"] = {
                 **summary,
@@ -3133,8 +3138,9 @@ def assemble_workloads(
             entry["provenance"] = "measured_extrapolated_baseline"
             entry["baseline_method"] = entry["baseline"]["method"]
         else:
-            entry["status"] = "baseline_" + (
-                baseline["status"] if baseline else "missing"
+            status = baseline["status"] if baseline else "missing"
+            entry["status"] = (
+                "baseline_untimed" if status == "ok" else f"baseline_{status}"
             )
         if "baseline_seconds" in entry:
             entry["speedup"] = entry["baseline_seconds"] / entry["candidate_seconds"]
