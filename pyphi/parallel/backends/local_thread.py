@@ -17,24 +17,32 @@ import os
 import threading
 from collections.abc import Callable
 from collections.abc import Iterable
+from concurrent.futures import FIRST_COMPLETED
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import as_completed
+from concurrent.futures import wait as wait_futures
 from contextvars import copy_context
 from typing import Any
 
 from pyphi.conf import config
+from pyphi.conf import fallback
 from pyphi.parallel import _in_worker
 from pyphi.parallel.backends.progress import LocalProgressBar
+from pyphi.parallel.fold import Fold
 from pyphi.parallel.scheduler import ChunkingPolicy
 from pyphi.parallel.scheduler import ProgressPolicy
 from pyphi.parallel.scheduler import ShortcircuitPolicy
+from pyphi.utils import try_len
 
 from ._common import _make_worker_fn
 from ._common import _process_chunk
+from ._common import _process_chunk_fold
 from ._common import cancel_futures
 from ._common import collect_chunk_futures
 from ._common import gate_unknown_length
+from ._common import prepare_fold_stream
 from ._common import run_sequential
+from ._common import run_windowed_fold
 
 _pool_lock = threading.Lock()
 _thread_pools: dict[tuple[int, int], ThreadPoolExecutor] = {}
@@ -89,6 +97,74 @@ class LocalThreadScheduler:
         snapshot = config_snapshot if config_snapshot is not None else config.snapshot()
 
         from pyphi.parallel import get_num_processes
+
+        if isinstance(reducer, Fold):
+            resolved_total = fallback(try_len(items, *more_items), progress.total)
+            progress_bar = (
+                LocalProgressBar(total=resolved_total, desc=progress.desc)
+                if progress.enabled
+                else None
+            )
+            try:
+                num_workers = get_num_processes()
+                done, state = prepare_fold_stream(
+                    fn,
+                    (items, *more_items),
+                    fold=reducer,
+                    chunking=chunking,
+                    shortcircuit=shortcircuit,
+                    map_kwargs=map_kwargs,
+                    total=resolved_total,
+                    num_workers=num_workers,
+                    progress_bar=progress_bar,
+                    sample_when_known=False,
+                )
+                if done:
+                    return state
+                stream = state
+                process_chunk = _make_worker_fn(_process_chunk_fold, snapshot)
+                worker_sc = shortcircuit.func if shortcircuit.active else None
+                executor = _reusable_thread_pool(num_workers)
+                cancel_event = threading.Event()
+
+                def cancel_with_event(futs: list[Any]) -> None:
+                    cancel_event.set()
+                    cancel_futures(futs)
+
+                def submit(chunk_items: list[Any], indices: int | list[int]) -> Any:
+                    return executor.submit(
+                        copy_context().run,
+                        process_chunk,
+                        chunk_items,
+                        indices,
+                        stream.single_arg,
+                        fn,
+                        map_kwargs,
+                        worker_sc,
+                        stream.worker_fold,
+                        cancel_event,
+                    )
+
+                return run_windowed_fold(
+                    stream,
+                    submit_fn=submit,
+                    wait_any_fn=lambda futs: wait_futures(
+                        futs, return_when=FIRST_COMPLETED
+                    ),
+                    cancel_fn=cancel_with_event,
+                    max_in_flight=(
+                        max(num_workers + 1, 2)
+                        if shortcircuit.active
+                        else max(2 * num_workers, 2)
+                    ),
+                    ordered=ordered,
+                    shortcircuit=shortcircuit,
+                    total=resolved_total,
+                    progress_bar=progress_bar,
+                )
+            finally:
+                if progress_bar is not None:
+                    progress_bar.close()
 
         if not _in_worker.get() and not hasattr(items, "__len__"):
             done, state = gate_unknown_length(

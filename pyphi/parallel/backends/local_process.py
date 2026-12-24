@@ -18,7 +18,9 @@ from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
+from concurrent.futures import FIRST_COMPLETED
 from concurrent.futures import as_completed
+from concurrent.futures import wait as wait_futures
 from functools import partial
 from typing import Any
 
@@ -32,14 +34,21 @@ from pyphi.parallel import _reduce
 from pyphi.parallel import false
 from pyphi.parallel import get_num_processes
 from pyphi.parallel._resources import BLAS_ENV
+from pyphi.parallel.fold import Fold
+from pyphi.parallel.scheduler import ChunkingPolicy
 from pyphi.parallel.scheduler import ShortcircuitPolicy
+from pyphi.utils import try_len
 
+from ._common import PreparedFoldStream
 from ._common import _make_worker_fn
 from ._common import _process_chunk
+from ._common import _process_chunk_fold
 from ._common import _run_worker  # noqa: F401
 from ._common import cancel_futures
 from ._common import collect_chunk_futures
+from ._common import prepare_fold_stream
 from ._common import run_sequential
+from ._common import run_windowed_fold
 from .progress import LocalProgressBar
 
 log = logging.getLogger(__name__)
@@ -50,6 +59,15 @@ def _process_with_budget(share: int | None, *args: Any) -> Any:
     token = cache_utils._worker_share.set(share)
     try:
         return _process_chunk(*args)
+    finally:
+        cache_utils._worker_share.reset(token)
+
+
+def _process_fold_with_budget(share: int | None, *args: Any) -> Any:
+    """Scope the cache allowance for a folded chunk on a reused worker."""
+    token = cache_utils._worker_share.set(share)
+    try:
+        return _process_chunk_fold(*args)
     finally:
         cache_utils._worker_share.reset(token)
 
@@ -74,7 +92,7 @@ class LocalMapReduce:
         iterables: tuple[Iterable, ...],
         reduce_func: Callable,
         reduce_kwargs: dict,
-        chunksize: int,
+        chunksize: int | None,
         sequential_threshold: int = 1,
         size_func: Callable[..., float] | None = None,
         shortcircuit_func: Callable = false,
@@ -86,6 +104,7 @@ class LocalMapReduce:
         desc: str = "",
         total: int | None = None,
         snapshot: Any | None = None,
+        target_seconds: float = 1.0,
     ):
         self.map_func = map_func
         self.iterables = iterables
@@ -103,6 +122,7 @@ class LocalMapReduce:
         self.desc = desc
         self.total = total
         self.snapshot = snapshot
+        self.target_seconds = target_seconds
 
         # State
         self.progress_bar: LocalProgressBar | None = None
@@ -110,6 +130,7 @@ class LocalMapReduce:
         self.done = False
         self.error = None
         self._futures: list[Any] = []
+        self._fold_stream: PreparedFoldStream | None = None
         self._shortcircuit = ShortcircuitPolicy(
             func=shortcircuit_func,
             callback=shortcircuit_callback,
@@ -126,6 +147,7 @@ class LocalMapReduce:
 
         from pyphi.parallel.chunking import iter_chunks
 
+        assert self.chunksize is not None
         yield from iter_chunks(
             materialized,
             chunksize=self.chunksize,
@@ -169,6 +191,31 @@ class LocalMapReduce:
                     desc=self.desc or "",
                 )
 
+            if isinstance(self.reduce_func, Fold):
+                done, state = prepare_fold_stream(
+                    self.map_func,
+                    self.iterables,
+                    fold=self.reduce_func,
+                    chunking=ChunkingPolicy(
+                        chunksize=self.chunksize,
+                        sequential_threshold=self.sequential_threshold,
+                        size_func=self.size_func,
+                        target_seconds=self.target_seconds,
+                    ),
+                    shortcircuit=self._shortcircuit,
+                    map_kwargs=self.map_kwargs,
+                    total=self.total,
+                    num_workers=get_num_processes(),
+                    progress_bar=self.progress_bar,
+                    sample_when_known=True,
+                )
+                if done:
+                    self.result = state
+                    self.done = True
+                    return self.result
+                self._fold_stream = state
+                return self._run_parallel()
+
             if _in_worker.get() or not self._should_run_parallel(get_num_processes()):
                 return self._run_sequential()
 
@@ -202,6 +249,47 @@ class LocalMapReduce:
         be serialized and sent to worker processes.
         """
         num_workers = get_num_processes()
+
+        if self._fold_stream is not None:
+            stream = self._fold_stream
+            self._fold_stream = None
+            snapshot = self.snapshot if self.snapshot is not None else config.snapshot()
+            share = cache_utils._local_worker_share(num_workers, snapshot.infrastructure)
+            process_chunk = _make_worker_fn(
+                partial(_process_fold_with_budget, share), snapshot
+            )
+            executor = get_reusable_executor(max_workers=num_workers, env=BLAS_ENV)
+            worker_sc = self._shortcircuit.func if self._shortcircuit.active else None
+
+            def submit(chunk_items: list[Any], indices: int | list[int]) -> Any:
+                return executor.submit(
+                    process_chunk,
+                    chunk_items,
+                    indices,
+                    stream.single_arg,
+                    self.map_func,
+                    self.map_kwargs,
+                    worker_sc,
+                    stream.worker_fold,
+                )
+
+            self.result = run_windowed_fold(
+                stream,
+                submit_fn=submit,
+                wait_any_fn=lambda futs: wait_futures(futs, return_when=FIRST_COMPLETED),
+                cancel_fn=cancel_futures,
+                max_in_flight=(
+                    max(num_workers + 1, 2)
+                    if self._shortcircuit.active
+                    else max(2 * num_workers, 2)
+                ),
+                ordered=self.ordered,
+                shortcircuit=self._shortcircuit,
+                total=self.total,
+                progress_bar=self.progress_bar,
+            )
+            self.done = True
+            return self.result
 
         # Collect all chunks
         chunks = list(self._get_chunks(num_workers))
@@ -286,6 +374,29 @@ class LocalProcessScheduler:
 
         from pyphi.parallel.backends._common import gate_unknown_length
         from pyphi.parallel.sampling import plan_workload
+
+        if isinstance(reducer, Fold):
+            resolved_total = fallback(try_len(items, *more_items), progress.total)
+            local_mr = LocalMapReduce(
+                map_func=fn,
+                iterables=(items, *more_items),
+                reduce_func=reducer,
+                reduce_kwargs={},
+                chunksize=chunking.chunksize,
+                sequential_threshold=chunking.sequential_threshold,
+                size_func=chunking.size_func,
+                shortcircuit_func=shortcircuit.func,
+                shortcircuit_callback=shortcircuit.callback,
+                shortcircuit_callback_args=shortcircuit.args,
+                ordered=ordered,
+                map_kwargs=map_kwargs,
+                progress=progress.enabled,
+                desc=progress.desc,
+                total=resolved_total,
+                snapshot=snapshot,
+                target_seconds=chunking.target_seconds,
+            )
+            return local_mr.run()
 
         if not hasattr(items, "__len__"):
             done, state = gate_unknown_length(
