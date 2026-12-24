@@ -24,6 +24,7 @@ from collections.abc import Sequence
 from contextvars import ContextVar
 from functools import wraps
 from typing import Any
+from typing import NamedTuple
 from typing import Never
 from typing import Protocol
 from typing import cast
@@ -2733,26 +2734,40 @@ def intrinsic_specification_from_repertoires(
     assert not isinstance(dist, (int, float)), (
         "Distance measures should return array when state is None"
     )
-    return _specification_from_values(
-        direction, purview, forward_repertoire, unconstrained_repertoire, dist
+    return _specification_from_maxima(
+        direction,
+        purview,
+        forward_repertoire,
+        unconstrained_repertoire,
+        _state_maxima(dist),
     )
 
 
-def _specification_from_values(
+class _StateMaxima(NamedTuple):
+    """One purview's scores and the indices tied at their maximum."""
+
+    shape: tuple[int, ...]
+    scores: np.ndarray
+    indices: np.ndarray
+
+
+def _state_maxima(dist: np.ndarray) -> _StateMaxima:
+    """Find ties once in little-endian order, before building state objects."""
+    dist = np.asarray(dist, dtype=float).squeeze()
+    flat = dist.ravel(order="F")
+    indices = np.flatnonzero(numerics.eq_mask(flat, float(flat.max())))
+    return _StateMaxima(dist.shape, flat, indices)
+
+
+def _specification_from_maxima(
     direction: Direction,
     purview: tuple[int, ...],
     forward_repertoire: Any,
     unconstrained_repertoire: Any,
-    dist: np.ndarray,
+    maxima: _StateMaxima,
 ) -> StateSpecification:
-    """Resolve one purview's states in little-endian order, retaining all ties."""
-    dist = dist.squeeze()
-    # Vectorized over the full state space. The array flattened in Fortran
-    # order matches ``all_states`` enumeration order (index 0 varies fastest),
-    # so the winner and tie family are found without materializing one Python
-    # tuple per state — only the (small) tie family is ever materialized.
-    flat = np.asarray(dist, dtype=float).ravel(order="F")
-    shape = np.asarray(dist).shape
+    """Build the family from the original scores, including the raw runner-up."""
+    shape, flat, tied_indices = maxima
 
     def flat_state(index: int) -> tuple[int, ...]:
         coords: list[int] = []
@@ -2761,8 +2776,6 @@ def _specification_from_values(
             coords.append(coord)
         return tuple(coords)
 
-    max_information = float(flat.max())
-    tied_indices = np.flatnonzero(numerics.eq_mask(flat, max_information))
     tied_states = [(flat_state(int(i)), float(flat[i])) for i in tied_indices]
     winner_index = int(tied_indices[0])
     if flat.size > 1:
@@ -2929,7 +2942,9 @@ def _build_state_specification(
     runner_up_information: float | None,
 ) -> Any:
     """Build the tie family of state specifications and return the winner."""
-    ties = [
+    # set_ties freezes its input with tuple(). Share one immutable family
+    # across all k members instead of copying k references for each member.
+    ties = tuple(
         StateSpecification(
             direction=direction,
             purview=purview,
@@ -2941,7 +2956,7 @@ def _build_state_specification(
             runner_up_intrinsic_specification=runner_up_information,
         )
         for state, information in tied_states
-    ]
+    )
     for tie in ties:
         tie.set_ties(ties)
     return ties[0]

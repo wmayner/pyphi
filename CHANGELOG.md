@@ -1403,6 +1403,10 @@ did not record.
   own evaluations and diagnostics.
 - Small purviews share pointwise intrinsic specification computations within
   a mechanism and direction. Each retains its own states, ties and runner-up.
+- Tied states share one immutable family. Large cause ties stay in arrays
+  until scoring, and identical cause tables can share storage even when the
+  declared connectivity is dense. Every declared connection still participates
+  in partition search. (#161)
 
 - Removed a configuration-write overhead that serialized the entire config
   to disk on every `config.override` and config assignment. Hot paths that

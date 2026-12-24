@@ -2625,6 +2625,74 @@ def test_impossible_intact_event_can_have_a_positive_cut_rounded_to_zero():
             system.mie(pair, purviews=[pair])
 
 
+def test_cause_tables_share_only_bitwise_invariant_inputs():
+    """Declared edges remain in the masks even when a column ignores them."""
+    bits = (np.arange(256)[:, None] >> np.arange(8)) & 1
+    on = np.where(bits[:, 0] ^ bits[:, 4], 0.75, 0.25)
+    table = np.broadcast_to(on[:, None], (256, 8)).copy()
+    table[-1, 1] = np.nextafter(table[-1, 1], 1.0)
+    with IIT_4_CONFIG:
+        system = System(Substrate(table), (1,) * 8)
+        tables = _kernels.factor_tables(system)
+        assert tables.cause_inputs[0] == tuple(range(8))
+        seen = set()
+        for state in map(tuple, bits.tolist()):
+            actual = tables.cause_table(0, state)
+            expected = _kernels.subset_table(tables.cause_likelihood(0), state)
+            np.testing.assert_array_equal(actual, expected)
+            seen.add(id(actual))
+        assert len(seen) == 4
+        first = tables.cause_table(1, (1,) * 8)
+        second = tables.cause_table(1, (1,) * 7 + (0,))
+        assert first[0] != second[0]
+
+
+@pytest.mark.parametrize("bounds", [True, False])
+def test_deferred_cause_ties_preserve_unequal_likelihoods(monkeypatch, bounds):
+    """A tolerance tie need not be an exact tie for the pruning bound."""
+    tpm = np.full((16, 4), 0.5)
+    tpm[:, 0] += np.arange(16) * 1e-10
+    purview = tuple(range(4))
+    gid = generalized_intrinsic_difference
+    spy = Spy(monkeypatch, _mechanism_mip.ra, "_build_state_specification")
+    with IIT_4_CONFIG, config.override(precision=6):
+        system = System(Substrate(tpm, unit_labels=list("ABCD")), (1,) * 4)
+
+        def prepare():
+            return _mechanism_mip._prepare_purviews(
+                system, Direction.CAUSE, (0,), [purview], gid, gid, compute_bounds=bounds
+            )[0]
+
+        row = prepare()
+        assert spy.calls == 0
+        assert isinstance(row.states, _mechanism_mip._DeferredCauseStates)
+        states = row.states.materialize(purview, system.unit_labels)
+        assert len({s.probability for s in states}) == 16
+        monkeypatch.setattr(_mechanism_mip, "_DEFER_CAUSE_TIES", 17)
+        eager = prepare()
+        assert (row.upper_bound, row.max_k) == (eager.upper_bound, eager.max_k)
+        for s, t in zip(states, eager.states, strict=True):
+            assert (s.selectivity, s.probability) == (t.selectivity, t.probability)
+            assert s.specified_state.state == t.specified_state.state
+            assert s.specified_state.unit_labels is system.unit_labels
+            assert s.specified_state.runner_up_state == t.specified_state.runner_up_state
+
+
+def test_tied_states_share_one_family():
+    """A family of k states stores k references to its members, once."""
+    sub = Substrate(np.full((256, 8), 0.5))
+    with IIT_4_CONFIG:
+        state = System(sub, (0,) * 8).intrinsic_specification(
+            Direction.CAUSE,
+            (0,),
+            tuple(range(8)),
+            specification_measure=generalized_intrinsic_difference,
+        )
+    assert len(state.ties) == 256
+    assert all(tie.ties is state.ties for tie in state.ties)
+    assert state.runner_up_state == (1,) + (0,) * 7
+
+
 @pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
 @pytest.mark.parametrize("seed", [None, SEED])
 def test_batched_specifications_preserve_states_and_runners_up(
@@ -2668,17 +2736,26 @@ def test_batched_specifications_preserve_states_and_runners_up(
         assert 0 < sum(batches) < 31
         batches.clear()
         monkeypatch.setattr(_mechanism_mip, "_GID_ROW_STATES", 0)
+        monkeypatch.setattr(_mechanism_mip, "_DEFER_CAUSE_TIES", 10_000)
         expected = prepare()
         assert not batches
+        if seed is None and direction == Direction.CAUSE:
+            assert any(
+                isinstance(row.states, _mechanism_mip._DeferredCauseStates)
+                for row in actual
+            )
 
     def signature(row):
+        states = row.states
+        if isinstance(states, _mechanism_mip._DeferredCauseStates):
+            states = states.materialize(row.purview, sub.unit_labels)
         return (
             row.orig_idx,
             row.purview,
             row.upper_bound,
             row.max_k,
             None
-            if row.states is None
+            if states is None
             else tuple(
                 (
                     s.selectivity,
@@ -2688,7 +2765,7 @@ def test_batched_specifications_preserve_states_and_runners_up(
                     s.specified_state.runner_up_state,
                     s.specified_state.runner_up_intrinsic_specification,
                 )
-                for s in row.states
+                for s in states
             ),
         )
 

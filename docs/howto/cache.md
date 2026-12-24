@@ -62,6 +62,13 @@ large analysis, first check the cost of
 or set `cache_repertoires=False` to trade additional computation for less
 retained memory.
 
+IIT 4.0 partition searches also keep factor tables for the lifetime of a
+system. Those tables are outside the repertoire cache. Dense binary cause
+tables can share storage across states when an input leaves every likelihood
+unchanged. For a model with known sparse inputs, declaring its parents with
+`Substrate.from_factors` also limits the size of each table. The declared
+connections affect which partitions and purviews the search considers.
+
 ```{code-cell} python
 with pyphi.config.override(memory_ceiling_bytes=2 * 1024**3):
     print(pyphi.config.memory_ceiling_bytes)

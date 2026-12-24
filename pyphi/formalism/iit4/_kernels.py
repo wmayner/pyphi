@@ -59,6 +59,7 @@ from numpy.typing import NDArray
 
 from pyphi.conf import config
 from pyphi.core.repertoire_algebra import _SMALLEST_NORMAL
+from pyphi.core.tpm import _dyadic
 from pyphi.core.tpm import _unit_ops
 from pyphi.direction import Direction
 from pyphi.measures.distribution import pointwise_mutual_information
@@ -194,6 +195,7 @@ class FactorTables:
         self.cause_counts: dict[int, tuple[NDArray[np.object_], int] | None] = {}
         self.cause_tails: dict[int, tuple[NDArray[np.float64], NDArray[np.int64]]] = {}
         self._effect_tables: dict[int, NDArray[np.float64]] = {}
+        self._cause_key_axes: dict[int, tuple[int, ...] | None] = {}
         self._cause_tables: dict[tuple[int, tuple[int, ...]], NDArray[np.float64]] = {}
         self._unconstrained_cause: dict[int, float] = {}
         self._averaged: dict[
@@ -335,7 +337,26 @@ class FactorTables:
             ``a`` is the probability of the unit's current state, with the
             inputs in ``a`` averaged and the others fixed at ``kept_state``.
         """
-        key = (unit, kept_state)
+        # A dense declaration can hide a sparse likelihood. If the two
+        # slices are bitwise identical, every earlier binary mean leaves
+        # them identical and every later mean sees the same inputs. Drop
+        # such axes only from the cache key, never from the mask or table.
+        # Below eight inputs even 128 distinct binary tables fit in 128 KiB.
+        key_state = kept_state
+        if len(kept_state) >= 8:
+            axes = self._cause_key_axes
+            if unit not in axes:
+                raw = self._cause[unit]
+                varying = None
+                if all(k == 2 for k in raw.shape):
+                    compact = _dyadic.compact(raw.view(np.uint64))
+                    if compact.shape != raw.shape:
+                        varying = tuple(i for i, k in enumerate(compact.shape) if k > 1)
+                axes[unit] = varying
+            active = axes[unit]
+            if active is not None:
+                key_state = tuple(kept_state[i] for i in active)
+        key = unit, key_state
         table = self._cause_tables.get(key)
         if table is None:
             table = subset_table(self._cause[unit], kept_state)

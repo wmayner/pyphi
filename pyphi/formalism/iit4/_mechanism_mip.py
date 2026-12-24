@@ -351,6 +351,9 @@ def joint_partition_table(n_mechanism: int, n_purview: int) -> JointPartitionTab
     part_of: list[list[int]] = []
     blocks: list[tuple[tuple[int, ...], ...]] = []
     blocks_of: list[int] = []
+    # Both sides use positional indices. Each subset recurs across many
+    # partitions, so build its mask once for this table.
+    masks: dict[tuple[int, ...], int] = {(): 0}
     for partition in all_joint_partitions(mechanism, purview):
         mechanism_parts = tuple(part.mechanism for part in partition)
         if not blocks or blocks[-1] != mechanism_parts:
@@ -360,8 +363,11 @@ def joint_partition_table(n_mechanism: int, n_purview: int) -> JointPartitionTab
         purview_row = [0] * n_mechanism
         part_row = [0] * n_purview
         for index, part in enumerate(partition):
-            mechanism_mask = sum(1 << a for a in part.mechanism)
-            purview_mask = sum(1 << j for j in part.purview)
+            for subset in (part.mechanism, part.purview):
+                if subset not in masks:
+                    masks[subset] = sum(1 << i for i in subset)
+            mechanism_mask = masks[part.mechanism]
+            purview_mask = masks[part.purview]
             for j in part.purview:
                 mechanism_row[j] = mechanism_mask
                 part_row[j] = index
@@ -506,7 +512,7 @@ def _select(
     return ties, signed_normalized
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _PendingSelection:
     """Factor-table MIP score with lazy partition and margin materialization."""
 
@@ -1489,7 +1495,7 @@ def _strategy_tuple(strategy: str | Sequence[str]) -> tuple[str, ...]:
     return (strategy,) if isinstance(strategy, str) else tuple(strategy)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _PendingState:
     """One specified state's factor-table score, exposing tie-resolution fields."""
 
@@ -1514,7 +1520,7 @@ class _PendingState:
         return self.pending.winner_partition
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _PendingPurview:
     """One candidate purview scored from factor tables before materialization."""
 
@@ -1665,7 +1671,7 @@ def _total_cut_phi_upper_bound(
     return phi_total, k_max
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _PreparedState:
     """One specified state with pre-extracted selectivity and forward probability."""
 
@@ -1674,7 +1680,38 @@ class _PreparedState:
     probability: float
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
+class _DeferredCauseStates:
+    """Keep a large tie family as arrays until the purview needs scoring."""
+
+    forward: np.ndarray
+    unconstrained: np.ndarray
+    maxima: ra._StateMaxima
+    selectivities: np.ndarray
+    probabilities: np.ndarray
+
+    def __len__(self) -> int:
+        return len(self.probabilities)
+
+    def materialize(
+        self, purview: tuple[int, ...], labels: Any
+    ) -> tuple[_PreparedState, ...]:
+        """Restore every member, including states that share the same bound."""
+        ties = ra._specification_from_maxima(
+            Direction.CAUSE, purview, self.forward, self.unconstrained, self.maxima
+        ).ties
+        if labels is not None:
+            for tie in ties:
+                tie.unit_labels = labels
+        return tuple(
+            _PreparedState(tie, float(s), float(p))
+            for tie, s, p in zip(
+                ties, self.selectivities, self.probabilities, strict=True
+            )
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class _PreparedPurview:
     """One candidate purview prepared for scoring and optional total-cut pruning."""
 
@@ -1683,7 +1720,7 @@ class _PreparedPurview:
     upper_bound: float
     max_k: float
     repertoire: Any = None
-    states: tuple[_PreparedState, ...] | None = None
+    states: tuple[_PreparedState, ...] | _DeferredCauseStates | None = None
 
 
 def _purview_repertoires(
@@ -1746,9 +1783,32 @@ def _purview_repertoires(
 _GID_BATCH_ROWS = 16
 _GID_ROW_STATES = 256
 type _GIDRow = tuple[tuple[int, ...], np.ndarray, np.ndarray, np.ndarray]
+_DEFER_CAUSE_TIES = 8
 type _PurviewSpecification = tuple[
-    np.ndarray, np.ndarray | None, tuple[StateSpecification, ...] | None
+    np.ndarray,
+    np.ndarray | None,
+    tuple[StateSpecification, ...] | _DeferredCauseStates | None,
 ]
+
+
+def _gid_states(
+    direction: Direction,
+    purview: tuple[int, ...],
+    rep: np.ndarray,
+    fwd: np.ndarray,
+    ue: np.ndarray,
+    values: np.ndarray,
+) -> tuple[StateSpecification, ...] | _DeferredCauseStates:
+    """Defer large cause families only when all intact products are normal."""
+    maxima = ra._state_maxima(values)
+    indices = maxima.indices
+    if direction == Direction.CAUSE and len(indices) >= _DEFER_CAUSE_TIES:
+        probabilities = fwd.ravel(order="F")[indices]
+        if probabilities.min() >= ra._SMALLEST_NORMAL:
+            return _DeferredCauseStates(
+                fwd, ue, maxima, rep.ravel(order="F")[indices], probabilities
+            )
+    return ra._specification_from_maxima(direction, purview, fwd, ue, maxima).ties
 
 
 def _gid_specifications(
@@ -1772,7 +1832,7 @@ def _gid_specifications(
         yield (
             rep,
             fwd,
-            ra._specification_from_values(direction, purview, fwd, ue, values).ties,
+            _gid_states(direction, purview, rep, fwd, ue, values),
         )
         offset = stop
 
@@ -1818,7 +1878,18 @@ def _purview_specifications(
         if pending:
             yield from _gid_specifications(direction, pending)
             pending.clear()
-        if composite is not None and ue is not None:
+        if (
+            composite is not None
+            and composite is generalized_intrinsic_difference
+            and direction == Direction.CAUSE
+            and ue is not None
+            and rep.shape == fwd.shape == ue.shape
+        ):
+            values = ra._composite_specification_values(
+                direction, rep, fwd, ue, composite
+            )
+            states = _gid_states(direction, purview, rep, fwd, ue, values)
+        elif composite is not None and ue is not None:
             states = ra.intrinsic_specification_from_repertoires(
                 direction, purview, rep, fwd, ue, specification_measure=composite
             ).ties
@@ -1930,14 +2001,6 @@ def _prepare_purviews(
             )
             continue
 
-        labels = system.unit_labels
-        if labels is not None:
-            for tied in spec_states:
-                if hasattr(tied, "unit_labels") and tied.unit_labels is None:
-                    tied.unit_labels = labels
-
-        rep_sq = np.asarray(rep).squeeze()
-        fwd_sq = None if fwd is None else np.asarray(fwd).squeeze()
         if compute_bounds:
             sources = mechanism if direction == Direction.EFFECT else purview
             n_targets = len(purview) if direction == Direction.EFFECT else len(mechanism)
@@ -1951,9 +2014,37 @@ def _prepare_purviews(
         else:
             k_max = 0.0
 
-        states: list[_PreparedState] = []
         ub = 0.0 if compute_bounds else math.inf
         max_k = 0.0
+        if isinstance(spec_states, _DeferredCauseStates):
+            if compute_bounds:
+                # The complete cause cut has the same probability at every
+                # state. Only exactly equal input pairs share a bound.
+                pairs = zip(
+                    spec_states.selectivities.tolist(),
+                    spec_states.probabilities.tolist(),
+                    strict=True,
+                )
+                for selectivity, probability in dict.fromkeys(pairs):
+                    phi_tot, state_k = _total_cut_phi_upper_bound(
+                        selectivity, probability, cause_p_total, k_max
+                    )
+                    ub = max(ub, phi_tot)
+                    max_k = max(max_k, state_k)
+            prepared.append(
+                _PreparedPurview(orig_idx, purview, ub, max_k, rep, spec_states)
+            )
+            continue
+
+        labels = system.unit_labels
+        if labels is not None:
+            for tied in spec_states:
+                if hasattr(tied, "unit_labels") and tied.unit_labels is None:
+                    tied.unit_labels = labels
+
+        rep_sq = np.asarray(rep).squeeze()
+        fwd_sq = None if fwd is None else np.asarray(fwd).squeeze()
+        states: list[_PreparedState] = []
         for spec_state in spec_states:
             state = tuple(spec_state.state)
             selectivity = float(rep_sq[state])
@@ -2005,7 +2096,10 @@ def _score_prepared_purview(
     from pyphi.formalism.queries import find_mip as general_find_mip
 
     purview = item.purview
-    if item.states == ():
+    states = item.states
+    if isinstance(states, _DeferredCauseStates):
+        states = states.materialize(purview, system.unit_labels)
+    if states == ():
         from pyphi import utils as _utils
         from pyphi.models import NullResultReason
         from pyphi.models import _null_ria
@@ -2020,7 +2114,7 @@ def _score_prepared_purview(
                 mechanism_state=_utils.state_of(mechanism, system.state),
             )
         )
-    if item.states is None:
+    if states is None:
         return mice_class(general_find_mip(system, direction, mechanism, purview))
     tables = _kernels.factor_tables(system)
     all_sizes = tables.alphabet_sizes
@@ -2031,7 +2125,7 @@ def _score_prepared_purview(
         else tuple(all_sizes[i] for i in sources)
     )
     pending_states: list[_PendingState] = []
-    for ps in item.states:
+    for ps in states:
         state = tuple(ps.specified_state.state)
         vals = MechanismFactors(
             factors=tables.intact_factors(direction, mechanism, purview, state),
@@ -2049,7 +2143,7 @@ def _score_prepared_purview(
                 item.repertoire,
                 values=vals,
                 phi_cutoff=phi_cutoff,
-                compare_states=len(item.states) > 1,
+                compare_states=len(states) > 1,
             )
         except _separable_mip.BelowCutoff:
             continue
@@ -2059,26 +2153,26 @@ def _score_prepared_purview(
         # Keep the same cutoff and selection as the first prepared state.
         # Every tied state still enters the state and purview comparisons.
         if (
-            len(item.states) > 1
-            and ps is item.states[0]
+            len(states) > 1
+            and ps is states[0]
             # Even a positive loss within tolerance needs its own search.
             and pending.signed_phi_0 == 0.0
             and all(
                 other.selectivity == ps.selectivity
                 and other.probability == ps.probability
-                for other in item.states[1:]
+                for other in states[1:]
             )
             and _same_cause_factors(
                 system,
                 direction,
                 mechanism,
                 purview,
-                tuple(other.specified_state for other in item.states),
+                tuple(other.specified_state for other in states),
             )
         ):
             pending_states.extend(
                 _PendingState(other.specified_state, pending, purview)
-                for other in item.states[1:]
+                for other in states[1:]
             )
             break
     if not pending_states:
