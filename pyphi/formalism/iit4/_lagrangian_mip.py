@@ -473,6 +473,16 @@ def _evaluate_r1_exact(
 # ---- Exact backtracking & target-assignment enumeration ----
 
 
+def _legal_assignment(slots: Sequence[int], cause: bool) -> bool:
+    """Check the actual assignment even when some offered blocks go unused.
+
+    In the cause direction, assigning all targets to the same nonempty
+    block leaves the entire mechanism in one part. The all-empty assignment
+    is the complete cut. Effect blocks already exclude the full source set.
+    """
+    return not cause or slots[0] == 0 or any(slot != slots[0] for slot in slots)
+
+
 def _enumerate_assignments_for_packing(
     delta: _Costs,
     blocks: tuple[int, ...],
@@ -510,7 +520,7 @@ def _enumerate_assignments_for_packing(
         if i == t:
             if require_all_used and used != full_blocks_mask:
                 return
-            if cause and len(blocks) == 1 and all(s == 1 for s in slots):
+            if not _legal_assignment(slots, cause):
                 return
             out.append(tuple(int(cand_masks[s]) for s in slots))
             if len(out) > max_rows:
@@ -1420,6 +1430,11 @@ def _seed_runner_up_trials(
     full = n_sub - 1
     winner_blocks = tuple(sorted(set(winner) - {0}))
     reduced = terms - lam_star * weights
+    # A single effect target cannot keep every source. In particular, if
+    # every other target is detached, the full mask looks compatible but
+    # would put the entire mechanism in one nonempty part (Eq. 38).
+    if not cause:
+        reduced[:, -1] = np.inf
     cands: set[_Row] = set()
     cands.update(_mask_mip._neighbors(winner, reduced, cause))  # pyright: ignore[reportPrivateUsage]
     cands.update(_mask_mip._block_changes(winner, full, cause))  # pyright: ignore[reportPrivateUsage]
@@ -1463,13 +1478,10 @@ def _best_other_assignment_on_blocks(
     sub = delta[:, cand_masks]
     best_slots = sub.argmin(axis=1).tolist()
 
-    def is_legal(slots: Sequence[int]) -> bool:
-        return not cause or slots[0] == 0 or any(sl != slots[0] for sl in slots)
-
     def to_row(slots: Sequence[int]) -> _Row:
         return tuple(cand_masks[sl] for sl in slots)
 
-    if is_legal(best_slots):
+    if _legal_assignment(best_slots, cause):
         best_row = to_row(best_slots)
         if best_row != winner:
             return best_row
@@ -1484,7 +1496,7 @@ def _best_other_assignment_on_blocks(
                     continue
                 cand = list(best_slots)
                 cand[i] = sl
-                if is_legal(cand):
+                if _legal_assignment(cand, cause):
                     inc = float(sub[i, sl]) - base_v
                     if inc < best_inc:
                         best_inc = inc
@@ -1753,7 +1765,7 @@ def _find_runner_up_rows(
     winner_blocks = tuple(sorted(set(winner) - {0}))
     seed_rows = _seed_runner_up_trials(terms, weights, direction, winner, lam_star)
     if not seed_rows:
-        return set()
+        return None
     seed_arr = np.array(seed_rows, dtype=np.intp)
     phi_s = values.signed_phi(seed_arr)
     if phi_s is None:
@@ -2129,10 +2141,10 @@ def _make_beyond(
             )
         except _separable_mip.TooManyPartitions:
             return None
-        if rival_rows is None:
-            return None
+        # Every supported pair has at least two legal cuts. No rival
+        # means the margin could not be certified. Defer to the caller.
         if not rival_rows:
-            return ()
+            return None
         _, rival_parts, _ = _mask_mip._locate(rival_rows, direction, s, False)  # pyright: ignore[reportPrivateUsage]
         return rival_parts
 

@@ -561,3 +561,54 @@ def test_hard_large_families_solve_without_fallback(kind: str) -> None:
         if kind != "mixed_kary_11":
             assert ria_e.phi > 0.0
             assert ria_c.phi > 0.0
+
+
+def test_effect_rival_cannot_keep_the_entire_mechanism(monkeypatch) -> None:
+    """An illegal trial retaining all sources would erase the margin."""
+    n = 11
+    states = np.arange(1 << n)
+    full = (1 << n) - 1
+    on = np.full((1 << n, n), 0.75)
+    on[:, 2] = 0.25 + 0.5 * ((states >> 1) == (full >> 1)) + 0.125 * (states == full)
+    sub = Substrate(on)
+    state = (1,) * n
+
+    def decline(*args, **kwargs):
+        raise _separable_mip.TooManyPartitions
+
+    monkeypatch.setattr(mip, "_score_masks", decline)
+    with IIT_4_CONFIG, config.override(parallel=False), warnings.catch_warnings():
+        warnings.simplefilter("error", MechanismFallbackWarning)
+        estimate_analysis(sub, state, compute="ces")
+        result = System(sub, state).find_mip(
+            Direction.EFFECT, tuple(range(n)), tuple(range(4))
+        )
+
+    # Only target 2 depends on the inputs. Keeping all but source 0 gives
+    # likelihood 13/16 instead of 14/16. Each nearest rival connects that
+    # spare source to one other target, lowering the capacity by one.
+    raw = 0.875 * 0.75**3 * math.log2(14 / 13)
+    norm = raw / (3 * n + 1)
+    assert result.normalized_phi == pytest.approx(norm, rel=0, abs=1e-15)
+    assert result.partition_margin == pytest.approx(
+        raw / (3 * n) - norm, rel=0, abs=1e-15
+    )
+
+
+def test_cause_rivals_must_split_the_mechanism_even_with_unused_blocks() -> None:
+    """Check assignments to one or both of two complementary input blocks."""
+    blocks = (0b1011, 0b0100)
+    table = mip.joint_partition_table(4, 4)
+    expected = {
+        tuple(row) for row in table.purview_of.tolist() if set(row) <= {0, *blocks}
+    }
+    rows = lag._enumerate_assignments_for_packing(
+        np.zeros((4, 16)),
+        blocks,
+        0.0,
+        cause=True,
+        require_all_used=False,
+        max_rows=len(table),
+    )
+    assert (0, 0, 0, 0) in expected
+    assert set(rows) == expected
