@@ -2625,6 +2625,52 @@ def test_impossible_intact_event_can_have_a_positive_cut_rounded_to_zero():
             system.mie(pair, purviews=[pair])
 
 
+@pytest.mark.parametrize("first", ["NORMALIZED_PHI", "PHI"])
+def test_crowded_system_matches_scalar_replay(first, monkeypatch):
+    """Compare exact selection, margin and runner-up after regrouping rows."""
+    sub, state = noisy_copy_ring(5, 1e-13)
+    spy = Spy(monkeypatch, _system_mip.scores.GroupedReplay, "peer")
+    with (
+        IIT_4_CONFIG,
+        config.override(
+            shortcircuit_sia=False, sia_tie_resolution=[first, "PARTITION_LEX"]
+        ),
+    ):
+        grouped = System(sub, state).sia()
+        assert spy.calls > 0
+        monkeypatch.setattr(
+            _system_mip._Evaluator,
+            "crowded_losses",
+            lambda _self, _severed, _rows, fallback: fallback,
+        )
+        scalar = System(sub, state).sia()
+        assert sia_summary(grouped) == sia_summary(scalar)
+
+
+@pytest.mark.parametrize("inputs", [7, 8])
+def test_cause_table_key_with_ternary_input_and_background(inputs):
+    """Letters zero and one agree, but the third letter changes the output."""
+    shapes = (3,) + (2,) * inputs
+    law = np.full((*shapes, 2), 0.5)
+    law[2, ..., 0] = 0.25
+    law[2, ..., 1] = 0.75
+    sub = Substrate.from_factors(
+        [np.full(3, 1 / 3), law, *[np.full(2, 0.5) for _ in range(inputs - 1)]],
+        parents=[(), tuple(range(inputs + 1)), *[() for _ in range(inputs - 1)]],
+    )
+    with (
+        IIT_4_CONFIG,
+        config.override(background_conditioning="CONDITION_CURRENT_STATE"),
+    ):
+        system = System(sub, (0,) * (inputs + 1), subset=tuple(range(inputs)))
+        tables = _kernels.factor_tables(system)
+        assert len(tables.cause_inputs[1]) == inputs
+        a = tables.cause_table(1, (0,) * inputs)
+        b = tables.cause_table(1, (2,) + (0,) * (inputs - 1))
+        assert (a[0], b[0]) == (0.5, 0.25)
+        assert a[-1] == b[-1]
+
+
 def test_cause_tables_share_only_bitwise_invariant_inputs():
     """Declared edges remain in the masks even when a column ignores them."""
     bits = (np.arange(256)[:, None] >> np.arange(8)) & 1
@@ -2676,6 +2722,61 @@ def test_deferred_cause_ties_preserve_unequal_likelihoods(monkeypatch, bounds):
             assert s.specified_state.state == t.specified_state.state
             assert s.specified_state.unit_labels is system.unit_labels
             assert s.specified_state.runner_up_state == t.specified_state.runner_up_state
+
+
+@pytest.mark.parametrize("shape", [(2,) * 12, (3, 3)])
+@pytest.mark.parametrize("count, tiny", [(7, None), (8, None), (8, 0.0), (8, 5e-324)])
+def test_deferred_state_storage_and_tiny_product_boundary(shape, count, tiny):
+    """Delay only normal ties and retain no view into the score batch."""
+    purview = tuple(range(len(shape)))
+    batch = np.zeros((4, *shape), order="F")
+    values = batch[2]
+    values[np.unravel_index(np.arange(count), shape, order="F")] = 1.0
+    fwd = np.full(shape, 0.5)
+    if tiny is not None:
+        fwd.flat[0] = tiny
+    with IIT_4_CONFIG:
+        states = _mechanism_mip._gid_states(
+            Direction.CAUSE, purview, fwd / fwd.sum(), fwd, np.full(shape, 0.5), values
+        )
+        assert len(states) == count
+        if count < 8 or tiny is not None:
+            assert isinstance(states, tuple)
+        else:
+            assert isinstance(states, _mechanism_mip._DeferredCauseStates)
+            assert states.maxima.scores.shape == (count,)
+            assert not np.shares_memory(states.maxima.scores, batch)
+            restored = states.materialize(purview, None)
+            assert restored[0].specified_state.runner_up_state == (1,) + (0,) * (
+                len(shape) - 1
+            )
+
+
+def test_deferred_cause_public_mic_matches_eager(monkeypatch):
+    parity = np.bitwise_count(np.arange(16)) % 2
+    tpm = np.broadcast_to(np.where(parity, 0.75, 0.25)[:, None], (16, 4))
+    sub = Substrate(tpm, unit_labels=list("ABCD"))
+
+    def mic():
+        return System(sub, (0,) * 4).mic((0,), purviews=[(0, 1, 2, 3)])
+
+    with IIT_4_CONFIG, config.override(shortcircuit_sia=False):
+        spy = Spy(monkeypatch, _mechanism_mip._DeferredCauseStates, "materialize")
+        deferred = mic()
+        assert spy.calls == 1
+        monkeypatch.setattr(_mechanism_mip, "_DEFER_CAUSE_TIES", 9)
+        eager = mic()
+        assert spy.calls == 1
+        assert deferred.phi == eager.phi > 0
+        assert deferred.partition == eager.partition
+        assert deferred.partition_margin == eager.partition_margin
+        assert deferred.purview_margin == eager.purview_margin
+        assert deferred.state_margin == eager.state_margin
+        assert len(deferred.state_ties) == 8
+        for a, b in zip(deferred.state_ties, eager.state_ties, strict=True):
+            assert a.specified_state.state == b.specified_state.state
+            assert a.specified_state.unit_labels is sub.unit_labels
+            assert a.partition_ties == b.partition_ties
 
 
 def test_tied_states_share_one_family():

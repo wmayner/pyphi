@@ -223,6 +223,39 @@ def test_shared_means_keep_each_input_assignment_and_output_letter(monkeypatch, 
         assert 0 < len(tables.exact_means) <= limit
 
 
+def test_shared_cause_means_across_mechanisms_and_exact_background():
+    with IIT_4_CONFIG, config.override(background_conditioning="CAUSAL_MARGINALIZATION"):
+        system = System(Substrate(_weak_cycle()), (1, 1, 1), subset=(0, 1))
+        tables = _kernels.factor_tables(system)
+        for mechanism in ((0, 1), (0,)):
+            for state in ((0, 1), (1, 0)):
+                law = scores.DirectionLaw(
+                    system, Direction.CAUSE, mechanism, (0, 1), state, None
+                )
+                counts, scale = tables.cause_counts[0]
+                assert law.mean(0, (0,)) == Fraction(
+                    int(counts[state[0]].sum()), 2 * scale
+                )
+                assert law.mean(0, (0, 1)) == Fraction(int(counts[state]), scale)
+
+
+def test_shared_cause_means_keep_unrounded_products():
+    with IIT_4_CONFIG:
+        system = System(Substrate(_weak_cycle()), (1, 1, 1))
+        tables = _kernels.factor_tables(system)
+        # Two slices round to zero as floats but their exact means differ.
+        tables.cause_tails[0] = (
+            np.full((2, 2, 2), 0.5),
+            np.arange(-1100, -1092).reshape((2, 2, 2)),
+        )
+        for mechanism in ((0,), (0, 2)):
+            for letter in (0, 1):
+                law = scores.DirectionLaw(
+                    system, Direction.CAUSE, mechanism, (0,), (letter,), None
+                )
+                assert law.mean(0, (0,)) == Fraction(15, 1 << (1103 - 4 * letter))
+
+
 def test_grouped_losses_preserve_order_across_batches_and_partial_windows():
     """Compare subsets, out-of-window rivals and the 4,096-row boundary."""
     with IIT_4_CONFIG:

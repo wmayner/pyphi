@@ -2747,36 +2747,17 @@ class _StateMaxima(NamedTuple):
     """One purview's scores and the indices tied at their maximum."""
 
     shape: tuple[int, ...]
-    scores: np.ndarray
     indices: np.ndarray
+    scores: np.ndarray
+    runner_index: int | None
+    runner_information: float | None
 
 
 def _state_maxima(dist: np.ndarray) -> _StateMaxima:
     """Find ties once in little-endian order, before building state objects."""
     dist = np.asarray(dist, dtype=float).squeeze()
     flat = dist.ravel(order="F")
-    indices = np.flatnonzero(numerics.eq_mask(flat, float(flat.max())))
-    return _StateMaxima(dist.shape, flat, indices)
-
-
-def _specification_from_maxima(
-    direction: Direction,
-    purview: tuple[int, ...],
-    forward_repertoire: Any,
-    unconstrained_repertoire: Any,
-    maxima: _StateMaxima,
-) -> StateSpecification:
-    """Build the family from the original scores, including the raw runner-up."""
-    shape, flat, tied_indices = maxima
-
-    def flat_state(index: int) -> tuple[int, ...]:
-        coords: list[int] = []
-        for size in shape:
-            index, coord = divmod(index, size)
-            coords.append(coord)
-        return tuple(coords)
-
-    tied_states = [(flat_state(int(i)), float(flat[i])) for i in tied_indices]
+    tied_indices = np.flatnonzero(numerics.eq_mask(flat, float(flat.max())))
     winner_index = int(tied_indices[0])
     if flat.size > 1:
         # The highest raw value among non-winner states; ties go to the first
@@ -2789,18 +2770,44 @@ def _specification_from_maxima(
             left_idx = int(flat[:winner_index].argmax())
             right_idx = winner_index + 1 + int(flat[winner_index + 1 :].argmax())
             runner_index = left_idx if flat[left_idx] >= flat[right_idx] else right_idx
-        runner_up_state = flat_state(runner_index)
-        runner_up_information = float(flat[runner_index])
+        runner_information = float(flat[runner_index])
     else:
-        runner_up_state = runner_up_information = None
+        runner_index = runner_information = None
+    # Advanced indexing copies just the tied scores. A deferred family
+    # must not pin the entire purview distribution or its GID batch.
+    return _StateMaxima(
+        dist.shape, tied_indices, flat[tied_indices], runner_index, runner_information
+    )
+
+
+def _specification_from_maxima(
+    direction: Direction,
+    purview: tuple[int, ...],
+    forward_repertoire: Any,
+    unconstrained_repertoire: Any,
+    maxima: _StateMaxima,
+) -> StateSpecification:
+    """Build the family from the original scores, including the raw runner-up."""
+
+    def flat_state(index: int) -> tuple[int, ...]:
+        coords: list[int] = []
+        for size in maxima.shape:
+            index, coord = divmod(index, size)
+            coords.append(coord)
+        return tuple(coords)
+
+    tied_states = [
+        (flat_state(int(i)), float(value))
+        for i, value in zip(maxima.indices, maxima.scores, strict=True)
+    ]
     return _build_state_specification(
         direction,
         purview,
         tied_states,
         forward_repertoire,
         unconstrained_repertoire,
-        runner_up_state,
-        runner_up_information,
+        None if maxima.runner_index is None else flat_state(maxima.runner_index),
+        maxima.runner_information,
     )
 
 
