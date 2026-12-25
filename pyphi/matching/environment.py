@@ -21,7 +21,7 @@ from collections.abc import Iterable
 
 import numpy as np
 
-from pyphi._workflow import as_integer
+from pyphi._units import as_integer
 
 Distribution = dict[tuple[int, ...], float]
 

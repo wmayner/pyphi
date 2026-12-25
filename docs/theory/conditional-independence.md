@@ -69,6 +69,34 @@ except pyphi.exceptions.ConditionallyDependentError as error:
     print(error)
 ```
 
+## Rare events
+
+For each input row, PyPhi sums both output letters independently. For a
+binary unit with a very small OFF probability, subtracting the ON entry
+from one can erase all evidence of the OFF event. Supply both letters in
+a square TPM or as explicit factors when this matters. For example,
+
+```{code-cell} python
+import numpy as np
+import pyphi
+
+t = 2.0**-60
+joint = np.array([[3*t, 1-3*t], [t, 1-t]])
+system = pyphi.System(pyphi.Substrate(joint), (0,))
+posterior = system.cause_repertoire((0,), (0,)).ravel()
+np.testing.assert_allclose(posterior, [0.75, 0.25])
+```
+
+With a uniform prior, the two OFF likelihoods are in the ratio three to
+one. The posterior remains informative even at this scale. Validation
+requires identical support and relative agreement with the product of
+marginals. Time iteration checks the resulting law again and rejects an
+ON-only export that would lose the OFF probabilities. The same check
+applies to `np.asarray(system.substrate.tpm)` and
+`convert.state_by_state2state_by_unit`. Use
+`system.substrate.tpm.to_joint()` to retain both letters. For dependent
+dynamics keep the iterated state-by-state matrix.
+
 ## Recovering an independent representation
 
 Every state-by-unit matrix corresponds to a unique conditionally independent

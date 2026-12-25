@@ -1,4 +1,5 @@
 import socket
+from concurrent.futures import wait
 from contextlib import contextmanager
 
 import numpy as np
@@ -95,11 +96,14 @@ def _forced_dispatch(
         "parallel_distinction_evaluation": "compute_concept",
     }[level]
     tasks = 0
+    process_futures = []
     submit = pool.submit
 
     def counted_submit(executor, *args, **kwargs):
         nonlocal tasks
         result = submit(executor, *args, **kwargs)
+        if backend == "local":
+            process_futures.append(result)
         if any(getattr(arg, "__name__", None) == operation for arg in args):
             tasks += 1
         return result
@@ -123,7 +127,12 @@ def _forced_dispatch(
         ),
     ):
         patch.setattr(pool, "submit", counted_submit)
-        yield
+        try:
+            yield
+        finally:
+            # A short circuit can leave prefetched chunks running. Drain them
+            # before the next test resizes loky's shared two-worker pool.
+            wait(process_futures)
     assert tasks > 0, f"{backend} submitted no {operation} work"
 
 

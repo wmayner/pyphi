@@ -240,3 +240,85 @@ def test_relabel_sia_accepts_superset_mapping_on_subsystem():
     renamed = relabel_sia(sub_sia, {0: 1, 1: 0, 2: 2})
     assert renamed.unit_indices == (0, 1)
     assert float(renamed.phi) == pytest.approx(float(sub_sia.phi))
+
+
+def _triad_analysis():
+    tpm = np.array(
+        [
+            [0, 0, 0],
+            [0, 0, 1],
+            [0, 0, 1],
+            [0, 0, 1],
+            [1, 1, 0],
+            [1, 1, 1],
+            [1, 1, 1],
+            [1, 1, 1],
+        ],
+        dtype=float,
+    )
+    tpm = 0.95 * tpm + 0.05 * (1.0 - tpm)
+    sub = pyphi.Substrate(tpm, unit_labels=("A", "B", "M"))
+    with IIT_4_CONFIG:
+        return pyphi.analyze(sub, (1, 1, 1), compute="full", progress=False)
+
+
+def _distinction_signature(distinctions):
+    items = (
+        distinctions.distinctions
+        if hasattr(distinctions, "distinctions")
+        else distinctions
+    )
+    return sorted(
+        (
+            tuple(d.mechanism),
+            tuple(d.cause.purview),
+            tuple(d.effect.purview),
+            float(d.phi),
+        )
+        for d in items
+    )
+
+
+def test_relabel_accepts_tuple_permutation_for_sia_and_ces():
+    from pyphi import relabel
+
+    ps = _triad_analysis()
+    perm = (2, 0, 1)
+    mapping = {0: 2, 1: 0, 2: 1}
+    assert relabel.relabel_sia(ps.sia, perm) == relabel.relabel_sia(ps.sia, mapping)
+    by_tuple = relabel.relabel_ces(ps.ces, perm)
+    by_dict = relabel.relabel_ces(ps.ces, mapping)
+    assert _distinction_signature(by_tuple) == _distinction_signature(by_dict)
+    assert float(by_tuple.big_phi) == float(by_dict.big_phi)
+    assert relabel.relabel_ces(ps.ces, list(perm)).sia == by_dict.sia
+
+
+def test_relabel_ces_accepts_resolved_distinctions():
+    from pyphi import relabel
+    from pyphi.models.distinctions import ResolvedDistinctions
+
+    ps = _triad_analysis()
+    distinctions = ps.distinctions
+    assert isinstance(distinctions, ResolvedDistinctions)
+    relabeled = relabel.relabel_ces(distinctions, (2, 0, 1))
+    assert isinstance(relabeled, ResolvedDistinctions)
+    expected = relabel.relabel_ces(ps.ces, {0: 2, 1: 0, 2: 1})
+    assert _distinction_signature(relabeled) == _distinction_signature(expected)
+    assert relabeled.resolution_method == distinctions.resolution_method
+
+
+def test_relabel_distinctions_preserves_composition_evidence():
+    from pyphi.relabel import relabel_ces
+
+    off = np.array([[12, 12], [2, 2], [1, 6], [11, 6]]) / 16
+    with IIT_4_CONFIG:
+        ces = pyphi.Substrate(1 - off).ces((0, 0))
+    original = ces.distinctions
+    assert original.composition.status == "indeterminate"
+    same = relabel_ces(original, (0, 1))
+    assert same.system_fingerprint == original.system_fingerprint is not None
+    moved = relabel_ces(original, (1, 0))
+    assert moved.system_fingerprint is None
+    assert moved.composition == relabel_ces(ces, (1, 0)).distinctions.composition
+    assert moved.composition.options[0].mechanism == (0,)
+    assert relabel_ces(moved, (1, 0)).composition == original.composition

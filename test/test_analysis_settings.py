@@ -440,21 +440,25 @@ def test_relabel_keeps_the_source_settings_and_remaps_both_states(system):
 def test_legacy_distinctions_do_not_acquire_live_settings(system):
     original = system.ces()
     data = json.loads(serialize.dumps(original.distinctions))
-    for name in ("resolution_state", "config"):
+    for name in ("resolution_state", "config", "system_fingerprint"):
         data["payload"].pop(name)
     with IIT_3_CONFIG:
         legacy = serialize.loads(json.dumps(data).encode())
         assert legacy.config is legacy.resolution_state is None
         with pytest.raises(ValueError, match="IIT_3_0"):
             system.ces(distinctions=legacy)
-    assert system.ces(distinctions=legacy) == original
+    with pytest.raises(ValueError, match="unverified"):
+        system.ces(distinctions=legacy)
+    assert system.ces(distinctions=legacy, allow_unverified=True) == original
 
 
 def test_manual_distinctions_have_no_snapshot_and_bad_types_fail_early(system):
     raw = system.distinctions()
     manual = UnresolvedDistinctions(tuple(raw))
     assert manual.config is None
-    assert system.ces(distinctions=manual) == system.ces()
+    with pytest.raises(ValueError, match="unverified"):
+        system.ces(distinctions=manual)
+    assert system.ces(distinctions=manual, allow_unverified=True) == system.ces()
     with pytest.raises(TypeError, match="distinctions"):
         system.ces(distinctions=iter(raw))
     with pytest.raises(TypeError, match="sia"):
@@ -470,8 +474,8 @@ def test_ties_and_complex_use_recorded_precision(system):
         assert sia.tied_selections == ()
         assert not complex_.effectively_tied
         assert bool(complex_) == bool(sia) is True
-        # Files with no snapshot still follow the live tolerance.
-        assert not replace(sia, config=None)
+        # Irreducibility is independent of the recorded and live precisions.
+        assert replace(sia, config=None)
 
 
 @skip_if_no_emd_backend

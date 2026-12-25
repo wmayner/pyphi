@@ -1036,15 +1036,9 @@ class AcSystemIrreducibilityAnalysis(
         }
 
     def _system_label(self) -> str | None:
-        unit_indices = self.unit_indices
-        unit_labels = self.unit_labels
-        if unit_labels is not None and unit_indices is not None:
-            return ",".join(
-                str(label) for label in unit_labels.coerce_to_labels(unit_indices)
-            )
-        if unit_indices is not None:
-            return ",".join(str(i) for i in unit_indices)
-        return None
+        from pyphi.display.description import system_label
+
+        return system_label(self)
 
     def _describe(self, verbosity: int) -> Description:
         cls = type(self).__name__

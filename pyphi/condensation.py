@@ -26,6 +26,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
+from pyphi.combinatorics import Score
+from pyphi.combinatorics import comparable_scores
+
 
 def _sia_unit_indices(sia: Any) -> tuple[int, ...] | None:
     """Return the candidate-system unit indices of a SIA, across formalisms.
@@ -39,8 +42,35 @@ def _sia_unit_indices(sia: Any) -> tuple[int, ...] | None:
     return getattr(sia, "unit_indices", None)
 
 
-def _structure_phi(system: Any) -> float:
-    return float(system.ces().big_phi)
+def composition_score(ces: Any) -> Score:
+    """Return the certified Composition objective, retaining overflow scale."""
+    import math
+
+    from pyphi.combinatorics import ScaledSum
+
+    distinctions = getattr(ces, "distinctions", None)
+    if (
+        distinctions is not None
+        and getattr(distinctions, "resolution_method", None) == "greedy"
+    ):
+        distinctions.check_composition(selection=True)
+    value = float(ces.big_phi)
+    if math.isfinite(value):
+        return value
+    scaled = getattr(getattr(ces, "relations", None), "sum_phi_scaled", None)
+    if scaled is None:
+        raise ValueError(
+            "Cannot select on a nonfinite Φ without a scaled relation total"
+        )
+    total = ScaledSum()
+    m, e = scaled()
+    total.add([m], shifts=[e])
+    total.add([float(ces.sum_phi_distinctions)])
+    return total.result()
+
+
+def _structure_phi(system: Any) -> Score:
+    return composition_score(system.ces())
 
 
 @dataclass(frozen=True)
@@ -79,7 +109,7 @@ class Candidate:
     sia_provider: Callable[[], Any]
     system_provider: Callable[[], Any]
     macro_units: tuple[Any, ...] | None = None
-    compute_big_phi: Callable[[Any], float] = _structure_phi
+    compute_big_phi: Callable[[Any], Score] = _structure_phi
 
 
 @dataclass(frozen=True)
@@ -161,7 +191,7 @@ def _fingerprint_key(system: Any):
     return key if key is not None else object()
 
 
-def _composition_scores(candidates: list[Candidate]) -> dict[int, float]:
+def _composition_scores(candidates: list[Candidate]) -> dict[int, Score]:
     """Compute Φ once per distinct system for all rounds of a tied group.
 
     Return only scores keyed by candidate identity so the systems can be
@@ -210,7 +240,7 @@ def _resolve_phi_tied_group(
     accepted: list[Candidate] = []
     failed: list[tuple[Candidate, ...]] = []
     remaining = list(survivors)
-    scores: dict[int, float] | None = None
+    scores: dict[int, Score] | None = None
     while remaining:
         unconflicted, remaining = _partition_conflicted(remaining)
         accepted.extend(unconflicted)
@@ -221,9 +251,14 @@ def _resolve_phi_tied_group(
         if scores is None:
             scores = _composition_scores(remaining)
         if scores:
-            best = max(scores[id(c)] for c in remaining)
+            values = comparable_scores(scores[id(c)] for c in remaining)
+            best = max(values)
             # numerics: tolerant — Φ-tier membership is a selection.
-            tier = [c for c in remaining if _numerics.eq(scores[id(c)], best)]
+            tier = [
+                c
+                for c, value in zip(remaining, values, strict=True)
+                if _numerics.eq(value, best)
+            ]
         else:
             tier = remaining
 
@@ -285,9 +320,7 @@ def exclusion_cascade(candidates: Sequence[Candidate]) -> CondensationOutcome:
 
     precision = _config.numerics.precision
     remaining = [
-        (i, c)
-        for i, c in enumerate(candidates)
-        if _numerics.is_positive(c.phi, precision=precision)
+        (i, c) for i, c in enumerate(candidates) if _numerics.strictly_positive(c.phi)
     ]
     accepted: list[Candidate] = []
     covered: set[int] = set()
@@ -399,7 +432,7 @@ def gated_exclusion_cascade(
                         f"φₛ = {candidate.phi} exceeds the "
                         f"certified ceiling {p.ceiling}"
                     )
-                if _numerics.is_positive(candidate.phi, precision=precision):
+                if _numerics.strictly_positive(candidate.phi):
                     evaluated.append((order[id(p)], candidate))
         if not evaluated:
             # Every candidate was forced and found reducible.
@@ -520,9 +553,12 @@ def exclusion_records(
     excluded_cands: list[Candidate] = []
     by_unit: dict[int, list[int]] = {}
     for cand in candidates:
-        if id(cand) in accepted_ids or not _numerics.is_positive(
-            cand.phi, precision=precision
-        ):
+        positive = (
+            _numerics.is_positive(cand.phi, precision=precision)
+            if _config_iit_version() == "IIT_3_0"
+            else _numerics.strictly_positive(cand.phi)
+        )
+        if id(cand) in accepted_ids or not positive:
             continue
         idx = len(excluded_cands)
         excluded_cands.append(cand)

@@ -319,6 +319,35 @@ class TestScopedAnalyzeAPI:
         assert relabeled.scope.mechanisms.within == (2, 3, 4)
         assert relabeled.distinctions.scope == relabeled.scope
 
+    def test_scope_evidence_matches_across_table_summary_and_plot(self):
+        from pyphi.mcp._summaries import result_summary
+
+        sub, state = noisy_copy_ring(3, eps=0.02)
+        scope = CESScope.up_to_order(1)
+        with pyphi.config.override(**pyphi.conf.presets.iit4_2026, progress_bars=False):
+            result = pyphi.analyze(sub, state, scope=scope)
+
+        with pyphi.config.override(precision=5):
+            row = result.to_pandas().iloc[0]
+            summary = result_summary(result)
+        for field in (
+            "scope",
+            "system_fingerprint",
+            "precision",
+            "mip_search",
+            "reading_status",
+            "composition_certified",
+            "big_phi_is_lower_bound",
+        ):
+            assert summary[field] == row[field]
+        assert row["scope"] == scope.summary()
+        assert row["big_phi_is_lower_bound"]
+        assert summary["big_phi"] == result.structure_phi
+        assert summary["system_phi"] == result.system_phi
+        pytest.importorskip("plotly")
+        labels = " ".join(a.text for a in result.ces.plot().layout.annotations)
+        assert scope.summary() in labels and "Φ lower bound" in labels
+
     @pytest.mark.parametrize("preset", ["iit3", "iit4_2023", "iit4_2026"])
     def test_scope_survives_reusing_distinctions(self, preset):
         sub = pyphi.examples.basic_substrate()
@@ -355,8 +384,13 @@ class TestScopedAnalyzeAPI:
             target = pyphi.System(noisy, state)
             original = source.ces(scope=scope)
             assert original.big_phi_is_lower_bound
-            reused = target.ces(distinctions=original.distinctions)
-            assert reused.big_phi > target.ces().big_phi
+            assert original.big_phi > target.ces().big_phi
+            for allow in (False, True):
+                with pytest.raises(ValueError, match="different dynamics"):
+                    target.ces(
+                        distinctions=original.distinctions, allow_unverified=allow
+                    )
+            reused = source.ces(distinctions=original.distinctions)
             assert (
                 reused.distinctions.resolution_method
                 == original.distinctions.resolution_method
@@ -640,6 +674,7 @@ def test_exact_resolution_alone_does_not_certify_a_scoped_lower_bound():
             pyphi.serialize.dumps(part.ces, format=fmt), format=fmt
         )
         assert copy.distinctions.resolution_method == "exact"
+        assert copy.distinctions.composition == part.distinctions.composition
         assert not copy.big_phi_is_lower_bound
 
 
@@ -655,9 +690,26 @@ def test_greedy_structure_can_fall_below_a_subset_without_duplicate_mechanisms(
     with pyphi.config.override(
         **pyphi.conf.presets.iit4_2026, progress_bars=False, parallel=False
     ):
-        with pytest.warns(PyPhiWarning, match="resolving greedily"):
+        from pyphi.condensation import composition_score
+        from pyphi.exceptions import UnresolvedCompositionError
+
+        with (
+            pytest.warns(PyPhiWarning, match="resolving greedily"),
+            pytest.raises(UnresolvedCompositionError) as err,
+        ):
+            pyphi.analyze(sub, (0,) * 4)
+        assert err.value.distinctions.composition.status == "uncertified"
+        with (
+            pyphi.config.override(allow_greedy_composition=True),
+            pytest.warns(PyPhiWarning, match="resolving greedily"),
+        ):
             full = pyphi.analyze(sub, (0,) * 4)
-        with pytest.warns(PyPhiWarning, match="resolving greedily"):
+            with pytest.raises(UnresolvedCompositionError):
+                composition_score(full.ces)
+        with (
+            pyphi.config.override(allow_greedy_composition=True),
+            pytest.warns(PyPhiWarning, match="resolving greedily"),
+        ):
             part = pyphi.analyze(sub, (0,) * 4, scope=scope)
 
     assert part.sia.system_state == full.sia.system_state
@@ -666,9 +718,16 @@ def test_greedy_structure_can_fall_below_a_subset_without_duplicate_mechanisms(
     assert not part.ces.big_phi_is_lower_bound
     assert "Greedy" in str(full)
     assert "scoped LB" not in str(part)
+    evidence = full.distinctions.composition
+    assert evidence.search_nodes == evidence.search_work == 0
+    assert evidence.gap_upper_bound >= part.big_phi - full.big_phi > 0
+    row = full.to_pandas().iloc[0]
+    assert row.composition_gap_upper_bound == evidence.gap_upper_bound
+    assert row.composition_search_nodes == row.composition_search_work == 0
     for fmt in ("json", "msgpack"):
         copy = pyphi.serialize.loads(
             pyphi.serialize.dumps(part.ces, format=fmt), format=fmt
         )
         assert copy.distinctions.resolution_method == "greedy"
+        assert copy.distinctions.composition == part.distinctions.composition
         assert not copy.big_phi_is_lower_bound

@@ -1,7 +1,33 @@
 # substrate_generator/ising.py
 """Utilities for implementing the Ising model."""
 
+import math
+
+import numpy as np
+from numpy.typing import NDArray
+from scipy.special import expit
+
 from . import utils
+
+
+def _temperature(
+    weights: NDArray[np.float64], temperature: float, constant_log_odds: bool
+) -> float:
+    if temperature == 0:
+        raise ValueError("temperature must be nonzero")
+    if constant_log_odds:
+        total = math.fsum(weights)
+        if total:
+            return temperature * total
+    return temperature
+
+
+def _probabilities(
+    logits: NDArray[np.float64],
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Compute both letters symmetrically, preserving the smaller tail."""
+    tail = expit(-np.abs(logits))
+    return np.where(logits > 0, tail, 1 - tail), np.where(logits > 0, 1 - tail, tail)
 
 
 def energy(element, weights, state):
@@ -10,7 +36,7 @@ def energy(element, weights, state):
     This is the weighted sum of the spin's inputs, ``Σ_i w_iⱼ sᵢ`` for
     element ``j``; larger values bias the spin toward the ON (+1) state.
     """
-    return utils.total_weighted_input(element, weights, state)
+    return math.fsum(weights[:, element] * state)
 
 
 def probability(
@@ -61,17 +87,7 @@ def probability(
     ValueError
         If ``temperature`` is 0.
     """
-    if temperature == 0:
-        raise ValueError("temperature must be nonzero")
-
-    if constant_log_odds:
-        total_input_weight = weights[:, element].sum()
-        if total_input_weight != 0:
-            # Scale temperature by total input weight
-            # This has the effect of ensuring that the ratio of log-odds ON to OFF, given
-            # all inputs to a node are ON, is constant regardless of total weight
-            temperature = temperature * total_input_weight
-
+    temperature = _temperature(weights[:, element], temperature, constant_log_odds)
     state = utils.binary2spin(state)
     E = energy(element, weights, state)
-    return float(utils.sigmoid(E, temperature=temperature, field=field))
+    return float(_probabilities(np.asarray((E - field) / temperature))[1])

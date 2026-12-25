@@ -17,6 +17,7 @@ tabulated one.
 from __future__ import annotations
 
 import itertools
+from fractions import Fraction
 
 import numpy as np
 import pytest
@@ -31,6 +32,7 @@ from pyphi.cost import partition_sweep_count
 from pyphi.direction import Direction
 from pyphi.formalism import iit4
 from pyphi.formalism.iit4 import _cause_purviews
+from pyphi.formalism.iit4 import _dependence
 from pyphi.formalism.iit4 import _effect_purviews
 from pyphi.formalism.iit4 import _few_targets_mip
 from pyphi.formalism.iit4 import _kernels
@@ -879,23 +881,29 @@ def test_ordering_skips_target_partition_tables(direction, monkeypatch):
 
 
 @pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
-def test_ten_unit_search_keeps_the_exact_margin(monkeypatch, direction):
+@pytest.mark.parametrize("n", [10, 11])
+def test_noisy_parity_search_keeps_the_exact_margin(monkeypatch, direction, n):
     """Noisy parity with a stronger self-connection at each unit."""
     from pyphi.formalism import queries
 
     def no_scalar(*args, **kwargs):
-        pytest.fail("The ten-unit pair must stay in the exact search.")
+        pytest.fail("Noisy parity must stay in the exact search.")
 
     monkeypatch.setattr(queries, "_find_mip_single_state", no_scalar)
-    n = 10
     units = tuple(range(n))
     states = np.arange(2**n)[:, None] >> np.arange(n) & 1
     parity = states.sum(axis=1, keepdims=True) % 2
     off = 0.875 * 0.25**states * 0.5**parity
     with IIT_4_CONFIG, config.override(parallel=False, precision=13):
-        system = System(Substrate(1 - off), (0,) * n)
+        from pyphi import estimate_analysis
+
+        sub = Substrate(1 - off)
+        estimate_analysis(sub, (0,) * n, compute="ces")
+        system = System(sub, (0,) * n)
         mip = system.find_mip(direction, units, units)
-        assert not _mechanism_mip._may_search(direction, n + 1, n + 1)
+        assert _mechanism_mip._may_search(direction, n, n)
+        assert _mechanism_mip._may_search(direction, 11, 11, binary=False)
+        assert not _mechanism_mip._may_search(direction, 17, 11, binary=False)
 
     # With a proper subset of inputs the OFF factor retains 3/4 of its
     # intact value if the self-link survives, at most (3/4)**2 otherwise.
@@ -955,8 +963,10 @@ def test_asymmetric_exact_search_preserves_winner_and_margin(
     cause = direction == Direction.CAUSE
     mechanism, purview = (targets, sources) if cause else (sources, targets)
     with IIT_4_CONFIG, config.override(parallel=False, precision=13):
-        unsupported = (4, n) if cause else (n, 4)
-        assert not _mechanism_mip._may_search(direction, *unsupported)
+        larger = (4, n) if cause else (n, 4)
+        assert _mechanism_mip._may_search(direction, *larger)
+        assert _mechanism_mip._may_search(direction, *larger, binary=False)
+        assert not _mechanism_mip._may_search(direction, 17, 4, binary=False)
         assert not _mechanism_mip._may_search(direction, 17, 2)
         assert not _mechanism_mip._may_search(direction, 2, 17)
         sub = Substrate.from_factored(FactoredTPM(factors=factors), cm=cm)
@@ -1041,12 +1051,11 @@ def test_three_target_cutoff_uses_a_legal_trial(direction, monkeypatch):
             _mechanism_mip._searched(values, direction, *shape, False, phi_cutoff=14)
 
 
-def test_purview_cutoff_respects_an_earlier_reducible_partition():
+def test_purview_cutoff_continues_past_a_small_positive_partition():
     # At precision 6, each total cut has K = 42 and φ close to 62.7e-6.
     # The next cut isolates unit 0, with K = 2 and φ = 0.995e-6.
-    # Its normalized φ ties the first cut, whose larger raw φ wins.
-    # Cutting only the weak inputs would give a much smaller ratio,
-    # but the ordinary sweep never gets past the second cut.
+    # Both losses are positive. The ordinary sweep must continue to
+    # the strictly smaller ratio obtained by cutting just the weak inputs.
     sizes = (2, 4, 4, 4, 4, 8, 8, 8, 8)
     factors = []
     parents = []
@@ -1090,7 +1099,7 @@ def test_purview_cutoff_respects_an_earlier_reducible_partition():
     assert actual.purview == reference.purview == purviews[0]
     assert actual.phi == reference.phi
     assert actual.purview_margin == reference.purview_margin == 0.0
-    assert actual.phi == pytest.approx(62.6e-6, abs=1e-14, rel=0)
+    assert actual.phi == pytest.approx(12e-9, abs=1e-14, rel=0)
 
 
 @pytest.mark.parametrize("targets", [2, 3, 4])
@@ -1153,14 +1162,14 @@ def test_separable_search_keeps_the_winning_cause(
     assert spy.calls == 1 and spy.declined == 0
     assert result.partition.num_connections_cut() == 2
     assert any(p.mechanism == (detached,) and not p.purview for p in result.partition)
-    if stop:
-        assert 0 <= result.phi <= 10.0**-precision
-        assert result.partition_margin is None
-    else:
-        # Intact and cut products differ by 1 ULP at mantissa ≈ 1.5, so
-        # log2(p / q) = (2/3) * 2**-52 / ln(2) ≈ 2.136e-16.
-        assert 2e-16 < result.phi < 3e-16
-        assert 6e-16 < result.partition_margin < 7e-16
+    # Uniformly noising two inputs replaces a with (a + 3b) / 4.
+    # Form the relative difference before rounding either product.
+    a, b = (Fraction(float(x)) for x in cells[detached])
+    expected = (
+        result.selectivity * np.log1p(float(3 * (a - b) / (a + 3 * b))) / np.log(2)
+    )
+    assert result.phi == pytest.approx(expected, abs=0, rel=1e-14)
+    assert result.partition_margin > 0
 
 
 def test_single_cause_receiver_can_only_take_the_complete_cut():
@@ -1564,6 +1573,9 @@ def test_search_matches_the_general_search_on_a_pair_too_large_to_tabulate(monke
 )
 def test_deferred_find_mice_matches_exhaustive(name, purview_strategy, monkeypatch):
     """Deferred losing-purview materialization matches exhaustive find_mice."""
+    # Exercise the complete candidate list, including every tie at zero.
+    # The zero filter changes that list deliberately and has its own parity tests.
+    monkeypatch.setattr(_dependence, "applies", lambda _: False)
     spy = Spy(monkeypatch, _mechanism_mip, "find_mice_from_tables")
     settings = _settings("iit4_2026", True, purview_tie_resolution=purview_strategy)
     system = build(name)
@@ -2617,6 +2629,258 @@ def test_impossible_intact_event_can_have_a_positive_cut_rounded_to_zero():
         system = System(substrate, (1, 1))
         with pytest.raises(FloatingPointError, match="smallest normal"):
             system.mie(pair, purviews=[pair])
+
+
+@pytest.mark.parametrize("first", ["NORMALIZED_PHI", "PHI"])
+def test_crowded_system_matches_scalar_replay(first, monkeypatch):
+    """Compare exact selection, margin and runner-up after regrouping rows."""
+    sub, state = noisy_copy_ring(5, 1e-13)
+    spy = Spy(monkeypatch, _system_mip.scores.GroupedReplay, "peer")
+    with (
+        IIT_4_CONFIG,
+        config.override(
+            shortcircuit_sia=False, sia_tie_resolution=[first, "PARTITION_LEX"]
+        ),
+    ):
+        grouped = System(sub, state).sia()
+        assert spy.calls > 0
+        monkeypatch.setattr(
+            _system_mip._Evaluator,
+            "crowded_losses",
+            lambda _self, _severed, _rows, fallback: fallback,
+        )
+        scalar = System(sub, state).sia()
+        assert sia_summary(grouped) == sia_summary(scalar)
+
+
+@pytest.mark.parametrize("inputs", [7, 8])
+def test_cause_table_key_with_ternary_input_and_background(inputs):
+    """Letters zero and one agree, but the third letter changes the output."""
+    shapes = (3,) + (2,) * inputs
+    law = np.full((*shapes, 2), 0.5)
+    law[2, ..., 0] = 0.25
+    law[2, ..., 1] = 0.75
+    sub = Substrate.from_factors(
+        [np.full(3, 1 / 3), law, *[np.full(2, 0.5) for _ in range(inputs - 1)]],
+        parents=[(), tuple(range(inputs + 1)), *[() for _ in range(inputs - 1)]],
+    )
+    with (
+        IIT_4_CONFIG,
+        config.override(background_conditioning="CONDITION_CURRENT_STATE"),
+    ):
+        system = System(sub, (0,) * (inputs + 1), subset=tuple(range(inputs)))
+        tables = _kernels.factor_tables(system)
+        assert len(tables.cause_inputs[1]) == inputs
+        a = tables.cause_table(1, (0,) * inputs)
+        b = tables.cause_table(1, (2,) + (0,) * (inputs - 1))
+        assert (a[0], b[0]) == (0.5, 0.25)
+        assert a[-1] == b[-1]
+
+
+def test_cause_tables_share_only_bitwise_invariant_inputs():
+    """Declared edges remain in the masks even when a column ignores them."""
+    bits = (np.arange(256)[:, None] >> np.arange(8)) & 1
+    on = np.where(bits[:, 0] ^ bits[:, 4], 0.75, 0.25)
+    table = np.broadcast_to(on[:, None], (256, 8)).copy()
+    table[-1, 1] = np.nextafter(table[-1, 1], 1.0)
+    with IIT_4_CONFIG:
+        system = System(Substrate(table), (1,) * 8)
+        tables = _kernels.factor_tables(system)
+        assert tables.cause_inputs[0] == tuple(range(8))
+        seen = set()
+        for state in map(tuple, bits.tolist()):
+            actual = tables.cause_table(0, state)
+            expected = _kernels.subset_table(tables.cause_likelihood(0), state)
+            np.testing.assert_array_equal(actual, expected)
+            seen.add(id(actual))
+        assert len(seen) == 4
+        first = tables.cause_table(1, (1,) * 8)
+        second = tables.cause_table(1, (1,) * 7 + (0,))
+        assert first[0] != second[0]
+
+
+@pytest.mark.parametrize("bounds", [True, False])
+def test_deferred_cause_ties_preserve_unequal_likelihoods(monkeypatch, bounds):
+    """A tolerance tie need not be an exact tie for the pruning bound."""
+    tpm = np.full((16, 4), 0.5)
+    tpm[:, 0] += np.arange(16) * 1e-10
+    purview = tuple(range(4))
+    gid = generalized_intrinsic_difference
+    spy = Spy(monkeypatch, _mechanism_mip.ra, "_build_state_specification")
+    with IIT_4_CONFIG, config.override(precision=6):
+        system = System(Substrate(tpm, unit_labels=list("ABCD")), (1,) * 4)
+
+        def prepare():
+            return _mechanism_mip._prepare_purviews(
+                system, Direction.CAUSE, (0,), [purview], gid, gid, compute_bounds=bounds
+            )[0]
+
+        row = prepare()
+        assert spy.calls == 0
+        assert isinstance(row.states, _mechanism_mip._DeferredCauseStates)
+        states = row.states.materialize(purview, system.unit_labels)
+        assert len({s.probability for s in states}) == 16
+        monkeypatch.setattr(_mechanism_mip, "_DEFER_CAUSE_TIES", 17)
+        eager = prepare()
+        assert (row.upper_bound, row.max_k) == (eager.upper_bound, eager.max_k)
+        for s, t in zip(states, eager.states, strict=True):
+            assert (s.selectivity, s.probability) == (t.selectivity, t.probability)
+            assert s.specified_state.state == t.specified_state.state
+            assert s.specified_state.unit_labels is system.unit_labels
+            assert s.specified_state.runner_up_state == t.specified_state.runner_up_state
+
+
+@pytest.mark.parametrize("shape", [(2,) * 12, (3, 3)])
+@pytest.mark.parametrize("count, tiny", [(7, None), (8, None), (8, 0.0), (8, 5e-324)])
+def test_deferred_state_storage_and_tiny_product_boundary(shape, count, tiny):
+    """Delay only normal ties and retain no view into the score batch."""
+    purview = tuple(range(len(shape)))
+    batch = np.zeros((4, *shape), order="F")
+    values = batch[2]
+    values[np.unravel_index(np.arange(count), shape, order="F")] = 1.0
+    fwd = np.full(shape, 0.5)
+    if tiny is not None:
+        fwd.flat[0] = tiny
+    with IIT_4_CONFIG:
+        states = _mechanism_mip._gid_states(
+            Direction.CAUSE, purview, fwd / fwd.sum(), fwd, np.full(shape, 0.5), values
+        )
+        assert len(states) == count
+        if count < 8 or tiny is not None:
+            assert isinstance(states, tuple)
+        else:
+            assert isinstance(states, _mechanism_mip._DeferredCauseStates)
+            assert states.maxima.scores.shape == (count,)
+            assert not np.shares_memory(states.maxima.scores, batch)
+            restored = states.materialize(purview, None)
+            assert restored[0].specified_state.runner_up_state == (1,) + (0,) * (
+                len(shape) - 1
+            )
+
+
+def test_deferred_cause_public_mic_matches_eager(monkeypatch):
+    parity = np.bitwise_count(np.arange(16)) % 2
+    tpm = np.broadcast_to(np.where(parity, 0.75, 0.25)[:, None], (16, 4))
+    sub = Substrate(tpm, unit_labels=list("ABCD"))
+
+    def mic():
+        return System(sub, (0,) * 4).mic((0,), purviews=[(0, 1, 2, 3)])
+
+    with IIT_4_CONFIG, config.override(shortcircuit_sia=False):
+        spy = Spy(monkeypatch, _mechanism_mip._DeferredCauseStates, "materialize")
+        deferred = mic()
+        assert spy.calls == 1
+        monkeypatch.setattr(_mechanism_mip, "_DEFER_CAUSE_TIES", 9)
+        eager = mic()
+        assert spy.calls == 1
+        assert deferred.phi == eager.phi > 0
+        assert deferred.partition == eager.partition
+        assert deferred.partition_margin == eager.partition_margin
+        assert deferred.purview_margin == eager.purview_margin
+        assert deferred.state_margin == eager.state_margin
+        assert len(deferred.state_ties) == 8
+        for a, b in zip(deferred.state_ties, eager.state_ties, strict=True):
+            assert a.specified_state.state == b.specified_state.state
+            assert a.specified_state.unit_labels is sub.unit_labels
+            assert a.partition_ties == b.partition_ties
+
+
+def test_tied_states_share_one_family():
+    """A family of k states stores k references to its members, once."""
+    sub = Substrate(np.full((256, 8), 0.5))
+    with IIT_4_CONFIG:
+        state = System(sub, (0,) * 8).intrinsic_specification(
+            Direction.CAUSE,
+            (0,),
+            tuple(range(8)),
+            specification_measure=generalized_intrinsic_difference,
+        )
+    assert len(state.ties) == 256
+    assert all(tie.ties is state.ties for tie in state.ties)
+    assert state.runner_up_state == (1,) + (0,) * 7
+
+
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+@pytest.mark.parametrize("seed", [None, SEED])
+def test_batched_specifications_preserve_states_and_runners_up(
+    direction, seed, monkeypatch
+):
+    """Keep ties and little-endian state order across unequal row sizes."""
+    if seed is None:
+        parity = np.bitwise_count(np.arange(32)) % 2
+        sub = Substrate(np.broadcast_to((0.1 + 0.8 * parity)[:, None], (32, 5)))
+    else:
+        sub = random_substrate(seed, (3, 2, 2, 3, 2))
+    purviews = list(powerset(range(5), nonempty=True))[::-1]
+    # Skip an inapplicable candidate in the middle of the first group.
+    purviews.insert(4, ())
+    gid = generalized_intrinsic_difference
+    batches = []
+    score = _mechanism_mip._gid_specifications
+
+    def counted(direction, rows, search=None):
+        batches.append(len(rows))
+        yield from score(direction, rows, search)
+
+    def prepare():
+        return _mechanism_mip._prepare_purviews(
+            System(sub, (0,) * 5),
+            direction,
+            (0, 1),
+            purviews,
+            gid,
+            gid,
+            compute_bounds=True,
+        )
+
+    with IIT_4_CONFIG:
+        monkeypatch.setattr(_mechanism_mip, "_gid_specifications", counted)
+        actual = prepare()
+        assert batches == [16, 15]
+        batches.clear()
+        monkeypatch.setattr(_mechanism_mip, "_GID_ROW_STATES", 8)
+        mixed = prepare()
+        assert 0 < sum(batches) < 31
+        batches.clear()
+        monkeypatch.setattr(_mechanism_mip, "_GID_ROW_STATES", 0)
+        monkeypatch.setattr(_mechanism_mip, "_DEFER_CAUSE_TIES", 10_000)
+        expected = prepare()
+        assert not batches
+        if seed is None and direction == Direction.CAUSE:
+            assert any(
+                isinstance(row.states, _mechanism_mip._DeferredCauseStates)
+                for row in actual
+            )
+
+    def signature(row):
+        states = row.states
+        if isinstance(states, _mechanism_mip._DeferredCauseStates):
+            states = states.materialize(row.purview, sub.unit_labels)
+        return (
+            row.orig_idx,
+            row.purview,
+            row.upper_bound,
+            row.max_k,
+            None
+            if states is None
+            else tuple(
+                (
+                    s.selectivity,
+                    s.probability,
+                    s.specified_state.state,
+                    s.specified_state.intrinsic_specification,
+                    s.specified_state.runner_up_state,
+                    s.specified_state.runner_up_intrinsic_specification,
+                )
+                for s in states
+            ),
+        )
+
+    reference = list(map(signature, expected))
+    assert list(map(signature, actual)) == reference
+    assert list(map(signature, mixed)) == reference
+    if seed is None:
+        assert any(row.states and len(row.states) > 1 for row in actual)
 
 
 def test_tiny_intact_probability_is_checked_before_selection():

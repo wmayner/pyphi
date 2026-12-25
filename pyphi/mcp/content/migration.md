@@ -312,8 +312,9 @@ ces = pyphi.load("ces.json")     # or CauseEffectStructure.load("ces.json")
 
 The extensions `.json`, `.mpk`, and `.msgpack` select the format. A final
 `.gz` adds compression. Use `pyphi.Analysis.load(path)` to check the stored
-type. PyPhi 2 writes `format_version` 3 and reads versions 1 through 3.
-Older readers cannot open version 3. Earlier files may omit ties or
+type. PyPhi 2 writes `format_version` 5 and reads versions 1 through 5.
+Version 5 preserves large partition tie families and their winners.
+Upgrade older readers before opening new files. Earlier files may omit ties or
 provenance. Recompute if complete alternatives matter. A missing record
 stays unknown on load.
 
@@ -367,6 +368,22 @@ read this section before anything else.
 
 **Results that change without an error — recompute them.**
 
+- Recompute IIT 4.0 results near zero or a partition tie. For a fixed
+  specified state, a cut with zero clamped loss wins over every positive
+  loss in an exact search. A small positive minimum can qualify a complex.
+  `precision` still affects state and purview selection and sensitivity
+  flags. Set `shortcircuit_sia=False` for the full partition sweep.
+- Inspect `ces.reading_status` before interpreting a particular Φ-structure.
+  Equal Φ can hide intrinsically distinct readings. The reported structure
+  is a representative when the status is `"indeterminate"`. If the search
+  cannot certify a maximum, it raises `UnresolvedCompositionError` by
+  default. Opt in to `allow_greedy_composition=True` only for exploratory use.
+- New saves use format 5. Upgrade all readers before writing new files.
+  Versions 1 through 4 remain readable. Only newer files can record the
+  full evidence for symbolic families of partition ties.
+- For mixed alphabets, each severed link now costs the base-2 logarithm
+  of the source unit's alphabet size. Recheck the winner and Φ. Recheck
+  rare responses and weak dependencies in inferred connectivity too.
 - In rc1 to rc3, `Substrate.sia` / `complexes` / `maximal_complex` /
   `irreducible_sias` / `all_sias` and `System.sia` dropped unknown keywords, so
   `subset=` and `formalism=` were ignored and the whole substrate was analyzed

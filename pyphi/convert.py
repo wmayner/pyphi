@@ -10,6 +10,7 @@ from math import log2
 
 import numpy as np
 
+from .numerics import relatively_close
 from .utils import assume_integer
 
 # Create a logger for this module.
@@ -267,6 +268,124 @@ def to_2dimensional(tpm):
     return tpm.reshape([S, N], order="F")
 
 
+def _letter_sums(rows):
+    """Sum each row of a state-by-state table over the states of each letter.
+
+    Parameters
+    ----------
+    rows : np.ndarray
+        A C-contiguous float64 array of shape ``(r, 2**n)`` with columns in
+        little-endian order.
+
+    Returns
+    -------
+    np.ndarray
+        A complex array of shape ``(n, r)``. For each unit and row, the real
+        part is the probability of OFF and the imaginary part that of ON.
+
+    Notes
+    -----
+    Neighboring columns differ only in the lowest unit, so adding them in
+    pairs sums that unit out. All units share these partial sums, which takes
+    about ``3 * 2**n`` additions per row where separate sums take
+    ``n * 2**n``. Viewing a pair as one complex number keeps its two letters
+    apart while the units above are summed out of both.
+
+    Every result is a balanced sum of nonnegative terms. No entry takes part
+    in more than ``n - 1`` additions, each rounded once, so to first order the
+    relative error is at most ``(n - 1) * 2**-53``. A letter is zero only if
+    all its entries are. The depth matters most for nearly deterministic
+    units: the error of the common letter counts the roundings of its one
+    dominant entry, and is compared with the rare letter in
+    :func:`~pyphi.core.tpm.factored.checked_on_probabilities`.
+
+    Each step adds two strided views of whole tables. NumPy runs these as a
+    single inner loop. Reducing or gathering row by row costs a separate
+    inner loop per row and unit, which takes longer than the additions.
+    """
+    table = rows
+    pairs = rows.view(complex)[np.newaxis]
+    while pairs.shape[-1] > 1:
+        units, count, width = pairs.shape
+        halved = np.empty((units + 1, count, width // 2), dtype=complex)
+        np.add(pairs[..., ::2], pairs[..., 1::2], out=halved[:units])
+        # The table without its lowest unit supplies the next unit's pairs.
+        table = np.add(table[:, ::2], table[:, 1::2], out=halved[units].view(np.float64))
+        pairs = halved
+    return pairs[..., 0]
+
+
+def _is_independent(rows, letters, rtol):
+    """Whether each row is the product of its letters' probabilities.
+
+    The support of a nonnegative row is contained in the Cartesian product
+    of its projections. Equal cardinalities therefore establish equality
+    of support, even where multiplying positive entries would underflow.
+    """
+    count = len(rows)
+    letters = letters.view(np.float64).reshape(-1, count, 2).transpose(0, 2, 1)
+    support = np.count_nonzero(letters, axis=1).prod(axis=0)
+    joint = np.ones((1, count))
+    with np.errstate(under="ignore"):
+        for letter in letters:
+            joint = (letter[:, np.newaxis] * joint).reshape(-1, count)
+        close = relatively_close(joint.T, rows, rtol).all(axis=1)
+    return close & (support == np.count_nonzero(rows, axis=1))
+
+
+def _binary_marginals(tpm, *, tolerance=None):
+    """Sum both letters directly and optionally check independence.
+
+    Parameters
+    ----------
+    tpm : np.ndarray
+        A square state-by-state TPM in little-endian order.
+    tolerance : float, optional
+        Require every row to equal the product of its marginals, in support
+        and within this relative tolerance.
+
+    Returns
+    -------
+    np.ndarray
+        The probabilities of both letters, with shape ``(2,) * n + (n, 2)``.
+
+    Raises
+    ------
+    pyphi.exceptions.ConditionallyDependentError
+        If a ``tolerance`` is given and a row fails the comparison.
+    """
+    states = tpm.shape[0]
+    n = states.bit_length() - 1
+    if n == 0:
+        return np.empty((0, 2), dtype=np.float64)
+    factors = np.empty((n, states, 2))
+    pairs = factors.view(complex)[..., 0]
+    # Bound the working set independently of the number of rows.
+    batch = max(1, (1 << 18) // states)
+    for start in range(0, states, batch):
+        rows = np.ascontiguousarray(tpm[start : start + batch], dtype=np.float64)
+        letters = _letter_sums(rows)
+        pairs[:, start : start + batch] = letters
+        if tolerance is None:
+            continue
+        independent = _is_independent(
+            rows, letters, max(tolerance, n * np.finfo(float).eps)
+        )
+        if not independent.all():
+            from .exceptions import ConditionallyDependentError
+
+            row = start + int(independent.argmin())
+            raise ConditionallyDependentError(
+                f"the state-by-state TPM is not conditionally independent "
+                f"at row {row} (input state {le_index2state(row, n)}): "
+                "the product of the marginals changes the support or relative "
+                "probability of a next state. Keep the joint transition law "
+                "or model the common cause explicitly. See "
+                "https://pyphi.readthedocs.io/en/stable/theory/conditional-independence.html"
+            )
+    return factors.transpose(1, 0, 2).reshape((2,) * n + (n, 2), order="F")
+
+
 def state_by_state2state_by_unit(tpm):
     """Convert a state-by-state TPM to a state-by-unit TPM.
 
@@ -276,6 +395,10 @@ def state_by_state2state_by_unit(tpm):
         assuming that the state-by-state TPM is conditionally independent, as
         this function does. **If the given TPM is not conditionally
         independent, the conditional dependencies are silently lost.**
+        A small OFF tail that an ON-only array would distort raises a
+        ``ValueError``. Pass the original
+        square array directly to ``Substrate`` to check independence and
+        retain both letters.
 
     .. note::
         The rows and columns of the state-by-state TPM are assumed to follow
@@ -320,15 +443,9 @@ def state_by_state2state_by_unit(tpm):
     N = assume_integer(log2(S))
     if N == 0:
         return np.empty((0,), dtype=float)
-    # Column n has 1 in rows corresponding to next states where node n is ON
-    # under the little-endian convention.
-    node_on = (
-        (np.arange(S, dtype=np.intp)[:, None] >> np.arange(N, dtype=np.intp)) & 1
-    ).astype(float)
-    # Sum probabilities over next states where each node is ON via a single
-    # matrix multiply, then reshape into multidimensional little-endian form.
-    sbn_2d = tpm @ node_on
-    return sbn_2d.reshape((2,) * N + (N,), order="F")
+    from .core.tpm.factored import checked_on_probabilities
+
+    return checked_on_probabilities(_binary_marginals(tpm))
 
 
 def state_by_unit2state_by_state(sbn):
@@ -427,6 +544,13 @@ def state_by_unit2state_by_state(sbn):
         p_on = sbn_2d[:, i : i + 1]
         sbs = np.concatenate((sbs * (1.0 - p_on), sbs * p_on), axis=1)
 
+    # Nondeterministic binary factors double the number of reachable
+    # states. Detect underflow even when the rounded row still sums to 1.
+    expected = 1 << np.count_nonzero((sbn_2d > 0) & (sbn_2d < 1), axis=1)
+    if not np.array_equal(np.count_nonzero(sbs, axis=1), expected):
+        raise FloatingPointError(
+            "Joint conversion lost positive transition probabilities"
+        )
     return sbs
 
 

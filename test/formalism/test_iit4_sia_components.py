@@ -333,12 +333,10 @@ class TestNoCauseOrEffectShortCircuit:
             ),
         }
 
-    def test_noise_level_ii_is_no_cause(self):
+    def test_small_positive_specification_runs_the_search(self):
         from pyphi.formalism.iit4 import _has_no_cause_or_effect
-        from pyphi.models.explanation import NullResultReason
 
-        reasons = _has_no_cause_or_effect(self._system_state(3.2e-16, 0.5))
-        assert reasons == [NullResultReason.NO_CAUSE]
+        assert _has_no_cause_or_effect(self._system_state(3.2e-16, 0.5)) == []
 
     def test_negative_noise_is_no_effect(self):
         from pyphi.formalism.iit4 import _has_no_cause_or_effect
@@ -353,11 +351,7 @@ class TestNoCauseOrEffectShortCircuit:
         assert _has_no_cause_or_effect(self._system_state(0.5, 0.25)) == []
 
     def test_tied_family_with_a_positive_member_is_not_short_circuited(self):
-        """The tied family holds every state within tolerance of the maximal
-        intrinsic specification. Just above zero it can hold a representative
-        that is zero within tolerance (0.75 tolerances) beside a peer that is
-        positive (1.25 tolerances); the direction then does specify a state,
-        so the full search must run."""
+        """One strictly positive specification suffices to run the search."""
         from types import SimpleNamespace
 
         from pyphi import numerics
@@ -365,12 +359,8 @@ class TestNoCauseOrEffectShortCircuit:
         from pyphi.formalism.iit4 import _has_no_cause_or_effect
 
         tolerance = 10.0**-config.numerics.precision
-        representative = SimpleNamespace(intrinsic_specification=0.75 * tolerance)
-        peer = SimpleNamespace(intrinsic_specification=1.25 * tolerance)
-        # The premises: one member is zero within tolerance, the other is
-        # positive, and the two are tied with each other.
-        assert not numerics.is_positive(representative.intrinsic_specification)
-        assert numerics.is_positive(peer.intrinsic_specification)
+        representative = SimpleNamespace(intrinsic_specification=0.0)
+        peer = SimpleNamespace(intrinsic_specification=0.75 * tolerance)
         assert numerics.eq(
             representative.intrinsic_specification, peer.intrinsic_specification
         )
@@ -390,8 +380,8 @@ class TestNoCauseOrEffectShortCircuit:
         from pyphi.models.explanation import NullResultReason
 
         tolerance = 10.0**-config.numerics.precision
-        first = SimpleNamespace(intrinsic_specification=0.25 * tolerance)
-        second = SimpleNamespace(intrinsic_specification=0.75 * tolerance)
+        first = SimpleNamespace(intrinsic_specification=-0.25 * tolerance)
+        second = SimpleNamespace(intrinsic_specification=0.0)
         first.ties = second.ties = (first, second)
         system_state = {
             Direction.CAUSE: SimpleNamespace(intrinsic_specification=0.5, ties=()),

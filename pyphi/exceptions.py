@@ -2,6 +2,11 @@
 # exceptions.py
 """PyPhi exceptions."""
 
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from pyphi.models.distinctions import ResolvedDistinctions
+
 
 def _restore_exception[E: BaseException](
     cls: type[E],
@@ -187,3 +192,38 @@ class InvalidTPM(ValueError):
 
 class NonConvergenceError(ValueError):
     """A deterministic trajectory entered a limit cycle instead of a fixed point."""
+
+
+class UnresolvedCompositionError(RuntimeError):
+    """The Composition search could not certify a joint maximum.
+
+    ``distinctions`` retains a feasible result and its reading alternatives.
+    """
+
+    def __init__(self, distinctions: "ResolvedDistinctions") -> None:
+        self.distinctions = distinctions
+        super().__init__(
+            "The search budget could not certify the Φ-maximal mechanism readings. "
+            "Inspect exception.distinctions for the feasible representative. "
+            "Set allow_greedy_composition=True for best-effort reporting only."
+        )
+
+    def __reduce__(self):
+        return _reduce_exception(self)
+
+
+class WorkLimitExceeded(ValueError):
+    """The next search would exceed the caller's allowance on one work axis."""
+
+    def __init__(self, axis: str, required: int, limit: int) -> None:
+        self.axis, self.required, self.limit = axis, required, limit
+        super().__init__(axis, required, limit)
+
+    def __str__(self) -> str:
+        from pyphi.cost import format_count
+
+        return (
+            f"This request requires at least {format_count(self.required)} {self.axis} "
+            f"(soft limit {self.limit:,}). The search stopped before expansion. "
+            "Pass confirm_large=true to allow this work or prepare a campaign."
+        )

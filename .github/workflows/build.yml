@@ -40,7 +40,7 @@ jobs:
         run: uv build
 
       - name: Check distribution
-        run: uvx twine check --strict dist/*
+        run: uv run --locked --only-group release --isolated twine check --strict dist/*
 
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -77,6 +77,12 @@ jobs:
         run: |
           uv venv --python ${{ matrix.python-version }}
           uv pip install dist/*.whl
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            uv run --isolated --no-project --python ${{ matrix.python-version }} --with "$(echo dist/*.tar.gz)" python -I -c '
+          import pyphi
+          sub = pyphi.examples.iit4_2023_fig1a_substrate()
+          assert pyphi.analyze(sub, (0, 1, 1), subset=(0, 1)).system_phi > 0'
+          fi
 
       - name: Test import and a small analysis
         shell: bash

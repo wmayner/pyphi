@@ -27,67 +27,48 @@ defect at least once; skipping one is how regressions ship.
    has failed while `uv build --wheel` passed), then install the wheel into
    a fresh venv and `python -c "import pyphi"` with a clean `PATH`.
 
-## Release mechanics
+## Prepare a release branch
 
-6. **Changelog**: for a release whose section does not exist yet, consume
-   the fragments with `uv run towncrier build --version <X.Y.Z>`, which
-   writes the section into `CHANGELOG.md` and removes the fragments.
+6. **Changelog**. Preview the notes with
+   `uv run towncrier build --version <X.Y.Z> --draft`. For a new section,
+   drop `--draft` to write the section and consume the fragments. If the
+   section already exists, as it did for 2.0.0, integrate the draft into
+   that section by hand. Check each entry against the final API, update
+   the date and remove the incorporated fragments. Only
+   `changelog.d/README.md` should remain at the cut.
+7. **Citation**. Match `version` and `date-released` in `CITATION.cff` to
+   the changelog. Run
+   `uv run --isolated --no-project --with cffconvert cffconvert --validate -i CITATION.cff`.
+   Update both dates if publication moves.
+8. **Installation and migration**. Check the README, its badges and logo
+   URLs, documentation landing page and announcement, migration guide
+   and MCP content. Use the stable documentation for release links.
+   Sync the paired getting-started page and tutorials with Jupytext.
+   If the demo pins the package version, update the pin and re-execute it.
+9. **Rehearse the tag**. PyPhi derives its version from Git. To test the
+   exact release without tagging the shared repository, clone the release
+   branch to a temporary directory with `git clone --no-tags`, create
+   `v<X.Y.Z>` only in that clone and run the gates above. Use `uv build`
+   and `uv run --locked --only-group release --isolated twine check --strict dist/*`.
+   In a clean environment outside the checkout, verify that
+   `importlib.metadata.version("pyphi")` agrees with the tag and execute
+   the README example. Keep the release branch at the tested commit.
 
-   2.0.0 is different. `CHANGELOG.md` already holds a curated `2.0.0`
-   section, written when the first release candidates were cut, and with it
-   in place `towncrier build --version 2.0.0` stops with "It seems you've
-   already produced newsfiles for this version?" and writes nothing. So for
-   2.0.0:
-   - render the pending fragments with `just changelog-draft` (it runs
-     `towncrier build --version 2.0.0 --draft`, which changes no file);
-   - move each entry by hand into the curated section, under the matching
-     heading;
-   - set the section's date line (now `_2026-10-14_`) to the release date;
-   - remove the consumed fragments with `git rm 'changelog.d/*.*.md'`, which
-     leaves `changelog.d/README.md` in place.
+## Publish and verify
 
-   Either way, verify that no fragments remain in `changelog.d/`.
-7. **CITATION.cff**: set `version` to `<X.Y.Z>` and `date-released` to the
-   release date, and remove the comment above them. Until then they name the
-   latest tagged release candidate. Validate the file with
-   `uvx --from cffconvert cffconvert --validate -i CITATION.cff`.
-8. **README**: the README describes the pre-release state (PyPI ships 1.x)
-   until the release is cut. On release day:
-   - rewrite the release-status blockquote to say that `<X.Y.Z>` is the
-     current release on PyPI, and that 1.x stays available as `"pyphi<2"`;
-   - remove the `>=2.0.0rc1` version pins and the sentence that explains
-     them from the install instructions, so that they read
-     `pip install pyphi`;
-   - change the documentation links from `/en/latest/` back to
-     `/en/stable/` (they point at `latest` because the `stable` site is the
-     1.x documentation until a 2.x release exists), and restore the two
-     entries of the Documentation list to "latest stable release" and
-     "latest development version"; also switch the `/en/latest/` URLs in
-     `pyphi/__init__.py`, `pyphi/constants.py`, and `pyphi/substrate.py` to
-     `/en/stable/`;
-   - check that the logo URLs in `README.md` load from the `main` branch URL.
-9. **Documentation banner and landing page**: the same pre-release wording
-   is in three places in `docs/`. Change or remove all three together:
-   - `html_theme_options["announcement"]` in `docs/conf.py`;
-   - the banner text in `docs/_templates/sections/announcement.html`, which
-     is what readers see;
-   - the opening paragraph and install command of `docs/index.md`, and the
-     install commands of `docs/getting-started/index.md` (run the jupytext
-     hook afterwards so that the paired `index.ipynb` matches).
-10. **Version metadata**: tag `v<X.Y.Z>`; confirm
-    `importlib.metadata.version("pyphi")` reports the tag in a build from
-    the tag.
-11. **Docs deploy**: confirm the readthedocs build for the tag is green, and
-    that `https://pyphi.readthedocs.io/en/stable/whats-new-in-2.0.html`
-    serves the 2.x page.
-
-## After tagging
-
-12. Push the tag and the release branch only after every gate above is
-    green. The `publish` job in `.github/workflows/build.yml` uploads to
-    PyPI on any `v*` tag once the fresh-install test passes on every
-    platform (PyPI trusted publishing, environment `pypi`; no token). A
-    pre-release tag such as `v2.0.0rc1` publishes a pre-release that
-    `pip` installs only with `--pre`.
-13. Verify `pip install pyphi` in a fresh environment imports and runs the
-    README example.
+10. When publication is authorized, integrate the tested changes on
+    `main` and check the branch CI results. If integration changed the
+    release tree, repeat verification. Confirm the date and version before
+    creating and pushing the release tag.
+11. **Pushing a `v*` tag triggers publication.** The `publish` job in
+    `.github/workflows/build.yml` uploads the distributions to PyPI after
+    the fresh-install checks pass on Linux, macOS and Windows for each
+    supported Python version. The workflow uses trusted publishing in the
+    `pypi` environment. Check the tag workflow and package files on PyPI.
+12. Verify the tag build on Read the Docs. For the first stable 2.x
+    release, switch the default from `latest` to `stable` once the 2.x
+    pages are available. Check the README links and
+    <https://pyphi.readthedocs.io/en/stable/whats-new-in-2.0.html>.
+13. Install from the public index in a fresh environment with
+    `uv pip install pyphi`, verify the installed version and run the
+    README example. A pre-release needs an explicit version or `--pre`.

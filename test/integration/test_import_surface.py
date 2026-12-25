@@ -14,6 +14,16 @@ def test_known_submodule_resolves_lazily():
     assert pyphi.examples.__name__ == "pyphi.examples"
 
 
+def test_partition_imports_before_models(tmp_path):
+    """Importing partition initializes the models that consume its generators."""
+    subprocess.run(
+        [sys.executable, "-c", "from pyphi.partition import system_partitions"],
+        cwd=tmp_path,
+        check=True,
+        timeout=60,
+    )
+
+
 def test_unknown_attribute_raises_attributeerror():
     with pytest.raises(AttributeError):
         _ = pyphi.definitely_not_a_real_submodule

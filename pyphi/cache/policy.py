@@ -37,8 +37,8 @@ class _DictCacheAdapter:
 
     Used by the module-level ``@cache(...)`` decorator and by ``ContentCache`` instances.
     The ``stats`` callable returns ``(hits, misses)``; the wrapper closure that updates
-    the counts owns them. The optional ``weigh`` callable returns ``(nbytes, evictions)``
-    for caches that track occupancy in bytes; caches that do not report zero for both.
+    the counts owns them. The optional ``weigh`` callable returns byte and admission
+    metrics for byte-bounded caches. Other caches report zero for these metrics.
     The optional ``reset`` callable clears the owning cache through its own clear path —
     resetting its tracked byte weight and any latched admission budget along with the
     entries, since the purpose of clearing is recovering memory. Without it, ``clear()``
@@ -48,14 +48,14 @@ class _DictCacheAdapter:
     name: str
     backing: dict[Any, Any]
     stats: Callable[[], tuple[int, int]]
-    weigh: Callable[[], tuple[int, int]] | None = None
+    weigh: Callable[[], tuple[int, int] | tuple[int, int, int, int]] | None = None
     reset: Callable[[], None] | None = None
 
     def info(self) -> _CacheInfo:
         with _lock:
             hits, misses = self.stats()
-            nbytes, evictions = self.weigh() if self.weigh else (0, 0)
-            return _CacheInfo(hits, misses, len(self.backing), nbytes, evictions)
+            stats = self.weigh() if self.weigh else ()
+            return _CacheInfo(hits, misses, len(self.backing), *stats)
 
     def clear(self) -> None:
         if self.reset is not None:

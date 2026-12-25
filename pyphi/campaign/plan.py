@@ -32,8 +32,8 @@ from typing import Any
 from typing import Literal
 
 from pyphi import serialize
+from pyphi.analysis import AnalysisRequest
 from pyphi.analysis import _validate_congruent
-from pyphi.analysis import _validate_scope
 from pyphi.campaign.integrity import check_packing
 from pyphi.campaign.integrity import compute_arg
 from pyphi.campaign.integrity import compute_spec
@@ -53,8 +53,10 @@ from pyphi.campaign.models import MapTask
 from pyphi.campaign.models import SIAShardTask
 from pyphi.campaign.models import SweepTask
 from pyphi.campaign.models import TaskRecord
+from pyphi.campaign.shards import _base_sia_shards
+from pyphi.campaign.shards import _reserve_shards
+from pyphi.campaign.shards import _state_reserve
 from pyphi.campaign.shards import plan_ces_shards
-from pyphi.campaign.shards import plan_sia_shards
 from pyphi.campaign.store import SHARED_FILENAME
 from pyphi.campaign.store import save_manifest
 from pyphi.campaign.store import substrate_filename
@@ -128,40 +130,45 @@ def _cell_weights(
 ) -> tuple[list[float], list[bool]]:
     """Solver-aware per-cell work estimates in canonical work units.
 
-    Memoized per ``(label, formalism, subset)`` since counts are
-    state-independent. Uses ``AnalysisEstimate.system_partition_units`` and
-    ``distinction_units`` so DP and ``UPPER_BOUND`` analyses are weighted
-    accurately in the same unit scale as sharded CES campaigns.
+    Count the base workload once per substrate, theory and subset. A
+    separate per-state check allows for multiple MIPs and a conditional
+    unrestricted search when intrinsic specification ties.
     """
-    memo: dict[tuple[Any, str | None, tuple[int, ...]], tuple[float, bool]] = {}
-    weights: list[float] = []
-    capped: list[bool] = []
-    for label, formalism, subset, _state in cells:
+    from pyphi.system import System
+
+    if compute_name is None:
+        return [1.0] * len(cells), [False] * len(cells)
+    memo = {}
+    weights, capped = [], []
+    for label, formalism, subset, state in cells:
         key = (label, formalism, subset)
-        if key not in memo:
-            if compute_name is None:
-                memo[key] = (1.0, False)
-            else:
-                with config.override(
-                    **_formalism_preset(formalism), progress_bars=False
-                ):
-                    est = estimate_analysis(
-                        substrate_map[label],
-                        subset=subset,
-                        compute=compute_arg(compute_name),
-                        scope=scope,
-                        congruent=congruent,
+        with config.override(**_formalism_preset(formalism), progress_bars=False):
+            if key not in memo:
+                memo[key] = estimate_analysis(
+                    substrate_map[label],
+                    subset=subset,
+                    compute=compute_arg(compute_name),
+                    scope=scope,
+                    congruent=congruent,
+                )
+            est = memo[key]
+            weight, was_capped = est.total_units, est.capped
+            if est.conditional_composition:
+                try:
+                    system = System.from_indices(
+                        substrate_map[label], tuple(state), subset=subset
                     )
-                sys_units = est.system_partition_units or 0
-                dist_units = est.distinction_units or 0
-                total = float(sys_units + dist_units)
-                # Ensure non-zero weight when solver estimates exist or on trivial cells.
-                if total <= 0.0:
-                    total = float(est.mechanisms or 1)
-                memo[key] = (total, est.capped)
-        weight, was_capped = memo[key]
-        weights.append(weight)
-        capped.append(was_capped)
+                except _UNREACHABLE:
+                    # Keep the campaign's skip/error decision at execution.
+                    pass
+                else:
+                    reserve = _state_reserve(
+                        system, est, reuse=scope is None and est.compute in (None, "ces")
+                    )
+                    weight += reserve.extra_units(est)
+                    was_capped |= reserve.capped
+            weights.append(float(weight or est.mechanisms or 1))
+            capped.append(was_capped)
     return weights, capped
 
 
@@ -580,8 +587,10 @@ def plan_sweep(
     normalized_compute = (
         compute_arg(compute_name) if compute_name is not None else compute
     )
-    _validate_scope(scope, normalized_compute)
-    congruent = _validate_congruent(congruent, normalized_compute)
+    request = AnalysisRequest.resolve(
+        normalized_compute, scope=scope, congruent=congruent
+    )
+    congruent = request.congruent
     on_unreachable_mode = check_on_unreachable(on_unreachable, allow_none=True)
     memory_bytes = parse_memory(request_memory)
 
@@ -703,6 +712,48 @@ def _workload_axis(
     if len(workloads) < admitted_count:
         return AxisScope(explicit=tuple(workloads))
     return None
+
+
+def _cell_sia_specs(
+    data: dict,
+    index: int,
+    cell: tuple,
+    substrates: dict,
+    notices: list[str],
+    threshold: float,
+    strict: bool,
+) -> list:
+    """Price state-specific work on whole shards or in the stride collector."""
+    from pyphi.system import System
+
+    specs = data["sia_specs"]
+    if not specs or not data["sia_est"].conditional_composition:
+        return specs
+    label, formalism, subset, state = cell
+    with config.override(**_formalism_preset(formalism), progress_bars=False):
+        system = System.from_indices(substrates[label], tuple(state), subset=subset)
+        reserve = _state_reserve(system, data["sia_est"])
+    if reserve.capped:
+        notices.append(f"Cell {index} has a partial estimate for state ties")
+    if reserve.pairs <= 1:
+        return specs
+    specs = _reserve_shards(specs, reserve)
+    if specs[0].mode == "stride" and reserve.composition:
+        notices.append(
+            f"Cell {index} merge may require {reserve.composition} "
+            "additional Composition units"
+        )
+    peak = max(reserve.composition, *(spec.units for spec in specs))
+    if peak > threshold:
+        msg = (
+            f"Cell {index} state tie estimate {peak:.3g} "
+            f"exceeds infeasible_threshold {threshold:.3g}"
+        )
+        if strict:
+            raise ValueError(msg)
+        notices.append(msg)
+        warnings.warn(msg, PyPhiWarning, stacklevel=3)
+    return specs
 
 
 def plan_ces(
@@ -847,8 +898,8 @@ def plan_ces(
                 else None
             )
             sia_specs = (
-                plan_sia_shards(system, budget, memory_floor_bytes=memory_floor)
-                if needs_sia_tasks
+                _base_sia_shards(system, sia_est, budget, memory_floor)
+                if sia_est is not None
                 else []
             )
             for spec in [*ces_specs, *sia_specs]:
@@ -867,6 +918,7 @@ def plan_ces(
                 "connected": len(group_workloads),
                 "ces_specs": ces_specs,
                 "sia_specs": sia_specs,
+                "sia_est": sia_est,
                 "subset": tuple(system.unit_indices),
                 "partition_scheme": config.formalism.iit.system_partition_scheme,
                 "mechanism_partition_scheme": (
@@ -908,7 +960,16 @@ def plan_ces(
                 )
             )
             task_id += 1
-        for sia_spec in data["sia_specs"]:
+        sia_specs = _cell_sia_specs(
+            data,
+            cell_index,
+            cells[cell_index],
+            substrate_map,
+            notices,
+            infeasible_threshold,
+            strict,
+        )
+        for sia_spec in sia_specs:
             if sia_spec.mode == "stride":
                 has_strided_sia = True
             else:

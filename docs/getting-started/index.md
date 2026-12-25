@@ -38,12 +38,10 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
-Then install PyPhi. Version 2.0 is out as a release candidate, so until the
-final release the version has to be given; a bare `pip install pyphi` installs
-1.2 instead.
+Then install PyPhi from PyPI.
 
 ```bash
-uv pip install "pyphi>=2.0.0rc1"
+uv pip install pyphi
 ```
 
 Optional features are available as extras: `visualize` (plotting), `emd`
@@ -53,7 +51,7 @@ Optional features are available as extras: `visualize` (plotting), `emd`
 Install one or more with, e.g.:
 
 ```bash
-uv pip install "pyphi[visualize,emd]>=2.0.0rc1"
+uv pip install "pyphi[visualize,emd]"
 ```
 
 To install the latest development version:
@@ -65,7 +63,7 @@ uv pip install "git+https://github.com/wmayner/pyphi@main"
 ### Using pip
 
 ```bash
-pip install "pyphi>=2.0.0rc1"                             # 2.0 release candidate
+pip install pyphi
 pip install "git+https://github.com/wmayner/pyphi@main"   # latest development version
 ```
 
@@ -78,7 +76,7 @@ readable here; leave them on for real computations, where they are helpful.
 :tags: [remove-cell, skip-execution]
 
 # Colab: install PyPhi first. Skip this cell in a local environment that has it.
-!python -m pip install -U git+https://github.com/wmayner/pyphi.git@main
+%pip install "pyphi>=2,<3"
 ```
 
 ```{code-cell} python
@@ -188,6 +186,45 @@ writes any PyPhi result object to JSON, and {func}`~pyphi.load` reads it back.
 
 ```{code-cell} python
 pyphi.save(ces, "ces.json")
+```
+
+## Check a model of your own
+
+Here is the whole workflow for two noisy copies. A reads B and B reads A.
+Each unit copies its input with probability 0.9. Each row of its table
+lists the probabilities of OFF and ON, given one state of its parent.
+
+```{code-cell} python
+import numpy as np
+
+copy = np.array([[0.9, 0.1], [0.1, 0.9]])
+pair = pyphi.Substrate.from_factors(
+    [copy, copy], parents=[(1,), (0,)], unit_labels=("A", "B")
+)
+start = (0, 1)
+np.testing.assert_allclose(pair.tpm.row(start), [[0.1, 0.9], [0.9, 0.1]])
+assert np.isclose(pair.tpm.transition_probability(start, (1, 0)), 0.9 * 0.9)
+```
+
+The hand check matters. In state `(0, 1)`, A should switch on and B
+should switch off. Both succeed together with probability 0.81.
+
+```{code-cell} python
+with pyphi.config.override(**pyphi.iit4_2026):
+    estimate = pyphi.estimate_analysis(pair)
+    print(estimate)
+    result = pyphi.analyze(pair, start)
+    print(result.system_phi, result.structure_phi)
+    print([c.unit_indices for c in pair.complexes(start)])
+```
+
+The pair forms a single complex. Inspect `result.ces.distinctions` to
+see which mechanisms contribute. Keep the analysis settings and reading
+status with the quantities when exporting them.
+
+```{code-cell} python
+table = result.to_pandas()
+table[["formalism", "state", "phi", "big_phi", "reading_status", "composition_certified"]]
 ```
 
 ## Where to go next

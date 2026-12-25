@@ -15,6 +15,7 @@ from pyphi.macro.units import blackbox
 from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
 from pyphi.substrate import Substrate
+from test.conftest import IIT_4_CONFIG
 from test.macro.test_macro_tpm import MIN_TPM
 
 
@@ -67,11 +68,11 @@ class TestJudgeCandidate:
         assert verdict.witness is None
         assert verdict.num_competitors == 1
 
-    def test_not_integrated_at_precision(self):
-        # Positive but below precision: not strictly greater than zero.
-        verdict = judge_candidate(1e-15, [])
-        assert not verdict.valid
-        assert verdict.reason is Reason.NOT_INTEGRATED
+    def test_weak_unit_beats_a_reducible_competitor(self):
+        with IIT_4_CONFIG:
+            verdict = judge_candidate(1e-15, [(S1, 0.0)])
+        assert verdict.valid
+        assert verdict.reason is Reason.VALID
 
     def test_not_maximal_carries_strongest_witness(self):
         verdict = judge_candidate(0.2, [(S1, 0.1), (S2, 0.7), (S3, 0.3)])

@@ -58,8 +58,8 @@ from numpy.typing import NDArray
 from . import convert
 from . import exceptions
 from . import numerics
+from ._units import as_integer
 from ._workflow import append_provenance_section
-from ._workflow import as_integer
 from ._workflow import materialize_state
 from ._workflow import materialize_subset
 from ._workflow import run_batch
@@ -557,6 +557,9 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
                             "alpha": float(a_val),
                             "mean": float(a_val) / total,
                             "count": count,
+                            "prior": self.prior,
+                            "prior_only": count == 0,
+                            "regime": self.regime,
                         }
                     )
         return pd.DataFrame(rows)
@@ -565,7 +568,8 @@ class SubstratePosterior(HasProvenance, Displayable, ToPandasMixin, Serializable
         """Long-format DataFrame of per-unit Dirichlet parameters and means.
 
         One row per ``(state, unit, next_state)`` with columns ``state``,
-        ``unit``, ``next_state``, ``alpha``, ``mean``, and ``count``.
+        ``unit``, ``next_state``, ``alpha``, ``mean``, ``count``, ``prior``,
+        ``prior_only`` and ``regime``.
         """
         return super().to_pandas()
 
@@ -1046,6 +1050,8 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
 
     def _to_pandas(self) -> pd.DataFrame:
         n = len(self.samples)
+        estimator = self.provenance.estimator or {}
+        uncovered = self.coverage.uncovered_states
         complexes = (
             list(self.complex_samples) if len(self.complex_samples) == n else [None] * n
         )
@@ -1060,6 +1066,18 @@ class PhiPosterior(HasProvenance, Displayable, ToPandasMixin, Serializable):
                 "phi": self.samples,
                 "complex": complexes,
                 "complex_phi": complex_phi,
+                "state": [self.state] * n,
+                "subset": [self.subset] * n,
+                "seed": self.seed,
+                "regime": self.regime,
+                "prior": estimator.get("prior"),
+                "model": estimator.get("model"),
+                "assumes_causal_dynamics": self.regime == "observational",
+                "uncovered_states": [uncovered] * n,
+                "prior_only_rows": len(uncovered),
+                "screened": self.screened,
+                "formalism": self.config.formalism.iit.version if self.config else None,
+                "precision": self.config.numerics.precision if self.config else None,
             }
         )
 
@@ -1699,7 +1717,10 @@ def _phi_posterior(
         provenance=Provenance.capture(
             seed=seed,
             wall_time=time.perf_counter() - start,
-            estimator=posterior.provenance.estimator,
+            estimator={
+                **(posterior.provenance.estimator or {}),
+                "prior": posterior.prior,
+            },
         ),
         screen_margin=screen_margin,
         screened=screened,

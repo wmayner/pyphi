@@ -32,7 +32,6 @@ from pyphi.campaign.integrity import load_artifact
 from pyphi.campaign.integrity import parse_memory
 from pyphi.campaign.integrity import resolve_callable_ref
 from pyphi.campaign.integrity import verify_staged_inputs
-from pyphi.campaign.merge import _pin_key
 from pyphi.campaign.models import CampaignTaskOutput
 from pyphi.campaign.models import CellOutput
 from pyphi.campaign.models import CESShardTask
@@ -50,6 +49,7 @@ from pyphi.campaign.store import checkpoint_output
 from pyphi.campaign.store import substrate_filename
 from pyphi.conf import config
 from pyphi.cost import shard_cache_budget_bytes
+from pyphi.formalism.iit4 import _partition_scores as scores
 from pyphi.models.explanation import sia_runner_up_key
 from pyphi.sweeps import _run_cell
 from pyphi.sweeps import _Skipped
@@ -140,7 +140,12 @@ def _prefix_contenders(
         if value == best or (
             isinstance(value, Real)
             and isinstance(best, Real)
-            and numerics.eq(float(value), float(best))
+            and (
+                numerics.eq(float(value), float(best))
+                or math.isclose(
+                    float(value), float(best), rel_tol=scores.GUARD, abs_tol=scores.GUARD
+                )
+            )
         ):
             kept.append((idx, candidate))
     return kept
@@ -175,29 +180,21 @@ def _top_two_min_scores(
 def _bounded_runner_candidates(
     indexed_candidates: list[tuple[int, Any]], strategy: Any
 ) -> tuple[RunnerCandidate, ...]:
-    """Keep the smallest partition key per score up to the runner-up ceiling."""
+    """Keep every potentially distinct score up to the runner-up ceiling."""
     if not indexed_candidates:
         return ()
     from pyphi.formalism.iit4 import _system_dp
 
     key, _ = sia_runner_up_key(strategy)
-    tolerance = 10.0 ** -int(config.numerics.precision)
+    tolerance = scores.GUARD
     valued = [(float(key(cand)), idx, cand) for idx, cand in indexed_candidates]
     least = min(v for v, _, _ in valued)
     clear = least + 4.0 * tolerance * (1.0 + abs(least))
     above = [v for v, _, _ in valued if v > clear]
     bound = _system_dp.runner_up_ceiling(min(above), tolerance) if above else math.inf
 
-    # For candidates with identical float score under ``key``, only the one with
-    # minimal partition.lex_key() can ever win runner_up_from_candidates.
-    best_per_score: dict[float, tuple[bytes, int, Any]] = {}
-    for val, idx, cand in valued:
-        if val > bound:
-            continue
-        lex = cand.partition.lex_key()
-        existing = best_per_score.get(val)
-        if existing is None or lex < existing[0]:
-            best_per_score[val] = (lex, idx, cand)
+    # Equal positive binary64 scores can conceal unequal losses. The
+    # collector can compare them using the original system and state.
 
     return tuple(
         RunnerCandidate(
@@ -206,7 +203,8 @@ def _bounded_runner_candidates(
             normalized_phi=float(cand.normalized_phi),
             partition=cand.partition,
         )
-        for _, (_, idx, cand) in sorted(best_per_score.items(), key=lambda kv: kv[1][1])
+        for val, idx, cand in valued
+        if val <= bound
     )
 
 
@@ -238,6 +236,21 @@ def _build_stride_summary(
     else:
         kept_objs = set(map(id, resolve_ties.resolve(candidates, primary, min)))
         selectable = [(idx, c) for idx, c in indexed if id(c) in kept_objs]
+
+    if indexed and config.formalism.iit.version != "IIT_3_0":
+        # Retain all competitors whose normalized scores may overlap
+        # the minimum, including an apparent tie lost to rounding.
+        # numerics: exact — screen for replay, preserving all possible winners.
+        floor = min(float(c.normalized_phi) for _, c in indexed)
+        # numerics: exact — pad the lower bound for roundoff.
+        ceiling = floor + scores.GUARD * max(1, abs(floor))
+        seen = {idx for idx, _ in selectable}
+        selectable.extend(
+            (i, c)
+            for i, c in indexed
+            # numerics: exact — retain all candidates in the padded interval.
+            if i not in seen and c.normalized_phi <= ceiling
+        )
 
     tie_ids = {id(tie) for tie in ties}
     extra_candidates = tuple(
@@ -297,42 +310,22 @@ def partition_stride_entries(
     stride: tuple[int, int] = (0, 1),
 ) -> list[CellOutput]:
     """Evaluate one mechanism partition-stride cell, returning one entry per pin."""
-    from pyphi.formalism.queries import evaluate_mechanism_partition_stride
+    from pyphi.formalism.queries import evaluate_mechanism_partition_stride_summary
 
     pins = _mechanism_state_pins(system, direction, mechanism, purview)
-    partition_indices = dict(zip(parts, indices, strict=True))
     entries: list[CellOutput] = []
     for pin in pins or (None,):
-        pin_ria, eval_indices, candidates = evaluate_mechanism_partition_stride(
+        pin_ria, summary = evaluate_mechanism_partition_stride_summary(
             system,
             direction,
             mechanism,
             purview,
             parts,
             indices,
+            scheme=scheme,
+            stride=stride,
             state=pin,
         )
-        if candidates and pin_ria.partition in partition_indices:
-            summary = _build_stride_summary(
-                pin_ria,
-                pin_ria.partition_ties,
-                stride,
-                len(parts),
-                partition_indices,
-                eval_indices,
-                candidates,
-                config.formalism.iit.mip_tie_resolution,
-                scheme=scheme,
-                pin_key=_pin_key(pin_ria),
-            )
-        else:
-            summary = StrideSummary(
-                stride=stride,
-                partition_count=0,
-                evaluated_count=0,
-                scheme=scheme,
-                pin_key=_pin_key(pin_ria),
-            )
         entries.append(
             CellOutput(status="ok", result=pin_ria, traceback=None, summary=summary)
         )
@@ -391,7 +384,16 @@ def sia_stride_entries(
 
     from pyphi.formalism.iit4 import sia_stride_search
 
-    kind, payload = sia_stride_search(system, parts, return_candidates=True)
+    kind, payload = sia_stride_search(
+        system,
+        parts,
+        stride_summary_spec={
+            "indices": indices,
+            "stride": stride,
+            "partition_count": len(parts),
+            "scheme": scheme,
+        },
+    )
     if kind == "short_circuit":
         return [
             CellOutput(
@@ -409,27 +411,7 @@ def sia_stride_entries(
         ]
 
     entries: list[CellOutput] = []
-    partition_indices = dict(zip(parts, indices, strict=True))
-    for key, pair_sia, candidates in payload:
-        ties = getattr(pair_sia, "ties", None) or (pair_sia,)
-        eval_indices = [partition_indices[c.partition] for c in candidates]
-        pair_key = (
-            None if key[0] is None else tuple(int(x) for x in key[0]),
-            None if key[1] is None else tuple(int(x) for x in key[1]),
-        )
-        summary = _build_stride_summary(
-            pair_sia,
-            ties,
-            stride,
-            len(parts),
-            partition_indices,
-            eval_indices,
-            candidates,
-            config.formalism.iit.sia_tie_resolution,
-            scheme=scheme,
-            pair_key=pair_key,
-            system_level=True,
-        )
+    for _key, pair_sia, summary in payload:
         entries.append(
             CellOutput(status="ok", result=pair_sia, traceback=None, summary=summary)
         )

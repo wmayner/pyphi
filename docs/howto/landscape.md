@@ -113,17 +113,14 @@ and reports finite-difference derivatives. The default quantity is
 is exactly flat wherever the integration is negative, so its derivative says
 nothing there; the signed value still varies with the parameter.
 
-A direct analysis can stop when a cut's raw $\varphi$ counts as zero.
+A direct analysis can stop when a cut has nonpositive signed loss.
 `landscape_section` and `perturb` disable this stop at every point. With
 the default tie rules this lets the search compare signed normalized
 values across all cuts tied after clamping, at the cost of a full
 search even at reducible points. Different weights can still give
 different `signed_phi` values at an exact tie, depending on unit order.
-
-Numerical ties can shift a switch or introduce a small jump even in the
-normalized values. Near zero the early stop can also affect the clamped
-$\varphi_s$. To compare a direct analysis to a grid point, use the same
-preset and set `shortcircuit_sia=False` as in {ref}`tie-early-stop`.
+To compare signed values with a direct analysis, use the same preset
+and set `shortcircuit_sia=False` as in {ref}`tie-early-stop`.
 
 ```{code-cell} python
 result = pyphi.perturb(axis, (1, 0, 0), 0.7)

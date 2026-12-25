@@ -222,6 +222,7 @@ def _build_scope_report(
     can_bound = (
         is_ces
         and not isinstance(result.relations, NullRelations)
+        and resolved.resolution_method != "greedy"
         and not missing_groups
         and sia_mode in ("shards", "whole")
         and sia_exact
@@ -371,7 +372,7 @@ def _merge_cell(
     for (mechanism, direction, purview), entries in stride_entries.items():
         if f"stride:{mechanism}:{direction}:{purview}" in missing_groups:
             continue
-        merged = merge_stride_rias(entries)
+        merged = merge_stride_rias(entries, system=system)
         purview_rias.setdefault((mechanism, direction), {})[purview] = merged
 
     # Per-purview RIAs -> MICE -> distinctions for split mechanisms.
@@ -438,6 +439,7 @@ def _merge_cell(
     distinctions = UnresolvedDistinctions(
         (d for d in whole_distinctions.values() if d),
         scope=effective_scope,
+        system_fingerprint=system.fingerprint,
         config=config.snapshot(),
     )
 

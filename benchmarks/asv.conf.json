@@ -39,11 +39,10 @@
         "python -m build --wheel -o {build_cache_dir} {build_dir}"
     ],
 
-    // Install the built wheel with the `emd` extra so the EMD microbenchmark
-    // can import POT. asv's default install omits extras; without this the
-    // managed environment lacks `pot` and micro.Emd fails.
+    // Keep installed dependencies aligned with benchmark discovery and setup.
+    // EMD, the MCP server and all six CES renderers need their own extras.
     "install_command": [
-        "in-dir={env_dir} python -m pip install {wheel_file}[emd] --force-reinstall"
+        "in-dir={env_dir} python -m pip install {wheel_file}[emd,mcp,visualize] --force-reinstall"
     ],
 
     // the base URL to show a commit for the project.

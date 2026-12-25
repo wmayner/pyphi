@@ -94,6 +94,7 @@ from pyphi.formalism.actual_causation.compute import probability_distance
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.partition import mechanism_partitions
 from test.hypothesis_utils import binary_state
+from test.hypothesis_utils import example_budget
 from test.hypothesis_utils import small_substrate
 
 _ZERO = 1e-9
@@ -116,7 +117,7 @@ def _iit3_phi(substrate: Substrate, state: tuple[int, ...]) -> float:
 class TestCapMonotonicityAcrossVersions:
     """The 2026 ii(s) cap never raises system phi above the 2023 value."""
 
-    @settings(max_examples=30, deadline=None)
+    @settings(max_examples=example_budget(30), deadline=None)
     @given(data=st.data())
     def test_phi_2026_le_phi_2023(self, data) -> None:
         substrate = data.draw(small_substrate())
@@ -260,7 +261,7 @@ class TestAcIitSignAgreement:
                     )
         assert total > 0, "no non-degenerate partitions exercised"
 
-    @settings(max_examples=40, deadline=None)
+    @settings(max_examples=example_budget(40), deadline=None)
     @given(data=st.data())
     def test_random_substrates(self, data) -> None:
         substrate = data.draw(small_substrate())

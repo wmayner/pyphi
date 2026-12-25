@@ -47,8 +47,8 @@ straddles one.
 **The signed values.** The positive-part clamp makes ``phi`` and
 ``normalized_phi`` flat wherever the selected integration is negative.
 ``signed_phi`` and ``signed_normalized_phi`` give the values before the
-clamp. A direct analysis can stop when a partition's raw φ counts as
-zero. Its signed values then describe the partition selected among
+clamp. A direct analysis can stop at the first nonpositive signed
+loss. Its signed values then describe the partition selected among
 those visited and can depend on the order of the units.
 
 Both functions in this module use ``shortcircuit_sia=False`` at every
@@ -56,9 +56,7 @@ point so the exact search can compare all partitions, including at
 reducible points. This can cost a full sweep. The default rules prefer
 smaller signed normalized φ among partitions tied after clamping. Cuts
 of different weights can tie even here, leaving ``signed_phi`` dependent
-on unit order. Numerical ties can shift a switch or introduce a small
-jump in the normalized value. Near zero, even the clamped φₛ can differ
-from a direct analysis that stops early. See :doc:`/howto/tie-breaking`.
+on unit order. See :doc:`/howto/tie-breaking`.
 
 The partition margin uses the clamped normalized values before
 the intrinsic-information requirement. With the default rules a
@@ -406,8 +404,8 @@ def _analyze(
     candidate system.
 
     With ``every_partition``, the analysis runs with
-    ``shortcircuit_sia=False`` to disable early stopping at a raw φ
-    within tolerance of zero. Otherwise the active setting is used, or
+    ``shortcircuit_sia=False`` to disable early stopping at a
+    nonpositive signed φ. Otherwise the active setting is used, or
     the preset's when ``formalism`` names one. When ``apply_context`` is
     ``False``, the caller has already installed the resolved configuration
     context (such as inside :func:`pyphi._workflow.run_batch`).
@@ -703,8 +701,8 @@ def landscape_section(
 
     Each point uses ``shortcircuit_sia=False`` to avoid computing signed
     values and margins from a truncated partition sweep. Use the same
-    setting when comparing a direct analysis to a grid point. Even φₛ
-    can differ near zero. See the notes of :mod:`pyphi.landscape`.
+    setting when comparing a direct analysis to a grid point. See the
+    notes of :mod:`pyphi.landscape`.
     """
     start = time.perf_counter()
     on_unreachable_mode = check_on_unreachable(on_unreachable)

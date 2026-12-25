@@ -44,8 +44,10 @@ purviews. {doc}`/theory/computational-complexity` has the measurements.
 
 ## Count the work
 
-{func}`pyphi.estimate_analysis <pyphi.cost.estimate_analysis>` walks the same
-enumerations the analysis would, without computing any φ. It needs no state.
+{func}`pyphi.estimate_analysis <pyphi.cost.estimate_analysis>` counts candidate
+mechanisms, purviews and partitions without computing any φ. It needs no state.
+It uses connectivity to filter purviews. An IIT 4.0 analysis can skip many more
+when the {ref}`transition probabilities rule them out <complexity-dependence>`.
 
 ```{code-cell} python
 substrate = pyphi.examples.iit4_2023_fig6d_substrate()
@@ -57,9 +59,9 @@ estimate takes milliseconds at any size. On a sparsely connected substrate
 the estimate walks the purview sets that the connectivity leaves, and that
 walk has its own budget, `limit` (one million steps by default). When the
 count would exceed the budget, as it does for a ring of ten units, the
-estimate returns at once (in milliseconds) with `capped=True`; the counts are
-then lower bounds. A small budget shows what that looks like on this six-unit
-substrate:
+estimate returns at once (in milliseconds) with `capped=True`. Those counts
+are lower bounds on the candidate set before pruning by transition
+probabilities. This six-unit example uses a small budget to show the cap.
 
 ```{code-cell} python
 estimate = pyphi.estimate_analysis(substrate, limit=1_000)
@@ -88,6 +90,53 @@ including its factored elimination width:
 ```{code-cell} python
 pyphi.estimate_analysis(substrate, compute="sia").system_partitions
 ```
+
+(estimate-state-tie)=
+## When a state tie adds work
+
+The estimate describes one system search. Under IIT 4.0,
+`conditional_composition` flags a possible appeal to the structure.
+If multiple states maximize intrinsic specification, each competing
+cause–effect pair needs its own partition search. A positive tie at
+Integration can require a single unrestricted sweep over mechanisms,
+even for `compute="sia"` or a scoped structure. Estimate both the ordinary
+request and this possible additional sweep before scheduling a large run.
+
+```{code-cell} python
+ordinary = pyphi.estimate_analysis(substrate, compute="sia")
+extra = pyphi.estimate_analysis(substrate, compute="distinctions", congruent=False)
+ordinary.conditional_composition, extra.distinction_units, extra.capped
+```
+
+A larger system can finish sooner when it has a unique specified state.
+For example, in an all-OFF noisy ring where each unit copies the XOR of
+itself and its two neighbors with probability 0.9, four cause states survive
+Integration at 12 units. The upper-bound partition search still needs
+Composition. The 11- and 13-unit rings avoid this sweep.
+
+When setting `mip_search="UPPER_BOUND"` with `config.override`, leave
+`formalism` unset in both `estimate_analysis` and `analyze`. An explicit
+version reapplies its complete preset, including `mip_search="EXACT"`.
+See {doc}`cache` for memory settings when using several worker processes.
+
+A full unscoped structure can reuse the unrestricted sweep. A scoped
+structure still needs its own sweep. Under IIT 3.0 the per-cut concept
+work belongs to the ordinary estimate even if only the SIA is requested.
+
+Campaigns check the actual specified states for cells with at most 4,096
+states. For tied specifications their task weights include the competing
+partition searches and reserve the possible sweep before the winner is
+known. A strided campaign resolves the tie at collection, so its plan
+reports that extra work separately. Larger state spaces carry a partial
+estimate. This planning probe computes no integrated information.
+
+The MCP server checks a shared allowance before repeated searches,
+unrestricted Composition and concrete relation expansion. Its concrete
+relation limit uses a planning estimate of 2 KiB per relation and at
+most one quarter of the process memory allowance, capped at 250,000
+relations. Actual memory use varies. A refusal can be retried with
+`confirm_large=true` when adequate resources are available. The exact
+Composition solver's own limits still apply.
 
 ## What to reduce
 

@@ -155,3 +155,37 @@ def test_np_hashable_cut_matrices_of_any_dtype_are_one_key():
         utils.np_hashable(cut.astype(float)),
     }
     assert len(keys) == 1
+
+
+def test_np_hash_separates_arrays_with_same_bytes_but_different_shape():
+    a = np.zeros((2, 2), dtype=np.int32)
+    b = np.zeros((4,), dtype=np.int32)
+    assert a.tobytes() == b.tobytes()
+    assert utils.np_hash(a) != utils.np_hash(b)
+
+
+def test_np_hash_separates_arrays_with_same_bytes_but_different_dtype():
+    a = np.zeros((1,), dtype=np.float64)
+    b = np.zeros((2,), dtype=np.int32)
+    assert a.tobytes() == b.tobytes()
+    assert utils.np_hash(a) != utils.np_hash(b)
+    c = np.array([0, 1], dtype=np.int32)
+    d = c.view(np.float32)
+    assert utils.np_hash(c) != utils.np_hash(d)
+
+
+def test_np_hash_equal_for_equal_arrays_regardless_of_memory_order():
+    x = np.arange(6.0).reshape(2, 3)
+    assert utils.np_hash(x) == utils.np_hash(x.copy())
+    assert utils.np_hash(x) == utils.np_hash(np.asfortranarray(x))
+    view = x[:, ::2]
+    assert not view.flags.c_contiguous
+    assert utils.np_hash(view) == utils.np_hash(np.ascontiguousarray(view))
+    assert utils.np_hash(None) == hash(None)
+
+
+def test_np_hash_preserves_scalar_shape_and_structured_fields():
+    assert utils.np_hash(np.zeros(())) != utils.np_hash(np.zeros(1))
+    assert utils.np_hash(np.zeros(1, dtype=[("i", "i8")])) != utils.np_hash(
+        np.zeros(1, dtype=[("j", "i8")])
+    )

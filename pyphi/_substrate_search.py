@@ -21,6 +21,7 @@ from . import validate
 from .condensation import Candidate
 from .condensation import _config_iit_version  # pyright: ignore[reportPrivateUsage]
 from .condensation import _sia_unit_indices  # pyright: ignore[reportPrivateUsage]
+from .condensation import composition_score
 from .condensation import exclusion_cascade
 from .condensation import exclusion_records
 from .condensation import iit3_exclusion_cascade
@@ -260,14 +261,20 @@ def _evaluate_candidates(
     *,
     parallel: bool | None,
     progress: bool | None,
+    only_positive: bool = False,
 ) -> tuple[list[Any], dict[UnitIndices, System]]:
     """Return ordered SIAs and the explicit systems needed for tie-breaking.
 
     Rebuilding a supplied system from its indices loses its partition and
     pinned background. The default powerset stays lazy and needs no lookup.
+    When ``only_positive`` is true, reducible (φₛ = 0) candidates are dropped
+    during streaming (and inside parallel workers) rather than retained until
+    the sweep completes.
     """
     from pyphi import conf
     from pyphi.conf import config
+    from pyphi.parallel import FilterFold
+    from pyphi.parallel import map_fold
     from pyphi.parallel import map_reduce
 
     explicit: dict[UnitIndices, System] = (
@@ -291,14 +298,25 @@ def _evaluate_candidates(
     )
     # The exclusion cascade resolves tiers in input order.
     pkwargs["ordered"] = True
-    result: Any = map_reduce(
-        sia_fn,
-        iterable,
-        total=total,
-        map_kwargs=map_kwargs,
-        desc="Evaluating complexes",
-        **pkwargs,
-    )
+    if only_positive:
+        result: Any = map_fold(
+            sia_fn,
+            iterable,
+            folder=FilterFold(bool),
+            total=total,
+            map_kwargs=map_kwargs,
+            desc="Evaluating complexes",
+            **pkwargs,
+        )
+    else:
+        result = map_reduce(
+            sia_fn,
+            iterable,
+            total=total,
+            map_kwargs=map_kwargs,
+            desc="Evaluating complexes",
+            **pkwargs,
+        )
     assert result is not None
     return list(result), explicit
 
@@ -319,19 +337,18 @@ def irreducible_sias(
     obtained from :func:`complexes`. The arguments are as in
     :func:`all_sias`.
     """
-    return list(
-        filter(
-            None,
-            all_sias(
-                substrate,
-                state,
-                candidates=candidates,
-                formalism=formalism,
-                parallel=parallel,
-                progress=progress,
-            ),
+    from pyphi.conf import presets
+
+    with presets.use(formalism):
+        results, _ = _evaluate_candidates(
+            substrate,
+            state,
+            candidates,
+            parallel=parallel,
+            progress=progress,
+            only_positive=True,
         )
-    )
+        return results
 
 
 def complexes(
@@ -372,7 +389,12 @@ def complexes(
 
     with presets.use(formalism):
         analyses, explicit = _evaluate_candidates(
-            substrate, state, candidates, parallel=parallel, progress=progress
+            substrate,
+            state,
+            candidates,
+            parallel=parallel,
+            progress=progress,
+            only_positive=True,
         )
 
         def _as_candidate(sia: Any) -> Candidate:
@@ -389,7 +411,9 @@ def complexes(
                 phi=float(sia.phi),
                 sia_provider=lambda: sia,
                 system_provider=system,
-                compute_big_phi=lambda candidate: float(candidate.ces(sia=sia).big_phi),
+                compute_big_phi=lambda candidate: composition_score(
+                    candidate.ces(sia=sia)
+                ),
             )
 
         cascade_candidates = [_as_candidate(sia) for sia in analyses if sia]

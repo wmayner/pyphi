@@ -13,8 +13,8 @@ from typing import Any
 import numpy as np
 
 from pyphi import numerics
+from pyphi._units import as_integer
 from pyphi._workflow import append_provenance_section
-from pyphi._workflow import as_integer
 from pyphi._workflow import run_batch
 from pyphi.conf import config
 from pyphi.display import Description

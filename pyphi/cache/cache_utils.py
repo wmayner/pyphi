@@ -11,6 +11,7 @@ import weakref
 from collections import namedtuple
 from collections.abc import Callable
 from collections.abc import Mapping
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -23,8 +24,8 @@ from pyphi.conf import config
 
 _CacheInfo = namedtuple(
     "CacheInfo",
-    ["hits", "misses", "currsize", "nbytes", "evictions"],
-    defaults=(0, 0),
+    ["hits", "misses", "currsize", "nbytes", "evictions", "admissions", "rejections"],
+    defaults=(0, 0, 0, 0),
 )
 
 
@@ -117,11 +118,30 @@ def memory_full():
     return _governor.resident_bytes() >= _ceiling_bytes()
 
 
-def _ceiling_bytes() -> int:
-    settings = config.infrastructure
+# Set only during a task in a local process pool. Keep the runtime
+# allowance separate from the configuration recorded on scientific results.
+_worker_share: ContextVar[int | None] = ContextVar("pyphi_worker_share", default=None)
+
+
+def _local_worker_share(num_workers: int, settings: Any) -> int | None:
+    """Divide a percentage budget after accounting for the parent's RSS.
+
+    The parent and all local workers draw on the same machine or cgroup.
+    Explicit byte limits already apply to individual processes.
+    """
+    if settings.memory_ceiling_bytes is not None:
+        return None
+    return max(0, _ceiling_bytes(settings) - _governor.resident_bytes()) // num_workers
+
+
+def _ceiling_bytes(settings: Any = None) -> int:
+    if settings is None:
+        settings = config.infrastructure
     if settings.memory_ceiling_bytes is not None:
         return settings.memory_ceiling_bytes
-    return memory_limit_bytes() * settings.memory_ceiling_percentage // 100
+    ceiling = memory_limit_bytes() * settings.memory_ceiling_percentage // 100
+    share = _worker_share.get()
+    return ceiling if share is None else min(share, ceiling)
 
 
 _lock = threading.RLock()
@@ -319,7 +339,7 @@ class ByteBoundedStore:
         self._entries: dict[Any, _Slot] = {}
         self._store_lock = threading.RLock()
         self._on_evict = on_evict
-        self.evictions = 0
+        self.evictions = self.admissions = self.rejections = 0
         self.generation = 0
         self._weight = 0
         with self.lock:
@@ -329,6 +349,10 @@ class ByteBoundedStore:
     def nbytes(self) -> int:
         """Estimated bytes held by this store's entries."""
         return self._weight
+
+    def metrics(self) -> tuple[int, int, int, int]:
+        """Resident bytes, evictions, admissions and refusals for lack of space."""
+        return self.nbytes, self.evictions, self.admissions, self.rejections
 
     def lookup(self, key: Any) -> Any:
         """Read an entry without acquiring a lock and mark it recently used."""
@@ -357,7 +381,9 @@ class ByteBoundedStore:
                 self._entries[key] = slot
                 self.data[key] = value
                 self._weight += weight
+                self.admissions += 1
                 return True
+            self.rejections += 1
             return False
 
     def evict_oldest(self) -> int:
@@ -396,7 +422,7 @@ class ByteBoundedStore:
                 self.generation += 1
                 self.data.clear()
                 self._entries.clear()
-                self.evictions = 0
+                self.evictions = self.admissions = self.rejections = 0
                 self._weight = 0
             _governor.on_clear(freed)
 

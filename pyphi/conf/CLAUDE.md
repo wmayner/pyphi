@@ -69,10 +69,9 @@ documentation for it is the `pyphi/conf/__init__.py` module docstring and
 
 - **`version`**: `"IIT_3_0"` / `"IIT_4_0_2023"` / `"IIT_4_0_2026"`
   (default: `"IIT_4_0_2026"`)
-- **`shortcircuit_sia`** (default true) allows early stopping on raw φ
-  within tolerance of zero. Tie resolution uses the partitions visited.
-  A larger raw φ can win a normalized tie even against a zero cut.
-  Near zero, compare with the option disabled.
+- **`shortcircuit_sia`** (default true) allows an exact IIT 4.0 sweep to
+  stop at the first nonpositive signed loss. Disable for full signed
+  comparisons, partition ties and margins.
 - **`shortcircuit_distinctions`**: Skip the remaining MICE search when a
   distinction is already known reducible (default: true)
 - **`background_conditioning`**: cause-side background handling —
@@ -115,16 +114,15 @@ documentation for it is the `pyphi/conf/__init__.py` module docstring and
 - **`clear_system_caches_after_computing_sia`**: Clear after each SIA (default: false)
 - **`memory_ceiling_percentage`**: Memory limit for in-memory caches, as a
   percentage of the memory the process may use (default: 50) — its cgroup
-  allowance where it has one, total physical memory otherwise
+  allowance where it has one, total physical memory otherwise. Local process
+  workers divide the remaining allowance after accounting for parent RSS.
 - **`memory_ceiling_bytes`**: Absolute resident-memory ceiling above which
   the caches hold occupancy steady, evicting least recently used entries to
   admit new ones (default: `None`). Replaces the percentage when set, for an
   allowance no cgroup reports. Campaign shard execution sets it from the memory
   the shard is actually allowed, falling back to its planned request.
-  **Despite the name it bounds the whole process, not the caches** — it is
-  compared against total RSS, of which the caches are a small part (70–130 MB
-  against 2.6 GB resident on a sampled 21-unit CES shard). Size it from the
-  process's allowance; the caches get that ceiling less the non-cache baseline.
+  The byte threshold applies to each process separately. Both options govern
+  cache admission. Working arrays and results can still raise total RSS.
 
 ## Measures (`config.formalism.iit`)
 
@@ -194,11 +192,18 @@ documentation for it is the `pyphi/conf/__init__.py` module docstring and
   `("NORMALIZED_PHI", "SIGNED_NORMALIZED_PHI", "NEGATIVE_PHI", "PARTITION_LEX")`
   (pinned by both IIT 4.0 presets). `SIGNED_NORMALIZED_PHI` is the normalized
   φₛ before the positive-part clamp. It can separate cuts that clamp to
-  zero. All numerical stages use the configured tolerance. Scores and
-  partitions can depend on unit order near a tie.
+  zero. IIT 4.0 exact searches refine near ties using the likelihoods.
+  `precision` still governs state and purview ties among positive scores.
   The IIT 3.0 preset uses `("PHI", "PARTITION_LEX")`; under IIT 3.0 the
   minimum information partition is the one with the smallest |Φ|, and the
   reported Φ keeps its sign.
+
+## Composition (`config.infrastructure`)
+
+- `allow_greedy_composition` defaults to `False`. An exhausted joint search
+  raises `UnresolvedCompositionError` with the feasible distinctions. Set
+  this option only for exploratory reporting. Selecting a system state or
+  resolving exclusion still requires certified scores.
 
 ## Debugging & Output (`config.infrastructure`)
 

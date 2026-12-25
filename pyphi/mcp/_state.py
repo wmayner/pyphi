@@ -8,11 +8,13 @@ import json
 from collections.abc import Sequence
 from typing import Annotated
 from typing import Any
+from typing import cast
 
 import numpy as np
 from pydantic import BeforeValidator
 
 import pyphi
+from pyphi.analysis import Product
 from pyphi.conf import presets
 from pyphi.conf._helpers import PARALLEL_LEVELS
 from pyphi.conf._helpers import parallel_overrides
@@ -157,14 +159,14 @@ def formalism_overrides(
     return canonical, overrides
 
 
-def compute_arg(compute: str) -> str | None:
+def compute_arg(compute: str) -> Product | None:
     """Convert a tool's ``compute`` string into ``pyphi.analyze``'s value."""
     if compute not in ("full", "sia", "ces", "distinctions"):
         raise ValueError(
             f"unknown compute: {compute!r}; expected 'full', 'sia', 'ces' or "
             "'distinctions'"
         )
-    return None if compute == "full" else compute
+    return None if compute == "full" else cast(Product, compute)
 
 
 def _reject_bool(value: Any) -> Any:

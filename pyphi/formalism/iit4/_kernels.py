@@ -41,6 +41,7 @@ only the system's own units.
 from __future__ import annotations
 
 import contextlib
+import functools
 import math
 import sys
 import weakref
@@ -51,20 +52,22 @@ from collections.abc import Mapping
 from collections.abc import Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
 
-from pyphi import numerics
 from pyphi.conf import config
 from pyphi.core.repertoire_algebra import _SMALLEST_NORMAL
+from pyphi.core.tpm import _dyadic
 from pyphi.core.tpm import _unit_ops
 from pyphi.direction import Direction
 from pyphi.measures.distribution import pointwise_mutual_information
 from pyphi.measures.distribution import pointwise_mutual_information_vector
-from pyphi.models.explanation import _runner_up_index
 from pyphi.system import System
+
+from . import _partition_scores as scores
 
 # Regrouping a product by parts can move it across the smallest normal
 # float. Leave a factor of two for roundoff and replay such cuts in the
@@ -180,6 +183,7 @@ class FactorTables:
 
     def __init__(self, system: Any) -> None:
         self.units: tuple[int, ...] = tuple(system.unit_indices)
+        self._full_system = not system.external_indices
         self.alphabet_sizes: tuple[int, ...] = tuple(
             int(k) for k in system.substrate.factored_tpm.alphabet_sizes
         )
@@ -189,12 +193,33 @@ class FactorTables:
         self.inputs: dict[int, tuple[int, ...]] = self.effect_inputs
         self._effect: dict[int, NDArray[np.float64]] = {}
         self._cause: dict[int, NDArray[np.float64]] = {}
+        # A target's exact mean depends on the output letter (None for
+        # causes) and the fixed or averaged inputs, even across mechanisms.
+        self.exact_means: dict[
+            tuple[int, int | None, tuple[int | slice, ...]], Fraction
+        ] = {}
+        self._dyadic_means: dict[
+            tuple[int, int | None, tuple[int | slice, ...]], tuple[int, int]
+        ] = {}
+        self._state_map: dict[int, int] = dict(enumerate(self.state))
+        self.cause_counts: dict[int, tuple[NDArray[np.object_], int] | None] = {}
         self.cause_tails: dict[int, tuple[NDArray[np.float64], NDArray[np.int64]]] = {}
         self._effect_tables: dict[int, NDArray[np.float64]] = {}
+        self._cause_key_axes: dict[int, tuple[int, ...] | None] = {}
         self._cause_tables: dict[tuple[int, tuple[int, ...]], NDArray[np.float64]] = {}
         self._unconstrained_cause: dict[int, float] = {}
         self._averaged: dict[
             tuple[tuple[int, ...], tuple[int, ...], bool], NDArray[np.intp]
+        ] = {}
+        # Filled by pyphi.formalism.iit4._dependence: the sources that each
+        # unit depends on for every retained subset of its inputs, and the
+        # candidate purviews of the last mechanism asked about.
+        self.dependence: dict[
+            tuple[Direction, int], tuple[tuple[int, ...], NDArray[np.int64] | None]
+        ] = {}
+        self.candidates: dict[
+            Direction,
+            tuple[tuple[int, ...], tuple[tuple[tuple[int, ...], ...], bool]],
         ] = {}
         from pyphi.core import repertoire_algebra as ra
 
@@ -245,6 +270,25 @@ class FactorTables:
             self._cause[unit] = cause.reshape(cause_sizes)
 
         self._keep_cause_tails(system)
+
+    @functools.cached_property
+    def exact_products(self) -> bool:
+        """Can every partition probability be represented without rounding?
+
+        For a deterministic binary table each uniform mean has at most
+        one denominator bit per input. The sum of those widths bounds
+        every partial and final product, regardless of grouping.
+        """
+        return (
+            self._full_system
+            and len(self.units) <= 7
+            and not self.cause_tails
+            and all(k == 2 for k in self.alphabet_sizes)
+            and all(
+                np.all((f == 0) | (f == 1))
+                for f in (*self._effect.values(), *self._cause.values())
+            )
+        )
 
     def _keep_cause_tails(self, system: Any) -> None:
         """Keep unrounded likelihoods for the current cause letters."""
@@ -313,7 +357,26 @@ class FactorTables:
             ``a`` is the probability of the unit's current state, with the
             inputs in ``a`` averaged and the others fixed at ``kept_state``.
         """
-        key = (unit, kept_state)
+        # A dense declaration can hide a sparse likelihood. If the two
+        # slices are bitwise identical, every earlier binary mean leaves
+        # them identical and every later mean sees the same inputs. Drop
+        # such axes only from the cache key, never from the mask or table.
+        # Below eight inputs even 128 distinct binary tables fit in 128 KiB.
+        key_state = kept_state
+        if len(kept_state) >= 8:
+            axes = self._cause_key_axes
+            if unit not in axes:
+                raw = self._cause[unit]
+                varying = None
+                if all(k == 2 for k in raw.shape):
+                    compact = _dyadic.compact(raw.view(np.uint64))
+                    if compact.shape != raw.shape:
+                        varying = tuple(i for i, k in enumerate(compact.shape) if k > 1)
+                axes[unit] = varying
+            active = axes[unit]
+            if active is not None:
+                key_state = tuple(kept_state[i] for i in active)
+        key = unit, key_state
         table = self._cause_tables.get(key)
         if table is None:
             table = subset_table(self._cause[unit], kept_state)
@@ -987,7 +1050,7 @@ class Selection:
         every partition was evaluated and another exists.
     complete : bool
         Whether the selection covers a full sweep. False if a clamped
-        raw φ within tolerance of zero stopped the sweep before the end.
+        raw φ of zero stopped the sweep before the end.
     """
 
     ties: tuple[Any, ...]
@@ -995,6 +1058,10 @@ class Selection:
     runner_up: Any | None
     nearest: Iterable[Any]
     complete: bool
+    symbolic_ties: Any | None = None
+    replay: Any | None = None
+    runner_up_gap: float | None = None
+    zero_margin: bool = False
 
 
 def partition_margin(winner: float, others: Iterable[float]) -> float | None:
@@ -1010,13 +1077,9 @@ def partition_margin(winner: float, others: Iterable[float]) -> float | None:
 
 
 def first_reducible(phi: NDArray[np.float64]) -> int | None:
-    """Return the index of the first partition whose φ is not positive.
-
-    As in :func:`pyphi.numerics.is_positive`, a positive value must be
-    greater than zero and outside the configured tolerance of zero.
-    Return ``None`` if all values are positive.
-    """
-    reducible = numerics.eq_mask(phi, 0.0) | ~(phi > 0)
+    """Return the first nonpositive loss after refining ambiguous signs."""
+    # numerics: exact — ambiguous signs have already been recomputed.
+    reducible = phi <= 0
     index = int(np.argmax(reducible))
     return index if reducible[index] else None
 
@@ -1026,7 +1089,8 @@ def resolve_rows(
     n_rows: int,
     keys: Mapping[str, Callable[[NDArray[np.intp]], Any]],
     *,
-    minimize: bool,
+    replay: Callable[[int], scores.Loss] | None = None,
+    guard: float = scores.GUARD,
 ) -> NDArray[np.intp]:
     """Select the rows that are extremal under a tie-resolution strategy.
 
@@ -1042,10 +1106,11 @@ def resolve_rows(
         The number of candidate rows.
     keys : Mapping[str, Callable]
         For each strategy name, a function from an array of row indices to
-        the keys of those rows: a float array, compared up to
-        ``config.numerics.precision``, or a list of exact keys.
-    minimize : bool
-        Whether the extremum is the minimum.
+        the keys of those rows, a float array or a list of exact keys.
+    replay : callable, optional
+        Reconstruct the loss of a candidate near a partition minimum.
+    guard : float, optional
+        Window for recomputation.
 
     Returns
     -------
@@ -1061,11 +1126,15 @@ def resolve_rows(
         if name == "NONE":
             continue
         row_keys = keys[name](survivors)
-        if isinstance(row_keys, np.ndarray):
-            extremum = float(row_keys.min() if minimize else row_keys.max())
-            survivors = survivors[numerics.eq_mask(row_keys, extremum)]
+        if isinstance(row_keys, np.ndarray) and replay is not None:
+            survivors = scores.refine_minimum(
+                survivors, row_keys, name, replay, guard=guard
+            )
+        elif isinstance(row_keys, np.ndarray):
+            # A standalone table has only the supplied scores.
+            survivors = survivors[row_keys == row_keys.min()]
         else:
-            extremum = min(row_keys) if minimize else max(row_keys)
+            extremum = min(row_keys)
             survivors = survivors[[key == extremum for key in row_keys]]
     return survivors
 
@@ -1117,33 +1186,3 @@ def nearest_rows(
     normalized = np.where(others, np.maximum(signed_normalized, 0.0), np.inf)
     least = float(normalized.min())
     return np.flatnonzero(normalized <= least + roundoff + 1e-12 * abs(least))
-
-
-def runner_up_row(
-    values: NDArray[np.float64],
-    winner_value: float,
-    lex_key: Callable[[int], bytes],
-) -> int | None:
-    """Return the row ranked next after the winner.
-
-    The array counterpart of
-    :func:`pyphi.models.explanation.runner_up_from_candidates`: rows whose
-    value does not exceed the winner's, or ties it, are skipped; among the
-    rest the smallest value wins, and rows tied at it are ordered by
-    ``lex_key``.
-
-    Parameters
-    ----------
-    values : numpy.ndarray
-        The ranking value of every candidate row, in enumeration order.
-    winner_value : float
-        The winner's ranking value.
-    lex_key : Callable[[int], bytes]
-        The canonical key of a row's partition.
-
-    Returns
-    -------
-    int or None
-        The row, or ``None`` when no row exceeds the winner.
-    """
-    return _runner_up_index(values, winner_value, lex_key)

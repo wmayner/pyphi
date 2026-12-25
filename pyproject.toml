@@ -113,9 +113,10 @@ dev = [
     "pytest-xdist>=3.9.0",
     "ruff",
     "towncrier>=24.8.0",
-    "twine",
+    { include-group = "release" },
     "watchdog",
 ]
+release = ["twine>=7", "packaging>=26"]
 docs = [
     "jupytext",
     "myst-nb",

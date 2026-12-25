@@ -1,5 +1,14 @@
 # test/
 
+## Nightly property tests
+
+Keep PR runs small with ``max_examples=example_budget(n)`` from
+``test.hypothesis_utils``. An explicit constant would override the nightly
+profile. Tests without a per-test limit inherit the active profile.
+Run ``uv run --all-extras pytest -m hypothesis --slow --hypothesis-profile=nightly --hypothesis-show-statistics``
+to draw up to 1,000 examples of each property. Small finite domains can
+finish earlier. The scheduled job explores fresh examples on every run.
+
 ## Regression checks for scientific results
 
 Choose the checks that exercise what changed. Reproduce the failure on the

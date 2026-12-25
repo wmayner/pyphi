@@ -256,6 +256,7 @@ def test_every_key_in_every_registered_cache_is_declared(monkeypatch):
 def _functools_workload():
     from pyphi.automorphism import substrate_canonical_form
     from pyphi.cache.disk import _warn_bypass
+    from pyphi.formalism.iit4 import _lagrangian_mip
     from pyphi.formalism.iit4 import _mechanism_sweep
     from pyphi.formalism.iit4 import _separable_mip
     from pyphi.landscape import _upgrade_part_id
@@ -270,6 +271,9 @@ def _functools_workload():
     substrate = examples.basic_substrate()
     substrate_canonical_form(substrate)
     _upgrade_part_id("[[0], [1]]|[(0, 1)]", (0, 1), substrate.unit_labels)
+    _lagrangian_mip._base_splits(2)
+    _lagrangian_mip._high_pairs(1, 2)
+    _lagrangian_mip._masks_by_popcount(2)
     _mechanism_sweep._assignments(2, 2)
     _separable_mip.last_partition(2, 2)
     _separable_mip._set_partitions(2)

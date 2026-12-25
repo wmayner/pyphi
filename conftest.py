@@ -6,8 +6,14 @@ import re
 from pathlib import Path
 
 import pytest
+from hypothesis import settings
 
 import pyphi
+
+# Registered before the Hypothesis pytest plugin loads the requested profile.
+settings.register_profile(
+    "nightly", max_examples=1000, deadline=None, derandomize=False, print_blob=True
+)
 
 log = logging.getLogger("pyphi.test")
 

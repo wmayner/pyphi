@@ -23,10 +23,11 @@ class NumericsConfig:
 
     precision: int = 13
     """Decimal places of agreement required when φ, Φ, and α values are
-    compared through :func:`pyphi.numerics.eq` and the other
-    :mod:`pyphi.numerics` predicates; values smaller than
-    ``10**-precision`` are treated as zero (default ``13``; the ``iit3``
-    preset sets ``6``)."""
+    compared through :func:`pyphi.numerics.eq` and related predicates.
+    Defaults to ``13`` in IIT 4.0 and ``6`` in IIT 3.0. This setting
+    affects sensitivity flags and comparisons among positive states
+    and purviews. The exact IIT 4.0 search ranks cuts for a fixed state
+    independently of this tolerance."""
 
     __repr__ = yaml_repr
 

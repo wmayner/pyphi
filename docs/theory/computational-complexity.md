@@ -174,9 +174,10 @@ The intrinsic-information term of $\varphi_s$ (Mayner, Marshall & Tononi,
 partition. This $O(1)$ step leaves the number of partitions searched
 unchanged. With {attr}`~pyphi.conf.formalism.IITConfig.shortcircuit_sia`
 enabled, a system with no specified cause or effect can return before the
-sweep. A raw $\varphi$ within tolerance of zero can also end a system or
-mechanism partition sweep. Which cuts remain available to resolve a
-normalized tie can affect the reported value. See {ref}`tie-early-stop`.
+sweep. A system or mechanism sweep can stop at a cut with nonpositive
+signed loss. The first such cut establishes a zero minimum. Its signed
+value and the available ties may differ from a full search.
+See {ref}`tie-early-stop`.
 
 For binary units with conditionally independent outputs,
 {mod}`pyphi.formalism.iit4.bounds` implements upper bounds from
@@ -185,8 +186,7 @@ Zaeemzadeh & Tononi (2024). Distinction φ is at most $|M|\,|Z|$
 that preserves self-connections (Table 2). The general bound on the sum
 of distinction φ is $n^2 2^{n-1}$ (Eq. 6). The bound on the sum of
 relation φ is $O(n^2\,2^{\,2^n})$. The tighter `BY_ORDER` and `JOINT`
-bounds require exact minimization of normalized effect loss. A numerical
-tie can favor a different cut.
+bounds require exact minimization of normalized effect loss.
 
 Alongside these worst-case, size-based ceilings, the same module provides
 *measured* certificates: given a computed distinction set,
@@ -211,6 +211,16 @@ are. Under the default settings PyPhi tabulates the factors once per system
 and reads the value of each partition from the table, instead of building a
 partitioned system for each partition. The search returns the minimum
 partition, the ties and the margins that evaluating every partition returns.
+
+Near a decision boundary PyPhi recomputes likelihood ratios from the
+directional probability tables using rational arithmetic. A ratio of one
+proves equality of the two probabilities. With binary inputs, unequal
+cut weights can often be compared by raising the ratios to integer powers.
+For other comparisons the solver encloses logarithms at increasing
+precision. It raises an arithmetic error if an ordering cannot be established.
+A large background contraction that exceeds the integer replay budget
+uses the stored conditioned factors. The original probabilities and
+reported scores are still limited by their floating-point representation.
 
 - **System partitions.** Different assignments of directions can sever the
   same connections, so the distinct directed set partitions are fewer than
@@ -246,17 +256,140 @@ partition, the ties and the margins that evaluating every partition returns.
   the search also checks up to $3^s + 2^s - 1$ pairs of sets for the first
   two targets. At ten sources that is 60,072 pairs for over 1.2 million
   possible cuts. A separate pass collects candidates for ties and the
-  partition margin. These searches require positive factors, supported
-  tie rules and at most 4,096 collected candidates. If the search cannot
-  decide, PyPhi falls back to tabulation or the general search.
+  partition margin.
 
-  Inside `find_mice`, candidate purviews are ordered by
-  their exact total-cut upper bound $\varphi(\theta_{\text{total}})$ so
-  purviews bounded below the current runner-up skip partition searches
-  altogether, binary tabulated normalizers are cached per table, and losing
-  purviews defer `JointPartition` construction, margin widening (`beyond()`),
-  and full re-evaluation (`evaluate_partition`) — materializing only winners,
-  borderline ties, and the top rival for `purview_margin`.
+  For 11 to 16 binary sources and 4 to 16 binary targets PyPhi can also
+  bound the second score using two legal cuts. At that score it subtracts
+  the cost allowance for each severed link. A competitive cut has a
+  nonpositive total after subtraction, allowing for rounding. Fix one target's source set. Every other target must retain
+  that same set or a subset of its complement. The sum of their cheapest
+  choices is a lower bound, even if some choices conflict. This can
+  exclude most combinations before any partition is built. A full
+  retained set on the cause side requires every other set to be full or
+  empty and is handled separately.
+
+  Each traversal visits at most 65,536 choices and each scored batch
+  contains at most 4,096 candidates. A separate pass can resolve an
+  early stop in the first two mechanism partitions. If too many pairs
+  survive on the cause side, PyPhi checks just the assignments with
+  one or two purview blocks, which precede all three-block assignments.
+  For a large batch it can try the survivors among the first 64 cause
+  partitions before reconstructing the rest. If none stops the sweep,
+  the next comparison includes those earlier rows again to retain ties.
+  It scores candidates in the usual order and accepts a partial search
+  only when it reaches a stopping cut. The bounds include a margin for
+  floating-point rounding at both ends of the comparison. These searches require
+  positive factors, products safely above underflow and supported tie
+  rules. Three further steps can resolve a crowded search.
+
+  - Once the disjoint sets of retained inputs are fixed, each target
+    independently keeps its cheapest set or none. The solver branches only
+    on these sets, of which there are at most as many as partitions of
+    one more item than there are inputs, whatever the number of targets.
+    This resolves targets that share inputs, such as a ring of parity
+    gates. It gives up after pricing $2^{26}$ partial choices across all attempts, when
+    more than $2^{18}$ states are waiting, or when
+    more than 4,096 partitions remain in contention.
+  - If every lost input strictly decreases its target probability,
+    subtracting a common log loss per severed link shifts all normalized
+    scores by the same amount. The solver computes the residual from
+    integer products before rounding, then retries the search. Identical
+    losses per link give an exact normalized tie. The complete cut then
+    wins on raw loss under the default mechanism rule.
+  - On a flat or decoupled table, many cuts can preserve every required
+    connection. The solver verifies that each target is maximal at its
+    intact value and identifies exactly the sets of retained inputs
+    that preserve it. A product can stay unchanged only if all of its
+    factors stay unchanged. This yields a family of zero cuts without
+    enumerating the cuts that break a dependency.
+
+  The first preserving partition wins with early stopping.
+  With stopping disabled and a compatible tie strategy, `partition_ties`
+  is a lazy sequence in ordinary enumeration order. Accessing one member
+  does not construct the preceding partitions. For a mechanism of size
+  $m$ and a purview of size $p$, let $b = \min(m,p+1)$. The mechanism
+  counting tables use $O(mb)$ integer entries for all partitions and
+  $O(mb^2)$ for component constraints. Each step of purview ranking counts
+  feasible prefixes by the number of open blocks, using at most $O(pb)$
+  arithmetic operations per candidate branch.
+
+  The sequence's `.size` is exact even when `len` would overflow.
+  Prefer indexing or slicing to converting the whole sequence to a list.
+  Membership and `index` distinguish tied analyses by partition, even
+  when the analyses compare equal. Format 5 saves the generating rule
+  and references to the winners in both JSON and MessagePack.
+
+  A cause query can share a zero selection across tied specified states
+  if every varying input leaves each target likelihood unchanged for
+  every setting of the other inputs. Both selectivity and forward
+  probability must agree exactly. The solver evaluates the selected
+  partitions separately for each state.
+
+  For 11–16 sources and 4–16 targets, a subset dynamic program also
+  handles mixed alphabets and binary searches that exhaust their
+  candidate budgets. It subtracts a trial normalized score times each
+  cut's capacity from the loss. A negative reduced cost means that a
+  better partition exists. Relaxing the constraint that each target
+  uses at most one source block gives a lower bound by dynamic programming
+  over disjoint source subsets. A second bound uses target subsets when
+  there are few targets. Branching resolves conflicting assignments.
+  The search restores enumeration order and uses the usual score and tie
+  rules on the remaining candidates. An inconclusive bound or exhausted
+  budget leaves the exhaustive fallback available.
+
+  These checks are per mechanism, purview and specified state. They do
+  not bound the number of those triples in a complete analysis.
+
+  If a check is inconclusive, the general search can still be prohibitive.
+  Eleven sources and four targets already allow over 74 million partitions.
+
+  When exact search in this size range hands a specified state to the
+  general search, ``MechanismFallbackWarning`` gives the full partition
+  count for that state before enumeration starts. An early stop can
+  reduce the actual work. For a direct call, turn this warning into an
+  exception to decline enumeration in the calling process.
+
+  ```python
+  import warnings
+  from pyphi.warnings import MechanismFallbackWarning
+
+  with warnings.catch_warnings():
+      warnings.simplefilter("error", MechanismFallbackWarning)
+      result = system.find_mip(direction, mechanism, purview)
+  ```
+
+  This warning applies only to that fallback. An unsupported pair can
+  start with general enumeration. Use ``pyphi.estimate_analysis`` when
+  planning a full analysis.
+
+  Inside `find_mice`, the search uses the complete cut to bound each
+  purview's $\varphi$. A bound strictly below the current runner-up lets
+  the search skip the partition sweep while preserving the margin.
+  The search constructs partitions and rechecks the full calculation for
+  potential winners, borderline ties and rivals that can set the margin.
+
+  In exact mode, the search can also postpone purviews that add units with
+  no dependence on the mechanism after inputs outside the pair are averaged.
+  Write $Z = C \cup F$, where $C$ contains the linked units and $F$ the
+  added units. For a **fixed state**, the added units scale each partition
+  loss by $p$, their unconstrained probability for an effect or their
+  uniform probability for a cause. Separating all of $F$ from the mechanism
+  adds the same capacity $D$ to every cut. If cut $i$ minimizes $L_i/K_i$
+  on $C$ and cut $j$ minimizes $L_j/(K_j+D)$, then $L_j \le L_i$. Otherwise
+  the second minimum would require $K_j > K_i$, giving the contradiction
+
+  $$
+  \frac{L_j}{L_i} \le \frac{K_j+D}{K_i+D}
+    < \frac{K_j}{K_i} \le \frac{L_j}{L_i}.
+  $$
+
+  A zero minimum stays zero. Thus the larger purview's loss is at most
+  $p L_i$. This bound alone cannot eliminate a purview. Scaling intrinsic
+  information can bring another state within the configured tie tolerance.
+  The search checks the gap to states outside the tie and the range of the
+  probabilities before applying the bound. When the checks are inconclusive,
+  it evaluates the larger purview. A losing purview can still determine
+  the exact margin.
 
 The table searches apply to both `System` and `MacroSystem` instances under
 the `DIRECTED_SET_PARTITION` and `JOINT_PARTITION_ALL` schemes, with the
@@ -356,15 +489,32 @@ density reaches a threshold and whose purview union includes that
 unit-state pair. There are $2^k-k-1$ subsets of at least two such
 readings. Summing these counts weighted by the increments between
 successive density thresholds recovers that pair's contribution to the
-relation sum. Self-relations contribute separately.
+relation sum. Each distinction with a single reading contributes a fixed
+hit through its own density. PyPhi counts it once and removes it after
+that threshold. Only distinctions with several readings need to be
+checked at every threshold. Self-relations contribute separately.
 
 The count is convex in $k$. A straight line joining the counts at the
 smallest and largest possible $k$ therefore gives an upper bound. Summed
 over thresholds, these lines give a score that can be maximized separately
 for each distinction. If even that score is too small, the search can skip
-the entire branch. In the worst case the search is still exponential.
-PyPhi limits its work and warns before falling back to a greedy choice,
-which can miss the maximum. See {doc}`../howto/tie-breaking` for the
+the entire branch.
+
+Many thresholds can have the same set of qualifying options for a given
+distinction. PyPhi adds their slopes before updating those options. If
+fixing one distinction at a time fails to settle the maximum, PyPhi can
+spend the work saved on another split. For one threshold, either every
+distinction that can reach it does so, or at least one misses it. In the
+first branch each such distinction must pick a qualifying reading. In
+the second the upper endpoint of the count decreases by one, tightening
+the line. This search requires that the analytical sum discard no bits
+before its final rounding. It also checks that no earlier reading ties
+the maximum at the configured precision.
+
+In the worst case the search is still exponential.
+PyPhi bounds its work. An uncertified search raises
+`UnresolvedCompositionError` by default. Exploratory greedy selection
+requires `allow_greedy_composition=True` and can miss the maximum. See {doc}`../howto/tie-breaking` for the
 methods recorded in `ces.distinctions.resolution_method`.
 
 ### Connectivity matters as much as size
@@ -386,6 +536,32 @@ exponential base rather than a leading constant, connectivity influences the
 second way: when they imply that a mechanism's repertoire factorizes over a
 purview, the mechanism is reducible over that purview a priori and need not be
 evaluated at all (Mayner et al., 2018).
+
+(complexity-dependence)=
+The transition probabilities can rule out purviews that the connectivity
+allows. The parity of several inputs, for example, reveals nothing about any
+of them once one is unknown. For a mechanism and a purview, average the
+inputs outside the pair uniformly and link each output unit to the inputs that
+still change its probability. If a mechanism unit has no link, or the links
+form separate groups, some disintegrating partition severs only pairs without a
+link, and $\varphi = 0$ in every state. Under the default settings of both IIT 4.0
+versions, `find_mice` leaves such purviews out before computing any repertoire.
+The test uses exact integer arithmetic. A purview unit without a link
+alone provides no such guarantee. A disintegrating partition that keeps the
+whole mechanism together must separate it from the entire purview
+(Albantakis et al., 2023, Eq. 38).
+
+In the 12-unit all-OFF ring from [#161](https://github.com/wmayner/pyphi/issues/161),
+each unit computes the parity of itself and its two neighbors with a 10% error
+rate. With every connection declared, the test leaves 107,564 of 33,538,050
+mechanism–purview pairs across both directions. Of those, 103,488 extend a
+smaller candidate by unlinked units.
+
+Declaring only the three inputs per unit gives the same 109 distinctions and
+the same $\varphi_s$ and $\Phi$ on this example. It also changes which rivals
+are eligible. In 84 cause searches, adding one unconnected unit to the winning
+purview gives the closest competitor under the dense declaration. That rival
+is absent under the sparse declaration, so the purview margin differs.
 
 Two further reductions act at the system level. A subsystem that is not strongly
 connected has $\varphi_s = 0$ by construction and is excluded from the search for
@@ -428,7 +604,9 @@ Every count above is knowable before any φ is computed.
 would use — the active system partition scheme, the connectivity-pruned
 purview sets, the mechanism partitions per (mechanism, purview) size pair —
 and returns the counts as an {class}`~pyphi.cost.AnalysisEstimate`, without evaluating
-anything:
+anything. It does not test which purviews the
+{ref}`transition probabilities rule out <complexity-dependence>`, so it can count
+many more purviews than the analysis evaluates:
 
 ```{code-cell} python
 import pyphi
@@ -698,7 +876,7 @@ Several options change how much of the search PyPhi performs.
 | `relation_computation` | `ANALYTICAL` (default); set `CONCRETE` to enumerate | exact reformulation (yields the count and summed φ, not individual relations) | removes the $2^D$ relation enumeration; the CES then scales like its distinctions alone |
 | `mechanism_partition_scheme` | `JOINT_PARTITION_ALL` (default) / `WEDGE_TRIPARTITION` / `JOINT_BIPARTITION` | formalism choice | per-(mechanism, purview) partition count Bell-weighted $> 2^{m-1}3^p > 2^{m+p-1}$; the default is nonetheless the fastest, because only it is searched from tables |
 | `prune` (grain search) | `"certified"` (default); `"off"` evaluates everything | exact reformulation (identical complexes, ties, and verdicts; skipped candidates report their certified ceiling) | skips candidate partition sweeps certified below an overlapping accepted complex by the intrinsic-information requirement (2026) and/or the O(m²) single-sender effect-perturbation bound (2023 and 2026); saves most when mapped variants or weakly coupled competitors dominate the candidate set |
-| {attr}`~pyphi.conf.formalism.IITConfig.shortcircuit_sia` | `True` | early exit | skips the sweep if a system has no cause or effect and can stop system and mechanism sweeps at a raw φ within tolerance of zero (see {ref}`tie-early-stop`) |
+| {attr}`~pyphi.conf.formalism.IITConfig.shortcircuit_sia` | `True` | early exit | skips the sweep if a system has no cause or effect and can stop system and mechanism sweeps at zero clamped φ (see {ref}`tie-early-stop`) |
 | `shortcircuit_distinctions` | `True` | exact early-exit | skips a distinction's remaining search for its maximally irreducible cause and effect (MICE) once one direction is found reducible; on reducible mechanisms this saves an entire purview sweep |
 | `parallel` | `False` → `True` | exact | constant factor set by the number of cores |
 | `mip_search` (4.0) | `"EXACT"` → `"UPPER_BOUND"` | approximation (upper bound on the minimum partition score before the cap at fixed $s^*$) | replaces exhaustive partition sweeps with sensitivity-guided local search / 2-block Dinkelbach + factored $s^*$ elimination past $2^{24}$ states; reaches 18u dense and 64–200+ sparse units |
@@ -832,8 +1010,8 @@ complexity class. The base is fixed by the formalism.
 - **For IIT 4.0 past the exact ceiling, opt into `mip_search="UPPER_BOUND"`**
   (`with pyphi.config.override(mip_search="UPPER_BOUND"):`) to run
   sensitivity-guided local search for system $\varphi_s$ and 2-block
-  Dinkelbach + greedy multi-block refinement for mechanism MIPs (lifting the
-  10-source general exact separable cap to 16 units per side). Up to $2^{24}$ states (~18 dense units, ~24
+  Dinkelbach + greedy multi-block refinement for mechanism MIPs with up
+  to 16 units per side. Up to $2^{24}$ states (~18 dense units, ~24
   sparse units) specified states $s^*$ are enumerated densely and every
   selected partition is re-evaluated exactly. For fixed $s^*$,
   `sia.partition_score` bounds the minimum normalized score before the

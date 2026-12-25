@@ -7,14 +7,29 @@ identical across the local-process, local-thread, and Dask schedulers.
 
 from __future__ import annotations
 
+import math
+import time
+from collections import deque
 from collections.abc import Callable
 from collections.abc import Iterable
+from collections.abc import Iterator
+from collections.abc import Sequence
+from dataclasses import dataclass
 from dataclasses import replace
 from functools import partial
+from itertools import chain
+from itertools import islice
 from typing import Any
 
 from pyphi.conf import config
 from pyphi.parallel import _in_worker
+from pyphi.parallel.fold import Fold
+from pyphi.parallel.sampling import DEFAULT_SAMPLE_SIZE
+from pyphi.parallel.sampling import _chunksize_from_timing
+
+_SENTINEL = object()
+_MAX_COMBINED_CHUNK = 512
+_MAX_UNCOMBINED_CHUNK = 256
 
 
 def _process_chunk(
@@ -69,6 +84,7 @@ def run_sequential(
     progress_bar: Any = None,
 ) -> Any:
     """Map ``fn`` sequentially over zipped ``iterables`` with short-circuit."""
+
     results: list[Any] = []
     for args in zip(*iterables, strict=False):
         value = fn(*args, **map_kwargs)
@@ -79,6 +95,602 @@ def run_sequential(
             shortcircuit.fire(results)
             break
     return reducer(results)
+
+
+def run_sequential_fold(
+    fn: Callable[..., Any],
+    iterables: tuple[Iterable[Any], ...],
+    *,
+    fold: Fold[Any, Any, Any],
+    shortcircuit: Any,
+    map_kwargs: dict[str, Any],
+    total: int | None = None,
+    progress_bar: Any = None,
+    acc: Any = None,
+    start_index: int = 0,
+) -> Any:
+    """Stream ``fn`` sequentially into ``fold`` with exact completeness tracking."""
+    if acc is None:
+        acc = fold.create()
+    idx = start_index
+    complete = True
+    sc_active = shortcircuit.active
+    sc_func = shortcircuit.func
+
+    if len(iterables) == 1:
+        stream = iter(iterables[0])
+        if map_kwargs:
+            for item in stream:
+                value = fn(item, **map_kwargs)
+                acc.add(value, idx)
+                idx += 1
+                if progress_bar is not None:
+                    progress_bar.update(1)
+                if sc_active and sc_func(value):
+                    shortcircuit.fire(None)
+                    complete = (
+                        idx == total
+                        if total is not None
+                        else next(stream, _SENTINEL) is _SENTINEL
+                    )
+                    break
+        else:
+            for item in stream:
+                value = fn(item)
+                acc.add(value, idx)
+                idx += 1
+                if progress_bar is not None:
+                    progress_bar.update(1)
+                if sc_active and sc_func(value):
+                    shortcircuit.fire(None)
+                    complete = (
+                        idx == total
+                        if total is not None
+                        else next(stream, _SENTINEL) is _SENTINEL
+                    )
+                    break
+    else:
+        zipped = zip(*iterables, strict=False)
+        for args in zipped:
+            value = fn(*args, **map_kwargs) if map_kwargs else fn(*args)
+            acc.add(value, idx)
+            idx += 1
+            if progress_bar is not None:
+                progress_bar.update(1)
+            if sc_active and sc_func(value):
+                shortcircuit.fire(None)
+                complete = (
+                    idx == total
+                    if total is not None
+                    else next(zipped, _SENTINEL) is _SENTINEL
+                )
+                break
+
+    return acc.finish(complete=complete, evaluated=idx)
+
+
+def _fold_chunk_in_worker(
+    chunk_items: list[Any],
+    indices: int | list[int],
+    single_arg: bool,
+    map_func: Callable[..., Any],
+    map_kwargs: dict[str, Any],
+    shortcircuit_func: Callable[[Any], bool] | None,
+    worker_fold: Fold[Any, Any, Any],
+    is_cancelled: Callable[[], bool] | None,
+) -> tuple[Any, int, bool]:
+    """Fold one chunk inside a worker, stopping early on short-circuit or cancel."""
+    acc = worker_fold.create()
+    count = 0
+    triggered = False
+    index_iter: Iterable[int] = (
+        range(indices, indices + len(chunk_items))
+        if isinstance(indices, int)
+        else indices
+    )
+    for idx, raw in zip(index_iter, chunk_items, strict=True):
+        if is_cancelled is not None and is_cancelled():
+            break
+        if single_arg:
+            value = map_func(raw, **map_kwargs) if map_kwargs else map_func(raw)
+        else:
+            value = map_func(*raw, **map_kwargs) if map_kwargs else map_func(*raw)
+        acc.add(value, idx)
+        count += 1
+        if shortcircuit_func is not None and shortcircuit_func(value):
+            triggered = True
+            break
+    return acc.summary(), count, triggered
+
+
+def _process_chunk_fold(
+    chunk_items: list[Any],
+    indices: int | list[int],
+    single_arg: bool,
+    map_func: Callable[..., Any],
+    map_kwargs: dict[str, Any],
+    shortcircuit_func: Callable[[Any], bool] | None,
+    worker_fold: Fold[Any, Any, Any] | None,
+    cancel_event: Any = None,
+) -> tuple[Any, int, bool]:
+    """Process one folded chunk, returning ``(payload, count, triggered)``."""
+    is_cancelled = cancel_event.is_set if cancel_event is not None else None
+    if worker_fold is not None:
+        return _fold_chunk_in_worker(
+            chunk_items,
+            indices,
+            single_arg,
+            map_func,
+            map_kwargs,
+            shortcircuit_func,
+            worker_fold,
+            is_cancelled,
+        )
+
+    results: list[Any] = []
+    triggered = False
+    for raw in chunk_items:
+        if is_cancelled is not None and is_cancelled():
+            break
+        if single_arg:
+            value = map_func(raw, **map_kwargs) if map_kwargs else map_func(raw)
+        else:
+            value = map_func(*raw, **map_kwargs) if map_kwargs else map_func(*raw)
+        results.append(value)
+        if shortcircuit_func is not None and shortcircuit_func(value):
+            triggered = True
+            break
+    return results, len(results), triggered
+
+
+@dataclass
+class PreparedFoldStream:
+    """State handed from :func:`prepare_fold_stream` to :func:`run_windowed_fold`."""
+
+    acc: Any
+    chunk_iter: Iterator[tuple[list[Any], int | list[int]]]
+    evaluated: int
+    single_arg: bool
+    combine_in_worker: bool
+    worker_fold: Fold[Any, Any, Any] | None
+
+
+def _lazy_chunks(
+    stream: Iterator[Any], chunksize: int, start: int
+) -> Iterator[tuple[list[Any], int]]:
+    """Pull bounded ``chunksize`` slices lazily from ``stream``."""
+    pos = start
+    while True:
+        batch = list(islice(stream, chunksize))
+        if not batch:
+            return
+        yield batch, pos
+        pos += len(batch)
+
+
+def _indexed_cost_chunks(
+    materialized: Sequence[Sequence[Any]],
+    bins: Sequence[list[int]],
+    single_arg: bool,
+) -> Iterator[tuple[list[Any], list[int]]]:
+    """Yield ``(chunk_items, orig_indices)`` for cost-balanced index bins."""
+    if single_arg:
+        col0 = materialized[0]
+        for indices in bins:
+            if indices:
+                yield [col0[i] for i in indices], indices
+    else:
+        for indices in bins:
+            if indices:
+                yield [tuple(col[i] for col in materialized) for i in indices], indices
+
+
+def _prepare_sized_fold_stream(
+    fn: Callable[..., Any],
+    iterables: tuple[Iterable[Any], ...],
+    *,
+    fold: Fold[Any, Any, Any],
+    acc: Any,
+    worker_fold: Fold[Any, Any, Any] | None,
+    combine_in_worker: bool,
+    cap: int,
+    chunking: Any,
+    shortcircuit: Any,
+    map_kwargs: dict[str, Any],
+    num_workers: int,
+    progress_bar: Any,
+    sample_when_known: bool,
+) -> tuple[bool, Any]:
+    """Prepare a fold stream when ``size_func`` requests cost-balanced bins."""
+    single_arg = len(iterables) == 1
+    materialized: list[Sequence[Any]] = [
+        it if isinstance(it, Sequence) else list(it) for it in iterables
+    ]
+    n = min(len(it) for it in materialized) if materialized else 0
+    if n == 0:
+        return True, acc.finish(complete=True, evaluated=0)
+    if _in_worker.get() or num_workers <= 1 or n < chunking.sequential_threshold:
+        return True, run_sequential_fold(
+            fn,
+            tuple(materialized),
+            fold=fold,
+            shortcircuit=shortcircuit,
+            map_kwargs=map_kwargs,
+            total=n,
+            progress_bar=progress_bar,
+            acc=acc,
+        )
+
+    def _eval_slice(lo: int, hi: int) -> tuple[bool, int]:
+        sc_active = shortcircuit.active
+        sc_func = shortcircuit.func
+        for i in range(lo, hi):
+            val = (
+                fn(materialized[0][i], **map_kwargs)
+                if single_arg
+                else fn(*(col[i] for col in materialized), **map_kwargs)
+            )
+            acc.add(val, i)
+            if progress_bar is not None:
+                progress_bar.update(1)
+            if sc_active and sc_func(val):
+                shortcircuit.fire(None)
+                return True, i + 1
+        return False, hi
+
+    start_idx = 0
+    if chunking.chunksize is None and sample_when_known:
+        n_sample = min(DEFAULT_SAMPLE_SIZE, n)
+        t0 = time.perf_counter()
+        stopped, evaluated = _eval_slice(0, n_sample)
+        elapsed = time.perf_counter() - t0
+        if stopped or evaluated == n:
+            return True, acc.finish(complete=evaluated == n, evaluated=evaluated)
+        start_idx = n_sample
+        rem = n - start_idx
+        sampled = _chunksize_from_timing(elapsed, n_sample, chunking.target_seconds)
+        if rem <= sampled:
+            _, evaluated = _eval_slice(start_idx, n)
+            return True, acc.finish(complete=evaluated == n, evaluated=evaluated)
+        eff_chunksize = min(sampled, cap)
+    elif chunking.chunksize is None:
+        eff_chunksize = min(max(1, math.ceil(n / num_workers)), cap)
+    else:
+        eff_chunksize = chunking.chunksize
+
+    rem = n - start_idx
+    k = max(math.ceil(rem / eff_chunksize), num_workers)
+    if min(k, rem) <= 1:
+        _, evaluated = _eval_slice(start_idx, n)
+        return True, acc.finish(complete=evaluated == n, evaluated=evaluated)
+    from pyphi.parallel.chunking import cost_balanced_partition
+
+    weights = [chunking.size_func(materialized[0][i]) for i in range(start_idx, n)]
+    raw_bins = cost_balanced_partition(weights, k)
+    bins = [[start_idx + offset for offset in b] for b in raw_bins if b]
+    return False, PreparedFoldStream(
+        acc=acc,
+        chunk_iter=_indexed_cost_chunks(materialized, bins, single_arg),
+        evaluated=start_idx,
+        single_arg=single_arg,
+        combine_in_worker=combine_in_worker,
+        worker_fold=worker_fold,
+    )
+
+
+def prepare_fold_stream(  # noqa: PLR0911
+    fn: Callable[..., Any],
+    iterables: tuple[Iterable[Any], ...],
+    *,
+    fold: Fold[Any, Any, Any],
+    chunking: Any,
+    shortcircuit: Any,
+    map_kwargs: dict[str, Any],
+    total: int | None,
+    num_workers: int,
+    progress_bar: Any = None,
+    sample_when_known: bool = True,
+) -> tuple[bool, Any]:
+    """Lazily gate and sample a folded stream without materializing unknown inputs.
+
+    Returns ``(True, final_result)`` when sequential execution finishes the
+    stream (below threshold, single chunk, or early short-circuit), or
+    ``(False, PreparedFoldStream)`` ready for bounded-window parallel dispatch.
+    """
+    single_arg = len(iterables) == 1
+    acc = fold.create()
+    worker_fold = fold.worker_fold()
+    combine_in_worker = worker_fold is not None
+    cap = _MAX_COMBINED_CHUNK if combine_in_worker else _MAX_UNCOMBINED_CHUNK
+
+    if chunking.size_func is not None:
+        return _prepare_sized_fold_stream(
+            fn,
+            iterables,
+            fold=fold,
+            acc=acc,
+            worker_fold=worker_fold,
+            combine_in_worker=combine_in_worker,
+            cap=cap,
+            chunking=chunking,
+            shortcircuit=shortcircuit,
+            map_kwargs=map_kwargs,
+            num_workers=num_workers,
+            progress_bar=progress_bar,
+            sample_when_known=sample_when_known,
+        )
+
+    # Lazy stream path (size_func is None).
+    if _in_worker.get() or num_workers <= 1:
+        return True, run_sequential_fold(
+            fn,
+            iterables,
+            fold=fold,
+            shortcircuit=shortcircuit,
+            map_kwargs=map_kwargs,
+            total=total,
+            progress_bar=progress_bar,
+            acc=acc,
+        )
+
+    if total is not None and total == 0:
+        return True, acc.finish(complete=True, evaluated=0)
+
+    if total is not None and total < chunking.sequential_threshold:
+        return True, run_sequential_fold(
+            fn,
+            iterables,
+            fold=fold,
+            shortcircuit=shortcircuit,
+            map_kwargs=map_kwargs,
+            total=total,
+            progress_bar=progress_bar,
+            acc=acc,
+        )
+
+    stream: Iterator[Any] = (
+        iter(iterables[0]) if single_arg else zip(*iterables, strict=False)
+    )
+
+    if total is not None and (chunking.chunksize is not None or not sample_when_known):
+        raw_cs = (
+            chunking.chunksize
+            if chunking.chunksize is not None
+            else min(max(1, math.ceil(total / num_workers)), cap)
+        )
+        k = max(math.ceil(total / raw_cs), num_workers)
+        if min(k, total) <= 1:
+            return True, run_sequential_fold(
+                fn,
+                (stream,) if single_arg else iterables,
+                fold=fold,
+                shortcircuit=shortcircuit,
+                map_kwargs=map_kwargs,
+                total=total,
+                progress_bar=progress_bar,
+                acc=acc,
+            )
+        eff_chunksize = min(raw_cs, max(1, math.ceil(total / num_workers)))
+        return False, PreparedFoldStream(
+            acc=acc,
+            chunk_iter=_lazy_chunks(stream, eff_chunksize, 0),
+            evaluated=0,
+            single_arg=single_arg,
+            combine_in_worker=combine_in_worker,
+            worker_fold=worker_fold,
+        )
+
+    # Unknown total and/or cost sampling needed: consume a bounded prefix in
+    # exact enumeration order without materializing the rest of the stream.
+    need_sample = chunking.chunksize is None
+    if total is None:
+        gate = max(
+            chunking.sequential_threshold,
+            DEFAULT_SAMPLE_SIZE if need_sample else 1,
+        )
+    else:
+        gate = min(DEFAULT_SAMPLE_SIZE, total)
+
+    evaluated = 0
+    sc_active = shortcircuit.active
+    sc_func = shortcircuit.func
+    t0 = time.perf_counter()
+    for _ in range(gate):
+        raw: Any = next(stream, _SENTINEL)
+        if raw is _SENTINEL:
+            return True, acc.finish(complete=True, evaluated=evaluated)
+        if single_arg:
+            value = fn(raw, **map_kwargs) if map_kwargs else fn(raw)
+        else:
+            value = fn(*raw, **map_kwargs) if map_kwargs else fn(*raw)
+        acc.add(value, evaluated)
+        evaluated += 1
+        if progress_bar is not None:
+            progress_bar.update(1)
+        if sc_active and sc_func(value):
+            shortcircuit.fire(None)
+            complete = (
+                evaluated == total
+                if total is not None
+                else next(stream, _SENTINEL) is _SENTINEL
+            )
+            return True, acc.finish(complete=complete, evaluated=evaluated)
+    elapsed = time.perf_counter() - t0
+
+    # Check if any items remain after the gated prefix.
+    first_rest = next(stream, _SENTINEL)
+    if first_rest is _SENTINEL:
+        return True, acc.finish(complete=True, evaluated=evaluated)
+    remaining = chain((first_rest,), stream)
+
+    if need_sample:
+        sampled = _chunksize_from_timing(elapsed, evaluated, chunking.target_seconds)
+        if total is not None and total - evaluated <= sampled:
+            return True, _finish_sequential_stream(
+                fn,
+                remaining,
+                single_arg=single_arg,
+                acc=acc,
+                evaluated=evaluated,
+                shortcircuit=shortcircuit,
+                map_kwargs=map_kwargs,
+                total=total,
+                progress_bar=progress_bar,
+            )
+        eff_chunksize = min(sampled, cap)
+    else:
+        eff_chunksize = chunking.chunksize
+
+    if total is not None:
+        rem = total - evaluated
+        if rem <= 1:
+            return True, _finish_sequential_stream(
+                fn,
+                remaining,
+                single_arg=single_arg,
+                acc=acc,
+                evaluated=evaluated,
+                shortcircuit=shortcircuit,
+                map_kwargs=map_kwargs,
+                total=total,
+                progress_bar=progress_bar,
+            )
+        eff_chunksize = min(eff_chunksize, max(1, math.ceil(rem / num_workers)))
+
+    return False, PreparedFoldStream(
+        acc=acc,
+        chunk_iter=_lazy_chunks(remaining, eff_chunksize, evaluated),
+        evaluated=evaluated,
+        single_arg=single_arg,
+        combine_in_worker=combine_in_worker,
+        worker_fold=worker_fold,
+    )
+
+
+def _finish_sequential_stream(
+    fn: Callable[..., Any],
+    stream: Iterator[Any],
+    *,
+    single_arg: bool,
+    acc: Any,
+    evaluated: int,
+    shortcircuit: Any,
+    map_kwargs: dict[str, Any],
+    total: int | None,
+    progress_bar: Any,
+) -> Any:
+    """Finish draining a partially-consumed stream sequentially into ``acc``."""
+    idx = evaluated
+    complete = True
+    sc_active = shortcircuit.active
+    sc_func = shortcircuit.func
+    for raw in stream:
+        if single_arg:
+            value = fn(raw, **map_kwargs) if map_kwargs else fn(raw)
+        else:
+            value = fn(*raw, **map_kwargs) if map_kwargs else fn(*raw)
+        acc.add(value, idx)
+        idx += 1
+        if progress_bar is not None:
+            progress_bar.update(1)
+        if sc_active and sc_func(value):
+            shortcircuit.fire(None)
+            complete = (
+                idx == total
+                if total is not None
+                else next(stream, _SENTINEL) is _SENTINEL
+            )
+            break
+    return acc.finish(complete=complete, evaluated=idx)
+
+
+def run_windowed_fold(
+    stream: PreparedFoldStream,
+    *,
+    submit_fn: Callable[[list[Any], int | list[int]], Any],
+    wait_any_fn: Callable[[list[Any]], tuple[Iterable[Any], Any]],
+    cancel_fn: Callable[[list[Any]], None],
+    max_in_flight: int,
+    ordered: bool,
+    shortcircuit: Any,
+    total: int | None,
+    progress_bar: Any = None,
+) -> Any:
+    """Execute a prepared fold stream over a bounded sliding window of futures."""
+    in_flight: deque[tuple[Any, int | list[int], int]] = deque()
+    exhausted = False
+    chunk_iter = stream.chunk_iter
+    acc = stream.acc
+    evaluated = stream.evaluated
+    combine_in_worker = stream.combine_in_worker
+    sc_active = shortcircuit.active
+
+    def refill() -> None:
+        nonlocal exhausted
+        while not exhausted and len(in_flight) < max_in_flight:
+            nxt = next(chunk_iter, None)
+            if nxt is None:
+                exhausted = True
+                break
+            chunk_items, indices = nxt
+            fut = submit_fn(chunk_items, indices)
+            in_flight.append((fut, indices, len(chunk_items)))
+
+    complete = True
+    try:
+        refill()
+        while in_flight:
+            if ordered or sc_active:
+                fut, indices, chunk_len = in_flight.popleft()
+                payload, count, triggered = fut.result()
+            else:
+                pending_futs = [entry[0] for entry in in_flight]
+                done_futs, _ = wait_any_fn(pending_futs)
+                done_set = set(done_futs)
+                entry = None
+                for i, candidate in enumerate(in_flight):
+                    if candidate[0] in done_set:
+                        entry = candidate
+                        del in_flight[i]
+                        break
+                assert entry is not None
+                fut, indices, chunk_len = entry
+                payload, count, triggered = fut.result()
+
+            if combine_in_worker:
+                acc.merge(payload)
+            elif isinstance(indices, int):
+                for offset, value in enumerate(payload):
+                    acc.add(value, indices + offset)
+            else:
+                for idx, value in zip(indices, payload, strict=True):
+                    acc.add(value, idx)
+
+            evaluated += count
+            if progress_bar is not None and count:
+                progress_bar.update(count)
+
+            if sc_active and triggered:
+                cancel_fn([entry[0] for entry in in_flight])
+                shortcircuit.fire(None)
+                if count < chunk_len:
+                    complete = False
+                elif total is not None:
+                    complete = evaluated == total
+                elif in_flight:
+                    complete = False
+                elif exhausted:
+                    complete = True
+                else:
+                    complete = next(chunk_iter, None) is None
+                break
+
+            refill()
+    except BaseException:
+        cancel_fn([entry[0] for entry in in_flight])
+        raise
+
+    return acc.finish(complete=complete, evaluated=evaluated)
 
 
 def gate_unknown_length(

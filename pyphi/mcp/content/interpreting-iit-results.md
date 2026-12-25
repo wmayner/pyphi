@@ -50,8 +50,12 @@ How to read an analysis result and explain it in plain language.
   stay fixed when mechanisms are added. `Φ (scoped)` reports the measured
   result without a bound. For large families of tied readings,
   `summary.reading_selection` records `"exact"` for a certified joint
-  choice or `"greedy"` for an approximation. This describes only the
-  choice of readings. Under `mip_search="UPPER_BOUND"`,
+  choice or `"greedy"` for an approximation. `composition_search_nodes`
+  and `composition_search_work` count branches and charged work in the
+  bounded solver. When present, `composition_gap_upper_bound` limits the
+  possible gain in the greedy relation sum over the same eligible readings.
+  A zero gap alone cannot certify a choice among tied maxima.
+  Under `mip_search="UPPER_BOUND"`,
   `summary.partition_score` bounds the minimum normalized partition score
   before the intrinsic-information cap for the reported state. The cap can
   reverse the order of the normalized values, and `system_phi` can also be

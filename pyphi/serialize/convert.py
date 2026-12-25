@@ -12,6 +12,7 @@ from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Mapping
+from collections.abc import Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from dataclasses import replace
@@ -664,11 +665,85 @@ def _opt_tuple(values: Any) -> Any:
     return tuple(values) if values is not None else None
 
 
+def _enc_symbolic_partition_ties(
+    ria: Any,
+) -> schema.SymbolicPartitionTiesSchema | None:
+    from pyphi.models._lazy_ties import AllJointPartitionsFamily
+    from pyphi.models._lazy_ties import ComponentPreservingFamily
+    from pyphi.models._lazy_ties import PartitionTieSequence
+
+    ties = ria._partition_ties
+    if not isinstance(ties, PartitionTieSequence) or ria is not ties.winner:
+        return None
+    family = ties.partitions
+    if isinstance(family, AllJointPartitionsFamily):
+        return schema.AllJointPartitionsTiesSchema(zero_loss=ties.zero_loss)
+    if isinstance(family, ComponentPreservingFamily):
+        return schema.ComponentPreservingTiesSchema(
+            components=family.components, zero_loss=ties.zero_loss
+        )
+    raise TypeError(
+        f"No serializer registered for symbolic partition family {type(family).__name__}"
+    )
+
+
+def _decode_partition_families(nodes: list[Any], rows: Sequence[Any]) -> None:
+    """Restore symbolic owners before resolving references to them."""
+    from pyphi.models._lazy_ties import AllJointPartitionsFamily
+    from pyphi.models._lazy_ties import ComponentPreservingFamily
+    from pyphi.models._lazy_ties import PartitionTieSequence
+
+    legacy = []
+    for node, row in zip(nodes, rows, strict=True):
+        stored = row.symbolic_partition_ties
+        if stored is None:
+            continue
+        if isinstance(stored, schema.AllJointPartitionsTiesSchema):
+            family: Any = AllJointPartitionsFamily(
+                node.mechanism, node.purview, unit_labels=node.unit_labels
+            )
+        elif isinstance(stored, schema.ComponentPreservingTiesSchema):
+            family = ComponentPreservingFamily(
+                node.mechanism,
+                node.purview,
+                stored.components,
+                unit_labels=node.unit_labels,
+            )
+        else:
+            raise TypeError(f"unknown partition family {type(stored).__name__}")
+        if not family.size:
+            raise ValueError("empty symbolic partition family")
+        if node.partition != family.unrank(0):
+            if _DEC_FRAME.get().version == 4 and node.partition in family:
+                legacy.append((node, stored))
+                continue
+            raise ValueError("symbolic partition descriptor requires its winning row")
+        node._partition_ties = PartitionTieSequence(
+            node, family, zero_loss=stored.zero_loss
+        )
+
+    # The provisional format 4 writer repeated the descriptor on peers.
+    # The winning state can follow its peer in the table.
+    for peer, stored in legacy:
+        for owner, row in zip(nodes, rows, strict=True):
+            if (
+                isinstance(owner._partition_ties, PartitionTieSequence)
+                and owner._partition_ties.winner is owner
+                and row.symbolic_partition_ties == stored
+                and owner == peer
+            ):
+                peer._partition_ties = owner._partition_ties
+                break
+        else:
+            raise ValueError("missing symbolic partition owner")
+
+
 def _encode_ria_row(
     ria: Any, reference: schema.SpecifiedStateRefSchema | None = None
 ) -> schema.RIASchema:
     return schema.RIASchema(
         phi=to_schema(ria.phi),
+        precision=ria.precision,
         direction=schema.DirectionSchema(name=ria.direction.name),
         mechanism=tuple(ria.mechanism),
         mechanism_state=_opt_tuple(ria.mechanism_state),
@@ -679,6 +754,7 @@ def _encode_ria_row(
         partitioned_repertoire=_enc_array(ria.partitioned_repertoire),
         specified_state=reference or _enc_optional(ria.specified_state),
         unit_labels=_enc_labels(ria.unit_labels),
+        symbolic_partition_ties=_enc_symbolic_partition_ties(ria),
         partition_margin=_enc_optional(ria.partition_margin),
         signed_phi=_enc_optional(ria.signed_phi),
         selectivity=_optional_number(ria.selectivity),
@@ -691,7 +767,7 @@ def _decode_ria_row(struct: Any, earlier: list[Any]) -> Any:
     from pyphi.models.ria import RepertoireIrreducibilityAnalysis
 
     spec = struct.specified_state
-    return RepertoireIrreducibilityAnalysis(
+    instance = RepertoireIrreducibilityAnalysis(
         phi=from_schema(struct.phi),
         direction=from_schema(struct.direction),
         mechanism=tuple(struct.mechanism),
@@ -712,10 +788,12 @@ def _decode_ria_row(struct: Any, earlier: list[Any]) -> Any:
         partition_margin=_dec_optional(struct.partition_margin),
         signed_phi=_dec_optional(struct.signed_phi),
         signed_normalized_phi=_dec_optional(struct.signed_normalized_phi),
+        precision=struct.precision,
         _derive_normalization=_DEC_FRAME.get().derive_normalization,
         selectivity=_dec_optional(struct.selectivity),
         reasons=_dec_reasons(struct.reasons),
     )
+    return instance
 
 
 def _singleton(ties: Any, owner: Any, kind: type = tuple) -> bool:
@@ -724,11 +802,20 @@ def _singleton(ties: Any, owner: Any, kind: type = tuple) -> bool:
 
 def _encode_rias(roots: list[Any]) -> tuple[Any, dict[int, int]]:
     """Encode one ordered family including every RIA used by a wrapper."""
+    from pyphi.models._lazy_ties import PartitionTieSequence
+
     first = roots[0]
     if (
         len(roots) == 1
-        and _singleton(first._state_ties, first)
-        and _singleton(first._partition_ties, first)
+        and (first._state_ties is None or _singleton(first._state_ties, first))
+        and (
+            first._partition_ties is None
+            or _singleton(first._partition_ties, first)
+            or (
+                isinstance(first._partition_ties, PartitionTieSequence)
+                and first._partition_ties.winner is first
+            )
+        )
     ):
         return _encode_ria_row(first), {id(first): 0}
 
@@ -748,6 +835,8 @@ def _decode_rias(struct: Any) -> list[Any]:
     ties = struct.ties
     if ties is None:
         instance = _decode_ria_row(struct, [])
+        if struct.symbolic_partition_ties is not None:
+            _decode_partition_families([instance], [struct])
         # v1 and v2 encoded only the owner's immediate peers.
         if struct.partition_tie_peers:
             _wire_tie_peers(
@@ -758,7 +847,8 @@ def _decode_rias(struct: Any) -> list[Any]:
         return [instance]
 
     nodes: list[Any] = []
-    for row in (struct, *ties.peers):
+    rows = (struct, *ties.peers)
+    for row in rows:
         if (
             (nodes and row.ties is not None)
             or row.partition_tie_peers
@@ -766,6 +856,7 @@ def _decode_rias(struct: Any) -> list[Any]:
         ):
             raise ValueError("conflicting or nested RIA tie tables")
         nodes.append(_decode_ria_row(row, nodes))
+    _decode_partition_families(nodes, rows)
     _references.attach_ties(nodes, ties, _references.RIA_FIELDS)
     return nodes
 
@@ -900,13 +991,16 @@ def _encode_distinctions(bag: Any, parent: Any = None) -> Any:
         "concepts": tuple(to_schema(c) for c in bag),
         "scope": _enc_optional(bag.scope),
         "resolution_state": bag.resolution_state,
+        "system_fingerprint": bag.system_fingerprint,
         "config": "parent"
         if parent is not None and bag.config == parent
         else _enc_config(bag.config),
     }
     if isinstance(bag, ResolvedDistinctions):
         return schema.ResolvedDistinctionsSchema(
-            **fields, resolution_method=bag.resolution_method
+            **fields,
+            resolution_method=bag.resolution_method,
+            composition=bag.composition,
         )
     if isinstance(bag, UnresolvedDistinctions):
         return schema.UnresolvedDistinctionsSchema(**fields)
@@ -931,10 +1025,14 @@ def _decode_distinctions(row: Any, parent: Any = msgspec.UNSET) -> Any:
         "scope": _dec_optional(row.scope),
         "config": snapshot,
         "resolution_state": row.resolution_state,
+        "system_fingerprint": row.system_fingerprint,
     }
     if isinstance(row, schema.ResolvedDistinctionsSchema):
         return ResolvedDistinctions(
-            items, resolution_method=row.resolution_method, **fields
+            items,
+            resolution_method=row.resolution_method,
+            composition=row.composition,
+            **fields,
         )
     cls = (
         UnresolvedDistinctions
@@ -1105,6 +1203,8 @@ def _encode_iit3_sia(sia: Any) -> Any:
         unit_indices=_opt_tuple(sia.unit_indices),
         unit_labels=_enc_labels(sia.unit_labels),
         current_state=_opt_tuple(sia.current_state),
+        system_fingerprint=sia.system_fingerprint,
+        search_domain=sia.search_domain,
         runner_up=_enc_runner_up(sia.runner_up),
         reasons=_enc_reasons(sia.reasons),
         config=_enc_config(sia.config),
@@ -1129,6 +1229,8 @@ def _decode_iit3_sia(struct: Any) -> Any:
         ),
         unit_labels=_dec_labels_of(struct),
         current_state=_opt_tuple(struct.current_state),
+        system_fingerprint=struct.system_fingerprint,
+        search_domain=struct.search_domain,
         runner_up=_dec_runner_up(struct.runner_up),
         reasons=_dec_reasons(struct.reasons),
         config=snapshot,
@@ -1279,6 +1381,8 @@ def _encode_iit4_sia(sia: Any) -> Any:
         effect=_enc_optional(sia.effect),
         system_state=_enc_optional(sia.system_state),
         current_state=_opt_tuple(sia.current_state),
+        system_fingerprint=sia.system_fingerprint,
+        search_domain=sia.search_domain,
         unit_indices=_opt_tuple(sia.unit_indices),
         unit_labels=_enc_labels(sia.unit_labels),
         intrinsic_differentiation=_enc_intrinsic_diff(sia.intrinsic_differentiation),
@@ -1286,6 +1390,7 @@ def _encode_iit4_sia(sia: Any) -> Any:
         signed_phi=_enc_optional(sia.signed_phi),
         signed_normalized_phi=_enc_optional(sia.signed_normalized_phi),
         specified_state_certified=sia.specified_state_certified,
+        state_tie=sia.state_tie,
         partition_score=_optional_number(sia.partition_score),
         pre_specificity_phi=_optional_number(sia.pre_specificity_phi),
         config=_enc_config(sia.config),
@@ -1311,6 +1416,8 @@ def _decode_iit4_sia(struct: Any) -> Any:
         "effect": effect,
         "system_state": _dec_optional(struct.system_state),
         "current_state": _opt_tuple(struct.current_state),
+        "system_fingerprint": struct.system_fingerprint,
+        "search_domain": struct.search_domain,
         "unit_indices": _opt_tuple(
             _compat.renamed(struct, "unit_indices", "node_indices", default=None)
         ),
@@ -1322,6 +1429,7 @@ def _decode_iit4_sia(struct: Any) -> Any:
         "signed_phi": _dec_optional(struct.signed_phi),
         "signed_normalized_phi": _dec_optional(struct.signed_normalized_phi),
         "specified_state_certified": struct.specified_state_certified,
+        "state_tie": struct.state_tie,
         "partition_score": _dec_optional(struct.partition_score),
         "pre_specificity_phi": _dec_optional(struct.pre_specificity_phi),
         "config": snapshot,
@@ -2311,9 +2419,8 @@ def _register_sweep_result() -> None:
 
 
 def _register_trajectory_analysis() -> None:
-    from types import MappingProxyType
-
     from pyphi.analysis import TrajectoryAnalysis
+    from pyphi.data_structures.frozen_map import FrozenMap
     from pyphi.substrate import _StateIndices
 
     def _encode_trajectory(r: TrajectoryAnalysis) -> schema.TrajectoryAnalysisSchema:
@@ -2338,7 +2445,7 @@ def _register_trajectory_analysis() -> None:
             _compat.trajectory_scalars(unique, frame)
         return TrajectoryAnalysis(
             states=tuple(map(_StateIndices, s.states)),
-            unique_results=MappingProxyType(unique),
+            unique_results=FrozenMap(unique),
             skipped=tuple(map(_StateIndices, s.skipped)),
             _frame=frame,
             config=_compat.config_snapshot(s.config),
@@ -2420,365 +2527,6 @@ def _register_landscape() -> None:
     )
 
 
-def _register_campaign() -> None:
-    from pyphi.campaign.models import MISSING
-    from pyphi.campaign.models import CampaignTaskOutput
-    from pyphi.campaign.models import CellOutput
-    from pyphi.campaign.models import CESShardTask
-    from pyphi.campaign.models import MapSharedPayload
-    from pyphi.campaign.models import MapTask
-    from pyphi.campaign.models import MechanismsShardSpec
-    from pyphi.campaign.models import MissingResult
-    from pyphi.campaign.models import PartitionStrideShardSpec
-    from pyphi.campaign.models import PurviewRangeShardSpec
-    from pyphi.campaign.models import RunnerCandidate
-    from pyphi.campaign.models import SIAShardSpec
-    from pyphi.campaign.models import SIAShardTask
-    from pyphi.campaign.models import StrideSummary
-    from pyphi.campaign.models import SweepTask
-    from pyphi.scope import AxisScope
-    from pyphi.scope import CESScope
-    from pyphi.substrate import _StateIndices
-    from pyphi.sweeps import _cell_key
-
-    # Arbitrary payload wrappers (scalars, arrays, containers, DataFrames).
-    _DECODERS[schema.CampaignScalarSchema] = lambda s: s.value
-    _DECODERS[schema.CampaignBytesSchema] = lambda s: s.data
-    _DECODERS[schema.CampaignSpecialFloatSchema] = lambda s: float(s.kind)
-    _DECODERS[schema.CampaignArraySchema] = lambda s: arrays.bytes_to_array(s.data)
-    _ENCODERS[MissingResult] = lambda _: schema.CampaignMissingSchema()
-    _DECODERS[schema.CampaignMissingSchema] = lambda _: MISSING
-    _DECODERS[schema.CampaignTupleSchema] = lambda s: tuple(
-        _dec_optional(x) for x in s.items
-    )
-    _DECODERS[schema.CampaignListSchema] = lambda s: [_dec_optional(x) for x in s.items]
-    _DECODERS[schema.CampaignDictSchema] = lambda s: {
-        _dec_optional(k): _dec_optional(v) for k, v in s.items
-    }
-    _DECODERS[schema.DataFrameSchema] = frames.schema_to_dataframe
-
-    _ENCODERS[MapSharedPayload] = lambda p: schema.MapSharedPayloadSchema(
-        kwargs=_encode_result_value(p.kwargs)
-    )
-    _DECODERS[schema.MapSharedPayloadSchema] = lambda s: MapSharedPayload(
-        kwargs=from_schema(s.kwargs)
-    )
-
-    # Stride summaries.
-    _ENCODERS[RunnerCandidate] = lambda c: schema.RunnerCandidateSchema(
-        index=c.index,
-        phi=_number(c.phi),
-        normalized_phi=_number(c.normalized_phi),
-        partition=to_schema(c.partition),
-    )
-    _DECODERS[schema.RunnerCandidateSchema] = lambda s: RunnerCandidate(
-        index=s.index,
-        phi=from_schema(s.phi),
-        normalized_phi=from_schema(s.normalized_phi),
-        partition=from_schema(s.partition),
-    )
-
-    _ENCODERS[StrideSummary] = lambda st: schema.StrideSummarySchema(
-        stride=(st.stride[0], st.stride[1]),
-        partition_count=st.partition_count,
-        evaluated_count=st.evaluated_count,
-        tie_indices=tuple(st.tie_indices),
-        extra_candidates=tuple(
-            (idx, to_schema(cand)) for idx, cand in st.extra_candidates
-        ),
-        min_scores=tuple((idx, _number(score)) for idx, score in st.min_scores),
-        all_scores_present=st.all_scores_present,
-        stop_index=st.stop_index,
-        runner_candidates=tuple(to_schema(rc) for rc in st.runner_candidates),
-        scheme=st.scheme,
-        pin_key=st.pin_key,
-        pair_key=(
-            None
-            if st.pair_key is None
-            else (
-                None if st.pair_key[0] is None else tuple(st.pair_key[0]),
-                None if st.pair_key[1] is None else tuple(st.pair_key[1]),
-            )
-        ),
-        short_circuit=st.short_circuit,
-        whole_sia=st.whole_sia,
-        winner_tie_index=st.winner_tie_index,
-    )
-    _DECODERS[schema.StrideSummarySchema] = lambda s: StrideSummary(
-        stride=(s.stride[0], s.stride[1]),
-        partition_count=s.partition_count,
-        evaluated_count=s.evaluated_count,
-        tie_indices=tuple(s.tie_indices),
-        extra_candidates=tuple(
-            (idx, from_schema(cand)) for idx, cand in s.extra_candidates
-        ),
-        min_scores=tuple((idx, from_schema(score)) for idx, score in s.min_scores),
-        all_scores_present=s.all_scores_present,
-        stop_index=s.stop_index,
-        runner_candidates=tuple(from_schema(rc) for rc in s.runner_candidates),
-        scheme=s.scheme,
-        pin_key=s.pin_key,
-        pair_key=s.pair_key,
-        short_circuit=s.short_circuit,
-        whole_sia=s.whole_sia,
-        winner_tie_index=s.winner_tie_index,
-    )
-
-    # Tasks & outputs.
-    _ENCODERS[SweepTask] = lambda t: schema.CampaignTaskSchema(
-        task_id=t.task_id,
-        kind=t.kind,
-        compute=t.compute,
-        compute_ref=t.compute_ref,
-        config_overrides=_metadata(dict(t.config_overrides), "config_overrides"),
-        cells=tuple(
-            (label, formalism, tuple(subset), tuple(state))
-            for label, formalism, subset, state in t.cells
-        ),
-        skip_uncomputable=t.skip_uncomputable,
-        scope=None if t.scope is None else to_schema(t.scope),
-        congruent=t.congruent,
-    )
-
-    def _decode_campaign_task(s: schema.CampaignTaskSchema) -> Any:
-        return SweepTask(
-            task_id=s.task_id,
-            kind="sweep_cells",
-            compute=s.compute,
-            compute_ref=s.compute_ref,
-            config_overrides=dict(s.config_overrides),
-            cells=tuple(map(_cell_key, s.cells)),
-            skip_uncomputable=s.skip_uncomputable,
-            scope=None if s.scope is None else from_schema(s.scope),
-            congruent=s.congruent,
-        )
-
-    _DECODERS[schema.CampaignTaskSchema] = _decode_campaign_task
-
-    _ENCODERS[MapTask] = lambda t: schema.MapTaskSchema(
-        task_id=t.task_id,
-        kind=t.kind,
-        fn_ref=t.fn_ref,
-        config_overrides=_metadata(dict(t.config_overrides), "config_overrides"),
-        item_indices=tuple(t.item_indices),
-        items=tuple(_encode_result_value(item) for item in t.items),
-        has_shared=t.has_shared,
-    )
-    _DECODERS[schema.MapTaskSchema] = lambda s: MapTask(
-        task_id=s.task_id,
-        kind="map_items",
-        fn_ref=s.fn_ref,
-        config_overrides=dict(s.config_overrides),
-        item_indices=tuple(s.item_indices),
-        items=tuple(_dec_optional(item) for item in s.items),
-        has_shared=s.has_shared,
-    )
-
-    _ENCODERS[CellOutput] = lambda e: schema.CellOutputSchema(
-        status=e.status,
-        result=_encode_result_value(e.result),
-        traceback=e.traceback,
-        summary=None if e.summary is None else to_schema(e.summary),
-    )
-
-    def _decode_cell_output(s: schema.CellOutputSchema) -> Any:
-        return CellOutput(
-            status=s.status,  # type: ignore[arg-type]
-            result=_dec_optional(s.result),
-            traceback=s.traceback,
-            summary=None if s.summary is None else from_schema(s.summary),
-        )
-
-    _DECODERS[schema.CellOutputSchema] = _decode_cell_output
-
-    _ENCODERS[CampaignTaskOutput] = lambda o: schema.CampaignTaskOutputSchema(
-        task_id=o.task_id,
-        pyphi_version=o.pyphi_version,
-        entries=tuple(to_schema(e) for e in o.entries),
-        metrics=_metadata(o.metrics, "metrics"),
-    )
-
-    def _decode_campaign_task_output(s: schema.CampaignTaskOutputSchema) -> Any:
-        return CampaignTaskOutput(
-            task_id=s.task_id,
-            pyphi_version=s.pyphi_version,
-            entries=tuple(from_schema(e) for e in s.entries),
-            metrics=s.metrics,
-        )
-
-    _DECODERS[schema.CampaignTaskOutputSchema] = _decode_campaign_task_output
-
-    # Scopes.
-    def _scope_value(value: Any) -> Any:
-        # The original campaign scope can contain NumPy indices and labels.
-        # Preserve the distinction so each substrate resolves its own scope.
-        if isinstance(value, np.generic):
-            return value.item()
-        if isinstance(value, (tuple, list)):
-            return tuple(_scope_value(item) for item in value)
-        return value
-
-    _ENCODERS[AxisScope] = lambda a: schema.AxisScopeSchema(
-        explicit=_scope_value(a.explicit),
-        min_order=_scope_value(a.min_order),
-        max_order=_scope_value(a.max_order),
-        containing=_scope_value(a.containing),
-        within=_scope_value(a.within),
-    )
-
-    def _decode_axis_scope(s: schema.AxisScopeSchema) -> Any:
-        return AxisScope(
-            explicit=None if s.explicit is None else tuple(tuple(e) for e in s.explicit),
-            min_order=s.min_order,
-            max_order=s.max_order,
-            containing=None if s.containing is None else tuple(s.containing),
-            within=None if s.within is None else tuple(s.within),
-        )
-
-    _DECODERS[schema.AxisScopeSchema] = _decode_axis_scope
-
-    _ENCODERS[CESScope] = lambda c: schema.CESScopeSchema(
-        mechanisms=to_schema(c.mechanisms),
-        cause_purviews=to_schema(c.cause_purviews),
-        effect_purviews=to_schema(c.effect_purviews),
-        max_purview_order_by_mechanism_order=_scope_value(
-            c.max_purview_order_by_mechanism_order
-        ),
-    )
-
-    def _decode_ces_scope(s: schema.CESScopeSchema) -> Any:
-        return CESScope(
-            mechanisms=from_schema(s.mechanisms),
-            cause_purviews=from_schema(s.cause_purviews),
-            effect_purviews=from_schema(s.effect_purviews),
-            max_purview_order_by_mechanism_order=(
-                None
-                if s.max_purview_order_by_mechanism_order is None
-                else tuple((m, p) for m, p in s.max_purview_order_by_mechanism_order)
-            ),
-        )
-
-    _DECODERS[schema.CESScopeSchema] = _decode_ces_scope
-
-    # Discriminated shard specs.
-    _ENCODERS[MechanismsShardSpec] = lambda s: schema.MechanismsShardSpecSchema(
-        mechanisms=tuple(tuple(m) for m in s.mechanisms),
-        units=_number(s.units),
-        memory_bytes=int(s.memory_bytes),
-    )
-    _DECODERS[schema.MechanismsShardSpecSchema] = lambda s: MechanismsShardSpec(
-        mechanisms=tuple(tuple(m) for m in s.mechanisms),
-        units=from_schema(s.units),
-        memory_bytes=s.memory_bytes,
-    )
-
-    _ENCODERS[PurviewRangeShardSpec] = lambda s: schema.PurviewRangeShardSpecSchema(
-        mechanism=tuple(s.mechanism),
-        direction=s.direction,
-        purviews=tuple(tuple(p) for p in s.purviews),
-        units=_number(s.units),
-        memory_bytes=int(s.memory_bytes),
-    )
-    _DECODERS[schema.PurviewRangeShardSpecSchema] = lambda s: PurviewRangeShardSpec(
-        mechanism=tuple(s.mechanism),
-        direction=s.direction,
-        purviews=tuple(tuple(p) for p in s.purviews),
-        units=from_schema(s.units),
-        memory_bytes=s.memory_bytes,
-    )
-
-    _ENCODERS[PartitionStrideShardSpec] = (
-        lambda s: schema.PartitionStrideShardSpecSchema(
-            mechanism=tuple(s.mechanism),
-            direction=s.direction,
-            purview=tuple(s.purview),
-            stride=(s.stride[0], s.stride[1]),
-            units=_number(s.units),
-            memory_bytes=int(s.memory_bytes),
-        )
-    )
-    _DECODERS[schema.PartitionStrideShardSpecSchema] = (
-        lambda s: PartitionStrideShardSpec(
-            mechanism=tuple(s.mechanism),
-            direction=s.direction,
-            purview=tuple(s.purview),
-            stride=(s.stride[0], s.stride[1]),
-            units=from_schema(s.units),
-            memory_bytes=s.memory_bytes,
-        )
-    )
-
-    _ENCODERS[SIAShardSpec] = lambda s: schema.SIAShardSpecSchema(
-        mode=s.mode,
-        stride=None if s.stride is None else (s.stride[0], s.stride[1]),
-        units=_number(s.units),
-        memory_bytes=int(s.memory_bytes),
-    )
-    _DECODERS[schema.SIAShardSpecSchema] = lambda s: SIAShardSpec(
-        mode=s.mode,
-        stride=None if s.stride is None else (s.stride[0], s.stride[1]),
-        units=from_schema(s.units),
-        memory_bytes=s.memory_bytes,
-    )
-
-    # Sharded tasks.
-    _ENCODERS[CESShardTask] = lambda t: schema.CESShardTaskSchema(
-        task_id=t.task_id,
-        kind=t.kind,
-        substrate_label=t.substrate_label,
-        state=tuple(t.state),
-        subset=None if t.subset is None else tuple(t.subset),
-        scope=to_schema(t.scope),
-        config_overrides=_metadata(dict(t.config_overrides), "config_overrides"),
-        formalism=t.formalism,
-        spec=to_schema(t.spec),
-        ordering=t.ordering,
-    )
-
-    def _decode_ces_shard_task(s: schema.CESShardTaskSchema) -> Any:
-        return CESShardTask(
-            task_id=s.task_id,
-            kind="ces_shard",
-            substrate_label=s.substrate_label,
-            state=_StateIndices(s.state),
-            subset=None if s.subset is None else tuple(s.subset),
-            scope=from_schema(s.scope),
-            config_overrides=dict(s.config_overrides),
-            formalism=s.formalism,
-            spec=from_schema(s.spec),
-            ordering=s.ordering,
-        )
-
-    _DECODERS[schema.CESShardTaskSchema] = _decode_ces_shard_task
-
-    _ENCODERS[SIAShardTask] = lambda t: schema.SIAShardTaskSchema(
-        task_id=t.task_id,
-        kind=t.kind,
-        substrate_label=t.substrate_label,
-        state=tuple(t.state),
-        subset=None if t.subset is None else tuple(t.subset),
-        config_overrides=_metadata(dict(t.config_overrides), "config_overrides"),
-        formalism=t.formalism,
-        mode=t.mode,
-        stride=None if t.stride is None else (t.stride[0], t.stride[1]),
-    )
-
-    def _decode_sia_shard_task(s: schema.SIAShardTaskSchema) -> Any:
-        return SIAShardTask(
-            task_id=s.task_id,
-            kind="sia_shard",
-            substrate_label=s.substrate_label,
-            state=_StateIndices(s.state),
-            subset=None if s.subset is None else tuple(s.subset),
-            config_overrides=dict(s.config_overrides),
-            formalism=s.formalism,
-            mode=s.mode,  # type: ignore[arg-type]
-            stride=None if s.stride is None else (s.stride[0], s.stride[1]),
-        )
-
-    _DECODERS[schema.SIAShardTaskSchema] = _decode_sia_shard_task
-
-
 def _register_optimization_result() -> None:
     from pyphi.optimization import OptimizationResult
 
@@ -2841,197 +2589,6 @@ def _register_optimization_result() -> None:
     _DECODERS[schema.OptimizationResultSchema] = _decode_optimization_result
 
 
-def _register_matching() -> None:
-    from pyphi.matching.differentiation import Differentiation
-    from pyphi.matching.matching import ExactMatchingResult
-    from pyphi.matching.matching import MatchingAnalysis
-    from pyphi.matching.matching import MatchingResult
-    from pyphi.matching.perception import Perception
-    from pyphi.matching.system import PerceptualSystem
-    from pyphi.matching.triggered_tpm import TriggeredTPM
-    from pyphi.matching.triggering import TriggeringCoefficient
-
-    def _encode_tc(tc: Any) -> Any:
-        return schema.TriggeringCoefficientSchema(
-            value=_number(tc.value),
-            connectedness=_number(tc.connectedness),
-            p=_number(tc.p),
-            q=_number(tc.q),
-        )
-
-    def _decode_tc(s: schema.TriggeringCoefficientSchema) -> Any:
-        return TriggeringCoefficient(
-            value=from_schema(s.value),
-            connectedness=from_schema(s.connectedness),
-            p=from_schema(s.p),
-            q=from_schema(s.q),
-        )
-
-    _ENCODERS[TriggeringCoefficient] = _encode_tc
-    _DECODERS[schema.TriggeringCoefficientSchema] = _decode_tc
-
-    def _encode_ttpm(t: Any) -> Any:
-        return schema.TriggeredTPMSchema(
-            array=arrays.array_to_bytes(np.asarray(t.array, dtype=float)),
-            sensory_indices=tuple(int(i) for i in t.sensory_indices),
-            system_indices=tuple(int(i) for i in t.system_indices),
-            unit_labels=_enc_labels(t.unit_labels),
-        )
-
-    def _decode_ttpm(s: schema.TriggeredTPMSchema) -> Any:
-        return TriggeredTPM(
-            array=arrays.bytes_to_array(s.array),
-            sensory_indices=tuple(s.sensory_indices),
-            system_indices=tuple(s.system_indices),
-            unit_labels=_dec_labels_of(s),
-        )
-
-    _ENCODERS[TriggeredTPM] = _encode_ttpm
-    _DECODERS[schema.TriggeredTPMSchema] = _decode_ttpm
-
-    def _encode_perception(p: Any) -> Any:
-        return schema.PerceptionSchema(
-            ces=to_schema(p.ces),
-            triggered_tpm=to_schema(p.triggered_tpm),
-            stimulus=tuple(int(v) for v in p.stimulus),
-        )
-
-    def _decode_perception(s: schema.PerceptionSchema) -> Any:
-        return Perception(
-            ces=from_schema(s.ces),
-            triggered_tpm=from_schema(s.triggered_tpm),
-            stimulus=tuple(s.stimulus),
-        )
-
-    _ENCODERS[Perception] = _encode_perception
-    _DECODERS[schema.PerceptionSchema] = _decode_perception
-
-    def _encode_differentiation(d: Any) -> Any:
-        return schema.DifferentiationSchema(
-            perceptions=tuple(to_schema(p) for p in d.perceptions),
-        )
-
-    def _decode_differentiation(s: schema.DifferentiationSchema) -> Any:
-        return Differentiation(
-            perceptions=tuple(from_schema(p) for p in s.perceptions),
-        )
-
-    _ENCODERS[Differentiation] = _encode_differentiation
-    _DECODERS[schema.DifferentiationSchema] = _decode_differentiation
-
-    def _encode_gap_by_length(
-        gaps: Mapping[int, float] | None,
-    ) -> tuple[tuple[int, schema.NumberSchema], ...] | None:
-        if gaps is None:
-            return None
-        return tuple((int(k), _number(v)) for k, v in gaps.items())
-
-    def _decode_gap_by_length(
-        gaps: tuple[tuple[int, schema.NumberSchema], ...] | None,
-    ) -> dict[int, float] | None:
-        if gaps is None:
-            return None
-        return {int(k): from_schema(v) for k, v in gaps}
-
-    def _encode_matching_result(r: Any) -> Any:
-        return schema.MatchingResultSchema(
-            value=_number(r.value),
-            seed=int(r.seed),
-            n_trials=int(r.n_trials),
-            k=int(r.k),
-            world_differentiation=tuple(_number(v) for v in r.world_differentiation),
-            noise_differentiation=tuple(_number(v) for v in r.noise_differentiation),
-            window_length=r.window_length,
-            gap_by_length=_encode_gap_by_length(r.gap_by_length),
-            config=_enc_config(r.config),
-            provenance=_enc_optional(r.provenance),
-        )
-
-    def _decode_matching_result(s: schema.MatchingResultSchema) -> Any:
-        return MatchingResult(
-            value=from_schema(s.value),
-            seed=s.seed,
-            n_trials=s.n_trials,
-            k=s.k,
-            world_differentiation=tuple(from_schema(v) for v in s.world_differentiation),
-            noise_differentiation=tuple(from_schema(v) for v in s.noise_differentiation),
-            window_length=s.window_length,
-            gap_by_length=_decode_gap_by_length(s.gap_by_length),
-            config=_compat.config_snapshot(s.config),
-            provenance=_dec_optional(s.provenance),
-        )
-
-    _ENCODERS[MatchingResult] = _encode_matching_result
-    _DECODERS[schema.MatchingResultSchema] = _decode_matching_result
-
-    def _encode_exact_matching(r: Any) -> Any:
-        return schema.ExactMatchingResultSchema(
-            value=_number(r.value),
-            k=int(r.k),
-            world_differentiation=_number(r.world_differentiation),
-            noise_differentiation=_number(r.noise_differentiation),
-            window_length=r.window_length,
-            gap_by_length=_encode_gap_by_length(r.gap_by_length),
-            config=_enc_config(r.config),
-            provenance=_enc_optional(r.provenance),
-        )
-
-    def _decode_exact_matching(s: schema.ExactMatchingResultSchema) -> Any:
-        return ExactMatchingResult(
-            value=from_schema(s.value),
-            k=s.k,
-            world_differentiation=from_schema(s.world_differentiation),
-            noise_differentiation=from_schema(s.noise_differentiation),
-            window_length=s.window_length,
-            gap_by_length=_decode_gap_by_length(s.gap_by_length),
-            config=_compat.config_snapshot(s.config),
-            provenance=_dec_optional(s.provenance),
-        )
-
-    _ENCODERS[ExactMatchingResult] = _encode_exact_matching
-    _DECODERS[schema.ExactMatchingResultSchema] = _decode_exact_matching
-
-    def _encode_perceptual_system(ps: Any) -> Any:
-        return schema.PerceptualSystemSchema(
-            substrate=to_schema(ps.substrate),
-            system_indices=tuple(int(i) for i in ps.system_indices),
-            sensory_indices=tuple(int(i) for i in ps.sensory_indices),
-        )
-
-    def _decode_perceptual_system(s: schema.PerceptualSystemSchema) -> Any:
-        return PerceptualSystem(
-            substrate=from_schema(s.substrate),
-            system_indices=tuple(s.system_indices),
-            sensory_indices=tuple(s.sensory_indices),
-        )
-
-    _ENCODERS[PerceptualSystem] = _encode_perceptual_system
-    _DECODERS[schema.PerceptualSystemSchema] = _decode_perceptual_system
-
-    def _encode_matching_analysis(ma: Any) -> Any:
-        return schema.MatchingAnalysisSchema(
-            perceptions=tuple(
-                (tuple(int(v) for v in stim), to_schema(p))
-                for stim, p in ma.perceptions.items()
-            ),
-            world_distribution=tuple(
-                (tuple(int(v) for v in stim), _number(prob))
-                for stim, prob in ma.world_distribution.items()
-            ),
-        )
-
-    def _decode_matching_analysis(s: schema.MatchingAnalysisSchema) -> Any:
-        return MatchingAnalysis(
-            perceptions={tuple(stim): from_schema(p) for stim, p in s.perceptions},
-            world_distribution={
-                tuple(stim): from_schema(prob) for stim, prob in s.world_distribution
-            },
-        )
-
-    _ENCODERS[MatchingAnalysis] = _encode_matching_analysis
-    _DECODERS[schema.MatchingAnalysisSchema] = _decode_matching_analysis
-
-
 _REGISTERED = False
 _REGISTRATION_LOCK = threading.Lock()
 
@@ -3058,6 +2615,9 @@ def _ensure_registered() -> None:
 
 
 def _do_register() -> None:
+    from ._campaign import _register_campaign
+    from ._matching import _register_matching
+
     _register_direction()
     _register_scalars()
     _register_distance_result()

@@ -53,6 +53,7 @@ class NullResultReason(Enum):
     OTHER_DIRECTION_REDUCIBLE = auto()
     # Appended so existing auto() values stay stable for any integer payload.
     CONNECTIVITY_REDUCIBLE = auto()
+    TPM_REDUCIBLE = auto()
 
     @property
     def level(self) -> str:
@@ -81,6 +82,10 @@ _DESCRIPTIONS: dict[NullResultReason, str] = {
     NullResultReason.CONNECTIVITY_REDUCIBLE: (
         "connectivity alone makes every purview reducible, so no purview was evaluated"
     ),
+    NullResultReason.TPM_REDUCIBLE: (
+        "the transition probabilities make every purview reducible in every "
+        "specified state, so no purview was evaluated"
+    ),
 }
 
 
@@ -94,6 +99,7 @@ _MECHANISM_REASONS = frozenset(
         NullResultReason.REDUCIBLE_OVER_PARTITION,
         NullResultReason.OTHER_DIRECTION_REDUCIBLE,
         NullResultReason.CONNECTIVITY_REDUCIBLE,
+        NullResultReason.TPM_REDUCIBLE,
     }
 )
 
@@ -127,6 +133,12 @@ _NORMALIZED_STRATEGIES = frozenset({"NORMALIZED_PHI", "NEGATIVE_NORMALIZED_PHI"}
 _PHI_VALUED_STRATEGIES = _NORMALIZED_STRATEGIES | {"PHI", "NEGATIVE_PHI"}
 
 
+def sia_runner_up_strategy(strategy: Any) -> str:
+    """Return the first rankable partition score, defaulting to raw φ."""
+    components = (strategy,) if isinstance(strategy, str) else tuple(strategy)
+    return next((name for name in components if name in _PHI_VALUED_STRATEGIES), "PHI")
+
+
 def sia_runner_up_key(strategy: Any) -> tuple[Any, bool]:
     """The ranking key matching an SIA tie-resolution strategy.
 
@@ -138,14 +150,8 @@ def sia_runner_up_key(strategy: Any) -> tuple[Any, bool]:
     """
     from pyphi.resolve_ties import phi_object_tie_resolution_strategies
 
-    components = (strategy,) if isinstance(strategy, str) else tuple(strategy)
-    for component in components:
-        if component in _PHI_VALUED_STRATEGIES:
-            return (
-                phi_object_tie_resolution_strategies[component],
-                component in _NORMALIZED_STRATEGIES,
-            )
-    return (lambda m: m.phi), False
+    name = sia_runner_up_strategy(strategy)
+    return phi_object_tie_resolution_strategies[name], name in _NORMALIZED_STRATEGIES
 
 
 def _runner_up_index(

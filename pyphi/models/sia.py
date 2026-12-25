@@ -101,6 +101,8 @@ class IIT3SystemIrreducibilityAnalysis(
         provenance=NO_DEFAULT,
         reasons=None,
         runner_up=None,
+        system_fingerprint=None,
+        search_domain=None,
     ):
         if phi is None:
             # Declared ``float``; ``None`` is accepted at construction.
@@ -118,23 +120,22 @@ class IIT3SystemIrreducibilityAnalysis(
         self.unit_indices = unit_indices
         self.unit_labels = unit_labels
         self.current_state = current_state
+        self.system_fingerprint = system_fingerprint
+        self.search_domain = search_domain
         self.reasons = reasons or []
         self.runner_up = runner_up
         self.config, self.provenance = _result_metadata(config, provenance)
 
     def _system_label(self) -> str | None:
-        unit_indices = self.unit_indices
-        unit_labels = self.unit_labels
-        if unit_labels is not None and unit_indices is not None:
-            return ",".join(
-                str(label) for label in unit_labels.coerce_to_labels(unit_indices)
-            )
-        if unit_indices is not None:
-            return ",".join(str(i) for i in unit_indices)
-        return None
+        from pyphi.display.description import system_label
+
+        return system_label(self)
 
     def _pandas_record(self):
+        from pyphi.models.quality import system_quality
+
         return {
+            **system_quality(self),
             "phi": float(self.phi),
             "subset": None
             if self.unit_indices is None
@@ -305,13 +306,14 @@ class IIT3SystemIrreducibilityAnalysis(
         JSON round-trips via ``_tie_peers``.
         """
         try:
-            return self._ties
+            ties = self._ties
         except AttributeError:
-            self._ties = [self]
-            return self._ties
+            return [self]
+        return ties if ties else [self]
 
     def set_ties(self, ties: list[Any]) -> None:
-        self._ties = list(ties)
+        items = list(ties)
+        self._ties = () if (len(items) == 1 and items[0] is self) else items
 
 
 def _null_sia(

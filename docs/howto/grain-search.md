@@ -166,12 +166,15 @@ winner = result.maximal_complex
 round(winner.exclusion_margin, 6), winner.effectively_tied
 ```
 
-Each winner also records the candidates it excluded, in `excluded`. Here the
-winner is a coarse-graining of both units, and its strongest beaten rival is a
-*blackboxing* of the same two units:
+Each winner also records the candidates it excluded, in `excluded` (including
+any gated candidates with `gated=True` and `phi=None`, whose partition sweep
+was skipped because a certified upper bound already fell below the winner).
+Here the winner is a coarse-graining of both units, and its strongest
+evaluated rival is a *blackboxing* of the same two units:
 
 ```{code-cell} python
-rival = max(winner.excluded, key=lambda candidate: candidate.phi)
+evaluated = [c for c in winner.excluded if not c.gated]
+rival = max(evaluated, key=lambda candidate: candidate.phi)
 rival.unit_indices, round(rival.phi, 6)
 ```
 
@@ -185,10 +188,12 @@ overlapping candidates, see the
 
 `records` holds every candidate system the search considered, so its length
 is the realized version of the pre-flight estimate. Because a system's φₛ is
-at most its intrinsic information, the search may skip some candidates'
-partition sweeps; those records carry `gated=True` and an upper bound in place
-of an exact φₛ. (The version of IIT pinned on this page does not bound φₛ this
-way, so every record here is exact.) Here the lengths match: the worst case of eight candidate systems was reached exactly.
+bounded by certified upper bounds — the single-sender effect-perturbation chord
+bound (under both IIT 4.0 2023 and 2026) and, under IIT 4.0 (2026), the
+system's intrinsic information — the search may skip some candidates' partition
+sweeps; those records carry `gated=True` and an upper bound (`ii_ceiling`) in
+place of an exact φₛ (pass `prune="off"` to evaluate every candidate). Here the
+lengths match: the worst case of eight candidate systems was reached exactly.
 
 ```{code-cell} python
 len(result.records), estimate.distinct_systems_upper_bound

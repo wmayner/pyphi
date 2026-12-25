@@ -82,8 +82,9 @@ def judge_candidate(
     """Eqs. 16-17 given φₛ(v^J) and the evaluated competitor set.
 
     The caller supplies the competitors and checks the eligibility of
-    the constituents separately. All inequalities are strict at
-    ``config.numerics.precision``. A candidate that ties its strongest
+    the constituents separately. A positive φₛ satisfies integration.
+    Compare positive competitors at ``config.numerics.precision``.
+    A candidate that ties its strongest
     competitor is invalid with reason ``TIED``.
 
     Parameters
@@ -98,7 +99,7 @@ def judge_candidate(
         counted in ``num_competitors`` but never evaluated.
     """
     competitors = tuple(competitors)
-    if not numerics.is_positive(phi):
+    if not numerics.strictly_positive(phi):
         return UnitVerdict(
             valid=False,
             reason=Reason.NOT_INTEGRATED,
@@ -114,7 +115,7 @@ def judge_candidate(
             best_system = system
             best_phi = competitor_phi
     if best_system is not None:
-        if numerics.eq(phi, best_phi):
+        if numerics.strictly_positive(best_phi) and numerics.eq(phi, best_phi):
             return UnitVerdict(
                 valid=False,
                 reason=Reason.TIED,
@@ -123,7 +124,7 @@ def judge_candidate(
                 witness_phi=best_phi,
                 num_competitors=len(competitors) + num_gated,
             )
-        if best_phi > phi:
+        if numerics.lt(phi, best_phi):
             return UnitVerdict(
                 valid=False,
                 reason=Reason.NOT_MAXIMAL,

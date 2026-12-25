@@ -24,6 +24,14 @@ analysis = pyphi.analyze(substrate, (0, 1, 1), subset=(0, 1))
 analysis
 ```
 
+For a table with one row per system, use `analysis.to_pandas()`. Inspect
+`system_phi_symbol`, `scope`, `big_phi_is_lower_bound`, `reading_status`
+and `composition_certified` before comparing rows. Certification of a
+reading applies to the supplied candidates. It cannot certify an
+upper-bound partition search or an unrestricted result from a restricted
+scope. `analysis.system_phi` names the system quantity in either version.
+`analysis.structure_phi` returns `None` for IIT 3.0.
+
 ## The analysis card
 
 - **Φ**: the structure integrated information, the sum of φ over every

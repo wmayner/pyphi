@@ -58,21 +58,19 @@ changelog-draft:
     uv run towncrier build --version 2.0.0 --draft
 
 # The two recipes below are the manual fallback; a pushed version tag publishes
-# through CI. They use `uvx twine`, the current twine, as CI does: the build
-# backend is not pinned, and a twine older than the metadata version it writes
-# rejects the distributions.
+# through CI. Share the locked metadata reader and uploader with the CI check.
 
 # Build and upload to PyPI
 dist: clean-dist
     uv build
-    uvx twine check --strict dist/*
-    uvx twine upload dist/*
+    uv run --locked --only-group release --isolated twine check --strict dist/*
+    uv run --locked --only-group release --isolated twine upload dist/*
 
 # Build and upload to Test PyPI
 test-dist: clean-dist
     uv build
-    uvx twine check --strict dist/*
-    uvx twine upload --repository-url https://test.pypi.org/legacy/ dist/*
+    uv run --locked --only-group release --isolated twine check --strict dist/*
+    uv run --locked --only-group release --isolated twine upload --repository-url https://test.pypi.org/legacy/ dist/*
 
 # Clean build artifacts
 clean:

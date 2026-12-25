@@ -25,6 +25,7 @@ from numpy.typing import NDArray
 
 from pyphi import numerics
 from pyphi import utils
+from pyphi.conf import config
 from pyphi.direction import Direction
 from pyphi.display import Description
 from pyphi.display import Displayable
@@ -48,6 +49,7 @@ from pyphi.serializable import Serializable
 
 from . import cmp
 from . import fmt
+from ._lazy_ties import PartitionTieSequence
 from .diff import Change
 from .diff import ResultDiff
 from .diff import _diff_common
@@ -129,8 +131,10 @@ class RepertoireIrreducibilityAnalysis(
     _repertoire: NDArray[np.float64] | None
     _partitioned_repertoire: NDArray[np.float64] | None
     _specified_state: StateSpecification | None
-    _partition_ties: tuple[RepertoireIrreducibilityAnalysis, ...]
-    _state_ties: tuple[RepertoireIrreducibilityAnalysis, ...]
+    _partition_ties: (
+        tuple[RepertoireIrreducibilityAnalysis, ...] | PartitionTieSequence | None
+    )
+    _state_ties: tuple[RepertoireIrreducibilityAnalysis, ...] | None
     _selectivity: float | None
     _reasons: list[NullResultReason] | None
     _normalized_phi: float | None
@@ -157,6 +161,7 @@ class RepertoireIrreducibilityAnalysis(
         partition_margin: float | None = None,
         signed_normalized_phi: float | None = None,
         *,
+        precision: int | None = None,
         _derive_normalization: bool = True,
     ) -> None:
         # ``signed_phi`` is the raw integration value, possibly negative
@@ -175,6 +180,7 @@ class RepertoireIrreducibilityAnalysis(
             self._signed_phi = signed_phi
         else:
             self._signed_phi = float(signed_phi)
+        self.precision = config.numerics.precision if precision is None else precision
         self._direction = direction
         self._mechanism = mechanism
         self._purview = purview
@@ -190,8 +196,8 @@ class RepertoireIrreducibilityAnalysis(
         self._repertoire = _repertoire(repertoire)
         self._partitioned_repertoire = _repertoire(partitioned_repertoire)
         self._specified_state = specified_state
-        self._partition_ties = (self,)
-        self._state_ties = (self,)
+        self._partition_ties = None
+        self._state_ties = None
         self._selectivity = selectivity
         self._reasons = reasons
         self._partition_margin = (
@@ -345,12 +351,11 @@ class RepertoireIrreducibilityAnalysis(
         competing mechanism partition.
 
         Zero when a competitor's normalized φ is at or below the
-        selected value. A later rule can select a partition slightly
-        above the minimum within tolerance. :attr:`partition_ties`
-        lists only the partitions that the whole cascade leaves tied.
+        selected value. :attr:`partition_ties` lists the partitions
+        remaining after every tie breaker. A positive margin can
+        trigger :attr:`effectively_tied` for sensitivity analysis.
         ``None`` when there is no competitor or the sweep stops early.
-        Set ``shortcircuit_sia=False`` to disable the early stop. Near
-        zero, this can change which partition wins. Excluded
+        Set ``shortcircuit_sia=False`` to disable the early stop. Excluded
         from equality and hashing.
         """
         return self._partition_margin
@@ -374,7 +379,8 @@ class RepertoireIrreducibilityAnalysis(
         """Whether the partition or specified-state selection is within
         ``config.numerics.precision`` of a tie."""
         return any(
-            margin is not None and numerics.eq(float(margin), 0.0)
+            margin is not None
+            and numerics.eq(float(margin), 0.0, precision=self.precision)
             for margin in (self.partition_margin, self.state_margin)
         )
 
@@ -481,45 +487,91 @@ class RepertoireIrreducibilityAnalysis(
         return self.specified_state.is_congruent(specified_state)
 
     @property
-    def state_ties(self):
-        return self._state_ties
+    def state_ties(self) -> tuple[RepertoireIrreducibilityAnalysis, ...]:
+        if (
+            isinstance(self._partition_ties, PartitionTieSequence)
+            and self is not self._partition_ties.winner
+        ):
+            return self._partition_ties.winner.state_ties
+        return (self,) if self._state_ties is None else self._state_ties
 
     def set_state_ties(self, ties):
         ties = tuple(ties)
-        self._state_ties = ties
-        # Update tie references in partition ties
-        for tie in self.partition_ties:
-            tie._state_ties = ties
+        self._state_ties = None if (len(ties) == 1 and ties[0] is self) else ties
+        # Update tie references in partition ties without materializing lazy sets.
+        if isinstance(self._partition_ties, PartitionTieSequence):
+            winner = self._partition_ties.winner
+            winner._state_ties = None if (len(ties) == 1 and ties[0] is winner) else ties
+        elif self._partition_ties is not None:
+            for tie in self._partition_ties:
+                tie._state_ties = None if (len(ties) == 1 and ties[0] is tie) else ties
 
     @property
     def partition_ties(self):
         """The RIAs of the mechanism partitions that the
-        ``mip_tie_resolution`` cascade leaves tied, this one among them."""
-        return self._partition_ties
+        ``mip_tie_resolution`` cascade leaves tied, this one among them.
+
+        For certified exact-zero symbolic families (such as flat or decoupled
+        tables with millions or billions of co-optimal partitions), this
+        returns a compact, canonically ordered, lazily iterable ``Sequence``
+        exposing exact arbitrary-precision cardinality via ``.size`` and
+        random access/slicing without materializing all ties.
+        """
+        return (self,) if self._partition_ties is None else self._partition_ties
 
     def set_partition_ties(self, ties):
-        ties = tuple(ties)
-        self._partition_ties = ties
+        if isinstance(ties, PartitionTieSequence):
+            self._partition_ties = ties
+        else:
+            ties = tuple(ties)
+            self._partition_ties = None if (len(ties) == 1 and ties[0] is self) else ties
         # Update tie references in state ties
-        for tie in self.state_ties:
-            tie._partition_ties = ties
+        if self._state_ties is not None:
+            for tie in self._state_ties:
+                if isinstance(ties, PartitionTieSequence):
+                    tie._partition_ties = ties
+                else:
+                    tie._partition_ties = (
+                        None if (len(ties) == 1 and ties[0] is tie) else ties
+                    )
 
     @property
     def ties(self):
         # RIA equality deliberately ignores the partition, so deduplication
         # must key on (RIA, partition) or co-optimal MIPs with distinct
         # partitions would collapse to one tie.
+        if isinstance(self._partition_ties, PartitionTieSequence):
+            # The symbolic stream is already unique. Only the finite state
+            # group can overlap it, so never retain the emitted partition peers.
+            states = dict.fromkeys((ria, ria.partition) for ria in self.state_ties)
+            return chain(
+                (ria for ria, _ in states),
+                (
+                    ria
+                    for ria in self._partition_ties
+                    if (ria, ria.partition) not in states
+                ),
+            )
         return unique_everseen(
-            chain.from_iterable([self._state_ties, self._partition_ties]),
+            chain.from_iterable([self.state_ties, self.partition_ties]),
             key=lambda ria: (ria, ria.partition),
         )
 
     @property
     def num_state_ties(self):
-        return len(self._state_ties) - 1
+        if (
+            isinstance(self._partition_ties, PartitionTieSequence)
+            and self is not self._partition_ties.winner
+        ):
+            return self._partition_ties.winner.num_state_ties
+        return 0 if self._state_ties is None else len(self._state_ties) - 1
 
     @property
     def num_partition_ties(self):
+        if self._partition_ties is None:
+            return 0
+        if isinstance(self._partition_ties, PartitionTieSequence):
+            return self._partition_ties.size - 1
         return len(self._partition_ties) - 1
 
     @property
@@ -545,7 +597,9 @@ class RepertoireIrreducibilityAnalysis(
 
     def __bool__(self):
         """A RepertoireIrreducibilityAnalysis is ``True`` if it has φ > 0."""
-        return numerics.is_positive(self.phi)
+        if self.selectivity is not None:
+            return numerics.strictly_positive(self.phi)
+        return numerics.is_positive(self.phi, precision=self.precision)
 
     def __hash__(self) -> int:
         # specified_state must be in __hash__ (not just __eq__): RIA.ties uses

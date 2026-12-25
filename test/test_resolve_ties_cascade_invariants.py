@@ -25,6 +25,7 @@ from pyphi.resolve_ties import NotAComplex
 from pyphi.resolve_ties import ResolutionContext
 from pyphi.resolve_ties import cascade
 from pyphi.system import System
+from test.hypothesis_utils import example_budget
 
 from . import example_substrates
 
@@ -64,7 +65,11 @@ _HEALTH_CHECKS = [HealthCheck.too_slow, HealthCheck.data_too_large]
 class TestCascadeStructuralInvariants:
     """Structural invariants that hold for any non-empty candidate list."""
 
-    @settings(max_examples=80, deadline=None, suppress_health_check=_HEALTH_CHECKS)
+    @settings(
+        max_examples=example_budget(80),
+        deadline=None,
+        suppress_health_check=_HEALTH_CHECKS,
+    )
     @given(candidates=_candidate_list_strategy)
     def test_resolved_winner_is_in_input_set(self, candidates):
         ctx = ResolutionContext(max_escalation_level="Composition")
@@ -77,7 +82,11 @@ class TestCascadeStructuralInvariants:
         if outcome.resolved is not None:
             assert outcome.resolved in candidates
 
-    @settings(max_examples=80, deadline=None, suppress_health_check=_HEALTH_CHECKS)
+    @settings(
+        max_examples=example_budget(80),
+        deadline=None,
+        suppress_health_check=_HEALTH_CHECKS,
+    )
     @given(candidates=_candidate_list_strategy)
     def test_tied_set_is_subset_of_input(self, candidates):
         ctx = ResolutionContext(max_escalation_level="Composition")
@@ -90,7 +99,11 @@ class TestCascadeStructuralInvariants:
         for member in outcome.tied_set:
             assert member in candidates
 
-    @settings(max_examples=80, deadline=None, suppress_health_check=_HEALTH_CHECKS)
+    @settings(
+        max_examples=example_budget(80),
+        deadline=None,
+        suppress_health_check=_HEALTH_CHECKS,
+    )
     @given(candidates=_candidate_list_strategy)
     def test_resolved_winner_attains_max_phi(self, candidates):
         """The winner (and any unresolved survivor) attains the maximum
@@ -113,7 +126,11 @@ class TestCascadeStructuralInvariants:
             for member in outcome.tied_set:
                 assert numerics.eq(member.phi, max_phi)
 
-    @settings(max_examples=80, deadline=None, suppress_health_check=_HEALTH_CHECKS)
+    @settings(
+        max_examples=example_budget(80),
+        deadline=None,
+        suppress_health_check=_HEALTH_CHECKS,
+    )
     @given(
         candidates=_candidate_list_strategy,
         perm_seed=st.integers(min_value=0, max_value=2**31 - 1),
@@ -144,7 +161,11 @@ class TestCascadeStructuralInvariants:
 class TestCascadeBudgetEscalation:
     """Escalation budget controls how far the cascade walks."""
 
-    @settings(max_examples=40, deadline=None, suppress_health_check=_HEALTH_CHECKS)
+    @settings(
+        max_examples=example_budget(40),
+        deadline=None,
+        suppress_health_check=_HEALTH_CHECKS,
+    )
     @given(n=st.integers(min_value=2, max_value=6))
     def test_budget_blocks_escalation_past_integration(self, n):
         """With ``max_escalation_level='Integration'``, the cascade does
@@ -163,7 +184,11 @@ class TestCascadeBudgetEscalation:
         assert outcome.outcome == "UNRESOLVED_WITHIN_BUDGET"
         assert len(outcome.tied_set) == n
 
-    @settings(max_examples=40, deadline=None, suppress_health_check=_HEALTH_CHECKS)
+    @settings(
+        max_examples=example_budget(40),
+        deadline=None,
+        suppress_health_check=_HEALTH_CHECKS,
+    )
     @given(n=st.integers(min_value=2, max_value=6))
     def test_full_budget_escalates_to_composition(self, n):
         """With ``max_escalation_level='Composition'``, the same input
@@ -202,7 +227,11 @@ class TestCascadeMonotonicity:
     """If the cascade resolves at level K, all earlier levels must have
     been tied across the candidate set up to K."""
 
-    @settings(max_examples=60, deadline=None, suppress_health_check=_HEALTH_CHECKS)
+    @settings(
+        max_examples=example_budget(60),
+        deadline=None,
+        suppress_health_check=_HEALTH_CHECKS,
+    )
     @given(candidates=st.lists(_candidate_strategy, min_size=2, max_size=8))
     def test_resolution_at_composition_implies_phi_tied(self, candidates):
         """When the cascade reports ``cascade_level='Composition'``, all
@@ -228,7 +257,11 @@ class TestSubstrateExclusionCascade:
     """``resolve_complex_tie`` walks the Composition step on
     pre-filtered overlap cliques."""
 
-    @settings(max_examples=40, deadline=None, suppress_health_check=_HEALTH_CHECKS)
+    @settings(
+        max_examples=example_budget(40),
+        deadline=None,
+        suppress_health_check=_HEALTH_CHECKS,
+    )
     @given(n=st.integers(min_value=2, max_value=5))
     def test_unique_big_phi_winner_resolves(self, n):
         candidates = [

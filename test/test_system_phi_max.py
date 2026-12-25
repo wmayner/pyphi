@@ -30,7 +30,9 @@ expected_purview_indices = {
             (1,): (2,),
             (2,): (0, 1),
             (0, 1): (2,),
-            (0, 1, 2): (1, 2),
+            # φ = 0 over every purview. The transition probabilities rule out
+            # all but this one before the search.
+            (0, 1, 2): (0, 1, 2),
         },
         Direction.EFFECT: {
             (1,): (0,),

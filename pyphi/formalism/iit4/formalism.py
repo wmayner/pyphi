@@ -16,6 +16,7 @@ Both delegate to the algorithms in :mod:`pyphi.formalism.iit4` (the
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from sys import float_info
 from typing import Any
@@ -23,8 +24,11 @@ from typing import ClassVar
 from typing import Literal
 from typing import cast
 
+from pyphi._selection import state_selection_fold
+from pyphi.combinatorics import joint_partition_count
 from pyphi.conf import ConfigurationError
 from pyphi.conf import config
+from pyphi.direction import Direction
 from pyphi.formalism.base import check_measure_compatible
 from pyphi.formalism.base import check_specification_measure_compatible
 from pyphi.measures.distribution import generalized_intrinsic_difference
@@ -32,10 +36,14 @@ from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import DistributionMeasure
 from pyphi.measures.protocols import StateAwareMeasure
 from pyphi.measures.protocols import StatefulDistributionMeasure
-from pyphi.parallel import map_reduce
+from pyphi.parallel import map_fold
+from pyphi.warnings import MechanismFallbackWarning
 
 from . import _alphabet_sizes_unless_binary  # pyright: ignore[reportPrivateUsage]
+from . import _kernels
+from . import _mask_mip
 from . import _mechanism_mip
+from . import _partition_scores as scores
 from . import ces as _ces  # pyright: ignore[reportUnknownVariableType]
 from . import sia as _sia  # pyright: ignore[reportUnknownVariableType]
 
@@ -114,8 +122,6 @@ def _evaluate_partition_iit4(
         and mechanism_measure is generalized_intrinsic_difference
         and (forward_pr < float_info.min or partitioned_pr < float_info.min)
     ):
-        from . import _kernels
-
         phi: Any = selectivity * _kernels.system_log_ratio(
             system, direction, specified_state, partition
         )
@@ -125,6 +131,40 @@ def _evaluate_partition_iit4(
             partitioned_forward_repertoire=partitioned_pr,
             selectivity_repertoire=selectivity,
         )
+
+    if (
+        mechanism_measure is generalized_intrinsic_difference
+        # numerics: exact — screen for recomputation, never classify a tie.
+        and abs(float(phi)) <= max(scores.GUARD, scores.REPORT_GUARD * selectivity)
+        and selectivity
+        and (system_partition or partitioned_repertoire is None)
+        and hasattr(partition, "removed_edges")
+    ):
+        tables = _kernels.factor_tables(system)
+        if not tables.exact_products:
+            removed = partition.removed_edges()
+            cause = direction == Direction.CAUSE
+            sources, targets = (purview, mechanism) if cause else (mechanism, purview)
+            inputs_map = tables.cause_inputs if cause else tables.effect_inputs
+            reverse = cause and not system_partition
+            active_severed = False
+            for target in targets:
+                inputs = inputs_map[target]
+                for source in sources:
+                    if source in inputs:
+                        edge = (target, source) if reverse else (source, target)
+                        if edge in removed:
+                            active_severed = True
+                            break
+                if active_severed:
+                    break
+            if not active_severed:
+                phi = 0.0
+            else:
+                law = scores.DirectionLaw(
+                    system, direction, mechanism, purview, specified_state, selectivity
+                )
+                phi = law.loss(removed, reverse=reverse).raw_value()
 
     alphabet_sizes = _alphabet_sizes_unless_binary(system)
     signed_normalized_phi = (
@@ -375,7 +415,7 @@ def _resolve_mip_measures(
 
 
 def _find_mip_single_state_from_tables(
-    system: Any, specified_state: Any, **kwargs: Any
+    system: Any, specified_state: Any, *, shared_selection: Any = None, **kwargs: Any
 ) -> Any:
     """Find the minimum partition for one specified state from factor tables.
 
@@ -391,12 +431,30 @@ def _find_mip_single_state_from_tables(
         kwargs["purview"],
         kwargs["repertoire"],
         kwargs["mechanism_measure"],
+        selection=shared_selection,
     )
     if mip is None:
         from pyphi.formalism.queries import (
             _find_mip_single_state,  # pyright: ignore[reportPrivateUsage]
         )
 
+        # Only this handoff starts the scalar search. Earlier mask probes
+        # can still be resolved by another exact path or a pruning bound.
+        mechanism, purview = kwargs["mechanism"], kwargs["purview"]
+        direction = kwargs["direction"]
+        sources, targets = direction.order(mechanism, purview)
+        if config.formalism.iit.mip_search == "EXACT" and _mask_mip.supports(
+            len(sources), len(targets)
+        ):
+            count = joint_partition_count(len(mechanism), len(purview))
+            warnings.warn(
+                f"The exact mechanism search could not certify a "
+                f"{direction.name.lower()} MIP for {len(sources)} sources and "
+                f"{len(targets)} targets. Falling back to enumeration of up to "
+                f"{count:,} joint partitions for this specified state.",
+                MechanismFallbackWarning,
+                stacklevel=2,
+            )
         mip = _find_mip_single_state(system, specified_state, **kwargs)
     return mip
 
@@ -424,8 +482,6 @@ def _find_mip_iit4(
     over candidate purview states; ``mechanism_measure`` drives the
     per-partition phi.
     """
-    from pyphi import resolve_ties
-
     if state is None:
         specified_states = system.intrinsic_specification(
             direction,
@@ -435,6 +491,9 @@ def _find_mip_iit4(
         ).ties
     else:
         specified_states = [state]
+
+    if partitions is not None and len(specified_states) > 1:
+        partitions = tuple(partitions)
 
     from functools import partial
 
@@ -451,13 +510,25 @@ def _find_mip_iit4(
         system, direction, mechanism, purview, mechanism_measure
     ):
         find_single_state = _find_mip_single_state_from_tables
+        if len(specified_states) > 1:
+            shared = _mechanism_mip.shared_zero_selection(
+                system, direction, mechanism, purview, specified_states, repertoire
+            )
+            if shared is not None:
+                find_single_state = partial(find_single_state, shared_selection=shared)
 
     # Specified-state ties are resolved positionally downstream, so
     # results must arrive in input order, not completion order.
     state_parallel_kwargs: dict[str, Any] = {**parallel_kwargs, "ordered": True}
-    mips = map_reduce(
+    strategy = config.formalism.iit.state_tie_resolution
+    assert strategy is not None, "STATE_TIE_RESOLUTION config must be set"
+    selection = map_fold(
         partial(find_single_state, system),
         specified_states,
+        folder=state_selection_fold(
+            strategy=strategy,
+            positive_beats_zero=config.formalism.iit.version != "IIT_3_0",
+        ),
         map_kwargs={
             "direction": direction,
             "mechanism": mechanism,
@@ -471,7 +542,7 @@ def _find_mip_iit4(
         **state_parallel_kwargs,
     )
 
-    ties = tuple(resolve_ties.states(mips))
+    ties = selection.ties
     for tie in ties:
         tie.set_state_ties(ties)
     return ties[0]

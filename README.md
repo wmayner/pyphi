@@ -8,15 +8,16 @@
   </a>
 </p>
 
-[![PyPI version](https://img.shields.io/pypi/v/pyphi?style=flat-square)](https://pypi.org/project/pyphi/)
-[![Python versions](https://img.shields.io/pypi/pyversions/pyphi?style=flat-square)](https://pypi.org/project/pyphi/)
-[![License: GPL v3](https://img.shields.io/badge/license-GPLv3-blue?style=flat-square)](https://www.gnu.org/licenses/gpl-3.0)
-[![Tests](https://img.shields.io/github/actions/workflow/status/wmayner/pyphi/test.yml?branch=main&style=flat-square&label=tests)](https://github.com/wmayner/pyphi/actions/workflows/test.yml)
-[![Build](https://img.shields.io/github/actions/workflow/status/wmayner/pyphi/build.yml?branch=main&style=flat-square&label=build)](https://github.com/wmayner/pyphi/actions/workflows/build.yml)
-[![Coverage](https://img.shields.io/codecov/c/github/wmayner/pyphi/main?style=flat-square)](https://codecov.io/gh/wmayner/pyphi)
-[![Documentation](https://img.shields.io/readthedocs/pyphi/stable?style=flat-square)](https://pyphi.readthedocs.io/)
-[![Open in Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/examples/IIT_4.0_demo.ipynb)
-[![DOI](https://img.shields.io/badge/DOI-10.1371%2Fjournal.pcbi.1006343-blue?style=flat-square)](https://doi.org/10.1371/journal.pcbi.1006343)
+[![PyPI version][pypi-badge]][pypi-url]
+[![Python versions][python-badge]][python-url]
+[![License: GPLv3+][license-badge]][license-url]
+[![DOI][doi-badge]][doi-url]\
+[![Tests][tests-badge]][tests-url]
+[![Lint][lint-badge]][lint-url]
+[![Build][build-badge]][build-url]
+[![Coverage][coverage-badge]][coverage-url]
+[![Documentation][docs-badge]][docs-url]
+[![Open in Colab][colab-badge]][colab-url]
 
 PyPhi is a Python platform for research in [Integrated Information Theory
 (IIT)](https://www.iit.wiki). Its core task is computing
@@ -57,7 +58,7 @@ The result carries the full Φ-structure — its distinctions, relations, and th
 minimum-information partition. Try the [IIT 4.0 demo notebook in Google
 Colab](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/examples/IIT_4.0_demo.ipynb)
 without installing anything, or see the
-[documentation](https://pyphi.readthedocs.io/en/latest/) for a complete
+[documentation](https://pyphi.readthedocs.io/en/stable/) for a complete
 walkthrough.
 
 ## What's new in 2.0
@@ -82,10 +83,10 @@ PyPhi 2.0 is a rework of the library around IIT 4.0. Among the changes:
   partial Φ-structures (`CESScope.up_to_order(...)`) scale to 18 dense
   units and 100–400 sparse units.
 
-See [What's new in PyPhi 2.0](https://pyphi.readthedocs.io/en/latest/whats-new-in-2.0.html)
+See [What's new in PyPhi 2.0](https://pyphi.readthedocs.io/en/stable/whats-new-in-2.0.html)
 for a scannable overview of the new API, capabilities, reliability fixes, and
 exact performance benchmarks (or the [migration
-guide](https://pyphi.readthedocs.io/en/latest/migration/migration-2.0.html) if
+guide](https://pyphi.readthedocs.io/en/stable/migration/migration-2.0.html) if
 you're upgrading from PyPhi 1.x).
 
 ## Beyond Φ
@@ -118,22 +119,17 @@ for IIT research:
 - **Saving and loading** — persist any result to disk (JSON or msgpack,
   gzip-compressed when the path ends in `.gz`) and reload it later.
 
-> **Release status.** PyPhi **2.0**, which implements IIT 4.0, is out as a
-> release candidate. The current release on PyPI is still **1.2** (IIT 3.0),
-> which is what a bare `pip install pyphi` installs; to get 2.0, give the
-> version as shown under [Installation](#installation). Upgrading from 1.x
-> involves breaking changes; see
-> [What's new in 2.0](https://pyphi.readthedocs.io/en/latest/whats-new-in-2.0.html)
-> and the
-> [migration guide](https://pyphi.readthedocs.io/en/latest/migration/migration-2.0.html).
+> **Upgrading to PyPhi 2.0.0**
+> PyPhi 2.0 implements IIT 4.0 by default. If your analysis uses the 1.x
+> API, follow the [migration guide](https://pyphi.readthedocs.io/en/stable/migration/migration-2.0.html)
+> or install the previous release series with `pip install "pyphi<2"`.
 
 ## Documentation
 
-- [Getting started](https://pyphi.readthedocs.io/en/latest/getting-started/index.html):
-  install and a first computation in ten minutes
-- [Documentation for 2.0](https://pyphi.readthedocs.io/en/latest/) (the
-  development version, until 2.0.0 is released)
-- [Documentation for the current release, 1.2](https://pyphi.readthedocs.io/en/stable/)
+- [Getting started](https://pyphi.readthedocs.io/en/stable/getting-started/index.html)
+  walks through installation and a first computation.
+- [Latest stable release](https://pyphi.readthedocs.io/en/stable/)
+- [Latest development version](https://pyphi.readthedocs.io/en/latest/)
 - Documentation for any object is also available in the interpreter with the
   `help` function.
 
@@ -148,21 +144,21 @@ claude plugin marketplace add wmayner/iit-expert-plugin
 claude plugin install iit-expert@iit-expert
 ```
 
-[Use PyPhi with an AI assistant](https://pyphi.readthedocs.io/en/latest/howto/ai-assistants.html)
+[Use PyPhi with an AI assistant](https://pyphi.readthedocs.io/en/stable/howto/ai-assistants.html)
 covers Codex, Cursor, claude.ai and Claude Desktop.
 
-PyPhi ships an [MCP server](https://pyphi.readthedocs.io/en/latest/howto/mcp-server.html)
+PyPhi ships an [MCP server](https://pyphi.readthedocs.io/en/stable/howto/mcp-server.html)
 (`pip install "pyphi[mcp]"`, then `pyphi-mcp install`) that gives an assistant
 tools for building substrates, estimating cost, and running analyses, along with
 the theory reference it needs to interpret results. The documentation site is
 also readable without it:
 
-- <https://pyphi.readthedocs.io/en/latest/llms.txt> lists every page with a
+- <https://pyphi.readthedocs.io/en/stable/llms.txt> lists every page with a
   one-line summary; `llms-full.txt` at the same location is the whole site as
   one markdown file.
 - Every page's MyST source is served under `_sources/`, for example
-  <https://pyphi.readthedocs.io/en/latest/_sources/theory/conditional-independence.md.txt>.
-- <https://pyphi.readthedocs.io/en/latest/objects.inv> is the intersphinx
+  <https://pyphi.readthedocs.io/en/stable/_sources/theory/conditional-independence.md.txt>.
+- <https://pyphi.readthedocs.io/en/stable/objects.inv> is the intersphinx
   inventory that maps API names to their pages.
 
 ## Installation
@@ -180,11 +176,10 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
 ```
 
-Version 2.0 is out as a release candidate, so until the final release the
-version has to be given; a bare `pip install pyphi` installs 1.2 instead.
+Install PyPhi from [PyPI](https://pypi.org/project/pyphi/).
 
 ```bash
-uv pip install "pyphi>=2.0.0rc1"
+uv pip install pyphi
 ```
 
 To install the latest development version from GitHub instead:
@@ -200,13 +195,13 @@ Optional features are available as extras: `visualize` (plotting), `emd`
 Install one or more with, e.g.:
 
 ```bash
-uv pip install "pyphi[visualize,emd]>=2.0.0rc1"
+uv pip install "pyphi[visualize,emd]"
 ```
 
 ### Using pip
 
 ```bash
-python -m pip install "pyphi>=2.0.0rc1"                           # 2.0 release candidate
+python -m pip install pyphi
 python -m pip install "git+https://github.com/wmayner/pyphi@main" # development version
 ```
 
@@ -230,7 +225,7 @@ just bench   # run the performance benchmarks
 just docs    # build the HTML documentation
 ```
 
-The [contributing page](https://pyphi.readthedocs.io/en/latest/contributing.html)
+The [contributing page](https://pyphi.readthedocs.io/en/stable/contributing.html)
 covers the test suite, changelog fragments, and the documentation build.
 
 ## Community & maintenance
@@ -243,7 +238,7 @@ use the [issues page](https://github.com/wmayner/pyphi/issues).
 PyPhi 2.0 is a stabilized reference implementation of exact IIT 4.0
 computations (inherently exponential in system size; practical exact ceilings
 are documented on the
-[computational complexity](https://pyphi.readthedocs.io/en/latest/theory/computational-complexity.html)
+[computational complexity](https://pyphi.readthedocs.io/en/stable/theory/computational-complexity.html)
 page). It is maintained alongside ongoing research; well-scoped bug reports,
 reproducible pull requests, and community contributions are welcome.
 
@@ -346,3 +341,24 @@ M. Oizumi, A. Hashmi, A. Nere, U. Olcese, P. Rana, and B. Shababo.
 
 Correspondence regarding the PyPhi software should be directed to Will Mayner,
 at [<mayner@wisc.edu>](mailto:mayner@wisc.edu).
+
+[pypi-badge]: https://img.shields.io/pypi/v/pyphi?style=flat-square&logo=pypi&logoColor=white&labelColor=2b3137&color=007c85
+[pypi-url]: https://pypi.org/project/pyphi/
+[python-badge]: https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2Fwmayner%2Fpyphi%2Fmain%2Fpyproject.toml&style=flat-square&logo=python&logoColor=white&labelColor=2b3137&color=007c85
+[python-url]: https://github.com/wmayner/pyphi/blob/main/pyproject.toml
+[license-badge]: https://img.shields.io/badge/license-GPLv3%2B-007c85?style=flat-square&logo=gnu&logoColor=white&labelColor=2b3137
+[license-url]: https://www.gnu.org/licenses/gpl-3.0
+[doi-badge]: https://img.shields.io/badge/DOI-10.1371%2Fjournal.pcbi.1006343-007c85?style=flat-square&logo=doi&logoColor=white&labelColor=2b3137
+[doi-url]: https://doi.org/10.1371/journal.pcbi.1006343
+[tests-badge]: https://img.shields.io/github/actions/workflow/status/wmayner/pyphi/test.yml?branch=main&style=flat-square&label=tests&logo=githubactions&logoColor=white&labelColor=2b3137
+[tests-url]: https://github.com/wmayner/pyphi/actions/workflows/test.yml?query=branch%3Amain
+[lint-badge]: https://img.shields.io/github/actions/workflow/status/wmayner/pyphi/lint.yml?branch=main&style=flat-square&label=lint&logo=githubactions&logoColor=white&labelColor=2b3137
+[lint-url]: https://github.com/wmayner/pyphi/actions/workflows/lint.yml?query=branch%3Amain
+[build-badge]: https://img.shields.io/github/actions/workflow/status/wmayner/pyphi/build.yml?branch=main&style=flat-square&label=build&logo=githubactions&logoColor=white&labelColor=2b3137
+[build-url]: https://github.com/wmayner/pyphi/actions/workflows/build.yml?query=branch%3Amain
+[coverage-badge]: https://img.shields.io/codecov/c/github/wmayner/pyphi/main?style=flat-square&logo=codecov&logoColor=white&labelColor=2b3137
+[coverage-url]: https://app.codecov.io/gh/wmayner/pyphi/tree/main
+[docs-badge]: https://img.shields.io/readthedocs/pyphi?style=flat-square&logo=readthedocs&logoColor=white&labelColor=2b3137
+[docs-url]: https://pyphi.readthedocs.io/
+[colab-badge]: https://img.shields.io/badge/colab-IIT%204.0%20demo-007c85?style=flat-square&logo=googlecolab&logoColor=white&labelColor=2b3137
+[colab-url]: https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/examples/IIT_4.0_demo.ipynb

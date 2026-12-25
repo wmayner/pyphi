@@ -103,8 +103,9 @@ def triggering_coefficient(triggered_tpm, mechanism, state, stimulus):
 
     *When the stimulus did not raise the probability.* p and q come from
     matrix powers and sums and carry rounding errors of order 1e-16, so p
-    counts as larger than q only when it exceeds q beyond
-    ``config.numerics.precision``; otherwise the coefficient is exactly 0.
+    counts as larger only when the relative difference exceeds
+    ``10**-config.numerics.precision``. This preserves meaningful likelihood
+    ratios even when both probabilities are smaller than that tolerance.
     Without this, a mechanism the stimulus cannot influence (p = q in exact
     arithmetic) would get a coefficient made of rounding error.
 
@@ -129,9 +130,9 @@ def triggering_coefficient(triggered_tpm, mechanism, state, stimulus):
     )
     q = _clip_probability(triggered_tpm.marginal_probability(mechanism, state))
     # Connectedness is the positive PMI: zero unless the stimulus raised the
-    # probability of the mechanism state (Eq. 5). ``le`` is tolerant, so a
+    # probability of the mechanism state (Eq. 5). The comparison is relative, so a
     # difference at the level of rounding error does not count as a rise.
-    if q <= 0.0 or numerics.le(p, q):
+    if q <= 0.0 or not numerics.probability_increase(p, q):
         return TriggeringCoefficient(value=0.0, connectedness=0.0, p=p, q=q)
     # Here q < p <= 1 beyond tolerance, so the self-information is positive.
     information = _self_information(q)

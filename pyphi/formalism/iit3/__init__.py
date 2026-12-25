@@ -14,21 +14,20 @@ computation.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 from collections.abc import Iterable
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 from typing import Any
 from typing import cast
 
-from more_itertools import collapse
-
 from pyphi import conf
 from pyphi import connectivity
 from pyphi import numerics
-from pyphi import utils
+from pyphi._selection import iit3_system_partition_fold
 from pyphi.conf import config
 from pyphi.direction import Direction
+from pyphi.formalism._distinctions import compute_distinctions as _compute_distinctions
 from pyphi.measures.ces import ces_distance
 from pyphi.models import DirectedBipartition
 from pyphi.models import Distinction
@@ -39,8 +38,8 @@ from pyphi.models import ResolvedDistinctions
 from pyphi.models import UnresolvedDistinctions
 from pyphi.models import _null_sia  # pyright: ignore[reportPrivateUsage]
 from pyphi.models.ces import CauseEffectStructure
-from pyphi.models.explanation import runner_up_from_candidates
-from pyphi.parallel import map_reduce
+from pyphi.parallel import FilterFold
+from pyphi.parallel import map_fold
 from pyphi.partition import system_partition_types
 from pyphi.relations import NullRelations
 from pyphi.types import Mechanism
@@ -54,16 +53,8 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 
-def _mech_cost(mechanism: Mechanism) -> int:
-    return 1 << len(mechanism)
-
-
 def _item_cost(item: tuple[Mechanism, Any, Any]) -> int:
     return 1 << len(item[0])
-
-
-def _abs_phi(candidate: IIT3SystemIrreducibilityAnalysis) -> float:
-    return abs(float(candidate.phi))
 
 
 def _check_active_version(system: System) -> None:
@@ -142,151 +133,6 @@ def concept(
     )
 
 
-def _compute_distinctions(
-    system: System,
-    mechanisms: Iterable[Mechanism] | None = None,
-    purviews: Iterable[Purview] | None = None,
-    cause_purviews: Iterable[Purview] | None = None,
-    effect_purviews: Iterable[Purview] | None = None,
-    directions: Iterable[Direction] | None = None,
-    only_positive_phi: bool = True,
-    scope: Any | None = None,
-    **kwargs: Any,
-) -> Distinctions:
-    """Compute the bag of distinctions for a system, restricted by the
-    given mechanism / purview / direction filters or a :class:`CESScope`.
-
-    Distinctions are computed over the mechanisms via
-    :func:`pyphi.parallel.map_reduce`, so the ``parallel`` keyword and the
-    other keys of ``config.infrastructure.parallel_distinction_evaluation``
-    govern the work.
-
-    Parameters
-    ----------
-    system : System
-        The system for which to determine the
-        :class:`~pyphi.models.distinctions.Distinctions`.
-    mechanisms : tuple[tuple[int]], optional
-        Restrict possible mechanisms to those in this list. If ``None``, the
-        non-empty powerset of system nodes is used.
-    purviews : tuple[tuple[int]], optional
-        Same as in :func:`pyphi.formalism.iit3.concept`.
-    cause_purviews : tuple[tuple[int]], optional
-        Same as in :func:`pyphi.formalism.iit3.concept`.
-    effect_purviews : tuple[tuple[int]], optional
-        Same as in :func:`pyphi.formalism.iit3.concept`.
-    directions : Iterable[Direction], optional
-        Restrict possible directions to these.
-    only_positive_phi : bool
-        Whether to only return distinctions with positive φ (default
-        ``True``).
-    scope : CESScope, optional
-        Declarative mechanism and purview scope. Cannot be combined with
-        explicit ``mechanisms``, ``purviews``, ``cause_purviews``, or
-        ``effect_purviews``.
-    parallel : bool, optional
-        Whether to compute distinctions in parallel. If given, overrides
-        :data:`config.infrastructure.parallel_distinction_evaluation`.
-
-    Returns
-    -------
-    Distinctions
-        An :class:`~pyphi.models.UnresolvedDistinctions` over the surviving
-        distinctions. It is unresolved because the active formalism's MICE search
-        may return tied specified states; IIT 3.0 callers route through
-        ``ces_distance``, which accepts the base distinctions unchanged.
-    """
-    # Reuse the same filters for mechanism enumeration and every worker.
-    directions = Direction.both() if directions is None else tuple(directions)
-    if kwargs:
-        conf.reject_unknown_kwargs("distinctions", kwargs)
-    purview_scope: Any = None
-    total = None
-    if scope is not None:
-        from pyphi.scope import enumerate_scoped_mechanisms
-        from pyphi.scope import resolve_scope
-
-        scope = resolve_scope(scope, system.unit_labels)
-        if any(
-            arg is not None
-            for arg in (mechanisms, purviews, cause_purviews, effect_purviews)
-        ):
-            raise ValueError(
-                "scope cannot be combined with explicit mechanisms, purviews, "
-                "cause_purviews, or effect_purviews"
-            )
-        mechanisms = enumerate_scoped_mechanisms(
-            system,
-            scope,
-            directions=directions,
-            only_positive_phi=only_positive_phi,
-        )
-        total = len(mechanisms)
-        if not scope.purviews_unconstrained:
-            purview_scope = scope
-    elif mechanisms is None:
-        mechanisms = list(utils.powerset(system.unit_indices, nonempty=True))
-        total = len(mechanisms)
-    else:
-        with contextlib.suppress(TypeError):
-            # ``mechanisms`` may be a generator; the TypeError is suppressed.
-            total = len(mechanisms)  # pyright: ignore[reportArgumentType]
-
-    if purviews is not None or cause_purviews is not None or effect_purviews is not None:
-        from pyphi.formalism.queries import (
-            _directional_purviews,  # pyright: ignore[reportPrivateUsage]
-        )
-
-        cause_purviews, effect_purviews = _directional_purviews(
-            system, purviews, cause_purviews, effect_purviews
-        )
-
-    def compute_concept(mechanism: Mechanism, **kw: Any) -> Any:
-        p_scope = kw.pop("purview_scope", None)
-        if p_scope is not None:
-            for direction, key in (
-                (Direction.CAUSE, "cause_purviews"),
-                (Direction.EFFECT, "effect_purviews"),
-            ):
-                if direction not in directions:
-                    continue
-                axis = p_scope.purview_axis(direction, mechanism)
-                if axis.unconstrained:
-                    continue
-                candidates = axis._potential_purviews(system, direction, mechanism)
-                if only_positive_phi and not candidates:
-                    return None
-                kw[key] = candidates
-        return concept(system, mechanism, **kw, progress=False)
-
-    reduce_func = _only_positive_phi if only_positive_phi else _any_phi
-    parallel_kwargs: dict[str, Any] = conf.parallel_kwargs(
-        dict(config.infrastructure.parallel_distinction_evaluation), **kwargs
-    )
-    concepts: Any = map_reduce(
-        compute_concept,
-        mechanisms,
-        map_kwargs={
-            "cause_purviews": cause_purviews,
-            "effect_purviews": effect_purviews,
-            "purview_scope": purview_scope,
-        },
-        reduce_func=reduce_func,
-        desc="Computing distinctions",
-        total=total,
-        # Larger mechanisms span larger cause/effect repertoires; a cheap
-        # directional proxy for per-mechanism cost.
-        size_func=_mech_cost,
-        **parallel_kwargs,
-    )
-    # ``find_mice`` may return tied specified states under the active
-    # formalism (IIT 4.0 in particular), so the conservative answer is
-    # ``UnresolvedDistinctions``. Callers in IIT 4.0 phi_structure
-    # immediately call ``resolve_congruence``; IIT 3.0 callers route
-    # through ``ces_distance`` which accepts the base ``Distinctions``.
-    return UnresolvedDistinctions(concepts, scope=scope, config=config.snapshot())
-
-
 def ces(
     system: System,
     *,
@@ -353,14 +199,6 @@ def ces(
     return stamp_wall_time(result, time.perf_counter() - start)
 
 
-def _only_positive_phi(concepts: Iterable[Any]) -> list[Distinction]:
-    return list(filter(None, cast(Iterable[Distinction | None], collapse(concepts))))
-
-
-def _any_phi(concepts: Iterable[Any]) -> list[Distinction]:
-    return list(cast(Iterable[Distinction], collapse(concepts)))
-
-
 def conceptual_info(system: System, **kwargs: Any) -> float:
     """Return the conceptual information for a :class:`~pyphi.system.System`.
 
@@ -421,11 +259,11 @@ def _compute_partitioned_distinctions(
     parallel_kwargs: dict[str, Any] = conf.parallel_kwargs(
         dict(config.infrastructure.parallel_distinction_evaluation), **kwargs
     )
-    concepts: Any = map_reduce(
+    concepts: Any = map_fold(
         _compute_partitioned_concept,
         items,
+        folder=FilterFold(bool),
         map_kwargs={"system": partitioned_system},
-        reduce_func=_only_positive_phi,
         desc="Computing distinctions",
         total=len(items),
         size_func=_item_cost,
@@ -619,50 +457,47 @@ def _sia_map_reduce(
     smaller magnitude; stopping there would make the selected partition
     depend on the order of evaluation.
     """
-    from pyphi import resolve_ties
-
     kwargs = {**dict(config.infrastructure.parallel_partition_evaluation), **kwargs}
+    kwargs.pop("ordered", None)
     null = _null_sia(system, reasons=[NullResultReason.NO_VALID_PARTITIONS])
-    cut_list = list(cuts)
-    candidates: Any = map_reduce(
+    total = len(cuts) if isinstance(cuts, Sequence) else None
+    fold = iit3_system_partition_fold(
+        strategy=config.formalism.iit.sia_tie_resolution,
+        default=null,
+    )
+    selection = map_fold(
         evaluate_partition,
-        cut_list,
+        cuts,
+        folder=fold,
         map_kwargs={
             "unpartitioned_system": system,
             "unpartitioned_ces": unpartitioned_ces,
         },
+        ordered=True,
+        total=total,
         shortcircuit_func=_has_zero_phi,
         desc="Evaluating cuts",
         **kwargs,
     )
-    if not candidates:
+    if selection.evaluated == 0 or not selection.ties:
         return null
-    ties = tuple(resolve_ties.iit3_sias(candidates, default=null))
-    if not ties:
-        return null
-    winner: IIT3SystemIrreducibilityAnalysis = ties[0]
+    winner: IIT3SystemIrreducibilityAnalysis = selection.ties[0]
     # A short-circuited sweep evaluated only a prefix of the cuts, so its
     # next-best candidate is not the runner-up over all of them.
-    if len(candidates) == len(cut_list):
-        winner.runner_up = runner_up_from_candidates(
-            candidates,
-            abs(float(winner.phi)),
-            key=_abs_phi,
-        )
-    # Capture the peers tied at the minimal |Φ| before any lex-based
-    # tiebreaker collapses the set to a single winner. Skip the redundant pass
-    # when the active strategy is already ``"NONE"``.
-    strategy = config.formalism.iit.sia_tie_resolution
-    phi_ties = (
-        ties
-        if strategy == "NONE"
-        else tuple(resolve_ties.iit3_sias(candidates, strategy="NONE", default=null))
-    )
+    if selection.complete:
+        winner.runner_up = selection.runner_up
+    phi_ties = selection.phi_ties
     winner.set_ties(list(phi_ties) if len(phi_ties) > 1 else [winner])
     return winner
 
 
 def _sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
+    from pyphi.formalism._reuse import record_search
+
+    return record_search(system, _search_sia(system, **kwargs))
+
+
+def _search_sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalysis:
     """Return the minimal information partition of a system.
 
     Φ is necessarily zero, and a null analysis is returned immediately, when the

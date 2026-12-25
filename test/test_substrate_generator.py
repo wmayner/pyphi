@@ -66,6 +66,20 @@ def test_ising_energy_and_probability():
     ) == pytest.approx(1.0 / (1.0 + np.exp(-2.0)))
 
 
+def test_ising_constant_log_odds_survives_input_cancellation():
+    # All spins ON make the energy equal to the total input weight. The
+    # log odds must be one at unit temperature, even for tiny totals.
+    expected = 1 / (1 + np.exp(-1.0))
+    tiny = 2.0**-54
+    for inputs in ([1.0, tiny, -1.0], [1.0, -1.0, tiny]):
+        weights = np.tile(inputs, (3, 1)).T
+        on = (1, 1, 1)
+        assert ising.probability(0, weights, on, constant_log_odds=True) == expected
+        assert build_tpm("ising", weights, constant_log_odds=True)[on][0] == expected
+        sub = build_substrate("ising", weights, constant_log_odds=True)
+        assert sub.factored_tpm.factors[0][*on, 1] == expected
+
+
 def test_unit_functions_registry_keys():
     # The original weighted-threshold logical gates and core unit functions.
     base = {

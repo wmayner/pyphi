@@ -29,32 +29,45 @@ pyphi.config.progress_bars = False
 ## In-memory caches
 
 By default PyPhi memoizes repertoire and potential-purview computations. These
-caches are process-local: each worker in a parallel run keeps its own copy, and
-nothing is shared across threads.
+caches are process-local. Worker processes have separate copies. Threads in
+the same process can share the byte-bounded stores.
 
 ```{code-cell} python
 pyphi.config.cache_repertoires, pyphi.config.cache_potential_purviews
 ```
 
-The combined footprint of every in-memory cache is bounded by
-`memory_ceiling_percentage`. Once the process crosses that fraction, the
-caches hold their occupancy steady: least-recently-used entries are evicted
-to admit new ones, so recent results stay served without further growth.
+PyPhi uses `memory_ceiling_percentage` to decide when its byte-bounded
+caches must evict least recently used entries to make room for new ones.
+It measures the resident memory of the whole process against a percentage
+of the cgroup allowance, or physical RAM if the process has no smaller limit.
 
 ```{code-cell} python
 pyphi.config.memory_ceiling_percentage
 ```
 
-The percentage is measured against the memory the process may actually use:
-its cgroup allowance when one is set (a container or a scheduler-managed
-job), and the machine's total RAM otherwise. For an allowance that no cgroup
-reports, set
-`memory_ceiling_bytes` to what the process is actually allowed, and the
-caches hold their occupancy steady (evicting least recently used entries) at
-that figure instead. The byte ceiling is compared against the whole process's
-resident memory, of which the caches are usually a small part, so size it from
-what the process may use rather than from what you want the caches to hold.
-Campaign shards set it for themselves, using the memory each shard requested.
+Local worker processes share that allowance. When the parent dispatches
+work, PyPhi subtracts its current resident memory and divides the remainder
+equally among the workers. For example, with 32 GiB of RAM, the default
+50% budget, a 2 GiB parent and seven local workers, each worker starts
+evicting entries at 2 GiB. Threads share the parent process's caches.
+
+An explicit `memory_ceiling_bytes` overrides the percentage and applies
+**per process**. Campaign shards set this value from their memory allocation.
+Allow for every worker when setting it manually.
+
+These thresholds govern cache admission. Working arrays, queued results and
+other allocations can still take total memory above the threshold. For a
+large analysis, first check the cost of
+{ref}`resolving a system-state tie <estimate-state-tie>`. Reduce `parallel_workers`
+or set `cache_repertoires=False` to trade additional computation for less
+retained memory.
+
+IIT 4.0 partition searches also keep factor tables for the lifetime of a
+system. Those tables are outside the repertoire cache. Dense binary cause
+tables can share storage across states when an input leaves every likelihood
+unchanged. For a model with known sparse inputs, declaring its parents with
+`Substrate.from_factors` also limits the size of each table. The declared
+connections affect which partitions and purviews the search considers.
 
 ```{code-cell} python
 with pyphi.config.override(memory_ceiling_bytes=2 * 1024**3):
@@ -62,6 +75,13 @@ with pyphi.config.override(memory_ceiling_bytes=2 * 1024**3):
 ```
 
 ### Inspecting the caches
+
+For each byte-bounded cache, ``pyphi.cache.info()`` reports estimated resident
+bytes (``nbytes``), ``evictions``, successful ``admissions`` and budget
+``rejections`` alongside hits, misses and size. A repeated computation that
+another worker has already stored counts as neither a new admission nor a
+rejection. Clearing a cache resets its counters. Unweighted caches leave
+these four counters at zero.
 
 `pyphi.cache.info()` returns per-cache hit/miss/size statistics for every
 registered cache. After a computation, the repertoire caches show the reuse
@@ -157,8 +177,8 @@ pyphi.config.disk_cache_results = False
 | --- | --- | --- |
 | `cache_repertoires` | `True` | Memoize cause/effect repertoire computations. |
 | `cache_potential_purviews` | `True` | Memoize potential-purview enumeration. |
-| `memory_ceiling_percentage` | `50` | The share of the memory the process may use (its cgroup allowance, else total RAM) that the in-memory caches may occupy. Above it they evict least recently used entries. |
-| `memory_ceiling_bytes` | `None` | A ceiling in bytes on the process's resident memory, for a process confined to less than the whole machine. Replaces the percentage when set. |
+| `memory_ceiling_percentage` | `50` | Percentage of available memory used to budget cache admissions across local workers. |
+| `memory_ceiling_bytes` | `None` | Per-process resident-memory threshold for cache eviction. Overrides the percentage. |
 | `clear_system_caches_after_computing_sia` | `False` | Clear per-system caches after each SIA. |
 | `disk_cache_results` | `False` | Persist SIA and CES results to `__pyphi_cache__/`. |
 

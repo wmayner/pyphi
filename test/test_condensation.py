@@ -367,7 +367,7 @@ class TestReducibleCandidates:
         from pyphi.condensation import iit3_exclusion_cascade
 
         candidates = [_candidate({0, 1}, 0.0), _candidate({2}, 1e-16)]
-        assert exclusion_cascade(candidates).accepted == ()
+        assert exclusion_cascade(candidates).accepted == (candidates[1],)
         assert exclusion_cascade(candidates).failed_cliques == ()
         assert iit3_exclusion_cascade(candidates).accepted == ()
 

@@ -21,7 +21,9 @@ class Conversions:
     def setup(self) -> None:
         rng = np.random.default_rng(42)
         n = 8
-        self.sbn_8 = rng.random((1 << n, n))
+        # Eight six-bit factors need at most 48 bits. The joint probabilities
+        # and both marginals then round-trip exactly through the ON-only TPM.
+        self.sbn_8 = rng.integers(1, 64, size=(1 << n, n)) / 64
         self.sbs_8 = convert.state_by_unit2state_by_state(self.sbn_8)
 
     def time_be2le_state_by_state_8u(self) -> None:

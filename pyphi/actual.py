@@ -99,6 +99,7 @@ _DELEGATED_TO_SYSTEM: frozenset[str] = frozenset(
         "cm",
         "proper_cm",
         "connectivity_matrix",
+        "fingerprint",
         "unit_labels",
         "units",
         "_index2unit",
@@ -632,6 +633,12 @@ class Transition(Serializable):
                 Direction.EFFECT: self.effect_system,
             }
         )
+
+    def __getstate__(self) -> dict[str, Any]:
+        # The cached read-only view cannot be pickled; it is rebuilt on access.
+        state = self.__dict__.copy()
+        state.pop("system", None)
+        return state
 
     def __getattr__(self, name: str) -> Any:
         # Called only when normal attribute lookup fails.

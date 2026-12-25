@@ -1,20 +1,12 @@
 # pyright: strict
 # numerics.py
-"""Tolerant scalar comparison of φ, Φ, and α values.
+"""Scalar comparisons of φ, Φ, and α values.
 
-Floating-point results that are mathematically equal can differ by
-roughly 1e-15 when computed through different code paths: distinct
-algebraic routes to the same value produce different bit patterns, and
-summation order is not associative. Integrated-information theory
-treats ties between candidates (partitions, purviews, states, systems)
-as meaningful, so detecting them requires comparison up to a tolerance
-rather than exact equality.
-
-These predicates are the only tolerant scalar comparisons in the
-library. Values themselves are plain :class:`float`\\ s with exact
-comparison semantics; tolerance applies where a comparison decides an
-outcome. Selection among competing φ-objects goes through
-:mod:`pyphi.resolve_ties`, which clusters candidates with :func:`eq`.
+Use tolerant comparisons for quantities such as competing positive
+purview scores and sensitivity flags. In an exact IIT 4.0 partition
+search, close losses are compared using the underlying likelihoods
+in :mod:`pyphi.formalism.iit4._partition_scores`. Eligibility then
+requires strict positivity.
 
 The tolerance is ``10**-precision``. Comparisons use
 ``config.numerics.precision`` at call time (default 13) unless a result
@@ -32,6 +24,11 @@ def _epsilon(precision: int | None = None) -> float:
     if precision is None:
         precision = config.numerics.precision
     return 10 ** (-int(precision))
+
+
+def probability_increase(p: float, q: float) -> bool:
+    """Return whether p exceeds q beyond relative error, even for rare events."""
+    return bool(p > q and not math.isclose(p, q, rel_tol=_epsilon(), abs_tol=0.0))
 
 
 def eq(x: float, y: float, *, precision: int | None = None) -> bool:
@@ -65,6 +62,11 @@ def is_positive(x: float, *, precision: int | None = None) -> bool:
     """Return whether ``x`` is positive at the given or configured precision."""
     # Need ``bool`` to cast from numpy to native Boolean
     return not eq(x, 0, precision=precision) and bool(x > 0)
+
+
+def strictly_positive(x: float) -> bool:
+    """Return whether a refined IIT 4.0 loss is strictly positive."""
+    return bool(x > 0)
 
 
 def is_nonpositive(x: float) -> bool:
@@ -115,6 +117,21 @@ def positive_mask(array: np.ndarray, *, precision: int | None = None) -> np.ndar
     # epsilon) < a`` iff ``a > epsilon``; ``NaN`` and ``-inf`` yield ``False``
     # and ``+inf`` yields ``True``, matching ``is_positive`` elementwise.
     return np.asarray(a > epsilon, dtype=bool)
+
+
+def relatively_close(x: np.ndarray, y: np.ndarray, rtol: float) -> np.ndarray:
+    """Return a boolean mask of the elements of ``x`` within ``rtol`` of ``y``.
+
+    The difference is measured relative to ``y`` alone, with no absolute
+    floor, so a rare probability is compared at its own scale and zero is close
+    only to zero. A non-finite reference is close to nothing.
+
+    Notes
+    -----
+    For finite input this is ``np.isclose(x, y, rtol=rtol, atol=0)``, whose
+    fixed overhead exceeds the comparison itself below a few thousand elements.
+    """
+    return np.isfinite(y) & (np.abs(x - y) <= rtol * np.abs(y))
 
 
 def round_to_precision(x: float, *, precision: int | None = None) -> float:

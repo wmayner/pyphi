@@ -46,9 +46,14 @@ the subsequent postulates: tied system states are compared on φₛ and then on
 the structure integrated information Φ; a distinction's tied readings are
 filtered to those congruent with the system's cause–effect state. PyPhi
 can certify the joint choice even above 4,096 distinct combinations.
-`summary.reading_selection="exact"` records that success. A warning and
-`summary.reading_selection="greedy"` indicate that the selected combination
-may fall short of the maximum. If overlapping candidate systems tie at the top of an exclusion round in φₛ
+`summary.reading_selection="exact"` records that success. A certified
+maximum can have multiple readings. Check `summary.reading_status`.
+`indeterminate` indicates demonstrably distinct maximizing readings.
+Inspect `ces.distinctions.composition` for the joint choices and witness,
+and `sia.state_tie` for the separate system-state appeal. Failure to
+certify a maximum raises `UnresolvedCompositionError` by default. An
+explicitly requested greedy result is uncertified and cannot decide
+system-state or exclusion comparisons. If overlapping candidate systems tie at the top of an exclusion round in φₛ
 and then Φ, none of those tied systems qualifies as a complex. If tied
 specified cause–effect states of a single system still tie in Φ, the system
 does not qualify as a complex unless their tied cause–effect structures are

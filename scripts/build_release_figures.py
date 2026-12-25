@@ -6,7 +6,7 @@ Reads ``docs/_static/pyphi-2.0-metrics.json`` (produced by
 1. ``docs/_static/whats-new-performance.svg`` and ``.png``:
    A three-panel scientific figure matching ``docs/matplotlib.rc`` (exact
    system SIA scaling through 16 units, measured workload speedups over
-   2.0.0rc4, and opt-in large-system scaling through 225 units). The SVG is
+   the recorded baseline, and opt-in large-system scaling through 225 units). The SVG is
    transparent with mid-grey text for both light and dark documentation
    themes; the PNG is rendered on an opaque white ground (``#ffffff``) with
    print-contrast ink for standalone sharing.
@@ -71,6 +71,24 @@ WORKLOAD_ORDER = [
     ("plot_ces_matrix", "Cause\u2013effect structure plot"),
     ("ces_fig7", "Cause\u2013effect structure, 5 units"),
 ]
+
+
+def _baseline_label(metrics: dict[str, Any]) -> str:
+    """Use the measured revisions when a report reuses older baseline runs."""
+    commits = {
+        run["commit"]
+        for run in metrics.get("raw_runs", ())
+        if run.get("tree") == "baseline" and run.get("commit")
+    }
+    if len(commits) > 1:
+        return "mixed baselines"
+    return next(iter(commits), metrics["trees"]["baseline"]["commit"])[:8]
+
+
+def _generated_at(metrics: dict[str, Any]) -> str:
+    """Read the harness start time or the archived chart's refresh timestamp."""
+    generated = metrics["generated"]
+    return generated["started_utc"] if isinstance(generated, dict) else generated
 
 
 def _load_font(font_dir: Path | None) -> str:
@@ -154,12 +172,13 @@ def _draw_workloads_panel(
     ax2: Any,
     w_rows: list[tuple[str, float, float, float]],
     *,
+    baseline: str,
     title_col: str,
     label_col: str,
     curve_col: str,
     grid_alpha: float,
 ) -> None:
-    """Draw Panel B: measured exact speedups across 10 workloads."""
+    """Draw Panel B: time ratios for workloads with completed measurements."""
     y_pos = np.arange(len(w_rows))[::-1]
     ax2.set_xscale("log")
     ax2.set_xlim(1.0, 9.0e4)
@@ -201,9 +220,7 @@ def _draw_workloads_panel(
     ax2.set_xticks([1, 10, 100, 1000, 10000])
     ax2.set_xticklabels(["1×", "10×", "100×", "1,000×", "10,000×"], fontsize=8.6)
     ax2.minorticks_off()
-    ax2.set_xlabel(
-        "Speedup over 2.0.0rc4 (1 core, exact outputs)", fontsize=9.1, labelpad=5
-    )
+    ax2.set_xlabel(f"Speedup over {baseline} (1 core)", fontsize=9.1, labelpad=5)
 
 
 def _draw_frontier_panel(
@@ -256,6 +273,30 @@ def _draw_frontier_panel(
     )
 
 
+def _measured_workloads(
+    metrics: dict[str, Any],
+) -> list[tuple[str, float, float, float]]:
+    """Exclude timed-out or extrapolated baselines from the measured ratios."""
+    workloads_by_id = {w["id"]: w for w in metrics["workloads"]}
+    w_rows = []
+    for wid, label in WORKLOAD_ORDER:
+        w = workloads_by_id.get(wid)
+        if not w or w.get("provenance") != "measured_live" or "speedup" not in w:
+            continue
+        w_rows.append(
+            (
+                label,
+                float(w["speedup"]),
+                float(w["baseline_seconds"]),
+                float(w["candidate_seconds"]),
+            )
+        )
+    if not w_rows:
+        raise ValueError("The release figure requires completed workload comparisons")
+    w_rows.sort(key=lambda r: r[1], reverse=True)
+    return w_rows
+
+
 def _draw_performance_figure(
     metrics: dict[str, Any], sans: str, *, transparent: bool
 ) -> Figure:
@@ -271,6 +312,7 @@ def _draw_performance_figure(
             "font.family": "sans-serif",
             "font.sans-serif": [sans, "DejaVu Sans"],
             "svg.fonttype": "none",
+            "svg.hashsalt": "pyphi-release",
             "figure.facecolor": face,
             "axes.facecolor": face,
             "savefig.facecolor": face,
@@ -283,40 +325,35 @@ def _draw_performance_figure(
         }
     )
 
+    baseline = _baseline_label(metrics)
     sia = metrics["sia_scaling"]
+    if not sia or any("candidate_seconds" not in r for r in sia):
+        raise ValueError(
+            "The release figure requires the complete candidate ring series"
+        )
     units = np.array([r["units"] for r in sia], dtype=float)
     parts = [int(r["partitions"]) for r in sia]
     v20_s = np.array([r["candidate_seconds"] for r in sia], dtype=float)
 
-    # Split baseline series into live-measured (<= 7u) and extrapolated (8..10u)
-    rc4_live = [
+    # Long baseline runs can extend the measured series from six to seven units.
+    base_live = [
         (r["units"], r["baseline_seconds"])
         for r in sia
         if r["provenance"] == "measured_live"
     ]
-    rc4_ext = [
+    base_ext = [
         (r["units"], r["baseline_seconds"])
         for r in sia
         if r["provenance"] == "measured_extrapolated_baseline"
     ]
-    rc4_live_x = np.array([u for u, _ in rc4_live], dtype=float)
-    rc4_live_y = np.array([s for _, s in rc4_live], dtype=float)
-    rc4_ext_x = np.array([u for u, _ in rc4_ext], dtype=float)
-    rc4_ext_y = np.array([s for _, s in rc4_ext], dtype=float)
+    if 6 not in dict(base_live) or 10 not in dict(base_ext):
+        raise ValueError("Expected a measured 6-unit baseline and a 10-unit estimate")
+    base_live_x = np.array([u for u, _ in base_live], dtype=float)
+    base_live_y = np.array([s for _, s in base_live], dtype=float)
+    base_ext_x = np.array([u for u, _ in base_ext], dtype=float)
+    base_ext_y = np.array([s for _, s in base_ext], dtype=float)
 
-    workloads_by_id = {w["id"]: w for w in metrics["workloads"]}
-    w_rows = []
-    for wid, label in WORKLOAD_ORDER:
-        w = workloads_by_id[wid]
-        w_rows.append(
-            (
-                label,
-                float(w["speedup"]),
-                float(w["baseline_seconds"]),
-                float(w["candidate_seconds"]),
-            )
-        )
-    w_rows.sort(key=lambda r: r[1], reverse=True)
+    w_rows = _measured_workloads(metrics)
 
     frontier = metrics.get("large_system_frontier", [])
     frontier_sorted = sorted(frontier, key=lambda r: float(r["seconds"]))
@@ -336,23 +373,23 @@ def _draw_performance_figure(
     ax.grid(axis="y", color=curve_col, alpha=grid_alpha, linewidth=0.6)
     ax.set_axisbelow(True)
 
-    # Subtle shaded band past rc4's live measurement ceiling (7u)
+    # Shade the range beyond the last live baseline measurement.
     x_max = float(units[-1]) + 0.65
-    ax.axvspan(7.5, x_max, color=curve_col, alpha=0.06, zorder=0)
+    ax.axvspan(base_live_x[-1] + 0.5, x_max, color=curve_col, alpha=0.06, zorder=0)
 
-    # rc4 measured & extrapolated
+    # Baseline measured & extrapolated
     ax.plot(
-        rc4_live_x,
-        rc4_live_y,
+        base_live_x,
+        base_live_y,
         color=curve_col,
         linewidth=1.9,
         marker="o",
         markersize=5.2,
         zorder=3,
     )
-    if len(rc4_ext_x):
-        ext_x = np.concatenate(([rc4_live_x[-1]], rc4_ext_x))
-        ext_y = np.concatenate(([rc4_live_y[-1]], rc4_ext_y))
+    if len(base_ext_x):
+        ext_x = np.concatenate(([base_live_x[-1]], base_ext_x))
+        ext_y = np.concatenate(([base_live_y[-1]], base_ext_y))
         ax.plot(
             ext_x,
             ext_y,
@@ -362,8 +399,8 @@ def _draw_performance_figure(
             zorder=2,
         )
         ax.scatter(
-            rc4_ext_x,
-            rc4_ext_y,
+            base_ext_x,
+            base_ext_y,
             facecolors="none",
             edgecolors=curve_col,
             s=28,
@@ -383,15 +420,15 @@ def _draw_performance_figure(
     )
 
     # Callouts on Panel A
-    y_6_rc4 = rc4_live_y[rc4_live_x == 6][0]
-    y_10_rc4 = rc4_ext_y[rc4_ext_x == 10][0]
+    y_6_base = base_live_y[base_live_x == 6][0]
+    y_10_base = base_ext_y[base_ext_x == 10][0]
     y_10_20 = v20_s[units == 10][0]
-    y_16_20 = v20_s[-1]
+    short_series = units[-1] == 10
 
-    # Vertical speedup bracket at 10u (0.69s vs ~3.66d)
+    # Vertical speedup bracket at 10u.
     ax.plot(
         [10, 10],
-        [y_10_20 * 1.9, y_10_rc4 * 0.55],
+        [y_10_20 * 1.9, y_10_base * 0.55],
         color=BLUE,
         linestyle=":",
         linewidth=1.15,
@@ -399,20 +436,20 @@ def _draw_performance_figure(
         zorder=2,
     )
     ax.text(
-        10.22,
-        np.sqrt(y_10_20 * y_10_rc4),
-        f"{_fmt_speedup(y_10_rc4 / y_10_20)}",
+        9.88 if short_series else 10.22,
+        600 if short_series else np.sqrt(y_10_20 * y_10_base),
+        f"Estimated {_fmt_speedup(y_10_base / y_10_20)}",
         color=BLUE,
         fontsize=9.0,
         fontweight="semibold",
         va="center",
-        ha="left",
+        ha="right" if short_series else "left",
     )
 
     ax.text(
         5.82,
-        y_6_rc4 * 1.65,
-        f"{y_6_rc4:.1f} s",
+        y_6_base * 1.65,
+        f"{y_6_base:.1f} s",
         color=label_col,
         fontsize=8.8,
         ha="right",
@@ -420,56 +457,58 @@ def _draw_performance_figure(
     )
     ax.text(
         9.85,
-        y_10_rc4 * 1.65,
-        f"~{y_10_rc4 / 86400:.2f} d",
+        y_10_base * 1.65,
+        f"~{y_10_base / 86400:.2f} d",
         color=label_col,
         fontsize=8.6,
         ha="right",
     )
     ax.text(
         10.0,
-        y_10_20 * 0.34,
+        y_10_20 * (0.18 if short_series else 0.34),
         f"{y_10_20:.2f} s",
         color=BLUE,
         fontsize=8.8,
         ha="center",
         fontweight="semibold",
     )
+    if units[-1] > 10:
+        ax.text(
+            float(units[-1]) - 0.15,
+            v20_s[-1] * 2.1,
+            f"{_fmt_time(v20_s[-1])}\n({_fmt_count(parts[-1])} cuts)",
+            color=BLUE,
+            fontsize=8.8,
+            ha="right",
+            va="bottom",
+            fontweight="semibold",
+        )
     ax.text(
-        float(units[-1]) - 0.15,
-        y_16_20 * 2.1,
-        f"{_fmt_time(y_16_20)}\n({_fmt_count(parts[-1])} cuts)",
-        color=BLUE,
-        fontsize=8.8,
-        ha="right",
-        va="bottom",
-        fontweight="semibold",
+        3.05, 8.5, f"{baseline}\n(measured)", color=label_col, fontsize=8.4, va="bottom"
     )
     ax.text(
-        3.05, 8.5, "2.0.0rc4\n(measured)", color=label_col, fontsize=8.4, va="bottom"
-    )
-    ax.text(
-        8.6,
-        1.1e4,
-        "rc4 extrapolated",
+        8.3,
+        1.6e4,
+        "Baseline estimate",
         color=label_col,
         fontsize=8.2,
         ha="right",
         style="italic",
     )
+    label_x = 4.5 if short_series else 13.5
     ax.text(
-        12.9,
-        0.55,
-        "PyPhi 2.0 exact (Dinkelbach\u2013DP)",
+        label_x,
+        2e5 if short_series else 0.26,
+        "PyPhi 2.0 development build",
         color=BLUE,
         fontsize=9.0,
         fontweight="semibold",
         ha="center",
     )
     ax.text(
-        13.2,
-        0.042,
-        "rc4 infeasible (>7u)",
+        label_x,
+        4e4 if short_series else 0.055,
+        f"Report dated {_generated_at(metrics)[:10]}",
         color=label_col,
         fontsize=8.0,
         alpha=0.85,
@@ -490,7 +529,7 @@ def _draw_performance_figure(
     )
     ax.set_ylabel("Wall time per System.sia()", fontsize=9.1, labelpad=6)
     ax.set_title(
-        "Exact system analysis scaling (3\u201316 units)",
+        f"Exact system analysis scaling ({units[0]:g}\u2013{units[-1]:g} units)",
         fontsize=10.6,
         fontweight="semibold",
         color=title_col,
@@ -518,6 +557,7 @@ def _draw_performance_figure(
     _draw_workloads_panel(
         ax2,
         w_rows,
+        baseline=baseline,
         title_col=title_col,
         label_col=label_col,
         curve_col=curve_col,
@@ -538,13 +578,18 @@ def _draw_performance_figure(
         )
 
     # Align Panel A across full width; leave room in B & C for labels and notes.
-    fig.subplots_adjust(left=0.10, right=0.96, top=0.92, bottom=0.055)
+    fig.subplots_adjust(
+        left=0.10,
+        right=0.96,
+        top=0.92 if has_frontier else 0.885,
+        bottom=0.055 if has_frontier else 0.095,
+    )
     pos_b = ax2.get_position()
     ax2.set_position((0.33, pos_b.y0, 0.36, pos_b.height))
     fig.text(
         0.10,
         pos_b.y1 + 0.014,
-        "Speedup across 10 measured exact workloads",
+        f"Time comparisons across {len(w_rows)} workloads",
         fontsize=10.6,
         fontweight="semibold",
         color=title_col,
@@ -575,8 +620,18 @@ def build_performance_figure(
     png_path = out_dir / "whats-new-performance.png"
 
     fig_svg = _draw_performance_figure(metrics, sans, transparent=True)
-    fig_svg.savefig(svg_path, format="svg", transparent=True)
+    fig_svg.savefig(
+        svg_path,
+        format="svg",
+        transparent=True,
+        metadata={"Date": _generated_at(metrics)},
+    )
     plt.close(fig_svg)
+    # Matplotlib leaves spaces at the ends of some SVG path commands.
+    lines = svg_path.read_text(encoding="utf-8").splitlines()
+    svg_path.write_text(
+        "".join(line.rstrip() + "\n" for line in lines), encoding="utf-8"
+    )
 
     fig_png = _draw_performance_figure(metrics, sans, transparent=False)
     fig_png.savefig(png_path, format="png", dpi=220, facecolor="#ffffff")

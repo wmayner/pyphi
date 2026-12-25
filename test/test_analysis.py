@@ -65,8 +65,10 @@ def test_plot_uses_recorded_science_and_current_display_settings(monkeypatch):
 
 
 def test_plot_conveniences_forward_objects_and_options(monkeypatch):
-    plots = SimpleNamespace(plot_ces=Mock(), plot_repertoires=Mock(), plot_tpm=Mock())
-    monkeypatch.setitem(sys.modules, "pyphi.visualize", plots)
+    from pyphi import visualize as plots
+
+    for name in ("plot_ces", "plot_repertoires", "plot_tpm"):
+        monkeypatch.setattr(plots, name, Mock())
     with IIT_4_CONFIG:
         a = analyze(examples.iit4_2023_fig1a_substrate(), (1, 0, 0), parallel=False)
     assert a.plot(view="matrix") is plots.plot_ces.return_value

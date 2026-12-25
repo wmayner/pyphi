@@ -9,6 +9,7 @@ from hypothesis import strategies as st
 
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.core.tpm.marginalization import _cause_marginal_factored
+from test.hypothesis_utils import example_budget
 
 from .inversion_oracle import dense_cause_marginal_reference
 
@@ -44,7 +45,7 @@ def inversion_cases(draw):
 
 
 @given(inversion_cases())
-@settings(max_examples=300, deadline=None)
+@settings(max_examples=example_budget(300), deadline=None)
 def test_reduced_matches_dense_oracle(case):
     factored, state, system = case
     reduced = _cause_marginal_factored(factored, state, system)

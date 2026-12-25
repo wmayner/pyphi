@@ -19,14 +19,18 @@ import math
 import weakref
 from collections.abc import Callable
 from collections.abc import Iterator
+from collections.abc import Mapping
 from collections.abc import Sequence
 from contextvars import ContextVar
 from functools import wraps
 from typing import Any
+from typing import NamedTuple
 from typing import Never
+from typing import Protocol
 from typing import cast
 
 import numpy as np
+from numpy.typing import NDArray
 
 from pyphi import connectivity as _connectivity
 from pyphi import distribution as _dist
@@ -35,6 +39,7 @@ from pyphi import utils as _utils
 from pyphi import validate as _validate
 from pyphi.cache.content import ContentCache
 from pyphi.conf import config
+from pyphi.core._unit_factors import _UnitFactors
 from pyphi.core.tpm import _unit_ops
 from pyphi.data_structures import FrozenMap
 from pyphi.direction import Direction
@@ -54,6 +59,21 @@ from pyphi.models import _null_ria
 from pyphi.models.state_specification import StateSpecification
 from pyphi.substrate import irreducible_purviews
 from pyphi.validate import state_index as _state_index
+
+type _Probabilities = NDArray[np.float64]
+type _Scaled = tuple[_Probabilities, NDArray[np.int64]]
+type _Tail = tuple[_Probabilities, NDArray[np.int64], tuple[int, ...]]
+
+
+class _CauseInputs(Protocol):
+    """The indexed evidence required to form a cause likelihood."""
+
+    @property
+    def state(self) -> tuple[int, ...]: ...
+
+    @property
+    def _index2unit(self) -> Mapping[int, _UnitFactors]: ...
+
 
 # One ContentCache per memoized function name.
 _kernel_caches: dict[str, ContentCache] = {}
@@ -175,8 +195,8 @@ def clear_caches(cs: Any | None = None) -> None:
 
 @_memoize
 def _single_unit_cause_repertoire(
-    cs: Any, mechanism_node_index: int, purview_set: frozenset[int]
-) -> Any:
+    cs: _CauseInputs, mechanism_node_index: int, purview_set: frozenset[int]
+) -> _Probabilities:
     """Single-node cause repertoire — building block for full cause
     repertoires.
 
@@ -253,8 +273,8 @@ subnormal and has lost some or all of its significant bits."""
 
 
 def _rescaled_product(
-    shape: tuple[int, ...], factors: list[Any], *, max_exponent: int = 0
-) -> Any:
+    shape: tuple[int, ...], factors: Sequence[_Probabilities], *, max_exponent: int = 0
+) -> _Probabilities:
     """Product of non-negative arrays rescaled by a common power of two.
 
     The default places the largest positive entry in ``[0.5, 1)``. The
@@ -338,9 +358,7 @@ def _probability_product(probabilities: list[float]) -> float:
     )
 
 
-def _cause_tail(
-    cs: Any, unit: int, value: int
-) -> tuple[np.ndarray, np.ndarray, tuple[int, ...]] | None:
+def _cause_tail(cs: _CauseInputs, unit: int, value: int) -> _Tail | None:
     """Recover a cause likelihood before a marginal rounded to binary64.
 
     Eq. 4 can have a positive result below the least representable
@@ -418,12 +436,12 @@ def _safe_cause_normalization(joint: np.ndarray, total: float, n: int) -> bool:
 
 
 def _cause_product(
-    cs: Any,
+    cs: _CauseInputs,
     mechanism: tuple[int, ...],
     purview: frozenset[int],
     shape: tuple[int, ...],
-    sums: list[Any],
-) -> Any:
+    sums: Sequence[_Probabilities],
+) -> _Probabilities:
     """Retain the scale of small cause factors through the final product."""
     tails = [_cause_tail(cs, u, cs.state[u]) for u in mechanism]
     if all(tail is None for tail in tails):
@@ -437,7 +455,12 @@ def _cause_product(
         return _dist.normalize(np.ldexp(m, np.where(pos, e - e[pos].max(), 0)))
 
 
-def _scaled_cause_likelihoods(shape, purview, sums, tails):
+def _scaled_cause_likelihoods(
+    shape: tuple[int, ...],
+    purview: frozenset[int],
+    sums: Sequence[_Probabilities],
+    tails: Sequence[_Tail | None],
+) -> _Scaled:
     """Multiply likelihoods while retaining each state's own binary scale."""
     from pyphi.core.tpm.marginalization import _frexp_from_array
     from pyphi.core.tpm.marginalization import _frexp_mul
@@ -456,7 +479,7 @@ def _scaled_cause_likelihoods(shape, purview, sums, tails):
     return m, e
 
 
-def _sum_cause_inputs(array: Any, axes: Sequence[int]) -> Any:
+def _sum_cause_inputs(array: _Probabilities, axes: Sequence[int]) -> _Probabilities:
     """Sum nonnegative entries before normalizing a tiny cause likelihood.
 
     Averaging can round half the least positive float to zero. The number
@@ -468,7 +491,9 @@ def _sum_cause_inputs(array: Any, axes: Sequence[int]) -> Any:
     return array
 
 
-def _cause_input_sums(cs, mechanism, purview_set):
+def _cause_input_sums(
+    cs: _CauseInputs, mechanism: tuple[int, ...], purview_set: frozenset[int]
+) -> list[_Probabilities]:
     """Unaveraged factors for a normalized cause distribution."""
     sums = []
     for m in mechanism:
@@ -478,7 +503,13 @@ def _cause_input_sums(cs, mechanism, purview_set):
     return sums
 
 
-def _scaled_cause_probability(cs, mechanism, purview, shape, index) -> tuple[float, int]:
+def _scaled_cause_probability(
+    cs: _CauseInputs,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    shape: tuple[int, ...],
+    index: tuple[int, ...],
+) -> tuple[float, int]:
     """An observed cause probability as a mantissa and binary exponent.
 
     Unlike a normalized array, a single entry can keep its own scale even
@@ -2703,24 +2734,30 @@ def intrinsic_specification_from_repertoires(
     assert not isinstance(dist, (int, float)), (
         "Distance measures should return array when state is None"
     )
-    dist = dist.squeeze()
-    # Vectorized over the full state space. The array flattened in Fortran
-    # order matches ``all_states`` enumeration order (index 0 varies fastest),
-    # so the winner and tie family are found without materializing one Python
-    # tuple per state — only the (small) tie family is ever materialized.
-    flat = np.asarray(dist, dtype=float).ravel(order="F")
-    shape = np.asarray(dist).shape
+    return _specification_from_maxima(
+        direction,
+        purview,
+        forward_repertoire,
+        unconstrained_repertoire,
+        _state_maxima(dist),
+    )
 
-    def flat_state(index: int) -> tuple[int, ...]:
-        coords: list[int] = []
-        for size in shape:
-            index, coord = divmod(index, size)
-            coords.append(coord)
-        return tuple(coords)
 
-    max_information = float(flat.max())
-    tied_indices = np.flatnonzero(numerics.eq_mask(flat, max_information))
-    tied_states = [(flat_state(int(i)), float(flat[i])) for i in tied_indices]
+class _StateMaxima(NamedTuple):
+    """One purview's scores and the indices tied at their maximum."""
+
+    shape: tuple[int, ...]
+    indices: np.ndarray
+    scores: np.ndarray
+    runner_index: int | None
+    runner_information: float | None
+
+
+def _state_maxima(dist: np.ndarray) -> _StateMaxima:
+    """Find ties once in little-endian order, before building state objects."""
+    dist = np.asarray(dist, dtype=float).squeeze()
+    flat = dist.ravel(order="F")
+    tied_indices = np.flatnonzero(numerics.eq_mask(flat, float(flat.max())))
     winner_index = int(tied_indices[0])
     if flat.size > 1:
         # The highest raw value among non-winner states; ties go to the first
@@ -2733,18 +2770,44 @@ def intrinsic_specification_from_repertoires(
             left_idx = int(flat[:winner_index].argmax())
             right_idx = winner_index + 1 + int(flat[winner_index + 1 :].argmax())
             runner_index = left_idx if flat[left_idx] >= flat[right_idx] else right_idx
-        runner_up_state = flat_state(runner_index)
-        runner_up_information = float(flat[runner_index])
+        runner_information = float(flat[runner_index])
     else:
-        runner_up_state = runner_up_information = None
+        runner_index = runner_information = None
+    # Advanced indexing copies just the tied scores. A deferred family
+    # must not pin the entire purview distribution or its GID batch.
+    return _StateMaxima(
+        dist.shape, tied_indices, flat[tied_indices], runner_index, runner_information
+    )
+
+
+def _specification_from_maxima(
+    direction: Direction,
+    purview: tuple[int, ...],
+    forward_repertoire: Any,
+    unconstrained_repertoire: Any,
+    maxima: _StateMaxima,
+) -> StateSpecification:
+    """Build the family from the original scores, including the raw runner-up."""
+
+    def flat_state(index: int) -> tuple[int, ...]:
+        coords: list[int] = []
+        for size in maxima.shape:
+            index, coord = divmod(index, size)
+            coords.append(coord)
+        return tuple(coords)
+
+    tied_states = [
+        (flat_state(int(i)), float(value))
+        for i, value in zip(maxima.indices, maxima.scores, strict=True)
+    ]
     return _build_state_specification(
         direction,
         purview,
         tied_states,
         forward_repertoire,
         unconstrained_repertoire,
-        runner_up_state,
-        runner_up_information,
+        None if maxima.runner_index is None else flat_state(maxima.runner_index),
+        maxima.runner_information,
     )
 
 
@@ -2886,7 +2949,9 @@ def _build_state_specification(
     runner_up_information: float | None,
 ) -> Any:
     """Build the tie family of state specifications and return the winner."""
-    ties = [
+    # set_ties freezes its input with tuple(). Share one immutable family
+    # across all k members instead of copying k references for each member.
+    ties = tuple(
         StateSpecification(
             direction=direction,
             purview=purview,
@@ -2898,7 +2963,7 @@ def _build_state_specification(
             runner_up_intrinsic_specification=runner_up_information,
         )
         for state, information in tied_states
-    ]
+    )
     for tie in ties:
         tie.set_ties(ties)
     return ties[0]
@@ -2928,6 +2993,29 @@ def _purview_fingerprint(cs: Any) -> bytes:
     h.update(b"|")
     h.update((cm != 0).tobytes())
     return h.digest()
+
+
+def reachable_units(
+    cm: Any, direction: Direction, mechanism: tuple[int, ...], units: tuple[int, ...]
+) -> tuple[int, ...]:
+    """Return the units connected to any mechanism unit in ``direction``.
+
+    Any other unit is isolated from the mechanism, so it cannot belong to an
+    irreducible purview.
+    """
+    rows, bits = _connectivity._cm_masks(cm)
+    if direction == Direction.EFFECT:
+        mech_out = 0
+        for i in mechanism:
+            mech_out |= rows[i]
+        return tuple(j for j in units if mech_out & bits[j])
+    if direction == Direction.CAUSE:
+        mech_mask = 0
+        for i in mechanism:
+            mech_mask |= bits[i]
+        return tuple(j for j in units if rows[j] & mech_mask)
+    _validate.direction(direction)
+    raise AssertionError("unreachable")
 
 
 def potential_purviews(
@@ -2989,7 +3077,8 @@ def potential_purviews(
     # Apart from an empty mechanism and an explicit list with no valid
     # purview, an empty result always comes from connectivity. The reason
     # attached to a null MICE (``pyphi.formalism.queries._null_mice_reason``)
-    # depends on this, so a filter of any other kind must update it too.
+    # depends on this. Purviews that the transition probabilities rule out
+    # are left out later, by ``pyphi.formalism.iit4._dependence``.
     if purview_indices is not None:
         purview_indices = tuple(
             sorted(set(cs.unit_indices).intersection(purview_indices))
@@ -3014,22 +3103,7 @@ def potential_purviews(
             if purview_indices is None
             else purview_indices
         )
-        rows, bits = _connectivity._cm_masks(cm)
-        # Only units directly connected to ``mechanism`` in ``direction`` can
-        # belong to an irreducible purview; any other unit is isolated.
-        if direction == Direction.EFFECT:
-            mech_out = 0
-            for i in mechanism:
-                mech_out |= rows[i]
-            reachable = tuple(j for j in units if mech_out & bits[j])
-        elif direction == Direction.CAUSE:
-            mech_mask = 0
-            for i in mechanism:
-                mech_mask |= bits[i]
-            reachable = tuple(j for j in units if rows[j] & mech_mask)
-        else:
-            _validate.direction(direction)
-            raise AssertionError("unreachable")
+        reachable = reachable_units(cm, direction, mechanism, units)
         if not reachable:
             return ()
         # Bipartite connectivity is monotone in the purview: if ``mechanism``

@@ -125,6 +125,11 @@ def test_entry_larger_than_budget_is_not_admitted(over_ceiling):
     cache.get_or_compute(fp, (1,), lambda: np.zeros(1024))
     assert cache.size == 0
     assert cache.nbytes == 0
+    from pyphi import cache as cache_module
+
+    assert cache_module.info()["test.toobig"].rejections == 1
+    cache.clear()
+    assert cache_module.info()["test.toobig"].rejections == 0
 
 
 def test_bound_lifts_when_memory_is_released(monkeypatch):
@@ -213,6 +218,8 @@ def test_info_reports_bytes_and_evictions(under_ceiling):
     assert info.currsize == 1
     assert info.nbytes == cache.nbytes > 0
     assert info.evictions == 0
+    assert info.admissions == 1
+    assert info.rejections == 0
 
 
 def test_module_level_cache_is_byte_bounded(monkeypatch):

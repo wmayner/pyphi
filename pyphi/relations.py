@@ -315,7 +315,7 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
         return (relatum.phi / len(relatum.purview_union) for relatum in self)
 
     def __bool__(self):
-        return numerics.is_positive(self.phi)
+        return numerics.strictly_positive(self.phi)
 
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, Relation):
@@ -2292,6 +2292,14 @@ relation_computations = RelationComputationsRegistry()
 def concrete_relations(
     distinctions: Iterable[Distinction], **kwargs: Any
 ) -> ConcreteRelations:
+    from pyphi import _work
+
+    if budget := _work.current():
+        # The interactive analysis uses all degrees. Count the actual
+        # intersections after congruence and before allocating any relations.
+        budget.charge(
+            "concrete relations", AnalyticalRelations(distinctions).num_relations()
+        )
     return ConcreteRelations(all_relations(distinctions, **kwargs))
 
 

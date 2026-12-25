@@ -39,6 +39,8 @@ if TYPE_CHECKING:
     from .distinction import Distinction
 
 from . import cmp
+from ._lazy_ties import MappedMiceTieSequence
+from ._lazy_ties import PartitionTieSequence
 
 
 class MaximallyIrreducibleCauseOrEffect(
@@ -62,6 +64,46 @@ class MaximallyIrreducibleCauseOrEffect(
         self._partition_ties = None
         self._purview_ties = None
         self._purview_margin = None
+
+    def _owned_copy(self, margin):
+        """Copy the wrapper graph, sharing the underlying repertoire analyses.
+
+        Tie groups may contain their owner, share peers and form cycles.
+        Each resolved distinction needs its own parent links and margins.
+        """
+        root = type(self)(self._ria)
+        copies = {id(self): root}
+        groups = {}
+        pending = [self]
+
+        def copy_of(peer):
+            if id(peer) not in copies:
+                copies[id(peer)] = type(peer)(peer._ria)
+                pending.append(peer)
+            return copies[id(peer)]
+
+        while pending:
+            original = pending.pop()
+            owner = copies[id(original)]
+            owner._purview_margin = original._purview_margin
+            for field in ("_state_ties", "_partition_ties", "_purview_ties"):
+                group = getattr(original, field)
+                if group is None:
+                    continue
+                if id(group) not in groups:
+                    if isinstance(group, MappedMiceTieSequence):
+                        groups[id(group)] = MappedMiceTieSequence(
+                            copy_of(group.owner), group.owner.ria.partition_ties
+                        )
+                    else:
+                        peers = [copy_of(peer) for peer in group]
+                        groups[id(group)] = (
+                            peers if isinstance(group, list) else tuple(peers)
+                        )
+                setattr(owner, field, groups[id(group)])
+        if root._purview_margin is None:
+            root._purview_margin = margin
+        return root
 
     @property
     def phi(self):
@@ -215,7 +257,9 @@ class MaximallyIrreducibleCauseOrEffect(
         within ``config.numerics.precision`` of a tie."""
         return (
             self.purview_margin is not None
-            and numerics.eq(float(self.purview_margin), 0.0)
+            and numerics.eq(
+                float(self.purview_margin), 0.0, precision=self.ria.precision
+            )
         ) or self.ria.effectively_tied
 
     def explain(self):
@@ -244,8 +288,18 @@ class MaximallyIrreducibleCauseOrEffect(
         other_ria = other.ria if hasattr(other, "ria") else other
         return self.ria.diff(other_ria)
 
+    def _partition_owner(self):
+        """Resolve the actual first wrapper even for a directly wrapped peer."""
+        group = self._partition_ties
+        if group is None and isinstance(self.ria._partition_ties, PartitionTieSequence):
+            group = self.partition_ties
+        return group.owner if isinstance(group, MappedMiceTieSequence) else self
+
     @property
     def state_ties(self):
+        owner = self._partition_owner()
+        if owner is not self:
+            return owner.state_ties
         if self._state_ties is None:
             self._state_ties = (
                 self,
@@ -256,13 +310,16 @@ class MaximallyIrreducibleCauseOrEffect(
         return self._state_ties
 
     def set_state_ties(self, ties):
-        # Update state ties on other tied objects
         ties = tuple(ties)
         self._state_ties = ties
-        # Update state ties on other tied objects
-        for tie in chain.from_iterable(
-            filter(None, [self.partition_ties, self.purview_ties])
-        ):
+        if isinstance(self._partition_ties, MappedMiceTieSequence):
+            self._partition_ties.owner._state_ties = ties
+            targets = filter(None, [self.purview_ties])
+        elif isinstance(self.ria._partition_ties, PartitionTieSequence):
+            targets = filter(None, [self.purview_ties])
+        else:
+            targets = filter(None, [self.partition_ties, self.purview_ties])
+        for tie in chain.from_iterable(targets):
             tie._state_ties = ties
 
     @property
@@ -272,18 +329,27 @@ class MaximallyIrreducibleCauseOrEffect(
     @property
     def partition_ties(self):
         if self._partition_ties is None:
-            self._partition_ties = (
-                self,
-                *tuple(
-                    type(self)(tie)
-                    for tie in self.ria.partition_ties
-                    if tie is not self.ria
-                ),
-            )
+            ria_ties = self.ria.partition_ties
+            if isinstance(ria_ties, PartitionTieSequence):
+                owner = self
+                if self.ria is not ria_ties.winner:
+                    owner = type(self)(ria_ties.winner)
+                    owner._state_ties = self._state_ties
+                    owner._purview_ties = self._purview_ties
+                    owner._purview_margin = self._purview_margin
+                self._partition_ties = owner._partition_ties = MappedMiceTieSequence(
+                    owner, ria_ties
+                )
+            else:
+                self._partition_ties = (
+                    self,
+                    *tuple(type(self)(tie) for tie in ria_ties if tie is not self.ria),
+                )
         return self._partition_ties
 
     def set_partition_ties(self, ties):
-        ties = tuple(ties)
+        if not isinstance(ties, MappedMiceTieSequence):
+            ties = tuple(ties)
         self._partition_ties = ties
         # Update partition ties on other tied objects
         for tie in chain.from_iterable(
@@ -302,21 +368,27 @@ class MaximallyIrreducibleCauseOrEffect(
         Purviews tied in φ that a later criterion separates are not listed;
         :attr:`purview_margin` is zero for them.
         """
-        return self._purview_ties
+        return self._partition_owner()._purview_ties
 
     def set_purview_ties(self, ties):
         """Set the ties."""
         ties = ties if isinstance(ties, list) else tuple(ties)
         self._purview_ties = ties
-        # Update purview ties on other tied objects
-        for tie in chain(self.state_ties, self.partition_ties):
+        # Update purview ties on other tied objects without materializing lazy sets.
+        if isinstance(self._partition_ties, MappedMiceTieSequence):
+            self._partition_ties.owner._purview_ties = ties
+            targets = self.state_ties
+        elif isinstance(self.ria._partition_ties, PartitionTieSequence):
+            targets = self.state_ties
+        else:
+            targets = chain(self.state_ties, self.partition_ties)
+        for tie in targets:
             tie._purview_ties = ties
 
     @property
     def num_purview_ties(self):
-        if self._purview_ties is None:
-            return np.nan
-        return len(self._purview_ties) - 1
+        ties = self.purview_ties
+        return np.nan if ties is None else len(ties) - 1
 
     def flip(self):
         """Return the linked MICE in the other direction."""
@@ -366,7 +438,7 @@ class MaximallyIrreducibleCauseOrEffect(
 
     def __bool__(self) -> bool:
         """A MICE is ``True`` if φ > 0."""
-        return numerics.is_positive(self.phi)
+        return bool(self.ria)
 
     _dict_attrs = _ria_dict_attrs
 

@@ -466,17 +466,26 @@ def test_all_sias_forces_ordered_map_reduce(s, monkeypatch):
     reported major complex nondeterministic under ties."""
     from pyphi import parallel as pyphi_parallel
 
-    captured = {}
+    captured_reduce = {}
+    captured_fold = {}
     real_map_reduce = pyphi_parallel.map_reduce
+    real_map_fold = pyphi_parallel.map_fold
 
     def capturing_map_reduce(*args, **kwargs):
-        captured.update(kwargs)
+        captured_reduce.update(kwargs)
         return real_map_reduce(*args, **kwargs)
 
+    def capturing_map_fold(*args, **kwargs):
+        captured_fold.update(kwargs)
+        return real_map_fold(*args, **kwargs)
+
     monkeypatch.setattr(pyphi_parallel, "map_reduce", capturing_map_reduce)
+    monkeypatch.setattr(pyphi_parallel, "map_fold", capturing_map_fold)
     with IIT_4_CONFIG:
+        s.substrate.all_sias(s.state)
         s.substrate.complexes(s.state)
-    assert captured.get("ordered") is True
+    assert captured_reduce.get("ordered") is True
+    assert captured_fold.get("ordered") is True
 
 
 def test_complex_equal_objects_hash_equal(s):

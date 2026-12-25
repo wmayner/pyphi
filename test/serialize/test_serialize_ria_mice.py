@@ -417,3 +417,74 @@ def test_missing_legacy_normalization_cannot_be_supplied_by_a_config_default():
         ces = serialize.loads(json.dumps(doc).encode())
         assert ces[(0, 1)].cause.normalized_phi is None
         assert round_trip(ces, "json")[(0, 1)].cause.normalized_phi is None
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_symbolic_peer_preserves_partition_and_state_owners(fmt):
+    """The saved wrapper is partition 17 of specified state 9 of 128."""
+    obj = serialize.load(DATA / "serialize/v5_symbolic_peer.json.gz")
+    first = obj.ria.state_ties[0].partition_ties[17]
+    for state_index, peer in [(0, first), (9, obj.ria)]:
+        restored = round_trip(peer, fmt)
+        assert restored.partition == peer.partition
+        assert restored.num_state_ties == 127
+        assert len(restored.state_ties) == 128
+        owner = restored.state_ties[state_index]
+        assert owner is restored.partition_ties[0]
+        assert owner.partition_ties is restored.partition_ties
+        assert owner.partition_margin == 0.0
+        assert restored.partition_margin is None
+        assert restored.partition_ties.index(restored) == 17
+
+    for wrapper in (
+        round_trip(obj, fmt),
+        obj._owned_copy(0.0),
+        MaximallyIrreducibleCause(obj.ria),
+    ):
+        group = wrapper.partition_ties
+        family = wrapper.ria.partition_ties.partitions
+        assert group.size == 191_738
+        assert group.index(wrapper) == 17
+        assert [family.rank(group[i].partition) for i in (0, 1, 17, -1)] == [
+            0,
+            1,
+            17,
+            191737,
+        ]
+        assert [family.rank(peer.partition) for peer in group[:18]] == list(range(18))
+        assert next(iter(group)) is group[0] is wrapper.state_ties[0]
+        assert group[0].ria is wrapper.ria.state_ties[9]
+        assert len(wrapper.state_ties) == 128
+        if wrapper.purview_ties:
+            assert wrapper.purview_ties[0] is group[0]
+            assert group[0] is not obj.partition_ties[0]
+
+
+def test_symbolic_owner_references_are_checked():
+    obj = serialize.load(DATA / "serialize/v5_symbolic_peer.json.gz")
+    data = json.loads(serialize.dumps(obj))
+    link = data["payload"]["ria"]["ties"]["links"][0][1]
+    assert link["type"] == "partition_owner"
+    for position in (-1, 0, 10000):
+        link["row"] = position
+        with pytest.raises(ValueError, match=r"partition_owner|partition owner"):
+            serialize.loads(json.dumps(data).encode())
+
+
+def test_legacy_symbolic_peer_can_precede_its_winner():
+    obj = serialize.load(DATA / "serialize/v5_symbolic_peer.json.gz")
+    data = json.loads(serialize.dumps(obj.ria))
+    data["format_version"] = 4
+    root = data["payload"]
+    table = root["ties"]
+    rows = [root, *table["peers"]]
+    # The original representation stored a descriptor on each row, even
+    # if the serialized root was a peer of a later state representative.
+    for row, link in zip(rows, table["links"], strict=True):
+        owner = rows[link[1]["row"]]
+        row["symbolic_partition_ties"] = owner["symbolic_partition_ties"]
+        link[1] = None
+    result = serialize.loads(json.dumps(data).encode())
+    assert result.partition_ties[0] is result.state_ties[9]
+    assert len(result.state_ties) == 128
+    assert result.partition_ties.index(result) == 17

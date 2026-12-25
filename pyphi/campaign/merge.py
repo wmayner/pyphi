@@ -17,6 +17,8 @@ from pyphi import resolve_ties
 from pyphi.campaign.models import StrideSummary
 from pyphi.conf import config
 from pyphi.direction import Direction
+from pyphi.formalism.iit4 import _partition_scores as scores
+from pyphi.formalism.queries import _partition_replay
 from pyphi.formalism.queries import finalize_mice
 from pyphi.models.explanation import runner_up_from_candidates
 from pyphi.models.explanation import sia_runner_up_key
@@ -133,7 +135,31 @@ def _exact_margin(
     return max(0.0, min(rivals) - float(winner_score))
 
 
-def merge_stride_rias(entries: list[tuple[Any, StrideSummary]]) -> Any:
+def _refined_margin(
+    indexed: list[tuple[int, Any]],
+    winner: Any,
+    minima: list[tuple[int, float]],
+    present: bool,
+    replay: scores.Replay | None,
+) -> float | None:
+    """Use retained contenders if the two rounded scores may overlap."""
+    index = next(i for i, c in indexed if c is winner)
+    gap = _exact_margin(index, winner.normalized_phi, minima, present)
+    if (
+        replay
+        and gap is not None
+        # numerics: exact — a screen for replay of the original losses.
+        and gap <= scores.GUARD * max(1, abs(winner.normalized_phi))
+    ):
+        peers = [c for _, c in indexed if c is not winner]
+        if peers:
+            return replay.margin(winner, peers)
+    return gap
+
+
+def merge_stride_rias(
+    entries: list[tuple[Any, StrideSummary]], *, system: Any = None
+) -> Any:
     """Merge the partition strides of one ``(mechanism, direction, purview)``.
 
     Takes the cross-stride minimum per specified-state pin first (restoring
@@ -150,19 +176,17 @@ def merge_stride_rias(entries: list[tuple[Any, StrideSummary]]) -> Any:
         indexed, min_scores, all_scores_present, complete = _global_sweep(
             group, "partition_ties"
         )
+        candidates = [c for _, c in indexed]
+        replay = _partition_replay(system, candidates) if system is not None else None
         ties = (
-            tuple(resolve_ties.partitions(c for _, c in indexed))
+            tuple(resolve_ties.partitions(candidates, partition_replay=replay))
             if indexed
             else (group[0][0],)
         )
         margin = None
         if indexed and complete:
-            winner_index = next(i for i, c in indexed if c is ties[0])
-            margin = _exact_margin(
-                winner_index,
-                ties[0].normalized_phi,
-                min_scores,
-                all_scores_present,
+            margin = _refined_margin(
+                indexed, ties[0], min_scores, all_scores_present, replay
             )
         for tie in ties:
             tie.set_partition_ties(ties)
@@ -200,7 +224,9 @@ def build_distinction(mechanism: Any, mic: Any, mie: Any) -> Any:
     return Distinction(mechanism=tuple(mechanism), cause=mic, effect=mie)
 
 
-def _system_runner_up(winner: Any, entries: list[tuple[Any, StrideSummary]]) -> Any:
+def _system_runner_up(
+    winner: Any, entries: list[tuple[Any, StrideSummary]], replay: scores.Replay | None
+) -> Any:
     """Compute the exact global SIA runner-up from bounded per-stride candidates."""
     key, normalized = sia_runner_up_key(config.formalism.iit.sia_tie_resolution)
     ranked = sorted(
@@ -217,32 +243,39 @@ def _system_runner_up(winner: Any, entries: list[tuple[Any, StrideSummary]]) -> 
         )
         for rc in ranked
     ]
+    if replay:
+        return scores.runner_up(
+            winner, rivals, config.formalism.iit.sia_tie_resolution, replay
+        )
     return runner_up_from_candidates(rivals, key(winner), key=key, normalized=normalized)
 
 
-def _merge_sia_partition_candidates(entries: list[tuple[Any, StrideSummary]]) -> Any:
+def _merge_sia_partition_candidates(
+    entries: list[tuple[Any, StrideSummary]], system: Any
+) -> Any:
     """Cross-stride minimum over one system-partition sweep (one state pair)."""
     indexed, min_scores, all_scores_present, complete = _global_sweep(entries, "ties")
     candidates = [c for _, c in indexed]
-    ties = tuple(resolve_ties.sias(candidates))
+    state = getattr(candidates[0], "system_state", None)
+    replay = None
+    if system is not None and state is not None:
+        replay = scores.Replay(
+            system,
+            {d: tuple(state[d].state) for d in Direction.both() if state[d] is not None},
+        )
+    ties = tuple(resolve_ties.sias(candidates, partition_replay=replay))
     winner = ties[0]
-    winner_index = next(i for i, c in indexed if c is winner)
     object.__setattr__(
         winner,
         "partition_margin",
-        _exact_margin(
-            winner_index,
-            winner.normalized_phi,
-            min_scores,
-            all_scores_present,
-        )
+        _refined_margin(indexed, winner, min_scores, all_scores_present, replay)
         if complete
         else None,
     )
     object.__setattr__(
         winner,
         "runner_up",
-        _system_runner_up(winner, entries) if complete else None,
+        _system_runner_up(winner, entries, replay) if complete else None,
     )
     for tie in ties:
         tie.resolve_system_state()
@@ -254,6 +287,15 @@ def merge_sia_strides(
     entries: list[tuple[Any, StrideSummary]], system: Any = None
 ) -> Any:
     """Merge SIA outputs (either a single whole-SIA task or interleaved strides)."""
+    from pyphi.formalism._reuse import record_search
+
+    result = _merge_sia_strides(entries, system)
+    if system is None or getattr(result, "system_fingerprint", None) is not None:
+        return result
+    return record_search(system, result)
+
+
+def _merge_sia_strides(entries: list[tuple[Any, StrideSummary]], system: Any) -> Any:
     for sia, summary in entries:
         if summary.short_circuit:
             return sia
@@ -291,7 +333,7 @@ def merge_sia_strides(
                 peers.insert(summary.winner_tie_index, sia)
                 sia.set_ties(peers)
             return sia
-        return _merge_sia_partition_candidates(unpaired + empty)
+        return _merge_sia_partition_candidates(unpaired + empty, system)
 
     if unpaired:
         raise ValueError(
@@ -302,7 +344,7 @@ def merge_sia_strides(
     from pyphi.formalism.iit4 import merge_pair_minima
 
     merged_pairs = {
-        key: _merge_sia_partition_candidates(pair_entries + empty)
+        key: _merge_sia_partition_candidates(pair_entries + empty, system)
         for key, pair_entries in per_pair.items()
     }
     return merge_pair_minima(system, merged_pairs)

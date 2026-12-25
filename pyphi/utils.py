@@ -111,14 +111,15 @@ def np_immutable(a: np.ndarray) -> np.ndarray:
 
 
 def np_hash(a: np.ndarray | None) -> int:
-    """Return a hash of a NumPy array."""
+    """Hash the shape, dtype and C-order bytes of a NumPy array."""
     if a is None:
         return hash(None)
-    # Ensure that hashes are equal whatever the ordering in memory (C or
-    # Fortran)
-    a = np.ascontiguousarray(a)
-    # Compute the digest and return a decimal int
-    return int(hashlib.sha1(a.view(a.dtype)).hexdigest(), 16)
+    # ascontiguousarray turns a scalar into a one-element vector. Capture
+    # the original shape first and keep structured field names in the dtype.
+    a = np.asarray(a)
+    digest = hashlib.sha1(repr((a.shape, a.dtype)).encode())
+    digest.update(np.ascontiguousarray(a))
+    return int.from_bytes(digest.digest(), "big")
 
 
 class np_hashable:

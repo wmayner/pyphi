@@ -34,6 +34,7 @@ from numpy.typing import ArrayLike
 from numpy.typing import NDArray
 
 from pyphi import exceptions
+from pyphi._units import as_integer
 from pyphi.conf import config
 from pyphi.display import LOW
 from pyphi.display import Description
@@ -41,6 +42,7 @@ from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.models.pandas import ToPandasMixin
+from pyphi.numerics import relatively_close
 
 from . import _display
 
@@ -70,6 +72,17 @@ _UNCHECKED_DENSE_BYTES = 2**26
 def probability_tolerance() -> float:
     """The tolerance within which a TPM entry or row sum counts as valid."""
     return max(10 ** (-config.numerics.precision), 1e-15)
+
+
+def checked_on_probabilities(factors: NDArray[np.float64]) -> NDArray[np.float64]:
+    """Return binary ON probabilities if their complements preserve the OFF law."""
+    off, on = factors[..., 0], factors[..., 1]
+    if not relatively_close(1.0 - on, off, probability_tolerance()).all():
+        raise ValueError(
+            "The ON-only TPM would lose OFF probabilities. Keep both letters "
+            "in the explicit factors or use the state-by-state TPM."
+        )
+    return on
 
 
 def format_nonunit_sum(total: float, tol: float) -> str:
@@ -609,7 +622,10 @@ class FactoredTPM(Displayable, ToPandasMixin):
         [0.1, 0.9, 0.1]
         """
         arrays = [np.asarray(f, dtype=np.float64) for f in factors]
-        parent_lists = [tuple(int(p) for p in unit_parents) for unit_parents in parents]
+        parent_lists = [
+            tuple(as_integer("parent index", p) for p in unit_parents)
+            for unit_parents in parents
+        ]
         n = len(arrays)
         if len(parent_lists) != n:
             raise exceptions.InvalidTPM(
@@ -723,7 +739,10 @@ class FactoredTPM(Displayable, ToPandasMixin):
                 _validate_structure(n, out._state_space, tuple(unit_labels))
                 out._unit_labels = tuple(unit_labels)
             return out
-        parent_lists = [tuple(int(p) for p in unit_parents) for unit_parents in parents]
+        parent_lists = [
+            tuple(as_integer("parent index", p) for p in unit_parents)
+            for unit_parents in parents
+        ]
         if len(parent_lists) != n:
             raise exceptions.InvalidTPM(
                 f"parents has {len(parent_lists)} entries; the TPM has {n} units"
@@ -1061,6 +1080,16 @@ class FactoredTPM(Displayable, ToPandasMixin):
                 alphabet_sizes = tuple(len(elem) for elem in raw_tuple)
             else:
                 # Uniform form: need n from joint shape.
+                if (
+                    ndim >= 3
+                    and joint_arr.shape[-2] == ndim - 2
+                    and joint_arr.shape[:-2] == (len(raw_tuple),) * (ndim - 2)
+                    and joint_arr.shape[-1] == len(raw_tuple)
+                ):
+                    return cls(
+                        factors=tuple(joint_arr[..., i, :] for i in range(ndim - 2)),
+                        state_space=raw_tuple,
+                    )
                 if ndim < 2 or joint_arr.shape[-1] != ndim - 1:
                     raise ValueError(
                         f"Cannot infer n_units from joint shape "
@@ -1247,6 +1276,9 @@ class FactoredTPM(Displayable, ToPandasMixin):
         TypeError
             If a unit has more than two states, where one probability per
             unit does not describe its next state.
+        ValueError
+            If complementing the ON probabilities would lose an OFF probability.
+            Use :meth:`to_joint` to retain both letters.
         MemoryError
             If the array would not fit in the available memory.
         """
@@ -1258,7 +1290,9 @@ class FactoredTPM(Displayable, ToPandasMixin):
             )
         _require_dense((*self._alphabet_sizes, self.n_units), "state-by-unit array")
         on = [
-            np.broadcast_to(self.factor(i)[..., 1], self._alphabet_sizes)
+            np.broadcast_to(
+                checked_on_probabilities(self.factor(i)), self._alphabet_sizes
+            )
             for i in range(self.n_units)
         ]
         array = np.stack(on, axis=-1).reshape((-1, self.n_units), order="F")
@@ -1298,20 +1332,14 @@ class FactoredTPM(Displayable, ToPandasMixin):
         return out
 
     @staticmethod
-    def _varies_along_axis(factor: NDArray[np.float64], axis: int, tol: float) -> bool:
-        """Whether ``factor`` is non-constant along the given input axis.
+    def _varies_along_axis(factor: NDArray[np.float64], axis: int) -> bool:
+        """Whether changing this parent changes any letter's probability.
 
-        A size-1 axis (a declared non-input) is constant by definition. For a
-        full-size axis, the factor varies iff some slice differs from the first
-        by more than ``tol`` in absolute value. The comparison is absolute (no
-        relative tolerance), so a small-but-real dependence is not swallowed.
+        Structural independence requires identical slices. Even arbitrarily
+        small positive probabilities can have a large likelihood ratio.
         """
-        if factor.shape[axis] == 1:
-            return False
-        base = factor.take(0, axis=axis)
-        return any(
-            not bool(np.all(np.abs(factor.take(idx, axis=axis) - base) <= tol))
-            for idx in range(1, factor.shape[axis])
+        return factor.shape[axis] > 1 and not bool(
+            np.all(factor == np.take(factor, [0], axis=axis))
         )
 
     def infer_edge(self, a: int, b: int) -> bool:
@@ -1326,8 +1354,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
         unit_parents = self._parents[b]
         if a not in unit_parents:
             return False
-        tol = max(10 ** (-config.numerics.precision), 1e-15)
-        return self._varies_along_axis(self._compact[b], unit_parents.index(a), tol)
+        return self._varies_along_axis(self._compact[b], unit_parents.index(a))
 
     def infer_cm(self) -> NDArray[np.int_]:
         """Infer the connectivity matrix implied by the TPM.
@@ -1339,12 +1366,11 @@ class FactoredTPM(Displayable, ToPandasMixin):
         of in-degree times table size.
         """
         n = self.n_units
-        tol = max(10 ** (-config.numerics.precision), 1e-15)
         cm = np.zeros((n, n), dtype=int)
         for b in range(n):
             table = self._compact[b]
             for axis, a in enumerate(self._parents[b]):
-                if self._varies_along_axis(table, axis, tol):
+                if self._varies_along_axis(table, axis):
                     cm[a, b] = 1
         return cm
 
@@ -1499,11 +1525,7 @@ class FactoredTPM(Displayable, ToPandasMixin):
             keep: list[int] = []
             index: list[slice | int] = []
             for axis, parent in enumerate(unit_parents):
-                base = table.take(0, axis=axis)
-                if all(
-                    np.array_equal(table.take(idx, axis=axis), base)
-                    for idx in range(1, table.shape[axis])
-                ):
+                if not self._varies_along_axis(table, axis):
                     index.append(0)
                 else:
                     keep.append(parent)

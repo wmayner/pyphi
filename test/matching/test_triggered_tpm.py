@@ -539,3 +539,38 @@ def test_unclamped_steps_noise_each_system_unit_independently():
     )
     for x in utils.all_states(1):
         assert np.allclose(ttpm.row(x), 0.25)
+
+
+@pytest.mark.parametrize("row", [[1, 1, 0, 0], [np.nan, 0, 0, 0], [-1, 1, 1, 0]])
+def test_response_probabilities_are_valid_for_every_stimulus(row):
+    with pytest.raises(ValueError, match="response probabilities"):
+        _ttpm_from_rows([[0.25] * 4, row])
+
+
+def test_joint_response_rejects_product_underflow():
+    from pyphi.matching.triggered_tpm import _joint_step_matrices
+
+    grid = np.tile([1.0, 2.0**-600], (4, 1))
+    with pytest.raises(FloatingPointError, match="positive"):
+        _joint_step_matrices([grid, grid])
+
+
+def test_roundoff_scaled_across_the_whole_response_not_the_last_unit():
+    tpm = _ttpm_from_rows([[-1e-16, 0.25, 0.5, 0.25], [0.25] * 4])
+    np.testing.assert_array_equal(tpm.row((0,)).ravel(order="F"), [0, 0.25, 0.5, 0.25])
+
+
+def test_response_checks_attainability_over_multiple_steps():
+    from pyphi.matching.triggered_tpm import _lagged
+    from pyphi.matching.triggered_tpm import _propagate
+    from pyphi.matching.triggered_tpm import _uniform_response
+
+    tiny = 2.0**-600
+    step = np.array([[tiny, 1.0], [0, 1.0]])
+    with pytest.raises(FloatingPointError, match="positive"):
+        _lagged(step, 2)
+    with pytest.raises(FloatingPointError, match="positive"):
+        _propagate(step[0], step)
+    step[0, 0] = np.nextafter(0.0, 1.0)
+    with pytest.raises(FloatingPointError, match="positive"):
+        _uniform_response(step)

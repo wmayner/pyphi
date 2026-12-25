@@ -16,6 +16,7 @@ from pyphi import System
 from pyphi import config
 from pyphi import estimate_analysis
 from pyphi.conf import presets
+from pyphi.models._lazy_ties import ComponentPreservingFamily
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import directed_set_partitions
 from test.example_substrates import and_xor_substrate
@@ -223,10 +224,13 @@ def test_compact_scope_budget():
 def test_near_tie_budget():
     sia = _timed(12, scale_case("near_tie"))
     assert sia.system_state.cause.state == sia.system_state.effect.state == (1,) * 5
-    assert sia.partition.num_connections_cut() == 16
+    # The 1,061 directed cuts give 65 distinct (product, weight) pairs.
+    # Ten cuts each at weights 6 and 12 attain the same minimum. The
+    # 12-link cuts win on raw φ. The next product has a positive gap.
+    assert sia.partition.num_connections_cut() == 12
     assert sia.partition_margin == 0.0
-    assert sia.runner_up is None
-    assert sia.phi == pytest.approx(7.215718199844907e-13, rel=0, abs=1e-15)
+    assert sia.runner_up.gap == pytest.approx(3.336902609334857e-18, rel=1e-13, abs=0)
+    assert sia.phi == pytest.approx(5.769371133357109e-13, rel=1e-13, abs=0)
 
 
 def test_composition_budget():
@@ -393,3 +397,18 @@ def test_relation_queries_budget():
         (m, expected) for m in sorted(names)
     ]
     assert incident == (float(1 << (n - 1)),) * n
+
+
+@pytest.mark.parametrize(
+    "positions,reference_ms",
+    [(range(8), 1.2), (range(8, 16), 6.7), (range(1, 16, 2), 5.6)],
+)
+def test_driver_family_last_partition_budget(positions, reference_ms):
+    """The routine last-partition probe must also be cheap with late pins."""
+
+    def compute():
+        components = tuple(((i,), (j,)) for i, j in enumerate(positions))
+        family = ComponentPreservingFamily(tuple(range(8)), tuple(range(16)), components)
+        return family.rank(family[-1])
+
+    assert _timed(reference_ms, compute) == 4_538_436_782

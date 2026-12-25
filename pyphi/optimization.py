@@ -21,11 +21,11 @@ ties can also shift a switch. A population method needs no continuity,
 but flat regions in the clamped objective can hide useful differences
 between candidates.
 
-A sweep that stops at a raw φ within tolerance of zero can select a
+A sweep that stops at a nonpositive signed φ can select a
 different partition and report different signed values. :func:`optimize`
 therefore disables ``shortcircuit_sia`` for signed quantities and callables.
-For the clamped quantities it keeps the active setting. Near zero even
-the clamped values can differ. See the notes of :mod:`pyphi.landscape`.
+For the clamped quantities it keeps the active setting. See the notes of
+:mod:`pyphi.landscape`.
 """
 
 from __future__ import annotations
@@ -44,10 +44,10 @@ import pandas as pd
 from numpy.typing import NDArray
 
 from pyphi._progress import tqdm
+from pyphi._units import as_integer
 from pyphi._workflow import UNREACHABLE_ERRORS as _UNREACHABLE
 from pyphi._workflow import WeightAxis
 from pyphi._workflow import append_provenance_section
-from pyphi._workflow import as_integer
 from pyphi._workflow import formalism_preset
 from pyphi._workflow import materialize_state
 from pyphi._workflow import materialize_subset
@@ -360,6 +360,12 @@ class OptimizationResult(HasProvenance, Displayable, ToPandasMixin, Serializable
         rows = [
             Row("Goal", f"{self.goal} {self.quantity_name}"),
             Row("Best objective", self.best_objective),
+            Row(
+                "Selection",
+                "Best sampled candidate"
+                if self.best_sia is not None
+                else "No reachable candidate",
+            ),
             Row("Best parameters", f"({params})"),
             Row("Evaluations", self.n_evaluations),
             Row("Unreachable", self.n_unreachable),
@@ -582,9 +588,8 @@ def optimize(
     even when φₛ = 0. For these objectives the search sets
     ``shortcircuit_sia=False`` to avoid a truncated partition sweep.
     With ``quantity="phi"`` or ``"normalized_phi"`` the search keeps the
-    active setting (the preset's when ``formalism`` is given). Near zero,
-    resolving numerical ties over more partitions can change even these
-    values. To compare with a landscape section, use the same preset and
+    active setting (the preset's when ``formalism`` is given).
+    To compare signed values with a landscape section, use the same preset and
     disable the early stop. The result records the setting in
     ``config_snapshot`` and ``config``. See :mod:`pyphi.landscape`.
 
@@ -774,7 +779,31 @@ def optimize(
         best_objective = math.nan
         best_params = np.asarray(outcome.x, dtype=float)
         best_sia = None
-    best_substrate = builder(best_params)
+    # Rebuild under the same scientific settings as the workers and
+    # independently verify the selected SIA. A stochastic builder must
+    # never silently attach a new substrate to a previous evaluation.
+    with config.override(
+        formalism=resolved_config.formalism, numerics=resolved_config.numerics
+    ):
+        best_substrate = builder(best_params.copy())
+        if best_sia is not None:
+            _, verified = _analyze(
+                best_substrate,
+                state_arg,
+                subset_arg,
+                formalism,
+                every_partition=every_partition,
+                apply_context=False,
+            )
+            if (
+                verified.system_fingerprint != best_sia.system_fingerprint
+                or verified != best_sia
+            ):
+                raise ValueError(
+                    "The winning candidate changed on re-evaluation. "
+                    "Use a deterministic substrate builder."
+                )
+            best_sia = verified
 
     return OptimizationResult(
         best_params=best_params,
@@ -788,6 +817,10 @@ def optimize(
         quantity_name=quantity_name,
         settings={
             "backend": "scipy.differential_evolution",
+            "selection": "best_sampled" if best_sia is not None else "unreachable",
+            "verified_mip_search": resolved_config.formalism.iit.mip_search
+            if best_sia is not None
+            else None,
             "popsize": popsize,
             "maxiter": maxiter,
             "tol": tol,

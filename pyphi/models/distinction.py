@@ -183,13 +183,18 @@ class Distinction(
         findings."""
         assert self.cause is not None
         assert self.effect is not None
+        precision = self.cause.ria.precision
         binding = (
             self.cause
-            if numerics.le(float(self.cause.phi), float(self.effect.phi))
+            if numerics.le(
+                float(self.cause.phi), float(self.effect.phi), precision=precision
+            )
             else self.effect
         )
         findings = [
-            binding_direction_finding(self.cause.phi, self.effect.phi),
+            binding_direction_finding(
+                self.cause.phi, self.effect.phi, precision=precision
+            ),
             *binding.explain().findings,
         ]
         return Explanation(
@@ -382,7 +387,7 @@ class Distinction(
 
     def __bool__(self):
         """A distinction is ``True`` if φ > 0."""
-        return numerics.is_positive(self.phi)
+        return bool(self.cause) and bool(self.effect)
 
     def is_congruent(self, system_state):
         return all(

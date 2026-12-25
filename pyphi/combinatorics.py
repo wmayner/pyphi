@@ -371,6 +371,27 @@ def scaled_to_float(mantissa: float, exponent: int) -> float:
         return math.copysign(math.inf, mantissa)
 
 
+type Score = float | tuple[float, int]
+
+
+def comparable_scores(scores: Iterable[Score]) -> list[float]:
+    """Put nonnegative scores on a common scale for selecting the maximum.
+
+    Retain absolute tolerance in original units for ordinary values. When
+    the maximum could overflow, shift everything by a common power of two.
+    The largest score stays at least one, so relative tolerance governs
+    membership in the maximum tier on both scales.
+    """
+    parts = [s if isinstance(s, tuple) else math.frexp(s) for s in scores]
+    if any(not math.isfinite(m) for m, _ in parts):
+        raise ValueError(
+            "A nonfinite score requires a finite scaled total for comparison"
+        )
+    top = max((e for _, e in parts), default=0)
+    shift = max(0, top - 1023)
+    return [math.ldexp(m, e - shift) for m, e in parts]
+
+
 def scaled_log2(mantissa: float, exponent: int) -> float:
     """Return ``log₂(mantissa × 2**exponent)`` for a non-negative scaled value.
 

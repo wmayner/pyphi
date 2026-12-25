@@ -21,9 +21,12 @@ without building a repertoire for each part of each partition.
 A pair with at most :data:`SEARCH_ABOVE_PARTITIONS`
 partitions has all of them tabulated, in the order of
 :func:`pyphi.partition.all_joint_partitions`, and every one evaluated. A
-larger pair is searched by :mod:`pyphi.formalism.iit4._few_targets_mip`
-for up to three targets, or :mod:`pyphi.formalism.iit4._separable_mip`
-in general. Where the search cannot decide, a pair with at most
+larger pair can use :mod:`pyphi.formalism.iit4._few_targets_mip` for up
+to three targets, :mod:`pyphi.formalism.iit4._separable_mip` for up
+to ten sources, or :mod:`pyphi.formalism.iit4._mask_mip` for larger
+binary pairs. :mod:`pyphi.formalism.iit4._lagrangian_mip` handles larger
+mixed alphabets and binary searches that exhaust the mask and block
+budgets. Where the search cannot decide, a pair with at most
 :data:`MAX_TABULATED_PARTITIONS` partitions is tabulated after all. If too
 many candidates survive in a larger binary search, a direct call may still
 share repeated products and scores via :mod:`pyphi.formalism.iit4._mechanism_sweep`.
@@ -37,15 +40,16 @@ import math
 import warnings
 from collections.abc import Callable
 from collections.abc import Iterable
+from collections.abc import Iterator
 from collections.abc import Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from typing import Any
 from typing import cast
 
 import numpy as np
 from numpy.typing import NDArray
 
-from pyphi import numerics
 from pyphi import resolve_ties
 from pyphi._progress import tqdm
 from pyphi.cache.policy import _FunctoolsCacheAdapter
@@ -54,20 +58,33 @@ from pyphi.combinatorics import joint_partition_count as _joint_partitions
 from pyphi.conf import config
 from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
+from pyphi.formalism.queries import _reports_purview_margin
 from pyphi.formalism.queries import evaluate_partition
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.measures.distribution import pointwise_mutual_information
 from pyphi.measures.protocols import CompositeMeasure
 from pyphi.measures.protocols import satisfies_composite_measure
+from pyphi.models._lazy_ties import AllJointPartitionsFamily
+from pyphi.models._lazy_ties import ComponentPreservingFamily
+from pyphi.models._lazy_ties import PartitionFamily
+from pyphi.models._lazy_ties import PartitionTieSequence
+from pyphi.models._lazy_ties import first_component_preserving_partition
 from pyphi.models.partitions import JointPartition
 from pyphi.models.partitions import Part
+from pyphi.models.state_specification import StateSpecification
 from pyphi.partition import all_joint_partitions
 from pyphi.partition import partition_types
 
 from . import _cause_purviews
+from . import _dependence
 from . import _effect_purviews
 from . import _few_targets_mip
 from . import _kernels
+from . import _lagrangian_mip
+from . import _mask_mip
+from . import _partition_scores as scores
+from . import _product_bounds
+from . import _purview_extensions as extensions
 from . import _separable_mip
 from . import _upper_bound_mip
 from ._kernels import MechanismFactors
@@ -116,7 +133,9 @@ def _may_tabulate(n_mechanism: int, n_purview: int) -> bool:
     return _joint_partitions(n_mechanism, n_purview) <= MAX_TABULATED_PARTITIONS
 
 
-def _may_search(direction: Direction, n_mechanism: int, n_purview: int) -> bool:
+def _may_search(
+    direction: Direction, n_mechanism: int, n_purview: int, *, binary: bool = True
+) -> bool:
     """Whether the configured search supports this directed pair of sizes."""
     if _strategy()[0] != "NORMALIZED_PHI":
         return False
@@ -127,8 +146,13 @@ def _may_search(direction: Direction, n_mechanism: int, n_purview: int) -> bool:
         if direction == Direction.EFFECT
         else (n_purview, n_mechanism)
     )
-    return _few_targets_mip.supports(direction, sources, targets) or (
-        sources <= _separable_mip.MAX_SOURCES and targets <= _separable_mip.MAX_TARGETS
+    return (
+        _few_targets_mip.supports(direction, sources, targets)
+        or (
+            sources <= _separable_mip.MAX_SOURCES
+            and targets <= _separable_mip.MAX_TARGETS
+        )
+        or (_mask_mip if binary else _lagrangian_mip).supports(sources, targets)
     )
 
 
@@ -206,6 +230,9 @@ def config_mechanism_solver(
             and targets <= _separable_mip.MAX_TARGETS
         ):
             return "separable"
+    # Mask-search pairs (11-16 sources x 4-16 targets) remain conservatively
+    # classified as ``"enumerated"`` here because crowded inputs can still
+    # decline to the exhaustive fallback.
     return "tabulated" if raw <= MAX_TABULATED_PARTITIONS else "enumerated"
 
 
@@ -233,10 +260,12 @@ def applicable(
     difference normalized by the number of connections cut, and when every
     component of ``mip_tie_resolution`` is a built-in strategy. A pair too
     large to tabulate also requires normalized φ first in
-    ``mip_tie_resolution``. Exact search supports ten sources (mechanism
-    for effects, purview for causes) and sixteen targets. For up to
-    three targets a subset search supports up to sixteen sources.
-    Upper-bound search supports up to sixteen on each side.
+    ``mip_tie_resolution``. Exact search groups up to ten sources
+    (mechanism for effects, purview for causes) and sixteen targets.
+    With more sources, a subset search for up to three targets and a
+    bounded search over binary masks for larger target sets can handle
+    up to sixteen sources. Upper-bound search supports up to sixteen
+    on each side.
     Anything else is left to the general search.
     """
     return (
@@ -247,7 +276,14 @@ def applicable(
         and _is_ascending_within(purview, system)
         and (
             _may_tabulate(len(mechanism), len(purview))
-            or _may_search(direction, len(mechanism), len(purview))
+            or _may_search(
+                direction,
+                len(mechanism),
+                len(purview),
+                binary=all(
+                    size == 2 for size in system.substrate.factored_tpm.alphabet_sizes
+                ),
+            )
         )
     )
 
@@ -322,6 +358,9 @@ def joint_partition_table(n_mechanism: int, n_purview: int) -> JointPartitionTab
     part_of: list[list[int]] = []
     blocks: list[tuple[tuple[int, ...], ...]] = []
     blocks_of: list[int] = []
+    # Both sides use positional indices. Each subset recurs across many
+    # partitions, so build its mask once for this table.
+    masks: dict[tuple[int, ...], int] = {(): 0}
     for partition in all_joint_partitions(mechanism, purview):
         mechanism_parts = tuple(part.mechanism for part in partition)
         if not blocks or blocks[-1] != mechanism_parts:
@@ -331,8 +370,11 @@ def joint_partition_table(n_mechanism: int, n_purview: int) -> JointPartitionTab
         purview_row = [0] * n_mechanism
         part_row = [0] * n_purview
         for index, part in enumerate(partition):
-            mechanism_mask = sum(1 << a for a in part.mechanism)
-            purview_mask = sum(1 << j for j in part.purview)
+            for subset in (part.mechanism, part.purview):
+                if subset not in masks:
+                    masks[subset] = sum(1 << i for i in subset)
+            mechanism_mask = masks[part.mechanism]
+            purview_mask = masks[part.purview]
             for j in part.purview:
                 mechanism_row[j] = mechanism_mask
                 part_row[j] = index
@@ -421,7 +463,7 @@ def _select(
     signed_phi: NDArray[np.float64],
     lex_key: Callable[[int], bytes],
     inv_max_phi: NDArray[np.float64] | None = None,
-    reread: Callable[[int], float] | None = None,
+    replay: Callable[[int], scores.Loss] | None = None,
     roundoff: float = 0.0,
 ) -> tuple[NDArray[np.intp], NDArray[np.float64]]:
     """Apply ``mip_tie_resolution`` to evaluated partitions.
@@ -438,8 +480,8 @@ def _select(
         The canonical key of a row's partition.
     inv_max_phi : numpy.ndarray, optional
         Precomputed ``1.0 / maximum_possible_phi`` for binary tabulated rows.
-    reread : callable, optional
-        Evaluate a row in the general sweep's order of operations.
+    replay : callable, optional
+        Refine a row from the unaveraged likelihoods.
     roundoff : float, optional
         Guard band for a decision that could change with evaluation order.
 
@@ -460,55 +502,24 @@ def _select(
     def constant(rows: NDArray[np.intp]) -> list[int]:
         return [0] * len(rows)
 
-    def numeric(
-        rows: NDArray[np.intp], data: NDArray[np.float64], sign: int = 1
-    ) -> NDArray[np.float64]:
-        nonlocal reread
-        keys = data[rows]
-        if sign < 0:
-            keys = -keys
-        if reread is None:
-            return keys
-        # Either endpoint can move slightly when the factors are grouped
-        # by part. Check the boundary of isclose, including relative ties.
-        lo = float(keys.min())
-        tol = 10.0 ** -int(config.numerics.precision)
-        limit = lo + tol * max(1.0, abs(lo), lo / (1.0 - tol) if tol < 1 else 0.0)
-        width = roundoff * max(1.0, abs(limit))
-        if not np.any(np.abs(keys - limit) <= width):
-            return keys
-
-        # Replay all plausible survivors, including the extremum itself.
-        # A changed winner can carry a different raw φ into purview selection.
-        check = rows[keys <= limit + width]
-        if len(check) == 1:
-            return keys
-        signed_phi[check] = [reread(int(row)) for row in check]
-        # Every survivor of this key has now been scored in part order.
-        reread = None
-        signed_normalized[check] = values.signed_normalized_phi(
-            signed_phi[check], shared[check]
-        )
-        phi[check] = np.maximum(signed_phi[check], 0.0)
-        normalized[check] = np.maximum(signed_normalized[check], 0.0)
-        return sign * data[rows]
-
     keys = {
-        "NORMALIZED_PHI": lambda rows: numeric(rows, normalized),
-        "NEGATIVE_NORMALIZED_PHI": lambda rows: numeric(rows, normalized, -1),
-        "SIGNED_NORMALIZED_PHI": lambda rows: numeric(rows, signed_normalized),
-        "PHI": lambda rows: numeric(rows, phi),
-        "NEGATIVE_PHI": lambda rows: numeric(rows, phi, -1),
+        "NORMALIZED_PHI": lambda rows: normalized[rows],
+        "NEGATIVE_NORMALIZED_PHI": lambda rows: -normalized[rows],
+        "SIGNED_NORMALIZED_PHI": lambda rows: signed_normalized[rows],
+        "PHI": lambda rows: phi[rows],
+        "NEGATIVE_PHI": lambda rows: -phi[rows],
         # Every partition has the same purview.
         "PURVIEW_SIZE": constant,
         "NEGATIVE_PURVIEW_SIZE": constant,
         "PARTITION_LEX": lambda rows: [lex_key(int(row)) for row in rows],
     }
-    ties = _kernels.resolve_rows(_strategy(), len(signed_phi), keys, minimize=True)
+    ties = _kernels.resolve_rows(
+        _strategy(), len(signed_phi), keys, replay=replay, guard=roundoff
+    )
     return ties, signed_normalized
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _PendingSelection:
     """Factor-table MIP score with lazy partition and margin materialization."""
 
@@ -536,76 +547,6 @@ class _PendingSelection:
     def to_selection(self) -> Selection | None:
         """Materialize ties, nearest neighbors, and optional ``beyond()``."""
         return self._to_selection()
-
-
-def _ordered_scorer(
-    system: Any,
-    direction: Direction,
-    mechanism: tuple[int, ...],
-    purview: tuple[int, ...],
-    specified_state: tuple[int, ...],
-    values: MechanismFactors,
-    *,
-    direct: bool,
-) -> Callable[[_separable_mip.PositionalPartition], float]:
-    """Score partitions in the order of operations of the general sweep.
-
-    The unpartitioned probability and selectivity are fixed. Reuse each
-    unit likelihood, part probability and score only within this call.
-    """
-    probability = (
-        values.probability
-        if direct or values.source_sizes is None
-        else ra.checked_forward_probability(
-            system, direction, mechanism, purview, specified_state
-        )
-    )
-    effect = direction == Direction.EFFECT
-
-    @functools.cache
-    def unit(target: int, sources: tuple[int, ...]) -> float:
-        # Binary subset means agree bit for bit with singleton likelihoods.
-        if values.source_sizes is None:
-            mask = sum(1 << i for i in sources)
-            return float(values.factors[target, mask])
-        m, z = (sources, (target,)) if effect else ((target,), sources)
-        return float(
-            ra.forward_probability(
-                system,
-                direction,
-                tuple(mechanism[i] for i in m),
-                tuple(purview[i] for i in z),
-                tuple(specified_state[i] for i in z),
-            )
-        )
-
-    @functools.cache
-    def part(m: tuple[int, ...], z: tuple[int, ...]) -> float:
-        sources, targets = (m, z) if effect else (z, m)
-        return math.prod((unit(i, sources) for i in targets), start=1.0)
-
-    @functools.cache
-    def score(q: float) -> float:
-        return float(
-            generalized_intrinsic_difference(probability, q, values.selectivity)
-        )
-
-    def evaluate(pos: _separable_mip.PositionalPartition) -> float:
-        probabilities = [part(m, z) for m, z in pos]
-        if 0.0 in probabilities:
-            # Let the general path distinguish impossible events from
-            # underflow within a part before taking the product.
-            q = system.partitioned_repertoire(
-                direction,
-                _materialize(pos, mechanism, purview, system.unit_labels),
-                mechanism_measure=generalized_intrinsic_difference,
-                state=specified_state,
-            )
-        else:
-            q = ra._probability_product(probabilities)
-        return score(q)
-
-    return evaluate
 
 
 def _partition_reader(
@@ -686,42 +627,29 @@ def _select_pending(
     if values.source_sizes is not None:
         alphabets = system.substrate.factored_tpm.alphabet_sizes
     roundoff = _score_roundoff(values.n_targets, alphabets)
-    scorer: Callable[[_separable_mip.PositionalPartition], float] | None = None
+    replay = scores.Replay(
+        system,
+        {direction: specified_state},
+        pair=(mechanism, purview),
+        selectivity=values.selectivity,
+    )
+    roundoff = max(roundoff, scores.GUARD)
 
-    def ordered_score(pos: _separable_mip.PositionalPartition) -> float:
-        nonlocal scorer
-        if scorer is None:
-            scorer = _ordered_scorer(
-                system,
-                direction,
-                mechanism,
-                purview,
-                specified_state,
-                values,
-                direct=direct,
-            )
-        return scorer(pos)
-
-    def review_stop(
-        scores: NDArray[np.float64],
-        partition_at: Callable[[int], _separable_mip.PositionalPartition],
-    ) -> None:
-        # A different stop can remove the winning partition from the sweep.
-        tol = 10.0 ** -int(config.numerics.precision)
-        for row in np.flatnonzero(scores <= tol + roundoff):
-            # Never materialize the rest of an all-zero table.
-            if scores[row] < tol - roundoff:
+    def review_stop(signed: NDArray[np.float64], shared: NDArray[np.integer]) -> None:
+        for row in np.flatnonzero(signed <= roundoff):
+            if signed[row] < -roundoff:
                 break
-            scores[row] = ordered_score(partition_at(int(row)))
-            if not numerics.is_positive(float(scores[row])):
+            signed[row] = replay.laws[0].retained(shared[row]).raw_value()
+            if signed[row] <= 0:
                 break
 
-    stop_check = review_stop if review else None
+    exact_products = _kernels.factor_tables(system).exact_products
+    stop_check = None if exact_products else review_stop
 
     sizes = (len(mechanism), len(purview))
     found = None
     if _joint_partitions(*sizes) > SEARCH_ABOVE_PARTITIONS and _may_search(
-        direction, *sizes
+        direction, *sizes, binary=values.source_sizes is None
     ):
         if config.formalism.iit.mip_search == "UPPER_BOUND":
             found = _upper_bound_mip.search_mechanism_mip(
@@ -740,36 +668,25 @@ def _select_pending(
                     phi_cutoff=phi_cutoff,
                     review_stop=stop_check,
                     roundoff=roundoff,
+                    replay=replay,
                 )
-            except _separable_mip.TooManyPartitions:
-                # On a deferred search preserve the ordinary fallback through
-                # direct state specification. The direct call below can replay
-                # the scalar sweep.
-                if (
-                    direct
-                    and not _may_tabulate(*sizes)
-                    and values.source_sizes is None
-                    and _strategy() == ("NORMALIZED_PHI", "NEGATIVE_PHI")
-                ):
-                    from . import _mechanism_sweep
-
-                    selection = _mechanism_sweep.repeated_scores(
-                        system,
-                        direction,
-                        mechanism,
-                        purview,
-                        specified_state,
-                        values.selectivity,
-                        shortcircuit,
-                    )
-                    if selection is not None:
-                        phi = selection.signed_phi[0]
-                        return _PendingSelection(
-                            phi,
-                            phi * (1.0 / selection.ties[0].num_connections_cut()),
-                            lambda: selection.ties[0],
-                            lambda: selection,
-                        )
+            except (_mask_mip.CertifiedZero, _separable_mip.TooManyPartitions) as reason:
+                pending = _resolve_too_many_partitions(
+                    reason,
+                    system,
+                    values,
+                    direction,
+                    mechanism,
+                    purview,
+                    specified_state,
+                    shortcircuit=shortcircuit,
+                    phi_cutoff=phi_cutoff,
+                    roundoff=roundoff,
+                    direct=direct,
+                    replay=replay,
+                )
+                if pending is not None:
+                    return pending
     if found is None and _may_tabulate(*sizes):
         found = _tabulated(
             values, direction, *sizes, shortcircuit, review_stop=stop_check
@@ -781,13 +698,29 @@ def _select_pending(
     unit_labels = system.unit_labels
     partition = _partition_reader(positional, mechanism, purview, unit_labels)
 
+    @functools.cache
+    def replay_row(row: int) -> scores.Loss:
+        if exact_products:
+            # Every factor and product fits in the binary64 significand.
+            if not values.probability or not values.selectivity:
+                return scores.ZERO
+            masks = shared[row]
+            q = math.prod(values.factors[np.arange(len(masks)), masks].tolist())
+            k = values.n_sources * len(masks) - int(np.bitwise_count(masks).sum())
+            return scores.Loss(
+                Fraction(values.probability) / Fraction(q),
+                Fraction(values.selectivity),
+                1 << k,
+            )
+        return replay.laws[0].retained(shared[row])
+
     ties, signed_normalized = _select(
         values,
         shared,
         signed_phi,
         lambda row: partition(row).lex_key(),
         inv_max_phi=inv_max_phi,
-        reread=(lambda row: ordered_score(positional(row))) if review else None,
+        replay=replay_row,
         roundoff=roundoff,
     )
     winner = int(ties[0])
@@ -803,7 +736,24 @@ def _select_pending(
     elif compare_states and not binary:
         # Mixed purviews have a separate guard. Settle state ties before
         # choosing the score to compare across purviews.
-        score = ordered_score(positional(winner))
+        probability = ra.checked_forward_probability(
+            system, direction, mechanism, purview, specified_state
+        )
+        q = ra.partitioned_repertoire(
+            system,
+            direction,
+            partition(winner),
+            mechanism_measure=cast(CompositeMeasure, generalized_intrinsic_difference),
+            state=specified_state,
+        )
+        score = float(
+            generalized_intrinsic_difference(probability, q, values.selectivity)
+        )
+    # numerics: exact — screen for replay before comparing purviews.
+    if not exact_products and abs(float(signed_phi[winner])) <= max(
+        roundoff, scores.REPORT_GUARD * values.selectivity
+    ):
+        score = replay_row(winner).raw_value()
     if score is not None:
         signed_phi[winner] = score
         if inv_max_phi is not None:
@@ -814,6 +764,7 @@ def _select_pending(
                 signed_phi[row], shared[row]
             )
 
+    @functools.cache
     def build_selection() -> Selection | None:
         nearest: Iterable[JointPartition] = ()
         if complete:
@@ -878,10 +829,8 @@ def find_minimum_partition(
     -----
     Resolve ties in the same order as the general search. With
     ``shortcircuit_sia``, only partitions up to and including the first
-    whose clamped raw φ is within tolerance of zero are eligible.
-    ``mip_tie_resolution`` first compares normalized φ by default
-    (Albantakis et al. 2023, Eq. 43), so the partition that stops the
-    sweep need not win.
+    whose signed φ is nonpositive are eligible. This cut minimizes
+    normalized φ (Albantakis et al. 2023, Eq. 43).
     """
     pending = _select_pending(
         system, direction, mechanism, purview, specified_state, repertoire
@@ -971,7 +920,7 @@ def _score_rows(
     complete = True
     if shortcircuit:
         if review_stop is not None:
-            review_stop(signed_phi, partition)
+            review_stop(signed_phi, shared)
         stop = _kernels.first_reducible(np.maximum(signed_phi, 0.0))
         if stop is not None:
             n = stop + 1
@@ -998,6 +947,162 @@ def _may_stop_at_complete_cut(values: MechanismFactors, tolerance: float) -> boo
     return float(values.selectivity) * (p - q) <= 2 * tolerance * p
 
 
+def _resolve_too_many_partitions(
+    reason: _mask_mip.CertifiedZero | _separable_mip.TooManyPartitions,
+    system: Any,
+    values: MechanismFactors,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    specified_state: tuple[int, ...],
+    *,
+    shortcircuit: bool,
+    phi_cutoff: float | None,
+    roundoff: float,
+    direct: bool,
+    replay: scores.Replay,
+) -> _PendingSelection | None:
+    """Resolve a search-budget deferral via symbolic zero-ties or direct replay."""
+    precision = int(config.numerics.precision)
+    strategy = _strategy()
+    zero_cert = (
+        reason.certificate
+        if isinstance(reason, _mask_mip.CertifiedZero)
+        else _product_bounds.certify_zero_tie_family(
+            values,
+            direction,
+            mechanism,
+            purview,
+            strategy,
+            shortcircuit=shortcircuit,
+            counts=replay.laws[0].binary_counts if values.source_sizes is None else None,
+        )
+    )
+    if zero_cert is not None:
+        tol = max(10.0**-precision, roundoff)
+        if _cutoff_ratio(values, phi_cutoff, tol, shortcircuit) is not None:
+            raise _separable_mip.BelowCutoff
+        return _pending_from_zero_cert(zero_cert, mechanism, purview, system.unit_labels)
+    if (
+        direct
+        and not _may_tabulate(len(mechanism), len(purview))
+        and values.source_sizes is None
+        and strategy == ("NORMALIZED_PHI", "NEGATIVE_PHI")
+    ):
+        from . import _mechanism_sweep
+
+        selection = _mechanism_sweep.repeated_scores(
+            system,
+            direction,
+            mechanism,
+            purview,
+            specified_state,
+            values.selectivity,
+            shortcircuit,
+        )
+        if selection is not None:
+            phi = selection.signed_phi[0]
+            return _PendingSelection(
+                phi,
+                phi * (1.0 / selection.ties[0].num_connections_cut()),
+                lambda: selection.ties[0],
+                lambda: selection,
+            )
+    return None
+
+
+def _cutoff_ratio(
+    values: MechanismFactors,
+    phi_cutoff: float | None,
+    tolerance: float,
+    shortcircuit: bool,
+) -> float | None:
+    """Convert a purview φ floor into a padded normalized-φ cutoff, if active."""
+    if phi_cutoff is None:
+        return None
+    k_max = values.n_targets * (
+        values.n_sources
+        if values.source_sizes is None
+        else math.fsum(math.log2(size) for size in values.source_sizes)
+    )
+    pad = max((10.0 + k_max) * tolerance, 1e-9) * max(1.0, abs(phi_cutoff))
+    if phi_cutoff <= pad:
+        return None
+    ratio = (phi_cutoff - pad) / k_max
+    if shortcircuit and ratio <= tolerance:
+        return None
+    return ratio
+
+
+def _pending_from_zero_cert(
+    cert: _product_bounds.ZeroTieCertificate,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    unit_labels: Any,
+) -> _PendingSelection:
+    """Build a :class:`_PendingSelection` from a certified zero-tie family."""
+    if cert.single_prefix_stop:
+        if cert.components is None:
+            winner_partition = AllJointPartitionsFamily(
+                mechanism, purview, unit_labels=unit_labels
+            ).unrank(0)
+        else:
+            found_first = first_component_preserving_partition(
+                mechanism, purview, cert.components, unit_labels=unit_labels
+            )
+            assert found_first is not None
+            winner_partition = found_first
+
+        @functools.cache
+        def build_prefix_selection() -> Selection:
+            return Selection(
+                ties=(winner_partition,),
+                signed_phi=(0.0,),
+                runner_up=None,
+                nearest=(),
+                complete=False,
+                symbolic_ties=None,
+            )
+
+        return _PendingSelection(
+            0.0,
+            0.0,
+            lambda: winner_partition,
+            build_prefix_selection,
+        )
+
+    family: PartitionFamily = (
+        AllJointPartitionsFamily(mechanism, purview, unit_labels=unit_labels)
+        if cert.components is None
+        else ComponentPreservingFamily(
+            mechanism, purview, cert.components, unit_labels=unit_labels
+        )
+    )
+    winner_partition = family.unrank(0)
+
+    # One pending selection may serve many tied states of this purview.
+    @functools.cache
+    def build_selection() -> Selection:
+        # Every other family member is an exact zero-margin witness.
+        # Resolve these ranks once even when many states share the proof.
+        nearest = (family[1],) if family.size == 2 else (family[1], family[-1])
+        return Selection(
+            ties=(winner_partition,),
+            signed_phi=(0.0,),
+            runner_up=None,
+            nearest=nearest,
+            complete=True,
+            symbolic_ties=family,
+        )
+
+    return _PendingSelection(
+        0.0,
+        0.0,
+        lambda: winner_partition,
+        build_selection,
+    )
+
+
 def _searched(
     values: MechanismFactors,
     direction: Direction,
@@ -1008,6 +1113,7 @@ def _searched(
     phi_cutoff: float | None = None,
     review_stop: _separable_mip.StopReview | None = None,
     roundoff: float = 0.0,
+    replay: scores.Replay | None = None,
 ) -> _Found | None:
     """Find the partitions of a large pair that a sweep could select."""
     if not (
@@ -1022,9 +1128,9 @@ def _searched(
         >= _kernels.MIN_REORDERED_PRODUCT
     ):
         return None
-    # Widen only candidate collection and cutoff guards. The ordered
-    # comparison and the stopping rule use the configured precision.
-    tolerance = max(10.0 ** -int(config.numerics.precision), roundoff)
+    # Widen candidate collection only. The final comparison replays
+    # ambiguous rows, including every possible stopping boundary.
+    tolerance = max(scores.GUARD, roundoff)
     if shortcircuit and _may_stop_at_complete_cut(values, tolerance):
         # The complete cut comes first. If it stops the sweep, even a
         # tie among all partitions requires only this row.
@@ -1034,25 +1140,34 @@ def _searched(
             return None
         whole = ((tuple(range(n_mechanism)), ()), ((), tuple(range(n_purview))))
         if review_stop is not None:
-            review_stop(first, lambda _: whole)
+            review_stop(first, shared)
         if _kernels.first_reducible(np.maximum(first, 0.0)) is not None:
             return shared, first, lambda _: whole, n_mechanism == 1, lambda: (), None
-    cutoff_ratio: float | None = None
-    if phi_cutoff is not None:
-        k_max = values.n_targets * (
-            values.n_sources
-            if values.source_sizes is None
-            else math.fsum(math.log2(size) for size in values.source_sizes)
+    cutoff_ratio = _cutoff_ratio(values, phi_cutoff, tolerance, shortcircuit)
+    # The early-stop prefix can resolve crowded searches on either side
+    # of the source limit. Only extend the full search for pairs beyond
+    # both the separable and the few-target searches.
+    sources, targets = values.n_sources, values.n_targets
+    extend = _mask_mip.supports(sources, targets)
+    if extend or (
+        shortcircuit
+        and min(sources, targets) >= 2
+        and max(sources, targets) > _separable_mip.MAX_SOURCES
+    ):
+        found = _score_large(
+            values,
+            direction,
+            n_mechanism,
+            n_purview,
+            tolerance,
+            shortcircuit,
+            cutoff_ratio,
+            review_stop,
+            prefix_only=not extend,
+            replay=replay,
         )
-        pad = max((10.0 + k_max) * tolerance, 1e-9) * max(1.0, abs(phi_cutoff))
-        if phi_cutoff > pad:
-            ratio = (phi_cutoff - pad) / k_max
-            # A sweep may stop before reaching the trial cut. The stopping
-            # row has raw φ ≤ tolerance and cut weight ≥ 1, so it certifies
-            # the same bound only when the ratio exceeds tolerance. The
-            # padding above already allows for ties with that row.
-            if not shortcircuit or ratio > tolerance:
-                cutoff_ratio = ratio
+        if extend or found is not None:
+            return found
     # For three targets the general search is cheaper below ten sources.
     if _few_targets_mip.supports(direction, values.n_sources, values.n_targets) and (
         values.n_targets < 3 or values.n_sources >= _separable_mip.MAX_SOURCES
@@ -1060,20 +1175,151 @@ def _searched(
         subset = _few_targets_mip.candidates(
             values, direction, tolerance, cutoff_ratio=cutoff_ratio
         )
-        if subset is None:
-            return None
-        return _score_rows(
-            values,
-            subset.shared,
-            subset.partitions.__getitem__,
-            shortcircuit,
-            review_stop=review_stop,
-            last=_separable_mip.last_partition(n_mechanism, n_purview),
+        return (
+            None
+            if subset is None
+            else _score_rows(
+                values,
+                subset.shared,
+                subset.partitions.__getitem__,
+                shortcircuit,
+                review_stop=review_stop,
+                last=_separable_mip.last_partition(n_mechanism, n_purview),
+            )
         )
     search = _separable_mip.Search(
         values, direction, n_mechanism, n_purview, tolerance, roundoff=roundoff
     )
     return _score_separable(search, shortcircuit, cutoff_ratio, review_stop)
+
+
+def _score_large(
+    values: MechanismFactors,
+    direction: Direction,
+    n_mechanism: int,
+    n_purview: int,
+    tolerance: float,
+    shortcircuit: bool,
+    cutoff_ratio: float | None,
+    review_stop: _separable_mip.StopReview | None,
+    *,
+    prefix_only: bool,
+    replay: scores.Replay | None = None,
+) -> _Found | None:
+    """Run the binary search first and use subset DP for remaining large pairs."""
+    if values.source_sizes is None:
+        try:
+            return _score_masks(
+                values,
+                direction,
+                n_mechanism,
+                n_purview,
+                tolerance,
+                shortcircuit,
+                cutoff_ratio,
+                review_stop,
+                prefix_only=prefix_only,
+                replay=replay,
+            )
+        except _separable_mip.TooManyPartitions:
+            if prefix_only:
+                raise
+    if prefix_only:
+        return None
+    return _score_lagrangian(
+        values,
+        direction,
+        n_mechanism,
+        n_purview,
+        tolerance,
+        shortcircuit,
+        cutoff_ratio,
+        review_stop,
+        replay=replay,
+    )
+
+
+def _score_lagrangian(
+    values: MechanismFactors,
+    direction: Direction,
+    n_mechanism: int,
+    n_purview: int,
+    tolerance: float,
+    shortcircuit: bool,
+    cutoff_ratio: float | None,
+    review_stop: _separable_mip.StopReview | None,
+    *,
+    replay: scores.Replay | None = None,
+) -> _Found | None:
+    """Score candidates from the Lagrangian subset-partition DP."""
+    result = _lagrangian_mip.search(
+        values,
+        direction,
+        tolerance,
+        shortcircuit,
+        cutoff_ratio,
+        review_stop=review_stop,
+        replay=replay,
+        strategy=_strategy(),
+    )
+    if result is None:
+        return None
+    scored = _score_rows(
+        values,
+        result.shared,
+        result.partitions.__getitem__,
+        shortcircuit,
+        review_stop=review_stop,
+        last=_separable_mip.last_partition(n_mechanism, n_purview),
+    )
+    if scored is None:
+        return None
+    shared, signed_phi, partition, complete, _, inv_max_phi = scored
+    return (
+        shared,
+        signed_phi,
+        partition,
+        complete and result.complete,
+        result.beyond,
+        inv_max_phi,
+    )
+
+
+def _score_masks(
+    values: MechanismFactors,
+    direction: Direction,
+    n_mechanism: int,
+    n_purview: int,
+    tolerance: float,
+    shortcircuit: bool,
+    cutoff_ratio: float | None,
+    review_stop: _separable_mip.StopReview | None,
+    *,
+    prefix_only: bool,
+    replay: scores.Replay | None = None,
+) -> _Found | None:
+    """Score the mask rows, accepting a prefix only after an early stop."""
+    for shared, parts, prefix in _mask_mip.batches(
+        values,
+        direction,
+        tolerance,
+        shortcircuit,
+        cutoff_ratio,
+        prefix_only=prefix_only,
+        replay=replay,
+        strategy=_strategy(),
+    ):
+        found = _score_rows(
+            values,
+            shared,
+            parts.__getitem__,
+            shortcircuit,
+            review_stop=review_stop,
+            last=_separable_mip.last_partition(n_mechanism, n_purview),
+        )
+        if not prefix or (found is not None and not found[3]):
+            return found
+    return None
 
 
 def _score_separable(
@@ -1144,6 +1390,29 @@ def _evaluate_selection(
             mechanism_measure=mechanism_measure,
         )
 
+    if selection.symbolic_ties is not None:
+        # The certificate promises bit-for-bit intact products. A tolerance
+        # here could turn a positive loss into a family of exact zeros.
+        winner = evaluate(selection.ties[0])
+        for checked in (winner, *(evaluate(p) for p in selection.nearest)):
+            # numerics: exact — verify the promised zero loss before sharing evidence.
+            if float(checked.signed_phi) != 0.0 or not np.array_equal(
+                checked.partitioned_repertoire, winner.repertoire
+            ):
+                warnings.warn(
+                    "The factor tables certify an unchanged probability "
+                    f"over {checked.partition}, but evaluating the partition "
+                    "disagrees. Searching partitions one at a time instead. "
+                    "Please report this.",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                return None
+        winner.set_partition_ties(PartitionTieSequence(winner, selection.symbolic_ties))
+        if winner.normalized_phi is not None:
+            winner.partition_margin = 0.0
+        return winner
+
     ties = tuple(evaluate(partition) for partition in selection.ties)
     for tied, expected in zip(ties, selection.signed_phi, strict=True):
         # numerics: exact — self-check of the tables at a fixed tolerance.
@@ -1162,16 +1431,110 @@ def _evaluate_selection(
     for tie in ties:
         tie.set_partition_ties(ties)
     winner = ties[0]
-    if selection.nearest and winner.normalized_phi is not None:
+    if selection.complete and len(ties) > 1 and _strategy()[0] == "NORMALIZED_PHI":
+        # A second surviving minimum already proves the margin is zero.
+        winner.partition_margin = 0.0
+    elif selection.nearest and winner.normalized_phi is not None:
         # All selected ties have already been evaluated and checked.
-        winner.partition_margin = _kernels.partition_margin(
-            float(winner.normalized_phi),
-            (
-                float(evaluate(partition).normalized_phi)
-                for partition in selection.nearest
-            ),
+        replay = scores.Replay(
+            system,
+            {direction: tuple(specified_state.state)},
+            pair=(mechanism, purview),
+            selectivity=winner.selectivity,
+        )
+        winner.partition_margin = replay.margin(
+            winner, (evaluate(p) for p in selection.nearest)
         )
     return winner
+
+
+def _same_cause_factors(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    specified_states: Sequence[StateSpecification],
+) -> bool:
+    """Whether every binary mask gives identical factors for all specified states.
+
+    If changing a source leaves every target likelihood identical for every
+    setting of all other inputs, fixing or averaging any subset of inputs
+    preserves that identity, including after the successive binary means.
+    Callers separately verify selectivity and unpartitioned probability.
+    """
+    if (
+        direction != Direction.CAUSE
+        or len(specified_states) < 2
+        or not _mask_mip.supports(len(purview), len(mechanism))
+        or config.formalism.iit.mip_search != "EXACT"
+        or any(size != 2 for size in system.substrate.factored_tpm.alphabet_sizes)
+    ):
+        return False
+    first = tuple(specified_states[0].state)
+    varying = {
+        unit
+        for i, unit in enumerate(purview)
+        if any(spec.state[i] != first[i] for spec in specified_states)
+    }
+    tables = _kernels.factor_tables(system)
+    for unit in mechanism:
+        if unit in tables.cause_tails:
+            return False
+        likelihood = tables.cause_likelihood(unit)
+        exact = tables.cause_counts.get(unit)
+        if system.external_indices and unit not in tables.cause_counts:
+            exact = scores.background_counts(system, unit, tables.cause_inputs[unit])
+            tables.cause_counts[unit] = exact
+        for axis, source in enumerate(tables.cause_inputs[unit]):
+            if source in varying:
+                slices = np.moveaxis(likelihood, axis, 0)
+                if not np.array_equal(slices[0], slices[1]):
+                    return False
+                if exact is not None:
+                    counts = np.moveaxis(exact[0], axis, 0)
+                    if not np.array_equal(counts[0], counts[1]):
+                        return False
+    return True
+
+
+def shared_zero_selection(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    specified_states: Sequence[StateSpecification],
+    repertoire: Any,
+) -> Selection | None:
+    """Share only the zero selection. Evaluate each state and its ties separately."""
+    if not _same_cause_factors(system, direction, mechanism, purview, specified_states):
+        return None
+    first = tuple(specified_states[0].state)
+    # State ties are ordinarily approximate. Here even one differing bit
+    # in either scalar can move a partition across a selection boundary.
+    rep = np.asarray(repertoire).squeeze()
+    probability = ra.checked_forward_probability(
+        system, direction, mechanism, purview, first
+    )
+    for spec in specified_states[1:]:
+        state = tuple(spec.state)
+        if (
+            float(rep[state]) != float(rep[first])
+            or ra.checked_forward_probability(
+                system, direction, mechanism, purview, state
+            )
+            != probability
+        ):
+            return None
+    selection = find_minimum_partition(
+        system, direction, mechanism, purview, first, repertoire
+    )
+    if selection is not None and (
+        selection.symbolic_ties is not None
+        # numerics: exact — only reuse a literal zero from a stopped search.
+        or (not selection.complete and selection.signed_phi == (0.0,))
+    ):
+        return selection
+    return None
 
 
 def find_mip(
@@ -1182,6 +1545,8 @@ def find_mip(
     purview: tuple[int, ...],
     repertoire: Any,
     mechanism_measure: Any,
+    *,
+    selection: Selection | None = None,
 ) -> Any:
     """Find the minimum partition for one specified state from factor tables.
 
@@ -1207,6 +1572,9 @@ def find_mip(
         The cause or effect repertoire of the mechanism over the purview.
     mechanism_measure : callable
         The measure of the difference a partition makes.
+    selection : Selection or None, optional
+        A selection already proved to hold for every specified state in
+        this query.
 
     Returns
     -------
@@ -1216,11 +1584,17 @@ def find_mip(
         an evaluated partition, in which case the caller runs the general
         search.
     """
-    selection = find_minimum_partition(
-        system, direction, mechanism, purview, tuple(specified_state.state), repertoire
-    )
     if selection is None:
-        return None
+        selection = find_minimum_partition(
+            system,
+            direction,
+            mechanism,
+            purview,
+            tuple(specified_state.state),
+            repertoire,
+        )
+        if selection is None:
+            return None
     return _evaluate_selection(
         system,
         specified_state,
@@ -1242,7 +1616,35 @@ def _strategy_tuple(strategy: str | Sequence[str]) -> tuple[str, ...]:
     return (strategy,) if isinstance(strategy, str) else tuple(strategy)
 
 
-@dataclass(frozen=True)
+def _supported_purview_strategy(strategy: tuple[str, ...]) -> bool:
+    """Whether the deferred search supports all purview comparison keys."""
+    return (
+        bool(strategy)
+        and strategy[0] in _DEFERRED_PURVIEW_LEADERS
+        and set(strategy) <= _SUPPORTED_STRATEGIES
+    )
+
+
+def certifies_zeros() -> bool:
+    """Whether a partition without any loss settles a pair at φ = 0.
+
+    It does if the configured minimum over all joint partitions is led by φ
+    or normalized φ. Ranking the purviews by φ then never prefers this pair
+    to one with positive φ.
+    """
+    iit = config.formalism.iit
+    purview = _strategy_tuple(iit.purview_tie_resolution)
+    return (
+        iit.version in ("IIT_4_0_2023", "IIT_4_0_2026")
+        and config_uses_fast_mechanism_kernel()
+        and _strategy()[:1] in (("NORMALIZED_PHI",), ("PHI",))
+        and _supported_purview_strategy(purview)
+        # SIGNED_NORMALIZED_PHI can tie a small positive value with zero.
+        and purview[0] in resolve_ties.POSITIVE_BEATS_ZERO
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class _PendingState:
     """One specified state's factor-table score, exposing tie-resolution fields."""
 
@@ -1267,7 +1669,7 @@ class _PendingState:
         return self.pending.winner_partition
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _PendingPurview:
     """One candidate purview scored from factor tables before materialization."""
 
@@ -1418,7 +1820,7 @@ def _total_cut_phi_upper_bound(
     return phi_total, k_max
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _PreparedState:
     """One specified state with pre-extracted selectivity and forward probability."""
 
@@ -1427,7 +1829,38 @@ class _PreparedState:
     probability: float
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
+class _DeferredCauseStates:
+    """Keep a large tie family as arrays until the purview needs scoring."""
+
+    forward: np.ndarray
+    unconstrained: np.ndarray
+    maxima: ra._StateMaxima
+    selectivities: np.ndarray
+    probabilities: np.ndarray
+
+    def __len__(self) -> int:
+        return len(self.probabilities)
+
+    def materialize(
+        self, purview: tuple[int, ...], labels: Any
+    ) -> tuple[_PreparedState, ...]:
+        """Restore every member, including states that share the same bound."""
+        ties = ra._specification_from_maxima(
+            Direction.CAUSE, purview, self.forward, self.unconstrained, self.maxima
+        ).ties
+        if labels is not None:
+            for tie in ties:
+                tie.unit_labels = labels
+        return tuple(
+            _PreparedState(tie, float(s), float(p))
+            for tie, s, p in zip(
+                ties, self.selectivities, self.probabilities, strict=True
+            )
+        )
+
+
+@dataclass(frozen=True, slots=True)
 class _PreparedPurview:
     """One candidate purview prepared for scoring and optional total-cut pruning."""
 
@@ -1436,26 +1869,21 @@ class _PreparedPurview:
     upper_bound: float
     max_k: float
     repertoire: Any = None
-    states: tuple[_PreparedState, ...] | None = None
+    states: tuple[_PreparedState, ...] | _DeferredCauseStates | None = None
 
 
-def _purview_repertoires_and_states(
+def _purview_repertoires(
     system: Any,
     direction: Direction,
     mechanism: tuple[int, ...],
     purview: tuple[int, ...],
     *,
     composite: CompositeMeasure | None,
-    specification_measure: Any,
     effect_pair: _effect_purviews.EffectPair | None,
     use_compact: bool,
     cause_forward: _cause_purviews.ForwardCause | None = None,
 ) -> tuple[Any, Any, Any | None]:
-    """Return ``(rep, fwd, spec_states)`` for one candidate purview.
-
-    ``spec_states`` is ``None`` when the cause repertoire is identically zero
-    (unreachable current state over this purview).
-    """
+    """Return selectivity, forward and unconstrained arrays for a purview."""
     fwd: Any = None
     ue: Any = None
     if composite is not None and direction == Direction.EFFECT:
@@ -1474,7 +1902,7 @@ def _purview_repertoires_and_states(
         if use_compact:
             fwd, rep, ue = ra.compact_cause_repertoire_bundle(system, mechanism, purview)
             if np.all(rep == 0):
-                return rep, fwd, None
+                ue = None
         else:
             fwd = (
                 cause_forward(purview)
@@ -1488,8 +1916,6 @@ def _purview_repertoires_and_states(
             else:
                 rep = ra.cause_repertoire(system, mechanism, purview)
                 fwd = None
-                if np.all(rep == 0):
-                    return rep, None, None
     else:
         rep = (
             ra.compact_repertoire(system, direction, mechanism, purview)
@@ -1497,21 +1923,143 @@ def _purview_repertoires_and_states(
             > ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
             else ra.repertoire(system, direction, mechanism, purview)
         )
-        if direction == Direction.CAUSE and np.all(rep == 0):
-            return rep, None, None
+    return rep, fwd, ue
 
-    if composite is not None and ue is not None:
-        spec_states = ra.intrinsic_specification_from_repertoires(
-            direction, purview, rep, fwd, ue, specification_measure=composite
-        ).ties
+
+# GID is pointwise. Concatenating small rows amortizes the cost of the
+# logarithms and masks without coupling their state searches. At most 4,096
+# entries per operand, independent of the number of candidate purviews.
+_GID_BATCH_ROWS = 16
+_GID_ROW_STATES = 256
+type _GIDRow = tuple[tuple[int, ...], np.ndarray, np.ndarray, np.ndarray]
+_DEFER_CAUSE_TIES = 8
+type _PurviewSpecification = tuple[
+    np.ndarray,
+    np.ndarray | None,
+    tuple[StateSpecification, ...] | _DeferredCauseStates | None,
+]
+
+
+def _gid_states(
+    direction: Direction,
+    purview: tuple[int, ...],
+    rep: np.ndarray,
+    fwd: np.ndarray,
+    ue: np.ndarray,
+    values: np.ndarray,
+    search: extensions.Search | None = None,
+) -> tuple[StateSpecification, ...] | _DeferredCauseStates:
+    """Defer large cause families only when all intact products are normal."""
+    maxima = ra._state_maxima(values)
+    if search is not None:
+        search.record(purview, rep, fwd, ue, values, maxima)
+    indices = maxima.indices
+    if direction == Direction.CAUSE and len(indices) >= _DEFER_CAUSE_TIES:
+        probabilities = fwd.ravel(order="F")[indices]
+        if probabilities.min() >= ra._SMALLEST_NORMAL:
+            return _DeferredCauseStates(
+                fwd, ue, maxima, rep.ravel(order="F")[indices], probabilities
+            )
+    return ra._specification_from_maxima(direction, purview, fwd, ue, maxima).ties
+
+
+def _gid_specifications(
+    direction: Direction,
+    rows: list[_GIDRow],
+    search: extensions.Search | None = None,
+) -> Iterator[_PurviewSpecification]:
+    """Split the pointwise scores before resolving each purview's state ties."""
+    if len(rows) == 1:
+        _, rep, fwd, ue = rows[0]
+        scores = generalized_intrinsic_difference(fwd, ue, rep).ravel()
     else:
-        spec_states = system.intrinsic_specification(
+        _, selectivity, forward, unconstrained = zip(*rows, strict=True)
+        scores = generalized_intrinsic_difference(
+            np.concatenate(forward, axis=None),
+            np.concatenate(unconstrained, axis=None),
+            np.concatenate(selectivity, axis=None),
+        )
+    offset = 0
+    for purview, rep, fwd, ue in rows:
+        stop = offset + rep.size
+        values = scores[offset:stop].reshape(rep.shape)
+        yield (
+            rep,
+            fwd,
+            _gid_states(direction, purview, rep, fwd, ue, values, search),
+        )
+        offset = stop
+
+
+def _purview_specifications(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purviews: Iterable[tuple[int, ...]],
+    *,
+    composite: CompositeMeasure | None,
+    specification_measure: Any,
+    effect_pair: _effect_purviews.EffectPair | None,
+    use_compact: bool,
+    cause_forward: _cause_purviews.ForwardCause | None,
+    search: extensions.Search | None = None,
+) -> Iterator[_PurviewSpecification]:
+    """Yield selectivity, forward and tied states in the original purview order."""
+    pending: list[_GIDRow] = []
+    for purview in purviews:
+        rep, fwd, ue = _purview_repertoires(
+            system,
             direction,
             mechanism,
             purview,
-            specification_measure=specification_measure,
-        ).ties
-    return rep, fwd, spec_states
+            composite=composite,
+            effect_pair=effect_pair,
+            use_compact=use_compact,
+            cause_forward=cause_forward,
+        )
+        if (
+            composite is generalized_intrinsic_difference
+            and ue is not None
+            and rep.size <= _GID_ROW_STATES
+            and rep.shape == fwd.shape == ue.shape
+            and (direction != Direction.CAUSE or ue.item(0) >= ra._SMALLEST_NORMAL)
+        ):
+            pending.append((purview, rep, fwd, ue))
+            if len(pending) == _GID_BATCH_ROWS:
+                yield from _gid_specifications(direction, pending, search)
+                pending.clear()
+            continue
+
+        if pending:
+            yield from _gid_specifications(direction, pending, search)
+            pending.clear()
+        if (
+            composite is not None
+            and composite is generalized_intrinsic_difference
+            and (direction == Direction.CAUSE or search is not None)
+            and ue is not None
+            and rep.shape == fwd.shape == ue.shape
+        ):
+            values = ra._composite_specification_values(
+                direction, rep, fwd, ue, composite
+            )
+            states = _gid_states(direction, purview, rep, fwd, ue, values, search)
+        elif composite is not None and ue is not None:
+            states = ra.intrinsic_specification_from_repertoires(
+                direction, purview, rep, fwd, ue, specification_measure=composite
+            ).ties
+        elif direction == Direction.CAUSE and np.all(rep == 0):
+            states = None
+        else:
+            states = system.intrinsic_specification(
+                direction,
+                mechanism,
+                purview,
+                specification_measure=specification_measure,
+            ).ties
+        yield rep, fwd, states
+    if pending:
+        yield from _gid_specifications(direction, pending, search)
 
 
 def _prepare_purviews(
@@ -1523,6 +2071,8 @@ def _prepare_purviews(
     specification_measure: Any,
     *,
     compute_bounds: bool,
+    search: extensions.Search | None = None,
+    indices: Sequence[int] | None = None,
 ) -> list[_PreparedPurview]:
     """Prepare purviews, reusing shared repertoires and deferring ``intact_factors``."""
     tables = _kernels.factor_tables(system)
@@ -1548,19 +2098,18 @@ def _prepare_purviews(
             and system_nodes.issuperset(purview)
             and (
                 _joint_partitions(n_mech, len(purview)) <= MAX_TABULATED_PARTITIONS
-                or _may_search(direction, n_mech, len(purview))
+                or _may_search(direction, n_mech, len(purview), binary=binary)
             )
             for purview in purviews
         ]
     else:
         applicable_flags = [False] * len(purviews)
-    has_applicable = any(applicable_flags)
+    applicable_purviews = [
+        p for p, ok in zip(purviews, applicable_flags, strict=True) if ok
+    ]
     use_compact = len(all_sizes) > ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
     effect_pair = cause_forward = None
-    if composite is not None and not use_compact and sum(applicable_flags) > 1:
-        applicable_purviews = [
-            p for p, ok in zip(purviews, applicable_flags, strict=True) if ok
-        ]
+    if composite is not None and not use_compact and len(applicable_purviews) > 1:
         if direction == Direction.EFFECT:
             effect_pair = _effect_purviews.by_purview(
                 system, mechanism, applicable_purviews
@@ -1572,44 +2121,73 @@ def _prepare_purviews(
 
     cause_p_total = (
         math.prod(tables.unconstrained_cause(m) for m in mechanism)
-        if compute_bounds and direction == Direction.CAUSE and has_applicable
+        if compute_bounds and direction == Direction.CAUSE and applicable_purviews
         else 0.0
     )
     effect_unconstrained = (
-        {
-            u: tables.unconstrained_effect(u)
-            for p, ok in zip(purviews, applicable_flags, strict=True)
-            if ok
-            for u in p
-        }
-        if compute_bounds and direction == Direction.EFFECT and has_applicable
+        {u: tables.unconstrained_effect(u) for p in applicable_purviews for u in p}
+        if compute_bounds and direction == Direction.EFFECT
         else {}
     )
 
+    specifications = _purview_specifications(
+        system,
+        direction,
+        mechanism,
+        applicable_purviews,
+        composite=composite,
+        specification_measure=specification_measure,
+        effect_pair=effect_pair,
+        use_compact=use_compact,
+        cause_forward=cause_forward,
+        search=search,
+    )
     prepared: list[_PreparedPurview] = []
-    for orig_idx, (purview, is_applicable) in enumerate(
+    for i, (purview, is_applicable) in enumerate(
         zip(purviews, applicable_flags, strict=True)
     ):
+        orig_idx = i if indices is None else indices[i]
         if not is_applicable:
             prepared.append(_PreparedPurview(orig_idx, purview, math.inf, 0.0))
             continue
 
-        rep, fwd, spec_states = _purview_repertoires_and_states(
-            system,
-            direction,
-            mechanism,
-            purview,
-            composite=composite,
-            specification_measure=specification_measure,
-            effect_pair=effect_pair,
-            use_compact=use_compact,
-            cause_forward=cause_forward,
-        )
+        rep, fwd, spec_states = next(specifications)
         if spec_states is None:
             prepared.append(
                 _PreparedPurview(
                     orig_idx, purview, math.inf, 0.0, rep, () if use_compact else None
                 )
+            )
+            continue
+
+        if compute_bounds:
+            k_max = (
+                float(len(mechanism) * len(purview))
+                if binary
+                else extensions.cut_capacity(direction, mechanism, purview, all_sizes)
+            )
+        else:
+            k_max = 0.0
+
+        ub = 0.0 if compute_bounds else math.inf
+        max_k = 0.0
+        if isinstance(spec_states, _DeferredCauseStates):
+            if compute_bounds:
+                # The complete cause cut has the same probability at every
+                # state. Only exactly equal input pairs share a bound.
+                pairs = zip(
+                    spec_states.selectivities.tolist(),
+                    spec_states.probabilities.tolist(),
+                    strict=True,
+                )
+                for selectivity, probability in dict.fromkeys(pairs):
+                    phi_tot, state_k = _total_cut_phi_upper_bound(
+                        selectivity, probability, cause_p_total, k_max
+                    )
+                    ub = max(ub, phi_tot)
+                    max_k = max(max_k, state_k)
+            prepared.append(
+                _PreparedPurview(orig_idx, purview, ub, max_k, rep, spec_states)
             )
             continue
 
@@ -1621,22 +2199,7 @@ def _prepare_purviews(
 
         rep_sq = np.asarray(rep).squeeze()
         fwd_sq = None if fwd is None else np.asarray(fwd).squeeze()
-        if compute_bounds:
-            sources = mechanism if direction == Direction.EFFECT else purview
-            n_targets = len(purview) if direction == Direction.EFFECT else len(mechanism)
-            k_max = (
-                float(len(sources) * n_targets)
-                if binary
-                else float(
-                    n_targets * math.fsum(math.log2(all_sizes[u]) for u in sources)
-                )
-            )
-        else:
-            k_max = 0.0
-
         states: list[_PreparedState] = []
-        ub = 0.0 if compute_bounds else math.inf
-        max_k = 0.0
         for spec_state in spec_states:
             state = tuple(spec_state.state)
             selectivity = float(rep_sq[state])
@@ -1683,12 +2246,16 @@ def _score_prepared_purview(
     mice_class: Any,
     *,
     phi_cutoff: float | None = None,
+    core_positions: tuple[int, ...] | None = None,
 ) -> Any:
     """Evaluate one surviving prepared purview via factor tables or general fallback."""
     from pyphi.formalism.queries import find_mip as general_find_mip
 
     purview = item.purview
-    if item.states == ():
+    states = item.states
+    if isinstance(states, _DeferredCauseStates):
+        states = states.materialize(purview, system.unit_labels)
+    if states == ():
         from pyphi import utils as _utils
         from pyphi.models import NullResultReason
         from pyphi.models import _null_ria
@@ -1703,7 +2270,7 @@ def _score_prepared_purview(
                 mechanism_state=_utils.state_of(mechanism, system.state),
             )
         )
-    if item.states is None:
+    if states is None:
         return mice_class(general_find_mip(system, direction, mechanism, purview))
     tables = _kernels.factor_tables(system)
     all_sizes = tables.alphabet_sizes
@@ -1713,8 +2280,19 @@ def _score_prepared_purview(
         if all(size == 2 for size in all_sizes)
         else tuple(all_sizes[i] for i in sources)
     )
+    # In CAUSE, unlinked purview units do not enter any exact rational factor,
+    # so tied states that agree on the linked core share one MIP search.
+    seen_core: (
+        dict[tuple[tuple[int, ...], float, float], tuple[np.ndarray, Any]] | None
+    ) = (
+        {}
+        if direction == Direction.CAUSE
+        and core_positions is not None
+        and len(states) > 1
+        else None
+    )
     pending_states: list[_PendingState] = []
-    for ps in item.states:
+    for ps in states:
         state = tuple(ps.specified_state.state)
         vals = MechanismFactors(
             factors=tables.intact_factors(direction, mechanism, purview, state),
@@ -1722,6 +2300,20 @@ def _score_prepared_purview(
             probability=ps.probability,
             source_sizes=source_sizes,
         )
+        core_key: tuple[tuple[int, ...], float, float] | None = None
+        if seen_core is not None and core_positions is not None:
+            core_key = (
+                tuple(state[p] for p in core_positions),
+                ps.selectivity,
+                ps.probability,
+            )
+            cached = seen_core.get(core_key)
+            if cached is not None and np.array_equal(vals.factors, cached[0]):
+                if cached[1] is not _PRUNED_PURVIEW:
+                    pending_states.append(
+                        _PendingState(ps.specified_state, cached[1], purview)
+                    )
+                continue
         try:
             pending = _select_pending(
                 system,
@@ -1732,13 +2324,42 @@ def _score_prepared_purview(
                 item.repertoire,
                 values=vals,
                 phi_cutoff=phi_cutoff,
-                compare_states=len(item.states) > 1,
+                compare_states=len(states) > 1,
             )
         except _separable_mip.BelowCutoff:
+            if seen_core is not None and core_key is not None:
+                seen_core[core_key] = (vals.factors, _PRUNED_PURVIEW)
             continue
         if pending is None:
             return mice_class(general_find_mip(system, direction, mechanism, purview))
+        if seen_core is not None and core_key is not None:
+            seen_core[core_key] = (vals.factors, pending)
         pending_states.append(_PendingState(ps.specified_state, pending, purview))
+        # Keep the same cutoff and selection as the first prepared state.
+        # Every tied state still enters the state and purview comparisons.
+        if (
+            len(states) > 1
+            and ps is states[0]
+            # Even a positive loss within tolerance needs its own search.
+            and pending.signed_phi_0 == 0.0
+            and all(
+                other.selectivity == ps.selectivity
+                and other.probability == ps.probability
+                for other in states[1:]
+            )
+            and _same_cause_factors(
+                system,
+                direction,
+                mechanism,
+                purview,
+                tuple(other.specified_state for other in states),
+            )
+        ):
+            pending_states.extend(
+                _PendingState(other.specified_state, pending, purview)
+                for other in states[1:]
+            )
+            break
     if not pending_states:
         return _PRUNED_PURVIEW
     best_state = next(iter(resolve_ties.states(pending_states)))
@@ -1750,6 +2371,136 @@ def _score_prepared_purview(
     )
 
 
+def _score_purviews(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purviews: Sequence[tuple[int, ...]],
+    mechanism_measure: Any,
+    specification_measure: Any,
+    mice_class: Any,
+    *,
+    purview_leader: str,
+    state_leader: str,
+    tolerance: float,
+    guard: float,
+    show_progress: bool,
+) -> list[Any]:
+    """Score potential winners and runners-up, returning them in the original order."""
+    mip_leader = _strategy()[0]
+    ranks_phi = purview_leader == "PHI" and mip_leader in ("NORMALIZED_PHI", "PHI")
+    can_prune_by_total = ranks_phi and len(purviews) > 2
+    sizes = system.substrate.factored_tpm.alphabet_sizes
+    search = None
+    if (
+        ranks_phi
+        # Even with only two purviews, cause states can share a search.
+        and len(purviews) >= (2 if direction == Direction.CAUSE else 3)
+        and config.formalism.iit.mip_search == "EXACT"
+        and specification_measure is generalized_intrinsic_difference
+        and _configuration_is_reproduced(mechanism_measure)
+        and _is_ascending_within(mechanism, system)
+    ):
+        families = _dependence.purview_extensions(system, direction, mechanism, purviews)
+        if families:
+            search = extensions.Search(
+                direction,
+                mechanism,
+                sizes,
+                purviews,
+                families,
+                state_leader=state_leader,
+                tolerance=tolerance,
+                guard=guard,
+            )
+
+    def prepare(indices: Sequence[int] | None = None) -> list[_PreparedPurview]:
+        return _prepare_purviews(
+            system,
+            direction,
+            mechanism,
+            purviews if indices is None else [purviews[i] for i in indices],
+            mechanism_measure,
+            specification_measure,
+            compute_bounds=can_prune_by_total,
+            search=search,
+            indices=indices,
+        )
+
+    iterable: Iterable[_PreparedPurview] = (
+        prepare()
+        if search is None
+        else (item for batch in search.batches() for item in prepare(batch))
+    )
+    if show_progress:
+        # Pruned extensions are never yielded, so their count is unknown.
+        total = len(purviews) if search is None else None
+        iterable = tqdm(iterable, total=total, desc="Evaluating purviews")
+
+    # Pass 1: score candidate purviews without materializing partitions or
+    # running beyond()/evaluate_partition, pruning purviews whose exact
+    # total-cut or extension bound sits below the current second-best φ.
+    scored: list[tuple[int, Any]] = []
+    top1_phi = -math.inf
+    top2_phi = -math.inf
+    top2_floor = -math.inf
+    for item in iterable:
+        phi_cutoff: float | None = None
+        if can_prune_by_total and top2_phi > -math.inf:
+            if math.isfinite(item.upper_bound):
+                pad = max((10.0 + item.max_k) * tolerance, 1e-9) * max(
+                    1.0, abs(item.upper_bound)
+                )
+                if item.upper_bound + pad < top2_floor:
+                    if search is not None:
+                        search.bounds[item.orig_idx] = item.upper_bound + pad
+                    continue
+            if (
+                item.states is not None
+                and (len(item.states) == 1 or state_leader == "PHI")
+                and top2_floor > 0.0
+            ):
+                phi_cutoff = top2_floor
+        entry = _score_prepared_purview(
+            system,
+            direction,
+            mechanism,
+            item,
+            mice_class,
+            phi_cutoff=phi_cutoff,
+            core_positions=search.core_positions(item.orig_idx) if search else None,
+        )
+        if entry is _PRUNED_PURVIEW:
+            if search is not None and phi_cutoff is not None:
+                search.bounds[item.orig_idx] = phi_cutoff
+            continue
+        if search is not None and isinstance(entry, _PendingPurview):
+            # Include every state in the specification tie, even if a later
+            # tie rule preferred a slightly smaller φ. Any missing states
+            # were individually proved below the cutoff.
+            # numerics: exact — enclose all raw losses, including near ties.
+            maximum = max(s.phi for s in entry.states)
+            # numerics: exact — include the upper bound on unscored states.
+            search.bounds[item.orig_idx] = max(phi_cutoff or 0.0, maximum)
+        scored.append((item.orig_idx, entry))
+        phi_val = float(entry.phi)
+        # numerics: exact — running top-2 bound for conservative cutoff.
+        if phi_val > top1_phi:
+            top2_phi = top1_phi
+            top1_phi = phi_val
+        # numerics: exact — running top-2 bound for conservative cutoff.
+        elif phi_val > top2_phi:
+            top2_phi = phi_val
+        if top2_phi > -math.inf:
+            top2_floor = top2_phi - 10.0 * tolerance * max(1.0, abs(top2_phi)) - guard
+            if search is not None:
+                search.floor = top2_floor
+
+    # Restore original purview enumeration order before tie resolution.
+    scored.sort(key=lambda pair: pair[0])
+    return [entry for _, entry in scored]
+
+
 def find_mice_from_tables(
     system: Any,
     direction: Direction,
@@ -1759,15 +2510,17 @@ def find_mice_from_tables(
     mice_class: Any,
     no_purviews: Any,
     show_progress: bool = False,
+    skipped_zeros: bool = False,
 ) -> Any | None:
     """Search candidate purviews from factor tables, materializing only winners.
 
     Avoids running ``_separable_mip.beyond()`` and ``evaluate_partition`` on
     losing purviews whose φ is strictly below the winning purview, and skips
-    partition searches altogether on purviews whose exact total-cut upper bound
-    sits strictly below the current runner-up φ, while guaranteeing the exact
+    partition searches for purviews whose complete cut or linked core puts
+    them strictly below the current runner-up φ. This gives the
     same winner, ties, partition margin, and purview margin as evaluating every
-    purview in full.
+    purview in full. With ``skipped_zeros`` set, purviews that are certain to
+    have φ = 0 were left out of ``purviews`` and still count in the margin.
 
     Returns ``None`` outside the certified IIT 4.0 factor-table domain so
     :func:`pyphi.formalism.queries.find_mice` runs its general path.
@@ -1784,9 +2537,7 @@ def find_mice_from_tables(
     purview_strategy = _strategy_tuple(config.formalism.iit.purview_tie_resolution)
     state_strategy = _strategy_tuple(config.formalism.iit.state_tie_resolution)
     if not (
-        purview_strategy
-        and purview_strategy[0] in _DEFERRED_PURVIEW_LEADERS
-        and set(purview_strategy) <= _SUPPORTED_STRATEGIES
+        _supported_purview_strategy(purview_strategy)
         and set(state_strategy) <= _SUPPORTED_STRATEGIES
     ):
         return None
@@ -1806,75 +2557,20 @@ def find_mice_from_tables(
     if any(size > 2 for size in sizes):
         targets = mechanism if direction == Direction.CAUSE else system.unit_indices
         guard = 2 * _score_roundoff(len(targets), sizes)
-    mip_leader = _strategy()[0]
-    can_prune_by_total = (
-        purview_strategy[0] == "PHI"
-        and mip_leader in ("NORMALIZED_PHI", "PHI")
-        and len(purviews) > 2
-    )
-    prepared = _prepare_purviews(
+    entries = _score_purviews(
         system,
         direction,
         mechanism,
         purviews,
         mechanism_measure,
         specification_measure,
-        compute_bounds=can_prune_by_total,
+        mice_class,
+        purview_leader=purview_strategy[0],
+        state_leader=state_strategy[0] if state_strategy else "NONE",
+        tolerance=tolerance,
+        guard=guard,
+        show_progress=show_progress,
     )
-    iterable: Any = (
-        tqdm(prepared, total=len(prepared), desc="Evaluating purviews")
-        if show_progress
-        else prepared
-    )
-
-    # Pass 1: score candidate purviews without materializing partitions or
-    # running beyond()/evaluate_partition, pruning purviews whose exact
-    # total-cut upper bound sits strictly below the current second-best φ.
-    scored: list[tuple[int, Any]] = []
-    top1_phi = -math.inf
-    top2_phi = -math.inf
-    pruned_any = False
-    for item in iterable:
-        phi_cutoff: float | None = None
-        if can_prune_by_total and top2_phi > -math.inf:
-            top2_floor = top2_phi - 10.0 * tolerance * max(1.0, abs(top2_phi)) - guard
-            if math.isfinite(item.upper_bound):
-                pad = max((10.0 + item.max_k) * tolerance, 1e-9) * max(
-                    1.0, abs(item.upper_bound)
-                )
-                if item.upper_bound + pad < top2_floor:
-                    pruned_any = True
-                    continue
-            if (
-                item.states is not None
-                and (len(item.states) == 1 or state_strategy[0] == "PHI")
-                and top2_floor > 0.0
-            ):
-                phi_cutoff = top2_floor
-        entry = _score_prepared_purview(
-            system,
-            direction,
-            mechanism,
-            item,
-            mice_class,
-            phi_cutoff=phi_cutoff,
-        )
-        if entry is _PRUNED_PURVIEW:
-            pruned_any = True
-            continue
-        scored.append((item.orig_idx, entry))
-        phi_val = float(entry.phi)
-        # numerics: exact — running top-2 bound for conservative cutoff.
-        if phi_val > top1_phi:
-            top2_phi = top1_phi
-            top1_phi = phi_val
-        # numerics: exact — running top-2 bound for conservative cutoff.
-        elif phi_val > top2_phi:
-            top2_phi = phi_val
-
-    # Restore original purview enumeration order before tie resolution.
-    scored.sort(key=lambda pair: pair[0])
-    entries = [entry for _, entry in scored]
 
     # Pass 2: materialize every plausible winner before resolving ties.
     leader = purview_strategy[0]
@@ -1909,15 +2605,12 @@ def find_mice_from_tables(
     winner = ties[0]
 
     # Verify every unmaterialized rival that can set the exact margin.
-    if config.formalism.iit.mip_search != "UPPER_BOUND" and (
-        len(entries) > 1 or pruned_any
-    ):
+    if _reports_purview_margin() and (len(purviews) > 1 or skipped_zeros):
         other_materialized = [m for m in materialized.values() if m is not winner]
-        best_rival_phi = (
-            # numerics: exact — post-selection purview margin diagnostic.
-            max(float(m.phi) for m in other_materialized)
-            if other_materialized
-            else -math.inf
+        # numerics: exact — post-selection purview margin diagnostic.
+        best_rival_phi = max(
+            (float(m.phi) for m in other_materialized),
+            default=0.0 if skipped_zeros else -math.inf,
         )
         unmaterialized = [
             entry
@@ -1938,6 +2631,7 @@ def find_mice_from_tables(
                     verified = _verified_rival_phi(
                         system, direction, mechanism, rival, mechanism_measure
                     )
+                    # numerics: exact — post-selection purview margin diagnostic.
                     best_rival_phi = max(best_rival_phi, verified)
                     # numerics: exact — a nonpositive gap fixes the margin at zero.
                     if best_rival_phi >= winner.phi:

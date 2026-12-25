@@ -1,0 +1,740 @@
+"""The purview filter skips only pairs with φ = 0 and changes no positive result.
+
+``pyphi.formalism.iit4._dependence`` leaves out purviews over which the
+transition probabilities make φ zero in every specified state. The tests compare
+its decisions with averages computed in rational arithmetic, and complete
+searches with the same searches when the filter is off.
+"""
+
+from __future__ import annotations
+
+import itertools
+import tracemalloc
+from collections import Counter
+from collections import defaultdict
+from dataclasses import replace
+from fractions import Fraction
+
+import numpy as np
+import pytest
+
+from pyphi import Direction
+from pyphi import FactoredTPM
+from pyphi import Substrate
+from pyphi import System
+from pyphi import config
+from pyphi import serialize
+from pyphi.conf import presets
+from pyphi.core import repertoire_algebra as ra
+from pyphi.formalism import queries
+from pyphi.formalism.iit4 import _dependence
+from pyphi.formalism.iit4 import _kernels
+from pyphi.formalism.iit4 import _mechanism_mip
+from pyphi.formalism.iit4 import _partition_scores
+from pyphi.macro import MacroSystem
+from pyphi.macro.units import MacroUnit
+from pyphi.macro.units import coarse_grain
+from pyphi.macro.units import micro_unit
+from pyphi.models.explanation import NullResultReason
+from pyphi.utils import powerset
+from test.conftest import IIT_3_CONFIG
+from test.conftest import IIT_4_CONFIG
+from test.example_substrates import noisy_copy_ring
+
+CAUSE, EFFECT = Direction.CAUSE, Direction.EFFECT
+QUIET = {"progress_bars": False, "parallel": False}
+
+
+# ---- systems ----
+
+
+def xor_ring(n, dense):
+    """Each unit is the noisy parity of itself and its two neighbors (#161)."""
+    bits = (np.arange(2**n)[:, None] >> np.arange(n)) & 1
+    parity = bits ^ np.roll(bits, 1, axis=1) ^ np.roll(bits, -1, axis=1)
+    cm = np.zeros((n, n), dtype=int)
+    for i in range(n):
+        cm[[(i - 1) % n, i, (i + 1) % n], i] = 1
+    return Substrate(np.where(parity, 0.9, 0.1), cm=None if dense else cm)
+
+
+def rule_substrate(seed, sizes, dense):
+    """Noisy sums, thresholds and maxima of one to three inputs.
+
+    Sums modulo the alphabet lose every dependence once an input is averaged.
+    """
+    rng = np.random.default_rng(seed)
+    n = len(sizes)
+    grid = np.indices(sizes)
+    cm = np.zeros((n, n), dtype=int)
+    factors = []
+    for unit, size in enumerate(sizes):
+        inputs = rng.choice(n, int(rng.integers(1, 4)), replace=False)
+        cm[inputs, unit] = 1
+        total = grid[inputs].sum(axis=0)
+        level = [
+            total % size,
+            np.minimum(total, size - 1),
+            grid[inputs].max(axis=0) % size,
+        ][int(rng.integers(3))]
+        noise = (0.125, 0.1)[int(rng.integers(2))]
+        factor = np.where(
+            np.arange(size) == level[..., None], 1 - noise * (size - 1), noise
+        )
+        factors.append(factor)
+    return Substrate(FactoredTPM(factors=factors), cm=np.ones_like(cm) if dense else cm)
+
+
+def with_background(likelihood, observed=0.5):
+    """Unit 0 reads unit 1 and a background unit. Unit 1 copies unit 0."""
+    rows = [
+        [likelihood(b, k), 0.9 if a else 0.1, observed]
+        for k, b, a in itertools.product((0, 1), repeat=3)
+    ]
+    return Substrate(np.array(rows))
+
+
+def mechanisms(system):
+    return list(powerset(system.unit_indices, nonempty=True))
+
+
+def masks(system, purviews):
+    slot = {u: i for i, u in enumerate(system.unit_indices)}
+    return np.array([sum(1 << slot[u] for u in z) for z in purviews], dtype=np.int64)
+
+
+# ---- the rule, against rational arithmetic ----
+
+
+def exact_links(system, direction, mechanism, purview):
+    """Which sources change each target's mean, from the substrate's own rows."""
+    tpm = system.substrate.factored_tpm
+    sources, targets = (
+        (mechanism, purview) if direction == EFFECT else (purview, mechanism)
+    )
+    sizes = tpm.alphabet_sizes
+    links = {}
+    for target in targets:
+        factor = np.broadcast_to(tpm.factor(target), (*sizes, sizes[target]))
+        letters = range(sizes[target]) if direction == EFFECT else [system.state[target]]
+        found = set()
+        for letter in letters:
+            means = defaultdict(Fraction)
+            for row in np.ndindex(sizes):
+                kept = tuple(row[u] for u in sources)
+                means[kept] += Fraction(float(factor[(*row, letter)]))
+            for axis, source in enumerate(sources):
+                groups = {}
+                for kept, total in means.items():
+                    rest = kept[:axis] + kept[axis + 1 :]
+                    groups.setdefault(rest, set()).add(total)
+                if any(len(totals) > 1 for totals in groups.values()):
+                    found.add(source)
+        links[target] = found
+    return links
+
+
+def exactly_reducible(direction, mechanism, links):
+    """An unlinked mechanism unit, or links in two or more separate groups."""
+    if direction == EFFECT:
+        linked = set().union(*links.values())
+        if linked != set(mechanism):
+            return True
+    elif not all(links.values()):
+        return True
+    groups = []
+    for target, sources in links.items():
+        if not sources:
+            continue
+        group = {("target", target)} | {("source", s) for s in sources}
+        joined = [g for g in groups if g & group]
+        groups = [g for g in groups if not g & group]
+        groups.append(group.union(*joined))
+    return len(groups) > 1
+
+
+@pytest.mark.parametrize("dense", [False, True])
+@pytest.mark.parametrize(
+    ("seed", "sizes"),
+    [(0, (2,) * 4), (1, (2,) * 4), (2, (3, 2, 3)), (3, (3, 3, 2)), (4, (2, 3, 2, 2))],
+)
+def test_rule_matches_exact_averages(seed, sizes, dense):
+    with IIT_4_CONFIG:
+        system = System(rule_substrate(seed, sizes, dense), (0,) * len(sizes))
+        assert _dependence.applies(system)
+        purviews = mechanisms(system)
+        decided = set()
+        for direction, mechanism in itertools.product(Direction.both(), purviews):
+            actual = _dependence.certain_zeros(
+                system, direction, mechanism, masks(system, purviews)
+            )
+            expected = [
+                exactly_reducible(
+                    direction,
+                    mechanism,
+                    exact_links(system, direction, mechanism, purview),
+                )
+                for purview in purviews
+            ]
+            assert actual.tolist() == expected
+            decided.update(expected)
+        assert decided == {False, True}
+
+
+def test_a_dependence_in_any_letter_counts():
+    """Unit 1 is in state 0 half of the time whatever unit 0 does."""
+    copy = np.array([[0.5, 0.4, 0.1], [0.5, 0.1, 0.4]])
+    back = np.array([[0.9, 0.1], [0.1, 0.9], [0.1, 0.9]])
+    substrate = Substrate.from_factors([back, copy], parents=[(1,), (0,)])
+    with IIT_4_CONFIG, config.override(**QUIET):
+        system = System(substrate, (0, 0))
+        zero = _dependence.certain_zeros(system, EFFECT, (0,), masks(system, [(1,)]))
+        assert zero.tolist() == [False]
+        assert system.mie((0,)).phi > 0
+
+
+@pytest.mark.parametrize(
+    ("seed", "sizes", "subset"),
+    [
+        (5, (2,) * 4, None),
+        (6, (3, 2, 3), None),
+        (7, (2,) * 5, (0, 2, 3)),
+        (8, (2, 3, 2, 3), (0, 1, 3)),
+    ],
+)
+def test_skipped_pairs_have_no_phi_in_any_state(seed, sizes, subset):
+    """The general partition search gives φ = 0 for every specified state."""
+    with IIT_4_CONFIG, config.override(**QUIET):
+        system = System(
+            rule_substrate(seed, sizes, True), (0,) * len(sizes), subset=subset
+        )
+        skipped = 0
+        for direction, mechanism in itertools.product(
+            Direction.both(), mechanisms(system)
+        ):
+            every = ra.potential_purviews(system, direction, mechanism)
+            kept, left_out = _dependence.candidate_purviews(system, direction, mechanism)
+            assert [z for z in every if z in kept] == list(kept)
+            assert left_out == (len(kept) < len(every))
+            for purview in set(every) - set(kept):
+                skipped += 1
+                with _kernels.disabled():
+                    ria = system.find_mip(direction, mechanism, purview)
+                    assert ria.phi == 0.0
+                    for state in itertools.product(*(range(sizes[u]) for u in purview)):
+                        given = replace(ria.specified_state, state=state)
+                        ria = system.find_mip(direction, mechanism, purview, state=given)
+                        assert ria.phi == 0.0
+                        assert ria.specified_state.state == state
+        assert skipped > 20
+
+
+def test_an_unlinked_purview_unit_is_not_a_reason_to_skip():
+    """No disintegrating partition severs just that unit (Eq. 38)."""
+    # Unit 2 is a noisy AND of units 0 and 1. Unit 3 reads only itself.
+    rows = [
+        [0.8 if c else 0.2] * 2 + [0.9 if a and b else 0.1, 0.8 if d else 0.2]
+        for d, c, b, a in itertools.product((0, 1), repeat=4)
+    ]
+    with IIT_4_CONFIG, config.override(**QUIET):
+        system = System(Substrate(np.array(rows)), (1, 1, 0, 0))
+        zero = _dependence.certain_zeros(
+            system, EFFECT, (0, 1), masks(system, [(2,), (3,), (2, 3)])
+        )
+        assert zero.tolist() == [False, True, False]
+        assert system.find_mip(EFFECT, (0, 1), (2, 3)).phi == pytest.approx(
+            0.38159860794972755, abs=1e-15
+        )
+
+
+# ---- dependences that rounding hides ----
+
+
+@pytest.fixture
+def causal_marginalization():
+    with (
+        IIT_4_CONFIG,
+        config.override(**QUIET, background_conditioning="CAUSAL_MARGINALIZATION"),
+    ):
+        yield
+
+
+@pytest.mark.usefixtures("causal_marginalization")
+def test_background_counts_keep_a_dependence_the_table_rounds_away():
+    substrate = with_background(lambda b, k: 0.75 if k else 0.25 + b * 2.0**-54)
+
+    def system():
+        return System(substrate, (1, 0, 0), subset=(0, 1))
+
+    rounded = system()
+    tables = _kernels.factor_tables(rounded)
+    assert len(np.unique(tables.cause_likelihood(0))) == 1
+    kept, _ = _dependence.candidate_purviews(rounded, CAUSE, (0,))
+    assert kept == ((1,), (0, 1))
+    mice = system().mic((0,))
+    assert mice.purview == (1,)
+    assert 0 < mice.phi < 1e-17
+    # Without the counts the filter would report φ = 0.
+    blind = system()
+    _kernels.factor_tables(blind).cause_counts[0] = None
+    assert _dependence.candidate_purviews(blind, CAUSE, (0,)) == ((), True)
+
+
+@pytest.mark.usefixtures("causal_marginalization")
+def test_unrounded_tails_keep_a_dependence_that_underflows():
+    least = 2.0**-1074
+    substrate = with_background(lambda b, k: least * (1 if (b, k) == (0, 0) else 2))
+
+    def system():
+        return System(substrate, (1, 0, 0), subset=(0, 1))
+
+    def zeros(*, counts, tails):
+        fresh = system()
+        tables = _kernels.factor_tables(fresh)
+        assert len(np.unique(tables.cause_likelihood(0))) == 1
+        assert 0 in tables.cause_tails
+        if not counts:
+            tables.cause_counts[0] = None
+        if not tails:
+            tables.cause_tails.clear()
+        found = _dependence.certain_zeros(
+            fresh, CAUSE, (0,), masks(fresh, [(0,), (1,), (0, 1)])
+        )
+        return found.tolist()
+
+    assert zeros(counts=True, tails=False) == [True, False, False]
+    assert zeros(counts=False, tails=True) == [True, False, False]
+    assert zeros(counts=False, tails=False) == [True, True, True]
+    # The search still refuses to report a score it cannot represent.
+    with pytest.raises(FloatingPointError, match="smallest normal"):
+        system().mic((0,))
+
+
+def test_oversize_table_does_not_allocate_integer_likelihoods(monkeypatch):
+    def unexpected(*args):
+        raise AssertionError("converted a table larger than the working limit")
+
+    with IIT_4_CONFIG:
+        system = System(xor_ring(4, dense=True), (0,) * 4)
+        monkeypatch.setattr(_dependence, "MAX_CELLS", 8)
+        monkeypatch.setattr(_dependence, "_likelihoods", unexpected)
+        for direction in Direction.both():
+            assert not _dependence.certain_zeros(
+                system, direction, (0,), masks(system, [(0,), (1,)])
+            ).any()
+
+
+def test_a_table_too_large_to_transform_depends_on_every_active_input(monkeypatch):
+    with IIT_4_CONFIG:
+        substrate = xor_ring(4, dense=True)
+        exact = System(substrate, (0,) * 4)
+        every = masks(exact, mechanisms(exact))
+        monkeypatch.setattr(_dependence, "MAX_CELLS", 4)
+        capped = System(substrate, (0,) * 4)
+        fewer = 0
+        for direction, mechanism in itertools.product(
+            Direction.both(), mechanisms(exact)
+        ):
+            certain = _dependence.certain_zeros(capped, direction, mechanism, every)
+            with monkeypatch.context() as patch:
+                patch.setattr(_dependence, "MAX_CELLS", 1 << 16)
+                known = _dependence.certain_zeros(exact, direction, mechanism, every)
+            assert not np.any(certain & ~known)
+            fewer += int(known.sum() - certain.sum())
+        assert fewer > 0
+
+
+# ---- complete searches with and without the filter ----
+
+VALUES = (
+    "phi",
+    "normalized_phi",
+    "signed_phi",
+    "signed_normalized_phi",
+    "purview",
+    "purview_margin",
+    "partition_margin",
+    "state_margin",
+    "reasons",
+)
+
+
+def report(mice):
+    """Everything a MICE reports, with the exact bits of its floats."""
+    if not mice.purview:
+        return {"serialized": serialize.dumps(mice)}
+    return {
+        **{name: getattr(mice, name) for name in VALUES},
+        "partition": str(mice.partition),
+        "purview_ties": [t.purview for t in mice.purview_ties or ()],
+        "state_ties": [t.specified_state.state for t in mice.state_ties or ()],
+        "partition_ties": [str(t.partition) for t in mice.partition_ties or ()],
+        "repertoire": np.asarray(mice.repertoire).tobytes(),
+        "partitioned_repertoire": np.asarray(mice.partitioned_repertoire).tobytes(),
+        "serialized": serialize.dumps(mice),
+    }
+
+
+def assert_filter_changes_no_positive_result(build, monkeypatch, choose=None, **kwargs):
+    """Compare every mechanism's searches with those of an unfiltered system."""
+    filtered, plain = build(), build()
+    assert _dependence.applies(filtered)
+    chosen = [m for m in mechanisms(filtered) if choose is None or choose(m)]
+    seen = Counter()
+    for direction, mechanism in itertools.product(Direction.both(), chosen):
+        found = queries.find_mice(filtered, direction, mechanism, **kwargs)
+        kept, left_out = _dependence.candidate_purviews(filtered, direction, mechanism)
+        with monkeypatch.context() as patch:
+            patch.setattr(_dependence, "applies", lambda _: False)
+            patch.setattr(_dependence, "purview_extensions", lambda *_: {})
+            expected = queries.find_mice(plain, direction, mechanism, **kwargs)
+        assert bool(found) == bool(expected)
+        seen["zero" if not expected else "positive"] += 1
+        seen["skipped"] += left_out
+        if expected:
+            assert report(found) == report(expected)
+            seen["margins"] += expected.purview_margin is not None
+        elif not kept:
+            assert found.phi == 0.0
+            assert found.purview == ()
+    assert seen["positive"] > 0
+    assert seen["skipped"] > 0
+    return seen
+
+
+SYSTEMS = {
+    "binary": lambda dense: System(rule_substrate(44, (2,) * 4, dense), (0,) * 4),
+    "three-state": lambda dense: System(rule_substrate(55, (3, 2, 3), dense), (0, 0, 0)),
+    "binary-background": lambda dense: System(
+        rule_substrate(44, (2,) * 5, dense), (0,) * 5, subset=(0, 1, 3, 4)
+    ),
+    "three-state-background": lambda dense: System(
+        rule_substrate(39, (2, 3, 3, 2), dense), (0,) * 4, subset=(0, 1, 2)
+    ),
+    "ring": lambda dense: System(xor_ring(5, dense), (0,) * 5),
+}
+# The ring looks the same from every unit.
+RING_MECHANISMS = [(0,), (0, 1), (0, 2), (0, 1, 2), (0, 1, 2, 3), (0, 1, 2, 3, 4)]
+
+
+@pytest.mark.parametrize("dense", [False, True], ids=["sparse", "dense"])
+@pytest.mark.parametrize("mode", ["EXACT", "UPPER_BOUND"])
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+@pytest.mark.parametrize("name", list(SYSTEMS))
+def test_positive_results_are_unchanged(name, preset, mode, dense, monkeypatch):
+    with config.override(**getattr(presets, preset), **QUIET, mip_search=mode):
+        seen = assert_filter_changes_no_positive_result(
+            lambda: SYSTEMS[name](dense),
+            monkeypatch,
+            choose=RING_MECHANISMS.__contains__ if name == "ring" else None,
+        )
+    # The bounded search never reports a purview margin.
+    assert (seen["margins"] == 0) == (mode == "UPPER_BOUND")
+
+
+@pytest.mark.parametrize("mode", ["EXACT", "UPPER_BOUND"])
+def test_positive_macro_results_are_unchanged(mode, monkeypatch):
+    units = (
+        micro_unit(0),
+        micro_unit(1),
+        micro_unit(2),
+        MacroUnit((3, 4), 1, coarse_grain(2, on_counts={2})),
+    )
+    with IIT_4_CONFIG, config.override(**QUIET, mip_search=mode):
+        assert_filter_changes_no_positive_result(
+            lambda: MacroSystem.from_micro(xor_ring(5, True), units, ((0,) * 5,)),
+            monkeypatch,
+        )
+
+
+@pytest.mark.parametrize("mode", ["EXACT", "UPPER_BOUND"])
+@pytest.mark.parametrize("backend", ["local", "thread"])
+def test_positive_results_are_unchanged_in_parallel(backend, mode, monkeypatch):
+    tables = _mechanism_mip.find_mice_from_tables
+    direct = []
+    monkeypatch.setattr(
+        _mechanism_mip,
+        "find_mice_from_tables",
+        lambda *args, **kwargs: direct.append(args) or tables(*args, **kwargs),
+    )
+    options = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
+    with (
+        IIT_4_CONFIG,
+        config.override(
+            progress_bars=False,
+            mip_search=mode,
+            parallel=True,
+            parallel_backend=backend,
+            parallel_workers=2,
+            parallel_purview_evaluation={
+                **config.infrastructure.parallel_purview_evaluation,
+                **options,
+            },
+        ),
+    ):
+        assert_filter_changes_no_positive_result(
+            lambda: System(xor_ring(4, True), (0,) * 4),
+            monkeypatch,
+            choose=lambda m: m in ((0,), (0, 1, 2), (0, 1, 2, 3)),
+        )
+    assert not direct, "purviews were evaluated without workers"
+
+
+# ---- margins and reasons ----
+
+
+def copy_ring(dense):
+    """Three units, each a noisy copy of the one before it."""
+    bits = (np.arange(8)[:, None] >> np.arange(3)) & 1
+    cm = np.roll(np.eye(3, dtype=int), 1, axis=1)
+    return Substrate(
+        np.where(np.roll(bits, 1, axis=1), 0.9, 0.1), cm=None if dense else cm
+    )
+
+
+def test_purviews_ruled_out_by_connectivity_are_not_rivals():
+    """Only the whole purview connects, so nothing was left out of the search."""
+    # Unit 3 is a noisy AND of units 0 and 1, and unit 4 of units 1 and 2.
+    cm = np.zeros((5, 5), dtype=int)
+    cm[[0, 1], 3] = cm[[1, 2], 4] = 1
+    rows = [
+        [0.5] * 3 + [0.9 if a and b else 0.1, 0.9 if b and c else 0.1]
+        for _, _, c, b, a in itertools.product((0, 1), repeat=5)
+    ]
+    substrate = Substrate(np.array(rows), cm=cm)
+    with IIT_4_CONFIG, config.override(**QUIET):
+        system = System(substrate, (1, 1, 1, 0, 0))
+        zero = _dependence.certain_zeros(
+            system, EFFECT, (0, 1, 2), masks(system, [(3,), (4,), (3, 4)])
+        )
+        assert zero.tolist() == [True, True, False]
+        found = _dependence.candidate_purviews(system, EFFECT, (0, 1, 2))
+        assert found == (((3, 4),), False)
+        mice = system.mie((0, 1, 2))
+        assert mice.phi > 0
+        assert mice.purview_margin is None
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_margin_when_one_purview_remains(parallel):
+    """A skipped purview is a rival with φ = 0. An unconnected one is none."""
+    options = {
+        **QUIET,
+        "parallel": parallel,
+        "parallel_workers": 2,
+        "parallel_backend": "thread",
+        "parallel_purview_evaluation": {
+            **config.infrastructure.parallel_purview_evaluation,
+            "parallel": parallel,
+            "sequential_threshold": 1,
+        },
+    }
+    with IIT_4_CONFIG, config.override(**options):
+        sparse = System(copy_ring(dense=False), (0, 0, 0))
+        dense = System(copy_ring(dense=True), (0, 0, 0))
+        only = sparse.mie((0,))
+        assert only.purview == (1,)
+        assert only.purview_margin is None
+        named = [(0,), (1,), (2,)]
+        among = dense.mie((0,), purviews=named)
+        assert among.purview == (1,)
+        assert among.phi == only.phi > 0
+        assert among.purview_margin == among.phi
+        assert dense.mie((0,), purviews=[(1,)]).purview_margin is None
+
+
+@pytest.mark.parametrize("threshold", [1, 2, 4])
+def test_upper_bound_search_reports_no_purview_margin(threshold, monkeypatch):
+    """Skipping zeros can move a search across the parallel threshold."""
+    with (
+        IIT_4_CONFIG,
+        config.override(
+            parallel=True,
+            parallel_workers=2,
+            parallel_backend="thread",
+            parallel_purview_evaluation={
+                **config.infrastructure.parallel_purview_evaluation,
+                "parallel": True,
+                "sequential_threshold": threshold,
+            },
+            progress_bars=False,
+            mip_search="UPPER_BOUND",
+        ),
+    ):
+        dense = System(copy_ring(dense=True), (0, 0, 0))
+        mice = dense.mie((0,), purviews=[(0,), (1,), (2,)])
+        assert mice.phi > 0
+        assert mice.purview_margin is None
+        monkeypatch.setattr(_dependence, "applies", lambda _: False)
+        plain = System(copy_ring(dense=True), (0, 0, 0))
+        assert report(mice) == report(plain.mie((0,), purviews=[(0,), (1,), (2,)]))
+
+
+def test_signed_normalization_can_tie_zero_with_positive_phi():
+    table = np.full((8, 3), 0.5)
+    table[1::2, 1] += 1e-8
+    with (
+        IIT_4_CONFIG,
+        config.override(
+            **QUIET, precision=6, purview_tie_resolution="SIGNED_NORMALIZED_PHI"
+        ),
+    ):
+        system = System(Substrate(table), (1, 1, 1))
+        assert not _dependence.applies(system)
+        found = system.mie((0,), purviews=[(0,), (1,)])
+        assert [m.purview for m in found.purview_ties] == [(0,), (1,)]
+        assert found.phi == 0.0 < found.purview_ties[1].phi < 1e-6
+
+
+def test_reasons_for_an_empty_purview():
+    with IIT_4_CONFIG, config.override(**QUIET):
+        sparse = System(copy_ring(dense=False), (0, 0, 0))
+        dense = System(copy_ring(dense=True), (0, 0, 0))
+
+        def reason(system, mechanism, **kwargs):
+            mice = system.mie(mechanism, **kwargs)
+            assert (mice.phi, mice.purview, mice.purview_margin) == (0.0, (), None)
+            return mice.reasons
+
+        assert reason(dense, (0, 1)) == (NullResultReason.TPM_REDUCIBLE,)
+        assert reason(sparse, (0, 1)) == (NullResultReason.CONNECTIVITY_REDUCIBLE,)
+        assert reason(dense, (0,), purviews=[(2,)]) == (NullResultReason.TPM_REDUCIBLE,)
+        assert reason(sparse, (0,), purviews=[(2,)]) == (
+            NullResultReason.CONNECTIVITY_REDUCIBLE,
+        )
+        assert reason(dense, (0,), purviews=[]) == (NullResultReason.NO_PURVIEWS,)
+        assert reason(dense, ()) == (NullResultReason.NO_PURVIEWS,)
+
+
+@pytest.mark.parametrize("shortcircuit", [True, False])
+def test_distinction_without_an_effect_purview(shortcircuit):
+    """By default the cause is not searched. Turning that off reports it."""
+    # Unit 0 copies unit 1, and no unit reads unit 0.
+    rows = [
+        [0.9 if b else 0.1, 0.9 if c else 0.1, 0.9 if b else 0.1]
+        for c, b, _ in itertools.product((0, 1), repeat=3)
+    ]
+    with (
+        IIT_4_CONFIG,
+        config.override(**QUIET, shortcircuit_distinctions=shortcircuit),
+    ):
+        distinction = System(Substrate(np.array(rows)), (0, 0, 0)).distinction((0,))
+        assert distinction.phi == 0.0
+        assert distinction.effect.reasons == (NullResultReason.TPM_REDUCIBLE,)
+        if shortcircuit:
+            assert distinction.cause.reasons == (
+                NullResultReason.OTHER_DIRECTION_REDUCIBLE,
+            )
+        else:
+            assert distinction.cause.purview == (1,)
+            assert distinction.cause.phi > 0
+
+
+# ---- when the filter does not apply ----
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"iit.mechanism_partition_scheme": "JOINT_BIPARTITION"},
+        {"distinction_phi_normalization": "NONE"},
+        {"mip_tie_resolution": ["NEGATIVE_PHI", "PARTITION_LEX"]},
+        {"purview_tie_resolution": ["PURVIEW_SIZE", "PHI"]},
+        {"purview_tie_resolution": ["NEGATIVE_PHI"]},
+        {"purview_tie_resolution": ["SIGNED_NORMALIZED_PHI"]},
+    ],
+    ids=lambda options: "-".join(options),
+)
+def test_filter_is_off_for_other_settings(options):
+    with IIT_4_CONFIG, config.override(**QUIET):
+        system = System(copy_ring(dense=True), (0, 0, 0))
+        assert _dependence.applies(system)
+        with config.override(**options):
+            assert not _dependence.applies(system)
+            assert queries._candidate_purviews(system, EFFECT, (0, 1), None) == (
+                ra.potential_purviews(system, EFFECT, (0, 1)),
+                False,
+            )
+
+
+def test_filter_is_off_outside_the_factor_tables():
+    with IIT_4_CONFIG, config.override(**QUIET):
+        system = System(copy_ring(dense=True), (0, 0, 0))
+        every = ra.potential_purviews(system, EFFECT, (0, 1)), False
+        assert queries._candidate_purviews(system, EFFECT, (0, 1), None) == ((), True)
+        with _kernels.disabled():
+            assert not _dependence.applies(system)
+        for option in ("partitions", "state", "mechanism_measure"):
+            found = queries._candidate_purviews(
+                system, EFFECT, (0, 1), None, {option: None}
+            )
+            assert found == every
+        with IIT_3_CONFIG:
+            assert queries._candidate_purviews(system, EFFECT, (0, 1), None) == every
+
+
+@pytest.mark.parametrize(("n", "applies"), [(62, True), (63, False)])
+def test_largest_system_that_fits_a_mask(n, applies, monkeypatch):
+    """A larger system is searched as if there were no filter."""
+    substrate, state = noisy_copy_ring(n)
+    with IIT_4_CONFIG, config.override(**QUIET):
+        system, plain = System(substrate, state), System(substrate, state)
+        assert _dependence.applies(system) is applies
+        for direction in Direction.both():
+            found = queries.find_mice(system, direction, (n - 2, n - 1))
+            with monkeypatch.context() as patch:
+                patch.setattr(_dependence, "applies", lambda _: False)
+                expected = queries.find_mice(plain, direction, (n - 2, n - 1))
+            assert expected.phi > 0
+            assert report(found) == report(expected)
+
+
+# ---- cost ----
+
+
+def test_dependence_tables_are_computed_once_per_unit(monkeypatch):
+    built = Counter()
+    listed = Counter()
+    compute, every = _dependence._compute_reads, _dependence._all_candidates
+
+    def counted_reads(system, tables, unit, direction):
+        built[direction, unit] += 1
+        return compute(system, tables, unit, direction)
+
+    def counted_candidates(system, direction, mechanism):
+        listed[direction, mechanism] += 1
+        return every(system, direction, mechanism)
+
+    monkeypatch.setattr(_dependence, "_compute_reads", counted_reads)
+    monkeypatch.setattr(_dependence, "_all_candidates", counted_candidates)
+    with IIT_4_CONFIG, config.override(**QUIET):
+        system = System(xor_ring(4, dense=True), (0,) * 4)
+        for mechanism in mechanisms(system):
+            system.distinction(mechanism)
+    assert set(built) == set(itertools.product(Direction.both(), range(4)))
+    assert set(built.values()) == {1}
+    # The shortcut in ``distinction`` and the effect search share one listing.
+    assert set(listed.values()) == {1}
+
+
+@pytest.mark.parametrize("direction", Direction.both())
+def test_reducible_mechanism_needs_no_search(direction, monkeypatch):
+    """Every one of 1,023 purviews is skipped in a few megabytes."""
+
+    def unexpected(*_args, **_kwargs):
+        raise AssertionError("a purview was evaluated")
+
+    with IIT_4_CONFIG, config.override(**QUIET):
+        system = System(xor_ring(10, dense=True), (0,) * 10)
+        _kernels.factor_tables(system)
+        monkeypatch.setattr(_mechanism_mip, "find_mice_from_tables", unexpected)
+        monkeypatch.setattr(queries, "map_fold", unexpected)
+        monkeypatch.setattr(_partition_scores, "DirectionLaw", unexpected)
+        tracemalloc.start()
+        try:
+            mice = queries.find_mice(system, direction, (0, 3))
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+    assert mice.reasons == (NullResultReason.TPM_REDUCIBLE,)
+    assert peak < 32 * 2**20

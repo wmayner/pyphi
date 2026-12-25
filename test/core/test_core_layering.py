@@ -69,3 +69,19 @@ def test_system_satisfies_system_public_interface() -> None:
     discovered = {a for a in dir(cs) if not a.startswith("_")}
     missing = declared - discovered
     assert not missing, f"System missing public attrs: {sorted(missing)}"
+
+
+def test_distinction_traversal_is_independent_of_iit_version():
+    """Neither the common traversal nor IIT 4 needs the IIT 3 implementation."""
+    formalism = PYPHI / "formalism"
+    for path in [formalism / "_distinctions.py", *(formalism / "iit4").rglob("*.py")]:
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                assert "iit3" not in (node.module or "").split("."), path
+                if node.module in (None, "pyphi.formalism"):
+                    assert all(alias.name != "iit3" for alias in node.names), path
+            elif isinstance(node, ast.Import):
+                assert all(
+                    "iit3" not in alias.name.split(".") for alias in node.names
+                ), path
