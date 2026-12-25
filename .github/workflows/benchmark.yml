@@ -47,10 +47,12 @@ jobs:
           SHA: ${{ github.sha }}
           WORKFLOW: benchmark.yml
         run: |
+          # For a custom run title, the API can return that title in both
+          # name and display_title. Match the full run's title explicitly.
           # A missing history still allows a comparison with HEAD's parent.
           history=$(gh api \
             "repos/$REPO/actions/workflows/$WORKFLOW/runs?branch=main&status=completed&per_page=100" \
-            --jq '.workflow_runs[] | select(.display_title == .name) |
+            --jq '.workflow_runs[] | select(.display_title == "benchmark") |
                   [.conclusion, .head_sha] | @tsv') || history=
           read -r status latest <<<"$history"
           run=true
