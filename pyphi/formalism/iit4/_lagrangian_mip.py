@@ -51,6 +51,7 @@ from __future__ import annotations
 import functools
 import math
 from collections.abc import Callable
+from collections.abc import Iterable
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -1038,9 +1039,12 @@ def _node_dual_relaxation(
     best_dp: _Costs | None = None
 
     for mu_cand in mu_list:
-        psi_m, _ = _compute_psi(cur_delta, mu_cand, cause, forbidden)
+        psi_m, psi_full = _compute_psi(cur_delta, mu_cand, cause, forbidden)
         dp_val, dp_arr = _subset_dp(psi_m, s)
-        lb = c0 - math.fsum(mu_cand.tolist()) + dp_val
+        # The DP packs proper subsets. A cause can also retain every
+        # source in one block with at least one target detached. Pruning
+        # must preserve every such assignment within the collection budget.
+        lb = c0 - math.fsum(mu_cand.tolist()) + min(dp_val, psi_full)
         blocks = _reconstruct_packing(psi_m, dp_arr, s)
         if blocks:
             p_d, p_row = _evaluate_packing_primal(
@@ -1472,74 +1476,30 @@ def _best_other_assignment_on_blocks(
     cause: bool,
 ) -> _Row | None:
     """Exact minimum legal assignment on ``{0} | winner_blocks`` != ``winner``."""
-    t = delta.shape[0]
-    cand_masks: list[int] = [0, *winner_blocks]
-    k = len(cand_masks)
-    sub = delta[:, cand_masks]
-    best_slots = sub.argmin(axis=1).tolist()
+    masks = (0, *winner_blocks)
+    best = tuple(masks[int(i)] for i in delta[:, masks].argmin(axis=1))
+    if best != winner and _legal_assignment(best, cause):
+        return best
 
-    def to_row(slots: Sequence[int]) -> _Row:
-        return tuple(cand_masks[sl] for sl in slots)
-
-    if _legal_assignment(best_slots, cause):
-        best_row = to_row(best_slots)
-        if best_row != winner:
-            return best_row
-        # Every target is at its individual optimum; optimal other row flips 1 target.
-        best_inc = math.inf
-        best_other: _Row | None = None
-        for i in range(t):
-            cur = best_slots[i]
-            base_v = float(sub[i, cur])
-            for sl in range(k):
-                if sl == cur:
-                    continue
-                cand = list(best_slots)
-                cand[i] = sl
-                if _legal_assignment(cand, cause):
-                    inc = float(sub[i, sl]) - base_v
-                    if inc < best_inc:
-                        best_inc = inc
-                        best_other = to_row(cand)
-        return best_other
-
-    # CAUSE with all targets preferring the same nonzero slot s0.
-    s0 = best_slots[0]
-    # Collect all 1-target deviations (all legal for t >= 2).
-    one_moves: list[tuple[float, int, int]] = [
-        (float(sub[i, sl]) - float(sub[i, s0]), i, sl)
-        for i in range(t)
-        for sl in range(k)
-        if sl != s0
-    ]
-    one_moves.sort(key=lambda item: item[0])
-    if not one_moves:
-        return None
-    inc1, i1, sl1 = one_moves[0]
-    first_slots = list(best_slots)
-    first_slots[i1] = sl1
-    first_row = to_row(first_slots)
-    if first_row != winner:
-        return first_row
-
-    # First legal assignment equals winner: best other is 2nd 1-target move or
-    # keeping (i1 -> sl1) plus cheapest deviation on some i2 != i1.
-    best_cost = math.inf
-    best_other = None
-    if len(one_moves) >= 2:
-        inc2, i2, sl2 = one_moves[1]
-        s2 = list(best_slots)
-        s2[i2] = sl2
-        best_cost = inc2
-        best_other = to_row(s2)
-    for inc_j, ij, slj in one_moves[1:]:
-        if ij != i1 and inc1 + inc_j < best_cost:
-            s_pair = list(first_slots)
-            s_pair[ij] = slj
-            best_cost = inc1 + inc_j
-            best_other = to_row(s_pair)
-            break
-    return best_other
+    # Each change from the independent optimum costs at least zero.
+    # If all targets chose one nonempty cause block, any single change
+    # splits them. If the optimum is the legal winner, at most one target
+    # can collapse the split by changing alone (there are >= 4 targets).
+    # Thus every multi-target alternative contains a legal single change
+    # that differs from the winner and costs no more.
+    best_inc = math.inf
+    other: _Row | None = None
+    for i, original in enumerate(best):
+        for mask in masks:
+            if mask == original:
+                continue
+            inc = float(delta[i, mask]) - float(delta[i, original])
+            if inc >= best_inc:
+                continue
+            candidate = (*best[:i], mask, *best[i + 1 :])
+            if candidate != winner and _legal_assignment(candidate, cause):
+                best_inc, other = inc, candidate
+    return other
 
 
 def _solve_strict_nonempty_packing(
@@ -1851,32 +1811,36 @@ def _find_runner_up_rows(
     delta = reduced - reduced[:, :1]
     rivals: set[_Row] = set()
 
+    def add_rivals(rows: Iterable[_Row]) -> None:
+        rivals.update(rows)
+        rivals.discard(winner)
+        if len(rivals) > _separable_mip.MAX_COLLECTED:
+            raise _separable_mip.TooManyPartitions
+
     if winner_blocks:
-        rivals.update(
+        add_rivals(
             _enumerate_assignments_for_packing(
                 delta,
                 winner_blocks,
                 pad - c0,
                 cause,
                 require_all_used=False,
-                max_rows=_separable_mip.MAX_COLLECTED,
+                # This case also enumerates the winner itself.
+                max_rows=_separable_mip.MAX_COLLECTED + 1,
             )
         )
     for b_forbid in winner_blocks:
-        rivals.update(
+        add_rivals(
             _collect_forbidden_rivals(
                 delta, c0, s, cause, b_forbid, forb_certs.get(b_forbid), pad
             )
         )
-        if len(rivals) > _separable_mip.MAX_COLLECTED:
-            raise _separable_mip.TooManyPartitions
     if r_s:
-        rivals.update(
+        add_rivals(
             _collect_unused_block_rivals(
                 reduced, delta, c0, winner_blocks, gmask, r_s, cause, pad
             )
         )
-    rivals.discard(winner)
     return rivals
 
 
@@ -2168,6 +2132,19 @@ def _search_reducible(
         raise _separable_mip.BelowCutoff
     s, t = values.n_sources, values.n_targets
     cause = direction == Direction.CAUSE
+
+    def zero_result(
+        shared: NDArray[np.int64],
+        parts: tuple[_separable_mip.PositionalPartition, ...],
+        *,
+        complete: bool,
+    ) -> Result:
+        if complete and len(parts) == 1:
+            winner = tuple(int(x) for x in shared[0])
+            beyond = _make_beyond(values, direction, terms, weights, winner, 0.0, pad)
+            return Result(shared, parts, complete, beyond)
+        return Result(shared, parts, complete, lambda: ())
+
     if shortcircuit:
         # The prefix trees visit mechanism splits with two or more
         # blocks. The one-block split has exactly one legal assignment,
@@ -2183,13 +2160,10 @@ def _search_reducible(
             raise _separable_mip.TooManyPartitions
         shared, parts = hit
         n_mech, n_purv = (t, s) if cause else (s, t)
-        last_part = _separable_mip.last_partition(n_mech, n_purv)
-        return Result(
-            shared=shared,
-            partitions=parts,
-            complete=parts[-1] == last_part,
-            beyond=lambda: (),
-        )
+        complete = parts[-1] == _separable_mip.last_partition(n_mech, n_purv)
+        # If the first zero came last, earlier prefix leaves rule out
+        # other zeros but may still contain the nearest positive cut.
+        return zero_result(shared[-1:], parts[-1:], complete=complete)
 
     c0_z = math.fsum(terms[:, 0].tolist())
     delta_z = terms - terms[:, :1]
@@ -2224,15 +2198,7 @@ def _search_reducible(
     keep = np.array(zero_idx, dtype=np.intp)
     shared = all_shared[keep]
     parts = tuple(all_parts[i] for i in zero_idx)
-    if len(zero_idx) >= 2:
-        return Result(shared=shared, partitions=parts, complete=True, beyond=lambda: ())
-    winner_row: _Row = tuple(int(x) for x in shared[0].tolist())
-    return Result(
-        shared=shared,
-        partitions=parts,
-        complete=True,
-        beyond=_make_beyond(values, direction, terms, weights, winner_row, 0.0, pad),
-    )
+    return zero_result(shared, parts, complete=True)
 
 
 def _collect_positive_candidates(
