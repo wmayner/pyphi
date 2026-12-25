@@ -1,5 +1,6 @@
 .cache
 .venv
+.venv-coverage
 .env
 .env.leave
 .agignore

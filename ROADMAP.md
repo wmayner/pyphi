@@ -91,6 +91,7 @@ P0 · P1 · P2 · P3 · P4 · P5 · P6 · **P6a** (free-threaded 3.14t CI lane +
 | 2.0.0 release preparation | ✅ landed | 7 | Consolidated release notes, migration guidance, citation metadata and installation instructions. The performance figure distinguishes the archived December 8 runs from the December 13 summary update. The generator accepts both the archive and the standard benchmark output. The benchmark harness can reuse untimed samples from compact reports, and figure labels follow the measured baseline revisions. Publication and verification of the public packages and stable documentation are separate steps in [RELEASING.md](RELEASING.md). |
 | Installed benchmarks and release checks | ✅ landed | 7 | Each required OS installation check runs the wheel on Python 3.13 and 3.14. Linux checks both source installations as well. ASV exercises the installed wheel with the renderer, MCP and EMD extras and a losslessly reversible TPM conversion. CI checks measured workload coverage and uses the same locked metadata checks as local builds. After the Unit rename, comparisons resume at public `07793e66` because the old baseline cannot import the fixtures ([#143](https://github.com/wmayner/pyphi/issues/143)). |
 | Nightly property tests | ✅ landed | 7 | Hypothesis draws reachable transitions with consistent connectivity and checks search results, ties, bounds, mixed alphabets, TPM conversion, macro reductions and parallel folds. Stateful tests exercise cache scopes and campaign retries. PRs run small samples. The nightly job draws up to 1,000 examples per property even on unchanged commits. |
+| Branch coverage | ✅ landed | 7 | Ubuntu 3.14 and `just coverage-report` use coverage.py 7.18 with `sys.monitoring`. CI verifies branch data before upload to Codecov. Both dependency matrices keep the requested interpreter through the test run. The five other platform jobs run the timing budgets. |
 | Scaled relation sums (N25) | ✅ landed | 7 | A sparse exact fallback preserves terms through cancellation and rounding ties. Composition uses the same single rounding as direct enumeration. All four boundary cases matched exhaustive selection across 4,608 readings each. |
 | Streaming partition evaluation | ✅ landed | 7 | Fold candidate streams in bounded windows and release untied analyses promptly. Memory still scales with retained ties. Large searches can remain slow (#161). |
 | Cache observability | ✅ landed | 7 | Byte-bounded caches report successful admissions, budget rejections and evictions separately. |
@@ -1423,7 +1424,7 @@ architecture). Trigger for migration to OxiDD: graphillion blocks on (a) Python
 - `pyproject.toml`: `requires-python = ">=3.13"`, `target-version = "py313"`,
   `pythonVersion = "3.13"`. Classifier for 3.12 dropped.
 - CI matrix in `.github/workflows/test.yml`: Python 3.13 + 3.14
-  (was 3.12 + 3.13). Coverage upload moved to 3.13.
+  (was 3.12 + 3.13). The coverage upload runs on Ubuntu 3.14.
 - `lint.yml`, `build.yml`: 3.12 → 3.13.
 - P11's free-threaded-mode promise is **conditional** on graphillion or migration.
 

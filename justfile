@@ -6,11 +6,14 @@ default:
 test *args:
     uv run pytest {{ args }}
 
-# Run tests with coverage and open HTML report
-coverage:
-    uv run coverage run --source pyphi -m pytest
-    uv run coverage html
-    open htmlcov/index.html
+# Measure branches in a separate Python 3.14 environment and write HTML and XML reports
+coverage-report *args:
+    UV_PROJECT_ENVIRONMENT=.venv-coverage uv run --locked --python 3.14 --all-extras \
+        pytest -m "not perf" --cov --cov-report=term --cov-report=xml --cov-report=html {{ args }}
+
+# Run the coverage suite and open the HTML report
+coverage: coverage-report
+    uv run --no-project python -m webbrowser -t "file://{{ justfile_directory() }}/htmlcov/index.html"
 
 # Build documentation (warnings are errors, matching CI)
 # Serial like the Read the Docs build: sphinx-tippy writes every page's hover
