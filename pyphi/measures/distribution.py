@@ -306,14 +306,17 @@ class OptionalEMD:
         return self._ot
 
     def compute(self, first_histogram, second_histogram, distance_matrix) -> float:
-        first = np.asarray(first_histogram, dtype=float)
-        second = np.asarray(second_histogram, dtype=float)
+        first = np.ascontiguousarray(first_histogram, dtype=float)
+        second = np.ascontiguousarray(second_histogram, dtype=float)
         # POT's network simplex normalizes by total mass and returns NaN (with a
         # divide-by-zero warning) when both signatures are empty; pyemd returned
         # 0, and the EMD between two zero-mass distributions is 0 by definition
         # (e.g. the CES-distance between two empty constellations).
         if not first.any() and not second.any():
             return 0.0
+        # The native solver consumes C doubles, including for precomputed
+        # ground metrics read from a machine of another byte order.
+        distance_matrix = np.ascontiguousarray(distance_matrix, dtype=float)
         # ``ot.emd2`` returns the exact EMD *cost* (the unique optimal-transport
         # objective). ``check_marginals=False`` skips POT's mass-balance warning:
         # callers pass equal-mass distributions (normalized repertoires, or the
@@ -639,7 +642,9 @@ _NUM_PRECOMPUTED_HAMMING_MATRICES = 10
 
 @functools.cache
 def _precomputed_hamming_matrices() -> list[np.ndarray]:
-    return utils.load_data("hamming_matrices", _NUM_PRECOMPUTED_HAMMING_MATRICES)
+    matrices = utils.load_data("hamming_matrices", _NUM_PRECOMPUTED_HAMMING_MATRICES)
+    # Convert once per process, even on a big-endian host.
+    return [np.ascontiguousarray(matrix, dtype=float) for matrix in matrices]
 
 
 _cache_registry.register(

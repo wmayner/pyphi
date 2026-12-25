@@ -8,7 +8,14 @@ name: benchmark
 on:
   schedule:
     - cron: "43 7 * * *"  # nightly, 07:43 UTC
-  workflow_dispatch: {}    # manual trigger for verification
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Optional full ancestor SHA for a comparison outside the nightly trend
+        type: string
+      benchmarks:
+        description: Optional ASV regular expression for a focused comparison
+        type: string
 
 permissions:
   contents: read
@@ -93,6 +100,7 @@ jobs:
 
       # Start a separate history after fixing benchmark extras.
       - name: Restore accumulated ASV results
+        if: ${{ !inputs.baseline && !inputs.benchmarks }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: benchmarks/results
@@ -104,18 +112,28 @@ jobs:
         run: uv run asv machine --yes
 
       # Continuous measures and records both endpoints on this runner.
-      - name: Compare HEAD with the previous successful benchmark
+      - name: Compare both revisions on this runner
         id: detect
         working-directory: benchmarks
         env:
           BASE: ${{ needs.changed.outputs.base }}
+          BASELINE: ${{ inputs.baseline }}
+          BENCHMARKS: ${{ inputs.benchmarks }}
           # The last successful nightly still used NodeLabels. ASV imports
           # today's fixtures against both wheels, so restart comparisons at
           # the verified public main revision with the Unit API.
           UNIT_BASELINE: 07793e66fbf3d200e4a05bd84daab8b7dc0250ca
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          if [[ -z $BASE ]] || ! git merge-base --is-ancestor "$BASE" HEAD; then
+          if [[ -n $BASELINE ]]; then
+            if [[ ! $BASELINE =~ ^[0-9a-f]{40}$ ]] ||
+               ! git merge-base --is-ancestor "$BASELINE" HEAD ||
+               ! git merge-base --is-ancestor "$UNIT_BASELINE" "$BASELINE"; then
+              echo "Choose a full ancestor SHA with the Unit API."
+              exit 1
+            fi
+            BASE=$BASELINE
+          elif [[ -z $BASE ]] || ! git merge-base --is-ancestor "$BASE" HEAD; then
             BASE=$(git rev-parse HEAD~1)
           elif git merge-base --is-ancestor "$UNIT_BASELINE" HEAD &&
                ! git merge-base --is-ancestor "$UNIT_BASELINE" "$BASE"; then
@@ -125,11 +143,15 @@ jobs:
           HEAD_SHA=$(git rev-parse HEAD)
           echo "Comparing $BASE with $HEAD_SHA"
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
+          options=()
+          if [[ -n $BENCHMARKS ]]; then
+            options+=("--bench=$BENCHMARKS" --no-only-changed --interleave-rounds)
+          fi
           # `asv continuous` exits non-zero for BOTH a real regression and a
           # benchmark build/run failure, so the exit code alone can't tell them
           # apart. Parse the final completion sentinel and extract worsened rows
           # so alerts stay readable after workflow logs expire.
-          uv run asv continuous --factor 1.5 "$BASE" HEAD --show-stderr \
+          uv run asv continuous --factor 1.5 "$BASE" HEAD --show-stderr "${options[@]}" \
             > "$RUNNER_TEMP/asv-continuous.log" 2>&1 || true
           cat "$RUNNER_TEMP/asv-continuous.log"
           uv run python ../scripts/check_benchmarks.py coverage "$BASE" "$HEAD_SHA"
@@ -142,13 +164,14 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
 
       - name: Save accumulated ASV results
+        if: ${{ !inputs.baseline && !inputs.benchmarks }}
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: benchmarks/results
           key: asv-results-v3-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Open/update regression issue
-        if: steps.detect.outputs.regressed == 'true'
+        if: ${{ !inputs.baseline && !inputs.benchmarks && steps.detect.outputs.regressed == 'true' }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
         env:
           BODY_FILE: ${{ runner.temp }}/asv-regression.md

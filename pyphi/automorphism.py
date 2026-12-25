@@ -16,10 +16,14 @@ from __future__ import annotations
 
 import hashlib
 import math
+import warnings
 from collections import Counter
+from collections.abc import Sequence
+from functools import cache
 from functools import lru_cache
 from itertools import permutations
 from itertools import product
+from operator import itemgetter
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -27,9 +31,11 @@ import numpy as np
 
 from pyphi.cache.policy import _FunctoolsCacheAdapter
 from pyphi.cache.registry import register as _register_cache
+from pyphi.warnings import StateTieFallbackWarning
 
 if TYPE_CHECKING:
     from pyphi.substrate import Substrate
+    from pyphi.system import System
 
 # Small substrates use the exact lexicographically smallest joint relabeling
 # so canonical coordinates and IIT 4.0 (2026) state tie-breakers remain
@@ -39,6 +45,18 @@ if TYPE_CHECKING:
 # joint materialization.
 _EXACT_LEX_MAX_NODES = 6
 _EXACT_LEX_MAX_STATES = 4096
+
+# The most tied relabelings compared when choosing among tied states: every
+# order of seven interchangeable units.
+_MAX_TIE_RELABELINGS = 5040
+
+# A candidate (cause state, effect state) pair. ``None`` marks a direction
+# that was not evaluated.
+type _StatePair = tuple[tuple[int, ...] | None, tuple[int, ...] | None]
+
+
+class _TooManyRelabelingsError(Exception):
+    """More relabelings tie than the caller allows."""
 
 
 def _round_digits() -> int:
@@ -97,7 +115,9 @@ def _rounded_essential_factors(
                 index.append(slice(None))
         ess_parents.append(tuple(keep))
         sub = table[tuple(index)] if len(keep) < len(unit_parents) else table
-        reduced.append(np.ascontiguousarray(sub))
+        # The bytes determine both the initial colors and the final order.
+        # Use the same representation on little- and big-endian hosts.
+        reduced.append(np.ascontiguousarray(sub, dtype="<f8"))
     return tuple(ess_parents), tuple(reduced)
 
 
@@ -356,7 +376,7 @@ def _serialization(substrate: Substrate, perm: tuple[int, ...], precision: int) 
 
 
 def _best_color_ordered_cm_perms(
-    cm: np.ndarray, colors: list[int]
+    cm: np.ndarray, colors: list[int], limit: int | None = None
 ) -> list[tuple[int, ...]]:
     """All color-ordered permutations attaining the lexicographically largest
     shell-ordered connectivity matrix.
@@ -364,7 +384,8 @@ def _best_color_ordered_cm_perms(
     Maximizing the shell (connected-first, ``1 > 0``) traces edges greedily
     instead of enumerating maximum independent sets, collapsing sparse
     symmetric graphs (e.g. a 20-unit ring) from ``O((n/2)!)`` to ``O(n)``
-    leaves while remaining strictly isomorphism-invariant.
+    leaves while remaining strictly isomorphism-invariant. Raises
+    :class:`_TooManyRelabelingsError` if more than ``limit`` permutations tie.
     """
     n = len(colors)
     classes_by_color: dict[int, list[int]] = {}
@@ -392,6 +413,8 @@ def _best_color_ordered_cm_perms(
                 best_perms = [tuple(perm)]
             else:
                 best_perms.append(tuple(perm))
+                if limit is not None and len(best_perms) > limit:
+                    raise _TooManyRelabelingsError
             return
 
         # Compute each available candidate's shell and visit highest shells
@@ -442,7 +465,7 @@ def _serialization_from_joint(
 ) -> tuple[tuple[int, ...], bytes, bytes]:
     """Relabeling-applied byte-comparable key from a pre-rounded joint array."""
     n = len(perm)
-    arr_p = np.ascontiguousarray(_relabel_joint(rounded_joint, perm))
+    arr_p = np.ascontiguousarray(_relabel_joint(rounded_joint, perm), dtype="<f8")
     cm_p = np.ascontiguousarray(cm[np.ix_(perm, perm)])
     alpha_p = tuple(alphabet[perm[i]] for i in range(n))
     return (alpha_p, cm_p.tobytes(), arr_p.tobytes())
@@ -493,7 +516,7 @@ def _exact_lex_joint_canonical(
 # precision changes.
 @lru_cache(maxsize=64)
 def _canonical(
-    substrate: Substrate, precision: int
+    substrate: Substrate, precision: int, limit: int | None = None
 ) -> tuple[tuple, tuple[tuple[int, ...], ...]]:
     """Return ``(canonical_key, achievers)``.
 
@@ -502,7 +525,8 @@ def _canonical(
     lexicographically smallest joint serialization; for larger substrates, it
     is the lexicographically smallest essential-factor serialization over
     color-ordered, shell-maximal-CM permutations. ``achievers`` is every
-    permutation attaining ``canonical_key``.
+    permutation attaining ``canonical_key``. ``limit`` bounds the search over
+    larger substrates.
     """
     cm = np.asarray(substrate.cm, dtype=int)
     ftpm = substrate.factored_tpm
@@ -513,7 +537,7 @@ def _canonical(
 
     ess_parents, reduced_tables = _rounded_essential_factors(ftpm, precision)
     colors, _ = _behavior_colors(cm, alphabet, ess_parents, reduced_tables)
-    candidates = _best_color_ordered_cm_perms(cm, colors)
+    candidates = _best_color_ordered_cm_perms(cm, colors, limit)
 
     best_key: tuple[Any, ...] | None = None
     achievers: list[tuple[int, ...]] = []
@@ -598,6 +622,148 @@ def canonical_state(substrate: Substrate, state: tuple[int, ...]) -> tuple[int, 
     """
     _, achievers = _canonical(substrate, _round_digits())
     return min(tuple(state[perm[i]] for i in range(len(perm))) for perm in achievers)
+
+
+def _sorted_state_pair_key(
+    current: tuple[int, ...], pair: tuple[tuple[int, ...], ...]
+) -> list[tuple[int, ...]]:
+    """Fallback comparison key: sorted per-unit (current, cause, effect) states."""
+    return sorted(zip(current, *pair, strict=True))
+
+
+def _fallback_state_pair(
+    filled: dict[tuple[tuple[int, ...], ...], _StatePair],
+    current: tuple[int, ...],
+) -> tuple[_StatePair, bool]:
+    """Choose among ``filled`` by sorted per-unit states, then input order.
+
+    Returns ``(pair, unresolved)``. ``unresolved`` is true when more than one
+    remaining candidate shares the least fallback key, so the choice is the
+    first of those pairs in input order.
+    """
+    candidates = iter(filled.items())
+    first, chosen = next(candidates)
+    least = _sorted_state_pair_key(current, first)
+    unresolved = False
+    for pair, original in candidates:
+        key = _sorted_state_pair_key(current, pair)
+        if key < least:
+            chosen, least, unresolved = original, key, False
+        elif key == least:
+            unresolved = True
+    return chosen, unresolved
+
+
+def _canonical_state_pair_choice(
+    system: System, pairs: Sequence[_StatePair]
+) -> tuple[_StatePair, bool]:
+    """Return ``(pair, unresolved)`` for :func:`canonical_state_pair`."""
+    from pyphi.core.repertoire_algebra import _MAX_FORWARD_ARRAY_ENTRIES
+    from pyphi.substrate import Substrate
+
+    if not pairs:
+        raise ValueError("at least one candidate state pair is required")
+    if len(pairs) == 1:
+        return pairs[0], False
+    precision = _round_digits()
+    current = system.proper_state
+    tpm = system.proper_effect_marginal
+    # A direction without a state gets the same one in every pair.
+    filled = {tuple(s or current for s in pair): pair for pair in pairs}
+    try:
+        if math.prod(tpm.alphabet_sizes) > _MAX_FORWARD_ARRAY_ENTRIES:
+            raise _TooManyRelabelingsError
+        substrate = Substrate.from_factored(tpm, cm=tpm.infer_cm())
+        _, perms = _canonical(substrate, precision, _MAX_TIE_RELABELINGS)
+    except _TooManyRelabelingsError:
+        return _fallback_state_pair(filled, current)
+
+    images = [itemgetter(*perm) for perm in perms]
+
+    @cache
+    def canonical(state):
+        return min(image(state) for image in images)
+
+    canonicals = {pair: tuple(map(canonical, pair)) for pair in filled}
+    least = min(canonicals.values())
+    tied = [pair for pair in filled if canonicals[pair] == least]
+    if len(tied) == 1:
+        return filled[tied[0]], False
+
+    factors = _rounded_essential_factors(system.proper_cause_marginal, precision)
+    frames = [
+        (
+            image(current),
+            _factored_essential_key(*factors, perm),
+            system.proper_cm[np.ix_(perm, perm)].tobytes(),
+        )
+        for image, perm in zip(images, perms, strict=True)
+    ]
+    frame = min(frames)
+    fixed = [image for image, f in zip(images, frames, strict=True) if f == frame]
+    chosen = filled[min(tied, key=lambda pair: min(tuple(map(i, pair)) for i in fixed))]
+    return chosen, False
+
+
+def canonical_state_pair_unresolved(system: System, pairs: Sequence[_StatePair]) -> bool:
+    """Whether the 5,040-relabeling fallback cannot distinguish ``pairs``.
+
+    True only when the automorphism search hits the relabeling cap (or the
+    dense repertoire limit) and more than one candidate shares the least
+    sorted per-unit (current, cause, effect) key. In that case
+    :func:`canonical_state_pair` falls back to input order, which can change
+    Φ. The search itself, and a fallback that uniquely ranks the candidates,
+    return False.
+    """
+    _, unresolved = _canonical_state_pair_choice(system, pairs)
+    return unresolved
+
+
+def canonical_state_pair(system: System, pairs: Sequence[_StatePair]) -> _StatePair:
+    """Choose one (cause, effect) state pair independently of unit order.
+
+    Parameters
+    ----------
+    system : System
+        The system that specifies the states.
+    pairs : sequence of tuple
+        The candidate (cause state, effect state) pairs over the system's
+        units. ``None`` marks a direction that was not evaluated.
+
+    Returns
+    -------
+    tuple
+        The pair with the least :func:`canonical_state` of the cause, then of
+        the effect, over the connections the effect TPM uses.
+
+    Notes
+    -----
+    Remaining ties go to the least joint image under the relabelings that also
+    minimize the current state, cause TPM and declared connectivity. Pairs
+    that still tie are related by an automorphism of the whole system, so they
+    support isomorphic structures.
+
+    Exact invariance under unit order holds while at most 5,040 relabelings
+    tie, and when more relabelings tie but the fallback invariants still
+    distinguish the remaining candidates. With more than 5,040 tied
+    relabelings, or beyond the dense repertoire limit, the pairs are compared
+    by their sorted per-unit (current, cause, effect) states. If that
+    comparison still leaves a tie, the first remaining pair in input order is
+    returned, :func:`canonical_state_pair_unresolved` is true, and a
+    :class:`~pyphi.warnings.StateTieFallbackWarning` is emitted. That
+    index-order choice can still change Φ.
+    """
+    chosen, unresolved = _canonical_state_pair_choice(system, pairs)
+    if unresolved:
+        warnings.warn(
+            f"The canonical search (up to {_MAX_TIE_RELABELINGS:,} relabelings) "
+            "exceeded its limits, and the fallback "
+            "invariants cannot distinguish the remaining specified-state "
+            "candidates. PyPhi is choosing by input order, which can change Φ.",
+            StateTieFallbackWarning,
+            stacklevel=2,
+        )
+    return chosen
 
 
 def _map_aligned(indices, aligned, mapping):

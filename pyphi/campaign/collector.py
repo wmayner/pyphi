@@ -132,10 +132,7 @@ def _check_entry_schemes(
                 )
 
 
-def _intrinsic_specification(system: Any) -> Any:
-    from pyphi.formalism.iit4 import system_intrinsic_specification
-    from pyphi.measures.distribution import resolve_mechanism_measure
-
+def _warn_missing_resolution_state(system: Any) -> None:
     n = len(system.unit_indices)
     if n > _RESOLUTION_STATE_WARN_UNITS:
         warnings.warn(
@@ -145,13 +142,34 @@ def _intrinsic_specification(system: Any) -> Any:
             f"units) and may dwarf the collected computation. Pass "
             f"resolution_state (or a precomputed sia) to skip this.",
             PyPhiWarning,
-            stacklevel=3,
+            stacklevel=4,
         )
+
+
+def _specification_measure() -> Any:
+    from pyphi.measures.distribution import resolve_mechanism_measure
+
+    return resolve_mechanism_measure(config.formalism.iit.specification_measure)
+
+
+def _intrinsic_specification(system: Any) -> Any:
+    from pyphi.formalism.iit4 import system_intrinsic_specification
+
+    _warn_missing_resolution_state(system)
     return system_intrinsic_specification(
         system,
-        specification_measure=resolve_mechanism_measure(
-            config.formalism.iit.specification_measure
-        ),
+        specification_measure=_specification_measure(),
+    )
+
+
+def _diagnostic_resolution_state(system: Any) -> Any:
+    """Canonical diagnostic state shared with the null-SIA analysis path."""
+    from pyphi.formalism.iit4 import diagnostic_system_state
+
+    _warn_missing_resolution_state(system)
+    return diagnostic_system_state(
+        system,
+        specification_measure=_specification_measure(),
     )
 
 
@@ -168,7 +186,7 @@ def _assemble_without_sia(system: Any, distinctions: Any, resolution_state: Any)
     from pyphi.relations import relations as compute_relations
 
     if resolution_state is None:
-        resolution_state = _intrinsic_specification(system)
+        resolution_state = _diagnostic_resolution_state(system)
     resolved = distinctions.resolve_congruence(resolution_state)
     return CauseEffectStructure(
         sia=NullSystemIrreducibilityAnalysis(

@@ -136,6 +136,16 @@ def subset_table(
     table = np.asarray(conditional, dtype=float)
     n_inputs = len(kept_state)
     for axis, state in enumerate(kept_state):
+        if table.shape[axis] == 2:
+            # Write both slots directly. Keep the axis even for a single
+            # input, so the sum is always an array and can be scaled in place.
+            pair = table.swapaxes(0, axis)
+            table = np.empty_like(table)
+            result = table.swapaxes(0, axis)
+            result[0] = pair[int(state)]
+            np.add(pair[:1], pair[1:], out=result[1:])
+            result[1:] *= 0.5
+            continue
         kept = np.take(table, state, axis=axis)
         if table.shape[axis] < _unit_ops.PAIRWISE_MIN:
             averaged = table.mean(axis=axis)

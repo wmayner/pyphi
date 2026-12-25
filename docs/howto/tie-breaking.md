@@ -202,8 +202,15 @@ applied to $\varphi_s$ including its intrinsic-information term.
 When every tied reading has $\varphi_s = 0$, as in every deterministic
 system, the system is not a complex under any reading,
 so nothing remains for $\Phi$ to adjudicate. The ladder stops: no
-cause–effect structure is computed, and the reported state is a canonical,
-relabeling-invariant representative whose choice is presentational.
+cause–effect structure is computed, and the reported state is a canonical
+representative whose choice is presentational. Exact invariance under unit
+order holds while at most 5,040 relabelings of the units are equivalent.
+If more than 5,040 relabelings tie, as with many interchangeable units,
+PyPhi compares only the sorted per-unit states. When those fallback
+invariants still distinguish the remaining candidates, the choice remains
+independent of unit order. When they do not, PyPhi warns and takes the
+first remaining state in input order. That index-order choice can still
+change $\Phi$.
 
 A noisy XOR loop shows the Composition step live. At $(0, 0, 0)$ its two
 specified cause readings tie at a positive $\varphi_s$, and the

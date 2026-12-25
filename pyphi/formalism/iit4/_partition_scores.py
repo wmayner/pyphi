@@ -150,6 +150,10 @@ class Loss:
             return 0
         a, b = self.ratio.numerator, self.ratio.denominator
         c, d = other.ratio.numerator, other.ratio.denominator
+        same_scale = (
+            self.selectivity is other.selectivity
+            or self.selectivity == other.selectivity
+        )
         # With equal normalization and selectivity the logarithm is monotone.
         if not self.selectivity:
             a = b
@@ -159,7 +163,7 @@ class Loss:
             a == b
             or c == d
             or (a < b) != (c < d)
-            or (self.base == other.base and self.selectivity == other.selectivity)
+            or (self.base == other.base and same_scale)
         ):
             left, right = a * d, b * c
             return (left > right) - (left < right)
@@ -176,9 +180,24 @@ class Loss:
             m, n = other.base.bit_length() - 1, self.base.bit_length() - 1
         else:
             return self._compare_bounds(other)
-        if self.selectivity != other.selectivity:
+        if not same_scale:
             m *= self.selectivity.numerator * other.selectivity.denominator
             n *= other.selectivity.numerator * self.selectivity.denominator
+        return self._compare_powers(other, a, b, c, d, m, n)
+
+    def _compare_powers(
+        self, other: Loss, a: int, b: int, c: int, d: int, m: int, n: int
+    ) -> int:
+        """Compare (a/b)ᵐ and (c/d)ⁿ after cancelling common logarithms."""
+        # For positive a != b, integrate 1/x between the endpoints:
+        # (a - b)/a < ln(a/b) < (a - b)/b, including when a < b.
+        # Near one these cheap rational bounds usually separate the losses
+        # before either cross power is formed. Overlap proves nothing.
+        x, y = m * (a - b), n * (c - d)
+        if x * c <= y * b:
+            return -1
+        if x * d >= y * a:
+            return 1
         common = math.gcd(m, n)
         m //= common
         n //= common
@@ -651,6 +670,41 @@ class DirectionLaw:
         )
 
 
+def _binary_ratios(
+    counts: list[list[int]], retained: NDArray[np.integer]
+) -> tuple[list[Fraction | None], NDArray[np.intp]]:
+    """Compute each ratio once per multiset of exact target likelihoods.
+
+    The intact and cut products have the same denominator. A missing
+    ratio represents zero loss, including an impossible intact event.
+    """
+    n_targets = len(counts)
+    ids: dict[int, int] = {}
+    table = np.array(
+        [[ids.setdefault(c, len(ids)) for c in row] for row in counts],
+        dtype=np.intp,
+    )
+    radix = n_targets + 1
+    if len(ids) < 64 and radix ** len(ids) <= 1 << 64:
+        # The multiplicity of each count is one digit. The bound
+        # keeps the representation injective in unsigned 64 bits.
+        codes = np.array([radix**i for i in range(len(ids))], dtype=np.uint64)
+        tags = codes[table[0, retained[:, 0]]]
+        for t in range(1, n_targets):
+            tags += codes[table[t, retained[:, t]]]
+    else:
+        indices = np.ascontiguousarray(table[np.arange(n_targets), retained])
+        indices.sort(axis=1)
+        tags = indices.view(np.dtype((np.void, indices.strides[0]))).ravel()
+    _, first, inverse = np.unique(tags, return_index=True, return_inverse=True)
+    p = math.prod(row[-1] for row in counts)
+    values: list[Fraction | None] = []
+    for masks in retained[first].tolist():
+        q = math.prod(row[mask] for row, mask in zip(counts, masks, strict=True))
+        values.append(None if not p or p == q else Fraction(p, q))
+    return values, inverse
+
+
 class Replay:
     """Recompute a fixed-state partition from its unaveraged unit tables."""
 
@@ -702,85 +756,40 @@ class Replay:
         counts before computing big-integer products or rational reductions,
         preserving the original row order.
         """
-        n_rows, n_targets = severed.shape
-        full = (1 << n_targets) - 1
-        retained = full ^ severed
-        weights = np.bitwise_count(severed).sum(axis=1, dtype=np.int64).tolist()
-        radix = n_targets + 1
-        law_data: list[tuple[DirectionLaw, list[Any], dict[Any, Fraction | None]]] = []
+        n_targets = severed.shape[1]
+        retained = ((1 << n_targets) - 1) ^ severed
+        weights = np.bitwise_count(severed).sum(axis=1, dtype=np.intp)
+        # Each direction adds a digit to the group index. At most two
+        # directions, 4096 rows and 14**2 severed links fit in int64.
+        groups = weights.astype(np.int64)
+        previous = None
+        ratios: list[tuple[list[Fraction | None], NDArray[np.intp]]] = []
         for law in self.laws:
-            counts_rows = law._binary_count_rows()
-            p = 1
-            for row in counts_rows:
-                p *= row[-1]
-            val_to_id: dict[int, int] = {}
-            id_to_val: list[int] = []
-            id_table = np.empty((n_targets, len(counts_rows[0])), dtype=np.intp)
-            for t_idx, row in enumerate(counts_rows):
-                for m_idx, value in enumerate(row):
-                    vid = val_to_id.get(value)
-                    if vid is None:
-                        vid = len(id_to_val)
-                        val_to_id[value] = vid
-                        id_to_val.append(value)
-                    id_table[t_idx, m_idx] = vid
-            n_uniq = len(id_to_val)
-            # Base-(n_targets + 1) encoding is an exact bijection on multisets
-            # of size n_targets over n_uniq values whenever radix**n_uniq < 2**64.
-            if 0 < n_uniq < 64 and radix**n_uniq < (1 << 64):
-                pows = np.array([radix**v for v in range(n_uniq)], dtype=np.uint64)
-                tags = pows[id_table[0, retained[:, 0]]].copy()
-                for t_idx in range(1, n_targets):
-                    tags += pows[id_table[t_idx, retained[:, t_idx]]]
-                row_tags: list[Any] = tags.tolist()
-                tag_to_ratio: dict[Any, Fraction | None] = {}
-                for i, tag in enumerate(row_tags):
-                    if tag not in tag_to_ratio:
-                        if p == 0:
-                            tag_to_ratio[tag] = None
-                        else:
-                            q = 1
-                            r_row = retained[i]
-                            for t_idx in range(n_targets):
-                                q *= counts_rows[t_idx][int(r_row[t_idx])]
-                            tag_to_ratio[tag] = None if p == q else Fraction(p, q)
-            else:
-                row_ids = np.sort(id_table[np.arange(n_targets), retained], axis=1)
-                row_tags = [tuple(r) for r in row_ids.tolist()]
-                tag_to_ratio = {}
-                for pat in row_tags:
-                    if pat not in tag_to_ratio:
-                        if p == 0:
-                            tag_to_ratio[pat] = None
-                        else:
-                            q = 1
-                            for vid in pat:
-                                q *= id_to_val[vid]
-                            tag_to_ratio[pat] = None if p == q else Fraction(p, q)
-            law_data.append((law, row_tags, tag_to_ratio))
+            counts = law._binary_count_rows()
+            if counts == previous:
+                # Equal count tables give the same likelihood ratio for
+                # every cut, even if the two selectivities differ.
+                ratios.append(ratios[-1])
+                continue
+            previous = counts
+            values, inverse = _binary_ratios(counts, retained)
+            groups *= len(values)
+            groups += inverse
+            ratios.append((values, inverse))
 
-        groups: dict[tuple[Any, ...], int] = {}
+        _, rows, inverse = np.unique(groups, return_index=True, return_inverse=True)
+        bases = [1 << w for w in weights[rows].tolist()]
         losses: list[Loss] = []
-        inv_list = [0] * n_rows
-        tag_cols = [ld[1] for ld in law_data]
-        sels = [ld[0].selectivity for ld in law_data]
-        ratio_maps = [ld[2] for ld in law_data]
-        for i, key in enumerate(zip(weights, *tag_cols, strict=True)):
-            group = groups.get(key)
-            if group is None:
-                group = len(losses)
-                groups[key] = group
-                best = None
-                base = 1 << key[0]
-                for sel, rmap, tag in zip(sels, ratio_maps, key[1:], strict=True):
-                    ratio = rmap[tag]
-                    score = ZERO if ratio is None else Loss(ratio, sel, base)
-                    if best is None or score.compare(best) < 0:
-                        best = score
-                assert best is not None
-                losses.append(best)
-            inv_list[i] = group
-        return losses, np.asarray(inv_list, dtype=np.intp)
+        for law, (values, indices) in zip(self.laws, ratios, strict=True):
+            scale = law.selectivity
+            for i, j in enumerate(indices[rows].tolist()):
+                ratio = values[j]
+                loss = ZERO if ratio is None else Loss(ratio, scale, bases[i])
+                if i == len(losses):
+                    losses.append(loss)
+                elif loss.compare(losses[i]) < 0:
+                    losses[i] = loss
+        return losses, inverse
 
     def gap(self, winner: Any, rival: Any, name: str, a: float, b: float) -> float:
         """Refine a close difference after both candidate signs are known."""

@@ -63,6 +63,17 @@ def test_canonical_form_invariant_under_relabeling():
     assert canon_ax == canon_xa
 
 
+def test_canonical_probabilities_have_fixed_byte_order():
+    """Joint keys and the factor signatures for larger systems agree across CPUs."""
+    s = es.and_xor_substrate()
+    joint = s.tpm.to_joint()
+    for dtype in ("<f8", ">f8"):
+        key = auto._serialization_from_joint(s.cm, (2, 2), joint.astype(dtype), (0, 1))
+        assert key[-1] == joint.astype("<f8").tobytes()
+    _, tables = auto._rounded_essential_factors(s.factored_tpm, 13)
+    assert all(table.dtype == np.dtype("<f8") for table in tables)
+
+
 def test_canonical_permutation_maps_to_canonical_form():
     s = es.xor_and_substrate()
     canon, perm = auto.substrate_canonical_form(s)

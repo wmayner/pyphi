@@ -54,7 +54,11 @@ every accepted form and the row order in full.
 
 Pass a connectivity matrix (`cm=`; `cm[i, j] = 1` when unit `i` is an input
 to unit `j`) only when you know the wiring. Without one PyPhi assumes every
-unit may influence every other, which is always correct and only slower. A
+unit may influence every other, which is always correct and only slower. The
+one exception is $\Phi$ when $\varphi_s = 0$: without the matrix PyPhi also
+considers purviews that the matrix rules out, and one of these can tie with
+the best purview and be reported. To compare $\Phi$ across such systems, pass
+the matrix for all of them or for none. A
 connectivity matrix that omits an input the TPM depends on is rejected with a
 `ValueError` that names the missing edge. Setting
 `pyphi.config.validate_connectivity = False` allows it (for a block of code,

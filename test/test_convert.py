@@ -502,3 +502,40 @@ def test_binary_marginals_empty_and_tiny_off_tail():
         assert np.all(factors[..., 1] == 1)
         with pytest.raises(ValueError, match="OFF probabilities"):
             convert.state_by_state2state_by_unit(view)
+
+
+@pytest.mark.parametrize("n", range(4, 10))
+def test_fixed_point_projection_keeps_both_letters(n):
+    """All subset sums of a normalized 52-bit grid row are exactly representable."""
+    rng = np.random.default_rng(n)
+    size = 1 << n
+    # Random spacings give dependent as well as independent joint laws.
+    points = rng.integers(0, 1 << 52, (size, size - 1))
+    joint = np.diff(np.sort(points), prepend=0, append=1 << 52) / (1 << 52)
+    epsilon = 2.0**-52
+    joint[0] = 0
+    joint[0, 0], joint[0, -1] = epsilon, 1 - epsilon
+    for table in (joint, np.asfortranarray(joint), joint[::-1, ::-1]):
+        actual = convert.to_2dimensional(convert.state_by_state2state_by_unit(table))
+        reference = letters_of(table)
+        np.testing.assert_array_equal(actual, reference[..., 1])
+        np.testing.assert_array_equal(1 - actual, reference[..., 0])
+
+
+def test_projection_checks_every_row_before_taking_complements():
+    """A last-row tail below the grid or a wrong row sum invalidates the shortcut."""
+    joint = np.eye(256)
+    for extra in (np.nextafter(0.0, 1.0), 2.0**-52):
+        joint[-1, 0] = extra
+        with pytest.raises(ValueError, match="OFF probabilities"):
+            convert.state_by_state2state_by_unit(joint)
+
+    # Complementary matrix products can agree while losing all the small
+    # terms. Independent balanced sums still see them.
+    joint[-1] = 0
+    joint[-1, 127:129] = 0.5
+    joint[-1, 129:] = 2.0**-55
+    assert convert._exact_binary_projection(joint, 8) is None
+    expected = letters_of(joint)[..., 1]
+    result = convert.to_2dimensional(convert.state_by_state2state_by_unit(joint))
+    np.testing.assert_array_equal(result, expected)
