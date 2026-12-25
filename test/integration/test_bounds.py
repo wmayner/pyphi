@@ -16,7 +16,6 @@ from fractions import Fraction
 import numpy as np
 import pytest
 import scipy.optimize
-from hypothesis import HealthCheck
 from hypothesis import given
 from hypothesis import settings
 from hypothesis import strategies as st
@@ -644,15 +643,7 @@ DOMAIN_CONFIGS = {
     "iit4_2026": presets.iit4_2026,  # system measure: INTRINSIC_INFORMATION
 }
 
-PROPERTY_SETTINGS = settings(
-    max_examples=example_budget(10),
-    deadline=None,
-    suppress_health_check=[
-        HealthCheck.too_slow,
-        HealthCheck.function_scoped_fixture,
-        HealthCheck.data_too_large,
-    ],
-)
+PROPERTY_SETTINGS = settings(max_examples=example_budget(10), deadline=None)
 
 TOL = 1e-9
 
@@ -747,9 +738,7 @@ class TestCertifiedBoundsAgainstPipeline:
     @PROPERTY_SETTINGS
     @given(data=st.data())
     def test_random_systems(self, config_name, data):
-        with config.override(
-            **DOMAIN_CONFIGS[config_name], validate_system_states=False
-        ):
+        with config.override(**DOMAIN_CONFIGS[config_name]):
             system = data.draw(small_system(min_size=2, max_size=3))
             n = len(system.unit_indices)
             sum_phi_d = 0.0
@@ -905,20 +894,10 @@ class TestMeasuredBounds:
 class TestMeasuredBoundProperty:
     """Soundness of the measured certificate on random small systems."""
 
-    @settings(
-        max_examples=example_budget(25),
-        deadline=None,
-        suppress_health_check=[
-            HealthCheck.too_slow,
-            HealthCheck.function_scoped_fixture,
-            HealthCheck.data_too_large,
-        ],
-    )
+    @settings(max_examples=example_budget(25), deadline=None)
     @given(data=st.data())
     def test_random_systems(self, data):
-        with config.override(
-            **DOMAIN_CONFIGS["iit4_2023"], validate_system_states=False
-        ):
+        with config.override(**DOMAIN_CONFIGS["iit4_2023"]):
             system = data.draw(small_system(min_size=2, max_size=3))
             with config.override(relation_computation="CONCRETE"):
                 ces = _ces(system)

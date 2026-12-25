@@ -1,4 +1,7 @@
 import pytest
+from hypothesis import given
+from hypothesis import settings
+from hypothesis import strategies as st
 
 from pyphi import examples
 from pyphi import serialize
@@ -17,6 +20,11 @@ from pyphi.direction import Direction
 from pyphi.formalism.queries import find_mice
 from pyphi.formalism.queries import find_mip
 from pyphi.system import System
+from test.formalism.search_results import mip_summary
+from test.hypothesis_utils import POSITIVE_LEVELS
+from test.hypothesis_utils import example_budget
+from test.hypothesis_utils import mechanism_purview_pair
+from test.hypothesis_utils import small_system
 
 PIN = {"parallel": False, "progress_bars": False, "shortcircuit_sia": False}
 
@@ -91,6 +99,23 @@ def test_stride_merge_equals_full_find_mip(
         tie.partition for tie in full.partition_ties
     ]
     assert merged.partition_margin == full.partition_margin
+
+
+@settings(max_examples=example_budget(12), deadline=None)
+@given(
+    data=st.data(),
+    k=st.integers(2, 4),
+    direction=st.sampled_from([Direction.CAUSE, Direction.EFFECT]),
+)
+def test_generated_stride_merge_matches_monolithic_search(data, k, direction):
+    """Striding and transporting partial results preserve every winner."""
+    with config.override(**presets.iit4_2026, **PIN):
+        system = data.draw(small_system(levels=POSITIVE_LEVELS))
+        mechanism, purview = data.draw(mechanism_purview_pair(system))
+        full = find_mip(system, direction, mechanism, purview)
+        entries = _stride_entries(system, direction, mechanism, purview, k)
+        actual = merge_stride_rias(entries, system=system)
+        assert mip_summary(actual) == mip_summary(full)
 
 
 def test_purview_merge_equals_full_find_mice():

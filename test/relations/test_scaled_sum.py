@@ -14,9 +14,13 @@ from fractions import Fraction
 
 import numpy as np
 import pytest
+from hypothesis import given
+from hypothesis import settings
+from hypothesis import strategies as st
 
 from pyphi import combinatorics
 from pyphi.combinatorics import ScaledSum
+from test.hypothesis_utils import example_budget
 from test.relations.oracle import ulps
 
 SEED = 20261207
@@ -138,6 +142,23 @@ def test_scaled_sum_exponent_is_unbounded():
     assert total.result() == (0.5, -(2**21) + 1)
 
 
+@pytest.mark.parametrize("shift", [2**63 - 1, -(2**63), 2**100, -(2**100)])
+def test_scaled_sum_crosses_machine_exponent_limits(shift):
+    total = ScaledSum()
+    total.add([2.0, 0.25], shifts=shift)
+    assert total.result() == (0.5625, shift + 2)
+    total.add([-0.25], shifts=shift, coefficients=[9])
+    assert total.result() == (0.0, 0)
+
+
+def test_scaled_sum_mixes_machine_and_arbitrary_precision_shifts():
+    total = ScaledSum()
+    total.add([1.0, 1.0], shifts=[2**63 + 1, -1])
+    total.add([-2.0], shifts=2**63)
+    total.add([0.25])
+    assert total.result() == (0.75, 0)
+
+
 def test_scaled_sum_rounds_once_with_a_sticky_bit():
     # 2**53 + 1 is a rounding tie between 2**53 and 2**53 + 2. Anything
     # added to it, however small, must break the tie upward, and anything
@@ -157,6 +178,42 @@ def test_scaled_sum_rounds_once_with_a_sticky_bit():
     total = ScaledSum()
     total.add([1.0, 3.0], shifts=[53, 0])
     assert total.result() == ((2**53 + 4) / 2**54, 54)
+
+
+@pytest.mark.parametrize("sign", [-1, 1])
+def test_scaled_sum_keeps_distant_terms_through_cancellation(sign):
+    gap = 10**12  # Materializing the intervening bits would be infeasible.
+    total = ScaledSum()
+    total.add([sign, sign, sign, 0], shifts=[53, 0, -gap, 0])
+    assert total.result() == math.frexp(sign * (2**53 + 2))
+    total.add([-sign], coefficients=[2**53 + 1])
+    assert total.result() == (sign * 0.5, 1 - gap)
+
+
+def test_scaled_sum_rounds_integer_coefficients_after_cancellation():
+    total = ScaledSum()
+    total.add([1, -1, 1], coefficients=[2**600 + 1, 2**600, 2**53])
+    assert total.result() == (0.5, 54)
+    total.add([1], shifts=-600, coefficients=[3])
+    assert total.result() == math.frexp(2**53 + 2)
+
+
+@settings(max_examples=example_budget(80), deadline=None)
+@given(
+    terms=st.lists(
+        st.tuples(st.integers(-8, 8), st.integers(-700, 700)), min_size=1, max_size=16
+    ),
+    shift=st.integers(-(10**9), 10**9),
+    coefficient=st.integers(-(1 << 160), 1 << 160),
+)
+def test_scaled_sum_rounds_signed_terms_once(terms, shift, coefficient):
+    """Translate the whole sum to exercise exponents far outside float range."""
+    total = ScaledSum()
+    total.add([m for m, _ in terms], [shift + e for _, e in terms])
+    total.add([1.0], shifts=shift, coefficients=[coefficient])
+    exact = sum((m * Fraction(2) ** e for m, e in terms), Fraction(coefficient))
+    m, e = math.frexp(float(exact))
+    assert total.result() == (m, e + shift if m else 0)
 
 
 def test_scaled_sum_integer_coefficients_of_any_size():

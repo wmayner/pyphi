@@ -177,8 +177,7 @@ def saturating_pow2(exponents: Any) -> np.ndarray:
         return 2.0 ** np.asarray(exponents, dtype=float)
 
 
-#: Number of bits a :class:`ScaledSum` keeps below the leading bit of its
-#: largest term before the single final rounding.
+#: Width of the first pass before checking whether tails can affect rounding.
 _SCALED_SUM_GUARD_BITS = 256
 
 
@@ -200,6 +199,66 @@ def _round_scaled(total: int, low: int) -> tuple[float, int]:
     return (mantissa if total > 0 else -mantissa), exponent + excess + low
 
 
+def _round_sparse(terms: Iterable[tuple[int, int]]) -> tuple[float, int]:
+    """Round a signed dyadic sum without allocating across exponent gaps."""
+    width = 128
+    half = 1 << (width - 1)
+    blocks: dict[int, int] = defaultdict(int)
+    for significand, exponent in terms:
+        if significand:
+            index, offset = divmod(exponent, width)
+            blocks[index] += significand << offset
+
+    # Balanced digits in [-half, half) let either sign carry across a
+    # block boundary without sign-extending through a long empty gap.
+    digits = {}
+    for start in sorted(blocks):
+        index = start
+        value = blocks[index]
+        while value:
+            carry = (value + half) >> width
+            digit = value - (carry << width)
+            if digit:
+                digits[index] = digit
+            index += 1
+            if index in blocks:
+                blocks[index] += carry
+                break
+            value = carry
+    if not digits:
+        return 0.0, 0
+
+    # Each nonzero digit dominates all lower ones combined. The leading
+    # two blocks therefore retain at least 128 significant bits. The tail
+    # is smaller than one low block unit, so only its sign can decide
+    # which side of a 53-bit rounding midpoint the sum lies on.
+    top = max(digits)
+    head = (digits.pop(top) << width) + digits.pop(top - 1, 0)
+    tail = digits[max(digits)] if digits else 0
+    sticky = (tail > 0) - (tail < 0)
+    return _round_scaled((head << 1) + sticky, (top - 1) * width - 1)
+
+
+def _scaled_shifts(shifts: Any, size: int) -> np.ndarray:
+    """Leave room for frexp exponents when adding shifts in machine integers."""
+    if isinstance(shifts, int):
+        if shifts == 0:
+            return np.zeros(size, dtype=np.int64)
+        dtype = np.int64 if -(2**62) <= shifts < 2**62 else object
+        return np.full(size, shifts, dtype=dtype)
+    array = np.asarray(shifts)
+    if array.dtype.kind == "i" and (
+        array.dtype.itemsize < 8 or (array.min() >= -(2**62) and array.max() < 2**62)
+    ):
+        array = array.astype(np.int64, copy=False)
+        return array if array.shape == (size,) else np.broadcast_to(array, (size,))
+    # Read the original input. NumPy can infer float64 for a mix of large
+    # positive and negative integers, losing low bits before addition.
+    exact = np.empty(size, dtype=object)
+    exact[:] = shifts
+    return np.fromiter(map(int, exact), dtype=object, count=size)
+
+
 class ScaledSum:
     """An accumulator for ``Σ value × coefficient × 2**shift``, rounded once.
 
@@ -212,15 +271,11 @@ class ScaledSum:
 
     Notes
     -----
-    Terms are aligned to the leading bit of the largest one and bits more
-    than 256 places below it are discarded, so for ``N`` terms that do not
-    cancel (the total is at least a quarter of the largest term in
-    magnitude) the result differs from the correctly rounded exact sum only
-    if the exact sum lies within ``N × 2⁻²⁵³`` (relative) of a rounding
-    boundary. Negative terms are permitted — a coefficient ``2**a − 2**b``
-    is passed as the two terms ``value × 2**a`` and ``−value × 2**b`` — but
-    the guarantee does not cover totals that are much smaller than their
-    largest term.
+    A first pass keeps 256 bits starting at the largest term and bounds
+    the discarded tails. If the ends of that interval round differently,
+    the sum is recomputed in sparse signed blocks. This preserves small
+    terms through cancellation and resolves rounding ties even across
+    large gaps between exponents.
 
     Examples
     --------
@@ -237,7 +292,7 @@ class ScaledSum:
 
     def __init__(self) -> None:
         self._values: list[np.ndarray] = []
-        self._shifts: list[Any] = []
+        self._shifts: list[np.ndarray] = []
         self._integer_terms: list[tuple[float, int, int]] = []
 
     def add(
@@ -273,23 +328,18 @@ class ScaledSum:
         if array.size == 0:
             return
         if coefficients is None:
-            # Validated and expanded once, in ``result``.
+            self._shifts.append(_scaled_shifts(shifts, array.size))
             self._values.append(array)
-            self._shifts.append(shifts)
             return
         if not np.isfinite(array).all():
             raise ValueError("a scaled sum requires finite values")
-        shift_array = np.empty(array.size, dtype=np.int64)
-        shift_array[:] = shifts
         # Built in full first, so that a length mismatch adds nothing.
-        terms = list(
-            zip(
-                array.tolist(),
-                (int(c) for c in coefficients),
-                shift_array.tolist(),
-                strict=True,
-            )
+        powers = (
+            itertools.repeat(shifts, array.size)
+            if isinstance(shifts, int)
+            else _scaled_shifts(shifts, array.size).tolist()
         )
+        terms = list(zip(array.tolist(), map(int, coefficients), powers, strict=True))
         self._integer_terms.extend(terms)
 
     def result(self) -> tuple[float, int]:
@@ -312,11 +362,7 @@ class ScaledSum:
             values = np.concatenate(self._values)
             if not np.isfinite(values).all():
                 raise ValueError("a scaled sum requires finite values")
-            exponents = np.empty(values.size, dtype=np.int64)
-            start = 0
-            for block, shifts in zip(self._values, self._shifts, strict=True):
-                exponents[start : start + block.size] = shifts
-                start += block.size
+            exponents = np.concatenate(self._shifts)
             mantissas, binary_exponents = np.frexp(values)
             exponents += binary_exponents
             nonzero = mantissas != 0.0
@@ -336,23 +382,43 @@ class ScaledSum:
             return 0.0, 0
         low = top - _SCALED_SUM_GUARD_BITS
         total = 0
+        discarded = 0
         if mantissas is not None and exponents is not None and nonzero is not None:
             # A term below 2**low is discarded whole; the rest are truncated
             # there. Only the retained terms reach the Python-level loop.
             keep = np.flatnonzero(nonzero & (exponents > low))
+            if keep.size != nonzero.size:
+                discarded = int(np.count_nonzero(nonzero)) - keep.size
             significands = np.ldexp(mantissas[keep], 53).astype(np.int64).tolist()
-            offsets = (exponents[keep] - (53 + low)).tolist()
-            for significand, offset in zip(significands, offsets, strict=True):
+            base = 53 + low
+            for significand, exponent in zip(
+                significands, exponents[keep].tolist(), strict=True
+            ):
+                offset = exponent - base
                 if offset >= 0:
                     total += significand << offset
                 else:
                     total += significand >> -offset
+                    discarded += 1
         for significand, exponent in integer_terms:
             offset = exponent - low
             if offset >= 0:
                 total += significand << offset
-            elif exponent + significand.bit_length() > low:
-                total += significand >> -offset
+            else:
+                discarded += 1
+                if exponent + significand.bit_length() > low:
+                    total += significand >> -offset
+        if discarded:
+            # Each omitted or truncated term contributes less than one
+            # unit of 2**low in absolute error. Rounding is monotone.
+            lower = _round_scaled(total - discarded, low)
+            if lower == _round_scaled(total + discarded, low):
+                return lower
+            if mantissas is None or exponents is None:
+                return _round_sparse(integer_terms)
+            significands = np.ldexp(mantissas, 53).astype(np.int64).tolist()
+            terms = zip(significands, (e - 53 for e in exponents.tolist()), strict=True)
+            return _round_sparse(itertools.chain(terms, integer_terms))
         return _round_scaled(total, low)
 
 

@@ -84,7 +84,6 @@ from hypothesis import strategies as st
 from pyphi import Substrate
 from pyphi import System
 from pyphi import actual
-from pyphi import exceptions
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf.formalism import IITConfig
@@ -93,9 +92,9 @@ from pyphi.formalism import iit3
 from pyphi.formalism.actual_causation.compute import probability_distance
 from pyphi.measures.distribution import generalized_intrinsic_difference
 from pyphi.partition import mechanism_partitions
-from test.hypothesis_utils import binary_state
+from test.hypothesis_utils import binary_transition
 from test.hypothesis_utils import example_budget
-from test.hypothesis_utils import small_substrate
+from test.hypothesis_utils import unit_subset
 
 _ZERO = 1e-9
 
@@ -104,13 +103,13 @@ _ORACLE_PATH = Path(__file__).parent.parent / "data" / "iit4_2023_byte_match_ora
 
 def _iit4_phi(substrate: Substrate, state: tuple[int, ...], preset: dict) -> float:
     """System phi via the active IIT 4.0 formalism (``System.sia``)."""
-    with config.override(**preset, validate_system_states=False):
+    with config.override(**preset):
         return float(System(substrate, state).sia().phi)
 
 
 def _iit3_phi(substrate: Substrate, state: tuple[int, ...]) -> float:
     """System phi via the genuine IIT 3.0 SIA (``System.sia`` is 4.0-only)."""
-    with config.override(**presets.iit3, validate_system_states=False):
+    with config.override(**presets.iit3):
         return float(iit3.sia(System(substrate, state)).phi)
 
 
@@ -120,15 +119,9 @@ class TestCapMonotonicityAcrossVersions:
     @settings(max_examples=example_budget(30), deadline=None)
     @given(data=st.data())
     def test_phi_2026_le_phi_2023(self, data) -> None:
-        substrate = data.draw(small_substrate())
-        state = data.draw(binary_state(substrate.size))
-        try:
-            phi_2023 = _iit4_phi(substrate, state, presets.iit4_2023)
-            phi_2026 = _iit4_phi(substrate, state, presets.iit4_2026)
-        except exceptions.StateUnreachableError:
-            # Randomly drawn state is unreachable for this substrate; skip.
-            assume(False)
-            return
+        substrate, _, state = data.draw(binary_transition())
+        phi_2023 = _iit4_phi(substrate, state, presets.iit4_2023)
+        phi_2026 = _iit4_phi(substrate, state, presets.iit4_2026)
         assert phi_2026 <= phi_2023 + _ZERO, (
             f"2026 cap raised phi above 2023: phi_2026={phi_2026} > "
             f"phi_2023={phi_2023} (state={state})"
@@ -264,38 +257,13 @@ class TestAcIitSignAgreement:
     @settings(max_examples=example_budget(40), deadline=None)
     @given(data=st.data())
     def test_random_substrates(self, data) -> None:
-        substrate = data.draw(small_substrate())
-        n = substrate.size
-        assume(n >= 2)
-        before = data.draw(binary_state(n))
-        after = data.draw(binary_state(n))
-        indices = tuple(range(n))
-        try:
-            transition = actual.Transition(substrate, before, after, indices, indices)
-        except Exception:
-            assume(False)
-            return
+        substrate, before, after = data.draw(binary_transition())
+        indices = substrate.unit_indices
+        transition = actual.Transition(substrate, before, after, indices, indices)
         direction = data.draw(st.sampled_from([Direction.CAUSE, Direction.EFFECT]))
-        mech_indices = transition.mechanism_indices(direction)
-        purv_indices = transition.purview_indices(direction)
-        mechanism = data.draw(
-            st.lists(st.sampled_from(mech_indices), min_size=1, unique=True).map(
-                lambda xs: tuple(sorted(xs))
-            )
-        )
-        purview = data.draw(
-            st.lists(st.sampled_from(purv_indices), min_size=1, unique=True).map(
-                lambda xs: tuple(sorted(xs))
-            )
-        )
-        try:
-            checked = _check_ac_iit_sign_agreement(
-                transition, direction, mechanism, purview
-            )
-        except (ValueError, KeyError):
-            # Invalid mechanism/purview combination for this transition.
-            assume(False)
-            return
+        mechanism = data.draw(unit_subset(transition.mechanism_indices(direction)))
+        purview = data.draw(unit_subset(transition.purview_indices(direction)))
+        checked = _check_ac_iit_sign_agreement(transition, direction, mechanism, purview)
         # Vacuity guard: a draw whose partitions were all degenerate checked
         # nothing; skip it so passing examples always exercised the property.
         assume(checked > 0)

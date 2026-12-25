@@ -8,7 +8,7 @@ the fixture-based golden tests can miss.
 
 ``TestMetricInvariants`` exercises the repertoire-distance metric machinery
 and serves as a mutation-detection canary: a sign-flip in
-``metrics/distribution.py`` must fail at least one of its tests.
+``measures/distribution.py`` must fail at least one of its tests.
 """
 
 from __future__ import annotations
@@ -16,49 +16,28 @@ from __future__ import annotations
 import math
 
 import numpy as np
-import pytest
-from hypothesis import HealthCheck
-from hypothesis import assume
 from hypothesis import given
 from hypothesis import settings
 from hypothesis import strategies as st
 
-from pyphi import config
-from pyphi.conf import presets
 from pyphi.direction import Direction
 from pyphi.distribution import repertoire_shape
-from pyphi.exceptions import StateUnreachableError
 from pyphi.partition import bipartition
 from pyphi.partition import directed_bipartition
 from pyphi.partition import joint_bipartitions
 from pyphi.substrate import Substrate
-from pyphi.system import System
-from test.hypothesis_utils import binary_state
+from test.conftest import IIT_3_CONFIG
+from test.conftest import IIT_4_CONFIG
+from test.conftest import skip_if_no_emd_backend
 from test.hypothesis_utils import example_budget
 from test.hypothesis_utils import mechanism_purview_pair
-from test.hypothesis_utils import small_substrate
 from test.hypothesis_utils import small_system
+from test.hypothesis_utils import unit_subset
 
 # Hypothesis settings: keep examples low because each draw constructs a real
 # System and computes repertoires (~tens of ms apiece on 3 nodes).
 # The nightly profile expands the local budgets to 1,000 per property.
-DEFAULT_SETTINGS = settings(
-    max_examples=example_budget(30),
-    deadline=None,
-    suppress_health_check=[
-        HealthCheck.too_slow,
-        HealthCheck.function_scoped_fixture,
-        HealthCheck.data_too_large,
-    ],
-)
-
-
-@pytest.fixture(autouse=True)
-def _disable_state_validation():
-    """Random TPMs frequently produce states with zero past probability;
-    state-reachability validation isn't meaningful here."""
-    with config.override(validate_system_states=False):
-        yield
+DEFAULT_SETTINGS = settings(max_examples=example_budget(30), deadline=None)
 
 
 # ============================================================================
@@ -146,13 +125,7 @@ class TestUnconstrainedInvariants:
     @given(data=st.data())
     def test_empty_mechanism_yields_unconstrained_cause(self, data):
         s = data.draw(small_system())
-        purview = data.draw(
-            st.lists(
-                st.sampled_from(list(s.unit_indices)),
-                min_size=1,
-                unique=True,
-            ).map(lambda xs: tuple(sorted(xs)))
-        )
+        purview = data.draw(unit_subset(s.unit_indices))
         empty = s.cause_repertoire((), purview)
         unconstrained = s.unconstrained_cause_repertoire(purview)
         np.testing.assert_allclose(
@@ -163,13 +136,7 @@ class TestUnconstrainedInvariants:
     @given(data=st.data())
     def test_empty_mechanism_yields_unconstrained_effect(self, data):
         s = data.draw(small_system())
-        purview = data.draw(
-            st.lists(
-                st.sampled_from(list(s.unit_indices)),
-                min_size=1,
-                unique=True,
-            ).map(lambda xs: tuple(sorted(xs)))
-        )
+        purview = data.draw(unit_subset(s.unit_indices))
         empty = s.effect_repertoire((), purview)
         unconstrained = s.unconstrained_effect_repertoire(purview)
         np.testing.assert_allclose(
@@ -182,10 +149,11 @@ class TestUnconstrainedInvariants:
 # ============================================================================
 
 
+@skip_if_no_emd_backend
 class TestMetricInvariants:
     """Invariants on the repertoire-distance metric.
 
-    These tests exercise ``metrics/distribution.py``. A deliberate sign-flip
+    These tests exercise ``measures/distribution.py``. A deliberate sign-flip
     in the metric implementation must fail at least one of these.
     """
 
@@ -200,21 +168,9 @@ class TestMetricInvariants:
         """
         s = data.draw(small_system())
         # Both repertoires must be over the same purview to share shape.
-        purview = data.draw(
-            st.lists(st.sampled_from(list(s.unit_indices)), min_size=1, unique=True).map(
-                lambda xs: tuple(sorted(xs))
-            )
-        )
-        mech1 = data.draw(
-            st.lists(st.sampled_from(list(s.unit_indices)), min_size=1, unique=True).map(
-                lambda xs: tuple(sorted(xs))
-            )
-        )
-        mech2 = data.draw(
-            st.lists(st.sampled_from(list(s.unit_indices)), min_size=1, unique=True).map(
-                lambda xs: tuple(sorted(xs))
-            )
-        )
+        purview = data.draw(unit_subset(s.unit_indices))
+        mech1 = data.draw(unit_subset(s.unit_indices))
+        mech2 = data.draw(unit_subset(s.unit_indices))
 
         from pyphi.measures.distribution import distribution_measures
         from pyphi.measures.distribution import repertoire_distance
@@ -222,17 +178,13 @@ class TestMetricInvariants:
         rep1 = s.cause_repertoire(mech1, purview)
         rep2 = s.cause_repertoire(mech2, purview)
 
-        with config.override(mechanism_phi_measure="EMD", validate_config=False):
-            try:
-                d = repertoire_distance(
-                    rep1,
-                    rep2,
-                    direction=Direction.CAUSE,
-                    repertoire_distance=distribution_measures["EMD"],
-                )
-            except ImportError:
-                pytest.skip("EMD backend (POT) not installed")
-                return
+        with IIT_3_CONFIG:
+            d = repertoire_distance(
+                rep1,
+                rep2,
+                direction=Direction.CAUSE,
+                repertoire_distance=distribution_measures["EMD"],
+            )
 
         assert float(d) >= -1e-10, (
             f"EMD distance is negative ({float(d)}) — violates metric "
@@ -250,45 +202,24 @@ class TestMetricInvariants:
         exercising it, the metric machinery is well-covered.
         """
         s = data.draw(small_system())
-        purview = data.draw(
-            st.lists(st.sampled_from(list(s.unit_indices)), min_size=1, unique=True).map(
-                lambda xs: tuple(sorted(xs))
-            )
-        )
-        mechanism = data.draw(
-            st.lists(st.sampled_from(list(s.unit_indices)), min_size=1, unique=True).map(
-                lambda xs: tuple(sorted(xs))
-            )
-        )
+        mechanism, purview = data.draw(mechanism_purview_pair(s))
 
         from pyphi.measures.distribution import distribution_measures
         from pyphi.measures.distribution import repertoire_distance
 
         rep = s.cause_repertoire(mechanism, purview)
 
-        with config.override(mechanism_phi_measure="EMD", validate_config=False):
-            try:
-                d = repertoire_distance(
-                    rep,
-                    rep,
-                    direction=Direction.CAUSE,
-                    repertoire_distance=distribution_measures["EMD"],
-                )
-            except ImportError:
-                pytest.skip("EMD backend (POT) not installed")
-                return
+        with IIT_3_CONFIG:
+            d = repertoire_distance(
+                rep,
+                rep,
+                direction=Direction.CAUSE,
+                repertoire_distance=distribution_measures["EMD"],
+            )
 
         assert abs(float(d)) < 1e-10
 
-    @settings(
-        max_examples=example_budget(15),
-        deadline=None,
-        suppress_health_check=[
-            HealthCheck.too_slow,
-            HealthCheck.function_scoped_fixture,
-            HealthCheck.data_too_large,
-        ],
-    )
+    @settings(max_examples=example_budget(15), deadline=None)
     @given(data=st.data())
     def test_iit3_mip_phi_nonnegative(self, data):
         """Under IIT 3.0 with EMD, find_mip phi must be ≥ 0.
@@ -299,22 +230,12 @@ class TestMetricInvariants:
         and so is the minimum over partitions. A sign-flipped EMD would
         produce negative MIP phi and fail here.
         """
-        with config.override(**presets.iit3, validate_system_states=False):
+        with IIT_3_CONFIG:
             s = data.draw(small_system())
             mechanism, purview = data.draw(mechanism_purview_pair(s))
             direction = data.draw(st.sampled_from([Direction.CAUSE, Direction.EFFECT]))
 
-            try:
-                mip = s.find_mip(direction, mechanism, purview)
-            except ImportError:
-                pytest.skip("EMD backend (POT) not installed")
-                return
-            except StateUnreachableError:
-                assume(False)
-                return
-
-            assume(mip is not None)
-            assume(mip.phi is not None)
+            mip = s.find_mip(direction, mechanism, purview)
 
             assert float(mip.phi) >= -1e-10, (
                 f"IIT 3.0 EMD-based MIP phi is negative ({float(mip.phi)}) "
@@ -443,28 +364,13 @@ class TestSignedPhi:
     The contract is ``phi == max(0, signed_phi)``.
     """
 
-    @settings(
-        max_examples=example_budget(10),
-        deadline=None,
-        suppress_health_check=[
-            HealthCheck.too_slow,
-            HealthCheck.function_scoped_fixture,
-            HealthCheck.data_too_large,
-        ],
-    )
+    @settings(max_examples=example_budget(10), deadline=None)
     @given(data=st.data())
     def test_phi_is_positive_part_of_signed_phi(self, data):
         """``phi == max(0, signed_phi)`` for any computed SIA."""
-        s = data.draw(small_system())
-        try:
+        with IIT_4_CONFIG:
+            s = data.draw(small_system())
             sia = s.sia()
-        except StateUnreachableError:
-            assume(False)
-            return
-
-        assume(sia is not None)
-        assume(getattr(sia, "phi", None) is not None)
-        assume(getattr(sia, "signed_phi", None) is not None)
 
         phi = float(sia.phi)
         signed_phi = float(sia.signed_phi)
@@ -474,15 +380,7 @@ class TestSignedPhi:
             f"phi ({phi}) != max(0, signed_phi={signed_phi})"
         )
 
-    @settings(
-        max_examples=example_budget(10),
-        deadline=None,
-        suppress_health_check=[
-            HealthCheck.too_slow,
-            HealthCheck.function_scoped_fixture,
-            HealthCheck.data_too_large,
-        ],
-    )
+    @settings(max_examples=example_budget(10), deadline=None)
     @given(data=st.data())
     def test_ria_phi_is_positive_part_of_signed_phi(self, data):
         """``RIA.phi == max(0, RIA.signed_phi)`` for any mechanism MIP.
@@ -490,16 +388,9 @@ class TestSignedPhi:
         Mirrors the system-level invariant: the canonical RIA.phi is the
         paper-faithful clamped value; signed_phi preserves the raw value.
         """
-        s = data.draw(small_system())
-        try:
+        with IIT_4_CONFIG:
+            s = data.draw(small_system())
             ria = s.find_mip(Direction.CAUSE, (0,), (0,))
-        except StateUnreachableError:
-            assume(False)
-            return
-
-        assume(ria is not None)
-        assume(getattr(ria, "phi", None) is not None)
-        assume(getattr(ria, "signed_phi", None) is not None)
 
         phi = float(ria.phi)
         signed_phi = float(ria.signed_phi)
@@ -525,14 +416,6 @@ class TestStateSpace:
     @DEFAULT_SETTINGS
     @given(data=st.data())
     def test_system_state_matches_substrate_size(self, data):
-        from pyphi.exceptions import StateUnreachableBackwardsError
-
-        net = data.draw(small_substrate())
-        state = data.draw(binary_state(net.size))
-        try:
-            sub = System(net, state, subset=net.unit_indices)
-        except StateUnreachableBackwardsError:
-            assume(False)
-            return
-        assert len(sub.state) == net.size
-        assert sub.tpm_size == net.size
+        system = data.draw(small_system(fully_connected=False))
+        assert len(system.state) == system.substrate.size
+        assert system.tpm_size == system.substrate.size

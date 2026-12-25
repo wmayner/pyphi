@@ -13,6 +13,10 @@ import itertools
 
 import numpy as np
 import pytest
+from hypothesis import given
+from hypothesis import settings
+from hypothesis import strategies as st
+from hypothesis.extra.numpy import arrays
 
 import pyphi
 from pyphi import actual
@@ -24,10 +28,13 @@ from pyphi.macro import SearchBounds
 from pyphi.macro import complexes as grain_complexes
 from pyphi.relations import NullRelations
 from test.conftest import skip_if_no_emd_backend
+from test.hypothesis_utils import example_budget
+from test.hypothesis_utils import mechanism_purview_pair
 from test.hypothesis_utils import permute_state
 from test.hypothesis_utils import permute_substrate
 from test.hypothesis_utils import permute_units
 from test.hypothesis_utils import random_substrate
+from test.hypothesis_utils import small_system
 
 TOL = 1e-10
 
@@ -351,6 +358,37 @@ QUERY_CASES = [
     pytest.param("IIT_4_0_2026", "binary4-125"),
     pytest.param("IIT_3_0", "binary4-125", marks=skip_if_no_emd_backend),
 ]
+
+
+@st.composite
+def _mixed_system(draw):
+    """Positive rows give every state support, including in the smallest shrink."""
+    sizes = (2, 3, draw(st.integers(2, 4)))
+    factors = []
+    for k in sizes:
+        weights = draw(arrays(np.int64, (*sizes, k), elements=st.integers(1, 16)))
+        factors.append(weights / weights.sum(axis=-1, keepdims=True))
+    space = tuple(tuple(range(k)) for k in sizes)
+    state = tuple(draw(st.sampled_from(letters)) for letters in space)
+    return pyphi.System(pyphi.Substrate(marginals=factors, state_space=space), state)
+
+
+@settings(max_examples=example_budget(25), deadline=None)
+@given(data=st.data(), formalism=st.sampled_from(IIT4))
+def test_generated_repertoires_follow_unit_permutations(data, formalism):
+    with _pin(formalism):
+        a = data.draw(small_system(fully_connected=False) | _mixed_system())
+        p = tuple(data.draw(st.permutations(a.unit_indices)))
+        if p == a.unit_indices:
+            p = p[::-1]
+        b = pyphi.System(permute_substrate(a.substrate, p), permute_state(a.state, p))
+        pair = data.draw(mechanism_purview_pair(a))
+        reordered = tuple(permute_units(units, p) for units in pair)
+        for direction in Direction.both():
+            expected = np.transpose(a.repertoire(direction, *pair), p)
+            np.testing.assert_allclose(
+                b.repertoire(direction, *reordered), expected, rtol=1e-13, atol=0
+            )
 
 
 @pytest.mark.parametrize(("formalism", "name"), QUERY_CASES)

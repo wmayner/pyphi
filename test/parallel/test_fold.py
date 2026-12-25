@@ -6,10 +6,15 @@ import itertools
 from typing import Any
 
 import pytest
+from hypothesis import given
+from hypothesis import settings
+from hypothesis import strategies as st
 
+from pyphi import config
 from pyphi.parallel import FilterFold
 from pyphi.parallel import Fold
 from pyphi.parallel import map_fold
+from test.hypothesis_utils import example_budget
 
 
 @pytest.fixture(params=["sequential", "thread", "local", "dask"])
@@ -132,6 +137,35 @@ def test_map_fold_backends_and_completeness(backend: str, combine: bool) -> None
             "complete": True,
             "evaluated": 6,
         }
+
+
+@settings(max_examples=example_budget(24), deadline=None)
+@given(
+    values=st.lists(st.integers(-5, 5), min_size=2, max_size=40),
+    chunksize=st.integers(1, 9),
+    workers=st.integers(1, 4),
+    combine=st.booleans(),
+)
+def test_threaded_fold_keeps_the_exact_prefix(values, chunksize, workers, combine):
+    """Worker completion order cannot move the first stop or reorder inputs."""
+    stop = values.index(5) + 1 if 5 in values else len(values)
+    with config.override(parallel_workers=workers):
+        result = map_fold(
+            _double,
+            iter(values),
+            folder=_SumFold(combine=combine),
+            backend="thread",
+            ordered=True,
+            chunksize=chunksize,
+            shortcircuit_func=_is_stop_10,
+            progress=False,
+        )
+    assert result == {
+        "total": 2 * sum(values[:stop]),
+        "indices": list(range(stop)),
+        "evaluated": stop,
+        "complete": stop == len(values),
+    }
 
 
 def test_map_fold_never_materializes_infinite_generator(backend: str) -> None:

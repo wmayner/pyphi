@@ -7,6 +7,9 @@ import warnings
 
 import numpy as np
 import pytest
+from hypothesis import given
+from hypothesis import settings
+from hypothesis import strategies as st
 
 import pyphi
 from pyphi import config
@@ -16,6 +19,7 @@ from pyphi.models import distinctions
 from pyphi.warnings import PyPhiWarning
 from test.conftest import IIT_4_CONFIG
 from test.example_substrates import majority_ring_substrate
+from test.hypothesis_utils import example_budget
 
 
 def _enumerate(rows, tolerance):
@@ -56,12 +60,39 @@ def test_matches_direct_enumeration(precision):
                 rows[-1] = rows[0][::-1]
             expected = _enumerate(rows, 10.0**-precision)
             assert _composition.select(rows) == expected
-            table, denominator, error = _composition._integers(rows)
-            assert not error
+            table, denominator = _composition._integers(rows)
             search = _composition._Search(table)
             if search.terms:
                 counts = _composition._CountSearch(search)
                 assert counts.select(denominator) == expected
+
+
+@st.composite
+def _reading(draw):
+    atoms = draw(st.frozensets(st.integers(0, 3), min_size=1))
+    density = draw(
+        st.one_of(
+            st.sampled_from([0.0, 1 / 3, 0.5, 1.0]),
+            st.integers(-1074, 500).map(lambda e: 2.0**e),
+        )
+    )
+    overlap = draw(st.integers(0, len(atoms)))
+    return atoms, density, overlap * density
+
+
+@settings(max_examples=example_budget(25), deadline=None)
+@given(
+    rows=st.lists(st.lists(_reading(), min_size=1, max_size=3), min_size=2, max_size=4),
+    precision=st.integers(1, 15),
+)
+def test_joint_readings_match_enumeration_across_exponents(rows, precision):
+    with IIT_4_CONFIG, config.override(precision=precision):
+        expected = _enumerate(rows, 10.0**-precision)
+        assert _composition.select(rows) == expected
+        table, denominator = _composition._integers(rows)
+        search = _composition._Search(table)
+        if search.terms:
+            assert _composition._CountSearch(search).select(denominator) == expected
 
 
 def test_full_budget_for_one_node(monkeypatch):
@@ -113,7 +144,7 @@ def test_counts_can_certify_a_choice_within_the_row_budget(
                 assert _composition.select(rows) is None
 
 
-def test_counts_decline_when_truncation_changes_the_first_tie(monkeypatch):
+def test_counts_certify_the_first_tie_even_for_a_subnormal_term(monkeypatch):
     # Three disjoint self-terms place the first score just above the
     # midpoint between 111 and its successor. With the smallest term
     # discarded, rounding to even breaks its tie with the maximum.
@@ -129,21 +160,29 @@ def test_counts_decline_when_truncation_changes_the_first_tie(monkeypatch):
             pyphi.combinatorics.accumulate_minimum_among_subsets(total, densities)
         return pyphi.combinatorics.scaled_to_float(*total.result())
 
-    monkeypatch.setattr(_composition, "_MAX_WORK", 6000)
     first = (0,) * 9
     with IIT_4_CONFIG, config.override(precision=1):
-        for k in (241, 250):
+        for tail in (2.0**-241, 2.0**-250, math.ulp(0.0), 0.0):
             rows = _count_rows() + [
                 [(frozenset({3 * i + j}), v, v) for j in range(3 if i == 0 else 2)]
-                for i, v in enumerate([271 / 3, 223 * 2.0**-54, 2.0**-k])
+                for i, v in enumerate([271 / 3, 223 * 2.0**-54, tail])
             ]
-            table, denominator, _ = _composition._integers(rows)
+            table, denominator = _composition._integers(rows)
             exact = _composition._score(table, first) / denominator
             maximum = native_score(rows, (1, 1, 0, 0, 1, 0, 0, 0, 0))
-            assert exact == math.nextafter(111.0, math.inf)
-            assert pyphi.numerics.eq(exact, maximum)
-            assert pyphi.numerics.eq(native_score(rows, first), maximum) == (k == 241)
-            assert _composition.select(rows) == (first if k == 241 else None)
+            assert native_score(rows, first) == exact
+            if tail:
+                assert exact == math.nextafter(111.0, math.inf)
+                assert pyphi.numerics.eq(exact, maximum)
+                with monkeypatch.context() as limited:
+                    limited.setattr(_composition, "_MAX_WORK", 6000)
+                    assert _composition.select(rows) == first
+            else:
+                # The zero input leaves a true halfway case.
+                assert exact == 111.0
+                assert not pyphi.numerics.eq(exact, maximum)
+                # Exhaustive enumeration of all 4,608 choices moves to row 5.
+                assert _composition.select(rows) == (0, 0, 0, 0, 1, 0, 0, 0, 0)
 
 
 @pytest.mark.slow
@@ -393,11 +432,14 @@ def test_wide_exponent_range_and_rounding_ambiguity():
         return [(frozenset({i}), value, value)]
 
     with IIT_4_CONFIG:
-        # ScaledSum discards the low bit in both examples. Only the second
-        # exact score is close enough to a rounding boundary to matter.
+        # The small term breaks a rounding tie in the second example.
         small = single(1, 2.0**-300)
         assert _composition.select([single(0, 1.0), small]) == (0, 0)
-        assert _composition.select([single(0, 1.0), small, single(2, 2.0**-53)]) is None
+        assert _composition.select([single(0, 1.0), small, single(2, 2.0**-53)]) == (
+            0,
+            0,
+            0,
+        )
         assert _composition.select([single(0, 1e308), single(1, 1e308)]) == (0, 0)
         for invalid in (math.inf, math.nan, -0.01):
             assert _composition.select([single(0, invalid)]) is None
