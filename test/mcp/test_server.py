@@ -1235,7 +1235,7 @@ def test_workflows_topic_covers_2_0_ecosystems():
         "substrate_generator",
         "automorphism",
         "matching",
-        "estimate_tpm",
+        "estimate_substrate",
         "landscape_section",
         "optimize",
         "explain()",

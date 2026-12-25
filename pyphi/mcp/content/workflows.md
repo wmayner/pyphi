@@ -82,7 +82,7 @@ All workflow drivers accept `parallel=True` (automatically disabling nested
 parallelism inside workers) and return result objects with `.to_pandas()`,
 `.plot()`, and `pyphi.save` / `pyphi.load` support:
 
-- **`pyphi.estimate`** — `estimate_tpm` (Dirichlet posterior TPM estimation
+- **`pyphi.estimate`** — `estimate_substrate` (Dirichlet posterior TPM estimation
   with `CoverageReport` and `SubstratePosterior`) and `phi_posterior`
   (propagating TPM uncertainty into a `PhiPosterior`).
 - **`pyphi.sweep`** — Evaluate `analyze` across grids of substrates, states,
