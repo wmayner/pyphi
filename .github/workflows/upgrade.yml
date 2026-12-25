@@ -22,6 +22,8 @@ jobs:
   newest-dependencies:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    env:
+      UV_PYTHON: ${{ matrix.python-version }}
     strategy:
       fail-fast: false
       matrix:
@@ -40,11 +42,11 @@ jobs:
 
       - name: Install the newest allowed version of every dependency
         run: |
-          uv sync --upgrade --python ${{ matrix.python-version }} --group dev --all-extras
+          uv sync --upgrade --group dev --all-extras
           uv pip list
 
       - name: Show what moved relative to the committed lock file
         run: git diff --stat -- uv.lock
 
       - name: Run tests
-        run: uv run --all-extras pytest --tb=short -v
+        run: uv run --no-sync pytest --tb=short -v

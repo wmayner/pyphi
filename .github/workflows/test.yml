@@ -27,6 +27,11 @@ jobs:
   test:
     timeout-minutes: 45
     runs-on: ${{ matrix.os }}
+    env:
+      # Apply the matrix version to both sync and run. Otherwise uv run
+      # can replace the environment to match the local .python-version.
+      UV_PYTHON: ${{ matrix.python-version }}
+      COLLECT_COVERAGE: ${{ matrix.os == 'ubuntu-latest' && matrix.python-version == '3.14' }}
     strategy:
       fail-fast: false
       matrix:
@@ -49,20 +54,31 @@ jobs:
       # The dev group includes IPython and the notebook packages, so the tests
       # that need them run here instead of skipping themselves.
       - name: Install dependencies
-        run: uv sync --python ${{ matrix.python-version }} --group dev --all-extras
+        run: |
+          uv sync --locked --group dev --all-extras
+          uv run --no-sync python -c "import sys; assert sys.version.startswith('${{ matrix.python-version }}.'), sys.version"
 
       - name: Run tests
-        if: ${{ !(matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13') }}
-        run: uv run --all-extras pytest --tb=short -v
+        if: env.COLLECT_COVERAGE != 'true'
+        run: uv run --no-sync pytest --tb=short -v
 
       - name: Run tests with coverage
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
-        # Coverage tracing slows the hot path about fivefold, which eats the
-        # wall-time budgets' margin; the other matrix jobs enforce them.
-        run: uv run --all-extras pytest --tb=short -v -m "not perf" --cov=pyphi --cov-report=xml
+        if: env.COLLECT_COVERAGE == 'true'
+        # Python 3.14 supports branch measurement with sys.monitoring.
+        # Run timing budgets only in the five uninstrumented jobs.
+        env:
+          COVERAGE_CORE: sysmon
+        run: |
+          uv run --no-sync pytest --tb=short -v -m "not perf" --cov --cov-report=xml
+          uv run --no-sync python - <<'PY'
+          from xml.etree import ElementTree
+          report = ElementTree.parse("coverage.xml").getroot()
+          if not int(report.get("branches-covered", 0)):
+              raise SystemExit("No covered branches in coverage.xml")
+          PY
 
       - name: Upload coverage to Codecov
-        if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.13'
+        if: env.COLLECT_COVERAGE == 'true'
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}

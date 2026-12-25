@@ -34,6 +34,14 @@ wall-time checks. They also verify the computed results. See
 `test/CLAUDE.md` for the measurement procedure and the separate
 deterministic call-count checks.
 
+Run `just coverage-report` to measure branch coverage and write
+`htmlcov/index.html` and `coverage.xml`. Use `just coverage` to open the
+HTML report as well. These recipes use a separate Python 3.14 environment
+in `.venv-coverage` so the default development interpreter stays in place.
+Like the Ubuntu coverage job, they use `sys.monitoring` and exclude
+timing checks. To investigate an unexpected hit, repeat the report with
+`COVERAGE_CORE=ctrace just coverage-report`.
+
 For a bug fix, reproduce the failure on the old version and keep a fast
 regression test in the default suite. The checklist in `test/CLAUDE.md`
 covers numerical boundaries, equivalent inputs, certificates, optional
