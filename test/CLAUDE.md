@@ -27,7 +27,9 @@ Keep a deterministic regression for each confirmed counterexample.
 Run `just mutation` when changing numerical comparisons or the partition
 kernels listed in `scripts/mutation.py`. If a change survives, look for
 a valid input that distinguishes it and add that case to the tests selected
-in `[tool.mutmut]`. See `docs/contributing.md` for the review procedure.
+in `[tool.mutmut]`. Use `just mutation-survey --base main --per-file 5` to
+sample edits elsewhere in a branch. See `docs/contributing.md` for the
+review procedure.
 
 ## Regression checks for scientific results
 

@@ -3138,7 +3138,7 @@ def test_provenance_is_attached_to_the_selected_partitions_only(fast, monkeypatc
         assert tie.config is not None
 
 
-def test_dp_initial_ratio_captures_asymmetric_one_way_bridge():
+def test_dp_initial_ratio_captures_asymmetric_one_way_bridge(monkeypatch):
     """``_system_dp.Search._initial_ratio`` evaluates one-way bipartitions as
     well as two-way ones, hitting the exact optimum on iteration zero when the
     MIP is a directed strong-bridge cut."""
@@ -3178,7 +3178,27 @@ def test_dp_initial_ratio_captures_asymmetric_one_way_bridge():
             {Direction.CAUSE: spec.cause.state, Direction.EFFECT: spec.effect.state},
         )
         search = _system_dp.Search(evaluator, n, 1e-13)
-        init_ratio, _ = search._initial_ratio()
+        # A one-way cut wins here even if the two-way pass is broken.
+        # Observe every scored cut before the search reuses its buffer.
+        scored = set()
+        signed_phi = evaluator.signed_phi
+
+        def record(rows):
+            scored.update(map(tuple, rows))
+            return signed_phi(rows)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(evaluator, "signed_phi", record)
+            init_ratio, _ = search._initial_ratio()
+
+        bits = [1 << u for u in range(n)]
+        full = sum(bits)
+        expected = {tuple(full ^ bit for bit in bits)}
+        for left in range(1, full):
+            right = full ^ left
+            expected.add(tuple(right if left & bit else left for bit in bits))
+            expected.add(tuple(0 if left & bit else left for bit in bits))
+        assert scored == expected
         dp_calls = 0
         orig_dp_min = search._dp_min
 

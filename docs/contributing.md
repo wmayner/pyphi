@@ -86,6 +86,51 @@ and exact edited lines. Review removed entries too. An unchanged count
 can hide a different survivor. When extending the campaign, update the
 targets, test selection and workflow paths together.
 
+### Finding gaps across the package
+
+`just mutation-survey` samples one edit in every Python file under
+`pyphi/` where mutmut can generate one. The weekly run rotates through
+the candidates in each file. Pull requests sample up to five edits per
+file that touch changed lines. A file with no eligible edit contributes
+zero. The survey reports leads for review. The focused check above
+enforces the reviewed outcomes.
+
+```bash
+# Exercise a different sample of edits across the package.
+just mutation-survey --batch 1
+
+# Sample expressions changed since a local base commit.
+just mutation-survey --base main --per-file 5
+
+# Investigate one file. Set --per-file 0 to run every candidate in it.
+just mutation-survey pyphi/convert.py --per-file 10
+```
+
+The survey first runs the default tests except timing checks in a
+separate Python 3.14 environment. It uses coverage.py's C tracer to
+record which tests reach each line. For another batch on the same
+unchanged checkout, add `--contexts mutants/survey/.coverage`. Recollect
+after changing tests, dependencies or source. Use `--workers` to limit
+parallelism.
+
+For each sampled edit, the survey chooses up to eight tests that ran the
+affected lines. It favors tests of the same component and different test
+functions. It runs those tests on clean and edited code in separate
+Python processes in a temporary copy. Open `mutants/survey/results.json`
+or the CI artifact to see each diff, the selected tests and the outcome.
+
+- **Killed** means a test failed on the edit after passing on clean code.
+- **Survived** means the selected tests passed. Check for a missing
+  assertion, an equivalent edit or a stronger test outside the sample.
+- **Uncovered** means no test body was recorded for the expression.
+  Import-time and fixture-only execution can produce this result.
+- **Fixture error** means the edit disrupted setup or teardown before a
+  test established a failure. These cases need separate review.
+
+Clean-run failures, timeouts and runner errors fail the survey. Use
+survivors to guide new tests. The sample cannot establish a package-wide
+mutation score.
+
 ## Changelog fragments
 
 Every user-facing change adds a file `changelog.d/<name>.<type>.md`, where

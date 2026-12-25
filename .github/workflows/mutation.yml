@@ -4,16 +4,22 @@ on:
   schedule:
     - cron: "31 8 * * 3"  # Wednesdays at 08:31 UTC
   workflow_dispatch:
+    inputs:
+      batch:
+        description: Package survey batch (zero-based)
+        type: number
+        default: 0
   pull_request:
     branches: [main]
     paths:
       - ".github/workflows/mutation.yml"
       - "scripts/mutation.py"
+      - "scripts/mutation_survey.py"
       - "pyproject.toml"
-      - "pyphi/numerics.py"
-      - "pyphi/formalism/iit4/_kernels.py"
+      - "pyphi/**/*.py"
       - "test/data/mutation-equivalents.txt"
       - "test/test_numerics.py"
+      - "test/test_mutation_testing.py"
       - "test/formalism/test_exact_kernels_parity.py"
       - "test/formalism/test_partition_kernels.py"
       - "test/integration/test_golden_regression.py"
@@ -37,3 +43,38 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Test numerical predicates and IIT 4.0 partition kernels
         run: uv run --locked --python 3.13 --group mutation python scripts/mutation.py
+
+  survey:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The PR merge commit's first parent is the base we compare against.
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Survey changed expressions or rotate across every module
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          BATCH: ${{ inputs.batch }}
+        run: |
+          if [[ -n "$BASE" ]]; then
+            args=(--base "$BASE" --per-file 5)
+          elif [[ "$GITHUB_EVENT_NAME" == "schedule" ]]; then
+            args=(--batch "$(( $(date -u +%s) / 604800 ))")
+          else
+            args=(--batch "$BATCH")
+          fi
+          uv run --locked --python 3.14 --all-extras --group mutation \
+            python scripts/mutation_survey.py "${args[@]}"
+      - name: Save the mutation diffs, test IDs and outcomes
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-survey
+          path: mutants/survey/results.json
+          retention-days: 30

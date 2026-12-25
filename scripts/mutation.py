@@ -7,8 +7,6 @@ from difflib import unified_diff
 from fnmatch import fnmatchcase
 from pathlib import Path
 
-from mutmut.__main__ import collect_source_file_mutation_data
-from mutmut.mutation.diff_apply import get_diff_for_mutant
 from pytest import ExitCode
 
 KERNELS = (
@@ -30,6 +28,8 @@ REVIEW = Path("test/data/mutation-equivalents.txt")
 
 def edit(key: str, path: Path) -> str:
     """Identify a survivor by function and edit, independent of numbering."""
+    from mutmut.mutation.diff_apply import get_diff_for_mutant
+
     function = key.rsplit("__mutmut_", 1)[0].replace(".x_", ".")
     diff = get_diff_for_mutant(key, path=path).splitlines()[2:]
     changes = [line for line in diff if line.startswith(("-", "+"))]
@@ -38,10 +38,9 @@ def edit(key: str, path: Path) -> str:
     return "\n".join([function, *changes])
 
 
-def check_results() -> bool:
+def check_results(results) -> bool:
     # mutmut exits successfully even with survivors. Its headline counts also
     # include unselected functions and can count pytest internal errors as kills.
-    results, _ = collect_source_file_mutation_data(mutant_names=TARGETS)
     missing = [
         target
         for target in TARGETS
@@ -84,13 +83,16 @@ def check_results() -> bool:
 
 
 def main() -> None:
+    from mutmut.__main__ import collect_source_file_mutation_data
+
     # Explicit selectors rerun even previously killed mutants.
     workers = str(min(4, os.process_cpu_count() or 1))
     subprocess.run(
         [sys.executable, "-m", "mutmut", "run", "--max-children", workers, *TARGETS],
         check=True,
     )
-    if not check_results():
+    results, _ = collect_source_file_mutation_data(mutant_names=TARGETS)
+    if not check_results(results):
         sys.exit("Mutation review required. See docs/contributing.md.")
 
 
