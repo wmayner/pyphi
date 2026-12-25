@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import warnings
 from collections import Counter
 from collections.abc import Sequence
 from functools import cache
@@ -30,6 +31,7 @@ import numpy as np
 
 from pyphi.cache.policy import _FunctoolsCacheAdapter
 from pyphi.cache.registry import register as _register_cache
+from pyphi.warnings import StateTieFallbackWarning
 
 if TYPE_CHECKING:
     from pyphi.substrate import Substrate
@@ -47,6 +49,10 @@ _EXACT_LEX_MAX_STATES = 4096
 # The most tied relabelings compared when choosing among tied states: every
 # order of seven interchangeable units.
 _MAX_TIE_RELABELINGS = 5040
+
+# A candidate (cause state, effect state) pair. ``None`` marks a direction
+# that was not evaluated.
+type _StatePair = tuple[tuple[int, ...] | None, tuple[int, ...] | None]
 
 
 class _TooManyRelabelingsError(Exception):
@@ -616,9 +622,90 @@ def canonical_state(substrate: Substrate, state: tuple[int, ...]) -> tuple[int, 
     return min(tuple(state[perm[i]] for i in range(len(perm))) for perm in achievers)
 
 
-def canonical_state_pair(
-    system: System, pairs: Sequence[tuple[tuple[int, ...] | None, ...]]
-) -> tuple[tuple[int, ...] | None, ...]:
+def _sorted_state_pair_key(
+    current: tuple[int, ...], pair: tuple[tuple[int, ...], ...]
+) -> list[tuple[int, ...]]:
+    """Fallback comparison key: sorted per-unit (current, cause, effect) states."""
+    return sorted(zip(current, *pair, strict=True))
+
+
+def _fallback_state_pair(
+    filled: dict[tuple[tuple[int, ...], ...], _StatePair],
+    current: tuple[int, ...],
+) -> tuple[_StatePair, bool]:
+    """Choose among ``filled`` by sorted per-unit states, then input order.
+
+    Returns ``(pair, unresolved)``. ``unresolved`` is true when more than one
+    remaining candidate shares the least fallback key, so the choice is the
+    first of those pairs in input order.
+    """
+    least = min(_sorted_state_pair_key(current, pair) for pair in filled)
+    tied = [pair for pair in filled if _sorted_state_pair_key(current, pair) == least]
+    return filled[tied[0]], len(tied) > 1
+
+
+def _canonical_state_pair_choice(
+    system: System, pairs: Sequence[_StatePair]
+) -> tuple[_StatePair, bool]:
+    """Return ``(pair, unresolved)`` for :func:`canonical_state_pair`."""
+    from pyphi.core.repertoire_algebra import _MAX_FORWARD_ARRAY_ENTRIES
+    from pyphi.substrate import Substrate
+
+    precision = _round_digits()
+    current = system.proper_state
+    tpm = system.proper_effect_marginal
+    # A direction without a state gets the same one in every pair.
+    filled = {tuple(s or current for s in pair): pair for pair in pairs}
+    try:
+        if math.prod(tpm.alphabet_sizes) > _MAX_FORWARD_ARRAY_ENTRIES:
+            raise _TooManyRelabelingsError
+        substrate = Substrate.from_factored(tpm, cm=tpm.infer_cm())
+        _, perms = _canonical(substrate, precision, _MAX_TIE_RELABELINGS)
+    except _TooManyRelabelingsError:
+        return _fallback_state_pair(filled, current)
+
+    images = [itemgetter(*perm) for perm in perms]
+
+    @cache
+    def canonical(state):
+        return min(image(state) for image in images)
+
+    canonicals = {pair: tuple(map(canonical, pair)) for pair in filled}
+    least = min(canonicals.values())
+    tied = [pair for pair in filled if canonicals[pair] == least]
+    if len(tied) == 1:
+        return filled[tied[0]], False
+
+    factors = _rounded_essential_factors(system.proper_cause_marginal, precision)
+    frames = [
+        (
+            image(current),
+            _factored_essential_key(*factors, perm),
+            system.proper_cm[np.ix_(perm, perm)].tobytes(),
+        )
+        for image, perm in zip(images, perms, strict=True)
+    ]
+    frame = min(frames)
+    fixed = [image for image, f in zip(images, frames, strict=True) if f == frame]
+    chosen = filled[min(tied, key=lambda pair: min(tuple(map(i, pair)) for i in fixed))]
+    return chosen, False
+
+
+def canonical_state_pair_unresolved(system: System, pairs: Sequence[_StatePair]) -> bool:
+    """Whether the 5,040-relabeling fallback cannot distinguish ``pairs``.
+
+    True only when the automorphism search hits the relabeling cap (or the
+    dense repertoire limit) and more than one candidate shares the least
+    sorted per-unit (current, cause, effect) key. In that case
+    :func:`canonical_state_pair` falls back to input order, which can change
+    Φ. The search itself, and a fallback that uniquely ranks the candidates,
+    return False.
+    """
+    _, unresolved = _canonical_state_pair_choice(system, pairs)
+    return unresolved
+
+
+def canonical_state_pair(system: System, pairs: Sequence[_StatePair]) -> _StatePair:
     """Choose one (cause, effect) state pair independently of unit order.
 
     Parameters
@@ -640,52 +727,28 @@ def canonical_state_pair(
     Remaining ties go to the least joint image under the relabelings that also
     minimize the current state, cause TPM and declared connectivity. Pairs
     that still tie are related by an automorphism of the whole system, so they
-    support isomorphic structures. With more than 5,040 tied relabelings, or
-    beyond the dense repertoire limit, the pairs are compared by their sorted
-    per-unit (current, cause, effect) states instead, and the first of the
-    least pairs is returned.
+    support isomorphic structures.
+
+    Exact invariance under unit order holds while at most 5,040 relabelings
+    tie, and when more relabelings tie but the fallback invariants still
+    distinguish the remaining candidates. With more than 5,040 tied
+    relabelings, or beyond the dense repertoire limit, the pairs are compared
+    by their sorted per-unit (current, cause, effect) states. If that
+    comparison still leaves a tie, the first remaining pair in input order is
+    returned, :func:`canonical_state_pair_unresolved` is true, and a
+    :class:`~pyphi.warnings.StateTieFallbackWarning` is emitted. That
+    index-order choice can still change Φ.
     """
-    from pyphi.core.repertoire_algebra import _MAX_FORWARD_ARRAY_ENTRIES
-    from pyphi.substrate import Substrate
-
-    precision = _round_digits()
-    current = system.proper_state
-    tpm = system.proper_effect_marginal
-    # A direction without a state gets the same one in every pair.
-    filled = {tuple(s or current for s in pair): pair for pair in pairs}
-    try:
-        if math.prod(tpm.alphabet_sizes) > _MAX_FORWARD_ARRAY_ENTRIES:
-            raise _TooManyRelabelingsError
-        substrate = Substrate.from_factored(tpm, cm=tpm.infer_cm())
-        _, perms = _canonical(substrate, precision, _MAX_TIE_RELABELINGS)
-    except _TooManyRelabelingsError:
-        columns = min(filled, key=lambda pair: sorted(zip(current, *pair, strict=True)))
-        return filled[columns]
-
-    images = [itemgetter(*perm) for perm in perms]
-
-    @cache
-    def canonical(state):
-        return min(image(state) for image in images)
-
-    canonicals = {pair: tuple(map(canonical, pair)) for pair in filled}
-    least = min(canonicals.values())
-    tied = [pair for pair in filled if canonicals[pair] == least]
-    if len(tied) == 1:
-        return filled[tied[0]]
-
-    factors = _rounded_essential_factors(system.proper_cause_marginal, precision)
-    frames = [
-        (
-            image(current),
-            _factored_essential_key(*factors, perm),
-            system.proper_cm[np.ix_(perm, perm)].tobytes(),
+    chosen, unresolved = _canonical_state_pair_choice(system, pairs)
+    if unresolved:
+        warnings.warn(
+            "More than 5,040 equivalent relabelings tie, and the fallback "
+            "invariants cannot distinguish the remaining specified-state "
+            "candidates. PyPhi is choosing by input order, which can change Φ.",
+            StateTieFallbackWarning,
+            stacklevel=2,
         )
-        for image, perm in zip(images, perms, strict=True)
-    ]
-    frame = min(frames)
-    fixed = [image for image, f in zip(images, frames, strict=True) if f == frame]
-    return filled[min(tied, key=lambda pair: min(tuple(map(i, pair)) for i in fixed))]
+    return chosen
 
 
 def _map_aligned(indices, aligned, mapping):

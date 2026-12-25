@@ -13,6 +13,10 @@ class MechanismFallbackWarning(PyPhiWarning):
     """An exact mechanism MIP search is falling back to partition enumeration."""
 
 
+class StateTieFallbackWarning(PyPhiWarning):
+    """Tied specified states could not be distinguished after the relabeling cap."""
+
+
 class MissingOptionalDependenciesWarning(PyPhiWarning):
     """Warn about missing dependencies."""
 

@@ -204,6 +204,36 @@ def system_intrinsic_specification(
     )
 
 
+def diagnostic_system_state(
+    system: System,
+    *,
+    specification_measure: (
+        DistributionMeasure
+        | StateAwareMeasure
+        | StatefulDistributionMeasure
+        | CompositeMeasure
+    ),
+) -> SystemStateSpecification:
+    """Return the congruence state used when a SIA has no ``system_state``.
+
+    Tied specified states are chosen with
+    :func:`~pyphi.automorphism.canonical_state_pair`: the cause first, then
+    the effect given that cause. The choice does not depend on unit order
+    within the 5,040-relabeling cap, and when the fallback invariants still
+    distinguish the remaining candidates.
+    """
+    resolution_state = system_intrinsic_specification(
+        system, specification_measure=specification_measure
+    )
+    causes = {c.state: c for c in _spec_candidates(resolution_state.cause)}
+    effects = {e.state: e for e in _spec_candidates(resolution_state.effect)}
+    if len(causes) > 1 or len(effects) > 1:
+        cause, _ = canonical_state_pair(system, [(c, None) for c in causes])
+        _, effect = canonical_state_pair(system, [(cause, e) for e in effects])
+        resolution_state = _build_untied_system_state(causes[cause], effects[effect])
+    return resolution_state
+
+
 ##############################################################################
 # Integration
 ##############################################################################
@@ -2743,17 +2773,11 @@ def _ces(
     if analysis.system_state is not None:
         resolution_state = analysis.system_state
     else:
-        resolution_state = system_intrinsic_specification(
+        # No partition search has chosen among the tied states. Use the same
+        # diagnostic choice as campaign collection without a SIA.
+        resolution_state = diagnostic_system_state(
             system, specification_measure=specification_measure
         )
-        # No partition search has chosen among the tied states. Choose the cause
-        # first: the tied pairs can number the square of the state space.
-        causes = {c.state: c for c in _spec_candidates(resolution_state.cause)}
-        effects = {e.state: e for e in _spec_candidates(resolution_state.effect)}
-        if len(causes) > 1 or len(effects) > 1:
-            cause, _ = canonical_state_pair(system, [(c, None) for c in causes])
-            _, effect = canonical_state_pair(system, [(cause, e) for e in effects])
-            resolution_state = _build_untied_system_state(causes[cause], effects[effect])
     resolved_distinctions = distinctions.resolve_congruence(resolution_state)
 
     # Compute relations if not provided

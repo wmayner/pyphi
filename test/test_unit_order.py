@@ -2,6 +2,7 @@
 arrays: every query returns what it returns for the sorted indices."""
 
 import itertools
+import warnings
 
 import numpy as np
 import pytest
@@ -10,10 +11,17 @@ import pyphi
 from pyphi import automorphism
 from pyphi import examples
 from pyphi import formalism as F
+from pyphi.campaign.collector import _assemble_without_sia
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.direction import Direction
+from pyphi.formalism.iit4 import _build_untied_system_state
+from pyphi.formalism.iit4 import _spec_candidates
+from pyphi.formalism.iit4 import system_intrinsic_specification
+from pyphi.measures.distribution import resolve_mechanism_measure
+from pyphi.models.distinctions import _resolution_state
 from pyphi.models.explanation import NullResultReason
+from pyphi.warnings import StateTieFallbackWarning
 
 FIG1A_STATE = (0, 1, 1)
 FORMALISMS_4 = ["IIT_4_0_2026", "IIT_4_0_2023"]
@@ -192,8 +200,6 @@ def test_distinct_short_lived_iterators_keep_their_own_units():
 
 
 def test_shared_iterator_preserves_the_evaluated_partition():
-    from pyphi.measures.distribution import resolve_mechanism_measure
-
     with config.override(**presets.iit4_2026):
         system = _fig1a_system()
         units = (0, 2)
@@ -333,7 +339,8 @@ def test_big_phi_does_not_depend_on_order_when_the_state_breaks_a_symmetry(forma
 
 def test_interchangeable_units_do_not_enumerate_every_order():
     """Nine identical isolated units tie in 9! orders. The choice then compares
-    sorted per-unit states, which do not depend on the order of the units."""
+    sorted per-unit states. Distinct sorted keys still pick the same pair in
+    either unit order."""
     n = 9
     substrate = pyphi.Substrate(np.zeros((2**n, n)), cm=np.zeros((n, n), dtype=int))
     with pytest.raises(automorphism._TooManyRelabelingsError):
@@ -343,4 +350,92 @@ def test_interchangeable_units_do_not_enumerate_every_order():
         low, high = (0,) * 7 + (1, 1), (0,) * 6 + (1, 1, 1)
         for order in (range(n), range(n)[::-1]):
             pairs = [(tuple(s[u] for u in order), (0,) * n) for s in (high, low)]
+            assert not automorphism.canonical_state_pair_unresolved(system, pairs)
             assert automorphism.canonical_state_pair(system, pairs) == pairs[1]
+
+
+def test_relabeling_fallback_signals_when_candidates_remain_indistinguishable():
+    """Nine identical isolated units with two symmetric cause pairs share the
+    same sorted per-unit states, so the fallback cannot distinguish them."""
+    n = 9
+    substrate = pyphi.Substrate(np.zeros((2**n, n)), cm=np.zeros((n, n), dtype=int))
+    zeros = (0,) * n
+    left = (1, 1) + (0,) * 7
+    right = (0,) * 7 + (1, 1)
+    with config.override(**presets.iit4_2026):
+        system = pyphi.System(substrate, zeros)
+        pairs = [(left, zeros), (right, zeros)]
+        assert automorphism.canonical_state_pair_unresolved(system, pairs)
+        with pytest.warns(StateTieFallbackWarning, match="5,040"):
+            assert automorphism.canonical_state_pair(system, pairs) == pairs[0]
+        with pytest.warns(StateTieFallbackWarning, match="5,040"):
+            reversed_pairs = pairs[::-1]
+            assert (
+                automorphism.canonical_state_pair(system, reversed_pairs)
+                == reversed_pairs[0]
+            )
+
+        distinguishable = [((0,) * 7 + (1, 1), zeros), ((0,) * 6 + (1, 1, 1), zeros)]
+        assert not automorphism.canonical_state_pair_unresolved(system, distinguishable)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", StateTieFallbackWarning)
+            assert (
+                automorphism.canonical_state_pair(system, distinguishable)
+                == distinguishable[0]
+            )
+
+        tpm = np.array(
+            [[s, w ^ c, 0] for c, s, w in itertools.product((0, 1), repeat=3)]
+        )
+        cm = np.array([[0, 1, 0], [1, 0, 0], [0, 1, 0]])
+        wsc = pyphi.System(pyphi.Substrate(tpm, cm=cm), (0, 1, 0))
+        spec = system_intrinsic_specification(
+            wsc,
+            specification_measure=resolve_mechanism_measure(
+                config.formalism.iit.specification_measure
+            ),
+        )
+        cause_pairs = [(c.state, None) for c in _spec_candidates(spec.cause)]
+        assert len(cause_pairs) > 1
+        assert not automorphism.canonical_state_pair_unresolved(wsc, cause_pairs)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", StateTieFallbackWarning)
+            automorphism.canonical_state_pair(wsc, cause_pairs)
+
+
+@pytest.mark.parametrize("formalism", FORMALISMS_4)
+def test_null_sia_and_assemble_without_sia_share_the_diagnostic_state(formalism):
+    """Direct analysis and campaign assembly without a SIA choose the same
+    diagnostic state. An explicitly supplied resolution state is kept."""
+    tpm = np.array([[s, w ^ c, 0] for c, s, w in itertools.product((0, 1), repeat=3)])
+    cm = np.array([[0, 1, 0], [1, 0, 0], [0, 1, 0]])
+    labels = "CSW"
+    wanted = {"SCW", "CWS", "CSW"}
+    with config.override(**presets.by_name[formalism], parallel=False):
+        for order in itertools.permutations(range(3)):
+            name = "".join(labels[i] for i in order)
+            substrate, state = _reordered(tpm, cm, (0, 1, 0), order)
+            analysis = pyphi.analyze(substrate, state)
+            system = pyphi.System(substrate, state)
+            assembled = _assemble_without_sia(system, system.distinctions(), None)
+            if name in wanted:
+                assert float(analysis.big_phi) == pytest.approx(0.75)
+                assert float(assembled.big_phi) == pytest.approx(0.75)
+            assert float(assembled.big_phi) == pytest.approx(float(analysis.big_phi))
+            assert assembled.distinctions.resolution_state == (
+                analysis.distinctions.resolution_state
+            )
+
+            spec = system_intrinsic_specification(
+                system,
+                specification_measure=resolve_mechanism_measure(
+                    config.formalism.iit.specification_measure
+                ),
+            )
+            explicit = _build_untied_system_state(
+                _spec_candidates(spec.cause)[0],
+                _spec_candidates(spec.effect)[0],
+            )
+            preserved = _assemble_without_sia(system, system.distinctions(), explicit)
+            assert preserved.sia.system_state == explicit
+            assert preserved.distinctions.resolution_state == _resolution_state(explicit)
