@@ -76,10 +76,33 @@ def test_test_selection_prefers_direct_and_diverse_callers():
         9: [f"{one}|run", f"{two}|run"],
     }
     span = SimpleNamespace(start_line=7, end_line=8)
-    assert survey.tests_for(Path("pyphi/cache/content.py"), contexts, span, 2) == [
+    assert survey.tests_for(Path("pyphi/cache/content.py"), contexts, span)[:2] == [
         other,
         one,
     ]
+
+
+@pytest.mark.parametrize("first", ["killed", "survived", "baseline-error"])
+def test_only_survivors_receive_additional_tests(monkeypatch, first):
+    batches = []
+
+    def run(_path, _modified, tests):
+        batches.append(tests.copy())
+        return (first if len(batches) == 1 else "killed", "")
+
+    monkeypatch.setattr(survey, "evaluate", run)
+    tests = list(range(200))
+    result = survey.check_edit("example.py", "edited", tests)
+    assert result["matching_tests"] == len(tests)
+    assert batches[0] == tests[: survey.FIRST_PASS]
+    if first == "survived":
+        assert len(batches[1]) == survey.ADDITIONAL_TESTS
+        assert set(batches[0]).isdisjoint(batches[1])
+        assert result["tests"] == batches[0] + batches[1]
+        assert result["status"] == "killed"
+    else:
+        assert len(batches) == 1
+        assert result["status"] == first
 
 
 def test_every_edit_runs_outside_the_checkout_and_after_a_clean_control(

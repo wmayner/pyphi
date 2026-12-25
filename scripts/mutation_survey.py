@@ -20,6 +20,8 @@ from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 
 OUTPUT = Path("mutants/survey")
+FIRST_PASS = 8
+ADDITIONAL_TESTS = 96
 PYTEST = [sys.executable, "-B", "-m", "pytest", "--hypothesis-seed=175", "--tb=short"]
 HUNK = re.compile(r"^@@ -[0-9,]+ \+(\d+)(?:,(\d+))? @@")
 
@@ -93,7 +95,7 @@ def collect(workers: int) -> Path:
     return path
 
 
-def tests_for(path, contexts, span, limit=8):
+def tests_for(path, contexts, span):
     """Prefer focused callers and include different test functions first."""
     hits = {
         ctx.removesuffix("|run")
@@ -120,7 +122,7 @@ def tests_for(path, contexts, span, limit=8):
     chosen = {}
     for node in ordered:
         chosen.setdefault(node.partition("[")[0], node)
-    return list(dict.fromkeys([*chosen.values(), *ordered]))[:limit]
+    return list(dict.fromkeys([*chosen.values(), *ordered]))
 
 
 def trial(root: Path, tests: list[str]) -> tuple[str, str]:
@@ -193,6 +195,22 @@ def evaluate(path, modified, tests):
         return trial(root, tests)
 
 
+def check_edit(path, modified, tests):
+    """Give survivors a wider, disjoint set of callers with its own control."""
+    selected = tests[:FIRST_PASS]
+    status, detail = evaluate(path, modified, selected)
+    if status == "survived" and len(tests) > FIRST_PASS:
+        additional = tests[FIRST_PASS : FIRST_PASS + ADDITIONAL_TESTS]
+        status, detail = evaluate(path, modified, additional)
+        selected += additional
+    return {
+        "status": status,
+        "tests": selected,
+        "matching_tests": len(tests),
+        "detail": detail,
+    }
+
+
 def sample(candidates, path, size, batch):
     """Cycle through a fixed permutation, visiting each edit before repeating."""
     if not size or len(candidates) <= size:
@@ -233,14 +251,11 @@ def survey(path, lines, coverage_file, size, batch):
         )
         if not diff:
             raise ValueError(f"No edit generated for {path}:{span.start_line}")
-        status, detail = evaluate(path, modified, tests)
         results.append(
             {
                 "line": span.start_line,
-                "status": status,
                 "diff": "\n".join(diff[2:]),
-                "tests": tests,
-                "detail": detail,
+                **check_edit(path, modified, tests),
             }
         )
     return {"file": str(path), "eligible": len(candidates), "results": results}
@@ -253,7 +268,16 @@ def report(results, batch):
         f"Surveyed {totals.total()} of {eligible} candidate edits across "
         f"{len(results)} files in batch {batch}.\n\n"
     )
+    expanded = [
+        row
+        for module in results
+        for row in module["results"]
+        if len(row["tests"]) > FIRST_PASS
+    ]
     summary += "\n".join(f"- {key} — {n}" for key, n in sorted(totals.items()))
+    if expanded:
+        caught = sum(row["status"] == "killed" for row in expanded)
+        summary += f"\n\nThe second pass caught {caught} of {len(expanded)} edits."
     print(summary)
     (OUTPUT / "results.json").write_text(
         json.dumps({"batch": batch, "totals": totals, "files": results}, indent=2)

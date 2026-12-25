@@ -113,11 +113,13 @@ unchanged checkout, add `--contexts mutants/survey/.coverage`. Recollect
 after changing tests, dependencies or source. Use `--workers` to limit
 parallelism.
 
-For each sampled edit, the survey chooses up to eight tests that ran the
-affected lines. It favors tests of the same component and different test
-functions. It runs those tests on clean and edited code in separate
-Python processes in a temporary copy. Open `mutants/survey/results.json`
-or the CI artifact to see each diff, the selected tests and the outcome.
+For each sampled edit, the survey starts with up to eight tests that ran
+the affected lines. It favors tests of the same component and different
+test functions. If the edit survives, it tries up to 96 additional tests
+that reached those lines. Each batch runs on clean and edited code in
+separate Python processes in a temporary copy. Open
+`mutants/survey/results.json` or the CI artifact to see each diff, the
+selected tests, the number of matching tests and the outcome.
 
 - **Killed** means a test failed on the edit after passing on clean code.
 - **Survived** means the selected tests passed. Check for a missing
