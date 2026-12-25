@@ -53,6 +53,7 @@ class NullResultReason(Enum):
     OTHER_DIRECTION_REDUCIBLE = auto()
     # Appended so existing auto() values stay stable for any integer payload.
     CONNECTIVITY_REDUCIBLE = auto()
+    TPM_REDUCIBLE = auto()
 
     @property
     def level(self) -> str:
@@ -81,6 +82,10 @@ _DESCRIPTIONS: dict[NullResultReason, str] = {
     NullResultReason.CONNECTIVITY_REDUCIBLE: (
         "connectivity alone makes every purview reducible, so no purview was evaluated"
     ),
+    NullResultReason.TPM_REDUCIBLE: (
+        "the transition probabilities make every purview reducible in every "
+        "specified state, so no purview was evaluated"
+    ),
 }
 
 
@@ -94,6 +99,7 @@ _MECHANISM_REASONS = frozenset(
         NullResultReason.REDUCIBLE_OVER_PARTITION,
         NullResultReason.OTHER_DIRECTION_REDUCIBLE,
         NullResultReason.CONNECTIVITY_REDUCIBLE,
+        NullResultReason.TPM_REDUCIBLE,
     }
 )
 

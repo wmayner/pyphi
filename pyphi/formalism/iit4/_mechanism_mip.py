@@ -1612,6 +1612,40 @@ def _strategy_tuple(strategy: str | Sequence[str]) -> tuple[str, ...]:
     return (strategy,) if isinstance(strategy, str) else tuple(strategy)
 
 
+def _supported_purview_strategy() -> bool:
+    """Whether the deferred search supports all purview comparison keys."""
+    strategy = _strategy_tuple(config.formalism.iit.purview_tie_resolution)
+    return (
+        bool(strategy)
+        and strategy[0] in _DEFERRED_PURVIEW_LEADERS
+        and set(strategy) <= _SUPPORTED_STRATEGIES
+    )
+
+
+def certifies_zeros() -> bool:
+    """Whether a partition without any loss settles a pair at φ = 0.
+
+    It does if the configured minimum over all joint partitions is led by φ
+    or normalized φ. Ranking the purviews by φ then never prefers this pair
+    to one with positive φ.
+    """
+    from pyphi.formalism import FORMALISM_REGISTRY
+    from pyphi.formalism.iit4.formalism import _resolve_mip_measures
+
+    version = config.formalism.iit.version
+    if version not in ("IIT_4_0_2023", "IIT_4_0_2026"):
+        return False
+    measure, _ = _resolve_mip_measures(FORMALISM_REGISTRY[version], None, None)
+    return (
+        _configuration_is_reproduced(measure)
+        and _strategy()[:1] in (("NORMALIZED_PHI",), ("PHI",))
+        and _supported_purview_strategy()
+        # SIGNED_NORMALIZED_PHI can tie a small positive value with zero.
+        and _strategy_tuple(config.formalism.iit.purview_tie_resolution)[0]
+        in resolve_ties.POSITIVE_BEATS_ZERO
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class _PendingState:
     """One specified state's factor-table score, exposing tie-resolution fields."""
@@ -2312,6 +2346,7 @@ def find_mice_from_tables(
     mice_class: Any,
     no_purviews: Any,
     show_progress: bool = False,
+    skipped_zeros: bool = False,
 ) -> Any | None:
     """Search candidate purviews from factor tables, materializing only winners.
 
@@ -2320,7 +2355,8 @@ def find_mice_from_tables(
     partition searches altogether on purviews whose exact total-cut upper bound
     sits strictly below the current runner-up φ, while guaranteeing the exact
     same winner, ties, partition margin, and purview margin as evaluating every
-    purview in full.
+    purview in full. With ``skipped_zeros`` set, purviews that are certain to
+    have φ = 0 were left out of ``purviews`` and still count in the margin.
 
     Returns ``None`` outside the certified IIT 4.0 factor-table domain so
     :func:`pyphi.formalism.queries.find_mice` runs its general path.
@@ -2337,10 +2373,7 @@ def find_mice_from_tables(
     purview_strategy = _strategy_tuple(config.formalism.iit.purview_tie_resolution)
     state_strategy = _strategy_tuple(config.formalism.iit.state_tie_resolution)
     if not (
-        purview_strategy
-        and purview_strategy[0] in _DEFERRED_PURVIEW_LEADERS
-        and set(purview_strategy) <= _SUPPORTED_STRATEGIES
-        and set(state_strategy) <= _SUPPORTED_STRATEGIES
+        _supported_purview_strategy() and set(state_strategy) <= _SUPPORTED_STRATEGIES
     ):
         return None
 
@@ -2462,15 +2495,14 @@ def find_mice_from_tables(
     winner = ties[0]
 
     # Verify every unmaterialized rival that can set the exact margin.
-    if config.formalism.iit.mip_search != "UPPER_BOUND" and (
-        len(entries) > 1 or pruned_any
-    ):
+    from pyphi.formalism.queries import _reports_purview_margin
+
+    if _reports_purview_margin() and (len(entries) > 1 or pruned_any or skipped_zeros):
         other_materialized = [m for m in materialized.values() if m is not winner]
-        best_rival_phi = (
-            # numerics: exact — post-selection purview margin diagnostic.
-            max(float(m.phi) for m in other_materialized)
-            if other_materialized
-            else -math.inf
+        # numerics: exact — post-selection purview margin diagnostic.
+        best_rival_phi = max(
+            (float(m.phi) for m in other_materialized),
+            default=0.0 if skipped_zeros else -math.inf,
         )
         unmaterialized = [
             entry
@@ -2491,6 +2523,7 @@ def find_mice_from_tables(
                     verified = _verified_rival_phi(
                         system, direction, mechanism, rival, mechanism_measure
                     )
+                    # numerics: exact — post-selection purview margin diagnostic.
                     best_rival_phi = max(best_rival_phi, verified)
                     # numerics: exact — a nonpositive gap fixes the margin at zero.
                     if best_rival_phi >= winner.phi:

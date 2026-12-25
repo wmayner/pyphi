@@ -516,6 +516,24 @@ second way: when they imply that a mechanism's repertoire factorizes over a
 purview, the mechanism is reducible over that purview a priori and need not be
 evaluated at all (Mayner et al., 2018).
 
+(complexity-dependence)=
+The transition probabilities can rule out purviews that the connectivity
+allows. The parity of several inputs, for example, reveals nothing about any
+of them once one is unknown. For a mechanism and a purview, average the
+inputs outside the pair uniformly and link each output unit to the inputs that
+still change its probability. If a mechanism unit has no link, or the links
+form separate groups, some disintegrating partition severs only pairs without a
+link, and $\varphi = 0$ in every state. Under the default settings of both IIT 4.0
+versions, `find_mice` leaves such purviews out before computing any repertoire.
+The test uses exact integer arithmetic. A purview unit without a link
+alone provides no such guarantee. A disintegrating partition that keeps the
+whole mechanism together must separate it from the entire purview
+(Albantakis et al., 2023, Eq. 38).
+
+For a 12-unit ring in which each unit is the noisy parity of itself and its two
+neighbors, declared with every connection present, this rules out 99.7% of the
+33.5 million mechanism–purview pairs.
+
 Two further reductions act at the system level. A subsystem that is not strongly
 connected has $\varphi_s = 0$ by construction and is excluded from the search for
 the maximal complex, so the measured major-complex cost lies below its $7^n$
@@ -557,7 +575,9 @@ Every count above is knowable before any φ is computed.
 would use — the active system partition scheme, the connectivity-pruned
 purview sets, the mechanism partitions per (mechanism, purview) size pair —
 and returns the counts as an {class}`~pyphi.cost.AnalysisEstimate`, without evaluating
-anything:
+anything. It does not test which purviews the
+{ref}`transition probabilities rule out <complexity-dependence>`, so it can count
+many more purviews than the analysis evaluates:
 
 ```{code-cell} python
 import pyphi

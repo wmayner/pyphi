@@ -32,6 +32,7 @@ from pyphi.cost import partition_sweep_count
 from pyphi.direction import Direction
 from pyphi.formalism import iit4
 from pyphi.formalism.iit4 import _cause_purviews
+from pyphi.formalism.iit4 import _dependence
 from pyphi.formalism.iit4 import _effect_purviews
 from pyphi.formalism.iit4 import _few_targets_mip
 from pyphi.formalism.iit4 import _kernels
@@ -1590,7 +1591,14 @@ def test_deferred_find_mice_matches_exhaustive(name, purview_strategy, monkeypat
             general_results = [
                 system.find_mice(direction, mech) for direction, mech in pairs_list
             ]
-    for fast, general in zip(fast_results, general_results, strict=True):
+    for pair, fast, general in zip(
+        pairs_list, fast_results, general_results, strict=True
+    ):
+        if general.phi == 0.0 and _dependence.candidate_purviews(system, *pair)[1]:
+            # The fast search leaves out some of the purviews tied at φ = 0.
+            assert fast.phi == 0.0
+            assert fast.purview in ((), *(t.purview for t in general.purview_ties))
+            continue
         assert fast.purview == general.purview
         assert fast.phi == pytest.approx(general.phi, rel=1e-12, abs=1e-12)
         assert fast.partition == general.partition

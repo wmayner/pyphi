@@ -38,8 +38,14 @@ its budget, the dense count indicates the size of the infeasible search.
 purviews, mechanism partitions) to time. The system-partition axis is not
 calibrated to seconds, so a `compute="sia"` estimate reports counts but no
 time, and a full estimate (`compute="full"` in MCP, `compute=None` in Python)
-is a lower bound. Compare axes by their counts:
+leaves that work out. Compare axes by their counts:
 the system-partition count grows fastest with the number of units.
+
+The distinction counts can also be far too high. Under IIT 4.0, the analysis
+skips purviews over which the transition probabilities make φ zero in every
+state, and the estimate does not test for them. Units that compute parity are
+the clearest case: on a 12-unit XOR ring, 99.7% of the mechanism–purview pairs
+are skipped.
 
 Besides the caching and checkpointing covered here, the other levers for
 expensive work are running on multiple cores (`pyphi.config.parallel = True`;

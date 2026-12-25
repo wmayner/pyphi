@@ -2995,6 +2995,29 @@ def _purview_fingerprint(cs: Any) -> bytes:
     return h.digest()
 
 
+def reachable_units(
+    cm: Any, direction: Direction, mechanism: tuple[int, ...], units: tuple[int, ...]
+) -> tuple[int, ...]:
+    """Return the units connected to any mechanism unit in ``direction``.
+
+    Any other unit is isolated from the mechanism, so it cannot belong to an
+    irreducible purview.
+    """
+    rows, bits = _connectivity._cm_masks(cm)
+    if direction == Direction.EFFECT:
+        mech_out = 0
+        for i in mechanism:
+            mech_out |= rows[i]
+        return tuple(j for j in units if mech_out & bits[j])
+    if direction == Direction.CAUSE:
+        mech_mask = 0
+        for i in mechanism:
+            mech_mask |= bits[i]
+        return tuple(j for j in units if rows[j] & mech_mask)
+    _validate.direction(direction)
+    raise AssertionError("unreachable")
+
+
 def potential_purviews(
     cs: Any,
     direction: Direction,
@@ -3054,7 +3077,8 @@ def potential_purviews(
     # Apart from an empty mechanism and an explicit list with no valid
     # purview, an empty result always comes from connectivity. The reason
     # attached to a null MICE (``pyphi.formalism.queries._null_mice_reason``)
-    # depends on this, so a filter of any other kind must update it too.
+    # depends on this. Purviews that the transition probabilities rule out
+    # are left out later, by ``pyphi.formalism.iit4._dependence``.
     if purview_indices is not None:
         purview_indices = tuple(
             sorted(set(cs.unit_indices).intersection(purview_indices))
@@ -3079,22 +3103,7 @@ def potential_purviews(
             if purview_indices is None
             else purview_indices
         )
-        rows, bits = _connectivity._cm_masks(cm)
-        # Only units directly connected to ``mechanism`` in ``direction`` can
-        # belong to an irreducible purview; any other unit is isolated.
-        if direction == Direction.EFFECT:
-            mech_out = 0
-            for i in mechanism:
-                mech_out |= rows[i]
-            reachable = tuple(j for j in units if mech_out & bits[j])
-        elif direction == Direction.CAUSE:
-            mech_mask = 0
-            for i in mechanism:
-                mech_mask |= bits[i]
-            reachable = tuple(j for j in units if rows[j] & mech_mask)
-        else:
-            _validate.direction(direction)
-            raise AssertionError("unreachable")
+        reachable = reachable_units(cm, direction, mechanism, units)
         if not reachable:
             return ()
         # Bipartite connectivity is monotone in the purview: if ``mechanism``

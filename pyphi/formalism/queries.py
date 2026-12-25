@@ -319,17 +319,53 @@ def _mechanism_and_purviews(
     return units, [_units(cs, p, seen) for p in purviews]
 
 
+_CUSTOM_MIP_OPTIONS = (
+    "partitions",
+    "state",
+    "mechanism_measure",
+    "specification_measure",
+)
+"""Keywords that change what a partition search evaluates."""
+
+
+def _candidate_purviews(
+    cs: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purviews: Any,
+    options: Iterable[str] = (),
+) -> tuple[tuple[tuple[int, ...], ...], bool]:
+    """Return the purviews to search, and whether certain zeros were left out.
+
+    Connectivity rules out some purviews. Where the active formalism allows
+    it, those over which the transition probabilities make φ zero in every
+    specified state are left out as well.
+    """
+    if config.formalism.iit.version != "IIT_3_0" and not any(
+        option in _CUSTOM_MIP_OPTIONS for option in options
+    ):
+        from pyphi.formalism.iit4 import _dependence
+
+        if direction in (Direction.CAUSE, Direction.EFFECT) and _dependence.applies(cs):
+            return _dependence.candidate_purviews(cs, direction, mechanism, purviews)
+    return _ra.potential_purviews(cs, direction, mechanism, purviews), False
+
+
 def _null_mice_reason(
-    cs: Any, mechanism: tuple[int, ...], purviews: Any
+    cs: Any, mechanism: tuple[int, ...], purviews: Any, skipped_zeros: bool
 ) -> NullResultReason:
     """Why a MICE search found nothing to evaluate.
 
     An empty mechanism, or an explicit list that names no purview of this
-    system, is :attr:`NullResultReason.NO_PURVIEWS`. Every other empty
-    result is the connectivity shortcut: no unit is linked to the mechanism
-    in this direction, or every linked purview is block-reducible, so φ is
-    0 and no repertoire is computed.
+    system, is :attr:`NullResultReason.NO_PURVIEWS`. If the transition
+    probabilities ruled out a purview that connectivity allows, it is
+    :attr:`NullResultReason.TPM_REDUCIBLE`. Every other empty result is the
+    connectivity shortcut: no unit is linked to the mechanism in this
+    direction, or every linked purview is block-reducible. In the last two
+    cases φ is 0 and no repertoire is computed.
     """
+    if skipped_zeros:
+        return NullResultReason.TPM_REDUCIBLE
     if not mechanism:
         return NullResultReason.NO_PURVIEWS
     if purviews is not None and not _utils.explicit_subsets(cs.unit_indices, purviews):
@@ -524,6 +560,11 @@ def find_mice(
     :mod:`pyphi.resolve_ties`. When connectivity leaves no irreducible
     purview, the returned MICE has φ = 0, an empty purview, and reason
     :attr:`~pyphi.models.explanation.NullResultReason.CONNECTIVITY_REDUCIBLE`.
+    Under the IIT 4.0 presets, the search skips purviews that the
+    transition probabilities prove reducible in every state. Skipped
+    purviews count as zero rivals for exact margins and are absent
+    from ties at zero. If none remain, the reason is
+    :attr:`~pyphi.models.explanation.NullResultReason.TPM_REDUCIBLE`.
     When ``config.infrastructure.validate_phi_bounds``
     is set and a purview is found, the winning φ is checked against the
     distinction and partition upper bounds. The bounds are certified for
@@ -531,7 +572,9 @@ def find_mice(
     outside that domain the check is skipped.
     """
     mechanism, purviews = _mechanism_and_purviews(cs, mechanism, purviews)
-    purviews_list = _ra.potential_purviews(cs, direction, mechanism, purviews)
+    purviews_list, skipped_zeros = _candidate_purviews(
+        cs, direction, mechanism, purviews, kwargs
+    )
 
     if direction == Direction.CAUSE:
         mice_class = MaximallyIrreducibleCause
@@ -544,7 +587,7 @@ def find_mice(
     if purviews_list:
         null_reason = NullResultReason.NO_PURVIEWS
     else:
-        null_reason = _null_mice_reason(cs, mechanism, purviews)
+        null_reason = _null_mice_reason(cs, mechanism, purviews, skipped_zeros)
     no_purviews = mice_class(
         _null_ria(
             direction,
@@ -575,15 +618,7 @@ def find_mice(
     )
 
     winner = None
-    if not any(
-        key in kwargs
-        for key in (
-            "partitions",
-            "state",
-            "mechanism_measure",
-            "specification_measure",
-        )
-    ) and (
+    if not any(key in kwargs for key in _CUSTOM_MIP_OPTIONS) and (
         not will_parallelize
         or len(cs.substrate.factored_tpm.alphabet_sizes)
         > _ra._MAX_REPERTOIRE_SUBSTRATE_SIZE
@@ -603,6 +638,7 @@ def find_mice(
                     config.infrastructure.progress_bars,
                 )
             ),
+            skipped_zeros=skipped_zeros,
         )
 
     if winner is None:
@@ -634,8 +670,12 @@ def find_mice(
         for tie in ties:
             tie.set_purview_ties(ties)
         winner = ties[0]
-        if selection.margin is not None:
-            winner.purview_margin = selection.margin
+        if _reports_purview_margin():
+            if selection.margin is not None:
+                winner.purview_margin = selection.margin
+            elif skipped_zeros:
+                # numerics: exact — the only rivals have φ = 0.
+                winner.purview_margin = max(0.0, float(winner.phi))
     _validate_mice_bounds(winner, cs, direction, mechanism)
     return winner
 
@@ -724,8 +764,11 @@ def distinction(
         )
     shortcircuit = config.formalism.iit.shortcircuit_distinctions
 
-    if shortcircuit and not _ra.potential_purviews(
-        cs, Direction.EFFECT, mechanism, effect_purviews
+    if (
+        shortcircuit
+        and not _candidate_purviews(
+            cs, Direction.EFFECT, mechanism, effect_purviews, kwargs
+        )[0]
     ):
         # The effect side is trivially reducible, so the distinction's φ is 0
         # no matter the cause; the cause search is skipped.
@@ -764,6 +807,12 @@ def distinction(
     return Distinction(mechanism=mechanism, cause=cause, effect=effect)
 
 
+def _reports_purview_margin() -> bool:
+    """A difference of heuristic upper bounds cannot certify a margin."""
+    iit = config.formalism.iit
+    return iit.version == "IIT_3_0" or iit.mip_search != "UPPER_BOUND"
+
+
 def finalize_mice(
     direction: Direction,
     rias: Iterable[Any],
@@ -776,7 +825,7 @@ def finalize_mice(
     """Assemble the winning MICE from per-purview RIAs in canonical order.
 
     Restores ``canonical_purviews`` order, resolves purview ties, computes the
-    exact ``purview_margin``, and runs ``validate_phi_bounds`` when ``system``
+    ``purview_margin`` for exact searches, and runs ``validate_phi_bounds`` when ``system``
     is supplied. Shared by :func:`find_mice` and sharded campaign merges.
     """
     mice_cls = (
@@ -796,7 +845,7 @@ def finalize_mice(
         tie.set_purview_ties(ties)
     winner = ties[0]
     others = [m for m in all_mice if m is not winner]
-    if others:
+    if others and _reports_purview_margin():
         # numerics: exact — reported margin, not a selection.
         best_rival = max(float(m.phi) for m in others)
         # numerics: exact — reported margin, not a selection.

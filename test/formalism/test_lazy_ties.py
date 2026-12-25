@@ -22,6 +22,7 @@ from pyphi import estimate_analysis
 from pyphi import relabel
 from pyphi import serialize
 from pyphi.conf import presets
+from pyphi.formalism.iit4 import _dependence
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _mechanism_mip as mip
 from pyphi.formalism.iit4 import _product_bounds as pb
@@ -618,6 +619,8 @@ def test_mice_scores_identical_driver_states_once(monkeypatch, stop):
         return original(*args, **kwargs)
 
     monkeypatch.setattr(mip, "_select_pending", counted)
+    # The transition probabilities settle this pair without a search.
+    monkeypatch.setattr(_dependence, "applies", lambda _: False)
     with (
         IIT_4_CONFIG,
         config.override(

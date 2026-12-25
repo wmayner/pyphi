@@ -67,7 +67,6 @@ _EXACT_ONLY_STRATEGIES = frozenset(
     }
 )
 _BUILTIN_STRATEGIES = _REPLAY_STRATEGIES | _EXACT_ONLY_STRATEGIES | {"NONE"}
-_POSITIVE_BEATS_ZERO_KEYS = frozenset({"PHI", "NORMALIZED_PHI"})
 
 
 def _normalize_strategy(strategy: str | Sequence[str]) -> tuple[str, ...]:
@@ -1098,7 +1097,7 @@ class _TolerantSelectionAccumulator[T]:
         self._positive_beats_zero = (
             positive_beats_zero
             and maximize
-            and self._primary_name in _POSITIVE_BEATS_ZERO_KEYS
+            and self._primary_name in resolve_ties.POSITIVE_BEATS_ZERO
         )
         self._best_key: Any = None
         self._band: list[tuple[int, Any, T]] = []

@@ -431,6 +431,17 @@ ties and reports `OTHER_DIRECTION_REDUCIBLE`. Set this option to
 `False` to request both directions. The early stop within each
 partition sweep is controlled separately.
 
+Under both IIT 4.0 presets, the search skips purviews that the
+transition probabilities prove reducible in every state. These purviews
+still count as rivals with φ = 0 when computing the exact purview margin.
+If the winner has φ = 0, its ties include only the purviews actually
+searched. If the probabilities rule out every candidate, the cause or
+effect has φ = 0, an empty purview, no margins or ties, and the reason
+`TPM_REDUCIBLE`. To inspect a specific pair, use `System.find_mip`.
+
+In IIT 4.0, `mip_search="UPPER_BOUND"` leaves `purview_margin` unset.
+Two upper bounds can differ even when the exact scores tie.
+
 To move from margins in value units to distances in *parameter* units — how
 far a connection weight can move before a selection switches — see
 {doc}`Explore substrate parameter landscapes <landscape>`.

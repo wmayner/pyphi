@@ -27,6 +27,9 @@ from .utils import iter_with_default
 
 T = TypeVar("T")
 
+POSITIVE_BEATS_ZERO = frozenset({"PHI", "NORMALIZED_PHI"})
+"""IIT 4.0 maximization keys that separate zero from every positive value."""
+
 
 # ---------------------------------------------------------------------------
 # Cascade primitive
@@ -1017,7 +1020,7 @@ def resolve[T](
             survivors = list(_tied_with_extremum(survivors, keys, extremum))
             if (
                 operation is max
-                and name in ("PHI", "NORMALIZED_PHI")
+                and name in POSITIVE_BEATS_ZERO
                 and config.formalism.iit.version != "IIT_3_0"
                 and extremum > 0
             ):

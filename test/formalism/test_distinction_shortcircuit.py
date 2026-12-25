@@ -107,8 +107,9 @@ def test_effect_search_skipped_when_cause_phi_zero(monkeypatch):
         return real(cs, direction, mechanism, **kwargs)
 
     monkeypatch.setattr(queries, "find_mice", zero_cause)
+    # Unit 1 has candidate effect purviews, so the cause is searched first.
     system = examples.basic_system()
-    d = queries.distinction(system, (0,))
+    d = queries.distinction(system, (1,))
     assert calls == [Direction.CAUSE]
     assert not numerics.is_positive(d.phi)
     assert tuple(d.effect.reasons) == (NullResultReason.OTHER_DIRECTION_REDUCIBLE,)
