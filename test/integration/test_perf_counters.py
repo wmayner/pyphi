@@ -61,7 +61,17 @@ def test_call_counts_are_independent_of_live_analyses():
 @pytest.mark.parametrize("key", sorted(GATE_SUBSET))
 def test_call_counts_pinned(key: str) -> None:
     counts = pinned_counts(key)
-    assert counts == _PINS[key], (
+    expected = _PINS[key]
+    variants = [expected]
+    if key == "rule110_iit4_2023::phi_structure":
+        # NumPy CPU dispatch can shift a provisional score by one ulp.
+        # Two mechanisms verify either the singleton or the three-unit
+        # rival. Both verify to the same φ. Only cache hits differ.
+        frame = "frozen_map.py:__eq__"
+        hits = (65, 72)
+        assert expected[frame] in hits
+        variants = [{**expected, frame: n} for n in hits]
+    assert counts in variants, (
         f"{key} call counts changed from the pins. If this is a deliberate "
         f"algorithm change, regenerate: uv run python scripts/gen_perf_counts.py"
     )

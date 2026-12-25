@@ -740,7 +740,7 @@ different numbers. Recompute results from any of these.
 | `pyphi.estimate_analysis`, `pyphi.phi_posterior` | take `formalism=`; `phi_posterior` also takes `progress=` |
 | `dynamics.simulate(tpm, initial_state, timesteps, clamp, rng, seed)` and `dynamics.mean_dynamics(tpm, repetitions, seed)` with `seed` or `rng` positional; `rng` won when both were given | `seed=` and `rng=` are keyword-only on both, and giving both raises a `TypeError` |
 | `ConfigSnapshot.as_kwargs()` and `FormalismConfig.as_kwargs()` (rc1–rc4) | removed (flat kwargs dropped colliding fields like `version`); pass `config.override(snapshot)` directly or use `snapshot.as_overrides()` |
-| `analyze_trajectory(..., unreachable=...)` and `phi_posterior(..., on_unreachable="record")` | unified as `on_unreachable="raise"` / `"skip"` (and `"nan"` on `phi_posterior`) across workflows |
+| `analyze_trajectory(..., unreachable=...)` and `phi_posterior(..., on_unreachable="record")` | unified as `on_unreachable="raise"` / `"skip"` across workflows |
 | Per-level parallel defaults `parallel_*_evaluation["parallel"] = False` (rc1–rc4) | the five recommended levels (`complex`, `distinction`, `partition`, `purview`, `macro_system`) now default to `True`, so setting `pyphi.config.parallel = True` enables parallelism uniformly |
 
 The IIT 3.0 and actual-causation methods that took `**kwargs` and ignored what

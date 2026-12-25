@@ -522,7 +522,7 @@ read this section before anything else.
 | `estimate_analysis`, `phi_posterior` without `formalism=` | both take `formalism=`; `phi_posterior` also takes `progress=` |
 | `dynamics.simulate` / `mean_dynamics` with positional `seed` or `rng` (`rng` won when both were given) | `seed=` and `rng=` keyword-only; giving both raises `TypeError` |
 | `ConfigSnapshot.as_kwargs()` / `FormalismConfig.as_kwargs()` (rc1–rc4) | removed; pass `config.override(snapshot)` directly or use `snapshot.as_overrides()` |
-| `analyze_trajectory(..., unreachable=...)` / `phi_posterior(..., on_unreachable="record")` | unified as `on_unreachable="raise"` / `"skip"` (and `"nan"` on `phi_posterior`) |
+| `analyze_trajectory(..., unreachable=...)` / `phi_posterior(..., on_unreachable="record")` | unified as `on_unreachable="raise"` / `"skip"` |
 | per-level `parallel_*_evaluation["parallel"] = False` defaults (rc1–rc4) | five recommended levels default to `True`, so `pyphi.config.parallel = True` works uniformly |
 
 The IIT 3.0 and actual-causation methods that dropped unknown keywords

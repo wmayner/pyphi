@@ -28,6 +28,7 @@ from pyphi.campaign.shards import plan_sia_shards
 from pyphi.conf import presets
 from pyphi.cost import MechanismWorkload
 from pyphi.warnings import PyPhiWarning
+from test.campaign.helpers import requires_slurm_shell
 
 
 @pytest.fixture(autouse=True)
@@ -138,7 +139,7 @@ def test_empty_strides_never_invoke_whole_sia(monkeypatch):
                     )
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@requires_slurm_shell
 def test_sync_keeps_submitted_slurm_indices_stable(tmp_path):
     campaign = Campaign.map(abs, [-10, -20, -30]).write(
         tmp_path / "slurm", backend=SlurmBackend(python_executable=sys.executable)
@@ -277,7 +278,7 @@ def test_reject_unsupported_manifest_before_decoding_body(tmp_path, version):
         Campaign.open(camp.directory)
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@requires_slurm_shell
 def test_changed_code_does_not_mix_results_on_resume(tmp_path, monkeypatch, request):
     import importlib
 
@@ -403,7 +404,7 @@ def test_staged_directory_is_pinned_across_submissions(tmp_path):
     assert (camp.directory / "observations/data.txt").read_text() == "original"
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@requires_slurm_shell
 def test_worker_detects_staged_input_changed_after_submission(tmp_path):
     data = tmp_path / "data.txt"
     data.write_text("original")

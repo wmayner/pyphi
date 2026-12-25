@@ -1,6 +1,17 @@
 """Small real campaigns shared by the runner and collection tests."""
 
+import os
+import shutil
+
+import pytest
+
 from pyphi.campaign.runner import run_task
+
+# On Windows, bash.exe may be a WSL launcher without a Linux distribution.
+requires_slurm_shell = pytest.mark.skipif(
+    os.name != "posix" or shutil.which("bash") is None,
+    reason="Slurm sbatch scripts require POSIX bash",
+)
 
 BASIC_STATE = (1, 0, 0)
 

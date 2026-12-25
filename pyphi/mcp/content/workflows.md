@@ -57,6 +57,9 @@ Every core result object (`Analysis`, `SystemIrreducibilityAnalysis`,
   `coarse_grain` / `blackbox`, evaluate a single macro system with
   `MacroSystem.from_micro(substrate, macro_units, history)`, or search across
   spatial/temporal grains with `pyphi.analyze(substrate, state_or_history, grains=SearchBounds(...))`.
+  A `PyPhiWarning` counts unreachable candidates omitted from the search by
+  their longest micro grain. A gated candidate remains in `records` with an
+  upper bound and `phi=None`.
   Macro grain definitions live on `.macro_units` (`MacroSystem.macro_units`,
   `Complex.macro_units`, `ExcludedCandidate.macro_units`); `System.units`
   always holds the `UnitState` objects of the system.
@@ -79,7 +82,7 @@ All workflow drivers accept `parallel=True` (automatically disabling nested
 parallelism inside workers) and return result objects with `.to_pandas()`,
 `.plot()`, and `pyphi.save` / `pyphi.load` support:
 
-- **`pyphi.estimate`** — `estimate_tpm` (Dirichlet posterior TPM estimation
+- **`pyphi.estimate`** — `estimate_substrate` (Dirichlet posterior TPM estimation
   with `CoverageReport` and `SubstratePosterior`) and `phi_posterior`
   (propagating TPM uncertainty into a `PhiPosterior`).
 - **`pyphi.sweep`** — Evaluate `analyze` across grids of substrates, states,

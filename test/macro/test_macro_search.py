@@ -1,5 +1,6 @@
 """Tests for pyphi.macro.search: bounded intrinsic-unit search (Eqs 16-20)."""
 
+import warnings
 from types import SimpleNamespace
 
 import hypothesis.extra.numpy as hnp
@@ -9,6 +10,7 @@ from hypothesis import given
 from hypothesis import settings
 from hypothesis import strategies as st
 
+from pyphi import analyze
 from pyphi import config
 from pyphi import numerics
 from pyphi.conf import ConfigurationError
@@ -39,6 +41,7 @@ from pyphi.macro.units import coarse_grain
 from pyphi.macro.units import micro_unit
 from pyphi.substrate import Substrate
 from pyphi.system import System
+from pyphi.warnings import PyPhiWarning
 from test.conftest import IIT_4_CONFIG
 from test.hypothesis_utils import example_budget
 from test.macro.test_macro_criteria import bu_substrate
@@ -1980,3 +1983,80 @@ def test_ceiling_uses_highest_specification_in_tied_state_family(monkeypatch):
     assert _strictly_below(cause.intrinsic_specification, incumbent)
     assert ceiling == higher.intrinsic_specification
     assert not _strictly_below(ceiling, incumbent)
+
+
+def _copy_nor_substrate():
+    """W copies S, S is NOR(W, C) and C copies S.
+
+    ``(1, 0, 0)`` has no predecessor; ``(1, 0, 1)`` has one. Both lead to
+    ``(0, 0, 0)``.
+    """
+    states = [tuple((i >> k) & 1 for k in range(3)) for i in range(8)]
+    tpm = np.array([[s, 1 - (w | c), s] for w, s, c in states], dtype=float)
+    return Substrate(tpm, unit_labels=("W", "S", "C"))
+
+
+UNREACHABLE_START = [(1, 0, 0), (0, 0, 0)]
+REACHABLE_START = [(1, 0, 1), (0, 0, 0)]
+TWO_STEP = SearchBounds(max_constituents=3, max_update_grain=2)
+
+
+def _caught(search, history, **kwargs):
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        result = search(_copy_nor_substrate(), history, **kwargs)
+    return result, [w for w in caught if issubclass(w.category, PyPhiWarning)]
+
+
+def _two_step_records(result):
+    return [
+        r
+        for r in result.records
+        if any(unit.micro_grain == 2 for unit in r.system.macro_units)
+    ]
+
+
+@pytest.mark.parametrize("prune", ["certified", "off"])
+@pytest.mark.parametrize("search", [complexes, intrinsic_units, valid_systems])
+def test_search_warns_once_about_candidates_dropped_as_unreachable(search, prune):
+    with IIT_4_CONFIG:
+        result, caught = _caught(search, UNREACHABLE_START, bounds=TWO_STEP, prune=prune)
+    (warning,) = caught
+    assert "12 with longest micro grain 2" in str(warning.message)
+    assert "longest micro grain 1" not in str(warning.message)
+    assert warning.filename == __file__
+    if search is complexes:
+        assert len(result.records) == 27
+        assert not _two_step_records(result)
+
+
+@pytest.mark.parametrize(
+    ("history", "bounds"),
+    [(REACHABLE_START, TWO_STEP), ((0, 0, 0), SearchBounds(max_constituents=3))],
+)
+@pytest.mark.parametrize("search", [complexes, intrinsic_units, valid_systems])
+def test_search_without_dropped_candidates_is_silent(search, history, bounds):
+    with IIT_4_CONFIG:
+        result, caught = _caught(search, history, bounds=bounds)
+    assert not caught
+    if search is complexes and bounds is TWO_STEP:
+        assert len(result.records) == 39
+        assert len(_two_step_records(result)) == 12
+
+
+def test_dropped_candidate_warning_is_the_same_in_parallel():
+    def run():
+        return _caught(analyze, UNREACHABLE_START, grains=TWO_STEP)
+
+    with IIT_4_CONFIG:
+        sequential, (expected,) = run()
+        enabled = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
+        with config.override(
+            parallel=True,
+            parallel_workers=2,
+            parallel_macro_system_evaluation=enabled,
+        ):
+            parallel, (warning,) = run()
+    assert str(warning.message) == str(expected.message)
+    assert warning.filename == expected.filename == __file__
+    assert parallel == sequential

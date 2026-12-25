@@ -186,14 +186,20 @@ candidate cannot in turn exclude anything. For how the cascade resolves
 overlapping candidates, see the
 {doc}`recursive-exclusion tutorial <../tutorials/recursive-exclusion>`.
 
-`records` holds every candidate system the search considered, so its length
-is the realized version of the pre-flight estimate. Because a system's φₛ is
-bounded by certified upper bounds — the single-sender effect-perturbation chord
-bound (under both IIT 4.0 2023 and 2026) and, under IIT 4.0 (2026), the
-system's intrinsic information — the search may skip some candidates' partition
-sweeps; those records carry `gated=True` and an upper bound (`ii_ceiling`) in
-place of an exact φₛ (pass `prune="off"` to evaluate every candidate). Here the
-lengths match: the worst case of eight candidate systems was reached exactly.
+If a candidate's state is unreachable, the search drops that candidate
+and emits one `PyPhiWarning` at the end of the search. The warning counts
+distinct dropped candidates by their longest micro grain. For example, if
+the first state in a two-step history has no possible predecessor, all
+two-step candidates can drop out even when the observed transition is
+valid. Check the warning before comparing temporal grains.
+
+`records` includes the remaining candidates, even when a certified upper
+bound lets the search skip a partition sweep. Both IIT 4.0 presets use the
+single-sender effect-perturbation chord bound. The 2026 preset can also use
+the system's intrinsic information. A skipped sweep leaves a record with
+`gated=True` and an upper bound (`ii_ceiling`) in place of an exact φₛ.
+Pass `prune="off"` to evaluate every reachable candidate. Here the search
+reached all eight candidates in the estimate and gated one of them.
 
 ```{code-cell} python
 len(result.records), estimate.distinct_systems_upper_bound

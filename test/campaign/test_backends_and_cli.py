@@ -24,6 +24,7 @@ from pyphi.exceptions import MissingOptionalDependenciesError
 from pyphi.sweeps import SweepResult
 from pyphi.sweeps import sweep
 from pyphi.warnings import PyPhiWarning
+from test.campaign.helpers import requires_slurm_shell
 
 
 def _score_item(item, *, multiplier=1):
@@ -225,7 +226,7 @@ def test_htcondor_submit_mocked_and_empty_shortcircuit(tmp_path, monkeypatch):
     assert calls == []
 
 
-@pytest.mark.skipif(os.name != "posix", reason="Slurm sbatch scripts require POSIX bash")
+@requires_slurm_shell
 def test_slurm_backend_stage_and_array_execution_end_to_end(tmp_path):
     camp = Campaign.sweep(
         examples.basic_substrate(),
