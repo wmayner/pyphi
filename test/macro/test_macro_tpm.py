@@ -2,6 +2,9 @@
 
 import numpy as np
 import pytest
+from hypothesis import given
+from hypothesis import settings
+from hypothesis import strategies as st
 
 from pyphi import config
 from pyphi import exceptions
@@ -23,6 +26,10 @@ from pyphi.system import System
 from test.golden.scale import one_step_tpms
 from test.golden.scale import pair_ring_substrate
 from test.golden.scale import pair_units
+from test.hypothesis_utils import POSITIVE_LEVELS
+from test.hypothesis_utils import binary_transition
+from test.hypothesis_utils import example_budget
+from test.hypothesis_utils import unit_subset
 from test.macro.test_macro_sequence_distributions import _peak_bytes
 
 MIN_TPM = np.array(
@@ -356,8 +363,10 @@ class TestMicroReductionWithBackground:
 
     @pytest.mark.parametrize("subset", [(0,), (0, 1), (1, 3)])
     def test_identity_subset_equals_proper_tpms(self, subset):
-        substrate = _asymmetric_substrate()
-        state = (1, 0, 1, 0)
+        self._assert_identity(_asymmetric_substrate(), (1, 0, 1, 0), subset)
+
+    @staticmethod
+    def _assert_identity(substrate, state, subset):
         units = tuple(micro_unit(i) for i in subset)
         cause, effect = macro_tpms(substrate, units, (state,))
         system = System(substrate, state, subset=subset)
@@ -366,7 +375,22 @@ class TestMicroReductionWithBackground:
             (effect, system.proper_effect_marginal),
         ):
             for k in range(len(subset)):
-                assert np.allclose(built.factor(k), reference.factor(k), atol=1e-15)
+                np.testing.assert_allclose(
+                    built.factor(k), reference.factor(k), rtol=1e-13, atol=0
+                )
+
+    @settings(max_examples=example_budget(15), deadline=None)
+    @given(data=st.data())
+    def test_generated_micro_units_with_background(self, data):
+        substrate, _, state = data.draw(
+            binary_transition(2, 4, fully_connected=False, levels=POSITIVE_LEVELS)
+        )
+        excluded = data.draw(st.sampled_from(substrate.unit_indices))
+        subset = data.draw(
+            unit_subset(tuple(i for i in substrate.unit_indices if i != excluded))
+        )
+        with config.override(**presets.iit4_2026):
+            self._assert_identity(substrate, state, subset)
 
     def test_cause_and_effect_differ_with_background(self):
         substrate = _asymmetric_substrate()

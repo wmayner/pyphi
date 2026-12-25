@@ -9,6 +9,19 @@ Run ``uv run --all-extras pytest -m hypothesis --slow --hypothesis-profile=night
 to draw up to 1,000 examples of each property. Small finite domains can
 finish earlier. The scheduled job explores fresh examples on every run.
 
+Use ``binary_transition()`` for a reachable predecessor and successor pair,
+or ``small_system()`` for an initialized System. Pass ``fully_connected=False``
+to vary connectivity or ``levels=POSITIVE_LEVELS`` when the test needs full
+support. The strategies draw individual entries of each conditional law,
+so Hypothesis can shrink the law while keeping the transition reachable.
+Leave state validation on. Use ``unit_subset`` and ``mechanism_purview_pair``
+to draw queries in the system's unit order.
+
+Check optimized searches against exhaustive small instances, including
+ties and margins. For caches and checkpoint files, compare sequences of
+operations against an independent model with a fresh store per example.
+Keep a deterministic regression for each confirmed counterexample.
+
 ## Regression checks for scientific results
 
 Choose the checks that exercise what changed. Reproduce the failure on the

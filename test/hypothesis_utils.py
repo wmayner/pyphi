@@ -117,159 +117,74 @@ def teed(strategy, n=2):
 # PyPhi-specific strategies for property-based invariant testing
 # ============================================================================
 #
-# These strategies generate small binary substrates (2-3 nodes by default) for
-# Hypothesis property tests. They deliberately avoid invoking system state
-# validation: random TPMs frequently produce states with zero past probability,
-# which is fine mathematically but trips ``validate.state_reachable``. Tests
-# using these strategies should run inside
-# ``config.override(validate_system_states=False)``.
+# Draw the law itself so that Hypothesis can shrink individual probabilities
+# and edges. Dyadic entries give exact products on the small systems here.
+BINARY_LEVELS = (0.0, 0.25, 0.5, 0.75, 1.0)
+POSITIVE_LEVELS = (0.5, 0.25, 0.75, 0.125, 0.875)
 
 
 def binary_state(n):
-    """Strategy for a binary state of length ``n`` as a tuple of 0/1 ints."""
     return st.tuples(*([st.integers(0, 1)] * n))
 
 
 @composite
-def binary_state_by_node_tpm(draw, n, deterministic=False):
-    """Strategy for a state-by-unit TPM with ``n`` binary nodes.
-
-    Shape ``(2**n, n)`` with values in ``[0, 1]``. When ``deterministic`` is
-    True, values are exactly 0 or 1 (useful for "causally perfect" tests).
-    """
-    rows = 2**n
-    if deterministic:
-        bits = draw(
-            st.lists(
-                st.integers(0, 1),
-                min_size=rows * n,
-                max_size=rows * n,
-            )
-        )
-        arr = np.array(bits, dtype=np.float64).reshape(rows, n)
-    else:
-        # Discretize to a few levels so Hypothesis can shrink usefully and we
-        # don't hit pathological floats.
-        level = draw(
-            st.lists(
-                st.sampled_from([0.0, 0.25, 0.5, 0.75, 1.0]),
-                min_size=rows * n,
-                max_size=rows * n,
-            )
-        )
-        arr = np.array(level, dtype=np.float64).reshape(rows, n)
-    return arr
+def unit_subset(draw, units, *, allow_empty=False):
+    """Draw a subset in the supplied unit order, including noncontiguous sets."""
+    mask = draw(st.integers(0 if allow_empty else 1, (1 << len(units)) - 1))
+    return tuple(unit for i, unit in enumerate(units) if mask & (1 << i))
 
 
 @composite
-def fully_connected_cm(draw, n):
-    """Strategy for an all-ones connectivity matrix of size ``n``."""
-    _ = draw(st.just(0))  # consume one draw to satisfy composite
-    return np.ones((n, n), dtype=int)
-
-
-@composite
-def random_cm(draw, n):
-    """Strategy for a random binary connectivity matrix of size ``n``.
-
-    Self-loops (the diagonal) are always included; off-diagonal entries are
-    drawn independently. This avoids fully-disconnected nodes that produce
-    trivial systems.
-
-    Note: a CM drawn here is independent of any TPM, so pairing it with a dense
-    TPM (as ``small_substrate(fully_connected=False)`` would) is almost always
-    under-specified and rejected by the default ``validate_connectivity`` check.
-    Callers that exercise the non-fully-connected path must either build a TPM
-    that respects the drawn CM or set ``validate_connectivity=False``.
-    """
-    bits = draw(st.lists(st.integers(0, 1), min_size=n * n, max_size=n * n))
-    cm = np.array(bits, dtype=int).reshape(n, n)
-    np.fill_diagonal(cm, 1)
-    return cm
-
-
-@composite
-def small_substrate(
-    draw,
-    min_size=2,
-    max_size=3,
-    deterministic=False,
-    fully_connected=True,
+def binary_transition(
+    draw, min_size=2, max_size=3, *, fully_connected=True, levels=BINARY_LEVELS
 ):
-    """Strategy for a small ``Substrate``.
+    """Draw a substrate and a transition with positive joint probability.
 
-    Args:
-        min_size, max_size: number of nodes (defaults give 2-3 node nets so
-            Hypothesis can explore many seeds in reasonable time).
-        deterministic: if True, every TPM entry is exactly 0 or 1.
-        fully_connected: if True, use an all-ones CM; else draw a random CM
-            with self-loops guaranteed.
+    For each target, draw one probability per configuration of its parents.
+    Replicating those entries over nonparents makes the declared connectivity
+    valid even with no parents. A single predecessor witnesses reachability
+    of the entire outcome, including deterministic transitions.
     """
-    n = draw(st.integers(min_value=min_size, max_value=max_size))
-    tpm = draw(binary_state_by_node_tpm(n, deterministic=deterministic))
-    cm = draw(fully_connected_cm(n) if fully_connected else random_cm(n))
-    return Substrate(tpm, cm=cm)
+    n = draw(st.integers(min_size, max_size))
+    units = tuple(range(n))
+    tpm = np.empty((1 << n, n))
+    cm = np.zeros((n, n), dtype=int)
+    rows = np.arange(len(tpm))
+    for target in units:
+        parents = (
+            units if fully_connected else draw(unit_subset(units, allow_empty=True))
+        )
+        cm[list(parents), target] = 1
+        size = 1 << len(parents)
+        law = draw(st.lists(st.sampled_from(levels), min_size=size, max_size=size))
+        index = np.zeros_like(rows)
+        for bit, parent in enumerate(parents):
+            index |= ((rows >> parent) & 1) << bit
+        tpm[:, target] = np.asarray(law)[index]
+    before = draw(binary_state(n))
+    row = sum(x << i for i, x in enumerate(before))
+    after = tuple(int(p) if p in (0, 1) else draw(st.integers(0, 1)) for p in tpm[row])
+    return Substrate(tpm, cm=cm), before, after
 
 
 @composite
 def small_system(
-    draw,
-    min_size=2,
-    max_size=3,
-    deterministic=False,
-    fully_connected=True,
+    draw, min_size=2, max_size=3, *, fully_connected=True, levels=BINARY_LEVELS
 ):
-    """Strategy for a ``System`` over the full substrate.
-
-    Random TPMs frequently produce states whose backward TPM has zero
-    normalization (``StateUnreachableBackwardsError``). Those states are
-    discarded via ``assume`` rather than constructed-then-raised, so callers
-    don't need to handle the exception.
-    """
-    from pyphi.exceptions import StateUnreachableBackwardsError
-
-    substrate = draw(
-        small_substrate(
-            min_size=min_size,
-            max_size=max_size,
-            deterministic=deterministic,
-            fully_connected=fully_connected,
+    """A reachable binary system with validation enabled by the caller."""
+    substrate, _, state = draw(
+        binary_transition(
+            min_size, max_size, fully_connected=fully_connected, levels=levels
         )
     )
-    state = draw(binary_state(substrate.size))
-    try:
-        system = System(substrate, state, subset=substrate.unit_indices)
-        # Probe both directions up front so degenerate dynamics are filtered
-        # at construction rather than raising mid-test from any repertoire call.
-        all_indices = substrate.unit_indices
-        system.cause_repertoire((), ())
-        system.effect_repertoire((), ())
-        system.cause_repertoire(all_indices, all_indices)
-        system.effect_repertoire(all_indices, all_indices)
-        return system
-    except StateUnreachableBackwardsError:
-        assume(False)
-        # Unreachable; assume(False) raises UnsatisfiedAssumption.
-        raise
+    return System(substrate, state)
 
 
 @composite
 def mechanism_purview_pair(draw, system, allow_empty=False):
-    """Strategy for a ``(mechanism, purview)`` pair drawn from a system.
-
-    Both default to nonempty (the typical case for repertoire computation);
-    set ``allow_empty=True`` to allow the empty mechanism, which yields the
-    unconstrained repertoire by definition.
-    """
-    nodes = list(system.unit_indices)
-    min_mech = 0 if allow_empty else 1
-    mechanism = tuple(
-        sorted(draw(st.lists(st.sampled_from(nodes), min_size=min_mech, unique=True)))
-    )
-    purview = tuple(
-        sorted(draw(st.lists(st.sampled_from(nodes), min_size=1, unique=True)))
-    )
-    return mechanism, purview
+    """Draw two independently shrinking subsets of a system's units."""
+    units = system.unit_indices
+    return draw(unit_subset(units, allow_empty=allow_empty)), draw(unit_subset(units))
 
 
 # Seeded random substrates for metamorphic and differential tests ----------

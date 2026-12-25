@@ -24,6 +24,9 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from hypothesis import given
+from hypothesis import settings
+from hypothesis import strategies as st
 
 import pyphi
 from pyphi import Direction
@@ -49,6 +52,8 @@ from test.example_substrates import noisy_copy_ring
 from test.golden.scale import one_step_tpms
 from test.golden.scale import pair_units
 from test.golden.scale import sparse_ring
+from test.hypothesis_utils import binary_transition
+from test.hypothesis_utils import example_budget
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -390,7 +395,23 @@ def test_zero_tolerance_bound_ordering_and_certificates(
     name: str, substrate_fn, state: tuple[int, ...], preset_name: str, preset, tmp_path
 ) -> None:
     """Every upper/lower bound holds with zero slack and certificates persist."""
-    sub = substrate_fn()
+    sia = _check_bound_ordering(substrate_fn(), state, preset)
+    out_path = tmp_path / f"{name}_{preset_name}.json"
+    pyphi.save(sia, out_path)
+    reloaded = pyphi.load(out_path)
+    assert reloaded.specified_state_certified == sia.specified_state_certified
+    assert reloaded.partition_score == sia.partition_score
+
+
+@settings(max_examples=example_budget(10), deadline=None)
+@given(data=st.data(), dense=st.booleans(), use_cap=st.booleans())
+def test_certificates_on_reachable_transitions(data, dense, use_cap):
+    substrate, _, state = data.draw(binary_transition(fully_connected=dense))
+    preset = pyphi.iit4_2026 if use_cap else pyphi.iit4_2023
+    _check_bound_ordering(substrate, state, preset)
+
+
+def _check_bound_ordering(sub, state, preset):
     with config.override(**preset, parallel=False, progress_bars=False):
         exact = pyphi.analyze(sub, state)
 
@@ -436,12 +457,7 @@ def test_zero_tolerance_bound_ordering_and_certificates(
         if scoped_ces.big_phi_is_lower_bound:
             assert scoped_ces.big_phi <= exact.ces.big_phi
 
-        # (d) Certificate fields survive serialization round-trip verbatim.
-        out_path = tmp_path / f"{name}_{preset_name}.json"
-        pyphi.save(exact.sia, out_path)
-        reloaded = pyphi.load(out_path)
-        assert reloaded.specified_state_certified == exact.sia.specified_state_certified
-        assert reloaded.partition_score == exact.sia.partition_score
+        return exact.sia
 
 
 def test_certificate_flags_separate_positive_and_negative_cases(

@@ -1,10 +1,15 @@
 from fractions import Fraction
+from math import ldexp
 from math import log2
 
 import numpy as np
 import pytest
+from hypothesis import given
+from hypothesis import settings
+from hypothesis import strategies as st
 
 from pyphi import convert
+from test.hypothesis_utils import example_budget
 
 
 def test_le_index2state():
@@ -520,6 +525,49 @@ def test_fixed_point_projection_keeps_both_letters(n):
         reference = letters_of(table)
         np.testing.assert_array_equal(actual, reference[..., 1])
         np.testing.assert_array_equal(1 - actual, reference[..., 0])
+
+
+@st.composite
+def _projection_case(draw):
+    """Vary the size, memory layout and location of one nontrivial joint law."""
+    size = 1 << draw(st.integers(2, 8))
+    table = np.eye(size)
+    layout = draw(st.sampled_from(["C", "F", "swapped", "strided"]))
+    if layout == "F":
+        table = np.asfortranarray(table)
+    elif layout == "swapped":
+        table = table.astype(table.dtype.newbyteorder())
+    elif layout == "strided":
+        table = table[::-1, ::-1]
+    return table, draw(st.integers(0, size - 1))
+
+
+@settings(max_examples=example_budget(30), deadline=None)
+@given(case=_projection_case(), data=st.data())
+def test_sparse_joint_projection_agrees_with_integer_sums(case, data):
+    table, row = case
+    grid = 1 << 52
+    cuts = sorted(data.draw(st.lists(st.integers(0, grid), max_size=15)))
+    weights = [0] * len(table)
+    for left, right in zip([0, *cuts], [*cuts, grid], strict=True):
+        weights[data.draw(st.integers(0, len(table) - 1))] += right - left
+    table[row] = np.array(weights) / grid
+    observed = convert.to_2dimensional(convert.state_by_state2state_by_unit(table))
+    for bit, on in enumerate(observed[row]):
+        count = sum(w for i, w in enumerate(weights) if i & (1 << bit))
+        assert on == count / grid
+        assert 1 - on == (grid - count) / grid
+
+
+@settings(max_examples=example_budget(25), deadline=None)
+@given(case=_projection_case(), exponent=st.integers(54, 1074))
+def test_projection_refuses_to_drop_a_positive_off_probability(case, exponent):
+    table, row = case
+    table[row] = 0.0
+    table[row, -1] = 1.0
+    table[row, 0] = ldexp(1.0, -exponent)
+    with pytest.raises(ValueError, match="OFF probabilities"):
+        convert.state_by_state2state_by_unit(table)
 
 
 def test_projection_checks_every_row_before_taking_complements():
