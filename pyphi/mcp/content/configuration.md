@@ -160,7 +160,7 @@ The file is consulted only from the working directory, only at import time.
 | `memory_ceiling_bytes` | infrastructure | Per-process cache admission threshold in bytes. Overrides the percentage. Working arrays can exceed the threshold. |
 | `disk_cache_results` | infrastructure | Persist whole results to disk (off by default). |
 | `version` | formalism.iit | The version of IIT; set it through a preset (see above). |
-| `mip_search` | formalism.iit | `"EXACT"` (default) or `"UPPER_BOUND"` (IIT 4.0 only). The latter searches a subset of partitions and leaves `partition_margin=None`. For the same specified state, `sia.partition_score` bounds the minimum score before the cap from above. This guarantee does not extend to φₛ or its capped normalization. See `get_iit_reference("performance")`. |
+| `mip_search` | formalism.iit | `"EXACT"` (default) or `"UPPER_BOUND"` (IIT 4.0 only). The latter searches a subset of partitions and leaves `partition_margin` and `purview_margin` unset. For the same specified state, `sia.partition_score` bounds the minimum score before the cap from above. This guarantee does not extend to φₛ or its capped normalization. See `get_iit_reference("performance")`. |
 | `ces_measure` | formalism.iit | Distance measure for cause-effect structures. |
 | `shortcircuit_sia` | formalism.iit | Stop an exact IIT 4.0 partition sweep at the first zero clamped loss (default). Set `False` for full signed comparisons, ties and margins. |
 | `shortcircuit_distinctions` | formalism.iit | Skip the remaining MICE search when a distinction is already known reducible (on by default). Set `False` to request both directions. |

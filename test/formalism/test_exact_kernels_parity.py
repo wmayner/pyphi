@@ -1573,6 +1573,9 @@ def test_search_matches_the_general_search_on_a_pair_too_large_to_tabulate(monke
 )
 def test_deferred_find_mice_matches_exhaustive(name, purview_strategy, monkeypatch):
     """Deferred losing-purview materialization matches exhaustive find_mice."""
+    # Exercise the complete candidate list, including every tie at zero.
+    # The zero filter changes that list deliberately and has its own parity tests.
+    monkeypatch.setattr(_dependence, "applies", lambda _: False)
     spy = Spy(monkeypatch, _mechanism_mip, "find_mice_from_tables")
     settings = _settings("iit4_2026", True, purview_tie_resolution=purview_strategy)
     system = build(name)
@@ -1591,14 +1594,7 @@ def test_deferred_find_mice_matches_exhaustive(name, purview_strategy, monkeypat
             general_results = [
                 system.find_mice(direction, mech) for direction, mech in pairs_list
             ]
-    for pair, fast, general in zip(
-        pairs_list, fast_results, general_results, strict=True
-    ):
-        if general.phi == 0.0 and _dependence.candidate_purviews(system, *pair)[1]:
-            # The fast search leaves out some of the purviews tied at φ = 0.
-            assert fast.phi == 0.0
-            assert fast.purview in ((), *(t.purview for t in general.purview_ties))
-            continue
+    for fast, general in zip(fast_results, general_results, strict=True):
         assert fast.purview == general.purview
         assert fast.phi == pytest.approx(general.phi, rel=1e-12, abs=1e-12)
         assert fast.partition == general.partition
@@ -2822,9 +2818,9 @@ def test_batched_specifications_preserve_states_and_runners_up(
     batches = []
     score = _mechanism_mip._gid_specifications
 
-    def counted(direction, rows):
+    def counted(direction, rows, search=None):
         batches.append(len(rows))
-        yield from score(direction, rows)
+        yield from score(direction, rows, search)
 
     def prepare():
         return _mechanism_mip._prepare_purviews(

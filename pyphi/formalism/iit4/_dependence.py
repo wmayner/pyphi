@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Iterable
+from collections.abc import Sequence
 from typing import Any
 
 import numpy as np
@@ -82,8 +83,7 @@ def applies(system: Any) -> bool:
     from . import _mechanism_mip
 
     return (
-        _kernels.enabled()
-        and len(system.unit_indices) <= MAX_UNITS
+        len(system.unit_indices) <= MAX_UNITS
         and _mechanism_mip.certifies_zeros()
         and _kernels.supports(system)
     )
@@ -172,9 +172,14 @@ def _compute_reads(
     return positions, reads
 
 
-def _links(system: Any, unit: int, direction: Direction, retained: _Masks) -> _Masks:
+def _links(
+    system: Any,
+    unit: int,
+    direction: Direction,
+    retained: _Masks,
+    tables: _kernels.FactorTables,
+) -> _Masks:
     """Return the sources that a target depends on for each retained set."""
-    tables = _kernels.factor_tables(system)
     key = direction, unit
     found = tables.dependence.get(key)
     if found is None:
@@ -213,18 +218,24 @@ def certain_zeros(
     numpy.ndarray
         True where φ is certainly zero. False decides nothing.
     """
-    units = _kernels.factor_tables(system).units
+    tables = _kernels.factor_tables(system)
+    units = tables.units
     slot = {u: i for i, u in enumerate(units)}
-    whole = np.array([sum(1 << slot[u] for u in mechanism)], dtype=np.int64)
+    mech_mask = sum(1 << slot[u] for u in mechanism)
+    whole = np.array([mech_mask], dtype=np.int64)
     if direction == Direction.EFFECT:
         spanned = int(np.bitwise_or.reduce(purviews, initial=0))
         links = [
-            np.where((purviews >> i) & 1 == 1, _links(system, u, direction, whole), 0)
+            np.where(
+                (purviews >> i) & 1 == 1,
+                _links(system, u, direction, whole, tables),
+                0,
+            )
             for i, u in enumerate(units)
             if (spanned >> i) & 1
         ]
     else:
-        links = [_links(system, u, direction, purviews) for u in mechanism]
+        links = [_links(system, u, direction, purviews, tables) for u in mechanism]
     linked = np.zeros_like(purviews)
     for link in links:
         linked |= link
@@ -244,6 +255,131 @@ def certain_zeros(
         if np.array_equal(grown, group):
             return np.asarray(zero | (group != linked), dtype=np.bool_)
         group = grown
+
+
+def _unlinked_effect_max(tables: _kernels.FactorTables, unit: int) -> float:
+    """Return ``max_z p_e(z | ∅)`` without materializing a full subset table."""
+    likelihood = tables.effect_likelihood
+    n = likelihood(unit, 0).size
+    if n > MAX_CELLS:
+        # An oversize table can be unlinked by connectivity alone. Avoid
+        # summing it or guessing the probability used to scale state gaps.
+        return math.nan
+    return min(
+        1.0,
+        max(
+            math.fsum(likelihood(unit, letter).reshape(-1)) / n
+            for letter in range(tables.alphabet_sizes[unit])
+        ),
+    )
+
+
+def purview_extensions(
+    system: Any,
+    direction: Direction,
+    mechanism: tuple[int, ...],
+    purviews: Sequence[Purview],
+) -> dict[int, tuple[int, float]]:
+    """Map each purview with unlinked units to its linked core and scale factor.
+
+    When a purview ``Z`` splits into linked units ``Z_0`` and unlinked units
+    ``F``, every disintegrating partition ``θ`` of ``(M, Z)`` restricts to a
+    disintegrating partition ``θ|_{Z_0}`` of ``(M, Z_0)`` with
+    ``φ(M, Z, z, θ) = p(z_F) · φ(M, Z_0, z_0, θ|_{Z_0})`` and cut capacity at
+    most ``K(θ|_{Z_0}) + Δ``, achieving ``K(θ|_{Z_0}) + Δ`` when ``F`` joins
+    the empty-mechanism part. Under exact raw or normalized MIP selection, this
+    gives the bound in :mod:`pyphi.formalism.iit4._purview_extensions`
+    for each fixed state. Changing the specified state can break the bound.
+
+    Parameters
+    ----------
+    system : pyphi.system.System
+        A system supported by the factor tables with at most :data:`MAX_UNITS`
+        units.
+    direction : Direction
+        ``CAUSE`` or ``EFFECT``.
+    mechanism : tuple[int, ...]
+        The mechanism units.
+    purviews : Sequence[tuple[int, ...]]
+        Candidate purviews in search order.
+
+    Returns
+    -------
+    dict[int, tuple[int, float]]
+        ``index -> (core_index, factor)`` for every purview at ``index`` in
+        ``purviews`` that has both linked units (whose core purview also
+        appears in ``purviews``, at ``core_index``) and at least one unlinked
+        purview unit. ``factor`` is ``max_{z_F} p_e(z_F | ∅)`` for effects and
+        ``1 / |Ω_F|`` for causes.
+    """
+    if (
+        len(purviews) <= 1
+        or not mechanism
+        or direction not in (Direction.CAUSE, Direction.EFFECT)
+    ):
+        return {}
+    tables = _kernels.factor_tables(system)
+    units = tables.units
+    if len(units) > MAX_UNITS:
+        return {}
+    slot = {u: i for i, u in enumerate(units)}
+    bits = {u: 1 << i for u, i in slot.items()}
+    try:
+        mech_mask = sum(map(bits.__getitem__, mechanism))
+        masks = np.array(
+            [sum(map(bits.__getitem__, z)) for z in purviews], dtype=np.int64
+        )
+    except KeyError:
+        # Leave invalid candidates to the ordinary validation path.
+        return {}
+
+    if direction == Direction.EFFECT:
+        whole = np.array([mech_mask], dtype=np.int64)
+        spanned = int(np.bitwise_or.reduce(masks, initial=0))
+        linked_purview = 0
+        for i, u in enumerate(units):
+            if (spanned >> i) & 1 and _links(system, u, direction, whole, tables)[0]:
+                linked_purview |= 1 << i
+        core_masks = masks & linked_purview
+    else:
+        linked = np.zeros_like(masks)
+        for u in mechanism:
+            linked |= _links(system, u, direction, masks, tables)
+        core_masks = masks & linked
+
+    free_masks = masks ^ core_masks
+    is_ext = (core_masks != 0) & (free_masks != 0)
+    core_pos: dict[int, int] = {}
+    if is_ext.any():
+        core_indices = np.flatnonzero((free_masks == 0) & (core_masks != 0))
+        for idx in core_indices.tolist():
+            core_pos.setdefault(int(masks[idx]), idx)
+    if not core_pos:
+        return {}
+
+    ext_indices = np.flatnonzero(is_ext)
+    ext_cores = core_masks[ext_indices]
+    ext_free = free_masks[ext_indices]
+    spanned_free = int(np.bitwise_or.reduce(ext_free))
+
+    alphas = np.ones(len(ext_indices), dtype=np.float64)
+    for i, u in enumerate(units):
+        if (spanned_free >> i) & 1:
+            unit_factor = (
+                1.0 / tables.alphabet_sizes[u]
+                if direction == Direction.CAUSE
+                else _unlinked_effect_max(tables, u)
+            )
+            alphas = np.where((ext_free >> i) & 1, alphas * unit_factor, alphas)
+
+    result: dict[int, tuple[int, float]] = {}
+    for idx, cm, alpha in zip(
+        ext_indices.tolist(), ext_cores.tolist(), alphas.tolist(), strict=True
+    ):
+        core_idx = core_pos.get(cm)
+        if core_idx is not None and math.isfinite(alpha):
+            result[idx] = (core_idx, alpha)
+    return result
 
 
 def _canonical(purviews: Iterable[Purview]) -> tuple[Purview, ...]:

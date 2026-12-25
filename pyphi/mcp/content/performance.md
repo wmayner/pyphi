@@ -62,7 +62,9 @@ explicit formal guarantees:
   to 16 units per side. Every selected partition is re-evaluated through the
   exact reference evaluator. For a fixed specified state, `sia.partition_score`
   bounds the minimum normalized partition score before the cap from above.
-  The guarantee does not extend to φₛ or capped normalized φₛ.
+  The guarantee does not extend to φₛ or capped normalized φₛ. Purview
+  margins are unavailable because the difference of two upper bounds
+  cannot certify the gap.
   Reaches **18u dense** / **24u sparse** with dense
   exact s*, and switches automatically to log-space factored elimination past
   2²⁴ states to reach **64u `8×8` square grids and 100–200+ sparse rings

@@ -362,13 +362,34 @@ reported scores are still limited by their floating-point representation.
   start with general enumeration. Use ``pyphi.estimate_analysis`` when
   planning a full analysis.
 
-  Inside `find_mice`, candidate purviews are ordered by
-  their exact total-cut upper bound $\varphi(\theta_{\text{total}})$ so
-  purviews bounded below the current runner-up skip partition searches
-  altogether, binary tabulated normalizers are cached per table, and losing
-  purviews defer `JointPartition` construction, margin widening (`beyond()`),
-  and full re-evaluation (`evaluate_partition`) — materializing only winners,
-  borderline ties, and the top rival for `purview_margin`.
+  Inside `find_mice`, the search uses the complete cut to bound each
+  purview's $\varphi$. A bound strictly below the current runner-up lets
+  the search skip the partition sweep while preserving the margin.
+  The search constructs partitions and rechecks the full calculation for
+  potential winners, borderline ties and rivals that can set the margin.
+
+  In exact mode, the search can also postpone purviews that add units with
+  no dependence on the mechanism after inputs outside the pair are averaged.
+  Write $Z = C \cup F$, where $C$ contains the linked units and $F$ the
+  added units. For a **fixed state**, the added units scale each partition
+  loss by $p$, their unconstrained probability for an effect or their
+  uniform probability for a cause. Separating all of $F$ from the mechanism
+  adds the same capacity $D$ to every cut. If cut $i$ minimizes $L_i/K_i$
+  on $C$ and cut $j$ minimizes $L_j/(K_j+D)$, then $L_j \le L_i$. Otherwise
+  the second minimum would require $K_j > K_i$, giving the contradiction
+
+  $$
+  \frac{L_j}{L_i} \le \frac{K_j+D}{K_i+D}
+    < \frac{K_j}{K_i} \le \frac{L_j}{L_i}.
+  $$
+
+  A zero minimum stays zero. Thus the larger purview's loss is at most
+  $p L_i$. This bound alone cannot eliminate a purview. Scaling intrinsic
+  information can bring another state within the configured tie tolerance.
+  The search checks the gap to states outside the tie and the range of the
+  probabilities before applying the bound. When the checks are inconclusive,
+  it evaluates the larger purview. A losing purview can still determine
+  the exact margin.
 
 The table searches apply to both `System` and `MacroSystem` instances under
 the `DIRECTED_SET_PARTITION` and `JOINT_PARTITION_ALL` schemes, with the
@@ -530,9 +551,17 @@ alone provides no such guarantee. A disintegrating partition that keeps the
 whole mechanism together must separate it from the entire purview
 (Albantakis et al., 2023, Eq. 38).
 
-For a 12-unit ring in which each unit is the noisy parity of itself and its two
-neighbors, declared with every connection present, this rules out 99.7% of the
-33.5 million mechanism–purview pairs.
+In the 12-unit all-OFF ring from [#161](https://github.com/wmayner/pyphi/issues/161),
+each unit computes the parity of itself and its two neighbors with a 10% error
+rate. With every connection declared, the test leaves 107,564 of 33,538,050
+mechanism–purview pairs across both directions. Of those, 103,488 extend a
+smaller candidate by unlinked units.
+
+Declaring only the three inputs per unit gives the same 109 distinctions and
+the same $\varphi_s$ and $\Phi$ on this example. It also changes which rivals
+are eligible. In 84 cause searches, adding one unconnected unit to the winning
+purview gives the closest competitor under the dense declaration. That rival
+is absent under the sparse declaration, so the purview margin differs.
 
 Two further reductions act at the system level. A subsystem that is not strongly
 connected has $\varphi_s = 0$ by construction and is excluded from the search for

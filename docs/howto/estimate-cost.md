@@ -44,8 +44,10 @@ purviews. {doc}`/theory/computational-complexity` has the measurements.
 
 ## Count the work
 
-{func}`pyphi.estimate_analysis <pyphi.cost.estimate_analysis>` walks the same
-enumerations the analysis would, without computing any φ. It needs no state.
+{func}`pyphi.estimate_analysis <pyphi.cost.estimate_analysis>` counts candidate
+mechanisms, purviews and partitions without computing any φ. It needs no state.
+It uses connectivity to filter purviews. An IIT 4.0 analysis can skip many more
+when the {ref}`transition probabilities rule them out <complexity-dependence>`.
 
 ```{code-cell} python
 substrate = pyphi.examples.iit4_2023_fig6d_substrate()
@@ -57,9 +59,9 @@ estimate takes milliseconds at any size. On a sparsely connected substrate
 the estimate walks the purview sets that the connectivity leaves, and that
 walk has its own budget, `limit` (one million steps by default). When the
 count would exceed the budget, as it does for a ring of ten units, the
-estimate returns at once (in milliseconds) with `capped=True`; the counts are
-then lower bounds. A small budget shows what that looks like on this six-unit
-substrate:
+estimate returns at once (in milliseconds) with `capped=True`. Those counts
+are lower bounds on the candidate set before pruning by transition
+probabilities. This six-unit example uses a small budget to show the cap.
 
 ```{code-cell} python
 estimate = pyphi.estimate_analysis(substrate, limit=1_000)

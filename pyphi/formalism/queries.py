@@ -825,8 +825,9 @@ def finalize_mice(
     """Assemble the winning MICE from per-purview RIAs in canonical order.
 
     Restores ``canonical_purviews`` order, resolves purview ties, computes the
-    ``purview_margin`` for exact searches, and runs ``validate_phi_bounds`` when ``system``
-    is supplied. Shared by :func:`find_mice` and sharded campaign merges.
+    ``purview_margin`` for exact searches, and runs ``validate_phi_bounds``
+    when ``system`` is supplied. Shared by :func:`find_mice` and sharded
+    campaign merges.
     """
     mice_cls = (
         MaximallyIrreducibleCause

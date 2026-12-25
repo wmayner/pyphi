@@ -361,6 +361,8 @@ VALUES = (
 
 def report(mice):
     """Everything a MICE reports, with the exact bits of its floats."""
+    if not mice.purview:
+        return {"serialized": serialize.dumps(mice)}
     return {
         **{name: getattr(mice, name) for name in VALUES},
         "partition": str(mice.partition),
@@ -384,6 +386,7 @@ def assert_filter_changes_no_positive_result(build, monkeypatch, choose=None, **
         kept, left_out = _dependence.candidate_purviews(filtered, direction, mechanism)
         with monkeypatch.context() as patch:
             patch.setattr(_dependence, "applies", lambda _: False)
+            patch.setattr(_dependence, "purview_extensions", lambda *_: {})
             expected = queries.find_mice(plain, direction, mechanism, **kwargs)
         assert bool(found) == bool(expected)
         seen["zero" if not expected else "positive"] += 1
