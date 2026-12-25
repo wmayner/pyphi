@@ -289,12 +289,36 @@ def test_grouped_losses_preserve_order_across_batches_and_partial_windows():
 
 
 def test_binary_weighted_scores_match_rational_cross_powers():
+    delta = Fraction(1, 1 << 80)
+    ratios = (Fraction(2, 3), Fraction(1), Fraction(3, 2), 1 - delta, 1 + delta)
     for m, n in ((1, 1), (7, 3), (3, 7), (63, 63)):
-        for p, q in product((Fraction(2, 3), Fraction(1), Fraction(3, 2)), repeat=2):
+        for p, q in product(ratios, repeat=2):
             left = Loss(p, Fraction(2, 3), 1 << m)
             right = Loss(q, Fraction(3, 5), 1 << n)
             a, b = p ** (10 * n), q ** (9 * m)
             assert left.compare(right) == (a > b) - (a < b)
+
+
+@pytest.mark.parametrize("repeated", [True, False])
+def test_binary_loss_groups_match_exact_replay_in_both_directions(repeated):
+    """Exercise compact and wide keys, and equal counts with unequal weights."""
+    rng = np.random.default_rng(852)
+    tpm = rng.integers(1, 256, size=(16, 4)) / 256
+    if repeated:
+        tpm = np.where(tpm < 0.5, 0.25, 0.75)
+    state = (1, 0, 1, 1)
+    with IIT_4_CONFIG:
+        system = System(Substrate(tpm), state)
+        evaluator = _system_mip._Evaluator(
+            system,
+            {Direction.CAUSE: state, Direction.EFFECT: state if repeated else (0,) * 4},
+        )
+        rows = _system_mip.partition_table(4).severed
+        order = rng.integers(len(rows), size=400)
+        severed = np.asfortranarray(rows[order])
+        losses, inverse = evaluator.replay.binary_losses(severed)
+        for row, index in zip(severed, inverse, strict=True):
+            assert losses[index].compare(evaluator.loss(row)) == 0
 
 
 @pytest.mark.parametrize("exponent", [-1100, -1060, -300, -40, -10, -2, 0, 1, 40, 1100])

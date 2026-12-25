@@ -6,10 +6,13 @@ different representations that these functions convert between.
 """
 
 import logging
+from functools import lru_cache
 from math import log2
 
 import numpy as np
 
+from .cache.policy import _FunctoolsCacheAdapter
+from .cache.registry import register as _register_cache
 from .numerics import relatively_close
 from .utils import assume_integer
 
@@ -386,6 +389,43 @@ def _binary_marginals(tpm, *, tolerance=None):
     return factors.transpose(1, 0, 2).reshape((2,) * n + (n, 2), order="F")
 
 
+@lru_cache(maxsize=4)
+def _binary_projection(n):
+    """Columns for the row total followed by each little-endian ON sum."""
+    states = np.arange(1 << n)[:, None]
+    projection = np.ones((1 << n, n + 1))
+    projection[:, 1:] = (states >> np.arange(n)) & 1
+    projection.setflags(write=False)
+    return projection
+
+
+_register_cache(_FunctoolsCacheAdapter("convert.binary_projection", _binary_projection))
+
+
+def _exact_binary_projection(tpm, n):
+    """Project exactly normalized fixed-point rows, or decline the whole table.
+
+    Adding one and subtracting it again preserves a probability exactly
+    when it is a multiple of 2⁻⁵². Every nonnegative partial sum on this
+    grid is exact up to two. A sum that exceeds one cannot round back to
+    one, so an exact row total of one certifies every subset sum in any
+    addition order. In particular 1 − ON recovers OFF exactly, including
+    zero. Other tables need both letters summed independently.
+    """
+    # Reject ordinary floating-point rows before allocating a large temporary.
+    first = tpm[0]
+    if not ((first + 1.0) - 1.0 == first).all():
+        return None
+    rounded = tpm + 1.0
+    rounded -= 1.0
+    if not (rounded == tpm).all() or tpm.min() < 0:
+        return None
+    result = tpm @ _binary_projection(n)
+    if not (result[:, 0] == 1.0).all():
+        return None
+    return result[:, 1:]
+
+
 def state_by_state2state_by_unit(tpm):
     """Convert a state-by-state TPM to a state-by-unit TPM.
 
@@ -443,6 +483,12 @@ def state_by_state2state_by_unit(tpm):
     N = assume_integer(log2(S))
     if N == 0:
         return np.empty((0,), dtype=float)
+    # Above eight units the grid check spills out of cache and dense
+    # matrix multiplication can cost more than the balanced reduction.
+    if 5 <= N <= 8:
+        exact = _exact_binary_projection(tpm, N)
+        if exact is not None:
+            return exact.reshape((2,) * N + (N,), order="F")
     from .core.tpm.factored import checked_on_probabilities
 
     return checked_on_probabilities(_binary_marginals(tpm))

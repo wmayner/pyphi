@@ -89,11 +89,15 @@ def marginalize_out(
         return array
     for axis in indices:
         width = array.shape[axis]
+        if width == 1:
+            continue
         if width < PAIRWISE_MIN:
-            array = array.mean(axis=axis, keepdims=True)
+            # The divisor is known. Avoid the bookkeeping of a general
+            # mean reduction on the many small conditional tables.
+            array = array.sum(axis=axis, keepdims=True, dtype=np.float64)
         else:
             array = sum_input(array, axis)
-            array /= width
+        array /= width
     return array
 
 
