@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 import warnings
+from itertools import combinations
+from unittest.mock import patch
 
 import numpy as np
 import pytest
@@ -15,11 +17,14 @@ from pyphi import estimate_analysis
 from pyphi.direction import Direction
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _lagrangian_mip as lag
+from pyphi.formalism.iit4 import _mask_mip
 from pyphi.formalism.iit4 import _mechanism_mip as mip
 from pyphi.formalism.iit4 import _separable_mip
 from pyphi.measures.distribution import generalized_intrinsic_difference
+from pyphi.models.state_specification import StateSpecification
 from pyphi.warnings import MechanismFallbackWarning
 from test.conftest import IIT_4_CONFIG
+from test.formalism.search_results import mip_summary
 
 # ---- helpers ----
 
@@ -339,7 +344,7 @@ def test_primal_t_matches_tabulated_and_solves_dense_14x4(direction: Direction) 
         )
         assert {tuple(r) for r in res.shared.tolist()} <= pt_rows
 
-        # Dense 14x4 table (triggers Primal-T path when active > 2048).
+        # Random 14x4 table.
         s_big, t_big = 14, 4
         f_big = rng.uniform(0.3, 0.75, size=(t_big, 1 << s_big))
         f_big[:, -1] = 0.85
@@ -347,6 +352,32 @@ def test_primal_t_matches_tabulated_and_solves_dense_14x4(direction: Direction) 
         got = lag.search(vals_big, direction, 1e-13, False, None)
         assert got is not None and got.complete
         assert got.beyond() is not None
+
+
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+def test_dense_runner_up_retains_every_eight_source_block(direction) -> None:
+    """Exercise the target-side DP with more than 2,048 competing masks."""
+    # Only target 0 benefits from a proper block. Every eight-source
+    # block beats the complete cut, with the low eight bits best. The
+    # remaining targets maximize the denominator by keeping no inputs.
+    f = np.full((4, 1 << 14), 0.25)
+    f[:, -1] = 0.5
+    f[0, np.bitwise_count(np.arange(1 << 14)) == 8] = 7 / 16
+    f[0, 255] = 29 / 64
+    values = _kernels.MechanismFactors(f, 0.5, 0.5**4, None)
+    with IIT_4_CONFIG:
+        result = lag.search(values, direction, 1e-13, False, None)
+        assert result is not None and result.complete
+        np.testing.assert_array_equal(result.shared, [[255, 0, 0, 0]])
+        rivals = result.beyond()
+    expected = set(combinations(range(14), 8)) - {tuple(range(8))}
+    assert rivals is not None and len(rivals) == len(expected)
+    source = 0 if direction == Direction.EFFECT else 1
+    for partition in rivals:
+        retained = [part for part in partition if all(part)]
+        assert len(retained) == 1 and retained[0][1 - source] == (0,)
+        expected.remove(retained[0][source])
+    assert not expected
 
 
 # ---- 5. Cutoff pruning ----
@@ -612,3 +643,147 @@ def test_cause_rivals_must_split_the_mechanism_even_with_unused_blocks() -> None
     )
     assert (0, 0, 0, 0) in expected
     assert set(rows) == expected
+
+
+def test_branch_bound_collects_every_full_source_cause_tie() -> None:
+    """Retaining both sources saves one per target, with at most three retained."""
+    delta = np.tile([0.0, 0.0, 0.0, -1.0], (4, 1))
+    closed, best, witness, rows = lag._ryan_foster_close(
+        delta, 3.0, 2, True, forbidden=frozenset(), tol=0.0, collect_budget=0.0
+    )
+    assert closed and best == 0
+    assert rows == {tuple(0 if i == j else 3 for i in range(4)) for j in range(4)}
+    assert witness in rows
+
+
+def test_runner_up_budget_applies_across_exclusion_cases(monkeypatch) -> None:
+    """Count the union of rivals on the winning and unused source blocks."""
+    f = np.tile([0.25, 0.25, 0.25, 0.5], (4, 1))
+    f[0, 1] = 0.5
+    values = _kernels.MechanismFactors(f, 0.5, 0.5**4, None)
+    with IIT_4_CONFIG:
+        result = lag.search(values, Direction.EFFECT, 1e-13, False, None)
+        assert result is not None
+        np.testing.assert_array_equal(result.shared, [[1, 0, 0, 0]])
+        # The complete cut and each way to attach one more target to
+        # either source all have normalized loss 1/4.
+        monkeypatch.setattr(_separable_mip, "MAX_COLLECTED", 7)
+        rivals = result.beyond()
+        assert rivals is not None and len(rivals) == 7
+        monkeypatch.setattr(_separable_mip, "MAX_COLLECTED", 6)
+        assert result.beyond() is None
+
+        # A dual that cannot certify the bound supplies no margin.
+        monkeypatch.setattr(_separable_mip, "MAX_COLLECTED", 7)
+        monkeypatch.setattr(lag, "_MAX_DUAL_ITERS", 0)
+        assert result.beyond() is None
+        with pytest.raises(_separable_mip.TooManyPartitions):
+            lag.search(values, Direction.EFFECT, 1e-13, False, None)
+
+
+def test_complete_cut_rivals_need_a_second_ratio_iteration() -> None:
+    """The best change at the winning ratio can lose at the runner-up ratio."""
+    f = np.full((4, 16), 0.25)
+    f[:, [1, 2, 4, 8]] = 3 / 16
+    f[:, 7] = 77 / 256
+    f[:, -1] = 0.5
+    values = _kernels.MechanismFactors(f, 0.5, 0.5**4, None)
+    # In units of selectivity, mask 7 adds 3/4 - log2(77/64) < 1/2
+    # at the winning ratio 4/16. A pair adds 1/2 but retains one fewer
+    # link, so 4/14 beats (4 - log2(77/64))/13 after renormalizing.
+    with IIT_4_CONFIG:
+        result = lag.search(values, Direction.EFFECT, 1e-13, False, None)
+        assert result is not None
+        np.testing.assert_array_equal(result.shared, [[0, 0, 0, 0]])
+        table = mip.joint_partition_table(4, 4)
+        sizes = np.bitwise_count(table.mechanism_of)
+        pairs = np.flatnonzero((sizes.sum(axis=1) == 2) & (sizes.max(axis=1) == 2))
+        assert len(pairs) == 24
+        assert result.beyond() == tuple(table.partition(i) for i in pairs)
+
+
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+def test_first_zero_on_last_partition_has_a_margin(direction) -> None:
+    """Stopping on the last of 2,085 cuts still completes the sweep."""
+    # At all ones, each target has likelihood 48/64 given all inputs or
+    # its reverse-indexed input alone, and 47/64 for every other subset.
+    # The only zero is the last partition, four reversed singleton pairs.
+    odd = np.bitwise_count(np.arange(16)) % 2
+    on = np.tile((48.0 - 2 * odd)[:, None], (1, 4))
+    on[0] -= 8
+    on[[8, 4, 2, 1], np.arange(4)] += 8
+    units = tuple(range(4))
+    state = (1,) * 4
+    specified = StateSpecification(direction, units, state, 0.0, None, None)
+    with IIT_4_CONFIG, config.override(parallel=False, shortcircuit_sia=True):
+        substrate = Substrate(on / 64)
+
+        def run():
+            system = System(substrate, state)
+            return system.find_mip(direction, units, units, state=specified)
+
+        reference = run()
+        assert reference.phi == 0
+        assert reference.partition_margin > 0
+        # Route this tabulatable pair through the large-pair fallback.
+        with (
+            patch.object(mip, "SEARCH_ABOVE_PARTITIONS", 0),
+            patch.object(_mask_mip, "supports", return_value=True),
+            patch.object(
+                mip, "_score_masks", side_effect=_separable_mip.TooManyPartitions
+            ),
+            patch.object(lag, "search", wraps=lag.search) as search,
+        ):
+            result = run()
+            search.assert_called_once()
+            # Exhaust the prefix budget before the last cut. The caller
+            # must restart with the complete table to recover the margin.
+            with (
+                patch.object(lag, "_MAX_PREFIX_NODES", 1),
+                patch.object(mip, "_tabulated", wraps=mip._tabulated) as fallback,
+            ):
+                retried = run()
+                fallback.assert_called_once()
+        assert mip_summary(result) == mip_summary(reference)
+        assert mip_summary(retried) == mip_summary(reference)
+
+
+def test_partial_branch_collection_cannot_certify_ties(monkeypatch) -> None:
+    """The complete cut fits the budget but is only one of many qualifying rows."""
+    delta = np.tile([0.0, -1.0, -1.0, 0.0], (4, 1))
+    monkeypatch.setattr(lag, "_MAX_BNB_NODES", 1)
+    closed, _, _, partial = lag._ryan_foster_close(
+        delta, 0.0, 2, True, forbidden=frozenset(), tol=0.0, collect_budget=0.0
+    )
+    expected = set(map(tuple, mip.joint_partition_table(4, 2).purview_of.tolist()))
+    assert not closed
+    assert (0, 0, 0, 0) in partial < expected
+
+
+@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
+def test_crowded_normalized_ties_require_an_exact_rate(direction, monkeypatch) -> None:
+    """A second cut proves a zero margin only under the uniform-rate certificate."""
+    f = np.tile([0.125, 0.25, 0.25, 0.5], (4, 1))
+    values = _kernels.MechanismFactors(f, 0.5, 0.5**4, None)
+    m, z = (4, 2) if direction == Direction.CAUSE else (2, 4)
+    monkeypatch.setattr(_separable_mip, "MAX_COLLECTED", 2)
+    with IIT_4_CONFIG:
+        # Each severed link halves one likelihood. The raw score selects
+        # the complete cut and every other cut ties its normalized score.
+        _compare_result_against_tabulated(values, direction, m, z, False)
+        with pytest.raises(_separable_mip.TooManyPartitions):
+            lag.search(
+                values, direction, 1e-13, False, None, strategy=("NORMALIZED_PHI",)
+            )
+
+        # A single representable step invalidates the common rate.
+        f[0, 1] = np.nextafter(0.25, 1.0)
+        with pytest.raises(_separable_mip.TooManyPartitions):
+            lag.search(values, direction, 1e-13, False, None)
+
+        # Every cut is now a raw zero. Only a truncated sweep may stop
+        # at the complete cut without collecting the remaining ties.
+        f.fill(0.5)
+        with pytest.raises(_separable_mip.TooManyPartitions):
+            lag.search(values, direction, 1e-13, False, None)
+        _compare_result_against_tabulated(values, direction, m, z, True)
