@@ -73,11 +73,16 @@ pyphi.formalism.iit4._kernels.subset_weights
 -    weights = np.empty(1 << len(alphabet_sizes), dtype=np.float64)
 +    weights = np.empty(1 << len(alphabet_sizes), dtype=None)
 
-# Both changes narrow the fast path. The general comparison gives the same
-# answer there because the absolute tolerance dominates.
+# All three changes narrow the fast path. The absolute floor dominates
+# there, so the general comparison gives the same answer. Division is safe
+# because zero tolerance returns before this branch.
 pyphi.numerics.eq_mask
 -    if abs_value <= 1.0 - 2.0 * epsilon:
 +    if abs_value < 1.0 - 2.0 * epsilon:
+
+pyphi.numerics.eq_mask
+-    if abs_value <= 1.0 - 2.0 * epsilon:
++    if abs_value <= 1.0 - 2.0 / epsilon:
 
 pyphi.numerics.eq_mask
 -    if abs_value <= 1.0 - 2.0 * epsilon:

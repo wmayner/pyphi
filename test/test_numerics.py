@@ -57,6 +57,12 @@ def test_eq_mask_uses_both_relative_scales_at_and_above_one():
     # Do not round the reference to the array's precision before comparing.
     one = np.array([1.0], dtype=np.float32)
     assert not numerics.eq_mask(one, 1.0 + 1e-9, precision=13)[0]
+    # Rounding the reference's relative tolerance to float32 admits the
+    # first value, which lies outside the radius of 0.3.
+    values = np.array([2.69999999, 2.7])
+    np.testing.assert_array_equal(
+        numerics.eq_mask(values, np.float32(3.0), precision=1), [False, True]
+    )
 
 
 def test_unrepresentable_decimal_tolerance_reduces_to_exact_equality():
@@ -65,6 +71,26 @@ def test_unrepresentable_decimal_tolerance_reduces_to_exact_equality():
     np.testing.assert_array_equal(
         numerics.eq_mask(values, 0.0, precision=324), [True, False]
     )
+    with np.errstate(invalid="raise"):
+        np.testing.assert_array_equal(
+            numerics.eq_mask(np.array([2.0, np.inf]), 2.0, precision=324), [True, False]
+        )
+
+
+def test_extreme_values_compare_without_floating_point_exceptions():
+    large = float(np.finfo(float).max)
+    with np.errstate(over="raise", under="raise"):
+        np.testing.assert_array_equal(
+            numerics.eq_mask(np.array([large, -large]), large), [True, False]
+        )
+        assert not numerics.eq_mask(np.array([np.finfo(float).tiny]), 2.0)[0]
+
+
+def test_positive_mask_preserves_the_decimal_threshold_for_float32():
+    # The nearest float32 to 0.1 lies just above the decimal tolerance.
+    values = np.array([0.1], dtype=np.float32)
+    assert numerics.is_positive(values[0], precision=1)
+    assert numerics.positive_mask(values, precision=1)[0]
 
 
 def test_recorded_precision_takes_precedence_over_live_precision():
