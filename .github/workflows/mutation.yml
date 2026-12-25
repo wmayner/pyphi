@@ -1,0 +1,39 @@
+name: Mutation testing
+
+on:
+  schedule:
+    - cron: "31 8 * * 3"  # Wednesdays at 08:31 UTC
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/mutation.yml"
+      - "scripts/mutation.py"
+      - "pyproject.toml"
+      - "pyphi/numerics.py"
+      - "pyphi/formalism/iit4/_kernels.py"
+      - "test/data/mutation-equivalents.txt"
+      - "test/test_numerics.py"
+      - "test/formalism/test_exact_kernels_parity.py"
+      - "test/formalism/test_partition_kernels.py"
+      - "test/integration/test_golden_regression.py"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      OPENBLAS_NUM_THREADS: "1"
+      OMP_NUM_THREADS: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Test numerical predicates and IIT 4.0 partition kernels
+        run: uv run --locked --python 3.13 --group mutation python scripts/mutation.py

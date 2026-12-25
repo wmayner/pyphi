@@ -15,6 +15,58 @@ def test_eq_within_tolerance():
     assert not numerics.eq(0.5, 0.5 + 1e-12)
 
 
+def test_exact_positivity_and_the_decimal_tolerance_have_different_boundaries():
+    tiny = np.nextafter(0.0, 1.0)
+    above = np.nextafter(TOL, np.inf)
+    with pyphi.config.override(precision=13):
+        assert not numerics.strictly_positive(0.0)
+        assert numerics.strictly_positive(tiny)
+        assert not numerics.is_positive(tiny)
+        assert numerics.eq(TOL, 0.0)
+        assert not numerics.eq(above, 0.0)
+        np.testing.assert_array_equal(
+            numerics.eq_mask(np.array([TOL, above]), 0.0), [True, False]
+        )
+
+
+def test_probability_increase_uses_relative_precision_even_for_rare_events():
+    p = 2.0**-900
+    with pyphi.config.override(precision=6):
+        assert numerics.probability_increase(p, 0.0)
+        assert numerics.probability_increase(p, p / 2)
+        assert not numerics.probability_increase(p / 2, p)
+        assert not numerics.probability_increase(p, p)
+        assert not numerics.probability_increase(p, p * (1 - 1e-7))
+
+
+def test_relative_closeness_uses_the_reference_scale_and_includes_the_boundary():
+    small = 2.0**-900
+    ref = np.array([4.0, 3.0, -4.0, 0.0, 0.0, small, np.inf, np.nan])
+    values = np.array([3.0, 4.0, -5.0, 0.0, small, 1.5 * small, 1.0, 1.0])
+    np.testing.assert_array_equal(
+        numerics.relatively_close(values, ref, rtol=0.25),
+        [True, False, True, True, False, False, False, False],
+    )
+
+
+def test_eq_mask_uses_both_relative_scales_at_and_above_one():
+    # The larger magnitude sets the relative tolerance. At precision 1,
+    # the first pair differs by more than 0.1, the second by exactly 0.25.
+    assert numerics.eq_mask(np.array([1.21]), 1.1, precision=1)[0]
+    assert numerics.eq_mask(np.array([2.25]), 2.5, precision=1)[0]
+    # Do not round the reference to the array's precision before comparing.
+    one = np.array([1.0], dtype=np.float32)
+    assert not numerics.eq_mask(one, 1.0 + 1e-9, precision=13)[0]
+
+
+def test_unrepresentable_decimal_tolerance_reduces_to_exact_equality():
+    # 10**-324 rounds to zero in binary64. Zero and its neighbor differ.
+    values = np.array([0.0, np.nextafter(0.0, 1.0)])
+    np.testing.assert_array_equal(
+        numerics.eq_mask(values, 0.0, precision=324), [True, False]
+    )
+
+
 def test_recorded_precision_takes_precedence_over_live_precision():
     with pyphi.config.override(precision=10):
         assert numerics.eq(0.5, 0.50001, precision=3)
@@ -160,7 +212,7 @@ def test_explicit_precision_on_all_tolerant_helpers():
 
 def test_positive_mask_edge_cases_match_is_positive():
     values = np.array(
-        [0.0, -0.0, 1e-13, 1e-13 * (1 + 1e-6), -1e-12, 1.0, np.inf, -np.inf, np.nan]
+        [0.0, -0.0, 1e-13, 1e-13 * (1 + 1e-6), -1e-12, 1.0, 2.0, np.inf, -np.inf, np.nan]
     )
     for precision in (13, 6, 0):
         expected = np.array(

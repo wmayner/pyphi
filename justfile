@@ -6,6 +6,10 @@ default:
 test *args:
     uv run pytest {{ args }}
 
+# Check the numerical and partition tests against deliberate code changes
+mutation:
+    UV_PROJECT_ENVIRONMENT=.venv-mutation uv run --locked --python 3.13 --group mutation python scripts/mutation.py
+
 # Measure branches in a separate Python 3.14 environment and write HTML and XML reports
 coverage-report *args:
     UV_PROJECT_ENVIRONMENT=.venv-coverage uv run --locked --python 3.14 --all-extras \

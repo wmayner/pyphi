@@ -53,6 +53,39 @@ paper, pin the formalism the paper used, build the substrate from the
 paper's weights, and check that a perturbation of the fixture changes the
 value, so the test is not vacuous.
 
+### Mutation testing
+
+Run `just mutation` on Linux or macOS. It uses a separate Python 3.13
+environment and [mutmut](https://mutmut.readthedocs.io/) to change one
+expression at a time in a copy of the source. A mutation is *killed* when
+a test fails. A *survivor* can reveal an assertion that needs strengthening.
+For example, a test well inside the tolerance can pass even if the code
+uses the wrong base to calculate decimal precision.
+
+The campaign covers `pyphi.numerics` and eight IIT 4.0 partition kernels
+listed in `scripts/mutation.py`. The tests selected in `[tool.mutmut]`
+include two golden cases and a Hypothesis comparison against exhaustive
+subset minima. The mutation run fixes the seed for repeatability. The
+nightly property suite continues to draw fresh inputs.
+
+CI runs this check weekly, on relevant pull requests and on manual dispatch.
+Use the final summary for the selected functions. The progress counter
+includes other functions in the same files. Missing targets, untested
+changes, timeouts and test runner errors fail the check.
+
+To investigate a survivor, replace `NAME` with its identifier from the log.
+
+```bash
+UV_PROJECT_ENVIRONMENT=.venv-mutation uv run --locked --python 3.13 --group mutation mutmut show NAME
+```
+
+If the edit changes behavior on valid inputs, add a regression or
+strengthen a property in the selected tests. If it preserves behavior,
+explain why in `test/data/mutation-equivalents.txt` alongside the function
+and exact edited lines. Review removed entries too. An unchanged count
+can hide a different survivor. When extending the campaign, update the
+targets, test selection and workflow paths together.
+
 ## Changelog fragments
 
 Every user-facing change adds a file `changelog.d/<name>.<type>.md`, where

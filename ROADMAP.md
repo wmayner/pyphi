@@ -93,6 +93,7 @@ P0 · P1 · P2 · P3 · P4 · P5 · P6 · **P6a** (free-threaded 3.14t CI lane +
 | Dependency refresh | ✅ landed | 7 | Updated the development, documentation and optional dependency locks, including the Sphinx toolchain. The development group requires graphifyy 0.9.70 or newer. The base install and extras retain their existing requirements. |
 | Nightly property tests | ✅ landed | 7 | Hypothesis draws reachable transitions with consistent connectivity and checks search results, ties, bounds, mixed alphabets, TPM conversion, macro reductions and parallel folds. Stateful tests exercise cache scopes and campaign retries. PRs run small samples. The nightly job draws up to 1,000 examples per property even on unchanged commits. |
 | Branch coverage | ✅ landed | 7 | Ubuntu 3.14 and `just coverage-report` use coverage.py 7.18 with `sys.monitoring`. CI verifies branch data before upload to Codecov. Both dependency matrices keep the requested interpreter through the test run. The five other platform jobs run the timing budgets. |
+| Mutation testing (N3) | ✅ landed | 7 | `just mutation` checks numerical comparisons and eight IIT 4.0 partition kernels against targeted regressions, golden results and an exhaustive Hypothesis oracle. CI runs weekly, on relevant PRs and on demand. Unreviewed survivors and incomplete runs fail the check. |
 | Scaled relation sums (N25) | ✅ landed | 7 | A sparse exact fallback preserves terms through cancellation and rounding ties. Composition uses the same single rounding as direct enumeration. All four boundary cases matched exhaustive selection across 4,608 readings each. |
 | Streaming partition evaluation | ✅ landed | 7 | Fold candidate streams in bounded windows and release untied analyses promptly. Memory still scales with retained ties. Large searches can remain slow (#161). |
 | Cache observability | ✅ landed | 7 | Byte-bounded caches report successful admissions, budget rejections and evictions separately. |
@@ -477,7 +478,7 @@ The release is gated on completing the roadmap, not a partial ship — every ⬜
 
 New ideas surfaced by the 2026-06-13 audit (the roadmap "started as an engineering overhaul and wishlist", so formalism-level and algorithmic ideas are in scope). **Most have since landed (N1, N2, N4, N7, N8, N9, N11 — see the dashboard and the per-item annotations below).** The rest are candidates for 2.x or for folding into the waves above.
 
-*Correctness & rigor:* **(N1)** a comprehensive **paper-reproduction acceptance suite** as a CI gate — every worked example (IIT 4.0 Figs 1/2/4/6/7, Marshall 2024, AC 2019 Fig 11, Gómez p53) with pinned values, *including a network that exercises the 2026 ii-cap with non-zero φ*. **(N2)** a standing **`parallel ≡ sequential` Hypothesis invariant** in CI (the loky bug shows results can silently diverge/crash). **(N3)** recurring **mutation testing** as a scheduled gate so the golden+property net is proven to bite.
+*Correctness & rigor:* **(N1)** a comprehensive **paper-reproduction acceptance suite** as a CI gate — every worked example (IIT 4.0 Figs 1/2/4/6/7, Marshall 2024, AC 2019 Fig 11, Gómez p53) with pinned values, *including a network that exercises the 2026 ii-cap with non-zero φ*. **(N2)** a standing **`parallel ≡ sequential` Hypothesis invariant** in CI (the loky bug shows results can silently diverge/crash). **(N3)** Recurring **mutation testing** landed for numerical comparisons and partition kernels.
 
 **Follow-up — k-ary support for the matching/triggered-TPM path** *(recorded 2026-07-16 by the precondition-guards fix; open)*. The clamp-then-noise construction (`pyphi/matching/triggered_tpm.py`) is built on the binary state-by-node representation — the ON-probability slice, `(2,)*n` step-TPM shapes, the binary state-by-state conversion, and little-endian state decoding — so non-binary substrates are rejected at the entry points (`build_triggered_tpm`, `PerceptualSystem`) as a current implementation limit, not a theoretical one. Generalizing requires reworking the construction onto explicit-alphabet per-node distributions and mixed-radix state indexing (the k-ary primitives exist in `pyphi.core.tpm` and `pyphi.utils`), plus confirming the matching formalism's definitions carry over unchanged.
 
@@ -563,9 +564,7 @@ making implicit theory objects named, checkable runtime types (B7/B8/B16).
   differential testing today is internal or temporal (2.0 against its own ancestor, formalism
   against formalism). Add agreement against an independent IIT implementation through a shared
   golden-exchange format — the one correctness check self-differential testing structurally
-  cannot provide. *(N3 mutation testing remains an unscheduled wishlist candidate worth
-  promoting for the same reason: the plan leans heavily on the golden + property net, which
-  should be proven to bite.)*
+  cannot provide.
 
 *Interactive & dynamical analysis:*
 
@@ -797,7 +796,7 @@ extending B1's bound-certificate assertions.
 Already tracked elsewhere (verified during the triage): the Wave 7 ii-gate (M4), the
 intervention/lesion surface (N14 ← M8), the Φ-structure distance surface (N16 ← M6), the
 ANALYTICAL relation-computation default flip (M10 — the documentation-overhaul follow-up
-item), mutation testing (N3/N17 ← T2), and the matching exact-oracle/standard-error work
+item), mutation testing (N3, landed), and the matching exact-oracle/standard-error work
 (B14 ← T3).
 
 ### 2026-07-21 scoped-CES campaign follow-ups — surfaced by a large scoped-CES port
