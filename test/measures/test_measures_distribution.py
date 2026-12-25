@@ -108,6 +108,34 @@ def test_hamming_matrix():
     ]).astype(float)
     # fmt: on
     assert np.array_equal(distribution._hamming_matrix(3), answer)
+    assert distribution._hamming_matrix(3).dtype.isnative
+
+
+@pytest.mark.emd
+@skip_if_no_emd_backend
+@pytest.mark.parametrize("dtype", ["<f8", ">f8"])
+def test_hamming_emd_supplies_native_solver_buffers(dtype, monkeypatch):
+    """Three binary units require the transport solver even for balanced mass."""
+    backend = distribution.EMD.ot
+    solve = backend.emd2
+    calls = []
+
+    def checked(first, second, matrix, **kwargs):
+        for array in (first, second, matrix):
+            assert array.dtype == np.float64 and array.flags.c_contiguous
+        calls.append(matrix.shape)
+        return solve(first, second, matrix, **kwargs)
+
+    monkeypatch.setattr(backend, "emd2", checked)
+    # Model a packaged matrix written on a machine of either byte order.
+    metric = distribution._hamming_matrix(3).astype(dtype, order="F")
+    monkeypatch.setattr(distribution, "_ground_metric", lambda _sizes: metric)
+    p, q = np.zeros((2, 2, 2, 2), dtype=dtype)
+    p[0, 0, 0] = 1
+    q[0, 0, 0], q[1, 1, 1] = 0.25, 0.75
+    # Three quarters of the mass moves a Hamming distance of three.
+    assert distribution.hamming_emd(p, q) == 2.25
+    assert calls == [(8, 8)]
 
 
 def test_large_hamming_matrix():

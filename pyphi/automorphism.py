@@ -115,7 +115,9 @@ def _rounded_essential_factors(
                 index.append(slice(None))
         ess_parents.append(tuple(keep))
         sub = table[tuple(index)] if len(keep) < len(unit_parents) else table
-        reduced.append(np.ascontiguousarray(sub))
+        # The bytes determine both the initial colors and the final order.
+        # Use the same representation on little- and big-endian hosts.
+        reduced.append(np.ascontiguousarray(sub, dtype="<f8"))
     return tuple(ess_parents), tuple(reduced)
 
 
@@ -463,7 +465,7 @@ def _serialization_from_joint(
 ) -> tuple[tuple[int, ...], bytes, bytes]:
     """Relabeling-applied byte-comparable key from a pre-rounded joint array."""
     n = len(perm)
-    arr_p = np.ascontiguousarray(_relabel_joint(rounded_joint, perm))
+    arr_p = np.ascontiguousarray(_relabel_joint(rounded_joint, perm), dtype="<f8")
     cm_p = np.ascontiguousarray(cm[np.ix_(perm, perm)])
     alpha_p = tuple(alphabet[perm[i]] for i in range(n))
     return (alpha_p, cm_p.tobytes(), arr_p.tobytes())

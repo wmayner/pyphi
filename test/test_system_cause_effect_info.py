@@ -10,6 +10,15 @@ from .conftest import skip_if_no_emd_backend
 @pytest.mark.emd
 @skip_if_no_emd_backend
 @IIT_3_CONFIG
+def test_three_unit_cause_info_and_phi_max(s):
+    """Both IIT 3.0 queries exercise the packaged three-unit ground metric."""
+    assert s.cause_info((0, 1), (0, 1, 2)) == 1.0
+    assert s.phi_max((0, 1, 2)) == 0.5
+
+
+@pytest.mark.emd
+@skip_if_no_emd_backend
+@IIT_3_CONFIG
 def test_cause_info(s):
     mechanism = (0, 1)
     purview = (0, 2)
