@@ -88,7 +88,8 @@ def eq_mask(
     """
     epsilon = _epsilon(precision)
     a = np.asarray(array, dtype=float)
-    if not math.isfinite(value):
+    value = float(value)
+    if not math.isfinite(value) or epsilon == 0:
         return a == value
     abs_value = abs(value)
     if abs_value <= 1.0 - 2.0 * epsilon:
@@ -97,8 +98,11 @@ def eq_mask(
         # non-finite entries fail the comparison automatically.
         return np.abs(a - value) <= epsilon
     base = max(epsilon * abs_value, epsilon)
-    tol = np.maximum(epsilon * np.abs(a), base)
-    return np.isfinite(a) & (np.abs(a - value) <= tol)
+    # A relative term that underflows is below the absolute floor. A
+    # difference that overflows exceeds every finite tolerance.
+    with np.errstate(under="ignore", over="ignore"):
+        tol = np.maximum(epsilon * np.abs(a), base)
+        return np.isfinite(a) & (np.abs(a - value) <= tol)
 
 
 def positive_mask(array: np.ndarray, *, precision: int | None = None) -> np.ndarray:
@@ -110,7 +114,8 @@ def positive_mask(array: np.ndarray, *, precision: int | None = None) -> np.ndar
     probability that is 1 up to floating-point noise) are masked out.
     """
     epsilon = _epsilon(precision)
-    a = np.asarray(array)
+    # NumPy would round a Python float threshold to a float32 array's dtype.
+    a = np.asarray(array, dtype=float)
     if epsilon >= 1.0:
         return np.isposinf(a)
     # For any positive finite ``a`` with ``epsilon < 1``, ``max(epsilon * a,

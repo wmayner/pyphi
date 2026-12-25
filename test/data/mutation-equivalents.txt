@@ -1,0 +1,122 @@
+# Reviewed changes that preserve results on the supported inputs.
+# Each block identifies one edit in a function, sorted by its text.
+
+# Binary masks up to 16 bits fit the default signed integer. Their population
+# counts are the same, and astype(None) still returns float64.
+pyphi.formalism.iit4._kernels.binary_source_weights
+-    masks = np.arange(1 << n, dtype=np.uint32)
++    masks = np.arange(1 << n, )
+
+pyphi.formalism.iit4._kernels.binary_source_weights
+-    masks = np.arange(1 << n, dtype=np.uint32)
++    masks = np.arange(1 << n, dtype=None)
+
+pyphi.formalism.iit4._kernels.binary_source_weights
+-    return np.bitwise_count(masks)[::-1].astype(np.float64)
++    return np.bitwise_count(masks)[::-1].astype(None)
+
+# Both logs and every pattern have one entry per distinct alphabet size.
+# The zip length check never fires.
+pyphi.formalism.iit4._kernels.mixed_cut_weights
+-                int(count) * weight for weight, count in zip(logs, pattern, strict=True)
++                int(count) * weight for weight, count in zip(logs, pattern, )
+
+pyphi.formalism.iit4._kernels.mixed_cut_weights
+-                int(count) * weight for weight, count in zip(logs, pattern, strict=True)
++                int(count) * weight for weight, count in zip(logs, pattern, strict=False)
+
+pyphi.formalism.iit4._kernels.mixed_cut_weights
+-                int(count) * weight for weight, count in zip(logs, pattern, strict=True)
++                int(count) * weight for weight, count in zip(logs, pattern, strict=None)
+
+# The sums count set bits. They and their complements are nonnegative
+# and fit either signed or unsigned accumulation.
+pyphi.formalism.iit4._kernels.mixed_cut_weights
+-        total = np.bitwise_count(masks & mask).sum(axis=1, dtype=np.int64)
++        total = np.bitwise_count(masks & mask).sum(axis=1, )
+
+pyphi.formalism.iit4._kernels.mixed_cut_weights
+-        total = np.bitwise_count(masks & mask).sum(axis=1, dtype=np.int64)
++        total = np.bitwise_count(masks & mask).sum(axis=1, dtype=None)
+
+# Float64 stores these small integer counts exactly. The loop converts
+# each count back to int before weighting it.
+pyphi.formalism.iit4._kernels.mixed_cut_weights
+-    counts = np.empty((len(masks), len(sizes)), dtype=np.int64)
++    counts = np.empty((len(masks), len(sizes)), )
+
+pyphi.formalism.iit4._kernels.mixed_cut_weights
+-    counts = np.empty((len(masks), len(sizes)), dtype=np.int64)
++    counts = np.empty((len(masks), len(sizes)), dtype=None)
+
+# Assigning None to a Boolean array stores False.
+pyphi.formalism.iit4._kernels.nearest_rows
+-    others[winner] = False
++    others[winner] = None
+
+# Replacing the nearest score with an equal score leaves the gap unchanged.
+pyphi.formalism.iit4._kernels.partition_margin
+-        if nearest is None or value < nearest:
++        if nearest is None or value <= nearest:
+
+# NumPy infers the single negative dimension for either value.
+pyphi.formalism.iit4._kernels.subset_minima
+-        halves = minima.reshape(-1, 2, width)
++        halves = minima.reshape(-2, 2, width)
+
+# The default for empty is float64.
+pyphi.formalism.iit4._kernels.subset_weights
+-    weights = np.empty(1 << len(alphabet_sizes), dtype=np.float64)
++    weights = np.empty(1 << len(alphabet_sizes), )
+
+pyphi.formalism.iit4._kernels.subset_weights
+-    weights = np.empty(1 << len(alphabet_sizes), dtype=np.float64)
++    weights = np.empty(1 << len(alphabet_sizes), dtype=None)
+
+# All three changes narrow the fast path. The absolute floor dominates
+# there, so the general comparison gives the same answer. Division is safe
+# because zero tolerance returns before this branch.
+pyphi.numerics.eq_mask
+-    if abs_value <= 1.0 - 2.0 * epsilon:
++    if abs_value < 1.0 - 2.0 * epsilon:
+
+pyphi.numerics.eq_mask
+-    if abs_value <= 1.0 - 2.0 * epsilon:
++    if abs_value <= 1.0 - 2.0 / epsilon:
+
+pyphi.numerics.eq_mask
+-    if abs_value <= 1.0 - 2.0 * epsilon:
++    if abs_value <= 1.0 - 3.0 * epsilon:
+
+# In all three predicates eq already decides exact equality. The strict
+# and inclusive comparisons agree on every remaining input.
+pyphi.numerics.is_positive
+-    return not eq(x, 0, precision=precision) and bool(x > 0)
++    return not eq(x, 0, precision=precision) and bool(x >= 0)
+
+pyphi.numerics.le
+-    return eq(x, y, precision=precision) or bool(x < y)
++    return eq(x, y, precision=precision) or bool(x <= y)
+
+pyphi.numerics.lt
+-    return not eq(x, y, precision=precision) and bool(x < y)
++    return not eq(x, y, precision=precision) and bool(x <= y)
+
+# The comparison already produces a Boolean array.
+pyphi.numerics.positive_mask
+-    return np.asarray(a > epsilon, dtype=bool)
++    return np.asarray(a > epsilon, )
+
+pyphi.numerics.positive_mask
+-    return np.asarray(a > epsilon, dtype=bool)
++    return np.asarray(a > epsilon, dtype=None)
+
+# math.isclose defaults to zero absolute tolerance. The isclose guard
+# already rejects equal probabilities.
+pyphi.numerics.probability_increase
+-    return bool(p > q and not math.isclose(p, q, rel_tol=_epsilon(), abs_tol=0.0))
++    return bool(p > q and not math.isclose(p, q, rel_tol=_epsilon(), ))
+
+pyphi.numerics.probability_increase
+-    return bool(p > q and not math.isclose(p, q, rel_tol=_epsilon(), abs_tol=0.0))
++    return bool(p >= q and not math.isclose(p, q, rel_tol=_epsilon(), abs_tol=0.0))

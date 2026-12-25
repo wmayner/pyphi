@@ -1,6 +1,8 @@
 .cache
 .venv
 .venv-coverage
+.venv-mutation
+.venv-survey
 .env
 .env.leave
 .agignore
@@ -24,6 +26,7 @@ dist
 build
 docs/_build
 htmlcov
+/mutants/
 # Keep the profiling tools and ignore the output they generate.
 /profiling/*
 !/profiling/gprof2dot

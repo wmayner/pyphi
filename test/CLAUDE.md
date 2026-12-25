@@ -22,6 +22,15 @@ ties and margins. For caches and checkpoint files, compare sequences of
 operations against an independent model with a fresh store per example.
 Keep a deterministic regression for each confirmed counterexample.
 
+## Mutation testing
+
+Run `just mutation` when changing numerical comparisons or the partition
+kernels listed in `scripts/mutation.py`. If a change survives, look for
+a valid input that distinguishes it and add that case to the tests selected
+in `[tool.mutmut]`. Use `just mutation-survey --base main --per-file 5` to
+sample edits elsewhere in a branch. See `docs/contributing.md` for the
+review procedure.
+
 ## Regression checks for scientific results
 
 Choose the checks that exercise what changed. Reproduce the failure on the
