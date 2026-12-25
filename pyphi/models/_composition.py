@@ -20,7 +20,6 @@ from typing import Any
 
 from pyphi import _work
 from pyphi import numerics
-from pyphi.combinatorics import _SCALED_SUM_GUARD_BITS
 
 type _Reading = tuple[frozenset[Any], float, float]
 type _Option = tuple[frozenset[Any], int, int]
@@ -65,11 +64,16 @@ class SearchStats:
 
 
 class _Uncertified(Exception):
-    """The search budget or the rounding guarantee is insufficient."""
+    """The exact search cannot certify a reading within its limits."""
 
 
-def _integers(rows: Sequence[Sequence[_Reading]]) -> tuple[_Table, int, int]:
-    """Clear the common binary denominator and bound ScaledSum's truncation."""
+def _integers(rows: Sequence[Sequence[_Reading]]) -> tuple[_Table, int]:
+    """Clear the common binary denominator of all densities and self-terms.
+
+    Both the analytical accumulator and integer division round the exact
+    dyadic sum once. The candidate order therefore needs no allowance
+    for truncation, even when the exponents are far apart.
+    """
     if not rows or len(rows) > 1024:
         raise _Uncertified
     size = 0
@@ -91,27 +95,7 @@ def _integers(rows: Sequence[Sequence[_Reading]]) -> tuple[_Table, int, int]:
         return n * (denominator // d)
 
     table = [[(atoms, integer(d), integer(s)) for atoms, d, s in row] for row in rows]
-    # Each rank contributes d * 2**rank and -d, each self-relation one
-    # term. In these integer units, any term discarded or shifted right
-    # loses strictly less than one unit of the coarsest possible grid.
-    # The highest possible rank of a density is limited by the rows
-    # that can hit its atom. A whole-system rank spuriously exhausts the
-    # rounding budget on large sparse systems (e.g. a noisy copy ring).
-    incidence: defaultdict[Any, int] = defaultdict(int)
-    for row in table:
-        for atom in set().union(*(atoms for atoms, _, _ in row)):
-            incidence[atom] += 1
-    peak = max(
-        max(
-            s.bit_length(),
-            d.bit_length() + max((incidence[a] for a in atoms), default=1) - 1,
-        )
-        for row in table
-        for atoms, d, s in row
-    )
-    terms = sum(1 + 2 * max(len(a) for a, _, _ in row) for row in table)
-    error = terms * ((1 << max(0, peak - _SCALED_SUM_GUARD_BITS)) - 1)
-    return table, denominator, error
+    return table, denominator
 
 
 def _rank_sum(values: Iterable[int]) -> int:
@@ -413,7 +397,7 @@ class _Search:
 
 
 def _least_member(
-    table: _Table, denominator: int, error: int, stats: SearchStats | None = None
+    table: _Table, denominator: int, stats: SearchStats | None = None
 ) -> _Choice | None:
     """Certify a canonical maximum by bounding each subset by its weakest member.
 
@@ -438,7 +422,7 @@ def _least_member(
 
     first = (0,) * len(table)
     try:
-        high = (upper + error) / denominator
+        high = upper / denominator
     except OverflowError:
         # A loose ceiling can overflow even when the actual maximum fits.
         return None
@@ -447,16 +431,16 @@ def _least_member(
     initial = _score(table, first)
     choice = tuple(winner)
     best = initial if deficit is None else max(initial, _score(table, choice))
-    low = max(0, best - error) / denominator
+    low = best / denominator
     # The native maximum lies between low and high. When they are equal
     # or adjacent, we can check every possible maximum separately.
     if math.nextafter(low, math.inf) < high:
         return None
-    start = max(0, initial - error) / denominator
+    start = initial / denominator
     if numerics.eq(start, low) and numerics.eq(start, high):
         return first
     if deficit is not None and numerics.eq(low, high):
-        earlier = (upper + error - deficit) / denominator
+        earlier = (upper - deficit) / denominator
         if numerics.lt(earlier, low) and numerics.lt(earlier, high):
             return choice
     return None
@@ -482,14 +466,12 @@ def _first(masks: tuple[int, ...]) -> _Choice:
     return tuple((v & -v).bit_length() - 1 for v in masks)
 
 
-def _first_tied(best: int, denominator: int, error: int) -> int:
+def _first_tied(best: int, denominator: int) -> int:
     """Find the first integer whose rounded score ties a certified maximum."""
     # Shift all ratios together if their common maximum could overflow.
     # It stays well above one, so the tolerance remains purely relative.
-    denominator <<= max(0, (best + error).bit_length() - denominator.bit_length() - 1022)
-    maximum = (best + error) / denominator
-    if maximum != max(0, best - error) / denominator:
-        raise _Uncertified
+    denominator <<= max(0, best.bit_length() - denominator.bit_length() - 1022)
+    maximum = best / denominator
     low, high = 0, best
     while low < high:
         mid = (low + high) // 2
@@ -503,7 +485,6 @@ def _first_tied(best: int, denominator: int, error: int) -> int:
 class _CountSearch:
     """Branch on whether a density threshold reaches every possible row.
 
-    The search uses integer scores only when the native sum loses no bits.
     A node restricts both the options per row and the counts per threshold.
     The second pass seeks the first choice tied with the fixed maximum.
     Both passes draw on the remaining work and nodes of the row search.
@@ -690,7 +671,7 @@ class _CountSearch:
         for phase in range(2):
             if phase:
                 self.search.stats.tighten(self.best, denominator)
-                self.target = _first_tied(self.best, denominator, 0)
+                self.target = _first_tied(self.best, denominator)
                 self._debit(self.search.cost)
                 rows = self._eligible(self.best - self.target)
             self.stack.append((rows, 0, self.terms))
@@ -707,40 +688,35 @@ class _CountSearch:
 
 def _canonical(rows: Sequence[Sequence[_Reading]], stats: SearchStats) -> _Choice:
     """Find the least prefix that extends to a tie with the global maximum."""
-    table, denominator, error = _integers(rows)
+    table, denominator = _integers(rows)
     if any(len(row) > 1 for row in table):
-        choice = _least_member(table, denominator, error, stats)
+        choice = _least_member(table, denominator, stats)
         if choice is not None:
             return choice
     search = _Search(table, stats)
     # Keep simple maxima on the row search. If it stalls, use the rest
-    # of the same budget to split counts. For lossy sums only the row
-    # search has the prefix-by-prefix error checks.
+    # of the same budget to split counts.
     try:
         optimum = search.maximize()
     except _Uncertified:
-        if error or search.remaining <= 0 or search.work < search.cost:
+        if search.remaining <= 0 or search.work < search.cost:
             raise
         return _CountSearch(search).select(denominator)
     if optimum is None:
         raise _Uncertified
     best, winner = optimum
-    stats.tighten(best + error, denominator)
+    stats.tighten(best, denominator)
 
-    low = _first_tied(best, denominator, error)
+    low = _first_tied(best, denominator)
     first = (0,) * len(table)
-    if low == 0 or _score(table, first) >= low + error:
+    if low == 0 or _score(table, first) >= low:
         return first
 
     for i in range(len(table)):
         for j in range(winner[i]):
-            # Reject a prefix only if even rounding in its favor cannot
-            # suffice. Accept only a witness that survives the opposite error.
-            result = search.maximize((*winner[:i], j), low - error)
+            result = search.maximize((*winner[:i], j), low)
             if result is not None:
-                value, winner = result
-                if value < low + error:
-                    raise _Uncertified
+                _, winner = result
                 break
     return winner
 

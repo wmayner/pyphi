@@ -67,6 +67,21 @@ def one_atom(m, phi=0.5):
 # --- Against brute-force enumeration --------------------------------------
 
 
+def test_tiny_self_relation_breaks_rounding_tie():
+    """One unit below the 256-bit window decides the low bit of the sum."""
+    distinctions = make_distinctions(
+        [
+            ((0,), 2.0**-256, {0: 1}, {0: 1}),
+            ((1,), 1.0, {0: 0}, {0: 0}),
+            ((2,), 1.0, {0: 0}, {0: 0, 1: 0, 2: 0}),
+        ],
+        n_units=3,
+    )
+    exact = Oracle(distinctions).sum_phi()
+    assert exact == 1 + 2 * Fraction(1 / 3) + Fraction(1, 1 << 256)
+    assert R.AnalyticalRelations(distinctions).sum_phi() == float(exact)
+
+
 def test_sum_phi_scaled_matches_enumeration():
     worst = 0.0
     nonempty = 0

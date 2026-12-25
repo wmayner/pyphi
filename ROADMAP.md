@@ -91,6 +91,7 @@ P0 · P1 · P2 · P3 · P4 · P5 · P6 · **P6a** (free-threaded 3.14t CI lane +
 | 2.0.0 release preparation | ✅ landed | 7 | Consolidated release notes, migration guidance, citation metadata and installation instructions. The performance figure distinguishes the archived December 8 runs from the December 13 summary update. The generator accepts both the archive and the standard benchmark output. The benchmark harness can reuse untimed samples from compact reports, and figure labels follow the measured baseline revisions. Publication and verification of the public packages and stable documentation are separate steps in [RELEASING.md](RELEASING.md). |
 | Installed benchmarks and release checks | ✅ landed | 7 | Each required OS installation check runs the wheel on Python 3.13 and 3.14. Linux checks both source installations as well. ASV exercises the installed wheel with the renderer, MCP and EMD extras and a losslessly reversible TPM conversion. CI checks measured workload coverage and uses the same locked metadata checks as local builds. After the Unit rename, comparisons resume at public `07793e66` because the old baseline cannot import the fixtures ([#143](https://github.com/wmayner/pyphi/issues/143)). |
 | Nightly property tests | ✅ landed | 7 | The scheduled Hypothesis job draws fresh examples even on unchanged commits. Its budget is 1,000 per property, with smaller finite domains allowed to finish early. |
+| Scaled relation sums (N25) | ✅ landed | 7 | A sparse exact fallback preserves terms through cancellation and rounding ties. Composition uses the same single rounding as direct enumeration. All four boundary cases matched exhaustive selection across 4,608 readings each. |
 | Streaming partition evaluation | ✅ landed | 7 | Fold candidate streams in bounded windows and release untied analyses promptly. Memory still scales with retained ties. Large searches can remain slow (#161). |
 | Cache observability | ✅ landed | 7 | Byte-bounded caches report successful admissions, budget rejections and evictions separately. |
 | Scientific inputs | ✅ landed | 7 | Square binary laws retain both letters. Independence checks preserve support, inferred edges and triggering use relative comparisons, and parent indices and stimuli are validated. Matching batches short-lag response rows. Binary TPM conversion sums both letters from shared, balanced partial sums. Each result depends only on its row, and its relative error is at most about (n − 1)·2⁻⁵³. |
@@ -655,9 +656,10 @@ making implicit theory objects named, checkable runtime types (B7/B8/B16).
 - **N25 — Scaled and log-space Σφ_r for saturated magnitudes.** *Landed (2026-12-07).*
   `sum_phi_scaled()` returns `(mantissa in [0.5, 1), base-2 exponent)` and `log2_sum_phi()`
   returns a float on every relations backend, backed by `pyphi.combinatorics.ScaledSum`
-  (exact integer accumulation with a single rounding: 0.14 ulp at 4 atoms × $2^{21}-1$ densities,
-  where `sum_phi()` saturates to `inf`). Note: the Composition tie-break still compares
-  `sum_phi()`, so two saturated candidates remain equal unless routed through the scaled form.
+  (0.14 ulp at 4 atoms × $2^{21}-1$ densities, where `sum_phi()` saturates to `inf`).
+  The accumulator bounds omitted terms and uses sparse signed blocks when the bound
+  straddles a rounding midpoint. The exact Composition search rounds the same
+  integer score once and rescales overflowing maxima to preserve relative ties.
 
 *Two paper-derived validation directions* (tests/invariants, not user features): the S1 tie
 cascade's **terminal non-existence branches** (systems tied in both φ_s and Φ yield no complex;
