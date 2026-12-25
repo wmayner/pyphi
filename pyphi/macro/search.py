@@ -26,7 +26,8 @@ competes only when it splits them into several smaller meso/micro units
 a member is a complex if
 it strictly beats every other member whose micro constituents overlap
 its own (Eq. 20). Candidate systems whose state is unreachable under
-their own TPM specify no cause and cannot exist; they are dropped.
+their own TPM specify no cause and cannot exist; they are dropped, and
+the search issues one warning that counts them.
 
 All φₛ evaluations within one driver run share a memo keyed on
 the hashable :class:`~pyphi.macro.system.MacroSystem`. Beneath it, φₛ
@@ -41,8 +42,12 @@ from __future__ import annotations
 import itertools
 import math
 import operator
+import os
+import warnings
+from collections import Counter
 from dataclasses import dataclass
 from dataclasses import replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
 
@@ -75,12 +80,14 @@ from pyphi.models.pandas import records_to_frame
 from pyphi.provenance import _recorded_formalism
 from pyphi.serializable import Serializable
 from pyphi.substrate import Substrate
+from pyphi.warnings import PyPhiWarning
 
 if TYPE_CHECKING:
     from pyphi.macro.estimate import SearchEstimate
 
 _MAPPING_POLICIES = ("FAMILIES", "EXHAUSTIVE")
 _APPORTIONMENT_POLICIES = ("NONE", "ENUMERATE")
+_PACKAGE_PREFIX = f"{Path(__file__).parents[1]}{os.sep}"
 
 
 def _require_macro_formalism() -> None:
@@ -290,6 +297,32 @@ def _system_of_cached(substrate, units, micro_history, system_cache):
     if key not in system_cache:
         system_cache[key] = _system_of(substrate, units, micro_history)
     return system_cache[key]
+
+
+def _warn_dropped(system_cache) -> None:
+    """Issue one warning for the unreachable candidates of a finished run.
+
+    ``system_cache`` maps each candidate's units to its system, or to None
+    when the candidate was dropped (see :func:`_system_of`).
+    """
+    dropped = Counter(
+        max(unit.micro_grain for unit in units)
+        for units, system in system_cache.items()
+        if system is None
+    )
+    if not dropped:
+        return
+    counts = ", ".join(
+        f"{count} with longest micro grain {grain}"
+        for grain, count in sorted(dropped.items())
+    )
+    warnings.warn(
+        f"{dropped.total()} candidate systems were dropped from the search "
+        f"because their state is unreachable under their own TPM ({counts}). "
+        "The result covers only the remaining candidates.",
+        PyPhiWarning,
+        skip_file_prefixes=(_PACKAGE_PREFIX,),
+    )
 
 
 class _PhiMemo(dict):
@@ -1579,6 +1612,12 @@ def intrinsic_units(
     ``parallel`` and ``progress`` govern the evaluation of candidate
     systems; ``None`` defers to
     ``config.infrastructure.parallel_macro_system_evaluation``.
+
+    Warns
+    -----
+    PyPhiWarning
+        If candidate systems were dropped because their state is unreachable
+        under their own TPM.
     """
     parallel_kwargs = _parallel_options(parallel, progress)
     _require_macro_formalism()
@@ -1599,6 +1638,7 @@ def intrinsic_units(
         gates=gates,
         mode=mode,
     )
+    _warn_dropped(system_cache)
     return IntrinsicUnitsResult(units=units, verdicts=verdicts)
 
 
@@ -1621,6 +1661,12 @@ def valid_systems(
     ``parallel`` and ``progress`` govern the evaluation of candidate
     systems; ``None`` defers to
     ``config.infrastructure.parallel_macro_system_evaluation``.
+
+    Warns
+    -----
+    PyPhiWarning
+        If candidate systems were dropped because their state is unreachable
+        under their own TPM.
     """
     parallel_kwargs = _parallel_options(parallel, progress)
     _require_macro_formalism()
@@ -1642,6 +1688,7 @@ def valid_systems(
         system = _system_of_cached(substrate, combo, history, system_cache)
         if system is not None:
             systems.append(system)
+    _warn_dropped(system_cache)
     return tuple(systems)
 
 
@@ -1875,6 +1922,12 @@ def complexes(
     systems; ``None`` defers to
     ``config.infrastructure.parallel_macro_system_evaluation``.
 
+    Warns
+    -----
+    PyPhiWarning
+        If candidate systems were dropped because their state is unreachable
+        under their own TPM.
+
     Notes
     -----
     Under the certified prune the identified complexes, φₛ values, ties,
@@ -2080,4 +2133,5 @@ def complexes(
         if system not in memo
     )
     validate.non_overlapping(winners)
+    _warn_dropped(system_cache)
     return ComplexesResult(complexes=winners, records=records, ties=ties)

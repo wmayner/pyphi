@@ -186,8 +186,15 @@ candidate cannot in turn exclude anything. For how the cascade resolves
 overlapping candidates, see the
 {doc}`recursive-exclusion tutorial <../tutorials/recursive-exclusion>`.
 
-`records` holds every candidate system the search considered, so its length
-is the realized version of the pre-flight estimate. Because a system's φₛ is
+If a candidate's state is unreachable, the search drops that candidate
+and emits one `PyPhiWarning` at the end of the search. The warning counts
+distinct dropped candidates by their longest micro grain. For example, if
+the first state in a two-step history has no possible predecessor, all
+two-step candidates can drop out even when the observed transition is
+valid. Check the warning before comparing temporal grains.
+
+`records` includes the remaining candidates, even those for which the search
+skipped the partition sweep. Because a system's φₛ is
 bounded by certified upper bounds — the single-sender effect-perturbation chord
 bound (under both IIT 4.0 2023 and 2026) and, under IIT 4.0 (2026), the
 system's intrinsic information — the search may skip some candidates' partition
