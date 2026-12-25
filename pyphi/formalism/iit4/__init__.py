@@ -32,6 +32,7 @@ from pyphi._composition_evidence import StateTieEvidence
 from pyphi._selection import ReplaySpec
 from pyphi._selection import StrideSummaryFold
 from pyphi._selection import iit4_system_partition_fold
+from pyphi.automorphism import canonical_state_pair
 from pyphi.conf import config
 from pyphi.conf import fallback
 from pyphi.conf.snapshot import ConfigSnapshot
@@ -201,6 +202,36 @@ def system_intrinsic_specification(
         cause=ii.get(Direction.CAUSE),
         effect=ii.get(Direction.EFFECT),
     )
+
+
+def diagnostic_system_state(
+    system: System,
+    *,
+    specification_measure: (
+        DistributionMeasure
+        | StateAwareMeasure
+        | StatefulDistributionMeasure
+        | CompositeMeasure
+    ),
+) -> SystemStateSpecification:
+    """Return the congruence state used when a SIA has no ``system_state``.
+
+    Tied specified states are chosen with
+    :func:`~pyphi.automorphism.canonical_state_pair`: the cause first, then
+    the effect given that cause. The choice does not depend on unit order
+    within the 5,040-relabeling cap, and when the fallback invariants still
+    distinguish the remaining candidates.
+    """
+    resolution_state = system_intrinsic_specification(
+        system, specification_measure=specification_measure
+    )
+    causes = {c.state: c for c in _spec_candidates(resolution_state.cause)}
+    effects = {e.state: e for e in _spec_candidates(resolution_state.effect)}
+    if len(causes) > 1 or len(effects) > 1:
+        cause, _ = canonical_state_pair(system, [(c, None) for c in causes])
+        _, effect = canonical_state_pair(system, [(cause, e) for e in effects])
+        resolution_state = _build_untied_system_state(causes[cause], effects[effect])
+    return resolution_state
 
 
 ##############################################################################
@@ -1940,21 +1971,9 @@ def _resolve_pair_sias(
             state_tie=StateTieEvidence(alternatives, tuple(winners), "nonunique", None),
         )
     if chosen_key is None:
-        # The canonical tie-break makes per-direction φ reporting
-        # invariant under substrate relabeling. The specified states
-        # are indexed over ``system.unit_indices``, so
-        # canonicalization only aligns with the substrate's node
-        # space when the system spans it; for proper subsystems
-        # (e.g. candidates in ``complexes()``) we keep the
-        # deterministic enumeration-order representative.
-        spans_substrate = len(system.unit_indices) == system.substrate.tpm.n_units
-        if spans_substrate:
-            chosen_key = min(
-                tied_keys,
-                key=lambda key: _canonical_tie_break_key(system.substrate, key),
-            )
-        else:
-            chosen_key = tied_keys[0]
+        # The canonical tie-break makes the reported state, and the structure
+        # built on it, invariant under relabeling of the units.
+        chosen_key = canonical_state_pair(system, tied_keys)
     mip_sia = per_pair_sias[chosen_key]
     if len(alternatives) > 1:
         status = (
@@ -2248,23 +2267,6 @@ def _build_untied_system_state(
     return SystemStateSpecification(
         cause=cause_untied,
         effect=effect_untied,
-    )
-
-
-def _canonical_tie_break_key(substrate, key):
-    """Permutation-invariant sort key for a tied ``(cause_state, effect_state)``
-    pair, so per-direction φ reporting is deterministic up to relabeling.
-
-    A ``None`` direction sorts first via the empty tuple. Used only for the
-    residual cascade tie among reducible (``φ_s = 0``) states, where the system
-    MIP is non-unique and enumeration order is otherwise label-dependent.
-    """
-    from pyphi.automorphism import canonical_state
-
-    cause_state, effect_state = key
-    return (
-        canonical_state(substrate, cause_state) if cause_state is not None else (),
-        canonical_state(substrate, effect_state) if effect_state is not None else (),
     )
 
 
@@ -2771,7 +2773,9 @@ def _ces(
     if analysis.system_state is not None:
         resolution_state = analysis.system_state
     else:
-        resolution_state = system_intrinsic_specification(
+        # No partition search has chosen among the tied states. Use the same
+        # diagnostic choice as campaign collection without a SIA.
+        resolution_state = diagnostic_system_state(
             system, specification_measure=specification_measure
         )
     resolved_distinctions = distinctions.resolve_congruence(resolution_state)

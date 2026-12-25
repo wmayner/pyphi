@@ -90,7 +90,8 @@ matrix against the TPM and raises a `ValueError` naming the missing
 connections. If that check is turned off (`validate_connectivity=False`), the
 omitted dependency is silently marginalized out and φ is wrong. When unsure of
 the wiring, omit the matrix; PyPhi then assumes full connectivity, which is
-always correct and only slower.
+always correct and only slower. One exception: when φₛ = 0, Φ can differ,
+because a purview that the matrix rules out can tie and be reported.
 
 ## 8. The TPM must be interventional
 
