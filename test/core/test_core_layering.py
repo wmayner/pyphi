@@ -75,7 +75,7 @@ def test_distinction_traversal_is_independent_of_iit_version():
     """Neither the common traversal nor IIT 4 needs the IIT 3 implementation."""
     formalism = PYPHI / "formalism"
     for path in [formalism / "_distinctions.py", *(formalism / "iit4").rglob("*.py")]:
-        tree = ast.parse(path.read_text(), filename=str(path))
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         for node in ast.walk(tree):
             if isinstance(node, ast.ImportFrom):
                 assert "iit3" not in (node.module or "").split("."), path

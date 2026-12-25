@@ -1,6 +1,7 @@
 import gzip
 import io
 import json
+import stat
 from contextlib import contextmanager
 
 import pytest
@@ -122,12 +123,15 @@ def test_checkpoint_replacement_preserves_mode_and_symlink(tmp_path):
     path = tmp_path / "checkpoint.mpk"
     serialize.save(1.0, path)
     path.chmod(0o640)
+    # Windows exposes only the read-only flag through chmod. Compare the
+    # actual permissions before and after replacing the symlink target.
+    mode = stat.S_IMODE(path.stat().st_mode)
     link = tmp_path / "current.mpk"
     link.symlink_to(path)
     serialize.save(2.0, link)
     assert link.is_symlink()
     assert serialize.load(path) == 2.0
-    assert path.stat().st_mode & 0o777 == 0o640
+    assert stat.S_IMODE(path.stat().st_mode) == mode
 
 
 def test_gzip_with_explicit_format_override(tmp_path, sia):

@@ -1,11 +1,14 @@
 import json
 from dataclasses import replace
+from itertools import count
+from types import SimpleNamespace
 
 import pytest
 
 from pyphi import examples
 from pyphi.campaign import collect_one
 from pyphi.campaign import prepare_ces
+from pyphi.campaign import runner
 from pyphi.campaign import shards
 from pyphi.campaign.runner import _shard_config
 from pyphi.serialize import load
@@ -260,8 +263,18 @@ def test_order_cap_agrees_between_planning_and_execution(tmp_path):
             assert len(d.effect.purview) <= cap
 
 
-def test_shard_output_records_what_the_shard_cost(tmp_path):
+def test_shard_output_records_what_the_shard_cost(tmp_path, monkeypatch):
     """Every task's output carries the observed cost of running it."""
+    # A short shard can finish in less than one process clock tick on
+    # Windows. Give the two clocks distinct, exact steps and test both deltas.
+    monkeypatch.setattr(
+        runner,
+        "time",
+        SimpleNamespace(
+            perf_counter=count(10, 0.25).__next__,
+            process_time=count(20, 0.125).__next__,
+        ),
+    )
     directory = tmp_path / "camp"
     prepare_ces(
         examples.basic_substrate(),
@@ -277,8 +290,8 @@ def test_shard_output_records_what_the_shard_cost(tmp_path):
         out = load(directory / "outputs" / f"task-{row['task_id']:04d}.json.gz")
         metrics = out.metrics
         assert metrics is not None
-        assert metrics["cpu_s"] >= 0
-        assert metrics["wall_s"] >= metrics["cpu_s"] * 0.5
+        assert metrics["cpu_s"] == 0.125
+        assert metrics["wall_s"] == 0.25
         assert metrics["cache_hits"] >= 0
         assert metrics["cache_misses"] > 0
         assert metrics["cache_evictions"] == 0
