@@ -1,4 +1,7 @@
 name: benchmark
+# The runs API exposes the title but not the dispatch inputs. Only full
+# trend runs use the workflow name, including earlier runs on main.
+run-name: ${{ (inputs.baseline || inputs.benchmarks) && 'Isolated benchmark comparison' || github.workflow }}
 
 # Nightly ASV benchmark trend (advisory; never blocks PRs). Results accumulate
 # across runs via the cache so step-detection sees the whole history; a detected
@@ -47,7 +50,8 @@ jobs:
           # A missing history still allows a comparison with HEAD's parent.
           history=$(gh api \
             "repos/$REPO/actions/workflows/$WORKFLOW/runs?branch=main&status=completed&per_page=100" \
-            --jq '.workflow_runs[] | [.conclusion, .head_sha] | @tsv') || history=
+            --jq '.workflow_runs[] | select(.display_title == .name) |
+                  [.conclusion, .head_sha] | @tsv') || history=
           read -r status latest <<<"$history"
           run=true
           if [[ $EVENT == schedule && $status == success && $latest == "$SHA" ]]; then
