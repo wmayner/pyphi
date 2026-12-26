@@ -84,6 +84,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0   # asv needs history to benchmark commits
+          persist-credentials: false
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -95,13 +96,13 @@ jobs:
         run: uv python install 3.13
 
       - name: Install dependencies
-        run: uv sync --python 3.13 --group dev --all-extras
+        run: uv sync --locked --python 3.13 --group dev --all-extras
 
       - name: Check benchmark imports and renderer setup on the installed wheel
         run: |
           uv build --wheel
           wheel=$(echo dist/*.whl)
-          extras=$(uv run python scripts/check_benchmarks.py extras)
+          extras=$(uv run --no-sync python scripts/check_benchmarks.py extras)
           uv run --python 3.13 --no-project --isolated --with "$wheel$extras" python -I scripts/check_benchmarks.py smoke
 
       # Start a separate history after fixing benchmark extras.
@@ -115,7 +116,7 @@ jobs:
 
       - name: Configure ASV machine
         working-directory: benchmarks
-        run: uv run asv machine --yes
+        run: uv run --no-sync asv machine --yes
 
       # Continuous measures and records both endpoints on this runner.
       - name: Compare both revisions on this runner
@@ -157,11 +158,11 @@ jobs:
           # benchmark build/run failure, so the exit code alone can't tell them
           # apart. Parse the final completion sentinel and extract worsened rows
           # so alerts stay readable after workflow logs expire.
-          uv run asv continuous --factor 1.5 "$BASE" HEAD --show-stderr "${options[@]}" \
+          uv run --no-sync asv continuous --factor 1.5 "$BASE" HEAD --show-stderr "${options[@]}" \
             > "$RUNNER_TEMP/asv-continuous.log" 2>&1 || true
           cat "$RUNNER_TEMP/asv-continuous.log"
-          uv run python ../scripts/check_benchmarks.py coverage "$BASE" "$HEAD_SHA"
-          uv run python ../scripts/format_asv_regression.py \
+          uv run --no-sync python ../scripts/check_benchmarks.py coverage "$BASE" "$HEAD_SHA"
+          uv run --no-sync python ../scripts/format_asv_regression.py \
             --log "$RUNNER_TEMP/asv-continuous.log" \
             --base "$BASE" \
             --head "$HEAD_SHA" \

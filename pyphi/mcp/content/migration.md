@@ -8,7 +8,7 @@ If the code was written against a 2.0 release candidate (rc1–rc4), go to
 section 8 first: some of its calls now return different numbers without an error.
 
 (The full guide is at
-https://pyphi.readthedocs.io/en/stable/migration/migration-2.0.html, with its
+https://pyphi.readthedocs.io/en/latest/migration/migration-2.0.html, with its
 markdown source at `_sources/migration/migration-2.0.md.txt` under the same
 site root; this is the condensed agent-facing copy. Keep the two in sync.)
 

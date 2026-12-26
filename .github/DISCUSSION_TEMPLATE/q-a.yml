@@ -1,0 +1,11 @@
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: What are you trying to do?
+      description: Include your PyPhi version and the IIT formalism where relevant.
+  - type: textarea
+    id: example
+    attributes:
+      label: Small example or error message
+      description: Use synthetic data and remove private details.

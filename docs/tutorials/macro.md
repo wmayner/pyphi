@@ -33,8 +33,19 @@ search rediscover the coarse-graining example from the paper.
 ```{code-cell} python
 :tags: [remove-cell, skip-execution]
 
-# Colab: install PyPhi first. Skip this cell in a local environment that has it.
-%pip install "pyphi>=2,<3"
+import sys
+from importlib.util import find_spec
+
+if sys.version_info < (3, 13):
+    raise RuntimeError("Select a Python 3.13 or newer kernel before running this notebook.")
+
+if find_spec("pyphi") is None:
+    %pip install "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
+
+import pyphi
+
+if not hasattr(pyphi, "Unit"):
+    raise RuntimeError("This notebook needs the PyPhi 2.0 preview. Use a fresh kernel with the installation above.")
 ```
 
 ```{code-cell} python

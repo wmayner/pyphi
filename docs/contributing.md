@@ -8,28 +8,46 @@ the software or the theory to
 
 ## Set up
 
-Fork the project, clone your fork, and install the runtime extras and the
-development tooling with [uv](https://github.com/astral-sh/uv):
+Install [uv](https://docs.astral.sh/uv/), fork the project and substitute
+your GitHub username. These commands work in PowerShell and Bash.
 
 ```bash
 git clone https://github.com/YOUR_USERNAME/pyphi.git
 cd pyphi
-uv sync --all-extras --group dev
+uv sync --locked --all-extras
+uv run --no-sync python -c "import pyphi as p; print(p.analyze(p.examples.iit4_2023_fig1a_substrate(), (0,1,1), subset=(0,1)).phi)"
+uv run --no-sync pytest pyphi/convert.py -k state2le_index
 ```
 
-The common tasks are recipes in the `justfile` (install
-[just](https://github.com/casey/just)): `just test` runs the test suite,
-`just docs` builds this site, and `just bench` runs the benchmarks. Run any
-Python command through `uv run`.
+The calculation gives about 0.0405. Each worktree needs its own environment.
+Use a full clone with tags for research or packaging. The build derives its
+version from Git and a shallow clone may report a misleading version.
+
+The default developer tools include tests, style checks and packaging.
+For tests alone use `uv sync --locked --no-default-groups --group test --all-extras`.
+Use `uv run --no-sync` after syncing so the selected extras stay installed.
+[Just](https://github.com/casey/just) provides shortcuts such as `just test`,
+`just docs` and `just bench`.
+
+## Where to work
+
+- Start with the public example in `README.md`. Follow `pyphi.analyze` to
+  system and mechanism calculations in `pyphi/formalism/`. Shared probability
+  operations live in `pyphi/core/` and result types in `pyphi/models/`.
+- Read the relevant paper in `papers/` alongside a small reproduction in
+  `test/integration/`. Cite the equation when changing a mathematical rule.
+- For an optional paper-to-code index, run `uv run --locked --group graph graphify update .`,
+  then `uv run --no-sync python scripts/graphify_bridge.py inject`. Review
+  the relationships manually before using `extract` to update the index.
 
 ## Tests
 
-Run `uv run pytest` without a path so the default suite includes package
-doctests. Use `uv run pytest -m slow --slow` for the remaining expensive
+Run `uv run --no-sync pytest` without a path so the default suite includes package
+doctests. Use `uv run --no-sync pytest -m slow --slow` for the remaining expensive
 checks. Pin φ values to a complete formalism preset, for example
 `IIT_3_CONFIG` or `IIT_4_CONFIG` from `test/conftest.py`.
 
-Run `uv run pytest -m perf` without coverage to isolate the default
+Run `uv run --no-sync pytest -m perf` without coverage to isolate the default
 wall-time checks. They also verify the computed results. See
 `test/CLAUDE.md` for the measurement procedure and the separate
 deterministic call-count checks.
@@ -53,117 +71,8 @@ paper, pin the formalism the paper used, build the substrate from the
 paper's weights, and check that a perturbation of the fixture changes the
 value, so the test is not vacuous.
 
-### Mutation testing
-
-Run `just mutation` on Linux or macOS. It uses a separate Python 3.13
-environment and [mutmut](https://mutmut.readthedocs.io/) to change one
-expression at a time in a copy of the source. A mutation is *killed* when
-a test fails. A *survivor* can reveal an assertion that needs strengthening.
-For example, a test well inside the tolerance can pass even if the code
-uses the wrong base to calculate decimal precision.
-
-The required `mutation` check runs on every pull request to main, weekly
-and on manual dispatch. It exercises every generated edit in
-`pyphi.numerics` and the functions listed in `scripts/mutation.py`. These
-cover partition search, tie resolution, repertoire operations, relation
-strength and numerical certificates. The selected tests include two
-golden cases, an exhaustive subset oracle and independent examples at
-the limits of binary64 arithmetic. The mutation run fixes the Hypothesis
-seed for repeatability. The nightly property suite draws fresh inputs.
-
-Use the final summary for the selected functions. The progress counter
-includes other functions in the same files. Missing targets, untested
-edits, timeouts and runner errors fail the check.
-
-The second part of the check tests specific scientific errors, such as
-reversing unit order, using the larger density in a relation, or pruning
-a possible runner-up. Each entry in `FAULTS` pairs a unique source
-replacement with one pytest case. That case must pass on clean code and
-fail an assertion on the altered code. A crash, stale replacement or
-skipped test fails the check. When adding a case, use a small example
-whose expected value can be established independently.
-
-To investigate a survivor, replace `NAME` with its identifier from the log.
-
-```bash
-UV_PROJECT_ENVIRONMENT=.venv-mutation uv run --locked --python 3.13 --group mutation mutmut show NAME
-```
-
-If the edit changes behavior on valid inputs, add a regression or
-strengthen a property in the selected tests. If it preserves behavior,
-explain why in `test/data/mutation-equivalents.txt` alongside the function
-and exact edited lines. Review removed entries too. An unchanged count
-can hide a different survivor. When extending the campaign, keep the
-targets, `only_mutate` files and test selection in sync.
-
-### Finding gaps across the package
-
-`just mutation-survey` samples every Python file under `pyphi/` with
-eligible edits. This broader survey is advisory. Pull requests sample
-up to five edits per file that touch changed lines.
-
-The weekly survey starts with one edit per file and adds one per 512
-candidates, or per 256 in the scientific modules listed in
-`scripts/mutation_history.py`, up to 16. At least two thirds of these
-slots rotate through a stable permutation. The rest favor unseen edits,
-especially operators whose survivors were caught in a later run. Each
-file gets one additional replay every fourth batch when prior results
-are available. Replays alternate between earlier gaps and other kills.
-
-```bash
-# Exercise a different sample of edits across the package.
-just mutation-survey --batch 1
-
-# Reproduce the original uniform sample on unchanged sources.
-just mutation-survey --batch 0 --per-file 1
-
-# Sample expressions changed since a local base commit.
-just mutation-survey --base main --per-file 5
-
-# Investigate one file. Set --per-file 0 to run every candidate in it.
-just mutation-survey pyphi/convert.py --per-file 10
-```
-
-The survey first runs the default tests except timing checks in a
-separate Python 3.14 environment. It uses coverage.py's C tracer to
-record which branches each test takes. For another batch on the same
-unchanged checkout, add `--contexts mutants/survey/.coverage`. Recollect
-after changing tests, dependencies or source. Use `--workers` to limit
-parallelism.
-
-For each sampled edit, the survey starts with up to eight tests that ran
-the affected lines. It first picks witnesses for distinct observed
-exits from a condition, including early returns. It favors tests of the
-same component and different test functions. If the edit survives, it
-tries up to 96 additional tests that reached those lines. Each batch
-runs on clean and edited code in separate Python processes in a temporary
-copy. Open `mutants/survey/results.json` or the CI artifact to see each
-diff, selected tests, number of matching tests and outcome.
-
-- **Killed** means a test failed on the edit after passing on clean code.
-- **Survived** means the selected tests passed. Check for a missing
-  assertion, an equivalent edit or a stronger test outside the sample.
-- **Uncovered** means no test body was recorded for the expression.
-  Import-time and fixture-only execution can produce this result.
-- **Fixture error** means the edit disrupted setup or teardown before a
-  test established a failure. These cases need separate review.
-
-Clean-run failures, timeouts and runner errors fail the survey and leave
-the previous history intact. A completed survey updates
-`mutants/survey/history.json`. Each edit is identified within its file by
-the function, source, replacement, columns and occurrence. Moving the
-code down a few lines preserves the ID. A rename or rewrite can create
-a new ID. The summary flags previously killed edits that now survive or
-lack evidence. Check the selected callers before concluding that a test
-has regressed.
-
-CI restores the latest history from a full survey on main. Only scheduled
-and manual runs on main publish the next history artifact. With no local
-history or after the artifact expires in 90 days, the survey starts from
-`test/data/mutation-survey.csv`. This records the 31 original survivors,
-the edits and the review of each replay. Tests caught 17 on replay. These
-observations guide sampling and never exempt an edit from testing. The
-sample cannot establish a package-wide mutation score.
+For targeted mutation checks and the rotating package survey, see the
+[mutation testing guide](mutation-testing.md).
 
 ## Changelog fragments
 
@@ -179,11 +88,32 @@ execute during the build, and the build treats warnings as errors, so a
 claim that stops being true fails the build. The pages under
 `docs/getting-started/` and `docs/tutorials/` are paired with notebooks
 that a pre-commit hook regenerates; stage the regenerated `.ipynb` with
-your change. Build locally with `just docs` and open
-`docs/_build/html/index.html`.
+your change. Build with `just docs` or run
+
+```bash
+uv sync --locked --group docs --all-extras
+uv run --no-sync sphinx-build -W --keep-going -b html docs docs/_build/html
+```
+
+Open `docs/_build/html/index.html` to review the result.
 
 ## Style
 
 Code is formatted and linted with ruff and type-checked with pyright
-through the pre-commit hooks (`pre-commit run --all-files`). Docstrings
+through the pre-commit hooks (`uv run --no-sync pre-commit run --all-files`). Docstrings
 follow the NumPy style. New code carries type hints.
+
+Describe what the code does and why the constraints matter. Ask what fact
+a reader needs if they have never seen the pull request. Keep design
+history in Git. Preserve citations, reproducible counterexamples,
+migration guidance and limits on the evidence.
+
+## Submit a change
+
+Open a pull request to `main` with the behavior, tests and any effect on
+scientific results or runtime. Include an independent numerical check
+for a new formula or optimization. The same standards apply to changes
+written with assistants. CI checks style, supported platforms, dependency
+floors, installed packages and focused mutations. Documentation changes
+also run the executed site build. See [platforms](platforms.md) for
+the scope of each check.

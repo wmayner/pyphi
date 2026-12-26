@@ -17,8 +17,7 @@ PyPhi ships plotting helpers for the objects it computes: the cause-effect
 structure and its relations, the connectivity and transition probabilities of a
 substrate, cause and effect repertoires, a simulated trajectory, and the Ising
 building blocks used to generate substrates. This guide walks through each on a
-small example system. The helpers need the `visualize` extra:
-`pip install "pyphi[visualize]"`.
+small example system. The helpers need the `visualize` extra (see {doc}`/getting-started/index`).
 
 The cause-effect-structure plots (`plot_ces`, `highlight_phi_fold`) use
 [Plotly](https://plotly.com/python/) and are interactive — drag to rotate the

@@ -2368,7 +2368,6 @@ dev = [
     { name = "build" },
     { name = "coverage" },
     { name = "dask", extra = ["distributed"] },
-    { name = "graphifyy" },
     { name = "hypothesis" },
     { name = "ipykernel" },
     { name = "ipython" },
@@ -2399,12 +2398,28 @@ docs = [
     { name = "sphinx-tippy" },
     { name = "sphinxext-opengraph" },
 ]
+graph = [
+    { name = "graphifyy" },
+]
 mutation = [
     { name = "mutmut" },
 ]
 release = [
     { name = "packaging" },
     { name = "twine" },
+]
+test = [
+    { name = "asv" },
+    { name = "dask", extra = ["distributed"] },
+    { name = "hypothesis" },
+    { name = "ipykernel" },
+    { name = "ipython" },
+    { name = "nbclient" },
+    { name = "nbformat" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "pytest-timeout" },
+    { name = "pytest-xdist" },
 ]
 
 [package.metadata]
@@ -2438,7 +2453,6 @@ dev = [
     { name = "build" },
     { name = "coverage", specifier = ">=7.18" },
     { name = "dask", extras = ["distributed"], specifier = ">=2024.1.0" },
-    { name = "graphifyy", specifier = ">=0.9.70" },
     { name = "hypothesis" },
     { name = "ipykernel" },
     { name = "ipython" },
@@ -2469,10 +2483,24 @@ docs = [
     { name = "sphinx-tippy", specifier = ">=0.4.3" },
     { name = "sphinxext-opengraph", specifier = ">=0.9" },
 ]
+graph = [{ name = "graphifyy", specifier = ">=0.9.70" }]
 mutation = [{ name = "mutmut", specifier = "==3.10.0" }]
 release = [
     { name = "packaging", specifier = ">=26" },
     { name = "twine", specifier = ">=7" },
+]
+test = [
+    { name = "asv" },
+    { name = "dask", extras = ["distributed"], specifier = ">=2024.1.0" },
+    { name = "hypothesis" },
+    { name = "ipykernel" },
+    { name = "ipython" },
+    { name = "nbclient" },
+    { name = "nbformat" },
+    { name = "pytest", specifier = ">=9.0.3" },
+    { name = "pytest-cov" },
+    { name = "pytest-timeout", specifier = ">=2.4" },
+    { name = "pytest-xdist", specifier = ">=3.9.0" },
 ]
 
 [[package]]

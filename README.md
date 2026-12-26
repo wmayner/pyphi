@@ -38,6 +38,36 @@ transition probabilities — and a **state**, PyPhi computes:
 It implements **IIT 4.0** ([Albantakis et al., 2023](https://doi.org/10.1371/journal.pcbi.1011465);
 [Mayner, Marshall & Tononi, 2026](https://doi.org/10.3390/e28040410)).
 
+## Installation
+
+> **PyPhi 2.0 preview** · These examples use the development API.
+> For the published 1.x series, pair `pyphi==1.2.0` with the
+> [1.2.0 documentation](https://pyphi.readthedocs.io/en/1.2.0/).
+> See the [migration guide](https://pyphi.readthedocs.io/en/latest/migration/migration-2.0.html)
+> when upgrading.
+
+For a reproducible example, use Git and [uv](https://docs.astral.sh/uv/) in an empty directory.
+
+```bash
+uv init --bare --python 3.13
+uv add "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
+uv run python
+```
+
+With pip, activate a fresh Python 3.13 or 3.14 environment and run
+
+```bash
+python -m pip install "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
+python
+```
+
+For optional features, replace `pyphi` before the `@` with e.g.
+`pyphi[visualize,emd]`. See [platforms and extras](https://pyphi.readthedocs.io/en/latest/platforms.html).
+
+[First computation](https://pyphi.readthedocs.io/en/latest/getting-started/index.html) ·
+[Contribute](https://github.com/wmayner/pyphi/blob/main/docs/contributing.md) ·
+[Ask a question](https://github.com/wmayner/pyphi/discussions/categories/q-a)
+
 ## Example
 
 ```python
@@ -57,8 +87,8 @@ print(analysis.big_phi)  # structure integrated information, Φ ≈ 1.56
 The result carries the full Φ-structure — its distinctions, relations, and the
 minimum-information partition. Try the [IIT 4.0 demo notebook in Google
 Colab](https://colab.research.google.com/github/wmayner/pyphi/blob/main/docs/examples/IIT_4.0_demo.ipynb)
-without installing anything, or see the
-[documentation](https://pyphi.readthedocs.io/en/stable/) for a complete
+with a Python 3.13+ kernel, or see the
+[documentation](https://pyphi.readthedocs.io/en/latest/) for a complete
 walkthrough.
 
 ## What's new in 2.0
@@ -83,10 +113,10 @@ PyPhi 2.0 is a rework of the library around IIT 4.0. Among the changes:
   partial Φ-structures (`CESScope.up_to_order(...)`) scale to 18 dense
   units and 100–400 sparse units.
 
-See [What's new in PyPhi 2.0](https://pyphi.readthedocs.io/en/stable/whats-new-in-2.0.html)
+See [What's new in PyPhi 2.0](https://pyphi.readthedocs.io/en/latest/whats-new-in-2.0.html)
 for a scannable overview of the new API, capabilities, reliability fixes, and
 exact performance benchmarks (or the [migration
-guide](https://pyphi.readthedocs.io/en/stable/migration/migration-2.0.html) if
+guide](https://pyphi.readthedocs.io/en/latest/migration/migration-2.0.html) if
 you're upgrading from PyPhi 1.x).
 
 ## Beyond Φ
@@ -119,16 +149,10 @@ for IIT research:
 - **Saving and loading** — persist any result to disk (JSON or msgpack,
   gzip-compressed when the path ends in `.gz`) and reload it later.
 
-> **Upgrading to PyPhi 2.0.0**
-> PyPhi 2.0 implements IIT 4.0 by default. If your analysis uses the 1.x
-> API, follow the [migration guide](https://pyphi.readthedocs.io/en/stable/migration/migration-2.0.html)
-> or install the previous release series with `pip install "pyphi<2"`.
-
 ## Documentation
 
-- [Getting started](https://pyphi.readthedocs.io/en/stable/getting-started/index.html)
+- [Getting started](https://pyphi.readthedocs.io/en/latest/getting-started/index.html)
   walks through installation and a first computation.
-- [Latest stable release](https://pyphi.readthedocs.io/en/stable/)
 - [Latest development version](https://pyphi.readthedocs.io/en/latest/)
 - Documentation for any object is also available in the interpreter with the
   `help` function.
@@ -144,192 +168,39 @@ claude plugin marketplace add wmayner/iit-expert-plugin
 claude plugin install iit-expert@iit-expert
 ```
 
-[Use PyPhi with an AI assistant](https://pyphi.readthedocs.io/en/stable/howto/ai-assistants.html)
+[Use PyPhi with an AI assistant](https://pyphi.readthedocs.io/en/latest/howto/ai-assistants.html)
 covers Codex, Cursor, claude.ai and Claude Desktop.
 
-PyPhi ships an [MCP server](https://pyphi.readthedocs.io/en/stable/howto/mcp-server.html)
-(`pip install "pyphi[mcp]"`, then `pyphi-mcp install`) that gives an assistant
+PyPhi ships an [MCP server](https://pyphi.readthedocs.io/en/latest/howto/mcp-server.html)
+(install the `mcp` extra, then run `pyphi-mcp install`) that gives an assistant
 tools for building substrates, estimating cost, and running analyses, along with
 the theory reference it needs to interpret results. The documentation site is
 also readable without it:
 
-- <https://pyphi.readthedocs.io/en/stable/llms.txt> lists every page with a
+- <https://pyphi.readthedocs.io/en/latest/llms.txt> lists every page with a
   one-line summary; `llms-full.txt` at the same location is the whole site as
   one markdown file.
 - Every page's MyST source is served under `_sources/`, for example
-  <https://pyphi.readthedocs.io/en/stable/_sources/theory/conditional-independence.md.txt>.
-- <https://pyphi.readthedocs.io/en/stable/objects.inv> is the intersphinx
+  <https://pyphi.readthedocs.io/en/latest/_sources/theory/conditional-independence.md.txt>.
+- <https://pyphi.readthedocs.io/en/latest/objects.inv> is the intersphinx
   inventory that maps API names to their pages.
 
-## Installation
+## Contributing and support
 
-PyPhi requires **Python 3.13+**.
-
-### Using uv (recommended)
-
-[uv](https://github.com/astral-sh/uv) is a fast Python package manager:
-
-```bash
-# macOS/Linux
-curl -LsSf https://astral.sh/uv/install.sh | sh
-# Windows
-powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
-
-Install PyPhi from [PyPI](https://pypi.org/project/pyphi/).
-
-```bash
-uv pip install pyphi
-```
-
-To install the latest development version from GitHub instead:
-
-```bash
-uv pip install "git+https://github.com/wmayner/pyphi@main"
-```
-
-Optional features are available as extras: `visualize` (plotting), `emd`
-(earth-mover's-distance measures), `xarray` (labeled array export), `parquet`
-(parquet files, including saved sweep and optimization results), `cluster`
-(Dask-based cluster execution), and `mcp` (the MCP server for AI assistants).
-Install one or more with, e.g.:
-
-```bash
-uv pip install "pyphi[visualize,emd]"
-```
-
-### Using pip
-
-```bash
-python -m pip install pyphi
-python -m pip install "git+https://github.com/wmayner/pyphi@main" # development version
-```
-
-## Contributing
-
-To help develop PyPhi, fork the project on GitHub, clone your fork, and install
-the runtime extras plus the development tooling with uv:
-
-```bash
-git clone https://github.com/YOUR_USERNAME/pyphi.git
-cd pyphi
-uv sync --all-extras --group dev
-```
-
-Common development tasks are defined in the `justfile` (install
-[just](https://github.com/casey/just)):
-
-```bash
-just test    # run the test suite
-just bench   # run the performance benchmarks
-just docs    # build the HTML documentation
-```
-
-The [contributing page](https://pyphi.readthedocs.io/en/stable/contributing.html)
-covers the test suite, changelog fragments, and the documentation build.
-
-## Community & maintenance
-
-For questions and discussion about PyPhi or integrated information theory, use
-[GitHub Discussions](https://github.com/wmayner/pyphi/discussions) (replacing
-the legacy `pyphi-users` mailing list). For bug reports and feature requests,
-use the [issues page](https://github.com/wmayner/pyphi/issues).
-
-PyPhi 2.0 is a stabilized reference implementation of exact IIT 4.0
-computations (inherently exponential in system size; practical exact ceilings
-are documented on the
-[computational complexity](https://pyphi.readthedocs.io/en/stable/theory/computational-complexity.html)
-page). It is maintained alongside ongoing research; well-scoped bug reports,
-reproducible pull requests, and community contributions are welcome.
+- Ask a [usage question](https://github.com/wmayner/pyphi/discussions/categories/q-a),
+  [discuss an idea](https://github.com/wmayner/pyphi/discussions/categories/ideas)
+  or [report a reproducible bug](https://github.com/wmayner/pyphi/issues/new/choose).
+- The [contributor guide](https://github.com/wmayner/pyphi/blob/main/docs/contributing.md)
+  covers setup, testing and pull requests. Please follow the
+  [code of conduct](https://github.com/wmayner/pyphi/blob/main/.github/CODE_OF_CONDUCT.md).
+- [Report a security vulnerability privately](https://github.com/wmayner/pyphi/security/advisories/new).
 
 ## Citation
 
-If you use this software in your research, please cite the papers:
-
-Mayner WGP, Marshall W, Albantakis L, Findlay G, Marchman R, Tononi G. (2018).
-[PyPhi: A toolbox for integrated information
-theory](https://doi.org/10.1371/journal.pcbi.1006343). PLOS Computational
-Biology 14(7): e1006343.
-
-```
-@article{mayner2018pyphi,
-  title={PyPhi: A toolbox for integrated information theory},
-  author={Mayner, William GP and Marshall, William and Albantakis, Larissa and Findlay, Graham and Marchman, Robert and Tononi, Giulio},
-  journal={PLoS Computational Biology},
-  volume={14},
-  number={7},
-  pages={e1006343},
-  year={2018},
-  publisher={Public Library of Science},
-  doi={10.1371/journal.pcbi.1006343},
-  url={https://doi.org/10.1371/journal.pcbi.1006343}
-}
-```
-
-For the theory PyPhi 2.0 implements, cite the IIT 4.0 papers:
-
-Albantakis L, Barbosa L, Findlay G, Grasso M, Haun AM, Marshall W, Mayner WGP,
-Zaeemzadeh A, Boly M, Juel BE, Sasai S, Fujii K, David I, Hendren J, Lang JP,
-Tononi G. (2023). [Integrated information theory (IIT) 4.0: Formulating the
-properties of phenomenal existence in physical
-terms](https://doi.org/10.1371/journal.pcbi.1011465). PLOS Computational
-Biology 19(10): e1011465.
-
-```
-@article{albantakis2023iit4,
-  title={Integrated information theory (IIT) 4.0: Formulating the properties of phenomenal existence in physical terms},
-  author={Albantakis, Larissa and Barbosa, Leonardo and Findlay, Graham and Grasso, Matteo and Haun, Andrew M and Marshall, William and Mayner, William GP and Zaeemzadeh, Alireza and Boly, Melanie and Juel, Bj{\o}rn E and Sasai, Shuntaro and Fujii, Keiko and David, Isaac and Hendren, Jeremiah and Lang, Jonathan P and Tononi, Giulio},
-  journal={PLoS Computational Biology},
-  volume={19},
-  number={10},
-  pages={e1011465},
-  year={2023},
-  publisher={Public Library of Science},
-  doi={10.1371/journal.pcbi.1011465},
-  url={https://doi.org/10.1371/journal.pcbi.1011465}
-}
-```
-
-Mayner WGP, Marshall W, Tononi G. (2026). [Intrinsic cause–effect power: the
-tradeoff between differentiation and
-specification](https://doi.org/10.3390/e28040410). Entropy 28(4): 410.
-
-```
-@article{mayner2026intrinsic,
-  title={Intrinsic cause--effect power: the tradeoff between differentiation and specification},
-  author={Mayner, William GP and Marshall, William and Tononi, Giulio},
-  journal={Entropy},
-  volume={28},
-  number={4},
-  pages={410},
-  year={2026},
-  publisher={MDPI},
-  doi={10.3390/e28040410},
-  url={https://doi.org/10.3390/e28040410}
-}
-```
-
-For results computed under the earlier IIT 3.0, cite:
-
-Oizumi M, Albantakis L, Tononi G. (2014). [From the Phenomenology to the
-Mechanisms of Consciousness: Integrated Information Theory
-3.0](https://doi.org/10.1371/journal.pcbi.1003588). PLOS Computational Biology
-10(5): e1003588.
-
-```
-@article{oizumi2014iit3,
-  title={From the phenomenology to the mechanisms of consciousness: Integrated Information Theory 3.0},
-  author={Oizumi, Masafumi and Albantakis, Larissa and Tononi, Giulio},
-  journal={PLoS Computational Biology},
-  volume={10},
-  number={5},
-  pages={e1003588},
-  year={2014},
-  publisher={Public Library of Science},
-  doi={10.1371/journal.pcbi.1003588},
-  url={https://doi.org/10.1371/journal.pcbi.1003588}
-}
-```
+Please cite the [PyPhi paper](https://doi.org/10.1371/journal.pcbi.1006343)
+and record the version or commit, formalism and configuration used for your
+analysis. See the [citation guide](https://pyphi.readthedocs.io/en/latest/citing.html)
+for the theory papers and BibTeX.
 
 ## Acknowledgements
 

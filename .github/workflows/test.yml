@@ -41,6 +41,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -91,6 +93,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -102,16 +106,16 @@ jobs:
         run: uv python install 3.13
 
       - name: Install pyphi without xarray
-        run: uv sync --python 3.13 --group dev
+        run: uv sync --locked --python 3.13 --group dev
 
       - name: Run tests
-        run: uv run pytest test/core/test_factored_tpm.py -v
+        run: uv run --no-sync pytest test/core/test_factored_tpm.py -v
 
       - name: Run installer and registry tests without the MCP extra
         run: |
-          uv run pytest -m "not slow" -rs --junitxml=base.xml \
+          uv run --no-sync pytest -m "not slow" -rs --junitxml=base.xml \
             test/mcp/test_agents.py test/mcp/test_install.py test/mcp/test_registry.py
-          uv run python - <<'PY'
+          uv run --no-sync python - <<'PY'
           from importlib.util import find_spec
           from xml.etree import ElementTree
           if find_spec("mcp") is not None:
@@ -134,6 +138,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0  # the build derives the version from tags
+          persist-credentials: false
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -161,6 +166,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -172,9 +179,6 @@ jobs:
         run: uv python install 3.14t
 
       - name: Create free-threaded environment and install
-        # The dev dependency group is omitted on purpose: graphify's
-        # tree-sitter-php has no free-threaded wheel. Install the runtime,
-        # extras, and test tools directly.
         run: |
           uv venv --python 3.14t .venv-ft
           uv pip install --python .venv-ft \
@@ -188,6 +192,14 @@ jobs:
       - name: Run tests with the GIL disabled
         run: PYTHON_GIL=0 .venv-ft/bin/python -m pytest --tb=short
 
-  # The documentation is built by docs.yml, serially, as Read the Docs builds
-  # it; a second, parallel build here would lose sphinx-tippy's hover data
-  # (see the `docs` recipe in the justfile).
+  supported-tests:
+    if: always()
+    needs: [test, test-lowest-direct, test-no-xarray]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every supported platform and dependency configuration
+        env:
+          RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          echo "$RESULTS"
+          test "$RESULTS" = success,success,success

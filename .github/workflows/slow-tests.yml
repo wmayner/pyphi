@@ -58,6 +58,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -71,11 +73,11 @@ jobs:
       # The dev group includes IPython and the notebook packages, so the demo
       # notebook's re-execution check runs here instead of skipping itself.
       - name: Install dependencies
-        run: uv sync --python 3.13 --group dev --all-extras
+        run: uv sync --locked --python 3.13 --group dev --all-extras
 
       # -rs lists every skipped test with its reason at the end of the log.
       - name: Run full suite with slow tests
-        run: uv run --all-extras pytest --slow --tb=short -v -rs
+        run: uv run --no-sync pytest --slow --tb=short -v -rs
 
   # Run fresh examples even if the commit has already passed the slow suite.
   properties:
@@ -84,11 +86,13 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Install the scientific test dependencies
         run: uv sync --locked --python 3.13 --group dev --all-extras
       - name: Run up to 1,000 examples of every property
         run: |
-          uv run --all-extras pytest -m hypothesis --slow --hypothesis-profile=nightly \
+          uv run --no-sync pytest -m hypothesis --slow --hypothesis-profile=nightly \
             --hypothesis-show-statistics --tb=short -rs

@@ -1,6 +1,13 @@
 name: Build
 
 on:
+  workflow_dispatch:
+    inputs:
+      rehearsal_tag:
+        description: Version to rehearse on main without publishing
+        type: string
+        required: true
+        default: v2.0.0
   push:
     branches: [main]
     tags:
@@ -16,6 +23,7 @@ concurrency:
 
 permissions:
   contents: read
+  actions: read
 
 # Third-party actions are pinned to a full commit SHA; the trailing comment
 # names the release the SHA belongs to.
@@ -23,12 +31,16 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      RELEASE_TAG: ${{ inputs.rehearsal_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '' }}
 
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0  # Fetch all history for proper versioning
+          persist-credentials: false
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -36,11 +48,47 @@ jobs:
       - name: Set up Python
         run: uv python install 3.13
 
+      - name: Verify the release revision and main checks
+        if: env.RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test -z "$(git status --porcelain)"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&branch=main&event=push&per_page=100" > "$RUNNER_TEMP/runs.json"
+          flags=()
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            flags+=(--publication)
+          else
+            test "$GITHUB_REF" = refs/heads/main
+          fi
+          uv sync --locked --no-dev --no-install-project
+          uv run --no-sync python scripts/check_release.py "$RELEASE_TAG" \
+            --revision "$GITHUB_SHA" "$(git rev-parse origin/main)" "$RUNNER_TEMP/runs.json" "${flags[@]}"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            # This tag exists only in the credential-free disposable checkout.
+            git tag "$RELEASE_TAG" HEAD
+          fi
+
       - name: Build package
         run: uv build
 
+      - name: Check both archive versions and the source tree
+        if: env.RELEASE_TAG != ''
+        run: |
+          uv run --no-sync python scripts/check_release.py "$RELEASE_TAG" --artifacts dist
+          test -z "$(git status --porcelain)"
+          sha256sum dist/* >> "$GITHUB_STEP_SUMMARY"
+
       - name: Check distribution
         run: uv run --locked --only-group release --isolated twine check --strict dist/*
+
+      - name: Rehearse installation in an empty IPython session
+        run: uv run --no-project --isolated --python 3.13 --with pip --with ipython python -I scripts/check_notebook_install.py dist/*.whl
+
+      - name: Recheck focused scientific mutations for the release
+        if: env.RELEASE_TAG != ''
+        run: uv run --locked --python 3.13 --group mutation python -m scripts.mutation
 
       - name: Upload artifacts
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -49,6 +97,8 @@ jobs:
           path: dist/
 
   test-install:
+    env:
+      PYTHONUTF8: "1"
     # Branch protection expects one installation check per OS. Each
     # check must exercise both supported Python versions before publishing.
     needs: build
@@ -59,6 +109,11 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
 
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: scripts
+          persist-credentials: false
+
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
 
@@ -77,37 +132,19 @@ jobs:
           if [[ "$RUNNER_OS" == Linux ]]; then
             artifacts+=(dist/*.tar.gz)
           fi
-          cat > smoke.py <<'PYTHON'
-          import math
-          from importlib.resources import files
-          import pyphi
-          assert pyphi.__file__ is not None, 'installed as a namespace package: wheel has no source'
-          skills = files('pyphi.mcp') / 'skills'
-          assert (skills / 'pyphi' / 'SKILL.md').is_file(), 'distribution is missing the PyPhi skill'
-          assert not (skills / 'iit').is_dir(), 'distribution includes the retired IIT skill'
-          substrate = pyphi.examples.iit4_2023_fig1a_substrate()
-          analysis = pyphi.analyze(substrate, (0, 1, 1), subset=(0, 1))
-          phi, big_phi = float(analysis.phi), float(analysis.big_phi)
-          assert math.isfinite(phi) and phi > 0, phi
-          assert math.isfinite(big_phi) and big_phi > 0, big_phi
-          print('PyPhi', pyphi.__version__, 'analysis ok:', round(phi, 6), round(big_phi, 6))
-          PYTHON
           for version in 3.13 3.14; do
             for artifact in "${artifacts[@]}"; do
               echo "Testing $artifact on Python $version"
-              uv run --isolated --no-project --python "$version" --with "$artifact" python -I smoke.py
+              uv run --isolated --no-project --python "$version" --with "$artifact" python -I scripts/check_install.py
             done
+            if [[ "$RUNNER_OS" == Linux ]]; then
+              uv run --isolated --no-project --python "$version" --with "${artifacts[0]}[mcp]" python -I scripts/check_install.py
+            fi
           done
 
-  # Publishes the distributions built above to PyPI when a version tag is
-  # pushed, after the fresh-install test has passed on every platform. Uses
-  # PyPI trusted publishing (OIDC): no token is stored. One-time setup on
-  # PyPI: add a trusted publisher for the project with owner "wmayner",
-  # repository "pyphi", workflow "build.yml", environment "pypi". A tag such
-  # as v2.0.0rc1 publishes a pre-release, which pip installs only with --pre.
   publish:
     needs: test-install
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     environment:
       name: pypi

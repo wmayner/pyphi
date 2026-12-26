@@ -10,5 +10,5 @@ build:
     - asdf plugin add uv
     - asdf install uv latest
     - asdf global uv latest
-    - uv sync --group docs --all-extras
-    - uv run --group docs --all-extras sphinx-build -W --keep-going -b html docs $READTHEDOCS_OUTPUT/html
+    - uv sync --locked --group docs --all-extras
+    - uv run --no-sync sphinx-build -W --keep-going -b html docs $READTHEDOCS_OUTPUT/html

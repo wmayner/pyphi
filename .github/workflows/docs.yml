@@ -3,17 +3,12 @@ name: Docs
 on:
   push:
     branches: [main]
-    paths:
-      - "docs/**"
-      - "pyphi/**"
-      - "pyproject.toml"
-      - "uv.lock"
-      - "scripts/prune_autosummary.py"
-      - ".github/workflows/docs.yml"
   pull_request:
     branches: [main]
     paths:
       - "docs/**"
+      - "README.md"
+      - "CHANGELOG.md"
       - "pyphi/**"
       - "pyproject.toml"
       - "uv.lock"
@@ -31,11 +26,13 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  docs-build:
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -47,10 +44,10 @@ jobs:
         run: uv python install 3.13
 
       - name: Install dependencies
-        run: uv sync --python 3.13 --group docs --all-extras
+        run: uv sync --locked --python 3.13 --group docs --all-extras
 
       - name: Build documentation (warnings are errors, cells execute)
-        run: uv run --group docs --all-extras sphinx-build -W --keep-going -b html docs docs/_build/html
+        run: uv run --no-sync sphinx-build -W --keep-going -b html docs docs/_build/html
 
       # `just docs` runs scripts/prune_autosummary.py before every local build
       # to delete stubs of names that no longer exist. The stubs are generated
@@ -64,7 +61,7 @@ jobs:
           PYPHI_WELCOME_OFF: "1"
           PYPHI_AGENT_NOTE_OFF: "1"
         run: |
-          removed="$(uv run --group docs --all-extras python scripts/prune_autosummary.py)"
+          removed="$(uv run --no-sync python scripts/prune_autosummary.py)"
           if [ -n "$removed" ]; then
             echo "::error::scripts/prune_autosummary.py deleted stubs that this build had just generated"
             echo "$removed"

@@ -68,20 +68,10 @@ perf-pins:
 changelog-draft:
     uv run towncrier build --version 2.0.0 --draft
 
-# The two recipes below are the manual fallback; a pushed version tag publishes
-# through CI. Share the locked metadata reader and uploader with the CI check.
-
-# Build and upload to PyPI
+# Build and validate distributions locally. Only the release workflow publishes.
 dist: clean-dist
     uv build
     uv run --locked --only-group release --isolated twine check --strict dist/*
-    uv run --locked --only-group release --isolated twine upload dist/*
-
-# Build and upload to Test PyPI
-test-dist: clean-dist
-    uv build
-    uv run --locked --only-group release --isolated twine check --strict dist/*
-    uv run --locked --only-group release --isolated twine upload --repository-url https://test.pypi.org/legacy/ dist/*
 
 # Clean build artifacts
 clean:

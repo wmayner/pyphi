@@ -20,9 +20,9 @@ Four commands take you from nothing to an assistant that can compute Φ. Each
 one is explained below.
 
 ```bash
-uv init my-iit-project
+uv init --python 3.13 my-iit-project
 cd my-iit-project
-uv add "pyphi[mcp]"
+uv add "pyphi[mcp] @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
 uv run pyphi-mcp install
 ```
 
@@ -35,7 +35,7 @@ status if you want to check before starting.
 
 `uv init` creates the project and `uv add` installs PyPhi into its environment.
 The `mcp` extra brings in the server and its `pyphi-mcp` command. Add
-`visualize` as well, with `uv add "pyphi[mcp,visualize]"`, if you want the
+`visualize` as well, by changing `pyphi[mcp]` to `pyphi[mcp,visualize]`, if you want the
 `plot` tool, which needs the visualization stack.
 
 `uv run` finds `pyphi-mcp` because PyPhi is now a dependency of the project you
@@ -371,8 +371,7 @@ launch reliable:
   `pyphi-mcp install` does: command `/path/to/your/venv/bin/python`, arguments
   `["-m", "pyphi.mcp"]`. `PATH` stops mattering and no packages are resolved at
   startup.
-- **Install it as a tool** with `uv tool install "pyphi[mcp]"` (or
-  `pipx install "pyphi[mcp]"`), which places `pyphi-mcp` on a stable `PATH`
+- **Install it as a tool** with `uv tool install "pyphi[mcp] @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"`, which places `pyphi-mcp` on a stable `PATH`
   entry so the bare name works everywhere.
 - **Run it through `uv`**, as `pyphi-mcp install --from <specification>` writes:
   `uvx --from "<specification>" pyphi-mcp` resolves an isolated environment and
@@ -395,4 +394,4 @@ These are published for that purpose:
   to its page and anchor.
 
 They resolve against the root of the version of the site being read: for the
-stable release, `https://pyphi.readthedocs.io/en/stable/`.
+development preview, `https://pyphi.readthedocs.io/en/latest/`.

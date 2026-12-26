@@ -211,7 +211,7 @@ and `exact_matching` (Mayner, Juel & Tononi 2024).
 - **Typed serialization:** `pyphi.save` / `pyphi.load` (JSON, msgpack, `.gz`).
 - **Laptop to cluster:** unified `map_reduce` (process, thread, Dask) plus
   `pyphi.campaign` for HTCondor sweeps and tie-preserving CES sharding.
-- **AI-assistant integration:** `pip install "pyphi[mcp]"` ships `pyphi-mcp`
+- **AI-assistant integration:** the `mcp` extra (see {doc}`/getting-started/index`) ships `pyphi-mcp`
   with cost guardrails and plots, alongside the hosted
   [IIT Expert](https://learniit.org/) primary-source literature connector.
 

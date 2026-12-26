@@ -135,7 +135,7 @@ For a sweep, trajectory analysis, landscape section, or optimization result,
 PyPhi embeds the DataFrame in the document as
 [parquet](https://parquet.apache.org/), so dtypes and NaN values survive
 alongside the raw results. Saving or loading these objects needs `pyarrow`,
-which the `parquet` extra installs (`pip install "pyphi[parquet]"`).
+which the `parquet` extra installs (see {doc}`/getting-started/index`).
 
 ```{code-cell} python
 import pandas as pd
