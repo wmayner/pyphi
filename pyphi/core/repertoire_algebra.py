@@ -1,14 +1,9 @@
-"""Stateless repertoire computation over System.
+"""Repertoire calculations on a System.
 
-Layer 2 of the kernel. Functions take a System as the first
-argument; results are memoized via a per-instance decorator that purges
-when the System is garbage-collected.
-
-Threading
----------
-The kernel cache is the thread-safe :class:`pyphi.cache.ContentCache`
-(eviction and refcount bookkeeping locked; the hot read path lock-free) —
-see :mod:`pyphi.cache`.
+Each memoized function has a :class:`pyphi.cache.ContentCache`. Systems
+with the same content fingerprint share entries. The cache releases them
+when the last carrier of that fingerprint is collected and can evict them
+earlier under memory pressure. Cached arrays are read-only.
 """
 
 from __future__ import annotations

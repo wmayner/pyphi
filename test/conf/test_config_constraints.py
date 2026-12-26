@@ -1,4 +1,4 @@
-"""B13 — eager config-combination validation.
+"""Eager configuration validation.
 
 Cross-field config constraints (``pyphi/conf/constraints.py``) reject
 silently-wrong combinations of individually-valid options at configuration
@@ -63,7 +63,7 @@ class TestPresetsPass:
 
 class TestIncompatibleCombosRejected:
     def test_iit3_with_intrinsic_information_mechanism(self) -> None:
-        """The roadmap's headline example: IIT 3.0 + an IIT-4.0-only measure."""
+        """Reject a measure unique to IIT 4.0 under the IIT 3.0 preset."""
         with (
             pytest.raises(ConfigurationError) as exc,
             config.override(

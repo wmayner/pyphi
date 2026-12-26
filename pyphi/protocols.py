@@ -250,9 +250,8 @@ PUBLIC_SYSTEM_ATTRS: frozenset[str] = frozenset(
 )
 """Names that must remain on ``System``'s public surface.
 
-Maintained in lockstep with the class via ``test/test_system_surface.py``,
-which fails CI on any drift. Tighten or expand this set deliberately as part
-of an explicit refactor; do not let drift accumulate."""
+``test/test_system_surface.py`` compares these names with the public
+attributes of ``System``."""
 
 
 @runtime_checkable

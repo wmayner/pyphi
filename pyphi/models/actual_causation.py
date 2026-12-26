@@ -157,7 +157,7 @@ class AcRepertoireIrreducibilityAnalysis(
         return [self.alpha, len(self.mechanism), -purview_size]
 
     def __eq__(self, other: object) -> bool:  # noqa: PLR0911
-        # TODO(slipperyhank): include 2nd state here?
+        # Compare the recorded state and direction for this mechanism and purview.
         if not isinstance(other, AcRepertoireIrreducibilityAnalysis):
             return NotImplemented
         if self.state != other.state:
@@ -910,8 +910,6 @@ class DirectedAccount(Account):
         return (self._direction, indices) in self._by_key
 
 
-# TODO(slipperyhank): Check if we do the same, i.e. take the bigger system, or
-# take the smaller?
 class AcSystemIrreducibilityAnalysis(
     HasProvenance, Displayable, cmp.Orderable, ToPandasMixin, Serializable
 ):
@@ -1132,8 +1130,8 @@ class AcSystemIrreducibilityAnalysis(
             message += ". PyPhi 2.0 renamed it `partition`"
         raise AttributeError(message)
 
-    # TODO: shouldn't the minimal irreducible account be chosen?
     def order_by(self):
+        # Size is the secondary ordering key for equal transition-level 𝒜.
         return [self.alpha, self.size]
 
     def __eq__(self, other: object) -> bool:  # noqa: PLR0911

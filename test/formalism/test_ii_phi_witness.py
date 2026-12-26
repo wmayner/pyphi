@@ -6,12 +6,10 @@ intrinsic information, ``min(ii_c, ii_e) ≥ φ_s``, is **false** under the IIT
 This module pins the minimal counterexample and confirms that the 2026 Eq. 23
 cap removes the violation by construction.
 
-The witness is a two-unit substrate found by random search over asymmetric
-transition probability matrices; see
-``experiments/ii_phi_inequality_experiments/FINDINGS.md`` for the derivation and the raw
-data (``hunt_random_seed20260708.json.gz``). Its margin is three orders of
-magnitude beyond ``config.numerics.precision``, so the violation is not a
-tie-resolution artifact.
+The two-unit substrate has asymmetric transition probabilities. Its margin
+exceeds the configured tolerance by three orders of magnitude. See the
+derivation and data at revision ``3736b83c6b506216711729bc6fc396ad665ac324``,
+``experiments/ii_phi_inequality_experiments/FINDINGS.md``.
 """
 
 import numpy as np

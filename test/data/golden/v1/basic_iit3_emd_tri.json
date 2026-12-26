@@ -2,7 +2,7 @@
   "fixture_name": "basic_iit3_emd_tri",
   "schema_version": 1,
   "generated_from_commit": "250f7951cee34bf8a0c382c18bfa2ad81016a05a",
-  "description": "basic_substrate IIT 3.0 + EMD with mechanism_partition_scheme=WEDGE_TRIPARTITION. Different combinatorial path than JOINT_BIPARTITION; supports the partition-algebra consolidation in P6.",
+  "description": "Evaluate the basic substrate under IIT 3.0 with Earth Mover's Distance and wedge tripartitions.",
   "config_overrides": {
     "actual_causation": {
       "version": "AC_2019",

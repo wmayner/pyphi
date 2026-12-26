@@ -63,28 +63,21 @@ _PARTITION_COUNT_CAP = 6
 PURVIEW_EVALUATION_UNITS = 100
 """Work units one purview evaluation costs, taking one partition as the unit.
 
-Before any partition is swept, a (mechanism, direction, purview) pair
-computes its unpartitioned repertoire and searches the candidate specified
-states. With the vectorized table-based mechanism partition search, each
-partition sweep is much cheaper relative to per-purview setup than under the
-earlier per-partition loop, so regressing shard CPU time against purview and
-partition counts across whole-mechanism and purview-range shards puts the
-per-purview setup weight at about 100 partition units (giving balanced
-runtime per unit across shard forms, within ~1.4×).
+Each mechanism, direction and purview requires an unpartitioned repertoire
+and a search over specified states. On the reference workloads this setup
+costs about as much CPU time as evaluating 100 partitions. The resulting
+runtime per unit differs by a factor of about 1.4 between whole-mechanism
+and purview-range shards.
 """
 
 SECONDS_PER_UNIT = 4.4e-5
 """CPU seconds one work unit costs on reference hardware.
 
-The reference is the arm64 machine running CPython 3.13.13 recorded in
-``experiments/units_runtime_model/results/pair_cost_n14_r2_o3_m6_s3_seed1.json``.
-Early stopping can reduce the number of evaluated partitions below the planned
-count. Calibrated against per-shard CPU time over eleven shards spanning 16- and
-21-unit Ising substrates, both payload kinds, 0.2 M to 20 M units, 1 to 66
-distinct mechanisms packed, and cache ceilings from unlimited to fully
-binding. Cost per unit held between 41 and 51 µs across all of them; the
-widest departures are the largest shard (+15%, part of it plausibly
-memory-bandwidth contention) and a starved cache (+12%).
+The `reference measurements <https://github.com/wmayner/pyphi/blob/3736b83c6b506216711729bc6fc396ad665ac324/experiments/units_runtime_model/results/pair_cost_n14_r2_o3_m6_s3_seed1.json>`_
+use CPython 3.13.13 on ARM64. Eleven shards on 16- and 21-unit Ising
+substrates span both payload kinds, 0.2 to 20 million units, one to 66
+mechanisms and a range of cache ceilings. Cost per unit ranges from 41 to
+51 µs. Early stopping can reduce the actual partition count.
 
 Hardware differs, so treat this as the reference for
 :func:`units_for_runtime` and re-derive it from a campaign's own recorded

@@ -895,7 +895,6 @@ def settle(tpm, initial_state, *, clamp=None, max_steps=None):
             raise NonConvergenceError(f"did not settle within max_steps={max_steps}")
 
 
-# TODO: move to tpm module
 def number_of_units(tpm: ArrayLike | Any):
     """Number of units of a Substrate, FactoredTPM, or ndarray TPM."""
     _, factored = _unwrap_factored(tpm)

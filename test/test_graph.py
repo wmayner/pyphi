@@ -11,7 +11,7 @@ def _phantom_edge_substrate():
 
     node0' = node1 (copy)  -> real edge 1->0
     node1' = 0 (constant)  -> no real edge into node1
-    Declared cm adds a phantom edge 0->1 (over-specification, legal under B19).
+    Declared cm adds a phantom edge 0->1 (over-specification, allowed by connectivity validation).
     """
     # state-by-unit, LOLI order: (0,0),(1,0),(0,1),(1,1)
     tpm = np.array([[0.0, 0.0], [0.0, 0.0], [1.0, 0.0], [1.0, 0.0]])
@@ -82,7 +82,7 @@ def test_from_networkx_size_mismatch_raises():
 
 
 def test_from_networkx_under_specified_topology_rejected():
-    # A graph missing a real TPM edge must be rejected by B19's validator.
+    # A graph missing a real TPM edge must be rejected by the connectivity validator.
     import networkx as nx
 
     # node0'=node1 (real edge 1->0); supply a graph with NO edges.

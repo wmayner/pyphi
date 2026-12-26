@@ -166,7 +166,7 @@ class TestDomainGuard:
 
     def test_unsupported_mechanism_measure_raises(self):
         # validate_config=False: deliberately set an off-formalism measure to
-        # exercise the bounds-domain guard (B13 would otherwise reject it).
+        # exercise the bounds-domain guard (configuration checks would otherwise reject it).
         with (
             config.override(mechanism_phi_measure="EMD", validate_config=False),
             pytest.raises(ValueError, match="EMD"),

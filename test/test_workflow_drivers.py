@@ -1,18 +1,7 @@
-"""Cross-cutting platform, correctness, and performance tests for Area 2
-research and experimental workflow drivers.
+"""Workflow drivers preserve provenance, output schemas and numerical results.
 
-Covers:
-- Unified ``Provenance`` / ``HasProvenance`` / ``PROVENANCE`` display tier (4)
-- Unified ``ToPandasMixin`` and ``ConfigSnapshot`` recording & serialization
-- Precision-faithful ``Perturbation.switch_distances`` under ambient overrides
-- ``optimize`` ``on_unreachable``, bounds/budget/x0 validation, NaN callables
-- One-shot iterator inputs across all workflow entry points
-- All-skipped empty DataFrame schemas in ``sweep`` and ``analyze_trajectory``
-- Parallel ``progress=False`` silencing in ``sweep``
-- ``phi_posterior`` SIA reuse parity and call-count reduction
-- ``SubstratePosterior.edge_probability`` binary fast-path bit-for-bit parity
-- ``dynamics`` validation, streaming ``mean_dynamics`` + parallel ≡ sequential
-- Top-level re-exports for ``CoverageReport``, ``SubstratePosterior``, ``PhiPosterior``
+Exercise iterator inputs, validation, skipped tasks, sequential and parallel
+execution, and reuse of system analyses in posterior calculations.
 """
 
 from __future__ import annotations

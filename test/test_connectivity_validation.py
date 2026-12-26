@@ -1,4 +1,4 @@
-"""Tests for the CM/TPM connectivity-consistency validator (B19).
+"""Tests for the CM/TPM connectivity-consistency validator.
 
 A substrate's connectivity matrix (CM) is user-supplied and independent of its
 transition probabilities. If the CM *omits* an edge the TPM actually implies
@@ -92,7 +92,7 @@ def test_under_specified_error_names_a_remedy_that_works():
 def test_under_specified_cm_undercounts_phi():
     """With validation off, omitting a real edge silently under-counts φ.
 
-    This is the bug B19 prevents: the correct (and over-specified all-ones) CM
+    The correct (and over-specified all-ones) CM
     integrate to φ = 2.0, but omitting edge 0 -> 1 collapses φ to 0.
     """
     state = (1, 1)
@@ -176,7 +176,7 @@ def _ternary_edge_only_at_2(cm=None):
 
 
 def test_kary_edge_visible_only_at_state_2_is_caught():
-    """B19 rejects a CM omitting an edge a binary-only check would miss."""
+    """Validation rejects a CM omitting an edge a binary-only check would miss."""
     under_spec = np.zeros((2, 2), dtype=int)  # declares no edges; true: 0 -> 1
     with pytest.raises(ValueError, match=r"(?i)connectivity|edge|under"):
         _ternary_edge_only_at_2(cm=under_spec)

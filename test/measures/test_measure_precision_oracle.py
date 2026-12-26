@@ -1,4 +1,4 @@
-"""B9 — high-precision oracle for the φ measure primitives.
+"""High-precision oracle for the φ measure primitives.
 
 The IIT 4.0 small-φ / ii path is built on ``information_density``
 (``p·log₂(p/q)``) and the pointwise mutual information (``log₂(p/q)``), the

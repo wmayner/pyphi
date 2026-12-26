@@ -1,15 +1,9 @@
-"""Generate the IIT 4.0 (2023) pre-refactor non-regression oracle.
+"""Generate reference IIT 4.0 (2023) signed scores for directed bipartitions.
 
-This script is the *reproducer* for ``test/data/iit4_2023_byte_match_oracle.json``,
-which pins pre-2.0-refactor IIT 4.0 (2023) system-phi values consumed by
-``test/integration/test_cross_formalism_invariants.py::TestPreRefactorByteMatch`` (roadmap
-item B5).
-
-It MUST be run against a worktree of the oracle commit
-``b3aaa3e59fbca7d63dcb532a80d8337c0fb467d3`` — it imports the pre-refactor API
-(``pyphi.Network`` / ``pyphi.new_big_phi.sia``) and the flat (UPPERCASE) config,
-neither of which exists on the 2.0 branch. It lives under ``scripts/`` (outside
-the pytest ``testpaths``) so the current suite never tries to import it.
+``test/integration/test_cross_formalism_invariants.py::TestDirectedBipartitionReference``
+reads the stored inputs and outputs. Run this script against commit
+``b3aaa3e59fbca7d63dcb532a80d8337c0fb467d3``, which provides ``pyphi.Network``,
+``pyphi.new_big_phi.sia`` and the uppercase configuration options.
 
 Regeneration workflow::
 
@@ -19,13 +13,10 @@ Regeneration workflow::
     PYPHI_WELCOME_OFF=yes uv run --extra emd python \
         gen_iit4_2023_byte_match_oracle.py /path/to/repo/test/data/iit4_2023_byte_match_oracle.json
 
-Config notes: the oracle uses the ``DIRECTED_BI`` system partition scheme (which
-the 2.0 refactor *preserves* as ``DIRECTED_BIPARTITION``) and the default GID
-measures at precision 13 — NOT the era's default ``SET_UNI/BI`` scheme, which
-was intentionally replaced by ``DIRECTED_SET_PARTITION`` and is therefore not a
-non-regression target. The recorded ``phi`` is the *raw* (un-clamped)
-integration; the 2.0 code clamps it to ``max(0, raw)`` and exposes the raw value
-as ``signed_phi`` (see the consuming test).
+The oracle uses ``DIRECTED_BI`` (directed bipartitions) and the default GID
+measures at precision 13. Other partition schemes can yield different
+scores. Compare the raw integration with ``signed_phi`` and its positive
+part with ``phi``.
 """
 
 import json
@@ -108,7 +99,6 @@ CONFIG = dict(
 
 
 def compute_one(tpm, cm, state, nodes):
-    # Pre-refactor API: resolves only at the oracle commit (see module docstring).
     network = pyphi.Network(np.array(tpm), cm=np.array(cm))  # type: ignore[operator]
     try:
         subsystem = pyphi.Subsystem(network, tuple(state), nodes)  # type: ignore[operator]

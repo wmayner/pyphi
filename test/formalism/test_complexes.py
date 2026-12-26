@@ -399,7 +399,7 @@ def test_iit3_ces_reuses_sia_distinctions(s):
 
 
 class TestComplexWrapperIIT40:
-    """B16: complexes() returns Complex objects under IIT 4.0."""
+    """complexes() returns Complex objects under IIT 4.0."""
 
     @pytest.fixture(autouse=True)
     def _pin_iit4_2023(self):
@@ -432,7 +432,7 @@ class TestComplexWrapperIIT40:
 
 
 class TestMaximalComplexWrapperIIT40:
-    """B16: maximal_complex() returns a Complex (null-object when empty)."""
+    """maximal_complex() returns a Complex (null-object when empty)."""
 
     @pytest.fixture(autouse=True)
     def _pin_iit4_2023(self):

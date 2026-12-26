@@ -1,11 +1,7 @@
-"""P13 SP2 — bite-rate study for the Zaeemzadeh (2024) certified bounds.
+"""Measure pruning opportunities for the Zaeemzadeh (2024) bounds.
 
-Question: would the theorem-certified upper bounds (the same ones wired as
-runtime assertions in B1, ``pyphi/formalism/iit4/bounds.py``) let the search
-*skip* a full evaluation often enough to be worth building search-integration
-pruning? The roadmap gates that pruning on this measurement: build it (behind a
-byte-identical shadow gate) only if the bounds bite enough; otherwise the
-bounds module is the final P13 deliverable.
+How often do the certified upper bounds in ``pyphi/formalism/iit4/bounds.py``
+exclude a full evaluation on these workloads?
 
 Two skip opportunities are measured, each in the order that maximizes pruning
 (descending ceiling):
@@ -31,21 +27,12 @@ Result (2026-06-13, IIT 4.0 2023 + GID, binary substrates n <= 4):
   grid3      3  4           0.814       0/4  = 0.0       0/68  = 0.0
   disj_conj  4  (reducible: no positive-phi candidates)  0/14  = 0.0
 
-CONCLUSION: the bounds do not bite in their certified domain — 0% useful prune
-rate. The bounds are loose relative to realized phi: ``|M||Z|`` (in [1, 9] for
-n <= 4) dwarfs actual small-phi (< 1), and ``n(n-1)`` is only valid for n >= 2,
-where the smallest ceiling (size-2 -> 2) already exceeds the observed max
-``phi_s`` (<= 2.0). Pruning a size-2 candidate would require a sibling with
-``phi_s > 2`` (size-3: > 6); since ``phi_s`` is in practice far below the
-``n(n-1)`` ceiling, the threshold is essentially never met, and this does not
-improve with n. Per the roadmap gate the search-integration pruning is NOT
-built; the bounds module + the B1 runtime assertions are the final P13
-deliverable.
-
-(The study also independently re-confirms B1's domain gating: the only
-candidates whose ``phi_s`` exceeds ``n(n-1)`` are single nodes with self-loops
--- rule110 and grid3 above -- exactly the out-of-domain case B1's ``n < 2``
-guard excludes.)
+No candidate in the certified domain can be pruned on these examples.
+For sizes two through four the smallest system ceiling, ``n(n-1) = 2``,
+already matches or exceeds every observed φₛ. Mechanism scores are below
+one, while ``|M||Z|`` is at least one. The two single-unit self-loops in
+rule110 and grid3 exceed the system ceiling and illustrate why it
+requires ``n >= 2``.
 """
 
 from __future__ import annotations

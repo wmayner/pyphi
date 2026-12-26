@@ -258,11 +258,10 @@ partitions. The exact IIT 4.0 kernels check selected partitions against
 `evaluate_partition` and fall back to the general search on disagreement.
 The separate `UPPER_BOUND` option is a heuristic.
 
-The figure shows **historical development timings**. The 13 December 2026
-report pairs the baseline at `134a8f31` (ten commits after rc4) with updated
-candidate timings labeled `63c499f0`. The archive contains raw runs from
-8 December only. See the methodology below for the limits of this comparison.
-Partition comparisons, tie handling and memory use changed again before release.
+The figure illustrates how runtime scales on specific benchmark inputs.
+The measurements combine different source revisions. They cannot establish
+a speedup for the release build. See the methodology below for the hardware,
+estimated points and limits of the comparison.
 
 ```{figure} _static/whats-new-performance.svg
 :alt: Single-core system analysis from 3 to 16 units, speedups on ten workloads, and opt-in upper bounds and scoped computations on systems of 64 to 225 units.
@@ -450,13 +449,10 @@ sampled sweeps ran once. On the three- through seven-unit rings both
 versions completed, $\varphi_s$ agreed within $2.2 \times 10^{-16}$.
 
 The [benchmark archive](https://github.com/wmayner/pyphi/blob/main/docs/_static/pyphi-2.0-metrics.json)
-contains two sets of results. The `trees` and `raw_runs` fields describe
-the 8 December comparison against a working tree based on `d92c60a0` with
-25 modified source files. The [13 December update](https://github.com/wmayner/pyphi/commit/4d7154c0c651843e692d5761682c87b4f5665eb6)
-kept those records and the baseline times, replaced the candidate summaries
-and added larger systems. The field `versions.candidate_commit` identifies
-that update's candidate. The raw records cannot independently verify the
-updated timings or reconstruct the exact working tree.
+contains raw runs from 8 December 2026, based on `d92c60a0` with
+25 modified source files. The figure uses the [13 December summaries](https://github.com/wmayner/pyphi/commit/4d7154c0c651843e692d5761682c87b4f5665eb6)
+for baseline `134a8f31` and candidate `63c499f0`. The raw data cannot
+independently verify those summaries or reconstruct the candidate tree.
 
 `scripts/build_release_figures.py --only performance` redraws the chart
 from the summaries. For a new comparison, run

@@ -704,7 +704,7 @@ class TestTiePath:
 
 class TestCostGuard:
     """Battery 6: the full default-bounds driver on the cg substrate
-    terminates and its record reproduces the SP1-anchored micro panel."""
+    terminates and its record reproduces the reference micro panel."""
 
     def test_default_driver_on_cg(self):
         with config.override(**presets.iit4_2023):
@@ -723,7 +723,7 @@ class TestCostGuard:
         # Driver-outcome golden, recorded at implementation time: the
         # search recovers the paper's Example 2 macro system -- both-on
         # coarse-grainings over (A, B) and (C, D) -- as the unique
-        # complex, at SP1's exact-construction phi golden.
+        # complex, with the reference φ from the exact construction.
         assert len(result.complexes) == 1
         winner = result.complexes[0]
         assert winner.macro_units == (
@@ -952,7 +952,7 @@ class TestParallelGating:
 
 class TestParallelCostGuard:
     """The default-bounds cg driver under the parallel option matches
-    the sequential SP2 golden exactly."""
+    the sequential reference exactly."""
 
     def test_cg_driver_parallel_matches_golden(self):
         enabled = {"parallel": True, "sequential_threshold": 1}
@@ -1546,7 +1546,7 @@ class TestCertifiedComplexes:
 
 
 # Minimal n = 2 witness refuting min(ii_c, ii_e) >= phi_s under the 2023
-# GID measure (experiments/ii_phi_inequality_experiments/FINDINGS.md):
+# GID measure (see test/formalism/test_ii_phi_witness.py).
 # phi_s exceeds ii_e by ~0.054. It certifies that GID-mode gating is
 # unsound and must remain unavailable.
 GID_WITNESS_TPM = np.array(

@@ -1,32 +1,9 @@
-"""Standing regression tests for the IIT 3.0 code-path divergence audit (P11.95e).
+"""Sensitivity of IIT 3.0 results to ties and shared computations.
 
-The 2.0 refactor routes IIT 3.0 through code paths shared with IIT 4.0. This
-module locks in the audit's confirmed result: **none of the shared paths that
-carry IIT 4.0-faithful logic alter IIT 3.0 results.** Each test perturbs one
-shared path to its 3.0-faithful alternative and asserts the captured fixture
-output is unchanged — so a future change that lets 4.0 logic leak onto the 3.0
-path fails here rather than silently moving a golden value.
-
-The audited shared paths and their confirmed status:
-
-- ``positive_part`` clamp (``models/ria.py``, Eqs. 19-20 ``|·|+``): inert — the
-  3.0 EMD path never produces a negative integration value, so the clamp is a
-  no-op (``test_clamp_*``).
-- ``_compute_distinctions`` ``UnresolvedDistinctions`` wrapping (a 4.0
-  specified-state concept): inert — ``ces_distance`` and the 3.0 SIA do not
-  branch on the wrapper type (``test_distinctions_wrapping_is_inert``).
-- ``mip``/``sia`` ``PARTITION_LEX`` secondary tie-break: value-inert — it only
-  canonicalizes *which* equi-φ partition is reported, never a φ value
-  (``test_mip_and_sia_lex_tiebreak_preserve_all_phi_values``).
-- The 4.0 cascade resolvers (``resolve_state_tie`` etc.) and the legacy
-  ``resolve_ties.states``: not on the 3.0 path at all
-  (``test_iit3_path_never_invokes_4_0_cascade_resolvers``).
-
-The audit also found that the *one* value-bearing tie-break on the 3.0 path is
-``purview_tie_resolution``'s ``PURVIEW_SIZE`` key — which is the classic IIT 3.0
-/ PyPhi 1.x "prefer larger purview" convention, **not** a 4.0 contaminant.
-``test_purview_size_tiebreak_is_load_bearing`` pins that it genuinely affects
-system φ, so a silent regression to PHI-only is caught.
+For the IIT 3.0 fixtures, clamping nonnegative distances, wrapping
+distinctions and choosing a canonical partition preserve the tested φ
+values. The IIT 4.0 cascade resolvers are outside the IIT 3.0 path.
+Preferring larger purviews among equal φ values can change system Φ.
 """
 
 from __future__ import annotations
@@ -51,9 +28,7 @@ pytestmark = pytest.mark.emd
 TOL = EQUALITY_TOLERANCE
 
 IIT3_FIXTURES = [f for f in ALL_FIXTURES if "iit3" in f.name]
-# Fixtures whose system φ is sensitive to the purview tie-break (verified by
-# the audit's disentangling sweep). On the others, every purview φ-tie is
-# either absent or does not propagate to a distinct system φ.
+# These fixtures give different system values when purview size is ignored.
 PURVIEW_PHI_SENSITIVE = ("rule110_iit3_emd", "grid3_iit3_emd")
 
 _BASELINE_CACHE: dict[str, tuple[dict[str, Any], dict[str, np.ndarray]]] = {}
@@ -262,7 +237,5 @@ def test_purview_size_tiebreak_is_load_bearing(fixture: GoldenFixture) -> None:
     phi_only = _override_iit(fixture, purview_tie_resolution=["PHI"])[0]["sia"]["phi"]
     assert abs(base_phi - phi_only) > TOL, (
         f"{fixture.name}: dropping PURVIEW_SIZE no longer changes system φ "
-        f"({base_phi} vs {phi_only}). The purview tie-break is expected to be "
-        "load-bearing here; if this is intentional, update the audit and the "
-        "iit3 preset documentation."
+        f"({base_phi} vs {phi_only})."
     )

@@ -524,8 +524,7 @@ def describe_plugin(
 
 def _has_plugin(target: Target) -> bool:
     """Whether the agent's plugin registry names the IIT Expert plugin."""
-    # ponytail: a substring check on each agent's own registry file; read the
-    # format properly if an agent ever records the name in another form.
+    # Each supported registry stores the literal plugin name.
     registry = target.path.parent / PLUGIN_REGISTRY[target.name]
     try:
         return PLUGIN in registry.read_text(encoding="utf-8")

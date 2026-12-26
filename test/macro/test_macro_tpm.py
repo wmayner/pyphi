@@ -523,7 +523,7 @@ class TestPreconditionValidation:
 
 
 def test_mixed_update_grain_anchor_uses_each_units_trailing_window():
-    # ROADMAP T15. C is the noisy background. J1 reads the trailing A;
+    # C is the noisy background. J1 reads the trailing A;
     # J2 is on only when B is on at both of its two micro updates.
     a, b, c = np.indices((2, 2, 2))
     on_probabilities = (c | b, a & c, np.where(c, 0.9, 0.1))

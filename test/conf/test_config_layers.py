@@ -628,7 +628,7 @@ def test_dotted_subscript_subnamespace_shorthand_write():
 
 
 # These exercise dotted-path routing only, switching ``iit.version`` to
-# IIT_3_0 without the matching IIT 3.0 measures, so they disable the B13
+# IIT_3_0 without the matching IIT 3.0 measures, so they disable the cross-field
 # config-combination validator (which would otherwise flag IIT_3_0 paired with
 # the default 4.0 mechanism measure).
 def test_override_dotted_positional_dict():

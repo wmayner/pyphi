@@ -1,11 +1,8 @@
-"""B4 — differential oracle for the IIT 4.0 (2026) intrinsic-information cap.
+"""Differential oracle for the IIT 4.0 (2026) intrinsic-information cap.
 
 The 2026 formalism caps system phi by the intrinsic-information requirement
 (Eq. 23): ``phi_s = min{phi_c, phi_e, ii(s)}`` with
-``ii(s) = min_d min(i_spec_d, i_diff_d)``. Production applies this in
-``formalism.iit4.evaluate_partition``; the cap's correctness was otherwise
-checked only by the same code that computes it. This module is an independent
-cross-check that:
+``ii(s) = min_d min(i_spec_d, i_diff_d)``. The independent check
 
   1. re-derives ``i_diff_d = -log2 P_forward(proper_state)`` from scratch and
      confirms it equals the value production stores on the SIA;
@@ -16,9 +13,8 @@ cross-check that:
      network (``logistic3_k8``) — the regime that exercises the ``min`` at a
      non-edge point — and that ``phi_2026 <= phi_2023`` everywhere.
 
-(The GID ``i_spec`` term is cross-checked structurally via the composition
-identity; a from-scratch re-derivation of the specification measure is a
-deeper follow-up.)
+The composition identity checks the GID ``i_spec`` term indirectly. It uses
+the production specification measure.
 """
 
 from __future__ import annotations
