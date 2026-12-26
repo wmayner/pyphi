@@ -231,19 +231,11 @@ def _make_fixtures() -> list[GoldenFixture]:
         )
     )
 
-    # System as strict subset of the substrate. Different code path:
-    # system.cause_repertoire / effect_repertoire return substrate-shaped
-    # arrays for non-empty mechanisms but system-shaped arrays for empty
-    # mechanisms (max_entropy_distribution). The actual.py audit found a real
-    # bug here (test_state_probability_strict_system); P7 will rewrite the
-    # whole repertoire algebra and needs golden coverage of this case.
     fixtures.append(
         GoldenFixture(
             name="basic_subset_iit4_2023",
-            description="basic_substrate with system = nodes (1, 2) only "
-            "(strict subset of the 3-node substrate). Exercises the "
-            "system-shaped repertoire path that the actual.py audit found "
-            "buggy. Critical for P7's system rewrite.",
+            description="Evaluate units (1, 2) of the three-unit basic substrate under "
+            "IIT 4.0 (2023). This exercises repertoire indexing on a strict subset.",
             config_overrides=IIT_4_2023_CONFIG,
             substrate_factory=examples.basic_substrate,
             state=(1, 0, 0),
@@ -251,15 +243,11 @@ def _make_fixtures() -> list[GoldenFixture]:
         )
     )
 
-    # IIT 3.0 with TRI mechanism partitions. Different combinatorial path
-    # from BI; exercised by test_prevention but no golden coverage today.
     fixtures.append(
         GoldenFixture(
             name="basic_iit3_emd_tri",
-            description="basic_substrate IIT 3.0 + EMD with "
-            "mechanism_partition_scheme=WEDGE_TRIPARTITION. Different "
-            "combinatorial path than JOINT_BIPARTITION; supports the "
-            "partition-algebra consolidation in P6.",
+            description="Evaluate the basic substrate under IIT 3.0 with Earth Mover's "
+            "Distance and wedge tripartitions.",
             config_overrides={
                 **{k: v for k, v in IIT_3_CONFIG.items() if k != "iit"},
                 "iit": replace(
@@ -273,11 +261,6 @@ def _make_fixtures() -> list[GoldenFixture]:
         )
     )
 
-    # Symmetric IIT 3.0 strict-subset coverage. The actual.py shape bug
-    # surfaced during the audit was an IIT 3.0 path issue; the underlying
-    # shape inconsistency in pyphi/system.py:380 is shared across both
-    # formalisms but the IIT 3.0 dispatch through compute.system.sia
-    # exercises a different control-flow path than the IIT 4.0 case.
     fixtures.append(
         GoldenFixture(
             name="basic_subset_iit3_emd",

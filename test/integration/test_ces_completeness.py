@@ -1,29 +1,17 @@
-"""CES-completeness: is the cause-effect structure a complete substrate invariant?
+"""Non-isomorphic substrates can specify identical cause-effect structures.
 
-This module records the Wave-1 confirmation experiment for ROADMAP P11.95c case
-(b): does ``CES(S1) == CES(S2)`` (as a label-independent structure) imply that
-S1 and S2 are isomorphic (related by a single node permutation)?  (Even the
-converse need not hold for a single *selected* CES when residual reading ties
-split differently under relabeling.)  The ``->`` direction was the open
-theoretical question that decided whether case (b) ("structural CES coincidence
-without substrate isomorphism") is empty or a genuine distinct case.
+The two-unit reducible examples share a CES down to the repertoires and
+relations under relabeling. Among 134 reachable deterministic two-unit
+cases with positive φₛ under IIT 4.0 (2023), four have empty structures
+and the other 130 have no collisions across isomorphism classes.
 
-**Finding (brute force on small binary substrates).**
+Even sole complexes can share a structure. The three-unit witnesses
+include a reversible pair under the 2023 preset and a strictly positive
+stochastic pair under both the 2023 and 2026 presets. Conversely, a
+residual reading tie can select different representatives after a
+permutation of an isomorphic substrate.
 
-* *In general the CES is NOT a complete invariant.*  Non-isomorphic substrates
-  can share an identical CES -- identical down to repertoires and relations,
-  under node relabeling.  Concrete n=2 reducible counterexamples are pinned
-  below.
-
-* *Even restricted to irreducible sole complexes (Phi_s > 0), the CES is NOT a
-  complete invariant.*  At n=2 deterministic (2023), the 130 nonempty-CES
-  irreducible cases (out of 134 positive-phi_s reachable cases, 4 having empty
-  CES) have no cross-class collisions, which initially suggested completeness
-  on complexes.  At n=3, explicit non-isomorphic sole complexes -- both a
-  reversible pair under 2023 and a strictly positive stochastic pair under
-  both 2023 and 2026 -- share an identical CES fingerprint and structure.
-
-The label-independent fingerprint matches the roadmap's case-(b) definition:
+The fingerprint compares structures over all unit permutations. For each,
 each distinction is a vertex (mechanism, cause purview + specified-state *tie
 set*, effect purview + tie set, cause phi, effect phi); each relation is an edge
 (relata, purview, phi); the whole structure is minimised over all node
@@ -205,7 +193,7 @@ def _iit4_2023():
 
 @pytest.mark.parametrize("name", list(_COUNTEREXAMPLES))
 def test_ces_not_complete_invariant(name):
-    """Non-isomorphic substrates can share an identical CES (case (b) is non-empty)."""
+    """Non-isomorphic substrates can share an identical CES."""
     (tpm_a, state_a), (tpm_b, state_b) = _COUNTEREXAMPLES[name]
     tpm_a, tpm_b = np.array(tpm_a, dtype=float), np.array(tpm_b, dtype=float)
 

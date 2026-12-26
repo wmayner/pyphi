@@ -113,7 +113,6 @@ its ``config`` and ``provenance`` unset, to be filled in by
 ##############################################################################
 
 
-# TODO: refactor
 def _requires_factored_specification(n_units: int, n_states: int) -> bool:
     """Whether dense repertoires exceed the rank or state-space limit."""
     return (

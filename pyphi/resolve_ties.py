@@ -35,12 +35,10 @@ POSITIVE_BEATS_ZERO = frozenset({"PHI", "NORMALIZED_PHI"})
 # Cascade primitive
 # ---------------------------------------------------------------------------
 #
-# See ``docs/superpowers/specs/2026-05-13-cascade-execution-model.md`` for
-# the design. The cascade walks the IIT postulate hierarchy
-# (Existence → Intrinsicality → Information → Integration → Exclusion →
-# Composition, plus a pyphi-specific Determinism level) and resolves ties
-# at the lowest sufficient postulate. A ``ResolutionContext`` bounds the
-# walk's escalation budget and memoizes per-candidate intermediate values.
+# Resolve a tie at the first postulate that distinguishes the candidates.
+# ResolutionContext limits escalation and caches intermediate values.
+# Determinism selects a representative when the permitted postulates leave
+# multiple candidates. That choice does not establish intrinsic uniqueness.
 
 
 Postulate = Literal[

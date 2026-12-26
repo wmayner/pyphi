@@ -1,4 +1,4 @@
-"""Tests for pyphi.models.diff (B15 result.diff())."""
+"""Tests for pyphi.models.diff (result.diff())."""
 
 import pyphi
 from pyphi.conf import presets
@@ -131,7 +131,7 @@ def test_ac_diff():
 
 def test_diff_is_total(s):
     """Every top-level result type diffs against another of its kind into a
-    valid, renderable, exportable ResultDiff (the B15 coverage invariant)."""
+    valid, renderable, exportable ResultDiff."""
     from pyphi import actual
     from pyphi import examples
     from pyphi.direction import Direction

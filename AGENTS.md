@@ -1,290 +1,53 @@
-# CLAUDE.md
-
-**AI Assistant Guide for PyPhi Development**
-
-This document provides context and guidelines for AI assistants working on PyPhi, a Python library that implements the mathematical formalism of Integrated Information Theory (IIT).
-
----
-
-## Project Overview
-
-### Key Papers
-
-1. **IIT 4.0 Theory** (2023):
-   ```
-   Albantakis L, Barbosa L, Findlay G, Grasso M, ... Tononi G. (2023)
-   Integrated information theory (IIT) 4.0: formulating the properties of
-   phenomenal existence in physical terms. PLoS Computational Biology 19(10): e1011465.
-   https://doi.org/10.1371/journal.pcbi.1011465
-   ```
-
-2. **PyPhi Software** (2018):
-   ```
-   Mayner WGP, Marshall W, Albantakis L, Findlay G, Marchman R, Tononi G. (2018)
-   PyPhi: A toolbox for integrated information theory.
-   PLOS Computational Biology 14(7): e1006343.
-   https://doi.org/10.1371/journal.pcbi.1006343
-   ```
-
-Additional key theoretical papers are in @papers.
-
----
-
-## Critical Context
-
-### Mathematical Correctness is Paramount
-
-**This is scientific software implementing a precise mathematical formalism.**
-
-- Small bugs can invalidate research results
-- Numerical precision matters deeply (configured via `config.numerics.precision`)
-- Changes to core computation logic require extreme care
-- When in doubt, consult the IIT papers and existing tests
-
-**Correctness > performance > elegance.**
-
-### Don't defer confirmation experiments
-
-When an audit or investigation produces a "probably no effect, worth
-confirming later" claim, run the confirmation experiment as part of
-the audit. Locking state (goldens, fixtures, baselines, snapshot
-tests) onto an unconfirmed assumption multiplies the revalidation
-cost when the assumption turns out wrong — and once the state is
-committed, downstream work that builds on it inherits the
-assumption silently.
-
-*Motivating case:* an IIT 3.0 tie-resolution audit deferred a
-five-minute confirmation experiment based on the structural
-assumption "the path has a unique MIP by construction". The
-assumption was false; four goldens were locked to buggy values for
-six days before the deferred experiment finally ran in a downstream
-investigation and exposed the bug.
-
-**Approach changes conservatively**:
-- Read existing code thoroughly before modifying
-- Prioritize refactoring and testing over new features
-- Don't assume the current implementation is optimal
-- Look for inconsistencies and opportunities to improve clarity
-
----
-
-## Architecture & Organization
-
-### Key Computational Concepts
-
-1. **φₛ and Φ**: Under the default IIT 4.0, system integrated information φₛ
-   is the quantity computed over the Minimum Information Partition (MIP), and
-   structure integrated information Φ is the sum of φ over all distinctions and
-   relations (Albantakis et al. 2023, Eq. 59). (Under IIT 3.0, Φ was the MIP
-   quantity.)
-   - The MIP search is combinatorially expensive: it evaluates all partitions
-
-2. **φ (Small Phi)**: Mechanism integration
-   - How irreducible a mechanism's cause-effect repertoire is
-
-3. **Repertoires**: Probability distributions over states
-   - **Cause repertoire**: Past states that could lead to current state
-   - **Effect repertoire**: Future states the system could transition to
-
-4. **Partitions/Cuts**: Ways of disconnecting a system
-   - Used to test irreducibility
-   - Different partition schemes available
-
-5. **Distinctions**: Irreducible mechanisms (IIT 4.0)
-   - Concepts with cause-effect power
-
-6. **Relations**: Congruent overlaps among the cause and effect purviews of
-   distinctions (IIT 4.0; Albantakis et al. 2023, Eqs. 49–55)
-
----
-
-## Development Guidelines
-
-### Code Quality Standards
-
-1. **Documentation — docstring style (enforced)**
-
-   All `pyphi/**` docstrings follow one NumPy-style standard, enforced by
-   the docs build. See [pyphi/CLAUDE.md](file:///pyphi/CLAUDE.md) for the full
-   rules (loads automatically when working in that directory).
-
-2. **Changelog Fragments**
-   - When making user-facing changes, create a changelog fragment in `changelog.d/`
-   - Fragment filename format: `<name>.<type>.md` where:
-     - `<name>` is a GitHub issue number (e.g., `123`) or descriptive name (e.g., `fix-cache-bug`)
-     - `<type>` is one of: `feature`, `change`, `config`, `optimization`, `fix`, `doc`, `refactor`, `misc`
-   - Example: `echo "Added \`new_function()\`" > changelog.d/new-function.feature.md`
-   - Use `uv run towncrier create <name>.<type>.md` for guided creation
-   - See `changelog.d/README.md` for full documentation
-
-### How to use Python, pip, etc.
-
-Always use `uv run` for running any python development commands (for example,
-`uv run python`). Use `uv pip` when pip is needed.
-
-### Code Style
-
-**Do not run unsafe fixes with Ruff without first getting permission from
-the user.**
-
-## Python version
-
-**We will support only Python 3.13+ for this version.** Therefore, when writing code, **do not attempt to maintain backward compatibility with previous Python versions.**
-
----
-
-## Testing Strategy
-
-### Running tests
-
-`just test` runs the suite and forwards extra arguments to pytest.
-
-### Doctest scope — important
-
-The pytest config in `pyproject.toml` sets ``testpaths = ["pyphi",
-"test"]`` and ``addopts = ["--doctest-modules", "--doctest-glob=*.rst",
-...]``. **CI runs `uv run pytest` with no path argument, which uses
-testpaths and collects doctests in `pyphi/` source modules.** Bare-path
-invocations (`pytest test/`, `pytest pyphi/specific.py`) **override
-testpaths and skip the doctest sweep entirely** — local verifications
-scoped this way will report green even when a doctest is broken.
-
-When verifying a project as complete (especially renames, signature
-changes, or anything touching `pyphi/` source), run `uv run pytest`
-**without a path argument** at least once. The fast-lane shortcut
-(`pytest test/ -m "not slow"`) is fine for inner-loop iteration but is
-not a complete verification recipe.
-
-Doctests don't run on `docs/*.rst` files either, because `docs/` isn't
-in testpaths even though `--doctest-glob=*.rst` would match. Treat
-`docs/*.rst` doctests as documentation that users can copy — verify by
-reading, not by pytest.
-
-### Performance gates and formalism pinning
-
-[test/CLAUDE.md](file:///test/CLAUDE.md) (loads automatically when working in
-`test/`) covers both. Read it before changing caching, hashing, or a full-state
-sweep anywhere in `pyphi/`: correctness tests are blind to cost, and the gates
-that catch cost regressions are described there. Any test that asserts a φ
-value must pin its formalism explicitly with `IIT_3_CONFIG` / `IIT_4_CONFIG`
-from `test/conftest.py`; the details, and the recipe for flipping the default
-formalism, are there too.
-
-### Running tests in parallel for faster feedback
-
-The full suite takes a while. For faster signal, split into independent test
-files and run them as parallel background jobs rather than sequentially in one
-command:
-
-- **Fast lane** (seconds-to-minute): `test/test_partition.py`,
-  `test/test_system_surface.py`, `test/integration/test_golden_regression.py`,
-  `test/integration/test_invariants.py` (deterministic invariants, no
-  Hypothesis)
-- **Slow lane** (5-10 min): `test/integration/test_invariants_hypothesis.py`
-  (property tests with `@settings(max_examples=...)`)
-
-Pattern: kick off the slow lane in background with
-`run_in_background=true`, then run the fast lane in foreground. You'll
-see the fast results in <1 min while the slow lane keeps running, and
-get notified when the slow lane finishes via Monitor's `until` loop.
-
-Don't bundle slow + fast into a single `pytest` invocation — pytest's
-sequential collection means the fast result is gated on the slow one.
-
-**Exit codes and pipes — read the summary, not the exit code.** Never pipe a
-test run through `tail`/`head`/`grep` when the result matters: the pipeline's
-exit code is the *last* command's, so `pytest … | tail -3` reports success
-even when pytest fails or errors out. Redirect to a file instead
-(`uv run pytest -q > log 2>&1`, exit code stays pytest's own), then read the
-file's summary line before claiming green. This exact trap has shipped a
-regression: two "exit 0" background runs each contained a real test failure
-that went unread. Related: the slow lane is `uv run pytest -m slow --slow` —
-the root conftest errors loudly if `--slow` is missing, so a bare `-m slow`
-can never silently skip-and-pass, but only if that error is actually seen.
-
----
-
-## Configuration System
-
-### Important Configuration Options
-
-See [pyphi/conf/CLAUDE.md](file:///pyphi/conf/CLAUDE.md) for the full
-option-by-option reference (loads automatically when working in that
-directory).
-
----
-
-## Repository Conventions
-
-### Surfacing new functionality
-
-When adding a feature, consider the MCP server (`pyphi/mcp/`): decide
-whether the new information or functionality should be surfaced there — as
-a tool in `server.py`, a resource in `resources.py`, or reference content
-in `pyphi/mcp/content/` — and update those surfaces if so.
-
-### Commit messages
-Commit messages must succinctly describe what changed and why. Do not include anything related to the narrative flow of conversations with the user, or context that is irrelevant to the actual final set of changes. BAD: "User flagged an important issue. This commit fixes…". GOOD: "This commit fixes a bug where…".
-
-### Committing specs and plans
-Design specs and implementation plans (e.g. under `docs/superpowers/`) must
-only be committed **after the user has explicitly approved them**. Do not
-commit a spec or plan in the same breath as writing it — write it, ask the
-user to review, and commit only once they sign off. The same applies to
-substantive revisions of an already-approved spec/plan: re-confirm before
-committing the revision.
-
-### Using worktrees
-
-The default is to work on whatever branch the conversation starts on. However, for significant chunks of work that require discussion and planning, you should prefer working in a git worktree (after confirming with the user).
-**Create worktrees in `.claude/worktrees/`.**
-
----
-
-## Quick Reference
-
-### Key Files to Know
-
-- [ROADMAP.md](file:///ROADMAP.md) - **Strategic 2.0 roadmap and schedule.** The single source of truth for what has landed and what remains; the Status Dashboard at the top is authoritative. Read it for current priorities, and keep it current (see ["Keeping this file up to date"](#keeping-this-file-up-to-date) below).
-
----
-
-## Keeping this file up to date
-
-As the codebase changes, make sure to update the contents of this file as necessary.
-
-### Keep ROADMAP.md current
-
-[ROADMAP.md](file:///ROADMAP.md) is the strategic roadmap for the 2.0 release — the planned
-refactors and features, their dependency-ordered schedule, and their status. **When you land or
-change the status of any roadmapped work, update its row in the ROADMAP.md Status Dashboard in the
-same change** (and any matching detail in "Remaining 2.0 Work"). The document has repeatedly drifted
-— items implemented but left described as upcoming — so the dashboard is the single source of truth;
-verify an item's status against the code, `changelog.d/`, and git history before trusting prose
-elsewhere in the file. If you do substantial work that isn't on the roadmap, add it.
-
-**A commit that settles a gate — a confirmation experiment, a proof, or a refutation — must
-update the gated item's ROADMAP row in the same change.** A verdict that lives only in a commit
-message or a `FINDINGS.md` will not be found by the next person reading the dashboard, and the
-roadmap will keep describing the item as blocked or open long after the blocker is gone. This has
-already happened: three theory gates were settled experimentally but left the dashboard describing
-them as still-gated. When an experiment discharges (or kills) a gate, propagate the outcome to the
-row, and to any wishlist entry or `PAPER-IDEAS.md` idea that cited the open question.
-
-## graphify
-
-This project can build a knowledge graph under graphify-out/ (god nodes, community structure, cross-file relationships) plus hand-built edges linking IIT paper concepts to the code that implements them (`implements`/`cites`), which answer "which function implements Theorem 1 / the intrinsic-difference measure / a given equation". Only the curated bridge edges are committed — `graphify-out/bridge-edges.json` (238 `implements`/`cites` edges + their endpoint nodes). The full `graph.json` and `GRAPH_REPORT.md` are large and regenerable, so they are **local-only** (gitignored) along with the rest of graphify-out/. Build them with `graphify update .`, then restore the committed bridge edges with `uv run python scripts/graphify_bridge.py inject`.
-
-The `dev` group includes the standalone CLI `graphify` (package name `graphifyy`, double-y). Use `uv run --locked graphify` for the project's tested version, or `uv tool install graphifyy` for a standalone installation.
-
-When to use it (optional — graphify is a convenience, not a required first step; it needs a local `graph.json`, which a fresh clone won't have until you run `graphify update .`):
-- It earns its keep for **paper-to-code traceability** ("what implements concept X?", via `graphify path "<concept>" "<symbol>"` / `graphify explain "<concept>"`) — the bridge edges answer questions grep cannot — and for **broad orientation** across many files in code you don't already know.
-- For targeted lookups in code you can already navigate, plain grep/Read are usually faster and more precise than a graph query (the bare `query` does a broad keyword sweep and can return a large, noisy neighborhood).
-- Read graphify-out/GRAPH_REPORT.md (when present locally) only for broad architecture review.
-
-Keeping it current:
-- `graph.json`/`GRAPH_REPORT.md` are local. Run `graphify update .` to refresh the structural (AST) layer (cheap, deterministic, no API cost), then `uv run python scripts/graphify_bridge.py inject` to merge the committed bridge edges back into the freshly built graph.
-- The committed `graphify-out/bridge-edges.json` is the version-controlled asset. The bridge edges do NOT refresh with `graphify update`; rebuild them deliberately (a focused multi-agent pass reading the IIT papers alongside their implementing modules, emitting `implements`/`cites` edges) after a release or before onboarding, then run `uv run python scripts/graphify_bridge.py extract` to refresh the committed sidecar (review the diff like a golden).
+# Working on PyPhi
+
+PyPhi implements Integrated Information Theory. Prioritize mathematical
+correctness, then performance, then simplicity. Read the relevant tests,
+source and paper in `papers/` before changing a numerical rule. Raise
+unresolved theory questions with the IIT authors. Preserve evidence of ties
+and distinguish a deterministic representative from an intrinsic choice.
+
+## Getting started
+
+- Use Python 3.13+ with `uv sync --locked --all-extras`. Use `uv run` for
+  Python commands and `uv pip` for pip operations. After sync,
+  `uv run --no-sync` keeps that environment intact.
+- See [Contributing](docs/contributing.md) for a small calculation,
+  architecture, testing, optional paper index and pull requests.
+- Read [package guidance](pyphi/AGENTS.md) for docstrings,
+  [configuration guidance](pyphi/conf/AGENTS.md) for settings and
+  [testing guidance](test/AGENTS.md) for scientific checks. Read the
+  latter before changing caches, hashes or full-state sweeps.
+- Use the starting branch for routine work. Confirm significant worktrees
+  with the user and create them under `.claude/worktrees/`.
+  Keep an independent environment per checkout.
+
+## Verification
+
+- Reproduce a suspected change in behavior before updating a baseline.
+  Test optimized paths against small independent examples. Pin φ assertions
+  with a complete formalism preset. Check precision boundaries, ties and
+  label order. Document any limits on the evidence.
+- Run `uv run --no-sync pytest` without a path to include package doctests.
+  Run `uv run --no-sync pytest -m slow --slow` separately. Inspect the
+  summary and exit status of each process. Redirect long runs to a file.
+- Run the executed, warning-as-error documentation build for changed
+  examples or docstrings. See [the build commands](docs/contributing.md#documentation).
+  Check Markdown and paired notebooks together.
+- Keep the [mutation checks](docs/mutation-testing.md) and performance
+  measurements relevant to the change. Use `just` shortcuts if available.
+
+## Changes
+
+- Describe the public behavior, mathematical reason or invariant in
+  comments, docstrings and tests. Keep process history in Git.
+- Add a [changelog fragment](changelog.d/README.md) for user-facing
+  changes. Check whether a new feature also belongs in `pyphi/mcp/`.
+- Write concise commits explaining the change and its purpose.
+  Get explicit approval before committing a design or plan, including
+  substantive revisions. Never run unsafe Ruff fixes without permission.
+- Use [the release guide](RELEASING.md) for packaging. A pushed version
+  tag starts the production release workflow. Require explicit authorization
+  before tagging or publishing.
 
 <!-- pyphi:begin — managed by `pyphi-mcp install`; edits inside are overwritten -->
 ## PyPhi

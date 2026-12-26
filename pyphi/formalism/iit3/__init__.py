@@ -582,7 +582,6 @@ def _search_sia(system: System, **kwargs: Any) -> IIT3SystemIrreducibilityAnalys
 
     log.debug("Found unpartitioned Distinctions.")
 
-    # TODO: move this into sia_bipartitions?
     # Only True if SINGLE_MICRO_NODES...=True, no?
     if len(system.partition_indices) == 1:
         cuts = [

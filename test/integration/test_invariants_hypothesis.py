@@ -1,14 +1,7 @@
-"""Property-based invariant tests.
+"""Properties of repertoires and distances on small IIT 4.0 substrates.
 
-Hypothesis-driven complement to ``test_invariants.py``. Encodes invariants
-from the IIT 4.0 paper (Albantakis et al. 2023) and the standing TODOs in
-``pyphi/repertoire.py:27-31`` as property tests. These explore random edge
-cases (empty mechanisms, deterministic TPMs, near-uniform TPMs, etc.) that
-the fixture-based golden tests can miss.
-
-``TestMetricInvariants`` exercises the repertoire-distance metric machinery
-and serves as a mutation-detection canary: a sign-flip in
-``measures/distribution.py`` must fail at least one of its tests.
+The generated inputs include empty mechanisms, deterministic transition
+laws and nearly uniform probabilities. Metric tests check signs and bounds.
 """
 
 from __future__ import annotations

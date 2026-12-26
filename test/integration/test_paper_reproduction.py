@@ -358,10 +358,6 @@ def test_iit3_2014_fig12_constellation(_iit3):
 # alpha = 0.415 bits = log2(4/3), and the single second-order link -- the joint
 # cause {OR, AND} = 10 -< {OR, AND} = 10 -- has alpha = 0.170 bits = log2(9/8).
 # (There is no irreducible second-order *effect* link, so the joint appears once.)
-#
-# NOTE on figure number: the roadmap's "AC 2019 Fig 11" is the 7-unit "voting"
-# example, whose weights are given only graphically and which is not pre-built in
-# pyphi.examples; Fig 6 is the canonical example pyphi.examples provides.
 _AC_FIG6_BEFORE = (1, 0)
 _AC_FIG6_AFTER = (1, 0)
 

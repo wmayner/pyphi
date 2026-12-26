@@ -46,7 +46,6 @@ extensions = [
 templates_path = ["_templates"]
 exclude_patterns = [
     "_build",
-    "superpowers/**",
     "**/.ipynb_checkpoints",
     # Paired notebooks are download artifacts; the .md is the rendered source.
     # Exclude the .ipynb so Sphinx does not see two files per document.
@@ -170,11 +169,10 @@ html_show_sphinx = False
 html_sidebars = {"**": ["sidebar-collapse", "search-field", "sidebar-nav-all"]}
 
 # --- Machine-readable copies of the site --------------------------------------
-# Read the Docs sets READTHEDOCS_CANONICAL_URL per version; the stable URL is
-# the fallback for local builds. The base URL is what the sitemap and llms.txt
-# resolve page links against.
+# Hosted builds supply their canonical version. Local builds resolve the
+# sitemap and llms.txt against the development documentation.
 html_baseurl = os.environ.get(
-    "READTHEDOCS_CANONICAL_URL", "https://pyphi.readthedocs.io/en/stable/"
+    "READTHEDOCS_CANONICAL_URL", "https://pyphi.readthedocs.io/en/latest/"
 )
 sitemap_url_scheme = "{link}"
 # Link previews (Open Graph) for pages shared in chat and social clients.

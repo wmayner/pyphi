@@ -1313,8 +1313,6 @@ def events(
     )
 
 
-# TODO: do we need this? it's just a re-structuring of the `events` results
-# TODO: rename to `actual_ces`?
 def true_ces(system, previous_state, next_state):
     """Set of all sets of elements that have true causes and true effects.
 

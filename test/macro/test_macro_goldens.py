@@ -202,7 +202,7 @@ CG_UNITS = (
 
 def _bbx_macro_substrate():
     """Macro network from the exact construction's effect TPM (equal to
-    the authors' computed TPM to ~1e-16; SP1)."""
+    the authors' computed TPM to ~1e-16)."""
     ones = (1,) * 8
     _, effect = macro_tpms(bbx_substrate(), BBX_UNITS, (ones, ones))
     return Substrate.from_factored(effect, unit_labels=("a", "b"))
@@ -274,7 +274,7 @@ class TestFormalismCandidateGoldens:
         # The first end-to-end regression coverage of the
         # nonempty-apportionment path (Eq. 29). No published anchor
         # exists; at update grain 2 the apportionment perturbs phi_s
-        # only at ~1e-15 (the TPM-level effect is pinned by the SP1
+        # only at ~1e-15 (the TPM-level effect is pinned by the
         # apportionment tests).
         unit = MacroUnit(
             (0, 1, 2, 3),

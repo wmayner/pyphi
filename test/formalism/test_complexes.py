@@ -24,20 +24,8 @@ def test_possible_complexes(s):
     ]
 
 
-# IIT 3.0 Regression Tests
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#
-# The tests below were originally written for IIT 3.0 and validate that
-# the library produces consistent results under that configuration.
-# The IIT_3_CONFIG is defined in conftest.py and shared across test files.
-
-
 class TestComplexesIIT30:
-    """Regression tests for substrate complexes with IIT 3.0 configuration.
-
-    These tests were originally written for IIT 3.0 and validate that
-    the library produces consistent results under that configuration.
-    """
+    """Substrate complexes under the full IIT 3.0 preset."""
 
     @pytest.fixture(autouse=True)
     def _apply_iit30_config(self):
@@ -399,7 +387,7 @@ def test_iit3_ces_reuses_sia_distinctions(s):
 
 
 class TestComplexWrapperIIT40:
-    """B16: complexes() returns Complex objects under IIT 4.0."""
+    """complexes() returns Complex objects under IIT 4.0."""
 
     @pytest.fixture(autouse=True)
     def _pin_iit4_2023(self):
@@ -432,7 +420,7 @@ class TestComplexWrapperIIT40:
 
 
 class TestMaximalComplexWrapperIIT40:
-    """B16: maximal_complex() returns a Complex (null-object when empty)."""
+    """maximal_complex() returns a Complex (null-object when empty)."""
 
     @pytest.fixture(autouse=True)
     def _pin_iit4_2023(self):

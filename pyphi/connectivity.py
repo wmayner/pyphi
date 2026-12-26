@@ -77,7 +77,6 @@ def causally_significant_units(cm: ArrayLike) -> tuple[int, ...]:
     return tuple(int(i) for i in np.where(nodes_with_inputs_and_outputs)[0])
 
 
-# TODO: better name?
 def relevant_connections(
     n: int, _from: tuple[int, ...], to: tuple[int, ...]
 ) -> NDArray[np.float64]:
@@ -100,8 +99,7 @@ def relevant_connections(
     """
     cm = np.zeros((n, n))
 
-    # Don't try and index with empty arrays. Older versions of NumPy
-    # (at least up to 1.9.3) break with empty array indices.
+    # An empty source or target set gives an all-zero matrix.
     if not _from or not to:
         return cm
 

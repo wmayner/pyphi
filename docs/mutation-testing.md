@@ -13,8 +13,9 @@ and on manual dispatch. It exercises every generated edit in
 cover partition search, tie resolution, repertoire operations, relation
 strength and numerical certificates. The selected tests include two
 golden cases, an exhaustive subset oracle and independent examples at
-the limits of binary64 arithmetic. The mutation run fixes the Hypothesis
-seed for repeatability. The nightly property suite draws fresh inputs.
+the limits of binary64 arithmetic. Both mutation checks use the deterministic
+Hypothesis `ci` profile so the original and mutated programs see the
+same generated examples. The nightly property suite draws fresh inputs.
 
 Use the final summary for the selected functions. The progress counter
 includes other functions in the same files. Missing targets, untested

@@ -1,12 +1,4 @@
-"""Tests for the cascade tie-resolution primitive.
-
-The cascade walks the IIT postulate hierarchy (Existence → ... →
-Composition) to resolve ties at the lowest sufficient postulate. The
-``ResolutionContext`` carries the entry-point's escalation budget and
-memoization caches.
-
-See ``docs/superpowers/specs/2026-05-13-cascade-execution-model.md``.
-"""
+"""The cascade respects the escalation budget and reuses intermediate results."""
 
 from __future__ import annotations
 

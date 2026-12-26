@@ -1,10 +1,4 @@
-"""Behavior tests for the global ``pyphi.config`` singleton.
-
-These cover validation and the override context manager / decorator on the
-real layered config. The descriptor / ``Option`` infrastructure that
-previously powered the global was deleted in P10b, so only the
-integration-level tests remain.
-"""
+"""Validation and scoped overrides of the global ``pyphi.config`` object."""
 
 import pytest
 

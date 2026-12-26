@@ -2,7 +2,7 @@
   "fixture_name": "basic_subset_iit4_2023",
   "schema_version": 1,
   "generated_from_commit": "250f7951cee34bf8a0c382c18bfa2ad81016a05a",
-  "description": "basic_substrate with system = nodes (1, 2) only (strict subset of the 3-node substrate). Exercises the system-shaped repertoire path that the actual.py audit found buggy. Critical for P7's system rewrite.",
+  "description": "Evaluate units (1, 2) of the three-unit basic substrate under IIT 4.0 (2023). This exercises repertoire indexing on a strict subset.",
   "config_overrides": {
     "iit": {
       "version": "IIT_4_0_2023",

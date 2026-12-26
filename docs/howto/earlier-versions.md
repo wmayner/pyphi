@@ -11,6 +11,10 @@ kernelspec:
 
 # Reproduce results from earlier versions of IIT
 
+For the software interfaces used in older studies, see the
+[PyPhi 1.2.0 documentation](https://pyphi.readthedocs.io/en/1.2.0/)
+and the [0.8.1 archive](https://wmayner.github.io/pyphi/0.8.1/).
+
 PyPhi computes IIT as formulated by Albantakis et al. (2023) and Mayner,
 Marshall & Tononi (2026). Much of the published literature was computed under
 earlier versions of the theory: IIT 4.0 as first published in 2023, and

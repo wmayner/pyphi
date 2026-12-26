@@ -5,9 +5,8 @@ the chunksize-boundary gate (sequential whenever ``total <= chunksize``,
 so the chunker's ``num_workers`` chunk-count floor never applies below
 that boundary) and the chunk-count gate (parallel whenever the chunker
 would produce more than one chunk, so any workload at or above
-``sequential_threshold`` fans out). The study that decided between them
-ran both gates across workload sizes spanning the chunksize boundary, at
-the realistic per-item costs of six map-reduce sites:
+``sequential_threshold`` fans out). The benchmark compares both gates across
+the chunksize boundary at six map-reduce sites.
 
 - **relations** (chunksize 4096, threshold 1024): ``Relation``
   construction over candidate distinction combinations, exactly as

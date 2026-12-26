@@ -1,4 +1,4 @@
-"""Tests for pyphi.models.explanation (B8 result.explain())."""
+"""Tests for pyphi.models.explanation (result.explain())."""
 
 import pytest
 
@@ -218,7 +218,7 @@ def test_ac_explain():
 
 def test_explain_is_total(s):
     """Every top-level result type returns a valid Explanation that renders
-    and exports without error (the B8 coverage invariant)."""
+    and exports without error."""
     import pyphi
     from pyphi import actual
     from pyphi import examples

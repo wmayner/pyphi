@@ -1500,8 +1500,7 @@ def _forbid_unknown_arguments(server: FastMCP) -> None:
     validation error that names the key, and the advertised input schemas say
     ``additionalProperties: false``.
     """
-    # ponytail: FastMCP has no public switch for this; _tool_manager is the
-    # only route to the argument models.
+    # FastMCP exposes the argument models through its private tool manager.
     tool_manager: Any = getattr(server, "_tool_manager")  # noqa: B009
     for tool in tool_manager.list_tools():
         model = tool.fn_metadata.arg_model

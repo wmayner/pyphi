@@ -742,7 +742,7 @@ def test_relation_low_verbosity_compact():
 
 
 # ---------------------------------------------------------------------------
-# B21: Distinction, Distinctions, Complex display
+# Distinction, Distinctions, Complex display
 # ---------------------------------------------------------------------------
 
 

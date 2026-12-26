@@ -31,14 +31,32 @@ Use `uv run --no-sync` after syncing so the selected extras stay installed.
 
 ## Where to work
 
-- Start with the public example in `README.md`. Follow `pyphi.analyze` to
-  system and mechanism calculations in `pyphi/formalism/`. Shared probability
-  operations live in `pyphi/core/` and result types in `pyphi/models/`.
-- Read the relevant paper in `papers/` alongside a small reproduction in
-  `test/integration/`. Cite the equation when changing a mathematical rule.
-- For an optional paper-to-code index, run `uv run --locked --group graph graphify update .`,
-  then `uv run --no-sync python scripts/graphify_bridge.py inject`. Review
-  the relationships manually before using `extract` to update the index.
+Start with `pyphi.analyze` in `pyphi/analysis.py`. It builds a `System`
+for the requested subset. Use a substrate search to compare candidate
+systems or a grain search to compare macro systems. The following checks
+isolate individual steps. Run one with `uv run --no-sync pytest` followed
+by the path and test name in the last column.
+
+| Step and source under `pyphi/` | Invariant | Focused check |
+| --- | --- | --- |
+| Formalism in `conf/presets.py` | A result records the effective settings. | `test/test_analysis_settings.py::test_raw_and_registered_calls_record_effective_settings` |
+| Candidates in `_substrate_search.py` | Every nonempty subset is eligible in the reachable IIT 4.0 example. | `test/formalism/test_complexes.py::test_possible_complexes` |
+| Repertoires in `core/repertoire_algebra.py` | Marginalization agrees with the independent reference. | `test/core/test_repertoire_reference.py::test_reference_matches_hand_computed_swap` |
+| Partitions in `formalism/iit4/_partition_scores.py` | Early stopping and label order preserve eligibility. | `test/formalism/test_partition_scores.py::test_eligibility_survives_early_stop_and_relabeling` |
+| Distinctions in `models/_composition.py` | Joint reading selection agrees with direct enumeration. | `test/models/test_composition.py::test_matches_direct_enumeration` |
+| Relations in `relations.py` | Analytical totals match enumerated faces. | `test/relations/test_generated_relations.py::test_analytical_relations_match_every_face` |
+| Results in `analysis.py` | System φₛ and structure Φ remain distinct. | `test/test_analysis.py::test_analysis_inspection_keeps_system_and_structure_phi_distinct` |
+| Saving in `serialize/` | Configuration and provenance survive a round trip. | `test/serialize/test_serialize_relations_ces.py::test_ces_preserves_config_and_provenance` |
+
+Read the relevant paper in `papers/` alongside a reproduction in
+`test/integration/`. Cite the equation when changing a mathematical rule.
+
+For an optional paper-to-code index, run `uv run --locked --group graph graphify update .`,
+then `uv run --no-sync python scripts/graphify_bridge.py inject`. Review
+the relationships manually before using `extract` to update the index.
+Run `uv run --no-sync python scripts/graphify_bridge.py check` to verify
+file paths and symbols. For a method, set `symbol` to `Class.method`
+on the endpoint. Source lines are derived from the current Python files.
 
 ## Tests
 
@@ -49,7 +67,7 @@ checks. Pin φ values to a complete formalism preset, for example
 
 Run `uv run --no-sync pytest -m perf` without coverage to isolate the default
 wall-time checks. They also verify the computed results. See
-`test/CLAUDE.md` for the measurement procedure and the separate
+`test/AGENTS.md` for the measurement procedure and the separate
 deterministic call-count checks.
 
 Run `just coverage-report` to measure branch coverage and write
@@ -61,7 +79,7 @@ timing checks. To investigate an unexpected hit, repeat the report with
 `COVERAGE_CORE=ctrace just coverage-report`.
 
 For a bug fix, reproduce the failure on the old version and keep a fast
-regression test in the default suite. The checklist in `test/CLAUDE.md`
+regression test in the default suite. The checklist in `test/AGENTS.md`
 covers numerical boundaries, equivalent inputs, certificates, optional
 dependencies and cost estimates.
 
@@ -102,6 +120,12 @@ Open `docs/_build/html/index.html` to review the result.
 Code is formatted and linted with ruff and type-checked with pyright
 through the pre-commit hooks (`uv run --no-sync pre-commit run --all-files`). Docstrings
 follow the NumPy style. New code carries type hints.
+
+Update the Jupytext, Pyright, Ruff and Towncrier hook revisions in
+`.pre-commit-config.yaml` together with the corresponding `uv.lock`
+versions. Dependabot groups these tools separately. Run all hooks twice
+when changing them. Check the first diff, including paired notebook
+metadata, and verify that the second run leaves the files unchanged.
 
 Describe what the code does and why the constraints matter. Ask what fact
 a reader needs if they have never seen the pull request. Keep design

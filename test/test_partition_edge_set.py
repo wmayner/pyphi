@@ -1,4 +1,4 @@
-"""B7 — total edge-set interface on partitions/cuts."""
+"""Total edge-set interface on partitions/cuts."""
 
 from __future__ import annotations
 

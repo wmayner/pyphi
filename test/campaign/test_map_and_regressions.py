@@ -137,7 +137,7 @@ def test_campaign_map_single_item_collect_one_and_validation(tmp_path):
         Campaign.map(_identity_map, [_Unserializable()])
 
 
-# ---- Bug 1: Callable compute= returning scalars & containers ----
+# ---- Callable compute= returning scalars & containers ----
 
 
 def test_callable_compute_scalar_roundtrip(tmp_path):
@@ -187,7 +187,7 @@ def test_callable_compute_rich_payload_roundtrip(tmp_path):
     assert payload["pair"] == (1, True, None)
 
 
-# ---- Bug 2 + P1 + P2: 70-unit UPPER_BOUND, DP SIA planning, connected workloads ----
+# ---- 70-unit UPPER_BOUND, DP SIA planning, connected workloads ----
 
 
 def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
@@ -197,13 +197,13 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
     with config.override(
         **presets.by_name["IIT_4_0_2026"], mip_search="UPPER_BOUND", **PIN
     ):
-        # P2: connected-mechanism pruning eliminates disconnected C(70, 2) pairs.
+        # connected-mechanism pruning eliminates disconnected C(70, 2) pairs.
         wl = mechanism_workloads(ring, scope=scope)
         # Without self-loops, adjacent pairs have disjoint neighborhoods; only
         # 70 singletons + 70 distance-2 pairs sharing a neighbor survive = 140.
         assert len(wl) == 140
 
-        # Bug 2: Campaign.ces under UPPER_BOUND for n > 64 must not crash with AssertionError
+        # Campaign.ces under UPPER_BOUND for n > 64 must not crash with AssertionError
         # and must emit 1 whole-SIA task rather than striding over >2^64 partitions.
         ces_plan = Campaign.ces(
             ring,
@@ -217,7 +217,7 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
         assert ces_plan._groups[0].mechanisms_admitted == 70 + 70 * 69 // 2
         assert ces_plan._groups[0].mechanisms_connected == 140
 
-        # Bug 2: Campaign.sweep under UPPER_BOUND must assign positive solver-aware weight.
+        # Campaign.sweep under UPPER_BOUND must assign positive solver-aware weight.
         sweep_plan = Campaign.sweep(
             ring,
             states=[(0,) * 70],
@@ -225,7 +225,7 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
         )
         assert sweep_plan.total_units > 0.0
 
-    # P1: 10-unit DP-eligible ring emits 1 whole SIA task, not hundreds of strides.
+    # 10-unit DP-eligible ring emits 1 whole SIA task, not hundreds of strides.
     ring10 = _ring_substrate(10, radius=1)
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         dp_plan = Campaign.ces(
@@ -238,7 +238,7 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
         assert dp_plan.task_kinds().get("whole_sia") == 1
 
 
-# ---- Bug 3: bottleneck_first actually prunes evaluations & stays bit-identical ----
+# ---- bottleneck_first prunes evaluations & stays bit-identical ----
 
 
 def test_bottleneck_first_reduces_evaluations_and_matches_sequential():
@@ -288,7 +288,7 @@ def test_bottleneck_first_reduces_evaluations_and_matches_sequential():
         ]
 
 
-# ---- Bug 4: Worker pre-execution setup error (task_digest=None) ----
+# ---- Worker pre-execution setup error (task_digest=None) ----
 
 
 def test_worker_setup_error_is_reported_as_failed_without_crashing_status(tmp_path):
@@ -325,7 +325,7 @@ def test_worker_setup_error_is_reported_as_failed_without_crashing_status(tmp_pa
     assert errs[0].to_pandas()["task_id"].iloc[0] == 0
 
 
-# ---- Bug 5: collect(dir, sia=ub_sia) certification & superseded sia_shard skipping ----
+# ---- collect(dir, sia=ub_sia) certification & superseded sia_shard skipping ----
 
 
 def test_collect_with_upper_bound_sia_override_skips_pending_sia_and_withholds_bound(
@@ -363,7 +363,7 @@ def test_collect_with_upper_bound_sia_override_skips_pending_sia_and_withholds_b
     assert not report.missing_groups
 
 
-# ---- Bug 6: validate_phi_bounds in shard merges + distributed provenance.wall_time ----
+# ---- validate_phi_bounds in shard merges + distributed provenance.wall_time ----
 
 
 def test_shard_merges_invoke_phi_bounds_validation(monkeypatch):

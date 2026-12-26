@@ -168,12 +168,6 @@ def test_transition_system_apply_partition_returns_new_instance():
     assert isinstance(ts.partition, NullCut)
 
 
-# TODO
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#   * test transition equality/hash
-#   * state_probability
-
-
 # Fixtures
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -218,10 +212,6 @@ def prevention():
 
 # Testing background conditions
 # ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-
-
-# NOTE: test_background_conditions was removed because the expected values
-# were outdated. test_background_noised provides coverage for similar functionality.
 
 
 def test_cause_repertoire_clamps_background_at_before_state():
@@ -349,9 +339,6 @@ def background_3_node():
     ])
     # fmt: on
     return Substrate(tpm)
-
-
-# NOTE: test_background_3_node was removed because the expected values were outdated.
 
 
 def test_potential_purviews(background_3_node):
@@ -701,9 +688,6 @@ def test_effect_ratio(mechanism, purview, ratio, transition):
     assert np.isclose(transition.effect_ratio(mechanism, purview), ratio)
 
 
-# NOTE: test_ac_ex1_transition was removed because the expected values were outdated.
-
-
 def test_actual_partition_indices():
     cut = ac_cut(Direction.CAUSE, Part((0,), (2,)), Part((4,), (5,)))
     assert cut.indices == (0, 2, 4, 5)
@@ -778,9 +762,6 @@ def test_get_actual_partitions(direction, answer, transition):
     assert set(cuts) == set(answer)
 
 
-# NOTE: test_sia was removed because the expected values were outdated.
-
-
 def test_null_ac_sia(transition):
     sia = actual._null_ac_sia(transition, Direction.CAUSE)
     assert sia.before_state == transition.before_state
@@ -795,9 +776,6 @@ def test_null_ac_sia(transition):
 
     sia = actual._null_ac_sia(transition, Direction.CAUSE, alpha=float("inf"))
     assert sia.alpha == float("inf")
-
-
-# NOTE: test_prevention was removed because the expected values were outdated.
 
 
 # IIT 3.0 Regression Tests

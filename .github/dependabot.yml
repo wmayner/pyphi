@@ -6,6 +6,9 @@ updates:
       interval: monthly
     versioning-strategy: lockfile-only
     groups:
+      # These versions must also match their pre-commit hooks.
+      developer-tools:
+        patterns: ["jupytext", "pyright", "ruff", "towncrier"]
       locked-dependencies:
         patterns: ["*"]
   - package-ecosystem: github-actions
