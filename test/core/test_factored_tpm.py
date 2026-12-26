@@ -121,6 +121,16 @@ def test_factored_tpm_hash_consistent_with_eq_for_signed_zeros() -> None:
     assert hash(a) == hash(b)
 
 
+def test_factored_tpm_hash_distinguishes_different_transition_tables():
+    # A constant hash satisfies equality but forces a linear scan of every
+    # cached table. Require dispersion without forbidding collisions.
+    tables = [
+        FactoredTPM(factors=[np.array([[1 - p, p], [p, 1 - p]])])
+        for p in np.linspace(0, 1, 32)
+    ]
+    assert len(set(map(hash, tables))) > 1
+
+
 def test_factored_tpm_rejects_factor_count_mismatch() -> None:
     """n_units (from factors) must match len(state_space) when state_space is per-node."""
     f = np.full((2, 2, 2), 0.5, dtype=np.float64)

@@ -164,6 +164,32 @@ def test_system_sia_upper_bound_soundness(formalism_preset, sub_fn, state):
             )
 
 
+def test_two_ternary_units_find_the_exhaustive_cut_and_use_trits():
+    # For two units the seeds include every directed split. The winner
+    # severs one ternary source, whose capacity is log2(3) bits.
+    sub = _mixed_alphabet_substrate((3, 3), seed=0)
+    state = (0, 0)
+    with config.override(
+        **presets.iit4_2023,
+        system_partition_include_total=True,
+        shortcircuit_sia=False,
+        progress_bars=False,
+    ):
+        exact = pyphi.analyze(sub, state, compute="sia")
+        with config.override(mip_search="UPPER_BOUND"):
+            measure = resolve_system_measure(config.formalism.iit.system_phi_measure)
+            result = _upper_bound_mip.factored_sia(
+                pyphi.System(sub, state),
+                system_measure=measure,
+                specification_measure=measure.partition_measure or measure,
+                directions=Direction.both(),
+            )
+    assert result is not None and result.phi > 0
+    assert result.partition == exact.partition
+    assert result.normalized_phi == pytest.approx(exact.normalized_phi, abs=1e-13)
+    assert result.normalized_phi == pytest.approx(result.phi / math.log2(3), abs=1e-13)
+
+
 def test_system_sia_upper_bound_kary_and_include_total():
     sub = _mixed_alphabet_substrate((2, 3, 2, 2))
     state = (0, 1, 0, 1)

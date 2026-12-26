@@ -578,7 +578,11 @@ class TestConfirm:
 
 
 class TestInteractive:
-    def test_ci_is_not_interactive(self, monkeypatch):
+    def test_ci_disables_interaction_even_on_a_terminal(self, monkeypatch):
+        monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+        monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+        monkeypatch.delenv("CI", raising=False)
+        assert mod.interactive()
         monkeypatch.setenv("CI", "true")
         assert not mod.interactive()
 

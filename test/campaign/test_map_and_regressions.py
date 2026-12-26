@@ -112,7 +112,10 @@ def test_campaign_map_rich_types_shared_and_weights(tmp_path):
 
 
 def test_campaign_map_single_item_collect_one_and_validation(tmp_path):
-    camp = Campaign.map(_identity_map, [42]).write(tmp_path / "one")
+    camp = Campaign.map(_identity_map, [42], request_memory="12GB").write(
+        tmp_path / "one"
+    )
+    assert camp.manifest.request_memory == "12GB"
     camp.run(mode="sequential", progress=False)
     assert camp.collect() == [42]
     assert camp.collect_one() == 42
@@ -317,6 +320,7 @@ def test_worker_setup_error_is_reported_as_failed_without_crashing_status(tmp_pa
     assert len(errs) == 1
     assert errs[0].task_id == 0
     assert "FileNotFoundError" in errs[0].summary_line
+    assert "FileNotFoundError" in errs[0]._describe(0).compact
     assert "TaskError" in str(errs[0])
     assert errs[0].to_pandas()["task_id"].iloc[0] == 0
 

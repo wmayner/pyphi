@@ -798,6 +798,14 @@ def test_guard_checks_the_specified_state_axis_on_its_own():
         srv._refuse_if_large(estimate, "ces", 19)
 
 
+def test_capped_counting_walk_still_reports_exact_dp_cost(monkeypatch):
+    estimate = _estimate(system_solver="dp", capped=True, walk_capped=True)
+    monkeypatch.setattr(srv, "_SIA_DP_UNIT_LIMIT", 1)
+    with pytest.raises(ValueError, match="system DP work units") as error:
+        srv._refuse_if_large(estimate, "sia", 16)
+    assert "at least" not in str(error.value)
+
+
 def test_guard_compares_large_state_spaces_without_float_overflow():
     estimate = _estimate(specified_state_evaluations=2**2049)
     with pytest.raises(
@@ -1343,7 +1351,7 @@ def test_diff_results_tool_reuses_inspects_and_plots(basic_handle):
     delta = srv.diff_results(ref_a, ref_b)
     assert delta["reused"] is False
     assert delta["result_ref"].startswith("res")
-    assert delta["delta_phi_symbol"]
+    assert delta["delta_phi_symbol"] == "Δφ_s"
     assert isinstance(delta["mip_changed"], bool)
     assert isinstance(delta["changes"], list)
     assert delta["card"]

@@ -1,6 +1,15 @@
 # Reviewed changes that preserve results on the supported inputs.
 # Each block identifies one edit in a function, sorted by its text.
 
+# NumPy accepts both cases for its C and Fortran order specifiers.
+pyphi.distribution.flatten
+-    order = "C" if big_endian else "F"
++    order = "C" if big_endian else "f"
+
+pyphi.distribution.flatten
+-    order = "C" if big_endian else "F"
++    order = "c" if big_endian else "F"
+
 # Binary masks up to 16 bits fit the default signed integer. Their population
 # counts are the same, and astype(None) still returns float64.
 pyphi.formalism.iit4._kernels.binary_source_weights
@@ -73,6 +82,16 @@ pyphi.formalism.iit4._kernels.subset_weights
 -    weights = np.empty(1 << len(alphabet_sizes), dtype=np.float64)
 +    weights = np.empty(1 << len(alphabet_sizes), dtype=None)
 
+# A positive reduced binary fraction at most one has an odd numerator.
+# Both num & -num and abs(num | -num) are 1, so the shift is zero.
+pyphi.formalism.iit4._product_bounds._exact_intact_product
+-        odd = num >> ((num & -num).bit_length() - 1)
++        odd = num << ((num & -num).bit_length() - 1)
+
+pyphi.formalism.iit4._product_bounds._exact_intact_product
+-        odd = num >> ((num & -num).bit_length() - 1)
++        odd = num >> ((num | -num).bit_length() - 1)
+
 # All three changes narrow the fast path. The absolute floor dominates
 # there, so the general comparison gives the same answer. Division is safe
 # because zero tolerance returns before this branch.
@@ -120,3 +139,8 @@ pyphi.numerics.probability_increase
 pyphi.numerics.probability_increase
 -    return bool(p > q and not math.isclose(p, q, rel_tol=_epsilon(), abs_tol=0.0))
 +    return bool(p >= q and not math.isclose(p, q, rel_tol=_epsilon(), abs_tol=0.0))
+
+# Choosing the other density on exact equality preserves the minimum.
+pyphi.relations._max_phi_from_bitmasks
+-                phi = overlap.bit_count() * (di if di < dj else dj)
++                phi = overlap.bit_count() * (di if di <= dj else dj)

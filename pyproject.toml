@@ -288,15 +288,25 @@ max-statements = 100
 
 [tool.mutmut]
 source_paths = ["pyphi"]
-only_mutate = ["pyphi/numerics.py", "pyphi/formalism/iit4/_kernels.py"]
+only_mutate = [
+    "pyphi/numerics.py",
+    "pyphi/formalism/iit4/_kernels.py",
+    "pyphi/formalism/iit4/_lagrangian_mip.py",
+    "pyphi/formalism/iit4/_product_bounds.py",
+    "pyphi/distribution.py",
+    "pyphi/relations.py",
+    "pyphi/resolve_ties.py",
+]
 also_copy = [".gitignore", "conftest.py", "pyphi_config.yml"]
 pytest_add_cli_args = ["-o", "addopts=", "--hypothesis-seed=175"]
 pytest_add_cli_args_test_selection = [
     "test/test_numerics.py",
+    "test/test_resolve_ties_precision.py::TestMixedIntegerAndFloatKeys",
     "test/formalism/test_exact_kernels_parity.py::test_margin_stops_on_exact_zero",
     "test/formalism/test_exact_kernels_parity.py::test_margin_retains_a_positive_gap_smaller_than_tie_tolerance",
     "test/formalism/test_exact_kernels_parity.py::test_cut_weights_agree_for_severed_and_retained_inputs",
     "test/formalism/test_partition_kernels.py",
+    "test/formalism/test_scientific_mutations.py",
     "test/integration/test_golden_regression.py::test_golden_regression[basic_iit4_2026]",
     "test/integration/test_golden_regression.py::test_golden_regression[multivalued_k3_tiny_iit4_2023]",
 ]

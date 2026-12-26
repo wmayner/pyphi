@@ -88,6 +88,7 @@ def test_scatter_figure_structure(varied_projection):
     from pyphi.visualize.theme import DEFAULT_THEME
 
     roles = dict(DEFAULT_THEME.role_colors)
+    assert fig.layout.paper_bgcolor == DEFAULT_THEME.background
     assert tuple(trace.marker.color) == (
         roles["extended"],
         roles["includes"],

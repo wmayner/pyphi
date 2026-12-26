@@ -494,6 +494,15 @@ def test_optimization_plot(workflow_results):
     assert isinstance(empty.plot(), go.Figure)
 
 
+def test_probability_heatmap_encodes_binary_edges_as_numbers():
+    from pyphi.visualize.render.workflows import plot_edge_probability
+
+    fig = plot_edge_probability([[False, True], [True, False]])
+    values = np.asarray(fig.data[0].z)
+    assert values.dtype.kind == "f"
+    np.testing.assert_array_equal(values, [[0, 1], [1, 0]])
+
+
 def test_phi_posterior_coverage_and_substrate_posterior_plots(workflow_results):
     go = pytest.importorskip("plotly.graph_objects")
     sub_post = workflow_results["sub_post"]

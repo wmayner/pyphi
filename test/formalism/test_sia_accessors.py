@@ -129,6 +129,17 @@ def test_sia_pandas_has_per_direction_specification_and_differentiation(fig1a_si
     )
 
 
+def test_iit3_null_sia_explains_disconnected_units():
+    from pyphi.models.explanation import NullResultReason
+    from test.conftest import IIT_3_CONFIG
+
+    # Each unit copies only itself.
+    sub = pyphi.Substrate([[0, 0], [1, 0], [0, 1], [1, 1]], cm=[[1, 0], [0, 1]])
+    with IIT_3_CONFIG:
+        result = pyphi.System(sub, (0, 0)).sia()
+    assert tuple(result.reasons) == (NullResultReason.NO_STRONG_CONNECTIVITY,)
+
+
 @pytest.mark.parametrize("formalism", ["IIT_3_0", "IIT_4_0_2023", "IIT_4_0_2026"])
 @pytest.mark.parametrize("subset", [(1, 2), (1,)])
 def test_current_state_is_the_subsets_state_under_every_version(formalism, subset):
