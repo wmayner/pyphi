@@ -69,7 +69,8 @@ uv run --locked python scripts/check_release.py vX.Y.Z --publication
 
 3. Activate the tag on Read the Docs. Check the rendered example,
    migration guide, API and citation page before switching the default
-   to `stable` for the first stable 2.x release. Preserve versioned
+   to `stable` for the first stable 2.x release. Update the labels and
+   preferred version in `docs/_static/switcher.json`. Preserve versioned
    links. Verify redirects before deactivating redundant branch builds.
    Run `uv run --no-project python scripts/check_docs_links.py`.
 4. Publish a GitHub Release with the migration link, source SHA, hashes

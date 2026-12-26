@@ -1,4 +1,5 @@
 [
-  {"name": "stable", "version": "stable", "url": "https://pyphi.readthedocs.io/en/stable/", "preferred": true},
-  {"name": "latest", "version": "latest", "url": "https://pyphi.readthedocs.io/en/latest/"}
+  {"name": "latest (2.0 preview)", "version": "latest", "url": "https://pyphi.readthedocs.io/en/latest/", "preferred": true},
+  {"name": "stable (1.x)", "version": "stable", "url": "https://pyphi.readthedocs.io/en/stable/"},
+  {"name": "1.2.0", "version": "1.2.0", "url": "https://pyphi.readthedocs.io/en/1.2.0/"}
 ]
