@@ -1,0 +1,10 @@
+# Keep the versioned archive byte-for-byte intact.
+files: '^(?:(?:api/|examples/)?[\w.-]+\.html|navigation\.css|\.pre-commit-config\.yaml)$'
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c  # frozen: v6.0.0
+    hooks:
+      - id: check-yaml
+      - id: check-merge-conflict
+      - id: end-of-file-fixer
+      - id: trailing-whitespace

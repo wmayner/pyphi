@@ -1,0 +1,4 @@
+html { color-scheme: light dark; font: 1.15rem/1.55 system-ui, sans-serif; }
+main { max-width: 36rem; margin: 12vh auto; padding: 1.5rem; border-top: 4px solid #16889c; }
+h1 { line-height: 1.2; }
+a { text-underline-offset: .2em; }
