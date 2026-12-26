@@ -46,7 +46,6 @@ extensions = [
 templates_path = ["_templates"]
 exclude_patterns = [
     "_build",
-    "superpowers/**",
     "**/.ipynb_checkpoints",
     # Paired notebooks are download artifacts; the .md is the rendered source.
     # Exclude the .ipynb so Sphinx does not see two files per document.

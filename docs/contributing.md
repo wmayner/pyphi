@@ -39,6 +39,9 @@ Use `uv run --no-sync` after syncing so the selected extras stay installed.
 - For an optional paper-to-code index, run `uv run --locked --group graph graphify update .`,
   then `uv run --no-sync python scripts/graphify_bridge.py inject`. Review
   the relationships manually before using `extract` to update the index.
+  Run `uv run --no-sync python scripts/graphify_bridge.py check` to verify
+  file paths and symbols. For a method, set `symbol` to `Class.method`
+  on the endpoint. Source lines are derived from the current Python files.
 
 ## Tests
 
@@ -49,7 +52,7 @@ checks. Pin φ values to a complete formalism preset, for example
 
 Run `uv run --no-sync pytest -m perf` without coverage to isolate the default
 wall-time checks. They also verify the computed results. See
-`test/CLAUDE.md` for the measurement procedure and the separate
+`test/AGENTS.md` for the measurement procedure and the separate
 deterministic call-count checks.
 
 Run `just coverage-report` to measure branch coverage and write
@@ -61,7 +64,7 @@ timing checks. To investigate an unexpected hit, repeat the report with
 `COVERAGE_CORE=ctrace just coverage-report`.
 
 For a bug fix, reproduce the failure on the old version and keep a fast
-regression test in the default suite. The checklist in `test/CLAUDE.md`
+regression test in the default suite. The checklist in `test/AGENTS.md`
 covers numerical boundaries, equivalent inputs, certificates, optional
 dependencies and cost estimates.
 

@@ -45,8 +45,7 @@ ignore
 matplotlibrc
 dump.rdb
 
-# Claude Code local state (project-level config in .claude/commands/ and
-# .claude/settings.json IS tracked; everything else is local-only).
+# Local assistant state
 .claude/settings.local.json
 .claude/scheduled_tasks.lock
 .claude/worktrees/
@@ -73,5 +72,5 @@ docs/reference/_autosummary/
 # notebook write when they call `pyphi.save(..., "ces.json")` at build time.
 ces.json
 
-# Local research notes; must never be committed (was accidentally tracked, then purged from history).
+# Private research notes
 PAPER-IDEAS.md

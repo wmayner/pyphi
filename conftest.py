@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 
-import logging
 import os
 import re
 from pathlib import Path
@@ -14,8 +13,6 @@ import pyphi
 settings.register_profile(
     "nightly", max_examples=1000, deadline=None, derandomize=False, print_blob=True
 )
-
-log = logging.getLogger("pyphi.test")
 
 collect_ignore = ["setup.py", ".pythonrc.py"]
 # Also ignore everything that git ignores.
@@ -103,24 +100,3 @@ def _restore_config_after_test():
         yield
     finally:
         pyphi.config.install_snapshot(snapshot)
-
-
-# Cache management and fixtures
-# ================================================================
-
-
-@pytest.fixture(scope="function", autouse=True)
-def flushcache(request):  # noqa: ARG001
-    """No-op cache flush between tests.
-
-    PyPhi's caches are designed to be safe to share across tests:
-    combinatorial caches in ``partition.py`` / ``distribution.py`` /
-    ``combinatorics.py`` memoize pure functions (no per-test state to
-    pollute); the kernel ``_memoize`` keys on ``id(cs)`` and uses
-    ``weakref.finalize`` to evict cache entries when a CandidateSystem
-    is garbage-collected; Network purview caches are anonymous and die
-    with their Network. Clearing them between every test forces
-    expensive re-enumeration of partitions on every fixture setup
-    (5x suite slowdown observed during P9 bisect).
-    """
-    log.info("Flushing caches... (no-op)")

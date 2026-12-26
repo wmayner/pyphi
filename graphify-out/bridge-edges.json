@@ -2329,8 +2329,7 @@
       "id": "actual_causation_compute",
       "label": "compute.py",
       "norm_label": "compute.py",
-      "source_file": "pyphi/formalism/actual_causation/compute.py",
-      "source_location": "L1"
+      "source_file": "pyphi/formalism/actual_causation/compute.py"
     },
     {
       "_origin": "ast",
@@ -2339,8 +2338,7 @@
       "id": "actual_causation_compute_account",
       "label": "_account()",
       "norm_label": "_account()",
-      "source_file": "pyphi/formalism/actual_causation/compute.py",
-      "source_location": "L502"
+      "source_file": "pyphi/formalism/actual_causation/compute.py"
     },
     {
       "_origin": "ast",
@@ -2349,8 +2347,7 @@
       "id": "actual_causation_compute_directed_account",
       "label": "_directed_account()",
       "norm_label": "_directed_account()",
-      "source_file": "pyphi/formalism/actual_causation/compute.py",
-      "source_location": "L445"
+      "source_file": "pyphi/formalism/actual_causation/compute.py"
     },
     {
       "_origin": "ast",
@@ -2359,8 +2356,7 @@
       "id": "actual_causation_compute_find_causal_link",
       "label": "_find_causal_link()",
       "norm_label": "_find_causal_link()",
-      "source_file": "pyphi/formalism/actual_causation/compute.py",
-      "source_location": "L343"
+      "source_file": "pyphi/formalism/actual_causation/compute.py"
     },
     {
       "_origin": "ast",
@@ -2369,8 +2365,7 @@
       "id": "actual_causation_compute_find_mip",
       "label": "_find_mip()",
       "norm_label": "_find_mip()",
-      "source_file": "pyphi/formalism/actual_causation/compute.py",
-      "source_location": "L224"
+      "source_file": "pyphi/formalism/actual_causation/compute.py"
     },
     {
       "_origin": "ast",
@@ -2379,8 +2374,7 @@
       "id": "actual_causation_compute_probability_distance",
       "label": "probability_distance()",
       "norm_label": "probability_distance()",
-      "source_file": "pyphi/formalism/actual_causation/compute.py",
-      "source_location": "L96"
+      "source_file": "pyphi/formalism/actual_causation/compute.py"
     },
     {
       "_origin": "ast",
@@ -2389,8 +2383,7 @@
       "id": "actual_causation_compute_sia",
       "label": "_sia()",
       "norm_label": "_sia()",
-      "source_file": "pyphi/formalism/actual_causation/compute.py",
-      "source_location": "L624"
+      "source_file": "pyphi/formalism/actual_causation/compute.py"
     },
     {
       "_origin": "ast",
@@ -2399,8 +2392,7 @@
       "id": "campaign_scope",
       "label": "scope.py",
       "norm_label": "scope.py",
-      "source_file": "pyphi/campaign/scope.py",
-      "source_location": "L1"
+      "source_file": "pyphi/campaign/scope.py"
     },
     {
       "_origin": "ast",
@@ -2409,8 +2401,7 @@
       "id": "core_repertoire_algebra",
       "label": "repertoire_algebra.py",
       "norm_label": "repertoire_algebra.py",
-      "source_file": "pyphi/core/repertoire_algebra.py",
-      "source_location": "L1"
+      "source_file": "pyphi/core/repertoire_algebra.py"
     },
     {
       "_origin": "ast",
@@ -2419,8 +2410,7 @@
       "id": "core_repertoire_algebra_cause_effect_info",
       "label": "cause_effect_info()",
       "norm_label": "cause_effect_info()",
-      "source_file": "pyphi/core/repertoire_algebra.py",
-      "source_location": "L2651"
+      "source_file": "pyphi/core/repertoire_algebra.py"
     },
     {
       "_origin": "ast",
@@ -2429,8 +2419,7 @@
       "id": "core_repertoire_algebra_cause_info",
       "label": "cause_info()",
       "norm_label": "cause_info()",
-      "source_file": "pyphi/core/repertoire_algebra.py",
-      "source_location": "L2627"
+      "source_file": "pyphi/core/repertoire_algebra.py"
     },
     {
       "_origin": "ast",
@@ -2439,8 +2428,7 @@
       "id": "core_repertoire_algebra_cause_repertoire",
       "label": "cause_repertoire()",
       "norm_label": "cause_repertoire()",
-      "source_file": "pyphi/core/repertoire_algebra.py",
-      "source_location": "L955"
+      "source_file": "pyphi/core/repertoire_algebra.py"
     },
     {
       "_origin": "ast",
@@ -2449,8 +2437,7 @@
       "id": "core_repertoire_algebra_cause_repertoire_inner",
       "label": "_cause_repertoire_inner()",
       "norm_label": "_cause_repertoire_inner()",
-      "source_file": "pyphi/core/repertoire_algebra.py",
-      "source_location": "L500"
+      "source_file": "pyphi/core/repertoire_algebra.py"
     },
     {
       "_origin": "ast",
@@ -2459,8 +2446,7 @@
       "id": "core_repertoire_algebra_effect_info",
       "label": "effect_info()",
       "norm_label": "effect_info()",
-      "source_file": "pyphi/core/repertoire_algebra.py",
-      "source_location": "L2639"
+      "source_file": "pyphi/core/repertoire_algebra.py"
     },
     {
       "_origin": "ast",
@@ -2469,8 +2455,7 @@
       "id": "core_repertoire_algebra_effect_repertoire",
       "label": "effect_repertoire()",
       "norm_label": "effect_repertoire()",
-      "source_file": "pyphi/core/repertoire_algebra.py",
-      "source_location": "L995"
+      "source_file": "pyphi/core/repertoire_algebra.py"
     },
     {
       "_origin": "ast",
@@ -2479,8 +2464,7 @@
       "id": "core_repertoire_algebra_effect_repertoire_inner",
       "label": "_effect_repertoire_inner()",
       "norm_label": "_effect_repertoire_inner()",
-      "source_file": "pyphi/core/repertoire_algebra.py",
-      "source_location": "L545"
+      "source_file": "pyphi/core/repertoire_algebra.py"
     },
     {
       "_origin": "ast",
@@ -2489,8 +2473,7 @@
       "id": "core_repertoire_algebra_intrinsic_specification",
       "label": "intrinsic_specification()",
       "norm_label": "intrinsic_specification()",
-      "source_file": "pyphi/core/repertoire_algebra.py",
-      "source_location": "L2751"
+      "source_file": "pyphi/core/repertoire_algebra.py"
     },
     {
       "_origin": "ast",
@@ -2499,8 +2482,7 @@
       "id": "core_repertoire_algebra_partitioned_repertoire",
       "label": "partitioned_repertoire()",
       "norm_label": "partitioned_repertoire()",
-      "source_file": "pyphi/core/repertoire_algebra.py",
-      "source_location": "L1096"
+      "source_file": "pyphi/core/repertoire_algebra.py"
     },
     {
       "_origin": "ast",
@@ -2539,8 +2521,7 @@
       "id": "core_repertoire_algebra_repertoire",
       "label": "repertoire()",
       "norm_label": "repertoire()",
-      "source_file": "pyphi/core/repertoire_algebra.py",
-      "source_location": "L1027"
+      "source_file": "pyphi/core/repertoire_algebra.py"
     },
     {
       "_origin": "ast",
@@ -2549,8 +2530,7 @@
       "id": "core_repertoire_algebra_single_unit_cause_repertoire",
       "label": "_single_unit_cause_repertoire()",
       "norm_label": "_single_unit_cause_repertoire()",
-      "source_file": "pyphi/core/repertoire_algebra.py",
-      "source_location": "L177"
+      "source_file": "pyphi/core/repertoire_algebra.py"
     },
     {
       "_origin": "ast",
@@ -2559,8 +2539,7 @@
       "id": "core_repertoire_algebra_single_unit_effect_repertoire",
       "label": "_single_unit_effect_repertoire()",
       "norm_label": "_single_unit_effect_repertoire()",
-      "source_file": "pyphi/core/repertoire_algebra.py",
-      "source_location": "L207"
+      "source_file": "pyphi/core/repertoire_algebra.py"
     },
     {
       "_origin": "ast",
@@ -2569,8 +2548,7 @@
       "id": "iit4_bounds",
       "label": "bounds.py",
       "norm_label": "bounds.py",
-      "source_file": "pyphi/formalism/iit4/bounds.py",
-      "source_location": "L1"
+      "source_file": "pyphi/formalism/iit4/bounds.py"
     },
     {
       "_origin": "ast",
@@ -2579,8 +2557,7 @@
       "id": "iit4_bounds_big_phi_upper_bound",
       "label": "big_phi_upper_bound()",
       "norm_label": "big_phi_upper_bound()",
-      "source_file": "pyphi/formalism/iit4/bounds.py",
-      "source_location": "L1362"
+      "source_file": "pyphi/formalism/iit4/bounds.py"
     },
     {
       "_origin": "ast",
@@ -2589,8 +2566,7 @@
       "id": "iit4_bounds_distinction_phi_upper_bound",
       "label": "distinction_phi_upper_bound()",
       "norm_label": "distinction_phi_upper_bound()",
-      "source_file": "pyphi/formalism/iit4/bounds.py",
-      "source_location": "L300"
+      "source_file": "pyphi/formalism/iit4/bounds.py"
     },
     {
       "_origin": "ast",
@@ -2599,8 +2575,7 @@
       "id": "iit4_bounds_grouped_subset_min_sum",
       "label": "_grouped_subset_min_sum()",
       "norm_label": "_grouped_subset_min_sum()",
-      "source_file": "pyphi/formalism/iit4/bounds.py",
-      "source_location": "L1204"
+      "source_file": "pyphi/formalism/iit4/bounds.py"
     },
     {
       "_origin": "ast",
@@ -2609,8 +2584,7 @@
       "id": "iit4_bounds_number_of_possible_distinctions",
       "label": "number_of_possible_distinctions()",
       "norm_label": "number_of_possible_distinctions()",
-      "source_file": "pyphi/formalism/iit4/bounds.py",
-      "source_location": "L149"
+      "source_file": "pyphi/formalism/iit4/bounds.py"
     },
     {
       "_origin": "ast",
@@ -2619,8 +2593,7 @@
       "id": "iit4_bounds_number_of_possible_relations",
       "label": "number_of_possible_relations()",
       "norm_label": "number_of_possible_relations()",
-      "source_file": "pyphi/formalism/iit4/bounds.py",
-      "source_location": "L166"
+      "source_file": "pyphi/formalism/iit4/bounds.py"
     },
     {
       "_origin": "ast",
@@ -2629,8 +2602,7 @@
       "id": "iit4_bounds_partition_phi_upper_bound",
       "label": "partition_phi_upper_bound()",
       "norm_label": "partition_phi_upper_bound()",
-      "source_file": "pyphi/formalism/iit4/bounds.py",
-      "source_location": "L362"
+      "source_file": "pyphi/formalism/iit4/bounds.py"
     },
     {
       "_origin": "ast",
@@ -2639,8 +2611,7 @@
       "id": "iit4_bounds_phi_e_star",
       "label": "_phi_e_star()",
       "norm_label": "_phi_e_star()",
-      "source_file": "pyphi/formalism/iit4/bounds.py",
-      "source_location": "L985"
+      "source_file": "pyphi/formalism/iit4/bounds.py"
     },
     {
       "_origin": "ast",
@@ -2649,8 +2620,7 @@
       "id": "iit4_bounds_relation_phi_upper_bound",
       "label": "relation_phi_upper_bound()",
       "norm_label": "relation_phi_upper_bound()",
-      "source_file": "pyphi/formalism/iit4/bounds.py",
-      "source_location": "L406"
+      "source_file": "pyphi/formalism/iit4/bounds.py"
     },
     {
       "_origin": "ast",
@@ -2659,8 +2629,7 @@
       "id": "iit4_bounds_sum_phi_distinctions_upper_bound",
       "label": "sum_phi_distinctions_upper_bound()",
       "norm_label": "sum_phi_distinctions_upper_bound()",
-      "source_file": "pyphi/formalism/iit4/bounds.py",
-      "source_location": "L1090"
+      "source_file": "pyphi/formalism/iit4/bounds.py"
     },
     {
       "_origin": "ast",
@@ -2669,8 +2638,7 @@
       "id": "iit4_bounds_sum_phi_relations_upper_bound",
       "label": "sum_phi_relations_upper_bound()",
       "norm_label": "sum_phi_relations_upper_bound()",
-      "source_file": "pyphi/formalism/iit4/bounds.py",
-      "source_location": "L1279"
+      "source_file": "pyphi/formalism/iit4/bounds.py"
     },
     {
       "_origin": "ast",
@@ -2679,8 +2647,7 @@
       "id": "iit4_bounds_system_phi_upper_bound",
       "label": "system_phi_upper_bound()",
       "norm_label": "system_phi_upper_bound()",
-      "source_file": "pyphi/formalism/iit4/bounds.py",
-      "source_location": "L424"
+      "source_file": "pyphi/formalism/iit4/bounds.py"
     },
     {
       "_origin": "ast",
@@ -2689,8 +2656,7 @@
       "id": "iit4_bounds_upperbound",
       "label": "UpperBound",
       "norm_label": "upperbound",
-      "source_file": "pyphi/formalism/iit4/bounds.py",
-      "source_location": "L92"
+      "source_file": "pyphi/formalism/iit4/bounds.py"
     },
     {
       "_origin": "ast",
@@ -2699,8 +2665,7 @@
       "id": "iit4_init",
       "label": "__init__.py",
       "norm_label": "__init__.py",
-      "source_file": "pyphi/formalism/iit4/__init__.py",
-      "source_location": "L1"
+      "source_file": "pyphi/formalism/iit4/__init__.py"
     },
     {
       "_origin": "ast",
@@ -2709,8 +2674,7 @@
       "id": "iit4_init_apply_ii_cap",
       "label": "_apply_ii_cap()",
       "norm_label": "_apply_ii_cap()",
-      "source_file": "pyphi/formalism/iit4/__init__.py",
-      "source_location": "L1290"
+      "source_file": "pyphi/formalism/iit4/__init__.py"
     },
     {
       "_origin": "ast",
@@ -2719,8 +2683,7 @@
       "id": "iit4_init_ces",
       "label": "ces()",
       "norm_label": "ces()",
-      "source_file": "pyphi/formalism/iit4/__init__.py",
-      "source_location": "L2478"
+      "source_file": "pyphi/formalism/iit4/__init__.py"
     },
     {
       "_origin": "ast",
@@ -2729,8 +2692,7 @@
       "id": "iit4_init_evaluate_partition",
       "label": "evaluate_partition()",
       "norm_label": "evaluate_partition()",
-      "source_file": "pyphi/formalism/iit4/__init__.py",
-      "source_location": "L1115"
+      "source_file": "pyphi/formalism/iit4/__init__.py"
     },
     {
       "_origin": "ast",
@@ -2739,8 +2701,7 @@
       "id": "iit4_init_find_mip_for_fixed_state",
       "label": "_find_mip_for_fixed_state()",
       "norm_label": "_find_mip_for_fixed_state()",
-      "source_file": "pyphi/formalism/iit4/__init__.py",
-      "source_location": "L2209"
+      "source_file": "pyphi/formalism/iit4/__init__.py"
     },
     {
       "_origin": "ast",
@@ -2749,8 +2710,7 @@
       "id": "iit4_init_integration_value",
       "label": "integration_value()",
       "norm_label": "integration_value()",
-      "source_file": "pyphi/formalism/iit4/__init__.py",
-      "source_location": "L1030"
+      "source_file": "pyphi/formalism/iit4/__init__.py"
     },
     {
       "_origin": "ast",
@@ -2759,8 +2719,7 @@
       "id": "iit4_init_intrinsic_differentiation_value",
       "label": "intrinsic_differentiation_value()",
       "norm_label": "intrinsic_differentiation_value()",
-      "source_file": "pyphi/formalism/iit4/__init__.py",
-      "source_location": "L1064"
+      "source_file": "pyphi/formalism/iit4/__init__.py"
     },
     {
       "_origin": "ast",
@@ -2819,8 +2778,7 @@
       "id": "iit4_init_sia",
       "label": "sia()",
       "norm_label": "sia()",
-      "source_file": "pyphi/formalism/iit4/__init__.py",
-      "source_location": "L1479"
+      "source_file": "pyphi/formalism/iit4/__init__.py"
     },
     {
       "_origin": "ast",
@@ -2829,8 +2787,7 @@
       "id": "iit4_init_system_intrinsic_specification",
       "label": "system_intrinsic_specification()",
       "norm_label": "system_intrinsic_specification()",
-      "source_file": "pyphi/formalism/iit4/__init__.py",
-      "source_location": "L130"
+      "source_file": "pyphi/formalism/iit4/__init__.py"
     },
     {
       "_origin": "ast",
@@ -2839,8 +2796,7 @@
       "id": "iit4_init_systemirreducibilityanalysis",
       "label": "SystemIrreducibilityAnalysis",
       "norm_label": "systemirreducibilityanalysis",
-      "source_file": "pyphi/formalism/iit4/__init__.py",
-      "source_location": "L235"
+      "source_file": "pyphi/formalism/iit4/__init__.py"
     },
     {
       "_origin": "ast",
@@ -2849,8 +2805,7 @@
       "id": "iit4_kernels",
       "label": "_kernels.py",
       "norm_label": "_kernels.py",
-      "source_file": "pyphi/formalism/iit4/_kernels.py",
-      "source_location": "L1"
+      "source_file": "pyphi/formalism/iit4/_kernels.py"
     },
     {
       "_origin": "ast",
@@ -2859,8 +2814,7 @@
       "id": "iit4_kernels_factor_tables",
       "label": "factor_tables()",
       "norm_label": "factor_tables()",
-      "source_file": "pyphi/formalism/iit4/_kernels.py",
-      "source_location": "L574"
+      "source_file": "pyphi/formalism/iit4/_kernels.py"
     },
     {
       "_origin": "ast",
@@ -2869,8 +2823,7 @@
       "id": "iit4_mechanism_mip",
       "label": "_mechanism_mip.py",
       "norm_label": "_mechanism_mip.py",
-      "source_file": "pyphi/formalism/iit4/_mechanism_mip.py",
-      "source_location": "L1"
+      "source_file": "pyphi/formalism/iit4/_mechanism_mip.py"
     },
     {
       "_origin": "ast",
@@ -2879,8 +2832,7 @@
       "id": "iit4_mechanism_mip_find_mice_from_tables",
       "label": "find_mice_from_tables()",
       "norm_label": "find_mice_from_tables()",
-      "source_file": "pyphi/formalism/iit4/_mechanism_mip.py",
-      "source_location": "L1753"
+      "source_file": "pyphi/formalism/iit4/_mechanism_mip.py"
     },
     {
       "_origin": "ast",
@@ -2889,8 +2841,7 @@
       "id": "iit4_mechanism_mip_find_mip",
       "label": "find_mip()",
       "norm_label": "find_mip()",
-      "source_file": "pyphi/formalism/iit4/_mechanism_mip.py",
-      "source_location": "L1177"
+      "source_file": "pyphi/formalism/iit4/_mechanism_mip.py"
     },
     {
       "_origin": "ast",
@@ -2899,8 +2850,7 @@
       "id": "iit4_separable_mip",
       "label": "_separable_mip.py",
       "norm_label": "_separable_mip.py",
-      "source_file": "pyphi/formalism/iit4/_separable_mip.py",
-      "source_location": "L1"
+      "source_file": "pyphi/formalism/iit4/_separable_mip.py"
     },
     {
       "_origin": "ast",
@@ -2909,8 +2859,7 @@
       "id": "iit4_system_dp",
       "label": "_system_dp.py",
       "norm_label": "_system_dp.py",
-      "source_file": "pyphi/formalism/iit4/_system_dp.py",
-      "source_location": "L1"
+      "source_file": "pyphi/formalism/iit4/_system_dp.py"
     },
     {
       "_origin": "ast",
@@ -2919,8 +2868,7 @@
       "id": "iit4_system_dp_search_rows",
       "label": "search_rows()",
       "norm_label": "search_rows()",
-      "source_file": "pyphi/formalism/iit4/_system_dp.py",
-      "source_location": "L1397"
+      "source_file": "pyphi/formalism/iit4/_system_dp.py"
     },
     {
       "_origin": "ast",
@@ -2929,8 +2877,7 @@
       "id": "iit4_system_mip",
       "label": "_system_mip.py",
       "norm_label": "_system_mip.py",
-      "source_file": "pyphi/formalism/iit4/_system_mip.py",
-      "source_location": "L1"
+      "source_file": "pyphi/formalism/iit4/_system_mip.py"
     },
     {
       "_origin": "ast",
@@ -2939,8 +2886,7 @@
       "id": "iit4_system_mip_find_minimum_partition",
       "label": "find_minimum_partition()",
       "norm_label": "find_minimum_partition()",
-      "source_file": "pyphi/formalism/iit4/_system_mip.py",
-      "source_location": "L809"
+      "source_file": "pyphi/formalism/iit4/_system_mip.py"
     },
     {
       "_origin": "ast",
@@ -2949,8 +2895,7 @@
       "id": "iit4_upper_bound_mip",
       "label": "_upper_bound_mip.py",
       "norm_label": "_upper_bound_mip.py",
-      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
-      "source_location": "L1"
+      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py"
     },
     {
       "_origin": "ast",
@@ -2959,8 +2904,7 @@
       "id": "iit4_upper_bound_mip_factored_sia",
       "label": "factored_sia()",
       "norm_label": "factored_sia()",
-      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
-      "source_location": "L1633"
+      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py"
     },
     {
       "_origin": "ast",
@@ -2969,8 +2913,7 @@
       "id": "iit4_upper_bound_mip_factored_system_intrinsic_specification",
       "label": "factored_system_intrinsic_specification()",
       "norm_label": "factored_system_intrinsic_specification()",
-      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
-      "source_location": "L1574"
+      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py"
     },
     {
       "_origin": "ast",
@@ -2979,8 +2922,7 @@
       "id": "iit4_upper_bound_mip_find_system_mip",
       "label": "find_system_mip()",
       "norm_label": "find_system_mip()",
-      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
-      "source_location": "L1232"
+      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py"
     },
     {
       "_origin": "ast",
@@ -2989,8 +2931,7 @@
       "id": "iit4_upper_bound_mip_search_mechanism_mip",
       "label": "search_mechanism_mip()",
       "norm_label": "search_mechanism_mip()",
-      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py",
-      "source_location": "L2092"
+      "source_file": "pyphi/formalism/iit4/_upper_bound_mip.py"
     },
     {
       "_origin": "ast",
@@ -2999,8 +2940,7 @@
       "id": "macro_criteria",
       "label": "criteria.py",
       "norm_label": "criteria.py",
-      "source_file": "pyphi/macro/criteria.py",
-      "source_location": "L1"
+      "source_file": "pyphi/macro/criteria.py"
     },
     {
       "_origin": "ast",
@@ -3009,8 +2949,7 @@
       "id": "macro_criteria_constituent_system",
       "label": "constituent_system()",
       "norm_label": "constituent_system()",
-      "source_file": "pyphi/macro/criteria.py",
-      "source_location": "L171"
+      "source_file": "pyphi/macro/criteria.py"
     },
     {
       "_origin": "ast",
@@ -3019,8 +2958,7 @@
       "id": "macro_criteria_judge_candidate",
       "label": "judge_candidate()",
       "norm_label": "judge_candidate()",
-      "source_file": "pyphi/macro/criteria.py",
-      "source_location": "L76"
+      "source_file": "pyphi/macro/criteria.py"
     },
     {
       "_origin": "ast",
@@ -3029,8 +2967,7 @@
       "id": "macro_criteria_unit_integration",
       "label": "unit_integration()",
       "norm_label": "unit_integration()",
-      "source_file": "pyphi/macro/criteria.py",
-      "source_location": "L191"
+      "source_file": "pyphi/macro/criteria.py"
     },
     {
       "_origin": "ast",
@@ -3039,8 +2976,7 @@
       "id": "macro_criteria_unitverdict",
       "label": "UnitVerdict",
       "norm_label": "unitverdict",
-      "source_file": "pyphi/macro/criteria.py",
-      "source_location": "L42"
+      "source_file": "pyphi/macro/criteria.py"
     },
     {
       "_origin": "ast",
@@ -3049,8 +2985,7 @@
       "id": "macro_search",
       "label": "search.py",
       "norm_label": "search.py",
-      "source_file": "pyphi/macro/search.py",
-      "source_location": "L1"
+      "source_file": "pyphi/macro/search.py"
     },
     {
       "_origin": "ast",
@@ -3059,8 +2994,7 @@
       "id": "macro_search_assemble_systems",
       "label": "_assemble_systems()",
       "norm_label": "_assemble_systems()",
-      "source_file": "pyphi/macro/search.py",
-      "source_location": "L707"
+      "source_file": "pyphi/macro/search.py"
     },
     {
       "_origin": "ast",
@@ -3069,8 +3003,7 @@
       "id": "macro_search_competing_systems",
       "label": "competing_systems()",
       "norm_label": "competing_systems()",
-      "source_file": "pyphi/macro/search.py",
-      "source_location": "L1305"
+      "source_file": "pyphi/macro/search.py"
     },
     {
       "_origin": "ast",
@@ -3079,8 +3012,7 @@
       "id": "macro_search_complexes",
       "label": "complexes()",
       "norm_label": "complexes()",
-      "source_file": "pyphi/macro/search.py",
-      "source_location": "L1846"
+      "source_file": "pyphi/macro/search.py"
     },
     {
       "_origin": "ast",
@@ -3089,8 +3021,7 @@
       "id": "macro_search_derive_units",
       "label": "_derive_units()",
       "norm_label": "_derive_units()",
-      "source_file": "pyphi/macro/search.py",
-      "source_location": "L1065"
+      "source_file": "pyphi/macro/search.py"
     },
     {
       "_origin": "ast",
@@ -3099,8 +3030,7 @@
       "id": "macro_search_f",
       "label": "_f()",
       "norm_label": "_f()",
-      "source_file": "pyphi/macro/search.py",
-      "source_location": "L803"
+      "source_file": "pyphi/macro/search.py"
     },
     {
       "_origin": "ast",
@@ -3109,8 +3039,7 @@
       "id": "macro_search_intrinsic_units",
       "label": "intrinsic_units()",
       "norm_label": "intrinsic_units()",
-      "source_file": "pyphi/macro/search.py",
-      "source_location": "L1560"
+      "source_file": "pyphi/macro/search.py"
     },
     {
       "_origin": "ast",
@@ -3119,8 +3048,7 @@
       "id": "macro_search_is_intrinsic_unit",
       "label": "is_intrinsic_unit()",
       "norm_label": "is_intrinsic_unit()",
-      "source_file": "pyphi/macro/search.py",
-      "source_location": "L1370"
+      "source_file": "pyphi/macro/search.py"
     },
     {
       "_origin": "ast",
@@ -3129,8 +3057,7 @@
       "id": "macro_system_macrosystem",
       "label": "MacroSystem",
       "norm_label": "macrosystem",
-      "source_file": "pyphi/macro/system.py",
-      "source_location": "L88"
+      "source_file": "pyphi/macro/system.py"
     },
     {
       "_origin": "ast",
@@ -3140,7 +3067,7 @@
       "label": ".cause_marginal()",
       "norm_label": ".cause_marginal()",
       "source_file": "pyphi/macro/system.py",
-      "source_location": "L182"
+      "symbol": "MacroSystem.cause_marginal"
     },
     {
       "_origin": "ast",
@@ -3150,7 +3077,7 @@
       "label": ".from_micro()",
       "norm_label": ".from_micro()",
       "source_file": "pyphi/macro/system.py",
-      "source_location": "L107"
+      "symbol": "MacroSystem.from_micro"
     },
     {
       "_origin": "ast",
@@ -3159,8 +3086,7 @@
       "id": "macro_tpm",
       "label": "tpm.py",
       "norm_label": "tpm.py",
-      "source_file": "pyphi/macro/tpm.py",
-      "source_location": "L1"
+      "source_file": "pyphi/macro/tpm.py"
     },
     {
       "_origin": "ast",
@@ -3169,8 +3095,7 @@
       "id": "macro_tpm_full_transition_matrix",
       "label": "_full_transition_matrix()",
       "norm_label": "_full_transition_matrix()",
-      "source_file": "pyphi/macro/tpm.py",
-      "source_location": "L295"
+      "source_file": "pyphi/macro/tpm.py"
     },
     {
       "_origin": "ast",
@@ -3179,8 +3104,7 @@
       "id": "macro_tpm_macro_tpms",
       "label": "macro_tpms()",
       "norm_label": "macro_tpms()",
-      "source_file": "pyphi/macro/tpm.py",
-      "source_location": "L1093"
+      "source_file": "pyphi/macro/tpm.py"
     },
     {
       "_origin": "ast",
@@ -3189,8 +3113,7 @@
       "id": "macro_tpm_validate_nested_apportionment",
       "label": "_validate_nested_apportionment()",
       "norm_label": "_validate_nested_apportionment()",
-      "source_file": "pyphi/macro/tpm.py",
-      "source_location": "L1006"
+      "source_file": "pyphi/macro/tpm.py"
     },
     {
       "_origin": "ast",
@@ -3199,8 +3122,7 @@
       "id": "macro_units",
       "label": "units.py",
       "norm_label": "units.py",
-      "source_file": "pyphi/macro/units.py",
-      "source_location": "L1"
+      "source_file": "pyphi/macro/units.py"
     },
     {
       "_origin": "ast",
@@ -3209,8 +3131,7 @@
       "id": "macro_units_blackbox",
       "label": "blackbox()",
       "norm_label": "blackbox()",
-      "source_file": "pyphi/macro/units.py",
-      "source_location": "L317"
+      "source_file": "pyphi/macro/units.py"
     },
     {
       "_origin": "ast",
@@ -3219,8 +3140,7 @@
       "id": "macro_units_coarse_grain",
       "label": "coarse_grain()",
       "norm_label": "coarse_grain()",
-      "source_file": "pyphi/macro/units.py",
-      "source_location": "L298"
+      "source_file": "pyphi/macro/units.py"
     },
     {
       "_origin": "ast",
@@ -3229,8 +3149,7 @@
       "id": "macro_units_macrounit",
       "label": "MacroUnit",
       "norm_label": "macrounit",
-      "source_file": "pyphi/macro/units.py",
-      "source_location": "L50"
+      "source_file": "pyphi/macro/units.py"
     },
     {
       "_origin": "ast",
@@ -3240,7 +3159,7 @@
       "label": ".micro_constituents()",
       "norm_label": ".micro_constituents()",
       "source_file": "pyphi/macro/units.py",
-      "source_location": "L153"
+      "symbol": "MacroUnit.micro_constituents"
     },
     {
       "_origin": "ast",
@@ -3250,7 +3169,7 @@
       "label": ".micro_grain()",
       "norm_label": ".micro_grain()",
       "source_file": "pyphi/macro/units.py",
-      "source_location": "L170"
+      "symbol": "MacroUnit.micro_grain"
     },
     {
       "_origin": "ast",
@@ -3260,7 +3179,7 @@
       "label": ".micro_mapping()",
       "norm_label": ".micro_mapping()",
       "source_file": "pyphi/macro/units.py",
-      "source_location": "L270"
+      "symbol": "MacroUnit.micro_mapping"
     },
     {
       "_origin": "ast",
@@ -3270,7 +3189,7 @@
       "label": ".state_from()",
       "norm_label": ".state_from()",
       "source_file": "pyphi/macro/units.py",
-      "source_location": "L174"
+      "symbol": "MacroUnit.state_from"
     },
     {
       "_origin": "ast",
@@ -3279,8 +3198,7 @@
       "id": "macro_units_micro_unit",
       "label": "micro_unit()",
       "norm_label": "micro_unit()",
-      "source_file": "pyphi/macro/units.py",
-      "source_location": "L288"
+      "source_file": "pyphi/macro/units.py"
     },
     {
       "_origin": "ast",
@@ -3289,8 +3207,7 @@
       "id": "measures_distribution_absolute_intrinsic_difference",
       "label": "absolute_intrinsic_difference()",
       "norm_label": "absolute_intrinsic_difference()",
-      "source_file": "pyphi/measures/distribution.py",
-      "source_location": "L1272"
+      "source_file": "pyphi/measures/distribution.py"
     },
     {
       "_origin": "ast",
@@ -3299,8 +3216,7 @@
       "id": "measures_distribution_absolute_pointwise_mutual_information",
       "label": "absolute_pointwise_mutual_information()",
       "norm_label": "absolute_pointwise_mutual_information()",
-      "source_file": "pyphi/measures/distribution.py",
-      "source_location": "L1581"
+      "source_file": "pyphi/measures/distribution.py"
     },
     {
       "_origin": "ast",
@@ -3309,8 +3225,7 @@
       "id": "measures_distribution_generalized_intrinsic_difference",
       "label": "generalized_intrinsic_difference()",
       "norm_label": "generalized_intrinsic_difference()",
-      "source_file": "pyphi/measures/distribution.py",
-      "source_location": "L1368"
+      "source_file": "pyphi/measures/distribution.py"
     },
     {
       "_origin": "ast",
@@ -3319,8 +3234,7 @@
       "id": "measures_distribution_iit_4_small_phi",
       "label": "iit_4_small_phi()",
       "norm_label": "iit_4_small_phi()",
-      "source_file": "pyphi/measures/distribution.py",
-      "source_location": "L1300"
+      "source_file": "pyphi/measures/distribution.py"
     },
     {
       "_origin": "ast",
@@ -3329,8 +3243,7 @@
       "id": "measures_distribution_information_density",
       "label": "information_density()",
       "norm_label": "information_density()",
-      "source_file": "pyphi/measures/distribution.py",
-      "source_location": "L995"
+      "source_file": "pyphi/measures/distribution.py"
     },
     {
       "_origin": "ast",
@@ -3339,8 +3252,7 @@
       "id": "measures_distribution_intrinsic_difference",
       "label": "intrinsic_difference()",
       "norm_label": "intrinsic_difference()",
-      "source_file": "pyphi/measures/distribution.py",
-      "source_location": "L1232"
+      "source_file": "pyphi/measures/distribution.py"
     },
     {
       "_origin": "ast",
@@ -3349,8 +3261,7 @@
       "id": "measures_distribution_intrinsic_differentiation",
       "label": "intrinsic_differentiation()",
       "norm_label": "intrinsic_differentiation()",
-      "source_file": "pyphi/measures/distribution.py",
-      "source_location": "L1451"
+      "source_file": "pyphi/measures/distribution.py"
     },
     {
       "_origin": "ast",
@@ -3359,8 +3270,7 @@
       "id": "measures_distribution_intrinsic_information",
       "label": "intrinsic_information()",
       "norm_label": "intrinsic_information()",
-      "source_file": "pyphi/measures/distribution.py",
-      "source_location": "L1494"
+      "source_file": "pyphi/measures/distribution.py"
     },
     {
       "_origin": "ast",
@@ -3369,8 +3279,7 @@
       "id": "measures_distribution_kld",
       "label": "kld()",
       "norm_label": "kld()",
-      "source_file": "pyphi/measures/distribution.py",
-      "source_location": "L1043"
+      "source_file": "pyphi/measures/distribution.py"
     },
     {
       "_origin": "ast",
@@ -3379,8 +3288,7 @@
       "id": "measures_distribution_pointwise_intrinsic_differentiation",
       "label": "pointwise_intrinsic_differentiation()",
       "norm_label": "pointwise_intrinsic_differentiation()",
-      "source_file": "pyphi/measures/distribution.py",
-      "source_location": "L1430"
+      "source_file": "pyphi/measures/distribution.py"
     },
     {
       "_origin": "ast",
@@ -3389,8 +3297,7 @@
       "id": "measures_distribution_pointwise_mutual_information",
       "label": "pointwise_mutual_information()",
       "norm_label": "pointwise_mutual_information()",
-      "source_file": "pyphi/measures/distribution.py",
-      "source_location": "L1698"
+      "source_file": "pyphi/measures/distribution.py"
     },
     {
       "_origin": "ast",
@@ -3399,8 +3306,7 @@
       "id": "measures_distribution_pointwise_mutual_information_vector",
       "label": "pointwise_mutual_information_vector()",
       "norm_label": "pointwise_mutual_information_vector()",
-      "source_file": "pyphi/measures/distribution.py",
-      "source_location": "L1651"
+      "source_file": "pyphi/measures/distribution.py"
     },
     {
       "_origin": "ast",
@@ -3409,8 +3315,7 @@
       "id": "measures_distribution_weighted_pointwise_mutual_information",
       "label": "weighted_pointwise_mutual_information()",
       "norm_label": "weighted_pointwise_mutual_information()",
-      "source_file": "pyphi/measures/distribution.py",
-      "source_location": "L1736"
+      "source_file": "pyphi/measures/distribution.py"
     },
     {
       "_origin": "ast",
@@ -3419,8 +3324,7 @@
       "id": "models_actual_causation_account",
       "label": "Account",
       "norm_label": "account",
-      "source_file": "pyphi/models/actual_causation.py",
-      "source_location": "L572"
+      "source_file": "pyphi/models/actual_causation.py"
     },
     {
       "_origin": "ast",
@@ -3430,7 +3334,7 @@
       "label": "._sum_alpha()",
       "norm_label": "._sum_alpha()",
       "source_file": "pyphi/models/actual_causation.py",
-      "source_location": "L732"
+      "symbol": "Account._sum_alpha"
     },
     {
       "_origin": "ast",
@@ -3439,8 +3343,7 @@
       "id": "models_actual_causation_acrepertoireirreducibilityanalysis",
       "label": "AcRepertoireIrreducibilityAnalysis",
       "norm_label": "acrepertoireirreducibilityanalysis",
-      "source_file": "pyphi/models/actual_causation.py",
-      "source_location": "L45"
+      "source_file": "pyphi/models/actual_causation.py"
     },
     {
       "_origin": "ast",
@@ -3449,8 +3352,7 @@
       "id": "models_actual_causation_acsystemirreducibilityanalysis",
       "label": "AcSystemIrreducibilityAnalysis",
       "norm_label": "acsystemirreducibilityanalysis",
-      "source_file": "pyphi/models/actual_causation.py",
-      "source_location": "L915"
+      "source_file": "pyphi/models/actual_causation.py"
     },
     {
       "_origin": "ast",
@@ -3459,8 +3361,7 @@
       "id": "models_actual_causation_causallink",
       "label": "CausalLink",
       "norm_label": "causallink",
-      "source_file": "pyphi/models/actual_causation.py",
-      "source_location": "L319"
+      "source_file": "pyphi/models/actual_causation.py"
     },
     {
       "_origin": "ast",
@@ -3470,7 +3371,7 @@
       "label": ".alpha()",
       "norm_label": ".alpha()",
       "source_file": "pyphi/models/actual_causation.py",
-      "source_location": "L344"
+      "symbol": "CausalLink.alpha"
     },
     {
       "_origin": "ast",
@@ -3479,8 +3380,7 @@
       "id": "models_ces_causeeffectstructure",
       "label": "CauseEffectStructure",
       "norm_label": "causeeffectstructure",
-      "source_file": "pyphi/models/ces.py",
-      "source_location": "L121"
+      "source_file": "pyphi/models/ces.py"
     },
     {
       "_origin": "ast",
@@ -3489,8 +3389,7 @@
       "id": "models_distinctions_resolve_congruence_jointly",
       "label": "_resolve_congruence_jointly()",
       "norm_label": "_resolve_congruence_jointly()",
-      "source_file": "pyphi/models/distinctions.py",
-      "source_location": "L819"
+      "source_file": "pyphi/models/distinctions.py"
     },
     {
       "_origin": "ast",
@@ -3499,8 +3398,7 @@
       "id": "models_mice",
       "label": "mice.py",
       "norm_label": "mice.py",
-      "source_file": "pyphi/models/mice.py",
-      "source_location": "L1"
+      "source_file": "pyphi/models/mice.py"
     },
     {
       "_origin": "ast",
@@ -3509,8 +3407,7 @@
       "id": "models_mice_maximallyirreduciblecause",
       "label": "MaximallyIrreducibleCause",
       "norm_label": "maximallyirreduciblecause",
-      "source_file": "pyphi/models/mice.py",
-      "source_location": "L438"
+      "source_file": "pyphi/models/mice.py"
     },
     {
       "_origin": "ast",
@@ -3519,8 +3416,7 @@
       "id": "models_mice_maximallyirreduciblecauseoreffect",
       "label": "MaximallyIrreducibleCauseOrEffect",
       "norm_label": "maximallyirreduciblecauseoreffect",
-      "source_file": "pyphi/models/mice.py",
-      "source_location": "L44"
+      "source_file": "pyphi/models/mice.py"
     },
     {
       "_origin": "ast",
@@ -3530,7 +3426,7 @@
       "label": ".phi()",
       "norm_label": ".phi()",
       "source_file": "pyphi/models/mice.py",
-      "source_location": "L67"
+      "symbol": "MaximallyIrreducibleCauseOrEffect.phi"
     },
     {
       "_origin": "ast",
@@ -3539,8 +3435,7 @@
       "id": "models_mice_maximallyirreducibleeffect",
       "label": "MaximallyIrreducibleEffect",
       "norm_label": "maximallyirreducibleeffect",
-      "source_file": "pyphi/models/mice.py",
-      "source_location": "L461"
+      "source_file": "pyphi/models/mice.py"
     },
     {
       "_origin": "ast",
@@ -3549,8 +3444,7 @@
       "id": "models_partitions_directedsetpartition",
       "label": "DirectedSetPartition",
       "norm_label": "directedsetpartition",
-      "source_file": "pyphi/models/partitions.py",
-      "source_location": "L927"
+      "source_file": "pyphi/models/partitions.py"
     },
     {
       "_origin": "ast",
@@ -3560,7 +3454,7 @@
       "label": ".num_connections_cut()",
       "norm_label": ".num_connections_cut()",
       "source_file": "pyphi/models/partitions.py",
-      "source_location": "L344"
+      "symbol": "_PartitionBase.num_connections_cut"
     },
     {
       "_origin": "ast",
@@ -3589,8 +3483,7 @@
       "id": "models_ria",
       "label": "ria.py",
       "norm_label": "ria.py",
-      "source_file": "pyphi/models/ria.py",
-      "source_location": "L1"
+      "source_file": "pyphi/models/ria.py"
     },
     {
       "_origin": "ast",
@@ -3599,8 +3492,7 @@
       "id": "models_ria_repertoireirreducibilityanalysis",
       "label": "RepertoireIrreducibilityAnalysis",
       "norm_label": "repertoireirreducibilityanalysis",
-      "source_file": "pyphi/models/ria.py",
-      "source_location": "L107"
+      "source_file": "pyphi/models/ria.py"
     },
     {
       "_origin": "ast",
@@ -3610,7 +3502,7 @@
       "label": ".normalized_phi()",
       "norm_label": ".normalized_phi()",
       "source_file": "pyphi/models/ria.py",
-      "source_location": "L252"
+      "symbol": "RepertoireIrreducibilityAnalysis.normalized_phi"
     },
     {
       "_origin": "ast",
@@ -3620,7 +3512,7 @@
       "label": ".phi()",
       "norm_label": ".phi()",
       "source_file": "pyphi/models/ria.py",
-      "source_location": "L229"
+      "symbol": "RepertoireIrreducibilityAnalysis.phi"
     },
     {
       "_origin": "ast",
@@ -3630,7 +3522,7 @@
       "label": ".signed_phi()",
       "norm_label": ".signed_phi()",
       "source_file": "pyphi/models/ria.py",
-      "source_location": "L242"
+      "symbol": "RepertoireIrreducibilityAnalysis.signed_phi"
     },
     {
       "_origin": "ast",
@@ -3639,8 +3531,7 @@
       "id": "models_state_specification_systemstatespecification",
       "label": "SystemStateSpecification",
       "norm_label": "systemstatespecification",
-      "source_file": "pyphi/models/state_specification.py",
-      "source_location": "L358"
+      "source_file": "pyphi/models/state_specification.py"
     },
     {
       "author": "Masafumi Oizumi, Larissa Albantakis, Giulio Tononi",
@@ -4586,8 +4477,7 @@
       "id": "pyphi_actual",
       "label": "actual.py",
       "norm_label": "actual.py",
-      "source_file": "pyphi/actual.py",
-      "source_location": "L1"
+      "source_file": "pyphi/actual.py"
     },
     {
       "_origin": "ast",
@@ -4596,8 +4486,7 @@
       "id": "pyphi_actual_account",
       "label": "account()",
       "norm_label": "account()",
-      "source_file": "pyphi/actual.py",
-      "source_location": "L1050"
+      "source_file": "pyphi/actual.py"
     },
     {
       "_origin": "ast",
@@ -4606,8 +4495,7 @@
       "id": "pyphi_actual_causal_nexus",
       "label": "causal_nexus()",
       "norm_label": "causal_nexus()",
-      "source_file": "pyphi/actual.py",
-      "source_location": "L1212"
+      "source_file": "pyphi/actual.py"
     },
     {
       "_origin": "ast",
@@ -4616,8 +4504,7 @@
       "id": "pyphi_actual_directed_account",
       "label": "directed_account()",
       "norm_label": "directed_account()",
-      "source_file": "pyphi/actual.py",
-      "source_location": "L1022"
+      "source_file": "pyphi/actual.py"
     },
     {
       "_origin": "ast",
@@ -4626,8 +4513,7 @@
       "id": "pyphi_actual_events",
       "label": "events()",
       "norm_label": "events()",
-      "source_file": "pyphi/actual.py",
-      "source_location": "L1252"
+      "source_file": "pyphi/actual.py"
     },
     {
       "_origin": "ast",
@@ -4636,8 +4522,7 @@
       "id": "pyphi_actual_sia",
       "label": "sia()",
       "norm_label": "sia()",
-      "source_file": "pyphi/actual.py",
-      "source_location": "L1116"
+      "source_file": "pyphi/actual.py"
     },
     {
       "_origin": "ast",
@@ -4646,8 +4531,7 @@
       "id": "pyphi_actual_transition",
       "label": "Transition",
       "norm_label": "transition",
-      "source_file": "pyphi/actual.py",
-      "source_location": "L476"
+      "source_file": "pyphi/actual.py"
     },
     {
       "_origin": "ast",
@@ -4657,7 +4541,7 @@
       "label": ".cause_ratio()",
       "norm_label": ".cause_ratio()",
       "source_file": "pyphi/actual.py",
-      "source_location": "L841"
+      "symbol": "Transition.cause_ratio"
     },
     {
       "_origin": "ast",
@@ -4667,7 +4551,7 @@
       "label": ".effect_ratio()",
       "norm_label": ".effect_ratio()",
       "source_file": "pyphi/actual.py",
-      "source_location": "L850"
+      "symbol": "Transition.effect_ratio"
     },
     {
       "_origin": "ast",
@@ -4677,7 +4561,7 @@
       "label": ".find_actual_cause()",
       "norm_label": ".find_actual_cause()",
       "source_file": "pyphi/actual.py",
-      "source_location": "L979"
+      "symbol": "Transition.find_actual_cause"
     },
     {
       "_origin": "ast",
@@ -4687,7 +4571,7 @@
       "label": ".find_actual_effect()",
       "norm_label": ".find_actual_effect()",
       "source_file": "pyphi/actual.py",
-      "source_location": "L985"
+      "symbol": "Transition.find_actual_effect"
     },
     {
       "_origin": "ast",
@@ -4697,7 +4581,7 @@
       "label": ".find_causal_link()",
       "norm_label": ".find_causal_link()",
       "source_file": "pyphi/actual.py",
-      "source_location": "L965"
+      "symbol": "Transition.find_causal_link"
     },
     {
       "_origin": "ast",
@@ -4707,7 +4591,7 @@
       "label": ".find_mip()",
       "norm_label": ".find_mip()",
       "source_file": "pyphi/actual.py",
-      "source_location": "L928"
+      "symbol": "Transition.find_mip"
     },
     {
       "_origin": "ast",
@@ -4717,7 +4601,7 @@
       "label": "._ratio()",
       "norm_label": "._ratio()",
       "source_file": "pyphi/actual.py",
-      "source_location": "L829"
+      "symbol": "Transition._ratio"
     },
     {
       "_origin": "ast",
@@ -4726,8 +4610,7 @@
       "id": "pyphi_actual_transitionsystem",
       "label": "TransitionSystem",
       "norm_label": "transitionsystem",
-      "source_file": "pyphi/actual.py",
-      "source_location": "L143"
+      "source_file": "pyphi/actual.py"
     },
     {
       "_origin": "ast",
@@ -4736,8 +4619,7 @@
       "id": "pyphi_actual_true_events",
       "label": "true_events()",
       "norm_label": "true_events()",
-      "source_file": "pyphi/actual.py",
-      "source_location": "L1350"
+      "source_file": "pyphi/actual.py"
     },
     {
       "_origin": "ast",
@@ -4746,8 +4628,7 @@
       "id": "pyphi_condensation_exclusion_cascade",
       "label": "exclusion_cascade()",
       "norm_label": "exclusion_cascade()",
-      "source_file": "pyphi/condensation.py",
-      "source_location": "L270"
+      "source_file": "pyphi/condensation.py"
     },
     {
       "_origin": "ast",
@@ -4756,8 +4637,7 @@
       "id": "pyphi_condensation_iit3_exclusion_cascade",
       "label": "iit3_exclusion_cascade()",
       "norm_label": "iit3_exclusion_cascade()",
-      "source_file": "pyphi/condensation.py",
-      "source_location": "L454"
+      "source_file": "pyphi/condensation.py"
     },
     {
       "_origin": "ast",
@@ -4766,8 +4646,7 @@
       "id": "pyphi_condensation_resolve_clique_iit3",
       "label": "_resolve_clique_iit3()",
       "norm_label": "_resolve_clique_iit3()",
-      "source_file": "pyphi/condensation.py",
-      "source_location": "L431"
+      "source_file": "pyphi/condensation.py"
     },
     {
       "_origin": "ast",
@@ -4776,8 +4655,7 @@
       "id": "pyphi_condensation_resolve_phi_tied_group",
       "label": "_resolve_phi_tied_group()",
       "norm_label": "_resolve_phi_tied_group()",
-      "source_file": "pyphi/condensation.py",
-      "source_location": "L187"
+      "source_file": "pyphi/condensation.py"
     },
     {
       "_origin": "ast",
@@ -4787,7 +4665,7 @@
       "label": ".order()",
       "norm_label": ".order()",
       "source_file": "pyphi/direction.py",
-      "source_location": "L28"
+      "symbol": "Direction.order"
     },
     {
       "_origin": "ast",
@@ -4796,8 +4674,7 @@
       "id": "pyphi_partition_directed_set_partitions",
       "label": "directed_set_partitions()",
       "norm_label": "directed_set_partitions()",
-      "source_file": "pyphi/partition.py",
-      "source_location": "L1078"
+      "source_file": "pyphi/partition.py"
     },
     {
       "_origin": "ast",
@@ -4816,8 +4693,7 @@
       "id": "pyphi_partition_system_partitions",
       "label": "system_partitions()",
       "norm_label": "system_partitions()",
-      "source_file": "pyphi/partition.py",
-      "source_location": "L1114"
+      "source_file": "pyphi/partition.py"
     },
     {
       "_origin": "ast",
@@ -4826,8 +4702,7 @@
       "id": "pyphi_relations",
       "label": "relations.py",
       "norm_label": "relations.py",
-      "source_file": "pyphi/relations.py",
-      "source_location": "L1"
+      "source_file": "pyphi/relations.py"
     },
     {
       "_origin": "ast",
@@ -4836,8 +4711,7 @@
       "id": "pyphi_relations_all_relations",
       "label": "all_relations()",
       "norm_label": "all_relations()",
-      "source_file": "pyphi/relations.py",
-      "source_location": "L376"
+      "source_file": "pyphi/relations.py"
     },
     {
       "_origin": "ast",
@@ -4846,8 +4720,7 @@
       "id": "pyphi_relations_analytical_relations",
       "label": "analytical_relations()",
       "norm_label": "analytical_relations()",
-      "source_file": "pyphi/relations.py",
-      "source_location": "L2299"
+      "source_file": "pyphi/relations.py"
     },
     {
       "_origin": "ast",
@@ -4856,8 +4729,7 @@
       "id": "pyphi_relations_analyticalfoldrelations",
       "label": "AnalyticalFoldRelations",
       "norm_label": "analyticalfoldrelations",
-      "source_file": "pyphi/relations.py",
-      "source_location": "L1996"
+      "source_file": "pyphi/relations.py"
     },
     {
       "_origin": "ast",
@@ -4866,8 +4738,7 @@
       "id": "pyphi_relations_analyticalrelations",
       "label": "AnalyticalRelations",
       "norm_label": "analyticalrelations",
-      "source_file": "pyphi/relations.py",
-      "source_location": "L1361"
+      "source_file": "pyphi/relations.py"
     },
     {
       "_origin": "ast",
@@ -4877,7 +4748,7 @@
       "label": "._apportioned_sum_phi()",
       "norm_label": "._apportioned_sum_phi()",
       "source_file": "pyphi/relations.py",
-      "source_location": "L1942"
+      "symbol": "AnalyticalRelations._apportioned_sum_phi"
     },
     {
       "_origin": "ast",
@@ -4887,7 +4758,7 @@
       "label": "._num_relations()",
       "norm_label": "._num_relations()",
       "source_file": "pyphi/relations.py",
-      "source_location": "L1955"
+      "symbol": "AnalyticalRelations._num_relations"
     },
     {
       "_origin": "ast",
@@ -4897,7 +4768,7 @@
       "label": "._sum_phi()",
       "norm_label": "._sum_phi()",
       "source_file": "pyphi/relations.py",
-      "source_location": "L1926"
+      "symbol": "AnalyticalRelations._sum_phi"
     },
     {
       "_origin": "ast",
@@ -4906,8 +4777,7 @@
       "id": "pyphi_relations_combinations_with_nonempty_congruent_overlap",
       "label": "_combinations_with_nonempty_congruent_overlap()",
       "norm_label": "_combinations_with_nonempty_congruent_overlap()",
-      "source_file": "pyphi/relations.py",
-      "source_location": "L427"
+      "source_file": "pyphi/relations.py"
     },
     {
       "_origin": "ast",
@@ -4916,8 +4786,7 @@
       "id": "pyphi_relations_concreterelations",
       "label": "ConcreteRelations",
       "norm_label": "concreterelations",
-      "source_file": "pyphi/relations.py",
-      "source_location": "L1086"
+      "source_file": "pyphi/relations.py"
     },
     {
       "_origin": "ast",
@@ -4926,8 +4795,7 @@
       "id": "pyphi_relations_relation",
       "label": "Relation",
       "norm_label": "relation",
-      "source_file": "pyphi/relations.py",
-      "source_location": "L176"
+      "source_file": "pyphi/relations.py"
     },
     {
       "_origin": "ast",
@@ -4937,7 +4805,7 @@
       "label": "._faces()",
       "norm_label": "._faces()",
       "source_file": "pyphi/relations.py",
-      "source_location": "L224"
+      "symbol": "Relation._faces"
     },
     {
       "_origin": "ast",
@@ -4947,7 +4815,7 @@
       "label": ".phi()",
       "norm_label": ".phi()",
       "source_file": "pyphi/relations.py",
-      "source_location": "L307"
+      "symbol": "Relation.phi"
     },
     {
       "_origin": "ast",
@@ -4957,7 +4825,7 @@
       "label": ".purview()",
       "norm_label": ".purview()",
       "source_file": "pyphi/relations.py",
-      "source_location": "L287"
+      "symbol": "Relation.purview"
     },
     {
       "_origin": "ast",
@@ -4966,8 +4834,7 @@
       "id": "pyphi_relations_relationface",
       "label": "RelationFace",
       "norm_label": "relationface",
-      "source_file": "pyphi/relations.py",
-      "source_location": "L57"
+      "source_file": "pyphi/relations.py"
     },
     {
       "_origin": "ast",
@@ -4977,7 +4844,7 @@
       "label": ".congruent_overlap()",
       "norm_label": ".congruent_overlap()",
       "source_file": "pyphi/relations.py",
-      "source_location": "L105"
+      "symbol": "RelationFace.congruent_overlap"
     },
     {
       "_origin": "ast",
@@ -4987,7 +4854,7 @@
       "label": ".overlap()",
       "norm_label": ".overlap()",
       "source_file": "pyphi/relations.py",
-      "source_location": "L100"
+      "symbol": "RelationFace.overlap"
     },
     {
       "_origin": "ast",
@@ -4996,8 +4863,7 @@
       "id": "pyphi_relations_relations",
       "label": "Relations",
       "norm_label": "relations",
-      "source_file": "pyphi/relations.py",
-      "source_location": "L637"
+      "source_file": "pyphi/relations.py"
     },
     {
       "_origin": "ast",
@@ -5007,7 +4873,7 @@
       "label": ".num_relations_of_degree()",
       "norm_label": ".num_relations_of_degree()",
       "source_file": "pyphi/relations.py",
-      "source_location": "L745"
+      "symbol": "Relations.num_relations_of_degree"
     },
     {
       "_origin": "ast",
@@ -5016,8 +4882,7 @@
       "id": "pyphi_resolve_ties_cascade",
       "label": "cascade()",
       "norm_label": "cascade()",
-      "source_file": "pyphi/resolve_ties.py",
-      "source_location": "L268"
+      "source_file": "pyphi/resolve_ties.py"
     },
     {
       "_origin": "ast",
@@ -5026,8 +4891,7 @@
       "id": "pyphi_resolve_ties_partitions",
       "label": "partitions()",
       "norm_label": "partitions()",
-      "source_file": "pyphi/resolve_ties.py",
-      "source_location": "L988"
+      "source_file": "pyphi/resolve_ties.py"
     },
     {
       "_origin": "ast",
@@ -5036,8 +4900,7 @@
       "id": "pyphi_resolve_ties_purviews",
       "label": "purviews()",
       "norm_label": "purviews()",
-      "source_file": "pyphi/resolve_ties.py",
-      "source_location": "L1000"
+      "source_file": "pyphi/resolve_ties.py"
     },
     {
       "_origin": "ast",
@@ -5046,8 +4909,7 @@
       "id": "pyphi_resolve_ties_resolve_complex_tie",
       "label": "resolve_complex_tie()",
       "norm_label": "resolve_complex_tie()",
-      "source_file": "pyphi/resolve_ties.py",
-      "source_location": "L372"
+      "source_file": "pyphi/resolve_ties.py"
     },
     {
       "_origin": "ast",
@@ -5056,8 +4918,7 @@
       "id": "pyphi_resolve_ties_resolve_iit3_complex_tie",
       "label": "resolve_iit3_complex_tie()",
       "norm_label": "resolve_iit3_complex_tie()",
-      "source_file": "pyphi/resolve_ties.py",
-      "source_location": "L761"
+      "source_file": "pyphi/resolve_ties.py"
     },
     {
       "_origin": "ast",
@@ -5066,8 +4927,7 @@
       "id": "pyphi_resolve_ties_resolve_state_tie",
       "label": "resolve_state_tie()",
       "norm_label": "resolve_state_tie()",
-      "source_file": "pyphi/resolve_ties.py",
-      "source_location": "L812"
+      "source_file": "pyphi/resolve_ties.py"
     },
     {
       "_origin": "ast",
@@ -5076,8 +4936,7 @@
       "id": "pyphi_resolve_ties_sias",
       "label": "sias()",
       "norm_label": "sias()",
-      "source_file": "pyphi/resolve_ties.py",
-      "source_location": "L1012"
+      "source_file": "pyphi/resolve_ties.py"
     },
     {
       "_origin": "ast",
@@ -5086,8 +4945,7 @@
       "id": "pyphi_resolve_ties_states",
       "label": "states()",
       "norm_label": "states()",
-      "source_file": "pyphi/resolve_ties.py",
-      "source_location": "L976"
+      "source_file": "pyphi/resolve_ties.py"
     },
     {
       "_origin": "ast",
@@ -5096,8 +4954,7 @@
       "id": "pyphi_substrate_search_complexes",
       "label": "complexes()",
       "norm_label": "complexes()",
-      "source_file": "pyphi/_substrate_search.py",
-      "source_location": "L337"
+      "source_file": "pyphi/_substrate_search.py"
     },
     {
       "_origin": "ast",
@@ -5106,8 +4963,7 @@
       "id": "pyphi_substrate_search_maximal_complex",
       "label": "maximal_complex()",
       "norm_label": "maximal_complex()",
-      "source_file": "pyphi/_substrate_search.py",
-      "source_location": "L424"
+      "source_file": "pyphi/_substrate_search.py"
     },
     {
       "_origin": "ast",
@@ -5117,7 +4973,7 @@
       "label": ".joint_tpm()",
       "norm_label": ".joint_tpm()",
       "source_file": "pyphi/substrate.py",
-      "source_location": "L408"
+      "symbol": "Substrate.joint_tpm"
     },
     {
       "_origin": "ast",
@@ -5127,7 +4983,7 @@
       "label": ".tpm()",
       "norm_label": ".tpm()",
       "source_file": "pyphi/substrate.py",
-      "source_location": "L394"
+      "symbol": "Substrate.tpm"
     },
     {
       "_origin": "ast",
@@ -5136,8 +4992,7 @@
       "id": "pyphi_system_system",
       "label": "System",
       "norm_label": "system",
-      "source_file": "pyphi/system.py",
-      "source_location": "L162"
+      "source_file": "pyphi/system.py"
     },
     {
       "_origin": "ast",
@@ -5147,7 +5002,7 @@
       "label": ".cause_marginal()",
       "norm_label": ".cause_marginal()",
       "source_file": "pyphi/system.py",
-      "source_location": "L704"
+      "symbol": "System.cause_marginal"
     },
     {
       "_origin": "ast",
@@ -5157,7 +5012,7 @@
       "label": ".ces()",
       "norm_label": ".ces()",
       "source_file": "pyphi/system.py",
-      "source_location": "L1650"
+      "symbol": "System.ces"
     },
     {
       "_origin": "ast",
@@ -5167,7 +5022,7 @@
       "label": ".distinctions()",
       "norm_label": ".distinctions()",
       "source_file": "pyphi/system.py",
-      "source_location": "L1748"
+      "symbol": "System.distinctions"
     },
     {
       "_origin": "ast",
@@ -5177,7 +5032,7 @@
       "label": ".effect_marginal()",
       "norm_label": ".effect_marginal()",
       "source_file": "pyphi/system.py",
-      "source_location": "L733"
+      "symbol": "System.effect_marginal"
     },
     {
       "_origin": "ast",
@@ -5187,7 +5042,7 @@
       "label": ".__post_init__()",
       "norm_label": ".__post_init__()",
       "source_file": "pyphi/system.py",
-      "source_location": "L207"
+      "symbol": "System.__post_init__"
     },
     {
       "_origin": "ast",
@@ -5197,7 +5052,7 @@
       "label": ".proper_cause_marginal()",
       "norm_label": ".proper_cause_marginal()",
       "source_file": "pyphi/system.py",
-      "source_location": "L800"
+      "symbol": "System.proper_cause_marginal"
     },
     {
       "_origin": "ast",
@@ -5207,7 +5062,7 @@
       "label": ".proper_effect_marginal()",
       "norm_label": ".proper_effect_marginal()",
       "source_file": "pyphi/system.py",
-      "source_location": "L742"
+      "symbol": "System.proper_effect_marginal"
     },
     {
       "_origin": "ast",
@@ -5216,8 +5071,7 @@
       "id": "pyphi_validate_non_overlapping",
       "label": "non_overlapping()",
       "norm_label": "non_overlapping()",
-      "source_file": "pyphi/validate.py",
-      "source_location": "L446"
+      "source_file": "pyphi/validate.py"
     },
     {
       "_origin": "ast",
@@ -5226,8 +5080,7 @@
       "id": "pyphi_validate_proper_state_in_image_of_conditioned_tpm",
       "label": "_proper_state_in_image_of_conditioned_tpm()",
       "norm_label": "_proper_state_in_image_of_conditioned_tpm()",
-      "source_file": "pyphi/validate.py",
-      "source_location": "L403"
+      "source_file": "pyphi/validate.py"
     },
     {
       "_origin": "ast",
@@ -5236,8 +5089,7 @@
       "id": "pyphi_validate_state_reachable",
       "label": "state_reachable()",
       "norm_label": "state_reachable()",
-      "source_file": "pyphi/validate.py",
-      "source_location": "L365"
+      "source_file": "pyphi/validate.py"
     },
     {
       "_origin": "ast",
@@ -5246,8 +5098,7 @@
       "id": "tpm_factored_factoredtpm",
       "label": "FactoredTPM",
       "norm_label": "factoredtpm",
-      "source_file": "pyphi/core/tpm/factored.py",
-      "source_location": "L386"
+      "source_file": "pyphi/core/tpm/factored.py"
     },
     {
       "_origin": "ast",
@@ -5257,7 +5108,7 @@
       "label": ".condition()",
       "norm_label": ".condition()",
       "source_file": "pyphi/core/tpm/factored.py",
-      "source_location": "L1140"
+      "symbol": "FactoredTPM.condition"
     },
     {
       "_origin": "ast",
@@ -5267,7 +5118,7 @@
       "label": ".from_joint()",
       "norm_label": ".from_joint()",
       "source_file": "pyphi/core/tpm/factored.py",
-      "source_location": "L1000"
+      "symbol": "FactoredTPM.from_joint"
     },
     {
       "_origin": "ast",
@@ -5277,7 +5128,7 @@
       "label": ".to_joint()",
       "norm_label": ".to_joint()",
       "source_file": "pyphi/core/tpm/factored.py",
-      "source_location": "L1267"
+      "symbol": "FactoredTPM.to_joint"
     },
     {
       "_origin": "ast",
@@ -5287,7 +5138,7 @@
       "label": ".condition()",
       "norm_label": ".condition()",
       "source_file": "pyphi/core/tpm/joint.py",
-      "source_location": "L107"
+      "symbol": "JointTPM.condition"
     },
     {
       "_origin": "ast",
@@ -5296,8 +5147,7 @@
       "id": "tpm_marginalization_cause_marginal_compact",
       "label": "cause_marginal_compact()",
       "norm_label": "cause_marginal_compact()",
-      "source_file": "pyphi/core/tpm/marginalization.py",
-      "source_location": "L743"
+      "source_file": "pyphi/core/tpm/marginalization.py"
     }
   ]
 }

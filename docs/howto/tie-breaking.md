@@ -327,7 +327,10 @@ certified the selected reading but did not establish uniqueness.
 The system-state rule in Albantakis et al. (2023), S1 Text, pp. 2–3,
 addresses intrinsically different structures specified by tied **system
 states**. For a **mechanism** the text specifies the appeal to Φ and leaves
-the consequence of a further tie open. PyPhi retains the computed maximum
+the consequence of a further tie open. The question for the IIT authors
+is whether intrinsically different maximizing readings should exclude
+the affected mechanism, invalidate the structure or leave the maximum
+and alternatives available. PyPhi retains the computed maximum
 and evidence. It applies no additional exclusion rule to these mechanisms.
 Report the ambiguity when interpreting the faces or purviews of such a
 structure.
@@ -466,6 +469,15 @@ binary connections. Its normalized loss is $7.5\times10^{-14}$. A cut
 losing zero always wins against it. If every other cut has a larger
 normalized loss, the two-link cut wins and its positive raw loss counts.
 
+For signed loss $L$ and capacity $K > 0$, the score is $\max(0,L)/K$.
+A negative signed loss therefore rules out irreducibility for that
+specified state too. The same argument applies to a mechanism in a
+fixed direction over a given purview. Evaluate other states separately.
+The preference for larger raw loss applies only after a true normalized
+tie. Systems also compare signed normalized losses among tied cuts
+([Albantakis et al. 2023, Eqs. 19–23 and 41–44](https://doi.org/10.1371/journal.pcbi.1011465)).
+The 2026 preset can further limit the system value by intrinsic information.
+
 Try this three-unit substrate. The rows give ON probabilities in little-endian order.
 
 ```{code-cell} python
@@ -504,6 +516,18 @@ the signed value of the full-search winner or a margin matters. Pass
 the preset to `config.override` as above. Passing `formalism=` directly
 to `analyze` reapplies its preset, including the early-stop setting.
 
+The [partition score tests](https://github.com/wmayner/pyphi/blob/main/test/formalism/test_partition_scores.py)
+and [lazy tie tests](https://github.com/wmayner/pyphi/blob/main/test/formalism/test_lazy_ties.py)
+cover the following boundaries.
+
+| Example | Result |
+| --- | --- |
+| Zero versus a positive two-link cut | The two-unit system has zero loss. Only B qualifies as a complex. |
+| Three-unit example above | Only A qualifies in all six orders at precision 13. |
+| Two small positive losses | Both label orders select φₛ ≈ 9.22587 × 10⁻¹⁴. |
+| 16 sources and four targets | One zero witness suffices at precision 6. The full search represents 348,524,008 zero partitions lazily. |
+| Weak three-unit cycle | All 22 cuts have positive loss. ABC qualifies with φₛ ≈ 8.68317 × 10⁻¹⁴. |
+
 ## Interaction with precision and presets
 
 For IIT 4.0, `precision` affects the selection of states, purviews and
@@ -518,7 +542,11 @@ candidates. Near a decision boundary it recomputes uniform averages and
 products from the stored probability cells as rational numbers. It
 compares likelihood ratios directly or bounds their logarithms at
 increasing precision. The input probabilities and reported results
-are still floating-point values. IIT 3.0 retains its tolerance for
+are still floating-point values. For a large background contraction, the
+stored conditioned factors define the inputs. PyPhi raises an arithmetic
+error if it cannot resolve the ordering or if a refined nonzero loss or
+gap would round to zero on output. The optional `UPPER_BOUND` search
+remains a heuristic. IIT 3.0 retains its tolerance for
 partition comparisons, including when computing EMD.
 
 The presets for earlier versions of IIT (see {doc}`earlier-versions`) set
