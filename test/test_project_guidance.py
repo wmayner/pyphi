@@ -6,6 +6,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+import yaml
 
 from pyphi.mcp import install
 from scripts import graphify_bridge as bridge
@@ -102,3 +103,21 @@ def test_bridge_detects_ambiguous_or_missing_names(tmp_path):
         source.write_text(text)
         with pytest.raises(ValueError, match="Missing or ambiguous"):
             bridge.resolve(data, tmp_path)
+
+
+def test_development_hooks_match_locked_versions():
+    """The editor and CI must agree on formatting and notebook metadata."""
+    hooks = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_bytes())["repos"]
+    lock = tomllib.loads((ROOT / "uv.lock").read_text(encoding="utf-8"))
+    versions = {
+        pkg["name"]: pkg["version"] for pkg in lock["package"] if "version" in pkg
+    }
+    tools = {
+        "jupytext": "jupytext",
+        "ruff-pre-commit": "ruff",
+        "pyright-python": "pyright",
+        "towncrier": "towncrier",
+    }
+    revisions = {item["repo"].split("/")[-1]: item["rev"] for item in hooks}
+    for repo, package in tools.items():
+        assert revisions[repo].removeprefix("v") == versions[package], package

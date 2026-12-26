@@ -25,7 +25,7 @@ from scripts import mutation_history
 OUTPUT = Path("mutants/survey")
 FIRST_PASS = 8
 ADDITIONAL_TESTS = 96
-PYTEST = [sys.executable, "-B", "-m", "pytest", "--hypothesis-seed=175", "--tb=short"]
+PYTEST = [sys.executable, "-B", "-m", "pytest", "--hypothesis-profile=ci", "--tb=short"]
 HUNK = re.compile(r"^@@ -[0-9,]+ \+(\d+)(?:,(\d+))? @@")
 
 

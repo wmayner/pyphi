@@ -296,7 +296,7 @@ only_mutate = [
     "pyphi/resolve_ties.py",
 ]
 also_copy = [".gitignore", "conftest.py", "pyphi_config.yml"]
-pytest_add_cli_args = ["-o", "addopts=", "--hypothesis-seed=175"]
+pytest_add_cli_args = ["-o", "addopts=", "--hypothesis-profile=ci"]
 pytest_add_cli_args_test_selection = [
     "test/test_numerics.py",
     "test/test_resolve_ties_precision.py::TestMixedIntegerAndFloatKeys",

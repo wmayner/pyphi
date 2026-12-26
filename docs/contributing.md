@@ -121,6 +121,12 @@ Code is formatted and linted with ruff and type-checked with pyright
 through the pre-commit hooks (`uv run --no-sync pre-commit run --all-files`). Docstrings
 follow the NumPy style. New code carries type hints.
 
+Update the Jupytext, Pyright, Ruff and Towncrier hook revisions in
+`.pre-commit-config.yaml` together with the corresponding `uv.lock`
+versions. Dependabot groups these tools separately. Run all hooks twice
+when changing them. Check the first diff, including paired notebook
+metadata, and verify that the second run leaves the files unchanged.
+
 Describe what the code does and why the constraints matter. Ask what fact
 a reader needs if they have never seen the pull request. Keep design
 history in Git. Preserve citations, reproducible counterexamples,

@@ -48,7 +48,11 @@ jobs:
           uv pip list
 
       - name: Show what moved relative to the committed lock file
-        run: git diff --stat -- uv.lock
+        run: |
+          git diff --stat -- uv.lock
+          # Repository checks read the committed lock. The upgraded environment
+          # stays installed because the test step below skips synchronization.
+          git show HEAD:uv.lock > uv.lock
 
       - name: Run tests
         run: uv run --no-sync pytest --tb=short -v

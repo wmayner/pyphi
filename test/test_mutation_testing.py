@@ -323,3 +323,13 @@ def test_survey_tracks_regressions_without_promoting_an_incomplete_run(
     expected = history.productivity(history.seed())
     expected["Add"] += 1
     assert history.productivity(history.read(path)) == expected
+
+
+def test_mutation_runs_use_deterministic_hypothesis_inputs():
+    from hypothesis import settings
+
+    config = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+    assert settings.get_profile("ci").derandomize
+    for args in (config["tool"]["mutmut"]["pytest_add_cli_args"], survey.PYTEST):
+        assert "--hypothesis-profile=ci" in args
+        assert not any(arg.startswith("--hypothesis-seed") for arg in args)
