@@ -1,0 +1,431 @@
+
+
+
+
+<!DOCTYPE html>
+<!--[if IE 8]><html class="no-js lt-ie9" lang="en" > <![endif]-->
+<!--[if gt IE 8]><!--> <html class="no-js" lang="en" > <!--<![endif]-->
+<head>
+  <meta charset="utf-8">
+  
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  
+  <title>network &mdash; v0.8.1 documentation</title>
+  
+
+  
+  
+
+  
+
+  
+  
+    
+
+  
+
+  
+  
+    <link rel="stylesheet" href="../_static/css/theme.css" type="text/css" />
+  
+
+  
+    <link rel="stylesheet" href="../_static/custom.css" type="text/css" />
+  
+
+  
+    <link rel="top" title="v0.8.1 documentation" href="../index.html"/>
+        <link rel="up" title="API Reference" href="index.html"/>
+        <link rel="next" title="node" href="node.html"/>
+        <link rel="prev" title="models.cuts" href="models.cuts.html"/> 
+
+  
+  <script src="../_static/js/modernizr.min.js"></script>
+
+</head>
+
+<body class="wy-body-for-nav" role="document">
+
+  <div class="wy-grid-for-nav">
+
+    
+    <nav data-toggle="wy-nav-shift" class="wy-nav-side">
+      <div class="wy-side-scroll">
+        <div class="wy-side-nav-search">
+          
+
+          
+            <a href="../index.html" class="icon icon-home"> PyPhi
+          
+
+          
+            
+            <img src="../_static/phi.png" class="logo" />
+          
+          </a>
+
+          
+            
+            
+              <div class="version">
+                v0.8.1
+              </div>
+            
+          
+
+          
+<div role="search">
+  <form id="rtd-search-form" class="wy-form" action="../search.html" method="get">
+    <input type="text" name="q" placeholder="Search docs" />
+    <input type="hidden" name="check_keywords" value="yes" />
+    <input type="hidden" name="area" value="default" />
+  </form>
+</div>
+
+          
+        </div>
+
+        <div class="wy-menu wy-menu-vertical" data-spy="affix" role="navigation" aria-label="main navigation">
+          
+            
+            
+                <ul>
+<li class="toctree-l1"><a class="reference internal" href="../examples/index.html">Usage and Examples</a></li>
+</ul>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../configuration.html">Configuration</a></li>
+</ul>
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="../conventions.html">Conventions</a></li>
+</ul>
+<ul class="current">
+<li class="toctree-l1 current"><a class="reference internal" href="index.html">API Reference</a><ul class="current">
+<li class="toctree-l2"><a class="reference internal" href="compute.html"><code class="docutils literal"><span class="pre">compute</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="compute.big_phi.html"><code class="docutils literal"><span class="pre">compute.big_phi</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="compute.concept.html"><code class="docutils literal"><span class="pre">compute.concept</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="compute.distance.html"><code class="docutils literal"><span class="pre">compute.distance</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="concept_caching.html"><code class="docutils literal"><span class="pre">concept_caching</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="config.html"><code class="docutils literal"><span class="pre">config</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="convert.html"><code class="docutils literal"><span class="pre">convert</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="db.html"><code class="docutils literal"><span class="pre">db</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="examples.html"><code class="docutils literal"><span class="pre">examples</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="macro.html"><code class="docutils literal"><span class="pre">macro</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="models.html"><code class="docutils literal"><span class="pre">models</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="models.big_phi.html"><code class="docutils literal"><span class="pre">models.big_phi</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="models.concept.html"><code class="docutils literal"><span class="pre">models.concept</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="models.cuts.html"><code class="docutils literal"><span class="pre">models.cuts</span></code></a></li>
+<li class="toctree-l2 current"><a class="current reference internal" href=""><code class="docutils literal"><span class="pre">network</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="node.html"><code class="docutils literal"><span class="pre">node</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="subsystem.html"><code class="docutils literal"><span class="pre">subsystem</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="utils.html"><code class="docutils literal"><span class="pre">utils</span></code></a></li>
+<li class="toctree-l2"><a class="reference internal" href="validate.html"><code class="docutils literal"><span class="pre">validate</span></code></a></li>
+</ul>
+</li>
+</ul>
+
+            
+          
+        </div>
+      </div>
+    </nav>
+
+    <section data-toggle="wy-nav-shift" class="wy-nav-content-wrap">
+
+      
+      <nav class="wy-nav-top" role="navigation" aria-label="top navigation">
+        <i data-toggle="wy-nav-top" class="fa fa-bars"></i>
+        <a href="../index.html">PyPhi</a>
+      </nav>
+
+
+      
+      <div class="wy-nav-content">
+        <div class="rst-content">
+          
+
+
+
+
+
+<div role="navigation" aria-label="breadcrumbs navigation">
+  <ul class="wy-breadcrumbs">
+    <li><a href="../index.html">Docs</a> &raquo;</li>
+      
+          <li><a href="index.html">API Reference</a> &raquo;</li>
+      
+    <li><code class="docutils literal"><span class="pre">network</span></code></li>
+      <li class="wy-breadcrumbs-aside">
+        
+          
+            <a href="../_sources/api/network.txt" rel="nofollow"> View page source</a>
+          
+        
+      </li>
+  </ul>
+  <hr/>
+</div>
+          <div role="main" class="document" itemscope="itemscope" itemtype="http://schema.org/Article">
+           <div itemprop="articleBody">
+            
+  <div class="section" id="module-pyphi.network">
+<span id="network"></span><span id="pyphi-network"></span><h1><code class="xref py py-mod docutils literal"><span class="pre">network</span></code><a class="headerlink" href="#module-pyphi.network" title="Permalink to this headline">¶</a></h1>
+<p>Represents the network of interest. This is the primary object of PyPhi and the
+context of all <span class="math">\(\varphi\)</span> and <span class="math">\(\Phi\)</span> computation.</p>
+<dl class="class">
+<dt id="pyphi.network.Network">
+<em class="property">class </em><code class="descclassname">pyphi.network.</code><code class="descname">Network</code><span class="sig-paren">(</span><em>tpm</em>, <em>connectivity_matrix=None</em>, <em>node_labels=None</em>, <em>perturb_vector=None</em>, <em>purview_cache=None</em><span class="sig-paren">)</span><a class="headerlink" href="#pyphi.network.Network" title="Permalink to this definition">¶</a></dt>
+<dd><p>A network of nodes.</p>
+<p>Represents the network we&#8217;re analyzing and holds auxilary data about it.</p>
+<p class="rubric">Example</p>
+<p>In a 3-node network, <code class="docutils literal"><span class="pre">a_network.tpm[(0,</span> <span class="pre">0,</span> <span class="pre">1)]</span></code> gives the transition
+probabilities for each node at <span class="math">\(t_0\)</span> given that state at <span class="math">\(t_{-1}\)</span> was
+<span class="math">\(\{N_0 = 0, N_1 = 0, N_2 = 1\}\)</span>.</p>
+<table class="docutils field-list" frame="void" rules="none">
+<col class="field-name" />
+<col class="field-body" />
+<tbody valign="top">
+<tr class="field-odd field"><th class="field-name">Parameters:</th><td class="field-body"><p class="first"><strong>tpm</strong> (<em>np.ndarray</em>) &#8211; See the corresponding attribute.</p>
+</td>
+</tr>
+<tr class="field-even field"><th class="field-name" colspan="2">Keyword Arguments:</th></tr>
+<tr class="field-even field"><td>&nbsp;</td><td class="field-body"><ul class="first last simple">
+<li><strong>connectivity_matrix</strong> (<em>array or sequence</em>) &#8211; A square binary adjacency
+matrix indicating the connections between nodes in the network.
+<code class="docutils literal"><span class="pre">connectivity_matrix[i][j]</span> <span class="pre">==</span> <span class="pre">1</span></code> means that node <span class="math">\(i\)</span> is connected
+to node <span class="math">\(j\)</span>. If no connectivity matrix is given, every node is
+connected to every node <strong>(including itself)</strong>.</li>
+<li><strong>node_labels</strong> (<em>tuple(str</em>) &#8211; Human readable labels for each node in the
+network.</li>
+</ul>
+</td>
+</tr>
+</tbody>
+</table>
+<dl class="attribute">
+<dt id="pyphi.network.Network.tpm">
+<code class="descname">tpm</code><a class="headerlink" href="#pyphi.network.Network.tpm" title="Permalink to this definition">¶</a></dt>
+<dd><p><em>np.ndarray</em> &#8211; The network&#8217;s transition probability matrix. It can be provided in
+either state-by-node (either 2-D or N-D) or state-by-state form. In
+either form, row indices must follow the <strong>LOLI</strong> convention (see
+discussion in the <a class="reference internal" href="examples.html#module-pyphi.examples" title="pyphi.examples"><code class="xref py py-mod docutils literal"><span class="pre">examples</span></code></a> module), and in state-by-state form,
+so must column indices. If given in state-by-node form, it can be
+either 2-dimensional, so that <code class="docutils literal"><span class="pre">tpm[i]</span></code> gives the probabilities of
+each node being on if the past state is encoded by <span class="math">\(i\)</span> according to
+<strong>LOLI</strong>, or in N-D form, so that <code class="docutils literal"><span class="pre">tpm[(0,</span> <span class="pre">0,</span> <span class="pre">1)]</span></code> gives the
+probabilities of each node being on if the past state is <span class="math">\(\{N_0 = 0, N_1 = 0, N_2 = 1\}\)</span>. The shape of the 2-dimensional form of a
+state-by-node TPM must be <code class="docutils literal"><span class="pre">(S,</span> <span class="pre">N)</span></code>, and the shape of the N-D form
+of the TPM must be <code class="docutils literal"><span class="pre">[2]</span> <span class="pre">*</span> <span class="pre">N</span> <span class="pre">+</span> <span class="pre">[N]</span></code>, where <code class="docutils literal"><span class="pre">S</span></code> is the number of
+states and <code class="docutils literal"><span class="pre">N</span></code> is the number of nodes in the network.</p>
+</dd></dl>
+
+<dl class="attribute">
+<dt id="pyphi.network.Network.connectivity_matrix">
+<code class="descname">connectivity_matrix</code><a class="headerlink" href="#pyphi.network.Network.connectivity_matrix" title="Permalink to this definition">¶</a></dt>
+<dd><p><em>np.ndarray</em> &#8211; A square binary adjacency matrix indicating the connections between
+nodes in the network.</p>
+</dd></dl>
+
+<dl class="attribute">
+<dt id="pyphi.network.Network.size">
+<code class="descname">size</code><a class="headerlink" href="#pyphi.network.Network.size" title="Permalink to this definition">¶</a></dt>
+<dd><p><em>int</em> &#8211; The number of nodes in the network.</p>
+</dd></dl>
+
+<dl class="attribute">
+<dt id="pyphi.network.Network.num_states">
+<code class="descname">num_states</code><a class="headerlink" href="#pyphi.network.Network.num_states" title="Permalink to this definition">¶</a></dt>
+<dd><p><em>int</em> &#8211; The number of possible states of the network.</p>
+</dd></dl>
+
+<dl class="attribute">
+<dt>
+<code class="descname">size</code></dt>
+<dd></dd></dl>
+
+<dl class="attribute">
+<dt>
+<code class="descname">num_states</code></dt>
+<dd></dd></dl>
+
+<dl class="attribute">
+<dt id="pyphi.network.Network.node_indices">
+<code class="descname">node_indices</code><a class="headerlink" href="#pyphi.network.Network.node_indices" title="Permalink to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="attribute">
+<dt id="pyphi.network.Network.node_labels">
+<code class="descname">node_labels</code><a class="headerlink" href="#pyphi.network.Network.node_labels" title="Permalink to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="attribute">
+<dt>
+<code class="descname">tpm</code></dt>
+<dd></dd></dl>
+
+<dl class="attribute">
+<dt>
+<code class="descname">connectivity_matrix</code></dt>
+<dd></dd></dl>
+
+<dl class="attribute">
+<dt id="pyphi.network.Network.perturb_vector">
+<code class="descname">perturb_vector</code><a class="headerlink" href="#pyphi.network.Network.perturb_vector" title="Permalink to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="method">
+<dt id="pyphi.network.Network.labels2indices">
+<code class="descname">labels2indices</code><span class="sig-paren">(</span><em>labels</em><span class="sig-paren">)</span><a class="headerlink" href="#pyphi.network.Network.labels2indices" title="Permalink to this definition">¶</a></dt>
+<dd><p>Convert a tuple of node labels to node indices.</p>
+</dd></dl>
+
+<dl class="method">
+<dt id="pyphi.network.Network.indices2labels">
+<code class="descname">indices2labels</code><span class="sig-paren">(</span><em>indices</em><span class="sig-paren">)</span><a class="headerlink" href="#pyphi.network.Network.indices2labels" title="Permalink to this definition">¶</a></dt>
+<dd><p>Convert a tuple of node indices to node labels.</p>
+</dd></dl>
+
+<dl class="method">
+<dt id="pyphi.network.Network.parse_node_indices">
+<code class="descname">parse_node_indices</code><span class="sig-paren">(</span><em>nodes</em><span class="sig-paren">)</span><a class="headerlink" href="#pyphi.network.Network.parse_node_indices" title="Permalink to this definition">¶</a></dt>
+<dd><p>Returns the nodes indices for nodes, where <code class="docutils literal"><span class="pre">nodes</span></code> is either
+already integer indices or node labels.</p>
+</dd></dl>
+
+<dl class="method">
+<dt id="pyphi.network.Network.__eq__">
+<code class="descname">__eq__</code><span class="sig-paren">(</span><em>other</em><span class="sig-paren">)</span><a class="headerlink" href="#pyphi.network.Network.__eq__" title="Permalink to this definition">¶</a></dt>
+<dd><p>Return whether this network equals the other object.</p>
+<p>Two networks are equal if they have the same TPM, connectivity matrix,
+and perturbation vector.</p>
+</dd></dl>
+
+<dl class="method">
+<dt id="pyphi.network.Network.to_json">
+<code class="descname">to_json</code><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#pyphi.network.Network.to_json" title="Permalink to this definition">¶</a></dt>
+<dd></dd></dl>
+
+</dd></dl>
+
+<dl class="function">
+<dt id="pyphi.network.irreducible_purviews">
+<code class="descclassname">pyphi.network.</code><code class="descname">irreducible_purviews</code><span class="sig-paren">(</span><em>cm</em>, <em>direction</em>, <em>mechanism</em>, <em>purviews</em><span class="sig-paren">)</span><a class="headerlink" href="#pyphi.network.irreducible_purviews" title="Permalink to this definition">¶</a></dt>
+<dd><p>Returns all purview which are irreducible for the mechanism.</p>
+<table class="docutils field-list" frame="void" rules="none">
+<col class="field-name" />
+<col class="field-body" />
+<tbody valign="top">
+<tr class="field-odd field"><th class="field-name">Parameters:</th><td class="field-body"><ul class="first simple">
+<li><strong>cm</strong> (<em>np.ndarray</em>) &#8211; A <span class="math">\(N \times N\)</span> connectivity matrix.</li>
+<li><strong>direction</strong> (<em>str</em>) &#8211; <code class="xref py py-const docutils literal"><span class="pre">DIRECTIONS[PAST]</span></code> or <code class="xref py py-const docutils literal"><span class="pre">DIRECTIONS[FUTURE]</span></code>.</li>
+<li><strong>purviews</strong> (<em>list(tuple(int</em>) &#8211; The purviews to check.</li>
+<li><strong>mechanism</strong> (<em>tuple(int</em>) &#8211; The mechanism in question.</li>
+</ul>
+</td>
+</tr>
+<tr class="field-even field"><th class="field-name">Returns:</th><td class="field-body"><p class="first"><p><strong>list</strong> &#8211;</p>
+<dl class="docutils">
+<dt>All purviews in <code class="docutils literal"><span class="pre">purviews</span></code> which are not reducible</dt>
+<dd><p class="first last">over <code class="docutils literal"><span class="pre">mechanism</span></code>.</p>
+</dd>
+</dl>
+</p>
+</td>
+</tr>
+<tr class="field-odd field"><th class="field-name">Return type:</th><td class="field-body"><p class="first last">tuple(int</p>
+</td>
+</tr>
+</tbody>
+</table>
+</dd></dl>
+
+<dl class="function">
+<dt id="pyphi.network.from_json">
+<code class="descclassname">pyphi.network.</code><code class="descname">from_json</code><span class="sig-paren">(</span><em>filename</em><span class="sig-paren">)</span><a class="headerlink" href="#pyphi.network.from_json" title="Permalink to this definition">¶</a></dt>
+<dd><p>Convert a JSON representation of a network to a PyPhi network.</p>
+<table class="docutils field-list" frame="void" rules="none">
+<col class="field-name" />
+<col class="field-body" />
+<tbody valign="top">
+<tr class="field-odd field"><th class="field-name">Parameters:</th><td class="field-body"><strong>filename</strong> (<em>str</em>) &#8211; A path to a JSON file representing a network.</td>
+</tr>
+<tr class="field-even field"><th class="field-name">Returns:</th><td class="field-body"><strong>network</strong> &#8211; The corresponding PyPhi network object.</td>
+</tr>
+<tr class="field-odd field"><th class="field-name">Return type:</th><td class="field-body"><code class="docutils literal"><span class="pre">Network</span></code></td>
+</tr>
+</tbody>
+</table>
+</dd></dl>
+
+</div>
+
+
+           </div>
+          </div>
+          <footer>
+  
+    <div class="rst-footer-buttons" role="navigation" aria-label="footer navigation">
+      
+        <a href="node.html" class="btn btn-neutral float-right" title="node" accesskey="n">Next <span class="fa fa-arrow-circle-right"></span></a>
+      
+      
+        <a href="models.cuts.html" class="btn btn-neutral" title="models.cuts" accesskey="p"><span class="fa fa-arrow-circle-left"></span> Previous</a>
+      
+    </div>
+  
+
+  <hr/>
+
+  <div role="contentinfo">
+    <p>
+        &copy; Copyright 2014 Will Mayner.
+      Last updated on Apr 27, 2016.
+
+    </p>
+  </div>
+  Built with <a href="http://sphinx-doc.org/">Sphinx</a> using a <a href="https://github.com/snide/sphinx_rtd_theme">theme</a> provided by <a href="https://readthedocs.org">Read the Docs</a>. 
+
+</footer>
+
+        </div>
+      </div>
+
+    </section>
+
+  </div>
+  
+
+
+  
+
+    <script type="text/javascript">
+        var DOCUMENTATION_OPTIONS = {
+            URL_ROOT:'../',
+            VERSION:'v0.8.1',
+            COLLAPSE_INDEX:false,
+            FILE_SUFFIX:'.html',
+            HAS_SOURCE:  true
+        };
+    </script>
+      <script type="text/javascript" src="../_static/jquery.js"></script>
+      <script type="text/javascript" src="../_static/underscore.js"></script>
+      <script type="text/javascript" src="../_static/doctools.js"></script>
+      <script type="text/javascript" src="https://cdn.mathjax.org/mathjax/latest/MathJax.js?config=TeX-AMS-MML_HTMLorMML"></script>
+
+  
+
+  
+  
+    <script type="text/javascript" src="../_static/js/theme.js"></script>
+  
+
+  
+  
+  <script type="text/javascript">
+      jQuery(function () {
+          SphinxRtdTheme.StickyNav.enable();
+      });
+  </script>
+   
+
+</body>
+</html>
