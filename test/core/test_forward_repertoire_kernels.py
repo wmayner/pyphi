@@ -208,6 +208,18 @@ def test_dense_repertoire_limit_covers_broadcast_products(
     assert result.size == entries
 
 
+def test_effect_factor_reuses_only_the_same_retained_inputs():
+    system = examples.basic_system()
+    unit = system.unit_indices[0]
+    kept = frozenset(system._index2unit[unit].inputs)
+    assert kept
+    full = ra._marginalized_effect_factor(system, unit, kept)
+    averaged = ra._marginalized_effect_factor(system, unit, frozenset())
+    assert full[1] != averaged[1]
+    assert ra._marginalized_effect_factor(system, unit, kept) is full
+    assert not full[0].flags.writeable
+
+
 def test_unconstrained_forward_effect_repertoire_matches_the_average_over_states(system):
     """Summing the mechanism units out one at a time gives the average of the
     forward effect repertoire over the mechanism's states."""

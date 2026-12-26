@@ -89,6 +89,24 @@ _PAIR = np.array([[0.0, 1.0], [1.0, 0.0]])
 _MODULATION = {"modulator": (1,), "threshold": 0.0, "determinism": 0.0}
 _STABILIZING = {**_MODULATION, "selectivity": 2.0}
 
+
+def test_stabilized_sigmoid_midpoint_respects_floor_and_ceiling():
+    # At threshold the logistic is exactly 1/2, midway from 1/8 to 1/2.
+    probability = M.stabilized_sigmoid(
+        0,
+        _PAIR,
+        (1, 1),
+        input_weights=(1.0,),
+        modulation=_STABILIZING,
+        determinism=2.0,
+        threshold=1.0,
+        floor=0.25,
+        ceiling=0.5,
+        inputs=(0, 1),
+    )
+    assert probability == 5 / 16
+
+
 _SATURATING_CALLS = {
     "sigmoid": lambda d: M.sigmoid(0, _PAIR, (0, 0), determinism=d),
     "sigmoid, numpy slope": lambda d: M.sigmoid(

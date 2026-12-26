@@ -27,6 +27,17 @@ from test.conftest import IIT_4_CONFIG
 from test.formalism.test_exact_kernels_parity import mip_summary
 
 
+def test_mask_budget_includes_the_final_permitted_visit(monkeypatch):
+    # The first target has one affordable mask. Both masks of the second
+    # fit, for three total visits and two complete assignments.
+    costs = np.array([[0.0, 1.0], [0.0, 0.0]])
+    monkeypatch.setattr(masks, "_MAX_VISITS", 3)
+    assert list(masks._choices(costs, 0.0)) == [(0, 0), (0, 1)]
+    monkeypatch.setattr(masks, "_MAX_VISITS", 2)
+    with pytest.raises(_separable_mip.TooManyPartitions):
+        list(masks._choices(costs, 0.0))
+
+
 @pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
 @pytest.mark.parametrize(("m", "z"), [(2, 4), (3, 3), (4, 2), (4, 4)])
 def test_masks_and_prefix_match_every_partition(direction, m, z):

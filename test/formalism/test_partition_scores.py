@@ -24,6 +24,7 @@ from pyphi.campaign.runner import sia_stride_entries
 from pyphi.formalism.iit4 import _kernels
 from pyphi.formalism.iit4 import _partition_scores as scores
 from pyphi.formalism.iit4 import _system_mip
+from pyphi.formalism.iit4 import sia_stride_search
 from pyphi.formalism.iit4._partition_scores import Loss
 from pyphi.partition import mechanism_partitions
 from pyphi.partition import system_partitions
@@ -125,6 +126,11 @@ def test_cycle_minimum_agrees_across_searches_and_strides(monkeypatch, precision
         cuts = list(system_partitions(system.unit_indices, system.unit_labels))
         assert len(cuts) == 22
         table = system.sia()
+        # The full-candidate route reports a margin too. Subtracting the
+        # rounded scores here loses a bit relative to the replayed gap.
+        _, pairs = sia_stride_search(system, cuts, return_candidates=True)
+        # Coarser precision also admits other specified states.
+        raw = next(result for pair, result, _ in pairs if pair == (now, now))
         with _kernels.disabled():
             scalar = System(sub, now).sia()
         monkeypatch.setattr(_system_mip, "MAX_TABULATED_UNITS", 2)
@@ -140,7 +146,7 @@ def test_cycle_minimum_agrees_across_searches_and_strides(monkeypatch, precision
             )
             entries.extend((cell.result, cell.summary) for cell in cells)
         merged = merge_sia_strides(entries, system)
-        for result in (table, scalar, dp, merged):
+        for result in (table, raw, scalar, dp, merged):
             assert result.partition == cuts[2]
             # Posterior P(000 | 000) times log2 of the intact/noised ratio.
             posterior = Fraction(3710851743744, 18691697672171)

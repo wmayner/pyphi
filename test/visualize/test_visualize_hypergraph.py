@@ -911,6 +911,8 @@ def test_plot_ces_names_the_views():
 
 
 def test_plot_ces_accepts_an_analysis_and_explains_other_objects():
+    from types import SimpleNamespace
+
     import plotly.graph_objects as go
 
     import pyphi
@@ -921,6 +923,7 @@ def test_plot_ces_accepts_an_analysis_and_explains_other_objects():
     with pyphi.config.override(progress_bars=False):
         analysis = pyphi.analyze(examples.xor_substrate(), (0, 0, 0))
     assert isinstance(plot_ces(analysis), go.Figure)
+    assert isinstance(plot_ces(SimpleNamespace(ces=analysis.ces)), go.Figure)
     fold = analysis.ces.fold([analysis.ces.distinctions[0]])
     assert isinstance(highlight_phi_fold(analysis, fold), go.Figure)
     for wrong in (examples.xor_system(), examples.xor_substrate(), analysis.sia, 3):

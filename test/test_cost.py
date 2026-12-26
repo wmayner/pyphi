@@ -203,6 +203,7 @@ class TestConfigSensitivity:
             direct = sum(1 for _ in system_partitions((0, 1, 2)))
             assert est.system_partitions == direct
             assert est.mechanism_partition_sweeps is not None
+            assert est.mechanism_solver == "enumerated"
             assert est.relations_closed_form is None
             assert est.possible_distinctions is None
             assert est.possible_relations is None

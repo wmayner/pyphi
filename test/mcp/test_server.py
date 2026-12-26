@@ -1351,7 +1351,7 @@ def test_diff_results_tool_reuses_inspects_and_plots(basic_handle):
     delta = srv.diff_results(ref_a, ref_b)
     assert delta["reused"] is False
     assert delta["result_ref"].startswith("res")
-    assert delta["delta_phi_symbol"]
+    assert delta["delta_phi_symbol"] == "Δφ_s"
     assert isinstance(delta["mip_changed"], bool)
     assert isinstance(delta["changes"], list)
     assert delta["card"]

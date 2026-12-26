@@ -331,6 +331,14 @@ def test_purview_fold_out_of_order_matches_canonical_index() -> None:
         assert res.margin == 0.0
 
 
+def test_state_fold_prunes_dominated_states_before_final_selection() -> None:
+    with config.override(**presets.iit4_2026):
+        acc = state_selection_fold(strategy=("PHI",)).create()
+        for i, phi in enumerate((0.25, 0.5, 0.125, 0.5)):
+            acc.add(_FakeCand(phi, phi, None, _FakePartition(bytes([i]))), i)
+        assert [i for i, _ in acc.indexed_survivors()] == [1, 3]
+
+
 def test_state_fold_positive_beats_zero_within_tolerance() -> None:
     """Under IIT 4.0, tiny positive φ beats exact 0 even within ``numerics.eq``."""
     with config.override(**presets.iit4_2026):

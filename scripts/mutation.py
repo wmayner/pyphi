@@ -53,7 +53,31 @@ class Fault(NamedTuple):
 
 SCIENCE = "test/formalism/test_scientific_mutations.py::"
 KERNELS = "formalism/iit4/_kernels.py"
+UPPER_BOUND = "formalism/iit4/_upper_bound_mip.py"
+TERNARY = (
+    "test/formalism/test_upper_bound_mip.py::"
+    "test_two_ternary_units_find_the_exhaustive_cut_and_use_trits"
+)
 FAULTS = {
+    "normalize ternary cuts as bits": Fault(
+        UPPER_BOUND,
+        "None if all(s == 2 for s in tables.alphabet_sizes) else tables.alphabet_sizes",
+        "None if all(s != 2 for s in tables.alphabet_sizes) else tables.alphabet_sizes",
+        TERNARY,
+    ),
+    "multiply the precision exponent by ten": Fault(
+        UPPER_BOUND,
+        "tol = 10.0 ** -int(config.numerics.precision)",
+        "tol = 10.0 * -int(config.numerics.precision)",
+        TERNARY,
+    ),
+    "subtract rounded scores for a close margin": Fault(
+        "formalism/iit4/__init__.py",
+        "replay.margin(mip_sia, others) if replay else max(0.0, gap)",
+        "max(0.0, gap)",
+        "test/formalism/test_partition_scores.py::"
+        "test_cycle_minimum_agrees_across_searches_and_strides[13]",
+    ),
     "normalize by peak": Fault(
         "distribution.py",
         "sum_a = a.sum()",
