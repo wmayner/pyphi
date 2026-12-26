@@ -24,20 +24,8 @@ def test_possible_complexes(s):
     ]
 
 
-# IIT 3.0 Regression Tests
-# ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
-#
-# The tests below were originally written for IIT 3.0 and validate that
-# the library produces consistent results under that configuration.
-# The IIT_3_CONFIG is defined in conftest.py and shared across test files.
-
-
 class TestComplexesIIT30:
-    """Regression tests for substrate complexes with IIT 3.0 configuration.
-
-    These tests were originally written for IIT 3.0 and validate that
-    the library produces consistent results under that configuration.
-    """
+    """Substrate complexes under the full IIT 3.0 preset."""
 
     @pytest.fixture(autouse=True)
     def _apply_iit30_config(self):

@@ -1,16 +1,9 @@
-"""Cost-balanced chunking benchmark (wall-time).
+"""Wall time for cost-balanced chunking of heterogeneous relations.
 
-``RelationsParallel`` provides a heterogeneous parallel relations workload that
-exercises the size_func cost-balanced packing and the ``num_workers`` count
-floor through pyphi's own (importable) relation worker. The cost-balancing win
-is read by comparing this benchmark across the B18 commit boundary
-(``asv continuous BASE HEAD``), since the relations size_func is always on
-post-B18 rather than an in-process toggle.
-
-(The count-floor effect in isolation was validated separately by a one-off
-homogeneous-workload de-risk experiment; a synthetic asv benchmark for it is
-not viable because loky workers cannot import a function defined in the asv
-benchmark module.)
+``RelationsParallel`` exercises size-based packing and the ``num_workers``
+minimum chunk count. Compare revisions with ``asv continuous BASE HEAD``.
+The worker must be importable in loky processes, so this benchmark uses
+PyPhi's relation worker.
 """
 
 from __future__ import annotations
@@ -23,7 +16,7 @@ from ._fixtures import build_system
 
 
 class RelationsParallel:
-    """Heterogeneous parallel relations workload (compare across B18 boundary)."""
+    """Heterogeneous parallel relations workload."""
 
     timeout = 600.0
     number = 1

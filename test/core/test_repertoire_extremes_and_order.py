@@ -385,8 +385,8 @@ def test_partition_shares_unrounded_marginals_on_convention_switch():
 def test_compact_averaging_cannot_give_a_reducible_effect_positive_phi():
     # All 14 inputs affect the output. The only two perturbations cancel
     # when averaged over the first axis. The complete cut thus has φ = 0.
-    # Summing 16,384 rows together used to give a positive value at
-    # precision 13 only on the larger substrate.
+    # Summing all 16,384 rows together risks a spurious positive value
+    # at precision 13 on the larger substrate.
     n = 66
     inputs = (*range(13), n - 1)
     p = np.broadcast_to([0.1, 0.9], (2,) * 14 + (2,)).copy()

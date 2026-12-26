@@ -5,8 +5,6 @@ from pyphi.labels import UnitLabels
 from pyphi.substrate import Substrate
 from pyphi.system import System
 
-# TODO pass just the system (contains a reference to the substrate)
-
 standard = pyphi.examples.basic_substrate
 s = pyphi.examples.basic_system
 s_state = pyphi.examples.basic_state()

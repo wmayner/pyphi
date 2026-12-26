@@ -590,16 +590,7 @@ def test_mie_raises_wrong_direction():
         mie(direction=Direction.CAUSE, mechanism=(0,), purview=(1,))
 
 
-# NOTE: test_specified_states_and_indices was removed because it tested IIT 3.0
-# specified_state functionality that is not implemented for IIT 4.0.
-
-
 # Test Concept
-
-
-# NOTE: test_concept_ordering was removed because it relied on Concept comparison
-# that requires a system attribute, which was removed from Concept during the
-# IIT 3.0 -> 4.0 migration.
 
 
 def test_concept_equality(s):
@@ -641,17 +632,8 @@ def test_concept_equality_repertoires(s):
     assert concept != another
 
 
-# NOTE: test_concept_equality_substrate was removed because it relied on Concept
-# comparison that requires system/mechanism_state attributes, which are not
-# available on test concepts created with the helper function.
-
-
 def test_concept_equality_one_system_is_subset_of_another(s, subsys_n1n2):
     assert concept(system=s) == concept(system=subsys_n1n2)
-
-
-# NOTE: test_concept_repr_str was removed because it relied on Concept formatting
-# that requires mechanism_state, which is not available on test concepts.
 
 
 def test_concept_hashing(s):
@@ -676,8 +658,6 @@ def test_concept_emd_eq(s, subsys_n1n2):
     c3 = concept(phi=2.0, system=s)
     assert not c1.emd_eq(c3)
 
-    # TODO: test other expectations...
-
 
 # Test Distinctions
 
@@ -685,10 +665,6 @@ def test_concept_emd_eq(s, subsys_n1n2):
 def test_ces_is_still_a_tuple(s):
     c = models.UnresolvedDistinctions([concept(system=s)])
     assert len(c) == 1
-
-
-# NOTE: test_ces_repr_str was removed because it relied on Concept formatting
-# that requires mechanism_state, which is not available on test concepts.
 
 
 def test_ces_are_always_normalized(s):
@@ -704,10 +680,6 @@ def test_ces_labeled_mechanisms(s):
     assert c.labeled_mechanisms == (["A", "B"],)
 
 
-# NOTE: test_ces_ordering was removed because it relied on Distinctions
-# comparison that requires a system attribute, which was removed from CES.
-
-
 # Test SystemIrreducibilityAnalysis
 
 
@@ -719,20 +691,14 @@ def test_sia_ordering(s, s_noised, subsys_n0n2, subsys_n1n2):
     assert phi1 <= phi2
     assert phi2 >= phi1
 
-    # SIAs from different systems are now orderable by phi alone; substrate
-    # was removed from the SIA fields and the default Orderable behavior
-    # permits cross-instance ordering.
+    # Ordering by φ also applies across systems.
     different_system = sia(system=s_noised)
     _ = phi1 <= different_system
     _ = phi1 >= different_system
 
 
 def test_iit3_sia_orderable_across_substrates(s, micro_s):
-    """IIT 3.0 SIAs from different substrates are comparable by phi alone.
-
-    The IIT 3.0 SIA's substrate-keyed equality guard was removed when the
-    substrate field was dropped; comparisons now reduce to phi-ordering.
-    """
+    """IIT 3.0 SIAs from different substrates are comparable by phi alone."""
     from pyphi.conf import presets
     from pyphi.formalism import iit3
 

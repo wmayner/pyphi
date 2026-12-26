@@ -373,7 +373,7 @@ def test_margin_is_measured_to_the_nearest_partition_as_evaluated(
 def test_large_input_mean_preserves_the_selected_cause(preset, extra):
     # Each singleton has one cut. The two off-diagonal means are
     # 0.07 + 8e-14 and 0.07. A long sequential sum of the same numbers
-    # in opposite orders used to give the second singleton the lead.
+    # in opposite orders can give the second singleton the lead.
     n = 4096
     x = np.empty((2, 2, n))
     x[0, 0] = 0.9
