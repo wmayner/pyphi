@@ -134,6 +134,6 @@ state space of more than 4,096 states unless `max_states` says otherwise.
 This covers the cause-effect-structure plots. For the complete walkthrough of
 every helper on a worked example — connectivity, repertoires, trajectories, the
 Ising building blocks, and Φ-fold highlighting — see the "Visualize results"
-how-to at https://pyphi.readthedocs.io/en/stable/howto/visualize.html (markdown
+how-to at https://pyphi.readthedocs.io/en/latest/howto/visualize.html (markdown
 source: `_sources/howto/visualize.md.txt` under the site root), or read the
 docstrings directly (`help(pyphi.visualize.plot_ces)`).

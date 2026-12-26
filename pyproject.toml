@@ -89,31 +89,29 @@ pyphi-campaign = "pyphi.campaign.__main__:main"
 pyphi-mcp = "pyphi.mcp:main"
 
 [dependency-groups]
-dev = [
+test = [
     "asv",
-    "build",
-    "coverage>=7.18",
     "dask[distributed]>=2024.1.0",
-    # graphify: knowledge-graph CLI (command is `graphify`); used to query and
-    # refresh graphify-out/. Standalone tool, not a pyphi import dependency.
-    "graphifyy>=0.9.70",
     "hypothesis",
-    # The demo-notebook drift test (test/docs/test_demo_notebook.py) and the
-    # IPython pretty-printer test (test/display/test_display.py) skip
-    # themselves when these four are missing.
     "ipykernel",
     "ipython",
     "nbclient",
     "nbformat",
-    "pre-commit",
-    "pyright>=1.1.407",
     "pytest>=9.0.3",
     "pytest-cov",
     "pytest-timeout>=2.4",
     "pytest-xdist>=3.9.0",
+]
+graph = ["graphifyy>=0.9.70"]
+dev = [
+    { include-group = "test" },
+    { include-group = "release" },
+    "build",
+    "coverage>=7.18",
+    "pre-commit",
+    "pyright>=1.1.407",
     "ruff",
     "towncrier>=24.8.0",
-    { include-group = "release" },
     "watchdog",
 ]
 release = ["twine>=7", "packaging>=26"]
@@ -138,7 +136,7 @@ documentation = "https://pyphi.readthedocs.io"
 source = "https://github.com/wmayner/pyphi"
 changelog = "https://github.com/wmayner/pyphi/blob/main/CHANGELOG.md"
 bugs = "https://github.com/wmayner/pyphi/issues"
-homepage = "https://integratedinformationtheory.org/"
+homepage = "https://pyphi.readthedocs.io/"
 discussion = "https://github.com/wmayner/pyphi/discussions"
 
 [tool.hatch.version]

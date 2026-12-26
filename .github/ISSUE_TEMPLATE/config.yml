@@ -1,0 +1,14 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Ask about PyPhi
+    url: https://github.com/wmayner/pyphi/discussions/categories/q-a
+    about: Get help installing PyPhi, building a model or interpreting a result.
+  - name: Discuss IIT
+    url: https://github.com/wmayner/pyphi/discussions/categories/general
+    about: Discuss a theoretical interpretation or paper.
+  - name: Suggest a feature
+    url: https://github.com/wmayner/pyphi/discussions/categories/ideas
+    about: Describe what you would like to do.
+  - name: Report a security vulnerability privately
+    url: https://github.com/wmayner/pyphi/security/advisories/new
+    about: Send sensitive details directly to the maintainers.

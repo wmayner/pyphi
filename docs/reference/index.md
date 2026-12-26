@@ -9,5 +9,7 @@ examples
 api
 ../conventions
 ../citing
+../platforms
 ../contributing
+../mutation-testing
 ```

@@ -50,7 +50,7 @@ apptainer build pyphi.sif pyphi.def
 ```
 
 To install a published release instead of a local checkout, drop the
-`%files` section and use `pip install pyphi` in `%post`.
+`%files` section and install the same pinned PyPhi wheel in `%post`.
 
 ## Pattern A — many independent runs (fully supported)
 

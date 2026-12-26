@@ -99,7 +99,7 @@ queries, saving and loading results — read `get_iit_reference("workflows")` an
 drive PyPhi through its Python API. Consult the documentation
 (`get_iit_reference("documentation")` lists its machine-readable entry points:
 `llms.txt`, per-page markdown sources, and the API inventory at
-https://pyphi.readthedocs.io/en/stable/), or the installed package's own
+https://pyphi.readthedocs.io/en/latest/), or the installed package's own
 docstrings (`help(pyphi.analyze)`, `dir(pyphi)`), rather than guessing method
 names.
 

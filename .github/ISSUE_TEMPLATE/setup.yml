@@ -1,0 +1,14 @@
+name: Installation or documentation problem
+description: Report a failing command, broken link or unclear example.
+body:
+  - type: textarea
+    id: details
+    attributes:
+      label: Which command or page caused trouble?
+      description: Include the command or URL, what happened and what you expected. Remove any personal information or secrets from logs.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: PyPhi or documentation version, Python version and platform

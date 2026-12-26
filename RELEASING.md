@@ -1,74 +1,92 @@
 # Releasing PyPhi
 
-The checklist for cutting a release. Every gate below has caught a real
-defect at least once; skipping one is how regressions ship.
+A push of an authorized version tag starts [Build](.github/workflows/build.yml).
+Only its final job can request a PyPI identity. The `pypi` environment
+requires a manual review. `just dist` and manual Build runs only build and test.
 
-## Verification gates
+## Prepare the release
 
-1. **Full fast suite, no path argument**: `uv run pytest -q > log 2>&1`,
-   then read the summary line in the log. The bare invocation uses
-   `testpaths` and includes the doctest sweep over `pyphi/`; a
-   path-scoped run silently skips it. Never take a piped exit code as the
-   verdict.
-2. **Slow lane**: `uv run pytest -m slow --slow -q > log 2>&1`, read the
-   summary. This runs the remaining opt-in tests (large Hypothesis sweeps,
-   the wheel-packaging skill check, and high-order partition-enumeration
-   checks) not included in the default suite.
-3. **Executed docs build**: `just docs` (sphinx with `-W`; every code cell
-   executes at build). CI also runs this build on every push, but run it
-   locally at the cut so a failure is diagnosed before tagging rather than
-   after.
-4. **Demo notebook**: `docs/examples/IIT_4.0_demo.ipynb` renders from its
-   stored outputs, guarded by `test/docs/test_demo_notebook.py` (both the
-   code-hash check and full re-execution diff run in the default suite). To
-   refresh the outputs after a change, run `just notebook-outputs` and commit
-   the notebook.
-5. **Packaging**: `uv build` (both sdist and wheel — the sdist→wheel path
-   has failed while `uv build --wheel` passed), then install the wheel into
-   a fresh venv and `python -c "import pyphi"` with a clean `PATH`.
-
-## Prepare a release branch
-
-6. **Changelog**. Preview the notes with
-   `uv run towncrier build --version <X.Y.Z> --draft`. For a new section,
-   drop `--draft` to write the section and consume the fragments. If the
-   section already exists, as it did for 2.0.0, integrate the draft into
-   that section by hand. Check each entry against the final API, update
-   the date and remove the incorporated fragments. Only
-   `changelog.d/README.md` should remain at the cut.
-7. **Citation**. Match `version` and `date-released` in `CITATION.cff` to
-   the changelog. Run
+1. Review open [milestone issues](https://github.com/wmayner/pyphi/milestones)
+   and known scientific limitations. Check the migration guide against the
+   final API and note which earlier results require recomputation.
+2. Run `uv run towncrier build --version X.Y.Z --draft`. Consolidate the
+   fragments under one `X.Y.Z (YYYY-MM-DD)` heading in `CHANGELOG.md`.
+   Consume only the included fragments. Match the top-level `version` and
+   `date-released` in `CITATION.cff` to that heading. Run
    `uv run --isolated --no-project --with cffconvert cffconvert --validate -i CITATION.cff`.
-   Update both dates if publication moves.
-8. **Installation and migration**. Check the README, its badges and logo
-   URLs, documentation landing page and announcement, migration guide
-   and MCP content. Use the stable documentation for release links.
-   Sync the paired getting-started page and tutorials with Jupytext.
-   If the demo pins the package version, update the pin and re-execute it.
-9. **Rehearse the tag**. PyPhi derives its version from Git. To test the
-   exact release without tagging the shared repository, clone the release
-   branch to a temporary directory with `git clone --no-tags`, create
-   `v<X.Y.Z>` only in that clone and run the gates above. Use `uv build`
-   and `uv run --locked --only-group release --isolated twine check --strict dist/*`.
-   In a clean environment outside the checkout, verify that
-   `importlib.metadata.version("pyphi")` agrees with the tag and execute
-   the README example. Keep the release branch at the tested commit.
+3. Replace preview instructions with `pyphi==X.Y.Z` in the README,
+   docs landing page, getting started, all paired notebooks, the demo
+   and assistant instructions, preserving extras. Update the status,
+   migration links and version guard. Use versioned documentation URLs
+   where possible. Keep a working 1.x link. Run `uv run --group docs jupytext --sync`
+   with the edited Markdown paths and `just notebook-outputs`.
+4. Use a full clone with tags. Run the commands below. Inspect each summary
+   and resolve unexpected skips. Check the demo output and verify the
+   rendered documentation, including the support matrix.
+
+```bash
+uv sync --locked --all-extras --group docs
+uv run --no-sync pytest -q
+uv run --no-sync pytest -m slow --slow -q
+uv run --no-sync sphinx-build -W --keep-going -b html docs docs/_build/html
+just dist
+```
+
+## Rehearse on main
+
+Merge the reviewed release changes through a pull request. Wait for **Tests**,
+**Build**, **Lint** and **Docs** push runs on that exact commit. Run
+
+```bash
+gh workflow run build.yml --ref main -f rehearsal_tag=vX.Y.Z
+```
+
+This creates a tag only in the disposable runner, checks both archive
+versions, runs focused mutations, installs the wheel on all supported
+platforms and the sdist on Linux, and executes the demo installer against
+the wheel. It skips the production metadata gate so a preview can also
+be rehearsed. Before tagging, verify the release metadata separately.
+
+```bash
+uv run --locked python scripts/check_release.py vX.Y.Z --publication
+```
 
 ## Publish and verify
 
-10. When publication is authorized, integrate the tested changes on
-    `main` and check the branch CI results. If integration changed the
-    release tree, repeat verification. Confirm the date and version before
-    creating and pushing the release tag.
-11. **Pushing a `v*` tag triggers publication.** The `publish` job in
-    `.github/workflows/build.yml` uploads the distributions to PyPI after
-    the fresh-install checks pass on Linux, macOS and Windows for each
-    supported Python version. The workflow uses trusted publishing in the
-    `pypi` environment. Check the tag workflow and package files on PyPI.
-12. Verify the tag build on Read the Docs. For the first stable 2.x
-    release, switch the default from `latest` to `stable` once the 2.x
-    pages are available. Check the README links and
-    <https://pyphi.readthedocs.io/en/stable/whats-new-in-2.0.html>.
-13. Install from the public index in a fresh environment with
-    `uv pip install pyphi`, verify the installed version and run the
-    README example. A pre-release needs an explicit version or `--pre`.
+1. Confirm authorization, the unchanged main SHA, date and rehearsal.
+   Create a signed tag `vX.Y.Z` or `vX.Y.ZrcN` on that SHA and push
+   only that tag. Check the workflow's revision, tag, checksums and tests
+   before approving the deployment. No API token is needed.
+2. Compare PyPI hashes with the build summary. In a clean environment,
+   check the public index. For a candidate, replace the first `pyphi`
+   requirement with `pyphi==X.Y.ZrcN`. Run the demo in a fresh kernel.
+
+   ```bash
+   uv run --no-project --isolated --refresh --with pyphi python -I scripts/check_install.py X.Y.Z
+   uv run --no-project --isolated --refresh --with "pyphi[mcp]==X.Y.Z" python -I scripts/check_install.py X.Y.Z
+   uv run --no-project --isolated --with pip --with ipython python -I scripts/check_notebook_install.py
+   ```
+
+3. Activate the tag on Read the Docs. Check the rendered example,
+   migration guide, API and citation page before switching the default
+   to `stable` for the first stable 2.x release. Preserve versioned
+   links. Verify redirects before deactivating redundant branch builds.
+   Run `uv run --no-project python scripts/check_docs_links.py`.
+4. Publish a GitHub Release with the migration link, source SHA, hashes
+   and citation. Mark candidates as prereleases.
+
+## Recovery and maintenance
+
+Cancel a pending deployment if the revision or metadata is wrong. For
+a transient upload failure, verify the hashes of any files already present
+and retry the failed job with the same artifacts. If the contents need
+correction, stop and use a new version. Never move a public release tag.
+Coordinate yanking an affected version with the PyPI maintainer.
+
+The repository administrator checks scheduled failures and unresolved
+scientific issues weekly. Link a reproducible failure and the last good
+run in a single issue per problem. Check mutation history transfer between
+scheduled surveys. Verify recovery access with GitHub, PyPI and Read the
+Docs owners before changing maintainers. Keep recovery codes private.
+Update the trusted publisher, environment reviewers and release rules
+together when access changes.

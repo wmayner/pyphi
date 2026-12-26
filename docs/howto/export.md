@@ -67,7 +67,7 @@ A substrate's transition probability matrix exports to a labeled
 `xarray.Dataset` via `substrate.tpm.to_xarray()`. Each unit becomes a data
 variable holding its conditional distribution over the next state, with named
 dimensions and integer coordinates drawn from the state space. This requires
-the optional `xarray` dependency (`pip install pyphi[xarray]`).
+the optional `xarray` dependency (see {doc}`/getting-started/index`).
 
 ```{code-cell} python
 ds = substrate.tpm.to_xarray()
@@ -105,7 +105,7 @@ print("A parents:", dbn["cpds"]["A"]["parents"])
 for graph tooling. Each node label `X` becomes two variables, `(X, 0)` at time
 $t$ and `(X, 1)` at time $t+1$, connected only by inter-slice edges. The graph
 is therefore acyclic even when the substrate has feedback. This requires the
-`visualize` extra (`pip install pyphi[visualize]`), which provides networkx.
+`visualize` extra (see {doc}`/getting-started/index`), which provides networkx.
 
 ```{code-cell} python
 g = substrate.to_dbn()

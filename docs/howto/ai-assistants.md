@@ -51,7 +51,7 @@ Claude Code and Codex commands for you.
 In a uv project:
 
 ```bash
-uv add "pyphi[mcp]"
+uv add "pyphi[mcp] @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
 uv run pyphi-mcp install
 ```
 

@@ -33,8 +33,7 @@ This guide walks through the interface on a small network where we can also
 enumerate the relations directly and check that the two agree. For the theory
 of distinctions and relations, see {doc}`../theory/distinctions-and-relations`.
 
-The plots on this page need the `visualize` extra (Matplotlib and seaborn):
-`pip install "pyphi[visualize]"`.
+The plots on this page need the `visualize` extra (Matplotlib and seaborn) (see {doc}`/getting-started/index`).
 
 ```{code-cell} python
 import matplotlib.pyplot as plt

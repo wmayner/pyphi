@@ -4,10 +4,11 @@
 <p class="pp-tagline">The toolbox for Integrated Information Theory</p>
 ```
 
-PyPhi 2.0 implements IIT 4.0 by default. Install it with Python 3.13 or later.
+This is the **PyPhi 2.0 development preview**, with IIT 4.0 as the default.
+Use Python 3.13 or later and Git in a fresh environment.
 
 ```bash
-pip install pyphi
+python -m pip install "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
 ```
 
 ```python

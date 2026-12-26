@@ -25,47 +25,38 @@ takes about ten minutes.
 
 ## Installation
 
-### Using uv (recommended)
+These instructions use a tested **2.0 development build**. The current PyPI
+stable release is [PyPhi 1.x](https://pyphi.readthedocs.io/en/1.2.0/).
+Use Python 3.13 or newer and [Git](https://git-scm.com/downloads).
+For a notebook, start with a fresh kernel and run the installation cell.
 
-[uv](https://github.com/astral-sh/uv) is a fast Python package manager that also
-installs Python for you. Install it with:
+### Using uv
 
-```bash
-# macOS/Linux
-curl -LsSf https://astral.sh/uv/install.sh | sh
-
-# Windows
-powershell -c "irm https://astral.sh/uv/install.ps1 | iex"
-```
-
-Then install PyPhi from PyPI.
+[Install uv](https://docs.astral.sh/uv/getting-started/installation/), then run
+these commands in a terminal. They also work in PowerShell.
 
 ```bash
-uv pip install pyphi
-```
-
-Optional features are available as extras: `visualize` (plotting), `emd`
-(earth-mover's-distance measures), `xarray` (labeled array export), `parquet`
-(parquet files, including saved sweep and optimization results), `cluster`
-(Dask-based cluster execution), and `mcp` (the MCP server for AI assistants).
-Install one or more with, e.g.:
-
-```bash
-uv pip install "pyphi[visualize,emd]"
-```
-
-To install the latest development version:
-
-```bash
-uv pip install "git+https://github.com/wmayner/pyphi@main"
+uv init --bare --python 3.13 my-iit-project
+cd my-iit-project
+uv add "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
+uv run python
 ```
 
 ### Using pip
 
+In a fresh, activated virtual environment or conda environment, run
+
 ```bash
-pip install pyphi
-pip install "git+https://github.com/wmayner/pyphi@main"   # latest development version
+python -m pip install "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
+python
 ```
+
+### Optional features
+
+Use `pyphi[visualize,emd]` in place of `pyphi` before the `@` in either
+install command to add plots and Earth Mover's Distance. Other extras are
+`xarray` for labeled arrays, `parquet` for tables, `cluster` for Dask and
+`mcp` for AI assistants. See {doc}`../platforms` for supported environments.
 
 ## Your first computation
 
@@ -75,8 +66,19 @@ readable here; leave them on for real computations, where they are helpful.
 ```{code-cell} python
 :tags: [remove-cell, skip-execution]
 
-# Colab: install PyPhi first. Skip this cell in a local environment that has it.
-%pip install "pyphi>=2,<3"
+import sys
+from importlib.util import find_spec
+
+if sys.version_info < (3, 13):
+    raise RuntimeError("Select a Python 3.13 or newer kernel before running this notebook.")
+
+if find_spec("pyphi") is None:
+    %pip install "pyphi @ git+https://github.com/wmayner/pyphi.git@3f489b0a895d4aaceb0f7ba06c02237e1bfec7ec"
+
+import pyphi
+
+if not hasattr(pyphi, "Unit"):
+    raise RuntimeError("This notebook needs the PyPhi 2.0 preview. Use a fresh kernel with the installation above.")
 ```
 
 ```{code-cell} python

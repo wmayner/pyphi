@@ -1,0 +1,25 @@
+name: Unexpected scientific result
+description: Report a numerical discrepancy or unexpected interpretation of a model.
+labels: [bug]
+body:
+  - type: textarea
+    id: example
+    attributes:
+      label: Smallest reproducer
+      description: Use synthetic data. Include the substrate, state, unit order, connectivity, formalism, precision and any search or stopping options. A runnable script is ideal.
+      render: python
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What did you expect and what happened?
+      description: Identify the quantity, values and any relevant equation or paper.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: PyPhi version or commit, Python version, OS and CPU architecture
+    validations:
+      required: true
