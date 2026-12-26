@@ -322,7 +322,14 @@ def test_barycentric_layout_shortens_faces(antipodal_projection):
 
     geo = HypergraphGeometry()
     sorted_pos, _ = _positions_3d(antipodal_projection, geo, layout="sorted")
-    bary_pos, _ = _positions_3d(antipodal_projection, geo, layout="barycentric")
+    bary_pos, mechanisms = _positions_3d(antipodal_projection, geo, layout="barycentric")
+    # Each mechanism has one purview here. Its two offsets are opposite,
+    # so their midpoint should follow the mechanism around the ring.
+    for i, point in mechanisms.items():
+        a, b = bary_pos[2 * i], bary_pos[2 * i + 1]
+        assert point[:2] == pytest.approx(
+            tuple((x + y) / 2 for x, y in zip(a[:2], b[:2], strict=True))
+        )
     assert _total_face_length(antipodal_projection, bary_pos) < _total_face_length(
         antipodal_projection, sorted_pos
     )

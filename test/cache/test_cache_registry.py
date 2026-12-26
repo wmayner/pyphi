@@ -105,6 +105,21 @@ def test_pyphi_cache_re_exports_registry_surface():
 # =============================================================================
 
 
+def test_hits_accumulate_until_clear():
+    from pyphi.cache import cache
+
+    @cache()
+    def identity(value):
+        return value
+
+    for _ in range(4):
+        assert identity(7) == 7
+    assert identity.cache_info().hits == 3
+    assert identity.cache_info().misses == 1
+    identity.cache_clear()
+    assert identity.cache_info().hits == 0
+
+
 def test_module_level_cache_decorator_registers_adapter():
     """A function decorated with @cache(...) registers a policy under
     f'{module}.{qualname}' on import."""

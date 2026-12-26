@@ -1,4 +1,4 @@
-"""Survey mutmut edits with pytest's per-test line coverage.
+"""Survey mutmut edits with pytest's per-test branch coverage.
 
 Run from the repository root with 'just mutation-survey'. This samples the
 package for gaps. The focused check in mutation.py enforces reviewed outcomes.
@@ -7,17 +7,20 @@ package for gaps. The focused check in mutation.py enforces reviewed outcomes.
 import argparse
 import json
 import os
-import random
 import re
 import shutil
 import subprocess
 import sys
 from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import as_completed
 from difflib import unified_diff
+from functools import cache
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
+
+from scripts import mutation_history
 
 OUTPUT = Path("mutants/survey")
 FIRST_PASS = 8
@@ -72,7 +75,7 @@ def scope(files, base):
 def collect(workers: int) -> Path:
     """Measure contexts separately from the sys.monitoring branch coverage job."""
     config = OUTPUT / "coverage.ini"
-    config.write_text("[run]\nsource = pyphi\nbranch = False\n", encoding="utf-8")
+    config.write_text("[run]\nsource = pyphi\nbranch = True\n", encoding="utf-8")
     path = (OUTPUT / ".coverage").resolve()
     command = [
         *PYTEST,
@@ -95,8 +98,43 @@ def collect(workers: int) -> Path:
     return path
 
 
-def tests_for(path, contexts, span):
-    """Prefer focused callers and include different test functions first."""
+def branch_selector(data, filename):
+    """Prioritize witnesses for each observed exit from a changed condition.
+
+    Line hits alone cannot distinguish taking an edge from reaching its
+    destination via a different path. Query exact per-test arcs lazily, once
+    per caller in this file. Negative destinations are function exits.
+    """
+    arcs = set(data.arcs(filename) or ())
+    exits = Counter(start for start, _ in arcs)
+    branches = {(a, b) for a, b in arcs if a > 0 and exits[a] > 1}
+
+    @cache
+    def taken(node):
+        data.set_query_context(node + "|run")
+        try:
+            return branches.intersection(data.arcs(filename) or ())
+        finally:
+            data.set_query_contexts(None)
+
+    def select(ordered, span):
+        pending = {
+            edge for edge in branches if span.start_line <= edge[0] <= span.end_line
+        }
+        witnesses = []
+        for node in ordered:
+            if not pending:
+                break
+            if pending.intersection(taken(node)):
+                witnesses.append(node)
+                pending.difference_update(taken(node))
+        return list(dict.fromkeys([*witnesses, *ordered]))
+
+    return select
+
+
+def tests_for(path, contexts, span, select=None):
+    """Prefer distinct branch outcomes, then focused and diverse callers."""
     hits = {
         ctx.removesuffix("|run")
         for line in range(span.start_line, span.end_line + 1)
@@ -122,7 +160,8 @@ def tests_for(path, contexts, span):
     chosen = {}
     for node in ordered:
         chosen.setdefault(node.partition("[")[0], node)
-    return list(dict.fromkeys([*chosen.values(), *ordered]))
+    diverse = list(dict.fromkeys([*chosen.values(), *ordered]))
+    return select(diverse, span) if select else diverse
 
 
 def trial(root: Path, tests: list[str]) -> tuple[str, str]:
@@ -211,38 +250,35 @@ def check_edit(path, modified, tests):
     }
 
 
-def sample(candidates, path, size, batch):
-    """Cycle through a fixed permutation, visiting each edit before repeating."""
-    if not size or len(candidates) <= size:
-        return candidates
-    shuffled = list(candidates)
-    random.Random(str(path)).shuffle(shuffled)
-    start = batch * size % len(shuffled)
-    return (shuffled + shuffled)[start : start + size]
+def affected_lines(candidate):
+    span = candidate.removed_span or candidate.source_span
+    return range(span.start_line, span.end_line + 1)
 
 
-def survey(path, lines, coverage_file, size, batch):
+def survey(path, lines, coverage_file, size, batch, previous, productive):
     """Use the same pinned mutmut operators as the gate, including uncovered code."""
     from coverage import CoverageData
     from mutmut.mutation.file_mutation import create_mutations
 
     source = path.read_text(encoding="utf-8")
     module, candidates, _, _ = create_mutations(str(path), source)
+    edits = mutation_history.index_edits(module, candidates, source)
     if lines is not None:
-        candidates = [
-            c
-            for c in candidates
-            if not lines.isdisjoint(
-                range(c.source_span.start_line, c.source_span.end_line + 1)
-            )
+        edits = [
+            edit for edit in edits if not lines.isdisjoint(affected_lines(edit.mutation))
         ]
+    if not edits:
+        return {"file": path.as_posix(), "eligible": 0, "results": []}
     data = CoverageData(basename=str(coverage_file))
     data.read()
-    contexts = data.contexts_by_lineno(str(path.resolve()))
+    filename = str(path.resolve())
+    contexts = data.contexts_by_lineno(filename)
+    select = branch_selector(data, filename)
     results = []
-    for candidate in sample(candidates, path, size, batch):
-        span = candidate.source_span
-        tests = tests_for(path, contexts, span)
+    for edit in mutation_history.choose(edits, path, size, batch, previous, productive):
+        candidate = edit.mutation
+        span = candidate.removed_span or candidate.source_span
+        tests = tests_for(path, contexts, span, select)
         modified = module.deep_replace(
             candidate.original_node, candidate.mutated_node
         ).code
@@ -253,16 +289,22 @@ def survey(path, lines, coverage_file, size, batch):
             raise ValueError(f"No edit generated for {path}:{span.start_line}")
         results.append(
             {
+                "id": edit.key,
+                "operator": edit.operator,
+                "function": edit.function,
                 "line": span.start_line,
                 "diff": "\n".join(diff[2:]),
                 **check_edit(path, modified, tests),
             }
         )
-    return {"file": str(path), "eligible": len(candidates), "results": results}
+    return {"file": path.as_posix(), "eligible": len(edits), "results": results}
 
 
-def report(results, batch):
+def report(results, batch, history):
     totals = Counter(row["status"] for module in results for row in module["results"])
+    incomplete = set(totals) - {"killed", "survived", "uncovered", "fixture-error"}
+    if totals and not incomplete:
+        mutation_history.update(history, results, OUTPUT / "history.json")
     eligible = sum(m["eligible"] for m in results)
     summary = (
         f"Surveyed {totals.total()} of {eligible} candidate edits across "
@@ -278,6 +320,20 @@ def report(results, batch):
     if expanded:
         caught = sum(row["status"] == "killed" for row in expanded)
         summary += f"\n\nThe second pass caught {caught} of {len(expanded)} edits."
+    transitions = Counter()
+    for module in results:
+        for row in module["results"]:
+            before = row.get("previous")
+            after = row["status"]
+            if before and before != after:
+                transitions[before, after] += 1
+                if before == "killed":
+                    summary += (
+                        f"\n\n**Previously killed, now {after}** "
+                        f"`{module['file']}:{row['line']}` ({row['id']})"
+                    )
+    for (before, after), count in sorted(transitions.items()):
+        summary += f"\n\n{count} changed from {before} to {after}."
     print(summary)
     (OUTPUT / "results.json").write_text(
         json.dumps({"batch": batch, "totals": totals, "files": results}, indent=2)
@@ -288,7 +344,7 @@ def report(results, batch):
         with Path(path).open("a", encoding="utf-8") as stream:
             print(summary, file=stream)
             print("\nSee the survey artifact for diffs and test IDs.", file=stream)
-    if set(totals) - {"killed", "survived", "uncovered", "fixture-error"}:
+    if incomplete:
         sys.exit("Incomplete survey. See mutants/survey/results.json.")
 
 
@@ -304,28 +360,38 @@ def main():
         "--workers", type=int, default=min(os.process_cpu_count() or 1, 4)
     )
     parser.add_argument(
-        "--per-file", type=int, default=1, help="0 for every eligible edit"
+        "--per-file",
+        type=int,
+        help="Override risk weighting with a fixed sample, 0 for all edits",
     )
     parser.add_argument("--batch", type=int, default=0)
     parser.add_argument(
         "--contexts", type=Path, help="Reuse coverage from this checkout"
     )
     args = parser.parse_args()
-    if args.per_file < 0 or args.batch < 0 or args.workers < 1:
+    if (
+        (args.per_file is not None and args.per_file < 0)
+        or args.batch < 0
+        or args.workers < 1
+    ):
         parser.error("Invalid batch, worker or sample size")
     if args.base and args.files:
         parser.error("Choose either files or --base")
     selected = scope(args.files, args.base)
     OUTPUT.mkdir(exist_ok=True, parents=True)
+    history = mutation_history.read(OUTPUT / "history.json")
+    productive = mutation_history.productivity(history)
     if not selected:
-        report([], args.batch)
+        report([], args.batch, history)
         return
     coverage_file = args.contexts or collect(args.workers)
     data = CoverageData(basename=str(coverage_file))
     data.read()
     measured = data.measured_files()
-    if not any(c.endswith("|run") for c in data.measured_contexts()):
-        parser.error("Expected coverage with per-test contexts")
+    if not data.has_arcs() or not any(
+        c.endswith("|run") for c in data.measured_contexts()
+    ):
+        parser.error("Expected branch coverage with per-test contexts")
     if any(str(p.resolve()) not in measured for p in selected):
         parser.error("Coverage must include the selected files in this checkout")
     if any(p.stat().st_mtime > coverage_file.stat().st_mtime for p in selected):
@@ -333,10 +399,19 @@ def main():
     results = []
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
         jobs = [
-            pool.submit(survey, p, lines, coverage_file, args.per_file, args.batch)
+            pool.submit(
+                survey,
+                p,
+                lines,
+                coverage_file,
+                args.per_file,
+                args.batch,
+                history["files"].get(p.as_posix(), {}),
+                productive,
+            )
             for p, lines in selected.items()
         ]
-        for job in jobs:
+        for job in as_completed(jobs):
             outcome = job.result()
             print(
                 outcome["file"],
@@ -344,7 +419,8 @@ def main():
                 flush=True,
             )
             results.append(outcome)
-    report(results, args.batch)
+    results.sort(key=lambda module: module["file"])
+    report(results, args.batch, history)
 
 
 if __name__ == "__main__":

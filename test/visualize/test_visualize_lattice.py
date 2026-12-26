@@ -121,6 +121,22 @@ def test_plot_ces_lattice_view():
             assert len(fig.data) == 2
 
 
+def test_lattice_forwards_the_requested_color_quantity():
+    from pyphi import examples
+    from pyphi.visualize import plot_ces
+    from pyphi.visualize.projection import project_ces
+    from test.conftest import IIT_4_CONFIG
+
+    with IIT_4_CONFIG:
+        ces = examples.xor_system().ces()
+        nodes = project_ces(ces).nodes
+        assert any(n.phi != n.sum_phi_relations for n in nodes)
+        fig = plot_ces(ces, view="lattice", color_by="sum_phi_relations")
+        assert tuple(fig.data[1].marker.color) == tuple(
+            n.sum_phi_relations for n in nodes
+        )
+
+
 def test_lattice_rank_size_uses_cardinality(xor_projection):
     from pyphi.visualize.render.lattice import render_lattice
     from pyphi.visualize.theme import DEFAULT_THEME

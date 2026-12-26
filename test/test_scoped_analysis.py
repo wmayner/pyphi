@@ -350,6 +350,8 @@ class TestScopedAnalyzeAPI:
 
     @pytest.mark.parametrize("preset", ["iit3", "iit4_2023", "iit4_2026"])
     def test_scope_survives_reusing_distinctions(self, preset):
+        from pyphi.models.quality import reading_quality
+
         sub = pyphi.examples.basic_substrate()
         scope = CESScope.up_to_order(1, max_purview_order=1)
         with pyphi.config.override(**getattr(pyphi.conf.presets, preset)):
@@ -361,6 +363,7 @@ class TestScopedAnalyzeAPI:
                 direct.distinctions,
             ):
                 assert bag.scope == scope
+                assert reading_quality(bag)["scope"] == scope.summary()
                 for fmt in ("json", "msgpack"):
                     saved = pyphi.serialize.dumps(bag, format=fmt)
                     loaded = pyphi.serialize.loads(saved, format=fmt)

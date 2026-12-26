@@ -11,18 +11,8 @@ on:
         default: 0
   pull_request:
     branches: [main]
-    paths:
-      - ".github/workflows/mutation.yml"
-      - "scripts/mutation.py"
-      - "scripts/mutation_survey.py"
-      - "pyproject.toml"
-      - "pyphi/**/*.py"
-      - "test/data/mutation-equivalents.txt"
-      - "test/test_numerics.py"
-      - "test/test_mutation_testing.py"
-      - "test/formalism/test_exact_kernels_parity.py"
-      - "test/formalism/test_partition_kernels.py"
-      - "test/integration/test_golden_regression.py"
+  merge_group:
+    branches: [main]
 
 permissions:
   contents: read
@@ -40,11 +30,17 @@ jobs:
       OMP_NUM_THREADS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Test numerical predicates and IIT 4.0 partition kernels
-        run: uv run --locked --python 3.13 --group mutation python scripts/mutation.py
+      - name: Check focused mutations and scientific witnesses
+        run: uv run --locked --python 3.13 --group mutation python -m scripts.mutation
 
   survey:
+    if: github.event_name != 'merge_group'
+    permissions:
+      actions: read
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
@@ -57,6 +53,22 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Restore the last complete survey from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo="repos/$GITHUB_REPOSITORY"
+          previous=$(gh api "$repo/actions/artifacts?name=mutation-history" --jq '
+            [.artifacts[] | select(.expired == false and
+              .workflow_run.head_branch == "main" and
+              .workflow_run.head_repository_id == .workflow_run.repository_id)]
+            | max_by(.created_at).workflow_run.id // empty')
+          if [[ -n "$previous" ]]; then
+            gh api "$repo/actions/runs/$previous" --jq '
+              .path == ".github/workflows/mutation.yml" and
+              (.event == "schedule" or .event == "workflow_dispatch")' | grep -qx true
+            gh run download "$previous" -n mutation-history -D mutants/survey
+          fi
       - name: Survey changed expressions or rotate across every module
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
@@ -70,7 +82,15 @@ jobs:
             args=(--batch "$BATCH")
           fi
           uv run --locked --python 3.14 --all-extras --group mutation \
-            python scripts/mutation_survey.py "${args[@]}"
+            python -m scripts.mutation_survey "${args[@]}"
+      - name: Preserve history for the next survey
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mutation-history
+          path: mutants/survey/history.json
+          if-no-files-found: error
+          retention-days: 90
       - name: Save the mutation diffs, test IDs and outcomes
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -62,16 +62,26 @@ a test fails. A *survivor* can reveal an assertion that needs strengthening.
 For example, a test well inside the tolerance can pass even if the code
 uses the wrong base to calculate decimal precision.
 
-The campaign covers `pyphi.numerics` and eight IIT 4.0 partition kernels
-listed in `scripts/mutation.py`. The tests selected in `[tool.mutmut]`
-include two golden cases and a Hypothesis comparison against exhaustive
-subset minima. The mutation run fixes the seed for repeatability. The
-nightly property suite continues to draw fresh inputs.
+The required `mutation` check runs on every pull request to main, weekly
+and on manual dispatch. It exercises every generated edit in
+`pyphi.numerics` and the functions listed in `scripts/mutation.py`. These
+cover partition search, tie resolution, repertoire operations, relation
+strength and numerical certificates. The selected tests include two
+golden cases, an exhaustive subset oracle and independent examples at
+the limits of binary64 arithmetic. The mutation run fixes the Hypothesis
+seed for repeatability. The nightly property suite draws fresh inputs.
 
-CI runs this check weekly, on relevant pull requests and on manual dispatch.
 Use the final summary for the selected functions. The progress counter
 includes other functions in the same files. Missing targets, untested
-changes, timeouts and test runner errors fail the check.
+edits, timeouts and runner errors fail the check.
+
+The second part of the check tests specific scientific errors, such as
+reversing unit order, using the larger density in a relation, or pruning
+a possible runner-up. Each entry in `FAULTS` pairs a unique source
+replacement with one pytest case. That case must pass on clean code and
+fail an assertion on the altered code. A crash, stale replacement or
+skipped test fails the check. When adding a case, use a small example
+whose expected value can be established independently.
 
 To investigate a survivor, replace `NAME` with its identifier from the log.
 
@@ -83,21 +93,29 @@ If the edit changes behavior on valid inputs, add a regression or
 strengthen a property in the selected tests. If it preserves behavior,
 explain why in `test/data/mutation-equivalents.txt` alongside the function
 and exact edited lines. Review removed entries too. An unchanged count
-can hide a different survivor. When extending the campaign, update the
-targets, test selection and workflow paths together.
+can hide a different survivor. When extending the campaign, keep the
+targets, `only_mutate` files and test selection in sync.
 
 ### Finding gaps across the package
 
-`just mutation-survey` samples one edit in every Python file under
-`pyphi/` where mutmut can generate one. The weekly run rotates through
-the candidates in each file. Pull requests sample up to five edits per
-file that touch changed lines. A file with no eligible edit contributes
-zero. The survey reports leads for review. The focused check above
-enforces the reviewed outcomes.
+`just mutation-survey` samples every Python file under `pyphi/` with
+eligible edits. This broader survey is advisory. Pull requests sample
+up to five edits per file that touch changed lines.
+
+The weekly survey starts with one edit per file and adds one per 512
+candidates, or per 256 in the scientific modules listed in
+`scripts/mutation_history.py`, up to 16. At least two thirds of these
+slots rotate through a stable permutation. The rest favor unseen edits,
+especially operators whose survivors were caught in a later run. Each
+file gets one additional replay every fourth batch when prior results
+are available. Replays alternate between earlier gaps and other kills.
 
 ```bash
 # Exercise a different sample of edits across the package.
 just mutation-survey --batch 1
+
+# Reproduce the original uniform sample on unchanged sources.
+just mutation-survey --batch 0 --per-file 1
 
 # Sample expressions changed since a local base commit.
 just mutation-survey --base main --per-file 5
@@ -108,18 +126,19 @@ just mutation-survey pyphi/convert.py --per-file 10
 
 The survey first runs the default tests except timing checks in a
 separate Python 3.14 environment. It uses coverage.py's C tracer to
-record which tests reach each line. For another batch on the same
+record which branches each test takes. For another batch on the same
 unchanged checkout, add `--contexts mutants/survey/.coverage`. Recollect
 after changing tests, dependencies or source. Use `--workers` to limit
 parallelism.
 
 For each sampled edit, the survey starts with up to eight tests that ran
-the affected lines. It favors tests of the same component and different
-test functions. If the edit survives, it tries up to 96 additional tests
-that reached those lines. Each batch runs on clean and edited code in
-separate Python processes in a temporary copy. Open
-`mutants/survey/results.json` or the CI artifact to see each diff, the
-selected tests, the number of matching tests and the outcome.
+the affected lines. It first picks witnesses for distinct observed
+exits from a condition, including early returns. It favors tests of the
+same component and different test functions. If the edit survives, it
+tries up to 96 additional tests that reached those lines. Each batch
+runs on clean and edited code in separate Python processes in a temporary
+copy. Open `mutants/survey/results.json` or the CI artifact to see each
+diff, selected tests, number of matching tests and outcome.
 
 - **Killed** means a test failed on the edit after passing on clean code.
 - **Survived** means the selected tests passed. Check for a missing
@@ -129,9 +148,22 @@ selected tests, the number of matching tests and the outcome.
 - **Fixture error** means the edit disrupted setup or teardown before a
   test established a failure. These cases need separate review.
 
-Clean-run failures, timeouts and runner errors fail the survey. Use
-survivors to guide new tests. The sample cannot establish a package-wide
-mutation score.
+Clean-run failures, timeouts and runner errors fail the survey and leave
+the previous history intact. A completed survey updates
+`mutants/survey/history.json`. Each edit is identified within its file by
+the function, source, replacement, columns and occurrence. Moving the
+code down a few lines preserves the ID. A rename or rewrite can create
+a new ID. The summary flags previously killed edits that now survive or
+lack evidence. Check the selected callers before concluding that a test
+has regressed.
+
+CI restores the latest history from a full survey on main. Only scheduled
+and manual runs on main publish the next history artifact. With no local
+history or after the artifact expires in 90 days, the survey starts from
+`test/data/mutation-survey.csv`. This records the 31 original survivors,
+the edits and the review of each replay. Tests caught 17 on replay. These
+observations guide sampling and never exempt an edit from testing. The
+sample cannot establish a package-wide mutation score.
 
 ## Changelog fragments
 

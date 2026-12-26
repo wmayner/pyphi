@@ -222,10 +222,13 @@ class TestSurfaces:
     def test_display_card_headline_rows(self):
         est = estimate_search(_units(2), bounds=SearchBounds())
         desc = est._describe(verbosity=2)
-        labels = [row.label for section in desc.sections for row in section.rows]
-        assert "Candidate systems" in labels
-        assert "Partition sweeps" in labels
-        assert "m = 1" in labels  # bucket section
+        rows = {
+            row.label: row.value for section in desc.sections for row in section.rows
+        }
+        assert "Candidate systems" in rows
+        assert "Partition sweeps" in rows
+        assert rows["Truncated"] is est.truncated
+        assert "m = 1" in rows  # bucket section
 
     def test_qualifier_tracks_exactness(self):
         exact = estimate_search(_units(2), bounds=SearchBounds(max_depth=0))

@@ -11,6 +11,7 @@ from pyphi import exceptions
 from pyphi.conf import presets
 from pyphi.core.tpm import _dyadic
 from pyphi.macro import MacroSystem
+from pyphi.macro import _temporal
 from pyphi.macro import tpm as construction
 from pyphi.macro.tpm import macro_tpms
 from pyphi.macro.units import MacroUnit
@@ -21,6 +22,19 @@ from pyphi.substrate import Substrate
 
 def _factors(substrate, roots, history):
     return tuple(f for t in macro_tpms(substrate, roots, history) for f in t.factors)
+
+
+def test_temporal_replay_can_slice_within_transition_budget(monkeypatch):
+    # Two copy gates preserve XOR. Each factor fits four cells, but
+    # eliminating either output from XOR initially needs eight. The
+    # allowed work of a 4 by 4 transition permits slicing an output.
+    monkeypatch.setattr(_dyadic, "_MAX_CELLS", 4)
+    monkeypatch.setattr(_dyadic, "_SLICE_BITS", 2)
+    xor = np.array([[0, 1], [1, 0]], dtype=object)
+    updates = [(((i, i + 2), np.eye(2, dtype=object)), 1) for i in range(2)]
+    weights, divisor = _temporal._advance(xor, 1, updates)
+    assert divisor == 1
+    np.testing.assert_array_equal(weights, xor)
 
 
 @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])

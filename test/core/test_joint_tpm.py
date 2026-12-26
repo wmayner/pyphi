@@ -32,6 +32,15 @@ def test_view_to_array_roundtrip():
     np.testing.assert_array_equal(np.asarray(v), joint)
 
 
+def test_deterministic_integer_input_has_float64_probabilities():
+    deterministic = [[[1, 0]], [[0, 1]]]
+    np.testing.assert_array_equal(
+        JointTPM(deterministic).to_array(),
+        np.array(deterministic, dtype=np.float64),
+        strict=True,
+    )
+
+
 def test_view_is_eager_snapshot():
     joint = _joint(examples.basic_substrate()).copy()
     v = JointTPM(joint)

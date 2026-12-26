@@ -66,6 +66,17 @@ def test_distribution_rows_asymmetric_pins_flatten_order():
     }
 
 
+@pytest.mark.parametrize("shape", [(2,), (1, 1, 2)])
+def test_distribution_rows_use_only_purview_axes(shape):
+    """Compact and full-rank repertoires name the same states on unit 2."""
+    rep = np.array([0.25, 0.75]).reshape(shape)
+    rows = distribution_rows(Direction.EFFECT, "repertoire", (2,), rep)
+    assert [(r["state"], r["probability"]) for r in rows] == [
+        ((0,), 0.25),
+        ((1,), 0.75),
+    ]
+
+
 def test_distribution_rows_kary_states():
     rep = np.arange(6, dtype=float).reshape(3, 2)
     rep = rep / rep.sum()

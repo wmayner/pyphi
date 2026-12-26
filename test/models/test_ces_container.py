@@ -361,6 +361,9 @@ def test_diff_reports_structure_and_system_integrated_information(smaller, ces):
     assert diff.delta_big_phi == pytest.approx(delta_big_phi)
     assert diff.delta_phi == pytest.approx(delta_phi)
     assert diff.delta_phi_symbol == "Δφ_s"
+    change = next(c for c in diff.changes if c.kind == "relation_sum_phi")
+    assert change.a_value == smaller.relations.sum_phi()
+    assert change.b_value == ces.relations.sum_phi()
     assert diff.subject == f"ΔΦ = {pyphi.display.numbers.format_value(delta_big_phi)}"
     assert diff.level == "system"
 

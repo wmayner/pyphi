@@ -28,6 +28,14 @@ from pyphi.sweeps import SweepResult
 from pyphi.sweeps import sweep
 
 
+def test_frame_roundtrip_is_independent_of_pandas_engine_preference():
+    pytest.importorskip("pyarrow")
+    original = pd.DataFrame({"pair": [(1, 2), (2, 3)]})
+    with pd.option_context("io.parquet.engine", "fastparquet"):
+        restored = frames.schema_to_dataframe(frames.dataframe_to_schema(original))
+    pd.testing.assert_frame_equal(original, restored)
+
+
 class TestDataFrameCodec:
     def _roundtrip(self, df):
         pytest.importorskip("pyarrow")

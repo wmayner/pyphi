@@ -1,11 +1,14 @@
 """Exercise mutation policy and selection without requiring the optional tool."""
 
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from scripts import mutation
+from scripts import mutation_history as history
 from scripts import mutation_survey as survey
 
 
@@ -57,12 +60,12 @@ diff --git /dev/null pyphi/y/data.yml
 
 def test_batches_cycle_through_every_edit_before_repeating():
     changes = list(range(7))
-    batches = [survey.sample(changes, "example.py", 3, i) for i in range(3)]
+    batches = [history.sample(changes, "example.py", 3, i) for i in range(3)]
     selected = [edit for batch in batches for edit in batch]
     assert sorted(selected[:7]) == changes
     assert selected[7:] == selected[:2]
-    assert survey.sample(changes, "example.py", 3, 1) == batches[1]
-    assert survey.sample(changes, "example.py", 0, 0) == changes
+    assert history.sample(changes, "example.py", 3, 1) == batches[1]
+    assert history.sample(changes, "example.py", 0, 0) == changes
 
 
 def test_test_selection_prefers_direct_and_diverse_callers():
@@ -158,3 +161,165 @@ def test_trial_requires_a_real_test_outcome(
 
     monkeypatch.setattr(survey.subprocess, "run", run)
     assert survey.trial(tmp_path, ["one"])[0] == status
+
+
+def test_focused_gate_has_all_its_modules_and_runs_on_docs_only_prs():
+    config = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))
+    modules = {
+        path.removesuffix(".py").replace("/", ".")
+        for path in config["tool"]["mutmut"]["only_mutate"]
+    }
+    assert modules == {"pyphi.numerics", *mutation.FUNCTIONS}
+    workflow = Path(".github/workflows/mutation.yml").read_text(encoding="utf-8")
+    jobs = yaml.load(workflow, Loader=yaml.BaseLoader)
+    for event in ("pull_request", "merge_group"):
+        assert jobs["on"][event] == {"branches": ["main"]}
+    gate = jobs["jobs"]["mutation"]
+    assert "if" not in gate
+    assert "continue-on-error" not in gate
+    assert any(
+        "python -m scripts.mutation" in step.get("run", "") for step in gate["steps"]
+    )
+
+
+def test_scientific_faults_must_apply_exactly_once():
+    for fault in mutation.FAULTS.values():
+        path = Path("pyphi") / fault.file
+        original = path.read_text(encoding="utf-8")
+        compile(fault.apply(original), str(path), "exec")
+        for stale in ("", original + original):
+            with pytest.raises(ValueError, match="distinct edit"):
+                fault.apply(stale)
+
+
+@pytest.mark.parametrize(
+    ("status", "message", "detected"),
+    [
+        ("survived", "", False),
+        ("baseline-error", "assert False", False),
+        ("fixture-error", "assert False", False),
+        ("killed", "IndexError: out of bounds", False),
+        ("killed", "assert 3 == 4", True),
+        ("killed", "AssertionError: Arrays are not equal", True),
+    ],
+)
+def test_scientific_faults_require_a_failing_assertion(
+    monkeypatch, status, message, detected
+):
+    monkeypatch.setattr(mutation, "evaluate", lambda *_args: (status, message))
+    assert mutation.detect(next(iter(mutation.FAULTS.values()))) is detected
+
+
+def test_rare_branch_enters_first_pass_even_when_both_lines_are_common():
+    names = [f"test/t.py::test_{i:03}" for i in range(130)]
+    contexts = {7: [n + "|run" for n in names], 8: [n + "|run" for n in names]}
+    # Only the last caller can return from the branch at line 7.
+    ordinary, rare = (7, 8), (7, -4)
+
+    class Data:
+        context = None
+
+        def arcs(self, _filename):
+            if self.context is None:
+                return [ordinary, rare]
+            return [rare] if self.context == names[-1] + "|run" else [ordinary]
+
+        def set_query_context(self, context):
+            self.context = context
+
+        def set_query_contexts(self, contexts):
+            self.context = contexts
+
+    data = Data()
+    select = survey.branch_selector(data, "target.py")
+    span = SimpleNamespace(start_line=7, end_line=7)
+    ordered = survey.tests_for(Path("target.py"), contexts, span, select)
+    assert ordered[:2] == [names[0], names[-1]]
+    assert sorted(ordered) == names
+    assert data.context is None
+
+
+def test_edit_ids_survive_line_shifts_and_distinguish_duplicate_expressions():
+    def keys(offset):
+        def candidate(line):
+            return SimpleNamespace(
+                source_span=SimpleNamespace(
+                    start_line=line, end_line=line, start_column=4, end_column=5
+                ),
+                original_node=1,
+                mutated_node=2,
+                contained_by_top_level_function=SimpleNamespace(),
+            )
+
+        source = "\n" * offset + "x = 1\nx = 1\n"
+        edits = history.index_edits(
+            SimpleNamespace(code_for_node=str),
+            [candidate(offset + 1), candidate(offset + 2)],
+            source,
+        )
+        return [e.key for e in edits]
+
+    assert len(set(keys(0))) == 2
+    assert keys(0) == keys(17)
+
+
+def test_pilot_history_includes_only_observed_recoveries():
+    pilot = history.seed()
+    rows = [row for entries in pilot["files"].values() for row in entries.values()]
+    assert len(rows) == 31
+    assert sum(row["status"] == "killed" for row in rows) == 17
+    assert history.productivity(pilot).total() == 17
+
+
+def test_adaptive_sample_preserves_rotation_and_revisits_old_gaps():
+    path = Path("pyphi/core/x.py")
+    assert history.budget(path, 0) == 0
+    assert history.budget(path, 1024) == 5
+    assert history.budget(Path("pyphi/x.py"), 1024) == 3
+    assert history.budget(path, 10**6) == 16
+    batch = -sum(path.as_posix().encode()) % 8
+    edits = [history.Edit(None, str(i), "Call", "test") for i in range(1024)]
+    rotating = history.sample(edits, path, 4, batch)
+    older, productive = [e for e in edits if e not in rotating][:2]
+    edits[int(productive.key)] = productive = productive._replace(operator="LessThan")
+    prior = {older.key: {"status": "survived", "recovered": False, "last": 1}}
+    chosen = history.choose(edits, path, None, batch, prior, {"LessThan": 1})
+    assert chosen == [*rotating, older, productive]
+    assert history.choose(edits, path, 1, batch, prior, {}) == history.sample(
+        edits, path, 1, batch
+    )
+
+
+def test_survey_tracks_regressions_without_promoting_an_incomplete_run(
+    tmp_path, monkeypatch, capsys
+):
+    monkeypatch.setattr(survey, "OUTPUT", tmp_path)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    path = tmp_path / "history.json"
+
+    def record(status):
+        row = {
+            "id": "key",
+            "operator": "Add",
+            "function": "f",
+            "line": 7,
+            "status": status,
+            "tests": [],
+        }
+        results = [{"file": "example.py", "eligible": 1, "results": [row]}]
+        survey.report(results, 0, history.read(path))
+        return row["previous"]
+
+    assert record("killed") is None
+    assert record("survived") == "killed"
+    assert "Previously killed, now survived" in capsys.readouterr().out
+    intact = path.read_bytes()
+    with pytest.raises(SystemExit, match="Incomplete survey"):
+        record("timeout")
+    assert path.read_bytes() == intact
+    assert record("fixture-error") == "survived"
+    assert record("killed") == "survived"
+    assert record("killed") == "killed"
+    expected = history.productivity(history.seed())
+    expected["Add"] += 1
+    assert history.productivity(history.read(path)) == expected
