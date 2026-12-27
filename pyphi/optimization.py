@@ -246,7 +246,7 @@ def _eval_one(
 
 @dataclass(frozen=True, eq=False, repr=False)
 class OptimizationResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
-    """The outcome of an :func:`optimize` run.
+    """The outcome of an :func:`~pyphi.optimize` run.
 
     Attributes
     ----------

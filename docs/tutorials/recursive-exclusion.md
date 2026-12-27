@@ -144,11 +144,10 @@ for complex_ in found:
 $\{A,B\}$ beat its strongest overlapping rival, $\{B,C\}$, by about
 $0.04$. $\{C,D\}$
 beat only the singletons $\{C\}$ and $\{D\}$, and its margin measures the
-gap to the best of them. A margin of zero (equivalently,
-`complex_.effectively_tied`) would mean an overlapping rival tied at the
-configured precision and the selection was decided by criteria beyond
-$\varphi_s$; see
-{doc}`../howto/tie-breaking` for how ties are resolved.
+gap to the best of them. `complex_.effectively_tied` is true when
+the margin is within the recorded precision of zero, even if the gap is
+slightly positive. With no beaten rival the margin is `None` and the flag
+is false. See {doc}`../howto/tie-breaking`.
 
 ## References
 

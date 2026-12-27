@@ -22,14 +22,17 @@ protocols, type aliases, utilities) are not listed.
 {func}`~pyphi.landscape.perturb`,
 {class}`~pyphi.landscape.Perturbation`,
 {func}`~pyphi.landscape.weight_axis`,
-{func}`~pyphi.landscape.weight_axes`,
+{func}`~pyphi.optimization.weight_axes`,
 {func}`~pyphi.optimize`, {func}`~pyphi.estimate.estimate_substrate`,
 {func}`~pyphi.estimate.phi_posterior`, {func}`~pyphi.serialize.save`,
 {func}`~pyphi.serialize.load`, {func}`~pyphi.log.enable_logging`,
 {class}`~pyphi.actual.Transition`, `examples`,
-`config`, and the formalism presets (`iit4_2026`, `iit4_2023`, `iit3`). The
+{doc}`config <configuration>`, and the
+{doc}`formalism presets <../howto/earlier-versions>`
+(`iit4_2026`, `iit4_2023`, `iit3`). The
 analysis entry points and their result classes appear below under their
-top-level names; the modules that define them are listed under Analysis.
+top-level names. For links to their source code, open the defining entries
+in {mod}`pyphi.analysis`, {mod}`pyphi.sweeps` or {mod}`pyphi.optimization`.
 
 The [example networks](examples.md) page shows every registered example
 rendered from the objects themselves.
@@ -87,10 +90,27 @@ rendered from the objects themselves.
    pyphi.condensation
    pyphi.macro
    pyphi.actual
-   pyphi.matching
    pyphi.landscape
    pyphi.optimization
    pyphi.dynamics
+```
+
+### Perception and matching
+
+Use {class}`~pyphi.matching.PerceptualSystem` to build the system and
+{func}`~pyphi.matching.matching` to estimate matching by sampling.
+For an exact calculation use {func}`~pyphi.matching.exact_matching`.
+
+```{eval-rst}
+.. autosummary::
+   :toctree: _autosummary
+   :recursive:
+
+   pyphi.matching
+   pyphi.matching.MatchingAnalysis
+   pyphi.matching.MatchingResult
+   pyphi.matching.exact_matching
+   pyphi.matching.ExactMatchingResult
 ```
 
 ## Results
@@ -109,6 +129,17 @@ rendered from the objects themselves.
    pyphi.graph
    pyphi.visualize
    pyphi.exceptions
+   pyphi.warnings
+```
+
+### Hypergraph layout
+
+```{eval-rst}
+.. autosummary::
+   :toctree: _autosummary
+
+   pyphi.visualize.HypergraphGeometry
+   pyphi.visualize.render.hypergraph.check_star_min_degree
 ```
 
 ## Infrastructure
@@ -123,6 +154,21 @@ rendered from the objects themselves.
    pyphi.campaign
    pyphi.mcp
    pyphi.log
+```
+
+### Configuration helpers
+
+See {doc}`configuration` for the available settings and
+{doc}`../howto/configure` for examples of scoped overrides.
+
+```{eval-rst}
+.. autosummary::
+   :toctree: _autosummary
+
+   pyphi.conf.ConfigurationError
+   pyphi.conf.fallback
+   pyphi.conf.parallel_kwargs
+   pyphi.conf.reject_unknown_kwargs
 ```
 
 ## Lower-level building blocks

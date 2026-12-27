@@ -2,8 +2,9 @@
 
 This guide ports code written against Bjørn Juel's external
 [`substrate_modeler`](https://github.com/bjorneju/substrate_modeler) library to
-the current PyPhi API. It is written to be executed top-to-bottom by an agent or
-a person; every code block runs as shown.
+the current PyPhi API. Run the PyPhi examples in order, skipping the historical
+**Before** block in section 7. For the IIT 3.0 calculations in sections 6–7, install
+{ref}`PyPhi with the emd extra <install-pyphi>`.
 
 `substrate_modeler`'s mechanism library now ships natively inside
 `pyphi.substrate_generator`, so the recommended path is a **full PyPhi-native
@@ -244,7 +245,8 @@ use `create_substrate`, or pass a list of closures.
 
 `substrate_modeler` returns *old* PyPhi objects, so the analysis code after
 construction must be updated too. **The entire `pyphi.compute` module has been
-removed** — those operations are now methods on `System` and `Substrate`.
+removed**. Its operations are now methods on `System` and `Substrate`.
+Use the IIT 3.0 preset below for comparisons with the original results.
 
 | old `substrate_modeler` / old PyPhi | current PyPhi |
 |---|---|
@@ -256,7 +258,9 @@ removed** — those operations are now methods on `System` and `Substrate`.
 | `compute.big_phi(subsystem)` | `system.sia().phi`: IIT 3.0's Φ under the `iit3` preset (see *IIT version* below), and $\varphi_s$ under the IIT 4.0 default |
 | `compute.ces(subsystem)` | `system.ces()` |
 | `compute.major_complex(network, state)` | `sub.maximal_complex(state)` |
-| (all candidate complexes) | `sub.complexes(state)` / `sub.all_sias(state)` |
+| `compute.complexes(network, state)` | `sub.irreducible_sias(state)`, including overlapping systems |
+| `compute.condensed(network, state)` | `sub.complexes(state)`, the non-overlapping complexes |
+| `compute.all_complexes(network, state)` | `sub.all_sias(state)`, including reducible systems |
 | `subsystem.concept(mechanism)` | `system.distinction(mechanism)` |
 | `subsystem.cause_repertoire(m, p)` | `system.cause_repertoire(m, p)` (same name) |
 | `subsystem.effect_repertoire(m, p)` | `system.effect_repertoire(m, p)` (same name) |
@@ -280,8 +284,9 @@ triggered = ps.triggered_states(tau=2, tau_clamp=1)
 ### IIT version
 
 `substrate_modeler` predates IIT 4.0 and targeted 3.0-era PyPhi. Current PyPhi
-defaults to IIT 4.0, so Φ values and the available quantities differ. To
-reproduce 3.0-era results, apply the complete IIT 3.0 preset — setting the
+defaults to IIT 4.0, so Φ values and the available quantities differ. Install the
+`emd` extra (see {ref}`Getting started <install-pyphi>`).
+To reproduce 3.0-era results, apply the complete IIT 3.0 preset — setting the
 version alone would leave the measures and partition schemes on their 4.0
 defaults, which computes a mixture matching no paper (and is rejected by
 config validation):
@@ -332,18 +337,21 @@ substrate = build_substrate(
     unit_labels=("A", "B", "C"),
 )
 
-system = pyphi.System(substrate, (1, 0, 0))
-with pyphi.config.override(**pyphi.iit4_2023):  # deterministic, so φ_s = 0
-    print("phi:", float(system.sia().phi))      # without this 2023 pin
-print("distinctions:", len(system.ces().distinctions))
+analysis = pyphi.analyze(substrate, (1, 0, 0), formalism="IIT_3_0")
+print("Φ:", float(analysis.phi))
+print("concepts:", len(analysis.ces.distinctions))
 ```
 
-This `substrate` is byte-identical to `pyphi.examples.basic_substrate()`
-(φ_s = 0.415037 under the 2023 version of IIT 4.0 pinned above). It uses `build_substrate`
-with the **weighted-threshold** gates because this network has a single-input
-`B = and(C)`, which a 2-input truth-table gate can't express; the weighted
-`"and"`/`"or"` handle any fan-in (§5). For a mechanism-rich or endorsement
-substrate, use `create_substrate` with `resonator` / composite specs (§2, §4).
+The rebuilt TPM matches `pyphi.examples.basic_substrate()`. Under IIT 3.0
+this state gives Φ ≈ 2.3125 and four concepts. To ask the IIT 4.0 question,
+change `formalism` to `"IIT_4_0_2023"` or `"IIT_4_0_2026"`. Now `analysis.phi`
+reports $\varphi_s$, about 0.415037 under the 2023 preset and zero under the
+2026 preset because these deterministic dynamics fix the next state.
+
+The **weighted-threshold** gates in `build_substrate` allow a single input
+for `B = and(C)`, which a two-input truth table cannot express (section 5).
+For a substrate with endorsement or composite mechanisms, use
+`create_substrate` (sections 2 and 4).
 
 ---
 

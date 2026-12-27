@@ -6,10 +6,8 @@ version of the documentation). It publishes
 five kinds of file for programmatic reading; all paths below are relative to
 that site root.
 
-- `llms.txt` lists every narrative page with a one-line summary and a link to
-  its markdown source. Fetch it first to find the page you need.
-- `llms-full.txt` is the whole narrative site as one markdown file (roughly
-  440 KB). The generated API pages are left out of it.
+- `llms.txt` lists each narrative page by title and links to its Markdown source. Fetch it first to find the page you need.
+- `llms-full.txt` combines the narrative pages into one Markdown file. The generated API pages are left out of it.
 - `_sources/<path>.md.txt` is the markdown source of any page, where `<path>`
   is the page's path without `.html`; the how-to on building substrates, for
   example, is `_sources/howto/build-substrate.md.txt`.

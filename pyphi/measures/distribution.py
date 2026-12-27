@@ -105,12 +105,10 @@ class DistanceResult(float):
 
     Comparison and arithmetic follow exact :class:`float` semantics. Metadata is
     preserved through :func:`min` / :func:`max` and copying, but is dropped by
-    plain arithmetic, which returns an ordinary float. Tolerant comparison of φ
-    values at decision points — where two values equal to within
-    ``config.numerics.precision`` should be treated as equal — is performed
-    explicitly through :mod:`pyphi.numerics` and
-    :func:`pyphi.resolve_ties.resolve_ties`, not by the comparison operators of
-    this type.
+    plain arithmetic, which returns an ordinary float. Where a decision
+    allows ties within ``config.numerics.precision``, PyPhi applies that
+    tolerance explicitly through :mod:`pyphi.numerics` and
+    :func:`pyphi.resolve_ties.resolve`.
 
     Parameters
     ----------

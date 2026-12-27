@@ -52,23 +52,26 @@ Compare exact searches on rings of 3–16 units and explore opt-in `UPPER_BOUND`
 
 ## PyPhi 2.0 in code
 
+The IIT 3.0 examples require the `emd` extra. In the
+{ref}`preview installation command <install-pyphi>`,
+use `pyphi[emd]` before the `@`.
+
 ::::{tab-set}
 
 :::{tab-item} 1.x → 2.0
 ```python
-# PyPhi 1.x (IIT 3.0)
-# net = pyphi.Network(tpm, cm)
-# sub = pyphi.Subsystem(net, state, (0, 1))
-# sia = pyphi.compute.sia(sub)
-
-# PyPhi 2.0 (IIT 4.0 default — one entry point)
 import pyphi
 
 substrate = pyphi.examples.iit4_2023_fig1a_substrate()
-analysis = pyphi.analyze(
-    substrate, state=(0, 1, 1), subset=("A", "B")
-)
+state = (0, 1, 1)
+nodes = ("A", "B")
 
+# Reproduce a 1.x subsystem calculation under IIT 3.0.
+port = pyphi.analyze(substrate, state, subset=nodes, formalism="IIT_3_0")
+port.phi          # IIT 3.0 Φ ≈ 0.4648
+
+# Ask the IIT 4.0 (2026) questions about the same two units.
+analysis = pyphi.analyze(substrate, state, subset=nodes)
 analysis.phi      # φₛ ≈ 0.0405 (system integrated information)
 analysis.big_phi  # Φ  ≈ 1.5627 (structure integrated information)
 analysis.explain()
@@ -106,11 +109,15 @@ result.complexes  # winning complexes across micro & macro grains
 
 :::{tab-item} Exact matching
 ```python
-from pyphi.matching import PerceptualSystem, exact_matching
+import pyphi
+from pyphi.matching import PerceptualSystem
 
-# PerceptualSystem.exact_matching(environment, k=...) computes the
-# exact expected differentiation gap over all stimulus sequences of
-# length k, with no Monte Carlo sampling error.
+substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+system = PerceptualSystem(substrate, system_indices=(1, 2), sensory_indices=(0,))
+world = {(0,): 0.8, (1,): 0.2}
+
+# Compare expected differentiation with uniform stimulation over sequences of length 3.
+system.exact_matching(world, tau=2, tau_clamp=1, k=3)
 ```
 :::
 
@@ -118,16 +125,18 @@ from pyphi.matching import PerceptualSystem, exact_matching
 ```python
 import pyphi
 
-# 1. Search for a system partition on a large sparse network.
+# Try the large-system workflow on a small ring first.
+ring = pyphi.examples.iit4_2023_fig7_substrate()
+state = (1,) * ring.size
 with pyphi.config.override(mip_search="UPPER_BOUND"):
-    sia = pyphi.analyze(large_ring, state, compute="sia")
+    sia = pyphi.analyze(ring, state, compute="sia")
 
 sia.phi                        # φₛ for the selected partition
 sia.partition_score            # upper bound on the minimum score before the cap at fixed s*
 sia.specified_state_certified  # True when factored s* is proved exact
 
-# 2. Unfold a partial Φ-structure using exact mechanism MIPs.
-ces = pyphi.System(large_ring, state).ces(
+# Unfold a partial Φ-structure using exact mechanism MIPs.
+ces = pyphi.System(ring, state).ces(
     sia=sia, scope=pyphi.CESScope.up_to_order(2)
 )
 ces.big_phi                    # Φ of the scoped structure
@@ -158,8 +167,10 @@ traj = pyphi.analyze_trajectory(substrate, [(0, 1, 1)] * 1000)
 The default formalism is now **IIT 4.0 (2026)**, which adds the intrinsic
 information requirement $\varphi_s = \min(\varphi_c, \varphi_e, \mathit{ii}(s))$
 (Mayner, Marshall & Tononi 2026)—so **deterministic systems compute
-$\varphi_s = 0$**. Earlier formalisms remain first-class via `formalism=`:
-`"IIT_4_0_2023"`, `"IIT_3_0"`, and **actual causation** (`pyphi.actual`).
+$\varphi_s = 0$**. Pass `formalism="IIT_4_0_2023"` or
+`formalism="IIT_3_0"` to `pyphi.analyze` to reproduce earlier work.
+For **actual causation**, construct a transition and compute its account
+with `pyphi.actual`.
 
 → [The intrinsic-information requirement](theory/intrinsic-information.md) ·
 [Reproduce earlier versions](howto/earlier-versions.md) ·
@@ -205,12 +216,14 @@ and `exact_matching` (Mayner, Juel & Tononi 2024).
 (whats-new-api)=
 ### Rebuilt API, display, serialization, parallelism & AI tooling
 
-- **Frozen, self-explaining results:** immutable, hashable SIA/CES/distinction
-  objects with `.explain()`, `.diff()`, `.to_pandas()`, `.plot()`,
-  `ConfigSnapshot`, and `Provenance`.
+- **Inspect results.** Analyses, structures, SIAs and distinctions have
+  `.explain()`, `.diff()` and `.to_pandas()`. Analyses and structures
+  also have `.plot()`. Inspect `.config` and `.provenance` on the analysis,
+  structure or SIA to check how a result was computed.
 - **Typed serialization:** `pyphi.save` / `pyphi.load` (JSON, msgpack, `.gz`).
-- **Laptop to cluster:** unified `map_reduce` (process, thread, Dask) plus
-  `pyphi.campaign` for HTCondor sweeps and tie-preserving CES sharding.
+- **Parallel and distributed work.** `pyphi.parallel.map_fold` reduces
+  results in bounded windows. `pyphi.campaign` stages resumable sweeps and
+  sharded structures for local, Dask, HTCondor and Slurm execution.
 - **AI-assistant integration:** the `mcp` extra (see {doc}`/getting-started/index`) ships `pyphi-mcp`
   with cost guardrails and plots, alongside the hosted
   [IIT Expert](https://learniit.org/) primary-source literature connector.
@@ -234,6 +247,13 @@ and `exact_matching` (Mayner, Juel & Tononi 2024).
   An indeterminate result displays one representative and preserves the
   evidence of different readings. An uncertified search raises
   `UnresolvedCompositionError` by default. See [Tie-breaking](howto/tie-breaking.md).
+- **Rechecking earlier results.** An empty purview with reason
+  `TPM_REDUCIBLE` means the transition probabilities rule out all candidates.
+  Under `UPPER_BOUND`, `purview_margin` is unset. See
+  [selection margins](howto/tie-breaking.md). Check [grain search](howto/grain-search.md)
+  warnings for dropped candidates and `StateTieFallbackWarning` for a choice
+  of representative that can depend on unit order. See the
+  {ref}`migration checklist <audit-earlier-analyses>`.
 - **Large mechanism searches.** Symbolic families let you count and
   index tied cuts without building them all. PyPhi emits
   `MechanismFallbackWarning` before a binary mask search falls back
@@ -342,8 +362,8 @@ state-count limit with an array-size guard. Implemented in
 ::::
 
 ::::{dropdown} Heuristic upper-bound MIP search (`mip_search="UPPER_BOUND"`) — 18u dense, 100–200u sparse
-Opting into `config.formalism.iit.mip_search = "UPPER_BOUND"` replaces
-exhaustive MIP enumeration with sensitivity-guided seeding and $O(\text{deg})$
+Inside `with pyphi.config.override(mip_search="UPPER_BOUND"):`,
+PyPhi uses sensitivity-guided seeding and $O(\text{deg})$
 incremental-delta local search for system $\varphi_s$, plus vectorized 2-block
 Dinkelbach and greedy multi-block refinement for mechanism MIPs up to 16 units
 per side. Every selected partition is re-evaluated through the exact reference
@@ -470,7 +490,7 @@ also exercises the source doctests, exact searches, numerical boundaries
 and supported dependency versions. See the
 [release checks](https://github.com/wmayner/pyphi/blob/main/RELEASING.md).
 
-::::{dropdown} Implemented papers (10 papers, 231 passing test cases)
+::::{dropdown} Implemented papers (December 2026 benchmark, 231 passing test cases)
 | Year | Paper | Topic | Passing tests |
 |---:|---|---|---:|
 | 2014 | Oizumi, Albantakis & Tononi | IIT 3.0 formalism | 2 of 2 |

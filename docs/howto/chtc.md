@@ -29,7 +29,8 @@ machine with Apptainer):
 uv build                        # writes dist/pyphi-<version>-py3-none-any.whl
 ```
 
-`pyphi.def`:
+Keep a single PyPhi wheel in `dist/`. This `pyphi.def` installs the
+`cluster` extra for the Dask pilot. Patterns A and B can omit `[cluster]`.
 
 ```
 Bootstrap: docker
@@ -39,7 +40,9 @@ From: python:3.13-bookworm
     dist/pyphi-*.whl /opt/
 
 %post
-    pip install --no-cache-dir /opt/pyphi-*.whl
+    set -- /opt/pyphi-*.whl
+    test "$#" -eq 1 || exit 1
+    python -m pip install --no-cache-dir "$1[cluster]"
 
 %runscript
     exec python "$@"
@@ -119,13 +122,19 @@ The `dask` backend spreads a single computation's parallel levels
 (distinctions, purviews, partitions) across a Dask worker pool. On an
 HTCondor pool, [dask-jobqueue](https://jobqueue.dask.org) launches workers
 as ordinary condor jobs that connect back to a scheduler in your session
-on the access point:
+on the access point.
+
+Install the same PyPhi build with the `cluster` extra in the submitting
+environment for `dask_jobqueue` and `distributed`. Set `python` to the
+worker interpreter inside the image. The submitting machine's virtual
+environment path may be absent there.
 
 ```python
 from dask_jobqueue import HTCondorCluster
 from distributed import Client
 
 cluster = HTCondorCluster(
+    python="/usr/local/bin/python",
     cores=1,
     processes=1,
     memory="4GB",

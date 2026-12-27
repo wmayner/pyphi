@@ -616,10 +616,12 @@ def analyze(
     dict
         A ``card`` (human-readable text), a ``summary`` of scalar quantities,
         and a ``result_ref`` for ``inspect``, ``explain``, and ``diff_results``.
-        φₛ = 0 means the system does not exist as one whole, not that it has
-        no structure: either some partition makes no difference (the system is
-        *reducible*), or the system provides itself no repertoire of
-        alternatives (ii(s) = 0; see ``requirement_binding``).
+        Under IIT 4.0, a system with φₛ = 0 can still have structure.
+        Check ``null_reason`` for structural reducibility or tied specified
+        states. In the latter case, ``pre_specificity_phi`` gives the positive
+        value before specificity. For a scored partition, inspect the loss on
+        each side and ``requirement_binding`` when intrinsic information
+        limits φₛ.
 
         ``reused`` is true when the same analysis (substrate, state, subset,
         ``compute``, ``scope`` and effective configuration) is still held:

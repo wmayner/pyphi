@@ -74,8 +74,8 @@ print(plan.memory_summary())
 # Materialize a scheduler-agnostic directory (runnable locally or on any backend):
 camp = plan.write("my-campaign")
 
-# Or stage directly for CHTC / HTCondor:
-camp = plan.write(
+# To stage a separate copy directly for CHTC / HTCondor:
+chtc = plan.write(
     "my-chtc-campaign",
     backend=HTCondorBackend(
         container_image="pyphi.sif",
@@ -85,18 +85,19 @@ camp = plan.write(
 )
 ```
 
-For quick one-step preparation, `pyphi.campaign.prepare(...)` plans, writes,
-and stages HTCondor files by default (pass `backend=None` for a pure
-scheduler-agnostic directory, or pass `SlurmBackend(...)` / `HTCondorBackend(...)`):
+Alternatively, `pyphi.campaign.prepare` plans and writes a campaign in one
+step. It stages HTCondor files by default. Use `backend=None` to defer
+staging, or pass a scheduler backend. This independent example uses a
+different directory and requests four jobs.
 
 ```python
-from pyphi import campaign
+from pyphi import campaign, examples
 
-camp = campaign.prepare(
+quick = campaign.prepare(
     examples.basic_substrate(),
     states="all",
     compute="sia",
-    directory="my-campaign",
+    directory="quick-campaign",
     jobs=4,
 )
 ```
@@ -161,47 +162,64 @@ camp = plan.write(
 
 ## Execute locally, on Dask, on HTCondor, or on Slurm
 
-Because the directory layout is scheduler-agnostic, you can test locally, run
-the bulk on a cluster, and finish stragglers on your laptop against the exact
-same directory:
+A campaign can move between backends. If jobs need extra code or data,
+**stage those files before the first run**. The first staging records
+checksums in `staged-inputs.json`. Workers verify their copies. Reuse the
+same inputs for retries or prepare a fresh directory to change them.
+
+### Run the sweep locally
+
+The first sweep above fits in one task. Task IDs start at zero. This runs
+the first task and finishes any remaining tasks with up to four local
+workers. Completed tasks are skipped.
 
 ```python
-from pyphi.campaign import Campaign, DaskBackend, HTCondorBackend, LocalBackend, SlurmBackend
+from pyphi.campaign import Campaign, LocalBackend
 
 camp = Campaign.open("my-campaign")
+print(camp.n_tasks)
+camp.run(task_ids=[0], mode="sequential")
+camp.run(LocalBackend(workers=4))
+results = camp.collect()
+```
 
-# 1. Local multi-process execution (respects cgroup/slot CPU limits and pins BLAS threads):
-camp.run(LocalBackend(workers=4))              # or simply camp.run(workers=4)
-camp.run(task_ids=[3, 7], mode="sequential")   # run specific tasks
+### Choose a cluster backend
 
-# 2. Dask Distributed (scatters substrates/shared once; no shared filesystem needed):
+To run the same sweep on a cluster, choose one of these alternatives
+on a fresh or partially completed campaign. The sweep uses built-in
+functions, so it needs no `my_analysis.py`. For the custom map above,
+include its `code_files` on every staging.
+
+With a connected `distributed.Client` named `client`, Dask distributes
+the inputs without a shared filesystem.
+
+```python
+from pyphi.campaign import DaskBackend
+
 camp.run(DaskBackend(client))
+```
 
-# 3. HTCondor / CHTC:
+For HTCondor, stage the job files and run `condor_submit pyphi.sub` in
+the campaign directory on the access point.
+
+```python
+from pyphi.campaign import HTCondorBackend
+
 camp.stage(HTCondorBackend(
     container_image="pyphi.sif",
-    code_files=["my_analysis.py"],
     auto_memory_retry=True,
     extra_submit={"+LongJob": "true"},
 ))
-# Then copy to access point and run `condor_submit pyphi.sub`, or on the access point:
-# camp.submit(HTCondorBackend(...))
-
-# 4. Slurm job array:
-camp.stage(SlurmBackend(
-    partition="shared",
-    time="04:00:00",
-    code_files=["my_analysis.py"],
-))
-# Then run `sbatch pyphi.sbatch`, or on the login node:
-# camp.submit(SlurmBackend(...))
 ```
 
-The first batch staging records checksums for `code_files` and `extra_files`
-in `staged-inputs.json`. Use the same files when staging again. Workers
-verify their copies before running. To change staged inputs, prepare a new
-directory so that retries and queued jobs share the original inputs.
-If a campaign will use staged code or data, stage it before the first run.
+For a Slurm job array, stage the files and run `sbatch pyphi.sbatch` in
+the campaign directory on the login node.
+
+```python
+from pyphi.campaign import SlurmBackend
+
+camp.stage(SlurmBackend(partition="shared", time="04:00:00"))
+```
 
 Each Slurm submission reads an immutable `slurm-<digest>.txt` task list.
 Keep these files alongside `pyphi.sbatch` while any array is active. Calling

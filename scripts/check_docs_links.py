@@ -1,5 +1,6 @@
-"""Check PyPhi documentation URLs used by the public quick start and package."""
+"""Check PyPhi URLs in the quick start, package and downloadable notebooks."""
 
+import json
 import re
 import time
 import urllib.error
@@ -30,6 +31,17 @@ def check(url):
     return False
 
 
+def notebook_urls(path: Path) -> set[str]:
+    """Include Markdown links without scanning embedded notebook outputs."""
+    cells = json.loads(path.read_bytes())["cells"]
+    return {
+        url
+        for cell in cells
+        if cell["cell_type"] == "markdown"
+        for url in LINK.findall("".join(cell["source"]))
+    }
+
+
 def main():
     files = [
         Path("README.md"),
@@ -39,6 +51,8 @@ def main():
     urls = set()
     for path in files:
         urls.update(LINK.findall(path.read_text(encoding="utf-8")))
+    for notebook in Path("docs").glob("*/*.ipynb"):
+        urls.update(notebook_urls(notebook))
     missing = [url for url in sorted(urls) if not check(url)]
     if missing:
         raise SystemExit(f"Unreachable URLs: {missing}")

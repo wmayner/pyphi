@@ -111,10 +111,14 @@ without certifying a bound.
 `distinctions.scope`. A slice or filter that removes distinctions
 records the remaining mechanisms and retains the purview limits.
 `system.ces(distinctions=distinctions)` keeps these restrictions visible.
-Reuse checks units, mechanism states and recorded scientific settings.
-It cannot establish identical dynamics, background state or search strategy,
-so the inherited scope cannot certify a bound. For a certificate, compute
-the structure with `system.ces(scope=scope)` and check `ces.big_phi_is_lower_bound`.
+PyPhi checks the units, mechanism states and recorded scientific settings.
+A computed collection also carries a system fingerprint. PyPhi rejects a
+mismatch in dynamics, background, partition or grain. An older collection
+without a fingerprint cannot provide this check.
+
+Matching the system alone does not certify a lower bound for a reused
+collection. To request a certificate, compute `system.ces(scope=scope)`
+directly and check `ces.big_phi_is_lower_bound`.
 
 Passing `scope=` directly to `pyphi.analyze` under `mip_search="UPPER_BOUND"`
 also permits heuristic mechanism searches. Use the two calls above to keep

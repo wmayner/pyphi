@@ -1,0 +1,107 @@
+"""Exercise the published Python examples that are outside MyST notebooks."""
+
+import re
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import pyphi
+from test.conftest import skip_if_no_emd_backend
+
+ROOT = Path(__file__).resolve().parents[2]
+DOCS = ROOT / "docs"
+CAMPAIGNS = DOCS / "howto/campaigns.md"
+
+
+def _examples(path: Path) -> list[str]:
+    """Read ordinary Python fences. Sphinx executes the code-cell fences."""
+    text = path.read_text(encoding="utf-8")
+    return re.findall(r"^```python\n(.*?)^```$", text, re.MULTILINE | re.DOTALL)
+
+
+def _example(path: Path, marker: str) -> str:
+    (source,) = (block for block in _examples(path) if marker in block)
+    return source
+
+
+@skip_if_no_emd_backend
+@pytest.mark.parametrize(
+    "guide",
+    [DOCS / "migration/migration-2.0.md", ROOT / "pyphi/mcp/content/migration.md"],
+    ids=["site", "assistant"],
+)
+def test_1x_port_preserves_calculation(guide):
+    substrate = pyphi.examples.iit4_2023_fig1a_substrate()
+    inputs = {
+        "tpm": np.asarray(substrate.tpm),
+        "cm": substrate.cm,
+        "state": (0, 1, 1),
+        "nodes": (0, 1),
+    }
+    # A port has to select IIT 3.0 even when the surrounding project uses 4.0.
+    with pyphi.config.override(**pyphi.iit4_2026):
+        exec(_example(guide, "pyphi.Substrate(tpm, cm=cm)"), inputs)
+    analysis = inputs["analysis"]
+    assert analysis.config.formalism.iit.version == "IIT_3_0"
+    assert analysis.system.unit_indices == (0, 1)
+    assert analysis.system.proper_state == (0, 1)
+    assert inputs["phi"] == pytest.approx(0.464772, abs=1e-6)
+    assert inputs["concepts"] is analysis.ces.distinctions
+
+
+@skip_if_no_emd_backend
+def test_substrate_modeler_port_preserves_the_tpm_and_formalism():
+    guide = DOCS / "migration/from-substrate-modeler.md"
+    env = {}
+    with pyphi.config.override(**pyphi.iit4_2026):
+        exec(_example(guide, "unit_functions="), env)
+    expected = pyphi.examples.basic_substrate()
+    np.testing.assert_array_equal(
+        np.asarray(env["substrate"].tpm), np.asarray(expected.tpm)
+    )
+    analysis = env["analysis"]
+    assert analysis.config.formalism.iit.version == "IIT_3_0"
+    assert analysis.phi == pytest.approx(2.3125, abs=1e-5)
+    assert len(analysis.ces.distinctions) == 4
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        pytest.param(
+            block,
+            id=f"example-{index}",
+            marks=[skip_if_no_emd_backend] if "IIT_3_0" in block else [],
+        )
+        for index, block in enumerate(_examples(DOCS / "whats-new-in-2.0.md"), start=1)
+    ],
+)
+def test_release_examples_run_independently(source):
+    with pyphi.config.override(**pyphi.iit4_2026):
+        exec(source, {})
+
+
+def test_campaign_quick_start(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    env = {}
+    with pyphi.config.override(**pyphi.iit4_2026):
+        for marker in (
+            "plan = Campaign.sweep(",
+            "quick = campaign.prepare(",
+            "camp.run(task_ids=",
+        ):
+            exec(_example(CAMPAIGNS, marker), env)
+    assert len(env["results"]) == 12
+    assert env["camp"].n_tasks == 1
+    assert env["quick"].n_tasks == 4
+
+
+@pytest.mark.parametrize("backend", ["SlurmBackend", "HTCondorBackend"])
+def test_campaign_staging(tmp_path, monkeypatch, backend):
+    monkeypatch.chdir(tmp_path)
+    env = {}
+    with pyphi.config.override(**pyphi.iit4_2026):
+        exec(_example(CAMPAIGNS, "plan = Campaign.sweep("), env)
+        exec(_example(CAMPAIGNS, f"camp.stage({backend}("), env)
+    assert (tmp_path / "my-campaign/remaining.txt").exists()

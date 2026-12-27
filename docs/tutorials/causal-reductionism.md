@@ -81,31 +81,26 @@ substrate = pyphi.examples.frog_substrate("F3")
 substrate
 ```
 
-## Reproducing the paper's settings
+## Configure the account
 
-The paper's analysis is actual causation computed with IIT 3.0 measures (see
-{doc}`../howto/earlier-versions`). We build that configuration from the
-built-in `iit3` preset and layer on the specific choices the paper
-uses: `WEDGE_TRIPARTITION` mechanism partitions, the absolute-intrinsic-
-difference (`AID`) measure, and the `WPMI` α-measure for actual causation. State
-validation is turned off because the frogs' observed states need not be
-reachable from every other state.
+For these accounts we use `WEDGE_TRIPARTITION` to partition a mechanism
+and its purview, and `WPMI` to measure causal strength $\alpha$. The
+actual-causation formalism has its own partition setting. An IIT preset
+alone leaves that setting unchanged. We disable state validation because
+the example supplies an observed transition directly.
 
 ```{code-cell} python
 frog_formalism = dict(
-    iit=replace(
-        pyphi.iit3["iit"],
+    actual_causation=replace(
+        pyphi.config.formalism.actual_causation,
         mechanism_partition_scheme="WEDGE_TRIPARTITION",
-        mechanism_phi_measure="AID",
+        alpha_measure="WPMI",
     ),
     validate_system_states=False,
-    alpha_measure="WPMI",
 )
 ```
 
-Constructing a substrate or transition does not depend on this configuration;
-only *computing the account* does. So we apply `frog_formalism` in a
-`config.override` block around each account computation.
+Apply these settings while computing each account.
 
 ## F3: the account of a frog's behavior
 
@@ -116,6 +111,9 @@ central units taken as potential effects.
 
 ```{code-cell} python
 with pyphi.config.override(**frog_formalism):
+    settings = pyphi.config.formalism.actual_causation
+    assert settings.mechanism_partition_scheme == "WEDGE_TRIPARTITION"
+    assert settings.alpha_measure == "WPMI"
     account = actual.account(pyphi.examples.frog_transition("F3"))
 
 account
@@ -131,9 +129,9 @@ len(account)
 
 ### The causes reductionism misses
 
-A *first-order* account would list only the causes of individual units. The
-interesting links are the **composite** ones, whose cause or effect spans more
-than one unit:
+We count a link as **composite** when its purview spans more than one
+unit. The purview is the specified cause for a cause link and the specified
+effect for an effect link. The mechanism itself can have any size.
 
 ```{code-cell} python
 composite = [link for link in account if len(link.purview) >= 2]
@@ -175,7 +173,7 @@ account.to_pandas()
 The paper's argument is comparative: as the wiring is simplified, the composite
 causal structure thins out, but it never disappears entirely — even the reduced
 frogs contain composite causes that reductionism cannot account for. We count
-the composite links in each species' account.
+the links with a multi-unit purview in each species' account.
 
 ```{code-cell} python
 for species in ("F3", "F2", "F1"):

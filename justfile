@@ -29,6 +29,7 @@ coverage: coverage-report
 docs:
     PYPHI_WELCOME_OFF=1 PYPHI_AGENT_NOTE_OFF=1 uv run --all-extras --group docs python scripts/prune_autosummary.py
     uv run --all-extras --group docs sphinx-build -W --keep-going -b html docs docs/_build/html
+    uv run --no-sync python scripts/check_docs_html.py
 
 # Open the built docs in a browser, building them first if there is no build
 open-docs:

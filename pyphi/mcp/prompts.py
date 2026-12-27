@@ -38,10 +38,10 @@ def register(mcp: Any) -> None:
             "topics with get_iit_reference. Then use explain() and inspect() "
             "on the result to read its findings (winning partition, runner-up, "
             "binding direction, ties) and its parts. In your explanation, cover:\n"
-            "- What are φₛ and Φ here; remember that φₛ=0 means the system "
-            "does not exist as one whole: either it is reducible, or it "
-            "provides itself no repertoire of alternatives (ii(s) = 0; see "
-            "requirement_binding).\n"
+            "- Which formalism was used and what its measures mean. Under "
+            "IIT 4.0 distinguish φₛ from Φ. For zero φₛ check null_reason, "
+            "pre_specificity_phi, the cause and effect losses, and "
+            "requirement_binding before explaining the result.\n"
             "- What the distinctions and relations are, concretely.\n"
             "- Any caveats, such as ties from a symmetric transition probability "
             "matrix.\n"
@@ -62,14 +62,13 @@ def register(mcp: Any) -> None:
             "Rewrite this PyPhi code for version 2.0:\n\n"
             f"{code}\n\n"
             "First read the 'migration' and 'gotchas' reference topics with "
-            "get_iit_reference. There are no deprecation shims, so every "
-            "pre-2.0 name must be changed. Apply the renames, replace "
-            "pyphi.compute.* with pyphi.analyze, update any config and jsonify "
-            "usage, and preserve the original behavior — if the code relied on "
-            'the old IIT 3.0 default, pass formalism="IIT_3_0" so the numbers '
-            "still match. Show the rewritten code and note any change that "
-            "alters computed values (especially that deterministic systems give "
-            "φ_s = 0 under IIT, the new default)."
+            "get_iit_reference. Preserve the state, connectivity, selected "
+            "units (subset=) and formalism. For the 1.x default pass "
+            'formalism="IIT_3_0" and mention the emd extra. Use pyphi.analyze '
+            "for a single system and the appropriate substrate methods for "
+            "complex searches. Update configuration and serialization calls. "
+            "Show the rewritten code and explain any change that could "
+            "affect the results."
         )
 
     @mcp.prompt()

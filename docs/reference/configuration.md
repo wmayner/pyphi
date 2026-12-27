@@ -75,7 +75,7 @@ for title, layer, cls in LAYERS:
     for field in dataclasses.fields(cls):
         default = html.escape(repr(getattr(instance, field.name)))
         parts.append(
-            f'<dt id="opt-{field.name}"><code>{field.name}</code>'
+            f'<dt id="opt-{layer}-{field.name}"><code>{field.name}</code>'
             f' <span class="pp-default">= {default}</span></dt>'
             f"<dd>{describe(docs.get(field.name, ''))}</dd>"
         )

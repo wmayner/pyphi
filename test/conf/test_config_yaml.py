@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import re
 import textwrap
+from pathlib import Path
 
 import pytest
 
@@ -119,63 +121,61 @@ class TestNestedYAMLLoader:
                 assert new in config, f"{old!r} points at unknown option {new!r}"
             assert old not in FIELD_TO_LAYER, f"{old!r} is still a live field"
 
-    def test_every_1x_option_in_the_migration_table_is_known(self):
-        """Each 1.x option in the migration guide's table is a live option
-        (spelled in uppercase), renamed, or removed, so its error names it."""
+    def test_migration_tables_cover_released_options_and_match_routing(self):
+        """Both 1.2.0 and 1.2.1 declare these Option fields in pyphi/conf.py."""
         from pyphi.conf._field_routing import former_option_location
 
-        table = [
-            "IIT_VERSION",
-            "MEASURE",
-            "REPERTOIRE_DISTANCE",
-            "REPERTOIRE_DISTANCE_SPECIFICATION",
-            "REPERTOIRE_DISTANCE_DIFFERENTIATION",
-            "CES_DISTANCE",
-            "ACTUAL_CAUSATION_MEASURE",
-            "PARTITION_TYPE",
-            "SYSTEM_PARTITION_TYPE",
-            "SYSTEM_PARTITION_INCLUDE_COMPLETE",
-            "SYSTEM_CUTS",
-            "DISTINCTION_PHI_NORMALIZATION",
-            "RELATION_COMPUTATION",
-            "STATE_TIE_RESOLUTION",
-            "MIP_TIE_RESOLUTION",
-            "PURVIEW_TIE_RESOLUTION",
-            "PICK_SMALLEST_PURVIEW",
+        released = {
             "ASSUME_CUTS_CANNOT_CREATE_NEW_CONCEPTS",
-            "SHORTCIRCUIT_SIA",
-            "SINGLE_MICRO_NODES_WITH_SELFLOOPS_HAVE_PHI",
-            "PRECISION",
-            "PARALLEL",
-            "PARALLEL_WORKERS",
-            "PARALLEL_BACKEND",
-            "PARALLEL_COMPLEX_EVALUATION",
-            "PARALLEL_PURVIEW_EVALUATION",
-            "PARALLEL_MECHANISM_PARTITION_EVALUATION",
-            "PARALLEL_RELATION_EVALUATION",
-            "PARALLEL_CUT_EVALUATION",
-            "PARALLEL_CONCEPT_EVALUATION",
-            "MAXIMUM_CACHE_MEMORY_PERCENTAGE",
-            "CACHE_REPERTOIRES",
             "CACHE_POTENTIAL_PURVIEWS",
+            "CACHE_REPERTOIRES",
+            "CACHE_SIAS",
+            "CACHING_BACKEND",
             "CLEAR_SUBSYSTEM_CACHES_AFTER_COMPUTING_SIA",
-            "REDIS_CACHE",
-            "REDIS_CONFIG",
-            "RAY_CONFIG",
+            "CUT_ONE_APPROXIMATION",
+            "FS_CACHE_DIRECTORY",
+            "FS_CACHE_VERBOSITY",
             "LOG_FILE",
             "LOG_FILE_LEVEL",
             "LOG_STDOUT_LEVEL",
-            "PROGRESS_BARS",
-            "WELCOME_OFF",
-            "REPR_VERBOSITY",
+            "MAXIMUM_CACHE_MEMORY_PERCENTAGE",
+            "MEASURE",
+            "MONGODB_CONFIG",
+            "NUMBER_OF_CORES",
+            "PARALLEL_COMPLEX_EVALUATION",
+            "PARALLEL_CONCEPT_EVALUATION",
+            "PARALLEL_CUT_EVALUATION",
+            "PARTITION_TYPE",
+            "PICK_SMALLEST_PURVIEW",
+            "PRECISION",
             "PRINT_FRACTIONS",
-            "LABEL_SEPARATOR",
-            "VALIDATE_SUBSYSTEM_STATES",
+            "PROGRESS_BARS",
+            "REDIS_CACHE",
+            "REDIS_CONFIG",
+            "REPR_VERBOSITY",
+            "SINGLE_MICRO_NODES_WITH_SELFLOOPS_HAVE_PHI",
+            "SYSTEM_CUTS",
+            "USE_SMALL_PHI_DIFFERENCE_FOR_CES_DISTANCE",
             "VALIDATE_CONDITIONAL_INDEPENDENCE",
-            "VALIDATE_JSON_VERSION",
-        ]
-        unknown = [name for name in table if former_option_location(name) is None]
-        assert unknown == []
+            "VALIDATE_SUBSYSTEM_STATES",
+            "WELCOME_OFF",
+        }
+        guide = Path(__file__).resolve().parents[2] / "docs/migration/migration-2.0.md"
+        text = guide.read_text(encoding="utf-8")
+
+        def options(header: str) -> set[str]:
+            table = text.split(f"| {header} option | 2.0 option |", 1)[1].split("\n\n")[
+                0
+            ]
+            return {
+                name
+                for row in table.splitlines()[2:]
+                for name in re.findall(r"`([A-Z_0-9]+)`", row.split("|")[1])
+            }
+
+        assert options("PyPhi 1.2.x") == released
+        for name in released | options("Development"):
+            assert former_option_location(name) is not None, name
 
     def test_unknown_top_level_key_raises(self, tmp_path):
         path = tmp_path / "config.yml"

@@ -75,8 +75,8 @@ reference.
   dropping it. The server keeps its most recently used results and substrates
   and drops the oldest; asking for a dropped handle gives the call that
   recreates it, and repeating a call returns the handle it gave before.
-- `plot(target, kind)` — render PyPhi's built-in visualizations (needs
-  `pip install pyphi[visualize]`): `kind="ces"` the Φ-structure,
+- `plot(target, kind)` — render PyPhi's built-in visualizations (requires the
+  `visualize` extra in the server environment). Choose `kind="ces"` the Φ-structure,
   `"repertoires"` the cause/effect repertoires, `"sweep"` a collected campaign
   sweep, `"diff"` a `diff_results` delta, `"connectivity"` the causal graph,
   `"tpm"` the transition probability matrix. Each figure is written to a

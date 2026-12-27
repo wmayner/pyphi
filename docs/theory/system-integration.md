@@ -75,9 +75,9 @@ analysis.sia.partition
 
 `analysis.phi` is $\varphi_s$; `analysis.sia` is the full **system irreducibility
 analysis** that produced it, including the MIP, the cause and effect sides, and
-`analysis.sia.normalized_phi`, which is $\varphi_s$ divided by the number of
-connections the MIP severs. Candidate systems are compared on $\varphi_s$
-itself, not on the normalized value.
+`analysis.sia.normalized_phi`, which is $\varphi_s$ divided by the
+{ref}`capacity of the winning cut <partition-capacity>`. Candidate systems
+are compared on $\varphi_s$ itself.
 
 The intrinsic-information requirement — a system must both furnish itself
 alternatives and specify one state — and its consequences (deterministic
@@ -88,16 +88,62 @@ systems have $\varphi_s = 0$) have {doc}`their own page <intrinsic-information>`
 The definitions above make two kinds of discrete choice. The specified
 cause and effect states are chosen by *maximizing* intrinsic specification
 over candidate states — the principle of maximal existence (Mayner, Marshall
-& Tononi, 2026, Eq. 12). The MIP is chosen by *minimizing* integrated
-information over partitions. The minimization compares partitions on a
-**normalized** value: each partition's $\min(\varphi_c, \varphi_e)$ divided
-by the number of connections it severs, which is the largest integrated
-information that partition could have (Mayner, Marshall & Tononi, 2026,
-Eq. 21[^eq21]). The intrinsic information does not enter this comparison. At the
-winning partition, $\varphi_s = \min(\varphi_c, \varphi_e, \mathit{ii}(s))$
-is reported **unnormalized** (Eqs. 22–23 of the same paper). Normalization makes the comparison
-fair across partitions of different sizes; the reported quantity, once the
-MIP is identified, is an absolute one.
+& Tononi, 2026, Eq. 12). The MIP minimizes the integration lost relative to the
+capacity of the cut.
+
+(partition-capacity)=
+### How the cut is normalized
+
+For a partition $\theta$, sum over the possible directed connections it
+severs, including connections absent from the substrate. A source unit
+$i$ with $k_i$ possible states contributes $\log_2 k_i$ bits per link.
+
+$$
+K(\theta) = \sum_{i \to j\,\text{cut by } \theta} \log_2 k_i.
+$$
+
+For each nonempty cut, divide the smaller of the two integration losses
+by this capacity. The MIP minimizes the resulting score.
+
+$$
+\text{score}(\theta) =
+\frac{\min(\varphi_c(\theta), \varphi_e(\theta))}{K(\theta)}.
+$$
+
+With binary units, $K$ is just the number of cut links. The same weighting
+applies to mechanism partitions. Count the earlier unit on each link,
+which belongs to the mechanism for an effect and to the purview for a cause.
+
+For example, let A retain one of three states and let B turn on exactly
+when A was in state 0. Cutting A → B removes $\log_2 3$ bits of effect
+information in this state. The normalized value is 1.
+
+```{code-cell} python
+import numpy as np
+
+a = np.zeros((3, 2, 3))
+b = np.zeros((3, 2, 2))
+for i, j in np.ndindex(3, 2):
+    a[i, j, i] = 1.0
+    b[i, j, int(i == 0)] = 1.0
+
+sub = pyphi.Substrate(marginals=[a, b])
+mixed = pyphi.System(sub, (0, 1))
+mip = mixed.find_mip(
+    pyphi.Direction.EFFECT, (0,), (1,)
+)
+assert np.isclose(mip.phi, np.log2(3))
+assert np.isclose(mip.normalized_phi, 1)
+float(mip.phi), float(mip.normalized_phi)
+```
+
+The intrinsic-information requirement applies **after** the system partition
+is selected (Mayner, Marshall & Tononi, 2026, Eq. 21[^eq21] and Eqs. 22–23).
+At the winning partition, PyPhi reports the unnormalized
+$\varphi_s = \min(\varphi_c, \varphi_e, \mathit{ii}(s))$.
+Its normalized value can therefore be smaller than the selection score.
+
+### Reading a margin
 
 Each such choice has a **margin**: the gap between the winner and the best
 competitor, in the units of the comparison. PyPhi reports these on the
@@ -120,8 +166,8 @@ substrate near a selection boundary is near a point where *what exists* —
 which state it specifies, which partition is minimal — changes discretely,
 even though the substrate's own parameters vary continuously. A small
 margin means the substrate is close to such a boundary, which no derivative
-of $\varphi_s$ reveals. Exact zeros are ties, resolved by explicit, configurable rules;
-see {doc}`Control tie-breaking </howto/tie-breaking>` for reading and
+of $\varphi_s$ reveals. A margin within the configured precision can
+flag sensitivity even when an exact search distinguishes the cuts. See {doc}`Control tie-breaking </howto/tie-breaking>` for reading and
 acting on margins, and
 {doc}`Explore substrate parameter landscapes </howto/landscape>` for
 converting them into distances in parameter space.

@@ -421,11 +421,11 @@ search is explicitly bounded by {class}`pyphi.macro.SearchBounds`:
 - `apportionment` / `max_background` — opt-in enumeration of background
   apportionments (Eq. 13/29).
 
-Every $\varphi_s$ evaluation in a driver run is memoized, and
-`result.records` exposes all of them, so the derivation is fully inspectable:
-{func}`pyphi.macro.intrinsic_units` returns the unit pool with one verdict
-per judged decomposition and update grain, and {func}`pyphi.macro.valid_systems`
-the admissible-system set.
+`result.records` lists the reachable candidates. A warning reports
+candidates dropped because their states were unreachable. Inspect the
+intermediate results with {func}`pyphi.macro.intrinsic_units` for the unit
+pool and the verdict on each decomposition and update grain, and
+{func}`pyphi.macro.valid_systems` for the admissible systems.
 
 Because a system's $\varphi_s$ is bounded by certified upper bounds — the
 single-sender effect-perturbation chord bound (under both IIT 4.0 2023 and
@@ -435,7 +435,7 @@ whose certified ceiling is strictly below an overlapping accepted
 complex's $\varphi_s$ cannot change the outcome. Skipped candidates appear in
 `result.records` with `gated=True`, carrying their ceiling in place of an
 exact $\varphi_s$. Results are identical either way; pass `prune="off"` to
-evaluate every candidate exactly.
+evaluate every reachable candidate exactly.
 
 ## Parallelism
 

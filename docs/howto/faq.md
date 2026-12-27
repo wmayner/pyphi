@@ -2,16 +2,17 @@
 
 ## Why is φₛ zero?
 
-Two reasons, and `analysis.sia.explain()` tells them apart. Either one side
-of the system is reducible outright (some partition makes no difference to
-its cause or its effect repertoire), or the system provides itself no
-repertoire of alternatives, so its intrinsic information is zero. Every
-deterministic network is in the second case: from its own perspective, its
-current state admits only one past and one future, so there is no
-difference for it to make to itself. Any indeterminism provides
-alternatives, so a noisy version of the same network can have positive
-$\varphi_s$. {doc}`read-result` walks through both cases, and
-{doc}`../theory/intrinsic-information` explains the requirement.
+Start with `analysis.sia.explain()` and `analysis.sia.reasons`.
+
+- **Reducibility.** A partition leaves the relevant cause or effect
+  probability unchanged or increases it, so the loss on that side is zero.
+- **Intrinsic information.** Under IIT 4.0 (2026), a deterministic system
+  has only one future from its current state. Effect differentiation is
+  zero even if it has several possible pasts. In the three-XOR network,
+  both `000` and `111` lead to `000`. See {doc}`../theory/intrinsic-information`.
+- **Specificity.** If intrinsically distinct structures still tie after
+  comparing system states, `NONUNIQUE_SYSTEM_STATE` can accompany a
+  positive `pre_specificity_phi`. See {ref}`specificity-zero`.
 
 ## My numbers differ from a paper, or from PyPhi 1.x
 
@@ -20,8 +21,10 @@ paper in 2023 need `formalism="IIT_4_0_2023"`; 1.x values need
 `formalism="IIT_3_0"` (1.x's Φ is `analysis.phi` under that version, not
 `analysis.big_phi`). {doc}`earlier-versions` describes what each version
 computes, and {doc}`../migration/migration-2.0` covers 1.x. If the version
-matches and a value still differs in the last decimals, compare with
-`pyphi.numerics.eq`, which respects the configured precision.
+matches, use `pyphi.numerics.eq` for comparisons at the configured
+precision within PyPhi 2.0. When checking stored 1.x results, allow about
+`1e-5` on the published examples. Some differ by more than the IIT 3.0
+preset's six-decimal tolerance.
 
 ## `StateUnreachableForwardsError`
 
@@ -61,10 +64,10 @@ turn on the disk result cache ({doc}`cache`) or shard across a cluster with
 
 ## The result says "effectively tied"
 
-Two partitions or two specified states came within the configured
-precision of each other; small symmetric networks do this constantly. The
-selection is still deterministic and follows the postulates, and the
-margins say how close it was. {doc}`tie-breaking`.
+The selection margin is within the recorded precision of zero. A small
+positive margin can flag a sensitive choice even when exact partition
+scores distinguish the candidates. Check the relevant margin and the tie
+evidence separately. See {doc}`tie-breaking`.
 
 ## Two calls with the same inputs gave different results
 

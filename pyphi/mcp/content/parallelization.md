@@ -12,7 +12,7 @@ installed**.
 Work at a given level runs in parallel when **all three** conditions hold:
 
 1. **The master switch is on**: `pyphi.config.parallel = True` (default
-   `False`). When `False`, every level and workflow runs sequentially. When
+   `False`). A per-call `parallel=` argument can override it. When
    `True`, all recommended levels and workflows (`sweep`, `optimize`,
    `analyze_trajectory`, `landscape_section`, `phi_posterior`,
    `dynamics.mean_dynamics`) parallelize
@@ -71,6 +71,11 @@ gated by the global `progress_bars` option).
   and an active `distributed.Client`). For batch sweeps on an HTCondor
   pool with no live worker connection, use a campaign instead — see the
   `campaigns` reference topic.
+
+For a custom Python workflow, `pyphi.parallel.map_fold` reduces results in
+bounded windows. It defaults to `parallel=True` and accepts a `folder=`
+such as `pyphi.parallel.FilterFold`. Use `ordered=True` to preserve input
+order. The retained results still need space in memory.
 
 ## Recipes
 

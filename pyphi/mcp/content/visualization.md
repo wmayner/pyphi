@@ -1,7 +1,9 @@
 # Plotting a Φ-structure and other figures
 
-PyPhi ships plotting helpers in `pyphi.visualize` (install the extra with
-`pip install pyphi[visualize]`). The `plot` tool exposes the common ones. For
+Use the `visualize` extra with the same PyPhi version and source as the
+project. For a preview install, use `pyphi[visualize]` before the `@` in the
+[installation command](https://pyphi.readthedocs.io/en/latest/getting-started/index.html).
+The `plot` tool exposes the common helpers in `pyphi.visualize`. For
 anything past its presets — a specific view, an analytically-computed structure,
 or a structure you assembled yourself — drive `pyphi.visualize.plot_ces`
 directly in Python. This is the reference for doing that without guessing.

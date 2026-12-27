@@ -22,17 +22,37 @@ small example system. The helpers need the `visualize` extra (see {doc}`/getting
 The cause-effect-structure plots (`plot_ces`, `highlight_phi_fold`) use
 [Plotly](https://plotly.com/python/) and are interactive — drag to rotate the
 3-D hypergraph, hover for detail. The rest use Matplotlib, and each returns its
-figure and axes as a `(fig, ax)` pair. Rendering the
-interactive figures in a page like this one needs the connected Plotly renderer
-selected once:
+figure and axes as a `(fig, ax)` pair. In a notebook, leave the figure as
+the last expression in a cell. In a script, assign it to `fig` and call
+`fig.show()`.
+
+```{code-cell} python
+:tags: [remove-cell]
+
+# Sphinx supplies MathJax. Load Plotly once without a second MathJax runtime.
+from itertools import count
+from IPython import get_ipython
+from IPython.display import HTML, display
+from plotly.graph_objects import Figure
+
+plot_ids = count()
+
+def display_plotly(figure):
+    index = next(plot_ids)
+    display(HTML(figure.to_html(
+        full_html=False,
+        include_plotlyjs="cdn" if index == 0 else False,
+        include_mathjax=False,
+        div_id=f"pyphi-plot-{index}",
+    )))
+
+formatter = get_ipython().display_formatter.ipython_display_formatter
+formatter.for_type(Figure, display_plotly)
+```
 
 ```{code-cell} python
 import numpy as np
 import matplotlib.pyplot as plt
-import plotly.io as pio
-
-pio.renderers.default = "notebook_connected"
-
 import pyphi
 from pyphi import examples, visualize as viz
 

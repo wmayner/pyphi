@@ -35,7 +35,7 @@ site root; this is the condensed agent-facing copy. Keep the two in sync.)
 | `subsystem.cause_tpm` / `effect_tpm` (and `proper_*`) (4.0 branch) | `system.cause_marginal` / `effect_marginal` (and `proper_*_marginal`) |
 | `pyphi.jsonify` | `pyphi.serialize` / `pyphi.save` / `pyphi.load` |
 | `pyphi.utils.eq` / `is_positive` / `is_nonpositive` | `pyphi.numerics.eq` / `is_positive` / `is_nonpositive` |
-| `pyphi.config.IIT_VERSION` | `pyphi.config.formalism.iit.version` |
+| `pyphi.config.IIT_VERSION` (4.0 branch) | `pyphi.config.formalism.iit.version` |
 | `ria.purview_state`, `mice.purview_state` (4.0 branch) | `ria.current_state`, `mice.current_state`; the state a mechanism specifies is `mice.specified_state.state` |
 | `state_specification.intrinsic_information` (4.0 branch) | `state_specification.intrinsic_specification` (`sia.intrinsic_information` is a different quantity, ii(s), and keeps its name) |
 | `subsystem.intrinsic_information(direction, mechanism, purview, ...)` (4.0 branch) | `system.intrinsic_specification(direction, mechanism, purview, ...)` |
@@ -100,12 +100,14 @@ paper's networks are new: `iit4_2023_fig1a_substrate()` and the other
 
 ### Configuration options
 
-| 1.x option | 2.0 option |
+| Earlier option | 2.0 option |
 | --- | --- |
-| `IIT_VERSION` | `formalism.iit.version`; select it with `analyze(..., formalism=)` or a preset (setting it alone raises) |
+| `IIT_VERSION` [4.0-branch] | Select a preset with `formalism=` or `config.override`. The selected version is recorded in `formalism.iit.version`. |
 | `MEASURE` (1.x), `REPERTOIRE_DISTANCE` (4.0 branch) | `formalism.iit.mechanism_phi_measure` and `formalism.iit.system_phi_measure` |
 | `REPERTOIRE_DISTANCE_SPECIFICATION` | `formalism.iit.specification_measure` |
 | `REPERTOIRE_DISTANCE_DIFFERENTIATION` | removed: differentiation is the surprisal of the specified state |
+| `USE_SMALL_PHI_DIFFERENCE_FOR_CES_DISTANCE` | Under IIT 3.0, `True` selects `ces_measure="SUM_SMALL_PHI"` (the signed difference of summed φ). The default is `"EMD"`. |
+| `CUT_ONE_APPROXIMATION` | Under IIT 3.0, `True` selects `system_partition_scheme="DIRECTED_BIPARTITION_CUT_ONE"`. Considering only cuts that isolate one unit can change the winning partition and Φ. |
 | `CES_DISTANCE` | `formalism.iit.ces_measure` |
 | `ACTUAL_CAUSATION_MEASURE` | `formalism.actual_causation.alpha_measure` |
 | `PARTITION_TYPE` / `SYSTEM_PARTITION_TYPE` | `formalism.iit.mechanism_partition_scheme` / `system_partition_scheme`; actual causation reads its own `formalism.actual_causation.mechanism_partition_scheme`, and a bare `config.mechanism_partition_scheme = ...` is ambiguous and raises |
@@ -113,6 +115,9 @@ paper's networks are new: `iit4_2023_fig1a_substrate()` and the other
 | `SYSTEM_CUTS` | removed; the `iit3` preset sets `system_partition_scheme="DIRECTED_BIPARTITION"` |
 | `PICK_SMALLEST_PURVIEW` (1.x), `*_TIE_RESOLUTION` (4.0 branch) | `formalism.iit.purview_tie_resolution`, `state_tie_resolution`, `mip_tie_resolution`, `sia_tie_resolution` |
 | `DISTINCTION_PHI_NORMALIZATION`, `RELATION_COMPUTATION`, `SHORTCIRCUIT_SIA`, `ASSUME_CUTS_CANNOT_CREATE_NEW_CONCEPTS`, `SINGLE_MICRO_NODES_WITH_SELFLOOPS_HAVE_PHI` | the same names, lowercase, under `formalism.iit` (`assume_partitions_cannot_create_new_concepts`, `single_micro_units_with_selfloops_have_phi`) |
+| `NUMBER_OF_CORES` | `infrastructure.parallel_workers`. Set `parallel=True` to enable parallelism. Use `-1` for all available cores or a positive worker limit. |
+| `CACHE_SIAS` | `infrastructure.disk_cache_results` persists both system analyses and cause-effect structures. |
+| `CACHING_BACKEND`, `MONGODB_CONFIG`, `FS_CACHE_DIRECTORY`, `FS_CACHE_VERBOSITY` | Removed. The disk result cache uses `__pyphi_cache__` in the working directory. Recompute old cache entries. |
 | `PRECISION` | `numerics.precision` |
 | `PARALLEL*`, `CACHE_*`, `PROGRESS_BARS`, `WELCOME_OFF`, `REPR_VERBOSITY`, `PRINT_FRACTIONS`, `LABEL_SEPARATOR`, `VALIDATE_*` | the same names, lowercase, under `infrastructure` (`PARALLEL_CUT_EVALUATION` → `parallel_partition_evaluation`, `PARALLEL_CONCEPT_EVALUATION` → `parallel_distinction_evaluation`, `VALIDATE_SUBSYSTEM_STATES` → `validate_system_states`, `CLEAR_SUBSYSTEM_CACHES_AFTER_COMPUTING_SIA` → `clear_system_caches_after_computing_sia`) |
 | `MAXIMUM_CACHE_MEMORY_PERCENTAGE` | `infrastructure.memory_ceiling_percentage` |
@@ -134,9 +139,9 @@ lists the registered scheme names.
 
 | 1.x | 2.0 |
 | --- | --- |
-| `compute.phi(subsystem)`, IIT 3.0's Φ | `analyze(substrate, state, formalism="IIT_3_0").phi`; `.big_phi` is IIT 4.0's Φ and raises under IIT 3.0 |
-| `compute.sia(subsystem).phi` | `analyze(...).sia.phi` |
-| `compute.ces(subsystem)` | `analyze(..., formalism="IIT_3_0").ces.distinctions`; `.ces` is a `CauseEffectStructure` under every version, with empty `.relations` under IIT 3.0 |
+| `compute.phi(subsystem)`, IIT 3.0's Φ | `analyze(substrate, state, subset=nodes, formalism="IIT_3_0").phi`; `.big_phi` is IIT 4.0's Φ and raises under IIT 3.0 |
+| `compute.sia(subsystem).phi` | `analyze(..., subset=nodes, formalism="IIT_3_0").sia.phi` |
+| `compute.ces(subsystem)` | `analyze(..., subset=nodes, formalism="IIT_3_0").ces.distinctions`; `.ces` is a `CauseEffectStructure` under every version, with empty `.relations` under IIT 3.0 |
 | `ces.phis`, `ces.mechanisms` | `ces.distinctions.phis`, `ces.distinctions.mechanisms` (tuples) |
 | `compute.major_complex(network, state)` | `substrate.maximal_complex(state, formalism="IIT_3_0")`: a `Complex` whose `.sia` is the analysis, or a falsy null complex when no candidate is irreducible |
 | `compute.complexes(network, state)` (every irreducible subsystem, overlapping included) | `substrate.irreducible_sias(state, formalism="IIT_3_0")` |
@@ -183,27 +188,30 @@ phi = pyphi.compute.phi(subsystem)
 ces = pyphi.compute.ces(subsystem)
 ```
 
-After:
+To reproduce the 1.x calculation, keep both the selected units and IIT 3.0.
+Install the `emd` extra for Earth mover's distance using the same
+PyPhi version and source as the project.
 
 ```python
 import pyphi
 
 substrate = pyphi.Substrate(tpm, cm=cm)
-analysis = pyphi.analyze(substrate, state)
+analysis = pyphi.analyze(substrate, state, subset=nodes, formalism="IIT_3_0")
 
-phi = analysis.phi   # system integrated information, φ_s
-ces = analysis.ces   # the Φ-structure
+phi = analysis.phi                  # IIT 3.0 Φ for the selected units
+concepts = analysis.ces.distinctions
 ```
 
-`pyphi.analyze` returns an `Analysis` with `.phi`, `.ces`, `.sia` (the system
-irreducibility analysis), and `.system` (the analyzed system). It analyzes
-the given units — the whole substrate by default, or the `subset` argument —
-and does not search for the complex; use `substrate.complexes(state)` or
-`substrate.maximal_complex(state)` for that. To analyze a specific subset,
-pass `subset=` or construct a `System` directly:
-`pyphi.System(substrate, state, subset=(0, 1, 2))`. Code that imported the
-low-level IIT 4.0 functions from `new_big_phi` now imports `sia` and `ces` from
-`pyphi.formalism.iit4`.
+`analysis.system` is the selected system and `analysis.sia` is its system
+irreducibility analysis. Omitting `subset` analyzes the whole substrate.
+Omitting `formalism` uses the active settings, which default to IIT 4.0
+(2026). Under that default, `analysis.phi` is φₛ.
+
+A complex search considers competing subsets. Use `substrate.complexes(state)`
+for the non-overlapping complexes or `substrate.maximal_complex(state)` for
+the strongest one. Pass `formalism="IIT_3_0"` to either for IIT 3.0.
+To include overlapping systems as in 1.x `compute.complexes`, use
+`substrate.irreducible_sias(state, formalism="IIT_3_0")`.
 
 ### Macro systems
 
@@ -233,27 +241,15 @@ both. Tell the user that macro results computed with 1.x have to be recomputed.
 
 ## 3. Choosing a formalism
 
-In 1.x a single `IIT_VERSION` toggle selected the formalism, defaulting to IIT
-3.0. In 2.0 the formalism is chosen per call, and **the default is now IIT 4.0
-(2026)** with the intrinsic information requirement.
-
-Before:
+Released PyPhi 1.2.x implemented IIT 3.0. The `IIT_VERSION` switch
+appeared on the IIT 4.0 development branch. In 2.0, select a formalism
+per call or apply its complete preset to a block of code.
 
 ```python
-pyphi.config.IIT_VERSION = 3.0   # global toggle, default 3.0
-```
+analysis = pyphi.analyze(substrate, state, subset=nodes, formalism="IIT_3_0")
 
-After:
-
-```python
-# per call — the reliable way; it sets the compatible measures for you
-analysis = pyphi.analyze(substrate, state, formalism="IIT_3_0")
-
-# for a block of code, apply the version's complete preset
 with pyphi.config.override(**pyphi.iit3):
-    analysis = pyphi.analyze(substrate, state)
-
-pyphi.config.formalism.iit.version   # "IIT_4_0_2026" by default
+    analysis = pyphi.analyze(substrate, state, subset=nodes)
 ```
 
 The available formalisms are `"IIT_3_0"`, `"IIT_4_0_2023"`, and
@@ -373,6 +369,9 @@ read this section before anything else.
   loss in an exact search. A small positive minimum can qualify a complex.
   `precision` still affects state and purview selection and sensitivity
   flags. Set `shortcircuit_sia=False` for the full partition sweep.
+- Check for `TPM_REDUCIBLE` when a mechanism has an empty purview. The
+  transition probabilities can rule out every candidate. With
+  `mip_search="UPPER_BOUND"`, `purview_margin` is `None`.
 - Inspect `ces.reading_status` before interpreting a particular Φ-structure.
   Equal Φ can hide intrinsically distinct readings. The reported structure
   is a representative when the status is `"indeterminate"`. If the search
@@ -536,8 +535,8 @@ of the unit functions is the user's own and takes `**kwargs`.
 
 1. Rename `Network`→`Substrate`, `Subsystem`→`System`, and the other names in
    the table above; fix every `import`.
-2. Replace `pyphi.compute.*` calls with `pyphi.analyze(substrate, state)` and
-   read `.phi` / `.ces` / `.sia` off the result.
+2. Preserve the units of each subsystem with `subset=nodes` in `pyphi.analyze`.
+   Map complex searches separately using the table above.
 3. Convert any `pyphi_config.yml` and `pyphi.config.*` writes to the layered
    form.
 4. Replace `pyphi.jsonify` save/load with `pyphi.save` / `pyphi.load`; recompute

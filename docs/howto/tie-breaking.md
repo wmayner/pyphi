@@ -104,7 +104,7 @@ largest; for the two options that select the maximum, the reverse holds.
 | --- | --- |
 | `PHI` | raw $\varphi$ |
 | `NEGATIVE_PHI` | raw $\varphi$ with its sign reversed |
-| `NORMALIZED_PHI` | $\varphi$ normalized by the number of cut connections |
+| `NORMALIZED_PHI` | $\varphi$ divided by the {ref}`capacity of the cut <partition-capacity>` |
 | `SIGNED_NORMALIZED_PHI` | normalized $\varphi$ before the positive-part clamp |
 | `NEGATIVE_NORMALIZED_PHI` | normalized $\varphi$ with its sign reversed |
 | `PURVIEW_SIZE` | number of units in the purview |

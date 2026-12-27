@@ -85,19 +85,23 @@ print("differentiation:",
 
 The deterministic transition offers no alternative effect, so the effect-side
 differentiation is $0$. The cause side records the network's two-fold
-predecessor degeneracy: each state is reachable from exactly two prior states,
+predecessor degeneracy: each reachable state has exactly two predecessors,
 so $-\log_2 \tfrac{1}{2} = 1$. The cause side is evaluated on the Bayesian
 posterior over prior states (Eqs. 6 and 11), so it measures predecessor
 degeneracy and can be positive even for deterministic dynamics; the effect
 side alone brings the minimum, and with it $\varphi_s$, to $0$.
 
-## Two ways to reach zero
+## When the intrinsic-information requirement sets φₛ to zero
 
-A system's $\varphi_s$ is zero either because one side's integration is zero
+For a fixed specified state, $\varphi_s$ can be zero because one side's integration is zero
 (some partition makes no difference) or because the requirement binds: both
 $\varphi_c$ and $\varphi_e$ are positive and $\mathit{ii}(s)$ is zero.
 {meth}`explain() <pyphi.formalism.iit4.SystemIrreducibilityAnalysis.explain>` distinguishes them: the second case carries a
 `requirement_binding` finding, the first does not.
+
+Across tied system states, specificity can also set a positive value to
+zero. See the {ref}`two-unit example <specificity-zero>` and check for
+`NONUNIQUE_SYSTEM_STATE` in `sia.reasons`.
 
 ```{code-cell} python
 basic = pyphi.analyze(pyphi.examples.basic_substrate(), (1, 1, 0), compute="sia")
@@ -139,12 +143,11 @@ and which term did so:
 
 ## Indeterminism and grain
 
-Any indeterminism provides a repertoire of alternatives, so probabilistic
-systems have $\varphi_s > 0$ whenever they are integrated. The requirement can
-still set the value: for the aB system above, $\mathit{ii}(s)$ is smaller
-than $\min(\varphi_c, \varphi_e)$, so $\varphi_s$ is about $0.04$. Slight
-noise suffices for existence; the three-unit noisy grid computes a small but
-positive value:
+Noise can give a system alternative effects. Whether $\varphi_s$ is
+positive also depends on the observed state, the available causes,
+integration and specificity. For the aB system above, $\mathit{ii}(s)$
+is smaller than $\min(\varphi_c, \varphi_e)$, so $\varphi_s$ is about
+$0.04$. The three-unit noisy grid also has a small positive value.
 
 ```{code-cell} python
 pyphi.analyze(pyphi.examples.grid3_substrate(), (0, 0, 0)).phi
@@ -179,8 +182,8 @@ The minimum partition is selected on the normalized integrated
 information without the intrinsic-information term, and $\mathit{ii}(s)$
 enters the minimum at the selected partition. Specified-state ties are
 compared on $\varphi_s$ including the term, so a deterministic system's tied
-readings compare equal at zero and the reported state is a canonical
-representative, while readings tied at positive $\varphi_s$ escalate to
+readings compare equal at zero and PyPhi reports a representative.
+Readings tied at positive $\varphi_s$ escalate to
 $\Phi$ (see {doc}`Control tie-breaking <../howto/tie-breaking>`).
 
 ## Reproducing earlier values

@@ -13,24 +13,25 @@ order. This is the most common source of indexing mistakes. Always pass and
 read states as tuples in unit order, e.g. `(1, 1, 0)`, and let PyPhi handle the
 indexing.
 
-## 2. φₛ = 0 means the system does not exist as one whole, not "no structure"
+## 2. A system with φₛ = 0 can still have structure
 
-A zero value of φₛ means the system does not exist as one integrated whole.
-There are two ways to reach it. Either the system is **reducible**: some
-partition makes no difference. Or the system provides itself no repertoire of
-alternatives (ii(s) = 0), which sets φₛ to 0 even when φ_c and φ_e are both
-positive; the `requirement_binding` key of the `analyze` summary says when
-this is the case. Neither means the system is empty
-or uninteresting. Feed-forward systems, for instance, have φₛ = 0 by
-construction: the way the minimum partition is defined (Albantakis et al. 2023,
-Eq. 23) ensures φₛ = 0 for any system that is not strongly connected.
+Check `summary.null_reason` first. A feed-forward system lacks strong
+connectivity. A system with `NONUNIQUE_SYSTEM_STATE` has intrinsically
+different maximizing structures for tied specified states. Report the
+positive `pre_specificity_phi` separately from the final zero.
+
+For a scored partition, zero can also mean that a cut caused no loss on
+one side or that intrinsic information limited φₛ. In the latter case,
+`requirement_binding` gives the term and direction. Deterministic dynamics
+give a single future even when several pasts are possible.
 
 ## 3. φₛ and Φ are different quantities
 
-`analyze(...).phi` (and `.sia.phi`) is **φₛ**, system integrated information:
-whether the system exists as one whole, computed as the minimum of the cause
-side, the effect side (both over the normalized minimum partition), and the
-system's intrinsic information ii(s).
+Under IIT 4.0, `analyze(...).phi` (and `.sia.phi`) is **φₛ**, system
+integrated information. For a fixed specified state, take the smaller
+of the cause and effect losses at the minimum partition. Under the 2026
+preset the system's intrinsic information ii(s) also limits this value.
+
 `analyze(...).big_phi` (and `.ces.big_phi`) is **Φ**, structure integrated
 information: the plain sum of φ over all distinctions and relations. φₛ decides
 existence; Φ measures the quantity of structure. Do not report one as if it were
@@ -65,10 +66,10 @@ likely.
 
 ## 5. Results from earlier versions of IIT are not comparable
 
-PyPhi can also compute earlier versions of IIT, to reproduce published results.
-Their φ values are defined differently and cannot be compared with values
-computed under IIT; read `get_iit_reference("configuration")` before running or
-interpreting one.
+Match the formalism, state and subset when reproducing published results.
+Under IIT 3.0, `analysis.phi` and the tool's `summary.system_phi` report
+IIT 3.0's Φ. This is a different quantity from either IIT 4.0 measure.
+Read `get_iit_reference("configuration")` for the available presets.
 
 ## 6. Multi-valued (k-ary) units
 

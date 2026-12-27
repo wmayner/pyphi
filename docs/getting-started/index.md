@@ -23,6 +23,7 @@ state, read off the integrated information $\varphi_s$ and the associated
 $\Phi$-structure, and save the result to disk. After installing, the walkthrough
 takes about ten minutes.
 
+(install-pyphi)=
 ## Installation
 
 These instructions use a tested **2.0 development build**. The current PyPI

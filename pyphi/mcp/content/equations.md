@@ -68,8 +68,10 @@ specified state, `sia.intrinsic_information` for ii(s).
   minimum of this and the system's intrinsic information ii(s) (Mayner et al.
   2026, Eq. 23; below).
 - Eq. 23 — the **MIP**: the partition minimizing φₛ *normalized* by the maximum
-  possible value for that partition (its number of cut connections). The
-  normalization makes the MIP find the system's fault line.
+  possible value for that partition. Each severed possible directed link
+  contributes log₂ of the source unit's alphabet size, one bit for a binary
+  source. The source is the earlier unit, on the purview side for a cause
+  and on the mechanism side for an effect.
 
 **Exclusion: complexes**
 - Eqs. 24–26 — the recursive search for maximal substrates (complexes): the set
@@ -143,8 +145,8 @@ section or name.
 - Eq. 1 — the system transition function with background conditioning. It
   holds the background at its current state for both causes and effects, the
   pre-4.0 convention that IIT 4.0 Eqs. 3–4 replace.
-- Theorem 1 — the maximum φₛ for a partition equals the number of connections
-  it cuts.
+- Theorem 1 — for binary units, the maximum φₛ for a partition equals the
+  number of possible connections it cuts.
 
 ## Macro units and grain
 

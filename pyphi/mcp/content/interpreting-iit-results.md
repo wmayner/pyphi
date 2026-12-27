@@ -4,26 +4,28 @@ How to read an analysis result and explain it in plain language.
 
 ## What `analyze` gives back
 
+Check `summary.formalism` first. In IIT 3.0, `summary.system_phi` is Φ and
+there is no `summary.big_phi`. The following fields describe an IIT 4.0
+analysis. Which fields are present depends on `compute`.
+
 - `summary.system_phi` — **φₛ**, system integrated information. Positive means
-  the system is irreducible: it exists as one integrated whole. 0 means it does
-  not: either some partition makes no difference (the system is reducible), or
-  the system provides itself no repertoire of alternatives (ii(s) = 0; see
-  `requirement_binding` below). `summary.cause_phi` and `summary.effect_phi`
-  are the integration on the cause and effect sides; φₛ is the smallest of
-  those two and ii(s).
+  the system is irreducible. For zero, inspect `null_reason` and
+  `requirement_binding` before interpreting the partition. For a fixed
+  specified state under IIT 4.0 (2026), φₛ is the minimum of
+  `summary.cause_phi`, `summary.effect_phi` and ii(s). A tie between
+  different system states can still nullify a positive minimum.
 - `summary.mip` — the minimum partition, the system's weakest link.
 - `summary.null_reason` — present when φₛ is 0 for a structural reason (most
   often "not strongly connected", which every feed-forward system is) or when
   tied specified states yield non-isomorphic Φ-structures.
-- `summary.pre_specificity_phi` — present only when `summary.null_reason` is
-  non-unique specified states (`NONUNIQUE_SYSTEM_STATE`): the common positive
-  φₛ shared by the tied states before specificity nullified `system_phi` to 0.
+- `summary.pre_specificity_phi` — the positive φₛ that tied specified
+  states share before specificity sets `system_phi` to zero. In this case
+  `null_reason` says “its tied specified states give different Φ-structures”.
+  The corresponding Python reason is `NONUNIQUE_SYSTEM_STATE`.
 - `summary.big_phi` — **Φ**, the total structure integrated information (the sum
   over distinctions and relations). It is a different quantity
-  from `system_phi`; do not report one for the other. If you find yourself
-  reporting the same number for both, you have read the wrong field.
-- `summary.formalism` — the version of IIT that produced these numbers,
-  recorded for reproducibility.
+  from `system_phi`. Label the two separately even if their numerical values
+  happen to coincide.
 - `summary.num_distinctions` / `summary.num_relations` and their φ sums —
   the size and weight of the Φ-structure.
 - `summary.intrinsic_information` — **ii(s)**, the third term of φₛ.
@@ -86,7 +88,7 @@ Read `summary.congruence` first:
 
 ## How to narrate it
 
-1. **Lead with the two headline numbers, and keep them distinct.** For
+1. **Under IIT 4.0, give both values when available.** For
    units A and B of the `marshall_2023_fig3` example with every unit off:
    "This system has φₛ ≈ 0.064, so it is irreducible: it exists as one
    integrated whole. Its cause–effect structure has structure integrated

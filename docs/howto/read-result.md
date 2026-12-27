@@ -44,8 +44,9 @@ scope. `analysis.system_phi` names the system quantity in either version.
   the card shows **Φ (scoped)**. A greedy choice among tied readings can
   make even a smaller scope score higher than the full run.
 - **$\varphi_s$**: the system integrated information: whether the system exists as
-  one whole, and how irreducibly. It is `analysis.phi`. Zero means
-  *reducible*, not "no structure": a system can have $\varphi_s = 0$ and a nonzero Φ.
+  one whole, and how irreducibly. It is `analysis.phi`. A system with
+  $\varphi_s = 0$ can still have a nonzero Φ. Check the
+  {ref}`reason for zero <zero-system-phi>` before interpreting the structure.
 - **Distinctions, $\Sigma\varphi_d$**: how many mechanisms specify an irreducible
   cause–effect state, and their total φ.
 - **Relations, $\Sigma\varphi_r$**: how many congruent overlaps bind those distinctions,
@@ -80,20 +81,21 @@ sia = analysis.sia
 sia
 ```
 
-- **Normalized $\varphi_s$**: $\varphi_s$ divided by the number of connections
-  the minimum partition severs. The minimum partition itself is chosen on a
-  different value: for each partition, $\min(\varphi_c, \varphi_e)$ divided by
-  the number of connections that partition severs. The intrinsic information
-  ii(s) enters only after that choice, so when the intrinsic-information
-  requirement sets $\varphi_s$, the value shown here is smaller than the one
-  the partition was chosen on.
+- **Normalized $\varphi_s$** divides $\varphi_s$ by the
+  {ref}`capacity of the minimum partition <partition-capacity>`. Each
+  severed link counts for one bit here because the sources are binary.
+  Selection minimizes $\min(\varphi_c, \varphi_e)$ divided by the
+  capacity of each candidate partition. When intrinsic information
+  limits $\varphi_s$, the displayed value is smaller than the score used
+  to select the partition.
 - **Specified state** (cause and effect): the past and future states the
   system specifies with maximal intrinsic specification.
 - **Intrinsic specification**: how selectively and informatively the
   specified state is picked out (`sia.intrinsic_specification`).
 - **Intrinsic differentiation**: the surprisal of the specified state: how
-  much of a repertoire of alternatives the system provides itself. Zero for
-  a deterministic transition.
+  much of a repertoire of alternatives the system provides itself. A
+  deterministic transition has zero effect differentiation. Several
+  possible predecessors can still give positive cause differentiation.
 - **MIP**: the partition, written as its parts followed by the connections
   it severs (the grid shows the same connections); "Tied MIPs" counts
   other partitions tied with it. When a tie keeps the same partition and
@@ -103,7 +105,8 @@ sia
   search and whether factored specified-state search was certified exact
   (`sia.specified_state_certified`), and `partition_margin` is `None`.
 
-$\varphi_s$ is the smallest of three terms: the cause-side integration
+For each specified state under IIT 4.0 (2026), $\varphi_s$ is the smallest
+of three terms. These are the cause-side integration
 $\varphi_c$, the effect-side integration $\varphi_e$, and the intrinsic
 information ii(s), itself the smaller of specification and
 differentiation over both directions (see
@@ -124,27 +127,70 @@ PyPhi groups the remaining scores that tie with the smallest remaining
 score. The partition with the smallest canonical key wins this tie.
 Its gap can exceed the margin to the nearest other partition.
 
+(zero-system-phi)=
 ## When φₛ is zero
 
-There are two different reasons, and the findings above tell them apart.
+Start with `sia.explain()` and `sia.reasons`. A zero can arise during the
+partition search, when intrinsic information limits $\varphi_s$, or when
+the system fails to specify a unique cause–effect state.
 
-**Ordinary reducibility.** One side's integration is already zero: some
-partition of the system makes no difference to its cause or effect
-repertoire. Then `binding_direction` gives that side and there is no
-`requirement_binding` finding.
+**Ordinary reducibility.** A partition leaves the relevant probability
+unchanged or increases it. The loss on that side is zero after clamping.
+For a scored cut, `binding_direction` identifies the side. A structural
+check, such as lack of strong connectivity, can also rule out a system
+before the partition search.
 
-**The intrinsic-information requirement.** Both $\varphi_c$ and $\varphi_e$ are positive,
-but the system provides itself no repertoire of alternatives (a
-deterministic transition has zero differentiation), so ii(s) is zero and
-with it $\varphi_s$. Then a `requirement_binding` finding gives the term
-(`differentiation` or `specification`) and the direction, and the result card
-adds a "Why φ_s = 0" row reading "no repertoire of alternatives".
+**The intrinsic-information requirement.** Both $\varphi_c$ and $\varphi_e$
+can be positive while $\mathit{ii}(s)$ is zero. For example, a deterministic
+transition leaves the system no alternative effect. The
+`requirement_binding` finding gives the limiting term
+(`differentiation` or `specification`) and direction.
 
 ```{code-cell} python
 basic = pyphi.analyze(pyphi.examples.basic_substrate(), (1, 1, 0), compute="sia")
 print(float(basic.cause.phi), float(basic.effect.phi), basic.intrinsic_information)
 [f.value for f in basic.explain().findings if f.kind == "requirement_binding"]
 ```
+
+(specificity-zero)=
+### A tie that survives composition
+
+**Specificity.** Two distinct readings of a system can tie at positive
+$\varphi_s$ and at the largest structure $\Phi$. If their structures are
+intrinsically different, PyPhi returns a null SIA with reason
+`NONUNIQUE_SYSTEM_STATE` and preserves the common value in
+`sia.pre_specificity_phi`.
+
+Here the two entries in each row are the units' probabilities of turning
+on. Rows are in little-endian order, `00`, `10`, `01`, `11`.
+
+```{code-cell} python
+import numpy as np
+
+tpm = np.array([
+    [.875, .125],
+    [.125, .875],
+    [.125, .875],
+    [.875, .125],
+])
+tied = pyphi.analyze(
+    pyphi.Substrate(tpm), (1, 0), compute="sia"
+)
+before = tied.pre_specificity_phi
+assert tied.state_tie.status == "nonunique"
+assert np.isclose(before, 0.38529015588479176)
+assert tied.phi == 0
+
+print(tied.reasons[0].name)
+print(f"Before specificity: {before:.4f}")
+print(f"Final φₛ: {tied.phi}")
+print(*tied.state_tie.maximizers, sep="\n")
+```
+
+Both past states `00` and `11` remain paired with effect `01`. Neither
+wins, so the reported $\varphi_s$ is zero even though the pre-specificity
+value is about 0.3853. For ties between readings *within* one specified
+state, check `ces.reading_status`. See {doc}`tie-breaking`.
 
 ## Where to go next
 

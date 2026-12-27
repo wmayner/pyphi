@@ -77,27 +77,27 @@ def test_frog_accounts_have_composite_causes():
 
     from pyphi import actual
     from pyphi import config
-    from pyphi import iit3
 
     composite_counts = {}
     with config.override(
-        iit=replace(
-            iit3["iit"],
+        actual_causation=replace(
+            config.formalism.actual_causation,
             mechanism_partition_scheme="WEDGE_TRIPARTITION",
-            mechanism_phi_measure="AID",
+            alpha_measure="WPMI",
         ),
         validate_system_states=False,
-        alpha_measure="WPMI",
         progress_bars=False,
     ):
+        settings = config.formalism.actual_causation
+        assert settings.mechanism_partition_scheme == "WEDGE_TRIPARTITION"
+        assert settings.alpha_measure == "WPMI"
         for species in ("F1", "F2", "F3"):
             account = actual.account(examples.frog_transition(species))
             composite_counts[species] = sum(
                 1 for link in account if len(link.purview) >= 2
             )
 
-    assert all(count >= 1 for count in composite_counts.values())
-    assert composite_counts["F3"] > composite_counts["F1"]
+    assert composite_counts == {"F1": 2, "F2": 6, "F3": 13}
 
 
 def test_propagation_delay_d_gate_is_xor():

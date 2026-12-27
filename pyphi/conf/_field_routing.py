@@ -61,6 +61,7 @@ RENAMED_FIELDS: dict[str, tuple[str, ...]] = {
     "single_micro_nodes_with_selfloops_have_phi": (
         "formalism.iit.single_micro_units_with_selfloops_have_phi",
     ),
+    "number_of_cores": ("infrastructure.parallel_workers",),
     "parallel_cut_evaluation": ("infrastructure.parallel_partition_evaluation",),
     "parallel_concept_evaluation": ("infrastructure.parallel_distinction_evaluation",),
     "maximum_cache_memory_percentage": ("infrastructure.memory_ceiling_percentage",),
@@ -87,6 +88,19 @@ REMOVED_FIELDS: dict[str, str] = {
         "the iit3 preset sets system_partition_scheme='DIRECTED_BIPARTITION', "
         "the IIT 3.0 cut"
     ),
+    "cut_one_approximation": (
+        "for the IIT 3.0 cut-one approximation, set "
+        "formalism.iit.system_partition_scheme='DIRECTED_BIPARTITION_CUT_ONE'"
+    ),
+    "use_small_phi_difference_for_ces_distance": (
+        "for the signed difference of summed φ under IIT 3.0, set "
+        "formalism.iit.ces_measure='SUM_SMALL_PHI'"
+    ),
+    "cache_sias": "use infrastructure.disk_cache_results for SIAs and structures",
+    "caching_backend": "the disk result cache uses the local filesystem",
+    "fs_cache_directory": "the disk result cache uses ./__pyphi_cache__",
+    "fs_cache_verbosity": "",
+    "mongodb_config": "the disk result cache uses the local filesystem",
     "redis_cache": "results persist through infrastructure.disk_cache_results",
     "redis_config": "results persist through infrastructure.disk_cache_results",
     "ray_config": "",

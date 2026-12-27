@@ -111,9 +111,18 @@ your change. Build with `just docs` or run
 ```bash
 uv sync --locked --group docs --all-extras
 uv run --no-sync sphinx-build -W --keep-going -b html docs docs/_build/html
+uv run --no-sync python scripts/check_docs_html.py
 ```
 
-Open `docs/_build/html/index.html` to review the result.
+Open `docs/_build/html/index.html` to review the result. In each indexed
+module, public classes and functions in `__all__` need an API entry under
+the exported name or the defining name. The HTML check follows local
+links, verifies fragment IDs and catches Python references that render
+as unlinked code in the guides. Use executable MyST cells for examples.
+For ordinary Python blocks in tabs or before-and-after comparisons,
+add a test in `test/docs/test_guides.py` that runs the published snippet.
+Check links to published pages, including those in notebook Markdown,
+with `uv run --no-sync python scripts/check_docs_links.py`.
 
 ## Style
 

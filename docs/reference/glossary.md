@@ -115,11 +115,10 @@ minimum partition (MIP)
   {doc}`../theory/system-integration`.
 
 normalized φ
-  A partition's φ divided by the number of directed connections it severs,
-  counting every possible connection between its parts whether or not the
-  substrate has it. The minimum partition is chosen on this value; the
-  reported φ is the unnormalized value at the winning partition.
-  {doc}`../theory/system-integration`.
+  φ divided by the maximum possible integration across the cut. Each
+  possible severed link contributes log₂ of the number of states of its
+  source unit, one bit for a binary source. See {ref}`partition-capacity`
+  for the distinction between the selection score and reported φₛ.
 
 partition scheme
   The family of partitions a search ranges over: one setting for system
@@ -197,13 +196,15 @@ maximally irreducible cause and effect (MICE)
   {doc}`../theory/distinctions-and-relations`.
 
 selection margin
-  How far the winning partition (or state) was from its nearest competitor;
-  zero means an effective tie. {doc}`../howto/tie-breaking`.
+  The gap to the nearest competing candidate, when known. A small
+  positive gap can trigger `effectively_tied` even if a cut wins outright.
+  {doc}`../howto/tie-breaking`.
 
 tie
-  Two candidates (states, purviews, partitions, or systems) whose values
-  agree at the configured precision. Ties are resolved by the papers'
-  cascades and reported with a zero margin. {doc}`../howto/tie-breaking`.
+  Two or more candidates with equal scores under the comparison used
+  for that selection. Exact IIT 4.0 searches refine close cut scores
+  for a fixed specified state. Other choices, such as purview selection,
+  use the configured precision. {doc}`../howto/tie-breaking`.
 
 formalism
   The set of rules that turns a system into results. PyPhi computes IIT;
@@ -212,10 +213,10 @@ formalism
   separate analysis. {doc}`../howto/earlier-versions`.
 
 preset
-  The complete configuration of an earlier version of IIT: `iit3` or
-  `iit4_2023` in `pyphi.conf.presets`, applied with
-  `config.override(**preset)`; `analyze(..., formalism="IIT_4_0_2023")`
-  selects one for a single run. {doc}`../howto/earlier-versions`.
+  A compatible set of options for a version of IIT. Apply `pyphi.iit3`,
+  `pyphi.iit4_2023` or `pyphi.iit4_2026` with `config.override(**preset)`,
+  or use `analyze(..., formalism="IIT_4_0_2023")` for one call.
+  {doc}`../howto/earlier-versions`.
 
 actual causation
   The analysis of what caused what in one observed transition, measured in

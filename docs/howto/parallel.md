@@ -26,8 +26,8 @@ pyphi.config.progress_bars = False
 ## The global switch
 
 `pyphi.config.parallel` is the master switch for parallelism. When it is
-`False` (the default), everything runs sequentially no matter what else is
-configured. Setting it to `True` enables parallel execution uniformly across
+`False` (the default), analysis workflows run sequentially unless
+you explicitly request parallel execution on a call. Setting it to `True` enables parallel execution uniformly across
 workflows (`sweep`, `optimize`, `analyze_trajectory`, `landscape_section`,
 `phi_posterior`) and across the five recommended computation levels
 (`partitions`, `purviews`, `distinctions`, `complexes`, `macro_systems`),
@@ -35,14 +35,13 @@ while leaving `mechanism_partitions` and `relations` off unless explicitly
 enabled. Workers automatically run with nested parallelism disabled, so
 outer levels never oversubscribe CPU cores.
 
-It is in the infrastructure layer of the configuration, so it can also be
-read and written through its full path:
+Read the switch from the infrastructure layer. The layer itself is read-only.
 
 ```{code-cell} python
 pyphi.config.infrastructure.parallel
 ```
 
-Writing to the flat name routes to the same underlying option:
+Set it through the flat name. The change is visible in the layer.
 
 ```{code-cell} python
 pyphi.config.parallel = True
@@ -180,7 +179,7 @@ level encodes.
 
 As a rule of thumb:
 
-- **Small networks** (a handful of nodes) usually run *faster* sequentially.
+- **Small networks** (a handful of units) usually run *faster* sequentially.
   The default `sequential_threshold` on each level already runs these
   workloads sequentially, so turning on `pyphi.config.parallel`
   costs little for small problems.
@@ -192,6 +191,36 @@ As a rule of thumb:
 When in doubt, benchmark both. Because the result is identical either way, you
 can compare wall-clock time directly and pick whichever is faster for your
 network size.
+
+## Process results in bounded windows
+
+{func}`pyphi.parallel.map_fold` consumes an iterable in chunks. A
+{class}`~pyphi.parallel.fold.Fold` combines the mapped values as they
+arrive. For example, keep the states whose systems have positive φₛ
+with {class}`~pyphi.parallel.fold.FilterFold`.
+
+```{code-cell} python
+from itertools import product
+from pyphi.parallel import map_fold
+from pyphi.parallel.fold import FilterFold
+
+def analyze_state(bits):
+    return pyphi.analyze(substrate, bits, compute="sia")
+
+states = product((0, 1), repeat=substrate.size)
+with pyphi.config.override(parallel_workers=2):
+    irreducible = map_fold(
+        analyze_state, states, folder=FilterFold(), backend="thread", ordered=True
+    )
+[float(sia.phi) for sia in irreducible]
+```
+
+`map_fold` has its own `parallel` switch, which defaults to `True`.
+`ordered=True` preserves input order. `FilterFold` keeps truthy results by
+default. Workers can discard rejected
+results before sending each chunk back. The retained list still needs
+space for every match. For a count or a sum, implement a fold that keeps
+only the running total.
 
 ## Running on a cluster
 

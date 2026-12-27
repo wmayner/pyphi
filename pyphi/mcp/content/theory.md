@@ -61,10 +61,12 @@ system provides no alternatives, so its φₛ is 0. φₛ is **not**
 compositional. Complexes are found by recursive exclusion over the candidate
 sets of units: accept the candidate with the highest φₛ, exclude everything
 that overlaps it, and repeat on the rest.
-φₛ = 0 means the system does not exist as one whole: either some partition
-makes no difference (the system is reducible), or the system provides itself
-no repertoire of alternatives (ii(s) = 0). The `requirement_binding` key of the
-`analyze` summary says when ii(s) set the value.
+With φₛ = 0 the system does not qualify as a complex. Check `null_reason`
+for structural causes or a failure of specificity after a tie between
+system states. A partition can also cause zero loss on one side, or
+intrinsic information can limit φₛ to zero. The `requirement_binding`
+key of the `analyze` summary identifies a binding intrinsic-information
+requirement.
 
 **Φ (structure integrated information)** answers *how much structure does the
 complex specify?* Once the complex is fixed, its Φ-structure is unfolded, and Φ

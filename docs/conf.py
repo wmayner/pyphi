@@ -1,9 +1,14 @@
 """Sphinx configuration for the PyPhi documentation."""
 
+import inspect
 import os
 import sys
+from importlib import import_module
 from importlib.metadata import metadata
+from operator import attrgetter
 from pathlib import Path
+
+from sphinx.util import logging
 
 # Keep the import-time welcome banner out of autodoc's import of pyphi.
 os.environ["PYPHI_WELCOME_OFF"] = "1"
@@ -88,11 +93,20 @@ tippy_enable_mathjax = False
 # No network fetches at build time: no Wikipedia or DOI tooltips.
 tippy_enable_wikitips = False
 tippy_enable_doitips = False
-tippy_props = {"placement": "auto-start", "maxWidth": 480, "interactive": True, "delay": [200, 100]}
+tippy_props = {
+    "placement": "auto-start",
+    "maxWidth": 480,
+    "interactive": True,
+    "delay": [200, 100],
+}
 
 # --- API reference ----------------------------------------------------------
 
 autosummary_generate = True
+# A module can be documented under both its public aliases and its defining
+# name. Keep source links on the definitions so viewcode uses one namespace
+# for the return links on each source page.
+viewcode_follow_imported_members = False
 autodoc_member_order = "bysource"
 autodoc_typehints = "description"
 napoleon_use_rtype = False
@@ -221,5 +235,52 @@ def _write_redirects(app, exception):
         )
 
 
+def _definition(obj):
+    return f"{obj.__module__}.{obj.__qualname__}"
+
+
+def _check_public_exports(_app, env):
+    """Require API entries for public classes and functions in indexed modules."""
+    entries = {
+        name: kind
+        for name, _, kind, *_ in env.get_domain("py").get_objects()
+        if name == "pyphi" or name.startswith("pyphi.")
+    }
+    for name, kind in entries.items():
+        if kind != "module":
+            continue
+        module = import_module(name)
+        for alias in getattr(module, "__all__", ()):
+            public = f"{name}.{alias}"
+            if alias.startswith("_") or public in entries:
+                continue
+            obj = getattr(module, alias)
+            if not (inspect.isfunction(obj) or inspect.isclass(obj)):
+                continue
+            if _definition(obj) not in entries:
+                logging.getLogger(__name__).warning("Missing API entry for %s", public)
+
+
+def _resolve_reexport(app, env, node, contnode):
+    """Link a public Python alias to the documented definition, keeping its label."""
+    if node.get("refdomain") != "py":
+        return None
+    target = node["reftarget"]
+    if not target.startswith("pyphi."):
+        return None
+    try:
+        obj = attrgetter(target.removeprefix("pyphi."))(sys.modules["pyphi"])
+        definition = _definition(obj)
+    except (AttributeError, KeyError):
+        return None
+    if definition == target or not definition.startswith("pyphi."):
+        return None
+    return env.get_domain("py").resolve_xref(
+        env, node["refdoc"], app.builder, node["reftype"], definition, node, contnode
+    )
+
+
 def setup(app):
+    app.connect("env-updated", _check_public_exports)
+    app.connect("missing-reference", _resolve_reexport, priority=400)
     app.connect("build-finished", _write_redirects)

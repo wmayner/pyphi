@@ -174,9 +174,9 @@ It returns a {class}`~pyphi.macro.ComplexesResult` whose winners are
 {attr}`~pyphi.models.complex.Complex.exclusion_margin` — the $\varphi_s$ gap to
 the best overlapping rival it beat — and records the candidates excluded in
 its favor, including any with higher $\varphi_s$ that an earlier complex had
-already excluded; those do not enter the margin. A margin of zero means a
-rival tied at the configured precision, so the selection was decided by
-criteria beyond $\varphi_s$. For
+already excluded. Those candidates do not enter the margin. A gap within
+the recorded precision of zero sets `effectively_tied`, even if it is
+slightly positive. For
 how the recursion resolves overlapping candidates step by step, see the
 {doc}`recursive-exclusion tutorial <../tutorials/recursive-exclusion>`; for
 reading margins and controlling how ties are broken, see
