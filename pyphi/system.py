@@ -1360,7 +1360,8 @@ class System(Displayable, ToPandasMixin, Serializable):
         partitions : Iterable of DirectedBipartition, optional
             The partitions to evaluate, in place of all partitions of the scheme. They
             are evaluated even if the system isn't strongly connected, and φₛ is then
-            the value over the one with the smallest normalized φ.
+            the value over the one with the smallest normalized φ. If the system
+            specifies no cause or no effect, φₛ is 0 and none is evaluated.
         partition_scheme : str, optional
             Which partitions to consider, in place of
             ``config.formalism.iit.system_partition_scheme``.

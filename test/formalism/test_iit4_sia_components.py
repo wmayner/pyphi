@@ -151,6 +151,17 @@ def test_given_partitions_are_evaluated_whatever_the_connections(preset):
             assert system.sia(partition_scheme=scheme).phi == 0
 
 
+def test_given_partitions_of_a_system_without_an_effect():
+    # After state (0, 0), every state has probability 1/4, the same as by chance. A
+    # partition changes these probabilities.
+    substrate = Substrate([[0.5, 0.5], [0.2, 0.7], [0.8, 0.7], [0.5, 0.1]])
+    with config.override(**presets.iit4_2023):
+        cut = DirectedBipartition(Direction.EFFECT, (0,), (1,))
+        found = System(substrate, (0, 0)).sia(partitions=[cut])
+    assert found.phi == 0
+    assert found.reasons == [NullResultReason.NO_EFFECT]
+
+
 class TestNullSIAIntrinsicInformation:
     """Null SIAs must not fabricate a zero intrinsic differentiation.
 

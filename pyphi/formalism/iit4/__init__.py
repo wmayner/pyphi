@@ -722,7 +722,8 @@ def sia(
         ``config.formalism.iit.system_partition_scheme``.
     partitions : Iterable, optional
         The partitions to evaluate, in place of those of the scheme. They are
-        evaluated one at a time, also if the system isn't strongly connected.
+        evaluated one at a time, also if the system isn't strongly connected, but not
+        if it specifies no cause or no effect, because φₛ is then 0.
     system_state : SystemStateSpecification, optional
         The specified states. By default they are computed. The units and states
         given are checked, but not that they are the ones the system specifies.
