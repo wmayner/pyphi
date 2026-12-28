@@ -156,7 +156,7 @@ def test_sparse_ring_boundary_sizes_across_32_and_63_unit_cliffs(n: int) -> None
             est_sia = pyphi.estimate_analysis(sub, state, compute="sia")
             assert est_sia.system_solver is not None
             assert est_sia.system_solver.startswith("upper_bound")
-            assert est_sia.system_partition_units > 0
+            assert est_sia.system_partition_seconds > 0
 
         est_dist = pyphi.estimate_analysis(
             sub, state, compute="all_distinctions", scope=scope1
@@ -505,9 +505,10 @@ def test_estimate_analysis_covers_all_active_phases_and_modes() -> None:
         est_unscoped = pyphi.estimate_analysis(sub, state, compute="all_distinctions")
         assert est_unscoped.mechanisms > est_noncongruent.mechanisms
 
-        est_exact = pyphi.estimate_analysis(sub, state, compute="sia")
+        large = sparse_ring(20)
+        est_exact = pyphi.estimate_analysis(large, compute="sia")
         with config.override(mip_search="UPPER_BOUND"):
-            est_ub = pyphi.estimate_analysis(sub, state, compute="sia")
+            est_ub = pyphi.estimate_analysis(large, compute="sia")
         assert est_ub.system_solver is not None
         assert est_ub.system_solver.startswith("upper_bound")
-        assert est_ub.system_partition_units < est_exact.system_partition_units
+        assert est_ub.estimated_seconds < est_exact.estimated_seconds

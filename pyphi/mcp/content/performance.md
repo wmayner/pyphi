@@ -15,25 +15,24 @@ One processor core finishes these within minutes, with the default settings:
 | Φ of one system under IIT 3.0 | 5 |
 
 What counts is the size of the *system*. The network around it can be much larger. Each
-additional unit makes an analysis two to four times longer, and under IIT 3.0 about 15 times.
+additional unit makes an analysis two to five times longer, and under IIT 3.0 about 20 times.
 
 ## Estimate first
 
 Use `estimate_cost`, or `pyphi.estimate_analysis` in Python, with the same arguments as the
 analysis. It takes a few seconds and computes no φ. Then tell the user what to expect.
 
-- `estimated_seconds` is the time on one core. For a structure it is usually right within a
-  factor of three. For φₛ it is the time of the slowest networks, and many others take only a
-  small part of it. Under IIT 3.0 it is usually two to six times too high. Use it to tell
-  seconds from days.
+- `estimated_seconds` is the time on one core. It is usually right within a factor of three.
+  The time for φₛ alone varies more. For some networks, the estimate is twenty times too high
+  or too low.
 - If `walk_capped` is true, the counting stopped early, and the numbers are lower bounds that
   can be far too low. In Python, raise `limit`.
 - Ties are not included. If a symmetric system specifies several states equally well, even
   φₛ can take longer than estimated.
 
-`analyze` refuses an analysis that is estimated to take more than two minutes. If all units are
-connected, this begins at 9 units for a complete analysis, at 17 for φₛ alone, and at 5 under
-IIT 3.0. Pass `confirm_large=true` only if the user agrees after seeing the estimate.
+`analyze` refuses an analysis that is estimated to take more than five minutes on one core. If
+all units are connected, that is a complete analysis of 9 binary units or more, or one of 6
+under IIT 3.0. Pass `confirm_large=true` only if the user agrees after seeing the estimate.
 
 ## Make it faster
 

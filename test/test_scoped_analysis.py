@@ -195,7 +195,9 @@ class TestScopedAnalyzeAPI:
             assert estimate.purview_evaluations == 2
             plan = pyphi.cost.mechanism_workloads(sub, scope=scope, limit=6)
             assert plan[(0,)].max_repertoire_cells == 8
-            assert plan[(0,)].units == estimate.distinction_units
+            assert pyphi.cost.runtime_seconds(plan[(0,)].units) == pytest.approx(
+                estimate.distinction_seconds
+            )
 
     def test_scoped_iit4_exact_subset_and_lower_bound(self):
         sub, state = noisy_copy_ring(5, eps=0.02)

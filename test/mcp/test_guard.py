@@ -13,9 +13,7 @@ pytest.importorskip("mcp")
 from pyphi import relations
 from pyphi.analysis import AnalysisRequest
 from pyphi.conf import presets
-from pyphi.core._mean_product import MAX_COST
-from pyphi.cost import _MULTIPLICATIONS_PER_UNIT
-from pyphi.cost import units_for_runtime
+from pyphi.core import _mean_product
 from pyphi.exceptions import WorkLimitExceeded
 from pyphi.formalism import _distinctions
 from pyphi.formalism import iit4
@@ -48,11 +46,10 @@ def analyze(substrate, **arguments):
     [
         (dense_substrate, 8, {}, {}),
         (dense_substrate, 8, {"compute": "all_distinctions"}, {}),
-        (dense_substrate, 4, IIT_3_0, {}),
-        (dense_substrate, 16, {"compute": "sia"}, {}),
+        (dense_substrate, 5, IIT_3_0, {}),
         # From nine units, the partitions are then evaluated one by one.
         (dense_substrate, 8, {"compute": "sia"}, {"sia_tie_resolution": "PHI"}),
-        (majority_ring_substrate, 16, {"compute": "sia"}, {}),
+        (majority_ring_substrate, 20, {"compute": "sia"}, {}),
     ],
 )
 def test_the_largest_system_that_is_analyzed_without_a_confirmation(
@@ -83,14 +80,14 @@ def test_a_large_system_with_few_connections_is_analyzed():
 @pytest.mark.parametrize(
     "substrate, arguments, duration, shorter",
     [
-        (dense_substrate(9), {}, "8 minutes", ["compute='sia'"]),
+        (dense_substrate(9), {}, "16 minutes", ["compute='sia'"]),
         (
-            dense_substrate(17),
+            majority_ring_substrate(21),
             {"compute": "sia"},
-            "3 minutes",
+            "8.7e+08 years",
             ["mip_search='UPPER_BOUND'"],
         ),
-        (dense_substrate(5), IIT_3_0, "6 minutes", ["compute='distinctions'"]),
+        (dense_substrate(6), IIT_3_0, "60 minutes", ["compute='distinctions'"]),
     ],
 )
 def test_a_refusal_comes_at_once_and_lists_what_takes_less_time(
@@ -101,10 +98,11 @@ def test_a_refusal_comes_at_once_and_lists_what_takes_less_time(
         analyze(substrate, **arguments)
     assert time.perf_counter() - start < 5
     message = str(refusal.value)
-    assert f"about {duration} on one core, and the limit is 2 minutes" in message
+    assert f"about {duration} on one core, and the limit is 5 minutes" in message
     assert "confirm_large=true" in message
     assert "prepare_ces_campaign" in message
     assert re.findall(r"^- (\w+='\w+') .* takes", message, re.MULTILINE) == shorter
+    assert "about 0 seconds" not in message
 
 
 def test_a_confirmation_lifts_the_limit(monkeypatch):
@@ -123,10 +121,12 @@ def test_a_system_is_refused_if_its_work_can_not_be_counted(monkeypatch):
         analyze(majority_ring_substrate(5))
 
 
-def test_the_average_over_all_states_stays_within_its_own_limit():
+def test_the_average_over_all_states_stays_within_its_own_limit(monkeypatch):
     """Otherwise an analysis could be admitted and then fail partway through."""
-    units = units_for_runtime(_guard.LIMIT_SECONDS)
-    assert units * _MULTIPLICATIONS_PER_UNIT < MAX_COST
+    most = _mean_product.MAX_COST
+    monkeypatch.setattr(_mean_product, "multiplications", lambda *_: most)
+    with pytest.raises(ValueError, match="confirm_large=true"):
+        analyze(pyphi.examples.basic_substrate(), compute="sia")
 
 
 def test_partitions_are_limited_if_the_search_gives_no_answer(monkeypatch):
@@ -134,8 +134,8 @@ def test_partitions_are_limited_if_the_search_gives_no_answer(monkeypatch):
     monkeypatch.setattr(_system_mip, "MIN_SEARCHED_UNITS", 1)
     monkeypatch.setattr(_system_mip, "minimum_partition", lambda *_: None)
     limit = 21
-    per_partition = int(units_for_runtime(_guard.LIMIT_SECONDS)) // limit
-    monkeypatch.setattr(_guard, "SYSTEM_PARTITION_UNITS", per_partition)
+    each = _guard.LIMIT_SECONDS / (limit + 0.5)
+    monkeypatch.setattr(_guard, "SECONDS_PER_SYSTEM_PARTITION", each)
     substrate = pyphi.examples.basic_substrate()
 
     def no_partitions(*args, **kwargs):

@@ -188,6 +188,7 @@ different structures have the same Φ, and the one you get is only a representat
 | `SystemIrreducibilityAnalysis.to_pandas()` column `system` | `subset` |
 | `pyphi.models.pandas.record_to_series` | removed; `to_pandas()` always returns a `DataFrame` |
 | `AnalysisEstimate.compute == "full"` | `None`, as the `compute=` argument spells the full analysis |
+| `AnalysisEstimate.distinction_units` | `distinction_seconds`. The times of the other steps are `system_partition_seconds` and `specified_state_seconds` |
 
 ### Plots
 

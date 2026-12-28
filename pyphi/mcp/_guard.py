@@ -8,10 +8,8 @@ from typing import Any
 
 from pyphi import _work
 from pyphi.analysis import AnalysisRequest
-from pyphi.cost import SYSTEM_PARTITION_UNITS
+from pyphi.cost import SECONDS_PER_SYSTEM_PARTITION
 from pyphi.cost import AnalysisEstimate
-from pyphi.cost import runtime_seconds
-from pyphi.cost import units_for_runtime
 from pyphi.display.numbers import format_duration
 from pyphi.formalism.iit4 import _escalation
 from pyphi.parallel._resources import memory_limit
@@ -20,7 +18,7 @@ from pyphi.scope import resolve_scope
 
 #: The longest time that an analysis may take without ``confirm_large``, estimated for
 #: one core.
-LIMIT_SECONDS = 120
+LIMIT_SECONDS = 300
 
 #: The most steps for counting the work, which take about five seconds.
 COUNTING_STEPS = 1_000_000
@@ -70,8 +68,7 @@ def run(request: AnalysisRequest, confirm_large: bool) -> Any:
         if request.compute in (None, "ces") and request.scope is None:
             return  # The estimate includes it.
         full = replace(request, compute="ces", scope=None).estimate(COUNTING_STEPS)
-        more = runtime_seconds(full.distinction_units or 0)
-        seconds = estimate.estimated_seconds + more
+        seconds = estimate.estimated_seconds + (full.distinction_seconds or 0)
         if full.walk_capped or seconds > LIMIT_SECONDS:
             raise ValueError(
                 "The system specifies several states equally well, and only the Φ of "
@@ -110,27 +107,29 @@ def refuse_if_long(estimate: AnalysisEstimate) -> None:
 def _shorter_analyses(estimate: AnalysisEstimate) -> list[str]:
     """Describe the analyses of the same system that would stay within the limit."""
     structure = estimate.compute in (None, "ces")
-    total, distinctions = estimate.total_units, estimate.distinction_units
-    without_partitions = total - (estimate.system_partition_units or 0)
-    units: dict[str, int] = {}
+    state = estimate.specified_state_seconds or 0
+    distinctions = estimate.distinction_seconds
+    without_partitions = state + (distinctions or 0)
+    times: dict[str, float] = {}
     if structure and distinctions is not None:
-        units["compute='sia' gives φₛ alone"] = total - distinctions
+        partitions = estimate.system_partition_seconds or 0
+        times["compute='sia' gives φₛ alone"] = state + partitions
     if not estimate.walk_capped:
         if structure:
-            units["compute='distinctions' leaves out φₛ"] = without_partitions
+            times["compute='distinctions' leaves out φₛ"] = without_partitions
         if estimate.system_solver in ("searched", "enumerated"):
-            units["mip_search='UPPER_BOUND' can miss the minimum partition"] = (
+            times["mip_search='UPPER_BOUND' can miss the minimum partition"] = (
                 without_partitions
             )
-        if distinctions is not None and estimate.specified_state_units:
-            units[
+        if distinctions is not None and state:
+            times[
                 "compute='all_distinctions' leaves out φₛ and the state that the system "
                 "specifies"
             ] = distinctions
     return [
-        f"{text}, and takes {format_duration(runtime_seconds(work))}."
-        for text, work in units.items()
-        if runtime_seconds(work) <= LIMIT_SECONDS
+        f"{text}, and takes about {format_duration(seconds)}."
+        for text, seconds in times.items()
+        if seconds <= LIMIT_SECONDS
     ]
 
 
@@ -154,12 +153,11 @@ def _budget(estimate: AnalysisEstimate) -> _work.Budget:
     evaluated one at a time if a faster search gives no answer, to the choice among tied
     causes and effects, and to the number of relations that are listed one by one.
     """
-    units = int(units_for_runtime(LIMIT_SECONDS))
-    per_pair = max(1, estimate.system_partition_units or 0)
+    per_pair = max(estimate.system_partition_seconds or 0, 1e-3)
     return _work.Budget(
         {
-            "specified-state pairs": units // per_pair,
-            "system partitions": units // SYSTEM_PARTITION_UNITS,
+            "specified-state pairs": int(LIMIT_SECONDS / per_pair),
+            "system partitions": int(LIMIT_SECONDS / SECONDS_PER_SYSTEM_PARTITION),
             "Composition work units": COMPOSITION_WORK_LIMIT,
             "concrete relations": min(
                 RELATION_LIMIT, memory_limit() // (4 * RELATION_BYTES)

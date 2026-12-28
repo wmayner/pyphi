@@ -1,6 +1,7 @@
 """Tests for the unified object-display model (pyphi.display)."""
 
 import re
+import time
 
 import numpy as np
 import pytest
@@ -22,6 +23,7 @@ from pyphi.display.render.html import _LIGHT
 from pyphi.display.render.html import render as render_html
 from pyphi.formalism.iit4 import NullCauseEffectStructure
 from pyphi.formalism.iit4 import NullSystemIrreducibilityAnalysis
+from pyphi.formalism.iit4.bounds import number_of_possible_relations
 from pyphi.models.explanation import NullResultReason
 from test.conftest import IIT_4_CONFIG
 
@@ -74,20 +76,27 @@ def test_counts_have_all_digits_up_to_a_limit(count, text):
     assert format_count(count) == text
 
 
+def test_a_count_with_very_many_digits_is_written_quickly():
+    """For example, the number of possible relations in a system of 20 units."""
+    count = number_of_possible_relations(20)
+    start = time.process_time()
+    assert format_count(count) == "~3.37e+315652"
+    assert time.process_time() - start < 1
+
+
 @pytest.mark.parametrize(
-    "seconds, text",
+    "seconds,text",
     [
-        (0.003, "less than 2 seconds"),
-        (119, "119 seconds"),
-        (120, "2 minutes"),
-        (7_199, "120 minutes"),
-        (3 * 86_400, "3 days"),
-        (1e12, "31,688 years"),
-        (1e40, "3.2e+32 years"),
-        (float("inf"), "more than 1e+300 years"),
+        (0, "0 seconds"),
+        (0.0042159, "0.0042 seconds"),
+        (119, "120 seconds"),
+        (300, "5 minutes"),
+        (9_000, "2.5 hours"),
+        (4e11, "13,000 years"),
+        (1e300, "3.2e+292 years"),
     ],
 )
-def test_a_duration_in_words(seconds, text):
+def test_durations_are_rounded_and_given_in_a_suitable_unit(seconds, text):
     assert format_duration(seconds) == text
 
 

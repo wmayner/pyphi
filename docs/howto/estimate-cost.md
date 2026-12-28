@@ -55,17 +55,23 @@ estimate.estimated_seconds, estimate.walk_capped
 
 The time is for one state. For several states or systems, multiply it by their number.
 
-Use it to tell seconds from days, not to predict when a run will finish. In our
-measurements, nine out of ten estimates for a Φ-structure were right within a factor of
-three. This example takes about 4 seconds. The estimate for $\varphi_s$ was right for the
-networks that take longest. For many others it was far too high, because the search ends as
-soon as it finds a partition with $\varphi = 0$.
+Use it to tell minutes from days, not to predict when a run will finish. In our
+measurements, it was almost always right within a factor of three for networks with random
+probabilities. For the Φ-structures of some networks of logic gates it was up to seven times
+too high, and under IIT 3.0 up to ten times for networks with few connections. This example
+takes about 5 seconds.
 
 Now compare the Φ-structure with $\varphi_s$ alone:
 
 ```{code-cell} python
 round(pyphi.estimate_analysis(substrate, compute="sia").estimated_seconds, 3)
 ```
+
+From 8 units on, the time for $\varphi_s$ varies more from network to network. The search for
+the minimum partition ends as soon as it finds a partition with φ = 0, and it takes longer if
+many partitions come close to the minimum. In our measurements, the estimate was up to 25
+times too high for networks of logic gates, and up to 23 times too low for rings of parity
+gates.
 
 ### Plan for a network that you haven't built yet
 
@@ -95,7 +101,7 @@ pd.DataFrame(
         }
         for n in range(4, 11, 2)
     ]
-).round(1).set_index("units")
+).round(2).set_index("units")
 ```
 
 (capped-estimate)=
@@ -139,7 +145,8 @@ different quantity.
   $\varphi_s$, it compares their Φ, and this takes the distinctions of the system even with
   `compute="sia"`. To see how much work that could be, estimate
   `compute="all_distinctions"`. Ties are common in symmetric networks
-  ({doc}`/theory/ties`).
+  ({doc}`/theory/ties`). For rings of 9 to 14 majority gates, $\varphi_s$ took up to 100
+  times longer than estimated.
 - **Memory.** {doc}`cache` explains how to limit it, which matters most when several
   processes run at once.
 

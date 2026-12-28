@@ -1,1 +1,5 @@
-The MCP server has one limit for an analysis: it refuses one that is estimated to take more than two minutes on one core, unless you confirm it. It used to have five limits on different kinds of work. They refused complete analyses of 7 connected units, which take 16 seconds, but not those of 5 units under IIT 3.0, which take minutes. The message says how long the analysis would take and what would take less time.
+The MCP server refuses an analysis if it is estimated to take more than five minutes on one
+core. The message says how long it would take, and what would take less time. The server used
+to compare different counts with separate limits. These refused φₛ of 17 units, which takes
+about ten seconds, and allowed an analysis of six fully connected units under IIT 3.0, which is
+estimated to take an hour.

@@ -704,10 +704,10 @@ def _cell_sia_specs(
         notices.append(f"Cell {index} has a partial estimate for state ties")
     if reserve.pairs <= 1:
         return specs
-    specs = _reserve_shards(specs, reserve)
+    specs = _reserve_shards(specs, reserve, estimate)
     if specs[0].partitions is not None and reserve.composition:
         notices.append(
-            f"Cell {index} merge may require {reserve.composition} "
+            f"Cell {index} merge may require {reserve.composition:.3g} "
             "additional Composition units"
         )
     peak = max(reserve.composition, *(spec.units for spec in specs))

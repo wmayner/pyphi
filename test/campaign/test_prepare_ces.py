@@ -9,6 +9,7 @@ from pyphi.campaign import Campaign
 from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
 from pyphi.serialize import load
+from test.campaign.helpers import SPLIT_BUDGET
 
 BASIC_STATE = (1, 0, 0)
 
@@ -19,7 +20,7 @@ def test_prepare_ces_writes_shard_campaign(tmp_path):
         examples.basic_substrate(),
         states=BASIC_STATE,
         formalisms="IIT_4_0_2026",
-        units_per_job=50.0,
+        units_per_job=SPLIT_BUDGET,
     ).write(directory, backend="htcondor")
     assert isinstance(camp, Campaign)
     manifest = json.loads((directory / "manifest.json").read_text())
