@@ -11,190 +11,215 @@ kernelspec:
 
 # Read a result
 
-{func}`pyphi.analyze` returns an {class}`~pyphi.Analysis`. This page
-walks through what it prints and what each row means, then through the
-system irreducibility analysis underneath it and how to interpret an unexpected value.
+{func}`pyphi.analyze` returns an {class}`~pyphi.Analysis`. Displaying it
+prints a card with the main quantities. The first two sections of this page explain its rows
+and what you can conclude from them. The rest is for looking things up, for example when
+$\varphi_s$ is zero.
 
 ```{code-cell} python
 import pyphi
 
 pyphi.config.progress_bars = False
 substrate = pyphi.examples.iit4_2023_fig1a_substrate()
-analysis = pyphi.analyze(substrate, (0, 1, 1), subset=(0, 1))
+analysis = pyphi.analyze(substrate, (0, 1, 1), subset=("A", "B"))
 analysis
 ```
 
-For a table with one row per system, use `analysis.to_pandas()`. Inspect
-`system_phi_symbol`, `scope`, `big_phi_is_lower_bound`, `reading_status`
-and `composition_certified` before comparing rows. Certification of a
-reading applies to the supplied candidates. It cannot certify an
-upper-bound partition search or an unrestricted result from a restricted
-scope. `analysis.system_phi` names the system quantity in either version.
-`analysis.structure_phi` returns `None` for IIT 3.0.
-
 ## The analysis card
 
-- **Φ**: the structure integrated information, the sum of φ over every
-  distinction and every relation. It measures how much structure the system
-  specifies. It is `analysis.big_phi`. On a scoped partial structure
-  ({doc}`large-systems`), check `analysis.ces.big_phi_is_lower_bound`.
-  **Φ (scoped LB)** certifies a lower bound for the same specified state.
-  This requires exact mechanism MIPs, unrestricted purviews and readings
-  whose contributions cannot change when mechanisms are added. Otherwise
-  the card shows **Φ (scoped)**. A greedy choice among tied readings can
-  make even a smaller scope score higher than the full run.
-- **$\varphi_s$**: the system integrated information: whether the system exists as
-  one whole, and how irreducibly. It is `analysis.phi`. A system with
-  $\varphi_s = 0$ can still have a nonzero Φ. Check the
-  {ref}`reason for zero <zero-system-phi>` before interpreting the structure.
-- **Distinctions, $\Sigma\varphi_d$**: how many mechanisms specify an irreducible
-  cause–effect state, and their total φ.
-- **Relations, $\Sigma\varphi_r$**: how many congruent overlaps bind those distinctions,
-  and their total φ. Under the default analytical backend these are computed
-  in closed form; the individual relations are not enumerated, so they
-  cannot be listed one by one. {doc}`query-relations` shows what can be asked
-  of them and how to enumerate when you must.
-- **Formalism**: appears only on a result computed under an earlier version
-  of IIT, and gives that version (see {doc}`earlier-versions`). It is
-  `analysis.formalism`.
-- **The distinction table**: one row per distinction: its mechanism, $\varphi_d$,
-  and its cause and effect purviews, each written in the *state* the
-  distinction specifies. Large tables are truncated for readability to
-  `pyphi.config.repr_max_table_rows` rows (default 50; set to `None` to print
-  every row). An uppercase letter is a unit ON, lowercase is OFF,
-  and a unit with more than two states carries its state as a subscript
-  (`A₂`). A cause purview `a` means the mechanism specifies unit A being OFF
-  in the past. In code, a distinction's specified cause state is
-  `distinction.cause.specified_state.state`, and
-  `distinction.cause.current_state` is the current state of the same units.
-- **System**: the units and current state analyzed, the cause and effect
-  states the system specifies, the minimum partition (the cut
-  that makes the least difference: the system's weakest link), the system's
-  intrinsic information ii(s), and, when the intrinsic-information
-  requirement set $\varphi_s$, which term and direction did so. The next section
-  explains these.
+The letter φ stands for integrated information: φₛ is that of the system, φ{sub}`d` that of a
+distinction and φ{sub}`r` that of a relation. A *mechanism* is a unit or a group of units in its
+current state. The units that its cause or its effect is about are the *purview*.
 
-## The system irreducibility analysis
+```{table}
+:widths: 22 78
+
+| Row | What it tells you, and its name in code |
+| --- | --- |
+| **Φ** | Structure integrated information: the size of the structure within the system. It is the sum of φ over all distinctions and relations. `analysis.big_phi` |
+| **φₛ** | System integrated information: how strong a candidate the system is for existing as one whole. {ref}`The smallest of three quantities <what-determines-phi-s>`. `analysis.phi` |
+| **Distinctions, Σφ{sub}`d`** | The number of mechanisms that have a cause and an effect of their own, and their total φ. `analysis.distinctions` |
+| **Relations, Σφ{sub}`r`** | The number of overlaps between those causes and effects, and their total φ. `analysis.relations` |
+| **Distinction table** | Each mechanism with its $\varphi_d$, its cause and its effect. `analysis.distinctions.to_pandas()` |
+| **Units, current state** | The system that was analyzed, and its state. `analysis.system` |
+| **Specified cause and effect state** | The past and the next state that the system as a whole {term}`specifies <specify>`. `analysis.sia.system_state` |
+| **MIP** | The minimum information partition: of all ways to divide the system, the one that makes the least difference. (Each difference is first divided by the largest one that this way of dividing could make.) Commas separate the parts, and *cut* gives the connections that are cut. `analysis.sia.partition` |
+| **ii(s)** | Intrinsic information: how strongly the system picks out the two specified states, or how much of an alternative it has to them, whichever is smaller. $\varphi_s$ can't exceed it. `analysis.sia.intrinsic_information` |
+| **Requirement binds** | Shown when ii(s) is what limits $\varphi_s$. It says which part of ii(s) is the lowest: the *differentiation* (the alternatives) or the *specification* (how strongly the states are picked out), of the cause or of the effect. `analysis.explain()` |
+```
+
+Letters show states. Uppercase is a unit that is ON, lowercase is OFF, and a
+unit with more than two states has its state as a subscript (`A₂`). A cause
+purview `b` therefore means that the mechanism specifies unit B having been
+OFF. The mechanism's current state points to this cause. It isn't a record of what
+happened, and B may really have been ON.
+
+The MIP cuts connections in one direction or in both. PyPhi lists every connection from
+one part to the other, even if the network doesn't have it.
+
+:::{dropdown} Rows that appear only on some results
+- **Formalism**: the version of IIT that was used, if it is an earlier one
+  ({doc}`earlier-versions`).
+- **Search: UPPER_BOUND** and **Pre-cap partition score**: the partition search
+  was heuristic, so the partition may not be the minimum one. The score is its
+  normalized $\varphi$ before the intrinsic-information requirement
+  ({doc}`large-systems`).
+- **Φ (scoped LB)** and **Φ (scoped)**: only some mechanisms were evaluated.
+  The full Φ for the same specified state can't be smaller than the first. The
+  second is the value for the evaluated mechanisms, with no such guarantee
+  ({doc}`large-systems`).
+- **Pre-specificity φₛ**: the value before it was set to zero because the
+  system does not specify a unique state ({ref}`specificity-zero`).
+
+A table with more than 50 rows is shortened. To see more, set
+`pyphi.config.repr_max_table_rows` to a larger number, or use `to_pandas()`.
+:::
+
+## What you can conclude
+
+- **$\varphi_s > 0$** means that every partition of the system makes a difference to
+  the cause and the effect that it specifies, and that it has alternatives to them.
+  That alone doesn't make these units a {term}`complex`. It also depends on the
+  sets of units that overlap them, which `analyze` doesn't look at. To find out, use
+  {meth}`substrate.complexes(state) <pyphi.substrate.Substrate.complexes>`. It compares all
+  sets of the units that you described; {doc}`grain-search` also considers groups of units
+  as single, larger ones.
+- **$\varphi_s = 0$** means that these units don't exist as one whole in this
+  state. {ref}`There are several reasons <zero-system-phi>`. That the system can be divided
+  without a loss (that it is *reducible*) is only one of them.
+- **Φ can be large when $\varphi_s$ is zero**, because PyPhi computes distinctions and
+  relations for any set of units. According to IIT, only the structure of a complex
+  corresponds to an experience.
+- **There is no threshold for a large value.** Values of φ are in
+  {term}`ibits <ibit>`, and how large they can be depends on the size of the system.
+  $\varphi_s$ can't exceed 0.75 for two binary units and 1.21 for four
+  ({ref}`upper-bounds`).
+- **You can compare systems, states and networks**, also of different sizes, if the
+  version of IIT and the settings are the same. `analysis.formalism` and `analysis.config`
+  record them. IIT does so itself, when it decides which of several sets of units exists. But
+  part of the difference may then come from the size, because a larger system can reach a
+  larger value. To see what the connections do, compare networks with the same number of units.
+- **The result is about the model.** It holds for a real system only as far as the
+  probabilities describe what that system's units do to each other. {doc}`faq`
+  has more on this, for example on consciousness, neural networks and recordings.
+
+(what-determines-phi-s)=
+## What determines φₛ
+
+$\varphi_s$ is the smallest of three terms: the integration on the cause side,
+$\varphi_c$, the integration on the effect side, $\varphi_e$, and the intrinsic
+information, ii(s). $\varphi_c$ and $\varphi_e$ measure how much less probable the specified
+cause and effect state become when the system is divided by the MIP
+({doc}`../theory/system-integration`):
 
 ```{code-cell} python
 sia = analysis.sia
-sia
+print("φ_c   =", round(float(sia.cause.phi), 4))
+print("φ_e   =", round(float(sia.effect.phi), 4))
+print("ii(s) =", round(float(sia.intrinsic_information), 4))
 ```
 
-- **Normalized $\varphi_s$** divides $\varphi_s$ by the
-  {ref}`capacity of the minimum partition <partition-capacity>`. Each
-  severed link counts for one bit here because the sources are binary.
-  Selection minimizes $\min(\varphi_c, \varphi_e)$ divided by the
-  capacity of each candidate partition. When intrinsic information
-  limits $\varphi_s$, the displayed value is smaller than the score used
-  to select the partition.
-- **Specified state** (cause and effect): the past and future states the
-  system specifies with maximal intrinsic specification.
-- **Intrinsic specification**: how selectively and informatively the
-  specified state is picked out (`sia.intrinsic_specification`).
-- **Intrinsic differentiation**: the surprisal of the specified state: how
-  much of a repertoire of alternatives the system provides itself. A
-  deterministic transition has zero effect differentiation. Several
-  possible predecessors can still give positive cause differentiation.
-- **MIP**: the partition, written as its parts followed by the connections
-  it severs (the grid shows the same connections); "Tied MIPs" counts
-  other partitions tied with it. When a tie keeps the same partition and
-  differs only in a specified state, the card counts it under "Tied
-  specified states" instead. When computed under `mip_search="UPPER_BOUND"`,
-  the card also shows a **Search** row noting the heuristic upper-bound MIP
-  search and whether factored specified-state search was certified exact
-  (`sia.specified_state_certified`), and `partition_margin` is `None`.
+In this example, both sides are integrated, but the next state is almost certain. That makes
+ii(s) low, and ii(s) sets $\varphi_s$.
 
-For each specified state under IIT 4.0 (2026), $\varphi_s$ is the smallest
-of three terms. These are the cause-side integration
-$\varphi_c$, the effect-side integration $\varphi_e$, and the intrinsic
-information ii(s), itself the smaller of specification and
-differentiation over both directions (see
-{doc}`../theory/intrinsic-information`). `sia.explain()` says which term
-won:
-
-```{code-cell} python
-for finding in sia.explain().findings:
-    print(finding.kind, "=", finding.value)
-```
-
-Here the effect-side differentiation is the smallest term, so it is $\varphi_s$.
-The `runner_up` and `gap` findings compare the minimum partition with the
-next-best partition using the normalized value that decided the choice,
-before ii(s) enters. `gap` is how much larger the runner-up's value is.
-After excluding the winner and its peers at the configured precision,
-PyPhi groups the remaining scores that tie with the smallest remaining
-score. The partition with the smallest canonical key wins this tie.
-Its gap can exceed the margin to the nearest other partition.
+ii(s) is itself the smaller of two values: the *differentiation*, which measures the
+alternatives, and the *specification*, which measures how strongly the system picks out its
+two states. Each is taken for the cause and for the effect, and the smaller one counts.
+{doc}`../getting-started/index` leaves out the specification, because it is seldom the lowest
+value in a system of several units.
 
 (zero-system-phi)=
 ## When φₛ is zero
 
-Start with `sia.explain()` and `sia.reasons`. A zero can arise during the
-partition search, when intrinsic information limits $\varphi_s$, or when
-the system fails to specify a unique cause–effect state.
+`sia.reasons` and `sia.explain()` tell you which of these cases you have.
 
-**Ordinary reducibility.** A partition leaves the relevant probability
-unchanged or increases it. The loss on that side is zero after clamping.
-For a scored cut, `binding_direction` identifies the side. A structural
-check, such as lack of strong connectivity, can also rule out a system
-before the partition search.
+| Why | How it shows | What it means |
+| --- | --- | --- |
+| **Not connected as a whole** | `sia.reasons` contains `NO_STRONG_CONNECTIVITY` or a similar structural reason | Some unit can't both affect and be affected by the rest, so a partition makes no difference. No partition had to be evaluated. |
+| **Reducible** | $\varphi_c$ or $\varphi_e$ is 0 (`sia.cause.phi`, `sia.effect.phi`) | Some partition leaves the specified cause or effect as probable as before. |
+| **No alternatives** | $\varphi_c$ and $\varphi_e$ are positive and ii(s) is 0; `explain()` has "requirement binds: differentiation" | The system is integrated, but its state leaves only one possible effect (or cause). |
+| **No unique state** | `sia.reasons` contains `NONUNIQUE_SYSTEM_STATE` | Two specified states tie all the way through, and give different structures ({ref}`example <specificity-zero>`). |
 
-**The intrinsic-information requirement.** Both $\varphi_c$ and $\varphi_e$
-can be positive while $\mathit{ii}(s)$ is zero. For example, a deterministic
-transition leaves the system no alternative effect. The
-`requirement_binding` finding gives the limiting term
-(`differentiation` or `specification`) and direction.
+By the current definition, $\varphi_s$ is always zero in a **deterministic** network: for the
+third reason, if not already for one of the first two. Logic gates without noise are an
+example:
 
 ```{code-cell} python
-basic = pyphi.analyze(pyphi.examples.basic_substrate(), (1, 1, 0), compute="sia")
-print(float(basic.cause.phi), float(basic.effect.phi), basic.intrinsic_information)
-[f.value for f in basic.explain().findings if f.kind == "requirement_binding"]
+gates = pyphi.analyze(pyphi.examples.basic_substrate(), (1, 1, 0), compute="sia")
+print("φ_c =", round(float(gates.cause.phi), 3))
+print("φ_e =", round(float(gates.effect.phi), 3))
+print("ii(s) =", gates.intrinsic_information)
 ```
 
-(specificity-zero)=
-### A tie that survives composition
+The definition of 2023 didn't require alternatives, so papers that use it can report
+positive values for such networks. {ref}`deterministic-systems` explains why IIT requires
+them now, and what you can do.
 
-**Specificity.** Two distinct readings of a system can tie at positive
-$\varphi_s$ and at the largest structure $\Phi$. If their structures are
-intrinsically different, PyPhi returns a null SIA with reason
-`NONUNIQUE_SYSTEM_STATE` and preserves the common value in
-`sia.pre_specificity_phi`.
+## The details behind φₛ
 
-Here the two entries in each row are the units' probabilities of turning
-on. Rows are in little-endian order, `00`, `10`, `01`, `11`.
+You can skip this section unless a value surprises you, or you want to know how close a
+decision was. `analysis.sia` is the *system irreducibility analysis*, and holds everything
+that $\varphi_s$ was computed from. It has a card of its own:
 
 ```{code-cell} python
-import numpy as np
-
-tpm = np.array([
-    [.875, .125],
-    [.125, .875],
-    [.125, .875],
-    [.875, .125],
-])
-tied = pyphi.analyze(
-    pyphi.Substrate(tpm), (1, 0), compute="sia"
-)
-before = tied.pre_specificity_phi
-assert tied.state_tie.status == "nonunique"
-assert np.isclose(before, 0.38529015588479176)
-assert tied.phi == 0
-
-print(tied.reasons[0].name)
-print(f"Before specificity: {before:.4f}")
-print(f"Final φₛ: {tied.phi}")
-print(*tied.state_tie.maximizers, sep="\n")
+sia
 ```
 
-Both past states `00` and `11` remain paired with effect `01`. Neither
-wins, so the reported $\varphi_s$ is zero even though the pre-specificity
-value is about 0.3853. For ties between readings *within* one specified
-state, check `ces.reading_status`. See {doc}`tie-breaking`.
+:::{dropdown} The rows of this card
+| Row | What it tells you |
+| --- | --- |
+| **Normalized φₛ** | $\varphi_s$ divided by the {ref}`capacity of the minimum partition <partition-capacity>`. Partitions are compared by a normalized score; systems are compared by $\varphi_s$ itself. |
+| **Intrinsic specification** | How strongly and selectively the system picks out its specified state. |
+| **Intrinsic differentiation** | How much of an alternative the system had to that state. Zero for a deterministic effect. |
+| **Partition** and grid | The parts, and the connections (✕) that the partition cuts. |
+| **Tied MIPs** | Whether states that tie with the specified one have other minimum partitions. It doesn't count partitions that tie for the same state. For those, see the margin of the MIP below. |
+:::
+
+`explain()` says which term decided, and how close the choice of the partition and the
+state was:
+
+```{code-cell} python
+sia.explain()
+```
+
+:::{dropdown} The rows of the explanation
+| Row | What it tells you |
+| --- | --- |
+| **Runner-up partition** and gap | The next best partition, and how much higher its normalized $\varphi$ is. Partitions that tie with the minimum are passed over. |
+| **Selection margins** | How far another partition or state was from being chosen instead. Zero means a tie, and a small margin that a slightly different model could give another answer ({doc}`tie-breaking`). |
+| **Selection effectively tied** | Whether one of these margins is zero. |
+| **Binding direction** | The direction with the smaller integration: `CAUSE` for $\varphi_c$, `EFFECT` for $\varphi_e$. It says nothing about ii(s). |
+| **Intrinsic-information requirement binds** | Shown when ii(s) determines $\varphi_s$. `differentiation` means that the system has few alternatives, and `specification` that it hardly picks out a state. |
+:::
+
+If you need only these quantities, `pyphi.analyze(..., compute="sia")` is faster. It
+returns the `sia` itself.
+
+## Use the numbers
+
+`to_pandas()` gives one row per system, ready to combine with other rows or to
+export.
+
+```{code-cell} python
+row = analysis.to_pandas()
+row[["formalism", "subset", "state", "phi", "big_phi", "n_distinctions"]]
+```
+
+Further columns record how far each value can be trusted. Check them before you
+compare rows from different runs:
+
+| Column | Check that |
+| --- | --- |
+| `formalism`, `precision` | they agree between the rows |
+| `mip_search` | it is `EXACT`; with `UPPER_BOUND` the partition may not be the minimum one |
+| `scope`, `big_phi_is_lower_bound` | `scope` is empty; otherwise Φ covers only part of the structure |
+| `reading_status` | it is `unique`; otherwise some mechanism has several equally good causes or effects, and the result shows one of them ({doc}`tie-breaking`) |
+
+The margins are in the table of the `sia`: `analysis.sia.to_pandas()`.
 
 ## Where to go next
 
-- {doc}`../theory/overview` for what these quantities are in the theory.
-- {doc}`tie-breaking` for the selection margins and what an "effectively
-  tied" result means.
-- {doc}`sweep` to compute the same quantities over every state at once.
+- {doc}`compare-results` to see what changed between two results.
+- {doc}`query-relations` to ask about the relations.
+- {doc}`export` and {doc}`save-load` to keep the result.
+- The {doc}`theory pages <../theory/index>` for the definitions of these quantities.

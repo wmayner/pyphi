@@ -32,7 +32,8 @@ whose expected value can be established independently.
 To investigate a survivor, replace `NAME` with its identifier from the log.
 
 ```bash
-UV_PROJECT_ENVIRONMENT=.venv-mutation uv run --locked --python 3.13 --group mutation mutmut show NAME
+UV_PROJECT_ENVIRONMENT=.venv-mutation \
+  uv run --locked --python 3.13 --group mutation mutmut show NAME
 ```
 
 If the edit changes behavior on valid inputs, add a regression or
