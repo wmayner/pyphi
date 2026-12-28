@@ -495,8 +495,8 @@ def estimate_cost(
         stopped early, and the counts are lower bounds that can be far too low.
 
         ``estimated_seconds`` is the approximate time of the whole analysis on one core.
-        It is usually right within a factor of three. For φₛ alone it can be twenty times
-        too high or too low.
+        It is usually right within a factor of three. For φₛ alone it can be sixty times
+        too high or twenty times too low.
     """
     substrate = get_substrate(handle)
     estimate = AnalysisRequest(

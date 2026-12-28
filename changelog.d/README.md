@@ -35,13 +35,13 @@ Where:
 
 ```bash
 # New feature
-echo "Added \`pyphi.tpm.simulate()\` function" > changelog.d/simulate.feature.md
+echo "Added \`pyphi.dynamics.simulate()\` function" > changelog.d/simulate.feature.md
 
 # Bug fix with issue number
 echo "Fixed repertoire calculation for edge cases" > changelog.d/456.fix.md
 
 # Configuration change
-echo "Added \`VALIDATE_JSON_VERSION\` config option" > changelog.d/json-validation.config.md
+echo "Added \`mip_search\` config option" > changelog.d/mip-search.config.md
 ```
 
 ## Building the Changelog

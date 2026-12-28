@@ -344,8 +344,10 @@ different structures have the same Φ, and the one you get is only a representat
   list.
 - **A campaign with a measure, a partition scheme or a tie rule that you registered.** Its tasks
   start Python anew, so they don't have your function.
-- **φ of a macro system under IIT 3.0**, as in `macro.sia(formalism="IIT_3_0")`. The theory defines
-  φ of macro units only for IIT 4.0 (Marshall et al. 2026). The release candidates gave a value.
+- **φ of a macro system under IIT 3.0**, as in `macro.sia(formalism="IIT_3_0")`. PyPhi's
+  macro units follow Marshall et al. (2026), who define φₛ for them under IIT 4.0. The release
+  candidates gave a value. {doc}`migration-2.0` shows how to analyze the macro TPM as an ordinary
+  network.
 - **Partitions or states of another mechanism** in `System.find_mip` and `evaluate_partition`. The
   result could be a value that isn't the φ of the mechanism that you asked for. Under IIT 3.0,
   which has no specified states, `state=` is an error there and in `cause_info`, `effect_info`

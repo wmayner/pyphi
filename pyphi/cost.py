@@ -329,7 +329,7 @@ def _system_search_seconds(
     """Estimate the time to find the minimum partition of a system under IIT 4.0.
 
     How long an exact search takes depends on the probabilities. The value here is
-    typical for sigmoid units with random weights, and others can take a twentieth of it
+    typical for sigmoid units with random weights, and others can take a sixtieth of it
     or twenty times as much.
     """
     if solver == "searched":

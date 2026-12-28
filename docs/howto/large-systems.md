@@ -144,9 +144,10 @@ pyphi.estimate_analysis(ring(12), scope=in_region).mechanisms
 ## Estimate φₛ of a very large system
 
 The exact search for the minimum partition ends at 20 units. In our tests with 19 and 20
-units it took between a few seconds and half an hour, and up to 2 GB of memory. The time
-depends on how many partitions are almost as good as the minimum partition, so it is hard to
-predict.
+units it took between a few seconds and half an hour, and up to 2 GB of memory. Fully
+connected systems of 20 units with $\varphi_s > 0$ can take longer. We haven't timed one. The
+time depends on how many partitions are almost as good as the minimum partition, so it is
+hard to predict.
 
 With `mip_search="UPPER_BOUND"`, PyPhi looks for a good partition by starting from promising
 ones and improving them step by step. It works for networks of 100 units and more, if each
@@ -177,8 +178,9 @@ $\varphi_s > 0$
 | Three inputs per unit | in 246 of 247 systems |
 
 In the two others, the normalized $\varphi$ of the partition was at most 3% higher than that of
-the minimum partition, but $\varphi_s$ was 0.45 and 1.8 times as high. Larger systems have many
-more partitions, so there the search may miss the minimum more often.
+the minimum partition, but $\varphi_s$ was 0.45 and 1.8 times as high. The connections in these
+networks are random, without groups of strongly connected units. In networks with such groups,
+and in larger systems, the search may miss the minimum more often.
 
 For the state that it reports, `sia.partition_score` is an upper bound on the smallest
 normalized $\varphi$ of any partition, before the intrinsic-information requirement is applied.

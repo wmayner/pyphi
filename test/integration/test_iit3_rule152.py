@@ -81,9 +81,9 @@ def phi_of_five_units(state):
 def test_whole_system(state):
     """In two states the program gives another Φ, and PyPhi 1.2.0 has the values below.
 
-    In state 00000, up to eight purviews of a mechanism have the same φ after the cut. The
-    errors of the program decide between them, and Φ depends on the choice. For state 01000,
-    see the next test.
+    In state 00000, up to eight purviews of a mechanism have the same φ after the cut, and Φ
+    depends on which of them is chosen. The errors of the program probably decide that. For
+    state 01000, see the next test.
     """
     phi = {"00000": 6.933066, "01000": 3.355427}.get(state, phi_of_five_units(state))
     assert system(state).sia().phi == pytest.approx(phi, abs=1e-4)
