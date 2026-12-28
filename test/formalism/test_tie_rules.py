@@ -25,6 +25,7 @@ from pyphi import Substrate
 from pyphi import System
 from pyphi import examples
 from pyphi import resolve_ties
+from pyphi._selection import iit3_system_partition_fold
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.conf.formalism import IITConfig
@@ -498,26 +499,29 @@ class _Iit3Analysis:
         return self.key
 
 
-class TestIit3Sias:
-    def test_keeps_only_the_smallest_absolute_phi(self) -> None:
-        a = _Iit3Analysis(-0.2, b"\x01")
-        b = _Iit3Analysis(0.125, b"\x02")
-        c = _Iit3Analysis(-0.05, b"\x03")
-        for order in itertools.permutations([a, b, c]):
-            assert list(resolve_ties.iit3_sias(order, strategy="NONE")) == [c]
+class TestIit3PartitionSelection:
+    """IIT 3.0 takes the partition whose Φ is closest to 0. The tie rule, here the order
+    of the partitions, decides only among those."""
 
-    def test_opposite_signs_of_equal_magnitude_are_tied(self) -> None:
-        a = _Iit3Analysis(-0.05, b"\x01")
-        b = _Iit3Analysis(0.05 + 3e-16, b"\x02")
-        c = _Iit3Analysis(0.2, b"\x03")
-        for order in itertools.permutations([a, b, c]):
-            assert set(resolve_ties.iit3_sias(order, strategy="NONE")) == {a, b}
+    @staticmethod
+    def _selected(*values: float) -> set[float]:
+        """The Φ that is selected, for every order of the partitions."""
+        analyses = [_Iit3Analysis(v, bytes([i])) for i, v in enumerate(values)]
+        select = iit3_system_partition_fold(strategy=("PARTITION_LEX",))
+        with config.override(**presets.iit3):
+            return {
+                select(order).ties[0].phi for order in itertools.permutations(analyses)
+            }
+
+    def test_smallest_absolute_phi(self) -> None:
+        assert self._selected(-0.2, 0.125, -0.05) == {-0.05}
+
+    def test_values_of_opposite_sign_and_equal_size_tie(self) -> None:
+        assert self._selected(-0.05, 0.05 + 3e-16, 0.2) == {-0.05}
+        assert self._selected(0.05 + 3e-16, -0.05, 0.2) == {0.05 + 3e-16}
 
     def test_zero_wins_over_a_negative_value(self) -> None:
-        a = _Iit3Analysis(-0.2, b"\x01")
-        b = _Iit3Analysis(0.0, b"\x02")
-        for order in ([a, b], [b, a]):
-            assert list(resolve_ties.iit3_sias(order, strategy="NONE")) == [b]
+        assert self._selected(-0.2, 0.0) == {0.0}
 
 
 # Truth value of results

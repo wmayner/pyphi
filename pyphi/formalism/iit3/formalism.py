@@ -49,9 +49,9 @@ class IIT3Formalism:
     # between states, the number of units whose states differ.
     #
     # SUM_SMALL_PHI is a signed difference and can be negative. The system
-    # MIP is the partition of smallest |Φ| (``resolve_ties.iit3_sias``), the
-    # reported Φ keeps its sign, and a system is irreducible only if its Φ
-    # is positive, so a negative Φ at the MIP means reducible.
+    # MIP is the partition of smallest |Φ|, the reported Φ keeps its sign, and
+    # a system is irreducible only if its Φ is positive, so a negative Φ at the
+    # MIP means reducible.
     compatible_ces_measures: ClassVar[frozenset[str]] = frozenset(
         {"EMD", "SUM_SMALL_PHI"}
     )

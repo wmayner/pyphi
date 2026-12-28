@@ -17,6 +17,7 @@ from hypothesis import strategies as st
 from pyphi import Direction
 from pyphi import Substrate
 from pyphi import System
+from pyphi import numerics
 from pyphi import resolve_ties
 from pyphi._selection import ExactSelectionFold
 from pyphi._selection import ReplaySpec
@@ -373,10 +374,13 @@ def test_iit3_system_partition_fold_matches_reference(
     items: list[_FakeCand],
     chunk_size: int,
 ) -> None:
-    """IIT 3.0 ``|Φ|`` selection fold matches ``resolve_ties.iit3_sias`` and runner-up."""
+    """The fold for IIT 3.0 gives the partitions with the smallest |Φ|, narrowed down by
+    the tie rule, and the runner-up."""
     with config.override(**presets.iit3):
         strategy = tuple(config.formalism.iit.sia_tie_resolution)
-        ref_ties = tuple(resolve_ties.iit3_sias(items, strategy=list(strategy)))
+        smallest = min(abs(item.phi) for item in items)
+        closest = [item for item in items if numerics.eq(abs(item.phi), smallest)]
+        ref_ties = tuple(resolve_ties.sias(closest, strategy=list(strategy)))
         ref_winner = ref_ties[0]
         ref_ru = runner_up_from_candidates(
             items,

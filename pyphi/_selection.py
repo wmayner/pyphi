@@ -2196,6 +2196,19 @@ def iit3_system_partition_fold(
     TolerantSelectionFold
         The fold. It selects the partitions whose Φ is closest to 0, applies
         ``strategy`` to those, and reports the runner-up.
+
+    Notes
+    -----
+    Oizumi et al. (2014) define Φ as a distance between cause-effect structures,
+    which is never negative. The absolute value matters only for
+    ``ces_measure="SUM_SMALL_PHI"``, the summed φ of the whole system's
+    cause-effect structure minus that of the partitioned one, which is negative when
+    a partition increases the summed φ. This is the measure of Gómez et al. (2020,
+    Section 5.2), who evaluate Φ from "the absolute sum of ϕ lost". A partition with
+    Φ = 0 is then preferred to one with a negative Φ. The reported Φ keeps its sign.
+
+    PyPhi 1.x minimized the signed value, so it can select a different partition
+    for a system that has one with negative Φ.
     """
     return TolerantSelectionFold(
         strategy,

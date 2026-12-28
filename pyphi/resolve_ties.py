@@ -514,7 +514,8 @@ def sias[T](
 ) -> Iterator[T]:
     """Yield the analyses of the minimum partition of a system.
 
-    If φ is 0, only the first is yielded. For IIT 3.0, use :func:`iit3_sias`.
+    If φ is 0, only the first is yielded. IIT 3.0 first keeps the partitions whose Φ is
+    closest to 0, which matters if Φ can be negative. This function does not do that.
 
     Parameters
     ----------
@@ -537,43 +538,3 @@ def sias[T](
             **kwargs,
         )
     )
-
-
-def iit3_sias[T](
-    analyses: Iterable[T], strategy: str | list[str] | None = None, **kwargs: Any
-) -> Iterator[T]:
-    """Yield the analyses of the minimum information partition of an IIT 3.0 system.
-
-    That is the partition whose Φ is smallest in absolute value. Partitions that
-    tie at ``config.numerics.precision`` are then compared as in :func:`sias`.
-
-    Parameters
-    ----------
-    analyses : Iterable
-        The analyses of one system, one for each partition.
-    strategy : str or list of str, optional
-        How to choose among the partitions with the smallest absolute Φ; see
-        :class:`PhiObjectTieResolutionRegistry`. Defaults to
-        ``config.formalism.iit.sia_tie_resolution``.
-    **kwargs
-        Passed to :func:`resolve`.
-
-    Notes
-    -----
-    Oizumi et al. (2014) define Φ as a distance between cause-effect structures,
-    which is never negative. The absolute value matters only for
-    ``ces_measure="SUM_SMALL_PHI"``, the summed φ of the whole system's
-    cause-effect structure minus that of the partitioned one, which is negative when
-    a partition increases the summed φ. This is the measure of Gómez et al. (2020,
-    Section 5.2), who evaluate Φ from "the absolute sum of ϕ lost". A partition with
-    Φ = 0 is then preferred to one with a negative Φ. The reported Φ keeps its sign.
-
-    PyPhi 1.x minimized the signed value, so it can select a different partition
-    for a system that has one with negative Φ.
-    """
-    survivors = list(analyses)
-    if len(survivors) > 1:
-        # The analyses are generic; every system analysis carries ``phi``.
-        magnitudes = [abs(float(analysis.phi)) for analysis in survivors]  # pyright: ignore[reportAttributeAccessIssue]
-        survivors = list(_tied_with_extremum(survivors, magnitudes, min(magnitudes)))
-    return sias(survivors, strategy, **kwargs)
