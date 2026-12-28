@@ -7,9 +7,6 @@ ci:
   autoupdate_branch: "main"
   autoupdate_commit_msg: "[pre-commit.ci] pre-commit autoupdate"
   autoupdate_schedule: quarterly
-  # pre-commit.ci runs without network access, so pyright-python cannot
-  # download Node.js there; .github/workflows/lint.yml runs pyright directly.
-  skip: [pyright]
 
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
@@ -33,12 +30,6 @@ repos:
         args: [--fix]
       # Run the formatter
       - id: ruff-format
-
-  - repo: https://github.com/RobertCraigie/pyright-python
-    rev: v1.1.408
-    hooks:
-      - id: pyright
-        additional_dependencies: [types-PyYAML, numpy, pandas, msgspec]
 
   - repo: https://github.com/twisted/towncrier
     rev: 25.8.0

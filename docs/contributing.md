@@ -172,14 +172,11 @@ type-checked with Pyright. Docstrings follow the NumPy style. New code carries
 type hints. To run the same checks as CI:
 
 ```bash
-SKIP=pyright uv run --no-sync pre-commit run --all-files
+uv run --no-sync pre-commit run --all-files
 uv run --no-sync pyright pyphi
 ```
 
-The Pyright hook can't see the optional packages and reports errors for the
-modules that import them, so CI skips it.
-
-Update the Jupytext, Pyright, Ruff and Towncrier hook revisions in
+Update the Jupytext, Ruff and Towncrier hook revisions in
 `.pre-commit-config.yaml` together with the corresponding `uv.lock`
 versions. Dependabot groups these tools separately. Run all hooks twice
 when changing them. Check the first diff, including paired notebook

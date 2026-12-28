@@ -48,8 +48,6 @@ jobs:
 
       - name: Run pre-commit hooks
         run: uv run --no-sync pre-commit run --all-files --show-diff-on-failure
-        env:
-          SKIP: pyright
 
       - name: Run type checking
         run: uv run --no-sync pyright pyphi

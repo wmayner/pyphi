@@ -117,7 +117,6 @@ def test_development_hooks_match_locked_versions():
     tools = {
         "jupytext": "jupytext",
         "ruff-pre-commit": "ruff",
-        "pyright-python": "pyright",
         "towncrier": "towncrier",
     }
     revisions = {item["repo"].split("/")[-1]: item["rev"] for item in hooks}
