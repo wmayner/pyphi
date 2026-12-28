@@ -858,7 +858,7 @@ def compact_cause_repertoire_bundle(
     -------
     tuple of numpy.ndarray
         The three repertoires, each with one axis per purview unit, in ascending
-        order.
+        order. For an empty purview, each has a single entry.
     """
     extracted = compact_directional_unit_factors(cs)
     if extracted is None:
@@ -867,10 +867,7 @@ def compact_cause_repertoire_bundle(
     _, _, tables, inputs = extracted
     ordered_purview = tuple(sorted(purview))
     alphabet_sizes = cs.substrate.factored_tpm.alphabet_sizes
-    p_shape = tuple(int(alphabet_sizes[u]) for u in ordered_purview)
-    if not ordered_purview:
-        one = _freeze(np.array([1.0], dtype=np.float64))
-        return one, one, one
+    p_shape = tuple(int(alphabet_sizes[u]) for u in ordered_purview) or (1,)
     _validate_array_size(
         math.prod(p_shape), "forward cause repertoire over purview", ordered_purview
     )
@@ -1483,7 +1480,9 @@ def forward_cause_repertoire(
     -------
     numpy.ndarray
         The probabilities, with one axis per unit of the substrate. Axes of units
-        outside the purview have size 1. In general they do not sum to 1.
+        outside the purview have size 1. In general they do not sum to 1. For an
+        empty purview, this is the probability of the mechanism's state with all its
+        inputs averaged out.
 
     Raises
     ------
@@ -1518,10 +1517,6 @@ def _forward_cause_repertoire_inner(
     shape = repertoire_shape(
         cs.substrate.unit_indices, purview, alphabet_sizes=alphabet_sizes
     )
-    if not purview:
-        # An empty purview constrains nothing; the repertoire is the
-        # multiplicative identity, as for ``cause_repertoire``.
-        return np.array([1.0]).reshape(shape)
     _validate_array_size(
         math.prod(shape), "forward cause repertoire over purview", purview
     )
