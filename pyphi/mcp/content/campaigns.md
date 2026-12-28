@@ -72,7 +72,8 @@ When you explain a part of a structure, read the `scope_report` first:
 
 - `resolved_distinctions` is the number of distinctions, and `sum_phi_r_observed` the sum of φ
   of the relations that were found.
-- `sum_phi_r_lower` is a lower bound for the complete structure, if it has a value.
+- `sum_phi_r_lower` is a lower bound for the complete structure in the same specified state, if
+  it has a value.
 - The upper bounds are for the distinctions that were collected, not for the complete
   structure.
 
