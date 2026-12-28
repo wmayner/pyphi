@@ -283,8 +283,8 @@ For the settings of a version of IIT, use `formalism=` or a preset
 `ConfigurationError` for combinations that match no version. {doc}`/howto/configure` has the
 rest.
 
-An old name that differs from the new one only by its capitals, such as `PRECISION`, still
-works and gives a warning. For the others, the error gives the new name.
+Option names are in lower case now, and some options were renamed or removed. The error for an
+old name says what to use.
 
 | PyPhi 1.2.x option | 2.0 option |
 | --- | --- |

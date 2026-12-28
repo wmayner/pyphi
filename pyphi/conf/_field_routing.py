@@ -56,7 +56,8 @@ RENAMED_FIELDS: dict[str, tuple[str, ...]] = {
 """The options that take the place of each renamed option.
 
 The keys are the earlier names in lower case. An option that only changed from
-upper to lower case is not listed, because its uppercase name still works."""
+upper to lower case is not listed, because the error for an unknown name suggests
+a similar one."""
 
 REMOVED_FIELDS: dict[str, str] = {
     "repertoire_distance_differentiation": (

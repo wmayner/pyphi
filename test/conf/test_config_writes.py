@@ -177,6 +177,13 @@ class TestFormerNames:
         with pytest.raises(AttributeError, match="parallel_partition_evaluation"):
             _ = config.PARALLEL_CUT_EVALUATION
 
+    @pytest.mark.parametrize("name", ["precision", "mechanism_partition_scheme"])
+    def test_a_name_in_upper_case_suggests_the_same_in_lower_case(self, name):
+        with pytest.raises(AttributeError, match=f"Did you mean '{name}'"):
+            getattr(config, name.upper())
+        with pytest.raises(ConfigurationError, match=f"Did you mean '{name}'"):
+            config.override(**{name.upper(): 6}).__enter__()
+
     @pytest.mark.parametrize(
         "name", ["PARALLEL_CUT_EVALUATION", "parallel_complex_evaluation"]
     )

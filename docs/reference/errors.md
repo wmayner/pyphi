@@ -161,10 +161,6 @@ Most of PyPhi's warnings are of the kind `PyPhiWarning`. One filter hides them a
 : Part of an {doc}`estimated network <../howto/estimate-from-data>` comes from the
   prior alone.
 
-`… is the PyPhi 1.x spelling of this option`
-: The uppercase name still works, but will stop working in a later version. Use the
-  lowercase name.
-
 A `RuntimeWarning` that ends with "please report this" means that two ways of
 computing the same value disagreed. PyPhi then uses the slower and simpler one.
 Please [open an issue](https://github.com/wmayner/pyphi/issues) with the network
