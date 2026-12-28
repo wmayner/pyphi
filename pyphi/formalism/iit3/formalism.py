@@ -80,48 +80,6 @@ class IIT3Formalism:
         {"CONDITION_CURRENT_STATE"}
     )
 
-    def evaluate_mechanism(
-        self,
-        system: Any,
-        direction: Any,
-        mechanism: Any,
-        purview: Any,
-        **kwargs: Any,
-    ) -> Any:
-        """Return the irreducibility analysis of a mechanism over a purview.
-
-        The same as :func:`pyphi.formalism._queries.find_mip`.
-
-        Parameters
-        ----------
-        system : System
-            The system.
-        direction : Direction
-            ``Direction.CAUSE`` or ``Direction.EFFECT``.
-        mechanism : tuple[int, ...]
-            The unit indices of the mechanism.
-        purview : tuple[int, ...]
-            The unit indices of the purview.
-        **kwargs
-            Further options of :func:`~pyphi.formalism._queries.find_mip`. ``state``
-            raises a ValueError, because mechanisms do not specify states in IIT 3.0.
-
-        Returns
-        -------
-        RepertoireIrreducibilityAnalysis
-            The analysis for the minimum information partition.
-
-        Raises
-        ------
-        ConfigurationError
-            If IIT 3.0 is not the selected version.
-        """
-        from pyphi.formalism import iit3
-        from pyphi.formalism._queries import find_mip
-
-        iit3._check_active_version(system)  # pyright: ignore[reportPrivateUsage]
-        return find_mip(system, direction, mechanism, purview, **kwargs)
-
     def _find_mechanism_mip(
         self,
         system: Any,

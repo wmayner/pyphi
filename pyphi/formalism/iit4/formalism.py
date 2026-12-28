@@ -395,39 +395,6 @@ class _IIT4Formalism:
     )
     compatible_background_conditioning: ClassVar[frozenset[str] | None] = None
 
-    def evaluate_mechanism(
-        self,
-        system: Any,
-        direction: Any,
-        mechanism: Any,
-        purview: Any,
-        **kwargs: Any,
-    ) -> Any:
-        """Find the minimum partition of a mechanism over a purview.
-
-        The same as :func:`pyphi.formalism._queries.find_mip`, which also handles an
-        empty purview and an unreachable state.
-
-        Parameters
-        ----------
-        system : System
-            The system in its current state.
-        direction : Direction
-            The direction to evaluate.
-        mechanism, purview : tuple[int, ...]
-            The mechanism and the purview.
-        **kwargs
-            Options of ``find_mip``.
-
-        Returns
-        -------
-        RepertoireIrreducibilityAnalysis
-            The analysis over the minimum partition.
-        """
-        from pyphi.formalism._queries import find_mip
-
-        return find_mip(system, direction, mechanism, purview, **kwargs)
-
     def _find_mechanism_mip(
         self,
         system: Any,

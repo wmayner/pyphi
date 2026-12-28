@@ -31,9 +31,6 @@ class _DummyFormalism:
     compatible_system_partition_schemes = None
     compatible_mechanism_partition_schemes = None
 
-    def evaluate_mechanism(self, system, direction, mechanism, purview, **kwargs):  # noqa: ARG002
-        return None
-
     def evaluate_mechanism_partition(self, *args, **kwargs):  # noqa: ARG002
         return None
 
@@ -51,7 +48,7 @@ class _NotCallableEnough:
     compatible_measures = frozenset({"EMD"})
     partition_scheme = "JOINT_BIPARTITION"
 
-    def evaluate_mechanism(self, *args, **kwargs):  # noqa: ARG002
+    def evaluate_mechanism_partition(self, *args, **kwargs):  # noqa: ARG002
         return None
 
 

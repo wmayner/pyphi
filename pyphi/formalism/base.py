@@ -35,7 +35,7 @@ __all__ = [
 class PhiFormalism(Protocol):
     """What an object must provide to serve as a version of IIT.
 
-    To write your own, subclass one of the built-in versions, which also provide
+    To write your own, subclass one of the versions of IIT 4.0, which also provide
     what PyPhi uses internally. :class:`FormalismRegistry` has an example.
 
     Attributes
@@ -79,31 +79,6 @@ class PhiFormalism(Protocol):
     uses_system_phi_measure: ClassVar[bool]
     compatible_system_partition_schemes: ClassVar[frozenset[str] | None]
     compatible_mechanism_partition_schemes: ClassVar[frozenset[str] | None]
-
-    def evaluate_mechanism(
-        self, system: Any, direction: Any, mechanism: Any, purview: Any, **kwargs: Any
-    ) -> Any:
-        """Return the irreducibility analysis of a mechanism over a purview.
-
-        Parameters
-        ----------
-        system : System
-            The system.
-        direction : Direction
-            ``Direction.CAUSE`` or ``Direction.EFFECT``.
-        mechanism : tuple[int, ...]
-            The unit indices of the mechanism.
-        purview : tuple[int, ...]
-            The unit indices of the purview.
-        **kwargs
-            Further options, such as ``partitions``.
-
-        Returns
-        -------
-        RepertoireIrreducibilityAnalysis
-            The analysis for the minimum partition.
-        """
-        ...
 
     def evaluate_mechanism_partition(
         self,
@@ -190,12 +165,12 @@ class FormalismRegistry(InstanceRegistry[PhiFormalism]):
     ``config.formalism.iit.version`` accepts: ``"IIT_3_0"``, ``"IIT_4_0_2023"`` and
     ``"IIT_4_0_2026"``.
 
-    To add a version, subclass one of the built-in ones, override the methods of
+    To add a version, subclass one of those of IIT 4.0, override the methods of
     :class:`PhiFormalism` that differ, and register an instance. Then set
     ``config.formalism.iit.version`` to its name, together with the preset of the
     version you started from, which sets the measures and partitions that it needs.
     The ``formalism=`` argument of :func:`pyphi.analyze` accepts only the built-in
-    versions.
+    versions. The computation of IIT 3.0 works only under its own name.
 
     Examples
     --------
