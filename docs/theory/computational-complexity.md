@@ -140,8 +140,9 @@ Markdown(
     "$\\varphi_s$ of one random network of 19 units, all connected, took "
     f"{readable(largest.seconds_min)}, and that of another "
     f"{readable(largest.seconds_max)}.\n\n"
-    f"The processor was an {cpu.replace('(R)', '')}. The [benchmark script]({script}) and "
-    "all measurements are in the repository."
+    f"The processor was an {cpu.replace('(R)', '')}, in a server that was busy with other "
+    "work. On a quiet computer, the largest systems can take less than half as long. The "
+    f"[benchmark script]({script}) and all measurements are in the repository."
 )
 ```
 
