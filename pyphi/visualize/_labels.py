@@ -73,9 +73,9 @@ def hover_text(heading: str, values: Mapping[str, Any]) -> str:
     return "<br>".join(lines)
 
 
-def count(n: int, noun: str) -> str:
+def count(n: int, noun: str, plural: str | None = None) -> str:
     """Return a number of things as text, such as ``"1 state"`` or ``"2 states"``."""
-    return f"{n:,} {noun}{'' if n == 1 else 's'}"
+    return f"{n:,} {noun if n == 1 else plural or noun + 's'}"
 
 
 def state_labels(states: Iterable[Sequence[int]]) -> list[str]:

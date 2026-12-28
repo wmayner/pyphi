@@ -403,31 +403,21 @@ def test_substrate_plot_vectorized_matches_state_by_state():
 @pytest.fixture(scope="module")
 def workflow_results():
     """Shared lightweight 2.0 workflow results on a 3-unit substrate."""
-    state = (1, 0, 0)
     with IIT_4_CONFIG, pyphi.config.override(parallel=False, progress_bars=False):
         sub = examples.iit4_2023_fig1a_substrate()
-        complexes_res = pyphi.analyze(sub, state, grains=True)
         a = pyphi.analyze(sub, (1, 0, 0))
         b = pyphi.analyze(sub, (0, 1, 1))
         diff = a.diff(b)
         same_diff = a.diff(a)
     return {
-        "complexes": complexes_res,
         "diff": diff,
         "same_diff": same_diff,
     }
 
 
-def test_complexes_diff_and_matching_plots(workflow_results):
+def test_diff_and_matching_plots(workflow_results):
     go = pytest.importorskip("plotly.graph_objects")
     from pyphi.matching.matching import MatchingResult
-
-    fig_c = workflow_results["complexes"].plot()
-    assert isinstance(fig_c, go.Figure)
-    assert len(fig_c.data) >= 1
-
-    fig_c_only = workflow_results["complexes"].plot(show_candidates=False)
-    assert isinstance(fig_c_only, go.Figure)
 
     fig_diff = workflow_results["diff"].plot()
     assert isinstance(fig_diff, go.Figure)

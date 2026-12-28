@@ -15,6 +15,9 @@ import pyphi
 from pyphi import examples
 from pyphi import visualize
 from pyphi.estimate import CoverageReport
+from pyphi.macro import MacroSystem
+from pyphi.macro import MacroUnit
+from pyphi.macro.search import EvaluationRecord
 from pyphi.substrate_generator import ising
 from pyphi.sweeps import SweepResult
 from test.conftest import IIT_3_CONFIG
@@ -526,3 +529,102 @@ def test_edge_probability_goes_from_row_to_column(estimate):
         visualize.plot_edge_probability([[0.5, 0.5]])
     with pytest.raises(ValueError, match="must match matrix size"):
         visualize.plot_edge_probability(np.eye(2), unit_labels="ABC")
+
+
+# ---- complexes across grains ----
+
+NAMED = pyphi.Substrate(
+    examples.iit4_2023_fig1a_substrate().tpm, unit_labels=("Ret", "V1", "MT")
+)
+
+
+@pytest.fixture(scope="module")
+def grains():
+    with IIT_4_CONFIG:
+        return pyphi.analyze(NAMED, (1, 0, 0), grains=True)
+
+
+def systems_in(fig):
+    """The rows of a figure of complexes: the label, the kind and the value of each."""
+    names = fig.layout.yaxis.ticktext
+    return [
+        (names[y], trace.name, x)
+        for trace in fig.data
+        for x, y in zip(trace.x, trace.y, strict=True)
+    ]
+
+
+def test_complexes_show_every_candidate(grains):
+    fig = grains.plot()
+    rows = systems_in(fig)
+    assert fig.layout.title.text == "2 complexes among 17 candidate systems"
+    bound = "upper bound (φ<sub>s</sub> not computed)"
+    values = {
+        kind: sorted(x for _, name, x in rows if name == kind)
+        for kind in ("complex", "not a complex", bound)
+    }
+    found = [complex_.phi for complex_ in grains.complexes]
+    computed = [record.phi for record in grains.records if not record.gated]
+    assert values["complex"] == sorted(found)
+    assert values["complex"] + values["not a complex"] == pytest.approx(
+        sorted(found) + sorted(phi for phi in computed if phi not in found)
+    )
+    assert values[bound] == sorted(r.ii_ceiling for r in grains.records if r.gated)
+    # Systems of the same units with another mapping are other systems.
+    assert len({name for name, *_ in rows}) == len(rows) == len(grains.records)
+    assert [name for name, kind, _ in rows if kind == "complex"] == [
+        "Ret,V1 (0110)",
+        "MT",
+    ]
+    best_rival = max((r for r in rows if r[1] == "not a complex"), key=lambda r: r[2])
+    assert best_rival[0] == "Ret,V1 (0001)"
+    assert "Ret | V1 | MT" in {name for name, *_ in rows}
+
+
+def test_complexes_say_how_many_candidates_are_left_out(grains):
+    fig = grains.plot(max_candidates=5)
+    assert len(systems_in(fig)) == 5
+    title = "2 complexes among 17 candidate systems (12 not shown)"
+    assert fig.layout.title.text == title
+    # The highest values are shown, and all complexes, however many there are.
+    (rest,) = (trace.x for trace in fig.data if trace.name == "not a complex")
+    phis = sorted((r.phi for r in grains.records if not r.gated), reverse=True)
+    assert list(rest) == [phi for phi in phis if phi not in set(fig.data[0].x)][:3]
+    for options in ({"max_candidates": 1}, {"show_candidates": False}):
+        kinds = [kind for _, kind, _ in systems_in(grains.plot(**options))]
+        assert kinds == ["complex", "complex"]
+
+
+def test_complexes_mark_ties_and_an_empty_search(grains):
+    best, *others = grains.complexes
+    tied = tuple(
+        record.system
+        for record in grains.records
+        if record.system.macro_units == best.macro_units
+    )
+    result = dataclasses.replace(grains, complexes=tuple(others), ties=(tied,))
+    rows = systems_in(result.plot())
+    assert [row for row in rows if row[1] == "tied"] == [
+        ("Ret,V1 (0110)", "tied", best.phi)
+    ]
+    empty = dataclasses.replace(grains, complexes=(), records=())
+    assert empty.plot().layout.annotations[0].text == "No complexes were found"
+
+
+def test_complexes_describe_units_of_several_levels_and_steps(grains):
+    inner = MacroUnit((0, 1), 1, (0, 0, 0, 1))
+    outer = MacroUnit((inner, 2), 1, (0, 1, 1, 1))
+    slow = MacroUnit((0,), 2, (0, 0, 1, 1), background_apportionment=(1,))
+    records = tuple(
+        EvaluationRecord(MacroSystem.from_micro(NAMED, units, [(1, 0, 0)] * 2), 0.5)
+        for units in ((outer,), (slow, MacroUnit((2,), 2, (0, 1, 0, 1))))
+    )
+    result = dataclasses.replace(grains, complexes=(), records=records)
+    fig = result.plot()
+    full = (
+        "[Ret,V1 (0001) + MT] (0111)",
+        "Ret (0011, 2 steps, background V1) | MT (0101, 2 steps)",
+    )
+    assert fig.data[0].hovertext == full
+    # A long label is shortened on the axis.
+    assert fig.layout.yaxis.ticktext == (full[0], full[1][:39] + "…")

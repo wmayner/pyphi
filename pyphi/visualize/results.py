@@ -970,23 +970,37 @@ def plot_trajectory(
     return finish(figure, theme, title)
 
 
-def _unit_decomposition_label(units: Any, unit_indices: tuple[int, ...]) -> str:
-    """Label a system with the micro units and the update grain of each of its units."""
-    if not units:
-        return str(unit_indices)
-    parts = [
-        "{"
-        + ",".join(map(str, u.micro_constituents))
-        + "}"
-        + (f"@τ={u.micro_grain}" if getattr(u, "micro_grain", 1) > 1 else "")
-        for u in units
-    ]
-    return " ".join(parts)
-
-
 # ---------------------------------------------------------------------------
 # ComplexesResult
 # ---------------------------------------------------------------------------
+
+
+def _macro_unit_label(unit: Any, unit_labels: Any) -> str:
+    """Write a unit of a macro system, such as ``"AB (0001, 2 steps)"``.
+
+    What sets it apart from other units with the same constituents is in the
+    parentheses: the mapping, the update grain if it isn't 1, and the background units
+    apportioned to it. A micro unit is its label alone.
+    """
+    if all(isinstance(part, int) for part in unit.constituents):
+        text = fmt_units(unit.constituents, unit_labels)
+    else:
+        parts = [
+            str(unit_labels.index2label(part))
+            if isinstance(part, int)
+            else _macro_unit_label(part, unit_labels)
+            for part in unit.constituents
+        ]
+        text = f"[{' + '.join(parts)}]"
+    details = []
+    if unit.mapping != (0, 1):
+        details.append("".join(map(str, unit.mapping)))
+    if unit.update_grain > 1:
+        details.append(f"{unit.update_grain} steps")
+    if unit.background_apportionment:
+        background = fmt_units(unit.background_apportionment, unit_labels)
+        details.append(f"background {background}")
+    return f"{text} ({', '.join(details)})" if details else text
 
 
 def plot_complexes(
@@ -994,20 +1008,23 @@ def plot_complexes(
     *,
     show_candidates: bool = True,
     max_candidates: int = 25,
-    theme: Theme = DEFAULT_THEME,
+    theme: Theme | None = None,
     fig: go.Figure | None = None,
 ) -> go.Figure:
     """Plot the complexes that a search found, and the candidates that are not complexes.
 
     Each row is a candidate system. A green bar shows the φₛ of a complex, and a gray bar
-    the φₛ of a candidate that is not a complex. An open diamond shows an upper bound on
-    φₛ, for a candidate whose φₛ was not computed because the bound is below the φₛ of an
-    overlapping complex.
+    the φₛ of a candidate that is not a complex. A yellow bar is a candidate that would
+    be a complex if it didn't tie with another in both φₛ and Φ. An open diamond shows an
+    upper bound on φₛ, for a candidate whose φₛ was not computed because the bound is
+    below the φₛ of an overlapping complex.
 
-    A row is labeled with the micro units that each unit of the system consists of, by
-    index: ``{0,1} {2}`` is a system of two units, one that consists of the micro units
-    0 and 1 and one that is the micro unit 2. ``@τ=2`` after a unit means that its update
-    grain is two micro updates.
+    A row is labeled with the units of the system. ``AB (0001) | C`` is a system of two
+    units, one that consists of the micro units A and B, and one that is the micro unit
+    C. The digits are the mapping of the first unit: its state for each state of A and B
+    (see :class:`~pyphi.macro.MacroUnit`). ``2 steps`` means that the update grain of a
+    unit is two updates of its constituents. Long labels are shortened. Hovering over the
+    row shows them in full.
 
     Parameters
     ----------
@@ -1015,12 +1032,11 @@ def plot_complexes(
         The result of :func:`pyphi.macro.complexes`, or of :func:`pyphi.analyze` with
         ``grains``.
     show_candidates : bool, optional
-        Whether to show the candidates that are not complexes. Default True. Those whose
-        units consist of the same micro units as the units of a complex are left out,
-        even if their update grain is different.
+        Whether to show the candidates that are not complexes. Default True.
     max_candidates : int, optional
         The largest number of rows. Default 25. All complexes are shown, even if there
-        are more, and then the candidates with the highest values.
+        are more, and then the candidates with the highest values. The title says how
+        many are not shown.
     theme : Theme, optional
         Colors, sizes and fonts.
     fig : plotly.graph_objects.Figure, optional
@@ -1032,135 +1048,84 @@ def plot_complexes(
         The figure.
     """
     go = require_plotly()
-    figure = go.Figure() if fig is None else fig
-
-    accepted_keys = {
-        (c.unit_indices, tuple(u.micro_constituents for u in (c.macro_units or ())))
-        for c in result.complexes
-    }
-
-    rows: list[dict[str, Any]] = []
-    for c in result.complexes:
-        label = _unit_decomposition_label(c.macro_units, c.unit_indices)
-        rows.append(
-            {
-                "label": label,
-                "value": float(c.phi),
-                "kind": "complex",
-                "hover": (
-                    f"<b>Complex {label}</b><br>units: {c.unit_indices}"
-                    f"<br>φₛ = {float(c.phi):.4g}"
-                    f"<br>excluded rivals: {len(c.excluded)}"
-                ),
-            }
-        )
-
-    if show_candidates and result.records:
-        candidates: list[dict[str, Any]] = []
-        for rec in result.records:
-            sys_units = getattr(rec.system, "macro_units", ())
-            indices = tuple(sorted({i for u in sys_units for i in u.micro_constituents}))
-            key = (indices, tuple(u.micro_constituents for u in sys_units))
-            if key in accepted_keys:
-                continue
-            label = _unit_decomposition_label(sys_units, indices)
-            if rec.gated:
-                ceil = rec.ii_ceiling
-                if ceil is None or not math.isfinite(ceil):
-                    continue
-                candidates.append(
-                    {
-                        "label": f"{label} [gated]",
-                        "value": float(ceil),
-                        "kind": "gated",
-                        "hover": (
-                            f"<b>{label}</b> (gated)<br>"
-                            f"certified ceiling ≤ {float(ceil):.4g}"
-                        ),
-                    }
-                )
-            elif rec.phi is not None:
-                val = float(rec.phi)
-                candidates.append(
-                    {
-                        "label": label,
-                        "value": val,
-                        "kind": "candidate",
-                        "hover": (
-                            f"<b>{label}</b> (excluded candidate)<br>"
-                            f"nodes: {indices}<br>φₛ = {val:.4g}"
-                        ),
-                    }
-                )
-        # Keep the highest-value candidates within the display cap.
-        candidates.sort(key=lambda r: r["value"], reverse=True)
-        budget = max(0, max_candidates - len(rows))
-        rows.extend(candidates[:budget])
-
+    theme = theme or DEFAULT_THEME
+    figure, _ = panels(fig)
+    complexes = {frozenset(complex_.macro_units) for complex_ in result.complexes}
+    tied = {frozenset(system.macro_units) for ties in result.ties for system in ties}
+    rows = []
+    for record in result.records:
+        units = frozenset(record.system.macro_units)
+        value = record.ii_ceiling if record.gated else record.phi
+        if units in complexes:
+            kind = "complex"
+        elif record.gated:
+            kind = "upper bound"
+        else:
+            kind = "tied" if units in tied else "not a complex"
+        if value is not None and (show_candidates or kind == "complex"):
+            rows.append((kind == "complex", value, kind, record.system))
+    rows.sort(key=lambda row: row[:2], reverse=True)
+    rows = rows[: max(max_candidates, len(complexes))]
+    title = f"{count(len(complexes), 'complex', 'complexes')} among "
+    title += count(len(result.records), "candidate system")
+    if len(rows) < len(result.records):
+        title += f" ({len(result.records) - len(rows):,} not shown)"
     if not rows:
-        _empty_annotation(figure, "No complexes or positive candidates found", theme)
-        _apply_base_layout(figure, theme, title="Complexes search (0 complexes)")
-        return figure
+        return finish(figure, theme, title, empty="No complexes were found")
 
-    # Order bottom-to-top for horizontal bars (largest at top).
-    rows.sort(key=lambda r: (r["kind"] == "complex", r["value"]))
-    # Ensure unique y labels if two grains share identical text.
-    seen_counts: dict[str, int] = {}
-    for row in rows:
-        base = row["label"]
-        cnt = seen_counts.get(base, 0)
-        seen_counts[base] = cnt + 1
-        if cnt:
-            row["label"] = f"{base} (#{cnt + 1})"
-
-    for kind, name, color in (
-        ("complex", "accepted complex", theme.effect_color),
-        ("candidate", "excluded candidate", "#b0b0b0"),
-    ):
-        subset = [r for r in rows if r["kind"] == kind]
-        if subset:
-            figure.add_trace(
-                go.Bar(
-                    y=[r["label"] for r in subset],
-                    x=[r["value"] for r in subset],
-                    orientation="h",
-                    name=name,
-                    marker={"color": color},
-                    hovertext=[r["hover"] for r in subset],
-                    hoverinfo="text",
-                )
-            )
-
-    gated_rows = [r for r in rows if r["kind"] == "gated"]
-    if gated_rows:
-        figure.add_trace(
-            go.Scatter(
-                y=[r["label"] for r in gated_rows],
-                x=[r["value"] for r in gated_rows],
-                mode="markers",
-                name="gated (certified ceiling)",
-                marker={
-                    "symbol": "diamond-open",
-                    "size": 10,
-                    "color": theme.cause_color,
-                    "line": {"width": 2, "color": theme.cause_color},
-                },
-                hovertext=[r["hover"] for r in gated_rows],
-                hoverinfo="text",
-            )
+    labels = [
+        " | ".join(
+            _macro_unit_label(unit, system.micro_substrate.unit_labels)
+            for unit in system.macro_units
         )
-
-    figure.update_xaxes(title_text="φₛ (or certified ceiling)")
-    figure.update_yaxes(categoryorder="array", categoryarray=[r["label"] for r in rows])
-    _apply_base_layout(
-        figure,
-        theme,
-        title=(
-            f"Complexes ({len(result.complexes)} accepted, "
-            f"{len(result.records)} candidates)"
-        ),
+        for *_, system in rows
+    ]
+    for name, color in (
+        ("complex", theme.effect_color),
+        ("tied", theme.highlight_color),
+        ("not a complex", theme.neutral_color),
+        ("upper bound", theme.cause_color),
+    ):
+        # Two rows can have the same shortened label, so their positions are numbers.
+        positions = [i for i, row in enumerate(rows) if row[2] == name]
+        if not positions:
+            continue
+        options = {
+            "x": [rows[i][1] for i in positions],
+            "y": positions,
+            "hovertext": [labels[i] for i in positions],
+        }
+        if name == "upper bound":
+            trace = go.Scatter(
+                name="upper bound (φ<sub>s</sub> not computed)",
+                mode="markers",
+                marker={"symbol": "diamond-open", "size": 9, "color": color},
+                hovertemplate="%{hovertext}<br>φ<sub>s</sub> ≤ %{x:.4g}<extra></extra>",
+                **options,
+            )
+        else:
+            trace = go.Bar(
+                name=name,
+                orientation="h",
+                marker={"color": color},
+                texttemplate="%{x:.3~g}",
+                textposition="outside",
+                textangle=0,
+                cliponaxis=False,
+                hovertemplate="%{hovertext}<br>φ<sub>s</sub> = %{x:.4g}<extra></extra>",
+                **options,
+            )
+        figure.add_trace(trace)
+    figure.update_xaxes(title_text="φ<sub>s</sub>")
+    figure.update_yaxes(
+        tickvals=list(range(len(rows))),
+        ticktext=[x if len(x) <= 40 else f"{x[:39]}…" for x in labels],
+        autorange="reversed",
+        showgrid=False,
+        zeroline=False,
     )
-    return figure
+    figure.update_layout(height=max(300, 130 + 20 * len(rows)))
+    return finish(figure, theme, title)
 
 
 # ---------------------------------------------------------------------------
