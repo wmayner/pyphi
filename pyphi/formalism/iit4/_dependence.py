@@ -434,11 +434,10 @@ def candidate_purviews(
 
     Notes
     -----
-    :func:`~pyphi.core.repertoire_algebra.potential_purviews` also leaves out a
-    purview with a unit that has no connection with the mechanism. φ over it can be
-    positive, but is at most φ over the purview without that unit, so the largest φ
-    is still found. Such a purview is not counted in the purview margin, and a tie
-    with it is not reported.
+    Without an explicit list, a purview with a unit that has no connection with the
+    mechanism is left out too. φ over it can be positive, but is at most φ over the
+    purview without that unit, so the largest φ is still found. Such a purview is not
+    counted in the purview margin, and a tie with it is not reported.
 
     Without an explicit list, subsets are tested as bitmasks and only those that
     remain become tuples. A mechanism with φ = 0 over nearly every purview then
@@ -463,11 +462,10 @@ def _all_candidates(
 ) -> tuple[tuple[Purview, ...], bool]:
     cm = system._effective_cm
     units: tuple[int, ...] = tuple(system.unit_indices)
-    reachable = ra.reachable_units(cm, direction, mechanism, units)
-    if not reachable:
-        return (), False
-    source, target = direction.order(mechanism, reachable)
-    if _connectivity.block_reducible(cm, source, target):
+    reachable = _connectivity.reachable_units(cm, direction, mechanism, units)
+    connected = _connectivity.irreducibility_test(cm, direction, mechanism)
+    # If φ is zero over all the units, it is zero over every set of them.
+    if not connected(reachable):
         return (), False
     slot = {u: i for i, u in enumerate(units)}
 
@@ -477,9 +475,6 @@ def _all_candidates(
     count = 1 << len(reachable)
     kept: list[int] = []
     skipped = False
-
-    def connected(candidates: Iterable[Purview]) -> list[Purview]:
-        return ra.irreducible_purviews(cm, direction, mechanism, candidates)
 
     # Start with the largest masks. A skipped purview counts as a rival
     # only if it passes the connectivity test. Keep at most one block of
@@ -493,9 +488,9 @@ def _all_candidates(
         kept.extend(local[~zero].tolist())
         if not skipped:
             skipped = any(
-                connected((purview(int(mask)),)) for mask in reversed(local[zero])
+                connected(purview(int(mask))) for mask in reversed(local[zero])
             )
     if len(kept) == count - 1:
         return ra.potential_purviews(system, direction, mechanism), False
 
-    return _canonical(connected(purview(mask) for mask in kept)), skipped
+    return _canonical(filter(connected, map(purview, kept))), skipped

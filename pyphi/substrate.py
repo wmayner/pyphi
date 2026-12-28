@@ -31,7 +31,6 @@ from ._substrate_search import _evaluate_candidates  # noqa: F401
 from ._substrate_search import _resolved_sia  # noqa: F401
 from ._substrate_search import all_sias
 from ._substrate_search import complexes
-from ._substrate_search import irreducible_purviews
 from ._substrate_search import irreducible_sias
 from ._substrate_search import maximal_complex
 from ._substrate_search import possible_complexes
@@ -146,8 +145,7 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     cm : array_like, optional
         The connectivity matrix. ``cm[i][j]`` is 1 if unit ``i`` is an input to unit
         ``j``, and 0 if not. By default, every connection is considered possible, which
-        is slower but gives the same results, with
-        :ref:`one exception <substrate-connections>`.
+        is slower but gives the same results.
     unit_labels : Sequence of str, optional
         A name for each unit. By default, ``u0``, ``u1`` and so on.
     marginals : Sequence of array_like or FactoredTPM, optional
@@ -514,16 +512,8 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def _effective_cm(self) -> ConnectivityMatrix:
-        """Connectivity matrix intersected with edges implied by the TPM.
-
-        Drops declared connections that carry no causal dependence in the TPM,
-        so purview eligibility does not depend on unused edges in ``cm``.
-        """
-        effective = (
-            (self._cm != 0) & (self._factored_tpm._effective_cm_array() != 0)
-        ).astype(int)
-        effective.setflags(write=False)
-        return effective
+        """The connections of :attr:`cm` on which the probabilities depend."""
+        return utils.np_immutable(self._cm * self._factored_tpm._effective_cm_array())
 
     @cached_property
     def _cm_fingerprint(self) -> bytes:
@@ -624,9 +614,9 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
     ) -> tuple[Purview, ...]:
         """Return the candidates for the purview of a mechanism's cause or effect.
 
-        Purviews are left out if their connections with the mechanism fall into separate
-        groups. They can't be the best: φ is zero, or a purview unit has no connection
-        with the mechanism and φ is at least as large without it.
+        These are the sets of units that are connected with the mechanism, apart from
+        those whose connections with it fall into separate groups, which makes φ zero.
+        A purview with any other unit can't have a larger φ than without it.
 
         Parameters
         ----------
@@ -643,10 +633,10 @@ class Substrate(Displayable, ToPandasMixin, Serializable):
             The purviews, as unit indices, ordered by size.
         """
         mechanism = self.unit_labels.coerce_to_indices(mechanism)
-        purviews = utils.powerset(self._unit_indices, max_size=max_order)
-        return tuple(
-            irreducible_purviews(self._effective_cm, direction, mechanism, purviews)
-        )
+        cm = self._effective_cm
+        units = connectivity.reachable_units(cm, direction, mechanism, self.unit_indices)
+        irreducible = connectivity.irreducibility_test(cm, direction, mechanism)
+        return tuple(filter(irreducible, utils.powerset(units, max_size=max_order)))
 
     # ---- substrate-level analysis ----
     #
@@ -1335,7 +1325,6 @@ __all__ = [
     "Substrate",
     "all_sias",
     "complexes",
-    "irreducible_purviews",
     "irreducible_sias",
     "maximal_complex",
     "possible_complexes",
@@ -1352,7 +1341,6 @@ def _set_public_module() -> None:
     for fn in (
         all_sias,
         complexes,
-        irreducible_purviews,
         irreducible_sias,
         maximal_complex,
         possible_complexes,

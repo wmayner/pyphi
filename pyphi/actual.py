@@ -1332,8 +1332,9 @@ class Transition(Serializable):
         """The candidate purviews in the search for an actual cause or effect.
 
         A purview is left out if its connections with the mechanism fall into separate
-        groups. Then α is zero, or a purview unit has no connection with the mechanism
-        and α is at least as large without it.
+        groups, because α is then zero. Without ``purviews``, one with a unit that has no
+        connection with the mechanism is left out too. Its α is no larger than without
+        this unit, and the smaller purview is then the cause or effect.
 
         Parameters
         ----------

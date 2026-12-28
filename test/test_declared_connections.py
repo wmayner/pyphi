@@ -1,14 +1,38 @@
-"""The connectivity matrix saves work and changes no result."""
+"""The connectivity matrix saves work and changes no result.
+
+Each test compares a substrate whose connections are declared with one in which every
+connection counts as possible.
+"""
 
 from __future__ import annotations
+
+import itertools
 
 import numpy as np
 import pytest
 
+from pyphi import AxisScope
+from pyphi import CESScope
+from pyphi import Direction
 from pyphi import Substrate
 from pyphi import System
 from pyphi import config
+from pyphi.actual import Transition
 from pyphi.conf import presets
+
+ON = [0.0, 1.0]
+COPY = [[0.9, 0.1], [0.1, 0.9]]
+AND = [[[1.0, 0.0], [1.0, 0.0]], [[1.0, 0.0], [0.0, 1.0]]]
+
+
+def ring():
+    """Three units, each of which copies the one before it, with some noise."""
+    return Substrate.from_factors([COPY] * 3, parents=[(2,), (0,), (1,)])
+
+
+def and_with_constants():
+    """``B = A AND B``, where A and C are always ON."""
+    return Substrate.from_factors([ON, AND, ON], parents=[(), (0, 1), ()])
 
 
 def random_sparse(seed):
@@ -22,13 +46,125 @@ def random_sparse(seed):
     return Substrate.from_factors([np.stack([1 - p, p], -1) for p in on], parents)
 
 
-def structure(system, **options):
-    """φₛ, Φ, and the φ of each distinction by its mechanism and purviews."""
-    ces = system.ces(**options)
-    phi_d = {
-        (d.mechanism, d.cause.purview, d.effect.purview): d.phi for d in ces.distinctions
-    }
-    return {"phi_s": ces.sia.phi, "big_phi": ces.big_phi, **phi_d}
+def with_every_connection(substrate):
+    return Substrate(np.asarray(substrate.joint_tpm()))
+
+
+def subsets(n=3):
+    return [c for r in range(1, n + 1) for c in itertools.combinations(range(n), r)]
+
+
+def structure(system):
+    """φₛ, Φ, and the φ and margins of each cause and effect, by purview."""
+    ces = system.ces()
+    found = {"phi_s": ces.sia.phi, "big_phi": ces.big_phi}
+    for distinction in ces.distinctions:
+        for mice in (distinction.cause, distinction.effect):
+            key = (mice.direction, mice.mechanism, mice.purview)
+            found[key] = mice.phi
+            found[*key, "margin"] = mice.purview_margin
+    return found
+
+
+@pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])
+@pytest.mark.parametrize(
+    ("substrate", "state"),
+    [
+        (ring(), (1, 0, 0)),
+        (and_with_constants(), (1, 1, 1)),
+        *((random_sparse(seed), (0, 0, 0)) for seed in range(4)),
+    ],
+    ids=["ring", "constants", *(f"seed-{seed}" for seed in range(4))],
+)
+def test_declared_connections_do_not_change_the_structure(substrate, state, preset):
+    with config.override(**getattr(presets, preset)):
+        expected = structure(System(with_every_connection(substrate), state))
+        assert structure(System(substrate, state)) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("direction", Direction.both())
+@pytest.mark.parametrize(
+    "options",
+    [
+        presets.iit4_2023,
+        presets.iit4_2026,
+        presets.iit3,
+        {**presets.iit3, "iit.mechanism_partition_scheme": "WEDGE_TRIPARTITION"},
+    ],
+    ids=["2023", "2026", "iit3", "iit3-wedge"],
+)
+def test_a_given_purview_can_have_a_unit_without_a_connection(direction, options):
+    with config.override(**options):
+        system = System(random_sparse(0), (0, 0, 0))
+        for mechanism, purview in itertools.product(subsets(), repeat=2):
+            phi = system.find_mice(direction, mechanism, purviews=[purview]).phi
+            expected = system.find_mip(direction, mechanism, purview).phi
+            assert phi == pytest.approx(expected), (mechanism, purview)
+
+
+def test_a_given_purview_of_a_transition_can_have_a_unit_without_a_connection():
+    with config.override(**presets.iit4_2023):
+        transition = Transition(ring(), (1, 0, 0), (0, 1, 0), (0, 1, 2), (0, 1, 2))
+        for direction in Direction.both():
+            for mechanism, purview in itertools.product(subsets(), repeat=2):
+                link = transition.find_causal_link(
+                    direction, mechanism, purviews=[purview]
+                )
+                expected = transition.find_mip(direction, mechanism, purview).alpha
+                assert link.alpha == pytest.approx(expected), (mechanism, purview)
+
+
+def test_a_scope_can_name_purviews_with_a_unit_without_a_connection():
+    """In the ring, each unit has an effect on one other unit only."""
+    named = (("u0", "u1"), ("u1", "u2"))
+    scope = CESScope(effect_purviews=AxisScope(explicit=named))
+    with config.override(**presets.iit4_2023):
+        system = System(ring(), (1, 0, 0))
+        effects = {d.mechanism: d.effect for d in system.ces(scope=scope).distinctions}
+        assert {m: e.purview for m, e in effects.items()} == {
+            (0,): (0, 1),
+            (1,): (1, 2),
+            (2,): (0, 1),
+        }
+        for mechanism, effect in effects.items():
+            expected = system.find_mip(Direction.EFFECT, mechanism, effect.purview)
+            assert effect.phi == pytest.approx(expected.phi)
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        {"min_order": 2},
+        {"min_order": 3},
+        {"min_order": 2, "max_order": 2, "containing": (0,)},
+        {"containing": (1,)},
+        {"containing": (1, 2)},
+        {"max_order": 2},
+        {"within": (0, 2)},
+        {"min_order": 2, "within": (0, 2)},
+        {"containing": (1,), "within": (0, 2)},
+    ],
+    ids=str,
+)
+def test_a_scope_gives_the_best_of_the_purviews_it_allows(limits):
+    axis = AxisScope(**limits)
+    allowed = AxisScope(explicit=tuple(filter(axis.admits, subsets())))
+    with config.override(**presets.iit4_2023):
+        for seed in range(3):
+            system = System(random_sparse(seed), (0, 0, 0))
+            found, expected = (
+                {
+                    d.mechanism: (d.phi, d.cause.purview, d.effect.purview)
+                    for d in system.distinctions(
+                        congruent=False,
+                        scope=CESScope(
+                            cause_purviews=purviews, effect_purviews=purviews
+                        ),
+                    )
+                }
+                for purviews in (axis, allowed)
+            )
+            assert found == expected
 
 
 @pytest.mark.parametrize("preset", ["iit4_2023", "iit4_2026"])

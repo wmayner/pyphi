@@ -317,9 +317,10 @@ def test_enumeration_and_cache_are_scoped_before_building_the_powerset(
     monkeypatch, direction
 ):
     n = 10
-    substrate = Substrate(
-        FactoredTPM.from_factors([np.eye(2)] * n, [(0,)] * n), cm=np.ones((n, n))
-    )
+    # Every unit is the OR of all units.
+    tpm = np.ones((2**n, n))
+    tpm[0] = 0
+    substrate = Substrate(tpm)
     state = (1,) * n
     powerset = utils.powerset
     domains = []

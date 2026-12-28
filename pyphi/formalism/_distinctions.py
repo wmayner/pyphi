@@ -160,7 +160,7 @@ def compute_distinctions(
                 axis = p_scope.purview_axis(direction, mechanism)
                 if axis.unconstrained:
                     continue
-                candidates = axis._potential_purviews(system, direction, mechanism)
+                candidates = axis.potential_purviews(system, direction, mechanism)
                 if only_positive_phi and not candidates:
                     return None
                 kw[key] = candidates

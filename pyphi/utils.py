@@ -9,7 +9,6 @@ from collections.abc import Sequence
 from itertools import chain
 from itertools import combinations
 from itertools import product
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -332,34 +331,6 @@ def powerset(
         seq_sizes = _seq_sizes
 
     return chain.from_iterable(combinations(iterable, r) for r in seq_sizes)
-
-
-def load_data(
-    directory: str, num: int, *, allow_pickle: bool = False
-) -> list[np.ndarray]:
-    """Load numbered arrays from PyPhi's data files.
-
-    Parameters
-    ----------
-    directory : str
-        A folder in ``pyphi/data``, with files named ``0.npy``, ``1.npy`` and so
-        on.
-    num : int
-        The number of files to load.
-    allow_pickle : bool, optional
-        Whether files may contain pickled Python objects.
-
-    Returns
-    -------
-    list of numpy.ndarray
-        The arrays, in the order of the file names.
-    """
-    root = Path(__file__).parent.resolve()
-
-    def get_path(i: int) -> Path:  # pylint: disable=missing-docstring
-        return root / "data" / directory / f"{i}.npy"
-
-    return [np.load(get_path(i), allow_pickle=allow_pickle) for i in range(num)]
 
 
 def _try_len(iterable: object) -> int | None:

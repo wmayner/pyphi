@@ -33,6 +33,7 @@ from typing import Any
 from typing import cast
 
 from pyphi import connectivity as _connectivity
+from pyphi import utils
 from pyphi.direction import Direction
 
 __all__ = [
@@ -157,31 +158,50 @@ class AxisScope:
             return False
         return self.within is None or set(units) <= set(self.within)
 
-    def order_bound(self) -> int | None:
-        """Return the largest number of units an allowed set can have, or None.
+    def _purviews(
+        self, units: tuple[int, ...], connected: Iterable[int]
+    ) -> Iterator[tuple[int, ...]]:
+        """Yield the allowed purviews that can have the largest φ.
 
-        None means that there is no such limit. An enumeration can stop at this size
-        without missing any set that :meth:`select` would keep.
+        A unit that has no connection with the mechanism never increases φ. So it is
+        included only if every purview must contain it, or if the purview would be too
+        small without it.
+
+        Parameters
+        ----------
+        units : tuple[int, ...]
+            The units of the system.
+        connected : Iterable[int]
+            Those of them that are connected with the mechanism.
         """
         if self.explicit is not None:
-            return max((len(e) for e in self.explicit), default=0)
-        bounds = [
-            b
-            for b in (
-                self.max_order,
-                len(self.within) if self.within is not None else None,
-            )
-            if b is not None
-        ]
-        return min(bounds, default=None)
+            explicit = cast(tuple[tuple[int, ...], ...], self.explicit)
+            yield from utils.explicit_subsets(units, explicit)
+            return
+        allowed = set(units)
+        if self.within is not None:
+            allowed &= set(self.within)
+        required = set(cast(tuple[int, ...], self.containing or ()))
+        if not required <= allowed:
+            return
+        others = sorted(allowed - required)
+        connected = sorted(set(connected).intersection(others))
+        largest = len(allowed)
+        if self.max_order is not None:
+            largest = min(largest, self.max_order)
+        for size in range(max(1, len(required), self.min_order or 1), largest + 1):
+            optional = others if size == self.min_order else connected
+            for chosen in itertools.combinations(optional, size - len(required)):
+                yield tuple(sorted((*required, *chosen))) if required else chosen
 
     def potential_purviews(
         self, system: Any, direction: Direction, mechanism: tuple[int, ...]
     ) -> tuple[tuple[int, ...], ...]:
-        """Return the allowed purviews of a mechanism.
+        """Return the allowed purviews that can be a mechanism's cause or effect.
 
-        These are the purviews of ``system.potential_purviews()`` that also meet this
-        limit.
+        A purview is left out if the connections make φ zero over it. It is also left
+        out if it has a unit without a connection to the mechanism and is still allowed
+        without this unit, because φ is then at least as large.
 
         Parameters
         ----------
@@ -197,36 +217,15 @@ class AxisScope:
         tuple[tuple[int, ...], ...]
             The unit indices of each purview.
         """
-        if self.explicit is not None:
-            return system.potential_purviews(
-                direction, mechanism, purviews=self.explicit
-            )
-        candidates = system.potential_purviews(
-            direction, mechanism, max_order=self.order_bound()
+        if self.unconstrained:
+            return system.potential_purviews(direction, mechanism)
+        units = system.unit_indices
+        connected = _connectivity.reachable_units(
+            system._effective_cm, direction, mechanism, units
         )
-        return candidates if self.unconstrained else tuple(self.select(candidates))
-
-    # Alias kept for internal callers that used the private name.
-    _potential_purviews = potential_purviews
-
-    def select(self, candidates: Iterable[tuple[int, ...]]) -> Iterator[tuple[int, ...]]:
-        """Yield the allowed sets among ``candidates``, in the same order.
-
-        Parameters
-        ----------
-        candidates : Iterable[tuple[int, ...]]
-            Sets of units, as indices. The limit must also be given as indices;
-            :func:`resolve_scope` converts labels.
-        """
-        if self.explicit is not None:
-            allowed = {tuple(sorted(e)) for e in self.explicit}
-            for candidate in candidates:
-                if tuple(sorted(candidate)) in allowed:
-                    yield candidate
-            return
-        for candidate in candidates:
-            if self.admits(candidate):
-                yield candidate
+        return system.potential_purviews(
+            direction, mechanism, purviews=tuple(self._purviews(units, connected))
+        )
 
 
 @dataclass(frozen=True)

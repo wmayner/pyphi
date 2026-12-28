@@ -556,17 +556,8 @@ class System(Displayable, ToPandasMixin, Serializable):
 
     @cached_property
     def _effective_cm(self) -> Any:
-        """Declared connectivity intersected with edges implied by the TPM.
-
-        Preserves any cuts or restricted connectivity in :attr:`cm` while
-        dropping unused edges absent from the substrate TPM.
-        """
-        effective = (
-            (np.asarray(self.cm) != 0)
-            & (self.substrate.factored_tpm._effective_cm_array() != 0)
-        ).astype(int)
-        effective.setflags(write=False)
-        return effective
+        """The connections of :attr:`cm` on which the probabilities depend."""
+        return utils.np_immutable(self.partition.apply_cut(self.substrate._effective_cm))
 
     @cached_property
     def _purview_fingerprint(self) -> bytes:
@@ -574,9 +565,10 @@ class System(Displayable, ToPandasMixin, Serializable):
 
         Connections that the transition probabilities don't need are left out.
         """
-        from pyphi.core import repertoire_algebra as ra
-
-        return ra._connections_fingerprint(self._effective_cm, self.unit_indices)
+        h = hashlib.blake2b(digest_size=24)
+        h.update(repr((self.substrate.size, self.unit_indices)).encode())
+        h.update(self._effective_cm.tobytes())
+        return h.digest()
 
     def __len__(self) -> int:
         return len(self.unit_indices)
@@ -2620,9 +2612,10 @@ class System(Displayable, ToPandasMixin, Serializable):
     def potential_purviews(self, direction: Any, mechanism: Any, **kwargs: Any) -> Any:
         """Return the candidates for the purview of a mechanism's cause or effect.
 
-        Purviews are left out if their connections with the mechanism fall into separate
-        groups. They can't be the best: φ is zero, or a purview unit has no connection
-        with the mechanism and φ is at least as large without it.
+        A purview is left out if its connections with the mechanism fall into separate
+        groups, because φ is then zero. Without ``purviews``, one with a unit that has no
+        connection with the mechanism is left out too, because φ is at least as large
+        without this unit.
 
         Parameters
         ----------

@@ -73,9 +73,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 
 from pyphi import numerics
-from pyphi import utils
 from pyphi import validate
-from pyphi.cache import joblib_memory
 from pyphi.cache import registry as _cache_registry
 from pyphi.cache.policy import _FunctoolsCacheAdapter
 from pyphi.conf import config
@@ -706,127 +704,33 @@ class np_suppress(np.errstate, ContextDecorator):
         super().__init__(divide="ignore", invalid="ignore")
 
 
-# Precomputed hamming matrices are loaded lazily on first use so IIT 4.0 runs
-# and worker processes do not read 2.7 MB of IIT 3.0 tables at import time.
-_NUM_PRECOMPUTED_HAMMING_MATRICES = 10
+def _hamming_matrix(alphabet_sizes: tuple[int, ...]) -> np.ndarray:
+    """Return the number of units that differ between two states, for every pair.
 
-
-@functools.cache
-def _precomputed_hamming_matrices() -> list[np.ndarray]:
-    """Return the Hamming matrices for up to 9 binary units, from PyPhi's data files."""
-    matrices = utils.load_data("hamming_matrices", _NUM_PRECOMPUTED_HAMMING_MATRICES)
-    # Convert once per process, even on a big-endian host.
-    return [np.ascontiguousarray(matrix, dtype=float) for matrix in matrices]
-
-
-_cache_registry.register(
-    _FunctoolsCacheAdapter(
-        "measures.precomputed_hamming_matrices", _precomputed_hamming_matrices
-    )
-)
-
-
-def _hamming_matrix(N: int) -> np.ndarray:
-    """Return the Hamming distances between all states of ``N`` binary units.
-
-    For units with more than two states, see :func:`_kary_hamming_matrix`.
-
-    Parameters
-    ----------
-    N : int
-        The number of units.
-
-    Returns
-    -------
-    np.ndarray
-        An array of shape ``(2**N, 2**N)`` whose entry ``[i, j]`` is the number
-        of units that differ between states ``i`` and ``j``, in little-endian
-        order.
+    States are in the little-endian order of :func:`~pyphi.distribution.flatten`.
 
     Examples
     --------
-    >>> _hamming_matrix(2)
+    >>> _hamming_matrix((2, 2))
     array([[0., 1., 1., 2.],
            [1., 0., 2., 1.],
            [1., 2., 0., 1.],
            [2., 1., 1., 0.]])
     """
-    if N < _NUM_PRECOMPUTED_HAMMING_MATRICES:
-        return _precomputed_hamming_matrices()[N]
-    return _compute_hamming_matrix(N)
+    matrix = np.zeros((1, 1))
+    for k in alphabet_sizes:
+        # The distances within the next unit are added to those within the units before.
+        differs = 1.0 - np.eye(k)
+        n = k * len(matrix)
+        matrix = (differs[:, None, :, None] + matrix[None, :, None, :]).reshape(n, n)
+    return matrix
 
 
-@joblib_memory.cache
-def _compute_hamming_matrix(N: int) -> np.ndarray:
-    """Compute the matrix of :func:`_hamming_matrix`, or read it from the disk cache.
-
-    :func:`_hamming_matrix` calls this for units without a precomputed matrix, that
-    is, when ``N`` is at least ``_NUM_PRECOMPUTED_HAMMING_MATRICES``. The matrices are
-    kept on disk because they are large and seldom needed: 8 MB for 10 units, and
-    four times as much for each further unit.
-    """
-    if N == 0:
-        return np.zeros((1, 1), dtype=float)
-    from scipy.spatial.distance import cdist
-
-    possible_states = (
-        np.arange(1 << N, dtype=np.uint32)[:, None] >> np.arange(N, dtype=np.uint32)
-    ) & 1
-    return cdist(possible_states, possible_states, "hamming") * N
-
-
-@joblib_memory.cache
-def _kary_hamming_matrix(alphabet_sizes: tuple[int, ...]) -> np.ndarray:
-    """Return the Hamming distances between the states of units that need not be binary.
-
-    Entry ``[i, j]`` is the number of units that differ between states ``i`` and
-    ``j``. States are in the little-endian order of
-    :func:`~pyphi.distribution.flatten`, so the matrix matches a flattened
-    repertoire.
-    """
-    if not alphabet_sizes:
-        return np.zeros((1, 1), dtype=float)
-    from scipy.spatial.distance import cdist
-
-    states = (
-        np.indices(alphabet_sizes, dtype=np.intp)
-        .reshape(len(alphabet_sizes), -1, order="F")
-        .T
-    )
-    return cdist(states, states, "hamming") * len(alphabet_sizes)
-
-
-# In-memory k-ary ground metrics, mirroring the precomputed binary matrices:
-# matrices for small state spaces are kept in memory (a filesystem-cache load
-# per EMD call is ~500x slower than the binary path's dict lookup); larger
-# ones stay in the joblib filesystem cache only. Bounded and registered so
-# cache.info() / cache.clear_all() observe and release entries.
-_MAX_IN_MEMORY_GROUND_METRIC_STATES = 2**_NUM_PRECOMPUTED_HAMMING_MATRICES
-
-
-@functools.lru_cache(maxsize=64)
-def _cached_kary_hamming_matrix(alphabet_sizes: tuple[int, ...]) -> np.ndarray:
-    """Return the matrix of :func:`_kary_hamming_matrix`, kept in memory."""
-    return _kary_hamming_matrix(alphabet_sizes)
-
+_cached_hamming_matrix = functools.lru_cache(maxsize=64)(_hamming_matrix)
 
 _cache_registry.register(
-    _FunctoolsCacheAdapter("measures.kary_hamming_matrices", _cached_kary_hamming_matrix)
+    _FunctoolsCacheAdapter("measures.hamming_matrices", _cached_hamming_matrix)
 )
-
-
-def _ground_metric(alphabet_sizes: tuple[int, ...]) -> np.ndarray:
-    """Return the Hamming distances between all states of the given units.
-
-    Binary units use :func:`_hamming_matrix`. Other units use
-    :func:`_kary_hamming_matrix`, kept in memory if there are fewer than
-    ``_MAX_IN_MEMORY_GROUND_METRIC_STATES`` states.
-    """
-    if all(k == 2 for k in alphabet_sizes):
-        return _hamming_matrix(len(alphabet_sizes))
-    if math.prod(alphabet_sizes) < _MAX_IN_MEMORY_GROUND_METRIC_STATES:
-        return _cached_kary_hamming_matrix(alphabet_sizes)
-    return _kary_hamming_matrix(alphabet_sizes)
 
 
 def hamming_emd(p: ArrayLike, q: ArrayLike) -> float:
@@ -888,7 +792,9 @@ def hamming_emd(p: ArrayLike, q: ArrayLike) -> float:
                     abs(float(diff[1] - diff[2])),
                 )
             )
-    return EMD.compute(p_flat, q_flat, _ground_metric(alphabet_sizes))
+    # A larger matrix takes over 8 MB, and is quickly computed compared with the EMD.
+    distances = _cached_hamming_matrix if p_flat.size < 1024 else _hamming_matrix
+    return EMD.compute(p_flat, q_flat, distances(alphabet_sizes))
 
 
 def effect_emd(p: ArrayLike, q: ArrayLike) -> float:

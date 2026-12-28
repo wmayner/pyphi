@@ -13,7 +13,6 @@ from collections.abc import Iterator
 from typing import TYPE_CHECKING
 from typing import Any
 
-from . import connectivity
 from . import utils
 from . import validate
 from .condensation import Candidate
@@ -23,63 +22,12 @@ from .condensation import composition_score
 from .condensation import exclusion_cascade
 from .condensation import exclusion_records
 from .condensation import iit3_exclusion_cascade
-from .direction import Direction
 from .labels import _is_sequence  # pyright: ignore[reportPrivateUsage]
-from .types import ConnectivityMatrix
-from .types import Mechanism
-from .types import Purview
 from .types import UnitIndices
 
 if TYPE_CHECKING:
     from .substrate import Substrate
     from .system import System
-
-
-def irreducible_purviews(
-    cm: ConnectivityMatrix,
-    direction: Direction,
-    mechanism: Mechanism,
-    purviews: Iterable[Purview],
-) -> list[Purview]:
-    """Return the purviews that the connections do not rule out.
-
-    A purview is ruled out if its connections with the mechanism fall into separate
-    groups. Then φ is zero, or a purview unit has no connection with the mechanism and φ
-    is at least as large without it. The mechanism can still be reducible over a purview
-    that is returned, because of the transition probabilities.
-
-    Parameters
-    ----------
-    cm : numpy.ndarray
-        The connectivity matrix of the substrate. Entry ``(i, j)`` is 1 if unit i
-        is an input to unit j.
-    direction : Direction
-        ``Direction.CAUSE`` or ``Direction.EFFECT``.
-    mechanism : tuple[int, ...]
-        The unit indices of the mechanism.
-    purviews : Iterable[tuple[int, ...]]
-        The unit indices of each purview to check.
-
-    Returns
-    -------
-    list[tuple[int, ...]]
-        The purviews that remain.
-
-    Raises
-    ------
-    ValueError
-        If ``direction`` is neither cause nor effect.
-    """
-    rows, bits = connectivity._cm_masks(cm)  # pyright: ignore[reportPrivateUsage]
-
-    def reducible(purview: Purview) -> bool:
-        """Return whether the connections rule out ``purview`` for the mechanism."""
-        _from, to = direction.order(mechanism, purview)
-        return connectivity._block_reducible_masks(  # pyright: ignore[reportPrivateUsage]
-            rows, bits, _from, to
-        )
-
-    return [purview for purview in purviews if not reducible(purview)]
 
 
 def reachable_systems(

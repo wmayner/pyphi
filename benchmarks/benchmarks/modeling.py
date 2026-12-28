@@ -6,6 +6,7 @@ from functools import partial
 
 import numpy as np
 
+from pyphi import Direction
 from pyphi import automorphism
 from pyphi import config
 from pyphi import connectivity
@@ -105,8 +106,10 @@ class TopologyAndTimescale:
     def time_connectivity_is_strong_50u(self) -> None:
         connectivity.is_strong(self.ring50_cm)
 
-    def time_connectivity_block_cm_16u(self) -> None:
-        connectivity.block_cm(self.block16_cm)
+    def time_connectivity_irreducibility_16u(self) -> None:
+        units = tuple(range(16))
+        test = connectivity.irreducibility_test(self.block16_cm, Direction.EFFECT, units)
+        test(units)
 
     def time_graph_topology_pure_20u(self) -> None:
         graph.is_strongly_connected(self.sub20_ring)

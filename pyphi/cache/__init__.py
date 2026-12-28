@@ -12,9 +12,7 @@ results replace those that have gone unused for longest.
   :func:`~pyphi.cache.clear` empties one cache.
 
 If ``pyphi.config.disk_cache_results`` is ``True``, complete results are also
-kept on disk, in the folder ``__pyphi_cache__`` in the working directory. This
-folder can also contain matrices of the distances between states, which the
-earth mover's distance of IIT 3.0 uses for large repertoires.
+kept on disk, in the folder ``__pyphi_cache__`` in the working directory.
 
 Each process has its own caches in memory. All of its threads share them, and
 can use them at the same time.
@@ -22,45 +20,12 @@ can use them at the same time.
 See :doc:`/howto/cache` for a guide.
 """
 
-import threading
 from functools import update_wrapper
-
-from pyphi import constants
 
 from .cache_utils import _MISSING
 from .cache_utils import ByteBoundedStore
 from .cache_utils import _CacheInfo
 from .cache_utils import _make_key
-
-
-class _DiskMemory:
-    """A cache on disk whose directory is created when it is first used.
-
-    ``joblib.Memory`` creates its directory at once, so using it directly would
-    write to the working directory of every program that imports PyPhi.
-    """
-
-    def cache(self, func):
-        cached = None
-        lock = threading.Lock()
-
-        def wrapper(*args, **kwargs):
-            nonlocal cached
-            if cached is None:
-                with lock:
-                    if cached is None:
-                        import joblib
-
-                        memory = joblib.Memory(
-                            location=constants.DISK_CACHE_LOCATION, verbose=0
-                        )
-                        cached = memory.cache(func)
-            return cached(*args, **kwargs)
-
-        return update_wrapper(wrapper, func)
-
-
-joblib_memory = _DiskMemory()
 
 
 def cache(typed: bool = False):
