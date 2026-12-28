@@ -6,6 +6,7 @@ import numpy as np
 
 import pyphi
 from pyphi.mcp import _inspect
+from pyphi.mcp import _state
 from pyphi.mcp import _summaries
 from pyphi.mcp import content
 from pyphi.mcp.registry import Registry
@@ -50,9 +51,9 @@ class MCPSummariesAndContent:
         )
         basic = pyphi.examples.basic_substrate()
         with pyphi.config.override(**pyphi.iit4_2023, progress_bars=False):
-            self.analysis_a = pyphi.analyze(basic, (1, 1, 0))
-            self.analysis_b = pyphi.analyze(basic, (1, 0, 0))
-        self.delta = self.analysis_a.diff(self.analysis_b)
+            self.analysis = pyphi.analyze(basic, (1, 1, 0))
+            other = pyphi.analyze(basic, (1, 0, 0))
+        self.refs = [_state.results.add(r, "") for r in (self.analysis, other)]
 
     def time_substrate_summary_4u(self) -> None:
         _summaries.substrate_summary(self.sub4)
@@ -64,16 +65,16 @@ class MCPSummariesAndContent:
         _summaries.substrate_summary(self.sub65)
 
     def time_result_summary_analysis(self) -> None:
-        _summaries.result_summary(self.analysis_a)
+        _summaries.result_summary(self.analysis)
 
-    def time_explain_payload_analysis(self) -> None:
-        _summaries.explain_payload(self.analysis_a, "")
+    def time_explain_analysis(self) -> None:
+        _inspect.explain(self.refs[0])
 
-    def time_diff_payload_analysis(self) -> None:
-        _summaries.diff_payload(self.delta, result_ref="res1", reused=False, path="")
+    def time_diff_results(self) -> None:
+        _inspect.diff_results(*self.refs)
 
     def time_resolve_path_distinction(self) -> None:
-        _inspect.resolve_path(self.analysis_a, "ces.distinctions[0].cause")
+        _inspect.resolve_path(self.analysis, "ces.distinctions[0].cause")
 
     def time_load_configuration_reference(self) -> None:
         content.load("configuration")

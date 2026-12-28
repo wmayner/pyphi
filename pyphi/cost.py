@@ -955,7 +955,6 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
     alphabet = substrate.factored_tpm.alphabet_sizes
     compute = request.compute
     assert not callable(compute)
-    unit_scope = _normalize_scope(request.scope, substrate.unit_labels)
     iit4 = config.formalism.iit.version.startswith("IIT_4_0")
 
     # For some systems, φₛ is zero because of their connections, without a search.
@@ -996,11 +995,11 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
     if counts_distinctions and not walk_capped:
         mechanisms = (
             (1 << m) - 1
-            if unit_scope is None
-            else scoped_mechanism_count(indices, unit_scope.mechanisms)
+            if request.scope is None
+            else scoped_mechanism_count(indices, request.scope.mechanisms)
         )
         purview_evaluations, sweeps, distinction_seconds, walk_capped = (
-            _count_distinctions(substrate, indices, unit_scope, counter)
+            _count_distinctions(substrate, indices, request.scope, counter)
         )
 
     partition_seconds = 0.0 if request.needs_system_search else None
@@ -1009,7 +1008,7 @@ def _estimate_analysis(request: AnalysisRequest, limit: int) -> AnalysisEstimate
         # restricts those in the result. They take about half as long as those of the
         # unpartitioned system: some causes and effects don't change, and the others have
         # fewer purviews with a connection to the mechanism.
-        every = distinction_seconds if unit_scope is None else None
+        every = distinction_seconds if request.scope is None else None
         if every is None and not walk_capped:
             _, _, every, walk_capped = _count_distinctions(
                 substrate, indices, None, counter

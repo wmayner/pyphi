@@ -1,5 +1,5 @@
 # pyright: strict
-"""The limit on the time of an analysis in the server, and the scope in its JSON form."""
+"""The limit on the time of an analysis in the server."""
 
 from __future__ import annotations
 
@@ -13,8 +13,6 @@ from pyphi.cost import AnalysisEstimate
 from pyphi.display.numbers import format_duration
 from pyphi.formalism.iit4 import _escalation
 from pyphi.parallel._resources import memory_limit
-from pyphi.scope import CESScope
-from pyphi.scope import resolve_scope
 
 #: The longest time that an analysis may take without ``confirm_large``, estimated for
 #: one core.
@@ -32,26 +30,6 @@ RELATION_BYTES = 2048
 
 #: The most relations to list one by one.
 RELATION_LIMIT = 250_000
-
-
-def scope_from_json(scope: dict[str, Any] | None, substrate: Any) -> CESScope | None:
-    """Return the :class:`~pyphi.scope.CESScope` for a tool's ``scope`` argument.
-
-    The keys are the fields of ``CESScope``, and the keys of each limit are the fields of
-    :class:`~pyphi.scope.AxisScope`. Units can be labels or indices. The result has
-    indices, and is ``None`` if there are no limits.
-
-    Raises
-    ------
-    ValueError
-        If a key is not one of those fields.
-    """
-    if scope is None:
-        return None
-    built = CESScope.from_dict(scope)
-    return (
-        None if built.is_unconstrained else resolve_scope(built, substrate.unit_labels)
-    )
 
 
 def run(request: AnalysisRequest, confirm_large: bool) -> Any:
