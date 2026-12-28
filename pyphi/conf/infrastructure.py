@@ -34,7 +34,8 @@ _PARALLEL_LEVEL_FIELDS = (
 
 _PARALLEL_LEVEL_KEYS = frozenset(PARALLEL_KWARGS)
 
-_NUMPY_SCALAR = (np.bool_, np.integer)
+_BOOL = (bool, np.bool_)
+_INT = (int, np.integer)
 
 _BOOL_FIELDS = (
     "parallel",
@@ -49,6 +50,13 @@ _BOOL_FIELDS = (
     "validate_phi_bounds",
     "allow_greedy_composition",
     "validate_config",
+)
+_INT_FIELDS = (
+    "parallel_workers",
+    "memory_ceiling_percentage",
+    "memory_ceiling_bytes",
+    "repr_verbosity",
+    "repr_max_table_rows",
 )
 
 
@@ -91,38 +99,15 @@ _PARALLEL_LEVEL_DEFAULTS: dict[str, FrozenMap[str, Any]] = {
 }
 
 
-def _check_bool(name: str, value: Any) -> None:
-    if type(value) is not bool:
-        raise ValueError(f"{name} must be bool; got {type(value).__name__}")
-
-
-def _check_int(name: str, value: Any) -> None:
-    if type(value) is not int and (
-        not isinstance(value, int) or isinstance(value, bool)
-    ):
-        raise ValueError(f"{name} must be int; got {type(value).__name__}")
-
-
-def _coerce_bool(obj: object, name: str) -> None:
-    value = getattr(obj, name)
-    if type(value) is bool:
-        return
-    if isinstance(value, np.bool_):
-        object.__setattr__(obj, name, bool(value))
-        return
+def _as_bool(name: str, value: Any) -> bool:
+    if isinstance(value, _BOOL):
+        return bool(value)
     raise ValueError(f"{name} must be bool; got {type(value).__name__}")
 
 
-def _coerce_int(obj: object, name: str) -> int:
-    value = getattr(obj, name)
-    if type(value) is int:
-        return value
-    if isinstance(value, np.integer):
-        coerced = int(value)
-        object.__setattr__(obj, name, coerced)
-        return coerced
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
+def _as_int(name: str, value: Any) -> int:
+    if isinstance(value, _INT) and not isinstance(value, bool):
+        return int(value)
     raise ValueError(f"{name} must be int; got {type(value).__name__}")
 
 
@@ -349,23 +334,23 @@ class InfrastructureConfig:
                 raise ConfigurationError(
                     f"{name} has unknown key(s) {unknown}; valid keys: {sorted(default)}"
                 )
-            merged = {
-                key: v.item() if isinstance(v, _NUMPY_SCALAR) else v
-                for key, v in {**default, **dict(value)}.items()
-            }
-            _check_bool(f"{name}['parallel']", merged["parallel"])
-            _check_bool(f"{name}['progress']", merged["progress"])
+            merged = {**default, **value}
+            for key in ("parallel", "progress"):
+                merged[key] = _as_bool(f"{name}[{key!r}]", merged[key])
             for key, least in (("sequential_threshold", 0), ("chunksize", 1)):
-                _check_int(f"{name}[{key!r}]", merged[key])
+                merged[key] = _as_int(f"{name}[{key!r}]", merged[key])
                 if merged[key] < least:
                     raise ValueError(f"{name}[{key!r}] must be at least {least}")
             object.__setattr__(self, name, FrozenMap(merged))
 
         for name in _BOOL_FIELDS:
-            _coerce_bool(self, name)
+            object.__setattr__(self, name, _as_bool(name, getattr(self, name)))
+        for name in _INT_FIELDS:
+            value = getattr(self, name)
+            if value is not None or name != "memory_ceiling_bytes":
+                object.__setattr__(self, name, _as_int(name, value))
 
-        workers = _coerce_int(self, "parallel_workers")
-        if workers == 0:
+        if self.parallel_workers == 0:
             raise ValueError(
                 "parallel_workers must not be 0; use a positive number of "
                 "workers, or -1 for every core (-2 for all but one, and so on)"
@@ -378,26 +363,25 @@ class InfrastructureConfig:
                 f"infrastructure.parallel_backend={self.parallel_backend!r} is "
                 f"not one of {sorted(_PARALLEL_BACKENDS)}."
             )
-        pct = _coerce_int(self, "memory_ceiling_percentage")
-        if not 0 <= pct <= 100:
+        if not 0 <= self.memory_ceiling_percentage <= 100:
             raise ValueError(
-                f"memory_ceiling_percentage must be between 0 and 100; got {pct}"
+                "memory_ceiling_percentage must be between 0 and 100; got "
+                f"{self.memory_ceiling_percentage}"
             )
-        if self.memory_ceiling_bytes is not None:
-            ceiling_bytes = _coerce_int(self, "memory_ceiling_bytes")
-            if ceiling_bytes < 0:
-                raise ValueError(
-                    "memory_ceiling_bytes must be a number of bytes (0 or more) "
-                    f"or None; got {ceiling_bytes}"
-                )
-        verbosity = _coerce_int(self, "repr_verbosity")
-        if verbosity not in _VALID_REPR_VERBOSITY:
+        if self.memory_ceiling_bytes is not None and self.memory_ceiling_bytes < 0:
             raise ValueError(
-                f"repr_verbosity={verbosity!r} not in {sorted(_VALID_REPR_VERBOSITY)}"
+                "memory_ceiling_bytes must be a number of bytes (0 or more) or None; "
+                f"got {self.memory_ceiling_bytes}"
             )
-        max_rows = _coerce_int(self, "repr_max_table_rows")
-        if max_rows < 0:
-            raise ValueError(f"repr_max_table_rows must be at least 0; got {max_rows}")
+        if self.repr_verbosity not in _VALID_REPR_VERBOSITY:
+            raise ValueError(
+                f"repr_verbosity={self.repr_verbosity} not in "
+                f"{sorted(_VALID_REPR_VERBOSITY)}"
+            )
+        if self.repr_max_table_rows < 0:
+            raise ValueError(
+                f"repr_max_table_rows must be at least 0; got {self.repr_max_table_rows}"
+            )
         if not isinstance(self.label_separator, str | None):
             raise ValueError(
                 "label_separator must be a string or None; got "
