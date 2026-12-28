@@ -181,9 +181,10 @@ def test_iit3_concept_rejects_unknown_keywords():
 def test_versions_of_iit_reject_unknown_options_for_a_partition(version):
     system = pyphi.System(examples.basic_substrate(), (1, 0, 0))
     query = system, pyphi.Direction.CAUSE, (0,), (2,), None
+    options = {} if version == "IIT_3_0" else {"state": None}
     with pytest.raises(TypeError, match="partitioned_repertiore"):
         FORMALISM_REGISTRY[version].evaluate_mechanism_partition(
-            *query, state=None, partitioned_repertiore=0.5
+            *query, **options, partitioned_repertiore=0.5
         )
 
 
