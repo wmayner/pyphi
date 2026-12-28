@@ -33,6 +33,12 @@ Compute a result again if one of these applies to it.
   effects of mechanisms tie as well. They gave $\varphi_s = 0$, with
   `NONUNIQUE_SYSTEM_STATE` in `sia.reasons`, so a search could miss the complex and find
   smaller ones in its place.
+- **Units that are OFF although they are almost always ON.** If the probability of that is
+  below about 10⁻⁴, the release candidates could miss that several partitions tie. They
+  calculated P(OFF) as 1 − P(ON), and a small P(OFF) then has a relatively large rounding
+  error. φ of a cause or an effect was too low, and Φ too low or too high. In random networks
+  of three units with probabilities of 10⁻⁵ to 10⁻⁸, Φ was wrong in 70 of 160, by up to 46%.
+  $\varphi_s$ was right in all of them.
 - **Φ of a system with $\varphi_s = 0$ whose specified states tie.** PyPhi can choose another
   of these states than before. The distinctions and Φ belong to the state that it chooses.
 - **Purviews that you chose yourself** with `purviews=`. If one of the units of a purview has
