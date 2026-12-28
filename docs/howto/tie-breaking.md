@@ -84,8 +84,8 @@ or3 = pyphi.Substrate(or3_tpm, unit_labels=("A", "B", "C"))
 or3.complexes((1, 0, 0))
 ```
 
-The card calls such a group a *tied clique*. Here two pairs tie, {A, B} and {A, C}, and no
-complex is left.
+The card calls such a group an *unresolved tie*. Here two pairs tie, {A, B} and {A, C}, and
+no complex is left.
 
 If there is a complex, it has a margin too, which says how close an overlapping system came:
 

@@ -18,7 +18,7 @@ from pyphi.macro import micro_unit
 from pyphi.macro.search import competing_systems
 from pyphi.substrate import Substrate
 
-BOUNDS = SearchBounds(max_update_grain=2, max_constituents=3)
+BOUNDS = SearchBounds(max_update_grain=2, max_micro_units=3)
 
 
 def test_competitors_have_update_grain_at_most_the_units():
@@ -41,7 +41,7 @@ def test_each_decomposition_is_judged_once_per_update_grain():
         result = intrinsic_units(
             examples.grid3_substrate(),
             ((0, 0, 0), (0, 0, 0)),
-            bounds=SearchBounds(max_update_grain=2, max_constituents=2),
+            bounds=SearchBounds(max_update_grain=2, max_micro_units=2),
         )
     pair = {
         v.micro_grain: v.verdict for v in result.verdicts if v.constituents == (0, 1)

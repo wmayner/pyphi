@@ -1,4 +1,7 @@
-"""Tests for sharing φₛ between macro systems with identical kernels."""
+"""Tests for how a grain search evaluates systems, once for each set of TPMs."""
+
+import itertools
+import threading
 
 import numpy as np
 import pytest
@@ -7,10 +10,7 @@ from pyphi import config
 from pyphi.conf import presets
 from pyphi.macro import search
 from pyphi.macro.search import SearchBounds
-from pyphi.macro.search import _evaluate_one
-from pyphi.macro.search import _evaluate_systems
-from pyphi.macro.search import _phi
-from pyphi.macro.search import _PhiMemo
+from pyphi.macro.search import _Search
 from pyphi.macro.search import complexes
 from pyphi.macro.search import intrinsic_units
 from pyphi.macro.system import MacroSystem
@@ -88,51 +88,64 @@ def test_twins_are_distinct_systems_with_one_kernel():
     assert abs(phi_twins - phi_other) > 0.1
 
 
-class TestEvaluateSystems:
+def _new_search():
+    """A search over the pair that has not evaluated anything yet."""
+    return _Search(
+        exchangeable_pair(),
+        PAIR_STATE,
+        SearchBounds(),
+        parallel=None,
+        prune=None,
+        progress=None,
+    )
+
+
+class TestEvaluate:
     def test_one_analysis_per_kernel(self, analyzed):
         first, second, other = _twins()
-        memo = _PhiMemo()
         with config.override(**presets.iit4_2023):
-            _evaluate_systems([first, second, other], memo)
-            batch = list(analyzed)
             reference = [float(s.sia().phi) for s in (first, second, other)]
-        # Only the first system of each kernel was analyzed.
-        assert batch == [first, other]
-        assert list(memo) == [first, second, other]
-        assert [memo[s] for s in (first, second, other)] == reference
+            analyzed.clear()
+            search = _new_search()
+            assert search.evaluate([first, second, other, first]) == [
+                *reference,
+                reference[0],
+            ]
+            # Only the first system of each kernel was analyzed.
+            assert analyzed == [first, other]
+            assert search.evaluate([other, second]) == [reference[2], reference[1]]
+        assert analyzed == [first, other]
 
     def test_kernel_reused_across_batches(self, analyzed):
         first, second, _other = _twins()
-        memo = _PhiMemo()
         with config.override(**presets.iit4_2023):
-            _evaluate_systems([first], memo)
-            _evaluate_systems([second], memo)
+            search = _new_search()
+            assert search.phi(second) is None
+            assert search.evaluate([first]) == search.evaluate([second])
         assert analyzed == [first]
-        assert memo[second] == memo[first]
+        assert search.phi(second) == search.phi(first)
 
-    def test_plain_mapping_shares_within_one_batch_only(self, analyzed):
-        first, second, _other = _twins()
-        memo = {}
+    def test_a_system_in_an_unreachable_state_has_no_phi(self, analyzed):
         with config.override(**presets.iit4_2023):
-            _evaluate_systems([first, second], memo)
-        assert analyzed == [first]
-        assert memo[second] == memo[first]
+            assert _new_search().evaluate([None, None]) == [0.0, 0.0]
+        assert not analyzed
 
-    def test_supplied_state_goes_to_the_analyzed_system(self, monkeypatch):
+    def test_states_found_for_the_bound_are_used_again(self, monkeypatch):
         first, second, _other = _twins()
         received = []
 
-        def recording(self, **kwargs):
-            received.append((self, kwargs))
+        def recording(self, *, system_state):
+            received.append((self, system_state))
             return type("Result", (), {"phi": 1.25})()
 
         monkeypatch.setattr(MacroSystem, "sia", recording)
-        memo = _PhiMemo()
-        _evaluate_systems(
-            [first, second], memo, system_states={first: "one", second: "two"}
-        )
-        assert received == [(first, {"system_state": "one"})]
-        assert memo == {first: 1.25, second: 1.25}
+        with config.override(**presets.iit4_2026):
+            search = _new_search()
+            search.bound([first, second])
+            assert search.evaluate([second, first]) == [1.25, 1.25]
+        ((analyzed, state),) = received
+        assert analyzed == second
+        assert state.cause.state == state.effect.state == (0,)
 
     @pytest.mark.parametrize(
         ("threshold", "each_in_parallel"),
@@ -146,66 +159,73 @@ class TestEvaluateSystems:
         first, _second, other = _twins()
         settings = []
 
-        def recording(self, **kwargs):
+        def recording(self, **_kwargs):
             settings.append(config.infrastructure.parallel)
             return type("Result", (), {"phi": 1.25})()
 
         monkeypatch.setattr(MacroSystem, "sia", recording)
-        options = {"sequential_threshold": threshold, "chunksize": 1}
         with config.override(
-            parallel=True, parallel_backend="thread", parallel_workers=2
+            **presets.iit4_2023,
+            parallel=True,
+            parallel_backend="thread",
+            parallel_workers=2,
+            parallel_macro_system_evaluation={
+                "sequential_threshold": threshold,
+                "chunksize": 1,
+            },
         ):
-            _evaluate_systems([first, other], _PhiMemo(), options)
+            _new_search().evaluate([first, other])
         assert settings == [each_in_parallel] * 2
 
-    def test_parallel_dispatch_sends_one_system_per_kernel(self, monkeypatch):
-        import pyphi.parallel
-
-        first, second, other = _twins()
+    @pytest.mark.parametrize("backend", ["local", "thread"])
+    def test_workers_receive_one_system_per_kernel(self, backend, monkeypatch):
+        systems = _twins()
         dispatched = []
+        map_reduce = search.map_reduce
 
-        def recording_map_reduce(function, items, **kwargs):
-            assert function is _evaluate_one
-            items = list(items)
-            dispatched.append(([system for system, _state in items], kwargs))
-            return [function(item) for item in items]
+        def recording(function, items, *more_items, **kwargs):
+            dispatched.append(items)
+            return map_reduce(function, items, *more_items, **kwargs)
 
-        monkeypatch.setattr(pyphi.parallel, "map_reduce", recording_map_reduce)
-        enabled = {"parallel": True, "sequential_threshold": 1, "chunksize": 1}
-        memo = _PhiMemo()
+        monkeypatch.setattr(search, "map_reduce", recording)
         with config.override(**presets.iit4_2023):
-            reference = [float(s.sia().phi) for s in (first, second, other)]
-            with config.override(parallel=True):
-                _evaluate_systems([first, second, other], memo, enabled)
-                # In another run the twin arrives in a later batch. Its
-                # kernel is known by then, and nothing is dispatched.
-                later = _PhiMemo()
-                _evaluate_systems([other, first], later, enabled)
-                _evaluate_systems([second], later, enabled)
-        assert [systems for systems, _kwargs in dispatched] == [
-            [first, other],
-            [other, first],
-        ]
-        assert dispatched[0][1]["total"] == 2
-        assert list(memo) == [first, second, other]
-        assert [memo[s] for s in (first, second, other)] == reference
-        assert list(later) == [other, first, second]
-        assert later[second] == reference[1]
+            reference = [float(s.sia().phi) for s in systems]
+            with config.override(
+                parallel=True,
+                parallel_backend=backend,
+                parallel_workers=2,
+                parallel_macro_system_evaluation={
+                    "sequential_threshold": 1,
+                    "chunksize": 1,
+                },
+            ):
+                assert _new_search().evaluate(systems) == reference
+                assert config.infrastructure.parallel is True
+        first, _second, other = systems
+        assert dispatched == [[first, other]]
 
+    @pytest.mark.parametrize("step", ["_build", "_certified_ceiling", "_compute_phi"])
+    def test_every_step_is_done_by_workers(self, step, monkeypatch):
+        function = getattr(search, step)
+        threads = set()
 
-def test_phi_helper_shares_kernels(analyzed):
-    substrate = exchangeable_pair()
-    memo = _PhiMemo()
-    system_cache = {}
-    with config.override(**presets.iit4_2023):
-        first, phi_first = _phi(substrate, (READS_A,), (PAIR_STATE,), memo, system_cache)
-        second, phi_second = _phi(
-            substrate, (READS_B,), (PAIR_STATE,), memo, system_cache
-        )
-    assert analyzed == [first]
-    assert first != second
-    assert phi_first == phi_second
-    assert list(memo) == [first, second]
+        def recording(*args, **kwargs):
+            threads.add(threading.get_ident())
+            return function(*args, **kwargs)
+
+        monkeypatch.setattr(search, step, recording)
+        with config.override(
+            **presets.iit4_2026,
+            parallel=True,
+            parallel_backend="thread",
+            parallel_workers=2,
+            parallel_macro_system_evaluation={
+                "sequential_threshold": 2,
+                "chunksize": 1,
+            },
+        ):
+            complexes(Substrate(CG_TPM), (0, 0, 0, 0))
+        assert threads - {threading.get_ident()}
 
 
 # (substrate factory, micro history, bounds)
@@ -213,7 +233,7 @@ SEARCHES = {
     "exchangeable pair": (exchangeable_pair, PAIR_STATE, SearchBounds()),
     "dancing couples": (lambda: dancing_couples(0.0), SF_STATE, SearchBounds()),
     "example 1": (lambda: Substrate(CG_TPM), (0, 0, 0, 0), SearchBounds()),
-    "tie": (tie_substrate, (0, 0, 0), SearchBounds(max_constituents=2)),
+    "tie": (tie_substrate, (0, 0, 0), SearchBounds(max_micro_units=2)),
     "min": (min_substrate, (0, 0), SearchBounds(mappings="EXHAUSTIVE")),
     "min at grain 2": (
         min_substrate,
@@ -309,7 +329,14 @@ def test_results_identical_with_and_without_sharing(name, preset, prune, monkeyp
             )
 
     shared = run()
-    # A key that equals nothing else: every system is analyzed itself.
-    monkeypatch.setattr(search, "_kernel_key", lambda _system: object())
+    # A key that no other system has, so that every system is analyzed itself.
+    keys = itertools.count()
+    monkeypatch.setattr(
+        MacroSystem,
+        "_fingerprint",
+        property(
+            lambda self: self.__dict__.setdefault("_key", b"%d" % next(keys)),
+        ),
+    )
     unshared = run()
     assert shared == unshared

@@ -65,7 +65,11 @@ system's causal grain. *Neuroscience of Consciousness* 2026(1): niag013.
 
 Macro units: which groups of units, over how many time steps, are the units of a
 system. Implemented in {mod}`pyphi.macro`; see {doc}`../theory/macro-units` and
-{doc}`../tutorials/macro`.
+{doc}`../tutorials/macro`. The published values need `formalism="IIT_4_0_2023"`.
+
+| Figure | Example | Worked through in |
+| --- | --- | --- |
+| 4 | `marshall_2026_fig4` | {doc}`../theory/macro-units` |
 
 **Mayner, Juel & Tononi (2024).** Intrinsic meaning, perception, and matching.
 [arXiv:2412.21111](https://arxiv.org/abs/2412.21111)
@@ -143,7 +147,7 @@ PyPhi's test suite recomputes published values and compares them with the papers
 - IIT 4.0 (2023), Figs. 1, 2, 4, 6, 7 and 8
 - Mayner et al. (2026), Fig. 2
 - Marshall et al. (2023), Figs. 1–3
-- Marshall et al. (2026), Examples 2 and 3
+- Marshall et al. (2026), Figs. 4–6
 - Barbosa et al. (2020), Figs. 2–4
 - Albantakis et al. (2019), Figs. 6–13, 15 and 16
 - Oizumi et al. (2014), Figs. 12, 14 and 16

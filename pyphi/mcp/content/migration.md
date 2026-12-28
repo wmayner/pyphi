@@ -445,8 +445,11 @@ read this section before anything else.
   keyword raises `TypeError`. (`Substrate.ces` raised in rc3.)
 - The grain search (`analyze(..., grains=True)`, `pyphi.macro.complexes`)
   checks reachability on the cause TPM, compares a unit only with competitors
-  no slower than itself (Marshall et al. 2026, Eq. 17), and drops φₛ = 0
-  candidates before exclusion; it can return different complexes. It raises
+  no slower than itself (Marshall et al. 2026, Eq. 17), drops φₛ = 0
+  candidates before exclusion, and counts a unit or a system once even if it
+  can be described in several ways (`apportionment="ENUMERATE"`, or
+  `max_depth` and `max_update_grain` both above 1; the copies used to tie, so
+  none was a complex). It can return different complexes. It raises
   `ValueError` under `background_conditioning="CONDITION_CURRENT_STATE"`: the
   macro cause TPM is defined only with the background causally marginalized,
   and rc3 built it that way whatever the setting, so its values disagreed with
@@ -538,8 +541,8 @@ read this section before anything else.
   `None` for no partition).
   Tables saved by a release candidate load as they were saved. The `Complex`
   card says "Maximal complex" (was "Is maximal"); "Excluded candidates" no
-  longer counts candidates excluded without computing φₛ, which a "Gated
-  candidates (φₛ not computed)" row counts when there are any. `PhiPosterior` compares by
+  longer counts candidates excluded without computing φₛ, which a "Ruled out
+  by a bound on φ_s" row counts when there are any. `PhiPosterior` compares by
   value and has a card and `to_pandas()`.
 
 **Renames.**
@@ -569,7 +572,9 @@ read this section before anything else.
 | `optimize(objective=)`, `OptimizationResult.objective_name` | `quantity=` (a callable still works; `objective=` raises `TypeError`), `quantity_name`; saved results load; `best_objective` and the trajectory `objective` column keep their names |
 | `optimize(...)` with the default `quantity="signed_normalized_phi"` (normalized φₛ) | default `quantity="signed_phi"` (φₛ) |
 | `OptimizationResult.config_snapshot`, `settings["selection"]`, `settings["verified_mip_search"]` | `OptimizationResult.config`; saved results load |
-| `pyphi.macro.estimate_search(bounds, n, limit)`; `SearchBounds.estimate(substrate, limit)` | `estimate_search(substrate, *, bounds=None, limit=1_000_000)`; `limit` keyword-only on both |
+| `pyphi.macro.SearchBounds(max_constituents=...)` | `SearchBounds(max_micro_units=...)`, because it limits the micro units in a macro unit, whose constituents can be macro units too |
+| `pyphi.macro.estimate_search(bounds, n, limit)`; `SearchBounds.estimate(substrate, limit)` | `estimate_search(substrate, *, bounds=None)`; `SearchBounds.estimate(substrate)`; no `limit`, since counting takes well under a second |
+| `SearchEstimate.assemblies_upper_bound`; `SearchEstimate.truncated` | `distinct_systems_upper_bound`, which was the same number; `truncated` is removed, since the counts are always complete |
 | `actual.sia(..., **kwargs)` and `System` mechanism queries with `reduce_func`, `shortcircuit_func`, `map_func` or other parallel-map options | `actual.sia` takes `parallel=` and `progress=`; the `System` queries take `parallel`, `progress`, `chunksize`, `sequential_threshold`; anything else is a `TypeError` |
 | `SubstratePosterior.sample` with neither or both of `seed` and `rng` raised `ValueError` | raises `TypeError` |
 | module `pyphi.estimate` | `pyphi.inference` (or `pyphi.estimate_substrate`, `pyphi.phi_posterior`) |
@@ -582,6 +587,9 @@ read this section before anything else.
 | `models.Concept`, `System.null_concept`, short `convert` names (kept as aliases in rc3) | removed; see the first table |
 | `apply_cut` on `System` and `Transition` (rc3's only name for it) | `apply_partition`; the `AttributeError` gives the new name |
 | `system.distinctions(True)` | `system.distinctions(congruent=True)`; keyword-only, positional raises `TypeError` |
+| `pyphi.condensation.iit3_exclusion_cascade(candidates)`; `gated_exclusion_cascade(pending, evaluate_batch)` with `PendingCandidate` | `exclusion_cascade(candidates, evaluate)`, which follows the configured version of IIT; a `Candidate` whose φₛ isn't known has `phi=None` and can have an upper bound, `ceiling` |
+| `pyphi.condensation.exclusion_records(accepted, candidates)`; `CondensationOutcome.failed_cliques` | `find_complexes(...)`, which finds the complexes and lists what each one excludes; `CondensationOutcome.ties` |
+| `pyphi.resolve_ties.resolve_iit3_complex_tie(...)` | removed; it only reported that IIT 3.0 has no rule for ties between systems |
 | `DecompositionVerdict(constituents, background_apportionment, verdict)` | new required `micro_grain` field (update grain τ) before `verdict`; `intrinsic_units(...).verdicts` has one verdict per decomposition and update grain (rc3: one per decomposition) |
 | `from pyphi import *` bound internal modules (`cache`, `combinatorics`, `constants`, `data_structures`, `deferred`, `log`, `node`, `protocols`, `registry`, `relabel`, `serializable`, `utils`) | binds public names only; import those directly (`from pyphi import utils`) |
 | `AnalysisEstimate.compute == "full"` | `None` |

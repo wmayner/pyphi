@@ -32,7 +32,10 @@ Compute a result again if one of these applies to it.
 - **Searches over grains.** The search no longer discards systems that can be reached only
   through the past of the background. It compares a candidate unit only with units that
   update at least as often as it does (Marshall et al. 2026, Eq. 17). Candidates with
-  $\varphi_s = 0$ no longer take part in exclusion. It can therefore find other complexes.
+  $\varphi_s = 0$ no longer take part in exclusion. A macro unit or a system counts once,
+  even if it can be described in several ways. The copies used to tie, so that none of them
+  was a complex. This happened with `apportionment="ENUMERATE"`, and if both `max_depth` and
+  `max_update_grain` were above 1. For all these reasons, the search can find other complexes.
 - **Complexes among your own `candidates=`, in rc3.** If you gave a system twice, for
   example as `(1, 2)` and `(2, 1)`, the two copies excluded each other, and the search could
   miss the complex. `candidates=("A", "B")` is now one candidate with two units, where rc3
@@ -138,6 +141,9 @@ different structures have the same Φ, and the one you get is only a representat
 | `system.cause_mip`, `effect_mip`, `phi_cause_mip`, `phi_effect_mip`, `phi`; `unconstrained_cause_repertoire`, `expand_cause_repertoire`, `forward_cause_repertoire`, `unconstrained_forward_cause_repertoire`, `forward_cause_probability`, and the same names with `effect` | `find_mip`, `unconstrained_repertoire`, `expand_repertoire`, `forward_repertoire`, `unconstrained_forward_repertoire` and `forward_probability`, with a `Direction` as the first argument. The `AttributeError` gives the replacement |
 | `connectivity_matrix` of a substrate or a system, `system.tpm_size` | `cm`, `substrate.size` |
 | `System.from_indices`, `Substrate.state_from_indices` | not needed, because an integer in a state is always a position |
+| `pyphi.condensation.iit3_exclusion_cascade(candidates)`; `gated_exclusion_cascade(pending, evaluate_batch)` with `PendingCandidate` | `exclusion_cascade(candidates, evaluate)`, which follows the configured version of IIT; a `Candidate` whose φₛ isn't known has `phi=None` and can have an upper bound, `ceiling` |
+| `pyphi.condensation.exclusion_records(accepted, candidates)`; `CondensationOutcome.failed_cliques` | `find_complexes(...)`, which finds the complexes and lists what each one excludes; `CondensationOutcome.ties` |
+| `pyphi.resolve_ties.resolve_iit3_complex_tie(...)` | removed; it only reported that IIT 3.0 has no rule for ties between systems |
 
 ### Results and tables
 
@@ -190,7 +196,9 @@ different structures have the same Φ, and the one you get is only a representat
 | --- | --- |
 | `MacroSystem.from_substrate(...)`, which always raised a `TypeError` | `MacroSystem.from_micro(...)` |
 | `MacroSystem(substrate, state, node_indices, ...)` | `MacroSystem(substrate, state, macro_units=..., ...)` with `subset=` keyword-only; `MacroSystem.from_micro` is preferred |
-| `pyphi.macro.estimate_search(bounds, n, limit)`; `SearchBounds.estimate(substrate, limit)` | `estimate_search(substrate, *, bounds=None, limit=1_000_000)`; `limit` is keyword-only on both |
+| `pyphi.macro.SearchBounds(max_constituents=...)` | `SearchBounds(max_micro_units=...)`, because it limits the micro units in a macro unit, whose constituents can be macro units too |
+| `pyphi.macro.estimate_search(bounds, n, limit)`; `SearchBounds.estimate(substrate, limit)` | `estimate_search(substrate, *, bounds=None)`; `SearchBounds.estimate(substrate)`. There is no `limit`, because counting takes well under a second |
+| `SearchEstimate.assemblies_upper_bound`; `SearchEstimate.truncated` | `distinct_systems_upper_bound`, which was the same number; `truncated` is removed, because the counts are always complete |
 | `DecompositionVerdict(constituents, background_apportionment, verdict)` | a required `micro_grain` field (the candidate's update grain τ) comes before `verdict`, and `intrinsic_units(...).verdicts` holds one verdict per decomposition and update grain, where rc3 held one per decomposition |
 
 ### Actual causation and perception

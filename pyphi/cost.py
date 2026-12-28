@@ -888,9 +888,7 @@ def estimate_analysis(
                         f"states of length {substrate.size} for bounds with "
                         f"max_micro_grain={bounds.max_micro_grain}"
                     )
-        return estimate_search(
-            substrate, bounds=bounds, formalism=formalism, limit=limit
-        )
+        return estimate_search(substrate, bounds=bounds, formalism=formalism)
 
     if state is not None and len(state) != substrate.size:
         raise ValueError(

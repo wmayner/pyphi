@@ -64,7 +64,7 @@ class MacroEstimation:
 
     def setup(self) -> None:
         self.substrate = _ring_substrate(6)
-        self.bounds = SearchBounds(max_depth=1, max_constituents=2)
+        self.bounds = SearchBounds(max_depth=1, max_micro_units=2)
 
     def time_estimate_search(self) -> None:
         estimate_search(self.substrate, bounds=self.bounds, formalism="IIT_4_0_2026")

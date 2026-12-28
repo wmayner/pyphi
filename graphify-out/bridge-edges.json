@@ -805,7 +805,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "relation": "implements",
-      "source": "macro_search_derive_units",
+      "source": "macro_search_search_units",
       "source_file": "pyphi/macro/search.py",
       "target": "papers_2024_intrinsic_units_intrinsic_units",
       "weight": 1.0
@@ -814,7 +814,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "relation": "implements",
-      "source": "macro_search_f",
+      "source": "macro_search_search_judge",
       "source_file": "pyphi/macro/search.py",
       "target": "papers_2024_intrinsic_units_intrinsic_units",
       "weight": 1.0
@@ -2874,19 +2874,21 @@
       "_origin": "ast",
       "community": 5,
       "file_type": "code",
-      "id": "macro_search_derive_units",
-      "label": "_derive_units()",
-      "norm_label": "_derive_units()",
-      "source_file": "pyphi/macro/search.py"
+      "id": "macro_search_search_units",
+      "label": ".units()",
+      "norm_label": ".units()",
+      "source_file": "pyphi/macro/search.py",
+      "symbol": "_Search.units"
     },
     {
       "_origin": "ast",
       "community": 5,
       "file_type": "code",
-      "id": "macro_search_f",
-      "label": "_f()",
-      "norm_label": "_f()",
-      "source_file": "pyphi/macro/search.py"
+      "id": "macro_search_search_judge",
+      "label": ".judge()",
+      "norm_label": ".judge()",
+      "source_file": "pyphi/macro/search.py",
+      "symbol": "_Search.judge"
     },
     {
       "_origin": "ast",

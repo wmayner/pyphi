@@ -363,13 +363,13 @@ def test_analyze_parallel_reaches_the_grain_search(monkeypatch):
     from pyphi.macro import search
 
     seen = []
-    evaluate = search._evaluate_systems
+    map_reduce = search.map_reduce
 
-    def recording(systems, memo, parallel_kwargs=None, system_states=None):
-        seen.append((parallel_kwargs or {}).get("parallel"))
-        return evaluate(systems, memo, parallel_kwargs, system_states)
+    def recording(*args, parallel, **kwargs):
+        seen.append(parallel)
+        return map_reduce(*args, parallel=parallel, **kwargs)
 
-    monkeypatch.setattr(search, "_evaluate_systems", recording)
+    monkeypatch.setattr(search, "map_reduce", recording)
     s = examples.basic_substrate()
     results = {}
     with config.override(**pyphi.iit4_2026, progress_bars=False):

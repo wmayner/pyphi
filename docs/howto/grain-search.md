@@ -108,11 +108,11 @@ result.plot()
 
 Two rows on the card of the result need an explanation:
 
-Gated
+Ruled out by a bound on φ_s
 : Systems that PyPhi could rule out without computing their $\varphi_s$, because it can't
   be higher than that of the complex.
 
-Tied cliques
+Unresolved ties
 : Groups of overlapping systems that have the same $\varphi_s$ and also the same $\Phi$.
   None of them is a complex, even if their $\varphi_s$ is the highest. They are listed in
   `result.ties`.
@@ -136,13 +136,13 @@ By default, a search considers groups of up to four units over a single time ste
 
 | To consider | Set | Default |
 | --- | --- | --- |
-| Larger groups, or only small ones | `max_constituents`, the most units in one group | 4 |
+| Larger groups, or only small ones | `max_micro_units`, the most units in one group | 4 |
 | Units over several time steps | `max_update_grain`, the most steps | 1 |
 | Macro units that are made of macro units | `max_depth=2` | 1 |
 | Every possible mapping | `mappings="EXHAUSTIVE"`, for groups of up to three units | Only {func}`coarse-grainings <pyphi.macro.coarse_grain>` and {func}`black boxes <pyphi.macro.blackbox>` |
 
 ```{code-cell} python
-bounds = pyphi.macro.SearchBounds(max_constituents=2, mappings="EXHAUSTIVE")
+bounds = pyphi.macro.SearchBounds(max_micro_units=2, mappings="EXHAUSTIVE")
 exhaustive = pyphi.analyze(substrate, state, grains=bounds).maximal_complex
 exhaustive.macro_units == best.macro_units
 ```
@@ -165,11 +165,11 @@ pyphi.macro.SearchBounds().estimate(substrate).distinct_systems_upper_bound
 | Systems, at most | 50 | 343 | 2,641 | 23,123 | 222,167 |
 
 These are upper limits. A group only counts as a unit if it holds together, so most
-searches compare far fewer systems, 80 in the example above. In ten random networks that we
-tried, a search on one core took 2 to 6 seconds with six units and 2 to 75 seconds with
-seven. {doc}`Several cores <parallel>` made little difference. A smaller
-`max_constituents` didn't help either, because few of the larger groups held together
-anyway.
+searches compare far fewer systems, 80 in the example above. We tried ten random networks of
+six units and ten of seven. On one core, a search took 1 to 3 seconds with six units and 2 to
+13 seconds with seven. With {doc}`four cores <parallel>`, those with seven units took half as
+long. A smaller `max_micro_units` saved time in only four of the 20 networks, because in the
+others no group of more than two units held together.
 
 ### Include longer time steps
 

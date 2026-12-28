@@ -789,7 +789,7 @@ GRAIN_CASES = [
         {"seed": 52, "n": 3},
         ((1, 1, 0), (0, 0, 1)),
         (2, 0, 1),
-        {"max_constituents": 2, "max_update_grain": 2},
+        {"max_micro_units": 2, "max_update_grain": 2},
         id="seed52-grain2",
     ),
     pytest.param(
@@ -797,7 +797,7 @@ GRAIN_CASES = [
         ((0, 0, 1), (0, 1, 1)),
         (1, 2, 0),
         {
-            "max_constituents": 2,
+            "max_micro_units": 2,
             "max_update_grain": 2,
             "apportionment": "ENUMERATE",
             "max_background": 1,

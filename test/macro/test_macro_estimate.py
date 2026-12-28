@@ -1,12 +1,21 @@
 """Tests for pyphi.macro.estimate: the grain-search cost pre-flight."""
 
+import itertools
+from collections import Counter
+
 import pytest
 
 from pyphi import config
 from pyphi.conf import presets
 from pyphi.macro.estimate import SearchEstimate
+from pyphi.macro.estimate import _num_mappings
 from pyphi.macro.estimate import estimate_search
 from pyphi.macro.search import SearchBounds
+from pyphi.macro.search import _assemble_systems
+from pyphi.macro.search import _candidates
+from pyphi.macro.search import _variants
+from pyphi.macro.search import candidate_mappings
+from pyphi.macro.units import micro_unit
 from pyphi.substrate_generator import random_substrate
 
 
@@ -15,20 +24,96 @@ def _units(n):
     return random_substrate(n, seed=0)
 
 
-class TestCountingWalk:
+def _listed(n, bounds):
+    """The candidates, units and systems of a search in which every unit is valid.
+
+    They are listed with the functions of the search itself. Returns the numbers of
+    candidates and of units after each level, and the systems by their number of units.
+    """
+    last = pool = [micro_unit(index) for index in range(n)]
+    judgments = []
+    units = []
+    for _ in range(bounds.max_depth):
+        candidates = [
+            candidate
+            for size in range(1, min(n, bounds.max_micro_units) + 1)
+            for footprint in itertools.combinations(range(n), size)
+            for candidate in _candidates(footprint, pool, n, bounds)
+            if any(unit in last for unit in candidate.constituents)
+        ]
+        last = [
+            unit
+            for V, W, update_grain in candidates
+            for unit in _variants(V, W, bounds, update_grain)
+        ]
+        pool = [*pool, *last]
+        judgments.append(len(candidates))
+        units.append(len(pool))
+        if not last:
+            break
+    systems = Counter(map(len, _assemble_systems(pool, bounds.max_background)))
+    return tuple(judgments), tuple(units), systems
+
+
+class TestCounts:
+    @pytest.mark.parametrize(
+        ("n", "bounds"),
+        [
+            (4, {}),
+            (3, {"max_micro_units": 2, "max_depth": 3}),
+            (4, {"max_micro_units": 2, "max_update_grain": 2}),
+            (3, {"mappings": "EXHAUSTIVE"}),
+            (2, {"max_update_grain": 3, "max_depth": 2}),
+            (
+                3,
+                {
+                    "max_micro_units": 2,
+                    "max_update_grain": 2,
+                    "max_depth": 2,
+                    "apportionment": "ENUMERATE",
+                    "max_background": 1,
+                },
+            ),
+            (
+                4,
+                {
+                    "max_micro_units": 2,
+                    "max_update_grain": 2,
+                    "apportionment": "ENUMERATE",
+                    "max_background": 2,
+                },
+            ),
+        ],
+    )
+    def test_counts_equal_those_of_a_full_listing(self, n, bounds):
+        bounds = SearchBounds(**bounds)
+        with config.override(**presets.iit4_2026):
+            est = estimate_search(_units(n), bounds=bounds)
+        judgments, units, systems = _listed(n, bounds)
+        assert est.judgments_by_level == judgments
+        assert est.worst_case_pool_by_level == units
+        assert est.systems_by_unit_count == systems
+        assert est.distinct_systems_upper_bound == systems.total()
+
+    def test_large_networks_are_counted_at_once(self):
+        """Listing the systems of 12 units would take hours."""
+        with config.override(**presets.iit4_2026):
+            est = estimate_search(_units(12), bounds=SearchBounds(max_micro_units=1))
+            assert est.distinct_systems_upper_bound == 2**12 - 1
+            est = estimate_search(_units(12))
+        assert est.distinct_systems_upper_bound == 55_499_193_335
+        assert "≤ 55,499,193,335" in est._describe(2).compact
+
     def test_min_defaults_worst_case(self):
-        # n=2 at default bounds: one candidate decomposition ({0},{1});
-        # judgment evaluates it + its two singleton competitors; its 5
-        # FAMILIES-mapped variants join the pool; the sweep adds them.
+        # n=2 at default bounds: one candidate decomposition ({0},{1}),
+        # whose 5 FAMILIES-mapped variants join the pool.
         est = estimate_search(_units(2), bounds=SearchBounds())
         assert est.judgments_by_level == (1,)
         assert est.worst_case_pool_by_level == (7,)  # 2 micro + 5 variants
-        assert est.assemblies_upper_bound == 8
         assert est.distinct_systems_upper_bound == 8
         assert est.systems_by_unit_count == {1: 7, 2: 1}
         assert est.construction_keys_upper_bound == 3
         assert est.is_exact is False
-        assert est.truncated is False
 
     def test_min_exhaustive_worst_case(self):
         est = estimate_search(_units(2), bounds=SearchBounds(mappings="EXHAUSTIVE"))
@@ -39,7 +124,6 @@ class TestCountingWalk:
         assert est.is_exact is True
         assert est.judgments_by_level == ()
         assert est.distinct_systems_upper_bound == 3  # {0}, {1}, {0,1}
-        assert est.assemblies_upper_bound == 3
         assert est.systems_by_unit_count == {1: 2, 2: 1}
 
     def test_depth_zero_counts_subsets(self):
@@ -47,16 +131,8 @@ class TestCountingWalk:
         assert est.distinct_systems_upper_bound == 7  # nonempty subsets
         assert est.systems_by_unit_count == {1: 3, 2: 3, 3: 1}
 
-    def test_truncation(self):
-        est = estimate_search(_units(4), bounds=SearchBounds(), limit=5)
-        assert est.truncated is True
-        assert est.is_exact is False
-        assert 0 < est.distinct_systems_upper_bound <= 5
-
     def test_exhaustive_above_cap_raises_without_running(self):
-        bounds = SearchBounds(
-            mappings="EXHAUSTIVE", max_constituents=4, exhaustive_cap=8
-        )
+        bounds = SearchBounds(mappings="EXHAUSTIVE", max_micro_units=4, exhaustive_cap=8)
         with pytest.raises(ValueError, match="exhaustive_cap"):
             estimate_search(_units(4), bounds=bounds)
 
@@ -72,7 +148,6 @@ class TestCountingWalk:
         with config.override(**presets.iit4_2023):
             est_closed = estimate_search(_units(10), bounds=SearchBounds(max_depth=0))
         assert est_closed.is_exact is True
-        assert est_closed.truncated is False
         assert est_closed.partitions_capped is False
         assert 10 in est_closed.partitions_by_unit_count
         assert est_closed.distinct_systems_upper_bound == 1023
@@ -90,7 +165,6 @@ class TestCountingWalk:
         with config.override(**presets.iit4_2023):
             est = estimate_search(_units(10), bounds=SearchBounds(max_depth=0))
         assert est.is_exact is True
-        assert est.truncated is False
         assert est.partitions_capped is True
         assert est.distinct_systems_upper_bound == 1023
 
@@ -161,8 +235,8 @@ class TestAgainstRealSweeps:
         assert est.is_exact is True
         assert est.distinct_systems_upper_bound == len(result.records) == 3
 
-    @pytest.mark.parametrize("max_constituents", [2, 4])
-    def test_first_level_judgments_match_the_search(self, max_constituents):
+    @pytest.mark.parametrize("max_micro_units", [2, 4])
+    def test_first_level_judgments_match_the_search(self, max_micro_units):
         """The search judges each decomposition once per update grain, so the
         first level's judgment count must count each grain."""
         from pyphi import examples
@@ -170,7 +244,7 @@ class TestAgainstRealSweeps:
 
         substrate = examples.grid3_substrate()
         bounds = SearchBounds(
-            max_depth=1, max_update_grain=2, max_constituents=max_constituents
+            max_depth=1, max_update_grain=2, max_micro_units=max_micro_units
         )
         with config.override(**presets.iit4_2026):
             result = intrinsic_units(substrate, ((0, 0, 0), (0, 0, 0)), bounds=bounds)
@@ -227,7 +301,6 @@ class TestSurfaces:
         }
         assert "Candidate systems" in rows
         assert "Partition sweeps" in rows
-        assert rows["Truncated"] is est.truncated
         assert "m = 1" in rows  # bucket section
 
     def test_qualifier_tracks_exactness(self):
@@ -249,34 +322,15 @@ class TestSurfaces:
         assert pyphi.macro.estimate_search is estimate_search
 
 
-class TestPrimitiveAgreement:
-    @pytest.mark.parametrize("size", [1, 2, 3])
-    @pytest.mark.parametrize("max_grain", [1, 2, 3])
-    def test_variant_multiplicity_matches_variants(self, size, max_grain):
-        from pyphi.macro.estimate import _StandIn
-        from pyphi.macro.estimate import _variant_standins
-        from pyphi.macro.search import _update_grains
-        from pyphi.macro.search import _variants
-        from pyphi.macro.units import micro_unit
-
-        bounds = SearchBounds(max_update_grain=max_grain)
-        V_real = tuple(micro_unit(i) for i in range(size))
-        V_standin = tuple(_StandIn((i,), 1, ()) for i in range(size))
-        real = sum(
-            len(_variants(V_real, (), bounds, update_grain))
-            for update_grain in _update_grains(V_real, bounds)
-        )
-        standins = _variant_standins(V_standin, (), bounds, base=1)
-        assert sum(s.multiplicity for s in standins) == real
-
-    def test_counts_monotone_in_limit(self):
-        estimates = [
-            estimate_search(_units(4), bounds=SearchBounds(), limit=lim)
-            for lim in (5, 50, 500, 1_000_000)
-        ]
-        counts = [e.distinct_systems_upper_bound for e in estimates]
-        assert counts == sorted(counts)
-        assert estimates[-1].truncated is False
+@pytest.mark.parametrize("num_constituents", [1, 2, 3, 4])
+@pytest.mark.parametrize("update_grain", [1, 2, 3])
+@pytest.mark.parametrize("mappings", ["FAMILIES", "EXHAUSTIVE"])
+def test_number_of_mappings(num_constituents, update_grain, mappings):
+    if mappings == "EXHAUSTIVE" and num_constituents * update_grain > 3:
+        pytest.skip("too many mappings to list")
+    bounds = SearchBounds(mappings=mappings)
+    listed = candidate_mappings(num_constituents, update_grain, bounds)
+    assert _num_mappings(num_constituents, update_grain, bounds) == len(listed)
 
 
 def test_estimate_search_matches_search_bounds_estimate():
@@ -287,7 +341,6 @@ def test_estimate_search_matches_search_bounds_estimate():
     assert next(iter(function)) == "substrate"
     assert function["bounds"].kind is inspect.Parameter.KEYWORD_ONLY
     assert function["formalism"].kind is method["formalism"].kind
-    assert function["limit"].kind is method["limit"].kind
     with config.override(**presets.iit4_2026):
         substrate = _units(3)
         bounds = SearchBounds(max_depth=0)
