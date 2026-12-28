@@ -116,6 +116,7 @@ def plot_inputs(
             textcoords="offset points",
             ha="center",
             va="bottom" if above else "top",
+            color=css_color(theme.text_color) if theme else None,
         )
     return finish(ax, theme)
 

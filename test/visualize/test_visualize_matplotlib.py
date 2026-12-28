@@ -349,6 +349,11 @@ def test_repertoires_are_shown_before_and_after_the_partition(named_sia):
         assert (panel.get_title(), panel.get_xlabel()) == title
         assert panel.get_ylabel() == y_title
         assert names(panel.xaxis) == ["00", "10", "20", "01", "11", "21"]
+        legend = panel.get_legend()
+        shown_names = [text.get_text() for text in legend.get_texts()]
+        assert shown_names == ["unpartitioned", "partitioned"]
+        colors = [key.get_facecolor() for key in legend.legend_handles]
+        assert colors == [bars[0].get_facecolor() for bars in panel.containers]
         for bars, shown in zip(panel.containers, (system, partitioned), strict=True):
             repertoire = shown.forward_repertoire(direction, (1, 2), (1, 2))
             np.testing.assert_allclose(heights(bars), np.ravel(repertoire, order="F"))
@@ -444,6 +449,15 @@ def test_each_state_is_marked_on_the_curve_of_an_ising_unit():
         for state in utils.all_states(3)
     }
     assert shown == pytest.approx(expected)
+
+
+def test_the_states_of_an_ising_unit_have_the_text_color_of_a_theme():
+    weights = np.ones((2, 2))
+    _, axes = ising.plot(weights, temperature=1, field=0)
+    assert {text.get_color() for text in axes.texts} == {plt.rcParams["text.color"]}
+    theme = visualize.Theme(background="#111111", text_color="rgb(255, 255, 0)")
+    _, axes = ising.plot(weights, temperature=1, field=0, theme=theme)
+    assert {to_rgb(text.get_color()) for text in axes.texts} == {(1, 1, 0)}
 
 
 def test_the_curve_of_an_ising_unit():

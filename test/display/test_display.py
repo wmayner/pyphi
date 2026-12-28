@@ -1086,10 +1086,12 @@ _GOLDEN_IIT4_SIA = """\
 │ System                      ABC                       │
 │ Current state               (1, 0, 0)                 │
 ├─ Cause ───────────────────────────────────────────────┤
+│ φ_c                         0.415037                  │
 │ Specified state             (1, 1, 0)                 │
 │ Intrinsic specification     3.0                       │
 │ Intrinsic differentiation   0.0                       │
 ├─ Effect ──────────────────────────────────────────────┤
+│ φ_e                         2.0                       │
 │ Specified state             (0, 0, 1)                 │
 │ Intrinsic specification     3.0                       │
 │ Intrinsic differentiation   0.0                       │
