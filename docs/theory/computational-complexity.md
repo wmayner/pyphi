@@ -210,8 +210,7 @@ explains how. The results are the same as those of a complete search.
 in a network of 100 take about as long as eight units on their own.
 
 **Connections.** If a unit is not an input to another, many purviews can be left out, and
-fewer systems can be complexes. Always describe the connections that your network has
-({ref}`cm-conventions`). With three inputs per unit, $\varphi_s$ of 16 units and all
+fewer systems can be complexes. With three inputs per unit, $\varphi_s$ of 16 units and all
 complexes of 12 took about a third of the time that a fully connected network needed.
 
 (complexity-dependence)=

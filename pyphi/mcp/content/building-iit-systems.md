@@ -62,10 +62,10 @@ gates perfect only to reproduce a result from an earlier version of IIT.
 
 ## Connections
 
-A connectivity matrix (`cm[i][j]` is 1 if unit i is an input to unit j) makes the analysis
-faster. Extra connections are harmless. A matrix that omits a connection which the
-probabilities depend on raises a `ValueError` naming the missing connections. If you aren't
-sure, leave the matrix out.
+PyPhi finds the connections in the probabilities, so you can leave the connectivity matrix
+out. If you know it, it serves as a check (`cm[i][j]` is 1 if unit i is an input to unit j). A
+matrix that omits a connection which the probabilities depend on raises a `ValueError` naming
+the missing connections. Extra connections are harmless.
 
 ## Units with more than two states
 

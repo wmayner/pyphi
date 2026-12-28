@@ -118,7 +118,10 @@ mixed.tpm.alphabet_sizes
 ```
 
 `state_space` gives the states of each unit. In results, a state of such a unit is written
-as a subscript: `P₂` is P in state 2.
+as a subscript: `P₂` is P in state 2. States can also have names, for example
+`state_space=(("low", "medium", "high"), ("off", "on"))`. You can then write a state of the
+network as `("medium", "off")` or as `(1, 0)`. A number always means the position in the list,
+counted from 0.
 
 In a large network, a table over all units is too big. Give each unit a table over its own
 inputs with {meth}`Substrate.from_factors <pyphi.substrate.Substrate.from_factors>`
@@ -163,10 +166,10 @@ cm = np.array([
 ])
 ```
 
-The connectivity matrix is optional. Without one, PyPhi treats every connection as
-possible. {ref}`The results are the same <substrate-connections>`, but it can take longer to
-compute them. A connection that has no effect does no harm. If you leave out a connection
-that does have one, PyPhi raises an error.
+The connectivity matrix is optional, and
+{ref}`the results are the same without it <substrate-connections>`, because PyPhi finds the
+connections in the probabilities. A connection that has no effect does no harm. If you leave
+out a connection that does have one, PyPhi raises an error.
 
 ## Converting between forms
 

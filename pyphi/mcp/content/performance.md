@@ -42,8 +42,6 @@ These keep the result exact:
 - **Compute less.** `compute="sia"` gives φₛ alone, and `compute="distinctions"` the
   distinctions alone.
 - **Analyze fewer units** with `subset`.
-- **Give the connections** (`cm=`). Without them, PyPhi treats every unit as a possible input
-  to every other.
 - **Use several cores** (`get_iit_reference("parallelization")`), or a cluster
   (`get_iit_reference("campaigns")`). Ten times as many cores allow one or two more units.
 

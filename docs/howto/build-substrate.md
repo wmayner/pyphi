@@ -59,9 +59,9 @@ called `u0`, `u1` and so on.
 (substrate-connections)=
 ### Say which units are connected
 
-By default, PyPhi treats every unit as a possible input to every other, and to itself. That
-is never wrong, but it can make an analysis slower. If you know the connections, give them as
-a matrix, with a 1 in row *i* and column *j* if unit *i* is an input to unit *j*:
+You don't have to: PyPhi finds the connections in the probabilities. But if you know them,
+you can use them to check your table. Give them as a matrix, with a 1 in row *i* and column
+*j* if unit *i* is an input to unit *j*:
 
 ```{code-cell} python
 cm = np.array([
@@ -73,13 +73,12 @@ cm = np.array([
 substrate = pyphi.Substrate(tpm, cm=cm, unit_labels=("A", "B", "C"))
 ```
 
-If you leave out a connection that the probabilities depend on, PyPhi raises an error that
-says which one.
+If the probabilities depend on a connection that the matrix leaves out, PyPhi raises an
+error that says which one.
 
 :::{dropdown} Can the connectivity matrix change a result?
 No, as long as it includes every connection that has an effect. PyPhi computes everything
-from the probabilities, which already show which connections these are. The matrix only saves
-it some work.
+from the probabilities, which already show which connections these are.
 
 To ignore a connection that does have an effect, set
 `pyphi.config.validate_connectivity = False`. PyPhi then averages over the states of the

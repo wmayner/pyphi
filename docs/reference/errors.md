@@ -21,15 +21,15 @@ PyPhi's own exceptions are in {mod}`pyphi.exceptions` and its warnings in
 
 `ValueError: cannot interpret a TPM with shape …`
 : The number of rows doesn't match the number of units. A state-by-unit matrix
-  for *n* binary units has 2ⁿ rows and *n* columns. See {doc}`../conventions`.
+  for *n* binary units has 2ⁿ rows and *n* columns. If yours has a row for each
+  unit instead, give its transpose, `tpm.T`. See {doc}`../conventions`.
 
 `ValueError: Connectivity matrix is under-specified`
 : The connectivity matrix says that a connection is absent, but the transition
-  probabilities depend on it. The message lists the connections. Check first that
-  the matrix isn't transposed: `cm[i, j]` is the connection *from* unit `i` *to*
-  unit `j`. Otherwise add the missing connections, or leave out `cm=`. PyPhi then
-  treats every connection as possible. That can take longer, but
-  {ref}`the results are the same <substrate-connections>`.
+  probabilities depend on it. The message lists the connections, and says if the
+  matrix is transposed: `cm[i, j]` is the connection *from* unit `i` *to* unit
+  `j`. Otherwise add the missing connections, or leave out `cm=`.
+  {ref}`The results are the same <substrate-connections>` without it.
 
 (state-unreachable)=
 ## Choosing a state
