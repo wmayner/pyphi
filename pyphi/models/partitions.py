@@ -1235,6 +1235,8 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
     an effect. :meth:`cut_matrix`, :meth:`removed_edges` and
     ``cuts_connections()`` describe every connection as running from the
     mechanism to the purview.
+
+    Two partitions are equal if they have the same parts, in any order.
     """
 
     __slots__ = ["_mechanism", "_purview", "parts", "unit_labels"]
@@ -1266,10 +1268,10 @@ class JointPartition(Displayable, Sequence[Part], _PartitionBase):
     def __eq__(self, other: object) -> bool:
         if not isinstance(other, JointPartition):
             return NotImplemented
-        return self.parts == other.parts
+        return self.parts == other.parts or sorted(self.parts) == sorted(other.parts)
 
     def __hash__(self) -> int:
-        return hash(self.parts)
+        return hash(tuple(sorted(self.parts)))
 
     def _concise(self) -> str:
         if not self.parts:
