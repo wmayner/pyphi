@@ -882,7 +882,7 @@ def analyze_trajectory(
     row = {state: i for i, state in enumerate(dict.fromkeys(path))}
     results = run_batch(
         partial(_run_request, skip=skip),
-        [replace(request, state=state) for state in row],
+        [(None, replace(request, state=state)) for state in row],
         parallel=parallel,
         progress=progress,
         desc="analyze_trajectory",

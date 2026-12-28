@@ -109,7 +109,7 @@ def _run_sweep_task(task: SweepTask, substrates: Mapping[Any, Any]) -> list[Cell
 
     def run_cell(cell: tuple[Any, ...]) -> Any:
         (request,) = _requests(substrates, [cell], compute=compute, scope=task.scope)
-        return _run_request(request, skip=task.skip_uncomputable)
+        return _run_request((cell[0], request), skip=task.skip_uncomputable)
 
     with config.override(**execution_overrides(task.config_overrides, None)):
         return _outcomes(run_cell, task.cells)

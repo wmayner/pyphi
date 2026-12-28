@@ -12,6 +12,7 @@ import pytest
 
 import pyphi
 from pyphi import System
+from pyphi import analyze_trajectory
 from pyphi import examples
 from pyphi import sweep
 from pyphi.campaign import Campaign
@@ -136,6 +137,31 @@ def test_parallel_equals_sequential():
     pd.testing.assert_frame_equal(seq.df, par.df)
     assert len(par.results) == len(seq.results) == 6
     assert len(par.skipped) == len(seq.skipped) == 2
+
+
+def _fail_if_all_are_on(system):
+    if all(system.state):
+        raise ZeroDivisionError("a mistake in a function")
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_an_error_says_where_it_happened(parallel):
+    networks = {name: _fig1a() for name in ("first", "second")}
+    options = {"compute": _fail_if_all_are_on, "parallel": parallel}
+    with pytest.raises(ZeroDivisionError, match="a mistake in a function") as failure:
+        sweep(networks, states=[(1, 1, 1)], subsets=[(0, 2)], **options)
+    cell = "substrate 'first', subset (0, 2), state (1, 1, 1)"
+    assert failure.value.__notes__ == [f"This happened for {cell}"]
+    with pytest.raises(ZeroDivisionError) as failure:
+        analyze_trajectory(_fig1a(), [(0, 1, 1), (1, 1, 1)], **options)
+    assert "state (1, 1, 1)" in failure.value.__notes__[0]
+
+
+def test_an_error_of_an_unreachable_state_names_the_substrate():
+    networks = {"possible": _fig1a(), "impossible": examples.basic_substrate()}
+    with pytest.raises(StateUnreachableError) as failure:
+        sweep(networks, states=[(0, 1, 0)])
+    assert "substrate 'impossible'" in failure.value.__notes__[0]
 
 
 def test_each_process_receives_only_the_substrate_that_it_analyzes(monkeypatch):
