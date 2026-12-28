@@ -1612,7 +1612,6 @@ def _phi_posterior(
         parallel=parallel,
         progress=progress,
         desc="Sampling φₛ posterior",
-        chunksize=1,
     )
 
     phis = [phi for phi, _, _ in outcomes]
