@@ -9,7 +9,8 @@ steps into one, see :mod:`pyphi.macro`.
 from numbers import Integral
 
 import numpy as np
-from scipy.sparse import csc_matrix
+from scipy.sparse import csc_array
+from scipy.sparse.linalg import matrix_power
 
 from . import convert
 from . import exceptions
@@ -68,8 +69,7 @@ def sparse_time(tpm, time_scale):
     numpy.ndarray
         The matrix of the same shape for ``time_scale`` steps.
     """
-    sparse_tpm = csc_matrix(tpm)
-    return (sparse_tpm**time_scale).toarray()
+    return matrix_power(csc_array(tpm), time_scale).toarray()
 
 
 def dense_time(tpm, time_scale):
