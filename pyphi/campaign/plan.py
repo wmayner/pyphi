@@ -76,7 +76,6 @@ from pyphi.provenance import _pyphi_version
 from pyphi.scope import CESScope
 from pyphi.scope import resolve_scope
 from pyphi.sweeps import _UNREACHABLE
-from pyphi.sweeps import _cell_key
 from pyphi.sweeps import _combinations
 from pyphi.sweeps import _normalize_substrates
 from pyphi.system import System
@@ -241,7 +240,7 @@ def _validate_resolution_spec(spec: Any, cell: tuple[Any, ...]) -> None:
 def normalize_resolution_states(
     resolution_state: Any, cells: Sequence[Cell]
 ) -> dict[Cell, Any] | None:
-    """Return one validated state specification for each cell, or None if none given.
+    """Return the specified state for each cell, or None if none is given.
 
     Parameters
     ----------
@@ -259,56 +258,25 @@ def normalize_resolution_states(
                 f"cause-effect structures have no congruence to resolve; cell {cell!r} "
                 "is under IIT 3.0. Prepare IIT 3.0 cells in a campaign without it"
             )
-    if isinstance(resolution_state, Mapping):
-        state_keyed = all(
-            isinstance(k, tuple) and all(isinstance(x, int) for x in k)
-            for k in resolution_state
+    if len({cell[:3] for cell in cells}) > 1:
+        raise ValueError(
+            "resolution_state applies to one system under one version of IIT. Use a "
+            "campaign for each"
         )
-        if state_keyed:
-            for axis, values in (
-                ("substrate", {cell[0] for cell in cells}),
-                ("formalism", {cell[1] for cell in cells}),
-                ("subset", {cell[2] for cell in cells}),
-            ):
-                if len(values) > 1:
-                    raise ValueError(
-                        f"a state-keyed resolution_state mapping is ambiguous "
-                        f"when the {axis} axis is not a singleton; key the "
-                        "mapping by full cell tuples "
-                        "(label, formalism, subset, state) instead"
-                    )
-            label0, formalism0, subset0, _ = cells[0]
-            lookup = {
-                (label0, formalism0, subset0, tuple(state)): spec
-                for state, spec in resolution_state.items()
-            }
-        else:
-            lookup = {_cell_key(k): v for k, v in resolution_state.items()}
-    elif callable(resolution_state):
-        lookup = {}
-        for cell in cells:
-            try:
-                lookup[cell] = resolution_state(cell)
-            except KeyError:
-                raise ValueError(
-                    f"resolution_state has no entry for cell {cell!r}"
-                ) from None
+    if isinstance(resolution_state, Mapping):
+        specs = {tuple(state): spec for state, spec in resolution_state.items()}
+    elif len(cells) == 1:
+        specs = {cells[0][3]: resolution_state}
     else:
-        if len(cells) > 1:
-            raise ValueError(
-                "a single resolution_state applies only to single-cell "
-                "campaigns; pass a mapping keyed by cell tuple or state, "
-                "or a callable cell -> specification"
-            )
-        lookup = {cells[0]: resolution_state}
-
-    resolved: dict[Cell, Any] = {}
+        raise ValueError(
+            "this campaign has several states: pass a mapping from each of them to its "
+            "specified state as resolution_state"
+        )
     for cell in cells:
-        if cell not in lookup:
-            raise ValueError(f"resolution_state has no entry for cell {cell!r}")
-        _validate_resolution_spec(lookup[cell], cell)
-        resolved[cell] = lookup[cell]
-    return resolved
+        if cell[3] not in specs:
+            raise ValueError(f"resolution_state has no entry for the state {cell[3]}")
+        _validate_resolution_spec(specs[cell[3]], cell)
+    return {cell: specs[cell[3]] for cell in cells}
 
 
 @dataclass(frozen=True)
@@ -517,7 +485,6 @@ def plan_sweep(
     jobs: int | None = None,
     seconds_per_job: float | None = None,
     warn_above: float = 86_400,
-    strict: bool = False,
     request_memory: str = "4GB",
 ) -> CampaignPlan:
     """Plan a campaign that computes one result for each cell of a sweep.
@@ -565,8 +532,6 @@ def plan_sweep(
     warn_above : float, optional
         Warn about each cell that is estimated to take longer than this many seconds, or
         whose work could not be counted completely. Default 86,400, which is a day.
-    strict : bool, optional
-        If True, such a cell is an error instead of a warning. Default False.
     request_memory : str, optional
         The memory to request for each cluster job, in MB or GB. Default ``"4GB"``.
 
@@ -579,8 +544,7 @@ def plan_sweep(
     Raises
     ------
     ValueError
-        If an argument is invalid, no cells result from the axes, or ``strict`` is
-        True and a cell takes longer than ``warn_above`` or could not be counted.
+        If an argument is invalid, or no cells result from the axes.
     """
     jobs, seconds_per_job = check_packing(jobs, seconds_per_job)
     compute_name, compute_ref = compute_spec(compute)
@@ -604,8 +568,6 @@ def plan_sweep(
             message = _too_long(cell, seconds, warn_above, "a scope or fewer units")
         else:
             continue
-        if strict:
-            raise ValueError(message)
         notices.append(message)
         warnings.warn(message, PyPhiWarning, stacklevel=2)
 
@@ -645,11 +607,6 @@ def plan_sweep(
         cells=tuple(cells),
         compute=compute_name,
         compute_ref=compute_ref,
-        skip_uncomputable=skip_uncomputable,
-        cell_seconds=tuple(times or ()),
-        jobs=jobs,
-        seconds_per_job=seconds_per_job,
-        warn_above=warn_above,
         request_memory=request_memory,
     )
     return CampaignPlan(
@@ -665,7 +622,6 @@ def _cell_sia_specs(
     substrates: dict,
     notices: list[str],
     warn_above: float,
-    strict: bool,
 ) -> list:
     """Add the work caused by tied states to one cell's system-search tasks."""
     if not specs or not estimate.conditional_composition:
@@ -693,8 +649,6 @@ def _cell_sia_specs(
             warn_above,
             "fewer units",
         )
-        if strict:
-            raise ValueError(msg)
         notices.append(msg)
         warnings.warn(msg, PyPhiWarning, stacklevel=3)
     return specs
@@ -714,7 +668,6 @@ def plan_ces(
     sia: Any = None,
     resolution_state: Any = None,
     warn_above: float = 86_400,
-    strict: bool = False,
     request_memory: str = "4GB",
 ) -> CampaignPlan:
     """Plan a campaign that divides cause-effect analyses into several tasks.
@@ -766,15 +719,12 @@ def plan_ces(
     resolution_state : optional
         The specified state with which distinctions must be congruent, as returned
         by :func:`~pyphi.formalism.iit4.system_intrinsic_specification`. φₛ is then
-        not computed, so it is NaN. For several cells, pass a mapping from state to
-        specification, a mapping from ``(label, formalism, subset, state)`` to
-        specification, or a callable that takes that tuple. Pass this or ``sia``,
-        not both.
+        not computed, so it is NaN. For several states, pass a mapping from each of
+        them to its specified state. Only for one candidate system and version of IIT.
+        Pass this or ``sia``, not both.
     warn_above : float, optional
         Warn about each task that is estimated to take longer than this many seconds.
         Default 86,400, which is a day.
-    strict : bool, optional
-        If True, such a task is an error instead of a warning. Default False.
     request_memory : str, optional
         The least memory to request for a cluster job, in MB or GB. Tasks with
         larger purviews request more. Default ``"4GB"``.
@@ -788,8 +738,8 @@ def plan_ces(
     Raises
     ------
     ValueError
-        If an argument is invalid, the scope admits no mechanisms, no state is
-        reachable, or ``strict`` is True and a task takes longer than ``warn_above``.
+        If an argument is invalid, the scope admits no mechanisms, or no state is
+        reachable.
 
     Notes
     -----
@@ -876,8 +826,6 @@ def plan_ces(
                     warn_above,
                     "a shorter seconds_per_job, a scope or fewer units",
                 )
-                if strict:
-                    raise ValueError(msg)
                 notices.append(msg)
                 warnings.warn(msg, PyPhiWarning, stacklevel=2)
             groups[key] = CESGroupRecord(
@@ -886,8 +834,6 @@ def plan_ces(
                 subset=subset,
                 mechanisms_admitted=admitted_count,
                 mechanisms_connected=len(workloads),
-                system_solver=None if sia_est is None else sia_est.system_solver,
-                estimated_seconds=math.fsum(times),
             )
             group_parts[key] = resolved, ces_specs, sia_specs, sia_est
 
@@ -898,14 +844,7 @@ def plan_ces(
         label, formalism_, subset, state = cell
         resolved, ces_specs, sia_specs, sia_est = group_parts[label, formalism_, subset]
         sia_specs = _cell_sia_specs(
-            sia_specs,
-            sia_est,
-            cell_index,
-            cell,
-            substrate_map,
-            notices,
-            warn_above,
-            strict,
+            sia_specs, sia_est, cell_index, cell, substrate_map, notices, warn_above
         )
         for spec in [*ces_specs, *sia_specs]:
             tasks.append(
@@ -958,11 +897,8 @@ def plan_ces(
         cells=tuple(cells),
         skipped_cells=tuple(skipped_cells),
         compute=compute,
-        skip_uncomputable=skip_uncomputable,
         sia_mode=sia_mode,
         groups=tuple(groups.values()),
-        seconds_per_job=seconds_per_job,
-        warn_above=warn_above,
         request_memory=request_memory,
     )
     return CampaignPlan(
@@ -983,7 +919,6 @@ def plan_map(
     jobs: int | None = None,
     seconds_per_job: float | None = None,
     warn_above: float = 86_400,
-    strict: bool = False,
     request_memory: str = "4GB",
 ) -> CampaignPlan:
     """Plan a campaign that calls a function on each of a list of items.
@@ -1018,8 +953,6 @@ def plan_map(
     warn_above : float, optional
         Warn about each item that takes longer than this many seconds, by ``weights``.
         Default 86,400, which is a day.
-    strict : bool, optional
-        If True, such an item is an error instead of a warning. Default False.
     request_memory : str, optional
         The memory to request for each cluster job, in MB or GB. Default ``"4GB"``.
 
@@ -1062,8 +995,6 @@ def plan_map(
             msg = _too_long(
                 f"item {idx}", seconds, warn_above, "dividing it into several items"
             )
-            if strict:
-                raise ValueError(msg)
             notices.append(msg)
             warnings.warn(msg, PyPhiWarning, stacklevel=2)
 
@@ -1110,10 +1041,6 @@ def plan_map(
         tasks=tuple(records),
         fn_ref=fn_ref,
         n_items=len(items_list),
-        cell_seconds=tuple(times or ()),
-        jobs=jobs,
-        seconds_per_job=seconds_per_job,
-        warn_above=warn_above,
         request_memory=request_memory,
     )
     files = {}

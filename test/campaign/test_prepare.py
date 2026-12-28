@@ -34,7 +34,6 @@ def test_prepare_writes_campaign_directory(tmp_path):
     manifest = json.loads((directory / "manifest.json").read_text())
     assert manifest["kind"] == "sweep"
     assert len(manifest["cells"]) == 8  # 2**3 states x 1 subset x 1 formalism
-    assert len(manifest["cell_seconds"]) == 8
     assert sorted(i for task in manifest["tasks"] for i in task["cell_indices"]) == list(
         range(8)
     )
@@ -123,7 +122,7 @@ def test_jobs_packing_is_cost_balanced_and_deterministic(tmp_path):
     assert len(ma["tasks"]) == 3
 
 
-def test_admission_control_warns_and_strict_raises(tmp_path):
+def test_tasks_that_take_too_long_are_reported():
     too_long = r"seconds, longer than warn_above \(0.0001 seconds\)"
     substrate = examples.basic_substrate()
     for plan, options in (
@@ -133,8 +132,6 @@ def test_admission_control_warns_and_strict_raises(tmp_path):
         with pytest.warns(PyPhiWarning, match=too_long):
             planned = plan(substrate, **options, warn_above=0.0001)
         assert planned.warnings
-        with pytest.raises(ValueError, match=too_long):
-            plan(substrate, **options, warn_above=0.0001, strict=True)
 
 
 def test_a_cell_without_a_search_takes_some_time():
@@ -170,8 +167,6 @@ def test_a_cell_whose_work_cannot_be_counted_is_reported(monkeypatch):
         plan = Campaign.sweep(ring, **request)
     assert len(plan.warnings) == 2
     assert plan.estimated_seconds > 0.4
-    with pytest.raises(ValueError, match="could not be counted"):
-        Campaign.sweep(ring, strict=True, **request)
 
 
 def _double_phi(system):

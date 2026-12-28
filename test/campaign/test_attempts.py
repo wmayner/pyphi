@@ -14,8 +14,8 @@ import pytest
 from pyphi import examples
 from pyphi import serialize
 from pyphi.campaign import Campaign
-from pyphi.campaign import CellOutput
 from pyphi.campaign import HTCondorBackend
+from pyphi.campaign.models import CellOutput
 from pyphi.campaign.runner import run_task
 from pyphi.campaign.store import task_filename
 from pyphi.campaign.store import write_output

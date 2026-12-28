@@ -1,9 +1,9 @@
 """The task files, output files, manifest and reports of campaigns.
 
-:class:`CampaignStatus`, :class:`ScopeReport`, :class:`TaskError` and
-:class:`CalibrationResult` are what a user receives from a
-:class:`~pyphi.campaign.Campaign`. The other classes describe the contents of a
-campaign directory.
+A user receives :class:`CampaignManifest`, :class:`CampaignStatus`,
+:class:`ScopeReport`, :class:`TaskError` and :class:`CalibrationResult` from a
+:class:`~pyphi.campaign.Campaign`. The other classes describe what the files in its
+directory contain.
 """
 
 from __future__ import annotations
@@ -255,7 +255,7 @@ None."""
 
 # ---- versioned manifest structs (msgspec) ----
 
-MANIFEST_VERSION = 5
+MANIFEST_VERSION = 6
 
 
 class TaskRecord(msgspec.Struct, frozen=True):
@@ -283,8 +283,6 @@ class CESGroupRecord(msgspec.Struct, frozen=True):
     subset: tuple[int, ...]
     mechanisms_admitted: int
     mechanisms_connected: int
-    system_solver: str | None = None
-    estimated_seconds: float = 0.0
 
 
 class CampaignManifest(msgspec.Struct, frozen=True):
@@ -333,19 +331,13 @@ class CampaignManifest(msgspec.Struct, frozen=True):
     skipped_cells: tuple[Cell, ...] = ()
     compute: str | None = None
     compute_ref: str | None = None
-    skip_uncomputable: bool = False
-    # The estimated time of each cell, or of each item of a map, if it is known
-    cell_seconds: tuple[float, ...] = ()
     # CES sharding metadata
     sia_mode: str = "none"
     groups: tuple[CESGroupRecord, ...] = ()
     # Map metadata
     fn_ref: str | None = None
     n_items: int = 0
-    # Packing & resource defaults
-    jobs: int | None = None
-    seconds_per_job: float | None = None
-    warn_above: float = 86_400
+    # The least memory to request for a task
     request_memory: str = "4GB"
 
     @property

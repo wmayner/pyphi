@@ -220,7 +220,6 @@ def evaluate(path, modified, tests):
         for name in (
             ".gitignore",
             "conftest.py",
-            "pyphi_config.yml",
             "pyphi_config_3.0.yml",
             "pyproject.toml",
         ):
