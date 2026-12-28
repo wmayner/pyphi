@@ -94,6 +94,17 @@ def test_units_of_candidates_with_tied_big_phi_stay_available():
     }
 
 
+def test_a_candidate_with_lower_big_phi_can_overlap_a_tie():
+    """All three have the same φₛ. Neither of the two with the highest Φ is a complex.
+
+    So the third doesn't overlap a complex, and is one.
+    """
+    a = _candidate({0, 1}, 1.0, big_phi=2.0)
+    b = _candidate({1, 2}, 1.0, big_phi=2.0)
+    third = _candidate({2, 3}, 1.0, big_phi=1.0)
+    assert _footprints(exclusion_cascade([a, b, third])) == [(2, 3)]
+
+
 def test_big_phi_is_not_computed_if_all_fingerprints_are_equal():
     """Systems with the same fingerprint have the same Φ, so ces() never runs."""
     _StubSystem.calls = 0

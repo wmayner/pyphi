@@ -30,6 +30,7 @@ from pyphi.matching.perception import Perception
 from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.relations import AnalyticalRelations
+from pyphi.utils import all_states
 from test.conftest import skip_if_no_emd_backend
 
 from ._structures import hierarchy_substrate
@@ -622,6 +623,41 @@ def test_differentiation_beyond_the_floating_point_range_is_infinite():
     assert structures.differentiation() == math.inf
 
 
+def _perceptions_of(rule, *, n_sensory):
+    """The perceptions of a system, where ``rule`` gives Pr(ON) for each state."""
+    states = list(all_states(len(rule((0,) * 10))))
+    substrate = pyphi.Substrate(np.array([rule(state) for state in states]))
+    units = substrate.unit_indices
+    system = PerceptualSystem(
+        substrate,
+        system_indices=units[n_sensory:],
+        sensory_indices=units[:n_sensory],
+    )
+    with pyphi.config.override(**presets.iit4_2026, progress_bars=False):
+        return system.perceptions(tau=1, tau_clamp=1)
+
+
+def test_opposite_states_of_a_unit_do_not_overlap():
+    """B copies A, and A does the opposite of B.
+
+    So the cause and the effect of a distinction can have a unit in common in opposite
+    states, which isn't an overlap. D of one structure is still its Φ.
+    """
+
+    def rule(state):
+        x, a, b, *_ = state
+        return [0.5, 0.1 + 0.6 * (1 - b) + 0.2 * x, 0.1 + 0.8 * a]
+
+    perception = _perceptions_of(rule, n_sensory=1)[0,]
+    ces = perception.ces
+    cause, effect = ces.distinctions[0].cause, ces.distinctions[0].effect
+    assert cause.purview == effect.purview
+    assert cause.specified_state != effect.specified_state
+    assert Differentiation((perception,)).differentiation == pytest.approx(
+        float(ces.big_phi), rel=1e-13
+    )
+
+
 # --- Exact matching (Eq. 21) -----------------------------------------------------
 
 
@@ -739,6 +775,28 @@ def test_one_structure_listed_under_two_stimuli(perceptions, again, monkeypatch)
     assert order == [first, second]
     assert pooled.world_differentiation == pytest.approx(direct[0, 0], rel=1e-13)
     assert pooled.noise_differentiation == pytest.approx(direct[1, 0], rel=1e-13)
+
+
+def test_matching_counts_relations_over_every_unit_of_their_purview():
+    """In a system of equal units, a relation has the same value on each of them."""
+
+    def rule(state):
+        x, y, a, b, c, *_ = state
+        inputs = a + b + c - 0.5
+        return [0.5, 0.5, *(1 / (1 + np.exp(-inputs - d)) for d in (2 * x + y, 0, 0))]
+
+    perceptions = _perceptions_of(rule, n_sensory=2)
+    concrete = {x: with_concrete_relations(p) for x, p in perceptions.items()}
+    analysis = MatchingAnalysis(perceptions, {(1, 0): 0.5, (1, 1): 0.5})
+    exact = analysis.exact_matching(k=3)
+    expected_world, expected_noise = (
+        _expectations_by_enumeration(concrete, distribution, 3)
+        for distribution in (analysis.world_distribution, analysis.noise_distribution)
+    )
+    assert exact.world_differentiation == pytest.approx(expected_world, rel=1e-13)
+    assert exact.noise_differentiation == pytest.approx(expected_noise, rel=1e-13)
+    sampled = analysis.matching(k=3, n_trials=5000, seed=0)
+    assert abs(sampled.value - exact.value) < 3 * sampled.standard_error
 
 
 @pytest.mark.parametrize("seed", [0, 1, 2, 3])
