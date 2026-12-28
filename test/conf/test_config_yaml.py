@@ -622,118 +622,21 @@ class TestAFileThatCannotBeApplied:
         assert "yaml." not in last_line
 
 
-class TestRemovedOptions:
-    """Release candidates of PyPhi 2.0 wrote options that never affected results.
-
-    They no longer exist, and a file that still sets them loads."""
-
-    LEGACY = textwrap.dedent("""\
-        formalism:
-          actual_causation:
-            version: AC_2019
-            background_scheme: UNIFORM
-            alpha_aggregation: SUBTRACTIVE
-            alpha_measure: WPMI
-        infrastructure:
-          cache_potential_purviews: true
-        """)
-
-    def test_a_file_that_sets_them_loads_and_applies_the_rest(self, tmp_path):
-        path = tmp_path / "config.yml"
-        path.write_text(self.LEGACY)
-        before = config.snapshot()
-        try:
-            config.load_yaml(path)
-            assert config.formalism.actual_causation.alpha_measure == "WPMI"
-            assert config.snapshot() == before.__class__(
-                formalism=before.formalism.__class__(
-                    iit=before.formalism.iit,
-                    actual_causation=before.formalism.actual_causation.__class__(
-                        alpha_measure="WPMI"
-                    ),
-                ),
-                infrastructure=before.infrastructure,
-                numerics=before.numerics,
-            )
-        finally:
-            config.install_snapshot(before)
-
-    @pytest.mark.parametrize("value", ["UNIFORM", "ANYTHING", 3, [1, 2], None])
-    def test_the_value_is_not_inspected(self, tmp_path, value):
-        import yaml
-
-        path = tmp_path / "config.yml"
-        path.write_text(
-            yaml.safe_dump(
-                {
-                    "formalism": {
-                        "actual_causation": {
-                            "background_scheme": value,
-                            "alpha_aggregation": value,
-                        }
-                    },
-                    "infrastructure": {"cache_potential_purviews": value},
-                }
-            )
-        )
-        before = config.snapshot()
+@pytest.mark.parametrize(
+    ("text", "hint"),
+    [
+        ("infrastructure:\n  cache_repertoires: true\n", "PyPhi 2.0 removed it: to"),
+        ("formalism:\n  iit:\n    background_scheme: UNIFORM\n", "removed it: it had"),
+        (
+            "formalism:\n  actual_causation:\n    version: AC_2019\n",
+            "Did you mean 'formalism.iit.version'",
+        ),
+    ],
+)
+def test_a_file_with_an_option_that_does_not_exist_is_refused(tmp_path, text, hint):
+    path = tmp_path / "config.yml"
+    path.write_text(f"numerics:\n  precision: 6\n{text}")
+    before = config.snapshot()
+    with pytest.raises(ConfigurationError, match=hint):
         config.load_yaml(path)
-        assert config.snapshot() == before
-
-    def test_pyphi_imports_with_such_a_file_in_the_working_directory(self, tmp_path):
-        (tmp_path / "pyphi_config.yml").write_text(self.LEGACY)
-        result = _import_pyphi_in(tmp_path)
-        assert result.returncode == 0, result.stderr
-
-    @pytest.mark.parametrize(
-        "text",
-        [
-            "formalism:\n  iit:\n    background_scheme: UNIFORM\n",
-            "infrastructure:\n  alpha_aggregation: SUBTRACTIVE\n",
-            "numerics:\n  cache_potential_purviews: true\n",
-        ],
-    )
-    def test_they_are_dropped_only_where_they_used_to_be(self, tmp_path, text):
-        path = tmp_path / "config.yml"
-        path.write_text(text)
-        before = config.snapshot()
-        with pytest.raises(ConfigurationError, match="removed it"):
-            config.load_yaml(path)
-        assert config.snapshot() == before
-
-    def test_the_removed_names_are_registered_as_removed_and_are_not_fields(self):
-        from pyphi.conf._field_routing import IGNORED_OPTIONS
-        from pyphi.conf._field_routing import REMOVED_FIELDS
-
-        # IIT still has an option called ``version``.
-        names = {path.rsplit(".", 1)[-1] for path in IGNORED_OPTIONS}
-        assert names - set(REMOVED_FIELDS) == {"version"}
-        assert not IGNORED_OPTIONS & set(config)
-
-    def test_a_written_file_does_not_contain_them(self, tmp_path):
-        import yaml
-
-        path = tmp_path / "config.yml"
-        config.to_yaml(path)
-        written = yaml.safe_load(path.read_text())
-        assert set(written["formalism"]["actual_causation"]) == {
-            "alpha_measure",
-            "mechanism_partition_scheme",
-            "partitioned_repertoire_scheme",
-        }
-        assert "cache_potential_purviews" not in written["infrastructure"]
-        before = config.snapshot()
-        config.load_yaml(path)
-        assert config.snapshot() == before
-
-    def test_a_saved_configuration_that_names_them_is_rebuilt(self):
-        from dataclasses import asdict
-
-        from pyphi.conf import ConfigSnapshot
-
-        snapshot = config.snapshot()
-        data = asdict(snapshot)
-        data["formalism"]["actual_causation"]["background_scheme"] = "UNIFORM"
-        data["formalism"]["actual_causation"]["alpha_aggregation"] = "SUBTRACTIVE"
-        data["infrastructure"]["cache_potential_purviews"] = True
-        assert ConfigSnapshot.from_builtins(data) == snapshot
+    assert config.snapshot() == before

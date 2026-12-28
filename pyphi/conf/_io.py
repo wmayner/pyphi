@@ -13,7 +13,6 @@ from typing import Any
 
 import yaml
 
-from pyphi.conf._field_routing import IGNORED_OPTIONS
 from pyphi.conf._field_routing import former_option_location
 from pyphi.constants import MIGRATION_GUIDE_URL
 from pyphi.exceptions import ConfigurationError
@@ -46,20 +45,6 @@ def _require_option_names(path: str | Path, section: str, options: Any) -> None:
             f"Config file '{path}' names an option under {section!r} with "
             f"something other than a string: {', '.join(map(repr, bad))}."
         )
-
-
-def _without_ignored_options(data: Mapping[str, Any], path: str = "") -> dict[str, Any]:
-    """Return a group of options without those in ``IGNORED_OPTIONS``.
-
-    ``path`` is the path of the group, with a period at the end.
-    """
-    return {
-        name: _without_ignored_options(value, f"{path}{name}.")
-        if isinstance(value, Mapping)
-        else value
-        for name, value in data.items()
-        if f"{path}{name}" not in IGNORED_OPTIONS
-    }
 
 
 def load_yaml(path: str | Path) -> dict[str, dict[str, Any]]:
@@ -129,4 +114,4 @@ def load_yaml(path: str | Path) -> dict[str, dict[str, Any]]:
         if section == "formalism" and isinstance(options, Mapping):
             for sub_section, sub_options in options.items():
                 _require_option_names(path, f"formalism.{sub_section}", sub_options)
-    return _without_ignored_options(data)
+    return data
