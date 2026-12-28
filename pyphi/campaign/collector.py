@@ -36,7 +36,7 @@ from pyphi.campaign.models import PurviewRangeShardSpec
 from pyphi.campaign.models import ScopeReport
 from pyphi.campaign.models import TaskError
 from pyphi.campaign.models import TaskRecord
-from pyphi.campaign.plan import normalize_resolution_states
+from pyphi.campaign.plan import given_states
 from pyphi.campaign.store import inspect_status
 from pyphi.campaign.store import read_outputs
 from pyphi.campaign.store import resolution_state_filename
@@ -529,15 +529,9 @@ def _collect_ces(
     resolution_state_override: Any,
 ) -> SweepResult:
     cells = manifest.cells
-    if len(cells) > 1 and sia_override is not None:
-        raise ValueError("sia applies only to single-cell campaigns")
-    if resolution_state_override is not None and sia_override is not None:
-        raise ValueError("pass either sia or resolution_state, not both")
-    if manifest.compute == "all_distinctions" and (
-        resolution_state_override is not None or sia_override is not None
-    ):
-        raise ValueError(
-            "sia and resolution_state cannot be combined with compute='all_distinctions'"
+    with config.override(**execution_overrides(manifest.config_overrides, None)):
+        resolution_states = given_states(
+            sia_override, resolution_state_override, manifest.compute, cells
         )
     if manifest.pyphi_version != _pyphi_version():
         warnings.warn(
@@ -547,8 +541,6 @@ def _collect_ces(
             PyPhiWarning,
             stacklevel=4,
         )
-    with config.override(**execution_overrides(manifest.config_overrides, None)):
-        resolution_states = normalize_resolution_states(resolution_state_override, cells)
     given = {resolution_state_filename(i): cell for i, cell in enumerate(cells)}
     if (
         resolution_states is None

@@ -237,18 +237,33 @@ def _validate_resolution_spec(spec: Any, cell: tuple[Any, ...]) -> None:
         )
 
 
-def normalize_resolution_states(
-    resolution_state: Any, cells: Sequence[Cell]
+def given_states(
+    sia: Any, resolution_state: Any, compute: str | None, cells: Sequence[Cell]
 ) -> dict[Cell, Any] | None:
-    """Return the specified state for each cell, or None if none is given.
+    """Check the given ``sia`` or ``resolution_state``, and return the states by cell.
+
+    These are arguments of :meth:`.Campaign.ces` and :meth:`.Campaign.collect`. The
+    return value is None if no ``resolution_state`` is given.
 
     Parameters
     ----------
-    resolution_state : optional
-        The ``resolution_state`` argument of :meth:`.Campaign.ces`.
+    sia, resolution_state : optional
+        The arguments.
+    compute : str
+        What the campaign computes.
     cells : sequence
         The ``(label, formalism, subset, state)`` cells of the campaign.
     """
+    if sia is not None and resolution_state is not None:
+        raise ValueError("pass either sia or resolution_state, not both")
+    if compute == "all_distinctions" and (
+        sia is not None or resolution_state is not None
+    ):
+        raise ValueError(
+            "sia and resolution_state cannot be combined with compute='all_distinctions'"
+        )
+    if sia is not None and len(cells) > 1:
+        raise ValueError("sia applies only to single-cell campaigns")
     if resolution_state is None:
         return None
     for cell in cells:
@@ -757,14 +772,6 @@ def plan_ces(
             f"got {compute!r}"
         )
     _check_options(compute, scope)
-    if sia is not None and resolution_state is not None:
-        raise ValueError("pass either sia or resolution_state, not both")
-    if compute == "all_distinctions" and (
-        sia is not None or resolution_state is not None
-    ):
-        raise ValueError(
-            "sia and resolution_state cannot be combined with compute='all_distinctions'"
-        )
     _, seconds_per_job = check_packing(None, seconds_per_job)
     time_limit = math.inf if seconds_per_job is None else seconds_per_job
 
@@ -778,9 +785,7 @@ def plan_ces(
     )
     if not cells:
         raise ValueError("every enumerated cell has an unreachable state")
-    if sia is not None and len(cells) > 1:
-        raise ValueError("sia applies only to single-cell campaigns")
-    resolution_states = normalize_resolution_states(resolution_state, cells)
+    resolution_states = given_states(sia, resolution_state, compute, cells)
 
     needs_sia_tasks = compute == "ces" and sia is None and resolution_states is None
     groups: dict[tuple[Any, ...], CESGroupRecord] = {}
