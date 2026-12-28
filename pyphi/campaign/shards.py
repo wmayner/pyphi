@@ -51,8 +51,6 @@ __all__ = [
     "PartitionStrideShardSpec",
     "PurviewRangeShardSpec",
     "SIAShardSpec",
-    "bottleneck_order",
-    "cut_present_edges",
     "enumerate_partition_stride",
     "enumerate_system_partition_stride",
     "plan_ces_shards",
@@ -130,66 +128,6 @@ def enumerate_system_partition_stride(
     )
     parts = list(islice(generator, i, None, k))
     return parts, [i + j * k for j in range(len(parts))]
-
-
-def cut_present_edges(partition: Any, cm: Any, direction: Direction) -> int:
-    """Count the existing connections that a mechanism partition cuts.
-
-    Parameters
-    ----------
-    partition : JointPartition
-        The partition.
-    cm : numpy.ndarray
-        The connectivity matrix.
-    direction : Direction
-        ``EFFECT`` for connections from the mechanism to the purview, or
-        ``CAUSE`` for those from the purview to the mechanism.
-    """
-    parts = list(partition)
-    count = 0
-    for a, part_a in enumerate(parts):
-        for b, part_b in enumerate(parts):
-            if a == b:
-                continue
-            for m in part_a.mechanism:
-                for p in part_b.purview:
-                    src, dst = (m, p) if direction == Direction.EFFECT else (p, m)
-                    if cm[src, dst]:
-                        count += 1
-    return count
-
-
-def bottleneck_order(
-    partitions: list[Any], indices: list[int], cm: Any, direction: Direction
-) -> tuple[list[Any], list[int]]:
-    """Sort partitions so that those that cut the fewest connections come first.
-
-    These are the most likely to have φ = 0. Once one is found, the partitions
-    that come after it in the original order don't have to be evaluated. The
-    order of evaluation doesn't change the result, because the search is cut off
-    at the same partition as in the original order before ties are resolved.
-
-    Parameters
-    ----------
-    partitions : list
-        The partitions.
-    indices : list of int
-        Their positions in the original order.
-    cm : numpy.ndarray
-        The connectivity matrix.
-    direction : Direction
-        The direction of the connections.
-
-    Returns
-    -------
-    tuple of (list, list of int)
-        The partitions and their positions, in the new order.
-    """
-    keyed = sorted(
-        zip(partitions, indices, strict=True),
-        key=lambda pair: cut_present_edges(pair[0], cm, direction),
-    )
-    return [p for p, _ in keyed], [i for _, i in keyed]
 
 
 def _memory_class(cells: int, floor: int) -> int:

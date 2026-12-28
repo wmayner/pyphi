@@ -56,7 +56,6 @@ def run_prepare_ces_campaign(
     scope: dict[str, Any] | None = None,
     formalism: str | None = None,
     sia_ref: str | None = None,
-    ordering: str | None = None,
     limit: int | None = None,
 ) -> dict[str, Any]:
     """Implementation of the ``prepare_ces_campaign`` tool."""
@@ -77,7 +76,6 @@ def run_prepare_ces_campaign(
         units_per_job=units_per_job,
         formalisms=formalism,
         sia=None if sia_ref is None else get_result(sia_ref),
-        ordering=ordering,
         **kwargs,
     )
     st = camp.status()

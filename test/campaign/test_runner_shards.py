@@ -8,7 +8,6 @@ from pyphi import examples
 from pyphi.campaign import collect_one
 from pyphi.campaign import prepare_ces
 from pyphi.campaign import runner
-from pyphi.campaign import shards
 from pyphi.serialize import load
 from test.campaign.helpers import BASIC_STATE
 from test.campaign.helpers import SPLIT_BUDGET
@@ -106,40 +105,6 @@ def test_shard_results_are_unchanged_by_a_binding_cache_ceiling(tmp_path):
         assert [str(e.result) for e in got.entries] == [
             str(e.result) for e in expected.entries
         ]
-
-
-def test_bottleneck_ordering_gives_same_results(tmp_path, monkeypatch):
-    original = shards.bottleneck_order
-    changed = False
-
-    def track_order(parts, indices, cm, direction):
-        nonlocal changed
-        result = original(parts, indices, cm, direction)
-        changed |= result[1] != indices
-        return result
-
-    monkeypatch.setattr(shards, "bottleneck_order", track_order)
-    a = tmp_path / "plain"
-    b = tmp_path / "ordered"
-    for directory, ordering in ((a, None), (b, "bottleneck_first")):
-        prepare_ces(
-            examples.basic_substrate(),
-            states=BASIC_STATE,
-            formalisms="IIT_4_0_2026",
-            directory=directory,
-            units_per_job=SPLIT_BUDGET,
-            ordering=ordering,
-        )
-        _run_all(directory)
-        assert changed is (ordering is not None)
-    assert collect_one(a) == collect_one(b)
-    manifest = json.loads((a / "manifest.json").read_text())
-    for row in manifest["tasks"]:
-        oa = load_output(a, row["task_id"])
-        ob = load_output(b, row["task_id"])
-        for ea, eb in zip(oa.entries, ob.entries, strict=True):
-            assert ea.status == eb.status == "ok"
-            assert float(ea.result.phi) == float(eb.result.phi)
 
 
 def test_order_cap_agrees_between_planning_and_execution(tmp_path):

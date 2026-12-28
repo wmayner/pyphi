@@ -4,14 +4,11 @@ from pyphi import examples
 from pyphi.campaign.models import MechanismsShardSpec
 from pyphi.campaign.models import SIAShardSpec
 from pyphi.campaign.shards import _pack_mechanism_specs
-from pyphi.campaign.shards import bottleneck_order
-from pyphi.campaign.shards import cut_present_edges
 from pyphi.campaign.shards import enumerate_partition_stride
 from pyphi.campaign.shards import plan_ces_shards
 from pyphi.campaign.shards import plan_sia_shards
 from pyphi.conf import config
 from pyphi.conf import presets
-from pyphi.direction import Direction
 from pyphi.partition import mechanism_partitions
 from pyphi.scope import AxisScope
 from pyphi.scope import CESScope
@@ -75,21 +72,6 @@ def test_stride_enumeration_partitions_the_enumeration():
             seen_parts.extend(str(p) for p in parts)
     assert sorted(seen_indices) == list(range(len(full)))
     assert sorted(seen_parts) == sorted(str(p) for p in full)
-
-
-def test_bottleneck_order_finds_zero_cut_first():
-    # Sparse chain 0 -> 1 -> 2 -> 3 (with self-loops): far-apart mechanism
-    # and purview admit partitions that cut no present connection.
-    cm = np.array([[1, 1, 0, 0], [0, 1, 1, 0], [0, 0, 1, 1], [0, 0, 0, 1]])
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        parts = list(mechanism_partitions((0, 3), (1, 2)))
-        ordered, indices = bottleneck_order(
-            parts, list(range(len(parts))), cm, Direction.EFFECT
-        )
-    counts = [cut_present_edges(p, cm, Direction.EFFECT) for p in ordered]
-    assert counts == sorted(counts)
-    assert counts[0] == 0
-    assert len(indices) == len(parts)
 
 
 def test_sia_shards_solver_aware_dp_vs_enumerated():

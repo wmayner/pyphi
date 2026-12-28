@@ -332,7 +332,6 @@ def _register_campaign() -> None:
         config_overrides=_metadata(dict(t.config_overrides), "config_overrides"),
         formalism=t.formalism,
         spec=to_schema(t.spec),
-        ordering=t.ordering,
     )
 
     def _decode_ces_shard_task(s: schema.CESShardTaskSchema) -> Any:
@@ -347,7 +346,6 @@ def _register_campaign() -> None:
             config_overrides=dict(s.config_overrides),
             formalism=s.formalism,
             spec=from_schema(s.spec),
-            ordering=s.ordering,
         )
 
     _DECODERS[schema.CESShardTaskSchema] = _decode_ces_shard_task

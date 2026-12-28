@@ -1036,7 +1036,6 @@ class CESShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_ces_task"):
     config_overrides: dict[str, Any]
     formalism: str | None
     spec: CESShardSpecSchema
-    ordering: "str | None" = None
 
 
 class SIAShardTaskSchema(msgspec.Struct, frozen=True, tag="campaign_sia_task"):

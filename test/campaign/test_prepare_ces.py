@@ -603,20 +603,13 @@ def test_precomputed_sia_of_another_state_is_rejected_before_writing(tmp_path):
     assert not directory.exists()
 
 
-@pytest.mark.parametrize(
-    ("options", "match"),
-    [
-        ({"units_per_job": 0}, "units_per_job must be a positive number"),
-        ({"units_per_job": -5}, "units_per_job must be a positive number"),
-        ({"units_per_job": 100.0, "ordering": "nope"}, "unknown ordering"),
-    ],
-)
-def test_planning_options_are_checked(tmp_path, options, match):
-    with pytest.raises(ValueError, match=match):
+@pytest.mark.parametrize("units", [0, -5])
+def test_budget_must_be_positive(tmp_path, units):
+    with pytest.raises(ValueError, match="units_per_job must be a positive number"):
         prepare_ces(
             examples.basic_substrate(),
             states=(1, 0, 0),
             directory=tmp_path / "camp",
-            **options,
+            units_per_job=units,
         )
     assert not (tmp_path / "camp").exists()

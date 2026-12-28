@@ -237,7 +237,6 @@ class CESShardTask:
     config_overrides: dict[str, Any]
     formalism: str | None
     spec: CESShardSpec
-    ordering: str | None = None
     kind: Literal["ces_shard"] = "ces_shard"
 
 
@@ -410,7 +409,6 @@ class CampaignManifest(msgspec.Struct, frozen=True):
     # CES sharding metadata
     ces_compute: str = "ces"
     sia_mode: str | None = None
-    ordering: str | None = None
     groups: tuple[CESGroupRecord, ...] = ()
     # Map metadata
     fn_ref: str | None = None

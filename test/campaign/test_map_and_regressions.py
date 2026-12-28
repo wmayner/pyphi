@@ -17,7 +17,6 @@ from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.cost import mechanism_workloads
 from pyphi.direction import Direction
-from pyphi.formalism.queries import evaluate_mechanism_partition_stride
 from pyphi.formalism.queries import find_mip
 from pyphi.scope import CESScope
 from pyphi.substrate_generator import build_substrate
@@ -235,56 +234,6 @@ def test_large_sparse_ring_upper_bound_and_connected_workloads(tmp_path):
         )
         assert dp_plan._sia_mode == "whole"
         assert dp_plan.task_kinds().get("whole_sia") == 1
-
-
-# ---- bottleneck_first prunes evaluations & stays bit-identical ----
-
-
-def test_bottleneck_first_reduces_evaluations_and_matches_sequential():
-    from pyphi.campaign.shards import bottleneck_order
-    from pyphi.campaign.shards import enumerate_partition_stride
-    from pyphi.formalism.iit4 import mechanism_state_pins
-
-    # Sparse 4-unit chain: (0, 3) -> (1, 2) has zero-cut partitions far into
-    # canonical enumeration order, so bottleneck_first finds φ = 0 immediately.
-    cm = np.array([[1, 1, 0, 0], [0, 1, 1, 0], [0, 0, 1, 1], [0, 0, 0, 1]])
-    weights = cm.astype(float)
-    sub = build_substrate([ising.probability] * 4, weights, temperature=0.5)
-    state = (0, 0, 0, 0)
-
-    with config.override(
-        **presets.by_name["IIT_4_0_2026"],
-        parallel=False,
-        progress_bars=False,
-        shortcircuit_sia=True,
-    ):
-        system = System(sub, state)
-        mechanism, purview, direction = (0, 3), (1, 2), Direction.EFFECT
-        full = find_mip(system, direction, mechanism, purview)
-        parts, indices = enumerate_partition_stride(
-            mechanism, purview, system.unit_labels, 0, 1
-        )
-        ord_parts, ord_indices = bottleneck_order(parts, indices, system.cm, direction)
-        assert ord_indices != indices
-        pins = list(mechanism_state_pins(system, direction, mechanism, purview))
-
-        # Count evaluations for canonical vs bottleneck_first on the first pin.
-        pin = pins[0]
-        ria_plain, _eval_plain, cands_plain = evaluate_mechanism_partition_stride(
-            system, direction, mechanism, purview, parts, indices, state=pin
-        )
-        ria_bn, _eval_bn, cands_bn = evaluate_mechanism_partition_stride(
-            system, direction, mechanism, purview, ord_parts, ord_indices, state=pin
-        )
-
-        # Bottleneck-first prunes partitions with global index > stop_bound.
-        assert len(cands_bn) < len(parts)
-        assert len(cands_bn) <= len(cands_plain)
-        assert float(ria_bn.phi) == float(ria_plain.phi) == float(full.phi)
-        assert ria_bn.partition == ria_plain.partition
-        assert [t.partition for t in ria_bn.partition_ties] == [
-            t.partition for t in ria_plain.partition_ties
-        ]
 
 
 # ---- Errors before a task's computation starts ----

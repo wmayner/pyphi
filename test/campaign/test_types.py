@@ -165,7 +165,6 @@ def test_ces_shard_task_roundtrip(tmp_path):
             config_overrides={"precision": 13},
             formalism="IIT_4_0_2026",
             spec=spec,
-            ordering="bottleneck_first",
         )
         path = tmp_path / f"{spec.payload_kind}.json.gz"
         save(task, path)

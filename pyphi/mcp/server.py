@@ -957,7 +957,6 @@ def prepare_ces_campaign(
     scope: dict[str, Any] | None = None,
     formalism: str | None = None,
     sia_ref: str | None = None,
-    ordering: str | None = None,
     limit: int | None = None,
 ) -> dict[str, Any]:
     """Divide the analysis of one large system into tasks for an HTCondor cluster.
@@ -987,10 +986,6 @@ def prepare_ces_campaign(
     sia_ref : str, optional
         The handle of a result of ``analyze`` with ``compute="sia"`` for the same system.
         The campaign then leaves out the search for φₛ.
-    ordering : str, optional
-        ``"bottleneck_first"`` first tries the partitions that cut the fewest
-        connections. This can find a partition with φ = 0 sooner, but it can also
-        increase the work.
     limit : int, optional
         The most steps to spend on counting the work. Raise it if the call fails because
         the limit was exceeded. By default, 10⁸.
@@ -1009,7 +1004,6 @@ def prepare_ces_campaign(
         scope=scope,
         formalism=formalism,
         sia_ref=sia_ref,
-        ordering=ordering,
         limit=limit,
     )
 

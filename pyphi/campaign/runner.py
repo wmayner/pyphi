@@ -556,10 +556,6 @@ def _run_ces_shard(
         parts, indices = _shards.enumerate_partition_stride(
             spec.mechanism, spec.purview, system.unit_labels, i, k
         )
-        if task.ordering == "bottleneck_first":
-            parts, indices = _shards.bottleneck_order(
-                parts, indices, system.cm, direction
-            )
         return partition_stride_entries(
             system,
             direction,

@@ -327,7 +327,6 @@ def prepare_ces(
     workloads: dict[tuple[int, ...], Any] | None = None,
     sia: Any = None,
     resolution_state: Any = None,
-    ordering: str | None = None,
     infeasible_threshold: float = 1e9,
     strict: bool = False,
     request_memory: str = "4GB",
@@ -399,12 +398,6 @@ def prepare_ces(
         to specification, a mapping from ``(label, formalism, subset, state)`` to
         specification, or a callable that takes that tuple. Pass this or ``sia``,
         not both.
-    ordering : {"bottleneck_first"}, optional
-        The order in which partitions are tried when those of one purview are
-        divided among tasks. By default, their usual order.
-        ``"bottleneck_first"`` starts with the ones that cut the fewest existing
-        connections, which may reach a partition with φ = 0 sooner but can also
-        increase the work.
     infeasible_threshold : float, optional
         Warn about each task whose estimated cost is above this many work units.
         Default ``1e9``.
@@ -459,7 +452,6 @@ def prepare_ces(
         workloads=workloads,
         sia=sia,
         resolution_state=resolution_state,
-        ordering=ordering,
         infeasible_threshold=infeasible_threshold,
         strict=strict,
         request_memory=request_memory,

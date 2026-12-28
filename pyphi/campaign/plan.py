@@ -88,8 +88,6 @@ __all__ = [
     "plan_sweep",
 ]
 
-_ORDERINGS = (None, "bottleneck_first")
-
 _COUNT_LIMIT = 10_000_000
 """Steps to spend counting the work of one cell, which can take about a minute."""
 
@@ -345,7 +343,6 @@ class CampaignPlan(Displayable, ToPandasMixin):
     # CES fields
     _ces_compute: str = "ces"
     _sia_mode: str | None = None
-    _ordering: str | None = None
     _groups: tuple[CESGroupRecord, ...] = ()
     _sia: Any = None
     _resolution_states: dict[tuple[Any, ...], Any] | None = None
@@ -595,7 +592,6 @@ class CampaignPlan(Displayable, ToPandasMixin):
             capped=self._capped,
             ces_compute=self._ces_compute,
             sia_mode=self._sia_mode,
-            ordering=self._ordering,
             groups=self._groups,
             fn_ref=self._fn_ref,
             n_items=self._n_items,
@@ -838,7 +834,6 @@ def plan_ces(
     workloads: dict[tuple[int, ...], Any] | None = None,
     sia: Any = None,
     resolution_state: Any = None,
-    ordering: str | None = None,
     infeasible_threshold: float = 1e9,
     strict: bool = False,
     request_memory: str = "4GB",
@@ -863,10 +858,6 @@ def plan_ces(
         )
     check_packing(None, units_per_job)
     budget = math.inf if units_per_job is None else float(units_per_job)
-    if ordering not in _ORDERINGS:
-        raise ValueError(
-            f"unknown ordering {ordering!r}; expected 'bottleneck_first' or None"
-        )
 
     formalisms_ = _normalize_formalisms(formalisms)
     states_ = _axis_values(states, "states")
@@ -1006,7 +997,6 @@ def plan_ces(
                 config_overrides=overrides,
                 formalism=formalism_,
                 spec=spec,
-                ordering=ordering,
             )
             planned_tasks.append(
                 _PlannedTask(
@@ -1119,7 +1109,6 @@ def plan_ces(
         _skip_uncomputable=skip_uncomputable,
         _ces_compute=compute,
         _sia_mode=sia_mode,
-        _ordering=ordering,
         _groups=group_records,
         _sia=sia,
         _resolution_states=resolution_states,
