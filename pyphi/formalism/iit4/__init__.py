@@ -832,7 +832,8 @@ class SystemIrreducibilityAnalysis(
         return {**record, **system_quality(self)}
 
     def _describe(self, verbosity: int) -> Description:
-        cls = type(self).__name__
+        # An analysis without a partition has a subclass of its own.
+        cls = SystemIrreducibilityAnalysis.__name__
         top_rows = [
             Row("φ_s", phi_for_display(self.phi)),
             Row("Normalized φ_s", phi_for_display(self.normalized_phi)),

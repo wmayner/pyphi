@@ -77,6 +77,9 @@ even if the network doesn't have it.
   are equally good, and $\varphi_s$ is zero for each of them. Nothing decides between
   them then, and Φ belongs to the one that PyPhi uses ({ref}`what-to-report`).
   `explain()` shows this as **Diagnostic Φ**.
+- **Tied causes or effects**, such as "one of several different structures with the same
+  Φ": some mechanism has several equally good causes or effects, and PyPhi had to choose
+  among them ({ref}`what-to-report`).
 
 A table with more than 50 rows is shortened. To see more, set
 `pyphi.config.repr_max_table_rows` to a larger number, or use `to_pandas()`.

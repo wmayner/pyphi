@@ -299,12 +299,15 @@ class TestPresentation:
         assert bool(record["capped"]) is False
 
     def test_card_renders(self):
-        est = estimate_analysis(_dense3())
-        assert "AnalysisEstimate" in str(est)
+        card = str(estimate_analysis(_dense3()))
+        assert "AnalysisEstimate" in card
+        assert "System partitions             22 " in card
+        assert "Counting stopped early" not in card
 
     def test_capped_card_uses_lower_bound_qualifier(self):
-        est = estimate_analysis(examples.basic_substrate(), limit=5)
-        assert "≥" in str(est)
+        card = str(estimate_analysis(examples.basic_substrate(), limit=5))
+        assert "Purview evaluations           ≥ " in card
+        assert "Counting stopped early" in card
 
 
 class TestScopedEstimation:

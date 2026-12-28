@@ -91,6 +91,7 @@ def test_a_count_with_very_many_digits_is_written_quickly():
     [
         (0, "0 seconds"),
         (0.0042159, "0.0042 seconds"),
+        (1.04, "1 second"),
         (119, "120 seconds"),
         (300, "5 minutes"),
         (9_000, "2.5 hours"),
@@ -521,6 +522,31 @@ def test_a_card_says_why_nothing_was_compared():
         assert card["MIP"] == {"Partition": "none"}
 
 
+def test_the_title_of_an_analysis_without_a_partition_is_that_of_any_other():
+    sia = pyphi.System(_two_copies(), (1, 0)).sia()
+    assert isinstance(sia, NullSystemIrreducibilityAnalysis)
+    assert str(sia).startswith("╭─ SystemIrreducibilityAnalysis ─")
+    with pyphi.config.override(repr_verbosity=0):
+        assert str(sia) == "SystemIrreducibilityAnalysis(φ_s=0.0)"
+
+
+@pytest.mark.parametrize(
+    ("status", "text"),
+    [
+        ("unique", None),
+        (None, None),
+        ("tied", "one of several equivalent structures with the same Φ"),
+        ("indeterminate", "one of several different structures with the same Φ"),
+        ("unknown", "other structures may have the same Φ"),
+        ("uncertified", "another choice among ties may give a higher Φ"),
+    ],
+)
+def test_the_card_of_a_structure_says_if_ties_allow_others(monkeypatch, status, text):
+    ces = pyphi.examples.basic_system().ces()
+    monkeypatch.setattr(type(ces), "reading_status", status)
+    assert _card(ces)[None].get("Tied causes or effects") == text
+
+
 def test_a_card_says_why_phi_is_unknown():
     reason = NullResultReason.NOT_COMPUTED
     sia = NullSystemIrreducibilityAnalysis((0, 1), phi=float("nan"), reasons=[reason])
@@ -543,6 +569,10 @@ def test_cards_of_actual_causation_say_why_nothing_was_compared():
         "Partition": "none",
     }
     substrate = pyphi.examples.actual_causation_substrate()
+    transition = pyphi.Transition(substrate, (1, 0), (1, 0), (0, 1), (0, 1))
+    card = _card(pyphi.actual.sia(transition))[None]
+    assert card["Direction"] == "CAUSE and EFFECT"
+    assert card["Partition"] == "cut OR→AND | AND→OR (cause)"
     transition = pyphi.Transition(substrate, (1, 0), (1, 0), (1,), (0,))
     link = transition.find_actual_cause((0,))
     reason = "no candidate cause or effect has α > 0"

@@ -110,10 +110,10 @@ pd.DataFrame(
 
 Counting takes longest for large systems in which each unit is connected with only a few
 others. PyPhi stops after `limit` steps, one million by default, which takes about five
-seconds. The card then says `Capped: True`, and `estimate.walk_capped` is `True`. The counts
-and the time include only what PyPhi had counted until then. Raise `limit` to get the full
-count. Take a ring of ten units, each connected to its two neighbors and to itself, for which
-ten thousand steps are too few:
+seconds. The card then has the row *Counting stopped early*, and `estimate.walk_capped` is
+`True`. The counts and the time include only what PyPhi had counted until then. Raise `limit`
+to get the full count. Take a ring of ten units, each connected to its two neighbors and to
+itself, for which ten thousand steps are too few:
 
 ```{code-cell} python
 ring = np.eye(10) + np.roll(np.eye(10), 1, axis=1) + np.roll(np.eye(10), -1, axis=1)

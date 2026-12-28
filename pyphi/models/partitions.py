@@ -783,7 +783,7 @@ class DirectedJointPartition(Displayable, _PartitionBase):
         return hash((self.direction, self.partition))
 
     def _concise(self) -> str:
-        return f"DirectedJointPartition {self.direction} ({self._severed()})"
+        return f"cut {self._severed()} ({self.direction.name.lower()})"
 
     def _describe(self, verbosity: int) -> Description:  # noqa: ARG002
         return _partition_description(self, self._concise())

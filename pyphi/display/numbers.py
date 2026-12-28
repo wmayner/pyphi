@@ -45,7 +45,8 @@ def format_duration(seconds: float) -> str:
     -------
     str
         The duration in the largest unit of which there are at least two, such as
-        ``"0.35 seconds"``, ``"2.5 hours"`` or ``"12,000 years"``.
+        ``"0.35 seconds"``, ``"2.5 hours"`` or ``"12,000 years"``. One second is in
+        the singular.
     """
     unit, size = "seconds", 1
     for name, length in (
@@ -56,7 +57,8 @@ def format_duration(seconds: float) -> str:
     ):
         if seconds >= 2 * length:
             unit, size = name, length
-    return f"{float(f'{seconds / size:.1e}'):,g} {unit}"
+    number = f"{float(f'{seconds / size:.1e}'):,g}"
+    return "1 second" if number == "1" else f"{number} {unit}"
 
 
 def format_value(value: Any, sig_figs: int = SIG_FIGS) -> str:
