@@ -18,8 +18,9 @@ if TYPE_CHECKING:
 
 def is_dataframe(obj: object) -> TypeGuard[pd.DataFrame]:
     """Return whether an object is a ``pandas.DataFrame``, without importing pandas."""
-    pandas = sys.modules.get("pandas")
-    return pandas is not None and isinstance(obj, pandas.DataFrame)
+    # The class can be missing while another thread imports pandas.
+    table = getattr(sys.modules.get("pandas"), "DataFrame", None)
+    return table is not None and isinstance(obj, table)
 
 
 def in_standard_order(

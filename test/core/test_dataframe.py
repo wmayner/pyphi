@@ -1,6 +1,8 @@
 """A pandas table of probabilities is read by the names of its rows and columns."""
 
 import itertools
+import sys
+from types import ModuleType
 
 import numpy as np
 import pandas as pd
@@ -141,3 +143,9 @@ def test_a_next_state_without_a_column_is_an_error(substrate):
 def test_the_table_and_the_given_labels_must_agree(substrate):
     with pytest.raises(ValueError, match="but the units are 'X', 'Y', 'Z'"):
         Substrate(substrate.tpm.to_pandas(), unit_labels="XYZ")
+
+
+def test_arrays_can_be_used_while_another_thread_imports_pandas(monkeypatch):
+    # The module is there from the start of the import, and its classes come later.
+    monkeypatch.setitem(sys.modules, "pandas", ModuleType("pandas"))
+    assert Substrate(np.full((4, 2), 0.5)).size == 2
