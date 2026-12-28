@@ -19,17 +19,18 @@ from pyphi.display.numbers import format_count
 from pyphi.display.numbers import format_value
 from pyphi.display.render import label_width
 
-# Neutral palette as CSS variables so a single set of rules serves both themes.
-# The cause/effect tone colors are colorblind-safe on either background and are
-# NOT themed. Light is the default; dark is applied by the theme selectors below.
+# The colors are CSS variables, so that a single set of rules serves both themes.
+# Every color of text has a contrast of at least 4.5 with what is behind it. Orange
+# for causes and green for effects can be told apart by colorblind readers. Light is
+# the default; dark is applied by the theme selectors below.
 _LIGHT = (
-    "--pc-bg:#fff;--pc-fg:#1f2328;--pc-line:#d0d7de;--pc-soft:#eef0f2;"
-    "--pc-head:#f6f8fa;--pc-muted:#57606a;--pc-faint:#8b949e;"
+    "--pc-bg:#ffffff;--pc-fg:#1f2328;--pc-line:#d0d7de;--pc-soft:#eef0f2;"
+    "--pc-head:#f6f8fa;--pc-muted:#57606a;--pc-cause:#b04b00;--pc-effect:#007a59;"
     "--pc-badge-bg:#eef2ff;--pc-badge-fg:#3538cd;--pc-shadow:rgba(0,0,0,.07)"
 )
 _DARK = (
     "--pc-bg:#1c2128;--pc-fg:#e6edf3;--pc-line:#30363d;--pc-soft:#262b31;"
-    "--pc-head:#22272e;--pc-muted:#9da7b1;--pc-faint:#6e7681;"
+    "--pc-head:#22272e;--pc-muted:#9da7b1;--pc-cause:#f28a3c;--pc-effect:#22b88c;"
     "--pc-badge-bg:#1f2544;--pc-badge-fg:#b3bbff;--pc-shadow:rgba(0,0,0,.4)"
 )
 
@@ -73,7 +74,7 @@ _STYLE = f"""\
 table.pyphi-kv{{border-collapse:collapse;border-spacing:0;margin:0;width:auto}}
 table.pyphi-kv th,table.pyphi-kv td{{border:0;background:none;padding:1.5px 0;
  text-align:left;vertical-align:baseline;font-weight:400}}
-table.pyphi-kv th.pyphi-k{{color:var(--pc-faint);padding-right:14px;
+table.pyphi-kv th.pyphi-k{{color:var(--pc-muted);padding-right:14px;
  white-space:nowrap}}
 .pyphi-v{{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}}
 table.pyphi-table{{border-collapse:collapse;width:100%;font-size:12px}}
@@ -83,9 +84,9 @@ table.pyphi-table td{{text-align:left;padding:3px 12px 3px 0;
  border-bottom:1px solid var(--pc-soft);white-space:pre;
  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}}
 .pyphi-scroll{{max-height:26em;overflow:auto}}
-.pyphi-more{{color:var(--pc-faint);font-size:12px;padding:3px 0}}
-.pyphi-cause{{color:#D55C00}}
-.pyphi-effect{{color:#009E73}}
+.pyphi-more{{color:var(--pc-muted);font-size:12px;padding:3px 0}}
+.pyphi-cause{{color:var(--pc-cause)}}
+.pyphi-effect{{color:var(--pc-effect)}}
 table.pyphi-grid{{width:auto}}
 table.pyphi-grid th,table.pyphi-grid td{{text-align:center;padding:3px 9px}}
 table.pyphi-grid th:first-child,table.pyphi-grid td:first-child{{
@@ -96,12 +97,10 @@ table.pyphi-grid th:first-child,table.pyphi-grid td:first-child{{
 # Grids with more rows than this scroll instead of rendering full height.
 _GRID_SCROLL_ROWS = 16
 
-_TONE_COLOR = {"cause": "#D55C00", "effect": "#009E73"}
-
 
 def _tone_cls(tone: str | None) -> str:
     """Space-prefixed CSS class for a semantic tone, for appending to a class."""
-    return f" pyphi-{tone}" if tone in _TONE_COLOR else ""
+    return f" pyphi-{tone}" if tone else ""
 
 
 def _tone_style(tone: str | None) -> str:
@@ -111,8 +110,7 @@ def _tone_style(tone: str | None) -> str:
     specific ``table.pyphi-table th``/``td`` rules (and to some notebook
     front-ends' own table CSS); an inline color wins regardless.
     """
-    color = _TONE_COLOR.get(tone or "")
-    return f' style="color:{color}"' if color else ""
+    return f' style="color:var(--pc-{tone})"' if tone else ""
 
 
 # The symbols that cards write with an underscore subscript: ``φ`` or ``Φ``,

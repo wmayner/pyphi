@@ -1,6 +1,6 @@
 /* PyPhi docs: tokens and component rules. Every colour is a token with a
    light and a dark value; components never name a colour directly. The
-   cause and effect tones match the result cards' own (Okabe–Ito). */
+   cause and effect tones are those of the result cards. */
 
 html[data-theme="light"] {
   --pp-ground: #fbfaf7;
@@ -11,8 +11,8 @@ html[data-theme="light"] {
   --pp-primary: #007c85;
   --pp-link: #056b73;
   --pp-tint: #dff1f1;
-  --pp-cause: #d55c00;
-  --pp-effect: #009e73;
+  --pp-cause: #b04b00;
+  --pp-effect: #007a59;
 
   --pst-color-background: var(--pp-ground);
   --pst-color-on-background: var(--pp-raised);
@@ -45,8 +45,8 @@ html[data-theme="dark"] {
   --pp-primary: #48a0a4;
   --pp-link: #48a0a4;
   --pp-tint: #10302f;
-  --pp-cause: #d55c00;
-  --pp-effect: #009e73;
+  --pp-cause: #f28a3c;
+  --pp-effect: #22b88c;
 
   --pst-color-background: var(--pp-ground);
   --pst-color-on-background: var(--pp-raised);
@@ -169,7 +169,8 @@ html[data-theme] .bd-content .pyphi-card {
   --pc-soft: var(--pp-raised);
   --pc-head: var(--pp-raised);
   --pc-muted: var(--pp-muted);
-  --pc-faint: var(--pp-muted);
+  --pc-cause: var(--pp-cause);
+  --pc-effect: var(--pp-effect);
   --pc-badge-bg: var(--pp-tint);
   --pc-badge-fg: var(--pp-primary);
   --pc-shadow: rgba(0, 0, 0, 0.06);

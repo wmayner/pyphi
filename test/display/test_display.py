@@ -1,5 +1,7 @@
 """Tests for the unified object-display model (pyphi.display)."""
 
+import re
+
 import numpy as np
 import pytest
 
@@ -14,6 +16,8 @@ from pyphi.display.numbers import format_column
 from pyphi.display.numbers import format_count
 from pyphi.display.numbers import format_value
 from pyphi.display.render.ascii import render as render_text
+from pyphi.display.render.html import _DARK
+from pyphi.display.render.html import _LIGHT
 from pyphi.display.render.html import render as render_html
 from pyphi.formalism.iit4 import NullCauseEffectStructure
 from test.conftest import IIT_4_CONFIG
@@ -352,7 +356,7 @@ def test_sia_embeds_concise_partition_one_line():
 def test_sia_html_has_cause_effect_colors():
     pyphi.config.progress_bars = False
     h = pyphi.examples.basic_system().sia()._repr_html_()
-    assert "#D55C00" in h and "#009E73" in h
+    assert ">Cause<" in h and ">Effect<" in h
     assert "pyphi-label pyphi-cause" in h
     assert "pyphi-label pyphi-effect" in h
 
@@ -986,13 +990,33 @@ def test_a_card_has_no_table_without_distinctions():
         assert others == []
 
 
+@pytest.mark.parametrize("palette", [_LIGHT, _DARK], ids=["light", "dark"])
+def test_all_text_on_cards_stands_out_from_what_is_behind_it(palette):
+    """The contrast is at least 4.5, the minimum of the WCAG for small text."""
+    colors = dict(re.findall(r"--pc-([a-z-]+):(#[0-9a-f]{6})", palette))
+
+    def luminance(color):
+        channels = [int(colors[color][i : i + 2], 16) / 255 for i in (1, 3, 5)]
+        red, green, blue = (
+            c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4 for c in channels
+        )
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+    pairs = [("badge-fg", "badge-bg")]
+    for text in ("fg", "muted", "cause", "effect"):
+        pairs += [(text, "bg"), (text, "head")]
+    for text, background in pairs:
+        low, high = sorted((luminance(text), luminance(background)))
+        assert (high + 0.05) / (low + 0.05) >= 4.5, (text, background)
+
+
 def test_distinctions_table_colors_cause_effect_purview_headers():
     pyphi.config.progress_bars = False
     h = pyphi.examples.basic_system().ces()._repr_html_()
     # Inline color (not just a class) so the tone beats the more-specific
     # ``table.pyphi-table th`` rule and notebook front-ends' own table CSS.
-    assert 'style="color:#D55C00">Cause purview' in h
-    assert 'style="color:#009E73">Effect purview' in h
+    assert 'style="color:var(--pc-cause)">Cause purview' in h
+    assert 'style="color:var(--pc-effect)">Effect purview' in h
 
 
 def test_unresolved_distinctions_colors_purview_headers():
@@ -1002,8 +1026,8 @@ def test_unresolved_distinctions_colors_purview_headers():
     distinctions = pyphi.examples.basic_system().ces().distinctions
     unresolved = UnresolvedDistinctions(tuple(distinctions))
     h = unresolved._repr_html_()
-    assert 'style="color:#D55C00">Cause purview' in h
-    assert 'style="color:#009E73">Effect purview' in h
+    assert 'style="color:var(--pc-cause)">Cause purview' in h
+    assert 'style="color:var(--pc-effect)">Effect purview' in h
 
 
 def test_account_links_table_colors_direction_cells():
@@ -1013,8 +1037,8 @@ def test_account_links_table_colors_direction_cells():
     account = actual.account(pyphi.examples.prevention_transition())
     h = account._repr_html_()
     # Per-cell direction coloring: CAUSE cells orange, EFFECT cells green.
-    assert 'style="color:#D55C00">' in h  # a CAUSE link cell
-    assert 'style="color:#009E73">' in h  # an EFFECT link cell
+    assert 'style="color:var(--pc-cause)">' in h  # a CAUSE link cell
+    assert 'style="color:var(--pc-effect)">' in h  # an EFFECT link cell
 
 
 def test_cut_grid_html_uses_inline_alignment():
