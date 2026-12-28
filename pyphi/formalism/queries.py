@@ -656,16 +656,15 @@ def phi(
 # ---- MICE / MIE search ----
 
 
-def _eval_purview_mice(
+def _evaluate_purview(
     purview: tuple[int, ...],
     *,
     system: System,
     direction: Direction,
     mechanism: tuple[int, ...],
-    mice_class: type[Any],
 ) -> Any:
-    """Return the cause or effect of a mechanism over one purview."""
-    return mice_class(find_mip(system, direction, mechanism, purview))
+    """Return the analysis of a mechanism over one purview."""
+    return find_mip(system, direction, mechanism, purview)
 
 
 def _purview_cost(purview: tuple[int, ...]) -> int:
@@ -725,31 +724,28 @@ def find_mice(
         cs, direction, mechanism, purviews, kwargs
     )
 
-    if direction == Direction.CAUSE:
-        mice_class = MaximallyIrreducibleCause
-    elif direction == Direction.EFFECT:
-        mice_class = MaximallyIrreducibleEffect
-    else:
-        _validate.direction(direction)
-        mice_class = MaximallyIrreducibleCause  # unreachable
+    _validate.direction(direction)
+    mice_class = (
+        MaximallyIrreducibleCause
+        if direction == Direction.CAUSE
+        else MaximallyIrreducibleEffect
+    )
 
     if purviews_list:
         null_reason = NullResultReason.NO_PURVIEWS
     else:
         null_reason = _null_mice_reason(cs, mechanism, purviews, skipped_zeros)
-    no_purviews = mice_class(
-        _null_ria(
-            direction,
-            mechanism,
-            (),
-            reasons=(null_reason,),
-            unit_labels=cs.unit_labels,
-            mechanism_state=_utils.state_of(mechanism, cs.state),
-        )
+    no_purviews = _null_ria(
+        direction,
+        mechanism,
+        (),
+        reasons=(null_reason,),
+        unit_labels=cs.unit_labels,
+        mechanism_state=_utils.state_of(mechanism, cs.state),
     )
 
     if not purviews_list:
-        return no_purviews
+        return mice_class.from_analysis(no_purviews)
 
     parallel_kwargs = _conf.parallel_kwargs(
         dict(config.infrastructure.parallel_purview_evaluation),
@@ -766,7 +762,7 @@ def find_mice(
         and get_num_processes() > 1
     )
 
-    winner = None
+    found = None
     if not any(key in kwargs for key in _CUSTOM_MIP_OPTIONS) and (
         not will_parallelize
         or len(cs.substrate.factored_tpm.alphabet_sizes)
@@ -774,12 +770,11 @@ def find_mice(
     ):
         from pyphi.formalism.iit4 import _purview_search
 
-        winner = _purview_search.find_mice(
+        found = _purview_search.find_mice(
             cs,
             direction,
             mechanism,
             purviews_list,
-            mice_class=mice_class,
             no_purviews=no_purviews,
             show_progress=bool(
                 fallback(
@@ -790,11 +785,13 @@ def find_mice(
             skipped_zeros=skipped_zeros,
         )
 
-    if winner is None:
+    if found is not None:
+        ties, margin = found
+    else:
         strategy = config.formalism.iit.purview_tie_resolution
         assert strategy is not None, "purview_tie_resolution config must be set"
         selection = map_fold(
-            _eval_purview_mice,
+            _evaluate_purview,
             purviews_list,
             folder=purview_selection_fold(
                 strategy=strategy,
@@ -806,7 +803,6 @@ def find_mice(
                 "system": cs,
                 "direction": direction,
                 "mechanism": mechanism,
-                "mice_class": mice_class,
             },
             total=len(purviews_list),
             desc="Evaluating purviews",
@@ -816,13 +812,11 @@ def find_mice(
             **parallel_kwargs,
         )
         ties = selection.ties
-        winner = ties[0]
         margin = selection.margin
         if margin is None and skipped_zeros:
             # numerics: exact — the only rivals have φ = 0.
-            margin = max(0.0, float(winner.phi))
-        for tie in ties:
-            tie.set_purview_ties(ties, margin)
+            margin = max(0.0, float(ties[0].phi))
+    winner = mice_class.from_analysis(ties[0], ties, margin)
     _validate_mice_bounds(winner, cs, direction, mechanism)
     return winner
 
@@ -956,7 +950,7 @@ def distinction(
         effect = find_mice(
             cs, Direction.EFFECT, mechanism, purviews=effect_purviews, **kwargs
         )
-        cause = MaximallyIrreducibleCause(
+        cause = MaximallyIrreducibleCause.from_analysis(
             _null_ria(
                 Direction.CAUSE,
                 mechanism,
@@ -970,7 +964,7 @@ def distinction(
 
     cause = find_mice(cs, Direction.CAUSE, mechanism, purviews=cause_purviews, **kwargs)
     if shortcircuit and not cause:
-        effect = MaximallyIrreducibleEffect(
+        effect = MaximallyIrreducibleEffect.from_analysis(
             _null_ria(
                 Direction.EFFECT,
                 mechanism,
@@ -1031,22 +1025,20 @@ def finalize_mice(
     )
     order = {tuple(p): i for i, p in enumerate(canonical_purviews)}
     ordered_rias = sorted(rias, key=lambda ria: order[tuple(ria.purview)])
-    all_mice = [mice_cls(ria) for ria in ordered_rias]
     ties = (
-        tuple(resolve_ties.purviews(all_mice, default=default))
+        tuple(resolve_ties.purviews(ordered_rias, default=default))
         if default is not None
-        else tuple(resolve_ties.purviews(all_mice))
+        else tuple(resolve_ties.purviews(ordered_rias))
     )
     winner = ties[0]
     margin = None
-    others = [m for m in all_mice if m is not winner]
+    others = [ria for ria in ordered_rias if ria is not winner]
     if others:
         # numerics: exact — reported margin, not a selection.
         best_rival = max(float(m.phi) for m in others)
         # numerics: exact — reported margin, not a selection.
         margin = max(0.0, float(winner.phi) - best_rival)
-    for tie in ties:
-        tie.set_purview_ties(ties, margin)
+    winner = mice_cls.from_analysis(winner, ties, margin)
     if system is not None:
         _validate_mice_bounds(winner, system, direction, mechanism)
     return winner

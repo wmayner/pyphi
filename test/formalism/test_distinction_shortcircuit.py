@@ -96,7 +96,7 @@ def test_effect_search_skipped_when_cause_phi_zero(monkeypatch):
     def zero_cause(cs, direction, mechanism, **kwargs):
         calls.append(direction)
         if direction == Direction.CAUSE:
-            return MaximallyIrreducibleCause(
+            return MaximallyIrreducibleCause.from_analysis(
                 _null_ria(
                     Direction.CAUSE,
                     mechanism,

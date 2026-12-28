@@ -37,8 +37,10 @@ def make_ria(direction, node):
 def make_distinction(node=0):
     return Distinction(
         mechanism=(node,),
-        cause=MaximallyIrreducibleCause(make_ria(Direction.CAUSE, node)),
-        effect=MaximallyIrreducibleEffect(make_ria(Direction.EFFECT, node)),
+        cause=MaximallyIrreducibleCause.from_analysis(make_ria(Direction.CAUSE, node)),
+        effect=MaximallyIrreducibleEffect.from_analysis(
+            make_ria(Direction.EFFECT, node)
+        ),
     )
 
 

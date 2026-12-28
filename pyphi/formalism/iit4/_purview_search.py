@@ -462,13 +462,11 @@ class _Search:
         direction: Direction,
         mechanism: tuple[int, ...],
         mechanism_measure: Any,
-        mice_class: Any,
     ) -> None:
         self.system = system
         self.direction = direction
         self.mechanism = mechanism
         self.mechanism_measure = mechanism_measure
-        self.mice_class = mice_class
         self.state_rules = rules(config.formalism.iit.state_tie_resolution)
         # For purviews whose units are all linked with the mechanism: at most how large φ
         # is for each specified state, divided by the selectivity.
@@ -478,24 +476,20 @@ class _Search:
         """Evaluate a purview with the general search."""
         from pyphi.formalism.queries import find_mip
 
-        return self.mice_class(
-            find_mip(self.system, self.direction, self.mechanism, purview)
-        )
+        return find_mip(self.system, self.direction, self.mechanism, purview)
 
     def _unreachable(self, purview: tuple[int, ...]) -> Any:
         """Return the result for a purview that can't lead to the mechanism's state."""
         from pyphi.models import NullResultReason
         from pyphi.models import _null_ria
 
-        return self.mice_class(
-            _null_ria(
-                self.direction,
-                self.mechanism,
-                purview,
-                reasons=(NullResultReason.UNREACHABLE_STATE,),
-                unit_labels=self.system.unit_labels,
-                mechanism_state=utils.state_of(self.mechanism, self.system.state),
-            )
+        return _null_ria(
+            self.direction,
+            self.mechanism,
+            purview,
+            reasons=(NullResultReason.UNREACHABLE_STATE,),
+            unit_labels=self.system.unit_labels,
+            mechanism_state=utils.state_of(self.mechanism, self.system.state),
         )
 
     def bound_from_linked_units(self, candidate: _Candidate) -> float:
@@ -609,7 +603,7 @@ class _Search:
         ties = tuple(resolve_ties.states(analyses))
         for tie in ties:
             tie.set_state_ties(ties)
-        return self.mice_class(ties[0])
+        return ties[0]
 
 
 def _contenders(
@@ -640,12 +634,11 @@ def find_mice(
     mechanism: tuple[int, ...],
     purviews: Sequence[tuple[int, ...]],
     *,
-    mice_class: Any,
     no_purviews: Any,
     show_progress: bool = False,
     skipped_zeros: bool = False,
-) -> Any | None:
-    """Find the candidate purview with the largest φ.
+) -> tuple[tuple[Any, ...], float | None] | None:
+    """Find the candidate purviews with the largest φ.
 
     Parameters
     ----------
@@ -657,8 +650,6 @@ def find_mice(
         The mechanism.
     purviews : Sequence[tuple[int, ...]]
         The candidate purviews, in the order of the general search.
-    mice_class : type
-        The class of the result, a maximally irreducible cause or effect.
     no_purviews : object
         The result if no purview is selected.
     show_progress : bool, optional
@@ -669,8 +660,9 @@ def find_mice(
 
     Returns
     -------
-    MaximallyIrreducibleCauseOrEffect or None
-        The result, or ``None`` if the configuration or the system is not one that the
+    tuple or None
+        The analyses of the purviews that tie, beginning with the one to use, and the
+        purview margin. ``None`` if the configuration or the system is not one that the
         tables support. The caller then runs the general search.
     """
     iit = config.formalism.iit
@@ -682,7 +674,7 @@ def find_mice(
     if not set(rules(iit.state_tie_resolution)) <= _RULES:
         return None
 
-    search = _Search(system, direction, mechanism, measure, mice_class)
+    search = _Search(system, direction, mechanism, measure)
     candidates = _candidates(
         system,
         direction,
@@ -730,6 +722,4 @@ def find_mice(
         )
         # numerics: exact — a distance is not negative.
         margin = max(0.0, float(winner.phi) - rival)
-    for tie in ties:
-        tie.set_purview_ties(ties, margin)
-    return winner
+    return ties, margin

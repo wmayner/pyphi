@@ -1,5 +1,6 @@
 import copy
 import pickle
+import random
 
 import pytest
 
@@ -9,6 +10,7 @@ from pyphi import examples
 from pyphi import relations
 from pyphi import serialize
 from pyphi.formalism import iit3
+from pyphi.models.distinction import Distinction
 from test.conftest import IIT_3_CONFIG
 from test.conftest import IIT_4_CONFIG
 
@@ -258,3 +260,42 @@ def test_empty_relation_and_face_and_null_share_totals():
     nr = relations.NullRelations()
     assert nr._share_totals([(0,), (1,)]) == ({(0,): 0, (1,): 0}, 1)
     assert nr._sum_shares([(0,), (1,)]) == 0.0
+
+
+def test_comparing_relations_compares_each_distinction_once(monkeypatch):
+    """Comparing two distinctions compares their repertoires, which takes long
+    if it is repeated for each relation that they are part of."""
+    first, second = (examples.grid3_system().ces() for _ in range(2))
+    compared = []
+    distinctions_equal = Distinction.__eq__
+
+    def count(a, b):
+        compared.append((a, b))
+        return distinctions_equal(a, b)
+
+    monkeypatch.setattr(Distinction, "__eq__", count)
+    assert first.relations == second.relations
+    assert len(compared) <= len(first.distinctions) < len(first.relations)
+
+
+def test_relations_are_equal_as_sets():
+    first, second = (
+        sorted(
+            examples.grid3_system().ces().relations, key=lambda r: sorted(r.mechanisms)
+        )
+        for _ in range(2)
+    )
+    rng = random.Random(0)
+    answers = set()
+    for size in range(1, 8):
+        positions = rng.sample(range(len(first)), size)
+        others = [positions[::-1], positions[1:], [*positions[1:], 0]]
+        for chosen in others:
+            a = relations.ConcreteRelations(first[i] for i in positions)
+            b = relations.ConcreteRelations(second[i] for i in chosen)
+            equal = set(positions) == set(chosen)
+            assert (a == b) is equal
+            assert (a != b) is not equal
+            assert not equal or hash(a) == hash(b)
+            answers.add(equal)
+    assert answers == {True, False}

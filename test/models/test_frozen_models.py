@@ -256,7 +256,7 @@ def test_distinction_derived_values_still_compute(analysis):
 
 
 def test_analysis_of_a_mechanism_is_frozen(analysis):
-    ria = analysis.ces.distinctions[0].cause.ria
+    ria = analysis.ces.distinctions[0].cause
     before = hash(ria)
     for field in dataclasses.fields(ria):
         with pytest.raises(dataclasses.FrozenInstanceError):
@@ -274,13 +274,13 @@ def test_analysis_of_a_mechanism_is_frozen(analysis):
 
 def test_analysis_of_a_mechanism_does_not_share_the_array_it_is_given(analysis):
     given = np.array([0.4, 0.6])
-    ria = dataclasses.replace(analysis.ces.distinctions[0].cause.ria, repertoire=given)
+    ria = dataclasses.replace(analysis.ces.distinctions[0].cause, repertoire=given)
     given[0] = 1.0
     assert ria.repertoire.tolist() == [0.4, 0.6]
 
 
 def test_dictionary_of_an_analysis_has_its_fields_and_labels(analysis):
-    ria = analysis.ces.distinctions[0].cause.ria
+    ria = analysis.ces.distinctions[0].cause
     names = {f.name for f in dataclasses.fields(ria) if not f.name.startswith("_")}
     dictionary = ria.to_dict()
     assert set(dictionary) == names | {"mechanism_label", "purview_label"}

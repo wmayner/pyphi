@@ -831,74 +831,31 @@ def _register_mice() -> None:
     }
     classes = {struct: cls for cls, struct in structs.items()}
 
-    # A unique optimum has three materialized groups of one. Reuse the
-    # exact table the general traversal would build for every such MICE.
-    singletons = schema.TieTableSchema(
-        peers=(), groups=((0,), (0,), (0,)), links=((0, 1, 2),)
-    )
-
     def encode(mice: Any) -> Any:
-        kind = structs[type(mice)]
         margin = _enc_optional(mice.purview_margin)
-        if (
-            _singleton(mice._state_ties, mice)
-            and _singleton(mice._partition_ties, mice)
-            and _singleton(mice._purview_ties, mice)
-        ):
-            return kind(ria=to_schema(mice.ria), purview_margin=margin, ties=singletons)
-        if (
-            mice._state_ties is None
-            and mice._partition_ties is None
-            and (mice._purview_ties is None or _singleton(mice._purview_ties, mice))
-        ):
-            return kind(
-                ria=to_schema(mice.ria),
-                purview_margin=margin,
-                purview_tie_peers=None if mice._purview_ties is None else (),
-            )
-
-        # Different wrappers can share the same RIA and still have different
-        # annotations or purview groups. Keep the two tables independent.
+        if mice._state_ties is mice._partition_ties is mice._purview_ties is None:
+            return structs[type(mice)](ria=_encode_ria_row(mice), purview_margin=margin)
         table = _references.TieTable([mice])
         links = table.links(_references.MICE_FIELDS)
-        ria, indices = _encode_rias([m.ria for m in table.nodes])
+        ria, indices = _encode_rias(table.nodes)
         peers = tuple(
-            structs[type(m)](
-                ria=indices[id(m.ria)], purview_margin=_enc_optional(m.purview_margin)
-            )
+            structs[type(m)](ria=indices[id(m)], purview_margin=margin)
             for m in table.nodes[1:]
         )
-        ties = table.pack(peers, links)
-        return kind(ria=ria, purview_margin=margin, ties=ties)
+        return structs[type(mice)](
+            ria=ria, purview_margin=margin, ties=table.pack(peers, links)
+        )
 
-    def wrap(row: Any, ria: Any) -> Any:
-        obj = classes[type(row)](ria)
-        obj.purview_margin = _dec_optional(row.purview_margin)
-        return obj
-
-    def decode(struct: Any) -> Any:
-        if not isinstance(struct.ria, schema.RIASchema):
-            raise ValueError("a standalone MICE needs a full RIA")
-        rias = _decode_rias(struct.ria)
-        instance = wrap(struct, rias[0])
+    def purview_ties(struct: Any, rias: list[Any]) -> list[Any]:
+        """Return the analyses of the tied purviews, from any version of the format."""
         if struct.ties is None:
-            if struct.purview_tie_peers is not None:
-                _wire_tie_peers(
-                    instance,
-                    struct.purview_tie_peers,
-                    from_schema,
-                    "_purview_ties",
-                    include_owner=struct.purview_tie_member,
-                )
-            return instance
-
+            peers = [
+                _decode_rias(peer.ria)[0] for peer in struct.purview_tie_peers or ()
+            ]
+            return [rias[0], *peers] if struct.purview_tie_member else peers
         if struct.purview_tie_peers is not None or not struct.purview_tie_member:
             raise ValueError("conflicting MICE tie fields")
-        if struct.ties == singletons:
-            for field in _references.MICE_FIELDS:
-                setattr(instance, field, (instance,))
-            return instance
-        nodes = [instance]
+        rows = [rias[0]]
         for peer in struct.ties.peers:
             if (
                 peer.ties is not None
@@ -906,10 +863,24 @@ def _register_mice() -> None:
                 or not peer.purview_tie_member
             ):
                 raise ValueError("nested MICE tie fields")
-            ria = _references.at(rias, peer.ria, "ties.peers.ria")
-            nodes.append(wrap(peer, ria))
-        _references.attach_ties(nodes, struct.ties, _references.MICE_FIELDS)
-        return instance
+            rows.append(_references.at(rias, peer.ria, "ties.peers.ria"))
+        if len(struct.ties.links) != len(rows):
+            raise ValueError("the number of tie links must match the number of objects")
+        *_, group = struct.ties.links[0]
+        if group is None:
+            return []
+        members = _references.at(struct.ties.groups, group, "ties.links[0]")
+        return [
+            rows[i] for i in _references.positions(members, len(rows), "ties.groups")
+        ]
+
+    def decode(struct: Any) -> Any:
+        if not isinstance(struct.ria, schema.RIASchema):
+            raise ValueError("a standalone MICE needs a full RIA")
+        rias = _decode_rias(struct.ria)
+        return classes[type(struct)].from_analysis(
+            rias[0], purview_ties(struct, rias), _dec_optional(struct.purview_margin)
+        )
 
     for cls, struct in structs.items():
         _ENCODERS[cls] = encode

@@ -95,7 +95,7 @@ def test_opposite_specified_states_are_changes(preset):
             kind, states = "specified_state_changed", ((0,), (1,))
             system = {(kind, side, (0, 0), (1, 1)) for side in ("CAUSE", "EFFECT")}
 
-        assert _changes(one.cause.ria, other.cause.ria) == {(kind, "CAUSE", *states)}
+        assert _changes(one.cause, other.cause) == {(kind, "CAUSE", *states)}
         assert _changes(one.effect, other.effect) == {(kind, "EFFECT", *states)}
         assert _changes(one, other) == {
             (kind, "CAUSE", *states),
@@ -104,7 +104,7 @@ def test_opposite_specified_states_are_changes(preset):
         assert _changes(a.sia, b.sia) == (changed if preset == "iit3" else system)
         assert _changes(a, b) == changed | system
 
-        for result in (one.cause.ria, one.effect, one, a.sia, a):
+        for result in (one.cause, one.effect, one, a.sia, a):
             assert result.diff(result).changes == ()
 
 
@@ -226,9 +226,10 @@ def test_diff_is_total(s):
         pairs.append((iit3.sia(s), iit3.sia(s)))
         pairs.append((iit3.ces(s), iit3.ces(s)))
         da, db = iit3.concept(s, (1,)), iit3.concept(s, (1,))
+        ria = s.find_mip(Direction.CAUSE, (1,), (0,))
     pairs.append((da, db))  # Distinction
     pairs.append((da.cause, db.cause))  # MICE
-    pairs.append((da.cause.ria, db.cause.ria))  # RIA
+    pairs.append((ria, ria))  # RIA
     t = examples.prevention_transition()
     pairs.append(
         (

@@ -2319,7 +2319,7 @@ PAPERS: list[dict[str, Any]] = [
             (
                 "Mechanism integrated information φ of a mechanism over a purview",
                 "",
-                "pyphi.models.ria.RepertoireIrreducibilityAnalysis.phi",
+                "pyphi.models.ria.RepertoireIrreducibilityAnalysis",
             ),
             (
                 "Maximally irreducible cause or effect of a mechanism",

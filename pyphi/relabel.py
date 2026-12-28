@@ -29,7 +29,6 @@ from pyphi.models.distinction import Distinction
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.models.partitions import NullCut
 from pyphi.models.partitions import Part
-from pyphi.models.ria import RepertoireIrreducibilityAnalysis
 from pyphi.models.state_specification import StateSpecification
 from pyphi.relations import AnalyticalRelations
 from pyphi.relations import ConcreteRelations
@@ -204,7 +203,7 @@ def relabel_ria(ria, mapping, unit_labels=None):
     Parameters
     ----------
     ria : RepertoireIrreducibilityAnalysis
-        The analysis.
+        The analysis, which can also be a maximally irreducible cause or effect.
     mapping : Mapping[int, int]
         The new index of each unit of the system, keyed by its current index.
     unit_labels : UnitLabels, optional
@@ -214,15 +213,15 @@ def relabel_ria(ria, mapping, unit_labels=None):
     Returns
     -------
     RepertoireIrreducibilityAnalysis
-        The renumbered analysis, with the same φ.
+        The renumbered analysis, of the same type and with the same φ.
     """
     mechanism, mechanism_order = _argsorted_map(ria.mechanism, mapping)
     purview, purview_order = _argsorted_map(ria.purview, mapping)
-    return RepertoireIrreducibilityAnalysis(
-        direction=ria.direction,
+    return dataclasses.replace(
+        ria,
         mechanism=mechanism,
         purview=purview,
-        partition=_relabel_partition(ria.partition, mapping, unit_labels),  # pyright: ignore[reportArgumentType]  # preserves the input partition's kind
+        partition=_relabel_partition(ria.partition, mapping, unit_labels),
         repertoire=_transpose(ria.repertoire, purview_order, mapping),
         partitioned_repertoire=_transpose(
             ria.partitioned_repertoire, purview_order, mapping
@@ -233,36 +232,7 @@ def relabel_ria(ria, mapping, unit_labels=None):
         mechanism_state=_reorder(ria.mechanism_state, mechanism_order),
         current_state=_reorder(ria.current_state, purview_order),
         unit_labels=unit_labels,
-        selectivity=ria.selectivity,
-        reasons=ria.reasons,
-        signed_phi=ria.signed_phi,
-        partition_margin=ria.partition_margin,
-        signed_normalized_phi=ria.signed_normalized_phi,
-        precision=ria.precision,
     )
-
-
-def relabel_mice(mice, mapping, unit_labels=None):
-    """Return a maximally irreducible cause or effect with its units renumbered.
-
-    Parameters
-    ----------
-    mice : MaximallyIrreducibleCause or MaximallyIrreducibleEffect
-        The cause or effect.
-    mapping : Mapping[int, int]
-        The new index of each unit of the system, keyed by its current index.
-    unit_labels : UnitLabels, optional
-        The labels to use with the new indices. By default the result has no
-        labels.
-
-    Returns
-    -------
-    MaximallyIrreducibleCause or MaximallyIrreducibleEffect
-        The renumbered cause or effect, with the same φ.
-    """
-    relabeled = type(mice)(relabel_ria(mice._ria, mapping, unit_labels))
-    relabeled.purview_margin = mice.purview_margin
-    return relabeled
 
 
 def relabel_distinction(distinction, mapping, unit_labels=None):
@@ -285,8 +255,8 @@ def relabel_distinction(distinction, mapping, unit_labels=None):
     """
     return Distinction(
         mechanism=tuple(sorted(mapping[i] for i in distinction.mechanism)),
-        cause=relabel_mice(distinction.cause, mapping, unit_labels),
-        effect=relabel_mice(distinction.effect, mapping, unit_labels),
+        cause=relabel_ria(distinction.cause, mapping, unit_labels),
+        effect=relabel_ria(distinction.effect, mapping, unit_labels),
     )
 
 

@@ -4,6 +4,7 @@ import itertools
 
 import pytest
 
+from pyphi import Substrate
 from pyphi import System
 from pyphi import config
 from pyphi.conf import presets
@@ -14,6 +15,8 @@ from pyphi.models.distinction import Distinction
 from pyphi.models.distinctions import ResolvedDistinctions
 from pyphi.models.distinctions import UnresolvedDistinctions
 from pyphi.models.distinctions import _congruent_pairs
+from pyphi.models.mice import MaximallyIrreducibleCause
+from pyphi.models.mice import MaximallyIrreducibleEffect
 from pyphi.models.state_specification import StateSpecification
 from pyphi.models.state_specification import SystemStateSpecification
 from pyphi.relations import AnalyticalRelations
@@ -52,10 +55,9 @@ def _distinction(mechanism, cause, effects):
         for effect, phi in effects.items()
     ]
     ties = [reading.effect for reading in readings]
-    for tie in ties:
-        tie.set_purview_ties(ties)
+    effect = MaximallyIrreducibleEffect.from_analysis(ties[0], ties)
     strongest = max(readings, key=lambda reading: reading.phi)
-    return Distinction(mechanism, strongest.cause, ties[0])
+    return Distinction(mechanism, strongest.cause, effect)
 
 
 def _resolve(*distinctions):
@@ -64,6 +66,37 @@ def _resolve(*distinctions):
 
 def _effects(distinctions):
     return [d.effect.purview for d in distinctions]
+
+
+def test_every_congruent_state_of_every_tied_purview_can_be_chosen():
+    """Whichever of the tied causes the distinction has at first."""
+    causes = [
+        make_distinction((0,), 1.0, states, {3: 0}).cause
+        for states in ({0: 1, 1: 1}, {0: 0, 1: 0}, {2: 1}, {2: 0})
+    ]
+    for states in (causes[:2], causes[2:]):
+        states[0].set_state_ties(states)
+    cause = MaximallyIrreducibleCause.from_analysis(causes[0], causes[::2])
+    ties = [state for purview in cause.purview_ties for state in purview.state_ties]
+    assert len(ties) == 4
+    effect = make_distinction((0,), 1.0, {0: 0}, {3: 0}).effect
+    for tie in ties:
+        pairs = _congruent_pairs(Distinction((0,), tie, effect), ALL_OFF)
+        assert [(c.purview, c.specified_state.state) for c, _ in pairs] == [
+            ((0, 1), (0, 0)),
+            ((2,), (0,)),
+        ]
+
+
+def test_tied_states_that_disagree_with_the_system_leave_no_choice():
+    """The two-unit parity system has one congruent reading of its whole."""
+    with IIT_4_CONFIG:
+        ces = System(Substrate([[0, 0], [1, 1], [1, 1], [0, 0]]), (0, 0)).ces()
+    (distinction,) = ces.distinctions
+    assert distinction.mechanism == (0, 1)
+    assert len(distinction.cause.state_ties) > 1
+    assert ces.distinctions.resolution_method == "unique"
+    assert ces.big_phi == 2.0
 
 
 @pytest.mark.parametrize(

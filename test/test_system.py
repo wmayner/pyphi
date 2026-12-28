@@ -192,7 +192,7 @@ def test_specify_elements_with_labels(standard):
 
 
 def test_null_concept(s):
-    cause = MaximallyIrreducibleCause(
+    cause = MaximallyIrreducibleCause.from_analysis(
         RepertoireIrreducibilityAnalysis(
             repertoire=s.unconstrained_repertoire(Direction.CAUSE, ()),
             signed_phi=0,
@@ -203,7 +203,7 @@ def test_null_concept(s):
             partitioned_repertoire=None,
         )
     )
-    effect = MaximallyIrreducibleEffect(
+    effect = MaximallyIrreducibleEffect.from_analysis(
         RepertoireIrreducibilityAnalysis(
             repertoire=s.unconstrained_repertoire(Direction.EFFECT, ()),
             signed_phi=0,

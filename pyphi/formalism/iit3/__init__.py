@@ -293,14 +293,10 @@ def _compute_partitioned_distinctions(
     for m in mechanisms:
         d = uncut_by_mech.get(m)
         reused_cause: Any = (
-            d.cause
-            if d is not None and d.cause is not None and not cut_matrix[:, m].any()
-            else None
+            d.cause if d is not None and not cut_matrix[:, m].any() else None
         )
         reused_effect: Any = (
-            d.effect
-            if d is not None and d.effect is not None and not cut_matrix[m, :].any()
-            else None
+            d.effect if d is not None and not cut_matrix[m, :].any() else None
         )
         items.append((m, reused_cause, reused_effect))
     parallel_kwargs: dict[str, Any] = conf.parallel_kwargs(

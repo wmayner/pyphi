@@ -358,13 +358,9 @@ class Relation(Displayable, ToPandasMixin, cmp.OrderableByPhi, Serializable, fro
         if len(self) == 0:
             return frozenset()
         if self.is_self_relation:
-            distinction = next(iter(self))
-            return frozenset(
-                distinction.cause.purview_units & distinction.effect.purview_units
-            )
-        return frozenset.intersection(
-            *(frozenset(distinction.purview_union) for distinction in self)
-        )
+            (distinction,) = self
+            return distinction.purview_intersection
+        return frozenset.intersection(*(d.purview_union for d in self))
 
     @cached_property
     def phi(self) -> float:  # pyright: ignore[reportIncompatibleVariableOverride]  # Overrides OrderableByPhi.phi with cached_property
@@ -435,8 +431,8 @@ def _relation_size_func(purview_unions):
     """
 
     def cost(combination):
-        overlap = set.intersection(*(purview_unions[i] for i in combination))
-        return len(overlap) * len(combination)
+        first, *others = (purview_unions[i] for i in combination)
+        return len(first.intersection(*others)) * len(combination)
 
     return cost
 
@@ -542,9 +538,10 @@ def _combinations_with_nonempty_congruent_overlap(
     components : Distinctions
         The distinctions to find overlaps among.
     """
-    purview_unions = [frozenset(component.purview_union) for component in components]
     return combinatorics.combinations_with_nonempty_intersection(
-        purview_unions, min_size=min_degree, max_size=max_degree
+        [component.purview_union for component in components],
+        min_size=min_degree,
+        max_size=max_degree,
     )
 
 
@@ -1361,6 +1358,28 @@ class ConcreteRelations(frozenset, Relations):
             A function of one relation, such as ``lambda relation: len(relation) == 2``.
         """
         return self.__class__(relation for relation in self if predicate(relation))
+
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, ConcreteRelations):
+            return frozenset.__eq__(self, other)
+        if len(self) != len(other):
+            return False
+        # Many relations share a few distinctions, and it takes long to compare the
+        # repertoires of two distinctions. So look for equal distinctions first, and
+        # then compare the relations by the identity of their distinctions.
+        distinctions = {
+            id(d): d for relation in itertools.chain(self, other) for d in relation
+        }
+        first: dict[Distinction, int] = {}
+        equal_to = {key: first.setdefault(d, key) for key, d in distinctions.items()}
+
+        def identities(relations):
+            return {frozenset(equal_to[id(d)] for d in r) for r in relations}
+
+        return identities(self) == identities(other)
+
+    __ne__ = object.__ne__
+    __hash__ = frozenset.__hash__
 
     # frozenset.__repr__ and __str__ take priority over Displayable in the MRO;
     # delegate explicitly so the unified display card is used instead.

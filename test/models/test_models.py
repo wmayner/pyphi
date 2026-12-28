@@ -18,16 +18,7 @@ EPSILON = 10 ** (-config.numerics.precision)
 # Helper functions for constructing PyPhi objects
 
 
-def ria(
-    phi=1.0,
-    direction=None,
-    mechanism=(),
-    purview=(),
-    partition=None,
-    repertoire=None,
-    partitioned_repertoire=None,
-    unit_labels=None,
-):
+def ria(phi=1.0, direction=None, mechanism=(), purview=(), partition=None, **kwargs):
     """Build a ``RepertoireIrreducibilityAnalysis``."""
     return models.RepertoireIrreducibilityAnalysis(
         signed_phi=phi,
@@ -35,25 +26,23 @@ def ria(
         mechanism=mechanism,
         purview=purview,
         partition=partition,
-        repertoire=repertoire,
-        partitioned_repertoire=partitioned_repertoire,
-        unit_labels=unit_labels,
+        **kwargs,
     )
 
 
 def mice(**kwargs):
     """Build a ``MaximallyIrreducibleCauseOrEffect``."""
-    return models.MaximallyIrreducibleCauseOrEffect(ria(**kwargs))
+    return models.MaximallyIrreducibleCauseOrEffect.from_analysis(ria(**kwargs))
 
 
 def mic(**kwargs):
     """Build a ``MIC``."""
-    return models.MaximallyIrreducibleCause(ria(**kwargs))
+    return models.MaximallyIrreducibleCause.from_analysis(ria(**kwargs))
 
 
 def mie(**kwargs):
     """Build a ``MIE``."""
-    return models.MaximallyIrreducibleEffect(ria(**kwargs))
+    return models.MaximallyIrreducibleEffect.from_analysis(ria(**kwargs))
 
 
 def concept(
@@ -1125,7 +1114,11 @@ def test_state_specification_eq_outside_tolerance():
     assert a != b
 
 
-def _make_distinction(phi_val: float = 1.0, repertoire_offset: float = 0.0):
+def _make_distinction(
+    phi_val: float = 1.0,
+    repertoire_offset: float = 0.0,
+    effect_phi: float | None = None,
+):
     """Helper: build a minimal Distinction with given phi and repertoire offset."""
     cause = mic(
         phi=phi_val,
@@ -1136,7 +1129,7 @@ def _make_distinction(phi_val: float = 1.0, repertoire_offset: float = 0.0):
         partitioned_repertoire=np.array([0.5, 0.5]),
     )
     effect = mie(
-        phi=phi_val,
+        phi=phi_val if effect_phi is None else effect_phi,
         direction=Direction.EFFECT,
         mechanism=(0,),
         purview=(0,),
@@ -1160,6 +1153,19 @@ def test_distinction_eq_outside_tolerance():
     assert a != b
 
 
+def test_distinctions_that_differ_in_the_larger_phi_are_different():
+    """φ_d is the smaller φ, so it doesn't show a difference in the larger one."""
+    a, b = (_make_distinction(phi_val=1.0, effect_phi=phi) for phi in (2.0, 3.0))
+    assert a.phi == b.phi
+    assert a != b
+
+
+def test_analyses_of_a_mechanism_in_different_states_are_different():
+    a, b, c = (ria(phi=1.0, mechanism_state=(state,)) for state in (0, 0, 1))
+    assert a == b
+    assert a != c
+
+
 def test_distinction_eq_repertoire_within_tolerance():
     """Distinction: repertoires differing by ~1e-15 compare equal."""
     a = _make_distinction(phi_val=1.0, repertoire_offset=0.0)
@@ -1176,10 +1182,10 @@ def test_distinction_hash_contract_within_tolerance():
 
 
 def test_distinction_hash_structural_only():
-    """Hash uses only (mechanism, mechanism_state, cause_purview, effect_purview).
+    """The hash uses only what is compared exactly, such as units and states.
 
-    Distinctions sharing structural attrs but differing in phi hash the same
-    even though they are not __eq__.
+    φ is compared within a tolerance, so distinctions that differ only in φ have
+    the same hash although they are not equal.
     """
     a = _make_distinction(phi_val=1.0)
     b = _make_distinction(phi_val=2.0)
@@ -1294,17 +1300,24 @@ def test_iit3_sia_hash_stable_across_distinctions_backfill():
     assert hash(sia) == before
 
 
-def test_mice_set_purview_ties_materializes_generator_for_peers():
-    r1 = ria(phi=0.5, direction=Direction.CAUSE, mechanism=(0,), purview=(1,))
-    r2 = ria(phi=0.5, direction=Direction.CAUSE, mechanism=(0,), purview=(2,))
-    r1.set_state_ties([r1, r2])
-    m1 = models.MaximallyIrreducibleCause(r1)
-    m2 = models.MaximallyIrreducibleCause(r2)
-    # Pass a single-use generator; both self and peers must receive the tuple.
-    m1.set_purview_ties(t for t in (m1, m2))
-    assert m1.purview_ties == (m1, m2)
-    for peer in m1.state_ties:
-        assert peer.purview_ties == (m1, m2)
+def test_analyses_that_tie_become_causes_with_the_same_purview_ties():
+    chosen, other_state, other_purview = (
+        ria(phi=0.5, direction=Direction.CAUSE, mechanism=(0,), purview=purview)
+        for purview in ((1,), (1,), (2,))
+    )
+    states = (chosen, other_state)
+    for tie in states:
+        tie.set_state_ties(states)
+    ties = (chosen, other_purview)
+    cause = models.MaximallyIrreducibleCause.from_analysis(chosen, iter(ties), 0.0)
+    assert [tie.purview for tie in cause.purview_ties] == [(1,), (2,)]
+    assert cause.purview_ties[0] is cause.state_ties[0] is cause
+    for tie in (*cause.state_ties, *cause.purview_ties):
+        assert type(tie) is models.MaximallyIrreducibleCause
+        assert tie.purview_ties is cause.purview_ties
+        assert tie.num_purview_ties == 1
+        assert tie.purview_margin == 0.0
+    assert cause.state_ties[1].state_ties is cause.state_ties
 
 
 def test_numpy_aware_eq_bytes_nan_and_containers():

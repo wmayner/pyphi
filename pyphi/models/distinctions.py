@@ -40,6 +40,7 @@ import numpy as np
 from pyphi import utils
 from pyphi._composition_evidence import CompositionEvidence
 from pyphi._composition_evidence import Pair
+from pyphi._composition_evidence import Reading
 from pyphi._composition_evidence import ReadingOptions
 from pyphi.direction import Direction
 from pyphi.display import Description
@@ -100,13 +101,7 @@ def distinction_table_row(d: Any) -> tuple[Any, ...]:
         Its mechanism, φ_d, cause purview and effect purview, with units shown
         as labels when they are known.
     """
-    return (
-        getattr(d, "mechanism_label", None) or str(getattr(d, "mechanism", "")),
-        getattr(d, "phi", None),
-        getattr(d, "cause_purview_label", None) or str(getattr(d, "cause_purview", "")),
-        getattr(d, "effect_purview_label", None)
-        or str(getattr(d, "effect_purview", "")),
-    )
+    return (d.mechanism_label, d.phi, d.cause_purview_label, d.effect_purview_label)
 
 
 _UNSET: Any = object()
@@ -634,9 +629,16 @@ class Distinctions(Displayable, cmp.Orderable, Sequence, ToPandasMixin, Serializ
 type _Pair = tuple[MaximallyIrreducibleCause, MaximallyIrreducibleEffect]
 
 
+def _purview_and_state(mice: MaximallyIrreducibleCauseOrEffect) -> Reading:
+    """Return the purview of a cause or effect, and the state it specifies for it."""
+    assert mice.specified_state is not None
+    return tuple(map(int, mice.purview)), mice.specified_state.state
+
+
 def _reading_key(mice: MaximallyIrreducibleCauseOrEffect) -> tuple:
     """Return the sort key of a cause or effect: its purview, then its state."""
-    return tuple(mice.purview), repr(mice.specified_state.state)
+    purview, state = _purview_and_state(mice)
+    return purview, repr(state)
 
 
 def _congruent_pairs(
@@ -644,22 +646,19 @@ def _congruent_pairs(
 ) -> list[_Pair]:
     """Return each pair of a congruent cause and a congruent effect, in order.
 
-    If there is none, the distinction is not part of the structure.
+    A mechanism can have several causes or effects that tie: different purviews, and
+    different states of the same purview. Only those that agree with the state that the
+    system specifies can be part of its cause-effect structure (Albantakis et al. 2023,
+    Eq. 48, S1 Text). If there is none, the distinction is not part of the structure.
     """
-    from pyphi.resolve_ties import congruent_distinction_readings
 
-    causes, effects = (
-        sorted(
-            congruent_distinction_readings(
-                mice.state_ties, mice.purview_ties, system_state[direction]
-            ),
-            key=_reading_key,
-        )
-        for direction, mice in (
-            (Direction.CAUSE, distinction.cause),
-            (Direction.EFFECT, distinction.effect),
-        )
-    )
+    def congruent[M: MaximallyIrreducibleCauseOrEffect](mice: M) -> list[M]:
+        state = system_state[mice.direction]
+        ties = {id(tie): tie for tied in mice.purview_ties for tie in tied.state_ties}
+        readings = [tie for tie in ties.values() if tie.is_congruent(state)]
+        return sorted(readings, key=_reading_key)
+
+    causes, effects = congruent(distinction.cause), congruent(distinction.effect)
     return list(itertools.product(causes, effects))
 
 
@@ -680,14 +679,8 @@ def _contribution(
 
 def _reading(pair: _Pair) -> Pair:
     """Return the purviews and states of a cause and an effect."""
-    cause, effect = (
-        (
-            tuple(map(int, mice.purview)),
-            tuple(map(int, mice.specified_state.state)),
-        )
-        for mice in pair
-    )
-    return cause, effect
+    cause, effect = pair
+    return _purview_and_state(cause), _purview_and_state(effect)
 
 
 def _unit_profiles(distinctions: list[Distinction]) -> list:

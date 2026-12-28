@@ -12,7 +12,8 @@ from pyphi.formalism import mic
 from pyphi.formalism import mie
 from pyphi.formalism import phi_max
 from pyphi.models import DirectedBipartition
-from pyphi.models import MaximallyIrreducibleCauseOrEffect
+from pyphi.models import MaximallyIrreducibleCause
+from pyphi.models import MaximallyIrreducibleEffect
 from pyphi.models import _null_ria
 from pyphi.numerics import eq
 
@@ -22,6 +23,10 @@ from . import example_substrates
 # ========================
 
 directions = (Direction.CAUSE, Direction.EFFECT)
+mice_classes = {
+    Direction.CAUSE: MaximallyIrreducibleCause,
+    Direction.EFFECT: MaximallyIrreducibleEffect,
+}
 cuts = (None, DirectedBipartition(Direction.EFFECT, (1, 2), (0,)))
 
 expected_purview_indices = {
@@ -98,7 +103,7 @@ def computed():
         mice = {
             cut: {
                 direction: {
-                    mechanism: MaximallyIrreducibleCauseOrEffect(mip)
+                    mechanism: mice_classes[direction].from_analysis(mip)
                     for mechanism, mip in mips[cut][direction].items()
                 }
                 for direction in directions
@@ -135,7 +140,9 @@ def test_find_mice(computed, cut, direction, mechanism):
 
 def test_find_mice_empty(s):
     expected = [
-        MaximallyIrreducibleCauseOrEffect(_null_ria(direction, (), ()))
+        mice_classes[direction].from_analysis(
+            _null_ria(direction, (), (), mechanism_state=())
+        )
         for direction in directions
     ]
     with _pin():

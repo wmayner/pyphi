@@ -136,7 +136,7 @@ def test_mice_to_pandas_is_labeled_series(basic_ces):
 
 
 def test_ria_to_pandas_is_labeled_series(basic_ces):
-    ria = next(iter(basic_ces.distinctions)).cause.ria
+    ria = basic_ces.sia.cause
     series = _one_row(ria.to_pandas())
     assert all(isinstance(label, str) for label in series["purview"])
     assert series["direction"] in ("CAUSE", "EFFECT")
@@ -287,7 +287,7 @@ def test_label_carrying_types_never_emit_raw_int_units(basic_ces):
     series_exports = [
         distinction.to_pandas(),
         distinction.cause.to_pandas(),
-        distinction.cause.ria.to_pandas(),
+        basic_ces.sia.cause.to_pandas(),
     ]
     for frame in series_exports:
         series = _one_row(frame)

@@ -35,11 +35,9 @@ from collections.abc import Callable
 from collections.abc import Iterable
 from collections.abc import Iterator
 from collections.abc import Sequence
-from itertools import chain
 from numbers import Integral
 from numbers import Real
 from typing import Any
-from typing import Protocol
 from typing import TypeVar
 from typing import cast
 
@@ -113,62 +111,6 @@ def _tied_with_extremum[U](
             o for o, k in zip(objects, keys, strict=True) if numerics.eq(k, extremum)
         )
     return tuple(o for o, k in zip(objects, keys, strict=True) if k == extremum)
-
-
-class _CongruentMice(Protocol):
-    """A cause or effect of a mechanism, with its purview and a congruence test."""
-
-    @property
-    def purview(self) -> Sequence[int]: ...
-
-    def is_congruent(self, other: Any) -> bool: ...
-
-
-def congruent_distinction_readings[V: _CongruentMice](
-    state_ties: "Sequence[V] | None",
-    purview_ties: "Sequence[V] | None",
-    system_state_spec: Any,
-) -> list[V]:
-    """Return a mechanism's tied causes or effects that agree with the system's state.
-
-    A mechanism can have several causes or several effects that tie: different
-    states of one purview, or different purviews. Only those that specify a state
-    congruent with the cause-effect state of the system can be part of its
-    cause-effect structure (Albantakis et al. 2023, Eq. 48, S1 Text). If none is
-    congruent, the structure does not contain a distinction for the mechanism. If
-    several are,
-    :meth:`~pyphi.models.distinctions.Distinctions.resolve_congruence` chooses
-    among them.
-
-    Parameters
-    ----------
-    state_ties : Sequence or None
-        The tied causes (or effects) with the same purview and different specified
-        states.
-    purview_ties : Sequence or None
-        Those with different purviews. Their own ``state_ties`` are considered
-        too.
-    system_state_spec : StateSpecification
-        The cause state (or effect state) that the system specifies.
-
-    Returns
-    -------
-    list
-        The congruent causes (or effects), each listed once.
-    """
-    # The supplied state ties already enumerate one purview. Expanding
-    # each of them again would create a quadratic number of MICE wrappers.
-    peers = (
-        reading
-        for mice in purview_ties or ()
-        for reading in getattr(mice, "state_ties", None) or (mice,)
-    )
-    candidates: dict[int, V] = {}
-    for reading in chain(state_ties or (), peers):
-        # Separate wrappers can refer to the same underlying analysis.
-        # Keep the first representative, including its selection margins.
-        candidates.setdefault(id(getattr(reading, "ria", reading)), reading)
-    return [m for m in candidates.values() if m.is_congruent(system_state_spec)]
 
 
 class PhiObjectTieResolutionRegistry(Registry):

@@ -55,8 +55,8 @@ def at[T](items: Sequence[T], index: int, field: str) -> T:
     return items[index]
 
 
-# Only visit already materialized links. Reading a public MICE property
-# here could create fresh wrappers for its peers on every traversal.
+# The groups of ties of each type of result. An object without ties of some
+# kind has ``None`` here, where the public property gives a group of its own.
 RIA_FIELDS = ("_state_ties", "_partition_ties")
 MICE_FIELDS = (*RIA_FIELDS, "_purview_ties")
 AC_RIA_FIELDS = ("_partition_ties",)
