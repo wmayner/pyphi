@@ -30,6 +30,7 @@ import warnings
 from collections import Counter
 from dataclasses import dataclass
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from typing import Any
@@ -351,9 +352,12 @@ def _build(units, substrate, micro_history) -> MacroSystem | None:
     """
     window = micro_history[-max(unit.micro_grain for unit in units) :]
     try:
-        return MacroSystem.from_micro(substrate, units, window)
+        system = MacroSystem.from_micro(substrate, units, window)
     except exceptions.StateUnreachableError:
         return None
+    # The system keeps this hash of its TPMs, so a worker can compute it.
+    _ = system._fingerprint
+    return system
 
 
 def _compute_phi(system, state=None) -> float:
@@ -743,9 +747,12 @@ class _Search:
     def systems(self, unit_sets) -> list[MacroSystem | None]:
         """Return the system of each set of units, or None for an unreachable state."""
         keys = [canonical_units(units) for units in unit_sets]
-        for key in keys:
-            if key not in self._systems:
-                self._systems[key] = _build(key, self.substrate, self.micro_history)
+        new = [key for key in dict.fromkeys(keys) if key not in self._systems]
+        build = partial(
+            _build, substrate=self.substrate, micro_history=self.micro_history
+        )
+        systems = self._map("Building macro systems", build, new)
+        self._systems.update(zip(new, systems, strict=True))
         return [self._systems[key] for key in keys]
 
     def distinct_systems(self, unit_sets) -> list[MacroSystem]:
@@ -825,6 +832,8 @@ class _Search:
             )
             for scope in dict.fromkeys(scopes)
         }
+        # All of them are built here, in one batch. After that they are only looked up.
+        self.systems(itertools.chain(constituents, *rivals.values()))
         own = self.systems(constituents)
         competitors = {
             scope: self.distinct_systems(unit_sets)

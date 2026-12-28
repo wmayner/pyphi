@@ -96,7 +96,7 @@ _PARALLEL_LEVEL_DEFAULTS: dict[str, FrozenMap[str, Any]] = {
         2**13, 2**12, parallel=False, progress=True
     ),
     "parallel_macro_system_evaluation": _default_parallel_map(
-        2**4, 2**6, parallel=True, progress=True
+        2**4, 2**4, parallel=True, progress=True
     ),
 }
 

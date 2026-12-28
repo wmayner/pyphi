@@ -760,7 +760,7 @@ class TestMacroParallelConfig:
         assert isinstance(option, Mapping)
         assert option["parallel"] is True
         assert option["sequential_threshold"] == 2**4
-        assert option["chunksize"] == 2**6
+        assert option["chunksize"] == 2**4
 
     def test_global_switch_gates_the_option(self):
         # With the global switch off, the option's own parallel flag is

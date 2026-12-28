@@ -25,7 +25,7 @@ tools, `pyphi.config.parallel_workers = 8` in Python.
 | Structure of one system | Its mechanisms |
 | All complexes of a network | The candidate systems |
 | A sweep, trajectory, landscape, optimization or posterior | The states, parameters or networks |
-| Search over grains | The candidate systems. This often gains little. |
+| Search over grains | The candidate systems |
 | φₛ of one system under IIT 4.0 | Nothing. It is computed on one core. |
 | Φ of one system under IIT 3.0 | Its partitions, if you lower the threshold (below) |
 

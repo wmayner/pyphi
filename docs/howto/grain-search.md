@@ -154,11 +154,11 @@ pyphi.macro.SearchBounds().estimate(substrate).distinct_systems_upper_bound
 | Systems, at most | 50 | 343 | 2,641 | 23,123 | 222,167 |
 
 These are upper limits. A group only counts as a unit if it holds together, so most
-searches compare far fewer systems, 80 in the example above. In ten random networks that we
-tried, a search on one core took 2 to 6 seconds with six units and 2 to 75 seconds with
-seven. {doc}`Several cores <parallel>` made little difference. A smaller
-`max_constituents` didn't help either, because few of the larger groups held together
-anyway.
+searches compare far fewer systems, 80 in the example above. We tried ten random networks of
+six units and ten of seven. On one core, a search took 1 to 3 seconds with six units and 2 to
+13 seconds with seven. With {doc}`four cores <parallel>`, those with seven units took half as
+long. A smaller `max_constituents` saved time in only four of the 20 networks, because in the
+others no group of more than two units held together.
 
 ### Include longer time steps
 

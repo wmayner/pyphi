@@ -1,6 +1,7 @@
 """Tests for how a grain search evaluates systems, once for each set of TPMs."""
 
 import itertools
+import threading
 
 import numpy as np
 import pytest
@@ -202,6 +203,29 @@ class TestEvaluate:
                 assert config.infrastructure.parallel is True
         first, _second, other = systems
         assert dispatched == [[first, other]]
+
+    @pytest.mark.parametrize("step", ["_build", "_certified_ceiling", "_compute_phi"])
+    def test_every_step_is_done_by_workers(self, step, monkeypatch):
+        function = getattr(search, step)
+        threads = set()
+
+        def recording(*args, **kwargs):
+            threads.add(threading.get_ident())
+            return function(*args, **kwargs)
+
+        monkeypatch.setattr(search, step, recording)
+        with config.override(
+            **presets.iit4_2026,
+            parallel=True,
+            parallel_backend="thread",
+            parallel_workers=2,
+            parallel_macro_system_evaluation={
+                "sequential_threshold": 2,
+                "chunksize": 1,
+            },
+        ):
+            complexes(Substrate(CG_TPM), (0, 0, 0, 0))
+        assert threads - {threading.get_ident()}
 
 
 # (substrate factory, micro history, bounds)

@@ -1845,9 +1845,7 @@ def _factored_tpm_from_compact(
     backend: str,
     unit_labels: tuple | None = None,
 ) -> FactoredTPM:
-    """Rebuild a pickled :class:`FactoredTPM` from its tables over parents."""
-    out = FactoredTPM.from_factors(
-        tables, parents, state_space=state_space, unit_labels=unit_labels
-    )
-    out._backend_name = _resolve_backend(backend)
+    """Rebuild a pickled :class:`FactoredTPM`, whose tables have been checked."""
+    out = object.__new__(FactoredTPM)
+    out._assign(tables, parents, state_space, _resolve_backend(backend), unit_labels)
     return out
