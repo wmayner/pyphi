@@ -1,0 +1,1 @@
+`pyphi.measures.distribution.repertoire_distance` takes the measure as its fourth argument, `measure`. The argument had the name of the function and seemed to be optional, but the function gave an error without it.

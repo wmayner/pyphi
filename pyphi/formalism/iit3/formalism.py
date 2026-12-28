@@ -163,9 +163,7 @@ class IIT3Formalism:
         """
         from pyphi import validate
         from pyphi.formalism import iit3
-        from pyphi.measures.distribution import (
-            repertoire_distance,  # pyright: ignore[reportUnknownVariableType]
-        )
+        from pyphi.measures.distribution import repertoire_distance
         from pyphi.measures.distribution import resolve_mechanism_measure
         from pyphi.measures.protocols import satisfies_stateful_distribution_measure
         from pyphi.models import RepertoireIrreducibilityAnalysis
@@ -206,11 +204,7 @@ class IIT3Formalism:
                 purview,
             )
         phi = repertoire_distance(
-            repertoire,
-            partitioned_repertoire,
-            direction=direction,
-            repertoire_distance=mechanism_measure,
-            **at_state,
+            repertoire, partitioned_repertoire, direction, mechanism_measure, **at_state
         )
         return RepertoireIrreducibilityAnalysis(
             signed_phi=phi,

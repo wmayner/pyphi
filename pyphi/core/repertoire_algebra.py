@@ -1311,7 +1311,11 @@ def checked_forward_probability(
 
 
 def cause_info(
-    cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...], **kwargs: Any
+    cs: Any,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    repertoire_distance: Any,
+    **kwargs: Any,
 ) -> float:
     """Return the cause information of a mechanism over a purview, in IIT 3.0.
 
@@ -1325,9 +1329,11 @@ def cause_info(
         The system.
     mechanism, purview : tuple of int
         The indices of the units.
-    **kwargs
-        ``repertoire_distance``, the measure of the difference, is required. See
+    repertoire_distance : callable
+        The measure of the difference. See
         :func:`pyphi.measures.distribution.repertoire_distance`.
+    **kwargs
+        Further arguments for the measure, such as ``state``.
 
     Returns
     -------
@@ -1337,13 +1343,18 @@ def cause_info(
     return _repertoire_distance(
         cause_repertoire(cs, mechanism, purview),
         unconstrained_cause_repertoire(cs, purview),
-        direction=Direction.CAUSE,
+        Direction.CAUSE,
+        repertoire_distance,
         **kwargs,
     )
 
 
 def effect_info(
-    cs: Any, mechanism: tuple[int, ...], purview: tuple[int, ...], **kwargs: Any
+    cs: Any,
+    mechanism: tuple[int, ...],
+    purview: tuple[int, ...],
+    repertoire_distance: Any,
+    **kwargs: Any,
 ) -> float:
     """Return the effect information of a mechanism over a purview, in IIT 3.0.
 
@@ -1353,7 +1364,8 @@ def effect_info(
     return _repertoire_distance(
         effect_repertoire(cs, mechanism, purview),
         unconstrained_effect_repertoire(cs, purview),
-        direction=Direction.EFFECT,
+        Direction.EFFECT,
+        repertoire_distance,
         **kwargs,
     )
 
@@ -1600,15 +1612,13 @@ def intrinsic_specification(
         def evaluate_state(state: Any) -> float:
             return float(dist[state])
     else:
+        measure = cast(StatefulDistributionMeasure, specification_measure)
         rep = repertoire(cs, direction, mechanism, purview)
         unconstrained_rep = unconstrained_repertoire(cs, direction, purview)
 
         def evaluate_state(state: Any) -> float:
             return _repertoire_distance(
-                rep,
-                unconstrained_rep,
-                state=state,
-                repertoire_distance=specification_measure,
+                rep, unconstrained_rep, direction, measure, state=state
             )
 
     if states is None:

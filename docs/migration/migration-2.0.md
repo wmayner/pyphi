@@ -150,7 +150,7 @@ message.
 | `pyphi.compute.conceptual_info` | `pyphi.formalism.iit3.conceptual_info` |
 | `pyphi.distance.hamming_emd` | `pyphi.measures.distribution.hamming_emd` |
 | `effect_emd`, `l1`, `kld`, `entropy_difference`, `psq2`, `mp2q` in `pyphi.distance` | the same names in `pyphi.measures.distribution`. `psq2` and `mp2q` now have logarithms to base 2, and their values are 1.44 times as large |
-| `pyphi.distance.repertoire_distance(direction, r1, r2)` | `pyphi.measures.distribution.repertoire_distance(r1, r2, direction)` |
+| `pyphi.distance.repertoire_distance(direction, r1, r2)` | `pyphi.measures.distribution.repertoire_distance(r1, r2, direction, measure)`, where `measure` is a function such as `pyphi.measures.distribution.emd` |
 | `pyphi.tpm.marginalize_out`, `node.tpm_on` | removed. A substrate's TPM is a `FactoredTPM` (`pyphi.FactoredTPM`), with one conditional distribution per unit |
 | `pyphi.models.Bipartition`, `Tripartition`, `KPartition` | `JointBipartition`, `JointTripartition`, `JointPartition` |
 | `pyphi.models.KCut`, `pyphi.models.ActualCut` | `DirectedJointPartition(direction, partition)`, `DirectedBipartition` (applied with `Transition(..., partition=)` or `transition.apply_partition`) |

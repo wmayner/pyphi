@@ -173,10 +173,7 @@ class TestMetricInvariants:
 
         with IIT_3_CONFIG:
             d = repertoire_distance(
-                rep1,
-                rep2,
-                direction=Direction.CAUSE,
-                repertoire_distance=distribution_measures["EMD"],
+                rep1, rep2, Direction.CAUSE, distribution_measures["EMD"]
             )
 
         assert float(d) >= -1e-10, (
@@ -204,10 +201,7 @@ class TestMetricInvariants:
 
         with IIT_3_CONFIG:
             d = repertoire_distance(
-                rep,
-                rep,
-                direction=Direction.CAUSE,
-                repertoire_distance=distribution_measures["EMD"],
+                rep, rep, Direction.CAUSE, distribution_measures["EMD"]
             )
 
         assert abs(float(d)) < 1e-10

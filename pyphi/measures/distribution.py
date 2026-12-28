@@ -1228,12 +1228,9 @@ def resolve_distribution_measure(name: str) -> DistributionMeasure:
 
 
 @functools.cache
-def _distribution_measure_params(
-    func: Callable[..., object],
-) -> tuple[frozenset[str], bool]:
-    """Return a distribution measure's parameter names, and if one is ``direction``."""
-    params = frozenset(inspect.signature(func).parameters)
-    return params, "direction" in params
+def _distribution_measure_params(func: Callable[..., object]) -> frozenset[str]:
+    """Return the names of a measure's parameters."""
+    return frozenset(inspect.signature(func).parameters)
 
 
 _cache_registry.register(
@@ -1246,15 +1243,9 @@ _cache_registry.register(
 def repertoire_distance(
     r1: ArrayLike,
     r2: ArrayLike,
-    direction: Direction | None = None,
-    repertoire_distance: (
-        DistributionMeasure
-        | StateAwareMeasure
-        | StatefulDistributionMeasure
-        | CompositeMeasure
-        | None
-    ) = None,
-    **kwargs,
+    direction: Direction | None,
+    measure: DistributionMeasure | StatefulDistributionMeasure,
+    **kwargs: Any,
 ) -> float:
     """Return the difference between two repertoires according to a given measure.
 
@@ -1262,10 +1253,10 @@ def repertoire_distance(
     ----------
     r1, r2 : array_like
         The repertoires, of equal shape.
-    direction : Direction, optional
-        The causal direction, ``CAUSE`` or ``EFFECT``. It is passed to measures
-        that take one, such as :func:`emd`.
-    repertoire_distance : callable
+    direction : Direction or None
+        The causal direction, ``CAUSE`` or ``EFFECT``, for measures that take one, such
+        as :func:`emd`.
+    measure : callable
         The measure itself, not its name: a function from
         :data:`distribution_measures` or :data:`stateful_distribution_measures`.
     **kwargs
@@ -1279,56 +1270,26 @@ def repertoire_distance(
 
     Raises
     ------
-    ValueError
-        If ``repertoire_distance`` is not given.
     TypeError
-        If the measure needs a ``state`` and none is given, or it is of another
-        kind.
+        If the measure needs a ``state`` and none is given, or does not compare two
+        distributions.
+
+    Examples
+    --------
+    >>> from pyphi import Direction
+    >>> from pyphi.measures.distribution import emd, repertoire_distance
+    >>> repertoire_distance([0.5, 0.5], [0.0, 1.0], Direction.CAUSE, emd)
+    0.5
     """
-    if repertoire_distance is None:
-        raise ValueError(
-            "repertoire_distance must be provided explicitly; callers below "
-            "the formalism boundary thread the measure object as a kwarg."
-        )
-    func = repertoire_distance
-    if satisfies_stateful_distribution_measure(func):
-        # (p, q, state) — caller threads ``state`` via kwargs. ``direction``
-        # is not part of the stateful measure signature.
-        try:
-            state = kwargs.pop("state")
-        except KeyError as exc:
-            raise TypeError(
-                f"StatefulDistributionMeasure "
-                f"{getattr(func, 'name', repr(func))!r} requires a 'state' "
-                f"keyword argument, but none was provided."
-            ) from exc
-        # Narrowed at runtime to the stateful ``(p, q, state)`` signature.
-        distance = func(r1, r2, state)  # pyright: ignore[reportCallIssue]
-    elif satisfies_distribution_measure(func):
-        # (p, q) — may accept an optional ``direction`` parameter (e.g. EMD)
-        # and/or additional keyword arguments. Pass only those that appear
-        # in the measure's signature so unrecognized kwargs do not produce
-        # signature-mismatch TypeErrors masquerading as bugs.
-        sig_params, accepts_direction = _distribution_measure_params(func)
-        dist_func: Any = func
-        if kwargs:
-            call_kwargs: dict[str, Any] = {
-                name: value for name, value in kwargs.items() if name in sig_params
-            }
-            if accepts_direction:
-                call_kwargs["direction"] = direction
-            distance = dist_func(r1, r2, **call_kwargs)
-        elif accepts_direction:
-            distance = dist_func(r1, r2, direction=direction)
-        else:
-            distance = dist_func(r1, r2)
-    else:
-        observed_params = list(inspect.signature(func).parameters)
+    if satisfies_stateful_distribution_measure(measure):
+        if kwargs.get("state") is None:
+            raise TypeError(f"{measure!r} compares a single state. Give it as `state`.")
+    elif not satisfies_distribution_measure(measure):
+        parameters = ", ".join(inspect.signature(measure).parameters)
         raise TypeError(
-            f"Cannot dispatch repertoire_distance with measure "
-            f"{getattr(func, 'name', repr(func))!r}: signature parameters "
-            f"{observed_params} do not match any registered measure Protocol "
-            f"that takes two repertoires (DistributionMeasure or "
-            f"StatefulDistributionMeasure)."
+            f"{measure!r} does not compare two distributions. Such a measure requires "
+            f"the arguments (p, q) or (p, q, state), not ({parameters})."
         )
-    return float(distance)
+    taken = _distribution_measure_params(measure)
+    options = {"direction": direction, **kwargs}
+    return float(measure(r1, r2, **{k: v for k, v in options.items() if k in taken}))

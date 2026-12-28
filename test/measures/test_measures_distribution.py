@@ -803,6 +803,25 @@ def test_emd_rejects_invalid_direction_and_mismatched_shapes():
         distribution.emd(p, p, direction="NOT_A_DIRECTION")  # type: ignore[arg-type]
 
 
+def test_repertoire_distance_says_what_a_measure_needs():
+    p, q = np.array([0.5, 0.5]), np.array([0.0, 1.0])
+
+    def at_one_state(p, q, state):
+        return abs(p[state] - q[state])
+
+    def largest(p):
+        return p.max()
+
+    def distance(measure, **kwargs):
+        return distribution.repertoire_distance(p, q, None, measure, **kwargs)
+
+    assert distance(at_one_state, state=(0,), unused=1) == 0.5
+    with pytest.raises(TypeError, match=r"at_one_state.* Give it as `state`"):
+        distance(at_one_state)
+    with pytest.raises(TypeError, match=r"requires the arguments \(p, q\).* not \(p\)"):
+        distance(largest)
+
+
 def test_measure_caches_registered_and_clearable():
     import pyphi
 
