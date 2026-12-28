@@ -463,5 +463,6 @@ def test_partitions_that_differ_by_less_than_rounding_are_ranked():
     # 3e-18.
     assert sia.partition.num_connections_cut() == 12
     assert sia.partition_margin == 0.0
-    assert sia.runner_up.gap == pytest.approx(3.336902609334857e-18, rel=1e-13, abs=0)
+    # As floats, values of this size (5e-14) are 6e-30 apart.
+    assert sia.runner_up.gap == pytest.approx(3.336902609334857e-18, abs=1e-29)
     assert sia.phi == pytest.approx(5.769371133357109e-13, rel=1e-13, abs=0)
