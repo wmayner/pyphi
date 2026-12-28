@@ -22,7 +22,7 @@ One processor core usually finishes these within a few minutes, with the default
 
 | Analysis | Practical size |
 | --- | --- |
-| $\varphi_s$ of one system (`compute="sia"`) | 16 units |
+| $\varphi_s$ of one system (`compute="sia"`) | 18 units |
 | Φ-structure of one system (distinctions, relations and Φ) | 8 units |
 | All complexes of a network ({meth}`Substrate.complexes <pyphi.substrate.Substrate.complexes>`) | 12 units |
 
@@ -149,6 +149,11 @@ different quantity.
   `compute="all_distinctions"`. Ties are common in symmetric networks
   ({doc}`/theory/ties`). They can make $\varphi_s$ take hundreds of times longer than
   estimated: 36 seconds instead of 0.07 for a ring of 12 parity gates, for example.
+- **The search for complexes.** It takes about as long as $\varphi_s$ of all systems of the
+  network together, unless overlapping systems tie for the highest $\varphi_s$. PyPhi then
+  compares their Φ, which takes the Φ-structure of each. In a symmetric network, many large
+  systems can tie. In a ring of 17 majority gates, for example, 17 systems of 14 units do, and
+  the search never finishes in practice.
 - **Memory.** {doc}`cache` explains how to limit it, which matters most when several
   processes run at once.
 

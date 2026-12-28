@@ -220,7 +220,7 @@ IIT (Casali et al. 2013). It isn't φ, and PyPhi doesn't compute it.
 
 ### How large can my system be?
 
-About 16 units for $\varphi_s$ and about 8 for the complete structure, if one core should
+About 18 units for $\varphi_s$ and about 8 for the complete structure, if one core should
 finish within a few minutes. To find all complexes, the whole network can have about 12.
 {doc}`estimate-cost` shows how to find out before you start, and {doc}`large-systems` what to
 do with larger ones.

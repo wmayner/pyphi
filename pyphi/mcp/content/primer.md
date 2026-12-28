@@ -26,7 +26,7 @@ Details are in `get_iit_reference("gotchas")`.
    put into each state? A recording doesn't show that.
 9. The network must be able to reach the state. Otherwise it has no cause
    (`StateUnreachableForwardsError`).
-10. The work grows faster than exponentially. One core needs minutes for φₛ of 16 units, the
+10. The work grows faster than exponentially. One core needs minutes for φₛ of 18 units, the
     complete structure of 8, all complexes of 12, or IIT 3.0 with 5.
 11. Actual causation answers a different question, about one transition. Don't compare α with φ.
 12. A result is about the model, not about consciousness.

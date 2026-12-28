@@ -79,7 +79,7 @@ result into words.
 ## Before a long run
 
 The work grows faster than exponentially with the number of units. On one core, these take
-minutes: φₛ of a system of 16 units, the complete structure of a system of 8 units, and all
+minutes: φₛ of a system of 18 units, the complete structure of a system of 8 units, and all
 complexes of a network of 12 units. `pyphi.estimate_analysis` takes a few seconds to count the
 work, without computing any φ. Call it before you analyze a system of more than about six units:
 

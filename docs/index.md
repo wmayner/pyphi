@@ -127,8 +127,8 @@ What is new in 2.0, what changed by default, and how to port your code.
 
 By default, the computation is exact, and its cost grows faster than exponentially with
 the number of units. On one core, a full cause-effect structure takes about a minute for
-eight units, the search for all complexes a few minutes in a network of twelve, and
-$\varphi_s$ of a single system up to about two minutes for sixteen.
+eight units, the search for all complexes up to a minute in a network of twelve, and
+$\varphi_s$ of a single system up to half a minute for eighteen.
 {doc}`Estimate the cost <howto/estimate-cost>` before a large analysis.
 {doc}`howto/large-systems` describes what you can compute beyond those sizes.
 

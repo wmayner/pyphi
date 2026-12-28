@@ -33,10 +33,11 @@ RESULTS = Path("../../benchmarks/complexity/results")
 FAMILIES = ("ring", "sparse", "random")
 # A later run replaces the values of an earlier one for the same networks.
 RUNS = (
-    "scaling_beta4_trials3_docs",
-    "scaling_random_trials3_docs",
-    "scaling_sparse_trials3_docs",
-    "scaling_sparse_trials12_docs_structures",
+    "scaling_beta4_trials3_docs_2.0",
+    "scaling_beta4_trials3_docs_2.0_complexes",
+    "scaling_random_trials3_docs_2.0",
+    "scaling_sparse_trials3_docs_2.0",
+    "scaling_sparse_trials12_docs_2.0_structures",
 )
 STAGES = {
     "sia": "φₛ of one system",
@@ -72,8 +73,8 @@ def cell(n, stage):
 
 
 table = pd.DataFrame(
-    {label: [cell(n, stage) for n in range(4, 17)] for stage, label in STAGES.items()},
-    index=range(4, 17),
+    {label: [cell(n, stage) for n in range(4, 20)] for stage, label in STAGES.items()},
+    index=range(4, 20),
 ).rename_axis(columns="Units")
 table
 ```
@@ -83,10 +84,10 @@ table
 mystnb:
   image:
     alt: >-
-      Line chart of the time on one core, on a logarithmic scale, for 2 to 16 units. All
-      three lines rise steadily. The structure of one system takes about a minute for 8
-      units, all complexes of a network about a minute for 12 units, and φₛ of one system
-      about half a minute for 16 units.
+      Line chart of the time on one core, on a logarithmic scale, for 2 to 19 units. All
+      three lines rise steadily. The structure of one system takes about 40 seconds for 8
+      units, all complexes of a network about 7 seconds for 12 units, and φₛ of one system
+      about 10 seconds for 18 units.
 tags: [remove-input]
 ---
 import matplotlib.pyplot as plt
@@ -114,32 +115,31 @@ for stage, (color, width) in looks.items():
 ax.set(yscale="log", xlabel="Units in the system or network", ylabel="Time on one core")
 ax.set_yticks(list(ticks), list(ticks.values()))
 ax.minorticks_off()
-ax.set_xticks(range(2, 17, 2))
+ax.set_xticks(range(2, 20, 2))
 ax.spines[["top", "right"]].set_visible(False)
-ax.set_xlim(2, 18.5)
+ax.set_xlim(2, 21.5)
 plt.show()
 ```
 
 Each range goes from the fastest to the slowest of three kinds of networks: a ring in which
 each unit has three inputs, random networks with three inputs per unit, and random networks
 in which every unit is an input to every other. A dash means that not all three were
-measured, because the next smaller size already took more than two minutes for one of them,
-or because an analysis could not be completed.
+measured, because the next smaller size already took more than two minutes for one of them.
 
 ```{code-cell} python
 :tags: [remove-input]
 
 from IPython.display import Markdown
 
-sparse = timings[(timings.family == "sparse") & (timings.stage == "ces")]
-slowest = sparse.set_index("n").loc[8]
+connected = timings[(timings.family == "random") & (timings.stage == "sia")]
+largest = connected.set_index("n").loc[19]
 cpu = json.loads((RESULTS / f"{RUNS[0]}.raw.json").read_text())["meta"]["cpu"]
 script = "https://github.com/wmayner/pyphi/blob/main/benchmarks/complexity/scaling.py"
 Markdown(
-    "These are medians, and single networks can take much longer. For example, the "
-    f"structures of {slowest.n_trials} random networks of eight units with three inputs "
-    f"each took between {readable(slowest.seconds_min)} and "
-    f"{readable(slowest.seconds_max)}.\n\n"
+    "These are medians, and single networks can take much longer. For example, "
+    "$\\varphi_s$ of one random network of 19 units, all connected, took "
+    f"{readable(largest.seconds_min)}, and that of another "
+    f"{readable(largest.seconds_max)}.\n\n"
     f"The processor was an {cpu.replace('(R)', '')}. The [benchmark script]({script}) and "
     "all measurements are in the repository."
 )
@@ -207,13 +207,14 @@ explains how. The results are the same as those of a complete search.
 `compute="sia"` if you don't need distinctions and relations.
 
 **The size of the system.** The size of the network around it hardly matters if each unit has
-few inputs. Eight units in a ring of 100 take about as long as eight units on their own. With
+few inputs. Eight neighboring units in a ring of 100 take no longer than a ring of eight. With
 many inputs per unit, the average over the previous states of the other units can take longer
 than the rest of the analysis ({ref}`many-inputs`).
 
 **Connections.** If a unit is not an input to another, many purviews can be left out, and
-fewer systems can be complexes. With three inputs per unit, $\varphi_s$ of 16 units and all
-complexes of 12 took about a third of the time that a fully connected network needed.
+fewer systems can be complexes. Random networks with three inputs per unit took about a tenth
+of the time of fully connected ones for $\varphi_s$ of 16 units and for all complexes of 12,
+and about a third for the structure of 8.
 
 (complexity-dependence)=
 **Probabilities.** Connections that make no difference can be left out as well. In a network of

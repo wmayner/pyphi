@@ -9,7 +9,7 @@ One processor core finishes these within minutes, with the default settings:
 
 | Analysis | Units |
 | --- | --- |
-| φₛ of one system (`compute="sia"`) | 16 |
+| φₛ of one system (`compute="sia"`) | 18 |
 | The complete structure of one system: distinctions, relations and Φ | 8 |
 | All complexes of a network (`substrate.complexes(state)`) | 12 |
 | Φ of one system under IIT 3.0 | 5 |

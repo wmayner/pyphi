@@ -25,18 +25,29 @@ Run::
     uv run python benchmarks/complexity/scaling.py --max-seconds 120
 
 Results are written to ``benchmarks/complexity/results/``. The timings in
-``docs/theory/computational-complexity.md`` come from three runs, with ``ring``,
-``sparse`` and ``random`` in place of ``FAMILY``::
+``docs/theory/computational-complexity.md`` come from two runs, with ``sparse`` and
+``random`` in place of ``FAMILY``::
 
     OMP_NUM_THREADS=1 uv run python benchmarks/complexity/scaling.py \
         --family FAMILY --formalisms IIT_4_0_2026 --stages sia ces complexes \
-        --n-max 16 --max-seconds 120 --run-label docs
+        --n-max 20 --max-seconds 120 --run-label docs_2.0
 
-from one run for more structures of sparse networks, whose times vary the most::
+from two runs for the ring, whose complexes can't be found for 17 units, because 17
+overlapping systems of 14 units tie and their structures have to be compared::
+
+    OMP_NUM_THREADS=1 uv run python benchmarks/complexity/scaling.py \
+        --family ring --formalisms IIT_4_0_2026 --stages sia ces \
+        --n-max 20 --max-seconds 120 --run-label docs_2.0
+    OMP_NUM_THREADS=1 uv run python benchmarks/complexity/scaling.py \
+        --family ring --formalisms IIT_4_0_2026 --stages complexes \
+        --n-max 16 --max-seconds 120 --run-label docs_2.0_complexes
+
+from one run for more structures of sparse networks::
 
     OMP_NUM_THREADS=1 uv run python benchmarks/complexity/scaling.py \
         --family sparse --formalisms IIT_4_0_2026 --stages ces \
-        --n-min 7 --n-max 8 --trials 12 --max-seconds 3600 --run-label docs_structures
+        --n-min 7 --n-max 9 --trials 12 --max-seconds 600 \
+        --run-label docs_2.0_structures
 
 and from one run for the older formalisms::
 

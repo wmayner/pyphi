@@ -11,7 +11,7 @@ kernelspec:
 
 # Analyze large systems
 
-A complete, exact analysis is practical for about 8 units, and $\varphi_s$ alone for about 16
+A complete, exact analysis is practical for about 8 units, and $\varphi_s$ alone for about 18
 ({doc}`estimate-cost`). For larger systems you have to give something up. This page shows
 the three options and what each result means.
 
@@ -19,7 +19,7 @@ the three options and what each result means.
 | --- | --- | --- |
 | A small system in a large network | `subset=` | The complete, exact analysis of that system |
 | Part of the structure of a system | `scope=` | The distinctions of the mechanisms you choose, and the relations among them |
-| $\varphi_s$ of a system with more than about 16 units | `mip_search="UPPER_BOUND"` | $\varphi_s$ over the best partition that a faster search finds, which may not be the minimum partition |
+| $\varphi_s$ of a system with more than about 18 units | `mip_search="UPPER_BOUND"` | $\varphi_s$ over the best partition that a faster search finds, which may not be the minimum partition |
 
 ## Describe a large network
 
@@ -143,7 +143,7 @@ pyphi.estimate_analysis(ring(12), scope=in_region).mechanisms
 
 ## Estimate φₛ of a very large system
 
-The exact search for the minimum partition is out of reach beyond about 20 units. With
+The exact search for the minimum partition ends at 20 units. With
 `mip_search="UPPER_BOUND"`, PyPhi looks for a good partition by starting from promising ones
 and improving them step by step. It works for networks of 100 units and more, if each unit
 has few inputs. Systems of up to 12 units are searched exactly anyway, because that takes no

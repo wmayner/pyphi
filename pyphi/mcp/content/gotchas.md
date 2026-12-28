@@ -113,7 +113,7 @@ outside, but the network can't have got there by itself. Choose another state.
 
 ## 10. The work grows faster than exponentially
 
-On one core, these are practical within minutes: φₛ of a system of 16 units, the complete
+On one core, these are practical within minutes: φₛ of a system of 18 units, the complete
 structure of a system of 8 units, and all complexes of a network of 12 units. IIT 3.0 takes
 minutes for 5 units; its algorithm needs O(n·53ⁿ) steps (Mayner et al. (2018)). Call
 `estimate_cost`, or `pyphi.estimate_analysis` in Python, before you analyze more than a
