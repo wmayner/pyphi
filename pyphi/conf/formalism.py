@@ -113,8 +113,8 @@ class IITConfig:
     definition) divides them into any number of parts. ``"JOINT_BIPARTITION"``
     (the IIT 3.0 definition, set by the ``iit3`` preset) divides them into two.
     ``"WEDGE_TRIPARTITION"`` divides the mechanism into two and can also cut off
-    a part of the purview from both. IIT 3.0 accepts only the last two.
-    :mod:`pyphi.partition` shows how to add a scheme."""
+    a part of the purview from both. :mod:`pyphi.partition` shows how to add a
+    scheme."""
     system_partition_scheme: str = "DIRECTED_SET_PARTITION"
     """The partitions of a system that are compared to find the minimum partition.
     ``"DIRECTED_SET_PARTITION"`` (default, the IIT 4.0 definition) divides the

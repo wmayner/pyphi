@@ -35,7 +35,6 @@ ACCEPTED = {
             *("KLD", "L1", "MP2Q", "PSQ2"),
         },
         "ces_measure": {"EMD", "SUM_SMALL_PHI"},
-        "mechanism_partition_scheme": {"JOINT_BIPARTITION", "WEDGE_TRIPARTITION"},
         "system_partition_scheme": {
             "DIRECTED_BIPARTITION",
             "DIRECTED_BIPARTITION_CUT_ONE",
@@ -147,7 +146,6 @@ def test_an_installed_snapshot_is_checked():
 
 # Settings that no version of IIT has, and the Φ that they give for the basic system.
 UNSUPPORTED = [
-    ("iit3", {"iit.mechanism_partition_scheme": "JOINT_PARTITION_ALL"}, 2.520833),
     ("iit3", {"system_partition_scheme": "DIRECTED_SET_PARTITION"}, 2.3125),
     ("iit3", {"background_conditioning": "CAUSAL_MARGINALIZATION"}, 2.3125),
     ("iit4_2026", {"specification_measure": "EMD"}, 1.75),

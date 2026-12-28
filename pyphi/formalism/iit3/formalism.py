@@ -71,9 +71,7 @@ class IIT3Formalism:
     compatible_system_partition_schemes: ClassVar[frozenset[str] | None] = frozenset(
         {"DIRECTED_BIPARTITION", "DIRECTED_BIPARTITION_CUT_ONE"}
     )
-    compatible_mechanism_partition_schemes: ClassVar[frozenset[str] | None] = frozenset(
-        {"JOINT_BIPARTITION", "WEDGE_TRIPARTITION"}
-    )
+    compatible_mechanism_partition_schemes: ClassVar[frozenset[str] | None] = None
     # The upper bound is that of the relaxed search of IIT 4.0.
     compatible_mip_searches: ClassVar[frozenset[str] | None] = frozenset({"EXACT"})
     # IIT 3.0 SIA results carry only raw phi and the MIP -- no normalized phi

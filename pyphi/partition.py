@@ -504,7 +504,6 @@ class PartitionRegistry(Registry):
     - ``"WEDGE_TRIPARTITION"``: two parts and, optionally, a third with purview
       units only (:func:`wedge_tripartitions`).
 
-    IIT 3.0 accepts only the last two.
     ``config.formalism.actual_causation.mechanism_partition_scheme`` accepts the
     same names.
 
