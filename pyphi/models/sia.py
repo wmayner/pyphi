@@ -55,6 +55,7 @@ from .explanation import reason_rows
 from .explanation import requirement_binding_finding
 from .pandas import ToPandasMixin
 from .pandas import plain_record
+from .pandas import unit_names
 from .partitions import NullCut
 from .partitions import SystemPartition
 from .partitions import _cut_grid
@@ -542,7 +543,7 @@ class SystemIrreducibilityAnalysis(
             is_irreducible=bool(self),
             intrinsic_information=self.intrinsic_information,
             integrated_fraction=self.integrated_fraction,
-            subset=self.unit_indices,
+            subset=unit_names(self.unit_indices, self.unit_labels),
             current_state=self.current_state,
             partition=None if partition is None else concise_partition(partition),
             partition_margin=self.partition_margin,
@@ -988,7 +989,7 @@ class IIT3SystemIrreducibilityAnalysis(
         return plain_record(
             phi=self.phi,
             is_irreducible=bool(self),
-            subset=self.unit_indices,
+            subset=unit_names(self.unit_indices, self.unit_labels),
             current_state=self.current_state,
             partition=concise_partition(self.partition),
             **system_quality(self),

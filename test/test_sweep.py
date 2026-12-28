@@ -150,7 +150,7 @@ def test_an_error_says_where_it_happened(parallel):
     options = {"compute": _fail_if_all_are_on, "parallel": parallel}
     with pytest.raises(ZeroDivisionError, match="a mistake in a function") as failure:
         sweep(networks, states=[(1, 1, 1)], subsets=[(0, 2)], **options)
-    cell = "substrate 'first', subset (0, 2), state (1, 1, 1)"
+    cell = "substrate 'first', subset ('A', 'C'), state (1, 1, 1)"
     assert failure.value.__notes__ == [f"This happened for {cell}"]
     with pytest.raises(ZeroDivisionError) as failure:
         analyze_trajectory(_fig1a(), [(0, 1, 1), (1, 1, 1)], **options)
@@ -220,9 +220,9 @@ def test_a_system_that_cannot_be_in_a_given_state_is_skipped_if_others_can():
     """Under IIT 3.0, whether a state is possible depends on the system."""
     options = {"states": [(0, 0, 1)], "formalisms": "IIT_3_0", "compute": len}
     result = sweep(examples.basic_substrate(), subsets="all", **options)
-    assert set(result.df.subset) == {(0, 2), (1, 2), (0, 1, 2)}
+    assert set(result.df.subset) == {("A", "C"), ("B", "C"), ("A", "B", "C")}
     impossible = [subset for _, _, subset, _ in result.skipped]
-    assert impossible == [(0,), (1,), (2,), (0, 1)]
+    assert impossible == [("A",), ("B",), ("C",), ("A", "B")]
     with pytest.raises(StateUnreachableError):
         sweep(examples.basic_substrate(), subsets=[(0, 2), (0, 1)], **options)
 
@@ -503,9 +503,31 @@ def mixed_subset_sweep():
     )
 
 
-def test_subset_column_holds_resolved_indices(mixed_subset_sweep):
-    # Spellings of one system resolve to one cell.
-    assert list(mixed_subset_sweep.df.subset) == [(0, 1), (0, 1, 2)]
+def test_the_same_system_given_in_several_ways_has_one_row(mixed_subset_sweep):
+    assert list(mixed_subset_sweep.df.subset) == [("A", "B"), ("A", "B", "C")]
+
+
+def test_every_table_gives_a_system_by_its_labels():
+    names, state, units = ["V1", "MT", "PFC"], (1, 0, 0), (2, 1)
+    substrate = pyphi.Substrate(_fig1a().tpm, unit_labels=names)
+    posterior = pyphi.estimate_substrate(
+        np.eye(3, dtype=int), regime="observational", unit_labels=names
+    )
+    analysis = pyphi.analyze(substrate, state, subset=units)
+    results = {
+        "analysis": analysis,
+        "sia": analysis.sia,
+        "IIT 3.0": pyphi.analyze(
+            substrate, state, subset=units, formalism="IIT_3_0"
+        ).sia,
+        "trajectory": analyze_trajectory(substrate, [state], subset=units),
+        "sweep": sweep(substrate, states=[state], subsets=[units]),
+        "posterior": pyphi.phi_posterior(
+            posterior, state, subset=units, n_samples=1, seed=0
+        ),
+    }
+    shown = {name: result.to_pandas()["subset"][0] for name, result in results.items()}
+    assert shown == dict.fromkeys(results, ("MT", "PFC"))
 
 
 def test_mixed_subset_sweep_round_trips(mixed_subset_sweep, tmp_path):
@@ -549,7 +571,7 @@ def test_campaign_merges_subset_spellings_and_keeps_repeated_states(tmp_path):
 
 def test_subsets_none_is_the_whole_system():
     result = sweep(_fig1a(), states=[(1, 0, 0)], subsets=None, progress=False)
-    assert list(result.df.subset) == [(0, 1, 2)]
+    assert list(result.df.subset) == [("A", "B", "C")]
 
 
 @pytest.mark.parametrize(
@@ -592,7 +614,7 @@ def test_a_function_that_returns_an_analysis_adds_no_second_subset_column(tmp_pa
         compute=System.sia,
     )
     assert result.df.columns.is_unique
-    assert result.df["subset"].tolist() == [(0, 1), (0, 1, 2)]
+    assert result.df["subset"].tolist() == [("A", "B"), ("A", "B", "C")]
     assert result.df["phi"].tolist() == [sia.phi for sia in result.results]
     result.save(path := tmp_path / "sweep.json")
     assert SweepResult.load(path) == result

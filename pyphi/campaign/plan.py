@@ -463,6 +463,10 @@ class CampaignPlan(Displayable, ToPandasMixin):
             created=datetime.now(UTC).isoformat(),
             tasks=tuple(records),
             substrate_digests=substrates,
+            unit_labels={
+                str(label): tuple(substrate.unit_labels)
+                for label, substrate in self._substrates
+            },
             file_digests=files,
         )
         save_manifest(directory, manifest)

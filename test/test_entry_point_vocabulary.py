@@ -210,7 +210,7 @@ def test_sweep_accepts_numpy_states_and_validates_axes():
     assert list(one.df["state"]) == [(1, 0, 0)]
     assert all(type(x) is int for x in one.df["state"][0])
     sub = pyphi.sweep(s, states=[(1, 0, 0)], subsets=(0, 1, 2), progress=False)
-    assert list(sub.df["subset"]) == [(0, 1, 2)]
+    assert list(sub.df["subset"]) == [("A", "B", "C")]
     pyphi.sweep(
         s, states=[(1, 0, 0)], subsets=np.array([[0, 1, 2], [0, 1]], dtype=object)
     )

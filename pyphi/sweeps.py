@@ -45,9 +45,11 @@ from pyphi.display import Row
 from pyphi.display import Section
 from pyphi.display import capped_table
 from pyphi.exceptions import WorkLimitExceeded
+from pyphi.labels import UnitLabels
 from pyphi.models.distinctions import UnresolvedDistinctions
 from pyphi.models.pandas import NUMERIC_COLUMNS
 from pyphi.models.pandas import ToPandasMixin
+from pyphi.models.pandas import unit_names
 from pyphi.models.quality import ReadingQuality
 from pyphi.models.quality import SystemQuality
 from pyphi.models.quality import reading_quality
@@ -91,7 +93,7 @@ class SweepResult(
     skipped : list of tuple
         The ``(substrate, formalism, subset, state)`` combinations left out of
         ``df`` because the state cannot be reached from any state, and so cannot
-        be analyzed.
+        be analyzed. They are given as in the first four columns of ``df``.
     config : ConfigSnapshot or None
         The configuration of the analyses. If the sweep compares versions of IIT, it is
         the active configuration, to which the preset of each version is applied.
@@ -106,7 +108,7 @@ class SweepResult(
       given as a mapping, its position if they were given as a sequence, and 0 for
       a single substrate.
     - ``formalism``: the version of IIT, such as ``"IIT_4_0_2026"``.
-    - ``subset``: the units of the system, as sorted indices.
+    - ``subset``: the labels of the system's units, in the order of the substrate.
     - ``state``: the state of the whole substrate, as the index of each unit's
       state.
 
@@ -434,7 +436,8 @@ def _require_reachable(
             try:
                 System(substrates[label], state, subset=subset)
             except _UNREACHABLE as error:
-                error.add_note(_note((label, formalism, subset, state)))
+                cell = label, formalism, subset, state
+                error.add_note(_note(_named(cell, substrates[label].unit_labels)))
                 errors[key] = error
             else:
                 errors[key] = None
@@ -457,6 +460,17 @@ def _requests(
     ]
 
 
+def _named(
+    cell: tuple[Any, ...], unit_labels: UnitLabels, active: str | None = None
+) -> tuple[Any, ...]:
+    """Return a cell as the table shows it, with the labels of the units.
+
+    ``active`` is the version of IIT for a cell without one.
+    """
+    label, formalism, subset, state = cell
+    return label, formalism or active, unit_names(subset, unit_labels), state
+
+
 def _note(cell: tuple[Any, ...]) -> str:
     """Say which cell an error belongs to, with the names of the table's columns."""
     given = zip(_AXIS_NAMES, cell, strict=True)
@@ -476,7 +490,8 @@ def _run_request(labeled: tuple[Any, AnalysisRequest], *, skip: bool) -> Any:
     except Exception as error:
         if skip and isinstance(error, _UNREACHABLE):
             return _Skipped()
-        error.add_note(_note((label, request.formalism, request.subset, request.state)))
+        cell = label, request.formalism, request.subset, request.state
+        error.add_note(_note(_named(cell, request.substrate.unit_labels)))
         raise
 
 
@@ -604,7 +619,7 @@ def _quantity_frame(rows: list[dict[str, Any]], compute: Any) -> pd.DataFrame:
 
 
 def _build_df(
-    keys: list[tuple[Any, str, tuple, tuple]], rows: list[dict[str, Any]], compute: Any
+    keys: list[tuple[Any, ...]], rows: list[dict[str, Any]], compute: Any
 ) -> pd.DataFrame:
     """The table of a sweep: one column per axis, then the computed values."""
     axes = pd.DataFrame(
@@ -713,8 +728,8 @@ def sweep(
     >>> result = pyphi.sweep(substrate, states=[(0, 0, 0), (1, 0, 0)])
     >>> result.df[["subset", "state", "phi"]].round(3)
           subset      state    phi
-    0  (0, 1, 2)  (0, 0, 0)  0.067
-    1  (0, 1, 2)  (1, 0, 0)  0.134
+    0  (A, B, C)  (0, 0, 0)  0.067
+    1  (A, B, C)  (1, 0, 0)  0.134
     """
     start = time.perf_counter()
     by_label, cells, skip = _combinations(
@@ -738,8 +753,8 @@ def sweep(
     active = config.formalism.iit.version
     keys, analyzed, skipped = [], [], []
     for cell in cells:
-        label, formalism, subset, state = cell
-        key, result = (label, formalism or active, subset, state), results[cell]
+        key = _named(cell, by_label[cell[0]].unit_labels, active)
+        result = results[cell]
         if isinstance(result, _Skipped):
             skipped.append(key)
         else:

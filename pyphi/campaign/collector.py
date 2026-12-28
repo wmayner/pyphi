@@ -52,6 +52,7 @@ from pyphi.formalism.iit4 import bounds
 from pyphi.formalism.iit4 import diagnostic_system_state
 from pyphi.formalism.iit4 import resolve_intrinsic_congruence
 from pyphi.formalism.iit4 import system_intrinsic_specification
+from pyphi.labels import UnitLabels
 from pyphi.measures.distribution import resolve_mechanism_measure
 from pyphi.models import Distinction
 from pyphi.models import _null_sia
@@ -69,6 +70,7 @@ from pyphi.sweeps import SweepResult
 from pyphi.sweeps import _build_df
 from pyphi.sweeps import _cell_key
 from pyphi.sweeps import _extract_row
+from pyphi.sweeps import _named
 from pyphi.sweeps import _sweep_settings
 from pyphi.system import System
 from pyphi.warnings import PyPhiWarning
@@ -85,12 +87,14 @@ _RESOLUTION_STATE_WARN_UNITS = 12
 _SIA_KINDS = ("whole_sia", "sia_range")  # the tasks that search for φₛ
 
 
-def _label_formalism(cells: Any, manifest: CampaignManifest) -> list[tuple[Any, ...]]:
-    """Replace None, for the active configuration, with that configuration's version."""
-    version = manifest.active_version
+def _named_cells(cells: Any, manifest: CampaignManifest) -> list[tuple[Any, ...]]:
+    """Return cells as the table of :func:`pyphi.sweep` shows them."""
+    labels = {
+        name: UnitLabels(names, range(len(names)))
+        for name, names in manifest.unit_labels.items()
+    }
     return [
-        (label, version if formalism is None else formalism, subset, state)
-        for label, formalism, subset, state in cells
+        _named(cell, labels[str(cell[0])], manifest.active_version) for cell in cells
     ]
 
 
@@ -489,11 +493,11 @@ def _collect_sweep(
             raw.append(outcome.result)
 
     rows = [_extract_row(result, compute) for result in raw]
-    df = _build_df(_label_formalism(keys, manifest), rows, compute)
+    df = _build_df(_named_cells(keys, manifest), rows, compute)
     return SweepResult(
         df=df,
         results=raw,
-        skipped=_label_formalism(skipped, manifest),
+        skipped=_named_cells(skipped, manifest),
         config=_settings(manifest),
     )
 
@@ -645,9 +649,9 @@ def _collect_ces(
             stacklevel=4,
         )
 
-    labeled_cells = _label_formalism(cells, manifest)
+    labeled_cells = _named_cells(cells, manifest)
     df = _build_df(labeled_cells, rows, manifest.compute)
-    skipped = _label_formalism(manifest.skipped_cells, manifest)
+    skipped = _named_cells(manifest.skipped_cells, manifest)
     return SweepResult(
         df=df, results=results, skipped=skipped, config=_settings(manifest)
     )

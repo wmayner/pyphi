@@ -306,7 +306,9 @@ def test_phi_posterior_has_value_equality_a_card_and_a_frame(grid3_phi_posterior
     assert frame["uncovered_states"].iloc[0] == pp.coverage.uncovered_states
     assert (frame["prior_only_rows"] == len(pp.coverage.uncovered_states)).all()
     assert len(frame) == len(pp.samples)
-    assert list(frame["complex"]) == list(pp.complex_samples)
+    assert list(frame["complex"]) == [
+        units and tuple(pp.unit_labels[i] for i in units) for units in pp.complex_samples
+    ]
     np.testing.assert_array_equal(frame["complex_phi"], pp.complex_phi_samples)
     text = repr(pp)
     assert "PhiPosterior" in text and "Provenance" not in text

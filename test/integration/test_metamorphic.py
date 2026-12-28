@@ -485,6 +485,10 @@ def _back(units, p):
     return tuple(sorted(p[i] for i in units))
 
 
+def _back_from_labels(labels, substrate, p):
+    return _back(substrate.unit_labels.coerce_to_indices(labels), p)
+
+
 @pytest.mark.parametrize(("formalism", "name"), COMPLEX_CASES)
 def test_complexes_and_sweeps_are_invariant_under_unit_permutation(formalism, name):
     """all_sias, complexes and a sweep over every subset map onto the
@@ -516,14 +520,17 @@ def test_complexes_and_sweeps_are_invariant_under_unit_permutation(formalism, na
     for (_, c), (_, d) in zip(found, pfound, strict=True):
         assert close(c.phi, d.phi)
         assert close(c.exclusion_margin, d.exclusion_margin)
-    rows = {tuple(r.subset): r.phi for r in sweeps[0].df.itertuples()}
-    prows = {_back(r.subset, p): r.phi for r in sweeps[1].df.itertuples()}
+    (rows, skipped), (prows, pskipped) = (
+        (
+            {_back_from_labels(r.subset, *of): r.phi for r in result.df.itertuples()},
+            {_back_from_labels(cell[2], *of) for cell in result.skipped},
+        )
+        for result, *of in zip(sweeps, (substrate, permuted), (identity, p), strict=True)
+    )
     assert set(rows) == set(prows)
     for units, phi in rows.items():
         assert close(phi, prows[units]), units
-    assert {_back(s[2], p) for s in sweeps[1].skipped} == {
-        tuple(s[2]) for s in sweeps[0].skipped
-    }
+    assert skipped == pskipped
 
 
 @pytest.mark.parametrize("compute", ["sia", "ces"])
@@ -551,9 +558,13 @@ def test_sweep_over_all_states_is_invariant_under_unit_permutation(compute):
         }
         a = pyphi.sweep(substrate, **kwargs)
         b = pyphi.sweep(permuted, **kwargs)
-    rows = {(tuple(r["state"]), tuple(r["subset"])): r for _, r in a.df.iterrows()}
+    identity = _identity(substrate.size)
+    rows = {
+        (r["state"], _back_from_labels(r["subset"], substrate, identity)): r
+        for _, r in a.df.iterrows()
+    }
     prows = {
-        (back_state(tuple(r["state"])), _back(r["subset"], p)): r
+        (back_state(r["state"]), _back_from_labels(r["subset"], permuted, p)): r
         for _, r in b.df.iterrows()
     }
     assert set(rows) == set(prows)
@@ -568,8 +579,12 @@ def test_sweep_over_all_states_is_invariant_under_unit_permutation(compute):
     for key, row in rows.items():
         for column in ["phi"] if key in tied else columns:
             assert close(row[column], prows[key][column]), (key, column)
-    assert {(tuple(s[3]), tuple(s[2])) for s in a.skipped} == {
-        (back_state(tuple(s[3])), _back(s[2], p)) for s in b.skipped
+    assert {
+        (state, _back_from_labels(units, substrate, identity))
+        for _, _, units, state in a.skipped
+    } == {
+        (back_state(state), _back_from_labels(units, permuted, p))
+        for _, _, units, state in b.skipped
     }
 
 

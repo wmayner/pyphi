@@ -233,7 +233,7 @@ class Complex(
 
     def _pandas_record(self) -> dict[str, Any]:
         # ``unit_indices`` is the micro footprint; for a grain-search complex,
-        # ``subset`` holds indices of the macro system's units.
+        # ``subset`` holds the labels of the macro system's units.
         return {
             "unit_indices": self.unit_indices,
             **self.sia._pandas_record(),

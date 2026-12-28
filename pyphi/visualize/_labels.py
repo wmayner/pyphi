@@ -100,12 +100,3 @@ def state_labels(states: Iterable[Iterable[Any]]) -> list[str]:
     names = [[str(value) for value in state] for state in states]
     separator = "," if any(len(name) > 1 for state in names for name in state) else ""
     return [separator.join(state) for state in names]
-
-
-def unit_labels_of(result: Any) -> Any:
-    """Return the labels of the units that a result is about, or None if it has none."""
-    for owner in (result, getattr(result, "sia", None)):
-        labels = getattr(owner, "unit_labels", None)
-        if labels is not None:
-            return labels
-    return None
