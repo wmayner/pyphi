@@ -155,7 +155,7 @@ def test_apply_partition_partition_dependent_state_still_differs(s):
     # Genuine difference: the two cuts sever different edges.
     assert not np.array_equal(sys_a.cm, sys_b.cm)
     assert not np.array_equal(
-        sys_a._index2unit[2].effect_marginal, sys_b._index2unit[2].effect_marginal
+        sys_a.effect_repertoire((0, 1), (2,)), sys_b.effect_repertoire((0, 1), (2,))
     )
 
 
@@ -375,8 +375,6 @@ def test_proper_marginals_condition_on_external_indices_overlap() -> None:
     """When external_indices overlaps unit_indices (as in the systems of a
     transition), the proper marginals condition on the external units — not the
     complement of the system — and drop only non-system external input dims."""
-    from pyphi.core.tpm.marginalization import _effect_marginal_factored
-
     substrate = _asymmetric_substrate()
     state = (1, 0, 1)
     with config.override(validate_system_states=False):
@@ -391,7 +389,7 @@ def test_proper_marginals_condition_on_external_indices_overlap() -> None:
     proper = sys_.proper_effect_marginal
     # Expected: condition on the external units {1: 0, 2: 1}, then drop only
     # the non-system external axis {2}.
-    expected = _effect_marginal_factored(substrate.factored_tpm, {1: 0, 2: 1})
+    expected = substrate.factored_tpm.condition({1: 0, 2: 1})
     for slot, node in enumerate(sys_.unit_indices):
         e = np.squeeze(expected.factor(node), axis=(2,))
         assert proper.factor(slot).shape == e.shape

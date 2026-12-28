@@ -114,20 +114,23 @@ def _slice(source: _Source, index: tuple[slice | int, ...]) -> _Source:
 
 def integers(values: Likelihood) -> tuple[NDArray[np.object_], int]:
     """Return floats as exact integers with a common divisor, which is a power of two."""
-    # A compact factor can have many singleton axes. NumPy's flat
-    # iterator rejects more than 32 dimensions even on a two-entry row.
-    if isinstance(values, Binary):
-        ratios = [
-            binary_ratio(float(a), float(b))
-            for a, b in zip(
-                values.selected.reshape(-1), values.other.reshape(-1), strict=True
-            )
-        ]
-    else:
-        ratios = [float(value).as_integer_ratio() for value in values.reshape(-1)]
-    divisor = max(d for _, d in ratios)
-    numerators = [n * (divisor // d) for n, d in ratios]
-    return np.array(numerators, dtype=object).reshape(values.shape), divisor
+    pair = isinstance(values, Binary)
+    floats = np.minimum(values.selected, values.other) if pair else values
+    mantissas, exponents = np.frexp(floats.reshape(-1))
+    numerators = np.ldexp(mantissas, 53).astype(np.int64)
+    # Divide each integer by its largest power of two, so that the divisor is the
+    # smallest possible. That of 0 is taken to be 2**52.
+    powers = np.frexp((numerators & -numerators).astype(np.float64))[1] - 1
+    powers = np.where(numerators == 0, 52, powers)
+    exponents = np.where(numerators == 0, 0, exponents + powers - 53)
+    bits = -int(exponents.min(initial=0))
+    shifts = (exponents + bits).astype(object)
+    result = np.left_shift((numerators >> powers).astype(object), shifts, dtype=object)
+    divisor = 1 << bits
+    if pair:
+        larger = (values.selected > values.other).reshape(-1)
+        result[larger] = divisor - result[larger]
+    return result.reshape(values.shape), divisor
 
 
 def exact_sum(values: NDArray[np.float64]) -> tuple[int, int]:
@@ -251,7 +254,7 @@ def sum_product(
         The sums as integers, with one axis for each variable in ``keep``, and their
         common divisor. ``None`` if a table would be too large.
     """
-    from pyphi.core.repertoire_algebra import (
+    from pyphi.core._elimination import (
         _elimination_order,  # pyright: ignore[reportPrivateUsage]
     )
 
@@ -376,7 +379,7 @@ def _posterior_product(
     separate into groups (:func:`_hidden_components`). Each group is then summed by
     itself, and the results are multiplied. ``None`` is returned if this fails too.
     """
-    from pyphi.core.repertoire_algebra import elimination_work_entries
+    from pyphi.core._elimination import elimination_work_entries
     from pyphi.core.tpm.marginalization import (
         _MAX_INTERMEDIATE_ELEMENTS,  # pyright: ignore[reportPrivateUsage]
     )
@@ -515,62 +518,6 @@ class DyadicSum:
     def normalized(self, mass: DyadicSum, count: int = 1) -> float:
         """Return the sum divided by ``mass`` and by ``count``, rounded once."""
         return (self.numerator * mass.divisor) / (self.divisor * mass.numerator * count)
-
-
-def average_cells(
-    factors: list[Factor],
-    keep: tuple[int, ...],
-    parents: tuple[int, ...],
-    forward: NDArray[np.float64],
-    result: NDArray[np.float64],
-    mask: NDArray[np.bool_],
-) -> None:
-    """Compute some entries of an average of transition probabilities, exactly.
-
-    This is for a table that is too large to be converted to integers as a whole. The
-    average is over the states of the inputs in ``keep``, weighted by their likelihoods
-    (:func:`factor_blocks`). The entries that ``mask`` marks are computed one by one,
-    rounded once and written to ``result``.
-
-    Raises
-    ------
-    pyphi.exceptions.IntractableCauseInversionError
-        If the likelihoods cannot be computed because a table would be too large.
-    """
-    from itertools import batched
-
-    # Positive rows in an explicit forward table cost at least this
-    # many cells already. Limit the exact accumulators to one batch.
-    shape = (2,) * (len(parents) - len(keep) + 1)
-    bits = tuple(keep.index(p) if p in keep else -1 for p in parents)
-    marked = mask.reshape(shape)
-    selected = (idx for idx in np.ndindex(shape) if marked[idx])
-    for cells in batched(selected, _MAX_CELLS, strict=False):
-        partial = [DyadicSum() for _ in cells]
-        mass = DyadicSum()
-        for block in factor_blocks(factors, keep):
-            if block is None:
-                raise exceptions.IntractableCauseInversionError(
-                    "cannot resolve a cause probability near the subnormal range "
-                    "within the integer posterior budget"
-                )
-            posterior, scale = block
-            mass.add(sum(w for _, w in posterior), scale)
-            for j, cell in enumerate(cells):
-                letter = cell[-1]
-                for exterior, weight in posterior:
-                    fixed = iter(cell[:-1])
-                    index = tuple(
-                        next(fixed) if b < 0 else (exterior >> b) & 1 for b in bits
-                    )
-                    row = forward[index]
-                    num, den = binary_ratio(float(row[letter]), float(row[1 - letter]))
-                    partial[j].add(num * weight, den * scale)
-        for cell, value in zip(cells, partial, strict=True):
-            # The full-rank layout has extra singleton axes.
-            indices = iter(cell)
-            location = tuple(next(indices) if size > 1 else 0 for size in result.shape)
-            result[location] = value.normalized(mass)
 
 
 def replace(

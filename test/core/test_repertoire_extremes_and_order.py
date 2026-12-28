@@ -172,7 +172,7 @@ def test_rare_cause_specification_is_scale_invariant(k, states):
     np.testing.assert_array_equal(spec.unconstrained_repertoire, raw.mean())
 
 
-def test_normal_total_with_subnormal_mean_rescales_dense_and_compact_causes():
+def test_normal_total_with_subnormal_mean_is_rescaled():
     factors = 1.01 + np.arange(4) / 9
     tpm = np.column_stack([factors, factors]) * 2.0**-512
     pair = (0, 1)
@@ -180,11 +180,10 @@ def test_normal_total_with_subnormal_mean_rescales_dense_and_compact_causes():
     expected /= expected.sum()
     with IIT_4_CONFIG:
         system = System(Substrate(tpm), (1, 1))
-        dense = system.cause_repertoire(pair, pair)
-        raw, compact, _ = ra.compact_cause_repertoire_bundle(system, pair, pair)
+        repertoire = system.cause_repertoire(pair, pair)
+        raw = system.forward_repertoire(Direction.CAUSE, pair, pair)
     assert raw.mean() < SMALLEST_NORMAL <= raw.sum()
-    np.testing.assert_array_equal(dense, expected)
-    np.testing.assert_array_equal(compact, expected)
+    np.testing.assert_array_equal(repertoire, expected)
 
 
 @pytest.mark.parametrize(
@@ -201,8 +200,7 @@ def test_noising_an_input_preserves_support_at_the_least_subnormal(weights):
     cause = Direction.CAUSE
     with IIT_4_CONFIG:
         system = System(Substrate(tpm), (1, 0))
-        dense = system.cause_repertoire(pair, pair)
-        _, compact, _ = ra.compact_cause_repertoire_bundle(system, pair, pair)
+        repertoire = system.cause_repertoire(pair, pair)
         spec = system.intrinsic_specification(
             cause, pair, pair, specification_measure="GENERALIZED_INTRINSIC_DIFFERENCE"
         )
@@ -217,8 +215,7 @@ def test_noising_an_input_preserves_support_at_the_least_subnormal(weights):
                 )
         with pytest.raises(FloatingPointError, match="smallest normal"):
             system.find_mip(cause, pair, pair)
-    np.testing.assert_array_equal(dense.squeeze(), expected)
-    np.testing.assert_array_equal(compact, expected)
+    np.testing.assert_array_equal(repertoire.squeeze(), expected)
     assert spec.state == (int(expected.argmax()),)
     assert spec.intrinsic_specification == pytest.approx(
         expected.max() * math.log2(2 * expected.max())
@@ -327,11 +324,8 @@ def test_cause_ratios_survive_rounding_the_background_marginal(n, mode):
         raw = system.proper_cause_marginal.compact_factor(0)[..., 1]
         # t/4 and 3t/4 round to 0 and t. Both events are possible.
         np.testing.assert_array_equal(raw, [0.0, t])
-        _, compact, _ = ra.compact_cause_repertoire_bundle(system, unit, unit)
-        np.testing.assert_allclose(compact, [0.25, 0.75], atol=1e-15, rtol=0)
-        if n == 2:
-            dense = system.cause_repertoire(unit, unit)
-            np.testing.assert_allclose(dense.squeeze(), compact, atol=1e-15, rtol=0)
+        repertoire = ra.cause_repertoire(system, unit, unit).squeeze()
+        np.testing.assert_allclose(repertoire, [0.25, 0.75], atol=1e-15, rtol=0)
         with pytest.raises(FloatingPointError, match="smallest normal"):
             ra.checked_forward_probability(system, cause, unit, unit, (0,))
         with pytest.raises(FloatingPointError, match="smallest normal"):
@@ -357,12 +351,10 @@ def test_cause_likelihood_before_averaging_a_free_or_cut_input(cut):
             system = system.apply_partition(
                 DirectedBipartition(Direction.EFFECT, (1,), (0,))
             )
-        dense = system.cause_repertoire(unit, unit)
-        _, compact, _ = ra.compact_cause_repertoire_bundle(system, unit, unit)
+        repertoire = system.cause_repertoire(unit, unit)
         with pytest.raises(FloatingPointError, match="smallest normal"):
             ra.checked_forward_probability(system, Direction.CAUSE, unit, unit, (0,))
-    np.testing.assert_array_equal(dense.squeeze(), [0.25, 0.75])
-    np.testing.assert_array_equal(compact, [0.25, 0.75])
+    np.testing.assert_array_equal(repertoire.squeeze(), [0.25, 0.75])
 
 
 def test_partition_shares_unrounded_marginals_on_convention_switch():
@@ -382,7 +374,7 @@ def test_partition_shares_unrounded_marginals_on_convention_switch():
                 np.testing.assert_array_equal(post.squeeze(), [0.25, 0.75])
 
 
-def test_compact_averaging_cannot_give_a_reducible_effect_positive_phi():
+def test_averaging_cannot_give_a_reducible_effect_positive_phi():
     # All 14 inputs affect the output. The only two perturbations cancel
     # when averaged over the first axis. The complete cut thus has φ = 0.
     # Summing all 16,384 rows together risks a spurious positive value
@@ -396,9 +388,7 @@ def test_compact_averaging_cannot_give_a_reducible_effect_positive_phi():
     substrate = Substrate.from_factors(factors, parents=[inputs] + [()] * (n - 1))
     with IIT_4_CONFIG, config.override(precision=13, shortcircuit_sia=True):
         system = System(substrate, (1,) * n, subset=inputs)
-        np.testing.assert_array_equal(
-            ra.compact_effect_repertoire(system, (), (0,)), [0.1, 0.9]
-        )
+        np.testing.assert_array_equal(ra.effect_repertoire(system, (), (0,)), [0.1, 0.9])
         result = system.find_mip(Direction.EFFECT, inputs, (0,))
         assert result.phi == 0
         assert result.signed_phi == 0
@@ -419,7 +409,7 @@ def test_wide_mean_preserves_each_output_across_blocks(monkeypatch):
             assert mean == pytest.approx(math.fsum(row) / n, rel=1e-15, abs=0)
 
 
-def test_compact_means_match_the_input_order_for_causes_and_shared_effects():
+def test_means_match_the_input_order_for_causes_and_shared_effects():
     # Both targets take input 0. Marginalizing the other inputs before
     # summing over 0 must match the ordinary per-unit calculation.
     rng = np.random.default_rng(12345)
@@ -436,11 +426,11 @@ def test_compact_means_match_the_input_order_for_causes_and_shared_effects():
         for axis in range(1, n):
             means = means.mean(axis=axis, keepdims=True)
         means = means.reshape(2, 2)
-        forward, _, _ = ra.compact_cause_repertoire_bundle(system, outputs, (0,))
-        np.testing.assert_array_equal(forward, means[:, 1] ** 2)
+        forward = system.forward_repertoire(Direction.CAUSE, outputs, (0,))
+        np.testing.assert_array_equal(forward.squeeze(), means[:, 1] ** 2)
         expected = (np.outer(means[0], means[0]) + np.outer(means[1], means[1])) / 2
-        joint = ra.compact_unconstrained_forward_effect_repertoire(system, (0,), outputs)
-        np.testing.assert_array_equal(joint, expected)
+        joint = system.unconstrained_forward_repertoire(Direction.EFFECT, (0,), outputs)
+        np.testing.assert_array_equal(joint.squeeze(), expected)
 
 
 class TestPotentialPurviewOrder:

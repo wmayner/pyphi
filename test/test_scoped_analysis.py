@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 
 import pyphi
-from pyphi.core import repertoire_algebra as ra
 from pyphi.direction import Direction
 from pyphi.relations import AnalyticalRelations
 from pyphi.scope import AxisScope
@@ -72,91 +71,6 @@ class TestCESScopeHelpers:
     def test_a_limit_that_is_not_a_dictionary_is_refused(self, limit):
         with pytest.raises(ValueError, match=r"scope\['mechanisms'\] must be a dict"):
             CESScope.from_dict({"mechanisms": limit})
-
-
-class TestCompactRepertoireParity:
-    def test_compact_matches_canonical_across_substrates(self):
-        rng = np.random.default_rng(7)
-        with pyphi.config.override(validate_connectivity=False):
-            n = 5
-            tpm = rng.uniform(0.05, 0.95, size=(1 << n, n))
-            cm = np.array(
-                [
-                    [1, 1, 0, 0, 1],
-                    [1, 1, 1, 0, 0],
-                    [0, 1, 1, 1, 0],
-                    [0, 0, 1, 1, 1],
-                    [1, 0, 0, 1, 1],
-                ]
-            )
-            sub_bin = pyphi.Substrate(tpm, cm=cm)
-            ks = (2, 3, 2, 2)
-            parents = [(0, 1), (0, 1, 2), (1, 2, 3), (2, 3)]
-            factors = [
-                rng.dirichlet(np.ones(ks[u]), size=tuple(ks[p] for p in ps))
-                for u, ps in enumerate(parents)
-            ]
-            sub_kary = pyphi.Substrate.from_factors(factors, parents=parents)
-
-            cases = [
-                pyphi.System(sub_bin, (1, 0, 1, 1, 0)),
-                pyphi.System(
-                    sub_bin,
-                    (1, 0, 1, 1, 0),
-                    subset=(0, 1, 2, 3),
-                    background_conditioning="CONDITION_CURRENT_STATE",
-                ),
-                pyphi.System(pyphi.examples.iit4_2023_fig1a_substrate(), (1, 0, 0)),
-                pyphi.System(sub_kary, (1, 2, 0, 1)),
-            ]
-
-            for sys_obj in cases:
-                units = sys_obj.unit_indices
-                for m_k in range(1, min(3, len(units)) + 1):
-                    for mech in list(itertools.combinations(units, m_k))[:5]:
-                        for p_k in range(1, min(3, len(units)) + 1):
-                            for purv in list(itertools.combinations(units, p_k))[:5]:
-                                c_fwd, c_rep, c_ue = ra.compact_cause_repertoire_bundle(
-                                    sys_obj, mech, purv
-                                )
-                                assert np.allclose(
-                                    c_fwd,
-                                    ra.forward_cause_repertoire(
-                                        sys_obj, mech, purv, None
-                                    ).squeeze(),
-                                    atol=1e-13,
-                                    rtol=1e-13,
-                                )
-                                assert np.allclose(
-                                    c_rep,
-                                    ra.cause_repertoire(sys_obj, mech, purv).squeeze(),
-                                    atol=1e-13,
-                                    rtol=1e-13,
-                                )
-                                assert np.allclose(
-                                    c_ue,
-                                    ra.unconstrained_forward_cause_repertoire(
-                                        sys_obj, mech, purv
-                                    ).squeeze(),
-                                    atol=1e-13,
-                                    rtol=1e-13,
-                                )
-                                assert np.allclose(
-                                    ra.compact_effect_repertoire(sys_obj, mech, purv),
-                                    ra.effect_repertoire(sys_obj, mech, purv).squeeze(),
-                                    atol=1e-13,
-                                    rtol=1e-13,
-                                )
-                                assert np.allclose(
-                                    ra.compact_unconstrained_forward_effect_repertoire(
-                                        sys_obj, mech, purv
-                                    ),
-                                    ra.unconstrained_forward_effect_repertoire(
-                                        sys_obj, mech, purv
-                                    ).squeeze(),
-                                    atol=1e-13,
-                                    rtol=1e-13,
-                                )
 
 
 class TestConnectedMechanismEnumeration:
@@ -608,9 +522,6 @@ class TestPast64UnitsPartialPhiStructure:
         assert len(dists) == 2
 
     def test_compact_subset_sia_and_ces_past_63_units_matches_small_oracle(self):
-        from pyphi.core.tpm.marginalization import _cause_marginal_factored
-        from pyphi.core.tpm.marginalization import cause_marginal_compact
-
         rng = np.random.default_rng(123)
         ks = (2, 3, 2, 2, 3)
         parents = [(0, 1, 3), (0, 1, 2, 4), (1, 2, 3), (2, 3, 4), (0, 3, 4)]
@@ -621,15 +532,6 @@ class TestPast64UnitsPartialPhiStructure:
         sub5 = pyphi.Substrate.from_factors(factors, parents)
         state5 = (1, 2, 0, 1, 1)
         subset = (0, 1, 2)
-
-        # Direct Eq. 4 parity on compact cause marginalization.
-        ref = _cause_marginal_factored(sub5.factored_tpm, state5, subset)
-        ct, ci = cause_marginal_compact(sub5.factored_tpm, state5, subset)
-        for u in subset:
-            drop = tuple(ax for ax in range(5) if ax not in ci[u])
-            assert np.allclose(
-                ct[u], np.squeeze(ref.factor(u), axis=drop), atol=1e-13, rtol=1e-13
-            )
 
         # Embed sub5 into a 70u substrate and verify exact parity of full
         # analyze() (SIA + CES + relations) under both background conventions

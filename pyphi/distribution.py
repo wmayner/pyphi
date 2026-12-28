@@ -9,15 +9,14 @@ the unit's states. The axis of any other unit has size 1.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable
 
 import numpy as np
 
-from .cache import cache
 from .types import Purview
 from .types import Repertoire
 from .types import UnitIndices
-from .utils import np_immutable
 
 
 def normalize(a: Repertoire) -> Repertoire:
@@ -192,7 +191,6 @@ def flatten(
     return repertoire.squeeze().ravel(order=order)
 
 
-@cache()
 def max_entropy_distribution(
     all_node_indices: UnitIndices,
     purview: Purview,
@@ -215,9 +213,7 @@ def max_entropy_distribution(
     Returns
     -------
     numpy.ndarray
-        The repertoire. The array is cached and read-only.
+        The repertoire.
     """
-    distribution = np.ones(
-        repertoire_shape(all_node_indices, purview, alphabet_sizes=alphabet_sizes)
-    )
-    return np_immutable(distribution / distribution.size)
+    shape = repertoire_shape(all_node_indices, purview, alphabet_sizes=alphabet_sizes)
+    return np.full(shape, 1 / math.prod(shape))

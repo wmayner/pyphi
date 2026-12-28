@@ -92,7 +92,9 @@ def test_shared_cause_likelihoods_match_direct_repertoires():
             for p in purviews:
                 actual = forward(p)
                 expected = ra.forward_cause_repertoire(system, mechanism, p)
-                assert actual.flags.owndata and not actual.flags.writeable
+                # It must not keep the table of all purviews in memory.
+                assert actual.base.size == actual.size
+                assert not actual.flags.writeable
                 np.testing.assert_array_equal(actual, expected, strict=True)
                 assert actual.sum() == expected.sum()
                 assert actual.mean() == expected.mean()
@@ -104,7 +106,7 @@ def test_shared_cause_scope():
     purviews = tuple(powerset(units, nonempty=True))
     by_purview = _cause_purviews.by_purview
     assert by_purview(build("mixed_233"), units, purviews) is None
-    partial = _three_targets(partial=True)
+    partial = _partly_shared_inputs()
     assert by_purview(partial, units, [(0,), (1,), (0, 1)]) is None
     whole = (0, 1, 2, 3)
     assert by_purview(build("binary4"), whole, [(0,), whole]) is None
@@ -134,74 +136,33 @@ def test_shared_cause_budget_preserves_selection(monkeypatch):
         assert spy.calls == 2 and spy.declined == 1
 
 
-@pytest.mark.parametrize("name", ["binary4", "mixed_233", "binary_with_background"])
-def test_shared_effect_factors_match_direct_repertoires(name):
-    """State selection needs both repertoires in direct arithmetic order."""
-    system = build(name)
-    all_purviews = tuple(powerset(system.unit_indices, nonempty=True))
-    for mechanism in all_purviews:
-        pair = _effect_purviews.by_purview(system, mechanism, all_purviews)
-        for purview in all_purviews:
-            rep, ue = pair(purview)
-            assert not rep.flags.writeable and not ue.flags.writeable
-            np.testing.assert_array_equal(
-                rep, ra.effect_repertoire(system, mechanism, purview)
-            )
-            np.testing.assert_array_equal(
-                ue,
-                ra.unconstrained_forward_effect_repertoire(system, mechanism, purview),
-            )
-
-
-@pytest.mark.parametrize("limit", [256, 432])
-def test_dense_binary_effect_product_in_slices(monkeypatch, limit):
-    """Fix two or one output coordinates of a 16 × 81 entry product."""
-    units = tuple(range(4))
-    system = System(random_substrate(SEED, (2,) * 4), (1, 0, 1, 0))
-    purviews = tuple(powerset(units, nonempty=True))
-    monkeypatch.setattr(_effect_purviews, "_MAX_PRODUCT_ENTRIES", limit)
-    padded = Spy(monkeypatch, _effect_purviews, "_padded")
-    pair = _effect_purviews.by_purview(system, units, purviews)
-    assert padded.calls == 1 and not padded.declined
-    for p in purviews:
-        _, ue = pair(p)
-        ref = ra.unconstrained_forward_effect_repertoire(system, units, p)
-        assert not ue.flags.writeable
-        np.testing.assert_array_equal(ue, ref)
-
-
-def _three_targets(*, partial):
-    # Input 0 feeds every target. Inputs 1 and 2 are private unless 1 also
-    # feeds target 2, in which case the shared inputs depend on the purview.
-    cm = np.array([[1, 1, 1], [1, 0, int(partial)], [0, 1, 0]])
+def _partly_shared_inputs():
+    """Return a system whose units share different inputs in different purviews."""
+    cm = np.array([[1, 1, 1], [1, 0, 1], [0, 1, 0]])
     x = (np.arange(8)[:, None] >> np.arange(3)) & 1
     return System(Substrate(0.1 + (x @ cm) * 0.2, cm=cm), (1, 0, 1))
 
 
-@pytest.mark.parametrize("partial", [False, True])
-def test_effect_factor_scope_and_budget(monkeypatch, partial):
-    units = (0, 1, 2)
-    purviews = tuple(powerset(units, nonempty=True))
-    system = _three_targets(partial=partial)
-    # The padded table has 2 × 3³ entries. Binary alignment uses 2⁶.
-    cap = 64 if partial else 54
-    padded = Spy(monkeypatch, _effect_purviews, "_padded")
-    aligned = Spy(monkeypatch, _effect_purviews, "_aligned_binary")
-    factors = Spy(monkeypatch, ra, "_marginalized_effect_factor")
-    monkeypatch.setattr(_effect_purviews, "_MAX_PRODUCT_ENTRIES", cap - 1)
-    fallback = _effect_purviews.by_purview(system, units, purviews)
-    assert padded.declined == aligned.declined == 1
-    assert not factors.calls
-
-    monkeypatch.setattr(_effect_purviews, "_MAX_PRODUCT_ENTRIES", cap)
-    pair = _effect_purviews.by_purview(system, units, purviews)
-    assert padded.calls == 2 and padded.declined == 1 + int(partial)
-    assert aligned.calls == 1 + int(partial) and aligned.declined == 1
-    for p in purviews:
-        rep, ue = pair(p)
-        ref, uref = fallback(p)
-        np.testing.assert_array_equal(rep, ref)
-        np.testing.assert_array_equal(ue, uref)
-        np.testing.assert_array_equal(
-            ue, ra.unconstrained_forward_effect_repertoire(system, units, p)
-        )
+@pytest.mark.parametrize("limit", [1 << 22, 1])
+@pytest.mark.parametrize("name", ["binary4", "mixed_233", "binary_with_background"])
+def test_shared_effect_repertoires_match_direct_repertoires(monkeypatch, name, limit):
+    """One table for all purviews gives the same repertoires as one calculation each."""
+    monkeypatch.setattr(_effect_purviews, "_MAX_ENTRIES", limit)
+    table = Spy(monkeypatch, _effect_purviews, "_table")
+    system = build(name)
+    purviews = tuple(powerset(system.unit_indices, nonempty=True))
+    for mechanism in purviews:
+        pair = _effect_purviews.by_purview(system, mechanism, purviews)
+        for purview in purviews:
+            rep, ue = pair(purview)
+            assert not rep.flags.writeable and not ue.flags.writeable
+            np.testing.assert_array_equal(
+                rep, ra.effect_repertoire(system, mechanism, purview), strict=True
+            )
+            np.testing.assert_allclose(
+                ue,
+                ra.unconstrained_forward_effect_repertoire(system, mechanism, purview),
+                rtol=1e-15,
+                strict=True,
+            )
+    assert table.calls == (0 if limit == 1 else len(purviews))

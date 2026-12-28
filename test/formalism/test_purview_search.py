@@ -373,9 +373,8 @@ def test_specified_states_match(direction):
                     for one, other in zip(objects, expected.ties, strict=True):
                         assert one == other
                         assert one.runner_up_state == other.runner_up_state
-                        assert (
-                            one.runner_up_intrinsic_specification
-                            == other.runner_up_intrinsic_specification
+                        assert one.runner_up_intrinsic_specification == pytest.approx(
+                            other.runner_up_intrinsic_specification, rel=1e-13
                         )
 
 

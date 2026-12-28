@@ -18,7 +18,6 @@ from pyphi import validate
 from pyphi.conf import presets
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.core.tpm.marginalization import cause_marginal
-from pyphi.core.tpm.marginalization import cause_marginal_compact
 from pyphi.formalism.iit4 import bounds
 from pyphi.macro import MacroSystem
 from pyphi.macro import MacroUnit
@@ -644,7 +643,7 @@ def test_extreme_probability_reachability_and_marginalization(preset):
         progress_bars=False,
         cache_macro_construction=False,
     ):
-        # 1. Opposing column peaks in compact cause marginalization (2^-500, 2^-600).
+        # 1. Opposing column peaks in cause marginalization (2^-500, 2^-600).
         for exp in (500, 600):
             q = 2.0**-exp
             rows = np.array([[q, 1.0], [q, 1.0], [1.0, q], [1.0, q]])
@@ -653,8 +652,10 @@ def test_extreme_probability_reachability_and_marginalization(preset):
                 parents=[(0,)] * 4,
             )
             assert validate._state_in_image(tpm, (1, 1, 1, 1))
-            tables, _ = cause_marginal_compact(tpm, (1, 1, 1, 1), (0, 1))
-            np.testing.assert_array_equal(tables[0], tpm.compact_factor(0))
+            marginals = cause_marginal(tpm, (1, 1, 1, 1), (0, 1))
+            np.testing.assert_array_equal(
+                marginals.compact_factor(0), tpm.compact_factor(0)
+            )
 
         # 2. Disconnected rare observations must not drop a reachable subsystem.
         base = np.array(
@@ -741,29 +742,22 @@ def test_extreme_probability_reachability_and_marginalization(preset):
             [f_sys, f_need_one, f_need_zero], parents=[(0,), (0,), (0,)]
         )
         cm_reach = cause_marginal(bg_reach, (0, 1, 1), (0,))
-        tables_reach, _ = cause_marginal_compact(bg_reach, (0, 1, 1), (0,))
-        np.testing.assert_array_equal(tables_reach[0], bg_reach.compact_factor(0))
-        np.testing.assert_allclose(
-            cm_reach.factor(0)[1, 0, 0], f_sys[1], rtol=0.0, atol=0.0
-        )
+        np.testing.assert_array_equal(cm_reach.compact_factor(0), f_sys)
         with pytest.raises(exceptions.StateUnreachableBackwardsError):
             cause_marginal(bg_disjoint, (0, 1, 1), (0,))
-        with pytest.raises(exceptions.StateUnreachableBackwardsError):
-            cause_marginal_compact(bg_disjoint, (0, 1, 1), (0,))
 
 
 def test_extreme_probability_elimination_and_delayed_normalization():
     """Sum-product elimination and Eq. 4 weighted sums preserve support and
-    accuracy across extreme subnormal scales on both dense and compact paths."""
+    accuracy across extreme subnormal scales."""
 
     def _binary_factor(on):
         p = np.asarray(on, dtype=float)
         return np.stack((1.0 - p, p), axis=-1)
 
-    # 1. Late-masking underflow controls through public cause_marginal and
-    # cause_marginal_compact: eliminating binary bg unit 2 leaves [1, 2*t^2]
-    # on bg unit 1 before a later factor masks ([0, 1]) or weights ([t, 1]^2)
-    # unit 1. Ternary system unit 0 has P(Y_0=0 | X_1) = [0.5, 0.5] so its own
+    # 1. Late-masking underflow controls: eliminating binary bg unit 2 leaves
+    # [1, 2*t^2] on bg unit 1 before a later factor masks ([0, 1]) or weights
+    # ([t, 1]^2) unit 1. Ternary system unit 0 has P(Y_0=0 | X_1) = [0.5, 0.5] so its own
     # observation is neutral and its Eq. 4 factor reads out [0.5, w_0/2, w_1/2].
     f_ternary = np.array([[0.5, 0.5, 0.0], [0.5, 0.0, 0.5]], dtype=float)
     f_neutral = np.array([0.5, 0.5], dtype=float)
@@ -779,11 +773,9 @@ def test_extreme_probability_elimination_and_delayed_normalization():
         st_mask = (0, 1, 1, 1, 1)
         assert validate._state_in_image(tpm_mask, st_mask)
         cm_mask = cause_marginal(tpm_mask, st_mask, (0,))
-        tables_mask, _ = cause_marginal_compact(tpm_mask, st_mask, (0,))
         np.testing.assert_allclose(
-            cm_mask.factor(0).reshape(-1, 3)[0], [0.5, 0.0, 0.5], rtol=0.0, atol=1e-15
+            cm_mask.compact_factor(0), [0.5, 0.0, 0.5], rtol=0.0, atol=1e-15
         )
-        np.testing.assert_allclose(tables_mask[0], [0.5, 0.0, 0.5], rtol=0.0, atol=1e-15)
 
         tpm_ratio = FactoredTPM.from_factors(
             [f_ternary, f_neutral, a_factor, a_factor, c_factor, c_factor],
@@ -792,19 +784,15 @@ def test_extreme_probability_elimination_and_delayed_normalization():
         st_ratio = (0, 1, 1, 1, 1, 1)
         assert validate._state_in_image(tpm_ratio, st_ratio)
         cm_ratio = cause_marginal(tpm_ratio, st_ratio, (0,))
-        tables_ratio, _ = cause_marginal_compact(tpm_ratio, st_ratio, (0,))
         np.testing.assert_allclose(
-            cm_ratio.factor(0).reshape(-1, 3)[0],
+            cm_ratio.compact_factor(0),
             [0.5, 1.0 / 6.0, 1.0 / 3.0],
             rtol=0.0,
             atol=1e-15,
         )
-        np.testing.assert_allclose(
-            tables_ratio[0], [0.5, 1.0 / 6.0, 1.0 / 3.0], rtol=0.0, atol=1e-15
-        )
 
-    # 2. Public-path intermediate underflow (both dense and compact, both
-    # parent axis orders) and compact summed/peak division underflow at 2^-1074.
+    # 2. Intermediate underflow (both parent axis orders), and underflow in the
+    # division by the total at 2^-1074.
     for power in (300, 538, 600, 1073):
         q = 2.0 ** (-power)
         f_out = _binary_factor([0.25, 0.75])
@@ -825,17 +813,8 @@ def test_extreme_probability_elimination_and_delayed_normalization():
                 )
                 st = (1,) * tpm_int.n_units
                 assert validate._state_in_image(tpm_int, st)
-                cm_dense = cause_marginal(tpm_int, st, (0,))
-                tables_cmp, _ = cause_marginal_compact(tpm_int, st, (0,))
-                np.testing.assert_allclose(
-                    [
-                        float(cm_dense.factor(0).reshape(-1, 2)[0, -1]),
-                        float(tables_cmp[0][-1]),
-                    ],
-                    expected_on,
-                    rtol=0.0,
-                    atol=1e-15,
-                )
+                on = cause_marginal(tpm_int, st, (0,)).compact_factor(0)[1]
+                assert on == pytest.approx(expected_on, rel=0.0, abs=1e-15)
 
     for power in (1073, 1074):
         t_sub = 2.0 ** (-power)
@@ -849,11 +828,9 @@ def test_extreme_probability_elimination_and_delayed_normalization():
         )
         assert validate._state_in_image(tpm_div, (1, 1, 1))
         cm_div = cause_marginal(tpm_div, (1, 1, 1), (0,))
-        tables_div, _ = cause_marginal_compact(tpm_div, (1, 1, 1), (0,))
         np.testing.assert_allclose(
-            cm_div.factor(0).reshape(-1, 2)[0], [0.25, 0.75], rtol=0.0, atol=1e-15
+            cm_div.compact_factor(0), [0.25, 0.75], rtol=0.0, atol=1e-15
         )
-        np.testing.assert_allclose(tables_div[0], [0.25, 0.75], rtol=0.0, atol=1e-15)
 
     # 3. Delayed normalization through the final weighted sum: subnormal
     # outputs [t, t] and [t, 5t] with equal posterior [0.5, 0.5] give exact t
@@ -870,18 +847,14 @@ def test_extreme_probability_elimination_and_delayed_normalization():
             parents=[(1,), (1,)],
         )
         cm_w = cause_marginal(tpm_w, obs_state, (0,))
-        tables_w, _ = cause_marginal_compact(tpm_w, obs_state, (0,))
-        assert float(cm_w.factor(0).reshape(-1, 2)[0, 1]) == expected_val
-        assert float(tables_w[0][1]) == expected_val
+        assert cm_w.compact_factor(0)[1] == expected_val
 
     f_post = _binary_factor(np.array([0.0, 0.5, 0.5, 0.5]).reshape(2, 2))
     g_post = _binary_factor(np.array([1.0, t_min, t_min, t_min]).reshape(2, 2))
     h_post = _binary_factor(np.ones((2, 2)))
     tpm_post = FactoredTPM.from_factors([f_post, g_post, h_post], parents=[(1, 2)] * 3)
     cm_post = cause_marginal(tpm_post, (0, 1, 1), (0,))
-    tables_post, _ = cause_marginal_compact(tpm_post, (0, 1, 1), (0,))
-    assert float(cm_post.factor(0).reshape(-1, 2)[0, 1]) == t_min
-    assert float(tables_post[0][1]) == t_min
+    assert cm_post.compact_factor(0)[1] == t_min
 
 
 @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
@@ -908,9 +881,8 @@ def test_background_average_straddles_last_binary64_midpoint(preset):
             want = [float(Fraction(t) * x / norm) for x in map(Fraction, pair)]
             sub = Substrate.from_factored(tpm)
             macro, _ = macro_tpms(sub, units, (state,))
-            dense = cause_marginal(tpm, state, (0,)).factor(0)
-            compact = cause_marginal_compact(tpm, state, (0,))[0][0]
-            for table in (dense, compact, macro.factor(0)):
+            micro = cause_marginal(tpm, state, (0,))
+            for table in (micro.factor(0), macro.factor(0)):
                 np.testing.assert_array_equal(table.reshape(-1, 2)[:, 1], want)
             if any(want):
                 assert MacroSystem.from_micro(sub, units, (state,)).state == (1,)
@@ -941,7 +913,7 @@ def test_macro_midpoint_is_independent_of_unused_or_units(preset):
         np.testing.assert_array_equal(cause.factor(0)[..., 1], t)
 
 
-def test_zero_boundary_replay_is_bounded(monkeypatch):
+def test_zero_boundary_replay_is_bounded():
     """The exact replay limit includes the output axis, even on sparse TPMs."""
     from pyphi.core.tpm import _dyadic
 
@@ -950,79 +922,31 @@ def test_zero_boundary_replay_is_bounded(monkeypatch):
     assert not _dyadic.fits((2,) * 11, 3)
     assert not _dyadic.fits((2,) * 100, 2)
 
-    def fail(*args):
-        pytest.fail("unexpected dense background replay")
 
-    monkeypatch.setattr(_dyadic, "background_weights", fail)
-    t = math.ulp(0.0)
-    table = np.array([[1.0, t], [1.0, 0.0]])
-    neutral = np.array([0.5, 0.5])
-    for n in (12, 100):
-        tpm = FactoredTPM.from_factors(
-            [table] + [neutral] * (n - 1), parents=[(1,)] + [()] * (n - 1)
-        )
-        state = (0,) * n
-        compact = cause_marginal_compact(tpm, state, (0,))[0][0]
-        assert compact[1] == 0.0
-        if n == 12:
-            dense = cause_marginal(tpm, state, (0,)).factor(0)
-            assert dense.reshape(-1, 2)[0, 1] == 0.0
-
-
-def test_compact_cause_marginal_intermediate_cap_above_63_kept_vars():
-    """Compact cause marginalization enforces the intermediate-size cap even
-    when 64 binary kept variables would overflow int64 np.prod(shape) to 0."""
-    n_sys = 64
-    f_sys = np.array([[0.75, 0.25], [0.25, 0.75]], dtype=float)
-    f_const = np.array([0.5, 0.5], dtype=float)
-    f_zero_on = np.array([1.0, 0.0], dtype=float)
-    f_need_one = np.array([[1.0, 0.0], [0.0, 1.0]], dtype=float)
-    f_need_zero = np.array([[0.0, 1.0], [1.0, 0.0]], dtype=float)
+def test_background_inputs_of_64_units_need_no_common_table():
+    """A table over the states of all these inputs would have 2⁶⁴ entries."""
+    n = 64
+    units = tuple(range(n))
+    copy = np.array([[0.75, 0.25], [0.25, 0.75]])
+    fair = np.array([0.5, 0.5])
+    factors = [copy] * n + [fair] * n
+    parents = [(n + i,) for i in range(n)] + [()] * n
     q = 2.0**-600
-    f_underflow = np.array([[1.0 - q, q], [0.0, 1.0]], dtype=float)
-
-    base_factors = [f_sys] * n_sys + [f_const] * n_sys
-    base_parents = [(n_sys + i,) for i in range(n_sys)] + [()] * n_sys
-    sys_nodes = tuple(range(n_sys))
-
-    # 1. Non-empty active factors in _align_and_multiply_compact.
-    tpm_active = FactoredTPM.from_factors(base_factors, parents=base_parents)
-    with pytest.raises(exceptions.IntractableCauseInversionError):
-        cause_marginal_compact(tpm_active, (1,) * (2 * n_sys), sys_nodes)
-
-    # 2. Zero-factor early exit in _compact_sum_product.
-    zero_factors = list(base_factors)
-    zero_factors[n_sys] = f_zero_on
-    tpm_zero = FactoredTPM.from_factors(zero_factors, parents=base_parents)
-    with pytest.raises(exceptions.IntractableCauseInversionError):
-        cause_marginal_compact(tpm_zero, (1,) * (2 * n_sys), sys_nodes)
-
-    # 3. Zero-sum early exit during elimination in _compact_sum_product.
-    tpm_elim_zero = FactoredTPM.from_factors(
-        [*base_factors, f_need_one, f_need_zero],
-        parents=[*base_parents, (2 * n_sys,), (2 * n_sys,)],
-    )
-    with pytest.raises(exceptions.IntractableCauseInversionError):
-        cause_marginal_compact(tpm_elim_zero, (1,) * (2 * n_sys + 2), sys_nodes)
-
-    # 4. Exponent-tracked fallback hitting _align_and_mul_frexp_compact.
-    tpm_frexp_active = FactoredTPM.from_factors(
-        [*base_factors, f_underflow, f_underflow],
-        parents=[*base_parents, (2 * n_sys,), (2 * n_sys,)],
-    )
-    with pytest.raises(exceptions.IntractableCauseInversionError):
-        cause_marginal_compact(tpm_frexp_active, (1,) * (2 * n_sys + 2), sys_nodes)
-
-    # 5. Exponent-tracked fallback hitting zero-sum early exit in elimination.
-    tpm_frexp_zero = FactoredTPM.from_factors(
-        [*base_factors, f_underflow, f_underflow, f_need_one, f_need_zero],
-        parents=[
-            *base_parents,
-            (2 * n_sys,),
-            (2 * n_sys,),
-            (2 * n_sys + 2,),
-            (2 * n_sys + 2,),
-        ],
-    )
-    with pytest.raises(exceptions.IntractableCauseInversionError):
-        cause_marginal_compact(tpm_frexp_zero, (1,) * (2 * n_sys + 4), sys_nodes)
+    rare = np.array([[1.0 - q, q], [0.0, 1.0]])
+    need_on, need_off = np.eye(2), np.eye(2)[::-1]
+    for extra in ([], [rare, rare]):
+        tpm = FactoredTPM.from_factors(
+            factors + extra, parents + [(2 * n,)] * len(extra)
+        )
+        marginals = cause_marginal(tpm, (1,) * tpm.n_units, units)
+        for i in units:
+            # The unit is ON, so its input was ON with probability 3/4.
+            np.testing.assert_allclose(
+                marginals.compact_factor(i), [3 / 8, 5 / 8], rtol=1e-15
+            )
+    for extra in ([need_on, need_off], [rare, rare, need_on, need_off]):
+        tpm = FactoredTPM.from_factors(
+            factors + extra, parents + [(2 * n,)] * len(extra)
+        )
+        with pytest.raises(exceptions.StateUnreachableBackwardsError):
+            cause_marginal(tpm, (1,) * tpm.n_units, units)

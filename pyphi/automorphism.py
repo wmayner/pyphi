@@ -465,7 +465,7 @@ def substrate_canonical_form(
     Returns
     -------
     canonical : Substrate
-        The reordered substrate. It has default unit labels, not the original ones.
+        The reordered substrate. Each unit keeps its label.
     perm : tuple of int
         The order. Unit ``i`` of ``canonical`` is unit ``perm[i]`` of ``substrate``.
     """

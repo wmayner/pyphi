@@ -113,15 +113,6 @@ def test_substrate_cannot_be_mutated_through_its_factor():
     assert system.effect_repertoire((0,), (0,)).ravel().tolist() == before
 
 
-def test_xarray_backend_factors_are_read_only():
-    pytest.importorskip("xarray")
-    f0, f1 = _uniform_factors()
-    tpm = FactoredTPM([f0, f1], backend="xarray")
-    assert not tpm.factor(0).flags.writeable
-    f0[...] = 0.9
-    assert float(tpm.factor(0).max()) == 0.5
-
-
 def test_substrate_fingerprint_immune_to_caller_mutation():
     f0, f1 = _uniform_factors()
     sub = Substrate(marginals=[f0, f1])

@@ -23,15 +23,12 @@ T = 2.0**-1022
 
 def _identity(sub, obs, column, expected):
     """Compare one-bit reductions, including at widths above the axis limit."""
-    micro = sub.factored_tpm
-    compact = marginalization.cause_marginal_compact(micro, obs, (0,))[0][0]
-    assert compact[column] == expected
+    marginals = marginalization.cause_marginal(sub.factored_tpm, obs, (0,))
+    assert marginals.compact_factor(0)[column] == expected
     system = System(sub, obs, subset=(0,))
     assert system.proper_cause_marginal.factor(0)[0, column] == expected
     if len(obs) >= 64:
         return
-    dense = marginalization.cause_marginal(micro, obs, (0,)).factor(0)
-    assert dense.reshape(2)[column] == expected
     cause, _ = macro_tpms(sub, (micro_unit(0),), (obs,))
     np.testing.assert_array_equal(cause.factor(0)[:, column], [expected] * 2)
 
@@ -101,7 +98,7 @@ def test_forward_column_uses_the_same_law_as_observation(monkeypatch, n, cap):
         _identity(sub, (0, 1, 1) + (0,) * (n - 3), 1, D)
 
 
-def test_normal_results_are_checked_even_without_underflow(monkeypatch):
+def test_normal_results_are_checked_even_without_underflow():
     # All rows sum to one exactly. The twenty witnesses give a likelihood
     # ratio 9/(5 * 2**1019). A contributes the additional factor 29/32.
     # The final probability is normal. Rounding the posterior first can
@@ -115,10 +112,6 @@ def test_normal_results_are_checked_even_without_underflow(monkeypatch):
     rows.extend(np.array([[a, 1 - a], [b, 1 - b]]) for a, b in weights)
     sub = Substrate.from_factors(rows, [(1,)] * len(rows))
 
-    def unexpected(*args, **kwargs):
-        pytest.fail("the ordinary calculation did not require an underflow retry")
-
-    monkeypatch.setattr(marginalization, "_divide_cause_frexp", unexpected)
     with config.override(**presets.iit4_2026):
         _identity(sub, (0,) * len(rows), 1, expected)
 
@@ -143,10 +136,10 @@ def test_final_bit_with_a_negative_transition_eigenvalue(tau):
             np.testing.assert_array_equal(tpm.factor(0), expected)
 
 
-def test_refused_binary_posterior_leaves_reachability_open(monkeypatch):
+def test_too_many_exact_integers_are_refused(monkeypatch):
     # Observing unit 0 ON forces input 1 OFF, so the answer is exactly D.
-    # The other four likelihoods form a path. Once input 1 is fixed,
-    # a one-cell table needs 16 slices, above the 14-entry work estimate.
+    # Exact integers are needed to find it. The other four likelihoods
+    # form a path, so no product needs a table of more than 4 entries.
     receiver = np.array([[1.0, D], [1.0, 0.0]])
     p = 0.25 + 0.5 * np.eye(2)
     edge = np.stack((p, 1 - p), axis=-1)
@@ -154,14 +147,13 @@ def test_refused_binary_posterior_leaves_reachability_open(monkeypatch):
         [receiver] + [edge] * 4, [(1,), (1, 2), (2, 3), (3, 4), (4, 0)]
     )
     state = (1, 0, 0, 0, 0)
-    monkeypatch.setattr(_dyadic, "_SLICE_BITS", 2)
     with config.override(**presets.iit4_2026):
-        monkeypatch.setattr(_dyadic, "_MAX_CELLS", 1)
+        monkeypatch.setattr(marginalization, "_MAX_INTEGER_ELEMENTS", 3)
         with pytest.raises(
-            exceptions.IntractableCauseInversionError, match="integer posterior"
+            exceptions.IntractableCauseInversionError, match="exact integers"
         ):
-            marginalization.cause_marginal_compact(sub.factored_tpm, state, (0,))
-        monkeypatch.setattr(_dyadic, "_MAX_CELLS", 2)
+            marginalization.cause_marginal(sub.factored_tpm, state, (0,))
+        monkeypatch.setattr(marginalization, "_MAX_INTEGER_ELEMENTS", 4)
         _identity(sub, state, 1, D)
 
 
@@ -177,8 +169,6 @@ def test_constant_microscopic_receiver_keeps_the_stored_probability(declare):
     obs = (0, 0)
     with config.override(**presets.iit4_2026):
         system = System(sub, obs, subset=(0,))
-        compact, _ = marginalization.cause_marginal_compact(sub.factored_tpm, obs, (0,))
-        assert compact[0][1] == T
         for tpm in (system.proper_cause_marginal, system.proper_effect_marginal):
             assert tpm.factor(0)[0, 1] == T
         for tpm in macro_tpms(sub, (micro_unit(0),), (obs,)):
@@ -206,11 +196,6 @@ def test_variation_on_system_inputs_only(n, declare):
     sub = Substrate.from_factors(rows, parents)
     obs = (0,) * n
     with config.override(**presets.iit4_2026):
-        compact, axes = marginalization.cause_marginal_compact(
-            sub.factored_tpm, obs, (1, 3)
-        )
-        assert axes[1] == (1, 3)
-        np.testing.assert_array_equal(compact[1][..., 1], expected)
         system = System(sub, obs, subset=(1, 3))
         stored = system.proper_cause_marginal.compact_factor(0)
         np.testing.assert_array_equal(stored[..., 1], expected)

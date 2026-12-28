@@ -32,12 +32,11 @@ from pyphi.cost import format_count
 # GUARD_COUNT_BUDGET is the number of steps that the guard spends on counting,
 # which take about five seconds. An analysis that needs more is refused: a
 # workload too large to count cheaply is treated as too large to run unconfirmed.
-# SPECIFIED_STATE_LIMIT admits an 18-unit binary system — matching the
-# kernel's own ``_MAX_FORWARD_SWEEP_STATES`` (chunked split-purview BLAS,
-# ~16 MiB working buffer, ~20 s at 18u dense) — and refuses larger ones,
-# where the axis grows fourfold per added unit while the partition axes above
-# may still look modest over sparse connectivity. The guard's contribution is
-# to say so before any work rather than partway through the first sweep.
+# SPECIFIED_STATE_LIMIT admits an 18-unit binary system, for which the average of
+# the effect repertoire over all states takes about ten seconds if the units are
+# densely connected. It refuses larger ones, where this grows fourfold per added
+# unit while the partition axes above may still look modest over sparse
+# connectivity.
 SIA_PARTITION_LIMIT = 510_313
 SIA_UNIT_LIMIT = 1_500_000
 CES_SWEEP_LIMIT = 100_000_000

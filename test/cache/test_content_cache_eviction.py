@@ -15,9 +15,9 @@ class _Carrier:
 
 @pytest.fixture(autouse=True)
 def empty_caches():
-    from pyphi import cache as caches
-
-    caches.clear_all()
+    """Empty every cache, also those that other tests made and that still exist."""
+    for store in list(cache_utils._governor.stores):
+        store.clear()
 
 
 @pytest.fixture
@@ -223,35 +223,31 @@ def test_info_reports_bytes_and_evictions(under_ceiling):
 
 
 def test_module_level_cache_is_byte_bounded(monkeypatch):
-    """The @cache decorator evicts rather than freezing at the ceiling.
+    """The @cache decorator evicts rather than freezing at the ceiling."""
+    from pyphi.cache import cache
 
-    ``max_entropy_distribution`` is keyed on a purview, so its entry count
-    grows as 2ⁿ; it is the module-level cache that needs a bound.
-    """
-    from pyphi.distribution import max_entropy_distribution as med
-
-    med.cache_clear()
-    nodes = tuple(range(8))
-    purviews = [(i,) for i in range(8)] + [(0, 1), (0, 1, 2), (0, 1, 2, 3)]
+    @cache()
+    def ones(n):
+        return np.ones(n)
 
     monkeypatch.setattr(cache_utils, "memory_full", lambda: False)
-    for pv in purviews:
-        med(nodes, pv, None)
-    grown = med.cache_info()
-    assert grown.currsize == len(purviews)
+    for n in range(8, 16):
+        ones(n)
+    grown = ones.cache_info()
+    assert grown.currsize == 8
     assert grown.nbytes > 0
     assert grown.evictions == 0
 
     monkeypatch.setattr(cache_utils, "memory_full", lambda: True)
-    for pv in [(3, 4, 5), (2, 4, 6), (1, 5, 7), (0, 2, 4, 6), (1, 3, 5, 7)]:
-        med(nodes, pv, None)
-    bounded = med.cache_info()
+    for n in range(16, 20):
+        ones(n)
+    bounded = ones.cache_info()
     assert bounded.evictions > 0
     assert bounded.nbytes <= grown.nbytes
     # Still admitting past the ceiling, unlike a freeze.
-    assert med(nodes, (1, 3, 5, 7), None) is not None
-    assert med.cache_info().hits > grown.hits
-    med.cache_clear()
+    assert ones(19).size == 19
+    assert ones.cache_info().hits > grown.hits
+    ones.cache_clear()
 
 
 def test_module_level_cache_weighs_values_not_entries():

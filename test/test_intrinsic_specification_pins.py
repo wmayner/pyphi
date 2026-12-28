@@ -145,8 +145,7 @@ def _tiny_system(n: int = 3):
 def test_unconstrained_forward_effect_repertoire_size_guard(monkeypatch):
     """Above the guard threshold the computation refuses with an estimate
     instead of grinding."""
-    monkeypatch.setattr(ra, "_MAX_FORWARD_SWEEP_STATES", 2)
-    monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", 2)
+    monkeypatch.setattr(ra, "MAX_FORWARD_ARRAY_ENTRIES", 2)
     with pytest.raises(ValueError, match="infeasible"):
         ra.unconstrained_forward_effect_repertoire(_tiny_system(), (0, 1), (0, 2))
 
@@ -158,16 +157,14 @@ def test_forward_cause_repertoire_size_guard(monkeypatch):
     a bound on the effect sweep alone lets an oversized system spend the whole
     cause sweep before anything refuses.
     """
-    monkeypatch.setattr(ra, "_MAX_FORWARD_SWEEP_STATES", 2)
-    monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", 2)
+    monkeypatch.setattr(ra, "MAX_FORWARD_ARRAY_ENTRIES", 2)
     with pytest.raises(ValueError, match="infeasible"):
         ra.forward_cause_repertoire(_tiny_system(), (0, 1), (0, 2))
 
 
 def test_forward_cause_repertoire_single_state_is_not_a_sweep(monkeypatch):
     """One evaluation still returns a full array with three NaN entries."""
-    monkeypatch.setattr(ra, "_MAX_FORWARD_SWEEP_STATES", 2)
-    monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", 4)
+    monkeypatch.setattr(ra, "MAX_FORWARD_ARRAY_ENTRIES", 4)
     result = ra.forward_cause_repertoire(_tiny_system(), (0, 1), (0, 2), (1, 1))
     assert result.shape == (2, 1, 2)
     assert result[1, 0, 1] == 0.25
@@ -179,8 +176,7 @@ def test_both_sweep_guards_fire_before_the_specified_state_search_runs(monkeypat
     from pyphi.formalism.iit4 import system_intrinsic_specification
     from pyphi.measures.distribution import resolve_mechanism_measure
 
-    monkeypatch.setattr(ra, "_MAX_FORWARD_SWEEP_STATES", 2)
-    monkeypatch.setattr(ra, "_MAX_FORWARD_ARRAY_ENTRIES", 2)
+    monkeypatch.setattr(ra, "MAX_FORWARD_ARRAY_ENTRIES", 2)
     system = _tiny_system()
     with pytest.raises(ValueError, match="infeasible"):
         system_intrinsic_specification(

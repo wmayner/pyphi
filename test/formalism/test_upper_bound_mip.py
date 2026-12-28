@@ -370,7 +370,14 @@ def test_factored_cause_reports_the_intact_likelihood(p):
 def test_factored_cause_without_supported_histories_is_uncertified():
     from pyphi.formalism.iit4 import _kernels
 
-    with IIT_4_CONFIG, config.override(validate_system_states=False):
+    # Only this treatment of the background accepts a state without a predecessor.
+    with (
+        IIT_4_CONFIG,
+        config.override(
+            validate_system_states=False,
+            background_conditioning="CONDITION_CURRENT_STATE",
+        ),
+    ):
         system = _rare_cycle(0, 0, 1)
         result = _upper_bound_mip._exact_cause_specification_factored(
             system.unit_indices, _kernels.factor_tables(system), system.unit_labels

@@ -33,15 +33,6 @@ def _check_module_after_import(check_module: str) -> bool:
     return result.stdout.strip().endswith("1")
 
 
-def test_xarray_backend_not_loaded_at_pyphi_import():
-    """The xarray FactoredTPM backend must load only when requested.
-
-    xarray is an optional extra; an eager import would make ``import
-    pyphi`` fail entirely in environments without it.
-    """
-    assert not _check_module_after_import("pyphi.core.tpm._factored_backends_xarray")
-
-
 def test_networkx_not_loaded_at_pyphi_import():
     """``import pyphi`` must not eagerly load networkx (optional, visualize extra)."""
     assert not _check_module_after_import("networkx")
@@ -53,7 +44,9 @@ def test_default_import_defers_dataframe_statistics_and_plotting_packages(tmp_pa
     code = """
 import sys
 import pyphi
-heavy = {"pandas", "pyarrow", "scipy.stats", "matplotlib", "plotly", "seaborn"}
+heavy = {
+    "pandas", "pyarrow", "scipy.stats", "matplotlib", "plotly", "seaborn", "xarray"
+}
 assert not (loaded := heavy.intersection(sys.modules)), loaded
 """
     subprocess.run(

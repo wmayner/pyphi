@@ -4,7 +4,6 @@ import numpy as np
 import pytest
 
 from pyphi import config
-from pyphi.core.repertoire_algebra import compact_cause_repertoire_bundle
 from pyphi.system import System
 
 from . import example_substrates
@@ -61,7 +60,7 @@ class TestCauseRepertoireConventions:
             conditioned = System(substrate, STATE).cause_repertoire((0,), (1,))
         assert np.array_equal(baseline, conditioned)
 
-    def test_compact_subset_with_no_fixed_external_inputs(self, substrate):
+    def test_subset_with_no_fixed_external_inputs(self, substrate):
         # With no external inputs fixed, uniform averaging gives likelihoods
         # (0.5, 0.9). Causal marginalization still uses the observed state.
         s = _system(substrate, external_indices=())
@@ -70,9 +69,7 @@ class TestCauseRepertoireConventions:
             ("CAUSAL_MARGINALIZATION", CAUSE_REP_MARGINALIZED),
         ]:
             with config.override(background_conditioning=convention):
-                _, compact, _ = compact_cause_repertoire_bundle(s, (0,), (1,))
                 rep = s.cause_repertoire((0,), (1,)).squeeze()
-            assert compact == pytest.approx(expected)
             assert rep == pytest.approx(expected)
 
 
@@ -109,13 +106,10 @@ class TestCacheFreshness:
         ]
         if reverse:
             cases.reverse()
-        # Reuse the same cut through both switches, including the compact
-        # representation used when the substrate exceeds NumPy's axis limit.
+        # Reuse the same cut through both switches.
         for convention, expected in [*cases, cases[0]]:
             with config.override(background_conditioning=convention):
-                _, compact, _ = compact_cause_repertoire_bundle(cut, (0,), (1,))
                 rep = cut.cause_repertoire((0,), (1,)).squeeze()
-            assert compact == pytest.approx(expected)
             assert rep == pytest.approx(expected)
 
 
@@ -123,15 +117,13 @@ class TestKernelOperation:
     def test_conditioned_factors_match_eq4_on_conditioned_tpm(self, substrate):
         # The direct construction equals the Eq. 4 machinery run on the
         # background-conditioned TPM (the weight degenerates to exactly 1).
-        from pyphi.core.tpm.marginalization import _cause_marginal_factored
         from pyphi.core.tpm.marginalization import cause_conditioned
+        from pyphi.core.tpm.marginalization import cause_marginal
 
         tpm = substrate.factored_tpm
         background = {2: STATE[2]}
         direct = cause_conditioned(tpm, SYSTEM_NODES, background)
-        via_eq4 = _cause_marginal_factored(
-            tpm.condition(background), STATE, SYSTEM_NODES
-        )
+        via_eq4 = cause_marginal(tpm.condition(background), STATE, SYSTEM_NODES)
         for i in SYSTEM_NODES:
             assert np.array_equal(direct.factor(i), via_eq4.factor(i))
 

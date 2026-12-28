@@ -114,12 +114,26 @@ def test_kernel_clear_via_registry_clears_kernel_cache(cs) -> None:
     from pyphi import cache as cache_module
     from pyphi.core import repertoire_algebra as ra
 
-    ra._single_unit_cause_repertoire(cs, 0, frozenset({0, 1}))
-    name = "kernel._single_unit_cause_repertoire"
+    ra.cause_repertoire(cs, (0,), (0, 1))
+    name = "kernel._cause_repertoire"
     assert cache_module.info()[name].currsize >= 1
 
     cache_module.clear(name)
     assert cache_module.info()[name].currsize == 0
+
+
+def test_clearing_one_system_deletes_its_repertoires_and_averages(cs) -> None:
+    """``clear_caches(system)`` leaves nothing of that system behind."""
+    from pyphi.core import repertoire_algebra as ra
+
+    ra.clear_caches()
+    ra.cause_repertoire(cs, (0,), (0, 1))
+    ra.effect_repertoire(cs, (0,), (1, 2))
+    assert ra.cache_info()["_cause_repertoire"]["size"] == 1
+    assert all(cs._averages.values())
+    ra.clear_caches(cs)
+    assert not any(info["size"] for info in ra.cache_info().values())
+    assert not any(cs._averages.values())
 
 
 def test_kernel_cache_respects_memory_full(monkeypatch, cs) -> None:
@@ -132,10 +146,10 @@ def test_kernel_cache_respects_memory_full(monkeypatch, cs) -> None:
 
     monkeypatch.setattr(cache_utils, "memory_full", lambda: True)
 
-    ra._single_unit_cause_repertoire(cs, 0, frozenset({0, 1}))
-    ra._single_unit_cause_repertoire(cs, 0, frozenset({1, 2}))
+    ra.cause_repertoire(cs, (0,), (0, 1))
+    ra.cause_repertoire(cs, (0,), (1, 2))
 
-    info = cache_module.info()["kernel._single_unit_cause_repertoire"]
+    info = cache_module.info()["kernel._cause_repertoire"]
     assert info.currsize == 0, (
         f"expected 0 cached entries when memory full, got {info.currsize}"
     )
@@ -187,14 +201,6 @@ def test_effect_repertoire_is_read_only():
     r = system.effect_repertoire((0,), (1,))
     with pytest.raises(ValueError, match="read-only"):
         r[...] = 99.0
-
-
-def test_max_entropy_distribution_is_read_only():
-    from pyphi.distribution import max_entropy_distribution
-
-    d = max_entropy_distribution((0, 1, 2), (1,))
-    with pytest.raises(ValueError, match="read-only"):
-        d[...] = 99.0
 
 
 def test_intrinsic_specification_collects_noise_tied_states() -> None:
@@ -267,7 +273,6 @@ def test_forward_cause_repertoire_of_an_empty_purview_averages_all_inputs() -> N
     off (Albantakis et al. 2023, Eqs. 30 and 32, with an empty purview).
     """
     from pyphi import examples
-    from pyphi.core import repertoire_algebra as ra
 
     system = examples.basic_system()
     assert system.state == (1, 0, 0)
@@ -279,11 +284,6 @@ def test_forward_cause_repertoire_of_an_empty_purview_averages_all_inputs() -> N
         (0, 1, 2): 3 / 16,
     }.items():
         assert system.forward_probability(Direction.CAUSE, mechanism, (), ()) == expected
-        forward, cause, unconstrained = ra.compact_cause_repertoire_bundle(
-            system, mechanism, ()
-        )
-        assert forward.item() == unconstrained.item() == expected
-        assert cause.item() == 1.0
         for full in (
             system.forward_repertoire(Direction.CAUSE, mechanism, ()),
             system.unconstrained_forward_repertoire(Direction.CAUSE, mechanism, ()),

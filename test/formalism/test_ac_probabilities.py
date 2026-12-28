@@ -14,7 +14,6 @@ from pyphi import actual
 from pyphi import config
 from pyphi import exceptions
 from pyphi import serialize
-from pyphi.core import repertoire_algebra as ra
 from pyphi.core.tpm.factored import FactoredTPM
 from pyphi.formalism.actual_causation import compute
 from test.conftest import IIT_4_CONFIG
@@ -154,10 +153,6 @@ def test_large_sparse_repertoire_recovers_one_rare_cause_cell(p, q, n):
     expected = pytest.approx((p / q) ** 2 / 2**others, rel=1e-14, abs=0)
     assert t.cause_repertoire(U, units).flat[0] == expected
     assert t.probability(Direction.CAUSE, U, units) == expected
-    # The compact bundle includes the unnormalized product as well.
-    with np.errstate(under="ignore"):
-        _, compact, _ = ra.compact_cause_repertoire_bundle(t.cause_system, U, units)
-    assert compact.flat[0] == expected
 
 
 def test_normalized_cause_likelihood_keeps_the_observed_tail():

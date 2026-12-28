@@ -121,15 +121,6 @@
       "confidence": "INFERRED",
       "confidence_score": 0.85,
       "relation": "implements",
-      "source": "core_repertoire_algebra_cause_repertoire_inner",
-      "source_file": "pyphi/core/repertoire_algebra.py",
-      "target": "papers_cause_effect_repertoire",
-      "weight": 1.0
-    },
-    {
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "relation": "implements",
       "source": "core_repertoire_algebra_effect_info",
       "source_file": "pyphi/core/repertoire_algebra.py",
       "target": "papers_cause_effect_repertoire",
@@ -149,15 +140,6 @@
       "confidence_score": 1.0,
       "relation": "implements",
       "source": "core_repertoire_algebra_effect_repertoire",
-      "source_file": "pyphi/core/repertoire_algebra.py",
-      "target": "papers_cause_effect_repertoire",
-      "weight": 1.0
-    },
-    {
-      "confidence": "INFERRED",
-      "confidence_score": 0.85,
-      "relation": "implements",
-      "source": "core_repertoire_algebra_effect_repertoire_inner",
       "source_file": "pyphi/core/repertoire_algebra.py",
       "target": "papers_cause_effect_repertoire",
       "weight": 1.0
@@ -220,8 +202,8 @@
       "confidence": "INFERRED",
       "confidence_score": 0.85,
       "relation": "implements",
-      "source": "core_repertoire_algebra_single_unit_cause_repertoire",
-      "source_file": "pyphi/core/repertoire_algebra.py",
+      "source": "core_unit_tables_unittables_distribution",
+      "source_file": "pyphi/core/_unit_tables.py",
       "target": "papers_2021_mechanism_integrated_information_causal_marginalization",
       "weight": 1.0
     },
@@ -229,8 +211,8 @@
       "confidence": "INFERRED",
       "confidence_score": 0.85,
       "relation": "implements",
-      "source": "core_repertoire_algebra_single_unit_effect_repertoire",
-      "source_file": "pyphi/core/repertoire_algebra.py",
+      "source": "core_unit_tables_unittables_likelihood",
+      "source_file": "pyphi/core/_unit_tables.py",
       "target": "papers_2021_mechanism_integrated_information_causal_marginalization",
       "weight": 1.0
     },
@@ -2126,7 +2108,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "relation": "implements",
-      "source": "tpm_marginalization_cause_marginal_compact",
+      "source": "tpm_marginalization_cause_marginal",
       "source_file": "pyphi/core/tpm/marginalization.py",
       "target": "papers_2021_mechanism_integrated_information_causal_marginalization",
       "weight": 1.0
@@ -2135,7 +2117,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "relation": "implements",
-      "source": "tpm_marginalization_cause_marginal_compact",
+      "source": "tpm_marginalization_cause_marginal",
       "source_file": "pyphi/core/tpm/marginalization.py",
       "target": "papers_2023_iit_4_0_s4_effect_tpm",
       "weight": 1.0
@@ -2245,15 +2227,6 @@
       "_origin": "ast",
       "community": 18,
       "file_type": "code",
-      "id": "core_repertoire_algebra_cause_repertoire_inner",
-      "label": "_cause_repertoire_inner()",
-      "norm_label": "_cause_repertoire_inner()",
-      "source_file": "pyphi/core/repertoire_algebra.py"
-    },
-    {
-      "_origin": "ast",
-      "community": 18,
-      "file_type": "code",
       "id": "core_repertoire_algebra_effect_info",
       "label": "effect_info()",
       "norm_label": "effect_info()",
@@ -2266,15 +2239,6 @@
       "id": "core_repertoire_algebra_effect_repertoire",
       "label": "effect_repertoire()",
       "norm_label": "effect_repertoire()",
-      "source_file": "pyphi/core/repertoire_algebra.py"
-    },
-    {
-      "_origin": "ast",
-      "community": 18,
-      "file_type": "code",
-      "id": "core_repertoire_algebra_effect_repertoire_inner",
-      "label": "_effect_repertoire_inner()",
-      "norm_label": "_effect_repertoire_inner()",
       "source_file": "pyphi/core/repertoire_algebra.py"
     },
     {
@@ -2338,19 +2302,21 @@
       "_origin": "ast",
       "community": 18,
       "file_type": "code",
-      "id": "core_repertoire_algebra_single_unit_cause_repertoire",
-      "label": "_single_unit_cause_repertoire()",
-      "norm_label": "_single_unit_cause_repertoire()",
-      "source_file": "pyphi/core/repertoire_algebra.py"
+      "id": "core_unit_tables_unittables_distribution",
+      "label": ".distribution()",
+      "norm_label": ".distribution()",
+      "source_file": "pyphi/core/_unit_tables.py",
+      "symbol": "UnitTables.distribution"
     },
     {
       "_origin": "ast",
       "community": 18,
       "file_type": "code",
-      "id": "core_repertoire_algebra_single_unit_effect_repertoire",
-      "label": "_single_unit_effect_repertoire()",
-      "norm_label": "_single_unit_effect_repertoire()",
-      "source_file": "pyphi/core/repertoire_algebra.py"
+      "id": "core_unit_tables_unittables_likelihood",
+      "label": ".likelihood()",
+      "norm_label": ".likelihood()",
+      "source_file": "pyphi/core/_unit_tables.py",
+      "symbol": "UnitTables.likelihood"
     },
     {
       "_origin": "ast",
@@ -4818,9 +4784,9 @@
       "_origin": "ast",
       "community": 94,
       "file_type": "code",
-      "id": "tpm_marginalization_cause_marginal_compact",
-      "label": "cause_marginal_compact()",
-      "norm_label": "cause_marginal_compact()",
+      "id": "tpm_marginalization_cause_marginal",
+      "label": "cause_marginal()",
+      "norm_label": "cause_marginal()",
       "source_file": "pyphi/core/tpm/marginalization.py"
     }
   ]
