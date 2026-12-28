@@ -29,7 +29,6 @@ from pyphi.campaign.__main__ import main
 from pyphi.campaign.models import MANIFEST_VERSION
 from pyphi.campaign.store import substrate_filename
 from pyphi.conf import presets
-from pyphi.cost import MechanismWorkload
 from pyphi.warnings import PyPhiWarning
 from test.campaign.helpers import load_output
 from test.campaign.helpers import requires_slurm_shell
@@ -114,27 +113,6 @@ def test_scope_replacement_detected(tmp_path):
     serialize.save(CESScope(), camp.directory / "scope.json.gz")
     with pytest.raises(RuntimeError, match="digest mismatch"):
         camp.collect_one()
-
-
-def test_custom_workload_cannot_silently_narrow_full_ces(tmp_path):
-    substrate = examples.xor_substrate()
-    state = (0, 0, 0)
-    workloads = {(0,): MechanismWorkload(seconds=7, max_repertoire_cells=2)}
-    plan = Campaign.ces(substrate, states=state, workloads=workloads)
-    got = execute(plan, tmp_path).collect_one()
-    assert got.scope.mechanisms.explicit == ((0,),)
-    assert got.big_phi == System(substrate, state).ces(scope=got.scope).big_phi
-    assert got.big_phi < System(substrate, state).ces().big_phi
-
-
-def test_workload_outside_scope_rejected():
-    with pytest.raises(ValueError, match="out-of-scope"):
-        Campaign.ces(
-            examples.basic_substrate(),
-            states=(1, 0, 0),
-            scope=CESScope.up_to_order(1),
-            workloads={(0, 1): MechanismWorkload(seconds=7, max_repertoire_cells=2)},
-        )
 
 
 @requires_slurm_shell

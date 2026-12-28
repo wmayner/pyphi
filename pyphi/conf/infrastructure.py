@@ -21,7 +21,7 @@ from pyphi.exceptions import ConfigurationError
 _VALID_REPR_VERBOSITY = frozenset({0, 1, 2, 3, 4})
 
 # The backends that pyphi.parallel has.
-_PARALLEL_BACKENDS = frozenset({"auto", "local", "process", "thread", "dask"})
+_PARALLEL_BACKENDS = frozenset({"auto", "local", "thread", "dask"})
 
 _PARALLEL_LEVEL_FIELDS = (
     "parallel_complex_evaluation",
@@ -212,11 +212,10 @@ class InfrastructureConfig:
     allowed. The environment variable ``PYPHI_PARALLEL_WORKERS`` sets an upper
     limit."""
     parallel_backend: str = "local"
-    """Where parallel work runs. ``"local"`` (default; also ``"process"``) uses
-    processes on this computer, ``"thread"`` uses threads, ``"auto"`` uses
-    threads if Python is free-threaded and processes otherwise, and ``"dask"``
-    uses a Dask cluster, which needs the ``cluster`` extra. See
-    :mod:`pyphi.parallel`."""
+    """Where parallel work runs. ``"local"`` (default) uses processes on this
+    computer, ``"thread"`` uses threads, ``"auto"`` uses threads if Python is
+    free-threaded and processes otherwise, and ``"dask"`` uses a Dask cluster,
+    which needs the ``cluster`` extra. See :mod:`pyphi.parallel`."""
 
     memory_ceiling_percentage: int = 50
     """How much memory the process may use before its in-memory caches stop

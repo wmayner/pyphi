@@ -153,16 +153,6 @@ def test_sweep_records_the_version_name_for_a_preset_name():
     assert result.df.reset_index()["formalism"].tolist() == ["IIT_4_0_2023"]
 
 
-def test_uppercase_1x_option_names_work_with_a_warning():
-    with pytest.warns(FutureWarning, match="`precision`"):
-        assert pyphi.config.precision == pyphi.config.PRECISION
-    with (
-        pytest.warns(FutureWarning, match="`precision`"),
-        pyphi.config.override(PRECISION=6),
-    ):
-        assert pyphi.config.precision == 6
-
-
 @pytest.mark.parametrize("verbosity", [2, 3])
 def test_the_card_says_why_a_deterministic_system_has_zero_system_phi(verbosity):
     with pyphi.config.override(**pyphi.iit4_2026, repr_verbosity=verbosity):

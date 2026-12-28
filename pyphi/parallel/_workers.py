@@ -321,8 +321,8 @@ def connect(backend: str | None) -> Workers | None:
         return _dask_workers()
     if backend == "auto":
         gil = getattr(sys, "_is_gil_enabled", lambda: True)()
-        backend = "process" if gil else "thread"
-    if backend not in ("local", "process", "thread"):
+        backend = "local" if gil else "thread"
+    if backend not in ("local", "thread"):
         raise ValueError(f"unknown parallel_backend: {backend!r}")
     count = get_num_processes()
     if count == 1:

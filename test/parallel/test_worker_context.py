@@ -66,7 +66,7 @@ def _outer(backend):
     )
 
 
-@pytest.mark.parametrize("backend", ["thread", "process"])
+@pytest.mark.parametrize("backend", ["thread", "local"])
 def test_worker_configuration_prevents_nested_dispatch(backend):
     formalism = "IIT_4_0_2023"
     with config.override(
@@ -85,7 +85,7 @@ def test_worker_configuration_prevents_nested_dispatch(backend):
     ):
         assert (value, version, precision) == (index, formalism, 8)
         assert not enabled and not any(flags) and no_nested
-        if backend == "process":
+        if backend == "local":
             assert env == BLAS_ENV
 
 
@@ -167,13 +167,13 @@ def test_local_processes_share_percentage_budget_only(monkeypatch):
     ):
         assert _resources.memory_ceiling() == 800
         assert all(row == (800, None, os.getpid()) for row in dispatch("thread"))
-        for limit, setting, pid in dispatch("process"):
+        for limit, setting, pid in dispatch("local"):
             assert (limit, setting) == (300, None)
             assert pid != os.getpid()
         with config.override(memory_ceiling_bytes=1234):
-            assert all(row[:2] == (1234, 1234) for row in dispatch("process"))
+            assert all(row[:2] == (1234, 1234) for row in dispatch("local"))
         monkeypatch.setattr(_resources, "memory_in_use", lambda: 900)
-        assert all(row[:2] == (0, None) for row in dispatch("process"))
+        assert all(row[:2] == (0, None) for row in dispatch("local"))
         assert _resources.memory_ceiling() == 800
 
 
@@ -193,7 +193,7 @@ def _warnings_with_filter(action, compute, **filter_options):
     return sorted(str(warning.message) for warning in caught)
 
 
-@pytest.mark.parametrize("backend", ["thread", "process"])
+@pytest.mark.parametrize("backend", ["thread", "local"])
 @pytest.mark.parametrize("combine", ["map_reduce", "map_fold"])
 def test_warnings_in_workers_reach_the_caller(backend, combine):
     """A warning about a result must not get lost with ``parallel=True``."""
@@ -224,7 +224,7 @@ def _wait_for(seconds):
 
 def _in_processes(items, **options):
     return map_reduce(
-        _wait_for, items, backend="process", parallel=True, progress=False, **options
+        _wait_for, items, backend="local", parallel=True, progress=False, **options
     )
 
 

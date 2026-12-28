@@ -31,7 +31,6 @@ from pyphi.cost import AnalysisEstimate
 from pyphi.cost import MechanismWorkload
 from pyphi.cost import _pair_seconds
 from pyphi.cost import estimate_analysis
-from pyphi.cost import mechanism_workloads
 from pyphi.cost import partition_sweep_count
 from pyphi.cost import round_memory_bytes
 from pyphi.cost import shard_memory_bytes
@@ -95,9 +94,8 @@ def plan_ces_shards(
     system: Any,
     scope: Any,
     seconds_per_job: float,
-    limit: int = 10_000_000,
-    workloads: dict[tuple[int, ...], MechanismWorkload] | None = None,
-    memory_floor_bytes: int = 0,
+    workloads: dict[tuple[int, ...], MechanismWorkload],
+    memory_floor_bytes: int,
 ) -> list[CESShardSpec]:
     """Divide the search for a system's distinctions into tasks.
 
@@ -110,12 +108,10 @@ def plan_ces_shards(
     seconds_per_job : float
         The longest that one task should take, by PyPhi's estimate. A warning is given
         if a single partition, or a search that can't be divided, takes longer.
-    limit : int, optional
-        The most steps to spend counting the work.
-    workloads : dict, optional
-        The time and memory for each mechanism, if they have already been estimated.
-        Mechanisms that are missing from it are left out.
-    memory_floor_bytes : int, optional
+    workloads : dict
+        The time and memory for each mechanism that needs work, from
+        :func:`pyphi.cost.mechanism_workloads`.
+    memory_floor_bytes : int
         The least memory to request for a task.
 
     Returns
@@ -123,10 +119,6 @@ def plan_ces_shards(
     list of CESShardSpec
         The tasks, with their estimated time and memory.
     """
-    if workloads is None:
-        workloads = mechanism_workloads(
-            system.substrate, subset=system.unit_indices, scope=scope, limit=limit
-        )
     alphabet = system.substrate.tpm.alphabet_sizes
     whole: list[MechanismsShardSpec] = []
     specs: list[CESShardSpec] = []

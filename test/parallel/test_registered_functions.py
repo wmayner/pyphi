@@ -65,7 +65,7 @@ def _in_workers(function, backend, **map_kwargs):
         )
 
 
-@pytest.mark.parametrize("backend", ["process", "dask"])
+@pytest.mark.parametrize("backend", ["local", "dask"])
 @pytest.mark.parametrize(("section", "option"), OPTIONS)
 def test_workers_use_what_the_user_registered(
     section, option, backend, monkeypatch, request
@@ -115,7 +115,7 @@ def test_workers_know_the_properties_of_a_measure(monkeypatch):
         config.override(validate_config=False),
         config.override({"iit.mechanism_phi_measure": "TOTAL_DIFFERENCE"}),
     ):
-        assert _in_workers(_is_asymmetric, "process") == [True, True]
+        assert _in_workers(_is_asymmetric, "local") == [True, True]
 
 
 def test_distinctions_with_a_registered_partition_scheme(monkeypatch):

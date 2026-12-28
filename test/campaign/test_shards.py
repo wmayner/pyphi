@@ -14,6 +14,7 @@ from pyphi.campaign.shards import plan_sia_shards
 from pyphi.conf import config
 from pyphi.conf import presets
 from pyphi.cost import estimate_analysis
+from pyphi.cost import mechanism_workloads
 from pyphi.cost import partition_sweep_count
 from pyphi.direction import Direction
 from pyphi.scope import AxisScope
@@ -31,10 +32,17 @@ def _system():
 
 def test_long_tasks_have_whole_mechanisms():
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        specs = plan_ces_shards(_system(), CESScope(), seconds_per_job=3600)
+        specs = _plan_ces(_system(), CESScope(), seconds_per_job=3600)
     assert all(s.kind == "mechanisms" for s in specs)
     covered = sorted(m for s in specs for m in s.mechanisms)
     assert covered == sorted([(0,), (1,), (2,), (0, 1), (0, 2), (1, 2), (0, 1, 2)])
+
+
+def _plan_ces(system, scope, seconds_per_job, memory_floor_bytes=0):
+    workloads = mechanism_workloads(
+        system.substrate, subset=system.unit_indices, scope=scope
+    )
+    return plan_ces_shards(system, scope, seconds_per_job, workloads, memory_floor_bytes)
 
 
 def _plan_sia(system, seconds_per_job, **kwargs):
@@ -64,7 +72,7 @@ def _assert_covered(ranges, count):
 def test_short_tasks_have_a_part_of_the_partitions_of_a_purview(settings):
     with config.override({**settings, **PIN}):
         system = _system()
-        specs = plan_ces_shards(system, CESScope(), seconds_per_job=0.0031)
+        specs = _plan_ces(system, CESScope(), seconds_per_job=0.0031)
         ranges = {}
         for spec in specs:
             if spec.kind == "partition_range":
@@ -91,7 +99,7 @@ def test_faster_searches_are_not_divided():
     """Every task would do the whole search. A warning says that one is too long."""
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         with pytest.warns(PyPhiWarning, match="seconds_per_job=0.0001 is too") as seen:
-            specs = plan_ces_shards(_system(), CESScope(), seconds_per_job=0.0001)
+            specs = _plan_ces(_system(), CESScope(), seconds_per_job=0.0001)
         assert len(seen) == 1
         assert {spec.kind for spec in specs} == {"purview_range"}
         assert [spec.partitions for spec in _plan_sia(_system(), 0.0001)] == [None]
@@ -99,15 +107,15 @@ def test_faster_searches_are_not_divided():
 
 def test_plan_is_deterministic():
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        a = plan_ces_shards(_system(), CESScope(), seconds_per_job=0.0002)
-        b = plan_ces_shards(_system(), CESScope(), seconds_per_job=0.0002)
+        a = _plan_ces(_system(), CESScope(), seconds_per_job=0.0002)
+        b = _plan_ces(_system(), CESScope(), seconds_per_job=0.0002)
     assert a == b
 
 
 def test_scope_restricts_the_plan():
     scope = CESScope(mechanisms=AxisScope(explicit=((0,),)))
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        specs = plan_ces_shards(_system(), scope, seconds_per_job=3600)
+        specs = _plan_ces(_system(), scope, seconds_per_job=3600)
     covered = [m for s in specs for m in s.mechanisms]
     assert covered == [(0,)]
 
@@ -138,26 +146,11 @@ def test_system_search_is_divided_only_if_it_enumerates_the_partitions():
     assert [spec.partitions for spec in specs] == [None]
 
 
-def test_precomputed_workloads_match_internal_walk():
-    from pyphi.cost import mechanism_workloads
-
-    system = _system()
-    with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        workloads = mechanism_workloads(
-            system.substrate, subset=system.unit_indices, scope=CESScope()
-        )
-        a = plan_ces_shards(_system(), CESScope(), seconds_per_job=0.0002)
-        b = plan_ces_shards(
-            _system(), CESScope(), seconds_per_job=0.0002, workloads=workloads
-        )
-    assert a == b
-
-
 def test_order_cap_restricts_planned_purviews():
     capped = CESScope(max_purview_order_by_mechanism_order=((1, 1),))
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        base = plan_ces_shards(_system(), CESScope(), seconds_per_job=3600)
-        capped_specs = plan_ces_shards(_system(), capped, seconds_per_job=3600)
+        base = _plan_ces(_system(), CESScope(), seconds_per_job=3600)
+        capped_specs = _plan_ces(_system(), capped, seconds_per_job=3600)
     total = sum(s.seconds for s in base)
     capped_total = sum(s.seconds for s in capped_specs)
     assert capped_total < total
@@ -166,7 +159,7 @@ def test_order_cap_restricts_planned_purviews():
 def test_shards_carry_memory_and_respect_floor():
     floor = 4 * 1024**3
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        specs = plan_ces_shards(
+        specs = _plan_ces(
             _system(), CESScope(), seconds_per_job=3600, memory_floor_bytes=floor
         )
         sia = _plan_sia(_system(), 3600, memory_floor_bytes=floor)
@@ -210,7 +203,7 @@ def test_memory_classes_stratify_purview_ranges():
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
         # Longer than any single purview takes, but shorter than any whole
         # mechanism, so that the purviews are divided (rung 2).
-        specs = plan_ces_shards(
+        specs = _plan_ces(
             _system(), CESScope(), seconds_per_job=0.0018, memory_floor_bytes=0
         )
     ranges = [s for s in specs if s.kind == "purview_range"]
@@ -244,7 +237,7 @@ def test_plan_bounds_the_purview_enumeration(monkeypatch):
         effect_purviews=AxisScope(max_order=2),
     )
     with config.override(**presets.by_name["IIT_4_0_2026"], **PIN):
-        plan_ces_shards(_system(), scope, seconds_per_job=0.0001)
+        _plan_ces(_system(), scope, seconds_per_job=0.0001)
     assert {len(purview) for purview in listed} == {1, 2}
 
 
@@ -260,7 +253,7 @@ def test_searches_that_do_not_list_the_partitions_are_not_divided():
 
         d6 = Substrate(np.full((64, 6), 0.5), cm=np.ones((6, 6), dtype=int))
         scope6 = CESScope(mechanisms=AxisScope(explicit=((0, 1, 2, 3, 4, 5),)))
-        ces_specs = plan_ces_shards(System(d6, (0,) * 6), scope6, seconds_per_job=4.4)
+        ces_specs = _plan_ces(System(d6, (0,) * 6), scope6, seconds_per_job=4.4)
         assert ces_specs
         assert all(s.kind != "partition_range" for s in ces_specs)
 

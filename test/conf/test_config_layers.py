@@ -355,38 +355,12 @@ class TestFieldRouting:
             assert FIELD_TO_LAYER[f.name] == ("infrastructure", None)
 
 
-# Several of these tests exercise the uppercase 1.x spelling on purpose.
-@pytest.mark.filterwarnings("ignore::FutureWarning")
 class TestGlobalConfigFacade:
     def test_layered_reads_work(self):
         assert config.numerics.precision == 13
         assert config.formalism.iit.version == "IIT_4_0_2026"
         assert config.formalism.actual_causation.alpha_measure == "PMI"
         assert config.infrastructure.parallel is False
-
-    def test_legacy_uppercase_read_still_works(self):
-        # Uppercase legacy access is preserved for non-colliding leaves.
-        assert config.PRECISION == 13
-        assert config.PARALLEL is False
-        assert config.CES_MEASURE == "SUM_SMALL_PHI"
-        assert config.MECHANISM_PHI_MEASURE == "GENERALIZED_INTRINSIC_DIFFERENCE"
-
-    def test_legacy_uppercase_write_propagates_to_layered_view(self):
-        original = config.PRECISION
-        config.PRECISION = 7
-        try:
-            assert config.numerics.precision == 7
-        finally:
-            config.PRECISION = original
-
-    def test_lowercase_layered_write_propagates_to_uppercase_view(self):
-        original = config.PRECISION
-        config.precision = 9
-        try:
-            assert config.PRECISION == 9
-            assert config.numerics.precision == 9
-        finally:
-            config.PRECISION = original
 
     def test_unknown_lowercase_field_raises(self):
         with pytest.raises(ConfigurationError, match="Unknown config option"):
@@ -397,7 +371,7 @@ class TestGlobalConfigFacade:
         try:
             config.numerics = NumericsConfig(precision=6)
             assert config.numerics.precision == 6
-            assert config.PRECISION == 6
+            assert config.precision == 6
         finally:
             config.numerics = original
 

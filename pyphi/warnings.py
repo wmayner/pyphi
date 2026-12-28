@@ -8,8 +8,8 @@ Most of them are a :class:`PyPhiWarning`, so one filter hides them::
 
     warnings.filterwarnings("ignore", category=pyphi.warnings.PyPhiWarning)
 
-The others use one of Python's own categories, such as the ``FutureWarning`` for
-an option name from PyPhi 1.x.
+The others use one of Python's own categories, such as the ``RuntimeWarning`` for
+two ways to compute the same value that disagree.
 
 :doc:`/reference/errors` says what each one means.
 """

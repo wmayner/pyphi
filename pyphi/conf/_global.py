@@ -12,15 +12,12 @@ together.
 An assignment changes the values that the whole process uses. An override
 changes them only in the current execution context (:mod:`contextvars`), so it
 does not affect other threads.
-
-Uppercase names are those of PyPhi 1.x. They work, with a ``FutureWarning``.
 """
 
 from __future__ import annotations
 
 import contextlib
 import inspect
-import warnings
 from collections.abc import Callable
 from collections.abc import Iterator
 from collections.abc import Mapping
@@ -694,46 +691,41 @@ class _GlobalConfig:
 
     def _assign(self, name: str, value: Any) -> None:
         """Set an option or a group by name, without checking that the options agree."""
-        field_name = name.lower() if name.isupper() else name
-        if field_name != name and field_name in FIELD_TO_LAYER:
-            _warn_uppercase(name, stacklevel=4)
-
         # Wholesale layer replacement (e.g. config.numerics = NumericsConfig(...))
-        if field_name in _LAYER_NAMES and isinstance(value, _LAYER_TYPES[field_name]):
-            self._replace_layer(field_name, value)
+        if name in _LAYER_NAMES and isinstance(value, _LAYER_TYPES[name]):
+            self._replace_layer(name, value)
             return
 
         # Wholesale formalism sub-namespace replacement
-        if field_name == "iit" and isinstance(value, IITConfig):
+        if name == "iit" and isinstance(value, IITConfig):
             value = _keep_strategy(value, self.formalism.iit)
             new_formalism = replace(self.formalism, iit=value)
             self._replace_layer("formalism", new_formalism)
             return
-        if field_name == "actual_causation" and isinstance(value, ActualCausationConfig):
+        if name == "actual_causation" and isinstance(value, ActualCausationConfig):
             new_formalism = replace(self.formalism, actual_causation=value)
             self._replace_layer("formalism", new_formalism)
             return
 
-        if field_name in _COLLIDING_FORMALISM_FIELDS:
+        if name in _COLLIDING_FORMALISM_FIELDS:
             raise ConfigurationError(
-                f"Field {field_name!r} is ambiguous (exists in both "
+                f"Field {name!r} is ambiguous (exists in both "
                 "formalism.iit and formalism.actual_causation). Qualify it: "
-                f'config["iit.{field_name}"] = ... (or '
-                f'"actual_causation.{field_name}"), '
-                f'config.override({{"iit.{field_name}": ...}}), or set the '
+                f'config["iit.{name}"] = ... (or '
+                f'"actual_causation.{name}"), '
+                f'config.override({{"iit.{name}": ...}}), or set the '
                 "sub-namespace wholesale via config.iit = "
-                f"replace(config.formalism.iit, {field_name}=...)."
+                f"replace(config.formalism.iit, {name}=...)."
             )
 
-        if field_name in FIELD_TO_LAYER:
-            target = FIELD_TO_LAYER[field_name]
-            _write_via_target(self, target, field_name, value)
+        if name in FIELD_TO_LAYER:
+            _write_via_target(self, FIELD_TO_LAYER[name], name, value)
             return
 
-        if field_name in _LAYER_NAMES:
-            expected = _LAYER_TYPES[field_name]
+        if name in _LAYER_NAMES:
+            expected = _LAYER_TYPES[name]
             raise ConfigurationError(
-                f"Cannot replace layer {field_name!r} with "
+                f"Cannot replace layer {name!r} with "
                 f"{type(value).__name__}; expected {expected.__name__}."
             )
         raise ConfigurationError(
@@ -747,11 +739,6 @@ def _read_config_attribute(config: _GlobalConfig, name: str) -> Any:
         return object.__getattribute__(config, name)
     except AttributeError:
         pass
-    if name.isupper():
-        field_name = name.lower()
-        if field_name in FIELD_TO_LAYER:
-            _warn_uppercase(name, stacklevel=4)
-            return _read_via_target(config, FIELD_TO_LAYER[field_name], field_name)
     if name in FIELD_TO_LAYER:
         return _read_via_target(config, FIELD_TO_LAYER[name], name)
     if name in _COLLIDING_FORMALISM_FIELDS:
@@ -766,16 +753,6 @@ def _read_config_attribute(config: _GlobalConfig, name: str) -> Any:
     if not name.startswith("_"):
         message += f". {unknown_option_hint(name)}"
     raise AttributeError(message)
-
-
-def _warn_uppercase(name: str, stacklevel: int = 3) -> None:
-    """Warn that ``name`` is the uppercase spelling PyPhi 1.x used."""
-    warnings.warn(
-        f"`{name}` is the PyPhi 1.x spelling of this option and will stop "
-        f"working in a future release; use `{name.lower()}`.",
-        FutureWarning,
-        stacklevel=stacklevel,
-    )
 
 
 class _OverrideContext(contextlib.ContextDecorator):

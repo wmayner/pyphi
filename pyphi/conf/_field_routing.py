@@ -56,7 +56,8 @@ RENAMED_FIELDS: dict[str, tuple[str, ...]] = {
 """The options that take the place of each renamed option.
 
 The keys are the earlier names in lower case. An option that only changed from
-upper to lower case is not listed, because its uppercase name still works."""
+upper to lower case is not listed, because the error for an unknown name suggests
+a similar one."""
 
 REMOVED_FIELDS: dict[str, str] = {
     "repertoire_distance_differentiation": (
@@ -104,17 +105,6 @@ REMOVED_FIELDS: dict[str, str] = {
 
 The keys are the earlier names in lower case. The text is empty if there is
 nothing to say."""
-
-IGNORED_OPTIONS = frozenset(
-    {
-        "formalism.actual_causation.alpha_aggregation",
-        "formalism.actual_causation.background_scheme",
-        "formalism.actual_causation.version",
-        "infrastructure.cache_potential_purviews",
-    }
-)
-"""Removed options that a configuration file may still contain, because release
-candidates of PyPhi 2.0 wrote them. They never affected results."""
 
 
 def _build_field_map() -> dict[str, tuple[str, str | None]]:
@@ -231,9 +221,12 @@ def version_advice(version: Any = None) -> str:
 def unknown_option_hint(name: str) -> str:
     """Return a sentence that helps with an option name that does not exist.
 
-    It gives the current name of a renamed option, says that an option was
-    removed, suggests a similar name, or refers to the migration guide.
+    It gives the current name of a renamed option or the group of one that was
+    looked for in another group, says that an option was removed, suggests a
+    similar name, or refers to the migration guide.
     """
+    if name in FIELD_TO_LAYER:
+        return f"Did you mean {layer_path(name)!r}?"
     key = name.lower()
     if key in RENAMED_FIELDS:
         paths = RENAMED_FIELDS[key]
