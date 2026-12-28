@@ -211,10 +211,10 @@ few inputs. Eight neighboring units in a ring of 100 take no longer than a ring 
 many inputs per unit, the average over the previous states of the other units can take longer
 than the rest of the analysis ({ref}`many-inputs`).
 
-**Connections.** If a unit is not an input to another, many purviews can be left out, and
-fewer systems can be complexes. Random networks with three inputs per unit took about a tenth
-of the time of fully connected ones for $\varphi_s$ of 16 units and for all complexes of 12,
-and about a third for the structure of 8.
+**Connections.** If a unit is not an input to another, many mechanisms and purviews can be
+left out, and fewer systems can be complexes. Random networks with three inputs per unit took
+about a tenth of the time of fully connected ones for $\varphi_s$ of 16 units and for all
+complexes of 12, and about a third for the structure of 8.
 
 (complexity-dependence)=
 **Probabilities.** Connections that make no difference can be left out as well. In a network of
