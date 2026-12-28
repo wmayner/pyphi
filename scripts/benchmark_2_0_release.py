@@ -2444,6 +2444,11 @@ PAPERS: list[dict[str, Any]] = [
                 "test/integration/test_paper_reproduction.py::test_iit4_2023_fig6a_bottleneck",
                 "Fig 6A: the bottleneck complex Ab with φₛ = 0.05 and Φ = 0.48",
             ),
+            (
+                "test/integration/test_iit4_reference.py::test_structures",
+                "The distinctions and Φ of small networks equal an independent "
+                "implementation of the equations, to 1e-12",
+            ),
         ],
         "note": "For Fig. 6D and Fig. 7B, system integrated information and the "
         "number of distinctions match the figures, and Φ is larger than "
@@ -2506,8 +2511,8 @@ PAPERS: list[dict[str, Any]] = [
             ),
             (
                 "test/integration/test_paper_reproduction.py::test_marshall_2023_fig2_fault_lines",
-                "Fig 2: φₛ = 0.3393, 0.0628, 0.1477 and the integrated fractions "
-                "48.1 %, 10.0 %, 21.2 %",
+                "Fig 2: φₛ = 0.3393, 0.0628, 0.1477, and φ and ii of each direction, "
+                "whose ratios are 48.1 %, 10.0 %, 21.2 %",
             ),
             (
                 "test/integration/test_paper_reproduction.py::test_marshall_2023_fig2a_two_equivalent_mips",
@@ -2744,8 +2749,9 @@ PAPERS: list[dict[str, Any]] = [
                 "min{p·log₂(2p), −log₂ p} at p = 0.6, 0.744, 0.9",
             ),
             (
-                "test/integration/test_eq23_cap_oracle.py::test_monad_phi_matches_paper_formulas",
-                "The monad's φₛ equals an independent evaluation of Eqs. 4-14, to 1e-10",
+                "test/integration/test_iit4_reference.py::test_systems",
+                "φₛ, its minimum partition and both terms of intrinsic information "
+                "equal an independent implementation of the equations, to 1e-12",
             ),
             (
                 "test/integration/test_paper_reproduction.py::test_mayner_2026_fig4_macro_micro_crossover",

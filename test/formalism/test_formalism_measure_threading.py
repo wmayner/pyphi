@@ -29,8 +29,7 @@ from pyphi.models import DirectedBipartition
 def noisy_copy_system():
     """2-node noisy COPY system, state (1, 1).
 
-    Same fixture as ``TestEq23IntrinsicInformationCap``. At p=0.8:
-    GID(MIP) ~ 0.868, i_diff ~ 0.644, cap (if applied) ~ 0.644.
+    At p=0.8: GID(MIP) ~ 0.868, i_diff ~ 0.644, cap (if applied) ~ 0.644.
     """
     p = 0.8
     tpm = np.array(

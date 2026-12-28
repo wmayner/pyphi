@@ -15,7 +15,6 @@ import pytest
 import pyphi
 from pyphi import Direction
 from pyphi import examples
-from pyphi import numerics
 from pyphi.conf import presets
 from pyphi.core import repertoire_algebra as ra
 from pyphi.utils import all_states
@@ -103,52 +102,6 @@ def test_no_ties_yields_singleton_family():
     assert [t.state for t in spec.ties] == [(0, 1)]
     assert spec.runner_up_state == (1, 1)
     assert spec.runner_up_intrinsic_specification == 0.3
-
-
-def _reference(cs, direction, mechanism, purview, measure):
-    """The enumeration-based algorithm, spelled out directly."""
-    alphabet = cs.substrate.factored_tpm.alphabet_sizes
-    purview_k = tuple(alphabet[i] for i in purview)
-    states = list(all_states(purview_k))
-    selectivity = ra.repertoire(cs, direction, mechanism, purview)
-    rep = ra.forward_repertoire(cs, direction, mechanism, purview, None)
-    unconstrained = ra.unconstrained_forward_repertoire(
-        cs, direction, mechanism, purview
-    )
-    dist = np.asarray(measure(rep, unconstrained, selectivity)).squeeze()
-    info = {s: float(dist[s]) for s in states}
-    mx = max(info.values())
-    tied = [(s, v) for s, v in info.items() if numerics.eq(v, mx)]
-    ranked = sorted(info.items(), key=lambda kv: kv[1], reverse=True)
-    winner = tied[0][0]
-    runner_up = next(((s, v) for s, v in ranked if s != winner), None)
-    return winner, tied, runner_up
-
-
-@pytest.mark.parametrize("direction", [Direction.CAUSE, Direction.EFFECT])
-@pytest.mark.parametrize(
-    "mechanism,purview",
-    [((0,), (0, 1)), ((0, 1), (1, 2)), ((0, 1, 2), (0, 1, 2))],
-)
-def test_matches_reference_on_real_measure(direction, mechanism, purview):
-    """The implementation agrees with the enumeration-based reference under
-    the real specification measure, on every field."""
-    from pyphi.measures.distribution import resolve_mechanism_measure
-
-    system = _system()
-    measure = resolve_mechanism_measure(pyphi.config.formalism.iit.specification_measure)
-    spec = ra.intrinsic_specification(
-        system, direction, mechanism, purview, specification_measure=measure
-    )
-    winner, tied, runner_up = _reference(system, direction, mechanism, purview, measure)
-    assert spec.state == winner
-    assert [t.state for t in spec.ties] == [s for s, _ in tied]
-    assert [t.intrinsic_specification for t in spec.ties] == [v for _, v in tied]
-    if runner_up is None:
-        assert spec.runner_up_state is None
-    else:
-        assert spec.runner_up_state == runner_up[0]
-        assert spec.runner_up_intrinsic_specification == runner_up[1]
 
 
 def test_uniform_system_ties_every_state():

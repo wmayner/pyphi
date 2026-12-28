@@ -48,7 +48,7 @@ Candidate systems, `_substrate_search.py`
 
 Repertoires, `core/repertoire_algebra.py`
 : They agree with an independent calculation.\
-  `test/core/test_repertoire_reference.py::test_reference_matches_hand_computed_swap`
+  `test/integration/test_iit4_reference.py::test_severed_connections`
 
 Partitions of a system, `formalism/iit4/_partition_scores.py`
 : Stopping early or relabeling the units doesn't change which partitions qualify.\
