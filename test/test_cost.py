@@ -807,6 +807,18 @@ def test_iit3_sia_prices_per_cut_ces():
     )
 
 
+def test_iit3_cuts_cost_all_distinctions_whatever_the_scope():
+    # A cut is compared by all distinctions of the system. A scope restricts only
+    # those in the result.
+    with IIT_3_CONFIG:
+        full = estimate_analysis(_dense3(), compute="full")
+        scoped = estimate_analysis(
+            _dense3(), compute="full", scope=CESScope.up_to_order(1)
+        )
+    assert scoped.distinction_units < full.distinction_units
+    assert scoped.system_partition_units == full.system_partition_units
+
+
 def test_pair_work_units_ssot_and_upper_bound_monotonicity():
     """mechanism_workloads matches estimate.distinction_units; UPPER_BOUND <= EXACT."""
     from pyphi.cost import mechanism_workloads

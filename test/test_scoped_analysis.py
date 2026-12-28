@@ -295,6 +295,8 @@ class TestScopedAnalyzeAPI:
         assert "Φ (scoped LB)" in str(scoped.ces)
         assert "|M| ≤ 2" in str(scoped.ces)
         findings = {f.kind: f for f in scoped.explain().findings}
+        assert findings["big_phi"].label == "Structure Φ (certified lower bound)"
+        assert "Structure Φ" in [f.label for f in full.explain().findings]
         assert "scope" in findings
         assert scoped.ces.big_phi_is_lower_bound
         assert dict(findings["scope"].detail)["certified_lower_bound"] is True
@@ -459,6 +461,7 @@ class TestScopedAnalyzeAPI:
             assert len(d.effect.purview) <= cap
         assert "Φ (scoped)" in str(ces)
         findings = {f.kind: f for f in ces.explain().findings}
+        assert findings["big_phi"].label == "Structure Φ (scoped)"
         assert dict(findings["scope"].detail)["certified_lower_bound"] is False
 
     def test_scoped_iit3(self):

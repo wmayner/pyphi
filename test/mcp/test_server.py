@@ -5,6 +5,7 @@ paper's basic example, plus the structural behavior of the registry, guardrail,
 and reference material.
 """
 
+import asyncio
 import importlib.util
 
 import numpy as np
@@ -47,6 +48,28 @@ def test_list_examples_includes_standard_networks():
     assert "basic" in examples
     assert "xor" in examples
     assert all(isinstance(desc, str) for desc in examples.values())
+
+
+def test_every_prompt_and_reference_topic_can_be_read():
+    async def read():
+        prompts = await srv.mcp.list_prompts()
+        assert prompts
+        for prompt in prompts:
+            arguments = {a.name: "MY-INPUT" for a in prompt.arguments}
+            answer = await srv.mcp.get_prompt(prompt.name, arguments)
+            assert "MY-INPUT" in answer.messages[0].content.text
+        resources = {str(r.uri) for r in await srv.mcp.list_resources()}
+        assert resources == {f"pyphi://theory/{topic}" for topic in content.topics()}
+        blocks, _ = await srv.mcp.call_tool("get_iit_reference", {})
+        for topic, description in content.topics().items():
+            assert f"- {topic}: {description}" in blocks[0].text
+            text = content.load(topic)
+            (resource,) = await srv.mcp.read_resource(f"pyphi://theory/{topic}")
+            assert resource.content == text
+            answer, _ = await srv.mcp.call_tool("get_iit_reference", {"topic": topic})
+            assert answer[0].text == text
+
+    asyncio.run(read())
 
 
 def test_load_and_describe_substrate(basic_handle):
