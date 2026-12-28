@@ -39,7 +39,7 @@ from .distinctions import _null_ces
 from .explanation import Explanation
 from .explanation import Finding
 from .explanation import phi_for_display
-from .explanation import reasons_section
+from .explanation import reason_rows
 from .pandas import ToPandasMixin
 from .partitions import _cut_grid
 from .partitions import concise_partition
@@ -167,6 +167,7 @@ class IIT3SystemIrreducibilityAnalysis(
             Section(
                 rows=(
                     Row("Φ", phi_for_display(self.phi)),
+                    *reason_rows("Φ", self.phi, self.reasons),
                     Row("System", self._system_label()),
                     Row("Current state", self.current_state),
                 )
@@ -177,8 +178,6 @@ class IIT3SystemIrreducibilityAnalysis(
             (_cut_grid(self.partition),) if self.partition.num_connections_cut() else ()
         )
         sections.append(Section(label="MIP", rows=mip_rows, body=mip_body))
-        if self.reasons:
-            sections.append(reasons_section(self.reasons))
         return Description(
             title=cls,
             sections=tuple(sections),

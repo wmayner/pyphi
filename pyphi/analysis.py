@@ -45,6 +45,7 @@ from pyphi.models.ces import CauseEffectStructure
 from pyphi.models.diff import Change
 from pyphi.models.diff import ResultDiff
 from pyphi.models.explanation import Explanation
+from pyphi.models.explanation import reason_rows
 from pyphi.models.pandas import ToPandasMixin
 from pyphi.provenance import HasProvenance
 from pyphi.provenance import Provenance
@@ -301,11 +302,7 @@ class Analysis(Displayable, ToPandasMixin, Serializable):
                     )
                 )
         rows.append(Row("MIP", concise_partition(self.sia.partition)))
-        # A null result records why φₛ is zero without evaluating partitions.
-        rows.extend(
-            Row(f"Why {self._phi_label} = 0", reason.description)
-            for reason in self.sia.reasons or ()
-        )
+        rows += reason_rows(self._phi_label, self.phi, self.sia.reasons)
         pre_spec_phi = getattr(self.sia, "pre_specificity_phi", None)
         if pre_spec_phi is not None:
             rows.append(Row(f"Pre-specificity {self._phi_label}", pre_spec_phi))

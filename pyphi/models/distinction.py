@@ -30,6 +30,7 @@ from .diff import ResultDiff
 from .diff import _diff_common
 from .explanation import Explanation
 from .explanation import binding_direction_finding
+from .explanation import reason_rows
 from .mice import MaximallyIrreducibleCause
 from .mice import MaximallyIrreducibleCauseOrEffect
 from .mice import MaximallyIrreducibleEffect
@@ -96,7 +97,11 @@ class Distinction(
         name = type(self).__name__
 
         def section(label: str, mice: MaximallyIrreducibleCauseOrEffect) -> Section:
-            rows = [Row("Purview", mice.purview_label), Row("φ", mice.phi)]
+            rows = [
+                Row("Purview", mice.purview_label),
+                Row("φ", mice.phi),
+                *reason_rows("φ", mice.phi, mice.reasons),
+            ]
             # IIT 3.0 specifies no state.
             if mice.specified_state is not None:
                 rows.append(Row("Specified state", mice.specified_state.state))

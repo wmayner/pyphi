@@ -497,7 +497,7 @@ class CauseEffectStructure(
             summary_rows.append(
                 Row(
                     "System state",
-                    f"tied at φ_s = 0 ({n_tied} states; diagnostic Φ)",
+                    f"{n_tied} states tie at φₛ = 0; Φ is for one of them",
                 )
             )
         if self.distinctions.resolution_method == "greedy":
@@ -861,7 +861,7 @@ class CauseEffectStructure(
                         "Diagnostic Φ",
                         (
                             "conditional on canonical tie-break among "
-                            f"{n_tied} tied states at φ_s = 0"
+                            f"{n_tied} tied states at φₛ = 0"
                         ),
                         detail=(
                             ("n_tied_states", n_tied),

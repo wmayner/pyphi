@@ -56,6 +56,7 @@ from pyphi.display import Description
 from pyphi.display import Displayable
 from pyphi.display import Row
 from pyphi.display import Section
+from pyphi.display import tone_of
 from pyphi.display.numbers import format_value
 from pyphi.formalism import _distinctions
 from pyphi.formalism._partition_ranges import search_partitions
@@ -87,7 +88,7 @@ from pyphi.models.explanation import NullResultReason
 from pyphi.models.explanation import RunnerUp
 from pyphi.models.explanation import binding_direction_finding
 from pyphi.models.explanation import phi_for_display
-from pyphi.models.explanation import reasons_section
+from pyphi.models.explanation import reason_rows
 from pyphi.models.explanation import requirement_binding_finding
 from pyphi.models.explanation import sia_runner_up_strategy
 from pyphi.models.pandas import ToPandasMixin
@@ -805,43 +806,31 @@ class SystemIrreducibilityAnalysis(
 
     def _describe(self, verbosity: int) -> Description:
         cls = type(self).__name__
-        idiff = self.intrinsic_differentiation
-        state = self.system_state
         top_rows = [
             Row("φ_s", phi_for_display(self.phi)),
             Row("Normalized φ_s", phi_for_display(self.normalized_phi)),
+            *reason_rows("φ_s", self.phi, self.reasons),
             Row("System", self._system_label()),
             Row("Current state", self.current_state),
         ]
         if self.pre_specificity_phi is not None:
             top_rows.insert(1, Row("Pre-specificity φ_s", self.pre_specificity_phi))
         sections = [Section(rows=tuple(top_rows))]
-        if state is not None and state.cause is not None:
-            cause_rows = [
-                Row("Specified state", state.cause.state),
-                Row("Intrinsic specification", state.cause.intrinsic_specification),
-                Row(
-                    "Intrinsic differentiation",
-                    idiff[Direction.CAUSE] if idiff else None,
-                ),
+        for direction in Direction.both():
+            state = None if self.system_state is None else self.system_state[direction]
+            if state is None:
+                continue
+            rows = [
+                Row("Specified state", state.state),
+                Row("Intrinsic specification", state.intrinsic_specification),
             ]
-            if verbosity >= FULL and state.cause.state_margin is not None:
-                cause_rows.append(Row("State margin", state.cause.state_margin))
-            sections.append(Section(label="Cause", tone="cause", rows=tuple(cause_rows)))
-        if state is not None and state.effect is not None:
-            effect_rows = [
-                Row("Specified state", state.effect.state),
-                Row("Intrinsic specification", state.effect.intrinsic_specification),
-                Row(
-                    "Intrinsic differentiation",
-                    idiff[Direction.EFFECT] if idiff else None,
-                ),
-            ]
-            if verbosity >= FULL and state.effect.state_margin is not None:
-                effect_rows.append(Row("State margin", state.effect.state_margin))
-            sections.append(
-                Section(label="Effect", tone="effect", rows=tuple(effect_rows))
-            )
+            if self.intrinsic_differentiation:
+                differentiation = self.intrinsic_differentiation[direction]
+                rows.append(Row("Intrinsic differentiation", differentiation))
+            if verbosity >= FULL and state.state_margin is not None:
+                rows.append(Row("State margin", state.state_margin))
+            label, tone = direction.name.capitalize(), tone_of(direction)
+            sections.append(Section(label=label, tone=tone, rows=tuple(rows)))
         mip_rows = []
         mip_body: tuple[Any, ...] = ()
         if self._is_upper_bound_search():
@@ -857,15 +846,13 @@ class SystemIrreducibilityAnalysis(
             mip_rows.append(Row("Partition", concise_partition(self.partition)))
             if self.partition.num_connections_cut():
                 mip_body = (_cut_grid(self.partition),)
-        # A tie can share the MIP's partition and differ only in a specified
-        # state, so partitions and states are counted separately.
-        tied_partitions: list[Any] = []
-        for tie in self.ties:
-            if not any(tie.partition == p for p in tied_partitions):
-                tied_partitions.append(tie.partition)
-        mip_rows.append(Row("Tied MIPs", len(tied_partitions) - 1))
-        tied_states = sum(tie.partition == self.partition for tie in self.ties) - 1
-        if tied_states:
+        # ``ties`` leaves out partitions that a rule decided between, so a count of 0
+        # would not mean that no other partition ties.
+        tied_partitions = len({tie.partition for tie in self.ties}) - 1
+        if tied_partitions:
+            mip_rows.append(Row("Tied MIPs", tied_partitions))
+        if self.state_tie is not None:
+            tied_states = len(self.state_tie.alternatives) - 1
             mip_rows.append(Row("Tied specified states", tied_states))
         if verbosity >= FULL:
             if self.partition_margin is not None:
@@ -877,8 +864,6 @@ class SystemIrreducibilityAnalysis(
                     Row(self._tied_label("Effectively tied"), self.effectively_tied)
                 )
         sections.append(Section(label="MIP", rows=tuple(mip_rows), body=mip_body))
-        if self.reasons:
-            sections.append(reasons_section(self.reasons))
         return Description(
             title=cls,
             sections=tuple(sections),

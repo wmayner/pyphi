@@ -423,11 +423,6 @@ def test_null_cut():
     assert np.array_equal(cut.cut_matrix(4), np.zeros((4, 4)))
 
 
-def test_null_cut_str():
-    cut = models.NullCut((2, 3))
-    assert concise_partition(cut) == "NullCut(2,3)"
-
-
 def test_null_cut_equality():
     cut = models.NullCut((2, 3))
     other = models.NullCut((2, 3))

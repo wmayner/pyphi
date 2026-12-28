@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
+from collections.abc import Iterable
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
@@ -138,6 +139,9 @@ _DESCRIPTIONS: dict[NullResultReason, str] = {
         "the structure was assembled without an analysis of the system"
     ),
     NullResultReason.NO_PURVIEWS: "no candidate purview is available",
+    NullResultReason.OTHER_DIRECTION_REDUCIBLE: (
+        "the other direction is reducible, so this one was not evaluated"
+    ),
     NullResultReason.CONNECTIVITY_REDUCIBLE: (
         "connectivity alone makes every purview reducible, so no purview was evaluated"
     ),
@@ -173,10 +177,18 @@ def phi_for_display(phi: float | None) -> float | str | None:
     return "not computed" if phi is not None and math.isnan(phi) else phi
 
 
-def reasons_section(reasons: list[Any]) -> Section:
-    """Return the section of a card that says why a result is null."""
-    text = ", ".join(getattr(reason, "description", str(reason)) for reason in reasons)
-    return Section(label="Reasons", rows=(Row("", text),))
+def reason_rows(symbol: str, value: float, reasons: Iterable[Any] | None) -> list[Row]:
+    """Return the rows of a card that say why φ or α is 0, or NaN.
+
+    ``symbol`` stands for the quantity, such as ``"φ_s"``.
+    """
+    return [
+        Row(
+            f"Why {symbol} " + ("was not computed" if math.isnan(value) else "= 0"),
+            _display_value(reason),
+        )
+        for reason in reasons or ()
+    ]
 
 
 @dataclass(frozen=True)
