@@ -156,7 +156,6 @@ def test_analyze_to_pandas_one_row_columns():
         "null_reason",
         "precision",
         "mip_search",
-        "mechanism_mip_search",
         "specified_state_certified",
         "state_tie_status",
         "scope",

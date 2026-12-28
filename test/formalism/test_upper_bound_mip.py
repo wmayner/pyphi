@@ -422,6 +422,32 @@ def test_mechanisms_are_still_evaluated_exactly():
     assert "UPPER_BOUND" in str(found.explain())
 
 
+def test_a_structure_doesnt_depend_on_the_search_for_the_system_partition():
+    """Φ of some of the mechanisms is a lower bound with either search."""
+    system, scope = examples.iit4_2023_fig1a_system(), pyphi.CESScope.up_to_order(2)
+    with config.override(**presets.iit4_2026, parallel=False, progress_bars=False):
+        for search in ("EXACT", "UPPER_BOUND"):
+            with config.override(mip_search=search):
+                found = system.ces(scope=scope)
+            assert found.sia.mip_search == search
+            assert found.big_phi_is_lower_bound
+
+
+def test_an_exact_result_is_not_called_uncertain():
+    """Another partition scheme is searched exactly, whatever ``mip_search`` is."""
+    system = examples.iit4_2023_fig1a_system()
+    with config.override(
+        **presets.iit4_2026,
+        mip_search="UPPER_BOUND",
+        system_partition_scheme="DIRECTED_BIPARTITION",
+        progress_bars=False,
+    ):
+        sia = system.sia()
+    assert sia.mip_search == "EXACT"
+    assert sia.partition_margin > 0
+    assert "UPPER_BOUND" not in str(sia) + str(sia.explain())
+
+
 # ---------------------------------------------------------------------------
 # Factored system-state & SIA for large sparse systems (> 2**24 states)
 # ---------------------------------------------------------------------------
@@ -596,8 +622,8 @@ def test_factored_sia_matches_dense_upper_bound_sia(preset):
             rel_tol=1e-11,
             abs_tol=1e-11,
         )
-        assert "certified exact s*" in str(fact)
-        assert "factored s* certified exact" in str(fact.explain())
+        assert "the specified state is certain" in str(fact)
+        assert "the specified state is certain" in str(fact.explain())
 
 
 @pytest.mark.parametrize("preset", [presets.iit4_2023, presets.iit4_2026])
@@ -665,7 +691,7 @@ def test_factored_effect_uncertified_flag_when_budget_hit():
 def test_end_to_end_factored_upper_bound_sia_past_64_units(tmp_path):
     """End-to-end ``pyphi.analyze(..., compute='sia')`` reaches 70+ sparse units
     (past both the 2**24 dense repertoire limit and NumPy's 64-axis cap),
-    with certified exact s*, compact display, pandas export, and save/load."""
+    with a certain specified state, compact display, pandas export, and save/load."""
     sub = _noisy_copy_cycle_substrate(70, eps=0.002)
     state = (1,) * 70
     with config.override(
@@ -680,9 +706,9 @@ def test_end_to_end_factored_upper_bound_sia_past_64_units(tmp_path):
     assert sia70.partition_margin is None
     assert float(sia70.phi) > 0.0
     assert float(sia70.normalized_phi) > 0.0
-    assert "certified exact s*" in str(sia70)
+    assert "the specified state is certain" in str(sia70)
     assert len(str(sia70)) < 15_000
-    assert "factored s* certified exact" in str(sia70.explain())
+    assert "the specified state is certain" in str(sia70.explain())
     # Pandas export and msgpack round-trip work cleanly on 0-D scalar repertoires
     _ = sia70.system_state.cause.to_pandas()
     path = tmp_path / "sia70.msgpack"

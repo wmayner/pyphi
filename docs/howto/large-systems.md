@@ -98,8 +98,7 @@ The label is then `Φ (scoped LB)`, for lower bound.
 
 It is `False` if you limit the purviews too, since a distinction may then have another
 cause or effect than in the complete structure. It is also `False` if tied causes and
-effects could be chosen differently in the complete structure, or if any partition search
-wasn't exact.
+effects could be chosen differently in the complete structure.
 
 To look at one region of the system, or at the mechanisms that include a certain unit, build
 the scope from an {class}`~pyphi.scope.AxisScope`:
@@ -153,8 +152,8 @@ sia.specified_state_certified
 
 ### Add part of the structure
 
-Pass the result to {meth}`System.ces <pyphi.system.System.ces>` with a scope. Outside the
-`with` block, the search over partitions of the *mechanisms* is exact again:
+Pass the result to {meth}`System.ces <pyphi.system.System.ces>` with a scope. The search over
+partitions of the *mechanisms* is always exact:
 
 ```{code-cell} python
 ces = pyphi.System(network, state).ces(sia=sia, scope=scope)

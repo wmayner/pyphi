@@ -30,8 +30,8 @@ class SystemQuality(TypedDict):
     precision : int or None
         The number of decimal places to which values were compared.
     mip_search : str or None
-        How the minimum partition was searched for; see
-        ``config.formalism.iit.mip_search``.
+        How the minimum partition was found under IIT 4.0: ``"EXACT"``, or
+        ``"UPPER_BOUND"`` for the faster search, which can miss it.
     system_phi_symbol : str
         ``"φₛ"``, or ``"Φ"`` under IIT 3.0.
     specified_state_certified : bool or None
@@ -110,7 +110,7 @@ def system_quality(sia: Any) -> SystemQuality:
         system_fingerprint=getattr(sia, "system_fingerprint", None),
         search_domain=getattr(sia, "search_domain", None),
         precision=snapshot.numerics.precision if snapshot is not None else None,
-        mip_search=snapshot.formalism.iit.mip_search if snapshot is not None else None,
+        mip_search=getattr(sia, "mip_search", None),
         system_phi_symbol="Φ"
         if getattr(sia, "_formalism_family", None) == "IIT_3_0"
         else "φₛ",
@@ -160,13 +160,10 @@ def reading_quality(distinctions: Any) -> ReadingQuality:
 class StructureQuality(ReadingQuality):
     """How a cause-effect structure was obtained.
 
-    It has the entries of :class:`ReadingQuality` and two more.
+    It has the entries of :class:`ReadingQuality` and one more.
 
     Attributes
     ----------
-    mechanism_mip_search : str or None
-        How the minimum partitions of mechanisms were searched for; see
-        ``config.formalism.iit.mip_search``.
     big_phi_is_lower_bound : bool or None
         Whether Φ is a lower bound on the Φ of the full structure; see
         :attr:`CauseEffectStructure.big_phi_is_lower_bound
@@ -174,7 +171,6 @@ class StructureQuality(ReadingQuality):
         under IIT 3.0, which has no relations.
     """
 
-    mechanism_mip_search: str | None
     big_phi_is_lower_bound: bool | None
 
 
@@ -194,13 +190,9 @@ def structure_quality(ces: Any) -> StructureQuality:
     from pyphi.relations import NullRelations
 
     quality = reading_quality(ces.distinctions)
-    snapshot = getattr(ces.distinctions, "config", None)
     return {
         **quality,
         "scope": ces.scope.summary() if ces.scope is not None else quality["scope"],
-        "mechanism_mip_search": None
-        if snapshot is None
-        else snapshot.formalism.iit.mip_search,
         "big_phi_is_lower_bound": None
         if isinstance(ces.relations, NullRelations)
         else ces.big_phi_is_lower_bound,

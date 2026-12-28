@@ -1722,6 +1722,7 @@ def _factored_cut_result(
         phi=raw_sys_val,
         normalized_phi=raw_sys_val * norm,
         partition_score=float(utils.positive_part(raw_sys_val * norm)),
+        mip_search="UPPER_BOUND",
         specified_state_certified=certified,
         cause=integration.get(Direction.CAUSE),
         effect=integration.get(Direction.EFFECT),

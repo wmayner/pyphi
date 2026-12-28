@@ -358,6 +358,9 @@ class SystemIrreducibilityAnalysis(
         by commas: ``"cause"`` or ``"effect"`` for a single direction,
         ``"custom_partitions"``, and ``"fixed_state"`` when the specified state
         was given.
+    mip_search : str or None
+        How the minimum partition was found: ``"EXACT"``, or ``"UPPER_BOUND"`` for
+        the faster search, which can miss it. ``None`` in a null analysis.
     state_tie : StateTieEvidence or None
         How a tie in φₛ among tied specified states was resolved, if there was
         one.
@@ -376,10 +379,10 @@ class SystemIrreducibilityAnalysis(
     By default the exact search stops at the first partition over which φ is zero
     or negative, since that proves that φₛ = 0 for the specified state
     (``shortcircuit_sia``). ``signed_phi`` is then the value over that partition,
-    which can depend on the order of the units. Set ``shortcircuit_sia=False`` to
-    compare all the partitions. The analysis then has the one with the lowest
-    signed normalized φ, and ``signed_phi`` does not depend on the order of the
-    units. See :ref:`tie-early-stop`.
+    which can depend on the order of the units. With ``shortcircuit_sia=False``,
+    the analysis has the partition with the lowest signed normalized φ, and
+    ``signed_phi`` does not depend on the order of the units. See
+    :ref:`tie-early-stop`.
 
     The constructor takes signed values as ``phi`` and ``normalized_phi``. It
     keeps them as ``signed_phi`` and ``signed_normalized_phi``, and sets ``phi``
@@ -425,6 +428,7 @@ class SystemIrreducibilityAnalysis(
     )
     system_fingerprint: str | None = None
     search_domain: str | None = None
+    mip_search: str | None = None
     state_tie: StateTieEvidence | None = None
     specified_state_certified: bool | None = None
     """Whether the specified state of a very large system is proved to be the
@@ -923,14 +927,7 @@ class SystemIrreducibilityAnalysis(
                     detail=(("tied_selections", tied),),
                 )
             )
-        if self._is_upper_bound_search():
-            findings.append(
-                Finding(
-                    kind="mip_search",
-                    label="MIP search",
-                    value=self._upper_bound_search_finding(),
-                )
-            )
+        findings += self._search_findings()
         direction_finding = self._binding_direction()
         if direction_finding is not None:
             findings.append(direction_finding)
@@ -939,48 +936,24 @@ class SystemIrreducibilityAnalysis(
             findings.append(requirement_finding)
         return tuple(findings)
 
-    def _is_upper_bound_search(self) -> bool:
-        """Whether ``mip_search="UPPER_BOUND"`` was in effect, so that the partition
-        search was not exhaustive.
-        """
-        return (
-            self.config is not None
-            and self.config.formalism.iit.mip_search == "UPPER_BOUND"
-        )
-
-    def _upper_bound_search_label(self) -> str:
-        cert = self.specified_state_certified
-        if cert is True:
-            return "UPPER_BOUND (heuristic MIP; certified exact s*)"
-        if cert is False:
-            return "UPPER_BOUND (heuristic MIP & s*)"
-        return "UPPER_BOUND (heuristic)"
+    def _search_findings(self) -> list[Finding]:
+        """Return what a search that was not exhaustive leaves open."""
+        if self.mip_search != "UPPER_BOUND":
+            return []
+        certainty = {
+            True: "the specified state is certain, the partition isn't",
+            False: "neither the specified state nor the partition is certain",
+            None: "the partition isn't certain",
+        }[self.specified_state_certified]
+        findings = [Finding("mip_search", "Search", f"UPPER_BOUND ({certainty})")]
+        if self.partition_score is not None:
+            label = "Normalized φ before the ii(s) requirement"
+            findings.append(Finding("partition_score", label, self.partition_score))
+        return findings
 
     def _search_rows(self) -> list[Row]:
         """Return the rows of a card about a search that was not exhaustive."""
-        if not self._is_upper_bound_search():
-            return []
-        rows = [Row("Search", self._upper_bound_search_label())]
-        if self.partition_score is not None:
-            label = "Normalized φ before the ii(s) requirement"
-            rows.append(Row(label, self.partition_score))
-        return rows
-
-    def _upper_bound_search_finding(self) -> str:
-        if self.partition_score is None:
-            return self._upper_bound_search_label()
-        state = {
-            True: "factored s* certified exact",
-            False: "heuristic specified state s*",
-            None: "no factored certificate recorded",
-        }[self.specified_state_certified]
-        values = "φₛ and normalized φₛ" if self._applies_requirement() else "φₛ"
-        return (
-            f"UPPER_BOUND ({state}). For the reported s*, the smallest normalized φ "
-            "of any partition, before the ii(s) requirement, is at most "
-            f"{self.partition_score:.8g}. The exact {values} can be larger or smaller "
-            "than reported."
-        )
+        return [Row(found.label, found.value) for found in self._search_findings()]
 
     def _applies_requirement(self) -> bool:
         """Whether the configuration of this result applies the intrinsic-information
@@ -2167,6 +2140,7 @@ def _find_mip(
     )
     if upper_bound:
         found = evaluate(_upper_bound_mip.find_system_mip(system, states))
+        _set(found, "mip_search", "UPPER_BOUND")
         _attach_provenance(found)
         return found
     solver = _system_mip.solver(len(system), partition_scheme, system_measure)
@@ -2230,12 +2204,13 @@ def _disconnects(system: System, partition: Any) -> bool:
 def _with_ties(
     ties: tuple[SystemIrreducibilityAnalysis, ...], partitions: Ranking
 ) -> SystemIrreducibilityAnalysis:
-    """Complete the analyses of the minimum partitions, and return the first.
+    """Complete the analyses of the minimum partitions of an exact search.
 
-    ``partitions`` has the margin and the runner-up.
+    ``partitions`` has the margin and the runner-up. The first analysis is returned.
     """
     margin, runner_up = partitions.margin, partitions.runner_up
     for tie in ties:
+        _set(tie, "mip_search", "EXACT")
         _set(tie, "partition_margin", margin)
         _set(tie, "runner_up", runner_up)
         _attach_provenance(tie)

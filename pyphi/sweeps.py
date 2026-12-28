@@ -142,9 +142,9 @@ class SweepResult(HasProvenance, Displayable, ToPandasMixin, Serializable):
     apply, or was not recorded, is missing.
 
     - ``precision``: the number of decimal places used to compare φ values.
-    - ``mip_search``, ``mechanism_mip_search``: how the minimum partitions of the
-      system and of the mechanisms were found. ``"EXACT"``, or ``"UPPER_BOUND"``
-      for the heuristic search.
+    - ``mip_search``: how the minimum partition of the system was found under IIT
+      4.0. ``"EXACT"``, or ``"UPPER_BOUND"`` for the faster search, which can miss
+      it.
     - ``specified_state_certified``: whether the system's specified state is proven
       to be the only maximum. Recorded only with ``"UPPER_BOUND"`` for systems with
       more than 2²⁴ states, where the state is also found by a search.
@@ -455,7 +455,6 @@ _STRUCTURE_COLUMNS = (
     "sum_phi_r",
     *SystemQuality.__annotations__,
     *ReadingQuality.__annotations__,
-    "mechanism_mip_search",
     "big_phi_is_lower_bound",
 )
 _DISTINCTIONS_COLUMNS = (

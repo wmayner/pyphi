@@ -284,14 +284,14 @@ def test_collect_with_upper_bound_sia_override_skips_pending_sia_and_withholds_b
         **presets.by_name["IIT_4_0_2026"], mip_search="UPPER_BOUND", **PIN
     ):
         ub_sia = System(sub, state).sia()
-    assert ub_sia.config.formalism.iit.mip_search == "UPPER_BOUND"
+    assert ub_sia.mip_search == "UPPER_BOUND"
 
     # This works without partial=True.
     ces = camp.collect_one(sia=ub_sia)
     assert ces.sia == ub_sia
     report = camp.scope_report()
     assert report.sia_mode == "precomputed"
-    # Must NOT certify sum_phi_r_lower when SIA came from UPPER_BOUND search!
+    # The report doesn't vouch for an analysis that the campaign didn't make.
     assert report.sum_phi_r_lower is None
     assert not report.missing_groups
 

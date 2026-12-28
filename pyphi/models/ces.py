@@ -410,11 +410,11 @@ class CauseEffectStructure(
         Notes
         -----
         The bound holds only when the scope limits mechanisms and not purviews,
-        every partition search was exact and covered the configured partitions,
-        and no choice among tied causes and effects could change as mechanisms
-        are added (``distinctions.resolution_method`` is ``"unique"`` or
-        ``"equivalent"``). A scope that came with precomputed distinctions does
-        not qualify, because it cannot be checked against this system.
+        φₛ was searched for over all the configured partitions, and no choice
+        among tied causes and effects could change as mechanisms are added
+        (``distinctions.resolution_method`` is ``"unique"`` or ``"equivalent"``).
+        A scope that came with precomputed distinctions does not qualify, because
+        it cannot be checked against this system.
         """
         from pyphi.relations import AnalyticalRelations
         from pyphi.relations import ConcreteRelations
@@ -429,24 +429,7 @@ class CauseEffectStructure(
             self.scope, "purviews_unconstrained", False
         ):
             return False
-        mip_search = getattr(
-            getattr(getattr(self.config, "formalism", None), "iit", None),
-            "mip_search",
-            None,
-        )
-        sia_snapshot = getattr(self.sia, "config", None)
-        mechanism_snapshot = self.distinctions.config
-        return (
-            mip_search == "EXACT"
-            and (
-                sia_snapshot is None or sia_snapshot.formalism.iit.mip_search == "EXACT"
-            )
-            and (
-                mechanism_snapshot is None
-                or mechanism_snapshot.formalism.iit.mip_search == "EXACT"
-            )
-            and getattr(self.sia, "search_domain", None) == "configured"
-        )
+        return getattr(self.sia, "search_domain", None) == "configured"
 
     def _to_pandas(self):
         return self.distinctions.to_pandas()

@@ -207,18 +207,12 @@ def _build_scope_report(
     pruned = max(0, group.mechanisms_admitted - group.mechanisms_connected)
     mechanisms_computed = min(group.mechanisms_admitted, pruned + connected_computed)
 
-    # Check BOTH the campaign's mechanism mip_search AND the SIA's own mip_search
-    # so overriding with an UPPER_BOUND SIA can never falsely certify a bound.
-    sia_cfg = getattr(getattr(result, "sia", None), "config", None)
-    sia_exact = sia_cfg is None or sia_cfg.formalism.iit.mip_search == "EXACT"
     can_bound = (
         is_ces
         and not isinstance(result.relations, NullRelations)
         and resolved.resolution_method != "greedy"
         and not missing_groups
         and sia_mode in ("shards", "whole")
-        and sia_exact
-        and result.config.formalism.iit.mip_search == "EXACT"
         and (result.scope is None or result.big_phi_is_lower_bound)
     )
     return ScopeReport(
