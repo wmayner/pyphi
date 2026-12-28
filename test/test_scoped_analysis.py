@@ -57,13 +57,20 @@ class TestCESScopeHelpers:
         assert CESScope().is_unconstrained
         assert CESScope().summary() == "unconstrained"
 
-    def test_up_to_order_validation(self):
-        with pytest.raises(ValueError, match="max_mechanism_order"):
-            CESScope.up_to_order(0)
+    def test_sizes_that_allow_nothing_are_refused(self):
+        with pytest.raises(ValueError, match="at least 1"):
+            AxisScope(max_order=-1)
+        with pytest.raises(ValueError, match="at least 1"):
+            CESScope.from_dict({"mechanisms": {"min_order": 0}})
+        with pytest.raises(ValueError, match="at least 1"):
+            CESScope.up_to_order(2, max_purview_order=0)
         with pytest.raises(ValueError, match="min_mechanism_order"):
             CESScope.up_to_order(2, min_mechanism_order=3)
-        with pytest.raises(ValueError, match="max_purview_order"):
-            CESScope.up_to_order(2, max_purview_order=0)
+
+    @pytest.mark.parametrize("limit", [3, 0, [], "AB"])
+    def test_a_limit_that_is_not_a_dictionary_is_refused(self, limit):
+        with pytest.raises(ValueError, match=r"scope\['mechanisms'\] must be a dict"):
+            CESScope.from_dict({"mechanisms": limit})
 
 
 class TestCompactRepertoireParity:
