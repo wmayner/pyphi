@@ -1362,6 +1362,28 @@ class ConcreteRelations(frozenset, Relations):
         """
         return self.__class__(relation for relation in self if predicate(relation))
 
+    def __eq__(self, other: object) -> bool:
+        if not isinstance(other, ConcreteRelations):
+            return frozenset.__eq__(self, other)
+        if len(self) != len(other):
+            return False
+        # Many relations share a few distinctions, and it takes long to compare the
+        # repertoires of two distinctions. So look for equal distinctions first, and
+        # then compare the relations by the identity of their distinctions.
+        distinctions = {
+            id(d): d for relation in itertools.chain(self, other) for d in relation
+        }
+        first: dict[Distinction, int] = {}
+        equal_to = {key: first.setdefault(d, key) for key, d in distinctions.items()}
+
+        def identities(relations):
+            return {frozenset(equal_to[id(d)] for d in r) for r in relations}
+
+        return identities(self) == identities(other)
+
+    __ne__ = object.__ne__
+    __hash__ = frozenset.__hash__
+
     # frozenset.__repr__ and __str__ take priority over Displayable in the MRO;
     # delegate explicitly so the unified display card is used instead.
     def __repr__(self) -> str:
