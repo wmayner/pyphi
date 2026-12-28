@@ -18,11 +18,11 @@ without integration.
 
 Run::
 
-    OMP_NUM_THREADS=1 uv run python benchmarks/complexity/search_accuracy.py \
-        --n-networks 100 --jobs 16
+    OMP_NUM_THREADS=1 uv run python benchmarks/complexity/search_accuracy.py --jobs 16
 
-Every comparison is written to ``benchmarks/complexity/results/``, with the seed of
-its network and the state. ``docs/howto/large-systems.md`` reports the result.
+Every comparison of a system with a positive φₛ is written to
+``benchmarks/complexity/results/``, with the seed of its network and the state.
+``docs/howto/large-systems.md`` reports the result.
 """
 
 from __future__ import annotations
@@ -89,7 +89,7 @@ def compare(family: str, n: int, seed: int, max_states: int) -> dict:
         "family": family,
         "n": n,
         "seed": seed,
-        "state": state,
+        "state": "".join(map(str, state)),
         "phi": float(exact.phi),
         "phi_faster": float(faster.phi),
         "score": float(exact.partition_score or 0),
@@ -120,8 +120,8 @@ def summarize(rows: list[dict]) -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--families", nargs="+", default=list(FAMILIES))
-    parser.add_argument("--sizes", nargs="+", type=int, default=[8, 10, 12, 14])
-    parser.add_argument("--n-networks", type=int, default=100)
+    parser.add_argument("--sizes", nargs="+", type=int, default=[8, 10, 12, 14, 16])
+    parser.add_argument("--n-networks", type=int, default=250)
     parser.add_argument("--max-states", type=int, default=20)
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--run-label", default="")
@@ -160,7 +160,8 @@ def main() -> None:
         "python": platform.python_version(),
         "formalism": str(pyphi.config.formalism.iit.version),
     }
-    write_records(path, {"metadata": metadata, "summary": summary}, "rows", rows)
+    positive = [row for row in rows if max(row["phi"], row["phi_faster"]) > 0]
+    write_records(path, {"metadata": metadata, "summary": summary}, "rows", positive)
     print(json.dumps(summary, indent=1))
     print(path)
 
